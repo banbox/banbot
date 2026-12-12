@@ -91,9 +91,6 @@ func missingBanexgBinding(value any) bool {
 // HasApi alone. All actual calls remain synchronous inside the owner gate.
 func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (*BanexgAdapter, error) {
 	for _, entry := range config.Instruments {
-		if entry.Instrument.IsOption() {
-			return nil, unsupported("live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled)", entry.Instrument.ID)
-		}
 		if entry.Instrument.RuleBound() && entry.Instrument.Rules == nil {
 			return nil, fmt.Errorf("%w: %s", ErrRulesUnbound, entry.Instrument.ID)
 		}
@@ -335,9 +332,6 @@ func quantitySteps(value float64, instrument Instrument) (int64, error) {
 func (a *BanexgAdapter) Submit(ctx context.Context, intent OrderIntent, clientID string) (SubmitReceipt, error) {
 	if intent.Conditional != nil {
 		return SubmitReceipt{}, errors.New("execution: banexg native conditional lifecycle is unproven")
-	}
-	if intent.Instrument.IsOption() {
-		return SubmitReceipt{}, unsupported("live option execution (see ledgerSupports: back-test and dry-run only)", intent.Instrument.ID)
 	}
 	if !a.leveraged.Load() {
 		// The host must apply declared leverage before publishing the account.

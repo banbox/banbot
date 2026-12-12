@@ -1,10 +1,12 @@
 package opt
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"sort"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/utils"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -57,6 +59,10 @@ type ReplayParams struct {
 	PlotTimes    []int64 // sample times of the saved chart (detail.json plots.labels as UTC ms): the Sharpe input
 	FirstSymbols map[string]bool
 	Price        ReplayPriceFunc
+	// AnnualDays is the report's annualisation factor (detail.json annualDays, AnnualFactor of the traded
+	// calendars). 0 means a 24x7 portfolio (365); a session-calendar run must pass its own, else Sharpe / Sortino
+	// are annualised as if it traded every day.
+	AnnualDays float64
 }
 
 // ReplayResult holds the rebuilt equity metrics. When NeedsRerun is set the account reached zero (or worse) in the
@@ -293,7 +299,7 @@ func ReplayEquity(p ReplayParams) (*ReplayResult, error) {
 	}
 	rate, val = utils.CalcDrawDown(res.PlotReal, 0)
 	res.ShowDrawDownPct, res.ShowDrawDownVal = rate*100, val
-	sharpe, sortino, err := CalcMeasuresByReal(res.PlotReal, (p.EndMS-p.StartMS)/1000, "", 0, 0)
+	sharpe, sortino, err := CalcMeasuresByReal(res.PlotReal, (p.EndMS-p.StartMS)/1000, "1d", factorPeriods(cmp.Or(p.AnnualDays, float64(calendar.AnnualWindowDays))), 0)
 	if err != nil {
 		return nil, err
 	}

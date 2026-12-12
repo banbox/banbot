@@ -6,7 +6,9 @@ timezone: America/New_York
 default:
   # Prices are quoted in percent of par. With the quantity in units of face value the
   # multiplier is 0.01. UNVERIFIED convention: a venue that counts bonds instead must
-  # report its own multiplier (face value / 100) in the Spec.
+  # report its own multiplier (face value / 100) in the Spec. Treasury notes and bonds are quoted as a
+  # percentage of par in 32nds (quote 99-16 = 99.5), bills on a discount yield basis (secondary sources,
+  # CME and FINRA education pages); TreasuryDirect auctions take face value in multiples of USD 100.
   multiplier: 0.01
   tradability:
     sell_lock_days: 0
@@ -19,8 +21,8 @@ default:
     odd_lot: any
   fees:
     # Broker default, not an exchange rule: Interactive Brokers US Treasuries - 0.2 basis
-    # points of face value, minimum USD 5 per order. UNVERIFIED; it is applied to trade
-    # value here, and corporate bonds cost more (about 10 basis points).
+    # points of face value, minimum USD 5 per order. UNVERIFIED (the IBKR bond page was not read); it
+    # is applied to trade value here, and corporate bonds cost more (about 10 basis points).
     - name: commission
       type: commission
       basis: notional
@@ -31,7 +33,7 @@ default:
   margin:
     mode: cash
   settlement:
-    cash_days: 1 # US Treasuries, and US corporates since 2024-05-28
+    cash_days: 1 # US Treasuries (next-day regular way), and US corporates since 2024-05-28 (SEC Rule 15c6-1)
     cash_reuse: true
     accrued: true # the buyer pays the accrued interest on top of the clean price
   position:

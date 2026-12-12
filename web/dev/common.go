@@ -546,10 +546,11 @@ func collectBtTask(rootDir, relPath string) (*ormu.Task, error) {
 		d[k] = data[k]
 	}
 	d["leverage"] = cfg.Leverage
-	// Only stable/fiat coins have a price without a market runtime.
+	// Only the base currency and the configured pegged tokens have a price without a market runtime.
 	walletTot := float64(0)
-	// The price state holds no quotes here: it only knows that a fiat / stable code is worth 1, whatever the venue.
+	// The price state holds no quotes here: it only knows which codes are par with the base currency.
 	prices := com.NewPriceState()
+	prices.SetParityCurrencies(cfg.ParityCurrencies()...)
 	for code, amt := range cfg.WalletAmounts {
 		if price := prices.GetCcyPriceAt(0, code, "", com.PriceExpireMS); price > 0 {
 			walletTot += price * amt

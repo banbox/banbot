@@ -565,6 +565,7 @@ func (c *Config) Clone() *Config {
 		Markets:               cloneMarketConfigs(c.Markets),
 		Venues:                cloneNestedConfigMap(c.Venues),
 		BaseCurrency:          c.BaseCurrency,
+		PeggedCurrencies:      slices.Clone(c.PeggedCurrencies),
 		OdBookTtl:             c.OdBookTtl,
 		StopEnterBars:         c.StopEnterBars,
 		ConcurNum:             c.ConcurNum,

@@ -105,7 +105,7 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 			zone = market.TimeZone
 		}
 		terms := BondTerms{Face: b.FaceValue, Coupon: b.Coupon, Freq: b.CouponFreq, IssueMS: b.IssueTime, MaturityMS: b.Maturity,
-			DayCount: b.DayCount, QtyUnit: b.QtyUnit, Zone: zone}
+			DayCount: b.DayCount, QtyUnit: b.QtyUnit, QuoteMode: b.QuoteMode, Zone: zone}
 		if terms.MaturityMS == 0 {
 			terms.MaturityMS = market.Expiry
 		}

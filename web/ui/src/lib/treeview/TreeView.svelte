@@ -3,7 +3,7 @@
 	import Icon from '../Icon.svelte';
 
 	function traverseNodes(tree: Tree, nodes: string[], parentNodeId?: string) {
-		if(!nodes) return;
+		if (!nodes) return;
 		nodes.forEach((nodeId) => {
 			const node: Node | undefined = tree[nodeId];
 			if (!node) return;
@@ -19,27 +19,28 @@
 <script lang="ts">
 	import TreeNode from './TreeNode.svelte';
 
-	let { 
-		tree, click,
-		collapseControlled=false, 
-		treeClass='', 
-		treeNodeClass='', 
-		childrenContainerClass='', 
-		childPaddingLeft='0.7rem',
-		active='',
+	let {
+		tree,
+		click,
+		collapseControlled = false,
+		treeClass = '',
+		treeNodeClass = '',
+		childrenContainerClass = '',
+		childPaddingLeft = '0.7rem',
+		active = '',
 		onMenu,
 		onMenuClick
 	}: {
-		tree: Tree,
-		collapseControlled?: boolean,
-		treeClass?: string,
-		treeNodeClass?: string,
-		childrenContainerClass?: string,
-		childPaddingLeft?: string,
-		active?: string,
-		click?: (event: {node: Node, collapsed: boolean}) => void,
-		onMenu?: (node: Node) => MenuItem[],
-		onMenuClick?: (event: MenuClickEvent) => void,
+		tree: Tree;
+		collapseControlled?: boolean;
+		treeClass?: string;
+		treeNodeClass?: string;
+		childrenContainerClass?: string;
+		childPaddingLeft?: string;
+		active?: string;
+		click?: (event: { node: Node; collapsed: boolean }) => void;
+		onMenu?: (node: Node) => MenuItem[];
+		onMenuClick?: (event: MenuClickEvent) => void;
 	} = $props();
 
 	let activeMenuId = $state('');
@@ -69,7 +70,7 @@
 		if (e.target === e.currentTarget) {
 			e.preventDefault();
 			activeMenuId = 'root';
-			
+
 			menuItems = onMenu?.({ id: 'root', name: '', type: 'container' }) ?? [];
 			if (menuItems.length) {
 				menuX = e.clientX;
@@ -92,37 +93,33 @@
 
 <svelte:window onclick={handleWindowClick} />
 
-<div 
-	class={'tree-view flex-1 ' + treeClass} 
-	oncontextmenu={handleContextMenu}
->
+<div class={'tree-view flex-1 ' + treeClass} oncontextmenu={handleContextMenu}>
 	{#each tree.children as nodeId (nodeId)}
-	{#if tree[nodeId]}
-		<TreeNode
-			{tree}
-			node={tree[nodeId]}
-			{active}
-			{activeMenuId}
-			{collapseControlled}
-			{treeNodeClass}
-			{childrenContainerClass}
-			{childPaddingLeft}
-			onMenu={handleOnMenu}
-			{onMenuClick}
-			click={handleNodeClick}
-		/>
-	{/if}
+		{#if tree[nodeId]}
+			<TreeNode
+				{tree}
+				node={tree[nodeId]}
+				{active}
+				{activeMenuId}
+				{collapseControlled}
+				{treeNodeClass}
+				{childrenContainerClass}
+				{childPaddingLeft}
+				onMenu={handleOnMenu}
+				{onMenuClick}
+				click={handleNodeClick}
+			/>
+		{/if}
 	{/each}
 </div>
 
 {#if showMenu}
-	<div 
-		class="context-menu" role="menu" 
-		style="left: {menuX}px; top: {menuY}px"
-	>
-		{#each menuItems as item}
-			<div 
-				class="menu-item" role="menuitem" tabindex="-1"
+	<div class="context-menu" role="menu" style="left: {menuX}px; top: {menuY}px">
+		{#each menuItems as item, _i (_i)}
+			<div
+				class="menu-item"
+				role="menuitem"
+				tabindex="-1"
 				onclick={(e) => handleMenuClick(e, item.key)}
 			>
 				{#if item.icon}
@@ -148,7 +145,7 @@
 		z-index: 1000;
 	}
 
-	:global(:root[data-theme="dark"]) .context-menu {
+	:global(:root[data-theme='dark']) .context-menu {
 		background: var(--color-base-200);
 	}
 

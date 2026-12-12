@@ -774,6 +774,9 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 	// Orders live on actual contracts at raw prices: a bar of a continuous series is matched, marked and priced
 	// as the raw bar of the contract in effect (mevt); the strategy sees evt.
 	mevt := t.contractBar(evt, exs)
+	if !evt.IsWarmUp && mevt != evt {
+		t.strategyState().NoteContractBar(mevt)
+	}
 	if market := t.marketState(); market != nil {
 		if market.Prices != nil {
 			market.Prices.SetBarPriceAt(t.TimeMS(), exs, closeVal)
@@ -791,11 +794,11 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 		if mevt != evt {
 			// the old leg of a roll is matched on the old contract's raw bar of this bar before the new leg is placed
 			for _, mgr := range t.allOrderManagers() {
-				if rc, ok := mgr.(rollCloser); ok {
-					rc.SettleRollCloses(evt)
+				if book := rollBookOf(mgr); book != nil {
+					book.step(evt)
 				}
 			}
-			placeRollEntries(t.strategyState(), t.orderManager, exs.ID, evt.TimeMS, t.Logger())
+			placeRollEntries(t.strategyState(), t.orderManager, exs.ID, t.Logger())
 		}
 		t.expiryGuard(mevt)
 		t.recordAccountSeriesObserved(mevt.Sid, mevt)

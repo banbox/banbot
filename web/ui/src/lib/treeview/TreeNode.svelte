@@ -1,30 +1,32 @@
 <script lang="ts">
 	import type { Node, Tree, MenuItem, MenuClickEvent } from './types';
-  import Self from './TreeNode.svelte';
-  import Icon from '$lib/Icon.svelte';
+	import Self from './TreeNode.svelte';
+	import Icon from '$lib/Icon.svelte';
 
-  let {tree, node, click,
-    collapseControlled = false, 
-    treeNodeClass = '', 
-    childrenContainerClass = '', 
-    childPaddingLeft = '1rem',
+	let {
+		tree,
+		node,
+		click,
+		collapseControlled = false,
+		treeNodeClass = '',
+		childrenContainerClass = '',
 		active = '',
 		activeMenuId = '',
-    onMenu,
-    onMenuClick
+		onMenu,
+		onMenuClick
 	}: {
-    tree: Tree, 
-    node: Node,
-    collapseControlled?: boolean,
-    treeNodeClass?: string,
-    childrenContainerClass?: string,
-    childPaddingLeft?: string,
-		active?: string,
-		activeMenuId?: string,
-    click: (event: {node: Node, collapsed: boolean}) => void,
-    onMenu?: (node: Node) => MenuItem[],
-    onMenuClick?: (event: MenuClickEvent) => void,
-  } = $props();
+		tree: Tree;
+		node: Node;
+		collapseControlled?: boolean;
+		treeNodeClass?: string;
+		childrenContainerClass?: string;
+		childPaddingLeft?: string;
+		active?: string;
+		activeMenuId?: string;
+		click: (event: { node: Node; collapsed: boolean }) => void;
+		onMenu?: (node: Node) => MenuItem[];
+		onMenuClick?: (event: MenuClickEvent) => void;
+	} = $props();
 
 	let collapsed = $state(!node || !!node.collapsed);
 
@@ -37,20 +39,22 @@
 		if (collapseControlled) {
 			setTimeout(() => {
 				collapsed = !!node.collapsed;
-			})
+			});
 		}
 	});
 
-	const nodeClz = $derived(`tree-view_node ${node.type} ${
-		collapsed ? 'tree-view_node-collapsed' : ''
-	} ${treeNodeClass} ${node.disabled ? 'disabled' : ''}`);
+	const nodeClz = $derived(
+		`tree-view_node ${node.type} ${
+			collapsed ? 'tree-view_node-collapsed' : ''
+		} ${treeNodeClass} ${node.disabled ? 'disabled' : ''}`
+	);
 
 	const arrowClz = $derived(`tree-view_arrow ${collapsed ? 'tree-view_arrow-collapsed' : ''}`);
 
 	$effect(() => {
-		if (active && active !== node.id || activeMenuId && activeMenuId !== node.id) {
+		if ((active && active !== node.id) || (activeMenuId && activeMenuId !== node.id)) {
 			setTimeout(() => {
-				if(showMenu) {
+				if (showMenu) {
 					showMenu = false;
 				}
 			}, 0);
@@ -59,7 +63,7 @@
 
 	function handleClick(event: MouseEvent) {
 		event.stopPropagation();
-		
+
 		if (isNodeDisabled(node, tree)) return;
 		if (node.type === 'container' && !collapseControlled) {
 			collapsed = !collapsed;
@@ -80,9 +84,9 @@
 	function handleContextMenu(event: MouseEvent) {
 		event.preventDefault();
 		event.stopPropagation();
-		
+
 		if (isNodeDisabled(node, tree) || !onMenu) return;
-		
+
 		menuItems = onMenu(node);
 		if (menuItems.length) {
 			menuX = event.clientX;
@@ -113,9 +117,9 @@
 				<Icon name="chevron-down" class="h-4 w-4" />
 			{:else if node.type === 'leaf'}
 				{#if node.name.endsWith('.go')}
-				<img src="/img/gopher_38.png" class="h-4 w-4" alt="" />
+					<img src="/img/gopher_38.png" class="h-4 w-4" alt="" />
 				{:else}
-				<Icon name="document" class="h-4 w-4" />
+					<Icon name="document" class="h-4 w-4" />
 				{/if}
 			{/if}
 		</div>
@@ -126,9 +130,16 @@
 			{#each node.children as childId (childId)}
 				{#if tree[childId]}
 					<li>
-						<Self {tree} {active} {activeMenuId} node={tree[childId]} {treeNodeClass} {childrenContainerClass} {click}
-							onMenu={onMenu}
-							onMenuClick={onMenuClick}
+						<Self
+							{tree}
+							{active}
+							{activeMenuId}
+							node={tree[childId]}
+							{treeNodeClass}
+							{childrenContainerClass}
+							{click}
+							{onMenu}
+							{onMenuClick}
 						/>
 					</li>
 				{/if}
@@ -138,13 +149,12 @@
 </div>
 
 {#if showMenu}
-	<div 
-		class="context-menu" role="menu" 
-		style="left: {menuX}px; top: {menuY}px"
-	>
-		{#each menuItems as item}
-			<div 
-				class="menu-item" role="menuitem" tabindex="-1"
+	<div class="context-menu" role="menu" style="left: {menuX}px; top: {menuY}px">
+		{#each menuItems as item, _i (_i)}
+			<div
+				class="menu-item"
+				role="menuitem"
+				tabindex="-1"
 				onclick={(e) => handleMenuClick(e, item.key)}
 			>
 				{#if item.icon}
@@ -201,7 +211,7 @@
 		position: relative;
 		white-space: nowrap;
 		margin-inline-start: 1rem;
-    padding-inline-start: .5rem;
+		padding-inline-start: 0.5rem;
 	}
 
 	:where(.tree-view_node ul):before {
@@ -211,7 +221,7 @@
 		top: 0;
 		width: 1px;
 		background-color: var(--color-base-300);
-		content: "";
+		content: '';
 	}
 
 	.context-menu {
@@ -225,7 +235,7 @@
 		z-index: 1000;
 	}
 
-	:global(:root[data-theme="dark"]) .context-menu {
+	:global(:root[data-theme='dark']) .context-menu {
 		background: var(--color-base-200);
 	}
 

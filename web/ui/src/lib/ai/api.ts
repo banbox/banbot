@@ -7,9 +7,8 @@ export function aiApi(live: boolean) {
 	return {
 		createCode: (form: CodeForm): Promise<ApiResult> =>
 			(live ? postAccApi : postApi)(paths.code, codeBody(live, form)),
-		tokens: (): Promise<ApiResult> => ((live ? getAccApi : getApi)(paths.tokens)),
-		revoke: (id: string): Promise<ApiResult> =>
-			(live ? postAccApi : postApi)(paths.revoke, { id }),
+		tokens: (): Promise<ApiResult> => (live ? getAccApi : getApi)(paths.tokens),
+		revoke: (id: string): Promise<ApiResult> => (live ? postAccApi : postApi)(paths.revoke, { id }),
 		/** 实盘端：真实账户开关与熔断状态；读取失败时页面不作判断。 */
 		approvals: (): Promise<ApiResult> => getAccApi('/approvals'),
 		killSwitch: (): Promise<ApiResult> => getAccApi('/kill_switch')

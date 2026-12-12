@@ -1,34 +1,37 @@
 # Options and Bonds
 
-banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: dry_run`) do not support options**: the account refuses them per instrument; coupon payments and redemption of bonds are also outside what the live account ledger handles. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
+banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
 
 ## Support Matrix
 
 | Capability | Back-test | Live / real-time dry-run |
 | --- | --- | --- |
-| Buying options (single leg) | Supported: the premium is paid in full, no margin | Refused (per instrument) |
-| Writing options (single-leg short) | Supported: needs a margin model and the underlying price | Refused (per instrument) |
-| Cash settlement of options at expiry | Supported | Refused |
-| Physically delivered options | Auto-closed at expiry or exercised into the underlying (see below) | Refused |
+| Buying options (single leg) | Supported: the premium is paid in full, no margin | Supported |
+| Writing options (single-leg short) | Supported: needs a margin model and the underlying price | Supported: margin admission before the order; without a margin model it is refused with `no_margin_model` |
+| Cash settlement of options at expiry | Supported | Supported (scheduled locally, or taken from the venue's report) |
+| Physically delivered options | Auto-closed at expiry or exercised into the underlying (see below) | Local expiry events support auto-close and exercise; a delivery at expiry that the venue carried out is proven from its snapshot (underlying position change plus the strike in cash), so set `exercise_policy: exercise` live; early exercise or assignment is not explained from a snapshot and reconciliation freezes with a typed error |
 | Multi-leg orders, portfolio margin | Not supported | Not supported |
 | Inverse (coin-margined) options | Not supported | Not supported |
-| Buying and selling bonds (clean price + accrued interest) | Supported; needs stored bond terms | Registered as a fully paid instrument, depending on whether the trading venue lists it |
-| Bond coupons and redemption | Supported | Not handled by the account ledger |
+| Buying and selling bonds (clean price + accrued interest) | Supported; needs stored bond terms | Supported: the trade cash includes accrued interest (counted to the T+N settlement date, which needs a trading calendar); with `quote_mode: dirty` the cost is net of the accrued |
+| Bond coupons and redemption | Supported | Supported: declared at the record date, paid at the pay date, redeemed at par at maturity |
 | Short selling bonds | Depends on the rule profile (not allowed by `bond`) | Same |
 
-### How Live Trading Refuses Options
+### Options and Bonds Live
 
-A live (`env: prod`) account registers its instruments one by one at start-up. An option is refused by the account; the other instruments are not affected (a `env: dry_run` paper account fills orders in the ledger itself and accepts single-leg options; option expiry and exercise events on a `Store` account stay typed-unsupported):
+- **Attribution**: when several strategies hold one contract, each event is split over the holding lots by quantity, each side rounded once, the leftover money units go to the largest remainders, and what cannot be explained goes to the unassigned balance. Closing events (expiry close, redemption, exercise) are exact per lot. A coupon is declared to the record-date holders and paid to them at the pay date.
+- **Venue fact wins**: when the venue settles by itself, the account books the event before reconciling, under the same deterministic event id as the local schedule, with the amount the venue's snapshot proves; the scheduled local event arriving later is recognised as done and never double counted, and a local event that came first makes the venue's report need no explanation. Explained: a coupon the venue paid (a payment date after the last rolled day that is not booked yet, matching positions x coupon per unit exactly), a bond redemption (with its final coupon), the expiry of a cash-settled option (worthless, or an intrinsic value the cash restores to a whole tick), the expiry of a physically delivered option (worthless, or the underlying position change matching the strike in cash; the venue reports no fixing, so the underlying's last quote stands in for it, else one tick in the money). Not explained (the account freezes at reconciliation with a typed cash/position mismatch): early exercise or assignment, a merely reduced quantity, several options netting into one amount, any cash the above does not match.
+- **Restart**: event ids are deterministic and booking is idempotent; after a restart unpaid coupon receivables are scheduled again by pay date, and expiries or coupons that fell in the downtime are reconciled by the rules above.
+- **Underlying**: an option's underlying is resolved from the venue market's `underlying` on the same venue; when the venue does not list it the option is refused with a typed error.
+- **Not verified against a real broker**: the margin formula, fees and accrual conventions are verified on a fixture venue only.
 
-- The start-up log shows the warning `instrument is not traded by this account: its orders are refused` with the reason.
-- The reason is the typed error `*execution.UnsupportedError` (`errors.Is(err, execution.ErrUnsupported)` is true) with the text `execution: live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled) is not supported (<instrument>)`.
-- When a strategy places an order on that instrument, the request is refused with error code `errs.CodeNotSupport` and the log line `order refused: the instrument is not traded by this account`; nothing is sent to the venue, and the account keeps trading its other instruments.
+Live still refuses multi-leg orders, portfolio margin and inverse options, and the cases below (typed `*execution.UnsupportedError` or an explicit error):
 
 Also refused per instrument:
 
 | Case | Error text |
 | --- | --- |
-| A physically delivered contract | `physical delivery of a contract (the ledger settles contracts in cash)` |
+| An option whose underlying cannot be resolved | `option without a resolved underlying instrument` |
+| A T+N bond without a trading calendar | `the trading calendar of a bond settling on T+N is unknown` (`ErrCalendarUnknown`) |
 | An instrument settled in another currency than the account | `instrument settled in X on an account whose settlement currency is Y` |
 | An instrument whose market has no trading venue (`broker`) | `market <label> has no broker: <symbol> can only be researched and backtested` |
 

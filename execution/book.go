@@ -32,6 +32,9 @@ type Book struct {
 	vals   map[string]*positionValue // Value's per-instrument results, see positionValue
 	// valuedAtMS is the time Value accrues bond interest to (SetValuationTime).
 	valuedAtMS int64
+	// track and agg are the incremental valuation (TrackMarks); agg is nil until the first Value builds it.
+	track bool
+	agg   *valAgg
 
 	backend bookBackend
 	sink    func(BookEntry)
@@ -113,6 +116,7 @@ func (b *Book) Register(instruments ...Instrument) error {
 		bi := &bookInst{Instrument: inst.Clone(), stepF: inst.QuantityStep.InexactFloat64(), usesOffset: inst.UsesOffsets(),
 			lockDays: inst.SellLockDays(), settle: inst.settlement(), coverKnown: inst.Rules == nil || inst.Rules.CoverKnown()}
 		b.insts[inst.ID] = bi
+		b.touchValue(inst.ID)
 		if _, ok := b.scales[inst.SettlementCurrency]; !ok {
 			b.scales[inst.SettlementCurrency] = inst.MoneyScale
 		}
@@ -419,6 +423,7 @@ func (b *Book) rollback() {
 }
 
 func (b *Book) clearUndo() {
+	b.touchUndone()
 	b.undo.pos, b.undo.cash, b.undo.order, b.undo.recv = b.undo.pos[:0], b.undo.cash[:0], b.undo.order[:0], b.undo.recv[:0]
 	b.undo.days, b.undo.hasDs = nil, false
 }

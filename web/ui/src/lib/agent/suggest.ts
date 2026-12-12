@@ -2,9 +2,23 @@
 // Pure: returns message keys (suffixes of sg_*) so tests need no i18n runtime.
 
 export type PageKind =
-	| 'backtest_new' | 'backtest_item' | 'backtest' | 'data' | 'optimize' | 'trade' | 'script' | 'tasks' | 'kline'
-	| 'strategy' | 'research'
-	| 'live_order' | 'live_approvals' | 'live_script' | 'live_kline' | 'live_risk' | 'live';
+	| 'backtest_new'
+	| 'backtest_item'
+	| 'backtest'
+	| 'data'
+	| 'optimize'
+	| 'trade'
+	| 'script'
+	| 'tasks'
+	| 'kline'
+	| 'strategy'
+	| 'research'
+	| 'live_order'
+	| 'live_approvals'
+	| 'live_script'
+	| 'live_kline'
+	| 'live_risk'
+	| 'live';
 
 /** Path without a locale prefix, query or trailing slash. */
 export function cleanPath(page: string | undefined): string {

@@ -12,23 +12,23 @@
  * limitations under the License.
  */
 
-import type { OverlayTemplate } from 'klinecharts'
+import type { OverlayTemplate } from 'klinecharts';
 
 const triangle: OverlayTemplate = {
-  name: 'triangle',
-  totalStep: 4,
-  needDefaultPointFigure: true,
-  needDefaultXAxisFigure: true,
-  needDefaultYAxisFigure: true,
-  createPointFigures: ({ coordinates }) => {
-    return [
-      {
-        type: 'polygon',
-        attrs: { coordinates },
-        styles: { style: 'stroke_fill' }
-      }
-    ]
-  }
-}
+	name: 'triangle',
+	totalStep: 4,
+	needDefaultPointFigure: true,
+	needDefaultXAxisFigure: true,
+	needDefaultYAxisFigure: true,
+	createPointFigures: ({ coordinates }) => {
+		return [
+			{
+				type: 'polygon',
+				attrs: { coordinates },
+				styles: { style: 'stroke_fill' }
+			}
+		];
+	}
+};
 
-export default triangle
+export default triangle;

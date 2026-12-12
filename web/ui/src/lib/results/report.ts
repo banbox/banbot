@@ -7,7 +7,11 @@ function object(value: unknown): value is Record<string, unknown> {
 export function factorTargets(decision: unknown): { sid: string; basis: string; value: unknown }[] {
 	if (!object(decision)) return [];
 	if (object(decision.Targets)) {
-		return Object.entries(decision.Targets).map(([sid, value]) => ({ sid, basis: 'weight', value }));
+		return Object.entries(decision.Targets).map(([sid, value]) => ({
+			sid,
+			basis: 'weight',
+			value
+		}));
 	}
 	const portfolio = decision.Portfolio;
 	if (!object(portfolio) || !object(portfolio.allocations)) return [];
@@ -169,7 +173,11 @@ export function legacyMetric(
 	return (digits === undefined ? String(value) : value.toFixed(digits)) + suffix;
 }
 
-export function riskMetric(value: number | null | undefined, suffix = '', unavailable = false): string {
+export function riskMetric(
+	value: number | null | undefined,
+	suffix = '',
+	unavailable = false
+): string {
 	if (unavailable || value == null || !Number.isFinite(value)) return '--';
 	return value.toFixed(2) + suffix;
 }

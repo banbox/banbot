@@ -28,7 +28,8 @@ const opaqueID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Returns the in-app path for a route name, or undefined when it is not allowed. */
 export function resolveUIRoute(route: unknown, id: unknown, live: boolean): string | undefined {
-	if (typeof route !== 'string' || !Object.hasOwn(live ? LIVE_ROUTES : RESEARCH_ROUTES, route)) return undefined;
+	if (typeof route !== 'string' || !Object.hasOwn(live ? LIVE_ROUTES : RESEARCH_ROUTES, route))
+		return undefined;
 	if (id !== undefined && id !== null && typeof id !== 'string') return undefined;
 	const text = id ?? '';
 	if (live) {

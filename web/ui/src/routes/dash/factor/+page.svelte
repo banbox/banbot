@@ -35,7 +35,9 @@
 				loading = false;
 			}
 		);
-		return () => { active = false; };
+		return () => {
+			active = false;
+		};
 	});
 </script>
 
@@ -44,7 +46,9 @@
 		{#snippet meta()}
 			{#if factor?.enabled}
 				<span class="text-[0.8125rem] bb-muted">
-					{m.factor_rebalance()}: {factor.rebalance_ms ? fmtDateStr(factor.rebalance_ms, undefined, $displayTimezone) : '-'}
+					{m.factor_rebalance()}: {factor.rebalance_ms
+						? fmtDateStr(factor.rebalance_ms, undefined, $displayTimezone)
+						: '-'}
 				</span>
 			{/if}
 		{/snippet}
@@ -62,12 +66,15 @@
 
 	{#if loading}
 		<p class="flex items-center gap-2 text-sm bb-muted" role="status">
-			<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.factor_loading()}
+			<span class="loading loading-spinner loading-xs" aria-hidden="true"
+			></span>{m.factor_loading()}
 		</p>
 	{:else if error}
 		<Panel>
 			<EmptyState tone="error" icon="alert" title={error}>
-				<button class="btn btn-sm" disabled={!account} onclick={() => refresh++}>{m.refresh()}</button>
+				<button class="btn btn-sm" disabled={!account} onclick={() => refresh++}
+					>{m.refresh()}</button
+				>
 			</EmptyState>
 		</Panel>
 	{:else if !factor?.enabled}
@@ -95,23 +102,41 @@
 		<Panel title={m.factor_pair_state()} flush>
 			{#each factor.pair_states ?? [] as strategy (strategy.strategy)}
 				<section class="bb-strategy">
-					<h3 class="px-4 py-2 text-[0.8125rem] font-semibold wrap-anywhere">{strategy.strategy}</h3>
+					<h3 class="px-4 py-2 text-[0.8125rem] font-semibold wrap-anywhere">
+						{strategy.strategy}
+					</h3>
 					{#if !strategy.available}
 						<p class="px-4 pb-3 text-[0.8125rem] bb-muted">{m.factor_pair_unavailable()}</p>
 					{:else if strategy.pairs?.length}
 						<div class="bb-scroll-x overflow-x-auto">
 							<table class="table table-sm">
-								<thead><tr><th>{m.factor_pair_members()}</th><th>{m.factor_model_position()}</th><th>{m.status()}</th></tr></thead>
+								<thead
+									><tr
+										><th>{m.factor_pair_members()}</th><th>{m.factor_model_position()}</th><th
+											>{m.status()}</th
+										></tr
+									></thead
+								>
 								<tbody>
 									{#each strategy.pairs as pair (JSON.stringify([pair.kind, pair.id]))}
 										<tr>
 											<td class="font-medium">{pair.symbols.join(' · ')}</td>
-											<td>{pair.position > 0 ? m.factor_pair_long() : pair.position < 0 ? m.factor_pair_short() : m.factor_pair_flat()}</td>
+											<td
+												>{pair.position > 0
+													? m.factor_pair_long()
+													: pair.position < 0
+														? m.factor_pair_short()
+														: m.factor_pair_flat()}</td
+											>
 											<td>
 												{#if pair.unavailable_leg}
-													<span class="badge badge-soft badge-sm badge-error">{m.factor_pair_missing_leg({symbol: pair.unavailable_leg})}</span>
+													<span class="badge badge-soft badge-sm badge-error"
+														>{m.factor_pair_missing_leg({ symbol: pair.unavailable_leg })}</span
+													>
 												{:else if pair.exit_only}
-													<span class="badge badge-soft badge-sm badge-warning">{m.factor_pair_exit_only()}</span>
+													<span class="badge badge-soft badge-sm badge-warning"
+														>{m.factor_pair_exit_only()}</span
+													>
 												{:else}<span class="bb-subtle">-</span>{/if}
 											</td>
 										</tr>
@@ -131,5 +156,7 @@
 </div>
 
 <style>
-	.bb-strategy + .bb-strategy { border-top: 1px solid var(--color-base-300); }
+	.bb-strategy + .bb-strategy {
+		border-top: 1px solid var(--color-base-300);
+	}
 </style>

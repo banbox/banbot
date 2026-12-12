@@ -37,9 +37,13 @@ func (e *WorkingStateError) Is(target error) bool { return target == ErrWorkingS
 //   - MarkToMarket: the variation is realised per strategy lot, whose basis moves to the settlement price.
 //   - Funding: delegates to ApplyFunding (Rate × notional at Price per lot; Amount, when given, is the
 //     venue's authoritative total and the difference goes to the unassigned balance).
-//   - Swap, Coupon: (a coupon is booked at its pay date; a declared receivable, CouponPay, Redeem, ExpiryClose
-//     and Exercise are *UnsupportedError on a store account) cash is attributed to the lots holding the instrument, pro rata by quantity within each
-//     side with a deterministic remainder; what the lots do not explain goes to the unassigned balance.
+//   - Swap: cash is attributed to the lots holding the instrument, pro rata by quantity within each side with
+//     a deterministic remainder; what the lots do not explain goes to the unassigned balance.
+//   - Coupon, CouponPay: a coupon booked at its pay date is attributed like Swap; one declared at its record
+//     date (PayAtMS later) records each holder's share and accrued interest, and CouponPay pays them
+//     (store_optbond.go).
+//   - Redeem, ExpiryClose, Exercise: closing events, exact per lot; Exercise delivers the underlying at the
+//     strike to the strategies' delivery lots and returns ErrExerciseNotPossible when it cannot.
 //   - Dividend: the same attribution is recorded as each strategy's receivable at the ex-date; DividendPay
 //     pays those shares, whatever the lots did in between.
 //   - Split, Rights: every lot of the instrument is restated (see restateSplit, restateRights). Refused with
@@ -56,11 +60,7 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		return false, errors.New("execution: ledger event needs an identity and a non-negative time")
 	}
 	switch ev.Kind {
-	case EventCoupon:
-		if ev.PayAtMS > ev.AtMS {
-			// a coupon declared at a record date and paid later is a receivable the strategy lots do not track
-			return false, unsupported("a coupon with a record date before its pay date on a store account (book it at the pay date)", ev.Instrument)
-		}
+	case EventCoupon, EventCouponPay, EventRedeem, EventExpiryClose, EventExercise:
 	case EventRollDay, EventMarkToMarket, EventSwap, EventDividend, EventDividendPay, EventVenuePosition, EventConvert, EventSplit, EventRights:
 	case EventExpiry, EventDelist:
 		return s.applyTerminalEvent(ctx, ev)
@@ -89,13 +89,13 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 			}
 			inst = known
 		}
-		restates := ev.Kind == EventSplit || ev.Kind == EventRights
+		restates := ev.Kind == EventSplit || ev.Kind == EventRights || ev.Kind == EventRedeem || ev.Kind == EventExpiryClose || ev.Kind == EventExercise
 		if restates {
 			// Retiring unsent orders records its own events, so it precedes this one. A replay skips it.
 			var kind, old string
 			err := tx.QueryRow(opReadEvent, s.accountID, ev.ID).Scan(&kind, &old)
 			if errors.Is(err, sql.ErrNoRows) {
-				err = s.clearWorkingOrders(ctx, tx, inst)
+				err = s.clearWorkingOrders(ctx, tx, inst, ev.Kind == EventSplit || ev.Kind == EventRights)
 			}
 			if err != nil {
 				return err
@@ -112,6 +112,17 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		if ev.Instrument != "" {
 			if _, _, err := s.txBookFor(tx, inst); err != nil {
 				return err
+			}
+			if ev.Kind == EventExercise && inst.IsOption() && inst.Option != nil {
+				// the exercise delivers the underlying: it is registered in the Book when the account knows it
+				s.boundMu.RLock()
+				under, known := s.bound[inst.Option.UnderlyingID]
+				s.boundMu.RUnlock()
+				if known {
+					if _, _, err := s.txBookFor(tx, under); err != nil {
+						return err
+					}
+				}
 			}
 			if ev.Kind != EventVenuePosition {
 				if before, err = b.peekPosition(inst.ID); err != nil {
@@ -130,7 +141,7 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		}
 		b.commit()
 		var declared *Receivable
-		if ev.Kind == EventDividend {
+		if ev.Kind == EventDividend || ev.Kind == EventCoupon {
 			if r := b.recv[ev.ID]; r != nil {
 				copy := *r
 				declared = &copy
@@ -142,8 +153,16 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev BookEvent) (bool, error) 
 		switch ev.Kind {
 		case EventMarkToMarket:
 			err = s.markLots(tx, ev, inst, holders, res.Cash[inst.SettlementCurrency])
-		case EventSwap, EventCoupon:
+		case EventSwap:
 			err = s.attributeIncome(tx, ev, inst, holders, res)
+		case EventCoupon:
+			err = s.attributeCoupon(tx, ev, inst, holders, declared, res)
+		case EventCouponPay:
+			err = s.payCoupon(tx, ev, res)
+		case EventRedeem, EventExpiryClose:
+			err = s.closeLots(tx, ev, inst, holders, res)
+		case EventExercise:
+			err = s.exerciseLots(tx, ev, inst, holders, res)
 		case EventDividend:
 			err = s.declareDividend(tx, ev, inst, holders, declared)
 		case EventDividendPay:
@@ -515,6 +534,8 @@ type receivableShare struct {
 	Strategy StrategyID   `json:",omitempty"`
 	Lot      VirtualLotID `json:",omitempty"`
 	Amount   dnum.Dec
+	// Accrued is the interest bought with the lot's bonds that a coupon repays (not income).
+	Accrued dnum.Dec `json:",omitzero"`
 }
 
 // receivableShares is the attribution of a declared, unpaid amount (rcvattr/<event>).
@@ -788,8 +809,11 @@ func (s *Store) restateActual(tx *storeTxn, ev BookEvent, inst Instrument, after
 
 // clearWorkingOrders retires the instrument's orders that never reached the venue and refuses the event
 // while anything else is working: a sent order that is not final, or a pending-book lot with a live entry,
-// exit or native protection.
-func (s *Store) clearWorkingOrders(ctx context.Context, tx *storeTxn, inst Instrument) error {
+// exit or native protection. A split or rights issue restates the pending book, so its live lots block it
+// (restated); a closing event (redemption, expiry close, exercise) ends the instrument's life and only waits
+// for sent orders: a pending-book entry that is not final yet has nothing left to trade, the settled instrument
+// refuses it (rejectBookClosed).
+func (s *Store) clearWorkingOrders(ctx context.Context, tx *storeTxn, inst Instrument, restated bool) error {
 	rows, err := tx.Query(opListActiveOrders, s.accountID)
 	if err != nil {
 		return err
@@ -830,7 +854,7 @@ func (s *Store) clearWorkingOrders(ctx context.Context, tx *storeTxn, inst Instr
 		return err
 	}
 	for _, d := range definitions {
-		if d.Instrument.ID == inst.ID && pendingWorking(d.Order) {
+		if restated && d.Instrument.ID == inst.ID && pendingWorking(d.Order) {
 			blocked.Pending = append(blocked.Pending, string(d.Order.Strategy)+"/"+string(d.Order.Lot))
 		}
 	}

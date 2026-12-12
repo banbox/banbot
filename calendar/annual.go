@@ -67,3 +67,66 @@ func UnionTradingDay(date int32, cals ...*Calendar) bool {
 	}
 	return false
 }
+
+// wallClockYearMS is the Julian year: the periods-per-year basis of a series that runs around the clock.
+const wallClockYearMS = 365.25 * 86400000
+
+// PeriodsPerYear is the number of bars of intervalMS the instruments of cals produce in a year, the
+// annualisation factor of a bar-return series. A nil calendar and FullDay run around the clock, so a union
+// containing one (or no calendar) is the wall-clock count 365.25 days / interval. Otherwise, an interval of whole
+// days below a week counts the trading days of the union (DaysPerYear) at that many days per bar, a longer
+// interval is calendar-time (weeks and months are natural periods), and an intraday interval counts the bars
+// the most active calendar forms over the AnnualWindowDays dates before endMS (ExpectedBars). ok is false when
+// a calendar does not cover the window; the wall-clock figure is then returned.
+func PeriodsPerYear(endMS, intervalMS int64, cals ...*Calendar) (periods float64, ok bool) {
+	if intervalMS <= 0 {
+		return 0, false
+	}
+	wall := wallClockYearMS / float64(intervalMS)
+	if len(cals) == 0 {
+		return wall, true
+	}
+	for _, c := range cals {
+		if c == nil || c.Is24x7() {
+			return wall, true
+		}
+	}
+	const dayMS = 86400000
+	switch {
+	case intervalMS%dayMS == 0 && intervalMS < 7*dayMS:
+		days, covered := DaysPerYear(endMS, cals...)
+		if !covered {
+			return wall, false
+		}
+		return days * dayMS / float64(intervalMS), true
+	case intervalMS >= dayMS:
+		return wall, true
+	}
+	if intervalMS%1000 != 0 {
+		return wall, false
+	}
+	// intraday: trading days per year of the union times the bars of a trading day of the most active
+	// calendar, measured on the part of the window the calendar covers
+	days, covered := DaysPerYear(endMS, cals...)
+	if !covered {
+		return wall, false
+	}
+	end := time.UnixMilli(endMS).UTC()
+	end = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+	winStart, winEnd := end.AddDate(0, 0, -AnnualWindowDays).UnixMilli(), end.UnixMilli()
+	perDay := 0.0
+	for _, c := range cals {
+		rs, re := c.Range()
+		from, to := max(winStart, rs), min(winEnd, re)
+		bars, ok1 := c.ExpectedBars(int(intervalMS/1000), from, to)
+		tradingDays, ok2 := c.ExpectedBars(86400, from, to)
+		if !ok1 || !ok2 || tradingDays <= 0 {
+			continue
+		}
+		perDay = max(perDay, float64(bars)/float64(tradingDays))
+	}
+	if perDay <= 0 {
+		return wall, false
+	}
+	return days * perDay, true
+}

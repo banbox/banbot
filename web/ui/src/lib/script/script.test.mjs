@@ -2,8 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { diffLines, changedLines, collapseDiff } from './diff.ts';
 import {
-	slotKey, capTags, canTrade, scriptState, hasNewerVersion, sortVersions, latestRuns, runBrief, relativeTime,
-	explainDecision, reasonKey, hintKey, errorView, failureKey, pendingFor, rollbackNote, reasonKeyOfCode, hintKeyOfCode
+	slotKey,
+	capTags,
+	canTrade,
+	scriptState,
+	hasNewerVersion,
+	sortVersions,
+	latestRuns,
+	runBrief,
+	relativeTime,
+	explainDecision,
+	reasonKey,
+	hintKey,
+	errorView,
+	failureKey,
+	pendingFor,
+	rollbackNote,
+	reasonKeyOfCode,
+	hintKeyOfCode
 } from './present.ts';
 
 test('slots map to known keys and unknown slots stay visible as other', () => {
@@ -15,10 +31,19 @@ test('slots map to known keys and unknown slots stay visible as other', () => {
 
 test('capability tags put trade and net first and flag them', () => {
 	const tags = capTags(['kv', 'data.read', 'trade', 'notify', 'trade', 'net']);
-	assert.deepEqual(tags.map((t) => t.cap), ['trade', 'net', 'notify', 'data.read', 'kv']);
-	assert.deepEqual(tags.filter((t) => t.warn).map((t) => t.cap), ['trade', 'net']);
+	assert.deepEqual(
+		tags.map((t) => t.cap),
+		['trade', 'net', 'notify', 'data.read', 'kv']
+	);
+	assert.deepEqual(
+		tags.filter((t) => t.warn).map((t) => t.cap),
+		['trade', 'net']
+	);
 	assert.deepEqual(capTags(undefined), []);
-	assert.deepEqual(capTags(['zzz', 'ui']).map((t) => t.cap), ['ui', 'zzz']);
+	assert.deepEqual(
+		capTags(['zzz', 'ui']).map((t) => t.cap),
+		['ui', 'zzz']
+	);
 	assert.equal(canTrade(['query', 'trade']), true);
 	assert.equal(canTrade(['query']), false);
 });
@@ -27,8 +52,19 @@ test('script state prefers a failing last run, then rollback, then on/off', () =
 	const base = { name: 'a', version: 3 };
 	assert.equal(scriptState({ ...base }), 'inactive');
 	assert.equal(scriptState({ ...base, active: { version: 3 } }), 'active');
-	assert.equal(scriptState({ ...base, active: { version: 2 }, auto_rolled_back: true }), 'rolled_back');
-	assert.equal(scriptState({ ...base, active: { version: 3 }, auto_rolled_back: true, last_run: { ok: false } }), 'error');
+	assert.equal(
+		scriptState({ ...base, active: { version: 2 }, auto_rolled_back: true }),
+		'rolled_back'
+	);
+	assert.equal(
+		scriptState({
+			...base,
+			active: { version: 3 },
+			auto_rolled_back: true,
+			last_run: { ok: false }
+		}),
+		'error'
+	);
 	assert.equal(scriptState({ ...base, active: { version: 3 }, last_run: { ok: true } }), 'active');
 	assert.equal(hasNewerVersion({ ...base, active: { version: 2 } }), true);
 	assert.equal(hasNewerVersion({ ...base, active: { version: 3 } }), false);
@@ -36,14 +72,25 @@ test('script state prefers a failing last run, then rollback, then on/off', () =
 });
 
 test('versions are ordered oldest first whatever the server sends', () => {
-	assert.deepEqual(sortVersions([{ version: 3 }, { version: 1 }, { version: 2 }]).map((v) => v.version), [1, 2, 3]);
+	assert.deepEqual(
+		sortVersions([{ version: 3 }, { version: 1 }, { version: 2 }]).map((v) => v.version),
+		[1, 2, 3]
+	);
 });
 
 test('run summaries pick the newest run per script and compact the text', () => {
-	const map = latestRuns([{ name: 'a', time_ms: 5, ok: true }, { name: 'a', time_ms: 9, ok: false }, { name: 'b', time_ms: 1 }, { time_ms: 99 }]);
+	const map = latestRuns([
+		{ name: 'a', time_ms: 5, ok: true },
+		{ name: 'a', time_ms: 9, ok: false },
+		{ name: 'b', time_ms: 1 },
+		{ time_ms: 99 }
+	]);
 	assert.equal(map.get('a').time_ms, 9);
 	assert.equal(map.size, 2);
-	assert.equal(runBrief({ ok: false, error_kind: 'runtime', error: 'x is\nnot defined' }), 'runtime: x is not defined');
+	assert.equal(
+		runBrief({ ok: false, error_kind: 'runtime', error: 'x is\nnot defined' }),
+		'runtime: x is not defined'
+	);
 	assert.equal(runBrief({ ok: true, output: '{"rows": [1,\n2]}' }), '{"rows": [1, 2]}');
 	assert.equal(runBrief({ ok: true, output: 'y'.repeat(100) }, 10).length, 10);
 	assert.equal(runBrief(null), '');
@@ -60,17 +107,31 @@ test('relative time picks the largest sensible unit', () => {
 test('confirm decisions become reasons, hints and a next step', () => {
 	assert.equal(explainDecision(undefined).state, 'free');
 	const live = explainDecision({
-		required: false, blocked: true,
+		required: false,
+		blocked: true,
 		blocked_why: '真实账户的脚本交易需要预授权规则：请在 dashboard 创建',
-		reasons: ['脚本含 trade 能力，需要确认'], preview_hints: ['脚本哈希', '能力清单']
+		reasons: ['脚本含 trade 能力，需要确认'],
+		preview_hints: ['脚本哈希', '能力清单']
 	});
 	assert.equal(live.state, 'blocked');
 	assert.equal(live.next, 'preauth');
-	assert.deepEqual(live.reasons.map((r) => r.key), ['trade']);
-	assert.deepEqual(live.hints.map((h) => h.key), ['hash', 'caps']);
-	const ok = explainDecision({ required: true, reasons: ['strategy 槽会影响订单，需要确认', '将替换正在生效的版本，请对比 diff 后确认', '??'] });
+	assert.deepEqual(
+		live.reasons.map((r) => r.key),
+		['trade']
+	);
+	assert.deepEqual(
+		live.hints.map((h) => h.key),
+		['hash', 'caps']
+	);
+	const ok = explainDecision({
+		required: true,
+		reasons: ['strategy 槽会影响订单，需要确认', '将替换正在生效的版本，请对比 diff 后确认', '??']
+	});
 	assert.equal(ok.state, 'confirm');
-	assert.deepEqual(ok.reasons.map((r) => r.key), ['strategy', 'replace', undefined]);
+	assert.deepEqual(
+		ok.reasons.map((r) => r.key),
+		['strategy', 'replace', undefined]
+	);
 	assert.equal(ok.reasons[2].raw, '??');
 	assert.equal(explainDecision({ blocked: true, blocked_why: 'other' }).next, undefined);
 	assert.equal(reasonKey('真实账户交易：已有预授权规则，仍需人工确认本次变更'), 'preauth_covered');
@@ -83,8 +144,18 @@ test('confirm decisions become reasons, hints and a next step', () => {
 });
 
 test('script errors keep the line and the how-to-fix hint', () => {
-	const view = errorView({ kind: 'runtime', message: ' boom ', line: 7, hint: ' use ctx.data.series ' });
-	assert.deepEqual(view, { kind: 'runtime', message: 'boom', line: 7, hint: 'use ctx.data.series' });
+	const view = errorView({
+		kind: 'runtime',
+		message: ' boom ',
+		line: 7,
+		hint: ' use ctx.data.series '
+	});
+	assert.deepEqual(view, {
+		kind: 'runtime',
+		message: 'boom',
+		line: 7,
+		hint: 'use ctx.data.series'
+	});
 	assert.equal(errorView({ kind: 'weird', message: 'm' }).kind, undefined);
 	assert.equal(errorView({ kind: 'syntax', line: 0 }).line, undefined);
 	assert.equal(errorView({ kind: 'syntax' }).hint, undefined);
@@ -108,7 +179,10 @@ test('pending approvals are matched per script and ignore rule proposals', () =>
 		{ id: '3', kind: 'preauth', status: 'pending', script: 'a' },
 		{ id: '4', kind: 'rollback', status: 'pending', script: 'b' }
 	];
-	assert.deepEqual(pendingFor(items, 'a').map((i) => i.id), ['1']);
+	assert.deepEqual(
+		pendingFor(items, 'a').map((i) => i.id),
+		['1']
+	);
 	assert.deepEqual(pendingFor(undefined, 'a'), []);
 });
 
@@ -133,39 +207,106 @@ test('confirm preview prefers stable codes and falls back to text', () => {
 		preview_hints: ['whatever', 'free hint'],
 		hint_codes: ['script_hash', 'some_future_hint']
 	});
-	assert.deepEqual(coded.reasons.map((r) => r.key), ['trade', undefined]);
+	assert.deepEqual(
+		coded.reasons.map((r) => r.key),
+		['trade', undefined]
+	);
 	assert.equal(coded.reasons[1].raw, 'unrecognised text');
-	assert.deepEqual(coded.hints.map((h) => h.key), ['hash', undefined]);
+	assert.deepEqual(
+		coded.hints.map((h) => h.key),
+		['hash', undefined]
+	);
 	// An unknown code keeps the keyword mapping of the text.
-	assert.equal(explainDecision({ required: true, reasons: ['它会替换正在生效的版本'], reason_codes: ['new_code'] }).reasons[0].key, 'replace');
+	assert.equal(
+		explainDecision({
+			required: true,
+			reasons: ['它会替换正在生效的版本'],
+			reason_codes: ['new_code']
+		}).reasons[0].key,
+		'replace'
+	);
 	// A shorter code list does not break the pairing.
-	assert.equal(explainDecision({ required: true, reasons: ['a', '它是 strategy 槽'], reason_codes: ['has_net_capability'] }).reasons[0].key, 'net');
+	assert.equal(
+		explainDecision({
+			required: true,
+			reasons: ['a', '它是 strategy 槽'],
+			reason_codes: ['has_net_capability']
+		}).reasons[0].key,
+		'net'
+	);
 	assert.equal(reasonKeyOfCode('replaces_active'), 'replace');
 	assert.equal(reasonKeyOfCode('nope'), undefined);
 	assert.equal(hintKeyOfCode('show_diff'), 'diff');
 });
 
 test('every documented reason and hint code has a key', () => {
-	for (const code of ['unknown_operation', 'run_effects_trade', 'strategy_affects_orders', 'has_trade_capability', 'filter_changes_live_symbols',
-		'replaces_active', 'has_net_capability', 'live_trade_preauthorized', 'dry_run_trade_needs_confirm']) assert.ok(reasonKeyOfCode(code), code);
-	for (const code of ['script_hash', 'capability_list', 'triggers', 'symbols_timeframes', 'signal_notify_audit', 'preauth_rule', 'account',
-		'carrier_max_cost', 'preauth_rule_id', 'show_diff']) assert.ok(hintKeyOfCode(code), code);
+	for (const code of [
+		'unknown_operation',
+		'run_effects_trade',
+		'strategy_affects_orders',
+		'has_trade_capability',
+		'filter_changes_live_symbols',
+		'replaces_active',
+		'has_net_capability',
+		'live_trade_preauthorized',
+		'dry_run_trade_needs_confirm'
+	])
+		assert.ok(reasonKeyOfCode(code), code);
+	for (const code of [
+		'script_hash',
+		'capability_list',
+		'triggers',
+		'symbols_timeframes',
+		'signal_notify_audit',
+		'preauth_rule',
+		'account',
+		'carrier_max_cost',
+		'preauth_rule_id',
+		'show_diff'
+	])
+		assert.ok(hintKeyOfCode(code), code);
 });
 
 test('blocked_code decides where a blocked activation continues', () => {
-	const blocked = explainDecision({ blocked: true, blocked_why: 'English explanation', blocked_code: 'live_trade_blocked' });
+	const blocked = explainDecision({
+		blocked: true,
+		blocked_why: 'English explanation',
+		blocked_code: 'live_trade_blocked'
+	});
 	assert.equal(blocked.state, 'blocked');
 	assert.equal(blocked.next, 'preauth');
-	assert.equal(explainDecision({ blocked: true, blocked_why: 'needs 预授权', blocked_code: 'other_code' }).next, undefined);
+	assert.equal(
+		explainDecision({ blocked: true, blocked_why: 'needs 预授权', blocked_code: 'other_code' })
+			.next,
+		undefined
+	);
 	assert.equal(explainDecision({ blocked: true, blocked_why: 'needs 预授权' }).next, 'preauth');
 });
 
 test('auto rollback note says which version failed, what runs now and when', () => {
 	const base = { name: 'a', version: 4 };
 	assert.equal(rollbackNote({ ...base, active: { version: 2 } }), undefined);
-	assert.deepEqual(rollbackNote({ ...base, active: { version: 2 }, auto_rolled_back: true, auto_rolled_back_from: 3, auto_rolled_back_at_ms: 99 }),
-		{ kind: 'to', from: 3, to: 2, atMs: 99 });
-	assert.deepEqual(rollbackNote({ ...base, active: null, auto_rolled_back: true, auto_rolled_back_from: 3 }),
-		{ kind: 'off', from: 3, atMs: undefined });
-	assert.equal(rollbackNote({ ...base, active: { version: 2 }, auto_rolled_back: true, auto_rolled_back_from: 0 }).from, undefined);
+	assert.deepEqual(
+		rollbackNote({
+			...base,
+			active: { version: 2 },
+			auto_rolled_back: true,
+			auto_rolled_back_from: 3,
+			auto_rolled_back_at_ms: 99
+		}),
+		{ kind: 'to', from: 3, to: 2, atMs: 99 }
+	);
+	assert.deepEqual(
+		rollbackNote({ ...base, active: null, auto_rolled_back: true, auto_rolled_back_from: 3 }),
+		{ kind: 'off', from: 3, atMs: undefined }
+	);
+	assert.equal(
+		rollbackNote({
+			...base,
+			active: { version: 2 },
+			auto_rolled_back: true,
+			auto_rolled_back_from: 0
+		}).from,
+		undefined
+	);
 });

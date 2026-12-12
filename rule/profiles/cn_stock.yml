@@ -6,27 +6,35 @@ default:
   tradability:
     sell_lock_days: 1 # T+1: shares bought today can be sold from the next trading day
     short_allowed: false # securities lending is a separate credit account
-    # Daily limit prices come from the data; the band of the board (10% / 20% / 30%) comes
-    # from the venue (Spec.LimitUpPct). The rule only says that a locked limit blocks fills.
+    # Daily limit prices come from the data; the band comes from the venue (Spec.LimitUpPct), because it
+    # depends on the board and on risk-warning status, which this file cannot match. Exchange rules
+    # (SSE Trading Rules 3.3.13 and 6.6, SZSE and BSE equivalents): main board 10%, ChiNext 20%, STAR 20%,
+    # BSE 30%; risk-warning (ST, *ST) main board 5% until 2026-07-05 and 10% from 2026-07-06 (revised
+    # trading rules), ChiNext/STAR risk-warning 20%, BSE 30%; no limit on the first 5 trading days of
+    # an IPO on the main board and STAR (SSE 3.3.13, 6.6; the ChiNext 5 days and the BSE first day are from
+    # secondary sources, SZSE/BSE texts not retrieved: UNVERIFIED). The rule only says that a locked limit
+    # blocks fills.
     price_limit: lock
     sessions:
       default: continuous
       open_auc: auction
       close_auc: auction
   sizing:
-    # Fallback for the main boards: buys are in multiples of 100 shares; a sale may include
-    # the odd remainder only when it sells the whole sellable balance. The values of an
-    # instrument's own board come from the venue (Spec.MinBuyQty / BuyQtyStep / OddLot):
-    # STAR Market minimum 200 then 1-share steps, Beijing Stock Exchange minimum 100 then
-    # 1-share steps.
+    # Main boards (SSE Trading Rules 3.3.8, 3.3.11): buys are in multiples of 100 shares; the odd
+    # remainder below 100 must be sold in one order; tick 0.01 CNY. The values of an instrument's own
+    # board come from the venue (Spec.MinBuyQty / BuyQtyStep / OddLot): STAR Market minimum 200 then
+    # 1-share steps with a remainder below 200 sold in one order (SSE rule 6.7), Beijing Stock Exchange
+    # minimum 100 then 1-share steps.
     lot: 100
     qty_step: 1
     odd_lot: close_all
     tick: 0.01
   fees:
-    # Broker default, not an exchange rule: 0.025% with a CNY 5 minimum per order, which
-    # is the common retail rate and includes the exchange handling fee (0.00341% since
-    # 2023-08-28) and the CSRC levy (0.002%). The legal cap is 0.3%.
+    # Broker default, not an exchange rule (commission is negotiated): 0.025% with a CNY 5 minimum per
+    # order, a common retail quote that includes the exchange handling fee (0.00341% per side since
+    # 2023-08-28, 0.00487% before; CSRC announcement of 2023-08-18) and the CSRC supervision levy (0.002%,
+    # UNVERIFIED against a primary source). The legal cap of 0.3% is UNVERIFIED. Override through
+    # markets.<label>.rules or venues.<id>.fees.
     - name: commission
       type: commission
       basis: notional
@@ -34,8 +42,8 @@ default:
       min: 5
       rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
       round: 2
-    # Securities transaction stamp duty, seller only since 2008-09-19: 0.1%, halved to
-    # 0.05% from 2023-08-28. Before 2008-09-19 both sides paid; not modelled.
+    # Securities transaction stamp duty (mandated), seller only since 2008-09-19: 0.1%, halved to
+    # 0.05% from 2023-08-28 (MOF/STA announcement). Before 2008-09-19 both sides paid; not modelled.
     - name: stamp_duty
       type: tax
       basis: notional
@@ -44,8 +52,9 @@ default:
       round: 2
       schedule:
         - {from: "2023-08-28", rate: 0.0005}
-    # CSDC transfer fee, both sides: 0.002% of value from 2015-08-01, 0.001% from
-    # 2022-04-29. Earlier per-share charging is not modelled.
+    # China Securities Depository and Clearing (CSDC) transfer fee (mandated), both sides: 0.002% of value
+    # from 2015-08-01, 0.001% from 2022-04-29 (CSDC notice of 2022-04-28). Earlier per-share charging is
+    # not modelled.
     - name: transfer_fee
       type: transfer
       basis: notional
@@ -63,10 +72,11 @@ default:
     mode: net
     cover: none
 rules:
-  # Exchange-traded funds: tick 0.001. No stamp duty and no transfer fee: a fallback for
-  # venues that do not report the exemption (Spec.StampDuty / TransferFee). Bond, gold,
-  # cross-border and money-market ETFs trade T+0; that is per-instrument data (Spec.SellLock)
-  # and is not set here.
+  # Exchange-traded funds: tick 0.001 (SSE Trading Rules 3.3.11), no stamp duty (stamp duty is levied on
+  # stocks only), band 10% (3.3.13; 20% for funds tracking STAR/ChiNext). The profile keeps the transfer
+  # fee off as an UNVERIFIED fallback for venues that do not report the exemption (Spec.StampDuty /
+  # TransferFee). Bond, gold, cross-border and money-market ETFs trade T+0 and stock ETFs T+1 (SSE ETF
+  # FAQ): that is per-fund data (Spec.SellLock) and the profile keeps the T+1 default.
   - match: {asset: etf}
     set:
       sizing:
@@ -75,8 +85,9 @@ rules:
         - {name: stamp_duty, disabled: true}
         - {name: transfer_fee, disabled: true}
   # Exchange-traded bonds incl. convertibles: T+0, 10 units (CNY 1000 face) per lot, tick
-  # 0.001, no stamp duty or transfer fee. UNVERIFIED: commission rate (brokers quote
-  # 0.004%-0.02%, often without a minimum) and the lot/tick of each bond board.
+  # 0.001, no stamp duty or transfer fee. All of it is UNVERIFIED against the bond trading rules (not
+  # retrieved), as are the commission rate (brokers quote 0.004%-0.02%, often without a minimum) and the
+  # lot/tick of each bond board.
   - match: {asset: bond}
     set:
       tradability:

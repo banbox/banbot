@@ -331,6 +331,13 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if steps > order.Intent.Steps-order.FilledSteps {
 			return errors.New("execution: fill exceeds frozen real order")
 		}
+		// a bond fill pays (receives) accrued interest on top of the clean cost; a dirty-quoting venue has it
+		// inside the reported cost. The highwater keeps the venue's own cost.
+		rawCost := cost
+		accrued, cost, err := s.fillAccrued(order.Intent.Instrument, report, steps, cost)
+		if err != nil {
+			return err
+		}
 		demands := make(map[string]int64)
 		allocations := make(map[string]FillAllocation)
 		for _, a := range order.Intent.Allocations {
@@ -354,7 +361,8 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		sort.Strings(keys)
 		realizedTotal, allocatedFee := dnum.Zero, dnum.Zero
 		costShares := make(map[string]dnum.Dec, len(keys))
-		costResidual := cost
+		accruedShares := make(map[string]dnum.Dec, len(keys))
+		costResidual, accruedResidual := cost, accrued
 		moneyUnit := dnum.New(1, -order.Intent.Instrument.MoneyScale)
 		last := ""
 		for _, id := range keys {
@@ -363,6 +371,9 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 				part, _ := cost.Mul(dnum.NewFromInt(assigned[id])).QuoRem(dnum.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
 				costShares[id] = part
 				costResidual = costResidual.Sub(part)
+				apart, _ := accrued.Mul(dnum.NewFromInt(assigned[id])).QuoRem(dnum.NewFromInt(steps), order.Intent.Instrument.MoneyScale)
+				accruedShares[id] = apart
+				accruedResidual = accruedResidual.Sub(apart)
 			}
 		}
 		for _, id := range keys {
@@ -386,10 +397,16 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 			if id == last {
 				partCost = partCost.Add(costResidual)
 			}
+			partAccrued := accruedShares[id]
+			if id == last {
+				partAccrued = partAccrued.Add(accruedResidual)
+			}
+			oldSteps := lot.SignedSteps
 			realized, err := updateLot(&lot, a.Side, a.Kind, units, partCost, partFee)
 			if err != nil {
 				return err
 			}
+			accruedCash, _ := lotAccrued(&lot, a.Side, oldSteps, units, partAccrued, order.Intent.Instrument.MoneyScale)
 			if err := s.writeLot(tx, lot); err != nil {
 				return err
 			}
@@ -400,7 +417,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 			if a.Side == Sell {
 				delta = -units
 			}
-			cash := tradeCash(lot.Instrument, a.Side, partCost, realized, partFee)
+			cash := tradeCash(lot.Instrument, a.Side, partCost, realized, partFee).Add(accruedCash)
 			if err := s.addCashIn(tx, currency, a.Strategy, cash); err != nil {
 				return err
 			}
@@ -430,7 +447,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err := s.applyNativeFillState(ctx, tx, order, report, filled); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(opUpdateFillHighwater, filled, order.ReportedFee.Add(fee).String(), order.ReportedCost.Add(cost).String(), mode, s.accountID, report.OrderID); err != nil {
+		if _, err := tx.Exec(opUpdateFillHighwater, filled, order.ReportedFee.Add(fee).String(), order.ReportedCost.Add(rawCost).String(), mode, s.accountID, report.OrderID); err != nil {
 			return err
 		}
 		state := OrderPartial
@@ -442,7 +459,7 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err := s.setOrderState(tx, report.OrderID, state); err != nil {
 			return err
 		}
-		booked, err := s.bookFill(tx, order, report, steps, cost, fee)
+		booked, err := s.bookFill(tx, order, report, steps, cost, accrued, fee)
 		if err != nil {
 			return err
 		}
@@ -457,10 +474,12 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 			actualRealized, accountCash = booked.Realized, booked.Cash
 			actual.RealizedPnL, actual.Fees = actual.RealizedPnL.Add(booked.Realized), actual.Fees.Add(fee)
 		} else {
+			oldActual := actual.SignedSteps
 			if actualRealized, err = updateLot(&actual, order.Intent.Side, EntryIntent, steps, cost, fee); err != nil {
 				return err
 			}
-			accountCash = tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee)
+			accruedCash, _ := lotAccrued(&actual, order.Intent.Side, oldActual, steps, accrued, order.Intent.Instrument.MoneyScale)
+			accountCash = tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee).Add(accruedCash)
 		}
 		if err := s.writeActual(tx, actual); err != nil {
 			return err

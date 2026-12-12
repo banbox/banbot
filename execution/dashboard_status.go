@@ -19,6 +19,8 @@ type DashboardAccountStatus struct {
 	DailyPeak     *dnum.Dec
 	PausedUntilMS int64
 	LastLossStop  *DashboardLossStop
+	// Settle is the account's settlement-event delivery record (Degraded: an event could not be applied).
+	Settle *SettleStatus
 }
 
 // DashboardLossStop is the most recent trip retained by the loss-stop checkpoint.
@@ -45,6 +47,8 @@ func (b *SharedAccountBorrow) DashboardStatus(ctx context.Context, checkpoint, d
 			return err
 		}
 		status.Ready = s.ready
+		settle := s.settle.snapshot()
+		status.Settle = &settle
 		if !s.opts.Memory {
 			status.SenderPID = os.Getpid()
 		}

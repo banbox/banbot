@@ -73,7 +73,12 @@ type PaperAdapter struct {
 	currency  string                // the account's settlement domain once bound to a store
 	cashFx    map[string]dnum.Dec   // cash in other currencies
 	events    map[string]string     // applied ledger events by id (ApplyBookEvent)
+	cals      calendars             // trading calendars for the settlement date of bond trades (SetCalendars)
 }
+
+// SetCalendars gives the simulated venue the trading calendars it counts the accrued interest of a bond trade
+// to the settlement date by (the account store takes the same source).
+func (a *PaperAdapter) SetCalendars(src CalendarSource) { a.cals.set(src) }
 
 // SetMarketState tells the simulator the instrument's price band, status and session for the fills that
 // follow. It applies to rule-bound instruments only: a suspended instrument (or an opening order on a

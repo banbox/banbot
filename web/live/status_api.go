@@ -73,6 +73,24 @@ type executionStatus struct {
 	FactorTargets      *factorDashboardState        `json:"factor_targets,omitempty"`
 	StrategyJobs       []strategyJobStatus          `json:"strategy_jobs,omitempty"`
 	Diagnostics        *hubDiagnostics              `json:"diagnostics,omitempty"`
+	// Settlement is the delivery state of the account's settlement events: the Hub's record and this robot's host.
+	Settlement *settlementStatus `json:"settlement,omitempty"`
+	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
+	OrderHalt *orderHaltStatus `json:"order_halt,omitempty"`
+}
+
+type orderHaltStatus struct {
+	Halted   bool  `json:"halted"`
+	SinceMS  int64 `json:"since_ms,omitempty"`
+	Sent     int   `json:"sent,omitempty"`
+	Limit    int   `json:"limit,omitempty"`
+	WindowMS int64 `json:"window_ms,omitempty"`
+}
+
+type settlementStatus struct {
+	Degraded bool                    `json:"degraded"`
+	Hub      *execution.SettleStatus `json:"hub,omitempty"`
+	Robot    *execution.SettleHealth `json:"robot,omitempty"`
 }
 
 type riskSummary struct {
@@ -274,6 +292,14 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 	if ledger.Mode == "" {
 		return result
 	}
+	if robot, ok := biz.BoundSettleHealth(*h.deps); ok {
+		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot}
+	}
+	if h.deps.SharedExecution != nil {
+		halt := h.deps.SharedExecution.Service().OrderHalt()
+		result.OrderHalt = &orderHaltStatus{Halted: halt.Halted, SinceMS: halt.SinceMS, Sent: halt.Sent, Limit: halt.Limit,
+			WindowMS: halt.Window.Milliseconds()}
+	}
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {
@@ -373,6 +399,13 @@ func (s *executionStatus) applyAccountStatus(state execution.DashboardAccountSta
 		s.SenderPID = &state.SenderPID
 	}
 	s.LastLossStop = state.LastLossStop
+	if state.Settle != nil {
+		if s.Settlement == nil {
+			s.Settlement = &settlementStatus{}
+		}
+		s.Settlement.Hub = state.Settle
+		s.Settlement.Degraded = s.Settlement.Degraded || state.Settle.Degraded
+	}
 	if !state.Ready {
 		s.Health.Reconciliation = dashboardSignal{State: "stalled"}
 	}

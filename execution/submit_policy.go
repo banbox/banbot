@@ -286,3 +286,36 @@ func (g *SubmitGuard) throttleBudget(sends int, spent time.Duration, hint time.D
 func (h OrderHalt) String() string {
 	return fmt.Sprintf("halted at %d: more than %d orders in %s", h.SinceMS, h.Limit, h.Window)
 }
+
+// Refusal classes of the close of the old leg of a contract roll (biz/roll_state.go). A roll close is a
+// reduce-only market (or marketable limit) order that the venue may refuse for a reason that goes away with time
+// (the contract is locked at a price limit, not tradable right now) or for a reason that never does (there is no
+// such position, wrong offset, precision, the account is restricted). The first are retried once per bar of the
+// old contract's tradable sessions up to markets.<label>.roll.close_retry_bars; the second end the roll at once
+// with a typed event instead of burning the retry budget.
+//
+//	code                         roll close
+//	venue_refused                retry   generic business refusal: price limits are reported this way by many venues
+//	venue_not_tradable           retry   market closed / contract not tradable now
+//	venue_would_trigger          retry   the price crosses the venue's protection band
+//	venue_throttled              retry   the bounded in-order backoff is exhausted; the next bar tries again
+//	venue_risk_limit             retry   a venue-side risk gate that can clear (open interest, exposure)
+//	venue_reduce_only            fail    no position to reduce / invalid offset: sending it again cannot help
+//	venue_precision              fail    the request itself is malformed
+//	venue_insufficient_funds     fail    a reduction needs no funds: the account state is wrong
+//	venue_insufficient_margin    fail    same
+//	venue_account_restricted     fail    needs an operator
+//	venue_position_mode          fail    needs an operator
+//	venue_unknown_outcome        wait    the order may exist: never resent, reconciled by client order id
+//	(any other code)             retry   unclassified refusals are bounded by the same retry budget
+var rollCloseFailFast = map[string]bool{
+	RejectVenueReduceOnly: true, RejectVenuePrecision: true, RejectVenueInsufficient: true, RejectVenueMargin: true,
+	RejectVenueAccount: true, RejectVenuePositionMode: true,
+}
+
+// RollCloseRetryable reports whether a venue refusal of the old-leg close of a roll is worth trying again on a
+// later bar. An unknown outcome (RejectVenueUnknownDeadline) is not a refusal and is never resent: the roll waits
+// for the order's reconciliation.
+func RollCloseRetryable(code string) bool {
+	return code != RejectVenueUnknownDeadline && !rollCloseFailFast[code]
+}

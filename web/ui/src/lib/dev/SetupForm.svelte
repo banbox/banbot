@@ -5,8 +5,16 @@
 	import { getApi, postApi, type ApiResult } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import {
-		isSecret, secretDisplay, setupChanges, sharedDraft,
-		type SetupChanges, type SetupConfig, type SetupErrors, type SetupField, type SetupGroup, type SetupValue
+		isSecret,
+		secretDisplay,
+		setupChanges,
+		sharedDraft,
+		type SetupChanges,
+		type SetupConfig,
+		type SetupErrors,
+		type SetupField,
+		type SetupGroup,
+		type SetupValue
 	} from './setup';
 
 	const groups: { key: SetupGroup; label: () => string }[] = [
@@ -55,14 +63,22 @@
 	let status = $state('');
 	let failed = $state(false);
 	// venue the selected account holds credentials for
-	let exchangeChanged = $derived(Object.hasOwn(draft, 'account.venue') &&
-		draft['account.venue'] !== config?.fields.find(({ key }) => key === 'account.venue')?.value);
-	let exchange = $derived(display(draft['account.venue'] ?? config?.fields.find(({ key }) =>
-		key === 'account.venue')?.value));
+	let exchangeChanged = $derived(
+		Object.hasOwn(draft, 'account.venue') &&
+			draft['account.venue'] !== config?.fields.find(({ key }) => key === 'account.venue')?.value
+	);
+	let exchange = $derived(
+		display(
+			draft['account.venue'] ?? config?.fields.find(({ key }) => key === 'account.venue')?.value
+		)
+	);
 
 	// 仅用于保存栏提示：与提交时相同的差异计算，不含密码输入框里的内容
-	let dirty = $derived(!!config && (Object.keys(replacing).length > 0 ||
-		Object.keys(setupChanges(config.fields, draft, {}, account, newAccount).changes).length > 0));
+	let dirty = $derived(
+		!!config &&
+			(Object.keys(replacing).length > 0 ||
+				Object.keys(setupChanges(config.fields, draft, {}, account, newAccount).changes).length > 0)
+	);
 
 	onMount(() => {
 		void load().then(async () => {
@@ -85,16 +101,30 @@
 	}
 
 	function snapshot(response: ApiResult): SetupConfig | undefined {
-		if (response.code !== 200 || response.msg || response.fields_errors ||
-			!Array.isArray(response.fields) || typeof response.digest !== 'string') return;
-		const fields = (response.fields as SetupField[]).filter(({ key }) => Object.hasOwn(labels, key));
+		if (
+			response.code !== 200 ||
+			response.msg ||
+			response.fields_errors ||
+			!Array.isArray(response.fields) ||
+			typeof response.digest !== 'string'
+		)
+			return;
+		const fields = (response.fields as SetupField[]).filter(({ key }) =>
+			Object.hasOwn(labels, key)
+		);
 		return {
 			digest: response.digest,
 			setup_only: response.setup_only === true,
-			fields: fields.map((field) => isSecret(field) ? {
-				...field, options: undefined,
-				value: secretDisplay(field.value), running: secretDisplay(field.running)
-			} : field)
+			fields: fields.map((field) =>
+				isSecret(field)
+					? {
+							...field,
+							options: undefined,
+							value: secretDisplay(field.value),
+							running: secretDisplay(field.running)
+						}
+					: field
+			)
 		};
 	}
 
@@ -104,14 +134,18 @@
 		errors = {};
 		setStatus('');
 		try {
-			const response = await getApi('/dev/setup/config', nextAccount ? { account: nextAccount } : undefined);
+			const response = await getApi(
+				'/dev/setup/config',
+				nextAccount ? { account: nextAccount } : undefined
+			);
 			const data = snapshot(response);
 			if (!data || (nextAccount && selectedAccount(data) !== nextAccount)) {
 				handleError(response, m.setup_load_failed());
 				return;
 			}
 			const shared = preserveShared && config ? sharedDraft(config.fields, draft) : {};
-			newAccount = nextAccount !== undefined &&
+			newAccount =
+				nextAccount !== undefined &&
 				!data.fields.find(({ key }) => key === 'account.name')?.options?.includes(nextAccount);
 			config = data;
 			draft = shared;
@@ -145,7 +179,9 @@
 
 	function handleError(response: ApiResult, fallback: string) {
 		const remoteErrors = response.fields_errors as SetupErrors | undefined;
-		errors = Object.fromEntries(Object.entries(remoteErrors ?? {}).filter(([key]) => Object.hasOwn(labels, key)));
+		errors = Object.fromEntries(
+			Object.entries(remoteErrors ?? {}).filter(([key]) => Object.hasOwn(labels, key))
+		);
 		const conflict = response.code === 409 || Object.values(errors).includes('conflict');
 		setStatus(conflict ? m.setup_conflict() : fallback, true);
 	}
@@ -158,7 +194,14 @@
 			const input = password(field.key);
 			if (input?.value) replacements[field.key] = input.value;
 		}
-		const { changes, errors: invalid } = setupChanges(config.fields, draft, replacements, account, newAccount, target);
+		const { changes, errors: invalid } = setupChanges(
+			config.fields,
+			draft,
+			replacements,
+			account,
+			newAccount,
+			target
+		);
 		errors = invalid;
 		if (Object.keys(errors).length) {
 			setStatus(m.setup_review_fields(), true);
@@ -172,7 +215,9 @@
 		setStatus('');
 		try {
 			const response = await postApi(target ? '/dev/setup/test' : '/dev/setup/config', {
-				digest: config.digest, changes, ...(target ? { target } : {})
+				digest: config.digest,
+				changes,
+				...(target ? { target } : {})
 			});
 			if (target) {
 				if (response.code === 200 && response.ok === true) setStatus(m.setup_connection_ok());
@@ -204,11 +249,16 @@
 
 	function errorText(code: string) {
 		switch (code) {
-			case 'required': return m.setup_required();
-			case 'connection_failed': return m.setup_test_failed();
-			case 'unsupported': return m.setup_unsupported();
-			case 'conflict': return m.setup_conflict();
-			default: return m.setup_invalid();
+			case 'required':
+				return m.setup_required();
+			case 'connection_failed':
+				return m.setup_test_failed();
+			case 'unsupported':
+				return m.setup_unsupported();
+			case 'conflict':
+				return m.setup_conflict();
+			default:
+				return m.setup_invalid();
 		}
 	}
 
@@ -220,19 +270,34 @@
 
 {#snippet accountSelector(field: SetupField)}
 	<div class="flex flex-wrap gap-2">
-		<input id="setup-{field.key}" class="input input-sm min-w-0 flex-1" type="text" bind:value={accountInput}
+		<input
+			id="setup-{field.key}"
+			class="input input-sm min-w-0 flex-1"
+			type="text"
+			bind:value={accountInput}
 			list={field.options?.length ? 'setup-accounts' : undefined}
-			autocomplete="off" spellcheck={false} aria-invalid={!!errors[field.key]} aria-describedby="setup-meta-{field.key}" />
+			autocomplete="off"
+			spellcheck={false}
+			aria-invalid={!!errors[field.key]}
+			aria-describedby="setup-meta-{field.key}"
+		/>
 		{#if field.options?.length}
 			<datalist id="setup-accounts">
-				{#each field.options as option}<option value={String(option)}></option>{/each}
+				{#each field.options as option, _i (_i)}<option value={String(option)}></option>{/each}
 			</datalist>
 		{/if}
-		<button type="button" class="btn btn-sm" disabled={!accountInput.trim() ||
-			(accountInput.trim() === account && (newAccount || field.options?.includes(account)))}
-			onclick={() => load(accountInput.trim(), true)}>{m.setup_select_account()}</button>
+		<button
+			type="button"
+			class="btn btn-sm"
+			disabled={!accountInput.trim() ||
+				(accountInput.trim() === account && (newAccount || field.options?.includes(account)))}
+			onclick={() => load(accountInput.trim(), true)}>{m.setup_select_account()}</button
+		>
 	</div>
-	<p class="text-xs bb-muted">{m.setup_selected_account({ account: display(account) })} {m.setup_account_help()}</p>
+	<p class="text-xs bb-muted">
+		{m.setup_selected_account({ account: display(account) })}
+		{m.setup_account_help()}
+	</p>
 {/snippet}
 
 {#snippet control(field: SetupField)}
@@ -245,86 +310,169 @@
 		{@const exchangeCredential = field.key.startsWith('account.')}
 		{#if replacing[field.key]}
 			<div class="flex flex-wrap gap-2">
-				<input {id} name={field.key} type="password" class="input input-sm min-w-0 flex-1" autocomplete="new-password"
-					spellcheck={false} aria-describedby={meta} aria-invalid={!!errors[field.key]}
-					oninput={() => { delete errors[field.key]; setStatus(''); }} />
-				<button type="button" class="btn btn-sm" onclick={() => {
-					const input = password(field.key);
-					if (input) input.value = '';
-					delete replacing[field.key];
-					delete errors[field.key];
-					setStatus('');
-				}}>{m.cancel()}</button>
+				<input
+					{id}
+					name={field.key}
+					type="password"
+					class="input input-sm min-w-0 flex-1"
+					autocomplete="new-password"
+					spellcheck={false}
+					aria-describedby={meta}
+					aria-invalid={!!errors[field.key]}
+					oninput={() => {
+						delete errors[field.key];
+						setStatus('');
+					}}
+				/>
+				<button
+					type="button"
+					class="btn btn-sm"
+					onclick={() => {
+						const input = password(field.key);
+						if (input) input.value = '';
+						delete replacing[field.key];
+						delete errors[field.key];
+						setStatus('');
+					}}>{m.cancel()}</button
+				>
 			</div>
 		{:else}
-			<button {id} type="button" class="btn btn-sm self-start" aria-describedby={meta}
+			<button
+				{id}
+				type="button"
+				class="btn btn-sm self-start"
+				aria-describedby={meta}
 				disabled={exchangeCredential && (!account || accountInput.trim() !== account)}
-				onclick={() => { replacing[field.key] = true; }}>{m.setup_replace()}</button>
+				onclick={() => {
+					replacing[field.key] = true;
+				}}>{m.setup_replace()}</button
+			>
 		{/if}
 		<p class="text-xs bb-muted">
-			{#if exchangeCredential}{m.setup_credential_help({ exchange })}{:else}{m.setup_secret_help()}{/if}
+			{#if exchangeCredential}{m.setup_credential_help({
+					exchange
+				})}{:else}{m.setup_secret_help()}{/if}
 		</p>
 	{:else if field.kind === 'select'}
 		{@const selectedIndex = (field.options ?? []).findIndex((option) => option === value)}
-		<select {id} class="select select-sm w-full" value={selectedIndex < 0 ? '' : String(selectedIndex)}
-			aria-describedby={meta} aria-invalid={!!errors[field.key]}
-			onchange={(event) => update(field.key, event.currentTarget.value === '' ?
-				'' : (field.options ?? [])[Number(event.currentTarget.value)])}>
+		<select
+			{id}
+			class="select select-sm w-full"
+			value={selectedIndex < 0 ? '' : String(selectedIndex)}
+			aria-describedby={meta}
+			aria-invalid={!!errors[field.key]}
+			onchange={(event) =>
+				update(
+					field.key,
+					event.currentTarget.value === ''
+						? ''
+						: (field.options ?? [])[Number(event.currentTarget.value)]
+				)}
+		>
 			{#if !(field.options ?? []).includes(value as SetupValue)}
 				<option value="">{display(value)}</option>
 			{/if}
-			{#each field.options ?? [] as option, index}
+			{#each field.options ?? [] as option, index (index)}
 				<option value={String(index)}>{display(option)}</option>
 			{/each}
 		</select>
 	{:else if field.kind === 'boolean'}
-		<input {id} type="checkbox" class="toggle toggle-sm toggle-primary" aria-describedby={meta}
-			aria-invalid={!!errors[field.key]} checked={value === true || (value === undefined && field.key === 'account.no_trade' && newAccount)}
-			onchange={(event) => update(field.key, event.currentTarget.checked)} />
+		<input
+			{id}
+			type="checkbox"
+			class="toggle toggle-sm toggle-primary"
+			aria-describedby={meta}
+			aria-invalid={!!errors[field.key]}
+			checked={value === true ||
+				(value === undefined && field.key === 'account.no_trade' && newAccount)}
+			onchange={(event) => update(field.key, event.currentTarget.checked)}
+		/>
 	{:else}
-		<input {id} type={field.kind === 'number' ? 'number' : 'text'} step={field.kind === 'number' ? 'any' : undefined}
+		<input
+			{id}
+			type={field.kind === 'number' ? 'number' : 'text'}
+			step={field.kind === 'number' ? 'any' : undefined}
 			placeholder={field.key === 'time_start' || field.key === 'time_end' ? 'YYYYMMDD' : undefined}
-			class="input input-sm w-full" value={String(value ?? '')} autocomplete="off" spellcheck={false}
-			aria-describedby={meta} aria-invalid={!!errors[field.key]}
-			oninput={(event) => update(field.key, event.currentTarget.value)} />
+			class="input input-sm w-full"
+			value={String(value ?? '')}
+			autocomplete="off"
+			spellcheck={false}
+			aria-describedby={meta}
+			aria-invalid={!!errors[field.key]}
+			oninput={(event) => update(field.key, event.currentTarget.value)}
+		/>
 	{/if}
 {/snippet}
 
 {#if config?.setup_only}
-	<p class="alert alert-warning alert-soft text-sm"><Icon name="alert" class="size-4" />{m.setup_only_mode()}</p>
+	<p class="alert alert-warning alert-soft text-sm">
+		<Icon name="alert" class="size-4" />{m.setup_only_mode()}
+	</p>
 {/if}
 {#if config}
-	<form bind:this={form} autocomplete="off" novalidate onsubmit={(event) => { event.preventDefault(); void submit(); }}>
+	<form
+		bind:this={form}
+		autocomplete="off"
+		novalidate
+		onsubmit={(event) => {
+			event.preventDefault();
+			void submit();
+		}}
+	>
 		<fieldset disabled={busy} class="flex min-w-0 flex-col gap-4">
 			{#each groups as group (group.key)}
 				{@const fields = config.fields.filter((field) => field.group === group.key)}
 				{#if fields.length}
 					<section class="bb-panel scroll-mt-16" aria-labelledby="setup-group-{group.key}">
 						<div class="bb-panel-head">
-							<h2 id="setup-group-{group.key}" class="bb-panel-title scroll-mt-16">{group.label()}</h2>
+							<h2 id="setup-group-{group.key}" class="bb-panel-title scroll-mt-16">
+								{group.label()}
+							</h2>
 							{#if group.key === 'database'}
-								<button type="button" class="btn btn-sm" onclick={() => submit('database')}>{m.setup_test_database()}</button>
+								<button type="button" class="btn btn-sm" onclick={() => submit('database')}
+									>{m.setup_test_database()}</button
+								>
 							{:else if group.key === 'account'}
-								<button type="button" class="btn btn-sm" disabled={accountInput.trim() !== account}
-									onclick={() => submit('market')}>{m.setup_test_exchange()}</button>
+								<button
+									type="button"
+									class="btn btn-sm"
+									disabled={accountInput.trim() !== account}
+									onclick={() => submit('market')}>{m.setup_test_exchange()}</button
+								>
 							{/if}
 						</div>
 						<div class="bb-panel-body grid gap-x-6 gap-y-4 sm:grid-cols-2">
 							{#each fields as field (field.key)}
-								{@const hidePrevious = exchangeChanged && isSecret(field) && field.key.startsWith('account.')}
-								<div class="flex min-w-0 flex-col gap-1 text-sm"
-									class:sm:col-span-2={field.key === 'database.url' || field.key === 'account.name'}>
+								{@const hidePrevious =
+									exchangeChanged && isSecret(field) && field.key.startsWith('account.')}
+								<div
+									class="flex min-w-0 flex-col gap-1 text-sm"
+									class:sm:col-span-2={field.key === 'database.url' || field.key === 'account.name'}
+								>
 									<label class="bb-muted" for="setup-{field.key}">{labels[field.key]()}</label>
 									{@render control(field)}
-									<div id="setup-meta-{field.key}" class="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-xs bb-subtle">
-										{#if errors[field.key]}<span class="basis-full text-error">{errorText(errors[field.key])}</span>{/if}
+									<div
+										id="setup-meta-{field.key}"
+										class="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-xs bb-subtle"
+									>
+										{#if errors[field.key]}<span class="basis-full text-error"
+												>{errorText(errors[field.key])}</span
+											>{/if}
 										{#if field.key === 'time_start' && config.setup_only}
 											<span class="basis-full">{m.setup_time_start_help()}</span>
 										{/if}
-										<span>{field.effect === 'restart' ? m.setup_restart() : m.setup_next_run()}</span>
-										{#if field.source && !hidePrevious}<span>{m.setup_source({ source: field.source })}</span>{/if}
-										{#if field.value !== undefined && !hidePrevious}<span>{m.setup_saved({ value: display(field.value) })}</span>{/if}
-										{#if field.running !== undefined && !hidePrevious}<span>{m.setup_running({ value: display(field.running) })}</span>{/if}
+										<span
+											>{field.effect === 'restart' ? m.setup_restart() : m.setup_next_run()}</span
+										>
+										{#if field.source && !hidePrevious}<span
+												>{m.setup_source({ source: field.source })}</span
+											>{/if}
+										{#if field.value !== undefined && !hidePrevious}<span
+												>{m.setup_saved({ value: display(field.value) })}</span
+											>{/if}
+										{#if field.running !== undefined && !hidePrevious}<span
+												>{m.setup_running({ value: display(field.running) })}</span
+											>{/if}
 									</div>
 								</div>
 							{/each}
@@ -335,31 +483,55 @@
 		</fieldset>
 		<!-- 保存栏固定在视口底部，长表单滚动时始终可见 -->
 		<div class="setup-savebar">
-			<p class="mr-auto min-w-0 text-[0.8125rem]" class:text-error={failed} class:bb-muted={!failed} role="status">
+			<p
+				class="mr-auto min-w-0 text-[0.8125rem]"
+				class:text-error={failed}
+				class:bb-muted={!failed}
+				role="status"
+			>
 				{#if busy}
-					<span class="inline-flex items-center gap-2"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}</span>
+					<span class="inline-flex items-center gap-2"
+						><span class="loading loading-spinner loading-xs" aria-hidden="true"
+						></span>{m.loading()}</span
+					>
 				{:else if status}
 					{status}
 				{:else if dirty}
 					{m.dev_set_unsaved()}
 				{/if}
 			</p>
-			<button class="btn btn-sm btn-ghost" type="button" disabled={busy} onclick={() => load(account || undefined)}>{m.setup_reload()}</button>
-			<button class="btn btn-sm btn-primary" type="submit" disabled={busy || accountInput.trim() !== account}>{m.save()}</button>
+			<button
+				class="btn btn-sm btn-ghost"
+				type="button"
+				disabled={busy}
+				onclick={() => load(account || undefined)}>{m.setup_reload()}</button
+			>
+			<button
+				class="btn btn-sm btn-primary"
+				type="submit"
+				disabled={busy || accountInput.trim() !== account}>{m.save()}</button
+			>
 		</div>
 	</form>
 {:else if busy}
 	<div class="bb-panel" role="status" aria-label={m.loading()}>
 		<div class="bb-panel-head"><span class="skeleton h-4 w-24"></span></div>
 		<div class="bb-panel-body grid gap-x-6 gap-y-4 sm:grid-cols-2">
-			{#each Array(4) as _}
-				<div class="flex flex-col gap-2"><span class="skeleton h-3 w-24"></span><span class="skeleton h-8 w-full"></span></div>
+			{#each [...Array(4).keys()] as _i (_i)}
+				<div class="flex flex-col gap-2">
+					<span class="skeleton h-3 w-24"></span><span class="skeleton h-8 w-full"></span>
+				</div>
 			{/each}
 		</div>
 	</div>
 {:else}
 	<div class="bb-panel">
-		<EmptyState tone="error" icon="alert" title={status || m.setup_load_failed()} description={m.dev_set_load_failed_desc()}>
+		<EmptyState
+			tone="error"
+			icon="alert"
+			title={status || m.setup_load_failed()}
+			description={m.dev_set_load_failed_desc()}
+		>
 			<button class="btn btn-sm" type="button" onclick={() => load()}>{m.setup_reload()}</button>
 		</EmptyState>
 	</div>

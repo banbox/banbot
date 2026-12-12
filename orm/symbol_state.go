@@ -1065,24 +1065,18 @@ func (s *Catalog) CalendarOf(sid int32) (id, tz string, ok bool) {
 	return item.CalendarID, item.TZ, true
 }
 
-// defaultRuleProfiles names the embedded rule profile of an asset family by the currency its instruments are
-// priced in: data, until the markets configuration assigns profiles explicitly.
-var defaultRuleProfiles = map[string]map[string]string{
-	banexg.AssetStock:  {"CNY": "cn_stock", "HKD": "hk_stock", "USD": "us_stock"},
-	banexg.AssetFuture: {"CNY": "cn_future", "USD": "us_future"},
-}
-
+// defaultRuleProfileAssets names the embedded rule profile of an asset class that is the same in every market.
+// Stocks and futures are not listed: their rules (lots, T+N, fees, taxes, margin) differ by market, and a market
+// is not derivable from the pricing currency (one currency spans several markets, one market several currencies),
+// so they take the profile of their configured market (`markets.<label>.profile`).
 var defaultRuleProfileAssets = map[string]string{
 	banexg.AssetCrypto: "crypto", banexg.AssetForex: "forex", banexg.AssetCFD: "forex", banexg.AssetBond: "bond",
 }
 
-var defaultRuleProfileFamilies = map[string]string{
-	banexg.AssetStock: banexg.AssetStock, banexg.AssetETF: banexg.AssetStock, banexg.AssetIndex: banexg.AssetStock,
-	banexg.AssetFuture: banexg.AssetFuture,
-}
-
-// DefaultRuleProfile derives a rule profile from the instrument's asset class and pricing currency. "" means
-// none is known: the caller must configure one (SetRuleProfiles).
+// DefaultRuleProfile is the fallback rule profile of an instrument that belongs to no configured market: the
+// profile of its asset class when that class has one profile everywhere (crypto, forex, bond). "" means none:
+// the instrument's market must name one (config markets.<label>.profile, orm.Catalog.BindMarkets) or the caller
+// must configure it (SetRuleProfiles). The pricing currency is never used to guess a market.
 func DefaultRuleProfile(ins *Instrument) string {
 	if ins == nil {
 		return ""
@@ -1091,14 +1085,7 @@ func DefaultRuleProfile(ins *Instrument) string {
 	if asset == "" {
 		asset = banexg.AssetCrypto
 	}
-	if profile := defaultRuleProfileAssets[asset]; profile != "" {
-		return profile
-	}
-	byCurrency := defaultRuleProfiles[defaultRuleProfileFamilies[asset]]
-	if profile := byCurrency[ins.Quote]; profile != "" {
-		return profile
-	}
-	return byCurrency[ins.Settle]
+	return defaultRuleProfileAssets[asset]
 }
 
 func (s *Catalog) MaxSID() int32 {

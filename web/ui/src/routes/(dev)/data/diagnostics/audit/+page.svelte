@@ -18,30 +18,35 @@
 		end_ms?: number;
 		modified_ms: number;
 	};
-	type Detail = Summary & ({
-		kind: 'funding';
-		report: {
-			matched: number;
-			missing_from_ledger: unknown[] | null;
-			conflicts: unknown[] | null;
-			ledger_only_ids: string[] | null;
-		};
-	} | {
-		kind: 'refresh-review';
-		report: {
-			stage_sha256: string;
-			baseline_alerts: unknown[] | null;
-			candidate_alerts: unknown[] | null;
-			review: {
-				baseline_rows: number;
-				candidate_rows: number;
-				baseline_only_rows_not_deleted: number;
-				changes: unknown[] | null;
-			};
-		};
-	});
+	type Detail = Summary &
+		(
+			| {
+					kind: 'funding';
+					report: {
+						matched: number;
+						missing_from_ledger: unknown[] | null;
+						conflicts: unknown[] | null;
+						ledger_only_ids: string[] | null;
+					};
+			  }
+			| {
+					kind: 'refresh-review';
+					report: {
+						stage_sha256: string;
+						baseline_alerts: unknown[] | null;
+						candidate_alerts: unknown[] | null;
+						review: {
+							baseline_rows: number;
+							candidate_rows: number;
+							baseline_only_rows_not_deleted: number;
+							changes: unknown[] | null;
+						};
+					};
+			  }
+		);
 	type Filters = { archive?: string; start?: number; end?: number };
-	type State<T> = { status: 'loading' } | { status: 'loaded'; value: T } | { status: 'failed'; code: number };
+	type State<T> =
+		{ status: 'loading' } | { status: 'loaded'; value: T } | { status: 'failed'; code: number };
 
 	let archive = $state('');
 	let start = $state('');
@@ -59,11 +64,14 @@
 		list = { status: 'loading' };
 		void getApi('/dev/data_audit_reports', query).then((response) => {
 			if (!active) return;
-			list = response.code === 200 && Array.isArray(response.data)
-				? { status: 'loaded', value: response.data }
-				: { status: 'failed', code: response.code };
+			list =
+				response.code === 200 && Array.isArray(response.data)
+					? { status: 'loaded', value: response.data }
+					: { status: 'failed', code: response.code };
 		});
-		return () => { active = false; };
+		return () => {
+			active = false;
+		};
 	});
 
 	$effect(() => {
@@ -74,11 +82,14 @@
 		let active = true;
 		void getApi('/dev/data_audit_report', { id }).then((response) => {
 			if (!active) return;
-			detail = response.code === 200 && response.data?.id === id && response.data.report
-				? { status: 'loaded', value: response.data }
-				: { status: 'failed', code: response.code };
+			detail =
+				response.code === 200 && response.data?.id === id && response.data.report
+					? { status: 'loaded', value: response.data }
+					: { status: 'failed', code: response.code };
 		});
-		return () => { active = false; };
+		return () => {
+			active = false;
+		};
 	});
 
 	function apply(event: SubmitEvent) {
@@ -86,8 +97,10 @@
 		validation = '';
 		const from = start ? parseInputTime(start, $displayTimezone) : undefined;
 		const to = end ? parseInputTime(end, $displayTimezone) : undefined;
-		if ((from != null && (!Number.isFinite(from) || from < 0)) ||
-			(to != null && (!Number.isFinite(to) || to < 0))) {
+		if (
+			(from != null && (!Number.isFinite(from) || from < 0)) ||
+			(to != null && (!Number.isFinite(to) || to < 0))
+		) {
 			validation = m.invalid_input_time();
 			return;
 		}
@@ -155,7 +168,10 @@
 		{#if report.start_ms != null || report.end_ms != null}
 			<dt>{m.u4_audit_window()} ({$displayTimezone})</dt>
 			<dd>
-				{timeLabel(report.start_ms, $displayTimezone)} – {timeLabel(report.end_ms, $displayTimezone)}
+				{timeLabel(report.start_ms, $displayTimezone)} – {timeLabel(
+					report.end_ms,
+					$displayTimezone
+				)}
 			</dd>
 		{/if}
 	</dl>
@@ -171,7 +187,9 @@
 {#if selected !== null}
 	<section class="bb-panel" aria-labelledby="audit-detail">
 		<div class="bb-panel-head">
-			<h2 id="audit-detail" class="bb-panel-title min-w-0 wrap-anywhere">{selected || m.u4_audit_title()}</h2>
+			<h2 id="audit-detail" class="bb-panel-title min-w-0 wrap-anywhere">
+				{selected || m.u4_audit_title()}
+			</h2>
 			{#if detail.status === 'loaded'}
 				<span class="badge badge-sm badge-soft">{kindLabel(detail.value.kind)}</span>
 			{/if}
@@ -186,26 +204,51 @@
 				<div class="skeleton h-4 w-48"></div>
 			</div>
 		{:else if detail.status === 'failed'}
-			<EmptyState tone="error"
-				title={detail.code === 404 ? m.u4_audit_not_found() : detail.code === 422 ? m.u4_audit_invalid_report() : m.u4_audit_detail_failed()}>
-				<button class="btn btn-sm" type="button" onclick={() => detailReload++}>{m.refresh()}</button>
+			<EmptyState
+				tone="error"
+				title={detail.code === 404
+					? m.u4_audit_not_found()
+					: detail.code === 422
+						? m.u4_audit_invalid_report()
+						: m.u4_audit_detail_failed()}
+			>
+				<button class="btn btn-sm" type="button" onclick={() => detailReload++}
+					>{m.refresh()}</button
+				>
 			</EmptyState>
 		{:else}
 			<div class="bb-panel-body space-y-4">
 				{@render metadata(detail.value)}
-				<dl class="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-base-300 pt-3 sm:grid-cols-4 lg:grid-cols-6">
+				<dl
+					class="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-base-300 pt-3 sm:grid-cols-4 lg:grid-cols-6"
+				>
 					{#if detail.value.kind === 'funding'}
 						{@render count(m.u4_audit_matched(), detail.value.report.matched)}
-						{@render count(m.u4_audit_missing(), detail.value.report.missing_from_ledger?.length ?? 0)}
+						{@render count(
+							m.u4_audit_missing(),
+							detail.value.report.missing_from_ledger?.length ?? 0
+						)}
 						{@render count(m.u4_audit_conflicts(), detail.value.report.conflicts?.length ?? 0)}
-						{@render count(m.u4_audit_ledger_only(), detail.value.report.ledger_only_ids?.length ?? 0)}
+						{@render count(
+							m.u4_audit_ledger_only(),
+							detail.value.report.ledger_only_ids?.length ?? 0
+						)}
 					{:else}
 						{@render count(m.u4_audit_baseline(), detail.value.report.review.baseline_rows)}
 						{@render count(m.u4_audit_candidate(), detail.value.report.review.candidate_rows)}
 						{@render count(m.u4_audit_changes(), detail.value.report.review.changes?.length ?? 0)}
-						{@render count(m.u4_audit_baseline_only(), detail.value.report.review.baseline_only_rows_not_deleted)}
-						{@render count(m.u4_audit_baseline_alerts(), detail.value.report.baseline_alerts?.length ?? 0)}
-						{@render count(m.u4_audit_candidate_alerts(), detail.value.report.candidate_alerts?.length ?? 0)}
+						{@render count(
+							m.u4_audit_baseline_only(),
+							detail.value.report.review.baseline_only_rows_not_deleted
+						)}
+						{@render count(
+							m.u4_audit_baseline_alerts(),
+							detail.value.report.baseline_alerts?.length ?? 0
+						)}
+						{@render count(
+							m.u4_audit_candidate_alerts(),
+							detail.value.report.candidate_alerts?.length ?? 0
+						)}
 						<div class="col-span-full min-w-0">
 							<dt class="bb-subtle text-xs">{m.u4_audit_sha()}</dt>
 							<dd class="wrap-anywhere font-mono text-xs">{detail.value.report.stage_sha256}</dd>
@@ -214,14 +257,23 @@
 				</dl>
 				<details class="border-t border-base-300 pt-3">
 					<summary class="cursor-pointer text-sm font-semibold">{m.u4_audit_evidence()}</summary>
-					<pre class="mt-2 max-h-[32rem] overflow-auto whitespace-pre-wrap wrap-anywhere rounded bg-base-200 p-3 text-xs">{JSON.stringify(detail.value.report, null, 2)}</pre>
+					<pre
+						class="mt-2 max-h-[32rem] overflow-auto whitespace-pre-wrap wrap-anywhere rounded bg-base-200 p-3 text-xs">{JSON.stringify(
+							detail.value.report,
+							null,
+							2
+						)}</pre>
 				</details>
 			</div>
 		{/if}
 	</section>
 {/if}
 
-<Panel title={m.u4_audit_title()} count={list.status === 'loaded' ? list.value.length : undefined} flush>
+<Panel
+	title={m.u4_audit_title()}
+	count={list.status === 'loaded' ? list.value.length : undefined}
+	flush
+>
 	{#if list.status === 'loading'}
 		<div class="space-y-3 p-4" role="status" aria-label={m.loading()}>
 			<div class="skeleton h-4 w-full max-w-xl"></div>
@@ -230,11 +282,15 @@
 		</div>
 	{:else if list.status === 'failed'}
 		<EmptyState tone="error" title={m.u4_audit_list_failed()} description={m.dr_retry_hint()}>
-			<button class="btn btn-sm" type="button" onclick={() => filters = { ...filters }}>{m.refresh()}</button>
+			<button class="btn btn-sm" type="button" onclick={() => (filters = { ...filters })}
+				>{m.refresh()}</button
+			>
 		</EmptyState>
 	{:else if list.value.length === 0}
 		<EmptyState icon="clipboard-check" title={m.u4_audit_empty()}>
-			<p class="bb-muted text-[0.8125rem]">{m.u4_audit_location()} <code>BanDataDir/audit-reports</code></p>
+			<p class="bb-muted text-[0.8125rem]">
+				{m.u4_audit_location()} <code>BanDataDir/audit-reports</code>
+			</p>
 		</EmptyState>
 	{:else}
 		<table class="table table-sm">
@@ -249,18 +305,27 @@
 			</thead>
 			<tbody>
 				{#each list.value as report (report.id)}
-					<tr class="cursor-pointer" class:is-selected={selected === report.id} onclick={(event) => openRow(event, report.id)}>
+					<tr
+						class="cursor-pointer"
+						class:is-selected={selected === report.id}
+						onclick={(event) => openRow(event, report.id)}
+					>
 						<td class="min-w-48">
-							<a class="link link-primary wrap-anywhere font-medium" href={reportHref(report.id)}
-								aria-current={selected === report.id ? 'true' : undefined}
-							>{report.id}</a>
+							<a
+								class="link link-primary wrap-anywhere font-medium"
+								href={reportHref(report.id)}
+								aria-current={selected === report.id ? 'true' : undefined}>{report.id}</a
+							>
 						</td>
 						<td class="whitespace-nowrap">{kindLabel(report.kind)}</td>
 						<td class="wrap-anywhere">{report.archive || '-'}</td>
 						<td class="whitespace-nowrap">{timeLabel(report.modified_ms, $displayTimezone)}</td>
 						<td class="whitespace-nowrap">
 							{#if report.start_ms != null || report.end_ms != null}
-								{timeLabel(report.start_ms, $displayTimezone)} – {timeLabel(report.end_ms, $displayTimezone)}
+								{timeLabel(report.start_ms, $displayTimezone)} – {timeLabel(
+									report.end_ms,
+									$displayTimezone
+								)}
 							{:else}-{/if}
 						</td>
 					</tr>
@@ -271,5 +336,7 @@
 </Panel>
 
 <style>
-	tr.is-selected > :global(td) { background: var(--bb-selected); }
+	tr.is-selected > :global(td) {
+		background: var(--bb-selected);
+	}
 </style>

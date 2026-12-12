@@ -34,8 +34,12 @@
 	let fields = $state('');
 	let startEdit = $state<string>();
 	let endEdit = $state<string>();
-	let start = $derived(startEdit ?? formatInstant(initial?.start_ms ?? startDefaultMS, inputFormat, $displayTimezone));
-	let end = $derived(endEdit ?? formatInstant(initial?.end_ms ?? endDefaultMS, inputFormat, $displayTimezone));
+	let start = $derived(
+		startEdit ?? formatInstant(initial?.start_ms ?? startDefaultMS, inputFormat, $displayTimezone)
+	);
+	let end = $derived(
+		endEdit ?? formatInstant(initial?.end_ms ?? endDefaultMS, inputFormat, $displayTimezone)
+	);
 	let limit = $state(100);
 	let loading = $state(false);
 	let failure = $state('');
@@ -78,6 +82,7 @@
 
 	// 仅用于对齐：一列里已载入的非空值全是数字时右对齐，不改变任何取值
 	function numericFields(names: string[]) {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch set, not reactive state
 		const result = new Set<string>();
 		for (const field of names) {
 			let numeric = false;
@@ -112,8 +117,10 @@
 			alerts.error(m.diag_series_required());
 			return;
 		}
-		const startMS = startEdit === undefined ? initial?.start_ms ?? startDefaultMS : parseInputTime(startEdit);
-		const endMS = endEdit === undefined ? initial?.end_ms ?? endDefaultMS : parseInputTime(endEdit);
+		const startMS =
+			startEdit === undefined ? (initial?.start_ms ?? startDefaultMS) : parseInputTime(startEdit);
+		const endMS =
+			endEdit === undefined ? (initial?.end_ms ?? endDefaultMS) : parseInputTime(endEdit);
 		if (Number.isNaN(startMS) || Number.isNaN(endMS)) {
 			alerts.error(m.invalid_input_time());
 			return;
@@ -138,9 +145,12 @@
 		if (!active || version !== queryVersion) return;
 		loading = false;
 		if (rsp.code !== 200) {
-			failure = rsp.code === 401 || rsp.code === 403 ? m.diag_permission()
-				: /\[no response\]/i.test(rsp.msg || '') || [502, 503, 504].includes(rsp.code)
-					? m.diag_offline() : rsp.msg || m.live_operation_failed();
+			failure =
+				rsp.code === 401 || rsp.code === 403
+					? m.diag_permission()
+					: /\[no response\]/i.test(rsp.msg || '') || [502, 503, 504].includes(rsp.code)
+						? m.diag_offline()
+						: rsp.msg || m.live_operation_failed();
 			return;
 		}
 		queried = true;
@@ -152,9 +162,12 @@
 
 	onMount(async () => {
 		source = page.url.searchParams.get('source') ?? (initial?.sid ? 'kline' : source);
-		sid = initial?.sid ? String(initial.sid) : page.url.searchParams.get('sid') ?? sid;
+		sid = initial?.sid ? String(initial.sid) : (page.url.searchParams.get('sid') ?? sid);
 		timeFrame =
-			initial?.tf ?? page.url.searchParams.get('tf') ?? page.url.searchParams.get('timeframe') ?? timeFrame;
+			initial?.tf ??
+			page.url.searchParams.get('tf') ??
+			page.url.searchParams.get('timeframe') ??
+			timeFrame;
 		fields = page.url.searchParams.get('fields') ?? fields;
 		await loadSources();
 		if (active && source && sid && timeFrame) {
@@ -166,7 +179,12 @@
 <div class="bb-page min-h-0 min-w-0 flex-1">
 	<PageHeader title={m.diag_series()}>
 		{#snippet actions()}
-			<button class="btn btn-sm btn-ghost" title={m.refresh()} onclick={loadSeries} disabled={loading}>
+			<button
+				class="btn btn-sm btn-ghost"
+				title={m.refresh()}
+				onclick={loadSeries}
+				disabled={loading}
+			>
 				<Icon name="refresh" class="size-4" />{m.refresh()}
 			</button>
 		{/snippet}
@@ -204,11 +222,17 @@
 			</label>
 			<label class="flex min-w-0 flex-col gap-1 text-sm">
 				<span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
-				<DateTimeInput class="input input-sm w-full" bind:value={() => start, (value) => (startEdit = value)} />
+				<DateTimeInput
+					class="input input-sm w-full"
+					bind:value={() => start, (value) => (startEdit = value)}
+				/>
 			</label>
 			<label class="flex min-w-0 flex-col gap-1 text-sm">
 				<span class="bb-muted">{m.end_time()} ({$displayTimezone})</span>
-				<DateTimeInput class="input input-sm w-full" bind:value={() => end, (value) => (endEdit = value)} />
+				<DateTimeInput
+					class="input input-sm w-full"
+					bind:value={() => end, (value) => (endEdit = value)}
+				/>
 			</label>
 			<label class="flex min-w-0 flex-col gap-1 text-sm">
 				<span class="bb-muted">{m.diag_row_limit()}</span>
@@ -216,7 +240,9 @@
 			</label>
 			<div class="flex items-end justify-end">
 				<button class="btn btn-sm btn-primary" onclick={loadSeries} disabled={loading}>
-					{#if loading}<span class="loading loading-spinner loading-xs"></span>{/if}{loading ? m.loading() : m.query()}
+					{#if loading}<span class="loading loading-spinner loading-xs"></span>{/if}{loading
+						? m.loading()
+						: m.query()}
 				</button>
 			</div>
 		</div>
@@ -271,17 +297,24 @@
 					<tbody>
 						{#each rows as row (row)}
 							<tr>
-								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'TimeMS'), $displayTimezone)}</td>
-								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'EndMS'), $displayTimezone)}</td>
+								<td class="whitespace-nowrap"
+									>{fmtTime(rowTime(row, 'TimeMS'), $displayTimezone)}</td
+								>
+								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'EndMS'), $displayTimezone)}</td
+								>
 								<td>{(row.Closed ?? row.closed) ? m.yes() : m.no()}</td>
 								{#each names as field (field)}
 									{@const kind = seriesCell(rowValues(row), field).kind}
 									{#if kind === 'missing' || kind === 'null'}
-										<td class="bb-subtle text-xs" class:num={numeric.has(field)} title={kind}>{valueText(row, field)}</td>
+										<td class="bb-subtle text-xs" class:num={numeric.has(field)} title={kind}
+											>{valueText(row, field)}</td
+										>
 									{:else if numeric.has(field)}
 										<td class="num" title={kind}>{valueText(row, field)}</td>
 									{:else}
-										<td title={kind}><div class="w-max max-w-64 wrap-anywhere">{valueText(row, field)}</div></td>
+										<td title={kind}
+											><div class="w-max max-w-64 wrap-anywhere">{valueText(row, field)}</div></td
+										>
 									{/if}
 								{/each}
 							</tr>
@@ -292,4 +325,3 @@
 		{/if}
 	</section>
 </div>
-

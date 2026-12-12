@@ -607,13 +607,9 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	if aapl == nil {
 		t.Fatal("AAPL was not registered")
 	}
-	// no market bound: the default derived from the asset class and currency
-	rules, err := c.RuleSet(aapl.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rules.Profile() != "us_stock" || DefaultRuleProfile(aapl) != "us_stock" {
-		t.Fatalf("default profile = %q, want us_stock", rules.Profile())
+	// no market bound: a stock has no default profile, whatever currency it is priced in
+	if _, err := c.RuleSet(aapl.ID); err == nil || !strings.Contains(err.Error(), "no rule profile") || DefaultRuleProfile(aapl) != "" {
+		t.Fatalf("a stock outside every market must not get a currency-guessed profile: %v", err)
 	}
 
 	// the market says which rules its instruments follow
@@ -623,7 +619,7 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	if c.MarketOf(aapl) != market {
 		t.Fatal("AAPL is not in the bound market")
 	}
-	rules, err = c.RuleSet(aapl.ID)
+	rules, err := c.RuleSet(aapl.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,15 +635,15 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 		t.Fatalf("unknown market profile error = %v", err)
 	}
 
-	// an instrument outside the bound markets keeps the default
+	// an instrument outside the bound markets gets only the default of its asset class: none for a stock
 	other := &exg.Markets{}
 	other.AddMarket(&exg.MarketCtx{Label: "crypto", Profile: "crypto", Assets: []string{banexg.AssetCrypto}}, venue, nil)
 	c.BindMarkets(other)
 	if c.MarketOf(aapl) != nil {
 		t.Fatal("the asset filter must keep AAPL out of the crypto market")
 	}
-	if rules, err = c.RuleSet(aapl.ID); err != nil || rules.Profile() != "us_stock" {
-		t.Fatalf("profile outside every market = %v, %v; want the default us_stock", rules, err)
+	if rules, err = c.RuleSet(aapl.ID); err == nil || !strings.Contains(err.Error(), "no rule profile") {
+		t.Fatalf("profile outside every market = %v, %v; want the typed no-profile error", rules, err)
 	}
 }
 

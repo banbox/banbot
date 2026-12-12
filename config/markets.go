@@ -160,6 +160,15 @@ func (c *Config) TradeVenues() []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
+// ParityCurrencies lists the currencies worth exactly one unit of the base currency: the base currency itself
+// and the configured pegged tokens. Nothing else is assumed to be par, fiat or not.
+func (c *Config) ParityCurrencies() []string {
+	if c == nil || c.BaseCurrency == "" {
+		return nil
+	}
+	return append([]string{c.BaseCurrency}, c.PeggedCurrencies...)
+}
+
 // QuoteCurrencies lists the currencies positions of the configured markets are priced in, as far as the
 // configuration says: the base currency first, then every market's `quote` in label order.
 func (c *Config) QuoteCurrencies() []string {
@@ -375,6 +384,13 @@ func (c *Config) normalizeMarkets() error {
 			c.BaseCurrency = quote
 		}
 	}
+	pegged := make([]string, 0, len(c.PeggedCurrencies))
+	for _, code := range c.PeggedCurrencies {
+		if code = strings.ToUpper(strings.TrimSpace(code)); code != "" && code != c.BaseCurrency && !slices.Contains(pegged, code) {
+			pegged = append(pegged, code)
+		}
+	}
+	c.PeggedCurrencies = pegged
 	if err := c.normalizeAccountVenues(); err != nil {
 		return err
 	}

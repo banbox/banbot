@@ -19,8 +19,19 @@
 			sid?: number;
 			fields: string[];
 		}[];
-		alignment: { mode: string; fill: string; max_wait_ms: number; live_wait_ms: number; ohlc: boolean };
-		warmup: { requested_bars: number; lookback_bars: number; max_window_bars: number; source_bars: number };
+		alignment: {
+			mode: string;
+			fill: string;
+			max_wait_ms: number;
+			live_wait_ms: number;
+			ohlc: boolean;
+		};
+		warmup: {
+			requested_bars: number;
+			lookback_bars: number;
+			max_window_bars: number;
+			source_bars: number;
+		};
 		binding_error?: string;
 	};
 
@@ -36,9 +47,10 @@
 
 	async function inspect(event: SubmitEvent) {
 		event.preventDefault();
-		const query = mode === 'expression'
-			? { expression: expression.trim(), timeframe: timeframe.trim() }
-			: { spec: spec.trim() };
+		const query =
+			mode === 'expression'
+				? { expression: expression.trim(), timeframe: timeframe.trim() }
+				: { spec: spec.trim() };
 		error = '';
 		result = undefined;
 		pending = true;
@@ -80,12 +92,21 @@
 				{#if mode === 'expression'}
 					<label class="flex flex-col gap-1 text-sm">
 						<span class="bb-muted">{m.u4_derived_expression()}</span>
-						<textarea class="textarea w-full font-mono text-[0.8125rem]" bind:value={expression} required rows="3"></textarea>
+						<textarea
+							class="textarea w-full font-mono text-[0.8125rem]"
+							bind:value={expression}
+							required
+							rows="3"
+						></textarea>
 					</label>
 				{:else}
 					<label class="flex flex-col gap-1 text-sm">
 						<span class="bb-muted">{m.u4_derived_spec()}</span>
-						<textarea class="textarea w-full font-mono text-[0.8125rem]" bind:value={spec} required rows="7"
+						<textarea
+							class="textarea w-full font-mono text-[0.8125rem]"
+							bind:value={spec}
+							required
+							rows="7"
 							placeholder={'{"timeframe":"1h","outputs":[{"name":"value","expr":"BTC-ETH"}]}'}
 						></textarea>
 					</label>
@@ -103,12 +124,20 @@
 					</label>
 					<label class="flex flex-col gap-1 text-sm">
 						<span class="bb-muted">{m.u4_derived_requested()}</span>
-						<input class="input input-sm w-full" type="number" min="0" step="1" bind:value={warmup} placeholder="0" />
+						<input
+							class="input input-sm w-full"
+							type="number"
+							min="0"
+							step="1"
+							bind:value={warmup}
+							placeholder="0"
+						/>
 					</label>
 				</div>
 				<div class="flex justify-end">
 					<button type="submit" class="btn btn-primary btn-sm">
-						{#if pending}<span class="loading loading-spinner loading-xs"></span>{/if}{m.u4_derived_inspect()}
+						{#if pending}<span class="loading loading-spinner loading-xs"
+							></span>{/if}{m.u4_derived_inspect()}
 					</button>
 				</div>
 			</fieldset>
@@ -134,18 +163,27 @@
 				<h2 class="bb-panel-title">
 					{result.status === 'bound' ? m.u4_derived_bound() : m.u4_derived_compiled()}
 				</h2>
-				<span class="badge badge-sm badge-soft {result.status === 'bound' ? 'badge-success' : 'badge-info'}">{result.timeframe}</span>
+				<span
+					class="badge badge-sm badge-soft {result.status === 'bound'
+						? 'badge-success'
+						: 'badge-info'}">{result.timeframe}</span
+				>
 			</div>
 			<div class="bb-panel-body space-y-4">
 				{#if result.binding_error}
 					<p role="status" class="flex items-start gap-2 text-sm text-warning">
 						<Icon name="alert" class="mt-0.5 size-4 shrink-0" />
-						<span class="min-w-0 wrap-anywhere text-base-content">{m.u4_derived_binding_issue()} {result.binding_error}</span>
+						<span class="min-w-0 wrap-anywhere text-base-content"
+							>{m.u4_derived_binding_issue()} {result.binding_error}</span
+						>
 					</p>
 				{/if}
 				<dl class="bb-dl">
 					{@render fact(m.timeframe(), result.timeframe)}
-					{@render fact(m.u4_derived_declaration(), `${result.declaration_sid} · ${result.declaration_id}`)}
+					{@render fact(
+						m.u4_derived_declaration(),
+						`${result.declaration_sid} · ${result.declaration_id}`
+					)}
 					{#if result.stream_id}
 						{@render fact(m.u4_derived_stream(), `${result.stream_sid} · ${result.stream_id}`)}
 					{/if}
@@ -174,7 +212,12 @@
 					<section class="space-y-2">
 						<h3 class="text-sm font-semibold">{m.u4_derived_alignment()}</h3>
 						<dl class="bb-dl">
-							{@render fact(m.u4_derived_alignment(), result.alignment.mode === 'closed_bar_timestamp' ? m.u4_derived_closed_bar() : result.alignment.mode)}
+							{@render fact(
+								m.u4_derived_alignment(),
+								result.alignment.mode === 'closed_bar_timestamp'
+									? m.u4_derived_closed_bar()
+									: result.alignment.mode
+							)}
 							{@render fact(m.u4_derived_fill(), result.alignment.fill)}
 							{@render fact(m.u4_derived_max_wait(), result.alignment.max_wait_ms)}
 							{@render fact(m.u4_derived_live_wait(), result.alignment.live_wait_ms)}

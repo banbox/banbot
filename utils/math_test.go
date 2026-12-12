@@ -27,13 +27,13 @@ func TestDecSortinoRatio(t *testing.T) {
 		decimal.NewFromFloat(0.23),
 	}
 	var err error
-	_, err = DecSortinoRatio(nil, rfr)
+	_, err = DecSortinoRatioAdv(nil, rfr, 252, true, false)
 	if !errors.Is(err, errZeroValue) {
 		t.Errorf("expected: %v, received %v", errZeroValue, err)
 	}
 
 	var r decimal.Decimal
-	r, err = DecSortinoRatio(figures, rfr)
+	r, err = DecSortinoRatioAdv(figures, rfr, 252, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestDecSortinoRatio(t *testing.T) {
 		decimal.NewFromFloat(-0.03),
 		decimal.NewFromFloat(0.02),
 	}
-	r, err = DecSortinoRatio(example, decimal.NewFromFloat(0.06))
+	r, err = DecSortinoRatioAdv(example, decimal.NewFromFloat(0.06), 252, true, false)
 	if err != nil {
 		t.Error(err)
 	}
@@ -69,7 +69,7 @@ func TestDecSortinoRatio(t *testing.T) {
 func TestSortinoRatioCSV(t *testing.T) {
 	returns := readReturnsCSV(t, []float64{0.1, 0.12, 0.07, -0.03, 0.08, -0.04, 0.15, 0.2, 0.12, 0.06, -0.03, 0.02})
 	riskFree := decimal.NewFromFloat(0.06)
-	result, err := DecSortinoRatio(returns, riskFree)
+	result, err := DecSortinoRatioAdv(returns, riskFree, 252, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestSortinoRatioCSV(t *testing.T) {
 
 func TestDecSharpeRatio(t *testing.T) {
 	t.Parallel()
-	result, err := DecSharpeRatio(nil, decimal.Zero)
+	result, err := DecSharpeRatioAdv(nil, decimal.Zero, 252, true, false)
 	if !errors.Is(err, errZeroValue) {
 		t.Error(err)
 	}
@@ -88,7 +88,7 @@ func TestDecSharpeRatio(t *testing.T) {
 		t.Error("expected 0")
 	}
 
-	result, err = DecSharpeRatio([]decimal.Decimal{decimal.NewFromFloat(0.026)}, decimal.NewFromFloat(0.017))
+	result, err = DecSharpeRatioAdv([]decimal.Decimal{decimal.NewFromFloat(0.026)}, decimal.NewFromFloat(0.017), 252, true, false)
 	if err != nil {
 		t.Error(err)
 	}
@@ -119,7 +119,7 @@ func TestDecSharpeRatio(t *testing.T) {
 		decimal.NewFromFloat(0.0055),
 		decimal.NewFromFloat(0.0009),
 	}
-	result, err = DecSharpeRatio(returns, decimal.NewFromFloat(-0.0017))
+	result, err = DecSharpeRatioAdv(returns, decimal.NewFromFloat(-0.0017), 252, true, false)
 	if err != nil {
 		t.Error(err)
 	}
@@ -186,7 +186,7 @@ func TestSharpeRatioCSV(t *testing.T) {
 		0.003, 0.0042, 0.0055, 0.0009,
 	})
 	riskFree := decimal.NewFromFloat(-0.0017)
-	result, err := DecSharpeRatio(returns, riskFree)
+	result, err := DecSharpeRatioAdv(returns, riskFree, 252, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

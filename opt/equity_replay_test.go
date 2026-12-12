@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/utils"
 )
 
@@ -137,3 +138,37 @@ func TestReplayEquityNeedsRerun(t *testing.T) {
 		t.Error("invalid input must be an error")
 	}
 }
+
+// The replayed Sharpe / Sortino annualise with the report's factor: a session-calendar run (A-share, about 243
+// trading days) differs from a 24x7 one (365) on the same equity curve, and 0 keeps the 24x7 figure.
+func TestReplayEquityAnnualisation(t *testing.T) {
+	run := func(annual float64) *ReplayResult {
+		p := ReplayParams{
+			Orders: []ReplayOrder{{Symbol: "X", TF: "1h", EntryAvg: 100, Filled: 1, EntryFee: 0.1, Profit: -10.2,
+				CreateMS: replayS + 3*replayHour, EnterMS: replayS + 3*replayHour, ExitMS: replayS + 10*replayHour}},
+			Init: 1000, StartMS: replayS, EndMS: replayS + 20*replayDay, StepMS: replayHour, AnnualDays: annual,
+			PlotTimes:    []int64{replayS + 3*replayHour, replayS + 9*replayHour, replayS + 2*replayDay, replayS + 5*replayDay, replayS + 9*replayDay, replayS + 20*replayDay},
+			FirstSymbols: map[string]bool{"X": true}, Price: linePrice(100, -1),
+		}
+		r, err := ReplayEquity(p)
+		if err != nil || r.NeedsRerun {
+			t.Fatalf("%v %+v", err, r)
+		}
+		return r
+	}
+	cn := AnnualFactor(at20240630(), reportAShare(t))
+	for _, tc := range []struct {
+		name   string
+		annual float64
+	}{{"a-share", cn}, {"us", AnnualFactor(at20240630(), reportUS(t))}} {
+		a, b := run(tc.annual), run(float64(calendar.AnnualWindowDays))
+		if a.SharpeRatio == b.SharpeRatio {
+			t.Errorf("%s: the factor %v must change the annualised Sharpe (%v)", tc.name, tc.annual, a.SharpeRatio)
+		}
+	}
+	if a, b := run(0), run(365); a.SharpeRatio != b.SharpeRatio || a.SortinoRatio != b.SortinoRatio {
+		t.Errorf("0 must mean the 24x7 factor: %v/%v vs %v/%v", a.SharpeRatio, a.SortinoRatio, b.SharpeRatio, b.SortinoRatio)
+	}
+}
+
+func at20240630() int64 { return 1719705600000 }

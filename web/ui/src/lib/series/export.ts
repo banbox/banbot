@@ -9,7 +9,12 @@ export type SeriesExportRow = {
 };
 
 export function seriesCSV(rows: SeriesExportRow[], fields: string[]): string {
-	const header = ['time_ms', 'end_ms', 'closed', ...fields.map((field) => csvCell(`values.${field}`))];
+	const header = [
+		'time_ms',
+		'end_ms',
+		'closed',
+		...fields.map((field) => csvCell(`values.${field}`))
+	];
 	const lines = rows.map((row) => {
 		const values = fields.map((field) => {
 			const cell = seriesCell(row.values ?? {}, field);

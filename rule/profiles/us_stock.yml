@@ -23,16 +23,18 @@ default:
     # Any whole number of shares can be ordered: no board lot.
     qty_step: 1 # fractional trading is a broker feature: Spec.Fractional + Spec.QtyStep
     odd_lot: any
-    # Regulation NMS Rule 612: $0.01 at or above $1.00, $0.0001 below. The amended rule
-    # (a $0.005 tick for tick-constrained stocks, assigned per stock twice a year) is
-    # UNVERIFIED as to whether it is in force; such ticks must come from Spec.Ticks.
+    # Regulation NMS Rule 612(b): $0.01 at or above $1.00, $0.0001 below. The amended rule (a $0.005
+    # tick for tick-constrained stocks) is NOT in force: the SEC moved its compliance date to the
+    # first business day of November 2027 (exemptive order of 2026-06, after 2025-10-31). Such ticks
+    # must come from Spec.Ticks. Verified 2026-12-12; see doc/project/10_rule.md "Source table".
     ticks:
       - {upto: 1, tick: 0.0001}
       - {upto: 0, tick: 0.01}
   fees:
-    # Broker default, not an exchange rule: Interactive Brokers "Fixed" pricing -
-    # $0.005 per share, minimum $1.00 per order, maximum 1% of trade value.
-    # Many retail brokers charge 0: set rate and min to 0.
+    # Broker default, not an exchange rule: Interactive Brokers IBKR Pro "Fixed" pricing (page checked
+    # 2026-12) - $0.005 per share, minimum $1.00 per order, maximum 1% of trade value.
+    # Many retail brokers charge 0: override through markets.<label>.rules (fees: [{name: commission,
+    # rate: 0, min: 0}]) or the venue's fee table (venues.<id>.fees).
     - name: commission
       type: commission
       basis: unit
@@ -41,10 +43,11 @@ default:
       rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
       max_rate: 0.01
       round: 2
-    # SEC Section 31 fee, on sales. Source: SEC fee rate advisories -
-    # $27.80 per million from 2024-05-22, $0.00 from 2025-05-14, $20.60 from 2026-04-04
-    # (order 34-104909). Earlier history is not modelled: $8.00 per million is applied
-    # before 2024-05-22 (correct from 2023-02-27, UNVERIFIED before).
+    # SEC Section 31 fee, on sales (mandated). Source: SEC fee rate advisories -
+    # $22.90 per million through 2023-02-26, $8.00 from 2023-02-27 (advisory #2 FY2023), $27.80 from
+    # 2024-05-22 (advisory #2 FY2024), $0.00 from 2025-05-14 (advisory FY2025), $20.60 from
+    # 2026-04-04 (advisory FY2026, order 34-104909). Before 2023-02-27 is not modelled (UNVERIFIED):
+    # $8.00 is applied there.
     - name: sec_fee
       type: regulatory
       basis: notional
@@ -56,10 +59,14 @@ default:
         - {from: "2024-05-22", rate: 0.0000278}
         - {from: "2025-05-14", rate: 0}
         - {from: "2026-04-04", rate: 0.0000206}
-    # FINRA Trading Activity Fee, on sales, per share with a per-trade maximum. Source:
-    # FINRA fee adjustment schedule (SR-FINRA-2024-019): $0.000166 / max $8.30 for 2024-2025,
-    # $0.000195 / max $9.79 from 2026. Earlier history is not modelled. UNVERIFIED: a
-    # proposed pause for 2026-10-01..2026-12-31 (SR-FINRA-2026-021) is not included.
+    # FINRA Trading Activity Fee, on sales, per share with a per-trade maximum (mandated). Source:
+    # FINRA By-Laws Schedule A Section 1 and the SR-FINRA-2024-019 / SR-FINRA-2026-020 schedule:
+    # $0.000166 / max $8.30 for 2024-2025, $0.000195 / max $9.79 for 2026-2028, $0.000232 / $11.61
+    # from 2029, $0.000240 / $12.05 from 2030, $0.000249 / $12.50 from 2031. SR-FINRA-2026-021
+    # (effective on filing, September 2026) sets the rate to $0 for 2026-10-01..2026-12-31. The
+    # 2029+ steps are published but not entered: FINRA has already revised its schedule once (SR-FINRA-2026-020)
+    # and a Fill without a time uses the last step. Before 2024 is not modelled (UNVERIFIED): the 2024
+    # rate is applied there.
     - name: finra_taf
       type: regulatory
       basis: unit
@@ -70,10 +77,12 @@ default:
       round_mode: up
       schedule:
         - {from: "2026-01-01", rate: 0.000195, max: 9.79}
+        - {from: "2026-10-01", rate: 0}
+        - {from: "2027-01-01", rate: 0.000195}
   margin:
     mode: cash
   settlement:
-    cash_days: 1 # T+1 since 2024-05-28 (T+2 before; not dated here)
+    cash_days: 1 # T+1 since 2024-05-28 (SEC Rule 15c6-1 compliance date; T+2 before, not dated here)
     cash_reuse: true # unsettled proceeds can buy; free-riding restrictions are not modelled
     dividend: true
   position:
@@ -89,17 +98,31 @@ rules:
         qty_step: 1
         odd_lot: any
       margin:
-        # Uncovered option requirement: premium + max(20% x underlying - OTM amount, 10% x underlying (calls)
-        # or strike (puts)). Source: FINRA Rule 4210(f)(2)(A) and the Cboe Margin Manual (equity options); broad
-        # index options use 15%. It is an approximation of the broker's requirement (brokers add house
-        # requirements): a venue's own amounts (Spec.Margin) win. A long option is paid in full.
+        # Uncovered option requirement (mandated minimum): premium + max(20% x underlying - OTM amount,
+        # 10% x underlying (calls) or strike (puts)). Source: FINRA Rule 4210(f)(2)(E) and the Cboe strategy-based
+        # margin table (equity options, verified 2026-12); broad-based index options use 15% instead of 20% (not
+        # separated here). Brokers add house requirements on top: a venue's own amounts (Spec.Margin) win. A long
+        # option is paid in full.
         mode: rate
         rate: 1 # a long option is paid in full; the venue's per-contract short amounts stay in force
         option: {rate: 0.2, floor: 0.1}
       fees:
-        # Broker default per contract, not an exchange rule: Interactive Brokers fixed pricing, USD 0.65 per
-        # contract, minimum USD 1.00 per order. UNVERIFIED. The FINRA TAF of shares does not apply per contract.
+        # Broker default per contract, not an exchange rule: Interactive Brokers IBKR Pro fixed pricing (page
+        # checked 2026-12), USD 0.65 per contract up to 10,000 contracts a month, minimum USD 1.00 per order.
+        # Override per account through markets.<label>.rules or venues.<id>.fees.
         - {name: commission, basis: contract, rate: 0.65, min: 1.0, max_rate: 0}
-        - {name: finra_taf, disabled: true}
+        # FINRA TAF on option sales is per contract with no per-trade maximum (mandated): $0.00279 for
+        # 2024-2025, $0.00329 for 2026-2028 (paused to $0 for 2026-10-01..2026-12-31); published for later
+        # years but not entered (as for shares): $0.00390 from 2029, $0.00404 from 2030, $0.00420 from 2031.
+        # Before 2024 is not modelled (UNVERIFIED). The OCC clearing
+        # fee, the options regulatory fee and the CAT fee are not modelled.
+        - name: finra_taf
+          basis: contract
+          rate: 0.00279
+          max: 0
+          schedule:
+            - {from: "2026-01-01", rate: 0.00329}
+            - {from: "2026-10-01", rate: 0}
+            - {from: "2027-01-01", rate: 0.00329}
       settlement:
         exercise_policy: auto_close

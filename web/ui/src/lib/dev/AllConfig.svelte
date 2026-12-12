@@ -1,11 +1,11 @@
 <script lang="ts">
-  import * as m from '$lib/paraglide/messages.js'
-  import CodeMirror from '$lib/dev/CodeMirror.svelte';
-  import Icon from '$lib/Icon.svelte';
-  import { onMount } from 'svelte';
-  import {getLocale} from "$lib/paraglide/runtime";
+	import * as m from '$lib/paraglide/messages.js';
+	import CodeMirror from '$lib/dev/CodeMirror.svelte';
+	import Icon from '$lib/Icon.svelte';
+	import { onMount } from 'svelte';
+	import { getLocale } from '$lib/paraglide/runtime';
 
-  const cfgYml = `name: local  # ${m.cfg_name()}
+	const cfgYml = `name: local  # ${m.cfg_name()}
 env: prod  # ${m.cfg_env()}
 leverage: 2  # ${m.cfg_leverage()}
 limit_vol_secs: 5  # ${m.cfg_limit_vol_secs()}
@@ -187,30 +187,39 @@ api_server:  # ${m.cfg_api_server()}
       pwd: 123
       allow_ips: []
       acc_roles: {user1: admin}
-`
-  let editor: CodeMirror | null = $state(null);
+`;
+	let editor: CodeMirror | null = $state(null);
 
-  onMount(() => {
-    if(editor){
-      editor.setValue('config.yml', cfgYml);
-    }else{
-      setTimeout(() => {
-        editor?.setValue('config.yml', cfgYml);
-      }, 10);
-    }
-  });
+	onMount(() => {
+		if (editor) {
+			editor.setValue('config.yml', cfgYml);
+		} else {
+			setTimeout(() => {
+				editor?.setValue('config.yml', cfgYml);
+			}, 10);
+		}
+	});
 </script>
 
 <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-  <h3 class="mr-auto text-sm font-semibold">{m.full_config()}</h3>
-  <a href="https://docs.banbot.site/{getLocale()}/guide/configuration.html" target="_blank" rel="noreferrer"
-    class="link link-primary inline-flex items-center gap-1 text-[0.8125rem]">
-    {m.doc_config()}<Icon name="external" class="size-3.5" />
-  </a>
-  <label for="config-drawer" class="btn btn-ghost btn-sm btn-square" aria-label={m.close()} title={m.close()}>
-    <Icon name="x" class="size-4" />
-  </label>
+	<h3 class="mr-auto text-sm font-semibold">{m.full_config()}</h3>
+	<a
+		href="https://docs.banbot.site/{getLocale()}/guide/configuration.html"
+		target="_blank"
+		rel="noreferrer"
+		class="link link-primary inline-flex items-center gap-1 text-[0.8125rem]"
+	>
+		{m.doc_config()}<Icon name="external" class="size-3.5" />
+	</a>
+	<label
+		for="config-drawer"
+		class="btn btn-ghost btn-sm btn-square"
+		aria-label={m.close()}
+		title={m.close()}
+	>
+		<Icon name="x" class="size-4" />
+	</label>
 </div>
 <div class="h-[calc(100dvh-5.5rem)] overflow-hidden rounded border border-base-300">
-  <CodeMirror bind:this={editor} editable={false}/>
+	<CodeMirror bind:this={editor} editable={false} />
 </div>

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +29,10 @@ var (
 	ErrHubRequestFailed   = errors.New("execution: hub request failed; outcome may require recovery")
 	ErrHubOperationFailed = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
 )
+
+// errHubStatusUnknownRoute is a 404 or 400 reply: the Hub does not know the path or the request shape. For
+// every other message it is the generic operation failure (ErrHubOperationFailed); callSettle types it.
+var errHubStatusUnknownRoute = fmt.Errorf("%w: the hub does not know this request", ErrHubOperationFailed)
 
 type hubRPCRequest struct {
 	Account      AccountKey
@@ -56,6 +61,9 @@ type hubRPCRequest struct {
 	WaitSeconds  int
 	LossStop     *LossStopPolicy
 	Admission    *hubAdmissionRequest
+	Settle       *SettleEnvelope
+	// SettleVersion is the protocol version of a settle-state read.
+	SettleVersion int
 }
 
 type hubAdmissionRequest struct {
@@ -91,6 +99,12 @@ type hubRPCResponse struct {
 	TargetSendFailed             bool                      `json:",omitempty"`
 	LossStop                     *LossStopStatus           `json:",omitempty"`
 	AdmissionStatus              *AdmissionStatus          `json:",omitempty"`
+	SettleOutcome                *SettleOutcome            `json:",omitempty"`
+	SettleState                  *SettleStateReply         `json:",omitempty"`
+	SettleStatus                 *SettleStatus             `json:",omitempty"`
+	// SettleHubVersion/SettleClientVersion accompany a settle_protocol rejection.
+	SettleHubVersion    int `json:",omitempty"`
+	SettleClientVersion int `json:",omitempty"`
 	// Rejected is a fixed code, never error text: the command was refused
 	// before any commit and must not be retried unchanged.
 	Rejected string `json:",omitempty"`
@@ -99,6 +113,7 @@ type hubRPCResponse struct {
 const (
 	hubRejectedVenueMinimum = "venue_minimum"
 	hubRejectedStaleWriter  = "stale_strategy_writer"
+	hubRejectedSettleProto  = "settle_protocol"
 )
 
 // HubServer uses a private local socket, not the spider's public subscription
@@ -257,6 +272,22 @@ func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result.Settled, err = s.hub.InstrumentSettled(r.Context(), request.Account, *request.Instrument, request.Option)
 		}
+	case "/v1/settle-event":
+		if request.Settle == nil {
+			err = errors.New("missing settle event")
+		} else {
+			var out SettleOutcome
+			out, err = s.hub.ApplySettleEvent(r.Context(), request.Account, *request.Settle)
+			result.SettleOutcome = &out
+		}
+	case "/v1/settle-state":
+		var state SettleState
+		state, err = s.hub.SettleState(r.Context(), request.Account, request.SettleVersion)
+		result.SettleState = &SettleStateReply{Version: SettleProtocolVersion, State: state}
+	case "/v1/settle-status":
+		var status SettleStatus
+		status, err = s.hub.SettleStatus(r.Context(), request.Account)
+		result.SettleStatus = &status
 	case "/v1/rebalance":
 		if request.Rebalance == nil {
 			err = errors.New("missing rebalance")
@@ -380,6 +411,14 @@ func hubFailureReply(path string, request hubRPCRequest, result hubRPCResponse, 
 		result.EvidenceChanged = true
 		return result, true
 	}
+	if errors.Is(err, ErrSettleProtocol) {
+		var mismatch *SettleProtocolError
+		reply := hubRPCResponse{Rejected: hubRejectedSettleProto, SettleHubVersion: SettleProtocolVersion}
+		if errors.As(err, &mismatch) {
+			reply.SettleClientVersion = mismatch.Client
+		}
+		return reply, true
+	}
 	if observe != nil {
 		(*observe)(path, err)
 	}
@@ -395,7 +434,9 @@ func hubReplyError(result hubRPCResponse) error {
 	if result.CancellationRecoveryRequired {
 		err = ErrPolicyCancellationRecoveryRequired
 	}
-	if err == nil && result.Rejected == hubRejectedVenueMinimum {
+	if err == nil && result.Rejected == hubRejectedSettleProto {
+		err = &SettleProtocolError{Client: result.SettleClientVersion, Hub: result.SettleHubVersion}
+	} else if err == nil && result.Rejected == hubRejectedVenueMinimum {
 		err = ErrVenueMinimum
 	} else if err == nil && result.Rejected == hubRejectedStaleWriter {
 		err = ErrStaleStrategyWriter
@@ -459,6 +500,9 @@ func (c *HubClient) call(ctx context.Context, method string, request hubRPCReque
 		return result, ErrHubRequestFailed
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusBadRequest {
+		return result, errHubStatusUnknownRoute
+	}
 	if response.StatusCode != http.StatusOK {
 		return result, ErrHubOperationFailed
 	}
@@ -467,6 +511,54 @@ func (c *HubClient) call(ctx context.Context, method string, request hubRPCReque
 		err = hubReplyError(result)
 	}
 	return result, err
+}
+
+// callSettle is call for the settle-event messages: a Hub that does not know them (an older Hub rejects the
+// unknown request field or the unknown path) is the typed ErrSettleUnsupported, never a generic failure that a
+// caller could retry forever or ignore.
+func (c *HubClient) callSettle(ctx context.Context, method string, request hubRPCRequest) (hubRPCResponse, error) {
+	result, err := c.call(ctx, method, request)
+	if errors.Is(err, errHubStatusUnknownRoute) {
+		return result, ErrSettleUnsupported
+	}
+	return result, err
+}
+
+// ApplySettleEvent delivers one ledger event to the Hub account (`/v1/settle-event`). The event identity is the
+// idempotency key: a repeat from any sender is answered with Applied false.
+func (c *HubClient) ApplySettleEvent(ctx context.Context, account AccountKey, sender string, event BookEvent) (SettleOutcome, error) {
+	result, err := c.callSettle(ctx, "settle-event", hubRPCRequest{Account: account, Settle: &SettleEnvelope{Version: SettleProtocolVersion, Sender: sender, Event: event}})
+	if err != nil {
+		return SettleOutcome{}, err
+	}
+	if result.SettleOutcome == nil {
+		return SettleOutcome{}, errors.New("execution: hub returned no settle outcome")
+	}
+	return *result.SettleOutcome, nil
+}
+
+// SettleState reads the ledger's persisted settlement schedule (`/v1/settle-state`).
+func (c *HubClient) SettleState(ctx context.Context, account AccountKey) (SettleState, error) {
+	result, err := c.callSettle(ctx, "settle-state", hubRPCRequest{Account: account, SettleVersion: SettleProtocolVersion})
+	if err != nil {
+		return SettleState{}, err
+	}
+	if result.SettleState == nil {
+		return SettleState{}, errors.New("execution: hub returned no settle state")
+	}
+	return result.SettleState.State, nil
+}
+
+// SettleStatus reads the Hub's settle-event delivery record of the account (`/v1/settle-status`).
+func (c *HubClient) SettleStatus(ctx context.Context, account AccountKey) (SettleStatus, error) {
+	result, err := c.callSettle(ctx, "settle-status", hubRPCRequest{Account: account})
+	if err != nil {
+		return SettleStatus{}, err
+	}
+	if result.SettleStatus == nil {
+		return SettleStatus{}, errors.New("execution: hub returned no settle status")
+	}
+	return *result.SettleStatus, nil
 }
 
 func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration) error {

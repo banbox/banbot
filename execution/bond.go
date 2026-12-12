@@ -34,7 +34,16 @@ type BondTerms struct {
 	QtyUnit string `json:",omitempty"`
 	// Zone is the IANA time zone whose civil dates the terms are in; "" is UTC.
 	Zone string `json:",omitempty"`
+	// QuoteMode is BondQuoteClean or BondQuoteDirty, what the venue's prices are (banexg.BondInfo.QuoteMode);
+	// "" means undocumented and the rule profile's convention (clean, settlement.accrued) applies.
+	QuoteMode string `json:",omitempty"`
 }
+
+// BondInfo.QuoteMode values (banexg.BondQuoteClean / BondQuoteDirty).
+const (
+	BondQuoteClean = "clean"
+	BondQuoteDirty = "dirty"
+)
 
 // Known reports whether the quantity unit was documented by the data source. A false value means the
 // profile's face-amount convention is an assumption that reports should flag.
@@ -47,6 +56,9 @@ func (t BondTerms) Validate() error {
 	}
 	if t.QtyUnit != "" && !t.Known() {
 		return fmt.Errorf("execution: bond quantity unit %q is not face or bonds", t.QtyUnit)
+	}
+	if t.QuoteMode != "" && t.QuoteMode != BondQuoteClean && t.QuoteMode != BondQuoteDirty {
+		return fmt.Errorf("execution: bond quote mode %q is not clean or dirty", t.QuoteMode)
 	}
 	return nil
 }
@@ -176,7 +188,15 @@ const accruedCacheMS = 15 * 60 * 1000
 
 // SetValuationTime sets the instant bond interest is accrued to when the account is valued (Value). 0, the
 // default, leaves accrued interest out of the value.
-func (b *Book) SetValuationTime(ms int64) { b.valuedAtMS = ms }
+func (b *Book) SetValuationTime(ms int64) {
+	if old := b.valuedAtMS; b.agg != nil && ((old <= 0) != (ms <= 0) || old/accruedCacheMS != ms/accruedCacheMS) {
+		// the accrued interest of every held bond moves with the bucket of the valuation time
+		for id := range b.agg.bonds {
+			b.agg.dirty[id] = struct{}{}
+		}
+	}
+	b.valuedAtMS = ms
+}
 
 // AccruedInterest is the interest accrued at atMS on the position of a bond instrument (the sum over long
 // units, less the short units), in its settlement currency.

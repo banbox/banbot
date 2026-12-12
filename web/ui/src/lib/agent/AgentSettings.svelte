@@ -5,7 +5,13 @@
 	import { getAccApi, getApi, postAccApi, postApi } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import { getLocale } from '../paraglide/runtime';
-	import { mcpClients, mcpEndpoint, mcpSnippet, type AgentSettings, type MCPClient } from './settings';
+	import {
+		mcpClients,
+		mcpEndpoint,
+		mcpSnippet,
+		type AgentSettings,
+		type MCPClient
+	} from './settings';
 
 	let { live, botURL }: { live: boolean; botURL?: string } = $props();
 	let settings = $state<AgentSettings>();
@@ -18,16 +24,26 @@
 	let clipboard = $state('');
 	let configField = $state<HTMLTextAreaElement>();
 	const docs = $derived(`https://docs.banbot.site/${getLocale()}/advanced/mcp.html`);
-	const endpoint = $derived(settings?.mcp.enabled ? mcpEndpoint(settings.mcp.url, botURL) : undefined);
+	const endpoint = $derived(
+		settings?.mcp.enabled ? mcpEndpoint(settings.mcp.url, botURL) : undefined
+	);
 	const useHTTP = $derived(!!endpoint && transport !== 'stdio');
-	const snippet = $derived(settings ? mcpSnippet(settings, client, useHTTP ? 'http' : 'stdio', botURL) : '');
+	const snippet = $derived(
+		settings ? mcpSnippet(settings, client, useHTTP ? 'http' : 'stdio', botURL) : ''
+	);
 
 	onMount(load);
 
 	async function load() {
 		loading = true;
 		const result = live ? await getAccApi('/agent/settings') : await getApi('/dev/agent/settings');
-		if (result.code === 200 && typeof result.model_configured === 'boolean' && result.mcp && result.mcp_snippets && Array.isArray(result.tools)) {
+		if (
+			result.code === 200 &&
+			typeof result.model_configured === 'boolean' &&
+			result.mcp &&
+			result.mcp_snippets &&
+			Array.isArray(result.tools)
+		) {
 			settings = result as typeof result & AgentSettings;
 			loadError = '';
 		} else {
@@ -40,10 +56,13 @@
 		if (testing) return;
 		testing = true;
 		probe = undefined;
-		const result = live ? await postAccApi('/agent/model_test', null) : await postApi('/dev/agent/model_test', null);
-		probe = result.code === 200
-			? { ok: result.ok === true, reason: probeReason(result.reason) }
-			: { ok: false, reason: requestError(result.code) };
+		const result = live
+			? await postAccApi('/agent/model_test', null)
+			: await postApi('/dev/agent/model_test', null);
+		probe =
+			result.code === 200
+				? { ok: result.ok === true, reason: probeReason(result.reason) }
+				: { ok: false, reason: requestError(result.code) };
 		testing = false;
 	}
 
@@ -55,13 +74,20 @@
 
 	function probeReason(reason: string) {
 		switch (reason) {
-			case 'model_unconfigured': return m.agent_model_unconfigured();
-			case 'timeout': return m.agent_probe_timeout();
-			case 'authentication_failed': return m.agent_probe_auth_failed();
-			case 'rate_limited': return m.agent_probe_rate_limit();
-			case 'busy': return m.agent_busy();
-			case 'provider_unavailable': return m.agent_probe_unavailable();
-			default: return m.agent_probe_failed();
+			case 'model_unconfigured':
+				return m.agent_model_unconfigured();
+			case 'timeout':
+				return m.agent_probe_timeout();
+			case 'authentication_failed':
+				return m.agent_probe_auth_failed();
+			case 'rate_limited':
+				return m.agent_probe_rate_limit();
+			case 'busy':
+				return m.agent_busy();
+			case 'provider_unavailable':
+				return m.agent_probe_unavailable();
+			default:
+				return m.agent_probe_failed();
 		}
 	}
 
@@ -87,7 +113,10 @@
 	<PageHeader title={m.agent_settings_title()}>
 		{#snippet actions()}
 			<a class="btn btn-sm" href={docs} target="_blank" rel="noreferrer">
-				<Icon name="book" class="size-4" />{m.agent_setup_guide()}<Icon name="external" class="size-3.5 bb-subtle" />
+				<Icon name="book" class="size-4" />{m.agent_setup_guide()}<Icon
+					name="external"
+					class="size-3.5 bb-subtle"
+				/>
 			</a>
 		{/snippet}
 	</PageHeader>
@@ -98,7 +127,9 @@
 		</p>
 	{:else if loadError}
 		<EmptyState tone="error" icon="alert" title={loadError}>
-			<button type="button" class="btn btn-sm" onclick={load}><Icon name="refresh" class="size-4" />{m.agent_retry()}</button>
+			<button type="button" class="btn btn-sm" onclick={load}
+				><Icon name="refresh" class="size-4" />{m.agent_retry()}</button
+			>
 		</EmptyState>
 	{:else if settings}
 		<section aria-labelledby="agent-model" class="bb-panel">
@@ -107,12 +138,20 @@
 				{#if settings.model_configured}
 					<div class="bb-toolbar">
 						{#if probe}
-							<p role="status" class="flex items-center gap-1 text-[0.8125rem] {probe.ok ? 'text-success' : 'text-error'}">
-								<Icon name={probe.ok ? 'check-circle' : 'alert'} class="size-4 shrink-0" />{probe.ok ? m.agent_probe_success() : probe.reason}
+							<p
+								role="status"
+								class="flex items-center gap-1 text-[0.8125rem] {probe.ok
+									? 'text-success'
+									: 'text-error'}"
+							>
+								<Icon name={probe.ok ? 'check-circle' : 'alert'} class="size-4 shrink-0" />{probe.ok
+									? m.agent_probe_success()
+									: probe.reason}
 							</p>
 						{/if}
 						<button type="button" class="btn btn-sm" onclick={testModel} disabled={testing}>
-							{#if testing}<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{/if}
+							{#if testing}<span class="loading loading-spinner loading-xs" aria-hidden="true"
+								></span>{/if}
 							{testing ? m.agent_probe_loading() : m.agent_probe_button()}
 						</button>
 					</div>
@@ -124,19 +163,27 @@
 					<dd class="font-medium">{settings.account || m.agent_workspace()}</dd>
 					<dt>{m.agent_model_heading()}</dt>
 					<dd>
-						<span class="badge badge-soft badge-sm {settings.model_configured ? 'badge-success' : 'badge-warning'}">
+						<span
+							class="badge badge-soft badge-sm {settings.model_configured
+								? 'badge-success'
+								: 'badge-warning'}"
+						>
 							{settings.model_configured ? m.agent_model_configured() : m.agent_model_missing()}
 						</span>
 					</dd>
 					<dt>{m.agent_sharing_label()}</dt>
 					<dd>
-						<span class="badge badge-soft badge-sm {settings.share_trading_data ? 'badge-warning' : ''}">
+						<span
+							class="badge badge-soft badge-sm {settings.share_trading_data ? 'badge-warning' : ''}"
+						>
 							{settings.share_trading_data ? m.agent_setting_on() : m.agent_setting_off()}
 						</span>
 					</dd>
 				</dl>
 				<div class="max-w-[72ch] space-y-1 text-[0.8125rem] bb-muted">
-					<p>{settings.share_trading_data ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}</p>
+					<p>
+						{settings.share_trading_data ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}
+					</p>
 					<p>{m.agent_sharing_scope()}</p>
 					{#if settings.model_configured}
 						<p>{m.agent_probe_scope()}</p>
@@ -161,12 +208,16 @@
 					</dd>
 				</dl>
 				{#if endpoint}
-					<code class="block wrap-anywhere rounded bg-base-200 px-2.5 py-1.5 text-xs">{endpoint}</code>
+					<code class="block wrap-anywhere rounded bg-base-200 px-2.5 py-1.5 text-xs"
+						>{endpoint}</code
+					>
 				{/if}
 				{#if !endpoint && settings.mcp.enabled}
 					<p class="text-[0.8125rem] text-error">{m.agent_mcp_endpoint_unavailable()}</p>
 				{:else if !endpoint}
-					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}</p>
+					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">
+						{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}
+					</p>
 				{/if}
 				{#if snippet}
 					<div class="space-y-3 border-t border-base-300 pt-3">
@@ -174,8 +225,14 @@
 							{#if endpoint && !live}
 								<label class="flex flex-col gap-1 text-sm">
 									<span class="bb-muted">{m.agent_mcp_transport()}</span>
-									<select class="select select-sm w-44" value={useHTTP ? 'http' : 'stdio'}
-										onchange={(e) => { transport = e.currentTarget.value === 'stdio' ? 'stdio' : 'http'; clipboard = ''; }}>
+									<select
+										class="select select-sm w-44"
+										value={useHTTP ? 'http' : 'stdio'}
+										onchange={(e) => {
+											transport = e.currentTarget.value === 'stdio' ? 'stdio' : 'http';
+											clipboard = '';
+										}}
+									>
 										<option value="http">{m.agent_mcp_http()}</option>
 										<option value="stdio">{m.agent_mcp_stdio()}</option>
 									</select>
@@ -183,7 +240,11 @@
 							{/if}
 							<label class="flex flex-col gap-1 text-sm">
 								<span class="bb-muted">{m.agent_mcp_client()}</span>
-								<select class="select select-sm w-44" bind:value={client} onchange={() => clipboard = ''}>
+								<select
+									class="select select-sm w-44"
+									bind:value={client}
+									onchange={() => (clipboard = '')}
+								>
 									{#each mcpClients as entry (entry.id)}
 										<option value={entry.id}>{entry.name}</option>
 									{/each}
@@ -195,14 +256,25 @@
 							<p role="status" class="pb-1.5 text-[0.8125rem] bb-muted">{clipboard}</p>
 						</div>
 						<label class="block">
-							<code class="mb-1 block wrap-anywhere text-xs bb-muted">{mcpClients.find((entry) => entry.id === client)?.file}</code>
-							<textarea bind:this={configField} class="textarea block min-h-36 w-full resize-y bg-base-200 font-mono text-xs leading-relaxed"
-								value={snippet} readonly spellcheck="false"></textarea>
+							<code class="mb-1 block wrap-anywhere text-xs bb-muted"
+								>{mcpClients.find((entry) => entry.id === client)?.file}</code
+							>
+							<textarea
+								bind:this={configField}
+								class="textarea block min-h-36 w-full resize-y bg-base-200 font-mono text-xs leading-relaxed"
+								value={snippet}
+								readonly
+								spellcheck="false"
+							></textarea>
 						</label>
 						{#if useHTTP && settings.mcp.auth === 'account_jwt'}
-							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">{m.agent_mcp_jwt_help()}</p>
+							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">
+								{m.agent_mcp_jwt_help()}
+							</p>
 						{:else if useHTTP && settings.mcp.auth === 'basic'}
-							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">{m.agent_mcp_basic_help()}</p>
+							<p class="max-w-[72ch] wrap-anywhere text-[0.8125rem] bb-muted">
+								{m.agent_mcp_basic_help()}
+							</p>
 						{:else if !useHTTP}
 							<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.agent_mcp_stdio_help()}</p>
 						{/if}
@@ -214,17 +286,26 @@
 		<section aria-labelledby="agent-tools" class="bb-panel">
 			<div class="bb-panel-head">
 				<h2 id="agent-tools" class="bb-panel-title">
-					{m.agent_tools_heading()}{#if settings.tools.length}<span class="ml-2 font-normal tabular-nums bb-subtle">{settings.tools.length}</span>{/if}
+					{m.agent_tools_heading()}{#if settings.tools.length}<span
+							class="ml-2 font-normal tabular-nums bb-subtle">{settings.tools.length}</span
+						>{/if}
 				</h2>
 				{#if settings.level}
-					<p class="text-[0.8125rem] bb-muted">{m.agent_tools_level()} <code class="ml-1 text-xs text-base-content">{settings.level}</code></p>
+					<p class="text-[0.8125rem] bb-muted">
+						{m.agent_tools_level()}
+						<code class="ml-1 text-xs text-base-content">{settings.level}</code>
+					</p>
 				{/if}
 			</div>
 			{#if settings.tools.length}
-				<p class="max-w-[72ch] px-4 pt-3 text-[0.8125rem] bb-muted">{live ? m.agent_live_permissions_help() : m.agent_dev_level_help()}</p>
+				<p class="max-w-[72ch] px-4 pt-3 text-[0.8125rem] bb-muted">
+					{live ? m.agent_live_permissions_help() : m.agent_dev_level_help()}
+				</p>
 				<ul class="grid grid-cols-1 gap-x-8 px-4 pt-1 pb-3 sm:grid-cols-2">
 					{#each settings.tools as tool (tool.name)}
-						<li class="flex items-baseline justify-between gap-3 border-b border-base-300 py-1.5 text-xs">
+						<li
+							class="flex items-baseline justify-between gap-3 border-b border-base-300 py-1.5 text-xs"
+						>
 							<code class="min-w-0 wrap-anywhere">{tool.name}</code>
 							<code class="shrink-0 bb-subtle">{tool.level}</code>
 						</li>

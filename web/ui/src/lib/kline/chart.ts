@@ -1,127 +1,148 @@
-import { getUTCStamp, fmtDateStr } from "../dateutil";
-import type { Period, SymbolInfo, BanInd } from "./types";
-import * as m from '$lib/paraglide/messages.js'
-
+import { getUTCStamp, fmtDateStr } from '../dateutil';
+import type { Period, SymbolInfo, BanInd } from './types';
+import * as m from '$lib/paraglide/messages.js';
 
 export type SaveInd = {
-  name: string,
-  pane_id: string
-  params?: any[]
-}
+	name: string;
+	pane_id: string;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
+	params?: any[];
+};
 
-
-const local_mains = ['MA', 'EMA', 'SMA', 'BOLL', 'SAR', 'BBI'] as const
-const local_subs = ['VOL', 'MACD', 'KDJ', 'RSI', 'BIAS', 'BRAR',
-  'CCI', 'DMI', 'CR', 'PSY', 'DMA', 'TRIX', 'OBV', 'VR', 'WR', 'MTM', 'EMV',
-  'SAR', 'ROC', 'PVT', 'AO'] as const
+const local_mains = ['MA', 'EMA', 'SMA', 'BOLL', 'SAR', 'BBI'] as const;
+const local_subs = [
+	'VOL',
+	'MACD',
+	'KDJ',
+	'RSI',
+	'BIAS',
+	'BRAR',
+	'CCI',
+	'DMI',
+	'CR',
+	'PSY',
+	'DMA',
+	'TRIX',
+	'OBV',
+	'VR',
+	'WR',
+	'MTM',
+	'EMV',
+	'SAR',
+	'ROC',
+	'PVT',
+	'AO'
+] as const;
 
 export class ChartCtx {
-  editPaneId: string
-  editIndName: string
-  modalIndCfg: boolean
+	editPaneId: string;
+	editIndName: string;
+	modalIndCfg: boolean;
 
-  fireOhlcv: number // 触发ohlcv加载
-  klineLoaded: number // 新的k线加载完成时+1
-  cloudIndLoaded: number // 云指标加载完成时+1
-  initDone: number // 初始化完成时+1
-  clickChart: number // 点击图表时+1
+	fireOhlcv: number; // 触发ohlcv加载
+	klineLoaded: number; // 新的k线加载完成时+1
+	cloudIndLoaded: number; // 云指标加载完成时+1
+	initDone: number; // 初始化完成时+1
+	clickChart: number; // 点击图表时+1
 
-  loadingKLine: boolean // K线加载中
-  loadingPairs: boolean // 品种加载中
+	loadingKLine: boolean; // K线加载中
+	loadingPairs: boolean; // 品种加载中
 
-  timeStart: number
-  timeEnd: number
+	timeStart: number;
+	timeEnd: number;
 
-  clickSymbolPeriod: number
-  lastSymbolPeriod: number
+	clickSymbolPeriod: number;
+	lastSymbolPeriod: number;
 
-  fireResize: number
+	fireResize: number;
 
-  allInds: BanInd[]
+	allInds: BanInd[];
 
-  constructor() {
-    this.editPaneId = ''
-    this.editIndName = ''
-    this.modalIndCfg = false
+	constructor() {
+		this.editPaneId = '';
+		this.editIndName = '';
+		this.modalIndCfg = false;
 
-    this.fireOhlcv = 0
-    this.klineLoaded = 0
-    this.cloudIndLoaded = 0
-    this.initDone = 0
-    this.clickChart = 0
+		this.fireOhlcv = 0;
+		this.klineLoaded = 0;
+		this.cloudIndLoaded = 0;
+		this.initDone = 0;
+		this.clickChart = 0;
 
-    this.loadingKLine = false
-    this.loadingPairs = false
-    
-    this.timeEnd = 0
-    this.timeStart = 0
+		this.loadingKLine = false;
+		this.loadingPairs = false;
 
-    this.clickSymbolPeriod = 0
-    this.lastSymbolPeriod = 0
+		this.timeEnd = 0;
+		this.timeStart = 0;
 
-    this.fireResize = 0
+		this.clickSymbolPeriod = 0;
+		this.lastSymbolPeriod = 0;
 
-    this.allInds = []
+		this.fireResize = 0;
 
-    for(let name of local_mains){
-      const title = `${name} (${m[name]()})`
-      this.allInds.push({name, title, cloud: false, is_main: true})
-    }
-    for(let name of local_subs){
-      const title = `${name} (${m[name]()})`
-      this.allInds.push({name, title, cloud: false, is_main: false})
-    }
-  }
+		this.allInds = [];
+
+		for (const name of local_mains) {
+			const title = `${name} (${m[name]()})`;
+			this.allInds.push({ name, title, cloud: false, is_main: true });
+		}
+		for (const name of local_subs) {
+			const title = `${name} (${m[name]()})`;
+			this.allInds.push({ name, title, cloud: false, is_main: false });
+		}
+	}
 }
 
 export class ChartSave {
-  showDrawBar: boolean
-  
-  period: Period 
-  symbol: SymbolInfo 
+	showDrawBar: boolean;
 
-  dateStart: string
-  dateEnd: string
+	period: Period;
+	symbol: SymbolInfo;
 
-  curSymbols: SymbolInfo[]
-  allSymbols: SymbolInfo[]
-  allExgs: Set<string>
+	dateStart: string;
+	dateEnd: string;
 
-  colorLong: string
-  colorShort: string
+	curSymbols: SymbolInfo[];
+	allSymbols: SymbolInfo[];
+	allExgs: Set<string>;
 
-  saveInds: Record<string, SaveInd>
-  
-  key: string
-  theme: string
+	colorLong: string;
+	colorShort: string;
 
-  styles: Record<string, any>
-  options: Record<string, any>
+	saveInds: Record<string, SaveInd>;
 
-  constructor() {
-    this.showDrawBar =  true
+	key: string;
+	theme: string;
 
-    this.symbol = {name: 'BTC/USDT.P', ticker: 'BTC/USDT:USDT', exchange: 'binance'}
-    this.period = {multiplier: 1, timespan: 'day', timeframe: '1d', secs: 86400}
-    
-    const timeEnd = getUTCStamp()
-    this.dateEnd = fmtDateStr(timeEnd, 'YYYYMMDD')
-    const timeStart = timeEnd - this.period.secs * 1000 * 500
-    this.dateStart = fmtDateStr(timeStart, 'YYYYMMDD')
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
+	styles: Record<string, any>;
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
+	options: Record<string, any>;
 
-    this.curSymbols = []
-    this.allSymbols = []
-    this.allExgs = new Set()
+	constructor() {
+		this.showDrawBar = true;
 
-    this.colorLong = '#0000FF'
-    this.colorShort = '#FF0000'
+		this.symbol = { name: 'BTC/USDT.P', ticker: 'BTC/USDT:USDT', exchange: 'binance' };
+		this.period = { multiplier: 1, timespan: 'day', timeframe: '1d', secs: 86400 };
 
-    this.saveInds = {}
-    
-    this.key = ''
-    this.theme = 'default'
+		const timeEnd = getUTCStamp();
+		this.dateEnd = fmtDateStr(timeEnd, 'YYYYMMDD');
+		const timeStart = timeEnd - this.period.secs * 1000 * 500;
+		this.dateStart = fmtDateStr(timeStart, 'YYYYMMDD');
 
-    this.styles = {}
-    this.options = {}
-  }
+		this.curSymbols = [];
+		this.allSymbols = [];
+		this.allExgs = new Set();
+
+		this.colorLong = '#0000FF';
+		this.colorShort = '#FF0000';
+
+		this.saveInds = {};
+
+		this.key = '';
+		this.theme = 'default';
+
+		this.styles = {};
+		this.options = {};
+	}
 }

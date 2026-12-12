@@ -1000,7 +1000,7 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 	if r.Liquidated {
 		rows2 = append(rows2, []string{"Liquidated", fmt.Sprintf("%s at %s", r.LiquidatedSymbol, r.dateStr(r.LiquidatedAtMS, ""))})
 	}
-	if r.AnnualDays != 0 && r.AnnualDays != 365 {
+	if r.AnnualDays != 0 && r.AnnualDays != calendar.AnnualWindowDays {
 		rows2 = append(rows2, []string{"Trading Days / Year", strconv.FormatFloat(r.AnnualDays, 'f', 1, 64)})
 	}
 	if len(r.FXUnavailable) > 0 {
@@ -2126,14 +2126,15 @@ func (r *BTResult) logPlot(wallets *biz.BanWallets, timeMS int64, odNum int, tot
 
 // CalcMeasuresByReal real & rangeSecs are required. tf is the period of the annualisation (1d) and factor the number
 // of such periods per year, AnnualFactor of the portfolio's calendars (365 for 24x7 markets); an empty tf means
-// tf=1d, factor=365. riskFree=0
+// tf=1d, factor=calendar.AnnualWindowDays (a 24x7 portfolio: a caller with a session calendar passes its own
+// AnnualFactor). riskFree=0
 func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, riskFree float64) (float64, float64, *errs.Error) {
 	inLen := len(real)
 	if inLen <= 1 {
 		return 0, 0, nil
 	}
 	if tf == "" {
-		tf, factor = "1d", 365
+		tf, factor = "1d", calendar.AnnualWindowDays
 	}
 	tfSecs := utils2.TFToSecs(tf)
 	yearSecs := utils2.TFToSecs("1y")

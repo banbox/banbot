@@ -21,10 +21,11 @@ const (
 	EvtSuspend                            // the instrument became suspended
 	EvtResume                             // the instrument trades again
 	EvtOrderRejected                      // an entry or exit was refused; see Event.Reject
+	EvtRollClose                          // the old leg of a contract roll was deferred, forced or abandoned; see Event.Roll
 )
 
 var eventKindNames = [...]string{"", "session_open", "session_close", "day_roll", "corp_action", "contract_roll",
-	"suspend", "resume", "order_rejected"}
+	"suspend", "resume", "order_rejected", "roll_close"}
 
 // String is a stable snake_case name.
 func (k EventKind) String() string {
@@ -72,6 +73,8 @@ type Event struct {
 	Corp *orm.AdjEvent
 	// Reject describes EvtOrderRejected.
 	Reject *Rejection
+	// Roll describes EvtRollClose.
+	Roll *RollClose
 }
 
 // jobEvents is the per-job event queue and the bar-driven tracker of day, session and status.
@@ -345,6 +348,7 @@ func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code st
 		return
 	}
 	s.rejects.add(od.Symbol, code)
+	s.observeReject(account, od, code, enter)
 	job := s.jobFor(jobIndexKey{account: account, strategy: od.Strategy, tf: od.Timeframe, sid: od.SignalSid()})
 	if job == nil || !job.wantsEvents() {
 		return

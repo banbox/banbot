@@ -39,11 +39,15 @@ type SnapshotSpec struct {
 	TrackedQuotesOnly bool
 	// GridTime identifies the logical decision observation. Zero defaults to
 	// DecisionTime. DecisionTime separately fixes the actual visibility cutoff.
-	GridTime          int64
-	DecisionTime      int64
-	ReplayTime        int64
-	Universe          Universe
-	SIDMap            map[int32]string
+	GridTime     int64
+	DecisionTime int64
+	ReplayTime   int64
+	Universe     Universe
+	SIDMap       map[int32]string
+	// Assets is the asset class of each sid (orm.Instrument.Asset), when the producer knows it. It is derived from
+	// the sid's identity, so it is not part of the snapshot content hash. The built-in crypto sector table
+	// (SectorCode) classifies only crypto instruments: a sid whose class is known and not crypto has no sector.
+	Assets            map[int32]string `hash:"-"`
 	Schemas           map[string]string
 	SourceVersions    map[string]string
 	AdjustmentVersion string
@@ -61,6 +65,7 @@ func activeFactorSIDs(spec SnapshotSpec) []int32 {
 func cloneSpec(s SnapshotSpec) SnapshotSpec {
 	s.Universe = cloneUniverse(s.Universe)
 	s.SIDMap = maps.Clone(s.SIDMap)
+	s.Assets = maps.Clone(s.Assets)
 	s.Schemas = maps.Clone(s.Schemas)
 	s.SourceVersions = maps.Clone(s.SourceVersions)
 	return s

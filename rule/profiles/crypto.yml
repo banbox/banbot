@@ -2,9 +2,11 @@
 # Lot, tick, minimums, contract size, maximum leverage and the account's maker/taker rates
 # come from the venue per instrument (Spec); the values here are fallbacks. A venue rate of
 # zero replaces the fallback only when the venue vouches for it (Spec.RatesKnown).
-# Source of the fallback rates: Binance regular-user (VIP 0) schedule without token
-# discounts - spot 0.1% / 0.1%, USDT-M futures 0.02% maker / 0.05% taker, COIN-M futures
-# 0.02% maker / 0.05% taker. Other venues differ; rates are account-tier specific.
+# Source of the fallback rates (venue schedules, not exchange-mandated; override through
+# markets.<label>.rules or venues.<id>.fees): Binance regular-user (VIP 0) schedule without token
+# discounts - spot 0.1% / 0.1% (Binance fee schedule page, checked 2026-12); USDT-M and COIN-M futures
+# 0.02% maker / 0.05% taker (Binance support pages use them as the regular-user example; the live fee
+# table was not readable: UNVERIFIED). Other venues differ; rates are account-tier specific.
 name: crypto
 desc: crypto spot, perpetual and dated contracts
 timezone: UTC

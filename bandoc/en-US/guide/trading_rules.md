@@ -30,7 +30,7 @@ A profile is only a fallback: a fact the venue reports wins over the profile def
 | --- | --- | --- | --- |
 | `crypto` | The venue's quantity step, minimum quantity and minimum notional | By quantity step | From the venue |
 | `us_stock` | Any whole number of shares (step 1) | By quantity step | 0.0001 below USD 1, 0.01 at USD 1 and above |
-| `hk_stock` | The board lot comes from the venue; without it orders are only rounded to whole shares | An odd remainder only when the whole sellable balance is sold at once | Tiered: 0.001 below 0.25, 0.005 below 10, 0.01 below 20, 0.02 below 50, 0.05 below 100, 0.1 below 200, 0.2 below 500, 0.5 below 1000, 1 below 2000, 2 below 5000, 5 above |
+| `hk_stock` | The board lot comes from the venue; without it orders are only rounded to whole shares | An odd remainder only when the whole sellable balance is sold at once | Stocks, tiered (after phase 2 on 2026-08-03): 0.001 below 0.25, 0.005 below 10, 0.01 below 20, 0.02 below 50, 0.05 below 100, 0.1 below 200, 0.2 below 500, 0.5 below 1000, 1 below 2000, 2 below 5000, 5 above. ETFs use the Part D table: 0.001 below 1, 0.002 below 5, 0.005 below 10, 0.01 below 20, 0.02 below 100, 0.05 below 200, 0.1 below 500, 0.2 below 1000, 0.5 below 2000, 1 above |
 | `cn_stock` | Multiples of 100 shares (the minimum and increment of boards such as STAR and the Beijing exchange come from the venue) | An odd remainder only when the whole sellable balance is sold at once | 0.01; ETFs 0.001; exchange-traded bonds 10 units per lot, 0.001 |
 | `cn_future` | From 1 lot, whole lots | Not allowed | From the venue |
 | `us_future` | From 1 contract, whole contracts | Not allowed | From the venue |
@@ -44,11 +44,11 @@ Fees are computed per fill from components, each with its own basis, side, per-o
 | Profile | Components |
 | --- | --- |
 | `crypto` | Spot commission: taker 0.1%, maker 0.1%, booked in the quote currency. Perpetuals and dated contracts: taker 0.05%, maker 0.02%; default leverage 1, maximum leverage 20, maintenance margin 0.5%; perpetuals pay funding. Options: 0.03% |
-| `us_stock` | Commission: USD 0.005 per share, minimum USD 1 per order, capped at 1% of trade value. SEC fee (sells only, on value): 0.00278% from 2024-05-22, 0 from 2025-05-14, 0.00206% from 2026-04-04. FINRA TAF (sells only, per share): USD 0.000166 per share, capped at USD 8.30 per trade; USD 0.000195 and USD 9.79 from 2026-01-01. Options: USD 0.65 per contract, minimum USD 1 per order |
+| `us_stock` | Commission: USD 0.005 per share, minimum USD 1 per order, capped at 1% of trade value. SEC fee (sells only, on value): 0.00278% from 2024-05-22, 0 from 2025-05-14, 0.00206% from 2026-04-04. FINRA TAF (sells only, per share): USD 0.000166 per share, capped at USD 8.30 per trade; USD 0.000195 and USD 9.79 from 2026-01-01; paused (0) from 2026-10-01 to 2026-12-31 and back on 2027-01-01. Options: commission USD 0.65 per contract, minimum USD 1 per order; TAF USD 0.00279 per contract (0.00329 from 2026-01-01, paused the same way), no per-trade cap |
 | `hk_stock` | Commission 0.03%, minimum HKD 3 per order. Stamp duty (both sides, rounded up to the dollar): 0.1% (0.13% from 2021-08-01 to 2023-11-16), none for ETFs. Trading fee 0.00565% (from 2023-01-01). SFC levy 0.0027%. AFRC levy 0.00015% (from 2022-01-01). Settlement fee 0.0042% (from 2025-06-30; 0.002% with a minimum of HKD 2 and a maximum of HKD 100 before) |
 | `cn_stock` | Commission 0.025%, minimum CNY 5 per order. Stamp duty (sells only) 0.05% (0.1% before 2023-08-28). Transfer fee (both sides) 0.001% (0.002% before 2022-04-29). ETFs pay no stamp duty or transfer fee; exchange-traded bonds pay 0.005% commission without a minimum and no stamp duty or transfer fee |
 | `cn_future` | Commission: 0.01% of value (same on open and close). Product examples: `IF`/`IH` multiplier 300, `IC`/`IM` multiplier 200, 0.0023%, close-today 0.023%; `rb` multiplier 10, 0.01% |
-| `us_future` | Per contract: commission USD 0.85, exchange fee USD 1.38, NFA fee USD 0.02. Micro equity index futures (`MES`/`MNQ`/`M2K`/`MYM`): commission USD 0.25, exchange fee USD 0.35 |
+| `us_future` | Per contract: commission USD 0.85, exchange fee USD 1.38, NFA fee USD 0.02 (USD 0.01 from 2026-07-01 to 2027-06-30). Micro equity index futures (`MES`/`MNQ`/`M2K`/`MYM`): commission USD 0.25, exchange fee USD 0.35 |
 | `forex` | No commission component (spread pricing); overnight swap. CFDs also get cash adjustments on ex-dates |
 | `bond` | Commission: 0.002% of value, minimum USD 5 per order; the buyer pays accrued interest on top |
 
@@ -312,6 +312,16 @@ The CSV form has a header with `symbol`, `from` (date, RFC3339 or epoch s/ms), a
 
 Times before the earliest version follow `bt_rules_before_first`: `relaxed` (default) keeps step and price rounding but drops the minimum quantity and minimum notional (or lowers them to `bt_rules_floor_qty` / `bt_rules_floor_notional`), so today's stricter minimum order size is not applied to history; `earliest` uses the earliest version, closer to today's real constraints.
 
+## Where the rule values come from
+
+The profile values fall into three classes (checked 2026-12-12):
+
+- **Mandated values** (set by an exchange or regulator, dated, checked against the official documents): the US SEC Section 31 fee and FINRA TAF (per share for stocks, per contract for options, including the pause in the fourth quarter of 2026), the NFA assessment fee, the Regulation NMS tick, US T+1; the Hong Kong spread tables (Part A for stocks with the 2025-08-04 and 2026-08-03 reduction phases, Part D for ETFs), stamp duty, trading fee, SFC and AFRC levies, settlement fee; China A-share stamp duty (halved on 2023-08-28), transfer fee (halved on 2022-04-29), exchange handling fee, buys in multiples of 100 shares and the 200-share STAR minimum, main board and STAR price limits, the 0.001 ETF tick; the exchange fees of CFFEX index futures and SHFE rebar; the ESMA retail leverage limits; the US listed equity short option margin formula (20% / 10%).
+- **Defaults** (broker or venue negotiated, only a starting point): commissions (A-shares 0.025% with a CNY 5 minimum, Hong Kong 0.03% with a HKD 3 minimum, US stocks USD 0.005 per share, US options USD 0.65 per contract, US futures USD 0.85 per contract, bonds 0.002%) and crypto fee rates. The US stock, option and futures numbers were checked against Interactive Brokers' public price list and crypto spot against Binance; none of them is an exchange rule. Override them with `markets.<label>.rules` (see "Adjusting rules") or the venue's fee table.
+- **Unverified** (no official text retrieved, placeholders): the Hong Kong commission, the fallback commission and margin rate of China futures, CME exchange fees and micro-contract fees, the US futures margin rate, US retail FX margin (NFA 2% / 5%), crypto contract fees and leverage / maintenance margin, bond commission and Treasury quote convention, lot and tick of exchange-traded bonds and convertibles, the ChiNext and Beijing exchange price limits and new-listing rules, the CSRC supervision levy and the commission cap, the SEC fee before 2023-02-27 and the TAF before 2024.
+
+Board-specific A-share facts (10% / 20% / 30% limits, the STAR 200-share minimum then 1-share steps, the Beijing exchange 100 shares then 1-share steps, no limit during the first 5 trading days of a new listing, the risk-warning (ST) band, which went from 5% to 10% on the main board on 2026-07-06), ETF T+0 (bond, gold, cross-border and money-market ETFs), Hong Kong board lots and US fractional shares are venue facts supplied by the venue metadata; the profiles only keep main-board fallbacks. The full value / source / effective date table is in the developer document `doc/project/10_rule.md` ("Source table").
+
 ## Limits
 
 - Fees are dated. Lot, step, minimum quantity and minimum notional can have stored historical versions; T+N and settlement cycle have no history. Periods without a stored version follow `bt_rules_before_first` (see "Historical rule versions").
@@ -319,4 +329,4 @@ Times before the earliest version follow `bt_rules_before_first`: `relaxed` (def
 - The fallback close mode of China futures is one close flag, so the today/yesterday split and the close-today fee can only be estimated; in live trading the positions and fees reported by the venue are authoritative.
 - Tiered margin uses the single rate of the tier the whole notional falls in; it is not progressive.
 - Margin amounts and venue fees are not converted between currencies; they are read in the settlement currency.
-- Values the profiles mark as broker defaults or unverified (commissions, futures margin rates, FX margin rates and so on) are a starting point; your broker decides the real cost.
+- Values the profiles mark as broker defaults or unverified (commissions, futures margin rates, FX margin rates and so on) are a starting point; your broker decides the real cost. See "Where the rule values come from" for the classes.

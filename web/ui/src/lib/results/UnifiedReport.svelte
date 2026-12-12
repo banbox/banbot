@@ -34,11 +34,18 @@
 				{/each}
 			</dl>
 			{#if report.Errors?.length}
-				<div role="alert" class="rounded border border-error/40 bg-error/10 px-3 py-2 text-[0.8125rem]">
-					<pre class="font-sans whitespace-pre-wrap break-words text-error">{report.Errors.join('\n')}</pre>
+				<div
+					role="alert"
+					class="rounded border border-error/40 bg-error/10 px-3 py-2 text-[0.8125rem]"
+				>
+					<pre class="font-sans whitespace-pre-wrap break-words text-error">{report.Errors.join(
+							'\n'
+						)}</pre>
 				</div>
 			{/if}
-			{#if !report.Results?.length}<p class="bb-muted text-[0.8125rem]">{m.result_no_results()}</p>{/if}
+			{#if !report.Results?.length}<p class="bb-muted text-[0.8125rem]">
+					{m.result_no_results()}
+				</p>{/if}
 		</div>
 	</section>
 
@@ -55,21 +62,32 @@
 				</div>
 			</div>
 			<div class="bb-panel-body flex flex-col gap-4 text-[0.8125rem]">
-				<p><span class="bb-subtle">{m.result_account_id()}</span> <span class="break-all">{result.AccountID || '-'}</span></p>
+				<p>
+					<span class="bb-subtle">{m.result_account_id()}</span>
+					<span class="break-all">{result.AccountID || '-'}</span>
+				</p>
 				<dl class="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
 					{#each [[m.result_decisions(), result.Decisions], [m.result_executions(), result.Executions], [m.result_skipped(), result.Skipped], [m.result_incomplete(), result.Incomplete], [m.result_unresolved(), result.Unresolved], [m.result_targets_accepted(), result.TargetsAccepted], [m.result_fills(), result.Fills], [m.result_account_fills(), result.AccountFills]] as [label, value] (label)}
 						<div class="min-w-0">
 							<dt class="bb-subtle text-xs">{label}</dt>
-							<dd class="text-sm font-semibold tabular-nums">{result.Engine === 'factor' ? value : '-'}</dd>
+							<dd class="text-sm font-semibold tabular-nums">
+								{result.Engine === 'factor' ? value : '-'}
+							</dd>
 						</div>
 					{/each}
 				</dl>
-				{#if result.Unresolved > 0}<div role="alert" class="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-warning">
+				{#if result.Unresolved > 0}<div
+						role="alert"
+						class="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-warning"
+					>
 						{m.result_unresolved()}: {result.Unresolved}
 					</div>{/if}
 
 				<div class="flex flex-col gap-2 border-t border-base-300 pt-3">
-					<h4 class="text-sm font-semibold">{m.result_book()} <span class="bb-subtle font-normal">· {result.Manifest.Currency || '-'}</span></h4>
+					<h4 class="text-sm font-semibold">
+						{m.result_book()}
+						<span class="bb-subtle font-normal">· {result.Manifest.Currency || '-'}</span>
+					</h4>
 					{#if result.Engine === 'factor' && reportBookAvailable(report)}
 						<dl class="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-6">
 							{#each [[m.result_nav(), result.Book.NAV], [m.result_cash(), result.Book.Cash], [m.tot_fee(), result.Book.Fees], [m.result_slippage(), result.Book.Slippage], [m.result_funding(), result.Book.Funding], [m.result_turnover(), result.Book.Turnover]] as [label, value] (label)}
@@ -111,7 +129,9 @@
 									><tr
 										><th>{m.result_column()}</th><th>{m.result_label()}</th><th class="num"
 											>{m.result_sections()}</th
-										><th class="num">IC</th><th class="num">RankIC</th><th class="num">ICIR</th><th class="num">RankICIR</th><th class="num">Q1 – Q5</th></tr
+										><th class="num">IC</th><th class="num">RankIC</th><th class="num">ICIR</th><th
+											class="num">RankICIR</th
+										><th class="num">Q1 – Q5</th></tr
 									></thead
 								>
 								<tbody
@@ -119,11 +139,14 @@
 										{#each Object.entries(labels) as [label, summary] (label)}
 											<tr
 												><td>{column}</td><td>{label}</td><td class="num">{summary.Sections}</td>
-												<td class="num">{summary.Sections ? summary.MeanIC.toFixed(4) : '-'}</td><td class="num"
-													>{summary.Sections ? summary.MeanRankIC.toFixed(4) : '-'}</td
+												<td class="num">{summary.Sections ? summary.MeanIC.toFixed(4) : '-'}</td><td
+													class="num">{summary.Sections ? summary.MeanRankIC.toFixed(4) : '-'}</td
 												>
-												<td class="num">{numericText(summary.ICIR)}</td><td class="num">{numericText(summary.RankICIR)}</td>
-												<td class="num">{summary.QuintileMean.map((value) => numericText(value)).join(' / ')}</td
+												<td class="num">{numericText(summary.ICIR)}</td><td class="num"
+													>{numericText(summary.RankICIR)}</td
+												>
+												<td class="num"
+													>{summary.QuintileMean.map((value) => numericText(value)).join(' / ')}</td
 												></tr
 											>
 										{/each}
@@ -142,12 +165,15 @@
 					<dl class="bb-dl">
 						{#each [['ManifestID', result.ManifestID], ['StrategyHash', result.StrategyHash], ['CodeRevision', result.Manifest.CodeRevision], ['FactorPlanHash', result.Manifest.FactorPlanHash], ['UniverseVersion', result.Manifest.UniverseVersion], ['VisibilityPolicy', result.Manifest.VisibilityPolicy], ['StaticUniverse', String(result.Manifest.StaticUniverse)], ['LatencyAssumption', result.Manifest.LatencyAssumption]] as [label, value] (label)}
 							<dt>{label}</dt>
-							<dd class={/Hash|ID|Revision/.test(label) ? 'font-mono text-xs' : ''}>{value || '-'}</dd>
+							<dd class={/Hash|ID|Revision/.test(label) ? 'font-mono text-xs' : ''}>
+								{value || '-'}
+							</dd>
 						{/each}
 					</dl>
 					<details>
 						<summary class="cursor-pointer">{m.result_manifest()} · JSON</summary>
-						<pre class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
+						<pre
+							class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
 								result.Manifest,
 								null,
 								2
@@ -160,6 +186,10 @@
 
 	<details class="bb-panel px-4 py-3 text-[0.8125rem]">
 		<summary class="cursor-pointer font-medium">{m.result_raw_json()}</summary>
-		<pre class="mt-3 max-h-[60vh] overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(report, null, 2)}</pre>
+		<pre class="mt-3 max-h-[60vh] overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
+				report,
+				null,
+				2
+			)}</pre>
 	</details>
 </div>

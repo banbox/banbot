@@ -200,7 +200,7 @@ func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]exec
 			units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins})
 			continue
 		}
-		expected, deriveErr := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), marketRules(venue.VenueID, owner, ins))
+		expected, deriveErr := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins)))
 		if deriveErr != nil {
 			if errors.Is(deriveErr, execution.ErrUnsupported) {
 				refused[symbol] = deriveErr
@@ -264,13 +264,12 @@ func notTradedHere(venue *accountVenue, all *exg.Markets, symbol string) error {
 }
 
 // ledgerSupports refuses, with the typed *execution.UnsupportedError, an instrument the account ledger cannot
-// carry live. paper is a simulated (dry_run) account: the ledger fills its single-leg options itself, so only
-// a real venue session refuses them.
+// carry. Single-leg options and bonds are carried by the account store on a real venue session and on a
+// simulated (dry_run) one alike; what stays refused is physical delivery of a futures contract and an
+// instrument settled in a currency other than the account's. Multi-leg orders, portfolio margin and inverse
+// options are refused where they are built (InstrumentFromBanexgMarket, the order path).
 func ledgerSupports(unit execution.Instrument, market *banexg.Market, domain string, paper bool) error {
-	if unit.IsOption() && !paper {
-		return &execution.UnsupportedError{Feature: "live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled)", Instrument: unit.ID}
-	}
-	if unit.Rules != nil && unit.Rules.Settlement().Delivery == "physical" && unit.Valuation != execution.ValuationSpot {
+	if unit.Rules != nil && unit.Rules.Settlement().Delivery == "physical" && unit.Valuation != execution.ValuationSpot && !unit.IsOption() {
 		return &execution.UnsupportedError{Feature: "physical delivery of a contract (the ledger settles contracts in cash)", Instrument: unit.ID}
 	}
 	if domain != "" && unit.SettlementCurrency != domain {

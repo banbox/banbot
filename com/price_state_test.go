@@ -12,9 +12,10 @@ func spotIns(id int32, symbol, base, quote string) *orm.Instrument {
 	return &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: quote, Settle: quote}
 }
 
-func TestPriceStateFiatQuoteAliasesBaseCurrency(t *testing.T) {
+func TestPriceStateParityQuoteAliasesBaseCurrency(t *testing.T) {
 	ins := &orm.Instrument{ID: 1, Scope: "china", Kind: orm.KindFuture, Symbol: "IF2409", Base: "IF", Quote: "CNY", Settle: "CNY"}
 	prices := NewPriceState()
+	prices.SetParityCurrencies("CNY")
 	prices.SetPriceAt(1000, ins, 102, 98)
 	prices.SetBarPriceAt(1000, ins, 100)
 	if got := prices.GetPriceSafeExpAt(1000, ins.ID, banexg.OdSideBuy, 0); got != 98 {
@@ -28,7 +29,7 @@ func TestPriceStateFiatQuoteAliasesBaseCurrency(t *testing.T) {
 	}
 }
 
-func TestPriceStateNonFiatQuoteHasNoCurrencyAlias(t *testing.T) {
+func TestPriceStateNonParityQuoteHasNoCurrencyAlias(t *testing.T) {
 	ins := &orm.Instrument{ID: 1, Scope: "china", Kind: orm.KindFuture, Symbol: "AU2406", Base: "AU", Quote: "XXX", Settle: "XXX"}
 	prices := NewPriceState()
 	prices.SetPriceAt(1000, ins, 102, 98)
@@ -213,8 +214,9 @@ func TestPriceStateUsesExplicitTimestampAndKeepsSourcesSeparate(t *testing.T) {
 	if got := prices.GetPriceSafeExpAt(2001, eth.ID, "", 0); got != -1 {
 		t.Fatalf("expired bar price = %v, want -1", got)
 	}
+	prices.SetParityCurrencies("USDT")
 	if got := prices.GetCcyLastBarPrice("USDT"); got != 1 {
-		t.Fatalf("fiat price = %v, want 1", got)
+		t.Fatalf("parity price = %v, want 1", got)
 	}
 	if got := prices.GetCcyPriceAt(2000, "USDT", "", 0); got != 1 {
 		t.Fatalf("fiat ccy price = %v, want 1", got)
@@ -265,5 +267,43 @@ func BenchmarkPriceStateWrite(b *testing.B) {
 func TestPriceStrictExpireIsStricterThanSafeExpire(t *testing.T) {
 	if PriceStrictExpireMS != 10000 || PriceStrictExpireMS >= PriceExpireMS {
 		t.Fatalf("strict=%d safe=%d", PriceStrictExpireMS, PriceExpireMS)
+	}
+}
+
+// Only the account base currency and the configured pegged tokens are worth 1; no currency is par by its name.
+func TestPriceStateParityCurrencies(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		parity []string
+		code   string
+		want   float64
+	}{
+		{"base currency of a 24x7 account", []string{"USDT"}, "USDT", 1},
+		{"base currency of an A-share account", []string{"CNY"}, "CNY", 1},
+		{"configured stablecoin peg", []string{"USD", "USDT", "USDC"}, "USDC", 1},
+		{"stablecoin is not par without a peg", []string{"CNY"}, "USDT", -1},
+		{"another fiat is not par with the base", []string{"CNY"}, "USD", -1},
+		{"fiat is not par when nothing is declared", nil, "USD", -1},
+		{"a pair is never a currency", []string{"USDT"}, "BTC/USDT", -1},
+	} {
+		prices := NewPriceState()
+		prices.SetParityCurrencies(tc.parity...)
+		if got := prices.GetCcyPriceAt(1000, tc.code, "", Day10MSecs); got != tc.want {
+			t.Errorf("%s: GetCcyPriceAt(%q) = %v, want %v", tc.name, tc.code, got, tc.want)
+		}
+		if got := prices.GetCcyLastBarPrice(tc.code); got != tc.want {
+			t.Errorf("%s: GetCcyLastBarPrice(%q) = %v, want %v", tc.name, tc.code, got, tc.want)
+		}
+	}
+	// pricing an instrument quoted in the base currency prices its base; one quoted in an undeclared peg does not
+	prices := NewPriceState()
+	prices.SetParityCurrencies("USDT")
+	prices.SetBarPriceAt(1000, spotIns(1, "BTC/USDT", "BTC", "USDT"), 50)
+	prices.SetBarPriceAt(1000, spotIns(2, "ETH/USDC", "ETH", "USDC"), 3)
+	if got := prices.GetCcyLastBarPrice("BTC"); got != 50 {
+		t.Fatalf("BTC alias = %v, want 50", got)
+	}
+	if got := prices.GetCcyLastBarPrice("ETH"); got != -1 {
+		t.Fatalf("ETH priced in an undeclared peg must not alias, got %v", got)
 	}
 }

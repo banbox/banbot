@@ -275,6 +275,8 @@ type SharedOrderMgr struct {
 	lastError         error
 	settleOnce        sync.Once
 	settle            *execution.SettleHost
+	rolls             *rollBook // roll state machine, records in memory (roll_state.go)
+	rollOnce          sync.Once
 }
 
 func NewSharedOrderMgr(deps RuntimeDeps, account *SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
@@ -2345,4 +2347,31 @@ func (m *SharedOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
 	m.settle.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []execution.CorpAction {
 		return CorpActionsOf(id, evt, last)
 	})
+}
+
+// rollBook is the account's roll state machine, built on first use. Its records are kept in memory: the shared
+// account has no durable home for them, so a restart re-derives an interrupted roll from the open orders on old
+// contracts (reconcileRolls) instead of resuming it.
+func (m *SharedOrderMgr) rollBook() *rollBook {
+	m.rollOnce.Do(func() {
+		env := rollEnv{deps: &m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, clock: m.deps.Clock.TimeMS,
+			owns: func(j *strat.StratJob) bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				for _, mine := range m.jobs {
+					if mine == j {
+						return true
+					}
+				}
+				return false
+			}}
+		m.rolls = newRollBook(env, &memRollStore{}, &liveRoll{
+			mgr: func() IOrderMgr { return m },
+			instrument: func(symbol string) (execution.Instrument, bool) {
+				inst, ok := m.config.Instruments[symbol]
+				return inst, ok
+			},
+		})
+	})
+	return m.rolls
 }

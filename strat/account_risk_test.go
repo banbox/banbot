@@ -121,6 +121,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 
 	// WalletAmounts fallback before wallet initialization and during warmup.
 	cfgWithWallet := &config.Config{
+		BaseCurrency:  "USDT",
 		StakeAmount:   200,
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts:      map[string]*config.AccountConfig{"default": {}},

@@ -74,7 +74,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 				return binding, fmt.Errorf("factor: SID %d requires matching normalized venue metadata", sid)
 			}
 			funded = funded || unit.HasPerpetualFunding()
-			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), banexgRules(venue, market))
+			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, banexgRules(venue, market)))
 			if err != nil {
 				return binding, err
 			}

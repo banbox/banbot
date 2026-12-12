@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banexg"
 )
 
 const (
@@ -244,6 +246,10 @@ func validateSectorOrQuantileNode(spec NodeSpec, count int) error {
 func evaluateSectorCode(snapshot *Snapshot, sid int32) Numeric {
 	sym := snapshot.spec.SIDMap[sid]
 	if sym == "" {
+		return Numeric{math.NaN(), Missing}
+	}
+	if asset := snapshot.spec.Assets[sid]; asset != "" && asset != banexg.AssetCrypto {
+		// the built-in dictionary classifies crypto bases only; a stock or future in "Other" would be a silent guess
 		return Numeric{math.NaN(), Missing}
 	}
 	return Numeric{float64(CryptoSectorCode(sym)), Valid}

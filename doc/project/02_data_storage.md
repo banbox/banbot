@@ -374,7 +374,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 **市场绑定与启动同步**（orm/catalog_markets.go）
 
-- `BindMarkets(markets)` 把 Runtime 的 `*exg.Markets` 挂到目录：品种由 sid 经 `Instrument` 到达其市场上下文，品种的规则 profile 取其市场的 `Profile`（不属于任何市场时回退 `DefaultRuleProfile`）。`biz.BindRuntimeDeps` 在目录尚未绑定时用 `deps.Markets` 绑定。
+- `BindMarkets(markets)` 把 Runtime 的 `*exg.Markets` 挂到目录：品种由 sid 经 `Instrument` 到达其市场上下文，品种的规则 profile 取其市场的 `Profile`（不属于任何市场时回退 `DefaultRuleProfile`，只对 crypto/forex/bond 有值，股票与期货必须由市场指定）。`biz.BindRuntimeDeps` 在目录尚未绑定时用 `deps.Markets` 绑定。
 - `InMarket(ins, m)`：市场的某个场所列出该品种，且市场过滤器 `MarketCtx.Accepts(asset, kind, quote, settle)` 接受它。`MarketOf(ins)` 返回按标签顺序第一个满足条件的市场并按 sid 缓存；nil 表示未绑定市场，或该品种不属于任何市场（自定义序列、配置市场之外的参考品种）。`MarketFor(ins)`/`MarketForSymbol(symbol)` 在此基础上加单市场回退：Runtime 恰有一个市场时，无市场列出的品种由该市场服务；有多个市场时保持 nil，不猜测场所。
 - 场所路由：`DataExchange(ins)`、`TradeExchange(ins)`（市场无 broker 或品种不属于任何市场时返回类型错误）、`PaperExchange(ins)`（broker，否则行情场所）、`SymbolExchange(symbol)`、`SymbolPaperExchange(symbol)`，均基于 `MarketFor`。`ResolveIn(m, symbol)`、`ListMarket(m)`、`MarketSymbols(m)` 是按市场的查找与列举。
 - 配置品种名解析：`MarketSymbol(m, name, prefer...)` 把配置中的名字变成该市场某个品种的规范代码。名字先按场所品种表与目录中的完整代码查找；否则视为简写（基础币/代码），收集该市场内 `Base` 等于它的品种，按计价币优先顺序（市场 `Quotes`，其后 `prefer`）排序，同一优先级下依次偏好在市、无到期日、结算币等于计价币的品种；无候选报 `... is not an instrument of market ...`，前两名同分报 `... is ambiguous in market ...`。币种取自场所字段，不解析字符串。`FindMarket(name, labels, prefer...)` 在指定标签（空 = 全部）的市场中按标签顺序解析；解析到的代码若同时被排在前面的市场接受则报错（`MarketOf` 会把该品种交给前面的市场，而 pair 为键的运行状态要求一个代码只对应一个品种）。`ResolveConfigSymbols(cfg)` 就地改写 `pairs`（全部市场）、`run_policy[].pairs` 与 `pair_params` 的键（该策略的市场），`prefer` 为 `cfg.QuoteCurrencies()`。

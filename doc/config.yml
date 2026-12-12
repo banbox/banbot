@@ -48,6 +48,8 @@ markets:
     #   rank: 1  # 1 主力/最近（默认），2 次主力/次近…
     #   lead_days: 1  # lead 规则的确认交易日数
     #   expiry_days: 0  # >0：持有合约到期前 N 个交易日也换月
+    #   close_retry_bars: 5  # 旧合约平仓无法成交（封板/停牌/时段外/可重试拒绝）时按 bar 重试的次数，回测与实盘共用；负数不重试
+    #   on_close_fail: hold  # 仅实盘：重试用尽后 hold（默认，保持持仓并停止自动移仓）/ retry_next_session（下一交易日再给一轮）
     #   guard_days: 1  # 到期保护：持仓合约距到期不足 N 个交易日时以市价平仓（标签 expiry_guard）；负数关闭；24x7 市场按自然日
 # ---- 场所参数 venues（可选）----
 # 键是场所 id，值是传给 banexg 初始化该场所的参数，key 会自动从蛇形转为驼峰。
@@ -63,6 +65,9 @@ venues:
 # 基准货币：单笔金额、钱包与账户权益以它表示。省略时，所有声明了 quote 的市场的首个 quote 恰好是同一种货币
 # 才能自动推导，否则必须填写。
 base_currency: USDT
+# 与基准货币 1:1 计价的币种（如稳定币）。只有基准货币和这里列出的币种按 1 计价；其它币种（含其它法币、未列出的
+# 稳定币）需要自己的行情或汇率，不会因名称含 USD 而被当成 1。默认为空。
+# pegged_currencies: [USDC]
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
 margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10

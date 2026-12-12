@@ -4,8 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
@@ -29,29 +29,14 @@ import (
 //     a restart or a repeated expiry exit is the same command, not a second one.
 //   - The entry leg is also recorded in the journal (RollIntents) BEFORE the exit leg is sent. A restart between
 //     the legs finds it and the reconciliation (roll_reconcile.go) places it, once.
-//   - Settlement events of the account's ledger (corporate actions, day rolls of calendar instruments) can only be
-//     applied by the process that owns the account store: an embedded account (LocalAccount) applies them through
-//     execution.SettleHost like the back-test ledger; a remote Hub is driven by commands and has no port for them, so
-//     the manager says so at start and at every ex-date it sees (a typed *execution.UnsupportedError in the log),
-//     the holding is not restated.
+//   - Settlement events of the account's ledger (corporate actions, day rolls and marks of calendar instruments)
+//     are emitted by the same execution.SettleHost on an embedded account and on a remote Hub; the remote case only
+//     delivers them over the Hub protocol (hub_settle.go).
 
-// hubRollIntent is the recorded entry leg of one rolled order.
-type hubRollIntent struct {
-	Key        string // command identity of the entry (strat.RollEntryCommandID)
-	Strategy   string
-	TimeFrame  string
-	SignalSid  int32
-	From       int64  // order id of the old leg
-	FromSymbol string // contract of the old leg
-	Short      bool
-	Qty        float64
-	Tag        string
-	Leverage   float64
-	StopLoss   float64 // price level of the old leg, in its contract's raw prices
-	TakeProfit float64
-	AtMS       int64
-	Placed     bool
-}
+// hubRollIntent is the journal record of one rolled order: the entry leg and the state of the roll
+// (rollLeg, roll_state.go). Journals written before the state machine hold records without State: those with
+// Placed set are done, the others wait for their old leg.
+type hubRollIntent = rollLeg
 
 // hubRollIntentKeepMS is how long a placed intent stays in the journal.
 const hubRollIntentKeepMS = int64(7 * 24 * 3600 * 1000)
@@ -106,7 +91,7 @@ func (m *HubOrderMgr) noteRollExits(ods []*ormo.InOutOrder) error {
 			continue
 		}
 		in := &hubRollIntent{Key: key, Strategy: od.Strategy, TimeFrame: od.Timeframe, SignalSid: job.Ins.ID, From: od.ID,
-			FromSymbol: od.Symbol, Short: od.Short, Qty: qty, Tag: od.EnterTag, Leverage: od.Leverage, AtMS: now}
+			FromSymbol: od.Symbol, Short: od.Short, Qty: qty, Tag: od.EnterTag, Leverage: od.Leverage, AtMS: now, State: RollStatePendingClose}
 		if sl := od.GetStopLoss(); sl != nil {
 			in.StopLoss = sl.Price
 		}
@@ -139,6 +124,7 @@ func (m *HubOrderMgr) markRollDoneLocked(req *strat.EnterReq, err error) {
 		return
 	}
 	in.Placed = true
+	in.State = doneOrFailed(in)
 	now := m.deps.Clock.TimeMS()
 	for key, other := range m.journal.RollIntents {
 		if other.Placed && now-other.AtMS > hubRollIntentKeepMS {
@@ -213,109 +199,16 @@ func (m *HubOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
 	})
 }
 
-// warnSettlementUnsupported says that an ex-date of an instrument the account holds cannot be applied to its
-// ledger: a remote Hub owns the ledger and has no command for settlement events, and an embedded account tracks
-// no rule-bound instrument of that symbol.
-func (m *HubOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.AdjEvent) {
-	m.mu.Lock()
-	if m.takeoverWarned == nil {
-		m.takeoverWarned = map[string]bool{}
-	}
-	key := "settle/" + ins.Symbol
-	seen := m.takeoverWarned[key]
-	m.takeoverWarned[key] = true
-	m.mu.Unlock()
-	if seen {
-		return
-	}
-	feature := "corporate-action settlement on a Hub account that is not embedded (the ledger lives in the Hub host: no port applies settlement events, the holding is not restated at the ex-date)"
-	if m.config.LocalAccount {
-		feature = "corporate-action settlement of an instrument the account tracks no rules for (the embedded ledger restates only rule-bound instruments)"
-	}
-	m.deps.Logger().Warn("hub: an ex-date is not applied to the account ledger",
-		zap.String("symbol", ins.Symbol), zap.Int64("ex_ms", evt.TimeMS), zap.Error(&execution.UnsupportedError{Feature: feature, Instrument: ins.Symbol}))
-}
-
-// settleHost builds the settlement host of an embedded account once: the same execution.SettleHost the back-test
-// ledger and SharedOrderMgr use, over the account the runtime borrows. nil for a remote Hub or an account without
-// rule-bound instruments.
-func (m *HubOrderMgr) settleHost() *execution.SettleHost {
-	if !m.config.LocalAccount || m.deps.SharedExecution == nil {
-		return nil
-	}
-	m.settleOnce.Do(func() {
-		units := make([]execution.BanexgInstrument, 0, len(m.config.Bridge.Instruments))
-		cals := map[string]*calendar.Calendar{}
-		delists := map[string]int64{} // venue symbol -> delisting time
-		for symbol, inst := range m.config.Bridge.Instruments {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
-			if ins, err := m.deps.Symbols.Resolve(symbol); err == nil {
-				if inst.Calendar != "" {
-					cals[inst.Calendar] = m.deps.Symbols.Calendar(ins)
-				}
-				if ins != nil && ins.DelistMs > 0 {
-					delists[symbol] = ins.DelistMs
-				}
-			}
-		}
-		host := execution.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
-			cal, ok := cals[id]
-			return cal, ok
-		}, nil, func(event execution.BookEvent) error {
-			return m.deps.SharedExecution.WithState(func(s *SharedAccount) error {
-				_, err := s.Store().ApplyBookEvent(m.deps.SharedExecution.Context(), event)
-				return err
-			})
-		})
-		for symbol, at := range delists {
-			host.SetDelist(symbol, at)
-		}
-		// a restart resumes the day rolls and the payment of declared receivables from the ledger
-		host.SetSource(execution.StoreSettleSource(m.deps.SharedExecution.Context(), func(fn func(*execution.Store) error) error {
-			return m.deps.SharedExecution.WithState(func(s *SharedAccount) error { return fn(s.Store()) })
-		}))
-		ledgerSymbols := make(map[string]string, len(units))
-		for _, u := range units {
-			ledgerSymbols[u.Instrument.ID] = u.Symbol
-		}
-		if src := m.deps.corpCatchupSource(m.deps.SharedExecution.Context(), ledgerSymbols); src != nil {
-			host.SetCorpSource(src)
-		}
-		if host.Tracked() > 0 {
-			m.settle = host
-		}
-		if len(host.Untracked) > 0 {
-			m.deps.Logger().Warn("hub: instruments with a session calendar the runtime could not resolve get no settlement events",
-				zap.Strings("instruments", host.Untracked))
-		}
-	})
-	return m.settle
-}
-
-// observeLedgerBar feeds a closed bar to the settlement host of an embedded account: day rolls by the instrument's
-// calendar, futures marks, corporate-action cash from the bar rows of the live stream.
-func (m *HubOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
-	if evt == nil || !evt.Closed || evt.IsWarmUp {
-		return nil
-	}
-	host := m.settleHost()
-	if host == nil {
-		return nil
-	}
-	exs := orm.ResolveSeriesExSymbolWithSymbolState(m.deps.Symbols, evt)
-	if exs == nil || exs.Symbol == "" {
-		return nil
-	}
-	return host.ObserveBar(exs.Symbol, evt.EndMS, evt.Values)
-}
-
 // CheckContinuous verifies, for the jobs of the account, what the Hub path needs of the instruments it trades and
 // warns about what it cannot do for them. It returns a typed error (errs.CodeNotSupport) naming the contracts of a
 // continuous instrument that the account does not declare, when the roll table already names them; the contracts
 // of the product that are declared nowhere are only warned about, since the table may never switch to them.
-// Instruments with a session calendar on a remote Hub get a warning that their settlement events are not applied.
+// On a remote Hub it also checks that the Hub serves the settle-event protocol (checkSettleTransport).
 func (m *HubOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
-	var missing, undeclared, calendars []string
+	if err := m.checkSettleTransport(); err != nil {
+		return err
+	}
+	var missing, undeclared []string
 	for _, job := range jobs {
 		if job == nil || job.Ins == nil {
 			continue
@@ -339,25 +232,80 @@ func (m *HubOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
 			}
 			continue
 		}
-		if !m.config.LocalAccount {
-			if cal := job.Ins.Calendar(); cal != nil && !cal.Full() {
-				calendars = append(calendars, job.Ins.Symbol)
-			}
-		}
 	}
 	slices.Sort(missing)
 	slices.Sort(undeclared)
-	slices.Sort(calendars)
 	if len(undeclared) > 0 {
 		m.deps.Logger().Warn("hub: contracts of a continuous instrument are not declared by the account: orders on them are refused if the roll table switches to them",
 			zap.Strings("contracts", slices.Compact(undeclared)))
-	}
-	if len(calendars) > 0 {
-		m.deps.Logger().Warn("hub: remote Hub account: corporate actions and the day rolls of session-calendar instruments are settled by the Hub host, not by this runtime",
-			zap.Error(&execution.UnsupportedError{Feature: "corporate-action settlement on a Hub account that is not embedded", Instrument: strings.Join(slices.Compact(calendars), ",")}))
 	}
 	if len(missing) > 0 {
 		return errs.NewMsg(errs.CodeNotSupport, "continuous futures: the roll table names contracts the account does not declare: %s; declare them in the account's execution instruments", strings.Join(slices.Compact(missing), ", "))
 	}
 	return nil
+}
+
+// hubRollStore keeps the roll records in the Hub journal, under the manager's lock.
+type hubRollStore struct{ m *HubOrderMgr }
+
+func (s hubRollStore) lockRolls() func() { s.m.mu.Lock(); return s.m.mu.Unlock }
+func (s hubRollStore) rollMap() map[string]*rollLeg {
+	if s.m.journal.RollIntents == nil {
+		s.m.journal.RollIntents = map[string]*hubRollIntent{}
+	}
+	return s.m.journal.RollIntents
+}
+func (s hubRollStore) saveRolls() error { return s.m.saveLocked() }
+
+// rollBook is the account's roll state machine, built on first use.
+func (m *HubOrderMgr) rollBook() *rollBook {
+	m.rollOnce.Do(func() {
+		env := rollEnv{deps: &m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, keepOnFail: true,
+			clock: m.deps.Clock.TimeMS,
+			owns: func(j *strat.StratJob) bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				for _, mine := range m.jobs {
+					if mine == j {
+						return true
+					}
+				}
+				return false
+			}}
+		m.rolls = newRollBook(env, hubRollStore{m}, &liveRoll{
+			mgr:       func() IOrderMgr { return m },
+			isWorking: m.rollExitWorking,
+			settle: func(wait time.Duration) {
+				m.FlushSends(wait)
+				_ = m.poll(false)
+			},
+			instrument: func(symbol string) (execution.Instrument, bool) {
+				inst, ok := m.config.Bridge.Instruments[symbol]
+				return inst, ok
+			},
+		})
+	})
+	return m.rolls
+}
+
+// rollExitWorking reports that a close of the order is frozen, unknown at the venue, or resting there.
+func (m *HubOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.submitStateLocked(od.ID) != "" {
+		return true
+	}
+	for _, lot := range m.journal.Lots {
+		if lot.Record.Metadata.OrderID != od.ID {
+			continue
+		}
+		if p, ok := m.pending[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]; ok && p.Order.Exit != nil {
+			switch p.Order.Exit.State {
+			case execution.Filled, execution.Canceled, execution.Expired:
+			default:
+				return true
+			}
+		}
+	}
+	return false
 }

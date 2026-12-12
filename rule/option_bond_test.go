@@ -56,8 +56,8 @@ func TestOptionProfileData(t *testing.T) {
 	var contractFee bool
 	for _, f := range us.Fees() {
 		contractFee = contractFee || f.Name == "commission" && f.Basis == "contract"
-		if f.Name == "finra_taf" {
-			t.Error("the share TAF does not apply to option contracts")
+		if f.Name == "finra_taf" && f.Basis != "contract" {
+			t.Error("the per-share TAF does not apply to option contracts; the option TAF is per contract")
 		}
 	}
 	if !contractFee {

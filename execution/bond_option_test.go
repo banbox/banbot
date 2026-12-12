@@ -424,7 +424,7 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 			t.Fatalf("assigned shares %d", u.Long.Total())
 		}
 		wantDec(t, "option leg: premium 200 - intrinsic 1,000", x.f.b.Position(option.ID).Realized, "-800")
-		wantDec(t, "cash: 100,000 + premium 200 - fees 1.01 - strike 10,000", x.f.b.Cash("USD").Total(), "90198.99")
+		wantDec(t, "cash: 100,000 + premium 200 - fees 1.02 (incl. FINRA TAF 0.01 on the sale) - strike 10,000", x.f.b.Cash("USD").Total(), "90198.98")
 	})
 	t.Run("long put delivers the held shares", func(t *testing.T) {
 		x, under, option := optionFixture(t, "put", "100", physical, exercise)
@@ -547,8 +547,12 @@ func TestInstrumentFactsRoundTrip(t *testing.T) {
 	if option.Option.StressBounded() {
 		t.Fatal("a venue-derived option declares no stress bound")
 	}
-	if err := option.Validate(); err == nil {
-		t.Fatal("the account store requires the declared stress bound")
+	if err := option.Validate(); err != nil {
+		t.Fatalf("a venue-derived option is valid on the account store without a stress bound: %v", err)
+	}
+	// a written option without a stress bound reserves the strike notional (never the premium or zero)
+	if got := option.Collateral(-2, bd("3"), bd("1")); !got.Equal(option.Notional(2, bd("100"))) {
+		t.Fatalf("short collateral without a stress bound: %s", got)
 	}
 }
 

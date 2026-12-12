@@ -60,3 +60,49 @@ func TestUnionTradingDay(t *testing.T) {
 		t.Fatal("trading day / 24x7 union")
 	}
 }
+
+func TestPeriodsPerYear(t *testing.T) {
+	wall := func(intervalMS int64) float64 { return 365.25 * 86400000 / float64(intervalMS) }
+	endCN, endUS := at(tzSH, "2024-12-20 15:00"), at(tzNY, "2024-12-31 12:00")
+	cn, usCal := aShare(t), us(t)
+	const hour, day = int64(3600000), int64(86400000)
+	for _, tc := range []struct {
+		name     string
+		end, tf  int64
+		cals     []*Calendar
+		lo, hi   float64
+		wantWall bool
+	}{
+		{"24x7 daily", endCN, day, []*Calendar{FullDay}, 0, 0, true},
+		{"24x7 hourly", endCN, hour, []*Calendar{FullDay}, 0, 0, true},
+		{"no calendar", endCN, 4 * hour, nil, 0, 0, true},
+		{"24x7 member of a union", endCN, day, []*Calendar{cn, FullDay}, 0, 0, true},
+		{"a-share daily is its trading days", endCN, day, []*Calendar{cn}, 238, 248, false},
+		{"a-share 3d bars", endCN, 3 * day, []*Calendar{cn}, 238.0 / 3, 248.0 / 3, false},
+		{"us daily", endUS, day, []*Calendar{usCal}, 252, 252, false},
+		{"a-share weekly is calendar time", endCN, 7 * day, []*Calendar{cn}, 0, 0, true},
+		// 4 trading hours per A-share day: about 243*4 hourly bars, far below the 8766 of a 24x7 market
+		{"a-share hourly", endCN, hour, []*Calendar{cn}, 238 * 4, 248 * 4, false},
+		{"us hourly", endUS, hour, []*Calendar{usCal}, 252 * 6, 252 * 7.5, false},
+	} {
+		got, ok := PeriodsPerYear(tc.end, tc.tf, tc.cals...)
+		if !ok {
+			t.Errorf("%s: not covered", tc.name)
+			continue
+		}
+		if tc.wantWall {
+			if got != wall(tc.tf) {
+				t.Errorf("%s: %v, want the wall-clock %v", tc.name, got, wall(tc.tf))
+			}
+		} else if got < tc.lo || got > tc.hi {
+			t.Errorf("%s: %v outside [%v, %v]", tc.name, got, tc.lo, tc.hi)
+		}
+	}
+	// outside the calendar's range the factor is the wall-clock one and ok is false
+	if got, ok := PeriodsPerYear(at(tzSH, "2010-06-01 10:00"), day, cn); ok || got != wall(day) {
+		t.Errorf("uncovered: %v %v", got, ok)
+	}
+	if _, ok := PeriodsPerYear(endCN, 0, cn); ok {
+		t.Error("a zero interval has no periods")
+	}
+}

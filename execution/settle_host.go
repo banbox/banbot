@@ -29,6 +29,11 @@ type SettleHost struct {
 	source  SettleSource
 	corp    CorpEventSource
 	resumed bool
+	// lastMS is the latest time the host was ticked with; lag is subtracted from every tick (SetLag); health is
+	// the delivery state (Health).
+	lastMS int64
+	lag    int64
+	health SettleHealth
 	// Untracked lists the rule-bound instruments whose calendar the host could not resolve: their day rolls
 	// are not emitted.
 	Untracked []string
@@ -146,7 +151,11 @@ func (h *SettleHost) resumeLocked(nowMS int64) error {
 		}
 		// the identity differs from the feed's divpay event on purpose: whichever pays first wins and the other
 		// finds nothing receivable
-		h.emitter.Schedule(BookEvent{ID: "paydue:" + r.ID, Kind: EventDividendPay, AtMS: r.PayAtMS, Instrument: r.Instrument, Ref: r.ID})
+		kind := EventDividendPay
+		if si := h.emitter.insts[r.Instrument]; si != nil && si.Bond != nil {
+			kind = EventCouponPay // a bond's receivable is its coupon: the Store attributes it to the record-date holders
+		}
+		h.emitter.Schedule(BookEvent{ID: "paydue:" + r.ID, Kind: kind, AtMS: r.PayAtMS, Instrument: r.Instrument, Ref: r.ID})
 	}
 	h.resumed = true
 	return nil
@@ -183,6 +192,16 @@ func (h *SettleHost) ScheduleCorpActions(symbol string, build func(instrument st
 	}
 }
 
+// ObserveFunding schedules the funding settlement of a tracked venue symbol's perpetual at atMS (see
+// SettleEmitter.ObserveFunding); it is applied by the next Tick or ObserveBar. An untracked symbol is ignored.
+func (h *SettleHost) ObserveFunding(symbol string, atMS int64, rate, mark float64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if id, ok := h.symbols[symbol]; ok {
+		h.emitter.ObserveFunding(id, atMS, rate, mark)
+	}
+}
+
 // ObserveBar feeds one closed bar row of a venue symbol: the settlement and last prices for the emitter, and for
 // a paper venue the day's price band (limit_up / limit_down columns), the instrument status column and the
 // calendar session at the bar's end. Events due at the bar's end are then applied.
@@ -213,30 +232,123 @@ func (h *SettleHost) ObserveBar(symbol string, endMS int64, values map[string]an
 	return h.Tick(endMS)
 }
 
+// settleTickBudget bounds the events one tick delivers: a host that was stopped for a long time (or whose
+// account was unreachable) catches up over several ticks, in order, instead of in one unbounded call.
+const settleTickBudget = 2000
+
+var errTickBudget = errors.New("execution: settle tick budget reached")
+
+// SetLag makes every tick act lagMS earlier than the time it is given. The Hub's own clock host uses it as a
+// fallback behind the emitters that have bars (prices for the daily marks): they lead, the clock only fills in.
+func (h *SettleHost) SetLag(lagMS int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lag = max(lagMS, 0)
+}
+
+// Health reports whether events are due but cannot be delivered to the ledger.
+func (h *SettleHost) Health() SettleHealth {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.health
+}
+
+// fail records a delivery failure (h.mu held) and says so in the log on the first one of a streak.
+func (h *SettleHost) fail(event BookEvent, err error) {
+	hl := &h.health
+	first := !hl.Degraded
+	if first || hl.Event != event.ID {
+		if first {
+			hl.Since, hl.Failures = time.Now().UnixMilli(), 0
+		}
+		hl.Event, hl.Kind, hl.AtMS = event.ID, event.Kind, event.AtMS
+	}
+	hl.Degraded, hl.Cause = true, err.Error()
+	hl.Failures++
+	if first {
+		log.Error("ledger settlement event cannot be delivered to the account; it stays due and is retried, the ledger lacks it until then",
+			zap.Error(&SettleDeliveryError{Event: event.ID, Kind: event.Kind, AtMS: event.AtMS, Attempts: 1, Since: hl.Since, Err: err}))
+	}
+}
+
+// recovered clears the degraded state (h.mu held).
+func (h *SettleHost) recovered() {
+	if h.health.Degraded {
+		log.Info("ledger settlement events reach the account again", zap.String("event", h.health.Event), zap.Int("failed_attempts", h.health.Failures))
+	}
+	h.health = SettleHealth{}
+}
+
 // Tick applies every ledger event due at or before nowMS, in time order. An event the instrument's rules do not
 // have (ErrNotApplicable) is not an error. A failing event stays due and is emitted again by the next
-// tick: event identities make that idempotent.
+// tick: event identities make that idempotent. A tick delivers at most settleTickBudget events; the rest stays
+// due (Health().Backlog) and the next tick continues in order.
 func (h *SettleHost) Tick(nowMS int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.units) == 0 || h.apply == nil {
 		return nil
 	}
+	h.lastMS = max(h.lastMS, nowMS)
+	nowMS -= h.lag
 	if err := h.resumeLocked(nowMS); err != nil {
+		h.fail(BookEvent{ID: "resume", Kind: "Resume"}, err)
 		return err
 	}
-	return h.emitter.Advance(nowMS, func(event BookEvent) error {
+	budget := settleTickBudget
+	err := h.emitter.Advance(nowMS, func(event BookEvent) error {
+		if budget--; budget < 0 {
+			return errTickBudget
+		}
 		err := h.apply(event)
-		if errors.Is(err, ErrEventReused) && (event.Kind == EventSplit || event.Kind == EventRights || event.Kind == EventDividend) {
-			// a corporate action the ledger applied before, re-derived with a different fill price: it is done
+		if errors.Is(err, ErrEventReused) && (event.Kind == EventSplit || event.Kind == EventRights || event.Kind == EventDividend || venueFactKind(event.Kind)) {
+			// an event the ledger applied before, re-derived with a different fill price or, for a terminal or
+			// coupon event, already booked from the venue's report of it (the venue's fact wins): it is done
 			log.Warn("ledger corporate action was applied before with other content; kept", zap.String("event", event.ID))
 			return nil
 		}
 		if err != nil && !errors.Is(err, ErrNotApplicable) {
+			h.fail(event, err)
 			return err
 		}
 		return nil
 	})
+	if errors.Is(err, errTickBudget) {
+		h.health.Backlog = true
+		return nil
+	}
+	if err == nil {
+		h.recovered()
+	}
+	return err
+}
+
+// Retry ticks the host again at the latest time it was ticked with: the delivery of events that failed, without
+// advancing the host's clock (a host fed by bars emits what its bars made due, nothing from the wall clock).
+func (h *SettleHost) Retry() error {
+	h.mu.Lock()
+	at, due := h.lastMS, h.health.Degraded || h.health.Backlog
+	h.mu.Unlock()
+	if !due || at <= 0 {
+		return nil
+	}
+	return h.Tick(at)
+}
+
+// RunRetry retries a degraded or backlogged host every period until ctx ends.
+func (h *SettleHost) RunRetry(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := h.Retry(); err != nil && ctx.Err() == nil {
+				log.Warn("ledger settlement retry failed; it is retried", zap.Error(err))
+			}
+		}
+	}
 }
 
 // Run ticks the host on the wall clock until ctx ends. A failed tick is logged and retried: a settlement that
@@ -254,4 +366,15 @@ func (h *SettleHost) Run(ctx context.Context, every time.Duration) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// venueFactKind lists the scheduled events a venue also reports as a fact (expiry, assignment, coupon,
+// redemption): the ledger books whichever arrives first under the event's deterministic id, so the later one
+// finds the identical or a differently priced record and is dropped.
+func venueFactKind(k EventKind) bool {
+	switch k {
+	case EventCoupon, EventCouponPay, EventRedeem, EventExpiry, EventExpiryClose, EventExercise:
+		return true
+	}
+	return false
 }

@@ -607,8 +607,8 @@ func assertNoLegacyResidue(t *testing.T, process *Process, venues ...*fakeVenue)
 	}
 }
 
-// The price state is keyed by instrument: a pair is priced by its sid, and a quoted pair also prices its base
-// currency (BTC/USDT:USDT prices BTC in USDT, 600000.SH prices 600000 in CNY).
+// The price state is keyed by instrument: a pair is priced by its sid, and a pair quoted in the base currency
+// also prices its base currency (BTC/USDT:USDT prices BTC in USDT); one quoted in another currency does not.
 func TestRuntimePriceStateKeysPairsBySid(t *testing.T) {
 	f := newMultiMarketFixture(t, nil)
 	f.sync(t)
@@ -628,8 +628,9 @@ func TestRuntimePriceStateKeysPairsBySid(t *testing.T) {
 	if got := prices.GetPriceSafeExpAt(now, aapl.ID, "", 1000); got != 186.5 {
 		t.Fatalf("price of %s = %v, want 186.5", aapl.Symbol, got)
 	}
-	// the currency table follows the instruments quoted in a fiat-like currency
-	for code, want := range map[string]float64{"BTC": 100, "600000": 10.1, "AAPL": 186.5} {
+	// the currency table follows the instruments quoted in the base currency (USDT): an instrument quoted in
+	// CNY or USD is not worth its price in base units without an FX rate, so it prices no currency
+	for code, want := range map[string]float64{"BTC": 100, "600000": -1, "AAPL": -1} {
 		if got := prices.GetCcyPriceAt(now, code, "", 1000); got != want {
 			t.Fatalf("currency price of %s = %v, want %v", code, got, want)
 		}

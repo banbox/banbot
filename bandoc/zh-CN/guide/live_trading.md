@@ -1,6 +1,6 @@
 # 实时模拟与实盘部署
 
-`bot trade` 从同一份 `run_policy` 启动时序、因子或混合策略。默认生产与实时模拟通过本机 Hub 进行共享账户执行；先配置并启动 Hub，再启动机器人。一次运行可以包含多个市场：每个账户经 `accounts.<name>.venue` 绑定一个下单场所，只交易该场所的市场，其余市场只读数据；不属于账户市场的品种、没有下单场所的市场的品种在下单时被拒绝并记告警，其他品种照常交易。期权与实物交割合约不支持实盘（见[期权与债券](./options_bonds.md)）。本路径不代表真实交易所端到端已验收。完整账户声明和恢复步骤见[共享账户与 Hub](./execution.md)。
+`bot trade` 从同一份 `run_policy` 启动时序、因子或混合策略。默认生产与实时模拟通过本机 Hub 进行共享账户执行；先配置并启动 Hub，再启动机器人。一次运行可以包含多个市场：每个账户经 `accounts.<name>.venue` 绑定一个下单场所，只交易该场所的市场，其余市场只读数据；不属于账户市场的品种、没有下单场所的市场的品种在下单时被拒绝并记告警，其他品种照常交易。单腿期权与债券支持实盘（见[期权与债券](./options_bonds.md)）。本路径不代表真实交易所端到端已验收。完整账户声明和恢复步骤见[共享账户与 Hub](./execution.md)。
 
 ::: warning 运行前核查
 先验证策略、数据、账户单位、资金费和风险限额，再用实时模拟验证运行流程。生产必须通过真实会话能力检查与启动对账；软件保护依赖 Hub 和行情可用。修改环境名或 API 密钥不能代替验收。
@@ -129,7 +129,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 ### 连续合约与除权结算
 
-实时模拟与实盘与回测共用换月处理（`run_policy[].roll`）与到期保护（`guard_days`）：行情进程订阅连续合约映射到的真实合约，按换月表重标为连续序列，换月表每个交易日收盘后自动补齐，见[连续合约](./continuous_futures.md)。除权除息、拆股等公司行为按与回测账本相同的转换登记，见[公司行为](./corp_actions.md)。内嵌 Hub 账户同样处理移仓与除权；远程 Hub 账户的除权结算无法下发（启动告警）。
+实时模拟与实盘与回测共用换月处理（`run_policy[].roll`）与到期保护（`guard_days`）：行情进程订阅连续合约映射到的真实合约，按换月表重标为连续序列，换月表每个交易日收盘后自动补齐，见[连续合约](./continuous_futures.md)。移仓旧腿先预检涨跌停、停牌与时段再发送，被拒或封板时按 K 线重试至多 `close_retry_bars` 次，用尽后持仓保留在旧合约并发出 `EvtRollClose`（`failed`）与告警；新腿只在旧腿确认平仓后开仓一次，重启在任何阶段都不会重复。除权除息、拆股等公司行为按与回测账本相同的转换登记，见[公司行为](./corp_actions.md)。内嵌 Hub 账户同样处理移仓与除权；远程 Hub 账户的结算事件（除权、日切、盯市）由机器人进程的同一结算宿主经 Hub 协议送达，与内嵌账户一致。
 
 
 
@@ -144,7 +144,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`HubOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
 | 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到 `ResetOrderHalt` 或重启 | 订单被 `order_halted` 拒绝；`SharedAccount.OrderHalt()` 可见，ERROR 日志一次 |
 
-保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝按同一规则处理：不会以毫秒节奏重发（旧腿按 bar 节奏的有界重试尚未实现，见限制）。
+保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝：不会以毫秒节奏重发，按 K 线节奏有界重试，见[连续合约](./continuous_futures.md)。
 
 配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`legacy_sender.go`）不重试（`retry=0`），也不在速率保护之内。
 
@@ -156,7 +156,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 |---|---|---|
 | 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册体检报错；持仓需为单向模式 |
 | 现货、股票、线性与反向合约（永续与现金交割合约） | 支持（按品种） | 账户按 `execution.instruments` 与场所元数据逐品种注册；一个账户一种结算币 |
-| 期权、实物交割合约、结算币与账户不同的品种 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
+| 多腿期权、反向期权、结算币与账户不同的品种、无法解析标的的期权 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
@@ -203,6 +203,12 @@ api_server:
         user1: admin  # user1对应accounts中的用户key
 ```
 共享账户实盘中，时序、因子、混合机器人只在恰有一个账户时启动 `api_server`（多个账户时不启动并记录告警）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/kline/csv/upload`、`/api/ws` 不在 JWT 鉴权组内，公网部署必须在反向代理处保护这些路径。
+
+概览页（`/dash/board`）按账户账本显示：
+- **分币种资金**：每个币种的总额、可用、冻结、未结算（T+N 卖出回款）、待收，以及折合基准币的金额；没有汇率的币种显示“汇率不可用”，基准币合计随之显示“合计不可用”并列出缺汇率的币种，不会按 0 计入。
+- **持仓**：多空分行，列出总持仓、可卖、今仓、昨仓、均价、现价、浮动盈亏（品种结算币与折合基准币）以及品种的资产类别、合约形态与所属市场；Hub 快照只含净数量，此时可卖、今仓、昨仓显示 `-`，真实账户没有账本时只显示场所余额。
+- **运行告警**：结算降级（结算事件无法应用，账本可能落后）、下单保护已触发（发单速率超限被停止，须排查后重置）、移仓失败（旧合约平仓失败，持仓留在旧合约）。
+- 杠杆只在大于 1 倍时显示；回测结果页新增“委托拒绝统计”，按类型化原因（如 `below_lot`、`no_short`、`insufficient_funds`）计数；账户列表在当日盈亏缺少汇率时标出“汇率不可用”。
 
 上面的web服务是以http启动的，建议您将`bind_ip`设为服务器本地或内网ip，以避免未授权的访问。
 

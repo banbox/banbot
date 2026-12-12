@@ -93,10 +93,6 @@ func DecFinaGeomMean(values []decimal.Decimal) (decimal.Decimal, error) {
 	return decimal.NewFromFloat(geometricPower), nil
 }
 
-func SortinoRatio(moReturns []float64, riskFree float64) (float64, error) {
-	return SortinoRatioAdv(moReturns, riskFree, 252, true, false)
-}
-
 func SortinoRatioBy(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
 	return SortinoRatioAdv(moReturns, riskFree, periods, annualize, false)
 }
@@ -109,10 +105,6 @@ func SortinoRatioAdv(moReturns []float64, riskFree float64, periods int, annuali
 	res, err := DecSortinoRatioAdv(FloatsToDecArr(moReturns), decimal.NewFromFloat(riskFree), periods, annualize, smart)
 	flt, _ := res.Float64()
 	return flt, err
-}
-
-func DecSortinoRatio(moReturns []decimal.Decimal, riskFree decimal.Decimal) (decimal.Decimal, error) {
-	return DecSortinoRatioAdv(moReturns, riskFree, 252, true, false)
 }
 
 func DecSortinoRatioBy(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
@@ -158,10 +150,6 @@ func DecSortinoRatioAdv(moReturns []decimal.Decimal, riskFree decimal.Decimal, p
 	return res, nil
 }
 
-func SharpeRatio(moReturns []float64, riskFree float64) (float64, error) {
-	return SharpeRatioAdv(moReturns, riskFree, 252, true, false)
-}
-
 func SharpeRatioBy(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
 	return SharpeRatioAdv(moReturns, riskFree, periods, annualize, false)
 }
@@ -175,18 +163,13 @@ SharpeRatioAdv 计算夏普比率
 
 moReturns 固定周期的收益率，一般用日收益率
 riskFree 年华无风险收益率，不为0时periods必填
-periods 一年中moReturns所用的周期总数量，对日收益率，股票市场一般252
+periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / opt.AnnualFactor 或样本自身的年化观测数），无默认值
 smart true时启用相关性惩罚
 */
 func SharpeRatioAdv(moReturns []float64, riskFree float64, periods int, annualize, smart bool) (float64, error) {
 	res, err := DecSharpeRatioAdv(FloatsToDecArr(moReturns), decimal.NewFromFloat(riskFree), periods, annualize, smart)
 	flt, _ := res.Float64()
 	return flt, err
-}
-
-// DecSharpeRatio use 252 as default periods to calculate annualize
-func DecSharpeRatio(moReturns []decimal.Decimal, riskFree decimal.Decimal) (decimal.Decimal, error) {
-	return DecSharpeRatioAdv(moReturns, riskFree, 252, true, false)
 }
 
 func DecSharpeRatioBy(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
@@ -202,7 +185,7 @@ DecSharpeRatioAdv 计算夏普比率
 
 moReturns 固定周期的收益率，一般用日收益率
 riskFree 年华无风险收益率，不为0时periods必填
-periods 一年中moReturns所用的周期总数量，对日收益率，股票市场一般252
+periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / opt.AnnualFactor 或样本自身的年化观测数），无默认值
 smart true时启用相关性惩罚
 */
 func DecSharpeRatioAdv(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize, smart bool) (decimal.Decimal, error) {

@@ -77,3 +77,16 @@ func marketRuleOverride(market *exg.MarketCtx, ins *orm.Instrument) *rule.Patch 
 	class, own := market.RulePatches(ins.Symbol)
 	return rule.MergePatches(class, stored, own)
 }
+
+// withUnderlying names the ledger instrument an option is written on: the market the venue's raw underlying
+// identifier resolves to on the same exchange (its symbol is the ledger id). An underlying the venue does not
+// list stays unresolved, and the option is refused with a typed unsupported error (never guessed).
+func withUnderlying(exchange banexg.BanExchange, market *banexg.Market, rules execution.BanexgRules) execution.BanexgRules {
+	if market == nil || !market.Option || market.Underlying == "" || exchange == nil {
+		return rules
+	}
+	if under, err := exchange.GetMarket(market.Underlying); err == nil && under != nil && under.Symbol != "" && !under.Option {
+		rules.UnderlyingID = under.Symbol
+	}
+	return rules
+}

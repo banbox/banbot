@@ -36,6 +36,10 @@ type SharedExecutionOptions struct {
 	// Instruments are the rule-derived descriptors the account trades. They are bound to the store
 	// (Store.BindInstruments) before the adapter is, so a durable paper venue can replay rule-bound orders.
 	Instruments []Instrument
+	// Calendars resolves the trading calendars the account counts the settlement date of a bond trade by
+	// (the accrued interest is counted to it). Required for a bond settling on T+N: without it such a fill
+	// is refused with ErrCalendarUnknown. Set on the store and on a simulated venue alike.
+	Calendars CalendarSource
 	// SubmitGuard is the submit policy of the account: throttle retry bounds and the order-rate guard (zero = defaults).
 	SubmitGuard SubmitGuardConfig
 }
@@ -90,6 +94,7 @@ type SharedAccount struct {
 	markets              map[string]accountMarket
 	policyEvidenceCache  map[StrategyID]policyFillCache
 	guard                *SubmitGuard
+	settle               settleTracker // settlement event delivery record (settle_remote.go)
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
@@ -110,6 +115,12 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		return nil, err
 	}
 	store.SetFXRates(opts.FX)
+	if opts.Calendars != nil {
+		store.SetCalendars(opts.Calendars)
+		if paper, ok := opts.Adapter.(*PaperAdapter); ok && paper != nil {
+			paper.SetCalendars(opts.Calendars)
+		}
+	}
 	if err := store.BindInstruments(opts.Instruments...); err != nil {
 		_ = store.Close()
 		return nil, err
@@ -325,6 +336,9 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 					return err
 				}
 				adopted = len(records) > 0
+			}
+			if _, err := s.store.ExplainVenueSettlement(ctx, cash, venue.Positions, nowMS); err != nil {
+				return err
 			}
 			// The prefix labels the caller, while the timestamp and full snapshot
 			// identify its revision. Repeated startup prefixes never alias a new

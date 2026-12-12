@@ -25,8 +25,18 @@ export interface FactorTimeline {
 	panelTruncated?: boolean;
 }
 
-export async function getFactorTimeline(taskID: string, result: number, offset: number, line: number) {
-	const response = await getApi('/dev/bt_factor_timeline', { task_id: taskID, result, offset, line });
+export async function getFactorTimeline(
+	taskID: string,
+	result: number,
+	offset: number,
+	line: number
+) {
+	const response = await getApi('/dev/bt_factor_timeline', {
+		task_id: taskID,
+		result,
+		offset,
+		line
+	});
 	if (response.code !== 200 || !Array.isArray(response.decisions)) {
 		throw new Error(response.msg || String(response.code));
 	}

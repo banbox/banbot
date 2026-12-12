@@ -1,11 +1,10 @@
 package biz
 
 import (
-	"sort"
 	"sync"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -13,7 +12,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// Closing the old leg of a roll in a back-test.
+// Closing the old leg of a roll in a back-test: the back-test executor of the roll state machine (roll_state.go).
 //
 // The back-test feeds only the continuous series, so the old contract has no bars of its own in the run. At the
 // roll bar T (the first bar of the new contract) the close of the old leg is matched like any exit: the raw bar
@@ -22,83 +21,46 @@ import (
 // fills at the open of that bar with the engine's slippage, and a bar locked at a price limit, outside a
 // session or suspended does not fill it. The exit then stays working and is retried on the old contract's raw bar
 // of each following bar of the series, for at most CloseRetries bars after T (config.RollConfig.CloseRetryBars,
-// default 5). Fallbacks, both documented behaviours:
+// default 5); every failed attempt emits EvtRollClose{deferred} with its cause (the same codes live uses).
+// Fallbacks, both documented behaviours:
 //   - the old contract has no bar at T (expired, delisted, not trading): the position is closed at once at the old
-//     contract's last known price, as before, with a WARN log;
+//     contract's last known price, as before, with a WARN log and EvtRollClose{forced, no_market};
 //   - the retry bound is exhausted: the position is closed at the last known price (a position left on a contract
 //     the strategy no longer sees would only be closed later by the expiry guard at the same kind of price, and
-//     would carry unmanaged exposure meanwhile), with a WARN log, and the strategy gets EvtOrderRejected
+//     would carry unmanaged exposure meanwhile), with a WARN log, EvtRollClose{forced} and EvtOrderRejected
 //     (code RejectRollCloseDeferred, Enter=false, Tag = entry tag) so the unrealistic fill is visible.
+//     Live has no such fallback: it holds the position (see roll_state.go).
 //
-// The auto policy's new leg is held until the old leg is flat (see placeRollEntries): the two legs never overlap.
+// The auto policy's new leg is released by the state machine once the old leg is flat: the two legs never overlap.
 
-// RejectRollCloseDeferred is the code of the EvtOrderRejected sent when the old leg of a roll could not be closed
-// on the old contract's market within the retry bound and was closed at its last known price.
+// RejectRollCloseDeferred is the code of the EvtOrderRejected sent when the old leg of a back-test roll could not
+// be closed on the old contract's market within the retry bound and was closed at its last known price.
 const RejectRollCloseDeferred = "roll_close_deferred"
-
-// rollCloser is implemented by the order manager that matches the old leg of a roll on the old contract's raw
-// bar (the back-test one): rollPositions asks it instead of ExitAndFill.
-type rollCloser interface {
-	RollClose(ods []*ormo.InOutOrder, req *strat.ExitReq, evt *orm.AdjEvent) *errs.Error
-	// RollClosePending tells that the old leg of the continuous instrument sid is not closed yet.
-	RollClosePending(sid int32) bool
-	// SettleRollCloses matches the working old legs on the old contract's raw bar of the continuous bar.
-	SettleRollCloses(bar *orm.DataSeries)
-	// BackdateRollEntry stamps a new leg placed at the roll bar as decided at the bar's open.
-	BackdateRollEntry(od *ormo.InOutOrder, atMS int64)
-}
 
 // RollBarReader returns the stored raw bar of ins with timeframe tf opening at startMS, nil when there is none.
 type RollBarReader func(ins *orm.Instrument, tf string, startMS, endMS int64) (*orm.DataSeries, *errs.Error)
 
-type rollClose struct {
-	od      *ormo.InOutOrder
-	old     *orm.Instrument
-	contSid int32
-	tries   int
-}
-
 type rollCloses struct {
-	mu     sync.Mutex
-	list   []*rollClose
 	reader RollBarReader // nil: the default storage reader
+	once   sync.Once
+	book   *rollBook
 }
 
-func (o *LocalOrderMgr) RollClose(ods []*ormo.InOutOrder, req *strat.ExitReq, evt *orm.AdjEvent) *errs.Error {
-	if !o.isBacktest() || evt == nil || evt.PrevSubIns == nil {
-		return o.ExitAndFill(ods, req)
+// rollBook is the back-test's state machine; nil outside a back-test (live uses the Hub and shared managers').
+func (o *LocalOrderMgr) rollBook() *rollBook {
+	if !o.isBacktest() {
+		return nil
 	}
-	var placed []*ormo.InOutOrder
-	for _, od := range ods {
-		got, err := o.exitOrder(od, req)
-		if err != nil {
-			return err
-		}
-		if got != nil && got.Exit != nil {
-			placed = append(placed, got)
-		}
-	}
-	o.rolls.mu.Lock()
-	defer o.rolls.mu.Unlock()
-	for _, od := range placed {
-		// the roll was decided before the roll bar opened: the exit is a market order of the bar's open
-		od.Exit.CreateAt, od.Exit.UpdateAt, od.ExitAt = evt.TimeMS, evt.TimeMS, evt.TimeMS
-		o.rolls.list = append(o.rolls.list, &rollClose{od: od, old: evt.PrevSubIns, contSid: evt.Sid})
-	}
-	return nil
+	o.rolls.once.Do(func() {
+		deps := &o.walletDeps
+		env := rollEnv{deps: deps, account: o.Account, mgr: func() IOrderMgr { return o },
+			owns: func(j *strat.StratJob) bool { return j.Account == o.Account }, clock: o.priceNow}
+		o.rolls.book = newRollBook(env, &memRollStore{}, &localRoll{o: o})
+	})
+	return o.rolls.book
 }
 
-func (o *LocalOrderMgr) RollClosePending(sid int32) bool {
-	o.rolls.mu.Lock()
-	defer o.rolls.mu.Unlock()
-	for _, rc := range o.rolls.list {
-		if rc.contSid == sid {
-			return true
-		}
-	}
-	return false
-}
-
+// BackdateRollEntry stamps a new leg placed at the roll bar as decided at the bar's open.
 func (o *LocalOrderMgr) BackdateRollEntry(od *ormo.InOutOrder, atMS int64) {
 	if od == nil || od.Enter == nil || !o.isBacktest() || od.Status != ormo.InOutStatusInit {
 		return
@@ -108,93 +70,113 @@ func (o *LocalOrderMgr) BackdateRollEntry(od *ormo.InOutOrder, atMS int64) {
 	od.Enter.CreateAt, od.Enter.UpdateAt, od.EnterAt = atMS, atMS, atMS
 }
 
-func (o *LocalOrderMgr) SettleRollCloses(bar *orm.DataSeries) {
-	if bar == nil || bar.IsWarmUp {
-		return
-	}
-	o.rolls.mu.Lock()
-	var cur []*rollClose
-	for _, rc := range o.rolls.list {
-		if rc.contSid == bar.Sid {
-			cur = append(cur, rc)
+type localRoll struct{ o *LocalOrderMgr }
+
+func (x *localRoll) begin(b *rollBook, job *strat.StratJob, ods []*ormo.InOutOrder, evt *orm.AdjEvent) {
+	o := x.o
+	req := &strat.ExitReq{Tag: core.ExitTagRoll, StratName: job.Strat.Name, Force: true}
+	for _, od := range ods {
+		got, err := o.exitOrder(od, req)
+		if err != nil {
+			o.Logger().Error("close the old contract at the roll failed", zap.String("sym", od.Symbol), zap.Error(err))
+			continue
 		}
-	}
-	o.rolls.mu.Unlock()
-	if len(cur) == 0 {
-		return
-	}
-	sort.Slice(cur, func(i, j int) bool { return cur[i].od.ID < cur[j].od.ID })
-	retries := config.DefaultCloseRetryBars
-	if st := o.walletDeps.Strategies; st != nil && bar.Ins != nil {
-		retries = st.RollConfigOf(bar.Ins).CloseRetries()
-	}
-	for _, rc := range cur {
-		if done := o.settleRollClose(rc, bar, retries); done {
-			o.rolls.mu.Lock()
-			for i, it := range o.rolls.list {
-				if it == rc {
-					o.rolls.list = append(o.rolls.list[:i], o.rolls.list[i+1:]...)
-					break
-				}
-			}
-			o.rolls.mu.Unlock()
+		if got != nil && got.Exit != nil {
+			// the roll was decided before the roll bar opened: the exit is a market order of the bar's open
+			got.Exit.CreateAt, got.Exit.UpdateAt, got.ExitAt = evt.TimeMS, evt.TimeMS, evt.TimeMS
 		}
 	}
 }
 
-// settleRollClose tries the close of one old leg on the old contract's raw bar of bar; true when the leg is done.
-func (o *LocalOrderMgr) settleRollClose(rc *rollClose, bar *orm.DataSeries, retries int) bool {
-	od := rc.od
-	if od.Status >= ormo.InOutStatusFullExit {
-		return true
+func (x *localRoll) working(*ormo.InOutOrder) bool { return false }
+
+func (x *localRoll) canOpen(*rollBook, *rollLeg, *strat.StratJob, *orm.DataSeries) (bool, string) {
+	return true, ""
+}
+
+func (x *localRoll) opened(_ *rollBook, ents []*ormo.InOutOrder, bar *orm.DataSeries) {
+	for _, od := range ents {
+		x.o.BackdateRollEntry(od, bar.TimeMS)
 	}
-	if getPendingSub(od) == nil {
-		return true
+}
+
+// try matches the working close of the old leg on the old contract's raw bar of bar.
+func (x *localRoll) try(b *rollBook, leg *rollLeg, od *ormo.InOutOrder, _ *strat.StratJob, bar *orm.DataSeries) rollTry {
+	o := x.o
+	if od == nil || getPendingSub(od) == nil {
+		return rollTry{Kind: tryClosed}
+	}
+	old := b.oldInstrument(leg)
+	if old == nil {
+		return rollTry{Kind: tryDeferred, Reason: rollReasonNoMarket}
 	}
 	log := o.Logger()
-	raw, err := o.oldContractBar(rc.old, bar)
+	raw, err := o.oldContractBar(old, bar)
 	if err != nil {
-		log.Warn("read the old contract bar at the roll failed", zap.String("sym", rc.old.Symbol), zap.Error(err))
+		log.Warn("read the old contract bar at the roll failed", zap.String("sym", old.Symbol), zap.Error(err))
 	}
-	if raw == nil && err == nil && rc.tries == 0 {
-		log.Warn("old contract has no bar at the roll, closing at its last known price",
-			zap.String("sym", rc.old.Symbol), zap.Int64("at", bar.TimeMS))
-		o.rollFallbackClose(rc, false)
-		return true
+	if raw == nil && err == nil && leg.Tries == 0 {
+		log.Warn("old contract has no bar at the roll, closing at its last known price", zap.String("sym", old.Symbol), zap.Int64("at", bar.TimeMS))
+		o.rollFallbackClose(od, false)
+		return rollTry{Kind: tryForced, Reason: rollReasonNoMarket}
 	}
-	if raw != nil {
-		if o.effectiveMatchTimeFrame(od, raw) != raw.TimeFrame {
-			return false // not a bar this order is matched on (refine timeframe): not a try
-		}
-		curMap := map[int64]bool{od.ID: true, -od.ID: true}
-		if _, mErr := o.fillPendingOrdersAll([]*ormo.InOutOrder{od}, curMap, raw); mErr != nil {
-			log.Error("match the old leg close at the roll failed", zap.String("key", od.Key()), zap.Error(mErr))
-		}
-		if od.Status >= ormo.InOutStatusFullExit {
-			return true
-		}
+	if raw == nil {
+		return rollTry{Kind: tryDeferred, Reason: rollReasonNoMarket}
 	}
-	rc.tries++
-	if rc.tries > retries {
-		log.Warn("old contract close not filled within the retry bound, closing at its last known price",
-			zap.String("sym", rc.old.Symbol), zap.Int("bars", retries), zap.String("key", od.Key()))
-		o.rollFallbackClose(rc, true)
-		return true
+	if o.effectiveMatchTimeFrame(od, raw) != raw.TimeFrame {
+		return rollTry{Kind: trySkip} // not a bar this order is matched on (refine timeframe): not a try
 	}
-	return false
+	curMap := map[int64]bool{od.ID: true, -od.ID: true}
+	if _, mErr := o.fillPendingOrdersAll([]*ormo.InOutOrder{od}, curMap, raw); mErr != nil {
+		log.Error("match the old leg close at the roll failed", zap.String("key", od.Key()), zap.Error(mErr))
+	}
+	if od.Status >= ormo.InOutStatusFullExit {
+		return rollTry{Kind: tryClosed}
+	}
+	return rollTry{Kind: tryDeferred, Reason: o.rollDeferReason(od, raw)}
+}
+
+// rollDeferReason names why the old contract's raw bar could not take the close: the market guard's verdict
+// (the same codes as the live pre-check), "unfilled" when the guard allowed the fill.
+func (o *LocalOrderMgr) rollDeferReason(od *ormo.InOutOrder, raw *orm.DataSeries) string {
+	_, li, err := o.ledgerInst(od)
+	if err != nil || li == nil {
+		return rollReasonUnfilled
+	}
+	state := marketState(li, raw)
+	state.LimitUp, state.LimitDown = execution.BarLimits(raw.Values)
+	price, _ := raw.FloatValue("open")
+	side := execution.Sell
+	if od.Short {
+		side = execution.Buy
+	}
+	if verdict, code := li.inst.GuardFill(side, false, price, state); verdict != execution.FillAllowed {
+		return code
+	}
+	return rollReasonUnfilled
+}
+
+// forceClose closes the exhausted leg at the old contract's last known price.
+func (x *localRoll) forceClose(_ *rollBook, _ *rollLeg, od *ormo.InOutOrder, _ int64) bool {
+	if od == nil || od.Status >= ormo.InOutStatusFullExit {
+		return od != nil
+	}
+	x.o.Logger().Warn("old contract close not filled within the retry bound, closing at its last known price", zap.String("key", od.Key()))
+	x.o.rollFallbackClose(od, true)
+	return true
 }
 
 // rollFallbackClose closes the old leg at the old contract's last known price, as a fact (T+N locks included).
-func (o *LocalOrderMgr) rollFallbackClose(rc *rollClose, notify bool) {
+func (o *LocalOrderMgr) rollFallbackClose(od *ormo.InOutOrder, notify bool) {
 	was := o.forceClose
 	o.forceClose = true
 	defer func() { o.forceClose = was }()
-	if err := o.fillExitNow(rc.od, &strat.ExitReq{Tag: core.ExitTagRoll, Force: true}); err != nil {
-		o.Logger().Error("close the old contract at the roll failed", zap.String("key", rc.od.Key()), zap.Error(err))
+	if err := o.fillExitNow(od, &strat.ExitReq{Tag: core.ExitTagRoll, Force: true}); err != nil {
+		o.Logger().Error("close the old contract at the roll failed", zap.String("key", od.Key()), zap.Error(err))
 		return
 	}
 	if notify {
-		o.reportRejection(rc.od, RejectRollCloseDeferred, false)
+		o.reportRejection(od, RejectRollCloseDeferred, false)
 	}
 }
 

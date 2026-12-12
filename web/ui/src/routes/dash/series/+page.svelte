@@ -7,17 +7,27 @@
 	import * as m from '$lib/paraglide/messages';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
-	import { diagnosticFailure, readDiagnostics, type DiagnosticContext } from '$lib/dash/diagnostics';
+	import {
+		diagnosticFailure,
+		readDiagnostics,
+		type DiagnosticContext
+	} from '$lib/dash/diagnostics';
 	import type { SymbolView } from '$lib/dev/common';
 	import Icon from '$lib/Icon.svelte';
 
-	const linked = $derived(readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams()));
+	const linked = $derived(
+		readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams())
+	);
 	let symbols = $state.raw<Record<string, SymbolView>>();
 	let error = $state<ReturnType<typeof diagnosticFailure>>();
 	let lookingUp = $state(false);
 	let selection = $state<DiagnosticContext>();
-	const sid = $derived(linked.sid ?? (linked.pair && symbols && Object.hasOwn(symbols, linked.pair)
-		? symbols[linked.pair].sid : undefined));
+	const sid = $derived(
+		linked.sid ??
+			(linked.pair && symbols && Object.hasOwn(symbols, linked.pair)
+				? symbols[linked.pair].sid
+				: undefined)
+	);
 
 	$effect(() => {
 		const context = linked;
@@ -28,19 +38,31 @@
 		lookingUp = Boolean(account.token && context.pair && !context.sid);
 		if (!account.token) return;
 		let active = true;
-		untrack(() => void getAccApi('/exs_map').then(result => {
-			if (!active) return;
-			lookingUp = false;
-			if (result.code === 200) symbols = result.data ?? {};
-			else error = diagnosticFailure(result.code, result.msg);
-		}));
-		return () => { active = false; };
+		untrack(
+			() =>
+				void getAccApi('/exs_map').then((result) => {
+					if (!active) return;
+					lookingUp = false;
+					if (result.code === 200) symbols = result.data ?? {};
+					else error = diagnosticFailure(result.code, result.msg);
+				})
+		);
+		return () => {
+			active = false;
+		};
 	});
 
 	function useSelection(query: { sid: number; tf: string; start_ms: number; end_ms: number }) {
-		const pair = query.sid === sid ? linked.pair : Object.values(symbols ?? {}).find(item => item.sid === query.sid)?.symbol;
-		selection = { ...query, pair, order_id: query.sid === sid ? linked.order_id : undefined,
-			strategy: query.sid === sid ? linked.strategy : undefined };
+		const pair =
+			query.sid === sid
+				? linked.pair
+				: Object.values(symbols ?? {}).find((item) => item.sid === query.sid)?.symbol;
+		selection = {
+			...query,
+			pair,
+			order_id: query.sid === sid ? linked.order_id : undefined,
+			strategy: query.sid === sid ? linked.strategy : undefined
+		};
 	}
 </script>
 
@@ -64,8 +86,12 @@
 		<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
 	</p>
 {:else}
-	{#key JSON.stringify([$acc.id, $acc.token, typeof window !== 'undefined' ? page.url.search : '', sid])}
-		<SeriesViewer request={getAccApi} initial={{ sid, tf: linked.tf, start_ms: linked.start_ms, end_ms: linked.end_ms }}
-			onQuery={useSelection} below={$acc.token || (linked.pair && !sid) ? links : undefined} />
+	{#key JSON.stringify( [$acc.id, $acc.token, typeof window !== 'undefined' ? page.url.search : '', sid] )}
+		<SeriesViewer
+			request={getAccApi}
+			initial={{ sid, tf: linked.tf, start_ms: linked.start_ms, end_ms: linked.end_ms }}
+			onQuery={useSelection}
+			below={$acc.token || (linked.pair && !sid) ? links : undefined}
+		/>
 	{/key}
 {/if}

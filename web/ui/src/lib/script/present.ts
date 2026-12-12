@@ -2,7 +2,15 @@
 // return keys, not translated text, so the page maps them to messages and the
 // logic stays testable without the i18n runtime.
 
-export const SLOT_KEYS = ['research', 'ui', 'filter', 'signal', 'strategy', 'entry_filter', 'portfolio'] as const;
+export const SLOT_KEYS = [
+	'research',
+	'ui',
+	'filter',
+	'signal',
+	'strategy',
+	'entry_filter',
+	'portfolio'
+] as const;
 export type SlotKey = (typeof SLOT_KEYS)[number];
 
 /** The slot key of a script, or 'other' for a slot this page does not know yet. */
@@ -17,8 +25,13 @@ export type CapTag = { cap: string; warn: boolean };
 
 export function capTags(caps?: readonly string[] | null): CapTag[] {
 	const unique = [...new Set(caps ?? [])];
-	const rank = (cap: string) => { const i = CAP_ORDER.indexOf(cap); return i < 0 ? CAP_ORDER.length : i; };
-	return unique.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((cap) => ({ cap, warn: WARN_CAPS.has(cap) }));
+	const rank = (cap: string) => {
+		const i = CAP_ORDER.indexOf(cap);
+		return i < 0 ? CAP_ORDER.length : i;
+	};
+	return unique
+		.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+		.map((cap) => ({ cap, warn: WARN_CAPS.has(cap) }));
 }
 
 export const canTrade = (caps?: readonly string[] | null) => !!caps?.includes('trade');
@@ -65,9 +78,17 @@ export type RollbackNote = { kind: 'to' | 'off'; from?: number; to?: number; atM
  */
 export function rollbackNote(row: RowLite): RollbackNote | undefined {
 	if (!row.auto_rolled_back) return undefined;
-	const from = row.auto_rolled_back_from && row.auto_rolled_back_from > 0 ? row.auto_rolled_back_from : undefined;
-	const atMs = row.auto_rolled_back_at_ms && row.auto_rolled_back_at_ms > 0 ? row.auto_rolled_back_at_ms : undefined;
-	return row.active ? { kind: 'to', from, to: row.active.version, atMs } : { kind: 'off', from, atMs };
+	const from =
+		row.auto_rolled_back_from && row.auto_rolled_back_from > 0
+			? row.auto_rolled_back_from
+			: undefined;
+	const atMs =
+		row.auto_rolled_back_at_ms && row.auto_rolled_back_at_ms > 0
+			? row.auto_rolled_back_at_ms
+			: undefined;
+	return row.active
+		? { kind: 'to', from, to: row.active.version, atMs }
+		: { kind: 'off', from, atMs };
 }
 
 /** A newer saved version than the one running: shown as a hint, not a state. */
@@ -79,7 +100,9 @@ export function sortVersions<T extends { version: number }>(versions: readonly T
 }
 
 /** Latest run of each script from a newest-first (or any order) run list. */
-export function latestRuns<T extends RunLite & { name?: string }>(runs: readonly T[]): Map<string, T> {
+export function latestRuns<T extends RunLite & { name?: string }>(
+	runs: readonly T[]
+): Map<string, T> {
 	const out = new Map<string, T>();
 	for (const run of runs) {
 		if (!run.name) continue;
@@ -92,7 +115,8 @@ export function latestRuns<T extends RunLite & { name?: string }>(runs: readonly
 /** One-line result of a run: the error when it failed, else a compact output preview. */
 export function runBrief(run: RunLite | null | undefined, max = 72): string {
 	if (!run) return '';
-	const raw = run.ok === false ? [run.error_kind, run.error].filter(Boolean).join(': ') : (run.output ?? '');
+	const raw =
+		run.ok === false ? [run.error_kind, run.error].filter(Boolean).join(': ') : (run.output ?? '');
 	const text = raw.replace(/\s+/g, ' ').trim();
 	return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
@@ -123,25 +147,50 @@ export type ConfirmLike = {
 	hint_codes?: string[];
 };
 
-export type ReasonKey = 'strategy' | 'trade' | 'filter' | 'replace' | 'net' | 'preauth_covered' | 'paper_trade' | 'unknown_op';
+export type ReasonKey =
+	| 'strategy'
+	| 'trade'
+	| 'filter'
+	| 'replace'
+	| 'net'
+	| 'preauth_covered'
+	| 'paper_trade'
+	| 'unknown_op';
 
 const REASON_BY_CODE: Record<string, ReasonKey> = {
-	unknown_operation: 'unknown_op', run_effects_trade: 'trade', strategy_affects_orders: 'strategy',
-	has_trade_capability: 'trade', filter_changes_live_symbols: 'filter', replaces_active: 'replace',
-	has_net_capability: 'net', live_trade_preauthorized: 'preauth_covered', dry_run_trade_needs_confirm: 'paper_trade'
+	unknown_operation: 'unknown_op',
+	run_effects_trade: 'trade',
+	strategy_affects_orders: 'strategy',
+	has_trade_capability: 'trade',
+	filter_changes_live_symbols: 'filter',
+	replaces_active: 'replace',
+	has_net_capability: 'net',
+	live_trade_preauthorized: 'preauth_covered',
+	dry_run_trade_needs_confirm: 'paper_trade'
 };
 
 const HINT_BY_CODE: Record<string, HintKey> = {
-	script_hash: 'hash', capability_list: 'caps', triggers: 'trigger', symbols_timeframes: 'symbols', signal_notify_audit: 'audit',
-	preauth_rule: 'preauth', account: 'account', carrier_max_cost: 'limits', preauth_rule_id: 'rule_id', show_diff: 'diff'
+	script_hash: 'hash',
+	capability_list: 'caps',
+	triggers: 'trigger',
+	symbols_timeframes: 'symbols',
+	signal_notify_audit: 'audit',
+	preauth_rule: 'preauth',
+	account: 'account',
+	carrier_max_cost: 'limits',
+	preauth_rule_id: 'rule_id',
+	show_diff: 'diff'
 };
 
-export const reasonKeyOfCode = (code?: string): ReasonKey | undefined => (code ? REASON_BY_CODE[code] : undefined);
-export const hintKeyOfCode = (code?: string): HintKey | undefined => (code ? HINT_BY_CODE[code] : undefined);
+export const reasonKeyOfCode = (code?: string): ReasonKey | undefined =>
+	code ? REASON_BY_CODE[code] : undefined;
+export const hintKeyOfCode = (code?: string): HintKey | undefined =>
+	code ? HINT_BY_CODE[code] : undefined;
 
 /** Maps a backend reason (human text from the policy) to a translatable key. Fallback for servers without codes. */
 export function reasonKey(text: string): ReasonKey | undefined {
-	if (/已有预授权/.test(text) || /pre-?authori[sz]ation rule exists/i.test(text)) return 'preauth_covered';
+	if (/已有预授权/.test(text) || /pre-?authori[sz]ation rule exists/i.test(text))
+		return 'preauth_covered';
 	if (/strategy 槽/.test(text)) return 'strategy';
 	if (/filter 会改变/.test(text)) return 'filter';
 	if (/替换正在生效/.test(text)) return 'replace';
@@ -152,12 +201,29 @@ export function reasonKey(text: string): ReasonKey | undefined {
 	return undefined;
 }
 
-export type HintKey = 'hash' | 'caps' | 'trigger' | 'symbols' | 'audit' | 'preauth' | 'account' | 'limits' | 'rule_id' | 'diff';
+export type HintKey =
+	| 'hash'
+	| 'caps'
+	| 'trigger'
+	| 'symbols'
+	| 'audit'
+	| 'preauth'
+	| 'account'
+	| 'limits'
+	| 'rule_id'
+	| 'diff';
 
 const HINTS: [RegExp, HintKey][] = [
-	[/脚本哈希/, 'hash'], [/能力清单/, 'caps'], [/触发器/, 'trigger'], [/品种\/周期/, 'symbols'],
-	[/通知用户并写审计/, 'audit'], [/预授权规则 ?id/, 'rule_id'], [/^预授权规则/, 'preauth'], [/^账户$/, 'account'],
-	[/carrier|max_cost/, 'limits'], [/diff/, 'diff']
+	[/脚本哈希/, 'hash'],
+	[/能力清单/, 'caps'],
+	[/触发器/, 'trigger'],
+	[/品种\/周期/, 'symbols'],
+	[/通知用户并写审计/, 'audit'],
+	[/预授权规则 ?id/, 'rule_id'],
+	[/^预授权规则/, 'preauth'],
+	[/^账户$/, 'account'],
+	[/carrier|max_cost/, 'limits'],
+	[/diff/, 'diff']
 ];
 export function hintKey(text: string): HintKey | undefined {
 	return HINTS.find(([re]) => re.test(text))?.[1];
@@ -177,25 +243,52 @@ export type Explained = {
 /** The confirm_preview answer as the page shows it. */
 export function explainDecision(d: ConfirmLike | null | undefined): Explained {
 	const decision = d ?? {};
-	const reasons = (decision.reasons ?? []).map((raw, i) => ({ key: reasonKeyOfCode(decision.reason_codes?.[i]) ?? reasonKey(raw), raw }));
-	const hints = (decision.preview_hints ?? []).map((raw, i) => ({ key: hintKeyOfCode(decision.hint_codes?.[i]) ?? hintKey(raw), raw }));
+	const reasons = (decision.reasons ?? []).map((raw, i) => ({
+		key: reasonKeyOfCode(decision.reason_codes?.[i]) ?? reasonKey(raw),
+		raw
+	}));
+	const hints = (decision.preview_hints ?? []).map((raw, i) => ({
+		key: hintKeyOfCode(decision.hint_codes?.[i]) ?? hintKey(raw),
+		raw
+	}));
 	if (decision.blocked) {
 		const why = decision.blocked_why ?? '';
-		const preauth = decision.blocked_code ? decision.blocked_code === 'live_trade_blocked' : /预授权|pre-?auth/i.test(why);
-		return { state: 'blocked', reasons, hints, blockedRaw: why, next: preauth ? 'preauth' : undefined };
+		const preauth = decision.blocked_code
+			? decision.blocked_code === 'live_trade_blocked'
+			: /预授权|pre-?auth/i.test(why);
+		return {
+			state: 'blocked',
+			reasons,
+			hints,
+			blockedRaw: why,
+			next: preauth ? 'preauth' : undefined
+		};
 	}
 	return { state: decision.required ? 'confirm' : 'free', reasons, hints };
 }
 
 // --- Errors ---------------------------------------------------------------
 
-export const ERROR_KINDS = ['syntax', 'meta', 'capability', 'timeout', 'runtime', 'output', 'data_missing', 'limit', 'params', 'request'] as const;
+export const ERROR_KINDS = [
+	'syntax',
+	'meta',
+	'capability',
+	'timeout',
+	'runtime',
+	'output',
+	'data_missing',
+	'limit',
+	'params',
+	'request'
+] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 export type ScriptErrLike = { kind?: string; message?: string; line?: number; hint?: string };
 
 /** A ScriptError as "what happened / where / how to fix". */
 export function errorView(err: ScriptErrLike) {
-	const kind = (ERROR_KINDS as readonly string[]).includes(err.kind ?? '') ? (err.kind as ErrorKind) : undefined;
+	const kind = (ERROR_KINDS as readonly string[]).includes(err.kind ?? '')
+		? (err.kind as ErrorKind)
+		: undefined;
 	return {
 		kind,
 		message: (err.message ?? '').trim(),
@@ -204,7 +297,8 @@ export function errorView(err: ScriptErrLike) {
 	};
 }
 
-export type FailureKey = 'denied' | 'missing' | 'unavailable' | 'conflict' | 'busy' | 'bad_request' | 'generic';
+export type FailureKey =
+	'denied' | 'missing' | 'unavailable' | 'conflict' | 'busy' | 'bad_request' | 'generic';
 
 /** HTTP status of a script request to the sentence the user sees. */
 export function failureKey(code: number): FailureKey {
@@ -219,11 +313,23 @@ export function failureKey(code: number): FailureKey {
 
 // --- Live approvals -------------------------------------------------------
 
-export type ScriptApproval = { id: string; kind: string; status: string; script?: string; version?: number; applicant?: string };
+export type ScriptApproval = {
+	id: string;
+	kind: string;
+	status: string;
+	script?: string;
+	version?: number;
+	applicant?: string;
+};
 
 /** Pending activate/rollback proposals of one script (preauth rule proposals excluded). */
-export function pendingFor(items: readonly ScriptApproval[] | undefined, name: string): ScriptApproval[] {
-	return (items ?? []).filter((it) => it.status === 'pending' && it.script === name && it.kind !== 'preauth');
+export function pendingFor(
+	items: readonly ScriptApproval[] | undefined,
+	name: string
+): ScriptApproval[] {
+	return (items ?? []).filter(
+		(it) => it.status === 'pending' && it.script === name && it.kind !== 'preauth'
+	);
 }
 
 // --- Empty state ----------------------------------------------------------

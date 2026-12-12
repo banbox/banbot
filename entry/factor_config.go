@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -73,6 +74,28 @@ func decodeFactorFields(fields map[string]any, target any) error {
 	return decoder.Decode(fields)
 }
 
+// wallClockPeriodsPerYear is the default annualisation of a label before the instruments are known: bars of
+// intervalMS around the clock. Once the traded instruments resolve, calendarLabelPeriods replaces it with the
+// count their trading calendars give.
+func wallClockPeriodsPerYear(intervalMS int64) float64 {
+	periods, _ := calendar.PeriodsPerYear(0, intervalMS)
+	return periods
+}
+
+// calendarLabelPeriods re-annualises the labels still carrying the wall-clock default (wallClockPeriodsPerYear of
+// their horizon) with the trading calendars of the instruments, so a session market is not counted as if it
+// traded around the clock. A label whose PeriodsPerYear was set explicitly is left alone.
+func calendarLabelPeriods(labels []research.LabelSpec, endMS int64, cals []*calendar.Calendar) {
+	for i := range labels {
+		if labels[i].Horizon <= 0 || labels[i].PeriodsPerYear != wallClockPeriodsPerYear(labels[i].Horizon) {
+			continue
+		}
+		if periods, ok := calendar.PeriodsPerYear(endMS, labels[i].Horizon, cals...); ok {
+			labels[i].PeriodsPerYear = periods
+		}
+	}
+}
+
 // buildFactorConfigs derives ordinary defaults once from the single policy
 // list. Each runner receives a private config and account budget.
 func buildFactorConfigs(spec *config.RunSpec, mode runner.Mode) ([]runner.Config, error) {
@@ -114,7 +137,7 @@ func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.M
 			return nil, fmt.Errorf("factor %s: invalid decision timeframe", policy.Name)
 		}
 		c.DecisionInterval, c.Factor.TimeFrame = int64(seconds)*1000, timeframe
-		c.Manifest.Labels = []research.LabelSpec{{Name: timeframe, Kind: research.ExecutableReturn, Horizon: c.DecisionInterval, PeriodsPerYear: 365.25 * 86400000 / float64(c.DecisionInterval)}}
+		c.Manifest.Labels = []research.LabelSpec{{Name: timeframe, Kind: research.ExecutableReturn, Horizon: c.DecisionInterval, PeriodsPerYear: wallClockPeriodsPerYear(c.DecisionInterval)}}
 		c.StrategyID, c.AccountID = policy.ID, policyAccount(u, policy)
 		if c.StrategyID == "" {
 			c.StrategyID = policy.Name
