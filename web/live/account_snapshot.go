@@ -129,7 +129,7 @@ func (h *apiHandlers) executionBacked() bool {
 
 // walletCashView is the cash of a real account's venue balance report, one row per coin. The report has no
 // frozen / unsettled split besides the venue's "used" figure, and no positions.
-func (h *apiHandlers) walletCashView(wallet *biz.BanWallets) execution.AccountView {
+func (h *apiHandlers) walletCashView(wallet *biz.VenueBalances) execution.AccountView {
 	view := execution.AccountView{Base: wallet.Base(), Cash: []execution.CashView{}, Positions: []execution.PositionView{}}
 	for coin, item := range wallet.Items {
 		total := item.Total(false)

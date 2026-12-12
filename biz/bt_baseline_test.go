@@ -472,8 +472,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": account},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": account}),
 
 		DefaultAccount: "default",
 	}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/rtenv"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,9 +39,8 @@ type State struct {
 	*runtimeEnv
 	// runtimeAccounts is the mutable execution account state owned by a Runtime.
 	// It is separate from Config because StakePctAmt changes while a run is live.
-	runtimeAccounts   map[string]*config.AccountConfig
-	runtimeAccountsMu *sync.RWMutex
-	runtimeOrders     *ormo.OrderState
+	runtimeAccounts *rtenv.AccountBook
+	runtimeOrders   *ormo.OrderState
 	// adjEventSubs observe adjustment events (ex-dates, contract rolls), see ApplyAdjEvent.
 	adjEventMu            sync.RWMutex
 	adjEventSubs          []FnAdjEvent
@@ -190,22 +188,11 @@ func (s *State) RollConfigOf(ins *orm.Instrument) *config.RollConfig {
 
 // BindRuntimeAccounts attaches the Runtime-owned account execution state.
 // Wallets and strategies observe the same StakePctAmt values through it.
-func (s *State) BindRuntimeAccounts(accounts map[string]*config.AccountConfig) {
+func (s *State) BindRuntimeAccounts(accounts *rtenv.AccountBook) {
 	if s == nil {
 		return
 	}
 	s.runtimeAccounts = accounts
-}
-
-// BindRuntimeAccountsLock binds the composition root's account lock. It is a
-// separate method to keep the existing map-only API source-compatible while
-// allowing wallet and strategy stake updates to synchronize on one instance
-// lock.
-func (s *State) BindRuntimeAccountsLock(lock *sync.RWMutex) {
-	if s == nil {
-		return
-	}
-	s.runtimeAccountsMu = lock
 }
 
 // BindRuntimeOrders attaches the order state owned by this strategy runtime.
@@ -235,14 +222,14 @@ func envUnbound(e *rtenv.Env) bool {
 // CanBindRuntime reports whether this state is unbound or already belongs to
 // the supplied runtime. It is used only during construction to prevent a
 // state from being silently rebound across concurrent runtimes.
-func (s *State) CanBindRuntime(env *rtenv.Env, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+func (s *State) CanBindRuntime(env *rtenv.Env, accounts *rtenv.AccountBook, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
 	return (envUnbound(s.runtimeEnv) || sameEnv(s.runtimeEnv, env)) &&
-		(s.runtimeAccountsMu == nil || s.runtimeAccountsMu == accountsMu) &&
+		(s.runtimeAccounts == nil || s.runtimeAccounts == accounts) &&
 		(s.runtimeOrders == nil || s.runtimeOrders == orders)
 }
 
@@ -250,44 +237,34 @@ func (s *State) CanBindRuntime(env *rtenv.Env, accountsMu *sync.RWMutex, orders 
 // the composition root to exactly these runtime services. It intentionally
 // does not mutate state: consumers such as biz.Trader must not race the root
 // by attempting a second bind.
-func (s *State) RuntimeBindingsMatch(env *rtenv.Env, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+func (s *State) RuntimeBindingsMatch(env *rtenv.Env, accounts *rtenv.AccountBook, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	return sameEnv(s.runtimeEnv, env) && s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
+	return sameEnv(s.runtimeEnv, env) && s.runtimeAccounts == accounts && s.runtimeOrders == orders
 }
 
 // BindRuntimeOnce claims an unbound strategy state for one runtime. The
 // composition root calls it before publishing the state; another root cannot
 // overwrite the claim during that construction window.
-func (s *State) BindRuntimeOnce(env *rtenv.Env, accounts map[string]*config.AccountConfig,
-	accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+func (s *State) BindRuntimeOnce(env *rtenv.Env, accounts *rtenv.AccountBook, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	if !envUnbound(s.runtimeEnv) || s.runtimeAccounts != nil || s.runtimeAccountsMu != nil || s.runtimeOrders != nil {
-		return sameEnv(s.runtimeEnv, env) && sameRuntimeAccounts(s.runtimeAccounts, accounts) &&
-			s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
+	if !envUnbound(s.runtimeEnv) || s.runtimeAccounts != nil || s.runtimeOrders != nil {
+		return sameEnv(s.runtimeEnv, env) && s.runtimeAccounts == accounts && s.runtimeOrders == orders
 	}
 	if env == nil {
 		env = &rtenv.Env{}
 	}
 	s.runtimeEnv = env
 	s.runtimeAccounts = accounts
-	s.runtimeAccountsMu = accountsMu
 	s.runtimeOrders = orders
 	return true
-}
-
-func sameRuntimeAccounts(left, right map[string]*config.AccountConfig) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return reflect.ValueOf(left).Pointer() == reflect.ValueOf(right).Pointer()
 }
 
 // OpenOrdersSnapshot returns a cloned account-scoped order view when the
@@ -383,7 +360,7 @@ func strictBacktestFor(state *State, coreState *core.State) bool {
 func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
 	if state != nil {
 		if state.runtimeAccounts != nil {
-			return state.runtimeAccounts
+			return state.runtimeAccounts.Map()
 		}
 		if state.ConfigView() == nil {
 			return nil
@@ -965,7 +942,6 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 	runtimeCfg := runtimeConfigFor(state)
 	stgy.runtimeConfig = runtimeCfg
 	stgy.runtimeAccounts = state.runtimeAccounts
-	stgy.runtimeAccountsMu = state.runtimeAccountsMu
 	stgy.runtimeCore = state.Core
 	stgy.runtimeClock = state.Clock
 	stgy.runtimeExplicit = true

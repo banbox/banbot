@@ -42,7 +42,7 @@ type fundShortageLog struct {
 }
 
 // FundShortage returns a copy of the shortages recorded by this wallet (a charge_on_bomb refill keeps them), or nil if there are none.
-func (w *BanWallets) FundShortage() *FundShortage {
+func (w *VenueBalances) FundShortage() *FundShortage {
 	if w == nil {
 		return nil
 	}
@@ -57,7 +57,7 @@ func (w *BanWallets) FundShortage() *FundShortage {
 }
 
 // recordFundShortage warns on the first event of each kind and logs the rest at debug level.
-func (w *BanWallets) recordFundShortage(event FundShortageEvent) {
+func (w *VenueBalances) recordFundShortage(event FundShortageEvent) {
 	if w.runtimeClock != nil {
 		event.TimeMS = w.runtimeClock.TimeMS()
 	}

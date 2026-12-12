@@ -144,7 +144,7 @@ func TestEquityWithOrdersIgnoresStaleUnrealizedCache(t *testing.T) {
 		Pendings: map[string]float64{}, Frozens: map[string]float64{},
 		UnrealizedPOL: -2022.68, // stale: the orders it described are closed
 	}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"USDT": wallet}}
+	wallets := &VenueBalances{Items: map[string]*ItemWallet{"USDT": wallet}}
 	bindContractMarketForTest(t, wallets, true)
 	if got := wallets.TotalLegal(nil, true); got > 0 {
 		t.Fatalf("fixture: cached equity should be negative, got %v", got)
@@ -165,7 +165,7 @@ func TestEquityWithOrdersIgnoresStaleUnrealizedCache(t *testing.T) {
 	}
 }
 
-func bindContractMarketForTest(t *testing.T, wallets *BanWallets, contract bool) *RuntimeDeps {
+func bindContractMarketForTest(t *testing.T, wallets *VenueBalances, contract bool) *RuntimeDeps {
 	t.Helper()
 	market := banexg.MarketSpot
 	if contract {
@@ -180,7 +180,7 @@ func TestEquityWithOrdersSpotDoesNotDoubleCountHolding(t *testing.T) {
 	oldBT := testBackTest
 	t.Cleanup(func() { testBackTest = oldBT })
 	testBackTest = true
-	wallets := &BanWallets{Items: map[string]*ItemWallet{
+	wallets := &VenueBalances{Items: map[string]*ItemWallet{
 		"USDT":   {Coin: "USDT", Pendings: map[string]float64{}, Frozens: map[string]float64{}},
 		"SPOTEQ": {Coin: "SPOTEQ", Available: 2, Pendings: map[string]float64{}, Frozens: map[string]float64{}},
 	}}
@@ -201,7 +201,7 @@ func TestEquityWithOrdersSpotDoesNotDoubleCountHolding(t *testing.T) {
 // equity <= 0.
 func TestEquityWithOrdersContractLossToZeroIsDepleted(t *testing.T) {
 	wallet := &ItemWallet{Coin: "USDT", Available: 0, Pendings: map[string]float64{}, Frozens: map[string]float64{"open": 200}}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{"USDT": wallet}}
+	wallets := &VenueBalances{Items: map[string]*ItemWallet{"USDT": wallet}}
 	bindContractMarketForTest(t, wallets, true)
 	open := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1, Profit: -50, Status: ormo.InOutStatusFullEnter}}
 	if got := wallets.EquityWithOrders([]*ormo.InOutOrder{open}); math.Abs(got-150) > 1e-9 {

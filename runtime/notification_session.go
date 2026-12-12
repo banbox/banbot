@@ -8,7 +8,7 @@ import (
 // newNotificationSession assembles the rpc session of one runtime: delivery
 // channels plus the runtime services its bot commands operate on.
 func newNotificationSession(deps *biz.RuntimeDeps) *rpc.Session {
-	session := rpc.NewSession(deps.Config, deps.Accounts)
+	session := rpc.NewSession(deps.Config, deps.AccountConfigs())
 	session.Core, session.Clock = deps.Core, deps.Clock
 	session.Orders = biz.NewTelegramOrderManager(deps)
 	session.Wallets = biz.NewRuntimeWalletInfoProvider(deps.Trading)

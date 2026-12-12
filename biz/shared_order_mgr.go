@@ -366,7 +366,7 @@ func initSharedOrderMgr(deps *RuntimeDeps, callback FnOdCb) {
 		panic(err)
 	}
 	if existing := deps.Trading.OrderManager(deps.DefaultAccount); existing != nil {
-		if _, ok := existing.(*SharedOrderMgr); !ok {
+		if k, ok := existing.(kindedMgr); !ok || k.accountKind() != AccountShared {
 			panic("biz: legacy manager must stop before shared cutover")
 		}
 		return

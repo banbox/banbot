@@ -17,7 +17,7 @@ func TestDeterministicWalletReductionsUseCanonicalOrder(t *testing.T) {
 	enableStrictBacktest(t)
 	testCfg.BaseCurrency = "USD3"
 	testCfg.FxRates = map[string]float64{"USD1/USD3": 1, "USD2/USD3": 1}
-	wallets := &BanWallets{Items: map[string]*ItemWallet{
+	wallets := &VenueBalances{Items: map[string]*ItemWallet{
 		"USD3": {Coin: "USD3", Available: 1e16},
 		"USD1": {Coin: "USD1", Available: 1},
 		"USD2": {Coin: "USD2", Available: 1},

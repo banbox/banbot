@@ -201,7 +201,7 @@ func scriptDeps(real bool, env string, mgr IOrderMgr) *RuntimeDeps {
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.ParseEnv(env)), core.WithMode(core.ModeBy(false, real)))},
 
 		Trading: trading, Orders: ormo.NewOrderState(),
-		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}), DefaultAccount: "acc",
 	}
 }
 
@@ -353,10 +353,10 @@ func TestBindScriptControllerIsPerRuntime(t *testing.T) {
 	defer unbind()
 	svcA := NewRemoteCommandService(&RuntimeDeps{
 		Env:     &rtenv.Env{},
-		Trading: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+		Trading: a, Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}})})
 	svcB := NewRemoteCommandService(&RuntimeDeps{
 		Env:     &rtenv.Env{},
-		Trading: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+		Trading: b, Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}})})
 	if svcA.scriptController() == nil || svcB.scriptController() != nil {
 		t.Fatal("controller must be scoped to its runtime")
 	}

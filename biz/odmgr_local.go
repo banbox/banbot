@@ -35,7 +35,7 @@ type SimBroker struct {
 	markets         *exg.Markets
 	dump            *orm.DumpSink
 	symbols         *orm.Catalog
-	wallet          *BanWallets
+	wallet          *VenueBalances
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog
@@ -120,7 +120,7 @@ func InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...
 
 // InitHubOrderMgr installs the HubOrderMgr of a runtime whose account is served by a Hub (deps.HubOrderBridge).
 func InitHubOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
-	if deps.HubOrderBridge == nil {
+	if deps.ExecKind() != ExecHub {
 		panic("biz: InitHubOrderMgr requires a Hub order bridge")
 	}
 	initHubOrderMgr(deps, callBack)
@@ -138,7 +138,7 @@ func InitSharedOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
 // bridge when the runtime has one, else the shared account it borrows. A runtime with neither has no such
 // account and must use InitSimOrderMgr.
 func InitBridgeOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
-	if deps.HubOrderBridge != nil {
+	if deps.ExecKind() == ExecHub {
 		InitHubOrderMgr(deps, callBack)
 		return
 	}
@@ -1226,8 +1226,8 @@ func CloseBacktestOrdersAt(state *TradingState, account string, atMS int64) *err
 }
 
 func closeBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
-	mgr, ok := GetOdMgr(state, account).(*SimBroker)
-	if !ok || mgr == nil {
+	mgr, ok := GetOdMgr(state, account).(positionCloser)
+	if !ok {
 		return errs.NewMsg(core.ErrRunTime, "backtest order manager is not local")
 	}
 	return mgr.cleanUpAt(atMS)

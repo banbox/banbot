@@ -23,7 +23,7 @@ const paletteTestSecret = "palette-test-secret"
 func paletteTestAPI(t *testing.T, deps *biz.RuntimeDeps) *fiber.App {
 	t.Helper()
 	deps.Config = config.NewSnapshot(&config.Config{
-		Accounts: deps.Accounts,
+		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			Users: []*config.UserConfig{
 				{Username: "reader", AccRoles: map[string]string{"acc": "read"}},

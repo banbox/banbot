@@ -240,7 +240,7 @@ A request that needs one market answers 400 on a runtime with several markets wh
 
 ## Behaviour changes {#behaviour}
 
-- **Accounting**: backtests and simulated accounts without a venue are booked by a ledger that is the source of truth for cash, positions, fees and margin, with rules from the rule set of each instrument's market. `biz.BanWallets` is only a read view of the account's money; its former accounting methods (`EnterOd`, `ExitOd`, `ConfirmOdEnter`, `ConfirmOdExit` and others) are removed. See the [backtest guide](./backtest.md#accounting-model).
+- **Accounting**: backtests and simulated accounts without a venue are booked by a ledger that is the source of truth for cash, positions, fees and margin, with rules from the rule set of each instrument's market. `biz.VenueBalances` is only a read view of the account's money; its former accounting methods (`EnterOd`, `ExitOd`, `ConfirmOdEnter`, `ConfirmOdExit` and others) are removed. See the [backtest guide](./backtest.md#accounting-model).
 - **Currency**: amounts are expressed in `base_currency` and converted with FX rates; an order without a rate is rejected with `fx_unavailable`, and valuations and reports mark the currency as unavailable instead of treating it as 0 or 1.
 - **Fees**: itemized as commission, stamp duty, transfer fee, exchange fee and so on in `Info.Ledger` of the order.
 - **Trading days**: report groups, "today" in live statistics and the annualization factor follow the trading calendar of each instrument; for crypto the results equal the UTC-day ones. See [reports](./reports.md).

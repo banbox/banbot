@@ -270,7 +270,7 @@ func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(i
 	if err := symbols.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
-	wallets := newBanWallets("admission")
+	wallets := newVenueBalances("admission")
 	wallets.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
 	})

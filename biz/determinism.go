@@ -170,12 +170,11 @@ func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps *RuntimeDeps) [
 // closedBarOpenOrders is executionOpenOrders for the closed-bar loop, which asks for the account's open orders on
 // every K-line of every symbol. Local backtests reuse the previous result while it still equals a fresh sort. The
 // returned slice is shared between calls and must not be modified. The caller holds the open-order lock.
-func (t *Trader) closedBarOpenOrders(orders map[int64]*ormo.InOutOrder, manager IOrderMgr) []*ormo.InOutOrder {
-	local, ok := manager.(*SimBroker)
-	if !ok || local == nil || !orderedBacktestFor(t.runtime) {
+func (t *Trader) closedBarOpenOrders(orders map[int64]*ormo.InOutOrder, bars barObserver) []*ormo.InOutOrder {
+	if bars == nil || !orderedBacktestFor(t.runtime) {
 		return executionOpenOrders(orders, t.runtime)
 	}
-	return local.cachedOpenOrders(orders)
+	return bars.cachedOpenOrders(orders)
 }
 
 // cachedOpenOrders is executionOpenOrders for backtests with a per-manager cache: while the cached result still

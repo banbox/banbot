@@ -82,7 +82,7 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
 			Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
 		})},
-		Accounts: map[string]*config.AccountConfig{"runtime-only": {}}}
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"runtime-only": {}})}
 	if got := slices.Collect(executionAccountNames(deps)); !slices.Equal(got, []string{"runtime-only"}) {
 		t.Fatalf("runtime accounts = %v, want [runtime-only]", got)
 	}

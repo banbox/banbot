@@ -216,8 +216,8 @@ func (s *RemoteCommandService) ScriptAccountMode(account string) (real, dry, rea
 	if err != nil || s.checkAccount(account) != nil {
 		return real, dry, true
 	}
-	_, hub := mgr.(*HubOrderMgr)
-	return real, dry, hub
+	k, ok := mgr.(kindedMgr)
+	return real, dry, ok && k.accountKind() == AccountHub
 }
 
 func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
