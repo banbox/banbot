@@ -850,8 +850,8 @@ func (t *Trader) matchStage(runs *accountRunSet, mevt *orm.DataSeries, accOrders
 				return updateErr
 			}
 			accOrders[i] = stillOpen(allOrders)
-		} else if run.local != nil {
-			if updateErr := run.local.UpdateByDataSeries(nil, mevt); updateErr != nil {
+		} else if run.bars != nil {
+			if updateErr := run.bars.UpdateByDataSeries(nil, mevt); updateErr != nil {
 				return updateErr
 			}
 		}
@@ -862,7 +862,7 @@ func (t *Trader) matchStage(runs *accountRunSet, mevt *orm.DataSeries, accOrders
 // openOrdersOf returns the account's open orders in execution order (a snapshot or the manager's cache).
 func (t *Trader) openOrdersOf(run *accountRun) []*ormo.InOutOrder {
 	run.openLock.Lock()
-	orders := t.closedBarOpenOrders(run.openOds, run.mgr)
+	orders := t.closedBarOpenOrders(run.openOds, run.bars)
 	run.openLock.Unlock()
 	return orders
 }
@@ -1024,8 +1024,8 @@ func (t *Trader) recordAccountSeriesObserved(runs *accountRunSet, sid int32, evt
 	endMS := seriesEndMSForMatch(evt)
 	for i := range runs.runs {
 		run := &runs.runs[i]
-		if run.trades() && run.local != nil {
-			run.local.recordSeriesObserved(sid, evt.TimeFrame, endMS)
+		if run.trades() && run.bars != nil {
+			run.bars.recordSeriesObserved(sid, evt.TimeFrame, endMS)
 		}
 	}
 }
@@ -1036,14 +1036,14 @@ func (t *Trader) hasCoarseFallbackOrders(runs *accountRunSet, sid int32, evt *or
 	}
 	for i := range runs.runs {
 		run := &runs.runs[i]
-		if !run.trades() || run.local == nil {
+		if !run.trades() || run.bars == nil {
 			continue
 		}
 		run.openLock.Lock()
 		matched := false
 		for _, od := range run.openOds {
 			if od != nil && od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == sid &&
-				od.Timeframe == evt.TimeFrame && run.local.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
+				od.Timeframe == evt.TimeFrame && run.bars.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
 				matched = true
 				break
 			}

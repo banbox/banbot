@@ -20,8 +20,7 @@ func ObserveLocalBacktestOrders(deps *RuntimeDeps, observe strat.FnOdChange) (fu
 		return nil, fmt.Errorf("order lifecycle requires a local backtest order manager")
 	}
 	for _, manager := range managers {
-		local, ok := manager.(*SimBroker)
-		if !ok || !local.isBacktest() {
+		if o, ok := manager.(orderObservable); !ok || !o.isBacktest() {
 			return nil, fmt.Errorf("order lifecycle is supported only by local backtest order managers")
 		}
 	}
@@ -35,32 +34,9 @@ func ObserveLocalBacktestOrders(deps *RuntimeDeps, observe strat.FnOdChange) (fu
 	}
 	restore := make([]func(), 0, len(managers))
 	for account, manager := range managers {
-		local := manager.(*SimBroker)
-		afterEnter, afterExit := local.afterEnter, local.afterExit
-		local.afterEnter = func(order *ormo.InOutOrder) *errs.Error {
-			if afterEnter != nil {
-				if err := afterEnter(order); err != nil {
-					return err
-				}
-			}
-			observe(account, order, strat.OdChgEnter)
-			return nil
-		}
-		local.afterExit = func(order *ormo.InOutOrder) *errs.Error {
-			if afterExit != nil {
-				if err := afterExit(order); err != nil {
-					return err
-				}
-			}
-			if order.Exit != nil && order.Exit.Status == ormo.OdStatusInit {
-				observe(account, order, strat.OdChgExit)
-			}
-			return nil
-		}
+		undo := manager.(orderObservable).observeBacktestOrders(account, observe)
 		deps.Strategies.AddOdSub(account, onOrderChange)
-		restore = append(restore, func() {
-			local.afterEnter, local.afterExit = afterEnter, afterExit
-		})
+		restore = append(restore, undo)
 	}
 	return func() {
 		// The registry and this inactive subscription expire with the runtime.
@@ -69,4 +45,31 @@ func ObserveLocalBacktestOrders(deps *RuntimeDeps, observe strat.FnOdChange) (fu
 			reset()
 		}
 	}, nil
+}
+
+// observeBacktestOrders wraps the manager's enter/exit callbacks so observe sees every order event of the
+// account; restore puts the original callbacks back.
+func (o *SimBroker) observeBacktestOrders(account string, observe strat.FnOdChange) (restore func()) {
+	afterEnter, afterExit := o.afterEnter, o.afterExit
+	o.afterEnter = func(order *ormo.InOutOrder) *errs.Error {
+		if afterEnter != nil {
+			if err := afterEnter(order); err != nil {
+				return err
+			}
+		}
+		observe(account, order, strat.OdChgEnter)
+		return nil
+	}
+	o.afterExit = func(order *ormo.InOutOrder) *errs.Error {
+		if afterExit != nil {
+			if err := afterExit(order); err != nil {
+				return err
+			}
+		}
+		if order.Exit != nil && order.Exit.Status == ormo.OdStatusInit {
+			observe(account, order, strat.OdChgExit)
+		}
+		return nil
+	}
+	return func() { o.afterEnter, o.afterExit = afterEnter, afterExit }
 }

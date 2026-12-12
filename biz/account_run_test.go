@@ -24,7 +24,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	var keys []string
 	for _, run := range first.runs {
 		keys = append(keys, run.key)
-		if run.mgr != nil || run.wallet != nil {
+		if run.mgr != nil || run.acct.Wallet != nil {
 			t.Fatalf("%s: manager/wallet resolved before they exist", run.key)
 		}
 	}
@@ -35,7 +35,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	mgr := &SimBroker{}
 	deps.Trading.SetOrderManager("b", mgr)
 	second := trader.accountRuns()
-	if second == first || second.find("b").mgr != mgr || second.find("b").local != mgr {
+	if second == first || second.find("b").mgr != mgr || second.find("b").bars != barObserver(mgr) {
 		t.Fatal("registering a manager must rebuild the snapshot")
 	}
 	if len(second.managers) != 1 || second.managers[0].name != "b" {
@@ -43,7 +43,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	}
 
 	wallet := deps.Trading.Wallet("a")
-	if third := trader.accountRuns(); third == second || third.find("a").wallet != wallet {
+	if third := trader.accountRuns(); third == second || third.find("a").acct.Wallet != wallet {
 		t.Fatal("creating a wallet must rebuild the snapshot")
 	}
 

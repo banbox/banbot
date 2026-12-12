@@ -169,8 +169,8 @@ func InitOdSubs(deps *RuntimeDeps) {
 				openOds, lock := deps.Orders.GetOpenODs(account)
 				lock.Lock()
 				var curOpens []*ormo.InOutOrder
-				if local, ok := GetOdMgr(deps.Trading, account).(*SimBroker); ok && local != nil {
-					curOpens = local.cachedOpenOrders(openOds) // reuses the previous sort while the order set is unchanged
+				if bars, ok := GetOdMgr(deps.Trading, account).(barObserver); ok {
+					curOpens = bars.cachedOpenOrders(openOds) // reuses the previous sort while the order set is unchanged
 				} else {
 					curOpens = executionOpenOrders(openOds, deps)
 				}

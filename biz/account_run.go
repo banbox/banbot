@@ -15,11 +15,11 @@ type accountRun struct {
 	key      string // key of RuntimeDeps.Accounts
 	name     string // account that owns the manager, wallet and open orders serving key (see Trader.accountName)
 	cfg      *config.AccountConfig
-	mgr      IOrderMgr
-	local    *SimBroker // mgr when it is a simulated manager
+	acct     *Account
+	mgr      IOrderMgr   // acct.Orders
+	bars     barObserver // acct's bar hooks: nil unless the manager follows the series clock itself
 	openOds  map[int64]*ormo.InOutOrder
 	openLock *deadlock.Mutex
-	wallet   *BanWallets // nil until the wallet exists
 }
 
 // trades reports whether the account takes part in bars. NoTrade is read live: the config pointer is shared.
@@ -37,8 +37,6 @@ type managerRun struct {
 type accountRunSet struct {
 	runs     []accountRun
 	managers []managerRun
-	// hubBacked: the account's equity is read from a shared/Hub ledger instead of the wallet.
-	hubBacked bool
 
 	owner      *RuntimeDeps
 	tradingVer uint64
@@ -51,8 +49,16 @@ type accountRunSet struct {
 var emptyAccountRuns = &accountRunSet{}
 
 func (s *accountRunSet) valid(d *RuntimeDeps, trading *TradingState) bool {
-	return s.owner == d && s.tradingVer == trading.ver.Load() && s.openGen == d.Orders.OpenGeneration() &&
+	return s.ownedBy(d) && s.tradingVer == trading.ver.Load() && s.openGen == d.Orders.OpenGeneration() &&
 		s.accounts == d.Accounts.Len() && s.renamed == d.accountsRenamed() && s.defaultAcc == d.DefaultAccount
+}
+
+// ownedBy reports that d is the deps the set was built for, or another view of the same runtime (the runtime root
+// hands out a new RuntimeDeps per BizDeps call over the same state).
+func (s *accountRunSet) ownedBy(d *RuntimeDeps) bool {
+	o := s.owner
+	return o == d || o != nil && o.Trading == d.Trading && o.Orders == d.Orders && o.Accounts == d.Accounts &&
+		o.Core == d.Core && o.ExecBinding == d.ExecBinding
 }
 
 // accountsRenamed reports that every execution account is served by the default account: a simulated runtime
@@ -75,7 +81,11 @@ func (t *Trader) accountRuns() *accountRunSet {
 	if t == nil || t.runtime == nil {
 		return emptyAccountRuns
 	}
-	d := t.runtime
+	return t.runtime.accountRuns()
+}
+
+// accountRuns is Trader.accountRuns for any deps of the runtime (strategy equity reads and the trader share it).
+func (d *RuntimeDeps) accountRuns() *accountRunSet {
 	trading := d.Trading
 	if trading == nil {
 		return buildAccountRuns(d, nil)
@@ -93,7 +103,6 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 	if trading != nil {
 		// read the version first: a registry change racing the build leaves the set stale, and the next bar rebuilds it
 		set.tradingVer = trading.ver.Load()
-		set.hubBacked = d.SharedExecution != nil || d.HubOrderBridge != nil || trading.hubReader.Load() != nil
 		managers := trading.OrderManagersSnapshot()
 		set.managers = make([]managerRun, 0, len(managers))
 		for name, mgr := range managers {
@@ -104,14 +113,21 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 	set.openGen = d.Orders.OpenGeneration()
 	keys := d.Accounts.Names()
 	set.runs = make([]accountRun, 0, len(keys))
+	accounts := make(map[string]*Account, len(keys))
 	for _, key := range keys {
 		name := d.accountKey(key)
 		run := accountRun{key: key, name: name, cfg: d.Accounts.Get(key)}
-		if trading != nil {
-			run.mgr = trading.OrderManager(name)
-			run.wallet = trading.LookupWallet(name)
+		acct := accounts[name]
+		if acct == nil {
+			var mgr IOrderMgr
+			var wallet *BanWallets
+			if trading != nil {
+				mgr, wallet = trading.OrderManager(name), trading.LookupWallet(name)
+			}
+			acct = newAccount(d, name, mgr, wallet)
+			accounts[name] = acct
 		}
-		run.local, _ = run.mgr.(*SimBroker)
+		run.acct, run.mgr, run.bars = acct, acct.Orders, acct.bars
 		if d.Orders != nil {
 			run.openOds, run.openLock = d.Orders.GetOpenODs(name)
 		} else {
@@ -120,6 +136,16 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 		set.runs = append(set.runs, run)
 	}
 	return set
+}
+
+// account returns the Account serving name (see accountRun.name), or nil when no execution account maps to it.
+func (s *accountRunSet) account(name string) *Account {
+	for i := range s.runs {
+		if s.runs[i].name == name {
+			return s.runs[i].acct
+		}
+	}
+	return nil
 }
 
 // find returns the run of an execution account, or nil.

@@ -62,3 +62,15 @@ func (b ExecBinding) ExecBridge() *SharedOrderBridgeConfig {
 	}
 	return nil
 }
+
+// OwnerAccount is the execution account that owns the runtime's orders: the borrowed shared account or the
+// account behind the Hub bridge. ok is false for a local runtime.
+func (b ExecBinding) OwnerAccount() (key execution.AccountKey, ok bool) {
+	switch {
+	case b.SharedExecution != nil:
+		return b.SharedExecution.AccountKey(), true
+	case b.HubOrderBridge != nil:
+		return b.HubOrderBridge.Account, true
+	}
+	return execution.AccountKey{}, false
+}

@@ -24,36 +24,80 @@ func bindRuntimeAccountMetrics(deps *RuntimeDeps) *errs.Error {
 	})
 }
 
+// readRuntimeAccountMetrics values the account that serves the execution account `account`.
 func readRuntimeAccountMetrics(deps *RuntimeDeps, account string) strat.AccountMetrics {
-	if deps.SharedExecution != nil {
-		return readSharedAccountMetrics(deps)
+	return deps.accountFor(account).Metrics()
+}
+
+// accountFor returns the Account serving the execution account `account` (a simulated runtime serves every
+// account through its default account). It comes from the current account snapshot; an account the snapshot does
+// not cover (a name outside the AccountBook) is resolved on the spot.
+func (d *RuntimeDeps) accountFor(account string) *Account {
+	acc := account
+	if (d.Core == nil || !d.Core.IsReal()) && d.DefaultAccount != "" {
+		acc = d.DefaultAccount
+	} else if acc == "" {
+		acc = d.DefaultAccount
 	}
-	if deps.HubOrderBridge != nil {
-		return readHubAccountMetrics(deps)
+	if d.Trading != nil {
+		if a := d.accountRuns().account(acc); a != nil {
+			return a
+		}
 	}
-	if reader := lookupHubAccountReader(deps); reader != nil {
-		return reader.read(deps)
+	return newAccount(d, acc, d.Trading.OrderManager(acc), d.Trading.LookupWallet(acc))
+}
+
+// valuation is the equity source of a shared or Hub account (nil: the wallet values the account). It is the one
+// place that maps the execution composition to a ledger reader.
+func (d *RuntimeDeps) valuation() accountValuation {
+	switch {
+	case d.SharedExecution != nil:
+		// a borrowed ledger, also the one behind an embedded Hub: read once here, never through the port as well
+		return sharedValuation{d}
+	case d.HubOrderBridge != nil:
+		if reader := hubTSAccountReader(d); reader != nil {
+			return hubValuation{d, reader}
+		}
+		return emptyValuation{}
 	}
+	if reader := lookupHubAccountReader(d); reader != nil {
+		return hubValuation{d, reader}
+	}
+	return nil
+}
+
+type emptyValuation struct{}
+
+func (emptyValuation) Metrics() strat.AccountMetrics { return strat.AccountMetrics{} }
+
+type hubValuation struct {
+	deps   *RuntimeDeps
+	reader *HubAccountReader
+}
+
+func (v hubValuation) Metrics() strat.AccountMetrics { return v.reader.read(v.deps) }
+
+type sharedValuation struct{ deps *RuntimeDeps }
+
+func (v sharedValuation) Metrics() strat.AccountMetrics { return readSharedAccountMetrics(v.deps) }
+
+// walletMetrics values a wallet-backed account from its wallet and the account's open orders.
+func (a *Account) walletMetrics() strat.AccountMetrics {
+	deps := a.deps
 	if deps.Trading == nil {
 		return strat.AccountMetrics{}
 	}
-	acc := account
-	if (deps.Core == nil || !deps.Core.IsReal()) && deps.DefaultAccount != "" {
-		acc = deps.DefaultAccount
-	} else if acc == "" {
-		acc = deps.DefaultAccount
-	}
-	wallet := deps.Trading.LookupWallet(acc)
+	wallet := a.Wallet
 	if wallet == nil || len(wallet.Items) == 0 {
 		return strat.AccountMetrics{}
 	}
 	var open []*ormo.InOutOrder
 	ordersSynced := deps.Core == nil || !deps.Core.IsReal()
 	if deps.Orders != nil {
-		if deps.Orders.GetSyncStamp(acc) > 0 {
+		if deps.Orders.GetSyncStamp(a.Name) > 0 {
 			ordersSynced = true
 		}
-		openOds, lock := deps.Orders.GetOpenODs(acc)
+		openOds, lock := deps.Orders.GetOpenODs(a.Name)
 		lock.Lock()
 		open = snapshotOpenOrdersSlice(openOds)
 		lock.Unlock()
@@ -502,23 +546,9 @@ func readSharedAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
 	if err != nil {
 		return strat.AccountMetrics{}
 	}
-	var bridge *SharedOrderBridgeConfig
-	if deps.SharedOrderBridge != nil {
-		bridge = deps.SharedOrderBridge
-	} else if deps.HubOrderBridge != nil && deps.HubOrderBridge.LocalAccount {
-		// HubOrderMgr on an embedded account: same ledger, read once here
-		// (never through the port as well), with the bridge's instruments/marks.
-		bridge = &deps.HubOrderBridge.Bridge
-	}
-	return snapshotToAccountMetrics(deps, snapshot, marks, bridge)
-}
-
-func readHubAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
-	reader := hubTSAccountReader(deps)
-	if reader == nil {
-		return strat.AccountMetrics{}
-	}
-	return reader.read(deps)
+	// an embedded Hub reads the same ledger once here (never through the port as well), with the bridge's
+	// instruments and marks
+	return snapshotToAccountMetrics(deps, snapshot, marks, deps.ExecBridge())
 }
 
 func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
@@ -671,15 +701,16 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 		if !run.trades() {
 			continue
 		}
-		if runs.hubBacked {
+		if run.acct.val != nil {
+			// a shared/Hub ledger values the account
 			if state != nil {
-				if m := readRuntimeAccountMetrics(t.runtime, run.name); m.Valid && m.Equity > 0 {
+				if m := run.acct.Metrics(); m.Valid && m.Equity > 0 {
 					state.ObserveAccountEquity(run.name, m.Equity)
 				}
 			}
 			continue
 		}
-		wallet := run.wallet
+		wallet := run.acct.Wallet
 		if wallet == nil || len(wallet.Items) == 0 {
 			continue
 		}
