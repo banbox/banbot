@@ -22,7 +22,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -37,19 +37,6 @@ const (
 
 var errBacktestNotQueued = errors.New("backtest is no longer queued")
 
-func (s *DevServer) regBtExtAPI(api fiber.Router) {
-	api.Get("/backtest_snapshot", s.getBacktestSnapshot)
-	api.Post("/cancel_backtest", devSameOrigin, devCancellationRequest, s.handleCancelBacktest)
-	api.Post("/rerun_backtest", devSameOrigin, s.handleRerunBacktest)
-	api.Post("/run_backtest_grid", s.handleRunBacktestGrid)
-	api.Get("/backtest_batch", s.getBacktestBatch)
-	api.Get("/compare_metrics", s.getCompareMetrics)
-	api.Get("/compare_backtest_results", s.getBacktestDeterminism)
-	api.Get("/bt_benchmark", s.getBacktestBenchmark)
-	api.Get("/bt_research_curve", s.getResearchCurve)
-	api.Post("/bt_data_draft", devSameOrigin, s.getDataBacktestDraft)
-}
-
 type btTaskID struct {
 	TaskID int64 `json:"task_id" query:"task_id" validate:"gt=0"`
 }
@@ -62,15 +49,11 @@ func getBacktestTask(ctx context.Context, qu *ormu.Queries, id int64) (*ormu.Tas
 	return task, err
 }
 
-func (s *DevServer) handleCancelBacktest(c *fiber.Ctx) error {
-	var args btTaskID
-	if err := base.VerifyArg(c, &args, base.ArgBody); err != nil {
-		return err
+func (s *DevServer) handleCancelBacktest(ctx context.Context, args btTaskID) (cancelOut, error) {
+	if err := s.cancelBacktest(ctx, args.TaskID); err != nil {
+		return cancelOut{}, err
 	}
-	if err := s.cancelBacktest(c.UserContext(), args.TaskID); err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"id": args.TaskID, "status": btStatusCancelled}})
+	return cancelOut{ID: args.TaskID, Status: btStatusCancelled, Stage: "cancelled", Terminal: true}, nil
 }
 
 func (s *DevServer) cancelBacktest(ctx context.Context, id int64) error {
@@ -133,29 +116,25 @@ func (s *DevServer) backtestSnapshot(task *ormu.Task) (string, error) {
 	return "", fiber.NewError(fiber.StatusNotFound, "backtest config snapshot not found")
 }
 
-func (s *DevServer) getBacktestSnapshot(c *fiber.Ctx) error {
-	var args btTaskID
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
+func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (map[string]any, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
-		return connErr
+		return nil, connErr
 	}
 	defer conn.Close()
-	task, err := getBacktestTask(c.UserContext(), qu, args.TaskID)
+	task, err := getBacktestTask(ctx, qu, args.TaskID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": btSeparate(task)}
-	if c.QueryBool("config") {
+	if args.Config {
 		snapshot, err := s.backtestSnapshot(task)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data["config"] = snapshot
 	}
-	return c.JSON(fiber.Map{"data": data})
+	return data, nil
 }
 
 func btSeparate(task *ormu.Task) bool {
@@ -206,42 +185,38 @@ type btSubmission struct {
 	batch    btBatchInfo
 }
 
-func (s *DevServer) handleRerunBacktest(c *fiber.Ctx) error {
-	var args btTaskID
-	if err := base.VerifyArg(c, &args, base.ArgBody); err != nil {
-		return err
-	}
+func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (runBtOut, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
-		return connErr
+		return runBtOut{}, connErr
 	}
-	task, err := getBacktestTask(c.UserContext(), qu, args.TaskID)
+	task, err := getBacktestTask(ctx, qu, args.TaskID)
 	conn.Close()
 	if err != nil {
-		return err
+		return runBtOut{}, err
 	}
 	snapshot, err := s.backtestSnapshot(task)
 	if err != nil {
-		return err
+		return runBtOut{}, err
 	}
 	tempDir, err := os.MkdirTemp("", "banbot-web-rerun-")
 	if err != nil {
-		return err
+		return runBtOut{}, err
 	}
 	defer os.RemoveAll(tempDir)
 	path := filepath.Join(tempDir, "config.yml")
 	if err := os.WriteFile(path, []byte(snapshot), 0600); err != nil {
-		return err
+		return runBtOut{}, err
 	}
 	spec, cfg, _, err := s.loadBacktestRunSpec([]string{path})
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return runBtOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	tasks, err := s.submitBtTasks(c.UserContext(), []btSubmission{{spec: spec, cfg: cfg, raw: []byte(snapshot), separate: btSeparate(task), original: task.Args}})
+	tasks, err := s.submitBtTasks(ctx, []btSubmission{{spec: spec, cfg: cfg, raw: []byte(snapshot), separate: btSeparate(task), original: task.Args}})
 	if err != nil {
-		return err
+		return runBtOut{}, err
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"id": tasks[0].ID, "path": tasks[0].Path}})
+	return runBtOut{ID: tasks[0].ID, Path: tasks[0].Path}, nil
 }
 
 func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmission) ([]*ormu.Task, error) {
@@ -401,22 +376,13 @@ func btGridYAML(raw []byte, values map[string]float64) ([]byte, error) {
 	return yaml.Marshal(fields)
 }
 
-func (s *DevServer) handleRunBacktestGrid(c *fiber.Ctx) error {
-	var args struct {
-		Configs  map[string]string     `json:"configs" validate:"required"`
-		Paths    []string              `json:"paths"`
-		Separate bool                  `json:"separate"`
-		Grid     map[string][]*float64 `json:"grid" validate:"required"`
-	}
-	if err := base.VerifyArg(c, &args, base.ArgBody); err != nil {
-		return err
-	}
+func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (btGridOut, error) {
 	dimensions := make(map[string][]float64, len(args.Grid))
 	for name, values := range args.Grid {
 		numbers := make([]float64, len(values))
 		for i, value := range values {
 			if value == nil {
-				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid parameter %q requires numeric values", name))
+				return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid parameter %q requires numeric values", name))
 			}
 			numbers[i] = *value
 		}
@@ -424,26 +390,26 @@ func (s *DevServer) handleRunBacktestGrid(c *fiber.Ctx) error {
 	}
 	rows, err := expandBtGrid(dimensions)
 	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	resolved, err := s.draftSecrets.resolve(c, args.Configs, args.Paths)
+	resolved, err := s.draftSecrets.resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
 	if err != nil {
-		return err
+		return btGridOut{}, err
 	}
 	tempDir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
 	if err != nil {
 		if resolved {
-			return backtestDraftSubmitError(err)
+			return btGridOut{}, backtestDraftSubmitError(err)
 		}
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	defer os.RemoveAll(tempDir)
 	_, _, raw, err := s.loadBacktestRunSpec(paths)
 	if err != nil {
 		if resolved {
-			return backtestDraftSubmitError(err)
+			return btGridOut{}, backtestDraftSubmitError(err)
 		}
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	overridePath := filepath.Join(tempDir, "grid.yml")
 	batchID := rand.Text()
@@ -451,60 +417,60 @@ func (s *DevServer) handleRunBacktestGrid(c *fiber.Ctx) error {
 	for i, row := range rows {
 		candidate, err := btGridYAML(raw, row)
 		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+			return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
 		if err := os.WriteFile(overridePath, candidate, 0600); err != nil {
-			return err
+			return btGridOut{}, err
 		}
 		spec, cfg, effective, err := s.loadBacktestRunSpec([]string{overridePath})
 		if err != nil {
 			if resolved {
-				return backtestDraftSubmitError(err)
+				return btGridOut{}, backtestDraftSubmitError(err)
 			}
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid combination %d: %v", i+1, err))
+			return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid combination %d: %v", i+1, err))
 		}
 		submissions = append(submissions, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: args.Separate,
 			batch: btBatchInfo{BatchID: batchID, BatchSize: len(rows), BatchParams: row}})
 	}
-	tasks, err := s.submitBtTasks(c.UserContext(), submissions)
+	tasks, err := s.submitBtTasks(ctx, submissions)
 	if err != nil {
-		return err
+		return btGridOut{}, err
 	}
 	ids := make([]int64, len(tasks))
 	for i, task := range tasks {
 		ids[i] = task.ID
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"batchId": batchID, "ids": ids}})
+	return btGridOut{BatchID: batchID, IDs: ids}, nil
 }
 
-func (s *DevServer) getBacktestBatch(c *fiber.Ctx) error {
-	batchID := c.Query("batch_id")
+func (s *DevServer) getBacktestBatch(ctx context.Context, in btBatchIn) (btBatchOut, error) {
+	batchID := in.BatchID
 	if batchID == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "batch_id is required")
+		return btBatchOut{}, fiber.NewError(fiber.StatusBadRequest, "batch_id is required")
 	}
 	_, conn, connErr := s.Conn()
 	if connErr != nil {
-		return connErr
+		return btBatchOut{}, connErr
 	}
 	defer conn.Close()
-	rows, err := conn.QueryContext(c.UserContext(), `SELECT id FROM task WHERE mode='backtest'
+	rows, err := conn.QueryContext(ctx, `SELECT id FROM task WHERE mode='backtest'
 		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, btGridLimit)
 	if err != nil {
-		return err
+		return btBatchOut{}, err
 	}
 	defer rows.Close()
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return err
+			return btBatchOut{}, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return btBatchOut{}, err
 	}
-	return c.JSON(fiber.Map{"data": ids})
+	return btBatchOut{IDs: ids}, nil
 }
 
 type btCompareRow struct {
@@ -520,24 +486,24 @@ type btComparison struct {
 	Differences []string       `json:"differences"`
 }
 
-func (s *DevServer) getCompareMetrics(c *fiber.Ctx) error {
-	parts := strings.Split(c.Query("ids"), ",")
+func (s *DevServer) getCompareMetrics(ctx context.Context, in btCompareIn) (*btComparison, error) {
+	parts := strings.Split(in.IDs, ",")
 	if len(parts) < 2 || len(parts) > btCompareLimit {
-		return fiber.NewError(fiber.StatusBadRequest, "compare requires 2 to 8 backtest IDs")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires 2 to 8 backtest IDs")
 	}
 	ids := make([]int64, len(parts))
 	for i, part := range parts {
 		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
 		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "compare requires distinct positive backtest IDs")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires distinct positive backtest IDs")
 		}
 		ids[i] = id
 	}
-	comparison, err := s.compareBacktests(c.UserContext(), ids)
+	comparison, err := s.compareBacktests(ctx, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.JSON(fiber.Map{"data": comparison})
+	return comparison, nil
 }
 
 func (s *DevServer) compareBacktests(ctx context.Context, ids []int64) (*btComparison, error) {

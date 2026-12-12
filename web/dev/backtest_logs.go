@@ -25,11 +25,11 @@ const (
 )
 
 type backtestLogArgs struct {
-	TaskID  int64 `query:"task_id" validate:"required"`
-	End     int64 `query:"end"`
-	Limit   int64 `query:"limit"`
-	StartMS int64 `query:"start_ms"`
-	EndMS   int64 `query:"end_ms"`
+	TaskID  int64 `query:"task_id" json:"task_id" validate:"required"`
+	End     int64 `query:"end" json:"end,omitempty"`
+	Limit   int64 `query:"limit" json:"limit,omitempty"`
+	StartMS int64 `query:"start_ms" json:"start_ms,omitempty"`
+	EndMS   int64 `query:"end_ms" json:"end_ms,omitempty"`
 }
 
 func (a backtestLogArgs) filtered() bool { return a.StartMS != 0 || a.EndMS != 0 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -37,7 +38,7 @@ func TestBacktestLogsRoute(t *testing.T) {
 	app := fiber.New()
 	s.RegAPI(app.Group("/api/dev"))
 	baseURL := fmt.Sprintf("/api/dev/bt_logs?task_id=%d", task.ID)
-	request := func(query string, status int) backtestLogPage {
+	request := func(query string, status int) btLogOut {
 		t.Helper()
 		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil))
 		if err != nil {
@@ -47,7 +48,7 @@ func TestBacktestLogsRoute(t *testing.T) {
 		if rsp.StatusCode != status {
 			t.Fatalf("query %s returned %d, want %d", query, rsp.StatusCode, status)
 		}
-		var page backtestLogPage
+		var page btLogOut
 		if status == http.StatusOK {
 			if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil {
 				t.Fatal(err)
@@ -55,10 +56,10 @@ func TestBacktestLogsRoute(t *testing.T) {
 		}
 		return page
 	}
-	if page := request("", http.StatusOK); page != (backtestLogPage{Data: "no logs", Status: "missing"}) {
+	if page := request("", http.StatusOK); page != (btLogOut{Data: "no logs", Status: "missing"}) {
 		t.Fatalf("missing raw log: %+v", page)
 	}
-	if page := request("&start_ms=1", http.StatusOK); page != (backtestLogPage{Status: "missing"}) {
+	if page := request("&start_ms=1", http.StatusOK); page != (btLogOut{Status: "missing"}) {
 		t.Fatalf("missing filtered log: %+v", page)
 	}
 	dir := filepath.Join(s.BacktestDir(), "run")
@@ -69,10 +70,10 @@ func TestBacktestLogsRoute(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if page := request("&start_ms=1", http.StatusOK); page.Status != "empty" || page.Start != 0 {
+	if page := request("&start_ms=1", http.StatusOK); page.Status != "empty" || page.NextCursor != "" {
 		t.Fatalf("empty log: %+v", page)
 	}
-	if page := request("", http.StatusOK); page != (backtestLogPage{Status: "empty"}) {
+	if page := request("", http.StatusOK); page != (btLogOut{Status: "empty"}) {
 		t.Fatalf("empty raw log: %+v", page)
 	}
 	entry := "2026/12/05 12:00:00.000 +00:00 INFO opt/backtest.go:899 refreshed pairs at date=2020-01-01 12:00:00\n"
@@ -80,19 +81,19 @@ func TestBacktestLogsRoute(t *testing.T) {
 	if err := os.WriteFile(path, []byte(entry+wall), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if page := request("&end=-1&limit=8", http.StatusOK); page.Data != wall[len(wall)-8:] || page.Start != int64(len(entry+wall)-8) {
+	if page := request("&limit=8", http.StatusOK); page.Data != wall[len(wall)-8:] || page.NextCursor != op.IntCursor(int64(len(entry+wall)-8)) {
 		t.Fatalf("raw tail: %+v", page)
 	}
 	start := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	window := fmt.Sprintf("&start_ms=%d&end_ms=%d&limit=8", start, start+1)
 	page := request(window, http.StatusOK)
-	if page.Status != "unparseable" || page.Start != int64(len(entry)) || page.Data != "" {
+	if page.Status != "unparseable" || page.NextCursor != op.IntCursor(int64(len(entry))) || page.Data != "" {
 		t.Fatalf("wall-clock page: %+v", page)
 	}
-	if older := request(fmt.Sprintf("%s&end=%d", window, page.Start), http.StatusOK); older != (backtestLogPage{Data: entry, Status: "ok"}) {
+	if older := request(fmt.Sprintf("%s&cursor=%s", window, page.NextCursor), http.StatusOK); older != (btLogOut{Data: entry, Status: "ok"}) {
 		t.Fatalf("older log page: %+v", older)
 	}
-	if page := request(fmt.Sprintf("&end_ms=%d", start), http.StatusOK); page != (backtestLogPage{Status: "no_match"}) {
+	if page := request(fmt.Sprintf("&end_ms=%d", start), http.StatusOK); page != (btLogOut{Status: "no_match"}) {
 		t.Fatalf("exclusive end: %+v", page)
 	}
 	request("&start_ms=10&end_ms=9", http.StatusBadRequest)
@@ -154,7 +155,7 @@ func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var page backtestLogPage
+		var page btLogOut
 		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
 		resp.Body.Close()
 		if decodeErr != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page.Data, check.want) || strings.Contains(page.Data, "private-value") {

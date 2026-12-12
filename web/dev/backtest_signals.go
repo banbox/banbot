@@ -14,7 +14,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -24,21 +24,24 @@ const (
 )
 
 type backtestSignalArgs struct {
-	TaskID    int64  `query:"task_id" json:"task_id" validate:"required" jsonschema:"Backtest task ID"`
+	TaskID    int64  `query:"task_id" json:"task_id" validate:"required,gt=0" jsonschema:"Backtest task ID"`
 	Symbol    string `query:"symbol" json:"symbol,omitempty"`
 	Timeframe string `query:"timeframe" json:"timeframe,omitempty"`
 	StartMS   int64  `query:"start_ms" json:"start_ms,omitempty" jsonschema:"Inclusive event timestamp in milliseconds"`
 	EndMS     int64  `query:"end_ms" json:"end_ms,omitempty" jsonschema:"Exclusive event timestamp in milliseconds"`
 	Cursor    string `query:"cursor" json:"cursor,omitempty" jsonschema:"Continuation cursor from the previous page"`
-	Limit     int64  `query:"limit" json:"limit,omitempty" jsonschema:"Maximum records per page (default 100, capped at 500)"`
+	Limit     int64  `query:"limit" json:"limit,omitempty" jsonschema:"Maximum records per page (default 100, at most 500)"`
 }
 
 type backtestSignalPage struct {
 	Available  bool                       `json:"available"`
 	Version    int                        `json:"version,omitempty"`
-	Records    []biz.BacktestSignalRecord `json:"records"`
+	Items      []biz.BacktestSignalRecord `json:"items"`
 	NextCursor string                     `json:"next_cursor,omitempty"`
 }
+
+// Next lets the MCP adapter report the continuation cursor.
+func (p backtestSignalPage) Next() string { return p.NextCursor }
 
 type backtestSignalArgError struct {
 	field   string
@@ -51,40 +54,31 @@ func invalidBacktestSignalCursor() error {
 	return &backtestSignalArgError{"cursor", "expected a cursor from this report"}
 }
 
-func (s *DevServer) getBtSignals(c *fiber.Ctx) error {
-	var args backtestSignalArgs
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	if args.TaskID <= 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "task_id must be positive")
-	}
-	ctx := c.UserContext()
+func (s *DevServer) btSignalPage(ctx context.Context, args backtestSignalArgs) (backtestSignalPage, error) {
+	taskID := args.TaskID
+	op.SourceFrom(ctx).TaskID = &taskID
 	queries, conn, err := s.Conn()
 	if err != nil {
-		return err
+		return backtestSignalPage{}, err
 	}
 	task, lookupErr := queries.GetTask(ctx, args.TaskID)
 	conn.Close()
 	if errors.Is(lookupErr, sql.ErrNoRows) || lookupErr == nil && task.Mode != "backtest" {
-		return fiber.ErrNotFound
+		return backtestSignalPage{}, fiber.ErrNotFound
 	}
 	if lookupErr != nil {
-		return lookupErr
+		return backtestSignalPage{}, lookupErr
 	}
 	page, readErr := s.backtestSignals(ctx, task, args)
 	var invalid *backtestSignalArgError
 	if errors.As(readErr, &invalid) {
-		return fiber.NewError(fiber.StatusBadRequest, invalid.Error())
+		return backtestSignalPage{}, op.Invalid(invalid.field, invalid.message)
 	}
-	if readErr != nil {
-		return readErr
-	}
-	return c.JSON(page)
+	return page, readErr
 }
 
 func (s *DevServer) backtestSignals(ctx context.Context, task *ormu.Task, args backtestSignalArgs) (backtestSignalPage, error) {
-	page := backtestSignalPage{Records: []biz.BacktestSignalRecord{}}
+	page := backtestSignalPage{Items: []biz.BacktestSignalRecord{}}
 	var cursor int64
 	if args.Cursor != "" {
 		var err error
@@ -182,11 +176,11 @@ func readBacktestSignalPage(ctx context.Context, file *os.File, args backtestSig
 
 	page.Available = true
 	page.Version = version.Version
-	page.Records = []biz.BacktestSignalRecord{}
+	page.Items = []biz.BacktestSignalRecord{}
 	scanEnd := offset + min(size-offset, backtestSignalsScanBytes)
 	reader := bufio.NewReaderSize(io.NewSectionReader(file, offset, scanEnd-offset), backtestSignalsLineBytes)
 	limit := int(pageLimit(args.Limit, 100, 500))
-	for offset < scanEnd && len(page.Records) < limit {
+	for offset < scanEnd && len(page.Items) < limit {
 		if err := ctx.Err(); err != nil {
 			return page, err
 		}
@@ -212,7 +206,7 @@ func readBacktestSignalPage(ctx context.Context, file *os.File, args backtestSig
 			(args.Timeframe == "" || record.Timeframe == args.Timeframe) &&
 			(args.StartMS == 0 || record.TimeMS >= args.StartMS) &&
 			(args.EndMS == 0 || record.TimeMS < args.EndMS) {
-			page.Records = append(page.Records, record)
+			page.Items = append(page.Items, record)
 		}
 	}
 	if offset < size {

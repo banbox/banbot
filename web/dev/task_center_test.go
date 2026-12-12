@@ -100,7 +100,7 @@ func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
 	app := newWebApp()
 	s.regTaskCenterAPI(app.Group("/api/dev"))
 	s.regBtOps(app.Group("/api/dev"))
-	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
 	s.regOptimizeAPI(app.Group("/api/dev"))
 	for _, tc := range []struct {
 		path, field, mode string

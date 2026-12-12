@@ -76,9 +76,9 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 			t.Fatalf("task %d = %+v, %v", want.ID, got, err)
 		}
 	}
-	var rerun struct{ Data struct{ ID int64 } }
+	var rerun runBtOut
 	btExtRequest(t, restarted, "POST", "rerun_backtest", btTaskID{TaskID: backtest.ID}, 200, &rerun)
-	replacement, err := restarted.lookupCenterTask(t.Context(), rerun.Data.ID)
+	replacement, err := restarted.lookupCenterTask(t.Context(), rerun.ID)
 	if err != nil || replacement.ID == backtest.ID || replacement.Status != ormu.BtStatusInit {
 		t.Fatalf("replacement = %+v, %v", replacement, err)
 	}
@@ -91,7 +91,7 @@ func TestTaskRecoveryRerunRejectsCrossOrigin(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	app := newWebApp()
-	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/rerun_backtest", strings.NewReader(`{"task_id":1}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")

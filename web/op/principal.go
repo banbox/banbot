@@ -55,3 +55,9 @@ func RequireAccount(ctx context.Context) (Principal, error) {
 	}
 	return p, nil
 }
+
+// PrincipalSameOrigin reports whether the request of ctx passed the same-origin check.
+func PrincipalSameOrigin(ctx context.Context) bool {
+	p, _ := PrincipalFrom(ctx)
+	return p.SameOrigin
+}

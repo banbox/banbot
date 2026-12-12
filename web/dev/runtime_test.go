@@ -52,15 +52,14 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 	}
 	defer response.Body.Close()
 	var result struct {
-		Data  string `json:"data"`
-		Start *int64 `json:"start"`
-		Msg   string `json:"msg"`
+		Data       string `json:"data"`
+		NextCursor string `json:"next_cursor"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if response.StatusCode != http.StatusOK || result.Data != string(content) || result.Start == nil || *result.Start != 0 {
-		t.Fatalf("GET /api/dev/logs: status=%d, data=%q, start=%v, msg=%q", response.StatusCode, result.Data, result.Start, result.Msg)
+	if response.StatusCode != http.StatusOK || result.Data != string(content) || result.NextCursor != "" {
+		t.Fatalf("GET /api/dev/logs: status=%d, data=%q, cursor=%q", response.StatusCode, result.Data, result.NextCursor)
 	}
 }
 
