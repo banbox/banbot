@@ -51,11 +51,11 @@
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
 | W2-SERIES | 新建 `series` 契约包，消除 data→strat、script/hosts→web/base、script/hosts→opt、factor/runner→script、kb→script 反向边 | XC-1, XC-3(部分) | 已合并 | refactor/w2-series 7251961f；反向边豁免 14→8；`strat.DataSub` 保留为别名；`DataEvent` 仍在 strat |
-| W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 进行中（基于 36dd6232） | |
-| W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 进行中（基于 36dd6232） | |
+| W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 已合并 | refactor/w2-notify 0a661b4b, 9d98ef64；`notify` 端口包；killGuard 改实例；遗留 entry 组合根内 scriptDeps/scriptAllowRealAccount 全局 |
+| W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 已合并 | refactor/w2-sim 2cff0f08, 9002fef4, 12e1c796；Hub/Shared 共用的准入抽为 `entryGate`；execution 不再依赖 orm |
 | W2-HUB | Hub 泛型类型化 RPC，同进程直通去 JSON | EXE-5 | 已合并 | refactor/w2-hub 298821f6；本地调用 2–6× 提速；线协议变更（Hub 与机器人需同版本） |
 | W2-ORM | 删除全局存储模式；`orm/qdbx` 可见性/表替换包；orm 全局锁表入 Storage | ORM-1, ORM-4, ORM-9 | 进行中（基于 36dd6232） | |
-| W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 进行中（基于 36dd6232） | |
-| W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 进行中（基于 36dd6232） | |
+| W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 已合并 | refactor/w2-webop 6cff92f2, 0ff19bf7, 971ea000；遗留：约 31 个 MCP 工具与多数 REST 路由尚未改为 Operation、gateway 名单未完全由 Exposure 派生 |
+| W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 已合并 | refactor/w2-factor 2ce7f75b..fa29acf8；`factor/stat` 4.1k 行生产内核 + `lab/*`；`quant/risk`；`runner.Run` → Engine 阶段；遗留 Config 拆分 |
 
 第 3 波（依赖第 2 波）：`Env`+窄 Deps、`core.State` 拆分、`runtime.Exec` 类型化、`Account` 抽象、后缀清理、配置 2 层化、TSOrderMgr 统一、BarAssembler、Launcher/RunPlan、各包拆分。
