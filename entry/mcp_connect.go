@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/pelletier/go-toml/v2"
@@ -674,18 +675,13 @@ func runHTTPDoctor(ctx context.Context, out io.Writer, a httpDoctorArgs) error {
 		return fmt.Errorf("the endpoint did not identify itself as a Banbot server")
 	}
 	total, writes := 0, 0
+	declared := (&dev.DevServer{}).MCPRegistry()
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			return fmt.Errorf("MCP tools/list failed")
 		}
 		total++
-		// Servers declare readOnlyHint per tool; older servers do not, so fall
-		// back to the read-only allowlist for them.
-		readOnly := mcpReadOnlyTool(tool.Name)
-		if tool.Annotations != nil {
-			readOnly = tool.Annotations.ReadOnlyHint
-		}
-		if !readOnly {
+		if !mcpToolReadOnly(declared, tool) {
 			writes++
 		}
 	}

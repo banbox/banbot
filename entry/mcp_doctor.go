@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/web/dev"
+	"github.com/banbox/banbot/web/mcp"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 )
@@ -87,11 +89,12 @@ func newMCPDoctorCommand() *cobra.Command {
 
 func checkMCPTools(ctx context.Context, session *protocol.ClientSession, research bool) (int, error) {
 	tools := make(map[string]bool)
+	declared := (&dev.DevServer{}).MCPRegistry()
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			return 0, fmt.Errorf("MCP tools/list failed")
 		}
-		if !mcpReadOnlyTool(tool.Name) && !(research && mcpResearchProfileTool(tool.Name)) {
+		if !mcpToolReadOnly(declared, tool) && !(research && mcpResearchProfileTool(declared, tool.Name)) {
 			return 0, fmt.Errorf("MCP exposes a tool outside the selected permissions")
 		}
 		tools[tool.Name] = true
@@ -107,17 +110,21 @@ func checkMCPTools(ctx context.Context, session *protocol.ClientSession, researc
 	return len(tools), nil
 }
 
-func mcpResearchProfileTool(name string) bool {
-	switch name {
-	case "submit_backtest", "submit_optimize", "submit_data_download", "cancel_task",
-		"submit_backtest_batch", "submit_backtest_grid", "rerun_backtest",
-		"get_backtest_batch", "get_backtest_config_snapshot", "get_backtest_report_snapshot",
-		"get_backtest_order_lifecycle", "get_backtest_factor_timeline", "script_run",
-		"test_setup", "factor_research_submit", "research_advance":
-		return true
-	default:
-		return false
+// mcpToolReadOnly reports whether a tool cannot change state. Servers declare readOnlyHint per tool; for older
+// servers the level of the research tool of that name decides.
+func mcpToolReadOnly(research *mcp.Registry, tool *protocol.Tool) bool {
+	if tool.Annotations != nil {
+		return tool.Annotations.ReadOnlyHint
 	}
+	declared, ok := research.Lookup(tool.Name)
+	return ok && declared.Level == mcp.Read
+}
+
+// mcpResearchProfileTool reports whether the research profile may use a tool: every research tool below the edit
+// level, that is, reads and the run-level submissions.
+func mcpResearchProfileTool(research *mcp.Registry, name string) bool {
+	declared, ok := research.Lookup(name)
+	return ok && declared.Level <= mcp.Run
 }
 
 func checkMCPStrategies(ctx context.Context, session *protocol.ClientSession, wanted string) error {
