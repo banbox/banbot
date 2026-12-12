@@ -27,9 +27,6 @@ biz: singleAccountSeqs  # sync.Map,mutated
 
 calendar: kindBits  # map
 
-com: cronObj  # mutated
-com: cronOnce  # sync.Once,mutated
-
 config: DataDir  # mutated
 config: configWriteLocks  # sync.Map,mutated
 config: embeddedProfileNames  # sync.OnceValue
@@ -42,7 +39,6 @@ config: systemProxyURL  # mutated
 config: venueCredsCache  # map,mutated
 config: venueCredsLock  # sync.Mutex,mutated
 
-core: Cache  # mutated
 core: ExitCalls  # mutated
 core: OdTypeMap  # map
 core: WsSubMap  # map
@@ -204,6 +200,9 @@ rpc: creds  # map,mutated
 rpc: dashBot  # mutated
 rpc: dashBotOwner  # mutated
 rpc: defaultCfg  # atomic.Pointer,mutated
+rpc: excCache  # mutated
+rpc: excCacheErr  # mutated
+rpc: excCacheOnce  # sync.Once,mutated
 rpc: keyLastMap  # map,mutated
 rpc: lockExcKey  # mutated
 rpc: orderManager  # mutated
@@ -237,7 +236,6 @@ script: sharedByDir  # sync.Map,mutated
 
 strat: odChgNames  # map
 strat: outputStateInitMu  # sync.Mutex,mutated
-strat: scriptHost  # atomic.Pointer,mutated
 strat: scriptTAFuncs  # map,mutated
 strat: scriptTAMu  # sync.RWMutex,mutated
 strat: stratFactories  # map,mutated
