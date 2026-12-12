@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -156,6 +155,11 @@ func (s *SharedAccount) AdvancePendingExecution(ctx context.Context, now int64) 
 
 // Command admission and autonomous ticks share the same account-owned planner.
 // Extra checkpoints commit command identity/revision with the book and targets.
+//
+// A tick is gather -> plan -> commit: gatherTickQuotes reads and validates the quotes (effects), the tick's
+// pure steps live in pending_tick_plan.go (active subset, reduction holds, plan identity, per-strategy
+// updates), and commitTick prepares the combined plan in one transaction and sends it, retrying the typed
+// refusals it can resolve (self-cross sequencing, isolating an excludable entry).
 func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitions []PendingDefinition, now int64, checkpoints []StrategyCheckpoint, commandPlanID string) error {
 	if !s.ready {
 		return errors.New("execution: shared account is not reconciled")
@@ -166,258 +170,208 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 		}
 		return err
 	}
-	allDefinitions := definitions
-	var quoteFailures []error
-	var notVisible []string
-	cache := s.pendingQuoteState()
-	quotes := make(map[string]VisibleQuote)
-	ids := make([]string, 0)
-	for _, definition := range definitions {
-		if _, exists := quotes[definition.Instrument.ID]; !exists {
-			quotes[definition.Instrument.ID] = VisibleQuote{}
-			ids = append(ids, definition.Instrument.ID)
-		}
+	t := &pendingTick{s: s, ctx: ctx, all: definitions, now: now, commandPlanID: commandPlanID, expires: math.MaxInt64}
+	quoteFailures, notVisible, err := t.gatherQuotes()
+	if err != nil {
+		return err
 	}
-	sort.Strings(ids)
-	// Quote validity fences preparation/send, not the lifetime of an accepted
-	// resting order. Source intent expiry and feed progress cancel it separately.
-	expires := int64(math.MaxInt64)
-	for _, id := range ids {
-		quote, err := s.ReadQuote(ctx, id, now)
-		if err != nil {
-			if commandPlanID != "" || ctx.Err() != nil {
-				return err
-			}
-			quoteFailures = append(quoteFailures, err)
-			if errors.Is(err, ErrAccountQuoteNotVisible) {
-				notVisible = append(notVisible, id)
-			}
-			delete(quotes, id)
-			continue
-		}
-		quotes[id] = quote
-		now = max(now, quote.ReceivedMS)
-	}
-	now = s.SendTime(now)
-	for _, id := range ids {
-		quote := quotes[id]
-		if _, _, err := pendingQuote(quotes, id, now); err != nil {
-			if commandPlanID != "" {
-				return err
-			}
-			quoteFailures = append(quoteFailures, err)
-			delete(quotes, id)
-			continue
-		}
-		cache.recordMark(id, quote, now)
-		if err := s.AdvancePaperQuote(ctx, id, quote, now); err != nil {
-			return err
-		}
-	}
-	cache.noteSkipped(ids, quotes, notVisible)
 	// Autonomous ticks advance only instruments with a current quote. Keep the
 	// full persisted book, and let account risk still fence any unvalued carried
 	// exposure; unavailable market data is not ledger uncertainty.
-	activeIndices := make([]int, 0, len(allDefinitions))
-	definitions = make([]PendingDefinition, 0, len(allDefinitions))
-	for n, definition := range allDefinitions {
-		if _, ok := quotes[definition.Instrument.ID]; ok {
-			activeIndices = append(activeIndices, n)
-			definitions = append(definitions, definition)
-		}
-	}
-	if len(definitions) == 0 {
+	t.active, t.defs = activePendingDefinitions(t.all, t.quotes)
+	if len(t.defs) == 0 {
 		return errors.Join(quoteFailures...)
 	}
 	// Account risk values every instrument with carried exposure, including the
 	// skipped ones. A skipped instrument whose depth is merely not visible keeps
 	// its last valid mark for this tick (see holdStaleMarks), so the healthy
 	// instruments' protections are not stalled by it.
-	defer s.holdStaleMarks(notVisible, cache, now)()
+	defer s.holdStaleMarks(notVisible, s.pendingQuoteState(), t.now)()
+	requests, err := t.coordinate()
+	if err != nil {
+		return err
+	}
+	if err := t.freezeBook(checkpoints); err != nil {
+		return err
+	}
+	return t.commit(requests)
+}
+
+// pendingTick is the state of one advancePendingDefinitions call.
+type pendingTick struct {
+	s             *SharedAccount
+	ctx           context.Context
+	now           int64
+	expires       int64
+	commandPlanID string
+	all           []PendingDefinition // the full persisted book
+	active        []int               // indices into all of the instruments with a current quote
+	defs          []PendingDefinition // all[active]; revised in place and written back by refreshBook
+	quotes        map[string]VisibleQuote
+	ids           []string
+	holds         map[lotRef]int
+	snapshot      AccountSnapshot
+	book          StrategyCheckpoint   // the pending book checkpoint, last of checkpoints
+	checkpoints   []StrategyCheckpoint // command checkpoints, then the book
+	identity      []StrategyCheckpoint // command checkpoints plus OCO records: part of an autonomous plan's identity
+}
+
+// gatherQuotes reads the quote of every instrument of the book. A command (and a cancelled context) fails on the
+// first unreadable quote; an autonomous tick skips it. It then validates the quotes at the send time, records the
+// marks and advances the paper venue.
+func (t *pendingTick) gatherQuotes() (failures []error, notVisible []string, err error) {
+	s := t.s
+	cache := s.pendingQuoteState()
+	t.quotes = make(map[string]VisibleQuote)
+	t.ids = pendingQuoteIDs(t.all)
+	for _, id := range t.ids {
+		t.quotes[id] = VisibleQuote{}
+	}
+	// Quote validity fences preparation/send, not the lifetime of an accepted
+	// resting order. Source intent expiry and feed progress cancel it separately.
+	for _, id := range t.ids {
+		quote, err := s.ReadQuote(t.ctx, id, t.now)
+		if err != nil {
+			if t.commandPlanID != "" || t.ctx.Err() != nil {
+				return nil, nil, err
+			}
+			failures = append(failures, err)
+			if errors.Is(err, ErrAccountQuoteNotVisible) {
+				notVisible = append(notVisible, id)
+			}
+			delete(t.quotes, id)
+			continue
+		}
+		t.quotes[id] = quote
+		t.now = max(t.now, quote.ReceivedMS)
+	}
+	t.now = s.SendTime(t.now)
+	for _, id := range t.ids {
+		quote := t.quotes[id]
+		if _, _, err := pendingQuote(t.quotes, id, t.now); err != nil {
+			if t.commandPlanID != "" {
+				return nil, nil, err
+			}
+			failures = append(failures, err)
+			delete(t.quotes, id)
+			continue
+		}
+		cache.recordMark(id, quote, t.now)
+		if err := s.AdvancePaperQuote(t.ctx, id, quote, t.now); err != nil {
+			return nil, nil, err
+		}
+	}
+	cache.noteSkipped(t.ids, t.quotes, notVisible)
+	return failures, notVisible, nil
+}
+
+// coordinate validates the carried marks, advances protections and OCO groups and coordinates the targets.
+func (t *pendingTick) coordinate() ([]InstrumentRebalance, error) {
+	s := t.s
 	// Validate carried account marks before protection preflight can cancel a
 	// native reservation. A missing mark must not remove a venue protection
 	// only to discover later that its replacement cannot pass risk admission.
-	valuation := CombinedRebalance{DecisionMS: now, ExpiresMS: expires}
-	seen := make(map[string]bool)
-	for _, definition := range definitions {
-		if !seen[definition.Instrument.ID] {
-			seen[definition.Instrument.ID] = true
-			valuation.Requests = append(valuation.Requests, InstrumentRebalance{Instrument: definition.Instrument, Quote: quotes[definition.Instrument.ID]})
-		}
+	valuation := valuationRequest(t.defs, t.quotes, t.now, t.expires)
+	if _, _, err := s.accountRisk(t.ctx, &valuation); err != nil {
+		return nil, err
 	}
-	if _, _, err := s.accountRisk(ctx, &valuation); err != nil {
-		return err
-	}
-	protections := make([]PendingProtectionRequest, 0, len(definitions))
-	for n := range definitions {
-		definition := &definitions[n]
+	protections := make([]PendingProtectionRequest, 0, len(t.defs))
+	for n := range t.defs {
+		definition := &t.defs[n]
 		protections = append(protections, PendingProtectionRequest{Order: &definition.Order, Instrument: definition.Instrument, Specs: definition.Specs, Policy: definition.Policy})
 	}
-	if _, err := s.AdvancePendingProtections(ctx, protections, quotes, now); err != nil {
-		return err
+	if _, err := s.AdvancePendingProtections(t.ctx, protections, t.quotes, t.now); err != nil {
+		return nil, err
 	}
 	// OCO siblings executable in the same tick are cancelled before coordination,
 	// so they never become targets (no self-cross, no risk refusal). The audit
 	// records commit with the plan.
-	ocoRecords, err := s.resolvePendingOCO(ctx, definitions, quotes, now)
+	ocoRecords, err := s.resolvePendingOCO(t.ctx, t.defs, t.quotes, t.now)
+	if err != nil {
+		return nil, err
+	}
+	requests, err := s.CoordinatePending(t.ctx, t.defs, t.quotes, t.now)
+	if err != nil {
+		return nil, err
+	}
+	t.identity = ocoRecords
+	return requests, nil
+}
+
+// freezeBook records the reduction holds, derives the pending-book checkpoint and reads the snapshot the plan
+// identity and the retries use.
+func (t *pendingTick) freezeBook(commandCheckpoints []StrategyCheckpoint) error {
+	t.holds = reductionHolds(t.defs, t.commandPlanID == "")
+	writeBackActive(t.all, t.active, t.defs)
+	book, err := PendingBookCheckpoint(t.all)
 	if err != nil {
 		return err
 	}
-	requests, err := s.CoordinatePending(ctx, definitions, quotes, now)
+	if t.snapshot, err = t.s.store.Snapshot(t.ctx); err != nil {
+		return err
+	}
+	t.identity = append(append([]StrategyCheckpoint(nil), commandCheckpoints...), t.identity...)
+	t.book = book
+	t.checkpoints = append(append([]StrategyCheckpoint(nil), t.identity...), book)
+	return nil
+}
+
+// refreshBook re-derives the pending-book checkpoint after a retry changed a definition (a reduction hold mark
+// or an excluded entry).
+func (t *pendingTick) refreshBook() error {
+	writeBackActive(t.all, t.active, t.defs)
+	updated, err := PendingBookCheckpoint(t.all)
 	if err != nil {
 		return err
 	}
-	// A reduction hold mark lives for one tick: it only orders a conflict in the
-	// tick right after the hold (a retry below re-marks what is held again).
-	holds := make(map[lotRef]int)
-	for n := range definitions {
-		order := &definitions[n].Order
-		if order.ReductionHolds != 0 {
-			holds[lotRef{order.Strategy, order.Lot}] = order.ReductionHolds
-			if commandPlanID == "" {
-				order.ReductionHolds = 0
-			}
-		}
-	}
-	for n, index := range activeIndices {
-		allDefinitions[index] = definitions[n]
-	}
-	checkpoint, err := PendingBookCheckpoint(allDefinitions)
-	if err != nil {
-		return err
-	}
-	snapshot, err := s.store.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	if len(ocoRecords) > 0 {
-		checkpoints = append(append([]StrategyCheckpoint(nil), checkpoints...), ocoRecords...)
-	}
-	commandCheckpoints := checkpoints
-	planFor := func(requests []InstrumentRebalance) (string, error) {
-		if commandPlanID != "" {
-			return commandPlanID, nil
-		}
-		identity, err := json.Marshal(struct {
-			Now, Checkpoint int64
-			Book            json.RawMessage
-			Requests        []InstrumentRebalance
-			Checkpoints     []StrategyCheckpoint
-		}{now, snapshot.Checkpoint, checkpoint.Payload, requests, commandCheckpoints})
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("pending-tick-%x", sha256.Sum256(identity)), nil
-	}
-	build := func(requests []InstrumentRebalance, planID string) []StrategyRebalance {
-		byStrategy := make(map[StrategyID]*StrategyRebalance)
-		for _, definition := range definitions {
-			strategy := definition.Order.Strategy
-			byStrategy[strategy] = &StrategyRebalance{Strategy: strategy, PlanID: planID, DecisionMS: now, ExpiresMS: expires, Mode: StrategyTargetsPatch}
-		}
-		for _, request := range requests {
-			for strategy, update := range byStrategy {
-				input := InstrumentRebalance{Instrument: request.Instrument, Quote: request.Quote}
-				for _, target := range request.Targets {
-					if target.Strategy == strategy {
-						input.Targets = append(input.Targets, target)
-					}
-				}
-				for _, reservation := range request.ConditionalReservations {
-					if reservation.Intent.Strategy == strategy {
-						input.ConditionalReservations = append(input.ConditionalReservations, reservation)
-					}
-				}
-				for _, constraint := range request.IntentConstraints {
-					if constraint.Strategy == strategy {
-						input.IntentConstraints = append(input.IntentConstraints, constraint)
-					}
-				}
-				if len(input.Targets) > 0 {
-					update.Requests = append(update.Requests, input)
-				}
-			}
-		}
-		updates := make([]StrategyRebalance, 0, len(byStrategy))
-		for _, update := range byStrategy {
-			updates = append(updates, *update)
-		}
-		return updates
-	}
-	checkpoints = append(append([]StrategyCheckpoint(nil), checkpoints...), checkpoint)
-	// refreshBook re-derives the pending-book checkpoint after a retry changed a
-	// definition (a reduction hold mark or an excluded entry).
-	refreshBook := func() error {
-		for n, index := range activeIndices {
-			allDefinitions[index] = definitions[n]
-		}
-		updated, err := PendingBookCheckpoint(allDefinitions)
-		if err != nil {
-			return err
-		}
-		checkpoint = updated
-		checkpoints[len(checkpoints)-1] = updated
-		return nil
-	}
-	prepare := func(requests []InstrumentRebalance, records []StrategyCheckpoint) (PreparedRebalance, error) {
-		if len(records) > 0 {
-			if err := refreshBook(); err != nil {
-				return PreparedRebalance{}, err
-			}
-		}
-		planID, err := planFor(requests)
-		if err != nil {
+	t.book = updated
+	t.checkpoints[len(t.checkpoints)-1] = updated
+	return nil
+}
+
+// prepare commits the combined plan of the requests (with extra records of a retry) in one transaction.
+func (t *pendingTick) prepare(requests []InstrumentRebalance, records []StrategyCheckpoint) (PreparedRebalance, error) {
+	if len(records) > 0 {
+		if err := t.refreshBook(); err != nil {
 			return PreparedRebalance{}, err
 		}
-		return s.PrepareStrategiesWithCheckpoints(build(requests, planID), ctx, append(append([]StrategyCheckpoint(nil), checkpoints...), records...))
 	}
-	autonomous := commandPlanID == ""
-	prepared, err := prepare(requests, nil)
+	planID, err := pendingTickPlanID(t.commandPlanID, t.now, t.snapshot.Checkpoint, t.book.Payload, requests, t.identity)
+	if err != nil {
+		return PreparedRebalance{}, err
+	}
+	updates := strategyUpdates(t.defs, requests, planID, t.now, t.expires)
+	return t.s.PrepareStrategiesWithCheckpoints(updates, t.ctx, append(append([]StrategyCheckpoint(nil), t.checkpoints...), records...))
+}
+
+// commit prepares and sends the plan. A self-cross refusal rolled preparation back atomically; the opposite
+// deltas of one strategy are sequenced across ticks instead of failing every retry (see sequenceOpposite).
+// Only the autonomous tick may also delay one of two opposite reductions: at admission the caller gets the
+// rejection. Any other refusal an autonomous tick can attribute to an excludable entry isolates it (see
+// isolateRejections); the rest stay errors (fail -> freeze).
+func (t *pendingTick) commit(requests []InstrumentRebalance) error {
+	autonomous := t.commandPlanID == ""
+	prepared, err := t.prepare(requests, nil)
 	if code, ok := RejectionCode(err); ok && code == RejectSelfCross {
-		// Preparation rolled back atomically. Sequence the opposite deltas of one
-		// strategy across ticks instead of failing every retry (see
-		// sequenceOpposite); anything it cannot resolve keeps the rejection. Only
-		// the autonomous tick may also delay one of two opposite reductions: at
-		// admission the caller gets the rejection.
-		held, outcome := sequenceOpposite(snapshot, requests, autonomous, func(ref lotRef) int { return holds[ref] })
+		held, outcome := sequenceOpposite(t.snapshot, requests, autonomous, func(ref lotRef) int { return t.holds[ref] })
 		if len(outcome.Held) > 0 {
-			marked := false
-			for n := range definitions {
-				ref := lotRef{definitions[n].Order.Strategy, definitions[n].Order.Lot}
-				for _, h := range outcome.HeldReductions {
-					if h == ref {
-						definitions[n].Order.ReductionHolds = holds[ref] + 1
-						marked = true
-					}
-				}
-				for _, e := range outcome.Executed {
-					if e == ref && definitions[n].Order.ReductionHolds != 0 {
-						definitions[n].Order.ReductionHolds = 0
-						marked = true
-					}
-				}
-			}
+			marked := markHeldReductions(t.defs, t.holds, outcome)
 			requests = held
 			if marked {
-				if err := refreshBook(); err != nil {
+				if err := t.refreshBook(); err != nil {
 					return err
 				}
 			}
-			prepared, err = prepare(requests, nil)
+			prepared, err = t.prepare(requests, nil)
 		}
 	}
 	if err != nil && autonomous {
-		// Isolate, don't freeze: see isolateRejections. Refusals it cannot
-		// attribute to an excludable entry stay errors (fail -> freeze).
-		prepared, err = isolateRejections(snapshot, definitions, requests, now, err, prepare)
+		prepared, err = isolateRejections(t.snapshot, t.defs, requests, t.now, err, t.prepare)
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.SendPrepared(prepared, now, ctx); err != nil {
-		return err
-	}
-	return nil
+	return t.s.SendPrepared(prepared, t.now, t.ctx)
 }
 
 // maxStaleMarkAgeMS bounds how old the last valid mark of an instrument with
