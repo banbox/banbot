@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,8 +29,7 @@ func editorTestApp(t *testing.T, raw []byte) (*fiber.App, *DevServer, string) {
 	server := newTestDevServer(dir)
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := fiber.New()
-	app.Get("/text", server.getText)
-	app.Post("/save_text", server.saveText)
+	op.Fiber(app, op.FiberOptions{}, server.editorOps()...)
 	return app, server, path
 }
 

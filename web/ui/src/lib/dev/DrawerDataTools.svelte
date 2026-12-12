@@ -178,7 +178,7 @@
 
 		// 发送请求
 		let rsp = await postApi('/dev/data_tools', params);
-		if (rsp.code == 401) {
+		if (rsp.code == 409) {
 			const confirmMsg = m.confirm_run() + (rsp.msg || '');
 			const confirmed = await modals.confirm(confirmMsg.replaceAll('\n', '<br>'));
 			if (!confirmed) return;

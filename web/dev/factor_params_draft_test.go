@@ -21,7 +21,10 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 	for _, want := range catalog {
 		for _, args := range []mcpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
 			got := callMCP(t, registry, mcp.Read, "get_strategy_params", args)
-			if got.Error != nil || !reflect.DeepEqual(got.Data, want) {
+			wantJSON, _ := json.Marshal(want)
+			var wantAny any
+			_ = json.Unmarshal(wantJSON, &wantAny)
+			if got.Error != nil || !reflect.DeepEqual(got.Data, wantAny) {
 				t.Fatalf("get_strategy_params(%+v) = %+v, want %+v", args, got, want)
 			}
 		}

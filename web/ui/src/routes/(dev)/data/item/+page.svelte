@@ -114,7 +114,7 @@
 				endMs: range.end_ms
 			};
 			let response = await postApi('/dev/data_tools', args);
-			if (response.code === 401) {
+			if (response.code === 409) {
 				if (
 					!(await modals.confirm(m.confirm_run() + (response.msg || '').replaceAll('\n', '<br>')))
 				)

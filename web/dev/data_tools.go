@@ -8,10 +8,8 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/gofiber/fiber/v2"
 )
 
 // DataToolsManager 数据工具任务管理器
@@ -98,24 +96,4 @@ func dataToolProgress(action string) ([]string, []float64) {
 	default:
 		return []string{"syncTFs"}, []float64{1}
 	}
-}
-
-// handleDataTools 处理数据工具请求
-func (s *DevServer) handleDataTools(c *fiber.Ctx) error {
-	var args = new(DataToolsArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	result, err := s.startDataTool(c.UserContext(), args, nil)
-	if err != nil {
-		return err
-	}
-	if result.code == 400 {
-		return c.Status(400).JSON(fiber.Map{"msg": result.message})
-	}
-	response := fiber.Map{"code": result.code, "msg": result.message}
-	if result.task != nil {
-		response["task_id"] = result.task.ID
-	}
-	return c.JSON(response)
 }

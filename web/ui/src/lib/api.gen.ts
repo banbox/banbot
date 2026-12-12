@@ -19,6 +19,16 @@ export interface DevGetSymbolGapsInput {
 
 export type DevGetSymbolGapsOutput = { data: null | Array<null | { has_data: boolean; sid: number; start_ms: number; stop_ms: number; table: string; timeframe: string; }>; total: number; };
 
+export interface DevListSymbolsInput {
+	cursor?: string;
+	limit?: number;
+	market?: string;
+	symbol?: string;
+	settle?: string;
+}
+
+export type DevListSymbolsOutput = { items: null | Array<null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }>; market: string; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; next_cursor?: string; total: number; };
+
 export interface DevGetSymbolDataInput {
 	id: number;
 	tf: string;
@@ -51,6 +61,80 @@ export interface DevSearchPaletteInput {
 }
 
 export type DevSearchPaletteOutput = { capabilities?: null | { config: boolean; logs: boolean; rebate: boolean; tools: boolean; }; data: null | Array<{ id?: string; kind: string; label: string; market?: string; pair?: string; path?: string; strategy?: string; timeframe?: string; venue?: string; }>; partial: boolean; };
+
+export interface DevGetStrategyTreeInput {
+}
+
+export type DevGetStrategyTreeOutput = { items: null | Array<{ path: string; size?: number; stamp?: number; }>; };
+
+export interface DevListAvailableStrategiesInput {
+}
+
+export type DevListAvailableStrategiesOutput = { strategies: null | Array<string>; };
+
+export interface DevEditProjectFileInput {
+	op?: string;
+	path?: string;
+	target?: string;
+}
+
+export type DevEditProjectFileOutput = { ok: boolean; };
+
+export interface DevCreateStrategyInput {
+	folder: string;
+	name: string;
+	agent_scaffold?: boolean;
+}
+
+export type DevCreateStrategyOutput = { ok: boolean; };
+
+export interface DevGetEditorTextInput {
+	path: string;
+}
+
+export type DevGetEditorTextOutput = { data: string; digest: string; };
+
+export interface DevGetEditorTextsInput {
+	paths: null | Array<string>;
+}
+
+export type DevGetEditorTextsOutput = { files: Record<string, string>; };
+
+export interface DevSaveEditorTextInput {
+	path: string;
+	content: string;
+	digest?: string;
+}
+
+export type DevSaveEditorTextOutput = { digest: string; };
+
+export interface DevListBuildEnvsInput {
+}
+
+export type DevListBuildEnvsOutput = { items: null | Array<string>; };
+
+export interface DevBuildProjectInput {
+	os?: string;
+	arch?: string;
+	path?: string;
+}
+
+export type DevBuildProjectOutput = { task_id: number; };
+
+export interface DevRunDataToolInput {
+	action: "download" | "export" | "import" | "purge" | "correct";
+	folder?: string;
+	market?: string;
+	pairs?: null | Array<string>;
+	periods?: null | Array<string>;
+	startMs?: number;
+	endMs?: number;
+	force?: boolean;
+	concurrency?: number;
+	config?: string;
+}
+
+export type DevRunDataToolOutput = { task_id?: null | number; };
 
 export interface DevScriptApiListInput {
 }
@@ -168,22 +252,33 @@ export interface DevCalcIndicatorInput {
 export type DevCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const devOperations = {
+	build_project: { method: 'POST', path: '/api/dev/build', level: 'trade' },
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
+	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
+	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
 	get_data_series_diagnostics: { method: 'GET', path: '/api/dev/data_series_diagnostics', level: 'read' },
 	get_data_source_capabilities: { method: 'GET', path: '/api/dev/data_source_capabilities', level: 'read' },
+	get_editor_text: { method: 'GET', path: '/api/dev/text', level: 'read' },
+	get_editor_texts: { method: 'GET', path: '/api/dev/texts', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
 	get_series: { method: 'GET', path: '/api/kline/series', level: 'read' },
 	get_strategy_catalog: { method: 'GET', path: '/api/dev/strategy_catalog', level: 'read' },
+	get_strategy_tree: { method: 'GET', path: '/api/dev/strat_tree', level: 'read' },
 	get_symbol_data: { method: 'GET', path: '/api/dev/symbol_data', level: 'read' },
 	get_symbol_gaps: { method: 'GET', path: '/api/dev/symbol_gaps', level: 'read' },
 	get_symbol_info: { method: 'GET', path: '/api/dev/symbol_info', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
+	list_available_strategies: { method: 'GET', path: '/api/dev/available_strats', level: 'read' },
+	list_build_envs: { method: 'GET', path: '/api/dev/build_envs', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/dev/connect/tokens', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/kline/data_sources', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
 	list_series_ranges: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
+	list_symbols: { method: 'GET', path: '/api/dev/symbols', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/dev/connect/revoke', level: 'read' },
+	run_data_tool: { method: 'POST', path: '/api/dev/data_tools', level: 'trade' },
+	save_editor_text: { method: 'POST', path: '/api/dev/save_text', level: 'trade' },
 	script_api_get: { method: 'GET', path: '/api/dev/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/dev/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/dev/script/list', level: 'read' },
@@ -192,22 +287,33 @@ export const devOperations = {
 } as const;
 
 export interface DevOperationTypes {
+	build_project: { input: DevBuildProjectInput; output: DevBuildProjectOutput };
 	calc_indicator: { input: DevCalcIndicatorInput; output: DevCalcIndicatorOutput };
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
+	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
+	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
 	get_data_series_diagnostics: { input: DevGetDataSeriesDiagnosticsInput; output: DevGetDataSeriesDiagnosticsOutput };
 	get_data_source_capabilities: { input: DevGetDataSourceCapabilitiesInput; output: DevGetDataSourceCapabilitiesOutput };
+	get_editor_text: { input: DevGetEditorTextInput; output: DevGetEditorTextOutput };
+	get_editor_texts: { input: DevGetEditorTextsInput; output: DevGetEditorTextsOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
 	get_series: { input: DevGetSeriesInput; output: DevGetSeriesOutput };
 	get_strategy_catalog: { input: DevGetStrategyCatalogInput; output: DevGetStrategyCatalogOutput };
+	get_strategy_tree: { input: DevGetStrategyTreeInput; output: DevGetStrategyTreeOutput };
 	get_symbol_data: { input: DevGetSymbolDataInput; output: DevGetSymbolDataOutput };
 	get_symbol_gaps: { input: DevGetSymbolGapsInput; output: DevGetSymbolGapsOutput };
 	get_symbol_info: { input: DevGetSymbolInfoInput; output: DevGetSymbolInfoOutput };
 	kline_hist: { input: DevKlineHistInput; output: DevKlineHistOutput };
+	list_available_strategies: { input: DevListAvailableStrategiesInput; output: DevListAvailableStrategiesOutput };
+	list_build_envs: { input: DevListBuildEnvsInput; output: DevListBuildEnvsOutput };
 	list_connect_tokens: { input: DevListConnectTokensInput; output: DevListConnectTokensOutput };
 	list_data_sources: { input: DevListDataSourcesInput; output: DevListDataSourcesOutput };
 	list_kline_symbols: { input: DevListKlineSymbolsInput; output: DevListKlineSymbolsOutput };
 	list_series_ranges: { input: DevListSeriesRangesInput; output: DevListSeriesRangesOutput };
+	list_symbols: { input: DevListSymbolsInput; output: DevListSymbolsOutput };
 	revoke_connect_token: { input: DevRevokeConnectTokenInput; output: DevRevokeConnectTokenOutput };
+	run_data_tool: { input: DevRunDataToolInput; output: DevRunDataToolOutput };
+	save_editor_text: { input: DevSaveEditorTextInput; output: DevSaveEditorTextOutput };
 	script_api_get: { input: DevScriptApiGetInput; output: DevScriptApiGetOutput };
 	script_api_history: { input: DevScriptApiHistoryInput; output: DevScriptApiHistoryOutput };
 	script_api_list: { input: DevScriptApiListInput; output: DevScriptApiListOutput };

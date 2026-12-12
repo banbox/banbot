@@ -57,7 +57,10 @@ export type Results = { task: Task; trials: Trial[]; windows: RollingWindow[] };
 
 export const getOptions = (): Promise<Result<{ samplers: string[]; pickers: string[] }>> =>
 	getApi('/dev/opt_options');
-export const getStrategies = (): Promise<Result<string[]>> => getApi('/dev/available_strats');
+export const getStrategies = async (): Promise<Result<string[]>> => {
+	const rsp = await getApi('/dev/available_strats');
+	return { ...rsp, data: rsp.strategies ?? [] } as Result<string[]>;
+};
 export const listTasks = (): Promise<Result<Task[]>> => getApi('/dev/opt_tasks');
 export const getTrials = (id: number): Promise<Result<Results>> =>
 	getApi('/dev/opt_trials', { id });

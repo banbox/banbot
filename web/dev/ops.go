@@ -10,7 +10,7 @@ import (
 
 // readOps are the read operations mounted under /api/dev.
 func (s *DevServer) readOps() []op.Op {
-	return append(s.symbolOps(), s.dataOps()...)
+	return slices.Concat(s.symbolOps(), s.dataOps(), s.editorOps())
 }
 
 // apiMounts lists every operation route of the dev server with its prefix; the OpenAPI document and the

@@ -153,8 +153,8 @@
 
 	async function refreshTree() {
 		const result = await getApi('/dev/strat_tree');
-		if (result.data) {
-			treeData.set(buildTree(result.data));
+		if (result.items) {
+			treeData.set(buildTree(result.items));
 		} else {
 			console.error('refresh tree failed', result);
 		}

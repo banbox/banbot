@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +21,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {
@@ -49,11 +49,11 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 }
 
 type mcpPathArgs struct {
-	Path string `json:"path" jsonschema:"Strategy project relative Go source path"`
+	Path string `json:"path" validate:"required" jsonschema:"Strategy project relative Go source path"`
 }
 
 type mcpStrategyArgs struct {
-	Name   string `json:"name" jsonschema:"Registered strategy name or factor catalog ID"`
+	Name   string `json:"name" validate:"required" jsonschema:"Registered strategy name or factor catalog ID"`
 	Engine string `json:"engine,omitempty" jsonschema:"Optional engine: time_series or factor"`
 }
 
@@ -123,82 +123,7 @@ func (s *DevServer) mcpProjectPath(path string, source bool) (string, error) {
 }
 
 func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
-	mcp.Register(r, "list_strategies", "List registered strategies and Go source paths", mcp.Read,
-		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {
-			sources, err := s.strategyTree()
-			if err != nil {
-				return nil, err
-			}
-			names, err := availableStrategies(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if len(names) == 1 && names[0] == "" {
-				names = []string{}
-			}
-			return struct {
-				strategyCatalogData
-				TimeSeries []string   `json:"time_series"`
-				Sources    []FileNode `json:"sources"`
-			}{strategyCatalog(), names, slices.DeleteFunc(sources, func(node FileNode) bool {
-				return filepath.Ext(node.Path) != ".go"
-			})}, nil
-		})
-	mcp.Register(r, "get_strategy_source", "Read Go strategy source and its current revision digest", mcp.Read,
-		func(_ context.Context, args mcpPathArgs, _ *mcp.Source) (any, error) {
-			path, err := s.mcpProjectPath(args.Path, true)
-			if err != nil {
-				return nil, err
-			}
-			return s.readEditorText(path)
-		})
-	mcp.Register(r, "get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", mcp.Read,
-		func(_ context.Context, args mcpStrategyArgs, _ *mcp.Source) (any, error) {
-			return strategyParams(args)
-		})
-	mcp.Register(r, "save_strategy_source", "Save an existing Go source file using its current digest", mcp.Edit,
-		func(_ context.Context, args mcpSaveArgs, _ *mcp.Source) (any, error) {
-			path, err := s.mcpProjectPath(args.Path, true)
-			if err != nil {
-				return nil, err
-			}
-			result, err := s.writeEditorText(&editorSaveArgs{Path: path, Content: args.Content, Digest: args.Digest})
-			if failure, ok := err.(*editorError); ok {
-				code := mcp.CodeInvalidArgument
-				if failure.status == http.StatusConflict {
-					code = mcp.CodeConflict
-				}
-				return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.message, Code: code}
-			}
-			return result, err
-		})
-	mcp.Register(r, "build", "Build the strategy project using the Web build service", mcp.Edit,
-		func(ctx context.Context, args editorBuildArgs, _ *mcp.Source) (any, error) {
-			for field, target := range map[string]string{"os": args.OS, "arch": args.Arch} {
-				if target != "" && !mcpBuildTarget.MatchString(target) {
-					return nil, mcpError("validation", field, "expected a Go build target name")
-				}
-			}
-			if args.Path != "" {
-				// Validate the final output name that the build service will use.
-				if args.OS == "windows" && !strings.HasSuffix(args.Path, ".exe") {
-					args.Path += ".exe"
-				}
-				path, err := s.mcpProjectPath(args.Path, false)
-				if err != nil {
-					return nil, err
-				}
-				if args.OS == "windows" && !strings.HasSuffix(path, ".exe") {
-					return nil, mcpError("validation", "path", "expected a Windows build output ending in .exe")
-				}
-				args.Path = path
-			}
-			result, err := s.buildStrategy(ctx, &args)
-			if failure, ok := err.(*editorError); ok && failure.status == http.StatusBadRequest {
-				return nil, &mcp.ToolError{Stage: "build", Reason: failure.message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
-			}
-			return result, err
-		})
+	op.MCP(r, s.strategyToolOps()...)
 }
 
 func strategyParams(args mcpStrategyArgs) (result any, err error) {
