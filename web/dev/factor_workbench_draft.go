@@ -2,6 +2,7 @@ package dev
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -37,27 +38,67 @@ func factorWorkbenchError(c *fiber.Ctx, status int, err error) error {
 	return c.Status(status).JSON(fiber.Map{"msg": err.Error()})
 }
 
-func validateWorkbenchExpression(c *fiber.Ctx) error {
-	var req struct {
-		Spec string `json:"spec"`
+// workbenchFail is a failed workbench operation carrying the HTTP status REST answers with.
+type workbenchFail struct {
+	status int
+	err    error
+}
+
+func (f *workbenchFail) Error() string { return f.err.Error() }
+
+func failWorkbench(status int, format string, args ...any) error {
+	return &workbenchFail{status: status, err: fmt.Errorf(format, args...)}
+}
+
+// workbenchReply renders err for REST; a plain error is a 400.
+func workbenchReply(c *fiber.Ctx, err error) error {
+	var fail *workbenchFail
+	if errors.As(err, &fail) {
+		return factorWorkbenchError(c, fail.status, fail.err)
 	}
+	return factorWorkbenchError(c, 400, err)
+}
+
+// workbenchToolError maps a workbench failure to the tool error of its status; a plain error is a bad argument.
+func workbenchToolError(err error) error {
+	var fail *workbenchFail
+	if errors.As(err, &fail) {
+		return statusToolError(fail.status, fail.err.Error())
+	}
+	return statusToolError(400, err.Error())
+}
+
+type workbenchValidateIn struct {
+	Spec string `json:"spec"`
+}
+
+func validateWorkbenchExpression(c *fiber.Ctx) error {
+	var req workbenchValidateIn
 	if err := c.BodyParser(&req); err != nil {
 		return factorWorkbenchError(c, 400, fmt.Errorf("invalid expression request"))
 	}
-	var spec expr.Spec
-	if err := decodeFactorWorkbenchYAML(req.Spec, &spec, true); err != nil {
-		return factorWorkbenchError(c, 400, err)
-	}
-	plan, combo, err := runner.CompileDefinition(runner.Config{Expressions: &spec})
+	out, err := validateWorkbenchExpressionCore(req)
 	if err != nil {
 		return factorWorkbenchError(c, 400, err)
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{
+	return c.JSON(out)
+}
+
+func validateWorkbenchExpressionCore(req workbenchValidateIn) (fiber.Map, error) {
+	var spec expr.Spec
+	if err := decodeFactorWorkbenchYAML(req.Spec, &spec, true); err != nil {
+		return nil, err
+	}
+	plan, combo, err := runner.CompileDefinition(runner.Config{Expressions: &spec})
+	if err != nil {
+		return nil, err
+	}
+	return fiber.Map{"data": fiber.Map{
 		"hash": plan.Hash(), "timeframe": plan.TimeFrame(), "schema_version": spec.SchemaVersion,
 		"inputs": plan.Inputs(), "outputs": plan.Outputs(), "nodes": plan.NodeCount(),
 		"warmup": plan.WarmupLength(), "retention": plan.StateRetention(), "combine": combo,
 		"mode": runner.Research, "code_version": core.Version,
-	}})
+	}}, nil
 }
 
 type workbenchDraftRequest struct {
@@ -262,9 +303,17 @@ func handleWorkbenchDraft(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return factorWorkbenchError(c, 400, fmt.Errorf("invalid factor draft request"))
 	}
-	result, err := editWorkbenchDraft(req)
+	out, err := handleWorkbenchDraftCore(req)
 	if err != nil {
 		return factorWorkbenchError(c, 400, err)
 	}
-	return c.JSON(fiber.Map{"data": result})
+	return c.JSON(out)
+}
+
+func handleWorkbenchDraftCore(req workbenchDraftRequest) (fiber.Map, error) {
+	result, err := editWorkbenchDraft(req)
+	if err != nil {
+		return nil, err
+	}
+	return fiber.Map{"data": result}, nil
 }

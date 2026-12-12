@@ -560,17 +560,22 @@ func (h *apiHandlers) regStatusAPI(api fiber.Router) {
 			return c.JSON(h.readExecutionStatus(account, market, c.Query("factor_targets") == "1"))
 		})
 	})
-	api.Get("/risk_summary", func(c *fiber.Ctx) error {
-		return h.withStatusAccount(c, func(account string) error { return c.JSON(h.readRiskSummary(account)) })
-	})
 	h.regEventsAPI(api)
 }
 
 func (h *apiHandlers) withStatusAccount(c *fiber.Ctx, handler FnAccCB) error {
 	return wrapAccount(c, func(account string) error {
-		if h.deps.DefaultAccount != "" && account != h.deps.DefaultAccount {
-			return fiber.NewError(fiber.StatusForbidden, "account unavailable on this robot")
+		if err := h.checkStatusAccount(account); err != nil {
+			return err
 		}
 		return handler(account)
 	})
+}
+
+// checkStatusAccount rejects accounts this robot does not serve.
+func (h *apiHandlers) checkStatusAccount(account string) error {
+	if h.deps.DefaultAccount != "" && account != h.deps.DefaultAccount {
+		return fiber.NewError(fiber.StatusForbidden, "account unavailable on this robot")
+	}
+	return nil
 }

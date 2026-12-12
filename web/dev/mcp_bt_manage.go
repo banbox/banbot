@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -63,12 +62,14 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
 				return nil, err
 			}
-			query := url.Values{"task_id": {strconv.FormatInt(args.TaskID, 10)}}
-			setQuery(query, "symbol", args.Symbol)
 			if len(args.Symbol) > 100 {
 				return nil, mcpError("validation", "symbol", "symbol is too long")
 			}
-			return mcp.CallFiber(ctx, s.getBacktestBenchmark, mcp.FiberCall{Query: query})
+			out, err := s.getBacktestBenchmarkCore(ctx, benchmarkArgs{TaskID: args.TaskID, Symbol: args.Symbol})
+			if err != nil {
+				return nil, fiberToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "get_opt_trial_detail", "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial", mcp.Read,
 		func(ctx context.Context, args mcpTrialDetailArgs, source *mcp.Source) (any, error) {
@@ -80,8 +81,11 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 			} else if task.Mode != optimizeMode {
 				return nil, mcpError("lookup", "task_id", "optimization task was not found")
 			}
-			return mcp.CallFiber(ctx, s.getOptimizeDetail, mcp.FiberCall{
-				Query: url.Values{"id": {strconv.FormatInt(args.TaskID, 10)}, "trial": {args.Trial}}})
+			out, err := s.getOptimizeDetailCore(ctx, args.TaskID, args.Trial)
+			if err != nil {
+				return nil, fiberToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
@@ -111,8 +115,10 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 				return nil, err
 			}
 			return s.mcpWrites.do("update_bt_note", args.Key, args, func() (any, error) {
-				return mcp.CallFiber(ctx, s.handleUpdateNote, mcp.FiberCall{Method: "POST",
-					Body: map[string]any{"taskId": args.TaskID, "note": args.Note}})
+				if err := s.handleUpdateNoteCore(updateNoteArgs{TaskID: args.TaskID, Note: args.Note}); err != nil {
+					return nil, fiberToolError(err)
+				}
+				return map[string]any{"code": 200}, nil
 			})
 		})
 	mcp.Register(r, "delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", mcp.Edit, s.mcpDeleteReports)
@@ -159,7 +165,11 @@ func (s *DevServer) mcpDeleteReports(ctx context.Context, args mcpDeleteReportsA
 	keyed := args
 	keyed.Confirm = false
 	return s.mcpWrites.do("delete_bt_reports", args.Key, keyed, func() (any, error) {
-		return mcp.CallFiber(ctx, s.delBacktestReports, mcp.FiberCall{Method: "POST", Body: map[string]any{"ids": args.TaskIDs}})
+		out, err := s.delBacktestReportsCore(delBtReportsArgs{IDs: args.TaskIDs})
+		if err != nil {
+			return nil, fiberToolError(err)
+		}
+		return out, nil
 	})
 }
 
@@ -193,15 +203,18 @@ func (s *DevServer) mcpStrategyFile(ctx context.Context, args mcpStrategyFileArg
 		if err != nil {
 			return nil, err
 		}
-		body := map[string]any{"op": args.Op, "path": path}
+		op := fileOpArgs{Op: args.Op, Path: path}
 		if args.Op == "rename" {
-			body["target"] = args.Target
+			op.Target = args.Target
 		}
-		result, err := mcp.CallFiber(ctx, s.handleFileOp, mcp.FiberCall{Method: "POST", Body: body})
-		var failure *mcp.ToolError
-		if errors.As(err, &failure) {
-			failure.Field = "path"
+		if err := s.handleFileOpCore(op); err != nil {
+			err = fiberToolError(err)
+			var failure *mcp.ToolError
+			if errors.As(err, &failure) {
+				failure.Field = "path"
+			}
+			return nil, err
 		}
-		return result, err
+		return map[string]any{"code": 200}, nil
 	})
 }

@@ -488,6 +488,38 @@ func setupError(c *fiber.Ctx, status int, msg string, fields map[string]string) 
 	return c.Status(status).JSON(fiber.Map{"msg": msg, "fields_errors": fields})
 }
 
+// setupFail is a failed setup operation: REST renders it as the {msg, fields_errors}
+// body with status, MCP maps status to a tool error code.
+type setupFail struct {
+	status int
+	msg    string
+	fields map[string]string
+}
+
+func (f *setupFail) Error() string { return f.msg }
+
+func newSetupFail(status int, msg string, fields map[string]string) error {
+	return &setupFail{status: status, msg: msg, fields: fields}
+}
+
+// setupReply renders err for REST: setupFail keeps its status and field errors.
+func setupReply(c *fiber.Ctx, err error) error {
+	var fail *setupFail
+	if errors.As(err, &fail) {
+		return setupError(c, fail.status, fail.msg, fail.fields)
+	}
+	return setupError(c, 500, "Unable to save configuration", nil)
+}
+
+// setupToolFail maps a setup failure to the tool error the old status mapping produced.
+func setupToolFail(err error) error {
+	var fail *setupFail
+	if !errors.As(err, &fail) {
+		return err
+	}
+	return statusToolError(fail.status, fail.msg)
+}
+
 func setupSameOrigin(c *fiber.Ctx) error {
 	c.Set("Cache-Control", "no-store")
 	if !sameOriginDevRequest(c) {
@@ -509,19 +541,25 @@ func (s *DevServer) regSetupConfigAPI(api fiber.Router) {
 }
 
 func (s *DevServer) getSetupConfig(c *fiber.Ctx) error {
-	account := c.Query("account")
+	out, err := s.getSetupConfigCore(c.Query("account"), c.Query("market"))
+	if err != nil {
+		return setupReply(c, err)
+	}
+	return c.JSON(out)
+}
+
+func (s *DevServer) getSetupConfigCore(account, market string) (any, error) {
 	if account != "" && !setupName.MatchString(account) {
-		return setupError(c, 400, "Invalid account name", map[string]string{"account.name": "invalid"})
+		return nil, newSetupFail(400, "Invalid account name", map[string]string{"account.name": "invalid"})
 	}
 	draft, err := s.loadSetupDraft()
 	if err != nil {
-		return setupError(c, 400, err.Error(), nil)
+		return nil, newSetupFail(400, err.Error(), nil)
 	}
-	market := c.Query("market")
 	if market != "" && !setupMarketLabel.MatchString(market) {
-		return setupError(c, 400, "Invalid market label", map[string]string{"market.label": "invalid"})
+		return nil, newSetupFail(400, "Invalid market label", map[string]string{"market.label": "invalid"})
 	}
-	return c.JSON(s.setupResponse(draft, account, market))
+	return s.setupResponse(draft, account, market), nil
 }
 
 func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
@@ -530,20 +568,20 @@ func readSetupChange(c *fiber.Ctx) (setupChangeRequest, bool) {
 	return request, ok
 }
 
-func (s *DevServer) setupCandidate(c *fiber.Ctx, request setupChangeRequest) (*setupDraft, [2]string, error) {
+func (s *DevServer) setupCandidate(request setupChangeRequest) (*setupDraft, [2]string, error) {
 	draft, err := s.loadSetupDraft()
 	if err != nil {
-		return nil, [2]string{}, setupError(c, 400, err.Error(), nil)
+		return nil, [2]string{}, newSetupFail(400, err.Error(), nil)
 	}
 	if request.Digest == "" || request.Digest != draft.digest {
-		return nil, [2]string{}, setupError(c, 409, "Configuration changed. Reload it before saving.", nil)
+		return nil, [2]string{}, newSetupFail(409, "Configuration changed. Reload it before saving.", nil)
 	}
 	account, market, invalid := applySetupChanges(draft, request.Changes)
 	if _, changed := request.Changes["display_timezone"]; changed && s.setupArgs != nil && s.setupArgs.TimeZone != "" {
 		invalid["display_timezone"] = "conflict"
 	}
 	if len(invalid) != 0 {
-		return nil, [2]string{}, setupError(c, 400, "Check the identified fields", invalid)
+		return nil, [2]string{}, newSetupFail(400, "Check the identified fields", invalid)
 	}
 	return draft, [2]string{account, market}, nil
 }
@@ -553,9 +591,9 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 	if !ok {
 		return setupError(c, 400, "Invalid configuration request", nil)
 	}
-	draft, selected, response := s.setupCandidate(c, request)
-	if draft == nil {
-		return response
+	draft, selected, err := s.setupCandidate(request)
+	if err != nil {
+		return setupReply(c, err)
 	}
 	if len(request.Changes) > 0 {
 		candidate, err := yaml.Marshal(draft.local.root)
@@ -563,7 +601,7 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 			return setupError(c, 400, "Invalid configuration YAML", nil)
 		}
 		if err = saveSetupFile(draft.path, draft.local.raw, candidate); err != nil {
-			return respondSetupWriteError(c, err)
+			return setupReply(c, setupWriteFail(err))
 		}
 		draft, err = s.loadSetupDraft()
 		if err != nil {
@@ -574,22 +612,36 @@ func (s *DevServer) postSetupConfig(c *fiber.Ctx) error {
 }
 
 func (s *DevServer) getSetupYAML(c *fiber.Ctx) error {
-	path, err := s.setupPath(c.Query("file"))
+	out, err := s.getSetupYAMLCore(c.Query("file"))
 	if err != nil {
-		return setupError(c, 400, err.Error(), nil)
+		return setupReply(c, err)
+	}
+	return c.JSON(out)
+}
+
+// setupYAMLOut is the masked content of one setup YAML file and its edit digest.
+type setupYAMLOut struct {
+	Data   string `json:"data"`
+	Digest string `json:"digest"`
+}
+
+func (s *DevServer) getSetupYAMLCore(file string) (setupYAMLOut, error) {
+	path, err := s.setupPath(file)
+	if err != nil {
+		return setupYAMLOut{}, newSetupFail(400, err.Error(), nil)
 	}
 	layer, err := setupLayerAt("", path, true)
 	if err != nil || projectSetupYAML(layer.root, "") != nil {
-		return setupError(c, 400, "Unable to display this YAML safely", nil)
+		return setupYAMLOut{}, newSetupFail(400, "Unable to display this YAML safely", nil)
 	}
 	var content []byte
 	if len(layer.raw) != 0 {
 		content, err = yaml.Marshal(layer.root)
 		if err != nil {
-			return setupError(c, 400, "Unable to display this YAML safely", nil)
+			return setupYAMLOut{}, newSetupFail(400, "Unable to display this YAML safely", nil)
 		}
 	}
-	return c.JSON(fiber.Map{"data": string(content), "digest": setupDigest([]byte(path), layer.raw)})
+	return setupYAMLOut{Data: string(content), Digest: setupDigest([]byte(path), layer.raw)}, nil
 }
 
 // setupYAMLUpdate is a validated replacement of one setup YAML file.
@@ -628,29 +680,39 @@ func (s *DevServer) prepareSetupYAML(file, content, digest string) (*setupYAMLUp
 	return &setupYAMLUpdate{path: path, raw: layer.raw, out: out}, 0, ""
 }
 
+type setupYAMLSaveIn struct {
+	File    string `json:"file"`
+	Content string `json:"content"`
+	Digest  string `json:"digest"`
+}
+
 func (s *DevServer) postSetupYAML(c *fiber.Ctx) error {
-	var request struct {
-		File    string `json:"file"`
-		Content string `json:"content"`
-		Digest  string `json:"digest"`
-	}
+	var request setupYAMLSaveIn
 	if len(c.Body()) > setupFileLimit || !c.Is("json") || c.BodyParser(&request) != nil {
 		return setupError(c, 400, "Invalid configuration request", nil)
 	}
-	update, status, msg := s.prepareSetupYAML(request.File, request.Content, request.Digest)
-	if update == nil {
-		return setupError(c, status, msg, nil)
+	out, err := s.postSetupYAMLCore(request)
+	if err != nil {
+		return setupReply(c, err)
 	}
-	if err := saveSetupFile(update.path, update.raw, update.out); err != nil {
-		return respondSetupWriteError(c, err)
-	}
-	return c.JSON(fiber.Map{"digest": setupDigest([]byte(update.path), update.out)})
+	return c.JSON(out)
 }
 
-func respondSetupWriteError(c *fiber.Ctx, err error) error {
+func (s *DevServer) postSetupYAMLCore(request setupYAMLSaveIn) (fiber.Map, error) {
+	update, status, msg := s.prepareSetupYAML(request.File, request.Content, request.Digest)
+	if update == nil {
+		return nil, newSetupFail(status, msg, nil)
+	}
+	if err := saveSetupFile(update.path, update.raw, update.out); err != nil {
+		return nil, setupWriteFail(err)
+	}
+	return fiber.Map{"digest": setupDigest([]byte(update.path), update.out)}, nil
+}
+
+func setupWriteFail(err error) error {
 	var failure *editorError
 	if errors.As(err, &failure) {
-		return setupError(c, failure.status, failure.message, nil)
+		return newSetupFail(failure.status, failure.message, nil)
 	}
-	return setupError(c, 500, "Unable to save configuration", nil)
+	return newSetupFail(500, "Unable to save configuration", nil)
 }

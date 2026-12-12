@@ -42,7 +42,7 @@ func (h *apiHandlers) scriptEnv() *scriptmcp.Env {
 	env.Approver = liveScriptApprover{h}
 	env.Account = func(ctx context.Context) string {
 		if identity, err := mcpIdentity(ctx); err == nil {
-			return identity.account
+			return identity.Account
 		}
 		return ""
 	}
@@ -58,7 +58,7 @@ func (h *apiHandlers) scriptEnv() *scriptmcp.Env {
 		if err != nil {
 			return "", err
 		}
-		return identity.account + "/" + identity.user, nil
+		return identity.Account + "/" + identity.User, nil
 	}
 	h.scriptEnvCache = env
 	return env

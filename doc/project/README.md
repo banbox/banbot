@@ -59,7 +59,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `entry/ opt/ opt/repro/ rpc/ notify/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知渠道与 Telegram（`rpc`）、通知端口与消息类型（`notify`，biz 只依赖它）、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/ web/base/ web/dev/ web/live/ web/credential/ web/inspect/ web/ui/` | 共享 API、开发 Web API、实盘 API 与鉴权、凭据生成、独立巡检进程、前端静态资源与 SvelteKit 源码 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/mcp/ web/mcp/gateway/ web/mcp/pairing/ web/scriptmcp/ web/agent/` | MCP 工具、资源与提示注册，参数 schema、授权过滤、结构化错误、任务进度通知；独立只读网关与配对令牌；脚本 MCP 工具；浏览器助手 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」「独立只读 MCP 网关」「浏览器助手」 |
-| `web/openapi/` | 开发端与实盘 HTTP 只读操作的 OpenAPI 文档构件 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「只读 OpenAPI」 |
+| `web/op/ web/connect/ web/opgen/` | Web 操作层（`Operation` → Fiber 路由、MCP 工具、OpenAPI 3.1、统一错误与主体）、开发端与实盘共用的配对令牌服务、生成 `api.gen.ts` 的命令 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `research/ packaging/mcp/ scripts/mcp-smoke/` | 外部时序策略的 schema 3 Go 工作流、离线验收、技能与可选 Python 分析工具；Claude Code 插件与技能打包；MCP 冒烟测试程序 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md#外部策略研究支持包) |
 
 既有的专题文档（保持独立）：

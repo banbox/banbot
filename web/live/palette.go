@@ -2,63 +2,38 @@ package live
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/banbox/banbot/core"
-	"github.com/gofiber/fiber/v2"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 const paletteLimit = 24
 
-type paletteItem struct {
-	Kind      string `json:"kind"`
-	Label     string `json:"label"`
-	Pair      string `json:"pair,omitempty"`
-	Timeframe string `json:"timeframe,omitempty"`
-	Strategy  string `json:"strategy,omitempty"`
-}
+type paletteItem = base.PaletteItem
 
-type paletteCapabilities struct {
-	Logs   bool `json:"logs"`
-	Config bool `json:"config"`
-	Rebate bool `json:"rebate"`
-	Tools  bool `json:"tools"`
-}
-
-type paletteResponse struct {
-	Data         []paletteItem       `json:"data"`
-	Capabilities paletteCapabilities `json:"capabilities"`
-}
-
-func (h *apiHandlers) getPalette(c *fiber.Ctx) error {
-	verified, _ := c.Locals(jwtVerifiedKey{}).(bool)
-	user, _ := c.Locals("user").(string)
-	if !verified || user == "" {
-		return fiber.ErrUnauthorized
+// searchPalette answers the palette of the principal's account. Only a freshly verified login may use it.
+func (h *apiHandlers) searchPalette(ctx context.Context, _ *apiHandlers, query string) (base.PaletteOut, error) {
+	p, _ := op.PrincipalFrom(ctx)
+	if !p.Verified || p.User == "" {
+		return base.PaletteOut{}, &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authorization", Reason: "a fresh login is required"}
 	}
-	if roles, ok := c.Locals("accounts").(map[string]string); !ok || roles == nil {
-		return fiber.ErrForbidden
+	if p.Roles == nil {
+		return base.PaletteOut{}, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "no account is granted to this login"}
 	}
-	return h.withStatusAccount(c, func(account string) error {
-		raw := c.Query("q")
-		if len(raw) > utf8.UTFMax*120 || utf8.RuneCountInString(raw) > 120 {
-			return fiber.NewError(fiber.StatusBadRequest, "search query is too long")
-		}
-		query := strings.ToLower(strings.TrimSpace(raw))
-		privatePages := h.runEnv() != core.RunEnvDryRun && !h.hubCredentialsRequired()
-		if privatePages && h.deps.SharedExecution == nil {
-			privatePages = !h.unboundAccount(account)
-		}
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(paletteResponse{
-			Data: h.paletteItems(account, query),
-			Capabilities: paletteCapabilities{
-				Logs: true, Config: true, Rebate: privatePages, Tools: privatePages,
-			},
-		})
-	})
+	account := p.Account
+	privatePages := h.runEnv() != core.RunEnvDryRun && !h.hubCredentialsRequired()
+	if privatePages && h.deps.SharedExecution == nil {
+		privatePages = !h.unboundAccount(account)
+	}
+	return base.PaletteOut{
+		Data:         h.paletteItems(account, query),
+		Capabilities: &base.PaletteCapabilities{Logs: true, Config: true, Rebate: privatePages, Tools: privatePages},
+	}, nil
 }
 
 func (h *apiHandlers) paletteItems(account, query string) []paletteItem {

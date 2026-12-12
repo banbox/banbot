@@ -1,38 +1,27 @@
 package dev
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
-	"net/url"
-	"path/filepath"
-	"strings"
 
+	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
-// ConnectStorePath is where research API-key tokens live under a data dir.
-func ConnectStorePath(dataDir string) string { return filepath.Join(dataDir, "mcp", "tokens.json") }
-
-// connectStore opens (once) the token store of this data directory.
-func (s *DevServer) connectStore() (*pairing.Store, error) {
-	dir := s.DataDir()
-	if dir == "" {
-		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "data directory is not available")
-	}
+// connectService opens (once) the token service of this data directory.
+func (s *DevServer) connectService() *connect.Service {
 	s.lazy.mu.Lock()
 	defer s.lazy.mu.Unlock()
-	if s.lazy.connect != nil {
-		return s.lazy.connect, nil
+	if s.lazy.connect == nil {
+		s.lazy.connect = connect.New(s.DataDir)
 	}
-	store, err := pairing.OpenStore(ConnectStorePath(dir), pairing.Policy{})
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
-	}
-	s.lazy.connect = store
-	return store, nil
+	return s.lazy.connect
 }
+
+func (s *DevServer) connectStore() (*pairing.Store, error) { return s.connectService().Store() }
 
 // mcpTokenVerifier lets the MCP HTTP listener accept research API keys.
 func (s *DevServer) mcpTokenVerifier() mcp.TokenVerifier {
@@ -70,88 +59,58 @@ func (s *DevServer) withConnectExchange(next http.Handler) http.Handler {
 }
 
 func (s *DevServer) regConnectAPI(api fiber.Router) {
-	api.Post("/connect/code", s.checkAgentLocalRequest, s.postConnectCode)
-	api.Get("/connect/tokens", s.checkAgentLocalRequest, s.getConnectTokens)
-	api.Post("/connect/revoke", s.checkAgentLocalRequest, s.postConnectRevoke)
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.checkAgentLocalRequest}}, s.connectOps()...)
 }
 
-// Only a person using the Web UI reaches these handlers: they sit behind the
-// Web login (or loopback same-origin check), and no MCP tool maps to them.
+// connectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches
+// them: they sit behind the Web login (or the loopback same-origin check) and no MCP tool maps to them.
+func (s *DevServer) connectOps() []op.Op {
+	return []op.Op{
+		op.Operation[*DevServer, pairing.CodeRequest, pairing.CodeResponse]{
+			Meta: op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
+				Path: "/connect/code", Level: op.Read, NoStore: true},
+			Handle: func(_ context.Context, s *DevServer, req pairing.CodeRequest) (pairing.CodeResponse, error) {
+				if s.mcpURL == "" {
+					return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict",
+						Reason: "MCP HTTP is not enabled; start the web server without --mcp=false"}
+				}
+				return s.connectService().Code(connect.Issue{
+					Audience: pairing.AudienceResearch, Creator: researchCreator(), Request: req,
+					ServerName: pairing.EntryName(pairing.AudienceResearch, ""), URL: s.mcpURL,
+					DefaultLabel: "research", ExchangeBase: connect.OriginOf(s.mcpURL),
+				})
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, struct{}, connectTokensOut]{
+			Meta: op.Meta{Name: "list_connect_tokens", Summary: "List the research API keys", Path: "/connect/tokens", Level: op.Read, NoStore: true, Idempotent: true},
+			Handle: func(_ context.Context, s *DevServer, _ struct{}) (connectTokensOut, error) {
+				tokens, err := s.connectService().Tokens(pairing.AudienceResearch, "")
+				return connectTokensOut{Tokens: tokens, MCPURL: s.mcpURL, Clients: pairing.Clients}, err
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, connectRevokeIn, okOut]{
+			Meta: op.Meta{Name: "revoke_connect_token", Summary: "Revoke a research API key", Method: "POST", Path: "/connect/revoke", Level: op.Read},
+			Handle: func(_ context.Context, s *DevServer, in connectRevokeIn) (okOut, error) {
+				return okOut{OK: true}, s.connectService().Revoke(researchCreator(), pairing.AudienceResearch, "", in.ID)
+			},
+		}.Bind(s),
+	}
+}
+
+type connectTokensOut struct {
+	Tokens  []pairing.View `json:"tokens"`
+	MCPURL  string         `json:"mcp_url"`
+	Clients []string       `json:"clients"`
+}
+
+type connectRevokeIn struct {
+	ID string `json:"id" validate:"required"`
+}
+
+type okOut struct {
+	OK bool `json:"ok"`
+}
+
 func researchCreator() pairing.Creator {
 	return pairing.Creator{Name: "web-ui", Human: true, MaxLevel: pairing.LevelOperate}
-}
-
-func (s *DevServer) postConnectCode(c *fiber.Ctx) error {
-	if s.mcpURL == "" {
-		return fiber.NewError(fiber.StatusConflict, "MCP HTTP is not enabled; start the web server without --mcp=false")
-	}
-	var req pairing.CodeRequest
-	if json.Unmarshal(c.Body(), &req) != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid request")
-	}
-	level, client, ttl, err := req.Resolve()
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
-	}
-	store, err := s.connectStore()
-	if err != nil {
-		return err
-	}
-	name := pairing.EntryName(pairing.AudienceResearch, "")
-	label := req.Label
-	if label == "" {
-		label = pairing.ClientTitle(client) + " research"
-	}
-	code, err := store.NewCode(researchCreator(),
-		pairing.Spec{Label: label, Level: level, Audience: pairing.AudienceResearch, TTL: ttl},
-		pairing.Connection{ServerName: name, URL: s.mcpURL})
-	if err != nil {
-		return fiber.NewError(pairing.HTTPStatus(err), err.Error())
-	}
-	exchange := s.mcpURL
-	if u, perr := url.Parse(s.mcpURL); perr == nil {
-		exchange = u.Scheme + "://" + u.Host
-	}
-	tokenTTL, _ := store.Policy().TTL(level, ttl)
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(pairing.CodeResponse{Code: code.Value, ExpiresAt: code.ExpiresAt, TokenTTLSeconds: int64(tokenTTL.Seconds()),
-		Level: level.String(), Role: pairing.AudienceResearch, Client: client, ServerName: name, URL: s.mcpURL,
-		Prompt: pairing.BuildPrompt(pairing.PromptSpec{Lang: req.Lang, Role: pairing.AudienceResearch, ServerName: name,
-			URL: s.mcpURL, Code: code.Value, Client: client, Level: level, ExpiresAt: code.ExpiresAt, ExchangeBase: exchange})})
-}
-
-func (s *DevServer) getConnectTokens(c *fiber.Ctx) error {
-	store, err := s.connectStore()
-	if err != nil {
-		return err
-	}
-	views, err := store.List()
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
-	}
-	out := views[:0:0]
-	for _, v := range views {
-		if v.Audience == pairing.AudienceResearch {
-			out = append(out, v)
-		}
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"tokens": out, "mcp_url": s.mcpURL, "clients": pairing.Clients})
-}
-
-func (s *DevServer) postConnectRevoke(c *fiber.Ctx) error {
-	var req struct {
-		ID string `json:"id"`
-	}
-	if json.Unmarshal(c.Body(), &req) != nil || strings.TrimSpace(req.ID) == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "id is required")
-	}
-	store, err := s.connectStore()
-	if err != nil {
-		return err
-	}
-	if err := store.Revoke(researchCreator(), req.ID); err != nil {
-		return fiber.NewError(pairing.HTTPStatus(err), err.Error())
-	}
-	return c.JSON(fiber.Map{"ok": true})
 }

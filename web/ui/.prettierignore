@@ -6,3 +6,4 @@ yarn.lock
 # Generated
 project.inlang/cache
 src/lib/paraglide
+src/lib/api.gen.ts

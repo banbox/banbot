@@ -161,7 +161,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	cfg.LogSecurityWarnings()
 	app := fiber.New(fiber.Config{
 		AppName:      "banbot",
-		ErrorHandler: errHandler,
+		ErrorHandler: base.ErrHandler,
 		JSONEncoder:  utils.Marshal,
 	})
 
@@ -253,14 +253,4 @@ func RegisterBotAPI(router fiber.Router, deps biz.RuntimeDeps) {
 		c.Locals(delegatedAccessKey{}, true)
 		return c.Next()
 	}))
-}
-
-// errHandler answers a request the runtime's markets cannot serve (a venue without the capability, an operation
-// that needs one market on a runtime with several) as a client error; every other error as base.ErrHandler does.
-func errHandler(c *fiber.Ctx, err error) error {
-	var typed *errs.Error
-	if errors.As(err, &typed) && typed != nil && typed.Code == errs.CodeNotSupport {
-		err = fiber.NewError(fiber.StatusBadRequest, typed.Short())
-	}
-	return base.ErrHandler(c, err)
 }

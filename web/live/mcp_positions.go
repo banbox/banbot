@@ -2,7 +2,6 @@ package live
 
 import (
 	"context"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -35,8 +34,8 @@ type liveMCPDownloadRead struct {
 }
 
 func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
-	registerLiveREST(h, r, "get_exchange_positions", "Read the open positions held on the exchange account itself, which can differ from bot orders. Use it to reconcile exposure or find positions the bot did not open", h.getOrders,
-		func(args liveMCPPositionArgs) (url.Values, error) {
+	registerLiveRead(r, "get_exchange_positions", "Read the open positions held on the exchange account itself, which can differ from bot orders. Use it to reconcile exposure or find positions the bot did not open",
+		func(ctx context.Context, account string, args liveMCPPositionArgs, _ *mcp.Source) (any, error) {
 			if len(args.Symbols) > 1000 {
 				return nil, liveToolError("validation", "symbols", "too many symbols")
 			}
@@ -45,13 +44,11 @@ func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
 					return nil, err
 				}
 			}
-			query := url.Values{"source": {"position"}}
-			liveSetQuery(query, "symbols", args.Symbols)
-			return query, nil
+			return liveCore(h.ordersCore(ctx, account, botOrderArgs{Source: "position", Symbols: args.Symbols}))
 		})
-	registerLiveREST(h, r, "get_close_preview", "Preview what closing bot orders or an exchange position would do (symbol, side, quantity, estimated profit) without closing anything. Use it before asking the user to approve a close", h.getClosePreview,
-		func(args liveMCPClosePreviewArgs) (url.Values, error) {
-			query := url.Values{"source": {args.Source}}
+	registerLiveRead(r, "get_close_preview", "Preview what closing bot orders or an exchange position would do (symbol, side, quantity, estimated profit) without closing anything. Use it before asking the user to approve a close",
+		func(ctx context.Context, account string, args liveMCPClosePreviewArgs, _ *mcp.Source) (any, error) {
+			in := closePreviewArgs{Source: args.Source}
 			switch args.Source {
 			case "bot":
 				if args.OrderID != "all" {
@@ -59,7 +56,7 @@ func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
 						return nil, liveToolError("validation", "order_id", "expected a positive order ID or all")
 					}
 				}
-				query.Set("orderId", args.OrderID)
+				in.OrderID = args.OrderID
 			case "position":
 				if err := liveSymbolArg("symbol", args.Symbol, true); err != nil {
 					return nil, err
@@ -67,13 +64,11 @@ func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
 				if args.Side != "long" && args.Side != "short" || args.Amount <= 0 {
 					return nil, liveToolError("validation", "side", "expected side long or short and a positive amount")
 				}
-				query.Set("symbol", args.Symbol)
-				query.Set("side", args.Side)
-				query.Set("amount", strconv.FormatFloat(args.Amount, 'f', -1, 64))
+				in.Symbol, in.Side, in.Amount = args.Symbol, args.Side, args.Amount
 			default:
 				return nil, liveToolError("validation", "source", "expected bot or position")
 			}
-			return query, nil
+			return liveCore(h.closePreviewCore(ctx, account, in))
 		})
 	mcp.Register(r, "refresh_wallet", "Re-read the account wallet balances from the exchange and return them. Use it when get_balance looks stale; it does not trade", mcp.Operate,
 		func(ctx context.Context, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
@@ -81,7 +76,7 @@ func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			return h.callREST(ctx, identity.account, h.postRefreshWallet, mcp.FiberCall{Method: "POST"})
+			return liveCore(h.refreshWalletCore(ctx, identity.Account))
 		})
 	mcp.Register(r, "start_trade_download", "Ask the exchange to prepare a trade or income statement for a date range and return its download ID; poll get_trade_download. Use it for accounting exports; the same key never starts a second export", mcp.Operate,
 		func(ctx context.Context, args liveMCPDownloadStart, _ *mcp.Source) (any, error) {
@@ -93,16 +88,16 @@ func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
 				args.StartTime == "" || args.EndTime == "" || !trimmedLen(args.Timezone, 64) {
 				return nil, liveToolError("validation", "source", "provide a source, start_time and end_time")
 			}
-			return h.writeJournal().Do("start_trade_download:"+identity.account, args.Key, args, func() (any, error) {
-				return h.callREST(ctx, identity.account, h.postStartDownTrade, mcp.FiberCall{Method: "POST", Body: map[string]any{
-					"source": args.Source, "startTime": args.StartTime, "endTime": args.EndTime, "timezone": args.Timezone}})
+			return h.writeJournal().Do("start_trade_download:"+identity.Account, args.Key, args, func() (any, error) {
+				return liveCore(h.startDownTradeCore(ctx, identity.Account, downloadStartArgs{
+					Source: args.Source, StartTime: args.StartTime, EndTime: args.EndTime, Timezone: args.Timezone}))
 			})
 		})
-	registerLiveREST(h, r, "get_trade_download", "Read the state of a statement requested with start_trade_download, including its download link when ready", h.getDownTrade,
-		func(args liveMCPDownloadRead) (url.Values, error) {
+	registerLiveRead(r, "get_trade_download", "Read the state of a statement requested with start_trade_download, including its download link when ready",
+		func(ctx context.Context, account string, args liveMCPDownloadRead, _ *mcp.Source) (any, error) {
 			if !liveSymbolTxt.MatchString(args.ID) || !liveSymbolTxt.MatchString(args.Source) {
 				return nil, liveToolError("validation", "id", "expected the ID and source of a started download")
 			}
-			return url.Values{"id": {args.ID}, "source": {args.Source}}, nil
+			return liveCore(h.downTradeCore(ctx, account, downloadReadArgs{ID: args.ID, Source: args.Source}))
 		})
 }

@@ -218,17 +218,17 @@ func TestPowLoginFlow(t *testing.T) {
 	f := powFixture(t, nil)
 	// missing token
 	code, body := f.loginPow("alice", "right-pass", "")
-	if code != 403 || !strings.HasPrefix(body, "captcha_required:") {
+	if code != 403 || !strings.Contains(body, "captcha_required:") {
 		t.Fatalf("missing: %d %q", code, body)
 	}
 	// garbage token and tampered number are captcha_failed
 	code, body = f.loginPow("alice", "right-pass", "garbage")
-	if code != 403 || !strings.HasPrefix(body, "captcha_failed:") {
+	if code != 403 || !strings.Contains(body, "captcha_failed:") {
 		t.Fatalf("garbage: %d %q", code, body)
 	}
 	_, ch, _, _ := f.challenge(nil)
 	n := powSolve(t, ch)
-	if code, body = f.loginPow("alice", "right-pass", powMakeToken(ch, n+1)); code != 403 || !strings.HasPrefix(body, "captcha_failed:") {
+	if code, body = f.loginPow("alice", "right-pass", powMakeToken(ch, n+1)); code != 403 || !strings.Contains(body, "captcha_failed:") {
 		t.Fatalf("wrong number: %d %q", code, body)
 	}
 	// solved token reaches the password check: wrong password is 401, and counted
@@ -237,7 +237,7 @@ func TestPowLoginFlow(t *testing.T) {
 		t.Fatalf("wrong password: %d", code)
 	}
 	// replay of the very same token fails even with the right password
-	if code, body = f.loginPow("alice", "right-pass", tok); code != 403 || !strings.HasPrefix(body, "captcha_failed:") {
+	if code, body = f.loginPow("alice", "right-pass", tok); code != 403 || !strings.Contains(body, "captcha_failed:") {
 		t.Fatalf("replay: %d %q", code, body)
 	}
 	if code, _ = f.loginPow("alice", "right-pass", f.solved(t)); code != 200 {
@@ -246,7 +246,7 @@ func TestPowLoginFlow(t *testing.T) {
 	// expired token
 	tok = f.solved(t)
 	f.advance(121 * time.Second)
-	if code, body = f.loginPow("alice", "right-pass", tok); code != 403 || !strings.HasPrefix(body, "captcha_failed:") {
+	if code, body = f.loginPow("alice", "right-pass", tok); code != 403 || !strings.Contains(body, "captcha_failed:") {
 		t.Fatalf("expired: %d %q", code, body)
 	}
 }

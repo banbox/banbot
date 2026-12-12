@@ -19,19 +19,31 @@ type preflightArgs struct {
 	Paths   []string          `json:"paths,omitempty"`
 }
 
-func strategyCatalog() map[string]any {
+// strategyCatalogData lists the strategy definitions and backtest modes this build offers.
+type strategyCatalogData struct {
+	Version             int                         `json:"version"`
+	Engines             []string                    `json:"engines"`
+	Definitions         []string                    `json:"definitions"`
+	PortfolioBuilders   []string                    `json:"portfolio_builders"`
+	FactorStrategies    []runner.DefinitionMetadata `json:"factor_strategies"`
+	BacktestModes       []runner.Mode               `json:"backtest_modes"`
+	MixedMode           runner.Mode                 `json:"mixed_mode"`
+	ResearchTasks       bool                        `json:"research_tasks"`
+	LiveBindingRequired bool                        `json:"live_binding_required"`
+}
+
+func strategyCatalog() strategyCatalogData {
 	definitions, portfolios := runner.DefinitionCatalog()
 	factors := make([]runner.DefinitionMetadata, 0, len(definitions))
 	for _, name := range definitions {
 		metadata, _ := runner.DescribeDefinition(name)
 		factors = append(factors, metadata)
 	}
-	return map[string]any{
-		"version": 1, "engines": []string{config.EngineTimeSeries, config.EngineFactor},
-		"definitions": definitions, "portfolio_builders": portfolios,
-		"factor_strategies": factors,
-		"backtest_modes":    []runner.Mode{runner.Weights, runner.Events}, "mixed_mode": runner.Events,
-		"research_tasks": false, "live_binding_required": true,
+	return strategyCatalogData{
+		Version: 1, Engines: []string{config.EngineTimeSeries, config.EngineFactor},
+		Definitions: definitions, PortfolioBuilders: portfolios, FactorStrategies: factors,
+		BacktestModes: []runner.Mode{runner.Weights, runner.Events}, MixedMode: runner.Events,
+		ResearchTasks: false, LiveBindingRequired: true,
 	}
 }
 

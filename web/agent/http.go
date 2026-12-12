@@ -199,3 +199,30 @@ func decode(c *fiber.Ctx, into any, limit int) error {
 	}
 	return nil
 }
+
+// Routes describes how a server mounts the agent routes: the dev and live servers differ only in
+// how a request resolves its Access and which guards protect the settings and model-test routes.
+type Routes struct {
+	// With resolves (and authorizes) the Access of a request and runs the handler with it.
+	With func(handler func(*fiber.Ctx, Access) error) fiber.Handler
+	// Endpoint describes the MCP endpoint the settings page reports for an Access.
+	Endpoint func(Access) MCPSettings
+	// Guard runs ahead of the settings and model-test routes.
+	Guard []fiber.Handler
+	// WrapModel optionally wraps the model-test handler (account authorization).
+	WrapModel func(fiber.Handler) fiber.Handler
+}
+
+// Mount registers the status, chat, ui_result, settings and model_test routes.
+func (s *Server) Mount(api fiber.Router, r Routes) {
+	api.Get("/agent/status", r.With(s.Status))
+	api.Post("/agent/chat", r.With(s.Chat))
+	api.Post("/agent/ui_result", r.With(s.UIResult))
+	settings := r.With(func(c *fiber.Ctx, access Access) error { return s.Settings(c, access, r.Endpoint(access)) })
+	model := fiber.Handler(s.ModelTest)
+	if r.WrapModel != nil {
+		model = r.WrapModel(model)
+	}
+	api.Get("/agent/settings", append(append([]fiber.Handler(nil), r.Guard...), settings)...)
+	api.Post("/agent/model_test", append(append([]fiber.Handler(nil), r.Guard...), model)...)
+}

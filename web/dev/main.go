@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -13,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 
@@ -24,6 +22,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 	"github.com/spf13/cobra"
 )
@@ -153,7 +152,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 
 	app := newDevHTTPApp(ag.Password)
 	if !server.setupOnly {
-		base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data)
+		base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
 		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
 		hub := base.NewWsHub(server.Data)
 		defer func() { hub.Close(); hub.Join() }()
@@ -229,7 +228,6 @@ func newDevHTTPApp(password string) *fiber.App {
 	} else {
 		app.Use(webLoopbackOnly)
 	}
-	app.Get("/api/dev/openapi.json", devOpenAPI(password != ""))
 	return app
 }
 
@@ -279,7 +277,7 @@ func webBasicAuth(password string) fiber.Handler {
 }
 
 func newWebApp() *fiber.App {
-	app := fiber.New(fiber.Config{AppName: "banbot", ErrorHandler: errHandler, JSONEncoder: utils2.Marshal})
+	app := fiber.New(fiber.Config{AppName: "banbot", ErrorHandler: base.ErrHandler, JSONEncoder: utils2.Marshal})
 	app.Use(recover.New())
 	return app
 }
@@ -306,14 +304,4 @@ func listenWithContext(ctx context.Context, app *fiber.App, address string) erro
 		}
 	}()
 	return app.Listen(address)
-}
-
-// errHandler answers a request the runtime's markets cannot serve (a venue without the capability, an operation
-// that needs one market on a runtime with several) as a client error; every other error as base.ErrHandler does.
-func errHandler(c *fiber.Ctx, err error) error {
-	var typed *errs.Error
-	if errors.As(err, &typed) && typed != nil && typed.Code == errs.CodeNotSupport {
-		err = fiber.NewError(fiber.StatusBadRequest, typed.Short())
-	}
-	return base.ErrHandler(c, err)
 }

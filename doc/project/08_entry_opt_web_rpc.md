@@ -94,7 +94,10 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `main.go` | 对外入口：`RunDev`、`NewCommand`、`NewDevCommandWithFactory`、`StartApiWithRuntimeDeps(lifecycle, deps)`（实盘 API 只能由 `biz.RuntimeDeps` 启动）。 |
 | `base/api_com.go`、`base/api_ws.go`、`base/websocket.go`、`base/ws_hub.go`、`base/biz_com.go` | 参数校验 `VerifyArg`、错误处理、WebSocket 客户端与 Hub（订阅、广播）。每个客户端有容量 64 的帧队列和独立写协程，`Publish` 只序列化一次、对订阅者非阻塞入队：队满丢弃该客户端最旧的帧（其余客户端不受影响），队列持续溢出超过 10 秒或单次写超过 5 秒的客户端被断开。`NewWsHub(deps)` 绑定一个 `data.RuntimeDeps`，路由经 `RegApiWebsocketWithHub`、`RegApiKlineWithRuntimeDeps`、`RegApiSeriesWithRuntimeDeps` 注册，品种目录与数据源取自 `deps`。 |
-| `base/api_kline.go`、`base/api_csv.go`、`base/indicators.go` | K 线/序列查询（`getSeries`、`getHist`）、CSV 上传/列表/取数、指标计算（`DrawInd`、`AdvInd`）。 |
+| `base/ops_kline.go`、`base/ops_palette.go`、`base/api_kline.go`、`base/api_csv.go`、`base/indicators.go` | K 线与序列读取是 `op.Operation`：`kline_hist`、`list_kline_symbols`、`list_data_sources`、`get_series`（`KlineSeriesOps`/`KlineOps`）、`get_indicator_catalog`、`calc_indicator`（`IndicatorOps`），MCP 工具 `get_kline` 是同一读取加 1500 根上限（`KlineToolOp`，仅 MCP）；命令面板 `PaletteOp` 由开发端与实盘共用。`RegApiKlineWithRuntimeDeps`/`RegApiSeriesWithRuntimeDeps` 用 `op.Fiber` 挂载这些操作。另含 CSV 上传/列表/取数、指标计算（`DrawInd`、`AdvInd`）。 |
+| `op/` | Web 操作层，见下「Web Operation 层」。 |
+| `connect/` | 开发端与实盘共用的配对/API Key 服务 `Service`（懒开令牌库、`Code`/`Tokens`/`Revoke`/`Redeem`，错误统一为 `mcp.ToolError`）。 |
+| `opgen/` | `go generate ./web/opgen` 生成 `web/ui/src/lib/api.gen.ts`；`TestGeneratedTypesAreCurrent` 在文件过期时失败。 |
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按市场标签解析 `data.RuntimeDeps` 的 `dataFor`（经 `Markets.Pick`：不带标签时运行时须只有一个市场，否则返回列出标签与“the market parameter”的 `CodeNotSupport` 类型错误；未知标签 `CodeParamInvalid`）与按 sid 解析的 `dataForSID`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
 | `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
@@ -105,7 +108,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `live/main.go` | `apiServer` 生命周期、`startAPIServer`（CORS、路由分组、静态资源、监听）。 |
 | `live/auth.go` | 公开接口（`/login`、`/auth_options`、`/captcha_challenge`、`/ping`、`/strat_call`）、JWT 签发与中间件、策略回调鉴权。`login_guard.go` 限流锁定与客户端 IP，`turnstile.go` Turnstile 校验与 `auth_options`，`pow_captcha.go` 内置 PoW 验证码；`web/credential` 凭据生成工具。 |
 | `live/biz.go` | `/api/bot` 业务接口（余额、订单、统计、收益、平仓、延迟开仓、配置、日志、下载交易记录）。`wrapAccount` 做账户角色校验，默认拒绝：请求未携带账户授权（`accounts` 本地值缺失，即未经鉴权中间件）返回 403；仅经 `RegisterBotAPI` 挂载的路由视为鉴权委托给调用方而放行。 |
-| `live/series_api.go` | 实盘时序查询路由（复用 `base`）。 |
+| `live/ops_read.go` | 实盘 `/api/bot` 的操作（`get_bot_version`、`get_risk_summary`、命令面板、脚本只读、`get_agent_order`）、`apiMounts` 与 OpenAPI 文档构建；`requestPrincipal`/`accountPrincipal` 把请求解析为 `op.Principal`。 |
 | `ui/run.go` | `ServeStaticAt`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致，不一致则从 GitHub/Gitee 下载 `dist.zip` 并解压。 |
 
 #### 2.3.1 开发 API 路由（`web/dev/api_dev.go` `RegAPI`）
@@ -385,13 +388,13 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
    - 客户端 IP：默认 `c.IP()` 即直连地址。`api_server.trusted_proxy_header` 配置后（如 `CF-Connecting-IP`、`X-Forwarded-For`）才读取该头，多值取最右一项（可信代理追加的值），不是合法 IP 时回退直连地址。该头只能在服务确由可信代理转发、且代理会覆盖或追加该头时开启，直接暴露公网时开启会让客户端伪造 IP 绕过限流和 `allow_ips`。限流、`allow_ips`、日志、JWT 中间件使用同一个客户端 IP。
    - Cloudflare Turnstile：`api_server.turnstile.{enable,site_key,secret_key,secret_env}`，密钥优先取环境变量 `secret_env`，其次 `secret_key`；启用时缺 `site_key` 或密钥，启动和配置加载均报错，不静默放行。`GET /api/auth_options`（公开，`Cache-Control: no-store`）返回 `{"captcha":"none|pow|turnstile","turnstile":{"enabled":bool,"site_key":string},"pow":{"enabled":bool,"max_number":int}}`，未启用时 `site_key` 为空串、`pow.max_number` 为 0。`login` 与 `auth_options` 的启用方案判定相同（`captchaMode`）。启用后 `POST /api/login` 体可带 `turnstile_token`，先于密码比对向 `https://challenges.cloudflare.com/turnstile/v0/siteverify` 以表单（`secret`、`response`、`remoteip`）校验，单次 5 秒超时，网络错误或 5xx 最多尝试 2 次，仍无结论则拒绝登录。验证码失败不计入密码失败次数。
    - 内置 PoW 验证码（`web/live/pow_captcha.go`，配置 `api_server.pow_captcha.{enable,max_number,ttl_seconds,challenge_per_minute}`，默认 300000/120/30，范围 [1000,5000000]/[30,600]；与 `turnstile` 同时启用时 `Validate` 报错）：ALTCHA v1 风格的固定协议，不引入第三方库。`GET /api/captcha_challenge`（公开，`no-store`，未启用 404）无状态颁发 `{"algorithm":"SHA-256","challenge":hex(sha256(salt+number)),"maxnumber":N,"salt":"<32hex>?expires=<unix>&","signature":hex(hmac-sha256(secretKey,challenge))}`，`number` 随机取自 `[0,N]` 且不返回；`secretKey = HMAC-SHA256(jwt_secret_key, "banbot-pow-captcha")`。颁发按 IP 每分钟限 `challenge_per_minute`（固定窗口，最多 10000 个 IP 窗口，满时先清过期再随机淘汰），超限 429+`Retry-After`，成功颁发计入登录全局限速；IP 取法同 `clientIP`。登录体 `pow_token` = 标准 base64(JSON `{algorithm,challenge,number,salt,signature}`)，≤2048 字节；在密码比对前校验：算法 `SHA-256`、HMAC 常量时间比较、`expires` 存在且未过期、`sha256(salt+number)` 常量时间等于 `challenge`、`number∈[0,5000000]`，最后用进程内防重放集合保证同一 `signature` 只能用一次（上限 20000，TTL 为 `expires`+5 秒；满时先清过期项，再淘汰最旧项，内存有界）。未带 `pow_token` 403 `captcha_required: pow_token is required`；校验失败 403 `captcha_failed: captcha verification failed`；失败不计入密码失败次数，但计入全局限速。自适应加难：`loginGuard.ipPenalty` 取该 IP 在 `window_seconds` 内的 `n = min(3, 锁定级别 + 失败数 // ceil(max_failures/2))`，颁发时 `maxnumber × 2^n`（最多 8 倍、不超过 5000000）。PoW 只抬高每次猜密码的算力成本，不证明是人，须与锁定、强密钥和 HTTPS 一起使用；`postStratCall` 不涉及验证码。
-   - 错误响应沿用 `base.ErrHandler`，为 `text/plain` 正文（不是 JSON）：无 token 403 `captcha_required: captcha token is required`；校验失败 403 `captcha_failed: captcha verification failed`；Cloudflare 不可达、响应异常或服务端密钥无效 503 `captcha_unavailable: ...`；锁定或全局限速 429 `too many attempts, retry after N seconds`；用户名或密码错误 401 `invalid username or password`。前端按正文是否包含 `captcha_required` / `captcha_failed` / `captcha_unavailable` 识别。登录与 `auth_options` 响应带 `Cache-Control: no-store`。日志记录 IP 与用户名（不含密码和验证码 token）：失败、锁定、验证码失败为 warn，成功为 info，含 `ip=` 字段便于 fail2ban。
+   - 错误响应沿用 `base.ErrHandler`，正文为统一 JSON 错误信封 `{"error":{"code","field","message"}}`（见「Web Operation 层」）：无 token 403，`message` 为 `captcha_required: captcha token is required`；校验失败 403 `captcha_failed: captcha verification failed`；Cloudflare 不可达、响应异常或服务端密钥无效 503 `captcha_unavailable: ...`；锁定或全局限速 429 `too many attempts, retry after N seconds`；用户名或密码错误 401 `invalid username or password`。前端读取信封的 `message`，按其是否包含 `captcha_required` / `captcha_failed` / `captcha_unavailable` 识别。登录与 `auth_options` 响应带 `Cache-Control: no-store`。日志记录 IP 与用户名（不含密码和验证码 token）：失败、锁定、验证码失败为 warn，成功为 info，含 `ip=` 字段便于 fail2ban。
    - 凭据强度：`jwt_secret_key` 为空时 `api_server.enable: true` 仍拒绝启动（既有行为）；短于 32 字符时仅警告并建议用 `openssl rand -base64 48` 生成，不拒绝以免破坏已有部署。明文 `pwd` 启动时按用户警告。JWT 中间件仅接受 HS256/HS384/HS512，拒绝 `none`，校验 `exp`。可复用的凭据生成见包 `web/credential`：`GenerateAccessKey()`（`bbk_` + 256 位 base64url）、`HashPassword(plain)`（bcrypt cost 12，拒绝空串和超过 72 字节）、`GenerateJWTSecret()`（384 位 base64url）。
 3. execution 机器人（时序、因子、混合）在恰有一个账户时启动本 API（`accountDashboardConfig`）。账户接口要求 `X-Account`，`wrapAccount` 从当前用户配置的 `acc_roles` 检查账户归属。
 4. `enforce_legacy_write_roles` 缺省为 `false`，旧写路由继续按账户归属授权。设为 `true` 后，`exit_order`、`close_exg_pos`、`delay_entry` 和会更新跟踪止损的 `calc_profits` 要求 `trade` 或 `admin`，`refresh_wallet` 和 `start_down_trade` 要求 `operate` 或 `admin`。角色值忽略大小写。其它角色仍可读取其账户数据。
    受管模拟盘启用此设置。`/api/strat_call` 在该设置下只向回调及后续订单处理传递具有 `trade` 或 `admin` 权限的账户。只读仪表盘凭据调用该接口时返回 403。
 5. `/api/bot/performance` 接收 Unix 毫秒的 `start` 和 `stop`，兼容旧版的 Unix 秒参数。日、周、月分组使用查询的 `timezone`，缺省跟随服务端设置。周从当地日期的周一开始。订单分组统计和下载交易记录接口将无偏移的起止时间按请求的 `timezone` 或服务端展示时区解析为 Unix 毫秒。
-6. `GET /api/bot/equity_curve`（账户鉴权，只读，与 `/performance` 同权限）读取实盘权益曲线，数据由 `equity_snapshot` 表提供（记录机制见 [05](05_biz_orders_live.md)「实盘权益曲线」）。参数 `kind=bot|exchange`（缺省 `bot`，其他值返回 400）、`start`/`stop`（毫秒，0 不限）、`max_points`（缺省 600，上限 2000）。响应 `{kind, currency, interval_ms:300000, available:{bot, exchange}, base?, points}`：`bot` 的点为 `{t, v, pnl, open}`，`v = base + pnl`，并返回 `base`；`exchange` 的点只有 `{t, v}`（账户权益），无 `base`。`available.bot` 为任务存在，`available.exchange` 为真实环境；不可用时仍返回 200 且 `points` 为空。查询时在末尾追加一个不入库的「现在」点（落在 `start`/`stop` 内且晚于最后一条记录），因此刚启动、尚无记录时 bot 序列也有一个点；没有历史且账户权益不可读时 base 退化为 0。点数超过 `max_points` 时按等间隔下采样，保留首尾点和全局极值及其相邻点。Hub 网关的只读工具集（MCP `get_*`/`list_*`）不含该接口，OpenAPI 构件 `/api/bot/openapi.json` 也只登记 `version` 与 `risk_summary`，与 `/performance` 一致，均未登记。
+6. `GET /api/bot/equity_curve`（账户鉴权，只读，与 `/performance` 同权限）读取实盘权益曲线，数据由 `equity_snapshot` 表提供（记录机制见 [05](05_biz_orders_live.md)「实盘权益曲线」）。参数 `kind=bot|exchange`（缺省 `bot`，其他值返回 400）、`start`/`stop`（毫秒，0 不限）、`max_points`（缺省 600，上限 2000）。响应 `{kind, currency, interval_ms:300000, available:{bot, exchange}, base?, points}`：`bot` 的点为 `{t, v, pnl, open}`，`v = base + pnl`，并返回 `base`；`exchange` 的点只有 `{t, v}`（账户权益），无 `base`。`available.bot` 为任务存在，`available.exchange` 为真实环境；不可用时仍返回 200 且 `points` 为空。查询时在末尾追加一个不入库的「现在」点（落在 `start`/`stop` 内且晚于最后一条记录），因此刚启动、尚无记录时 bot 序列也有一个点；没有历史且账户权益不可读时 base 退化为 0。点数超过 `max_points` 时按等间隔下采样，保留首尾点和全局极值及其相邻点。Hub 网关的只读工具集（MCP `get_*`/`list_*`）不含该接口，`/api/bot/openapi.json` 只描述已迁移为操作的路由（见「Web Operation 层」），`equity_curve` 尚不在其中。
 
 #### 仪表盘状态与刷新
 
@@ -440,14 +443,27 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 
-#### 只读 OpenAPI
+#### Web Operation 层与 OpenAPI
 
-| 获取文档 | 鉴权 | 发布的 GET 操作 |
+`web/op` 是 Web 接口的单一事实源。一个 `op.Operation[D, In, Out]{Meta, Handle(ctx, deps, In) (Out, error)}` 经 `Bind(deps)` 得到 `op.Op`，再投影到各入口：
+
+- **元数据 `op.Meta`**：`Name`（MCP 工具名与 OpenAPI `operationId`）、`Summary`、`Method`/`Path`（REST 绑定，缺省 GET，`Path` 为空即仅 MCP）、`Level`（`Read`/`Operate`/`Trade`，研究端为 `Read`/`Run`/`Edit`，顺序相同）、`Idempotent`、`Exposure`（`ExposeLocal`/`ExposeRemote`/`ExposeGateway`，缺省本地+远程 MCP）、`Paging{Max, Default}`、`MaxBytes`（MCP 结果上限，缺省 512KB）、`NoStore`（响应带 `Cache-Control: no-store`）。
+- **输入结构体 tag**：`json`（MCP 参数与请求体字段名）、`query`（GET 查询名，可与 `json` 不同，如 `from` 对 `from_ms`）、`validate`（go-playground，另有自定义 `tf` 时间周期与 `symbol` 品种；`required`/`min`/`max`/`gte`/`lte`/`oneof` 同时写入 JSON Schema）、`jsonschema`（说明文字）。交叉字段规则实现 `Validate() error`。`Paging` 要求输入有 `limit` 整型字段，超过 `Max` 返回 `invalid_argument`（字段 `limit`），为 0 时取 `Default`。
+- **适配器**：`op.Fiber(router, FiberOptions{Principal, Before}, ops...)` 解码（GET/DELETE 读查询，其余严格解码 JSON 请求体，未知字段 400）、校验、检查 `Principal.Level >= Meta.Level`、调用处理函数并编码；错误由适配器自己写成统一信封，嵌入到别的 Fiber 应用也一致。`op.MCP(registry, ops...)` 以同一输入 schema 注册工具，参数走同一解码与校验路径，同一输入两个入口得到相同的 `code`/`field`/`message`；MCP 结果超过 `MaxBytes` 返回 `invalid_argument`。`op.WithAccount(ops...)` 要求主体带账户。`op.OpenAPI(DocInfo, mounts...)` 由同一批 schema 生成 OpenAPI 3.1（JSON Schema 2020-12，`$defs` 提升为 `components.schemas`，每个操作带 `x-level`、`x-idempotent`、`x-exposure`，错误引用共享 `Error` schema；`Mount.Headers` 声明如 `X-Account` 的请求头）。
+- **主体 `op.Principal{User, Actor, Account, Level, Roles, Verified, IP, Origin}`**：REST 由 `FiberOptions.Principal` 解析（实盘 `requestPrincipal` 不校验账户，`accountPrincipal` 复用 `withStatusAccount` 校验 `X-Account`），MCP 由传输层写入请求上下文（键 `op.PrincipalKey`），实盘的 `mcpIdentity(ctx)` 读取同一类型。`Principal.Can(account, level)` 判断等级与账户范围。
+- **统一错误模型**：`mcp.ToolError`（别名 `op.APIError`）是各入口共用的错误：`Code`（`invalid_argument`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`in_progress`、`rate_limited`、`unavailable`、`internal`）、`Field`、`Reason`（HTTP 中为 `message`）、可选 `Status`。`mcp.StatusOfCode` 是 Code 到 HTTP 状态的唯一表，`mcp.CodeOfErrs` 是 `errs.Code` 到 Code 的唯一表（`CodeParamInvalid`/`CodeParamRequired`/`CodeNotSupport`/`ErrBadConfig`/`Invalid*` 为 `invalid_argument`，`CodeDataNotFound`/`CodeOrderNotFound` 为 `not_found`，`CodeRateLimit` 为 `rate_limited`，其余默认 `internal`），`mcp.CodeOfStatus` 处理 `*fiber.Error`。`base.ErrHandler`（开发端与实盘共用，原各自的 `errHandler` 已删除）输出 `{"error":{"code","field","message"}}`，`RetryAfterMS` 非零时设置 `Retry-After`；MCP 回复仍用 `{error:{code,stage,field,reason,retryable,retry_after_ms}}`，内部错误的细节只在 HTTP 保留。
+- **网关暴露**：`mcp.Registry` 保存每个工具的 `Exposure`；机器人的网关读/写白名单由注册表判定（`Registry.IsExposed(name, ExposeGateway|ExposeGatewayWrite)`），`gateway.AccountReads()`/`WriteActions()` 只在 `liveMCPRegistry` 末尾给已注册工具打标，未注册的读工具会 panic，缺失的写工具（如未启用脚本预授权）被跳过。`get_risk_summary` 是自己声明 `ExposeGateway` 的操作。
+- **TypeScript**：`go generate ./web/opgen` 由 `dev.OpMounts()` 与 `live.OpMounts()` 生成 `web/ui/src/lib/api.gen.ts`（每个 REST 操作的 `<Dev|Live><Name>Input/Output` 类型、`devOperations`/`liveOperations` 表）。REST 输入字段使用 query 名（GET）或 JSON 名（其他）。修改操作后必须重新生成，`opgen` 的测试对比已提交文件。
+
+已迁移为操作的路由：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}` 与公开的 `/api/connect/exchange`。其余路由仍为手写 Fiber 处理器，逐步迁移。
+
+| 获取文档 | 鉴权 | 内容 |
 | --- | --- | --- |
-| `/api/dev/openapi.json` | 继承开发 WebUI 的 Basic Auth。启用 `--password` 时用户名为 `banbot`。未配置密码时限本机回环监听。 | `/api/dev/strategy_catalog`、`/api/dev/series_ranges` |
-| `/api/bot/openapi.json` | `X-Authorization: Bearer <JWT>`、用户 IP 规则和 `X-Account`。账户须在用户角色内，并符合当前机器人账户绑定。 | `/api/bot/version`、`/api/bot/risk_summary`。风险摘要同样校验 `X-Account`，版本只校验 JWT 和 IP。 |
+| `/api/dev/openapi.json` | 继承开发 WebUI 的 Basic Auth。启用 `--password` 时用户名为 `banbot`。未配置密码时限本机回环监听。 | `/api/dev/*` 与 `/api/kline/*` 的全部已迁移操作 |
+| `/api/bot/openapi.json` | `X-Authorization: Bearer <JWT>`、用户 IP 规则和 `X-Account`。账户须在用户角色内，并符合当前机器人账户绑定。 | `/api/bot/*`、`/api/bot/kline/*`、`/api/kline/*` 与 `/api/connect/exchange` 的全部已迁移操作；账户相关操作声明必填的 `X-Account` 请求头，`version` 只校验 JWT 和 IP |
 
-文档格式为 OpenAPI 3.0.3，`info.version` 从 `1.0.0` 起独立于 BanBot 发行版本。破坏性改动递增主版本，兼容增加递增次版本，描述修正递增补丁版本。路由与 schema 测试核对显式 GET 清单、请求参数、实际响应及鉴权。发布清单只包含已实现的只读操作。
+文档为 OpenAPI 3.1.0，`info.version` 与 BanBot 发行版本独立（当前 `2.0.0`）。文档在服务启动时由已挂载的操作生成，路由与文档不会漂移；测试核对每个带路径的操作都在文档中、文档中的路由都已挂载，并用输出 schema 校验真实响应。
+
 - `GET /api/bot/palette?q=` 校验 JWT、`X-Account` 和节点账户边界，从该账户的主策略任务快照查找策略任务及其标的，并返回该账户的入口。单次最多 24 条。响应带 `Cache-Control: no-store`，同时返回日志、配置、流水和工具的页面能力标记。模拟实盘与需要 Hub 私有凭据的节点隐藏流水及工具入口。
 
 ### 4.8 通知
@@ -543,7 +559,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 #### Web UI 覆盖工具
 
-两端的工具描述统一以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。这些工具复用 REST 背后的同一处理函数或服务函数：`web/mcp/fiberbridge.go` 的 `CallFiber` 在私有 Fiber 应用中执行路由处理器（不经路由中间件，鉴权由 MCP 传输层和各工具负责），响应上限 512KB，实盘端 `callREST` 经 `FiberCall.Locals` 把 MCP 层已授权的账户授予处理器自己的 `wrapAccount` 检查，非 2xx 映射为 `ToolError`（400 `invalid_argument`、401/403 `forbidden`、404 `not_found`、409 `conflict`、429 `rate_limited`，其余 `unavailable`，原因取首行并截断到 240 字符）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。
+两端的工具描述统一以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。这些工具与 REST 路由共用同一核心：已迁移的读工具直接是 `op.Operation`（`op.MCP` 注册，见「Web Operation 层」），其余工具调用从 REST 处理器抽出的核心函数（`xxxCore(ctx, …)`），REST 路由是其薄包装。核心返回的错误按统一错误表映射（`ToolError` 原样保留，`errs.Error` 按 `CodeOfErrs`，实盘读核心中无分类的内部错误报告为 `unavailable`）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。
 
 研究端（`web/dev/mcp_{kline,data_maint,bt_manage,setup,deploy,factor}.go`，在 `mcp_coverage.go` 汇总注册）：
 
@@ -708,11 +724,11 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 若影响 `run.json` 或报告结构，同步检查 `web/dev/common.go` 的结果收集与前端读取。
 
 ### 7.5 新增开发 Web API
-- 在 `DevServer.RegAPI`（`api_dev.go`）登记路由。
+- 新接口优先写成 `op.Operation`（入参结构体用 `json`/`query`/`validate` tag），加入 `DevServer.readOps()`/`apiMounts()`，`RegAPI` 用 `op.Fiber` 挂载；需要 MCP 工具时用 `op.MCP` 注册同一个操作。随后运行 `go generate ./web/opgen`。非 JSON 输入输出的特殊路由才在 `RegAPI`（`api_dev.go`）直接登记 Fiber 处理器。
 - 处理用户路径时必须做包含校验：参考 `common.go` 中的 `pathWithin`与 `filepath.IsLocal`。`parsePath`/`handleFileOp` 等文件操作入口必须经过该校验，禁止路径穿越与符号链接逃逸。
 
 ### 7.6 新增实盘 API
-- 账户维度接口放在 `regApiBiz` 下并使用 `wrapAccount`；公开接口只放 `regApiPub`（`auth.go`）。只读历史曲线类接口（如 `equity_curve`）用 `orderReadConn` 读订单库，不占用写连接。
+- 账户维度接口优先写成 `op.Operation`，加入 `botAccountOps()`/`apiMounts()` 并用 `accountPrincipal` 解析账户，运行 `go generate ./web/opgen`；手写接口放在 `regApiBiz` 下并使用 `wrapAccount`；公开接口只放 `regApiPub`（`auth.go`）。只读历史曲线类接口（如 `equity_curve`）用 `orderReadConn` 读订单库，不占用写连接。
 - `/api/kline` 与 `/api/ws` 仅放共用图表接口，两组可由实盘兼容配置公开。账户动作使用 `/api/bot` 及对应角色校验。
 
 #### 实盘 MCP

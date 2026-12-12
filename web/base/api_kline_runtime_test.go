@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/web/op"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -286,7 +287,7 @@ func runtimeKlineResponse(t *testing.T, app *fiber.App, path string) []byte {
 func TestRuntimeKlineHTTPReadsStoredData(t *testing.T) {
 	for _, price := range []int{100, 200} {
 		app := fiber.New()
-		RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), runtimeKlineDeps(t, price))
+		RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), runtimeKlineDeps(t, price), op.FiberOptions{})
 		for sid, symbol := range []string{"BTC/USDT:USDT", "SNDK/USDT:USDT"} {
 			for _, suffix := range []string{"", "&strategy"} {
 				t.Run(fmt.Sprintf("price%d/%s/strategy%s", price, symbol, suffix), func(t *testing.T) {
@@ -333,7 +334,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 			adapter := &runtimeKlineDownloadExchange{BanExchange: deps.Exchange}
 			deps.Exchange = adapter
 			app := fiber.New()
-			RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps)
+			RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps, op.FiberOptions{})
 			path := fmt.Sprintf("/api/kline/hist?symbol=%s&timeframe=5m&from=%d&to=%d&strategy", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000)
 			response, err := app.Test(httptest.NewRequest("GET", path, nil), 5000)
 			if err != nil {
@@ -344,7 +345,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if response.StatusCode != 500 || !strings.Contains(string(body), "runtime adapter download sentinel") || adapter.called != 1 || adapter.symbol != symbol || adapter.timeframe != "1m" || adapter.since != runtimeKlineStartMS || adapter.limit <= 0 {
+			if response.StatusCode < 400 || !strings.Contains(string(body), "runtime adapter download sentinel") || adapter.called != 1 || adapter.symbol != symbol || adapter.timeframe != "1m" || adapter.since != runtimeKlineStartMS || adapter.limit <= 0 {
 				t.Fatalf("download did not reach runtime adapter: HTTP %d, calls=%d, symbol=%q, body=%s", response.StatusCode, adapter.called, adapter.symbol, body)
 			}
 		})

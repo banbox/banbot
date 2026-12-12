@@ -2,9 +2,7 @@ package live
 
 import (
 	"context"
-	"net/url"
 	"slices"
-	"strconv"
 
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -57,12 +55,16 @@ func (h *apiHandlers) registerMCPEquity(r *mcp.Registry) {
 			}
 			return h.readEquityCurve(ctx, account, equityCurveArgs{Kind: kind, Start: args.StartMS, Stop: args.EndMS, MaxPoints: maxPoints})
 		})
-	registerLiveREST(h, r, "get_today_stats", "Read today's counts and profit of open and closed bot orders. Use it for a quick daily summary", h.getTodayNum,
-		func(liveMCPEmpty) (url.Values, error) { return nil, nil })
-	registerLiveREST(h, r, "get_statistics", "Read whole-history bot statistics: profit, win rate, profit factor, drawdown and best pair. Use it for an overall performance review", h.getStatistics,
-		func(liveMCPEmpty) (url.Values, error) { return nil, nil })
-	registerLiveREST(h, r, "get_group_stats", "Read closed-order profit grouped by symbol, strategy or entry/exit tag, with optional filters. Use it to find which group earns or loses", h.getGroupSta,
-		func(args liveMCPGroupArgs) (url.Values, error) {
+	registerLiveRead(r, "get_today_stats", "Read today's counts and profit of open and closed bot orders. Use it for a quick daily summary",
+		func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			return liveCore(h.todayStatsCore(ctx, account))
+		})
+	registerLiveRead(r, "get_statistics", "Read whole-history bot statistics: profit, win rate, profit factor, drawdown and best pair. Use it for an overall performance review",
+		func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
+			return liveCore(h.statisticsCore(ctx, account))
+		})
+	registerLiveRead(r, "get_group_stats", "Read closed-order profit grouped by symbol, strategy or entry/exit tag, with optional filters. Use it to find which group earns or loses",
+		func(ctx context.Context, account string, args liveMCPGroupArgs, _ *mcp.Source) (any, error) {
 			if args.GroupBy != "" && !slices.Contains([]string{"symbol", "strategy", "enter_tag", "exit_tag"}, args.GroupBy) {
 				return nil, liveToolError("validation", "group_by", "expected symbol, strategy, enter_tag or exit_tag")
 			}
@@ -72,29 +74,25 @@ func (h *apiHandlers) registerMCPEquity(r *mcp.Registry) {
 					return nil, liveToolError("validation", field, "value is too long")
 				}
 			}
-			query := url.Values{}
 			groupBy := map[string]string{"enter_tag": "enterTag", "exit_tag": "exitTag"}[args.GroupBy]
 			if groupBy == "" {
 				groupBy = args.GroupBy
 			}
-			for key, value := range map[string]string{"groupBy": groupBy, "symbol": args.Symbol, "strategy": args.Strategy,
-				"enterTag": args.EnterTag, "exitTag": args.ExitTag, "startTime": args.StartTime, "endTime": args.EndTime, "timezone": args.Timezone} {
-				liveSetQuery(query, key, value)
-			}
-			return query, nil
+			return liveCore(h.groupStaCore(ctx, account, groupStaArgs{GroupBy: groupBy, Symbol: args.Symbol, Strategy: args.Strategy,
+				EnterTag: args.EnterTag, ExitTag: args.ExitTag, StartTime: args.StartTime, EndTime: args.EndTime, Timezone: args.Timezone}))
 		})
-	registerLiveREST(h, r, "get_task_pairs", "List the symbols the bot traded in a time range with their order counts and profit. Use it to scope a performance review", h.getTaskPairs,
-		func(args liveMCPPairsArgs) (url.Values, error) {
+	registerLiveRead(r, "get_task_pairs", "List the symbols the bot traded in a time range with their order counts and profit. Use it to scope a performance review",
+		func(ctx context.Context, account string, args liveMCPPairsArgs, _ *mcp.Source) (any, error) {
 			if err := liveRange(args.StartMS, args.EndMS); err != nil {
 				return nil, err
 			}
-			query := url.Values{}
+			in := taskPairsArgs{}
 			if args.StartMS > 0 {
-				query.Set("start", strconv.FormatInt(args.StartMS, 10))
+				in.Start = args.StartMS
 			}
 			if args.EndMS > 0 {
-				query.Set("stop", strconv.FormatInt(args.EndMS, 10))
+				in.Stop = args.EndMS
 			}
-			return query, nil
+			return liveCore(h.taskPairsCore(ctx, account, in))
 		})
 }

@@ -29,6 +29,17 @@ func PerformanceRowLimitError() *mcp.ToolError {
 		Reason: "performance history exceeds the row limit; narrow the time window or filter by pair"}
 }
 
+// AccountReads lists the account reads a robot offers to the gateway.
+func AccountReads() []string {
+	names := []string{listOrders, getPerformance}
+	for _, tool := range snapshotTools {
+		names = append(names, tool.name)
+	}
+	return names
+}
+
+// IsAccountRead reports whether the gateway offers name as an account read. Robots decide the same
+// question from the Exposure of their registry, which AccountReads seeds.
 func IsAccountRead(name string) bool {
 	return name == listOrders || name == getPerformance || slices.ContainsFunc(snapshotTools, func(tool struct{ name, description string }) bool {
 		return name == tool.name

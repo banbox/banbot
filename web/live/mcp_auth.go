@@ -6,17 +6,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 )
-
-type liveMCPIdentityKey struct{}
-
-type liveMCPIdentity struct {
-	account string
-	actor   string
-	user    string
-}
 
 func liveMCPLevel(value string) mcp.Level {
 	switch value {
@@ -51,17 +44,17 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 			if client == "" || len(client) > 128 {
 				client = "mcp"
 			}
-			identity := liveMCPIdentity{account: strings.Clone(account), actor: user + "/" + client, user: user}
-			c.Locals(liveMCPIdentityKey{}, identity)
-			return transports[min(maxLevel, liveMCPLevel(userLevel))](c)
+			level := min(maxLevel, liveMCPLevel(userLevel))
+			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: user + "/" + client, User: user, Level: level})
+			return transports[level](c)
 		})
 	})
 }
 
-func mcpIdentity(ctx context.Context) (liveMCPIdentity, error) {
-	identity, ok := ctx.Value(liveMCPIdentityKey{}).(liveMCPIdentity)
-	if !ok || identity.account == "" || identity.actor == "" {
-		return liveMCPIdentity{}, liveToolError("authorization", "account", "an authenticated account is required")
+func mcpIdentity(ctx context.Context) (op.Principal, error) {
+	identity, ok := op.PrincipalFrom(ctx)
+	if !ok || identity.Account == "" || identity.Actor == "" {
+		return op.Principal{}, liveToolError("authorization", "account", "an authenticated account is required")
 	}
 	return identity, nil
 }

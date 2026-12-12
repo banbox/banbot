@@ -2,7 +2,6 @@ package dev
 
 import (
 	"context"
-	"net/url"
 	"regexp"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -46,7 +45,11 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 			if err := s.mcpDeployReady(); err != nil {
 				return nil, err
 			}
-			return mcp.CallFiber(ctx, s.deployOptions, mcp.FiberCall{})
+			out, err := s.deployOptionsCore()
+			if err != nil {
+				return nil, fiberToolError(err)
+			}
+			return map[string]any{"data": out}, nil
 		})
 	mcp.Register(r, "preview_deploy", "Build and check a paper deployment configuration (redacted) without starting it. Use it to show the user what would run; live accounts are refused", mcp.Run,
 		func(ctx context.Context, args mcpDeployPreviewArgs, _ *mcp.Source) (any, error) {
@@ -63,9 +66,13 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 				(args.Source == "trial" && !optimizeTrialID.MatchString(args.Trial)) {
 				return nil, mcpError("validation", "task_id", "provide the strategy, or a task_id (and trial for source=trial)")
 			}
-			return mcp.CallFiber(ctx, s.previewDeploy, mcp.FiberCall{Method: "POST", Body: deployRequest{
+			out, err := s.previewDeployCore(ctx, deployRequest{
 				Source: args.Source, Strategy: args.Strategy, Revision: args.Revision, TaskID: args.TaskID,
-				Trial: args.Trial, Account: args.Account, Port: args.Port}})
+				Trial: args.Trial, Account: args.Account, Port: args.Port})
+			if err != nil {
+				return nil, fiberToolError(err)
+			}
+			return map[string]any{"data": out}, nil
 		})
 	mcp.Register(r, "start_deploy", "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true", mcp.Edit,
 		func(ctx context.Context, args mcpDeployControlArgs, _ *mcp.Source) (any, error) {
@@ -86,7 +93,11 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 			keyed := args
 			keyed.Confirm = false
 			return s.mcpWrites.do("start_deploy", args.Key, keyed, func() (any, error) {
-				return mcp.CallFiber(ctx, s.startDeploy, mcp.FiberCall{Method: "POST", Body: deployIDBody{ID: args.ID}})
+				out, err := s.startDeployCore(ctx, deployIDBody{ID: args.ID})
+				if err != nil {
+					return nil, fiberToolError(err)
+				}
+				return map[string]any{"data": out}, nil
 			})
 		})
 	mcp.Register(r, "stop_deploy", "Stop a managed paper deployment run. Needs confirm=true after the user approved", mcp.Edit,
@@ -107,7 +118,11 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 			keyed := args
 			keyed.Confirm = false
 			return s.mcpWrites.do("stop_deploy", args.Key, keyed, func() (any, error) {
-				return mcp.CallFiber(ctx, s.stopDeploy, mcp.FiberCall{Method: "POST", Body: deployIDBody{ID: args.ID}})
+				out, err := s.stopDeployCore(deployIDBody{ID: args.ID})
+				if err != nil {
+					return nil, fiberToolError(err)
+				}
+				return map[string]any{"data": out}, nil
 			})
 		})
 }
@@ -121,15 +136,11 @@ func (s *DevServer) registerMCPPackageStatus(r *mcp.Registry) {
 			if !packageIDPattern.MatchString(args.ID) {
 				return nil, mcpError("validation", "id", "expected a package task ID")
 			}
-			result, err := mcp.CallFiber(ctx, s.getDeployPackageStatus, mcp.FiberCall{Query: url.Values{"id": {args.ID}}})
+			status, err := s.getDeployPackageStatusCore(args.ID)
 			if err != nil {
-				return nil, err
+				return nil, fiberToolError(err)
 			}
-			if data, ok := result.(map[string]any); ok {
-				if status, ok := data["data"].(map[string]any); ok {
-					delete(status, "download_url")
-				}
-			}
-			return result, nil
+			status.DownloadURL = ""
+			return map[string]any{"data": status}, nil
 		})
 }

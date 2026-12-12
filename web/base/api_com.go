@@ -3,14 +3,12 @@ package base
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/core"
 	"strings"
 
-	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
-	"go.uber.org/zap"
 )
 
 var val *validator.Validate
@@ -97,35 +95,11 @@ func (f *BadFields) Error() string {
 	return strings.Join(texts, ", ")
 }
 
+// ErrHandler renders every error as the shared JSON envelope {"error":{code,field,message}}.
 func ErrHandler(c *fiber.Ctx, err error) error {
-	code := fiber.StatusInternalServerError
-	errText := err.Error()
-
 	var fieldErr *BadFields
-	var fe *fiber.Error
-	var banErr *errs.Error
-	if errors.As(err, &fieldErr) {
-		code = fiber.StatusBadRequest
-	} else if errors.As(err, &fe) {
-		code = fe.Code
-	} else if errors.As(err, &banErr) {
-		eCode := banErr.Code
-		if eCode == errs.CodeParamInvalid || eCode == errs.CodeParamRequired || eCode == core.ErrBadConfig {
-			code = fiber.StatusBadRequest
-		} else if strings.HasPrefix(banErr.CodeName(), "Invalid") {
-			code = fiber.StatusBadRequest
-		}
-		errText = banErr.Short()
+	if errors.As(err, &fieldErr) && fieldErr != nil && len(fieldErr.Items) > 0 {
+		err = &op.APIError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: fieldErr.Items[0].Field, Reason: fieldErr.Error()}
 	}
-
-	fields := []zap.Field{zap.String("m", c.Method()), zap.String("url", c.OriginalURL()), zap.Error(err)}
-	if code == fiber.StatusInternalServerError {
-		log.Warn("server error", fields...)
-	} else {
-		log.Info("req fail", fields...)
-	}
-
-	c.Set(fiber.HeaderContentType, fiber.MIMETextPlainCharsetUTF8)
-
-	return c.Status(code).SendString(errText)
+	return op.ErrHandler(c, err)
 }

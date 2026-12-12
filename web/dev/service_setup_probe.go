@@ -27,15 +27,25 @@ func (d *setupDraft) expanded(path ...string) string {
 
 func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 	request, ok := readSetupChange(c)
-	if !ok || (request.Target != "database" && request.Target != "market") {
+	if !ok {
 		return setupError(c, 400, "Invalid connection check", nil)
 	}
-	draft, selected, response := s.setupCandidate(c, request)
-	if draft == nil {
-		return response
+	if err := s.postSetupTestCore(c.UserContext(), request); err != nil {
+		return setupReply(c, err)
+	}
+	return c.JSON(fiber.Map{"ok": true})
+}
+
+func (s *DevServer) postSetupTestCore(parent context.Context, request setupChangeRequest) error {
+	if request.Target != "database" && request.Target != "market" {
+		return newSetupFail(400, "Invalid connection check", nil)
+	}
+	draft, selected, err := s.setupCandidate(request)
+	if err != nil {
+		return err
 	}
 
-	ctx, cancel := context.WithTimeout(c.UserContext(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	var field, code string
 	if request.Target == "database" {
@@ -43,7 +53,7 @@ func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 		case setupDBProbes <- struct{}{}:
 			defer func() { <-setupDBProbes }()
 		default:
-			return setupError(c, 429, "Connection check is busy", nil)
+			return newSetupFail(429, "Connection check is busy", nil)
 		}
 		field = "database.url"
 		code = probeSetupDatabase(ctx, draft.expanded("database", "url"))
@@ -51,7 +61,7 @@ func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 		select {
 		case setupExchangeProbes <- struct{}{}:
 		default:
-			return setupError(c, 429, "Connection check is busy", nil)
+			return newSetupFail(429, "Connection check is busy", nil)
 		}
 		result := make(chan [2]string, 1)
 		go func() {
@@ -67,9 +77,9 @@ func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
 		}
 	}
 	if code != "" {
-		return setupError(c, 422, "Connection check failed", map[string]string{field: code})
+		return newSetupFail(422, "Connection check failed", map[string]string{field: code})
 	}
-	return c.JSON(fiber.Map{"ok": true})
+	return nil
 }
 
 func probeSetupDatabase(ctx context.Context, value string) string {

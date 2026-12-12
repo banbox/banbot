@@ -110,6 +110,7 @@ func TestDevHTTPPasswordlessAuthority(t *testing.T) {
 		{"workspace.example", "secret", http.StatusOK},
 	} {
 		app := newDevHTTPApp(tc.password)
+		new(DevServer).RegAPI(app.Group("/api/dev"))
 		req := httptest.NewRequest(http.MethodGet, "/api/dev/openapi.json", nil)
 		req.Host = tc.host
 		if tc.password != "" {

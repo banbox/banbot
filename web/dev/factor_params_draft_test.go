@@ -8,13 +8,12 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
 )
 
 func TestFactorCatalogAndMCPMatch(t *testing.T) {
-	catalog := strategyCatalog()["factor_strategies"].([]runner.DefinitionMetadata)
+	catalog := strategyCatalog().FactorStrategies
 	if len(catalog) == 0 {
 		t.Fatal("missing factor strategies")
 	}

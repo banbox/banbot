@@ -195,7 +195,7 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 		return nil, liveToolError("confirmation", "approval", "this operation cannot be deferred to an operator")
 	}
 	it := &scriptPending{
-		Kind: req.Kind, Account: identity.account, Applicant: identity.user, Actor: identity.actor,
+		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
 		Script: req.Name, Version: req.Version, Hash: req.Hash, Fingerprint: req.Fingerprint,
 		Reasons: req.Reasons, Hints: req.Hints, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
 	}
@@ -205,9 +205,9 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 	}
 	snap := a.h.scriptProposals().snapshot(got.ID)
 	if got == it {
-		biz.NotifyApproval(a.h.deps.Notifications, "script_"+req.Kind+"_requested", identity.account,
-			fmt.Sprintf("%s script %s v%d by %s needs approval (id=%s)", req.Kind, req.Name, req.Version, identity.user, got.ID),
-			map[string]any{"approval_id": got.ID, "script": req.Name, "applicant": identity.user})
+		biz.NotifyApproval(a.h.deps.Notifications, "script_"+req.Kind+"_requested", identity.Account,
+			fmt.Sprintf("%s script %s v%d by %s needs approval (id=%s)", req.Kind, req.Name, req.Version, identity.User, got.ID),
+			map[string]any{"approval_id": got.ID, "script": req.Name, "applicant": identity.User})
 	}
 	return pendingView(snap), nil
 }
@@ -308,9 +308,9 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 		return nil, liveToolError("validation", "hash", "no stored version of "+a.Script+" has this program hash (see get_script_history)")
 	}
 	rule := biz.ScriptPreAuth{
-		Script: a.Script, Hash: hash, Account: identity.account, Carrier: a.Carrier, Symbols: a.Symbols,
+		Script: a.Script, Hash: hash, Account: identity.Account, Carrier: a.Carrier, Symbols: a.Symbols,
 		MaxCost: a.MaxCost, DailyMaxNotional: a.DailyMaxNotional, DailyMaxCount: a.DailyMaxCount, ReduceOnly: a.ReduceOnly,
-		ProposedBy: identity.actor,
+		ProposedBy: identity.Actor,
 	}
 	// Validate with a provisional window so mistakes surface now.
 	probe := rule
@@ -321,7 +321,7 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 	}
 	rule.Symbols = probe.Symbols
 	it, err := h.scriptProposals().add(&scriptPending{
-		Kind: "preauth", Account: identity.account, Applicant: identity.user, Actor: identity.actor,
+		Kind: "preauth", Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
 		Script: a.Script, Version: ver, Hash: hash, Rule: &rule, ValidHours: a.ValidHours,
 		Note: truncateRunes(a.Reason, 300), idem: a.IdempotencyKey,
 	}, scriptProposalTTL)
@@ -329,13 +329,13 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 		return nil, liveToolError("confirmation", "approval", err.Error())
 	}
 	snap := h.scriptProposals().snapshot(it.ID)
-	biz.NotifyApproval(h.deps.Notifications, "script_preauth_proposed", identity.account,
+	biz.NotifyApproval(h.deps.Notifications, "script_preauth_proposed", identity.Account,
 		fmt.Sprintf("script_preauth proposal id=%s script=%s hash=%s symbols=%s max_cost=%g daily=%g/%d hours=%g by %s",
-			snap.ID, a.Script, shortHash(hash), strings.Join(rule.Symbols, ","), a.MaxCost, a.DailyMaxNotional, a.DailyMaxCount, a.ValidHours, identity.user),
-		map[string]any{"approval_id": snap.ID, "script": a.Script, "applicant": identity.user})
+			snap.ID, a.Script, shortHash(hash), strings.Join(rule.Symbols, ","), a.MaxCost, a.DailyMaxNotional, a.DailyMaxCount, a.ValidHours, identity.User),
+		map[string]any{"approval_id": snap.ID, "script": a.Script, "applicant": identity.User})
 	out := pendingView(snap)
 	out["status"] = "pending_human_approval"
-	out["summary"] = map[string]any{"script": a.Script, "version": ver, "hash": hash, "account": identity.account, "carrier": a.Carrier,
+	out["summary"] = map[string]any{"script": a.Script, "version": ver, "hash": hash, "account": identity.Account, "carrier": a.Carrier,
 		"symbols": rule.Symbols, "max_cost": a.MaxCost, "daily_max_notional": a.DailyMaxNotional, "daily_max_count": a.DailyMaxCount,
 		"reduce_only": a.ReduceOnly, "valid_hours": a.ValidHours}
 	out["tell_user"] = "Repeat these limits to the user and ask a human administrator to approve proposal " + snap.ID +
@@ -352,7 +352,7 @@ func (h *apiHandlers) listScriptPreAuth(ctx context.Context, a preAuthListArgs, 
 	if err != nil {
 		return nil, err
 	}
-	rules, lerr := g.List(identity.account, a.Script, a.IncludeInactive)
+	rules, lerr := g.List(identity.Account, a.Script, a.IncludeInactive)
 	if lerr != nil {
 		return nil, liveToolError("storage", "script_preauth", "cannot read rules")
 	}
@@ -360,7 +360,7 @@ func (h *apiHandlers) listScriptPreAuth(ctx context.Context, a preAuthListArgs, 
 		rules = []biz.ScriptPreAuth{}
 	}
 	var pending []map[string]any
-	for _, it := range h.scriptProposals().list(identity.account) {
+	for _, it := range h.scriptProposals().list(identity.Account) {
 		if it.Status == "pending" && (a.Script == "" || it.Script == a.Script) {
 			pending = append(pending, scriptPendingBrief(it))
 		}
@@ -383,15 +383,15 @@ func (h *apiHandlers) revokeScriptPreAuth(ctx context.Context, a preAuthRevokeAr
 		return nil, err
 	}
 	rule, gerr := g.Get(a.ID)
-	if gerr != nil || rule.Account != identity.account {
+	if gerr != nil || rule.Account != identity.Account {
 		return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "validation", Field: "id", Reason: "unknown rule"}
 	}
-	out, rerr := g.Revoke(a.ID, identity.actor)
+	out, rerr := g.Revoke(a.ID, identity.Actor)
 	if rerr != nil {
 		return nil, liveToolError("storage", "script_preauth", "cannot revoke rule")
 	}
-	h.recordScriptControl(identity.account, identity.actor, "script_preauth_revoked", out.ID)
-	biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", identity.account, "script_preauth "+out.ID+" revoked by "+identity.actor,
+	h.recordScriptControl(identity.Account, identity.Actor, "script_preauth_revoked", out.ID)
+	biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", identity.Account, "script_preauth "+out.ID+" revoked by "+identity.Actor,
 		map[string]any{"script": out.Script})
 	return out, nil
 }

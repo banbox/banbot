@@ -41,11 +41,19 @@ func handleFactorParamsDraft(c *fiber.Ctx) error {
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
-	result, err := editFactorDraft(args)
+	out, err := handleFactorParamsDraftCore(args)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": err.Error()})
 	}
-	return c.JSON(fiber.Map{"data": result})
+	return c.JSON(out)
+}
+
+func handleFactorParamsDraftCore(args *factorDraftArgs) (fiber.Map, error) {
+	result, err := editFactorDraft(args)
+	if err != nil {
+		return nil, err
+	}
+	return fiber.Map{"data": result}, nil
 }
 
 // The CLI replaces run_policy as a whole on overlay. Find the last editor

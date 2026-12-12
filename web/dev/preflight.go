@@ -43,10 +43,6 @@ type BacktestInspection struct {
 	EffectiveConfig string                        `json:"effective_config"`
 }
 
-func getStrategyCatalog(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{"data": strategyCatalog()})
-}
-
 func (s *DevServer) handleBacktestPreflight(c *fiber.Ctx) error {
 	args := new(preflightArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
+	"github.com/banbox/banbot/web/op"
 )
 
 func liveToolError(stage, field, reason string) *mcp.ToolError {
@@ -24,7 +25,7 @@ func registerLiveRead[Args any](registry *mcp.Registry, name, description string
 		if err != nil {
 			return nil, err
 		}
-		return read(ctx, identity.account, args, source)
+		return read(ctx, identity.Account, args, source)
 	})
 }
 
@@ -59,13 +60,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 			}
 			return h.readExecutionStatusWithContext(ctx, account, market, false, nil), nil
 		})
-	registerLiveRead(r, "get_risk_summary", "Read risk and exposure for the selected account",
-		func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			if !h.gatewayRead {
-				return h.readRiskSummary(account), nil
-			}
-			return h.readRiskSummaryWithContext(ctx, account), nil
-		})
+	op.MCP(r, op.WithAccount(h.riskSummaryOp())...)
 	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
 	h.registerMCPApprovalRules(r)
 	h.registerMCPDiagnostics(r)
@@ -80,6 +75,11 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	h.registerMCPWrites(r)
 	h.registerMCPScripts(r)
 	h.registerMCPCoverage(r)
+	// The gateway forwards what the robot registers: reads must all exist, writes depend on the configuration.
+	if missing := r.Expose(mcp.ExposeGateway, gateway.AccountReads()...); len(missing) > 0 {
+		panic("gateway account reads are not registered: " + strings.Join(missing, ", "))
+	}
+	r.Expose(mcp.ExposeGatewayWrite, gateway.WriteActions()...)
 	r.LabelDescriptions("[live]")
 	return r
 }

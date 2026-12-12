@@ -1,0 +1,59 @@
+package op
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	"github.com/banbox/banbot/web/mcp"
+	utils2 "github.com/banbox/banexg/utils"
+)
+
+// MCP registers every operation on reg as a tool. The tool's input schema is the
+// operation's reflected schema, and its arguments take the same decode and
+// validation path as a REST request, so both report identical errors.
+func MCP(reg *mcp.Registry, ops ...Op) {
+	for _, o := range ops {
+		meta := o.Meta()
+		limit := meta.MaxBytes
+		if limit <= 0 {
+			limit = DefaultMaxBytes
+		}
+		reg.RegisterTool(mcp.Tool{
+			Name: meta.Name, Description: meta.Summary, InputSchema: o.InSchema(),
+			Level: meta.Level, Exposure: meta.Exposure, Idempotent: meta.Idempotent,
+		}, func(ctx context.Context, raw json.RawMessage, _ *mcp.Source) (any, error) {
+			out, err := o.Call(ctx, func(dst any) error {
+				if len(raw) == 0 {
+					return nil
+				}
+				if first := bytes.TrimSpace(raw); len(first) > 0 && first[0] != '{' {
+					return Invalid("arguments", "expected a JSON object")
+				}
+				return decodeJSON(bytes.NewReader(raw), dst)
+			})
+			if err != nil {
+				return nil, err
+			}
+			body, err := utils2.Marshal(out)
+			if err != nil {
+				return nil, &APIError{Code: mcp.CodeInternal, Stage: "result", Reason: "result is not serializable"}
+			}
+			if len(body) > limit {
+				return nil, &APIError{Code: mcp.CodeInvalidArgument, Stage: "result", Reason: "result is too large; narrow the query or page"}
+			}
+			return json.RawMessage(body), nil
+		})
+	}
+}
+
+// Names lists the operations reachable through exposure, in the order given.
+func Names(exposure Exposure, ops ...Op) []string {
+	var names []string
+	for _, o := range ops {
+		if o.Meta().Exposure&exposure != 0 {
+			names = append(names, o.Meta().Name)
+		}
+	}
+	return names
+}

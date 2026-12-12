@@ -129,29 +129,37 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(c.UserContext(), 10*time.Second)
+	out, err := s.getBacktestBenchmarkCore(c.UserContext(), args)
+	if err != nil {
+		return err
+	}
+	return c.JSON(out)
+}
+
+func (s *DevServer) getBacktestBenchmarkCore(parent context.Context, args benchmarkArgs) (fiber.Map, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	qu, conn, err := s.Conn()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	task, taskErr := getBacktestTask(ctx, qu, args.TaskID)
 	conn.Close()
 	if taskErr != nil {
-		return taskErr
+		return nil, taskErr
 	}
 	start, end := task.StartAt, task.StopAt
 	const maxDays = 12000
 	if task.Status != ormu.BtStatusDone || start <= 0 || end <= start || end-start > maxDays*int64(24*time.Hour/time.Millisecond) {
-		return fiber.NewError(fiber.StatusBadRequest, "benchmark requires a completed report with a supported time window")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "benchmark requires a completed report with a supported time window")
 	}
 	snapshot, snapshotErr := s.backtestSnapshot(task)
 	if snapshotErr != nil {
-		return snapshotErr
+		return nil, snapshotErr
 	}
 	cfg, parseErr := config.ParseUnifiedYAML([]byte(snapshot), "task.yml")
 	if parseErr != nil || len(cfg.Root.Markets) == 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "benchmark requires markets in the config snapshot")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "benchmark requires markets in the config snapshot")
 	}
 	if args.Symbol == "" {
 		for _, policy := range cfg.RunPolicy {
@@ -165,10 +173,10 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 		}
 	}
 	if s.Data == nil || s.Data.Storage == nil || s.Data.Storage.ValidateConfig(cfg.Root.Database, s.DataDir()) != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "report database does not match the local data runtime")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "report database does not match the local data runtime")
 	}
 	if s.Data.Symbols == nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
 	}
 	// the benchmark symbol resolves in the report's markets, as far as this runtime has them
 	var labels []string
@@ -178,7 +186,7 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 		}
 	}
 	if len(labels) == 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "the report markets are not markets of the local data runtime")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "the report markets are not markets of the local data runtime")
 	}
 	market, canonical, findErr := s.Data.Symbols.FindMarket(args.Symbol, labels, cfg.Root.BaseCurrency)
 	var symbol *orm.Instrument
@@ -186,24 +194,24 @@ func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
 		symbol, _ = s.Data.Symbols.ResolveIn(market, canonical)
 	}
 	if symbol == nil {
-		return fiber.NewError(fiber.StatusBadRequest, "select a local benchmark symbol of the report markets")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "select a local benchmark symbol of the report markets")
 	}
 	deps := s.Data.ForMarket(market)
 	sess, dbConn, dbErr := dataConnFor(ctx, deps)
 	if dbErr != nil {
-		return dbErr
+		return nil, dbErr
 	}
 	defer dbConn.Release()
 	query := sess.WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
 	rows, readErr := query.QuerySeriesFields(symbol, "1d", []string{"close"}, start, end, maxDays, false)
 	if readErr != nil {
-		return readErr
+		return nil, readErr
 	}
 	points := holdBenchmark(rows, start, end)
 	if len(points) < 2 {
-		return fiber.NewError(fiber.StatusNotFound, "benchmark needs two valid daily closes inside the report window")
+		return nil, fiber.NewError(fiber.StatusNotFound, "benchmark needs two valid daily closes inside the report window")
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"symbol": symbol.Symbol, "market": market.Label, "venue": market.DataVenueID(), "points": points}})
+	return fiber.Map{"data": fiber.Map{"symbol": symbol.Symbol, "market": market.Label, "venue": market.DataVenueID(), "points": points}}, nil
 }
 
 func holdBenchmark(rows []*orm.DataSeries, start, end int64) [][2]float64 {

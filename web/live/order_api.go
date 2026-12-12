@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"math"
 	"sort"
 	"strconv"
@@ -15,11 +16,11 @@ import (
 )
 
 type closePreviewArgs struct {
-	Source  string  `query:"source"`
-	OrderID string  `query:"orderId"`
-	Symbol  string  `query:"symbol"`
-	Side    string  `query:"side"`
-	Amount  float64 `query:"amount"`
+	Source  string  `json:"source" query:"source"`
+	OrderID string  `json:"orderId" query:"orderId"`
+	Symbol  string  `json:"symbol" query:"symbol"`
+	Side    string  `json:"side" query:"side"`
+	Amount  float64 `json:"amount" query:"amount"`
 }
 
 type closeImpact struct {
@@ -36,35 +37,52 @@ func (h *apiHandlers) regOrderReadAPI(api fiber.Router) {
 	api.Get("/order_lifecycle", h.getOrderLifecycle)
 }
 
+type closePreviewOut struct {
+	Account string        `json:"account"`
+	Items   []closeImpact `json:"items"`
+}
+
 func (h *apiHandlers) getClosePreview(c *fiber.Ctx) error {
 	var args closePreviewArgs
 	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
 		return err
 	}
 	return h.withStatusAccount(c, func(account string) error {
-		var rows []closeImpact
-		var err error
-		switch args.Source {
-		case "bot":
-			var id int64
-			if args.OrderID != "all" {
-				var parseErr error
-				id, parseErr = strconv.ParseInt(args.OrderID, 10, 64)
-				if parseErr != nil || id <= 0 {
-					return fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
-				}
-			}
-			rows, err = h.botCloseImpact(account, id)
-		case "position":
-			rows, err = h.positionCloseImpact(account, args)
-		default:
-			return fiber.NewError(fiber.StatusBadRequest, "invalid order source")
-		}
+		res, err := h.closePreviewCore(c.UserContext(), account, args)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"account": account, "items": rows})
+		return c.JSON(res)
 	})
+}
+
+// closePreviewCore previews what closing bot orders or an exchange position would do.
+func (h *apiHandlers) closePreviewCore(_ context.Context, account string, args closePreviewArgs) (*closePreviewOut, error) {
+	if err := h.checkStatusAccount(account); err != nil {
+		return nil, err
+	}
+	var rows []closeImpact
+	var err error
+	switch args.Source {
+	case "bot":
+		var id int64
+		if args.OrderID != "all" {
+			var parseErr error
+			id, parseErr = strconv.ParseInt(args.OrderID, 10, 64)
+			if parseErr != nil || id <= 0 {
+				return nil, fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
+			}
+		}
+		rows, err = h.botCloseImpact(account, id)
+	case "position":
+		rows, err = h.positionCloseImpact(account, args)
+	default:
+		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid order source")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &closePreviewOut{Account: account, Items: rows}, nil
 }
 
 type closeOrderSnapshot struct {

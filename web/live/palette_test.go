@@ -3,6 +3,7 @@ package live
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -140,14 +141,14 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 			if got := res.Header.Get(fiber.HeaderCacheControl); got != "no-store" {
 				t.Fatalf("Cache-Control = %q, want no-store", got)
 			}
-			var payload paletteResponse
+			var payload base.PaletteOut
 			if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
 				t.Fatal(err)
 			}
 			if payload.Data == nil || !slices.Equal(payload.Data, tc.want) {
 				t.Fatalf("items = %#v, want %#v", payload.Data, tc.want)
 			}
-			if payload.Capabilities != (paletteCapabilities{Logs: true, Config: true, Rebate: true, Tools: true}) {
+			if payload.Capabilities == nil || *payload.Capabilities != (base.PaletteCapabilities{Logs: true, Config: true, Rebate: true, Tools: true}) {
 				t.Fatalf("capabilities = %+v", payload.Capabilities)
 			}
 		})
@@ -183,11 +184,11 @@ func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 				deps.Core.RunMode = core.RunModeData
 			}
 			res := paletteTestRequest(t, paletteTestAPI(t, deps), token, "acc", "job", http.StatusOK)
-			var payload paletteResponse
+			var payload base.PaletteOut
 			if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload.Capabilities != (paletteCapabilities{Logs: true, Config: true}) {
+			if payload.Capabilities == nil || *payload.Capabilities != (base.PaletteCapabilities{Logs: true, Config: true}) {
 				t.Fatalf("capabilities = %+v", payload.Capabilities)
 			}
 			if len(payload.Data) != paletteLimit {

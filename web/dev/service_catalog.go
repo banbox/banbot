@@ -198,7 +198,7 @@ type dataCoverageArgs struct {
 	Limit     int    `query:"limit"`
 }
 
-func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (map[string]any, error) {
+func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*seriesRangesOut, error) {
 	var hasData *bool
 	if args.HasData != "" && args.HasData != "all" {
 		val := args.HasData == "true" || args.HasData == "1"
@@ -232,7 +232,13 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (m
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
 			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
 	}
-	return map[string]any{"data": rows, "total": total}, nil
+	return &seriesRangesOut{Data: rows, Total: total}, nil
+}
+
+// seriesRangesOut is one page of stored series coverage.
+type seriesRangesOut struct {
+	Data  []*seriesRangeRow `json:"data"`
+	Total int64             `json:"total"`
 }
 
 // seriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.

@@ -5,24 +5,11 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
-
-type mcpSymbolRef struct {
-	ID int32 `json:"id" jsonschema:"Symbol ID (sid) from list_symbols"`
-}
-
-type mcpGapsArgs struct {
-	mcpSymbolRef
-	Timeframe string `json:"timeframe" jsonschema:"Timeframe whose coverage gaps are listed"`
-	StartMS   int64  `json:"start_ms,omitempty"`
-	EndMS     int64  `json:"end_ms,omitempty"`
-	Offset    int    `json:"offset,omitempty"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"1 to 200, default 20"`
-}
 
 type mcpDataMaintArgs struct {
 	Action      string   `json:"action" jsonschema:"export, import, purge or correct. Use submit_data_download for downloads"`
@@ -37,43 +24,9 @@ type mcpDataMaintArgs struct {
 	Key         string   `json:"idempotency_key"`
 }
 
-func validMCPSymbolRef(ref mcpSymbolRef) error {
-	if ref.ID <= 0 {
-		return mcpError("validation", "id", "expected a positive symbol ID")
-	}
-	return nil
-}
-
 func (s *DevServer) registerMCPDataMaintenance(r *mcp.Registry) {
-	mcp.Register(r, "get_symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", mcp.Read,
-		func(ctx context.Context, args mcpSymbolRef, _ *mcp.Source) (any, error) {
-			if err := validMCPSymbolRef(args); err != nil {
-				return nil, err
-			}
-			query := url.Values{"id": {strconv.Itoa(int(args.ID))}}
-			return mcp.CallFiber(ctx, s.getSymbolInfo, mcp.FiberCall{Query: query})
-		})
-	mcp.Register(r, "get_symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with offset", mcp.Read,
-		func(ctx context.Context, args mcpGapsArgs, source *mcp.Source) (any, error) {
-			if err := validMCPSymbolRef(args.mcpSymbolRef); err != nil {
-				return nil, err
-			}
-			if err := validateMCPTF(args.Timeframe); err != nil {
-				return nil, err
-			}
-			if args.StartMS < 0 || args.EndMS < 0 || args.Offset < 0 || args.Limit < 0 || args.Limit > 200 || args.EndMS != 0 && args.EndMS <= args.StartMS {
-				return nil, mcpError("validation", "range", "expected a nonnegative range, offset and a limit of at most 200")
-			}
-			query := url.Values{"id": {strconv.Itoa(int(args.ID))}, "tf": {args.Timeframe},
-				"offset": {strconv.Itoa(args.Offset)}, "limit": {strconv.Itoa(int(pageLimit(int64(args.Limit), 20, 200)))}}
-			if args.StartMS > 0 {
-				query.Set("start", strconv.FormatInt(args.StartMS, 10))
-			}
-			if args.EndMS > 0 {
-				query.Set("end", strconv.FormatInt(args.EndMS, 10))
-			}
-			return mcp.CallFiber(ctx, s.getSymbolGaps, mcp.FiberCall{Query: query})
-		})
+	// get_symbol_info and get_symbol_gaps: the symbol operations behind the data pages.
+	op.MCP(r, s.symbolOps()[:2]...)
 	mcp.Register(r, "run_data_maintenance", "Export, import, purge or correct stored market data as a persistent task. Use it for repairs the user asked for; first call without confirm to see the plan, then repeat with confirm=true. Poll get_task. Purge and import change stored data", mcp.Edit, s.mcpDataMaintenance)
 }
 
