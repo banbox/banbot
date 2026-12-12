@@ -13,58 +13,61 @@ import (
 	"github.com/gofiber/contrib/websocket"
 )
 
+const (
+	// wsClientQueue bounds the frames queued per client. A full queue drops the
+	// oldest frame of that client only: for series updates the newest wins.
+	wsClientQueue = 64
+	// wsWriteTimeout bounds one network write; a client that cannot accept a frame
+	// within it is disconnected.
+	wsWriteTimeout = 5 * time.Second
+	// wsSlowDisconnect is how long a client's queue may stay overflowing before the
+	// client is disconnected.
+	wsSlowDisconnect = 10 * time.Second
+)
+
 // WsHub owns subscriptions and connected clients for one API server.
 // Closing admission precedes closing sockets, so Join cannot race an Add.
+// Every client has its own bounded queue and writer goroutine, so Publish never
+// blocks and a slow client only loses (or is disconnected for) its own frames.
 type WsHub struct {
 	deps          *data.RuntimeDeps
-	mu            sync.Mutex
+	mu            sync.RWMutex
 	clients       map[*WsClient]bool
 	subscriptions map[string]map[*WsClient]bool
 	closed        bool
 	active        sync.WaitGroup
-	done          chan struct{}
-	outgoing      chan wsBroadcast
-}
-
-type wsBroadcast struct {
-	clients []*WsClient
-	raw     []byte
 }
 
 func NewWsHub(deps *data.RuntimeDeps) *WsHub {
-	h := &WsHub{deps: deps, clients: make(map[*WsClient]bool), subscriptions: make(map[string]map[*WsClient]bool), done: make(chan struct{}), outgoing: make(chan wsBroadcast, 64)}
-	h.active.Add(1)
-	go func() {
-		defer h.active.Done()
-		for {
-			select {
-			case <-h.done:
-				return
-			case msg := <-h.outgoing:
-				for _, c := range msg.clients {
-					if err := c.write(msg.raw); err != nil {
-						c.Close(true)
-					}
-				}
-			}
-		}
-	}()
-	return h
+	return &WsHub{deps: deps, clients: make(map[*WsClient]bool), subscriptions: make(map[string]map[*WsClient]bool)}
 }
 
 func (h *WsHub) serve(conn *websocket.Conn) {
-	c := &WsClient{Conn: conn, Subs: make(map[string]bool), remote: conn.RemoteAddr().String(), hub: h}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
+	c := newWsClient(h, conn)
+	if !h.admit(c) {
 		_ = conn.Close()
 		return
 	}
-	h.clients[c] = true
+	// The writer's count is still held, so this Add cannot race Join.
 	h.active.Add(1)
-	h.mu.Unlock()
 	defer h.active.Done()
 	c.HandleForever()
+}
+
+// admit registers c and starts its writer; false when the hub is closed.
+func (h *WsHub) admit(c *WsClient) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.clients[c] = true
+	h.active.Add(1)
+	go func() {
+		defer h.active.Done()
+		c.writeLoop()
+	}()
+	return true
 }
 
 func (h *WsHub) setSubscription(c *WsClient, subscribe bool, keys ...string) {
@@ -105,10 +108,7 @@ func (h *WsHub) remove(c *WsClient) {
 
 func (h *WsHub) Close() {
 	h.mu.Lock()
-	if !h.closed {
-		h.closed = true
-		close(h.done)
-	}
+	h.closed = true
 	clients := make([]*WsClient, 0, len(h.clients))
 	for c := range h.clients {
 		clients = append(clients, c)
@@ -122,32 +122,44 @@ func (h *WsHub) Close() {
 func (h *WsHub) Join() { h.active.Wait() }
 
 // Publish retains the complete DataSeries payload, including custom fields.
+// It never blocks: the frame is built once and offered to each subscriber's own
+// queue. Monitoring must not hold up the trading event loop; a client that cannot
+// keep up misses updates and reloads history through the HTTP series endpoint.
 func (h *WsHub) Publish(msg *data.SeriesMsg) {
 	if msg == nil || len(msg.Rows) == 0 {
 		return
 	}
 	key := sidKey(msg.Rows[0].Sid)
-	h.mu.Lock()
-	clients := make([]*WsClient, 0, len(h.subscriptions[key]))
-	for c := range h.subscriptions[key] {
-		clients = append(clients, c)
-	}
-	h.mu.Unlock()
-	if len(clients) == 0 {
+	h.mu.RLock()
+	subscribed := !h.closed && len(h.subscriptions[key]) > 0
+	h.mu.RUnlock()
+	if !subscribed {
 		return
 	}
-	raw, err := utils.Marshal(map[string]interface{}{"a": "subscribe", "series": msg.Rows, "secs": msg.TFSecs, "upd": msg.Interval})
+	rows, err := utils.Marshal(msg.Rows)
 	if err != nil {
 		return
 	}
-	// Monitoring must never hold up the trading event loop. A slow client
-	// can miss an update and reload history through the HTTP series endpoint.
-	select {
-	case <-h.done:
-	case h.outgoing <- wsBroadcast{clients: clients, raw: raw}:
-	default:
+	raw := make([]byte, 0, len(rows)+64)
+	raw = append(raw, `{"a":"subscribe","series":`...)
+	raw = append(raw, rows...)
+	raw = append(raw, `,"secs":`...)
+	raw = strconv.AppendInt(raw, int64(msg.TFSecs), 10)
+	raw = append(raw, `,"upd":`...)
+	raw = strconv.AppendInt(raw, int64(msg.Interval), 10)
+	raw = append(raw, '}')
+	var slow []*WsClient
+	now := time.Now()
+	h.mu.RLock()
+	for c := range h.subscriptions[key] {
+		if !c.offer(raw, now) {
+			slow = append(slow, c)
+		}
 	}
-
+	h.mu.RUnlock()
+	for _, c := range slow {
+		go c.Close(true)
+	}
 }
 
 func (c *WsClient) write(raw []byte) error {
@@ -156,7 +168,7 @@ func (c *WsClient) write(raw []byte) error {
 	if c.Conn == nil || c.closed.Load() {
 		return net.ErrClosed
 	}
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))
 	return c.Conn.WriteMessage(websocket.TextMessage, raw)
 }
 

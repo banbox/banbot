@@ -39,6 +39,10 @@ func TestDashboardClosePartialFailureReturnsOriginalCounts(t *testing.T) {
 	deps.Trading.SetOrderManager("acc", manager)
 	h := newAPIHandlers(deps)
 	app := fiber.New()
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("accounts", map[string]string{"acc": "admin"})
+		return c.Next()
+	})
 	app.Post("/api/bot/exit_order", h.postExitOrder)
 	var firstError string
 	for _, replay := range []bool{false, true} {

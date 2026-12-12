@@ -21,7 +21,6 @@ import (
 
 	"github.com/banbox/banbot/web/ui"
 	"github.com/gofiber/fiber/v2/middleware/basicauth"
-	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/banbox/banbot/web/base"
@@ -223,13 +222,35 @@ func hasDesktopSession() bool {
 func newDevHTTPApp(password string) *fiber.App {
 	app := newWebApp()
 	if password != "" {
-		app.Use(cors.New(cors.Config{AllowOrigins: "*"}))
+		// The UI is served from this origin, so no CORS is offered: a credentialed
+		// wildcard policy would let any site drive the Basic-authenticated session.
 		app.Use(webBasicAuth(password))
+		app.Use(webSameOriginWrites)
 	} else {
 		app.Use(webLoopbackOnly)
 	}
 	app.Get("/api/dev/openapi.json", devOpenAPI(password != ""))
 	return app
+}
+
+// webWriteRequest reports whether the request can change state: any method other
+// than GET/HEAD/OPTIONS, or a WebSocket upgrade.
+func webWriteRequest(c *fiber.Ctx) bool {
+	switch c.Method() {
+	case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
+		return strings.EqualFold(c.Get(fiber.HeaderUpgrade), "websocket")
+	}
+	return true
+}
+
+// webSameOriginWrites enforces the same-origin rule globally for every write and
+// WebSocket upgrade, so a route cannot be exposed by forgetting a per-route check.
+// No route is exempt: public read-only endpoints are GETs.
+func webSameOriginWrites(c *fiber.Ctx) error {
+	if webWriteRequest(c) && !sameOriginDevRequest(c) {
+		return fiber.ErrForbidden
+	}
+	return c.Next()
 }
 
 func webLoopbackOnly(c *fiber.Ctx) error {
@@ -239,11 +260,7 @@ func webLoopbackOnly(c *fiber.Ctx) error {
 		!isDeployLoopback(authority.Hostname()) || devOriginPort(authority) == 0 {
 		return fiber.ErrForbidden
 	}
-	read := c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead
-	if (!read || strings.EqualFold(c.Get(fiber.HeaderUpgrade), "websocket")) && !sameOriginDevRequest(c) {
-		return fiber.ErrForbidden
-	}
-	return c.Next()
+	return webSameOriginWrites(c)
 }
 
 func webBasicAuth(password string) fiber.Handler {

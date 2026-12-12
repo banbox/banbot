@@ -1743,6 +1743,8 @@ func (r *BTResult) DumpCharts() {
 	err := DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList)
 	if err != nil {
 		r.logger().Error("save assets.html fail", zap.Error(err))
+	} else if cerr := WriteCard(r.OutDir, NewCard(dataList[0].Data, dataList[1].Data)); cerr != nil {
+		r.logger().Warn("save card.json fail", zap.Error(cerr))
 	}
 	// Draw cumulative profit curves for each entry tag separately
 	// 为入场标签分别绘制累计利润曲线

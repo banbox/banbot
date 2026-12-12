@@ -503,12 +503,6 @@ func (s *DevServer) ScriptRunResult(ctx context.Context, id int64, offset, limit
 	return page, nil
 }
 
-// installScriptTaskSubmitter registers the task tier of the script_run MCP
-// tool (scriptmcp.SetTaskSubmitter) for this server.
-func (s *DevServer) installScriptTaskSubmitter() {
-	scriptmcp.SetTaskSubmitter(s.submitScriptTask)
-}
-
 // submitScriptTask turns a scriptmcp.RunRequest into a script_run task.
 func (s *DevServer) submitScriptTask(ctx context.Context, req scriptmcp.RunRequest) (string, error) {
 	env := s.scriptEnv()

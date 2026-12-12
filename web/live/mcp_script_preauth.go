@@ -70,14 +70,8 @@ type scriptProposals struct {
 	now   func() time.Time
 }
 
-var liveScriptProposals sync.Map // *apiHandlers -> *scriptProposals
-
 func (h *apiHandlers) scriptProposals() *scriptProposals {
-	if v, ok := liveScriptProposals.Load(h); ok {
-		return v.(*scriptProposals)
-	}
-	v, _ := liveScriptProposals.LoadOrStore(h, &scriptProposals{items: map[string]*scriptPending{}, now: time.Now})
-	return v.(*scriptProposals)
+	return h.proposals
 }
 
 func newScriptPendingID() string {

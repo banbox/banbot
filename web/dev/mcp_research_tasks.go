@@ -26,7 +26,6 @@ type mcpOptimizeTrialsArgs struct {
 }
 
 func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
-	s.installScriptTaskSubmitter()
 	mcp.Register(r, "compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", mcp.Read,
 		func(ctx context.Context, args btDeterminismArgs, _ *mcp.Source) (any, error) {
 			comparison, err := s.compareBacktestResults(ctx, args)

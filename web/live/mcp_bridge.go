@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
@@ -24,6 +23,13 @@ var (
 // implementation and one set of answers.
 func (h *apiHandlers) callREST(ctx context.Context, account string, handler fiber.Handler, call mcp.FiberCall) (any, error) {
 	call.Header = map[string]string{"X-Account": account}
+	// The MCP layer already authorized this account; grant it to the handler's own check.
+	locals := make(map[any]any, len(call.Locals)+1)
+	for k, v := range call.Locals {
+		locals[k] = v
+	}
+	locals["accounts"] = map[string]string{account: "mcp"}
+	call.Locals = locals
 	return mcp.CallFiber(ctx, handler, call)
 }
 
@@ -66,10 +72,7 @@ func itoa64(v int64) string { return strconv.FormatInt(v, 10) }
 
 func trimmedLen(s string, max int) bool { return len(strings.TrimSpace(s)) <= max }
 
-var liveWriteJournals sync.Map // *apiHandlers -> *mcp.Idempotency
-
 // writeJournal returns the idempotency journal of this handler set.
 func (h *apiHandlers) writeJournal() *mcp.Idempotency {
-	journal, _ := liveWriteJournals.LoadOrStore(h, new(mcp.Idempotency))
-	return journal.(*mcp.Idempotency)
+	return &h.journal
 }

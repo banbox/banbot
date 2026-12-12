@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/com"
@@ -26,6 +27,9 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -43,6 +47,13 @@ type apiHandlers struct {
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
 	approvals      *liveApprovals
+
+	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
+	proposals *scriptProposals
+	lazyMu    sync.Mutex // guards scriptEnvCache and connectStoreCache
+	// scriptEnvCache and connectStoreCache are built on first use.
+	scriptEnvCache    *scriptmcp.Env
+	connectStoreCache *pairing.Store
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -50,7 +61,8 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 		// An unbound handler owns an empty runtime: its routes fail closed.
 		deps = &biz.RuntimeDeps{}
 	}
-	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps)}
+	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
+		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
 }
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {
@@ -283,6 +295,10 @@ func (h *apiHandlers) symbolMap() map[string]*orm.Instrument {
 	return res
 }
 
+// delegatedAccessKey marks requests of routes mounted by RegisterBotAPI, whose
+// caller owns authentication and authorization.
+type delegatedAccessKey struct{}
+
 type FnAccCB = func(acc string) error
 
 func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
@@ -290,10 +306,18 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 	if account == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "header `X-Account` missing")
 	}
-	if roles, ok := c.Locals("accounts").(map[string]string); ok {
-		if _, allowed := roles[account]; !allowed {
-			return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
+	// Deny by default: a request that never passed an auth middleware carries no
+	// account grants and must not reach the callback. Only an embedding caller that
+	// mounted the routes through RegisterBotAPI (access control delegated) skips it.
+	roles, ok := c.Locals("accounts").(map[string]string)
+	if !ok {
+		if delegated, _ := c.Locals(delegatedAccessKey{}).(bool); delegated {
+			return cb(account)
 		}
+		return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
+	}
+	if _, allowed := roles[account]; !allowed {
+		return fiber.NewError(fiber.StatusForbidden, "account unauthorized")
 	}
 	return cb(account)
 }
@@ -943,7 +967,7 @@ func (h *apiHandlers) getIncomes(c *fiber.Ctx) error {
 		InType    string `query:"intype" validate:"required"`
 		Symbol    string `query:"symbol"`
 		StartTime int64  `query:"startTime"`
-		Limit     int    `query:"limit"`
+		Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
 	}
 	var data = new(CloseArgs)
 	if err := base.VerifyArg(c, data, base.ArgQuery); err != nil {
@@ -1316,8 +1340,8 @@ func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
 
 func (h *apiHandlers) getLog(c *fiber.Ctx) error {
 	type LogArgs struct {
-		End   int64 `query:"end"`   // 结束位置坐标，0表示末尾
-		Limit int64 `query:"limit"` // 读取字节数大小
+		End   int64 `query:"end"`                                // 结束位置坐标，0表示末尾
+		Limit int64 `query:"limit" validate:"gte=0,lte=1048576"` // 读取字节数大小，最大1MiB
 	}
 	var args = new(LogArgs)
 	if err_ := base.VerifyArg(c, args, base.ArgQuery); err_ != nil {

@@ -2,14 +2,11 @@ package live
 
 import (
 	"context"
-	"sync"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
 )
-
-var liveScriptEnvs sync.Map // *apiHandlers -> *scriptmcp.Env
 
 // registerMCPScripts exposes the script tools only when the host installed a
 // script environment before the registry was built, so nodes without the
@@ -34,10 +31,10 @@ func (h *apiHandlers) scriptEnv() *scriptmcp.Env {
 	if template == nil {
 		return nil
 	}
-	if cached, ok := liveScriptEnvs.Load(h); ok {
-		if env := cached.(*scriptmcp.Env); env.Store == template.Store && env.Registry == template.Registry {
-			return env
-		}
+	h.lazyMu.Lock()
+	defer h.lazyMu.Unlock()
+	if env := h.scriptEnvCache; env != nil && env.Store == template.Store && env.Registry == template.Registry {
+		return env
 	}
 	env := template.Derive()
 	env.Kind = "live"
@@ -64,6 +61,6 @@ func (h *apiHandlers) scriptEnv() *scriptmcp.Env {
 		}
 		return identity.account + "/" + identity.user, nil
 	}
-	liveScriptEnvs.Store(h, env)
+	h.scriptEnvCache = env
 	return env
 }

@@ -88,7 +88,7 @@ type symbolListArgs struct {
 	Market  string `query:"market"`
 	Symbol  string `query:"symbol"`
 	Settle  string `query:"settle"`
-	Limit   int    `query:"limit"`
+	Limit   int    `query:"limit" validate:"gte=0,lte=5000"`
 	AfterID int32  `query:"after_id"`
 	Short   bool   `query:"short"`
 }

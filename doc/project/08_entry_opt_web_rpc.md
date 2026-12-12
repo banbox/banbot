@@ -92,24 +92,24 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | 目录/文件 | 作用 |
 | --- | --- |
 | `main.go` | 对外入口：`RunDev`、`NewCommand`、`NewDevCommandWithFactory`、`StartApiWithRuntimeDeps(lifecycle, deps)`（实盘 API 只能由 `biz.RuntimeDeps` 启动）。 |
-| `base/api_com.go`、`base/api_ws.go`、`base/websocket.go`、`base/ws_hub.go`、`base/biz_com.go` | 参数校验 `VerifyArg`、错误处理、WebSocket 客户端与 Hub（订阅、广播）。`NewWsHub(deps)` 绑定一个 `data.RuntimeDeps`，路由经 `RegApiWebsocketWithHub`、`RegApiKlineWithRuntimeDeps`、`RegApiSeriesWithRuntimeDeps` 注册，品种目录与数据源取自 `deps`。 |
+| `base/api_com.go`、`base/api_ws.go`、`base/websocket.go`、`base/ws_hub.go`、`base/biz_com.go` | 参数校验 `VerifyArg`、错误处理、WebSocket 客户端与 Hub（订阅、广播）。每个客户端有容量 64 的帧队列和独立写协程，`Publish` 只序列化一次、对订阅者非阻塞入队：队满丢弃该客户端最旧的帧（其余客户端不受影响），队列持续溢出超过 10 秒或单次写超过 5 秒的客户端被断开。`NewWsHub(deps)` 绑定一个 `data.RuntimeDeps`，路由经 `RegApiWebsocketWithHub`、`RegApiKlineWithRuntimeDeps`、`RegApiSeriesWithRuntimeDeps` 注册，品种目录与数据源取自 `deps`。 |
 | `base/api_kline.go`、`base/api_csv.go`、`base/indicators.go` | K 线/序列查询（`getSeries`、`getHist`）、CSV 上传/列表/取数、指标计算（`DrawInd`、`AdvInd`）。 |
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按市场标签解析 `data.RuntimeDeps` 的 `dataFor`（经 `Markets.Pick`：不带标签时运行时须只有一个市场，否则返回列出标签与“the market parameter”的 `CodeNotSupport` 类型错误；未知标签 `CodeParamInvalid`）与按 sid 解析的 `dataForSID`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
 | `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
-| `dev/script_task.go` | 任务中心 mode `script_run`：运行 research/ui 脚本（数据读取经 `script/hosts`，副作用只捕获不派发），任务行保存源码（config）、复现参数（args：哈希、asof、seed、params、input）与摘要（info）；结果落盘 `<data_dir>/script_run/<id>/result.json`，`ScriptRunResult` 按 `rows` 偏移游标分页（单页 ≤48KB，首页带 columns/series/markers 等其余字段）；最多 4 个并行，5 分钟超时，取消经 ctx 中断解释器；重启后未完成任务标记为 interrupted；`installScriptTaskSubmitter` 向 `scriptmcp.SetTaskSubmitter` 注册任务档提交。 |
+| `dev/script_task.go` | 任务中心 mode `script_run`：运行 research/ui 脚本（数据读取经 `script/hosts`，副作用只捕获不派发），任务行保存源码（config）、复现参数（args：哈希、asof、seed、params、input）与摘要（info）；结果落盘 `<data_dir>/script_run/<id>/result.json`，`ScriptRunResult` 按 `rows` 偏移游标分页（单页 ≤48KB，首页带 columns/series/markers 等其余字段）；最多 4 个并行，5 分钟超时，取消经 ctx 中断解释器；重启后未完成任务标记为 interrupted；任务档提交通过 `DevServer` 自己的 `scriptmcp.Env.TaskSubmitter` 提供（无包级注册点）。 |
 | `dev/task_center.go`、`dev/task_build.go`、`dev/download_task.go` | 工作区任务查询、取消能力、构建记录与二进制读取、维护任务的阶段和记录统计。 |
 | `dev/common.go` | 回测任务调度（`startBtTaskScheduler`）、子进程执行 `executeBtTask`、进度解析、结果收集 `collectBtResults`、报告目录与路径约束。 |
 | `dev/strat.go`、`dev/preflight.go`、`dev/unified_backtest_report.go`、`dev/data_tools.go`、`dev/websocket.go` | 策略模板与 Go 注册代码生成、回测预检、统一回测报告读取、数据工具任务、开发端 WebSocket 与构建状态。 |
 | `live/main.go` | `apiServer` 生命周期、`startAPIServer`（CORS、路由分组、静态资源、监听）。 |
 | `live/auth.go` | 公开接口（`/login`、`/auth_options`、`/captcha_challenge`、`/ping`、`/strat_call`）、JWT 签发与中间件、策略回调鉴权。`login_guard.go` 限流锁定与客户端 IP，`turnstile.go` Turnstile 校验与 `auth_options`，`pow_captcha.go` 内置 PoW 验证码；`web/credential` 凭据生成工具。 |
-| `live/biz.go` | `/api/bot` 业务接口（余额、订单、统计、收益、平仓、延迟开仓、配置、日志、下载交易记录）。`wrapAccount` 做账户角色校验。 |
+| `live/biz.go` | `/api/bot` 业务接口（余额、订单、统计、收益、平仓、延迟开仓、配置、日志、下载交易记录）。`wrapAccount` 做账户角色校验，默认拒绝：请求未携带账户授权（`accounts` 本地值缺失，即未经鉴权中间件）返回 403；仅经 `RegisterBotAPI` 挂载的路由视为鉴权委托给调用方而放行。 |
 | `live/series_api.go` | 实盘时序查询路由（复用 `base`）。 |
 | `ui/run.go` | `ServeStaticAt`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致，不一致则从 GitHub/Gitee 下载 `dist.zip` 并解压。 |
 
 #### 2.3.1 开发 API 路由（`web/dev/api_dev.go` `RegAPI`）
 
-无密码开发 Web 仅允许回环监听及回环请求主机名，不提供跨域访问。写请求和 WebSocket 升级还须通过同源检查。使用非回环主机名访问时需要配置 Web Basic Auth。
+无密码开发 Web 仅允许回环监听及回环请求主机名，不提供跨域访问。写请求（非 GET/HEAD/OPTIONS）和 WebSocket 升级由全局中间件强制同源检查（`Origin`/`Referer`/`Sec-Fetch-Site` 须与 `Host` 一致），不依赖各路由自行调用。使用非回环主机名访问时需要配置 Web Basic Auth。
 
 - 因子回测：`GET /api/dev/bt_factor_timeline?task_id=&result=&offset=&line=` 按运行结果索引读取因子目标持仓时间线。`offset` 按决策计数，每页最多 50 条。可用 `line` 查看指定事件行的目标、接受事件和因子快照。
 - 策略文件：`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`
@@ -124,6 +124,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
 - 开发 Web 和 MCP stdio 在接受请求前检查下载、导入、回测和优化的运行中记录。执行者在发布运行中状态前持有数据目录 `.dev-task-executions/` 下的任务锁。回测和优化子进程继承锁，启动时仍有执行者的记录继续保持原状态，并每五秒复查直至终止。无执行者的记录转为 `interrupted`（状态码 6），保留进度、配置和已有产物。任务中心可从保存的配置重跑回测，下载、导入和优化链接到原提交入口。工作区升级前应停止使用旧版本的开发 Web 与 MCP 实例。
 - 浏览器调用 `rerun_backtest` 时执行同源校验。
+- 列表上限：`getSymbolData`（`limit` ≤ 5000）、`symbol_gaps`（≤ 1000）、`bt_tasks`（≤ 500）、`symbols`（≤ 5000）、`logs`（字节，≤ 1 MiB）、实盘 `orders`/`incomes`（≤ 1000）、实盘 `log`（≤ 1 MiB）以结构体 `validate` 标签声明，超出或为负返回 400。其余分页接口（`series`、`tasks` 等）沿用各自文档中的夹取或 400 规则。
+- 回测任务卡片曲线：报告写入方（`opt.BTResult.DumpCharts`）在 `assets.html` 旁写 `card.json`（`opt.Card`：`reals`、`used`，各最多 160 点，临时文件加改名）。`bt_tasks` 只读 `card.json`；旧报告无该文件时仅首次解析 `assets.html`，并把结果缓存为 `card.json`。`research` 清理 `assets.html` 后卡片仍可读。
 - `cancel_task`、`cancel_backtest` 和 `cancel_optimize` 只接受 `application/json`。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`。来源判断使用实际连接与 HTTP Host，不使用转发标头。CLI 可省略浏览器标头。
 - 确定性结果比对：`GET /api/dev/compare_backtest_results?left_task_id=&right_task_id=` 从开发端回测根目录读取两个已完成任务的产物，在 `data` 返回与 CLI 同版的比较结果。产物缺失、无法读取或校验失败时返回错误。
 - 研究界面：`bt_detail?research=true` 附带运行信息，`GET bt_research_curve?task_id=` 读取时序报告的资产点，`GET bt_benchmark?task_id=&symbol=` 读取本地持有基准，`POST bt_data_draft` 与 `GET opt_trial_draft?id=&trial=` 返回可编辑的回测 YAML。
@@ -184,7 +186,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `FactorFunc` / `FacArgs` | `opt/tools.go` | `bt-factor` 工具的因子注册。 |
 | `DevServer` | `web/dev/runtime.go` | 开发 Web 状态：任务表、运行中的 cmd、WebSocket 客户端、数据工具。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
-| `WsHub` / `WsClient` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*data.SeriesMsg)` 按首行 `Sid` 广播；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
+| `WsHub` / `WsClient` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*data.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{a,series,secs,upd}` JSON，每客户端独立有界队列与写协程；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
 | `accountSnapshotPayload` | `web/live/account_snapshot.go` | `GET /account_snapshot` 与 MCP `get_account_snapshot` 的响应：按账本来源（模拟账本/内嵌 execution/Hub 快照/场所余额）给出每币种现金与每品种持仓，`instruments`（持仓品种在 catalog 中的 `base.SymbolView` 事实：asset、kind、market 标签、venue，按持仓的 `instrument` 键；`web/live/account_facts.go`，品种不在 catalog 时缺省），`balanceItems` 把现金行渲染为 `/balance` 的 `items`。 |
 | `apiHandlers` | `web/live/biz.go` | 实盘 API 处理器，绑定 `biz.RuntimeDeps`（钱包、订单、策略任务、配置）。 |
 | `apiServer` | `web/live/main.go` | 实盘 API 服务器，实现 `ServerLifecycle`的 Stop/Join。 |
@@ -539,7 +541,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 #### Web UI 覆盖工具
 
-两端的工具描述统一以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。这些工具复用 REST 背后的同一处理函数或服务函数：`web/mcp/fiberbridge.go` 的 `CallFiber` 在私有 Fiber 应用中执行路由处理器（不经路由中间件，鉴权由 MCP 传输层和各工具负责），响应上限 512KB，非 2xx 映射为 `ToolError`（400 `invalid_argument`、401/403 `forbidden`、404 `not_found`、409 `conflict`、429 `rate_limited`，其余 `unavailable`，原因取首行并截断到 240 字符）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。
+两端的工具描述统一以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。这些工具复用 REST 背后的同一处理函数或服务函数：`web/mcp/fiberbridge.go` 的 `CallFiber` 在私有 Fiber 应用中执行路由处理器（不经路由中间件，鉴权由 MCP 传输层和各工具负责），响应上限 512KB，实盘端 `callREST` 经 `FiberCall.Locals` 把 MCP 层已授权的账户授予处理器自己的 `wrapAccount` 检查，非 2xx 映射为 `ToolError`（400 `invalid_argument`、401/403 `forbidden`、404 `not_found`、409 `conflict`、429 `rate_limited`，其余 `unavailable`，原因取首行并截断到 240 字符）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。
 
 研究端（`web/dev/mcp_{kline,data_maint,bt_manage,setup,deploy,factor}.go`，在 `mcp_coverage.go` 汇总注册）：
 
@@ -571,7 +573,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 |---|---|---|
 | `script_api_ref` | read | 槽位契约（入口、输入输出、能力上限、超时）、能力说明、限制和样例，数据取自 `script.Specs()`，可按 `slot` 过滤 |
 | `script_validate` | read | 只编译，返回 meta、哈希、能力；用户可修复的失败作为 `ok:false` 结果返回，带 `error.hint` 与 `suggestion` |
-| `script_run` | run | 校验加试跑一步完成，恒为 dry run（通知、意图、UI 命令只捕获）。入参为 `source` 或 `name`+`version`，加 `slot`、`params`、`input`、`asof_ms`。同步预算约 8 秒、结果约 1 MiB（非 research/ui 槽位按槽位自身预算试跑）。research/ui 超时或结果过大时返回 `limit` 与 `task_id`（经 `scriptmcp.SetTaskSubmitter` 注册的任务档提交，幂等键由请求内容派生），未注册返回 `unavailable`；`async:true` 直接走任务档 |
+| `script_run` | run | 校验加试跑一步完成，恒为 dry run（通知、意图、UI 命令只捕获）。入参为 `source` 或 `name`+`version`，加 `slot`、`params`、`input`、`asof_ms`。同步预算约 8 秒、结果约 1 MiB（非 research/ui 槽位按槽位自身预算试跑）。research/ui 超时或结果过大时返回 `limit` 与 `task_id`（经 `scriptmcp.Env.TaskSubmitter` 提供的任务档提交，幂等键由请求内容派生），未提供返回 `unavailable`；`async:true` 直接走任务档 |
 | `put_script` | edit | 校验后追加版本，返回 `version` 与 `hash`；源码相同于最新版本时不新增 |
 | `get_script`、`list_scripts`、`get_script_history`、`get_script_runs` | read | 读取版本源码、列表（含 `active`）、历史和最近运行记录（游标分页，`source.next_cursor`） |
 | `activate_script`、`rollback_script`、`disable_script` | edit | 先调用 `script.Confirm`：`Blocked` 返回 `forbidden` 并带 `blocked_why`；`Required` 在研究端返回 `confirmation_required`、`fingerprint`、原因与预览提示，用户同意后以相同参数加 `confirm_fingerprint` 重发；实盘端交给 `Env.Approver`（`web/live` 的 `liveScriptApprover`：生成待批准项，返回 `approval_id`、`approve_path`，只有 admin 输入密码经 `POST /api/bot/script_approvals/:id/approve` 才执行），未接入审批通道的节点返回 `unavailable`，不接受指纹回填；真实账户含 trade 且无覆盖该脚本哈希的预授权规则时 `Blocked`；无需确认则直接生效并在结果里附 `notify_user` 提示 |
@@ -652,7 +654,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 ### 5.2 CLI 参数（节选）
 - 通用：`--datadir`、`--config`（可多次）、`--config-data`、`--no-default`、`--logfile`、`--level`、`--max-pool-size`、`--dlock`、`--cpu-profile`、`--mem-profile`（:6060）、`--net-off`。
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
-- `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
+- `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，且同样套用上述全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
 - `web --open`（默认开）：`runWebWithFactory` 经 Fiber `OnListen` 钩子在监听成功后调用 `utils.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`webOpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
 - `web` 的 MCP 参数为 `--mcp`（默认开）、`--mcp-port` 和 `--mcp-write`（默认开）。`mcp` stdio 接受 `--datadir`、`--project-dir`、`--config`、`--config-data`、`--tz`、`--logfile`、`--level` 和权限参数 `--read-only` 或 `--mcp-write`。
@@ -853,6 +855,6 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
   - `/exit_order` 经 `RemoteCommandService` 走时序订单管理器。
   - `/close_exg_pos` 一律拒绝（仓位归 execution 账户，不允许绕过账本直接下单）。
   - Hub 机器人不持有账户凭据，`/orders?source=exchange|position`、`/incomes`、`/start_down_trade`、`/get_down_trade` 拒绝；内嵌 provider 路径仍可用。
-  - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（无鉴权），供嵌入与测试；机器人使用带鉴权的 `StartApiWithRuntimeDeps`。
+  - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（鉴权委托给调用方，请求被标记为 delegated 以通过 `wrapAccount`），供嵌入与测试；机器人使用带鉴权的 `StartApiWithRuntimeDeps`。
 - Hub 时序订单的 facade ID 为 52 位随机正整数，保证在按 float64 读取数字的 JSON 消费方（浏览器）中精确。
 - 仪表盘配置页的账户入场开关即时生效，控件旁展示操作回执。两个白名单字段可单独保存为重启覆盖。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。
