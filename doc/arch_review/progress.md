@@ -58,6 +58,28 @@
 | W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 已合并 | refactor/w2-webop 6cff92f2, 0ff19bf7, 971ea000；遗留：约 31 个 MCP 工具与多数 REST 路由尚未改为 Operation、gateway 名单未完全由 Exposure 派生 |
 | W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 已合并 | refactor/w2-factor 2ce7f75b..fa29acf8；`factor/stat` 4.1k 行生产内核 + `lab/*`；`quant/risk`；`runner.Run` → Engine 阶段；遗留 Config 拆分 |
 
+## 第 1+2 波累计性能（串行交替 A/B，6 轮中位数，18c8f67 → 第 2 波合并后）
+
+最大回退 +2.8%（TS 8 列热路径）与 +2.2%（BookTrade，账本代码未改，疑为包内布局/内联变化），均在 5% 预算内。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| BenchmarkAligner | 136 | 121 | -10.9% | 2 | 3 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-1 | 7,340,510 | 6,334,083 | -13.7% | 0 | 0 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 8,370,323 | 7,291,000 | -12.9% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-8/consumers-1 | 415,396 | 427,032 | +2.8% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-8/consumers-10 | 2,361,896 | 2,367,188 | +0.2% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-1 | 7,292,698 | 6,605,938 | -9.4% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-10 | 10,405,104 | 9,294,416 | -10.7% | 0 | 0 |
+| BenchmarkBacktestBaseline | 136,423,458 | 125,445,458 | -8.0% | 0 | 0 |
+| BenchmarkBookTrade | 229 | 234 | +2.2% | 0 | 0 |
+| BenchmarkCoreSignalsReplay | 122,387,972 | 117,498,660 | -4.0% | 0 | 0 |
+| BenchmarkFeedNoFactors | 80,047 | 73,666 | -8.0% | 1,148 | 962 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,014,854 | 1,640,338 | -18.6% | 0 | 0 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,126,467 | 1,654,662 | -22.2% | 0 | 0 |
+| BenchmarkSessionMarketDaily | 50,420,930 | 47,059,000 | -6.7% | 0 | 0 |
+| BenchmarkStoreFill/SQLite | 364,461 | 366,782 | +0.6% | 1,061 | 1,061 |
+
 ## 第 3 波（阶段 1 剩余 + 阶段 2）
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
