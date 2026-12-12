@@ -15,19 +15,7 @@ const taskCenterModes = tasks.Modes
 
 const backtestFailureLog = tasks.FailureLog
 
-type taskCenterRow struct {
-	ID       int64   `json:"id"`
-	Mode     string  `json:"mode"`
-	Status   int64   `json:"status"`
-	Stage    string  `json:"stage"`
-	Progress float64 `json:"progress"`
-	CreateAt int64   `json:"createAt"`
-	StartAt  int64   `json:"startAt,omitempty"`
-	StopAt   int64   `json:"stopAt,omitempty"`
-	Strats   string  `json:"strats,omitempty"`
-	Periods  string  `json:"periods,omitempty"`
-	Pairs    string  `json:"pairs,omitempty"`
-}
+type taskCenterRow = tasks.Row
 
 type taskCenterDetail struct {
 	taskCenterRow
@@ -44,13 +32,7 @@ func (s *DevServer) regTaskCenterAPI(api fiber.Router) {
 	api.Get("/task_artifact", s.getBuildArtifact)
 }
 
-func taskCenterMode(mode string) bool {
-	switch mode {
-	case mcpDownloadMode, dataImportMode, buildTaskMode, "backtest", optimizeMode, scriptRunMode:
-		return true
-	}
-	return false
-}
+func taskCenterMode(mode string) bool { return tasks.CenterMode(mode) }
 
 func (s *DevServer) lookupCenterTask(ctx context.Context, id int64) (*ormu.Task, error) {
 	if id <= 0 {

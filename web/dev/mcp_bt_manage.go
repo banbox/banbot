@@ -74,7 +74,7 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 		})
 	op.RegisterTool(r, "get_opt_trial_detail", "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial", mcp.Read,
 		func(ctx context.Context, args mcpTrialDetailArgs, source *mcp.Source) (any, error) {
-			if !optimizeTrialID.MatchString(args.Trial) {
+			if !optimizeTrialValid(args.Trial) {
 				return nil, mcpError("validation", "trial", "expected a 12 character trial ID")
 			}
 			if task, err := s.mcpTask(ctx, args.TaskID, source, false); err != nil {

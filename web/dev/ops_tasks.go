@@ -5,7 +5,6 @@ import (
 
 	tasks "github.com/banbox/banbot/web/workspace/task"
 
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
@@ -93,15 +92,6 @@ func (s *DevServer) taskOps() []op.Op {
 	}
 }
 
-func centerRowOf(task *ormu.Task) taskCenterRow {
-	stage, _ := mcpTaskLifecycle(task.Status)
-	return taskCenterRow{
-		ID: task.ID, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreateAt: task.CreateAt,
-		StartAt: task.StartAt, StopAt: task.StopAt, Strats: tasks.SafeText(task.Strats),
-		Periods: tasks.SafeText(task.Periods), Pairs: tasks.SafeText(task.Pairs),
-	}
-}
-
 func (s *DevServer) listCenterTasks(ctx context.Context, in taskListIn) (op.Page[taskCenterRow], error) {
 	before, err := op.ParseIntCursor(in.Cursor)
 	if err != nil {
@@ -112,28 +102,8 @@ func (s *DevServer) listCenterTasks(ctx context.Context, in taskListIn) (op.Page
 		return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
 	}
 	defer conn.Close()
-	rows, err := conn.QueryContext(ctx, `
-		SELECT id, mode, status, progress, create_at, start_at, stop_at, strats, periods, pairs
-		FROM task WHERE mode IN `+taskCenterModes+`
-			AND (? = '' OR mode = ?) AND (? = 0 OR status = ?)
-			AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`,
-		in.Mode, in.Mode, in.Status, in.Status, before, before, in.Limit+1)
+	list, err := tasks.ListCenter(ctx, conn.DB, tasks.ListQuery{Mode: in.Mode, Status: in.Status, Before: before, Limit: in.Limit + 1})
 	if err != nil {
-		return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
-	}
-	defer rows.Close()
-	list := make([]taskCenterRow, 0, in.Limit+1)
-	for rows.Next() {
-		var row taskCenterRow
-		if err := rows.Scan(&row.ID, &row.Mode, &row.Status, &row.Progress, &row.CreateAt, &row.StartAt, &row.StopAt,
-			&row.Strats, &row.Periods, &row.Pairs); err != nil {
-			return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
-		}
-		row.Strats, row.Periods, row.Pairs = tasks.SafeText(row.Strats), tasks.SafeText(row.Periods), tasks.SafeText(row.Pairs)
-		row.Stage, _ = mcpTaskLifecycle(row.Status)
-		list = append(list, row)
-	}
-	if rows.Err() != nil {
 		return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
 	}
 	return op.NewPage(list, in.Limit, func(last taskCenterRow) string { return op.IntCursor(last.ID) }), nil
@@ -144,7 +114,7 @@ func (s *DevServer) centerTaskDetail(ctx context.Context, id int64) (taskCenterD
 	if err != nil {
 		return taskCenterDetail{}, err
 	}
-	view := taskCenterDetail{taskCenterRow: centerRowOf(task)}
+	view := taskCenterDetail{taskCenterRow: tasks.RowOf(task)}
 	switch task.Mode {
 	case "backtest", optimizeMode:
 		view.CanCancel = s.sched.CanCancelLocked(task)

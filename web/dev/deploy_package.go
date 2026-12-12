@@ -425,8 +425,8 @@ func (s *DevServer) createDeployPackage(c *fiber.Ctx) error {
 
 func (s *DevServer) registerPackageTask(ctx context.Context, req packageRequest, name string) int64 {
 	info := buildTaskInfo{
-		taskCenterBuild: taskCenterBuild{OS: req.OS, Arch: req.Arch, Name: name},
-		Target:          "deploy_package",
+		BuildSummary: tasks.BuildSummary{OS: req.OS, Arch: req.Arch, Name: name},
+		Target:       "deploy_package",
 	}
 	task, err := s.registerBuildTask(ctx, &info)
 	if err != nil || task == nil {
@@ -440,8 +440,8 @@ func (s *DevServer) finishPackageCenter(id int64, req packageRequest, name strin
 		return
 	}
 	info := buildTaskInfo{
-		taskCenterBuild: taskCenterBuild{OS: req.OS, Arch: req.Arch, Name: name},
-		Target:          "deploy_package",
+		BuildSummary: tasks.BuildSummary{OS: req.OS, Arch: req.Arch, Name: name},
+		Target:       "deploy_package",
 	}
 	if status == ormu.BtStatusFail {
 		info.Error = tasks.SafeText(message)

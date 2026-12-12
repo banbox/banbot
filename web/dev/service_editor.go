@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"net"
 	"net/http"
 	"os"
@@ -129,7 +130,7 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		targetArch = runtime.GOARCH
 	}
 
-	if !buildPlatform.MatchString(targetOS) || !buildPlatform.MatchString(targetArch) {
+	if !tasks.ValidBuildPlatform(targetOS) || !tasks.ValidBuildPlatform(targetArch) {
 		return nil, &editorError{400, "Invalid build target platform"}
 	}
 	outputPath, err := s.buildOutputPath(args.Path, targetOS)
@@ -137,8 +138,8 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		return nil, err
 	}
 	info := buildTaskInfo{
-		taskCenterBuild: taskCenterBuild{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
-		Target:          args.Path,
+		BuildSummary: tasks.BuildSummary{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
+		Target:       args.Path,
 	}
 	task, err := s.registerBuildTask(ctx, &info)
 	if err != nil {

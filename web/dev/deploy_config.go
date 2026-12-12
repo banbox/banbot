@@ -131,7 +131,7 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deployReque
 			return nil, readErr
 		}
 	case "trial":
-		if !optimizeTrialID.MatchString(request.Trial) {
+		if !optimizeTrialValid(request.Trial) {
 			return nil, fmt.Errorf("invalid trial id")
 		}
 		task, err := s.getOptimizeTask(ctx, request.TaskID)

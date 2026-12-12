@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/optimize"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -59,7 +60,7 @@ func (s *DevServer) optimizeOps() []op.Op {
 		bind(s, readMeta("get_bt_optimize_draft", "/bt_optimize_draft", "Build an optimization draft from a finished backtest"), s.getBacktestOptimizeDraft),
 		bind(s, readMeta("get_opt_options", "/opt_options", "List the samplers and selection objectives"),
 			func(context.Context, struct{}) (optOptionsOut, error) {
-				return optOptionsOut{Samplers: optimizeSamplers, Pickers: slices.Sorted(maps.Keys(opt.MapCalcOptBest))}, nil
+				return optOptionsOut{Samplers: optimize.Samplers(), Pickers: slices.Sorted(maps.Keys(opt.MapCalcOptBest))}, nil
 			}),
 		bind(s, op.Meta{Name: "run_optimize", Method: "POST", Path: "/run_optimize", Level: op.Run, NoMCP: true,
 			Summary: "Queue an optimization from the editor configuration"},
