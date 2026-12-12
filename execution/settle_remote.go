@@ -426,6 +426,8 @@ type SettleHealth struct {
 	Kind     EventKind
 	AtMS     int64
 	Cause    string
+	// Warnings are receivables the host did not schedule for payment (SettleWarning): visible, not degraded.
+	Warnings []SettleWarning `json:",omitempty"`
 }
 
 // Err is the typed error of a degraded state, nil when healthy.

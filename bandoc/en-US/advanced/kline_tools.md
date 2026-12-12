@@ -9,6 +9,10 @@ To achieve a good balance between storage space and reading efficiency, only `1m
 
 banbot uses an internal coverage mechanism to record downloaded ranges and confirmed no-data ranges for each symbol and timeframe. The mechanism is consistent across both database backends; manage data through the commands on this page instead of relying on or modifying internal metadata tables directly.
 
+## Several markets and `--market`
+
+With several `markets` configured, `kline load/agg/export/purge/correct/repair-ranges/verify/adj-calc/adj-export`, `tool corr` and `tool test-live-bars` need `--market <label>`; without it they fail with an error listing the labels (a single market may be omitted). The command works on that market's instruments and bar tables only: a symbol listed by two markets (for example `BTC/USDT` on two venues) is two different instruments, and the other market's rows and aggregates stay untouched. A `--pairs` entry that is not an instrument of the selected market is rejected or skipped; without `--pairs` the whole selected market is processed. `kline down` and `data export/import` (protobuf) select data by the `venue`/`market` entries of the configuration or export file and do not use this flag.
+
 ## Downloading Candlesticks
 By default, backtests and live startup download missing K-lines according to coverage. When `bt_no_kline_download` or strict replay is enabled, prepare complete history beforehand instead of relying on automatic downloads.
 

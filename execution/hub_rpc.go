@@ -64,6 +64,8 @@ type hubRPCRequest struct {
 	Settle       *SettleEnvelope
 	// SettleVersion is the protocol version of a settle-state read.
 	SettleVersion int
+	// ResetBy names the operator of a reset-order-halt request.
+	ResetBy string `json:",omitempty"`
 }
 
 type hubAdmissionRequest struct {
@@ -98,6 +100,7 @@ type hubRPCResponse struct {
 	TargetRecovery               *HubTargetRecovery        `json:",omitempty"`
 	TargetSendFailed             bool                      `json:",omitempty"`
 	LossStop                     *LossStopStatus           `json:",omitempty"`
+	OrderHalt                    *OrderHalt                `json:",omitempty"`
 	AdmissionStatus              *AdmissionStatus          `json:",omitempty"`
 	SettleOutcome                *SettleOutcome            `json:",omitempty"`
 	SettleState                  *SettleStateReply         `json:",omitempty"`
@@ -238,6 +241,12 @@ func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			err = s.hub.SetLossStopPolicy(r.Context(), request.Account, *request.LossStop)
 		}
+	case "/v1/order-halt":
+		var halt OrderHalt
+		halt, err = s.hub.OrderHaltStatus(r.Context(), request.Account)
+		result.OrderHalt = &halt
+	case "/v1/reset-order-halt":
+		err = s.hub.ResetOrderHalt(r.Context(), request.Account, request.ResetBy)
 	case "/v1/loss-stop":
 		var status LossStopStatus
 		status, err = s.hub.LossStopStatus(r.Context(), request.Account)
@@ -698,6 +707,24 @@ func (c *HubClient) LossStopStatus(ctx context.Context, account AccountKey) (Los
 		return LossStopStatus{}, errors.New("execution: hub returned no loss stop status")
 	}
 	return *result.LossStop, nil
+}
+
+// OrderHaltStatus reads the order-rate halt of the Hub account (`/v1/order-halt`).
+func (c *HubClient) OrderHaltStatus(ctx context.Context, account AccountKey) (OrderHalt, error) {
+	result, err := c.call(ctx, "order-halt", hubRPCRequest{Account: account})
+	if err != nil {
+		return OrderHalt{}, err
+	}
+	if result.OrderHalt == nil {
+		return OrderHalt{}, errors.New("execution: hub returned no order halt state")
+	}
+	return *result.OrderHalt, nil
+}
+
+// ResetOrderHalt clears the order-rate halt of the Hub account (`/v1/reset-order-halt`); by names the operator.
+func (c *HubClient) ResetOrderHalt(ctx context.Context, account AccountKey, by string) error {
+	_, err := c.call(ctx, "reset-order-halt", hubRPCRequest{Account: account, ResetBy: by})
+	return err
 }
 
 func (c *HubClient) SetAdmissionPolicy(ctx context.Context, account AccountKey, registrant string, policy AdmissionPolicy) error {

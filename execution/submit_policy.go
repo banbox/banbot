@@ -25,8 +25,9 @@ import (
 //	unknown    any other error (CodeExecutionUnknown,         never resent. The order is Unknown,  the order is visible as pending/unknown;
 //	           timeout, network after the write, 5xx)         blocks ordinary submission and is    past the unknown deadline a typed failure
 //	                                                          reconciled by client order id        is delivered once (the order stays Unknown)
-//	halted     the per-account order-rate guard tripped       none: nothing is sent until          the order is refused with
-//	                                                          ResetOrderHalt (or a restart)        ErrOrderRateHalted
+//	halted     the per-account order-rate guard tripped       none: nothing is sent until an       the order is refused with
+//	                                                          explicit ResetOrderHalt (the state   ErrOrderRateHalted
+//	                                                          is stored: a restart stays halted)
 //
 // A pending entry or exit whose order ended Rejected (refused or exhausted throttling) is terminated by the
 // owner in the same step (endRefusedPending) and a StrategyAcceptedEvent{Rejected: code} is committed, so the
@@ -166,7 +167,14 @@ type OrderHalt struct {
 	Sent    int // orders sent inside the window when it tripped
 	Limit   int
 	Window  time.Duration
+	// Reason says why the account is halted (HaltReasonRate for the order-rate guard).
+	Reason string
+	// Restored marks a halt read back from the account store at start: the process that tripped it is gone.
+	Restored bool
 }
+
+// HaltReasonRate is the reason of a halt the order-rate guard set itself.
+const HaltReasonRate = "order_rate"
 
 // SubmitGuard is the sliding-window order counter of one account and the state it trips to. It is the last line
 // of defence against a loop that sends orders faster than any strategy decision can explain: the account stops
@@ -176,7 +184,8 @@ type SubmitGuard struct {
 	mu   sync.Mutex
 	sent []time.Time
 	halt OrderHalt
-	// OnTrip is called once when the guard trips (outside the lock).
+	// OnTrip is called once when the guard trips (outside the lock), before the refusal is returned: the account
+	// stores the halted state there (SharedAccount), so the halt outlives the process.
 	OnTrip func(OrderHalt)
 	rng    *rand.Rand
 }
@@ -220,7 +229,7 @@ func (g *SubmitGuard) admit(now time.Time) error {
 		g.mu.Unlock()
 		return nil
 	}
-	g.halt = OrderHalt{Halted: true, SinceMS: now.UnixMilli(), Sent: len(g.sent) - 1, Limit: g.cfg.MaxOrders, Window: g.cfg.Window}
+	g.halt = OrderHalt{Halted: true, SinceMS: now.UnixMilli(), Sent: len(g.sent) - 1, Limit: g.cfg.MaxOrders, Window: g.cfg.Window, Reason: HaltReasonRate}
 	halt, trip := g.halt, g.OnTrip
 	g.mu.Unlock()
 	if trip != nil {
@@ -246,6 +255,18 @@ func (g *SubmitGuard) Reset() {
 	}
 	g.mu.Lock()
 	g.halt, g.sent = OrderHalt{}, nil
+	g.mu.Unlock()
+}
+
+// restore installs a halted state read back from the account store (a restart keeps the account halted until an
+// explicit reset). The send window is not restored: it only counts recent sends and a halted guard admits none.
+func (g *SubmitGuard) restore(halt OrderHalt) {
+	if g == nil || !halt.Halted {
+		return
+	}
+	halt.Restored = true
+	g.mu.Lock()
+	g.halt, g.sent = halt, nil
 	g.mu.Unlock()
 }
 
@@ -284,7 +305,7 @@ func (g *SubmitGuard) throttleBudget(sends int, spent time.Duration, hint time.D
 }
 
 func (h OrderHalt) String() string {
-	return fmt.Sprintf("halted at %d: more than %d orders in %s", h.SinceMS, h.Limit, h.Window)
+	return fmt.Sprintf("halted at %d (%s): more than %d orders in %s", h.SinceMS, h.Reason, h.Limit, h.Window)
 }
 
 // Refusal classes of the close of the old leg of a contract roll (biz/roll_state.go). A roll close is a

@@ -32,7 +32,7 @@ func TestRuntimeToolQueriesNeedsAMarketLabelWithSeveralMarkets(t *testing.T) {
 }
 
 func TestMarketFlagIsBoundOnMarketTools(t *testing.T) {
-	for _, path := range [][]string{{"kline", "load"}, {"kline", "agg"}, {"kline", "export"}, {"kline", "purge"}, {"kline", "adj-calc"}, {"kline", "adj-export"}, {"tool", "corr"}, {"tool", "test-live-bars"}} {
+	for _, path := range [][]string{{"kline", "load"}, {"kline", "agg"}, {"kline", "export"}, {"kline", "purge"}, {"kline", "adj-calc"}, {"kline", "adj-export"}, {"kline", "correct"}, {"kline", "repair-ranges"}, {"kline", "verify"}, {"tool", "corr"}, {"tool", "test-live-bars"}} {
 		cmd, _, err := NewRootCommand().Find(path)
 		if err != nil || cmd.Flags().Lookup("market") == nil {
 			t.Fatalf("%v: no --market flag (%v)", path, err)

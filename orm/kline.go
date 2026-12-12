@@ -76,6 +76,9 @@ type KlineSyncDeps struct {
 	ExchangeFactory KlineExchangeFactory
 	ConfirmAll      func(context.Context) (bool, error)
 	Logger          *zap.Logger
+	// Scoped marks Symbols as the instruments of ONE selected market: the synchronization (range repair
+	// included) touches exactly those instruments, an empty list is a no-op instead of "everything".
+	Scoped bool
 }
 
 // QueryOHLCVBatch queries K-lines in batches using the legacy banexg.Kline representation.
@@ -1374,6 +1377,11 @@ func (q *Queries) FixKInfoZeros() *errs.Error {
 // FixKInfoZerosWithContext repairs invalid kline range metadata using the
 // caller's cancellation scope.
 func (q *Queries) FixKInfoZerosWithContext(ctx context.Context) *errs.Error {
+	return q.fixKInfoZerosFor(ctx, nil)
+}
+
+// fixKInfoZerosFor is FixKInfoZerosWithContext limited to the sids of only (nil = every stored sid).
+func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1413,6 +1421,9 @@ WHERE has_data = true AND (stop_ms = 0 OR start_ms = 0)`)
 			return NewDbErr(core.ErrDbReadFail, err_)
 		}
 		if _, tblTF, isBar := ParseBarTable(tbl); !isBar || tblTF != tf {
+			continue
+		}
+		if only != nil && !only[sid] {
 			continue
 		}
 		if tfGroups[tf] == nil {
@@ -1503,6 +1514,8 @@ func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.St
 		if len(symbols) == 0 {
 			return nil
 		}
+	} else if deps.Scoped && len(symbols) == 0 {
+		return nil
 	}
 	if deps.Queries == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline sync queries are required")
@@ -1520,14 +1533,21 @@ func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.St
 	if err != nil {
 		return err
 	}
-	if err := deps.Queries.FixKInfoZerosWithContext(ctx); err != nil {
+	var onlySids map[int32]bool
+	if deps.Scoped {
+		onlySids = make(map[int32]bool, len(symbols))
+		for _, item := range symbols {
+			onlySids[item.ID] = true
+		}
+	}
+	if err := deps.Queries.fixKInfoZerosFor(ctx, onlySids); err != nil {
 		return err
 	}
 	if pb != nil {
 		pb.SetProgress("fixKInfoZeros", 1)
 	}
 	sidMap := make(map[int32]bool, len(symbols))
-	if len(pairs) > 0 {
+	if len(pairs) > 0 || deps.Scoped {
 		for _, item := range symbols {
 			sidMap[item.ID] = true
 		}

@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // SharedExecutionOptions describes a process-owned service, never a second
@@ -94,6 +92,7 @@ type SharedAccount struct {
 	markets              map[string]accountMarket
 	policyEvidenceCache  map[StrategyID]policyFillCache
 	guard                *SubmitGuard
+	haltMu               sync.Mutex    // orders the stored halted state of the guard against its reset (order_halt.go)
 	settle               settleTracker // settlement event delivery record (settle_remote.go)
 }
 
@@ -133,10 +132,14 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	guard := NewSubmitGuard(opts.SubmitGuard)
-	guard.OnTrip = func(h OrderHalt) {
-		log.Error("execution: the order-rate guard tripped: the account stops sending orders until it is reset", zap.String("account", owner.Token().Key.Account), zap.String("state", h.String()))
+	account := &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, guard: guard, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, opts: opts}
+	// the halted state of the order-rate guard is stored: a restart keeps the account halted until it is reset
+	if err := account.bindOrderHalt(); err != nil {
+		cancel()
+		_ = store.Close()
+		return nil, err
 	}
-	return &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, guard: guard, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, opts: opts}, nil
+	return account, nil
 }
 
 func (s *SharedAccount) Matches(opts SharedExecutionOptions) bool { return s.opts.Same(opts) }

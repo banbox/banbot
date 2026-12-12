@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
@@ -59,33 +60,33 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 }
 
 func runExportData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		}, nil)
 	})
 }
 
 func runPurgeData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.PurgeKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
 }
 
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportAdjFactorsWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
-			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets,
+			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
 }
 
-func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Snapshot, *orm.Queries) *errs.Error) *errs.Error {
+func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Snapshot, *orm.Queries, *exg.MarketCtx) *errs.Error) *errs.Error {
 	s, snap, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err
@@ -96,12 +97,16 @@ func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *confi
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	q, conn, err := runtimeToolQueries(rt, snap.View(), "kline maintenance", args.Market)
+	market, err := rt.Markets.Pick("kline maintenance", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
+	q, conn, err := runtimeToolQueries(rt, snap.View(), "kline maintenance", market.Label)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	return run(rt, snap, q)
+	return run(rt, snap, q, market)
 }
 
 func RunKlineCorrect(args *config.CmdArgs) *errs.Error {
@@ -135,6 +140,10 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
+	market, err := rt.Markets.Pick("kline correction", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
 	q, conn, err := rt.Storage.Conn(rt.Context())
 	if err != nil {
 		return err
@@ -151,8 +160,11 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 	q = q.WithSeriesCatalog(symbols).WithKlineRuntimeOptions(
 		orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage),
 	)
+	// the stored instruments of the selected market only: the market's venues list them (the catalog above is
+	// the stored master, markets bind through rt.Symbols)
+	scoped := marketInstrumentsOf(rt.Symbols, market, allSymbols)
 	return orm.SyncKlineTFsWithDeps(syncArgs, orm.KlineSyncDeps{
-		Context: rt.Context(), Queries: q, Symbols: allSymbols, Logger: rt.Core.Log(), ConfirmAll: confirmKlineCorrect,
+		Context: rt.Context(), Queries: q, Symbols: scoped, Scoped: true, Logger: rt.Core.Log(), ConfirmAll: confirmKlineCorrect,
 		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
 			return session.identityExchange(rt.Markets, snapshot, exchange, market)
 		},
@@ -189,11 +201,7 @@ func RunKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 }
 
 func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Snapshot, _ *orm.Queries) *errs.Error {
-		market, err := rt.Markets.Pick("adjustment-factor calculation", args.Market, marketFlagHint)
-		if err != nil {
-			return err
-		}
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Snapshot, _ *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return orm.CalcAdjFactorsWithExchange(args, market.DataExchange())
 	})
 }
@@ -300,7 +308,11 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 	cfg := snapshot.View()
-	sess, conn, err := runtimeToolQueries(rt, cfg, "kline aggregation", args.Market)
+	market, err := rt.Markets.Pick("kline aggregation", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
+	sess, conn, err := runtimeToolQueries(rt, cfg, "kline aggregation", market.Label)
 	if err != nil {
 		return err
 	}
@@ -310,7 +322,7 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
 	return biz.AggBigKlinesWithRuntimeDeps(args, &biz.KlineAggRuntimeDeps{
-		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, StartMS: startMS, EndMS: endMS,
+		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market, StartMS: startMS, EndMS: endMS,
 	})
 }
 

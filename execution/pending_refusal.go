@@ -59,9 +59,6 @@ var errOrderHaltedTick = fmt.Errorf("%w (tick skipped)", ErrOrderRateHalted)
 // OrderHalt is the state of the account's order-rate guard.
 func (s *SharedAccount) OrderHalt() OrderHalt { return s.guard.State() }
 
-// ResetOrderHalt clears a tripped order-rate guard (an operator action after the cause was fixed).
-func (s *SharedAccount) ResetOrderHalt() { s.guard.Reset() }
-
 // SubmitGuard is the order-rate guard of the account.
 func (s *SharedAccount) SubmitGuard() *SubmitGuard { return s.guard }
 

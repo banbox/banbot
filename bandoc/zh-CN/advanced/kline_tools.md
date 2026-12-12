@@ -9,6 +9,10 @@ banbot 支持使用 QuestDB 或 TimescaleDB 存储 K 线等时序数据。使用
 
 banbot 通过内部覆盖范围机制记录每个品种、时间周期的已下载区间和已确认无数据区间，并据此判断需要下载的数据。该机制在两个数据库后端中保持一致；请通过本页命令管理数据，不要依赖或直接修改内部元数据表。
 
+## 多市场与 `--market`
+
+配置了多个 `markets` 时，`kline load/agg/export/purge/correct/repair-ranges/verify/adj-calc/adj-export` 以及 `tool corr`、`tool test-live-bars` 必须用 `--market <标签>` 选一个市场，否则返回错误并列出可选标签（只有一个市场时可省略）。命令只处理该市场的品种及其行情表族：不同市场即使有同名品种（例如两个场所的 `BTC/USDT`）也是不同的品种，另一个市场的行和聚合结果不受影响；`--pairs` 里不属于所选市场的品种会被拒绝或跳过，省略 `--pairs` 时处理所选市场的全部品种。`kline down` 与 `data export/import`（protobuf）按配置或导出文件中的 `venue`/`market` 条目选择数据，不使用该标志。
+
 ## 下载K线
 默认情况下，回测与实盘启动会按覆盖缺口下载所需 K 线。启用 `bt_no_kline_download` 或严格回放时，不要依赖自动下载；应先准备完整历史数据。
 

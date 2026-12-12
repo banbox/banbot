@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -97,6 +98,10 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 
+	market, err := rt.Markets.Pick("kline range repair", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
 	cfg := snapshot.View()
 	pairs, dynamic := cfg.StaticPairs()
 	if dynamic || len(pairs) == 0 {
@@ -106,7 +111,8 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	pairs, _ = rt.Config.View().StaticPairs()
 	exsList := make(map[int32]*orm.Instrument, len(pairs))
 	for _, pair := range pairs {
-		exs, symbolErr := rt.Symbols.Resolve(pair)
+		// the pair is looked up in the selected market only: the same symbol of another market stays untouched
+		exs, symbolErr := rt.Symbols.ResolveIn(market, pair)
 		if symbolErr != nil {
 			return symbolErr
 		}
@@ -130,43 +136,59 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer session.close()
-	rt, err := session.newStorageRuntime(snapshot, core.RunModeData, btime.UTCStamp())
+	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
 	if err != nil {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
 
-	cfg := snapshot.View()
+	market, err := rt.Markets.Pick("kline verify", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
 	sess, conn, err := rt.Storage.Conn(rt.Context())
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 	sess = sess.WithSeriesCatalog(rt.Symbols)
-	// storage only: the stored master of every configured venue, no venue session
-	venues := configVenueIDs(cfg)
+	// the stored master of the venues of the selected market
+	venues := venueIDsOf([]*exg.MarketCtx{market})
 	for _, venue := range venues {
 		if err := sess.LoadVenue(venue); err != nil {
 			return err
 		}
 	}
-	// a symbol is looked up on the venues in market label order
+	// a symbol is looked up in the selected market only
 	verifyArgs := *args
 	verifyArgs.Pairs = make([]string, 0, len(args.Pairs))
 	for _, pair := range args.Pairs {
 		if !strings.HasPrefix(pair, "sid:") {
-			for _, venue := range venues {
-				if ins := rt.Symbols.Get(venue, pair); ins != nil {
-					pair = fmt.Sprintf("sid:%d", ins.ID)
-					break
-				}
+			ins, resolveErr := rt.Symbols.ResolveIn(market, pair)
+			if resolveErr != nil {
+				return resolveErr
 			}
+			pair = fmt.Sprintf("sid:%d", ins.ID)
 		}
 		verifyArgs.Pairs = append(verifyArgs.Pairs, pair)
 	}
 	vArgs, err := orm.ParseVerifyArgsWithSymbolState(&verifyArgs, rt.Symbols, "", "")
 	if err != nil {
 		return err
+	}
+	for _, sid := range vArgs.Sids {
+		if !rt.Symbols.InMarket(rt.Symbols.BySID(sid), market) {
+			return errs.NewMsg(errs.CodeParamInvalid, "sid %d is not an instrument of market %s", sid, market.Label)
+		}
+	}
+	if len(vArgs.Sids) == 0 {
+		// no pair named: verify the instruments of the selected market only, never every stored series
+		for sid := range rt.Symbols.ListMarket(market) {
+			vArgs.Sids = append(vArgs.Sids, sid)
+		}
+		if len(vArgs.Sids) == 0 {
+			return errs.NewMsg(errs.CodeRunTime, "market %s has no instruments to verify", market.Label)
+		}
 	}
 	results, err := orm.VerifyDataRangesWithQueries(sess, rt.Symbols, vArgs)
 	if err != nil {

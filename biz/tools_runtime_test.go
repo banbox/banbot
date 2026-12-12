@@ -3,6 +3,7 @@ package biz
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"github.com/banbox/banbot/exg"
 	"maps"
 	"os"
@@ -204,5 +205,58 @@ func TestLoadZipSeriesNeedsOneMarketWhenSeveralAreConfigured(t *testing.T) {
 	err := loadZipSeriesWithRuntimeDeps("2024.zip", 0, &zip.File{}, deps)
 	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Short(), "alpha_spot, beta_linear") || !strings.Contains(err.Short(), "--market") {
 		t.Fatalf("several markets without a selected market = %v", err)
+	}
+}
+
+func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
+	venue := func(id string) banexg.BanExchange {
+		return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot}})
+	}
+	markets := exg.MarketsOf(venue("alpha"), venue("beta"))
+	symbols := orm.NewCatalog()
+	if err := symbols.SetInstruments([]*orm.Instrument{
+		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 2, Scope: "beta", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
+		{ID: 3, Scope: "beta", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deps := func(market *exg.MarketCtx, prompt *[]string) *KlineMaintenanceDeps {
+		return &KlineMaintenanceDeps{
+			Context: context.Background(), Queries: orm.New(nil), Symbols: symbols, Config: &config.Config{},
+			Markets: markets, Market: market, Logger: zap.NewNop(), Location: time.UTC,
+			Confirm: func(lines []string, _, _ string, _ bool) bool {
+				*prompt = append([]string(nil), lines...)
+				return false
+			},
+		}
+	}
+	var prompt []string
+	// several markets and none selected: the typed error, nothing asked
+	err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(nil, &prompt))
+	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Short(), "alpha_spot, beta_spot") || len(prompt) > 0 {
+		t.Fatalf("purge without a market = %v (prompt %v)", err, prompt)
+	}
+	// the selected market lists its own instruments: beta has two, alpha one, the shared symbol is not mixed
+	for label, want := range map[string][]string{"beta_spot": {"BTC/USDT", "ETH/USDT"}, "alpha_spot": {"BTC/USDT"}} {
+		prompt = nil
+		if err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(markets.Get(label), &prompt)); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(prompt, "\n")
+		if !strings.Contains(got, fmt.Sprintf("symbols(%d)", len(want))) || !strings.Contains(got, label) {
+			t.Fatalf("market %s purge prompt = %q, want %d symbols", label, got, len(want))
+		}
+	}
+	// a symbol of the other market only is refused, not found through it
+	prompt = nil
+	err = PurgeKlinesWithRuntimeDeps(&config.CmdArgs{Pairs: []string{"ETH/USDT"}, TimeFrames: []string{"1m"}}, deps(markets.Get("alpha_spot"), &prompt))
+	if err == nil || err.Code != core.ErrInvalidSymbol {
+		t.Fatalf("symbol of another market = %v, want an invalid-symbol error", err)
+	}
+	// a market that is not of the runtime
+	other := exg.MarketsOf(venue("gamma")).First()
+	if _, err := scopeMarkets(markets, other, "x"); err == nil || err.Code != errs.CodeParamInvalid {
+		t.Fatalf("foreign market = %v", err)
 	}
 }

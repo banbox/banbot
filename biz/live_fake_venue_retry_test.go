@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -108,7 +109,9 @@ func TestLiveFakeVenueOrderRateGuardHaltsTheAccount(t *testing.T) {
 	if n := len(v.createLog()); n != 2 {
 		t.Fatalf("a halted account sent %d orders, want the 2 allowed", n)
 	}
-	a.service.ResetOrderHalt()
+	if err := a.service.ResetOrderHalt(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
 	if a.service.OrderHalt().Halted {
 		t.Fatal("reset must clear the halted state")
 	}

@@ -306,16 +306,36 @@ type KlineAggRuntimeDeps struct {
 	Queries *orm.Queries
 	Symbols *orm.Catalog
 	Markets *exg.Markets
+	// Market is the market to aggregate: only its instruments are touched. nil = the runtime's only market
+	// (typed error with several).
+	Market  *exg.MarketCtx
 	StartMS int64
 	EndMS   int64
 	Confirm func([]string, string, string, bool) bool
 }
 
-// marketInstruments lists the instruments of every market, by symbol. Symbols are unique across the markets of
-// one runtime; a duplicate keeps the first market in label order, as Catalog.Resolve does.
-func marketInstruments(symbols *orm.Catalog, markets *exg.Markets) map[string]*orm.Instrument {
+// scopeMarkets is the market a data tool works on: the selected one, else the runtime's only market. With several
+// markets and none selected it is the typed CodeNotSupport error naming the labels and `--market`: a tool never
+// guesses which market's instruments (and bar family) it reads, rewrites or deletes.
+func scopeMarkets(markets *exg.Markets, selected *exg.MarketCtx, operation string) ([]*exg.MarketCtx, *errs.Error) {
+	if selected != nil {
+		if markets.Len() > 0 && markets.Get(selected.Label) != selected {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "%s: market %q is not a market of this runtime (%s)", operation, selected.Label, strings.Join(markets.Labels(), ", "))
+		}
+		return []*exg.MarketCtx{selected}, nil
+	}
+	market, err := markets.Pick(operation, "", "--market <label>")
+	if err != nil {
+		return nil, err
+	}
+	return []*exg.MarketCtx{market}, nil
+}
+
+// marketInstruments lists the instruments of the markets, by symbol. Symbols are unique within one market; a
+// duplicate across several markets keeps the first market in label order, as Catalog.Resolve does.
+func marketInstruments(symbols *orm.Catalog, markets []*exg.MarketCtx) map[string]*orm.Instrument {
 	res := make(map[string]*orm.Instrument)
-	for _, market := range markets.List() {
+	for _, market := range markets {
 		for symbol, exs := range symbols.MarketSymbols(market) {
 			if _, ok := res[symbol]; !ok {
 				res[symbol] = exs
@@ -326,22 +346,24 @@ func marketInstruments(symbols *orm.Catalog, markets *exg.Markets) map[string]*o
 }
 
 // marketNames describes the markets for a prompt: "label (data venue)".
-func marketNames(markets *exg.Markets) string {
-	names := make([]string, 0, markets.Len())
-	for _, market := range markets.List() {
+func marketNames(markets []*exg.MarketCtx) string {
+	names := make([]string, 0, len(markets))
+	for _, market := range markets {
 		names = append(names, fmt.Sprintf("%s (%s)", market.Label, market.DataVenueID()))
 	}
 	return strings.Join(names, ", ")
 }
 
 // resolveInMarkets looks a canonical symbol up in the markets, in label order.
-func resolveInMarkets(symbols *orm.Catalog, markets *exg.Markets, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
-	for _, market := range markets.List() {
+func resolveInMarkets(symbols *orm.Catalog, markets []*exg.MarketCtx, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
+	labels := make([]string, 0, len(markets))
+	for _, market := range markets {
 		if exs, err := symbols.ResolveIn(market, symbol); err == nil {
 			return exs, market, nil
 		}
+		labels = append(labels, market.Label)
 	}
-	return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "%s is not an instrument of markets %s", symbol, strings.Join(markets.Labels(), ", "))
+	return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "%s is not an instrument of market %s", symbol, strings.Join(labels, ", "))
 }
 
 func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
@@ -354,14 +376,18 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 	}
 	log.Info("try agg timeFrames above " + minTF)
 	pairs := args.Pairs
-	exsMap := marketInstruments(deps.Symbols, deps.Markets)
+	scope, scopeErr := scopeMarkets(deps.Markets, deps.Market, "kline aggregation")
+	if scopeErr != nil {
+		return scopeErr
+	}
+	exsMap := marketInstruments(deps.Symbols, scope)
 	if len(pairs) == 0 {
 		confirm := deps.Confirm
 		if confirm == nil {
 			confirm = utils.ReadConfirm
 		}
 		if !confirm([]string{
-			fmt.Sprintf("agg for %v symbols, input `y` to continue", len(exsMap)),
+			fmt.Sprintf("agg for %v symbols of market %s, input `y` to continue", len(exsMap), marketNames(scope)),
 		}, "y", "n", true) {
 			return nil
 		}
@@ -414,11 +440,14 @@ var adjMap = map[string]int{
 }
 
 type KlineMaintenanceDeps struct {
-	Context  context.Context
-	Queries  *orm.Queries
-	Symbols  *orm.Catalog
-	Config   *config.Config
-	Markets  *exg.Markets
+	Context context.Context
+	Queries *orm.Queries
+	Symbols *orm.Catalog
+	Config  *config.Config
+	Markets *exg.Markets
+	// Market is the market the tool works on: only its instruments are exported, purged or listed. nil = the
+	// runtime's only market (typed error with several).
+	Market   *exg.MarketCtx
 	Logger   *zap.Logger
 	Location *time.Location
 	Confirm  func([]string, string, string, bool) bool
@@ -431,10 +460,14 @@ func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDep
 	if args.OutPath == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
+	scope, scopeErr := scopeMarkets(deps.Markets, deps.Market, "kline export")
+	if scopeErr != nil {
+		return scopeErr
+	}
 	if len(args.Pairs) == 0 {
-		// No target is provided, export every market of the runtime
-		// 未提供标的，导出当前所有市场
-		for symbol := range marketInstruments(deps.Symbols, deps.Markets) {
+		// No target is provided, export every instrument of the selected market
+		// 未提供标的，导出所选市场的全部品种
+		for symbol := range marketInstruments(deps.Symbols, scope) {
 			args.Pairs = append(args.Pairs, symbol)
 		}
 		if len(args.Pairs) == 0 {
@@ -485,7 +518,7 @@ func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDep
 			continue
 		}
 		deps.Logger.Info("handle", zap.String("symbol", symbol))
-		exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
+		exs, _, err := resolveInMarkets(deps.Symbols, scope, symbol)
 		if err != nil {
 			pBar.Add(tfNum)
 			deps.Logger.Warn("export fail", zap.String("symbol", symbol), zap.Error(err))
@@ -515,19 +548,23 @@ func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps
 		return errs.NewMsg(core.ErrBadConfig, "kline purge runtime dependencies are required")
 	}
 	sess := deps.Queries
+	scope, scopeErr := scopeMarkets(deps.Markets, deps.Market, "kline purge")
+	if scopeErr != nil {
+		return scopeErr
+	}
 	// 搜索需要删除的标的
 	// Search for the target to be deleted
 	exsList := make([]*orm.Instrument, 0)
 	if len(args.Pairs) > 0 {
 		for _, symbol := range args.Pairs {
-			exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
+			exs, _, err := resolveInMarkets(deps.Symbols, scope, symbol)
 			if err != nil {
 				return err
 			}
 			exsList = append(exsList, exs)
 		}
 	} else {
-		for _, exs := range marketInstruments(deps.Symbols, deps.Markets) {
+		for _, exs := range marketInstruments(deps.Symbols, scope) {
 			exsList = append(exsList, exs)
 		}
 	}
@@ -561,7 +598,7 @@ func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps
 		confirm = utils.ReadConfirm
 	}
 	isOk := confirm([]string{
-		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(deps.Markets), args.ExgReal),
+		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(scope), args.ExgReal),
 		fmt.Sprintf("date range: all"),
 		fmt.Sprintf("timeFrames: %s", strings.Join(tfList, ", ")),
 		fmt.Sprintf("symbols(%v): %s", len(exsList), strings.Join(pairs, ", ")),
@@ -595,9 +632,13 @@ func ExportAdjFactorsWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanc
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 	sess := deps.Queries
+	scope, scopeErr := scopeMarkets(deps.Markets, deps.Market, "adjustment-factor export")
+	if scopeErr != nil {
+		return scopeErr
+	}
 	for _, symbol := range args.Pairs {
 		deps.Logger.Info("handle", zap.String("symbol", symbol))
-		exs, _, err := resolveInMarkets(deps.Symbols, deps.Markets, symbol)
+		exs, _, err := resolveInMarkets(deps.Symbols, scope, symbol)
 		if err != nil {
 			return err
 		}
@@ -641,7 +682,10 @@ CalcCorrelation calculate correlation for pairs; generate csv or images
 type CorrelationRuntimeDeps struct {
 	Queries *orm.Queries
 	Runtime *RuntimeDeps
-	Logger  *zap.Logger
+	// Market is the market whose instruments are correlated; nil = the runtime's only market (typed error with
+	// several).
+	Market *exg.MarketCtx
+	Logger *zap.Logger
 }
 
 func CalcCorrelationWithRuntimeDeps(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.Error {
@@ -681,7 +725,16 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	if err != nil {
 		return err
 	}
-	exsList := slices.Clone(pairs)
+	scope, scopeErr := scopeMarkets(deps.Runtime.Markets, deps.Market, "correlation")
+	if scopeErr != nil {
+		return scopeErr
+	}
+	exsList := make([]*orm.Instrument, 0, len(pairs))
+	for _, exs := range pairs {
+		if deps.Runtime.Symbols.InMarket(exs, scope[0]) {
+			exsList = append(exsList, exs)
+		}
+	}
 	slices.SortFunc(exsList, func(a, b *orm.Instrument) int {
 		if c := cmp.Compare(a.Symbol, b.Symbol); c != 0 {
 			return c
@@ -1299,8 +1352,11 @@ func (s *ExgOrderSet) Get(startMS, endMS int64, pairs []string, botName string) 
 // 2. The interval between consecutive K-lines matches the timeframe
 // 3. Reports any missing K-lines
 type KlineConsistencyDeps struct {
-	Queries  *orm.Queries
-	Symbols  *orm.Catalog
+	Queries *orm.Queries
+	Symbols *orm.Catalog
+	// Market is the market the dump was recorded on: its symbols resolve inside it only. nil = look the symbol
+	// up in every market of the catalog (Catalog.Resolve).
+	Market   *exg.MarketCtx
 	Logger   *zap.Logger
 	Location *time.Location
 }
@@ -1353,7 +1409,13 @@ func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps)
 			if tfMSecs <= 0 {
 				return fmt.Errorf("invalid timeframe %q", tf)
 			}
-			exs, symbolErr := deps.Symbols.Resolve(symbol)
+			var exs *orm.Instrument
+			var symbolErr *errs.Error
+			if deps.Market != nil {
+				exs, symbolErr = deps.Symbols.ResolveIn(deps.Market, symbol)
+			} else {
+				exs, symbolErr = deps.Symbols.Resolve(symbol)
+			}
 			if symbolErr != nil {
 				return symbolErr
 			}

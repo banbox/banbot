@@ -142,9 +142,11 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 业务拒绝 `refused` | `SubmitReceipt{Rejected, Reason}`：场所针对本次请求作答且未创建订单（资金/保证金不足、涨跌停、不可交易、手数/最小金额、禁止做空、T+N、reduce-only、精度、账户受限、持仓模式） | 永不重试 | 一次类型化拒绝（`EvtOrderRejected`，原因 `venue_*`），对应 pending 入场/退出终结 |
 | 限流/临时错误 `throttled` | `*SubmitThrottled`（场所明确限流/临时封禁，未创建订单） | 带抖动的指数退避，同一 client id；次数与总时长有上限（`order_guard.throttle_*`） | 用尽后订单以 `venue_throttled` 终结，一次类型化失败 |
 | 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`HubOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
-| 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到 `ResetOrderHalt` 或重启 | 订单被 `order_halted` 拒绝；`SharedAccount.OrderHalt()` 可见，ERROR 日志一次 |
+| 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到显式重置；熔断状态存入账户存储，重启后仍然熔断 | 订单被 `order_halted` 拒绝；状态接口 `order_halt` 可见（`halted`、`since_ms`、`reason`、`restored`），ERROR 日志一次 |
 
 保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝：不会以毫秒节奏重发，按 K 线节奏有界重试，见[连续合约](./continuous_futures.md)。
+
+熔断状态（含跳闸时间与原因）在拒绝触发订单之前写入账户存储，进程重启、崩溃重启或部署后账户仍处于熔断，`restored: true` 标出它来自上一个进程；存储读不出来时账户启动失败，不会默认可发送。只有显式重置才恢复发送：管理员调用 `POST /api/bot/order_halt`（请求体 `{"action":"reset"}`，`GET /api/bot/order_halt` 读取状态），Hub 账户用 Hub 协议的 `/v1/reset-order-halt`（`HubClient.ResetOrderHalt`）；重置先写存储、再恢复发送，并记入远程审计（`order_halt`/`reset`）。限流退避（`throttle_*`）与发送窗口计数不落盘：退避只是一次提交内至多 `throttle_total_ms` 的等待，场所未创建订单，重启后订单要么仍是 Prepared（以全新预算重发）、要么已是 Sending/Unknown（永不重发，按 client order id 对账）；窗口只统计最近 `window_secs` 的发送，熔断状态本身已落盘。内存账户（模拟、无存储路径）的熔断只在进程内有效。
 
 配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`legacy_sender.go`）不重试（`retry=0`），也不在速率保护之内。
 

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/dev"
@@ -231,12 +232,48 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 				}
 				all = append(all, items...)
 			}
-			return orm.SyncKlineTFsWithDeps(cmd, orm.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
+			// the web request names a market (dataFor): correct exactly its instruments
+			market := scopedMarketOf(deps)
+			scoped := market != nil
+			if scoped {
+				all = marketInstrumentsOf(deps.Symbols, market, all)
+			}
+			return orm.SyncKlineTFsWithDeps(cmd, orm.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
 				return exchangeFor(name, market)
 			}}, pb)
 		}
 		return errs.NewMsg(errs.CodeParamInvalid, "invalid data tool action")
 	}
+}
+
+// scopedMarketOf is the market a scoped dependency view serves (data.RuntimeDeps.ForMarket): the market whose
+// data venue is the view's exchange, else the runtime's only market. nil = an unscoped view of several markets.
+func scopedMarketOf(deps *data.RuntimeDeps) *exg.MarketCtx {
+	if deps == nil {
+		return nil
+	}
+	if deps.Exchange != nil {
+		for _, market := range deps.Markets.List() {
+			if market.DataExchange() == deps.Exchange {
+				return market
+			}
+		}
+	}
+	if deps.Markets.Len() == 1 {
+		return deps.Markets.First()
+	}
+	return nil
+}
+
+// marketInstrumentsOf keeps the instruments of items that belong to the market.
+func marketInstrumentsOf(symbols *orm.Catalog, market *exg.MarketCtx, items []*orm.Instrument) []*orm.Instrument {
+	res := make([]*orm.Instrument, 0, len(items))
+	for _, item := range items {
+		if symbols.InMarket(item, market) {
+			res = append(res, item)
+		}
+	}
+	return res
 }
 
 func runtimeWebQueriesFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {

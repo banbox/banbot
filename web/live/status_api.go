@@ -77,6 +77,8 @@ type executionStatus struct {
 	Settlement *settlementStatus `json:"settlement,omitempty"`
 	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
 	OrderHalt *orderHaltStatus `json:"order_halt,omitempty"`
+	// RollFailures lists the contract rolls whose old leg could not be closed.
+	RollFailures []biz.RollFailure `json:"roll_failures,omitempty"`
 }
 
 type orderHaltStatus struct {
@@ -85,12 +87,17 @@ type orderHaltStatus struct {
 	Sent     int   `json:"sent,omitempty"`
 	Limit    int   `json:"limit,omitempty"`
 	WindowMS int64 `json:"window_ms,omitempty"`
+	// Reason is why sending stopped; Restored marks a halt read back from the account store after a restart.
+	Reason   string `json:"reason,omitempty"`
+	Restored bool   `json:"restored,omitempty"`
 }
 
 type settlementStatus struct {
 	Degraded bool                    `json:"degraded"`
 	Hub      *execution.SettleStatus `json:"hub,omitempty"`
 	Robot    *execution.SettleHealth `json:"robot,omitempty"`
+	// Warnings are receivables the settlement host could not schedule for payment (typed, code receivable_no_pay_time).
+	Warnings []execution.SettleWarning `json:"warnings,omitempty"`
 }
 
 type riskSummary struct {
@@ -293,13 +300,10 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 		return result
 	}
 	if robot, ok := biz.BoundSettleHealth(*h.deps); ok {
-		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot}
+		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot, Warnings: robot.Warnings}
 	}
-	if h.deps.SharedExecution != nil {
-		halt := h.deps.SharedExecution.Service().OrderHalt()
-		result.OrderHalt = &orderHaltStatus{Halted: halt.Halted, SinceMS: halt.SinceMS, Sent: halt.Sent, Limit: halt.Limit,
-			WindowMS: halt.Window.Milliseconds()}
-	}
+	result.OrderHalt = h.readOrderHalt(ctx, ledger)
+	result.RollFailures = biz.RollFailures(*h.deps, account)
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {

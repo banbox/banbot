@@ -47,14 +47,18 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 
-	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "correlation", args.Market)
+	market, err := rt.Markets.Pick("correlation", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
+	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "correlation", market.Label)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 	deps := rt.BizDeps()
 	return biz.CalcCorrelationWithRuntimeDeps(args, &biz.CorrelationRuntimeDeps{
-		Queries: q, Runtime: &deps, Logger: rt.Core.Log(),
+		Queries: q, Runtime: &deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
 
@@ -93,12 +97,16 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "live kline comparison", args.Market)
+	market, err := rt.Markets.Pick("live kline comparison", args.Market, marketFlagHint)
+	if err != nil {
+		return err
+	}
+	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "live kline comparison", market.Label)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 	return biz.TestKLineConsistencyWithRuntimeDeps(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
-		Queries: q, Symbols: rt.Symbols, Logger: rt.Core.Log(), Location: snapshot.Location(),
+		Queries: q, Symbols: rt.Symbols, Market: market, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})
 }

@@ -3,10 +3,13 @@ package execution
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -34,6 +37,9 @@ type SettleHost struct {
 	lastMS int64
 	lag    int64
 	health SettleHealth
+	// warnings are the receivables the host could not schedule for payment (Health().Warnings); they survive
+	// a recovered delivery failure.
+	warnings []SettleWarning
 	// Untracked lists the rule-bound instruments whose calendar the host could not resolve: their day rolls
 	// are not emitted.
 	Untracked []string
@@ -128,6 +134,7 @@ func (h *SettleHost) resumeLocked(nowMS int64) error {
 		return err
 	}
 	since := int64(0) // start of the earliest last-rolled day of the tracked calendars
+	h.warnings = nil
 	for calendarID, day := range state.Days {
 		h.emitter.SetRolledAt(calendarID, day, nowMS)
 		if c := h.emitter.cals[calendarID]; c != nil && c.day == day {
@@ -146,8 +153,21 @@ func (h *SettleHost) resumeLocked(nowMS int64) error {
 			continue
 		}
 		if r.PayAtMS <= 0 {
-			log.Warn("ledger receivable has no pay time and is not scheduled for payment", zap.String("event", r.ID), zap.String("instrument", r.Instrument))
-			continue
+			// declared before the pay time was kept: the pay date comes from the corporate-action store (or the
+			// bond's own coupon schedule), never from a guess; what cannot be resolved stays visible
+			payMS, reason, err := h.resolvePayTime(r)
+			if err != nil {
+				return err
+			}
+			if payMS <= 0 {
+				warning := SettleWarning{Code: SettleWarnReceivableNoPayTime, Event: r.ID, Instrument: r.Instrument, Currency: r.Currency, Amount: r.Amount, Reason: reason}
+				h.warnings = append(h.warnings, warning)
+				log.Warn("ledger receivable has no pay time and is NOT scheduled for payment: it stays unpaid until its pay date is known",
+					zap.String("code", warning.Code), zap.String("event", r.ID), zap.String("instrument", r.Instrument), zap.String("amount", r.Amount.String()), zap.String("reason", reason))
+				continue
+			}
+			log.Info("ledger receivable without pay time resolved", zap.String("event", r.ID), zap.String("instrument", r.Instrument), zap.Int64("pay_at", payMS))
+			r.PayAtMS = payMS
 		}
 		// the identity differs from the feed's divpay event on purpose: whichever pays first wins and the other
 		// finds nothing receivable
@@ -250,7 +270,9 @@ func (h *SettleHost) SetLag(lagMS int64) {
 func (h *SettleHost) Health() SettleHealth {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.health
+	health := h.health
+	health.Warnings = append([]SettleWarning(nil), h.warnings...)
+	return health
 }
 
 // fail records a delivery failure (h.mu held) and says so in the log on the first one of a streak.
@@ -377,4 +399,75 @@ func venueFactKind(k EventKind) bool {
 		return true
 	}
 	return false
+}
+
+// SettleWarnReceivableNoPayTime is the SettleWarning.Code of a receivable the host could not schedule.
+const SettleWarnReceivableNoPayTime = "receivable_no_pay_time"
+
+// SettleWarning is a typed condition of the settlement schedule that needs an operator but does not stop the
+// events (SettleHealth.Warnings): a receivable declared before pay times were kept, whose pay date neither the
+// corporate-action store nor the instrument's schedule knows, is never paid by the host.
+type SettleWarning struct {
+	Code       string
+	Event      string // the declaring event (the receivable)
+	Instrument string
+	Currency   string
+	Amount     dnum.Dec
+	Reason     string
+}
+
+func (w SettleWarning) Error() string {
+	return "execution: " + w.Code + ": receivable " + w.Event + " of " + w.Instrument + " is not scheduled for payment: " + w.Reason
+}
+
+// resolvePayTime finds the pay time of a receivable that carries none: a dividend's from the corporate-action
+// store (the row of its ex time), a coupon's from the bond's own schedule (the declaring event names the pay
+// date; it counts only when the bond's terms list that date). 0 with a reason = unknown. A failing source is an
+// error (the host holds its ticks, like every failing source read).
+func (h *SettleHost) resolvePayTime(r Receivable) (int64, string, error) {
+	kind, _, _ := strings.Cut(r.ID, ":")
+	if i := strings.LastIndex(r.ID, ":"); i >= 0 {
+		if at, err := strconv.ParseInt(r.ID[i+1:], 10, 64); err == nil && at > 0 {
+			return h.resolveDeclared(r, kind, at)
+		}
+	}
+	return 0, "the declaring event " + r.ID + " carries no time", nil
+}
+
+func (h *SettleHost) resolveDeclared(r Receivable, kind string, at int64) (int64, string, error) {
+	switch kind {
+	case "div":
+		if h.corp == nil {
+			return 0, "no corporate-action store is attached", nil
+		}
+		actions, err := h.corp.CorpActions(r.Instrument, at-1, at)
+		if err != nil {
+			return 0, "", err
+		}
+		for _, a := range actions {
+			if a.Type == CorpDividend && a.ExMS == at {
+				if a.PayMS > a.ExMS {
+					return a.PayMS, "", nil
+				}
+				return 0, "the corporate-action store has no pay date after the ex date for this dividend", nil
+			}
+		}
+		return 0, "the corporate-action store has no dividend with this ex date", nil
+	case "coupon":
+		si := h.emitter.insts[r.Instrument]
+		if si == nil || si.Bond == nil {
+			return 0, "the instrument carries no bond terms", nil
+		}
+		coupons, err := si.Bond.Coupons(0, si.Bond.MaturityAtMS())
+		if err != nil {
+			return 0, "bond terms: " + err.Error(), nil
+		}
+		for _, c := range coupons {
+			if c.AtMS == at {
+				return at, "", nil
+			}
+		}
+		return 0, "the bond's coupon schedule has no coupon on this pay date", nil
+	}
+	return 0, "the declaring event kind " + kind + " has no pay date source", nil
 }

@@ -160,7 +160,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("kline", newRuntimeConfigCommand("down", "download kline data from an exchange", RunDownData, true,
 		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMedium))
 	add("kline", newRuntimeConfigCommand("repair-ranges", "rebuild kline range metadata from stored bars", RunRepairKlineRanges, true,
-		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames))
+		bindTimeRange, bindTimeStart, bindTimeEnd, bindPairs, bindTimeFrames, bindMarket))
 	add("kline", newRuntimeConfigCommand("load", "load kline data from zip or CSV files", LoadKLinesToDB, true, bindIn, bindMarket))
 	add("kline", newRuntimeConfigCommand("agg", "aggregate kline data into larger timeframes", AggKlineBigs, true,
 		bindPairs, bindTimeFrames, bindMarket))
@@ -168,9 +168,9 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindOut, bindPairs, bindTimeFrames, bindAdjustment, bindMarket))
 	add("kline", newRuntimeConfigCommand("purge", "delete matching kline data", runPurgeData, true,
 		bindRealExchange, bindPairs, bindTimeFrames, bindMarket))
-	add("kline", newRuntimeConfigCommand("correct", "synchronize klines between timeframes", runKlineCorrect, true, bindPairs))
+	add("kline", newRuntimeConfigCommand("correct", "synchronize klines between timeframes", runKlineCorrect, true, bindPairs, bindMarket))
 	add("kline", newRuntimeConfigCommand("verify", "verify kline data against series-range metadata", RunVerifyData, true,
-		bindPairs, bindTables, bindBatchSize))
+		bindPairs, bindTables, bindBatchSize, bindMarket))
 	add("kline", newQueryRangesCommand())
 	add("kline", withAliases(newRuntimeConfigCommand("adj-calc", "recalculate adjustment factors", runKlineAdjFactors, true,
 		bindOut, bindPairs, bindMarket), "adj_calc"))

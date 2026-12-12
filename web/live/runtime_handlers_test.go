@@ -237,6 +237,12 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The state owns the background writers of the handlers (the remote command audit writer flushes into
+	// <data dir>/logs every 100 ms until the state exits). A test that drops it leaves the writer running into
+	// the removal of t.TempDir (`directory not empty`, or a recreated directory), the flake of the kill-switch and
+	// approval tests under load. Cleanups run last-in first-out: the state stops, and drains its audit queue,
+	// before a TempDir created earlier in the test is removed.
+	t.Cleanup(state.Stop)
 	accounts := map[string]*config.AccountConfig{"acc": {}}
 	return &biz.RuntimeDeps{
 		Core:     state,

@@ -254,8 +254,13 @@ func loadMarketVenues(q *orm.Queries, markets *exg.Markets) *errs.Error {
 
 // marketVenueIDs lists the distinct venue ids of the markets: data venues first, in label order.
 func marketVenueIDs(markets *exg.Markets) []string {
+	return venueIDsOf(markets.List())
+}
+
+// venueIDsOf lists the distinct data and trading venue ids of the markets, in market order.
+func venueIDsOf(markets []*exg.MarketCtx) []string {
 	var ids []string
-	for _, market := range markets.List() {
+	for _, market := range markets {
 		for _, id := range []string{market.DataVenueID(), market.TradeVenueID()} {
 			if id != "" && !slices.Contains(ids, id) {
 				ids = append(ids, id)
