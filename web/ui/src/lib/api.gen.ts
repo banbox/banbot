@@ -44,17 +44,17 @@ export interface DevGetStrategyCatalogInput {
 
 export type DevGetStrategyCatalogOutput = { data: { backtest_modes: null | Array<string>; definitions: null | Array<string>; engines: null | Array<string>; factor_strategies: null | Array<{ data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; minimum?: null | number; name: string; path: string; type: string; }>; version?: string; }>; live_binding_required: boolean; mixed_mode: string; portfolio_builders: null | Array<string>; research_tasks: boolean; version: number; }; };
 
-export interface DevListSeriesRangesInput {
+export interface DevGetDataCoverageInput {
+	cursor?: string;
+	limit?: number;
 	source?: string;
 	table?: string;
 	tf?: string;
 	sid?: number;
 	has_data?: string;
-	offset?: number;
-	limit?: number;
 }
 
-export type DevListSeriesRangesOutput = null | { data: null | Array<null | { has_data: boolean; segments: number; sid: number; source: string; start_ms: number; stop_ms: number; symbol?: null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }; table: string; timeframe: string; }>; total: number; };
+export type DevGetDataCoverageOutput = { items: null | Array<null | { has_data: boolean; segments: number; sid: number; source: string; start_ms: number; stop_ms: number; symbol?: null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }; table: string; timeframe: string; }>; next_cursor?: string; total: number; };
 
 export interface DevSearchPaletteInput {
 	q?: string;
@@ -332,6 +332,7 @@ export const devOperations = {
 	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
 	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
 	get_data_audit_report: { method: 'GET', path: '/api/dev/data_audit_report', level: 'read' },
+	get_data_coverage: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
 	get_data_derived_diagnostics: { method: 'GET', path: '/api/dev/data_derived_diagnostics', level: 'read' },
 	get_data_series_diagnostics: { method: 'GET', path: '/api/dev/data_series_diagnostics', level: 'read' },
 	get_data_source_capabilities: { method: 'GET', path: '/api/dev/data_source_capabilities', level: 'read' },
@@ -354,7 +355,6 @@ export const devOperations = {
 	list_data_sources: { method: 'GET', path: '/api/kline/data_sources', level: 'read' },
 	list_deploy_runs: { method: 'GET', path: '/api/dev/deploy/runs', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
-	list_series_ranges: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
 	list_symbols: { method: 'GET', path: '/api/dev/symbols', level: 'read' },
 	preview_deploy: { method: 'POST', path: '/api/dev/deploy/preview', level: 'operate' },
 	preview_live_deploy: { method: 'POST', path: '/api/dev/deploy/live-preview', level: 'operate' },
@@ -377,6 +377,7 @@ export interface DevOperationTypes {
 	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
 	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
 	get_data_audit_report: { input: DevGetDataAuditReportInput; output: DevGetDataAuditReportOutput };
+	get_data_coverage: { input: DevGetDataCoverageInput; output: DevGetDataCoverageOutput };
 	get_data_derived_diagnostics: { input: DevGetDataDerivedDiagnosticsInput; output: DevGetDataDerivedDiagnosticsOutput };
 	get_data_series_diagnostics: { input: DevGetDataSeriesDiagnosticsInput; output: DevGetDataSeriesDiagnosticsOutput };
 	get_data_source_capabilities: { input: DevGetDataSourceCapabilitiesInput; output: DevGetDataSourceCapabilitiesOutput };
@@ -399,7 +400,6 @@ export interface DevOperationTypes {
 	list_data_sources: { input: DevListDataSourcesInput; output: DevListDataSourcesOutput };
 	list_deploy_runs: { input: DevListDeployRunsInput; output: DevListDeployRunsOutput };
 	list_kline_symbols: { input: DevListKlineSymbolsInput; output: DevListKlineSymbolsOutput };
-	list_series_ranges: { input: DevListSeriesRangesInput; output: DevListSeriesRangesOutput };
 	list_symbols: { input: DevListSymbolsInput; output: DevListSymbolsOutput };
 	preview_deploy: { input: DevPreviewDeployInput; output: DevPreviewDeployOutput };
 	preview_live_deploy: { input: DevPreviewLiveDeployInput; output: DevPreviewLiveDeployOutput };

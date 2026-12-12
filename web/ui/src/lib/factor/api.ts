@@ -1,5 +1,6 @@
 import { getApi, postApi, type ApiResult } from '$lib/netio';
 import * as m from '$lib/paraglide/messages.js';
+import { cursorOffset, offsetCursor } from '$lib/cursor';
 import type { ArtifactKind, ArtifactPage, Draft, Run } from './workbench';
 
 export type Validation = Partial<
@@ -49,12 +50,6 @@ export async function startResearch(config: string) {
 export async function researchStatus(id: string) {
 	return data<Run>(await getApi('/dev/factor_research/id', { id }));
 }
-
-// The server pages with opaque cursors (base64url of the decimal row offset); the view keeps row offsets.
-const offsetCursor = (offset: number) =>
-	offset > 0 ? btoa(String(offset)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '';
-const cursorOffset = (cursor?: string) =>
-	cursor ? Number(atob(cursor.replace(/-/g, '+').replace(/_/g, '/'))) : undefined;
 
 export async function researchArtifact(id: string, kind: ArtifactKind, offset: number) {
 	const page = data<{ items: unknown[]; next_cursor?: string }>(

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { offsetCursor } from '$lib/cursor';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getContext, onMount } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
@@ -141,10 +142,10 @@
 			tf: seriesTimeframe,
 			sid: Number(seriesSid) || 0,
 			has_data: seriesHasData,
-			offset: (seriesPage - 1) * seriesPageSize,
+			cursor: offsetCursor((seriesPage - 1) * seriesPageSize),
 			limit: seriesPageSize
 		});
-		seriesRanges = rsp.data ?? [];
+		seriesRanges = rsp.items ?? [];
 		seriesTotal = rsp.total ?? 0;
 		rangesError = rsp.code !== 200;
 		rangesLoading = false;

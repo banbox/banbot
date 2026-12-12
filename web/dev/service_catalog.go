@@ -163,16 +163,16 @@ func (s *DevServer) listSymbols(_ context.Context, in symbolListIn) (symbolListO
 }
 
 type dataCoverageArgs struct {
-	Source    string `query:"source"`
-	Table     string `query:"table"`
-	TimeFrame string `query:"tf"`
-	Sid       int32  `query:"sid"`
-	HasData   string `query:"has_data"`
-	Offset    int    `query:"offset"`
-	Limit     int    `query:"limit"`
+	Source    string
+	Table     string
+	TimeFrame string
+	Sid       int32
+	HasData   string
+	Offset    int
+	Limit     int
 }
 
-func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*seriesRangesOut, error) {
+func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([]*seriesRangeRow, int64, error) {
 	var hasData *bool
 	if args.HasData != "" && args.HasData != "all" {
 		val := args.HasData == "true" || args.HasData == "1"
@@ -180,12 +180,12 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 	}
 	// coverage is read from the shared storage; the runtime catalog names the instruments of every market
 	if s == nil || s.Data == nil {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
+		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
 	deps := s.Data
 	sess, conn, err := dataConnFor(ctx, deps)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer conn.Release()
 	ranges, total, err2 := sess.ListSeriesRangeSummaries(orm.ListSeriesRangeSummariesArgs{
@@ -198,7 +198,7 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 		Limit:     args.Limit,
 	})
 	if err2 != nil {
-		return nil, err2
+		return nil, 0, err2
 	}
 	rows := make([]*seriesRangeRow, len(ranges))
 	for i, item := range ranges {
@@ -206,13 +206,13 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
 			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
 	}
-	return &seriesRangesOut{Data: rows, Total: total}, nil
+	return rows, total, nil
 }
 
-// seriesRangesOut is one page of stored series coverage.
+// seriesRangesOut is one page of stored series coverage; Total counts every match.
 type seriesRangesOut struct {
-	Data  []*seriesRangeRow `json:"data"`
-	Total int64             `json:"total"`
+	op.Page[*seriesRangeRow]
+	Total int64 `json:"total"`
 }
 
 // seriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -115,14 +116,13 @@ func TestDevOpenAPI(t *testing.T) {
 			}
 			queries[param.Name] = true
 		}
-		queryType := reflect.TypeFor[dataCoverageArgs]()
-		if len(queries) != queryType.NumField() {
-			t.Fatalf("documented query fields = %v", queries)
-		}
-		for i := range queryType.NumField() {
-			if name := queryType.Field(i).Tag.Get("query"); !queries[name] {
+		for _, name := range []string{"source", "table", "tf", "sid", "has_data", "cursor", "limit"} {
+			if !queries[name] {
 				t.Errorf("series range parameter %q missing", name)
 			}
+		}
+		if len(queries) != 7 {
+			t.Fatalf("documented query fields = %v", queries)
 		}
 		request("/api/dev/series_ranges?sid=invalid", user, http.StatusBadRequest)
 
@@ -142,13 +142,13 @@ func TestDevOpenAPI(t *testing.T) {
 					t.Fatalf("strategy catalog disagrees with its schema: %v", err)
 				}
 			}
-			if o.Meta().Name == "list_series_ranges" {
+			if o.Meta().Name == "get_data_coverage" {
 				resolved, err := o.OutSchema().Resolve(nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				for _, rows := range [][]*seriesRangeRow{nil, {{Symbol: &base.SymbolView{}}, {}}} {
-					body, _ := json.Marshal(seriesRangesOut{Data: rows, Total: int64(len(rows))})
+					body, _ := json.Marshal(seriesRangesOut{Page: op.Page[*seriesRangeRow]{Items: rows}, Total: int64(len(rows))})
 					var item any
 					_ = json.Unmarshal(body, &item)
 					if err := resolved.Validate(item); err != nil {

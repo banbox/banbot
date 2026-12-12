@@ -34,14 +34,6 @@ type mcpSeriesArgs struct {
 	Limit   int64 `json:"limit,omitempty"`
 }
 
-type mcpCoverageArgs struct {
-	Source    string `json:"source,omitempty"`
-	TimeFrame string `json:"timeframe,omitempty"`
-	SID       int32  `json:"sid,omitempty"`
-	Offset    int    `json:"offset,omitempty"`
-	Limit     int64  `json:"limit,omitempty"`
-}
-
 type mcpDownloadArgs struct {
 	Key     string   `json:"idempotency_key"`
 	Market  string   `json:"market,omitempty" jsonschema:"Market label of this runtime; required when it has several markets"`
@@ -58,24 +50,7 @@ func (s *DevServer) registerMCPData(r *mcp.Registry) {
 			return s.mcpSeriesSchema(ctx, args)
 		})
 	mcp.Register(r, "query_series", "Read one page of raw DataSeries values, including custom fields and nulls", mcp.Read, s.mcpQuerySeries)
-	mcp.Register(r, "get_data_coverage", "Read stored series coverage summaries for a venue, source, or symbol", mcp.Read,
-		func(ctx context.Context, args mcpCoverageArgs, source *mcp.Source) (any, error) {
-			if args.Offset < 0 {
-				return nil, mcpError("validation", "offset", "expected a nonnegative offset")
-			}
-			limit := int(pageLimit(args.Limit, 50, 200))
-			result, err := s.dataCoverage(ctx, &dataCoverageArgs{
-				Source: args.Source, TimeFrame: args.TimeFrame, Sid: args.SID,
-				Offset: args.Offset, Limit: limit,
-			})
-			if err != nil {
-				return nil, err
-			}
-			if rows := result.Data; len(rows) > 0 && int64(args.Offset)+int64(len(rows)) < result.Total {
-				source.NextCursor = args.Offset + len(rows)
-			}
-			return result, nil
-		})
+	op.MCP(r, s.dataOps()[1])
 	mcp.Register(r, "submit_data_download", "Queue an idempotent K-line download and return its research task ID", mcp.Run, s.mcpDownload)
 }
 
