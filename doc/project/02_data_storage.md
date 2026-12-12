@@ -18,11 +18,11 @@
 |---|---|
 | series.go | `SeriesInfo` / `SeriesBinding` / `SeriesField` / `DataRecord` / `DataSeries`；字段类型推断、OHLCV 视图、通用重采样（`ResampleDataSeriesWithSymbolState`） |
 | series_store.go | `SeriesStore` 门面：校验、规范化、写入、读取、缺口计算与补齐 |
-| series_decode.go | K 线页解码：二进制 float8/int8 列直接从线路字节解码并以块分配装箱（类型与 NULL 语义同 pgx Scan 到 `any`），其他类型回退 Scan；PostgreSQL 连接使用 256 KiB 读缓冲（`base.go:useLargeReadBuffer`） |
+| series_decode.go | K 线页解码：首列为二进制 bigint 时间、其余列均为 float8/int8/float4/int4/int2/bool（二进制）或 text/varchar 时，直接从线路字节解码，数值与字符串按类型以块分配装箱（动态类型与 NULL 语义同 pgx Scan 到 `any`：float64/int64/float32/int32/int16/bool/string/nil），含其他类型的结果集回退 Scan；`mapToSeriesFieldsWithContext` 每页共用同一列名切片、每行 map 按精确容量创建；PostgreSQL 连接使用 256 KiB 读缓冲（`base.go:useLargeReadBuffer`） |
 | series_repo.go | `SeriesRepo` 接口与 `dbSeriesRepo` 实现：DDL、批量插入、删除、缺口、QuestDB 表重写、可见性等待 |
 | series_access.go | 包级便捷函数（`DefaultSeriesStore` 等）与 `BoundSeriesStore` |
 | series_range.go | 覆盖区间的 holes 计算与 coverage 更新 |
-| series_budget.go | 解码后单页字节预算（反射估算，不是进程内存限制） |
+| series_budget.go | 解码后单页字节预算（不是进程内存限制）：`DataSeriesBytes` 对 `Values` 中标量/nil/string 值用 type switch 直接累加，仅遇到 slice/map/指针等才回退反射（环检测 map 惰性创建），结果与反射估算一致 |
 | kline_series_store.go | `KLineSeriesStore`：向已有 K 线行写扩展列（只 UPDATE，不新建行；表族列的回写见 bar_enrich_gap.go） |
 | kline_schema.go | 只读查询品种所在表族的 K 线物理表 schema：`ReadBarProjectionSchema(ctx, ins, tf, fields)`（`ins` 为 nil 时描述默认族） |
 | kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay） |
