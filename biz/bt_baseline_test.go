@@ -72,11 +72,13 @@ type blVariant struct {
 
 var blCur blVariant
 
-func blMarketType() string {
-	if blCur.market == "" {
+func blMarketType() string { return blCur.marketType() }
+
+func (v blVariant) marketType() string {
+	if v.market == "" {
 		return banexg.MarketLinear
 	}
-	return blCur.market
+	return v.market
 }
 
 // blWith runs fn with the workload switched to v (tests in this file are sequential).
@@ -122,7 +124,9 @@ func blRound(v float64) float64 { return math.Round(v*10000) / 10000 }
 
 // blGenBars builds the time-ordered bar stream. Symbol 4 stops trading at 60%
 // of the range (delist) and symbol 5 has a three-day hole (data gap).
-func blGenBars() []blBar {
+func blGenBars() []blBar { return blGenBarsFor(blSymbols) }
+
+func blGenBarsFor(blSymbols []string) []blBar {
 	bases := []float64{42000, 2300, 100, 0.6, 0.08, 15}
 	perSym := make([][]blBar, len(blSymbols))
 	for si := range blSymbols {
@@ -176,7 +180,10 @@ type blExchange struct {
 	markets map[string]*banexg.Market
 }
 
-func newBLExchange() *blExchange {
+func newBLExchange() *blExchange { return newBLExchangeFor(blSymbols, blMarketType()) }
+
+func newBLExchangeFor(blSymbols []string, marketType string) *blExchange {
+	blMarketType := func() string { return marketType }
 	markets := make(map[string]*banexg.Market, len(blSymbols))
 	for _, sym := range blSymbols {
 		base, quote, settle, _ := core.SplitSymbol(sym)
@@ -246,8 +253,10 @@ func (e *blExchange) CalculateFee(_ string, _ string, _ string, amount, price fl
 	return &banexg.Fee{Currency: blQuote(), Cost: cost, QuoteCost: cost, Rate: rate, IsMaker: isMaker}, nil
 }
 
-func blQuote() string {
-	_, quote, _, _ := core.SplitSymbol(blSymbols[0])
+func blQuote() string { return blQuoteOf(blSymbols) }
+
+func blQuoteOf(symbols []string) string {
+	_, quote, _, _ := core.SplitSymbol(symbols[0])
 	return quote
 }
 
@@ -373,6 +382,15 @@ type blResult struct {
 // benchmark measures the engine only.
 func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)) blResult {
 	tb.Helper()
+	return blRunWith(tb, blCur, blSymbols, bars, dump, setup...)
+}
+
+// blRunWith is blRun with the workload passed explicitly instead of read from the package variables, so several
+// runs can execute in one process at the same time.
+func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)) blResult {
+	tb.Helper()
+	blMarketType := blCur.marketType
+	blQuote := func() string { return blQuoteOf(blSymbols) }
 	blRegisterStrategies()
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -443,7 +461,7 @@ func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)
 		RunPolicy:          policies,
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, tb.TempDir(), "")
-	exchange := newBLExchange()
+	exchange := newBLExchangeFor(blSymbols, blMarketType())
 	deps := RuntimeDeps{
 		Core:           coreState,
 		Clock:          clock,

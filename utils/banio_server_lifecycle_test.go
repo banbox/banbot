@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -22,9 +21,6 @@ func TestServerIOStopBeforeRunPreventsListener(t *testing.T) {
 }
 
 func TestServerIOStopJoinsAcceptedClient(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode, core.LiveMode = "", false
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 	server := NewBanServer("127.0.0.1:0", "")
 	done := make(chan struct{})
 	received := make(chan struct{}, 1)

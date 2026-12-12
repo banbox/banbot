@@ -13,7 +13,6 @@ import (
 )
 
 var (
-	CurTimeMS    = int64(0)
 	UTCLocale    = time.UTC
 	hostLocation = time.Local
 	LocShow      *time.Location // 用于显示的时区
@@ -53,53 +52,10 @@ func UTCStamp() int64 {
 	return bntp.UTCStamp()
 }
 
-/*
-Time
-Get the current 10-digit second-level timestamp
-获取当前10位秒级时间戳
-*/
-func Time() float64 {
-	if core.BackTestMode {
-		if CurTimeMS == 0 {
-			CurTimeMS = UTCStamp()
-		}
-		return float64(CurTimeMS) * 0.001
-	} else {
-		return UTCTime()
-	}
-}
-
-/*
-TimeMS
-Get the current 13-digit millisecond timestamp
-获取当前13位毫秒时间戳
-*/
-func TimeMS() int64 {
-	if core.BackTestMode {
-		if CurTimeMS == 0 {
-			CurTimeMS = UTCStamp()
-		}
-		return CurTimeMS
-	} else {
-		return UTCStamp()
-	}
-}
-
 func MSToTime(timeMSecs int64) *time.Time {
 	seconds := timeMSecs / 1000
 	nanos := (timeMSecs % 1000) * 1000000
 	res := time.Unix(seconds, nanos).UTC()
-	return &res
-}
-
-func Now() *time.Time {
-	if core.BackTestMode {
-		if CurTimeMS == 0 {
-			CurTimeMS = UTCStamp()
-		}
-		return MSToTime(CurTimeMS)
-	}
-	res := bntp.Now().In(UTCLocale)
 	return &res
 }
 

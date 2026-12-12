@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -63,8 +62,6 @@ func TestGenericSubscriptionsUnionAndCoverageWithoutJobs(t *testing.T) {
 }
 
 func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
 	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	fields := []string{"integer", "label", "flag", "nullable"}
 	var got *orm.DataSeries

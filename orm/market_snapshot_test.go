@@ -177,15 +177,13 @@ func TestMergeHistoricalMarketSnapshotSupportsSpot(t *testing.T) {
 }
 
 func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
-	originalBacktest := core.BackTestMode
 	originalVenues := DefaultConfig().Venues
 	originalDataDir := config.DataDir
 	t.Cleanup(func() {
-		core.BackTestMode = originalBacktest
 		DefaultConfig().Venues = originalVenues
 		config.DataDir = originalDataDir
 	})
-	core.BackTestMode = true
+	setDefaultBackTest(t, true)
 	config.DataDir = t.TempDir()
 	const symbol = "BTC/USDT:USDT"
 	snapshot := historicalMarketSnapshot{
@@ -260,18 +258,14 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 }
 
 func TestMarketSnapshotModeIncludesDataCommandsButNotLive(t *testing.T) {
-	originalMode := core.RunMode
-	originalBacktest := core.BackTestMode
 	t.Cleanup(func() {
-		core.RunMode = originalMode
-		core.BackTestMode = originalBacktest
 	})
-	core.BackTestMode = false
-	core.RunMode = core.RunModeData
+	setDefaultBackTest(t, false)
+	setDefaultMode(t, core.RunModeData)
 	if !marketSnapshotMode() {
 		t.Fatal("data commands must allow frozen market snapshots")
 	}
-	core.RunMode = core.RunModeLive
+	setDefaultMode(t, core.RunModeLive)
 	if marketSnapshotMode() {
 		t.Fatal("live mode must not allow frozen market snapshots")
 	}
@@ -299,13 +293,11 @@ func TestRegistrationMarketsIncludesInactiveSnapshotMarket(t *testing.T) {
 }
 
 func TestMarketSnapshotUsesDeterministicLeverageBrackets(t *testing.T) {
-	originalBacktest := core.BackTestMode
 	originalVenues := DefaultConfig().Venues
 	t.Cleanup(func() {
-		core.BackTestMode = originalBacktest
 		DefaultConfig().Venues = originalVenues
 	})
-	core.BackTestMode = true
+	setDefaultBackTest(t, true)
 	DefaultConfig().Venues = map[string]map[string]interface{}{
 		"binance": {"market_snapshot": "@market-snapshots/frozen.json"},
 	}
@@ -323,13 +315,11 @@ func TestMarketSnapshotUsesDeterministicLeverageBrackets(t *testing.T) {
 }
 
 func TestLeverageBracketLoadingPreservesNormalFallback(t *testing.T) {
-	originalBacktest := core.BackTestMode
 	originalVenues := DefaultConfig().Venues
 	t.Cleanup(func() {
-		core.BackTestMode = originalBacktest
 		DefaultConfig().Venues = originalVenues
 	})
-	core.BackTestMode = false
+	setDefaultBackTest(t, false)
 	DefaultConfig().Venues = nil
 
 	success := &snapshotLeverageExchange{}

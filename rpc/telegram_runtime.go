@@ -59,7 +59,7 @@ func (t *Telegram) nowMS() int64 {
 		}
 		return time.Now().UnixMilli()
 	}
-	return btime.TimeMS()
+	return btime.UTCStamp()
 }
 
 func (t *Telegram) noEnterUntil() map[string]int64 {

@@ -6,7 +6,7 @@ The core package provides system core data structures, constants, and error defi
 
 Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
 
-The package level keeps process-wide items only: run mode/environment flags (`RunMode`, `RunEnv`, `EnvReal`, `LiveMode`, `BackTestMode`), `Ctx`/`StopAll`/`BotRunning`, `Cache`, the version constants, and the functions operating on them (`Setup`, `SetRunMode`, `SetRunEnv`, `Sleep`). They apply to the whole process and provide no isolation between tasks.
+The package level keeps process-wide items only: `Ctx`/`StopAll`, `Cache`, `ExitCalls`, `SysLang`, the version constants, and the functions operating on them (`Setup`, `Sleep`). They apply to the whole process and provide no isolation between tasks. The run mode/environment (`RunMode`, `RunEnv`, `EnvReal`, `LiveMode`, `BackTestMode`, `NetDisable`, `ConcurNum`, `NumTaCache`) has no package-level variable: it lives on `core.State` only and is set by `State.SetRunMode`/`State.SetRunEnv`.
 
 ## Core Structures
 
@@ -72,18 +72,6 @@ Initialize system core components.
 
 Returns:
 - `*errs.Error` - Error information during initialization, returns nil if successful
-
-### SetRunMode
-Set system running mode.
-
-Parameters:
-- `mode string` - Running mode identifier
-
-### SetRunEnv
-Set system running environment.
-
-Parameters:
-- `env string` - Running environment identifier
 
 ### Sleep
 Sleep function with interrupt check.

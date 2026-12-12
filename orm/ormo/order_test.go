@@ -125,9 +125,6 @@ func TestClientIDDelegatesFormatToExchangeBoundary(t *testing.T) {
 }
 
 func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
-	oldSimCount := core.NewNumInSim
-	t.Cleanup(func() { core.NewNumInSim = oldSimCount })
-	core.NewNumInSim = 73
 
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -168,9 +165,6 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 	if got := coreState.NewSimOrderCount(); got != 1 {
 		t.Fatalf("runtime simulation counter = %d, want 1", got)
 	}
-	if core.NewNumInSim != 73 {
-		t.Fatalf("legacy simulation counter changed to %d", core.NewNumInSim)
-	}
 
 	clock.SetTimeMS(100_001)
 	if err := order.LocalExit(0, "runtime-local-exit", 0, "", ""); err != nil {
@@ -183,12 +177,9 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 
 func enableStrictHistoricalOrderMetricsTest(t *testing.T) {
 	t.Helper()
-	originalMode := core.BackTestMode
 	t.Cleanup(func() {
-		core.BackTestMode = originalMode
 		orm.SetDefaultConfig(nil)
 	})
-	core.BackTestMode = true
 	// the only process-wide configuration left is the default storage path of orm
 	orm.SetDefaultConfig(&config.Config{
 		BTStrict:             true,

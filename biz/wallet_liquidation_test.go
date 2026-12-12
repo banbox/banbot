@@ -177,9 +177,9 @@ func bindContractMarketForTest(t *testing.T, wallets *BanWallets, contract bool)
 // Spot: the base coin held in the wallet is already valued at the market price by TotalLegal, so the open order's
 // profit must not be added again. A full-size long that loses half of its value is a -50% account, not a bankruptcy.
 func TestEquityWithOrdersSpotDoesNotDoubleCountHolding(t *testing.T) {
-	oldBT := core.BackTestMode
-	t.Cleanup(func() { core.BackTestMode = oldBT })
-	core.BackTestMode = true
+	oldBT := testBackTest
+	t.Cleanup(func() { testBackTest = oldBT })
+	testBackTest = true
 	wallets := &BanWallets{Items: map[string]*ItemWallet{
 		"USDT":   {Coin: "USDT", Pendings: map[string]float64{}, Frozens: map[string]float64{}},
 		"SPOTEQ": {Coin: "SPOTEQ", Available: 2, Pendings: map[string]float64{}, Frozens: map[string]float64{}},

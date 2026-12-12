@@ -48,6 +48,6 @@ Process.Close 等待其任务/构造并释放共享账户和 registry；入口�
 
 任务状态只能经显式传入的依赖到达：`entry` 构建 `runtime.Runtime`，再投影为 `biz.RuntimeDeps` / `data.RuntimeDeps` / `goods.RuntimeDeps`。市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`，品种为 `deps.Symbols`，价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`；依赖缺失时返回错误或中性值，不回退到进程级状态。runtimeplan.Inspect 使用局部状态。
 
-进程级保留的内容：core 的运行模式/环境标志、config 的数据目录与语言消息表、btime 包级时钟、orm 默认存储、连接池及其默认配置（`orm.DefaultConfig`）、策略/数据源/品种挑选器的静态注册表，以及 kill switch。
+进程级保留的内容：core 的 `Ctx`/`StopAll`/版本常量（运行模式只在 `core.State`，没有包级模拟时钟）、config 的数据目录与语言消息表、orm 默认存储、连接池及其默认配置与运行模式（`orm.DefaultConfig`、`orm.DefaultRun`）、策略/数据源/品种挑选器的静态注册表，以及 kill switch。
 
 见[entry](entry.md)、[biz](biz.md)、[com](com.md)、[rpc](rpc.md)、[web](web.md)及[因子](factor.md)。局部/default/race 测试不能代替真实数据库与 venue 会话验收。

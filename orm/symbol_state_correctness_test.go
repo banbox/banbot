@@ -702,18 +702,14 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 
 func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	oldQuestDB := IsQuestDB
-	oldBacktest := core.BackTestMode
 	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	oldNetDisable := core.NetDisable
 	IsQuestDB = false
-	core.BackTestMode = false
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
-		core.BackTestMode = oldBacktest
 		DefaultConfig().BTNoKlineDownload = oldNoDownload
-		core.NetDisable = oldNetDisable
 	})
 
 	state := NewCatalog()
@@ -749,18 +745,14 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 
 func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	oldQuestDB := IsQuestDB
-	oldBacktest := core.BackTestMode
 	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	oldNetDisable := core.NetDisable
 	IsQuestDB = false
-	core.BackTestMode = false
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
-		core.BackTestMode = oldBacktest
 		DefaultConfig().BTNoKlineDownload = oldNoDownload
-		core.NetDisable = oldNetDisable
 	})
 
 	const sid = int32(11)
@@ -816,18 +808,14 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 
 func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
 	oldQuestDB := IsQuestDB
-	oldBacktest := core.BackTestMode
 	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	oldNetDisable := core.NetDisable
 	IsQuestDB = false
-	core.BackTestMode = false
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
 		IsQuestDB = oldQuestDB
-		core.BackTestMode = oldBacktest
 		DefaultConfig().BTNoKlineDownload = oldNoDownload
-		core.NetDisable = oldNetDisable
 	})
 
 	state := NewCatalog()

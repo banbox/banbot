@@ -6,7 +6,7 @@ The btime package provides time processing functionality.
 
 Each `runtime.Runtime` owns an independent `btime.ClockState`: a backtest advances its own simulated time, while live trading reads real UTC time. Business code inside a task should receive that ClockState through the Runtime and use it to read or advance time, avoiding interference between tasks.
 
-The package-level time functions below read the process-wide compatibility clock (`CurTimeMS`, updated atomically by `SetTimeMS(timeMS int64)` / `AdvanceTimeMS(delta int64) int64`); they are not a task clock for several Runtimes running in parallel.
+There is no package-level simulated clock: `UTCStamp`/`UTCTime` always read real time and task time exists only in each `ClockState`, so several Runtimes (including parallel backtests) never affect each other.
 
 ## ClockState methods and replay example
 
@@ -23,12 +23,6 @@ fmt.Println(nextMS - startMS) // 60000
 
 ## Public Methods
 
-### TimeMS
-Get the compatibility clock timestamp in milliseconds: simulation time in backtests, real time in live mode.
-
-Returns:
-- `int64` - Current timestamp
-
 ### UTCTime
 Get current UTC time as 10-digit floating-point seconds timestamp.
 
@@ -41,23 +35,11 @@ Get current UTC time as 13-digit milliseconds timestamp.
 Returns:
 - `int64` - 13-digit milliseconds timestamp
 
-### Time
-Get current 10-digit seconds timestamp. Returns real-time in live mode, backtest time in backtest mode.
-
-Returns:
-- `float64` - 10-digit seconds timestamp
-
 ### MSToTime
 Convert 13-digit milliseconds timestamp to time.Time object.
 
 Parameters:
 - `timeMSecs int64` - 13-digit milliseconds timestamp
-
-Returns:
-- `*time.Time` - Time object pointer
-
-### Now
-Get current UTC time. Returns real-time in live mode, backtest time in backtest mode.
 
 Returns:
 - `*time.Time` - Time object pointer

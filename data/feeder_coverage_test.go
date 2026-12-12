@@ -129,8 +129,6 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 }
 
 func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
 	called := make([]int64, 0, 1)
 	state := &PairTFCache{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
 	feeder := &Feeder{
@@ -159,8 +157,6 @@ func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
 }
 
 func TestFeederHistoricalCoverageRecomputesLastCompletedRow(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
 	called := make([]int64, 0, 1)
 	state := &PairTFCache{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
 	feeder := &Feeder{
@@ -184,14 +180,6 @@ func TestFeederHistoricalCoverageRecomputesLastCompletedRow(t *testing.T) {
 
 func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) {
 	const hourMS = int64(60 * 60 * 1000)
-	previousBackTest, previousLive := core.BackTestMode, core.LiveMode
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() {
-		core.BackTestMode, core.LiveMode = previousBackTest, previousLive
-		btime.CurTimeMS = oldTime
-	})
-	core.BackTestMode = true
-	core.LiveMode = false
 	const symbol = "BTC/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 10 * hourMS,
@@ -345,14 +333,6 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 		symbol = "BTC/USDT:USDT"
 		tf     = "1h"
 	)
-	previousBacktest := core.BackTestMode
-	previousTime := btime.CurTimeMS
-	t.Cleanup(func() {
-		core.BackTestMode = previousBacktest
-		btime.CurTimeMS = previousTime
-	})
-	core.BackTestMode = false
-	btime.CurTimeMS = 987654321
 
 	exs := &orm.Instrument{ID: 7, Symbol: symbol}
 	runtimeStrategies := strat.NewState()
@@ -389,9 +369,6 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	}
 	if otherRuntimeEnv.BarNum != 34 {
 		t.Fatalf("other runtime env was mutated: BarNum=%d", otherRuntimeEnv.BarNum)
-	}
-	if core.BackTestMode || btime.CurTimeMS != 987654321 {
-		t.Fatalf("legacy globals changed: backtest=%v time=%d", core.BackTestMode, btime.CurTimeMS)
 	}
 }
 

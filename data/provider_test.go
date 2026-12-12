@@ -45,15 +45,11 @@ func (c *providerBlockingConn) Read(buf []byte) (int, error) {
 }
 
 func TestLiveProviderCloseConcurrentWithRunForever(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	serverConn, clientConn := net.Pipe()
 	t.Cleanup(func() { _ = serverConn.Close() })
 	conn := &providerBlockingConn{Conn: clientConn, readStarted: make(chan struct{})}
-	client := &utils.ClientIO{BanConn: utils.BanConn{
+	client := &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 		Conn:      conn,
 		Data:      map[string]interface{}{},
 		Listens:   map[string]utils.ConnCB{},
@@ -96,17 +92,13 @@ func TestLiveProviderCloseConcurrentWithRunForever(t *testing.T) {
 }
 
 func TestLiveProviderCloseWaitsForSocketHandler(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	serverConn, clientConn := net.Pipe()
 	server := &utils.BanConn{Conn: serverConn, Ready: true}
 	t.Cleanup(func() { _ = server.Close() })
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	client := &utils.ClientIO{BanConn: utils.BanConn{
+	client := &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 		Conn: clientConn,
 		Data: map[string]interface{}{},
 		Listens: map[string]utils.ConnCB{"block": func(*utils.IOMsgRaw) {
@@ -289,7 +281,7 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 		symbols:  testSymbols(),
 		deps:     liveProviderTestDeps(),
 		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
-		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
+		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
 		}}},
@@ -348,7 +340,7 @@ func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
 			ExchangeName: "test",
 			MarketType:   "spot",
 		},
-		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
+		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
 		}}},
@@ -414,7 +406,7 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 				symbols:  testSymbols(),
 				deps:     liveProviderTestDeps(),
 				Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
-				SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
+				SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 					Data:    map[string]interface{}{},
 					Listens: map[string]utils.ConnCB{},
 				}}},
@@ -454,7 +446,7 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 		symbols:  testSymbols(),
 		deps:     liveProviderTestDeps(),
 		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
-		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{
+		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
 		}}},

@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -38,16 +37,16 @@ func TestDeterministicFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
 }
 
 func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.T) {
-	oldBackTest := core.BackTestMode
-	oldEnvReal := core.EnvReal
-	oldLiveMode := core.LiveMode
+	oldBackTest := testBackTest
+	oldEnvReal := testEnvReal
+	oldLiveMode := testLive
 	oldData := testCfg
 	oldPairs := testCfg.Pairs
 	oldPairFilters := testCfg.PairFilters
 	oldPairMgr := testCfg.PairMgr
-	core.BackTestMode = true
-	core.EnvReal = false
-	core.LiveMode = false
+	testBackTest = true
+	testEnvReal = false
+	testLive = false
 	testCfg.BTLegacyWallet = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
@@ -55,9 +54,9 @@ func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.
 	testCfg.PairFilters = nil
 	testCfg.PairMgr = &config.PairMgrConfig{}
 	t.Cleanup(func() {
-		core.BackTestMode = oldBackTest
-		core.EnvReal = oldEnvReal
-		core.LiveMode = oldLiveMode
+		testBackTest = oldBackTest
+		testEnvReal = oldEnvReal
+		testLive = oldLiveMode
 		testCfg = oldData
 		testCfg.Pairs = oldPairs
 		testCfg.PairFilters = oldPairFilters
@@ -98,15 +97,15 @@ func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.
 }
 
 func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, testCfg
-	core.BackTestMode = true
+	oldMode, oldData := testBackTest, testCfg
+	testBackTest = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
 	testCfg.Pairs = []string{"DETERMINISTIC/USDT"}
 	testCfg.PairFilters = nil
 	testCfg.PairMgr = &config.PairMgrConfig{}
 	t.Cleanup(func() {
-		core.BackTestMode, testCfg = oldMode, oldData
+		testBackTest, testCfg = oldMode, oldData
 	})
 
 	for _, permutation := range [][]int64{{3, 1, 2}, {2, 3, 1}, {1, 2, 3}} {
@@ -122,22 +121,22 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 }
 
 func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, deterministic bool) {
-	oldBackTest := core.BackTestMode
-	oldEnvReal := core.EnvReal
-	oldLiveMode := core.LiveMode
+	oldBackTest := testBackTest
+	oldEnvReal := testEnvReal
+	oldLiveMode := testLive
 	oldData := testCfg
-	core.BackTestMode = true
-	core.EnvReal = false
-	core.LiveMode = false
+	testBackTest = true
+	testEnvReal = false
+	testLive = false
 	testCfg.BTLegacyWallet = legacy
 	testCfg.BTStrict = deterministic
 	if legacy {
 		testCfg.BTLegacyWallet = true
 	}
 	t.Cleanup(func() {
-		core.BackTestMode = oldBackTest
-		core.EnvReal = oldEnvReal
-		core.LiveMode = oldLiveMode
+		testBackTest = oldBackTest
+		testEnvReal = oldEnvReal
+		testLive = oldLiveMode
 		testCfg = oldData
 	})
 
@@ -185,16 +184,16 @@ func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, determin
 }
 
 func TestDeterministicExitAndFillUsesStableBusinessOrder(t *testing.T) {
-	oldMode := core.BackTestMode
-	oldEnvReal, oldLiveMode := core.EnvReal, core.LiveMode
+	oldMode := testBackTest
+	oldEnvReal, oldLiveMode := testEnvReal, testLive
 	oldData := testCfg
-	core.BackTestMode, core.EnvReal, core.LiveMode = true, false, false
+	testBackTest, testEnvReal, testLive = true, false, false
 	testCfg.BTLegacyWallet, testCfg.BTStrict = false, true
 	exchange, prices, clock, orderState := deterministicOrderRuntime()
 	prices.SetBarPriceAt(clock.TimeMS(), deterministicInstrument(), 100)
 	t.Cleanup(func() {
-		core.BackTestMode = oldMode
-		core.EnvReal, core.LiveMode = oldEnvReal, oldLiveMode
+		testBackTest = oldMode
+		testEnvReal, testLive = oldEnvReal, oldLiveMode
 		testCfg = oldData
 	})
 
@@ -249,7 +248,7 @@ func deterministicOrderRuntime() (*deterministicFillExchange, *com.PriceState, *
 	exchange := &deterministicFillExchange{}
 	prices := com.NewPriceState()
 	clock := btime.NewClockState(true, nil)
-	clock.SetTimeMS(btime.TimeMS())
+	clock.SetTimeMS(btime.UTCStamp())
 	orders := ormo.NewOrderState()
 	orders.BindRuntime(clock, prices, exchange, nil)
 	return exchange, prices, clock, orders

@@ -52,12 +52,12 @@ func explicitDepsForTest(t testing.TB, market string) RuntimeDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.BackTestMode = core.BackTestMode
-	state.LiveMode = core.LiveMode
-	state.EnvReal = core.EnvReal
-	clock := btime.NewClockState(core.BackTestMode, nil)
-	if core.BackTestMode {
-		clock.SetTimeMS(btime.TimeMS())
+	state.BackTestMode = testBackTest
+	state.LiveMode = testLive
+	state.EnvReal = testEnvReal
+	clock := btime.NewClockState(testBackTest, nil)
+	if testBackTest {
+		clock.SetTimeMS(btime.UTCStamp())
 	}
 	cfg := testCfg
 	return RuntimeDeps{
@@ -85,6 +85,10 @@ func bindWalletSymbolsForTest(t testing.TB, wallets *BanWallets, symbols ...*orm
 
 // processDepsForTest snapshots the process flags and configuration the test
 // set so far into explicit dependencies of a linear-contract runtime.
+// Run flags of the runtime built by processDepsForTest. They are test-owned inputs, not process state of the
+// code under test.
+var testBackTest, testLive, testEnvReal bool
+
 func processDepsForTest(t testing.TB) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, banexg.MarketLinear)

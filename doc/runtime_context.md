@@ -123,15 +123,15 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 语言消息表 | `config/biz.go`：`langMsgs`（`LoadLangMessages`、`SetLangMsgs`、`GetLangMsgBy`） | 静态的多语言消息文本 | `live`、`rpc` |
 | 默认存储配置 | `orm/default_config.go`：`DefaultConfig()` / `SetDefaultConfig(cfg)` | 进程默认存储路径（`orm.Setup`/`orm.Conn` 与无选项辅助函数）使用的配置；未设置时为空 `Config` | 仅 `orm` 包内（数据库连接、压缩锁、K 线下载开关、无 Runtime 的品种表加载） |
 | 默认通知配置 | `rpc/notify.go`：`defaultCfg` | 进程默认 RPC 会话（包级 `SendMsg` 路径）的配置，由 `InitRPCWithConfig` 记录 | 仅 `rpc` 包内 |
-| 运行模式标志 | `core/data.go`：`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`（`core.SetRunMode/SetRunEnv` 写入） | 进程级运行模式与环境；Runtime 使用 `core.State` 上的同名字段 | `RunMode`：`orm`、`utils`；`RunEnv`：`exg`；`LiveMode`：`orm`、`utils`；`BackTestMode`：`orm`、`btime`；`EnvReal`：无 |
-| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `StartAt`、`CheckWallets`、`LastBarMs`、`LastCopiedMs`、`NumTaCache`、`ExitCalls`、`CPUProfile`、`MemProfile`、`NetDisable`、`SimOrderMatch`、`NewNumInSim`、`ParallelOnBar`、`ConcurNum`、`SysLang`、`Ctx`、`StopAll`、`BotRunning`、`Cache`；`Version`/`UIVersion` | `NumTaCache`：`strat`；`NetDisable`、`ConcurNum`：`orm`；`SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`Cache`：`rpc`；其余在 `core` 包外无读取 |
+| 默认存储运行模式 | `orm/default_config.go`：`DefaultRun` / `SetDefaultRun(run)` | 进程默认存储路径（无 Runtime 的无选项辅助函数）使用的运行模式、`NetDisable`、`ConcurNum`；未设置时为零值（非回测、非实盘）。`core` 没有包级运行模式/环境标志，Runtime 的模式只在 `core.State` | 仅 `orm` 包内（`LegacyKlineRuntimeOptions`、品种表快照模式、隐式 K 线下载开关） |
+| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`、`Cache`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`Cache`：`rpc`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态 | 订阅它的写入口 |
-| 包级时钟 | `btime/main.go`：`CurTimeMS`（`Time/TimeMS/Now`，`SetTimeMS/AdvanceTimeMS` 写入）、`LocShow`、`hostLocation` | `core.BackTestMode` 为真时 `Time/TimeMS/Now` 返回 `CurTimeMS`（为 0 时先以当前时间初始化），否则返回 NTP 校正的当前时间；`UTCStamp/UTCTime` 始终是真实时间；展示时区回退值 | `TimeMS`：`utils`（BanIO）、`orm`、`rpc`；`Time`：`utils`；`DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web` |
+| 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`utils`（BanIO）、`orm`、`rpc` |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
 ## 10. 剩余风险
 
-- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；嵌入方若调用 `orm.SetDefaultConfig`、`core.SetRunMode`/`SetRunEnv` 或推进包级时钟，会影响读取它们的 orm 默认存储路径、无选项辅助函数与 BanIO。
+- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；嵌入方若调用 `orm.SetDefaultConfig`/`orm.SetDefaultRun`，会影响 orm 默认存储路径与无选项辅助函数；Runtime 路径不读取它们。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
 - 生产 typed live 的主要 cron、订单/钱包循环与 Web 已接入实例生命周期；仍应对外部组件和自定义嵌入路径验证 stop/join，不能推断任意外部 goroutine 都自动归属 Runtime。
 - 未配置 registry 时，Process 内 allocator 和本地 lease 只协调同一主机的 single-writer；配置 registry 后 PostgreSQL 的 sequence/unique key 才是跨进程 SID 协调边界。
 - QuestDB snapshot 通过 schema、每 SID 行数和样本验证，不是逐单元格全表校验；WAL timeout、rename 中断和 backup 恢复仍需运维可见性。

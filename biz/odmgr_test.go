@@ -106,7 +106,7 @@ func TestOrmQueries(t *testing.T) {
 }
 
 func runOrmoTest() (int64, *errs.Error) {
-	start := btime.TimeMS()
+	start := btime.UTCStamp()
 
 	// 获取数据库连接
 	state := ormo.NewOrderState()
@@ -116,7 +116,7 @@ func runOrmoTest() (int64, *errs.Error) {
 		return -1, err
 	}
 
-	elapsed := btime.TimeMS() - start
+	elapsed := btime.UTCStamp() - start
 
 	// 执行简单查询
 	_, _ = sess.GetTask(context.Background(), 1)

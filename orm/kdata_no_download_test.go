@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -60,7 +59,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	// Install a private strict-replay configuration: DefaultConfig() is a throw-away value while none is
 	// installed, so mutating it in place would not reach the policy read below, and the process default may
 	// carry the time range of an earlier test's initApp that the strict-replay proofs clip against.
-	oldBacktest, oldCfg := core.BackTestMode, defaultCfg.Load()
+	oldCfg := defaultCfg.Load()
 	cfg := config.Config{BTStrict: true, BTNoKlineDownload: true}
 	cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: startMS + 60_000,
@@ -68,10 +67,9 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 			symbol: {tf: {{StartMS: startMS, StopMS: startMS + 60_000}}},
 		},
 	}
-	core.BackTestMode = true
+	setDefaultBackTest(t, true)
 	SetDefaultConfig(&cfg)
 	defer func() {
-		core.BackTestMode = oldBacktest
 		SetDefaultConfig(oldCfg)
 	}()
 	var got []*banexg.Kline

@@ -8,33 +8,13 @@ import (
 )
 
 var (
-	RunMode      string // live / backtest / other
-	RunEnv       string // prod / test / dry_run
-	StartAt      int64  // start timestamp(13 digits) 启动时间，13位时间戳
-	EnvReal      bool   // LiveMode && RunEnv != RunEnvDryRun submit the order to the exchange(run_env:prod/test) 提交订单到交易所run_env:prod/test
-	LiveMode     bool   // Whether real-time mode(real trade/dry run) 是否是实时模式：实盘+模拟运行
-	BackTestMode bool   // 回测模式
-	CheckWallets bool   // Should the wallet be updated? 当前是否应该更新钱包
-	LastBarMs    int64  // The end time of the last bar received, a 13-digit timestamp 上次收到bar的结束时间，13位时间戳
-	LastCopiedMs int64  // 上次收到爬虫进程推送k线的时间戳
-	NumTaCache   = 1500 // The number of historical values cached during indicator calculation, default 1500 指标计算时缓存的历史值数量，默认1500
-
 	ExitCalls []func() // CALLBACK TO STOP EXECUTION 停止执行的回调
 
-	CPUProfile bool
-	MemProfile bool
-	NetDisable bool
-
-	SimOrderMatch bool // 是否正处于回测订单撮合
-	NewNumInSim   int  // 撮合时创建新订单的数量
-	ParallelOnBar bool // 是否启用并行OnBar执行
-
-	// exitCallsLock protects the legacy process-wide cleanup list. Explicit
-	// runtimes use State.OnExit; this lock keeps old callbacks safe when a
+	// exitCallsLock protects the process-wide cleanup list. Explicit
+	// runtimes use State.OnExit; this lock keeps callbacks safe when a
 	// signal handler and the command defer race to drain them.
 	exitCallsLock sync.Mutex
 
-	ConcurNum = 2 // The maximum number of K-line tasks to be downloaded at the same time. If it is too high, a 429 current limit will occur. 最大同时下载K线任务数，过大会出现429限流
 	Version   = "v1.0.0-beta.1"
 	UIVersion = "v1.0.0-beta.1"
 	SysLang   string // language code for current system 当前系统语言设置
@@ -124,9 +104,8 @@ const (
 )
 
 var (
-	Ctx        context.Context // Used to stop all goroutines at the same time 用于全部goroutine同时停止
-	StopAll    func()          // Stop all robot threads 停止全部机器人线程
-	BotRunning bool            // Is the robot running? 机器人是否正在运行
+	Ctx     context.Context // Used to stop all goroutines at the same time 用于全部goroutine同时停止
+	StopAll func()          // Stop all robot threads 停止全部机器人线程
 )
 
 var (

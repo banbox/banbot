@@ -335,7 +335,7 @@ func TestLiveKlineGenerationEarlyPreparationFailureClosesSocket(t *testing.T) {
 	_, p, plan, _, _ := generationDataFixture(t, "1m")
 	server, client := net.Pipe()
 	defer server.Close()
-	p.SeriesWatcher = &SeriesWatcher{ClientIO: &utils.ClientIO{BanConn: utils.BanConn{Conn: client, Ready: true}}}
+	p.SeriesWatcher = &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{Conn: client, Ready: true}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if installation, err := p.PrepareSubscriptionPlan(ctx, plan, &generationSeriesSink{}); err == nil || installation != nil {

@@ -4,7 +4,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
@@ -84,7 +83,7 @@ func TestStratRun(t *testing.T) {
 		}
 		envKey := strings.Join([]string{symbol, tf}, "_")
 		env, _ := ta.NewBarEnv(exgName, market, symbol, tf)
-		env.MaxCache = core.NumTaCache
+		env.MaxCache = strat.DefaultDataHubCache
 		envs[envKey] = env
 		job := &strat.StratJob{
 			Strat:         stagy,
@@ -104,7 +103,7 @@ func TestStratRun(t *testing.T) {
 		}
 		jobs[job.Strat.Name] = job
 	}
-	curTime := utils2.AlignTfMSecs(btime.TimeMS(), tfMSecs) - tfMSecs*int64(barNum)
+	curTime := utils2.AlignTfMSecs(btime.UTCStamp(), tfMSecs) - tfMSecs*int64(barNum)
 	norBar := banexg.Kline{Time: curTime, Open: 0.1, High: 0.1, Low: 0.1, Close: 0.1, Volume: 0.1}
 	for i := 0; i < barNum; i++ {
 		curTime += tfMSecs

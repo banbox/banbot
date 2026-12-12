@@ -54,7 +54,7 @@ func TestAutoFetchOhlcv(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	stop := btime.TimeMS()
+	stop := btime.UTCStamp()
 	start := int64(0)
 	_, klines, err := AutoFetchOHLCV(exchange, exs, "1m", start, stop, 1000, false, nil)
 	if err != nil {
@@ -74,7 +74,7 @@ func TestFetchOhlcvs(t *testing.T) {
 	}
 	exchange := testExchange
 	pair := "BTC/USDT:USDT"
-	curMS := btime.TimeMS()
+	curMS := btime.UTCStamp()
 	limit := 127
 	start := curMS - int64(limit)*60000
 	arr, err := exchange.FetchOHLCV(pair, "1m", start, limit, nil)

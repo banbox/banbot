@@ -296,8 +296,8 @@ func MapToStr[T any](m map[string]T, value bool, precFlt int) string
 返回:
 - `*ServerIO` - 服务器实例
 
-### NewClientIO
-创建一个新的BanClient实例，用于连接BanServer。需要让拨号与重连受指定 context 控制时使用 `NewClientIOWithContext(ctx context.Context, addr, aesKey string)`。
+### NewClientIOWithContext
+创建一个新的BanClient实例，用于连接BanServer；拨号与重连受指定 context 控制：`NewClientIOWithContext(ctx context.Context, addr, aesKey string)`。返回的客户端没有运行模式，`RunForever` 会拒绝运行，需要先设置 `ClientIO.RunMode = core.RunModeLive`，或改用 `NewClientIOWithState(state, addr, aesKey)` 绑定任务的 `core.State`。
 
 参数:
 - `addr string` - 服务器地址(如:"127.0.0.1:6789")

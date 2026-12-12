@@ -37,7 +37,7 @@ func newEntryRuntime(process *runtime.Process, mode string, startAt int64, id en
 		Config:  cfg,
 		DataDir: id.dataDir,
 		Mode:    mode,
-		Env:     core.RunEnv,
+		Env:     core.RunEnvTest,
 		StartAt: startAt,
 		Markets: exg.MarketsOf(id.exchange),
 		Storage: orm.CurrentStorage(),
@@ -110,13 +110,10 @@ database:
 }
 
 func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
-	oldRunEnv, oldCtx := core.RunEnv, core.Ctx
-	t.Cleanup(func() {
-		core.RunEnv, core.Ctx = oldRunEnv, oldCtx
-	})
+	oldCtx := core.Ctx
+	t.Cleanup(func() { core.Ctx = oldCtx })
 
 	dataDir := t.TempDir()
-	core.RunEnv = core.RunEnvTest
 	// the venue session is explicit; the `markets` of the configuration name another venue
 	identity := entryRuntimeIdentity{
 		exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "explicitvenue", MarketType: banexg.MarketLinear}}),

@@ -91,7 +91,7 @@ func (w *WeCred) valid() bool {
 func (w *WeCred) getToken() string {
 	w.lock.Lock()
 	defer w.lock.Unlock()
-	curTime := btime.TimeMS()
+	curTime := btime.UTCStamp()
 	if w.expireAt > curTime {
 		// The accessToken here may be valid or empty. If it is empty, it means that the last acquisition failed and the current state is in the waiting and prohibited retry phase.
 		// 这里accessToken可能有效，也可能为空。为空表示上次获取失败，当前处于等待禁止重试阶段

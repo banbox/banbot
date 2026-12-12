@@ -14,11 +14,6 @@ import (
 )
 
 func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
-	oldMode := core.BackTestMode
-	t.Cleanup(func() {
-		core.BackTestMode = oldMode
-	})
-	core.BackTestMode = false
 
 	firstCore, err := core.NewState(nil)
 	if err != nil {

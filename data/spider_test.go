@@ -33,7 +33,6 @@ func TestWatchOhlcv(t *testing.T) {
 	if spiderAddr == "" {
 		t.Skip("manual test: set BANBOT_TEST_SPIDER_ADDR to a running spider service to watch live ohlcv")
 	}
-	core.SetRunMode(core.RunModeLive)
 	snapshot, markets, err := initApp()
 	if err != nil {
 		panic(err)
@@ -329,8 +328,6 @@ func TestSaveKlines(t *testing.T) {
 		_ = sess.DelKInfo(sid, timeFrame)
 		conn.Release()
 	}
-	core.SetRunMode(core.RunModeBackTest)
-	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	symbols := orm.NewCatalog()
 	{
 		sess, conn, err = orm.Conn(nil)
@@ -353,7 +350,6 @@ func TestSaveKlines(t *testing.T) {
 		t.Skipf("manual smoke test: the instrument master has no pre-seeded sid %d", sid)
 	}
 	for i, bar := range arr {
-		btime.CurTimeMS = bar.Time + tfMSecs
 		sess, conn, err = orm.Conn(nil)
 		if err != nil {
 			panic(err)

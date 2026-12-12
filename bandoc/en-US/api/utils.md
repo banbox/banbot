@@ -296,8 +296,8 @@ Parameters:
 Returns:
 - `*ServerIO` - Server instance
 
-### NewClientIO
-Create a new BanClient instance to connect to BanServer. Use `NewClientIOWithContext(ctx context.Context, addr, aesKey string)` when the dial and reconnects must observe a given context.
+### NewClientIOWithContext
+Create a new BanClient instance to connect to BanServer; the dial and reconnects observe the given context: `NewClientIOWithContext(ctx context.Context, addr, aesKey string)`. The client has no run mode, so `RunForever` refuses to run until `ClientIO.RunMode = core.RunModeLive` is set; use `NewClientIOWithState(state, addr, aesKey)` to bind the `core.State` of a task instead.
 
 Parameters:
 - `addr string` - Server address (e.g., "127.0.0.1:6789")

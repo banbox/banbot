@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -14,11 +13,11 @@ import (
 
 func enableStrictBacktest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, testCfg
-	core.BackTestMode = true
+	oldMode, oldData := testBackTest, testCfg
+	testBackTest = true
 	testCfg.BTStrict = true
 	t.Cleanup(func() {
-		core.BackTestMode = oldMode
+		testBackTest = oldMode
 		testCfg = oldData
 	})
 }
@@ -59,12 +58,12 @@ func TestDeterministicExecutionViewsUseStableBusinessKeys(t *testing.T) {
 }
 
 func TestSingleDefaultAccountExecutionView(t *testing.T) {
-	oldMode, oldData, oldAccounts := core.BackTestMode, testCfg, testAccounts
-	core.BackTestMode = true
+	oldMode, oldData, oldAccounts := testBackTest, testCfg, testAccounts
+	testBackTest = true
 	testCfg.BTStrict = true
 	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
 	t.Cleanup(func() {
-		core.BackTestMode, testCfg, testAccounts = oldMode, oldData, oldAccounts
+		testBackTest, testCfg, testAccounts = oldMode, oldData, oldAccounts
 	})
 
 	if got := slices.Collect(executionAccountNames(processDepsForTest(t))); !slices.Equal(got, []string{config.DefAcc}) {
@@ -86,16 +85,16 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 }
 
 func TestFrozenReplayCanonicalizesMapOrderAndPreservesSuppliedSlice(t *testing.T) {
-	oldMode, oldData := core.BackTestMode, testCfg
+	oldMode, oldData := testBackTest, testCfg
 	oldPairs, oldFilters, oldMgr := testCfg.Pairs, testCfg.PairFilters, testCfg.PairMgr
-	core.BackTestMode = true
+	testBackTest = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
 	testCfg.Pairs = []string{"BTC/USDT:USDT", "DOGE/USDT:USDT"}
 	testCfg.PairFilters = nil
 	testCfg.PairMgr = &config.PairMgrConfig{}
 	t.Cleanup(func() {
-		core.BackTestMode, testCfg = oldMode, oldData
+		testBackTest, testCfg = oldMode, oldData
 		testCfg.Pairs, testCfg.PairFilters, testCfg.PairMgr = oldPairs, oldFilters, oldMgr
 	})
 
@@ -163,11 +162,11 @@ func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
 
 func TestDataOnlySeriesUsesStableAccountAndJobOrderWhenDeterministic(t *testing.T) {
 	enableStrictBacktest(t)
-	oldAccounts, oldEnvReal := testAccounts, core.EnvReal
+	oldAccounts, oldEnvReal := testAccounts, testEnvReal
 	testAccounts = map[string]*config.AccountConfig{"z": {}, "a": {}}
-	core.EnvReal = true
+	testEnvReal = true
 	t.Cleanup(func() {
-		testAccounts, core.EnvReal = oldAccounts, oldEnvReal
+		testAccounts, testEnvReal = oldAccounts, oldEnvReal
 	})
 	deps := processDepsForTest(t)
 	deps.Strategies = strat.NewState()

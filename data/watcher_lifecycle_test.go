@@ -107,10 +107,6 @@ func TestSeriesWatcherRuntimePingStopsWithRuntimeState(t *testing.T) {
 }
 
 func TestSeriesWatcherRunForeverJoinsPingAfterClientStop(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeOther
-	core.LiveMode = false
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	listener, accepted, acceptErr := newWatcherListener(t)
 	state, err := core.NewState(context.Background())

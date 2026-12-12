@@ -138,7 +138,8 @@ func marketSnapshotModeFor(runtimeCore *core.State, explicit bool) bool {
 	if explicit {
 		return runtimeCore != nil && (runtimeCore.BackTestMode || runtimeCore.RunMode == core.RunModeData)
 	}
-	return core.BackTestMode || core.RunMode == core.RunModeData
+	mode := currentDefaultRun().Mode
+	return mode == core.RunModeBackTest || mode == core.RunModeData
 }
 
 func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketStore, markets banexg.MarketMap,

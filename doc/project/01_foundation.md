@@ -10,7 +10,7 @@
 
 - **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、进程级运行模式/环境标志。市场身份（`State.Markets []MarketRef`）、品种、周期、ban/no_enter、绩效与订单簿状态只存在于 `core.State`。
 - **config**：配置体系。把 YAML 分层合并为 `UnifiedConfig`，产出只读的 `RunSpec`，再投影为 `Config`（旧 TS 视图）或 `Snapshot`（运行时视图）。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、语言包、原子写回。配置只存在于 `Config`/`Snapshot` 值中，包内没有保存配置的包级变量。
-- **btime**：时间语义。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；包级时间函数（`Time/TimeMS/Now`）与 `CurTimeMS` 是进程级时钟，Runtime 路径不依赖它。
+- **btime**：时间语义。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。
 - **com**：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、cron 调度器工厂（`Scheduler`）。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
 - **utils**：通用工具库。包括 BanIO TCP 通信（`banio.go`）、邮件、进度条、文件/CSV/gob、数学与指标（Sortino/Sharpe/Ulcer）、YAML 文本合并、时间周期换算、加解密等。
 - **audit**：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单。
@@ -24,10 +24,10 @@
 | 路径 | 作用 |
 | --- | --- |
 | `main.go` | 进程入口，调用 `entry.RunCmd()` |
-| `core/core.go` | `SetRunMode/SetRunEnv`（写进程级运行模式/环境标志）、`Sleep`（基于进程级 `Ctx`） |
+| `core/core.go` | `Sleep`（基于进程级 `Ctx`）；运行模式与环境只由 `State.SetRunMode/SetRunEnv` 设置 |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
 | `core/killswitch.go` | 进程级熔断开关：`KillSwitchTripped`、`KillSwitch`、`TripKillSwitch`、`ResetKillSwitch`、`OnKillSwitch`；只阻止新的代理式真实账户写入，不平仓 |
-| `core/data.go` | 进程级变量与常量：运行模式/环境标志、`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx/StopAll/BotRunning`；不含交易所、市场、品种或策略状态 |
+| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx/StopAll`、`ExitCalls`、`SysLang`；不含交易所、市场、品种或策略状态 |
 | `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
@@ -61,7 +61,7 @@
 | `config/cmd_biz.go` | `CmdArgs.Init`（`DataDir` 非空时写包级 `config.DataDir`）、`(*Config).ResolveDisplayLocation`、`SetLog`（安装 banexg 全局 logger） |
 | `config/*_test.go` | 配置行为回归测试（含 `testdata/v0.5.7.yml` 旧版样例） |
 | `btime/state.go` | `ClockState`：每 Runtime 时钟（回测为原子递增的模拟时间，实盘为 NTP 校正时间） |
-| `btime/main.go` | 进程级时间函数（`Time/TimeMS/Now`，读写包级 `CurTimeMS`）、`ParseTimeMS`、`ToDateStr*`、`ToTime`、`init()` 设置 `time.Local=UTC` |
+| `btime/main.go` | 真实时间函数（`UTCStamp/UTCTime/MSToTime`，不依赖运行模式）、`ParseTimeMS`、`ToDateStr*`、`ToTime`、`init()` 设置 `time.Local=UTC` |
 | `btime/session_helpers.go` | UTC 虚拟交易日切与会话/Killzone 纯函数原语（`UTCSessionWindow`、`SessionUTC0/Asia/London/NewYork/USCash/CME`、`Killzone*`、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`、`SessionStartMS`、`MinutesIntoSession`、`IsNearSessionEnd`） |
 | `btime/calendar_helpers.go` | UTC 日历分解、闰年/月末月初（TOM）、周内/月内第 N 个星期几、月度交割日、季节性月份窗口与跨周期定投触发原语（`UTCCalendarParts`、`IsLeapYearUTC`、`DaysInMonthUTC`、`DaysFromMonthStartUTC`、`DaysBeforeMonthEndUTC`、`IsTurnOfMonthUTC`、`DayOfWeekUTC`、`ISODayOfWeekUTC`、`NthWeekdayOfMonthUTC`、`LastWeekdayOfMonthUTC`、`IsNthWeekdayOfMonthUTC`、`IsMonthlyExpiryDayUTC`、`WeekOfMonthUTC`、`InMonthRangeUTC`、`IsFirstBarOfPeriodUTC`） |
 | `btime/common.go` | `RetryWaits`：按 key 的指数退避等待表 |
@@ -104,7 +104,7 @@
   - 构造：`NewState(parent)` 派生私有 ctx。零值 State 需 `EnsureRuntimeMaps()`。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有运行模式/环境标志（`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`、`StartAt`、`CheckWallets`、`NetDisable`、`ParallelOnBar`、`NumTaCache`、`ConcurNum`、`SysLang`）、`LastBarMs/LastCopiedMs`、`ExitCalls`、`Ctx`、`StopAll`、`BotRunning`、`Version`、`UIVersion`，以及 `core/common.go` 的 `Cache`。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`NetDisable`、`ConcurNum`、`NumTaCache`、`StartAt` 等只存在于 `core.State`），以及 `core/common.go` 的 `Cache`。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `exg.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`；`RunEnvProd/Test/DryRun`；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
@@ -147,7 +147,7 @@
 
 ### utils（精选）
 
-- **BanIO**：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIO`/`NewClientIOWithContext` 使用进程级 `core.Ctx` 或传入的 ctx，并登记进程级 `banClient`）。
+- **BanIO**：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIOWithContext` 使用传入的 ctx；两者都不读进程级运行模式：`ClientIO.RunMode` 非 live 时 `RunForever` 拒绝运行，`BanConn.RunForever` 只服务 live）。
 - **邮件**：`EmailTask`、`MailSender`（`SendMail`、`buildMessage`）；`StartEmailWorker` 启动一次性队列 worker；`SendEmail` 在未设置发件人时返回错误。
 - **进度**：`PrgBar`（终端进度）、`StagedPrg`（多阶段加权进度 + 触发回调）。
 - **并发**：`ParallelRun[T](items, concurNum, handle)`，返回出错下标最小的错误，出错后不再启动新任务。
@@ -237,7 +237,7 @@ run_policy:
 ### 5. 时间语义
 
 - 每个 Runtime 应持有一个 `btime.ClockState`（回测推进模拟时间，实盘读取 NTP 时间）。
-- 包级 `btime.TimeMS()/Time()/Now()` 读写 `CurTimeMS`（`core.BackTestMode` 下为进程级模拟时间），是进程级时钟；仅剩 `utils/banio.go`、rpc 通知发送和 orm 无选项 K 线辅助函数等少量调用，Runtime 路径用 `deps.Clock`。
+- 没有进程级模拟时钟：`btime.UTCStamp()/UTCTime()` 读真实时间（BanIO、rpc 通知发送、orm 无选项辅助函数使用），Runtime 路径一律用 `deps.Clock`。
 - `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Snapshot.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。没有配置快照的进程级入口使用 `btime.DisplayLocation()`。CLI 将解析出的展示时区设为 Banexg 与 Banta 诊断日志的进程默认值。运行时 logger 使用自己的配置快照，日志前缀与结构化时间字段包含 UTC 偏移。
 - K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
@@ -348,7 +348,7 @@ run_policy:
 
 ### 新增时间或价格函数
 
-- 优先接收 `*btime.ClockState` 或 `nowMS` 参数，不要直接读 `btime.TimeMS()`。
+- 优先接收 `*btime.ClockState` 或 `nowMS` 参数，不要在回测路径读 `btime.UTCStamp()`。
 - 价格读写放在 `com.PriceState` 方法上，通过 `MarketState` 注入。
 
 ### 新增错误码
@@ -370,7 +370,6 @@ run_policy:
 - 配置只经 `deps.Config` 快照读取；`config` 包没有保存配置的包级变量，不要新增。
 - `config.GetDataDir()` 在未设置时直接 panic；Runtime 路径应使用 `ResolveDataDir` 或 `RunSpec.ResolvePath`。
 - `core.Cache` 在 `core.Setup()` 之前为 nil，此时调用 `GetCacheVal` 会 panic。
-- `btime.Time()` 等函数在 `core.BackTestMode` 为 true 且 `CurTimeMS==0` 时会用实际 UTC 时间初始化，之后需要有人推进。
 - `utils.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`com.PriceExpireMS`（60 秒）或 `com.PriceStrictExpireMS`（10 秒），请按调用场景选择。
 - 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不再产生价格。
@@ -379,7 +378,7 @@ run_policy:
 ## 已知限制与设计取舍
 
 - 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
-- 进程级状态清单见 [runtime_context.md](../runtime_context.md)「进程级状态」：`config.DataDir` 与语言包、`orm.DefaultConfig()`（由 `orm.SetDefaultConfig` 安装）、`rpc` 默认配置、`core` 运行模式标志、`btime` 包级时钟。
+- 进程级状态清单见 [runtime_context.md](../runtime_context.md)「进程级状态」：`config.DataDir` 与语言包、`orm.DefaultConfig()`/`orm.DefaultRun`（由 `orm.SetDefaultConfig`/`orm.SetDefaultRun` 安装）、`rpc` 默认配置、熔断开关。
 - `State.LiveMode/EnvReal` 是供热路径直接读取的导出字段，读取不加锁，setter 仅在启动阶段调用。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。
 - `cmd/orderinspect` 为一次性排查工具，不属于正式功能。

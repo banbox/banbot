@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -30,8 +29,6 @@ func TestProjectSeriesInfoUsesRequestedFields(t *testing.T) {
 }
 
 func TestHistSeriesFeederJoinsUnifiedTimeline(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
 	info := orm.NewSeriesInfo("macro", "1d", []orm.SeriesField{{Name: "value", Type: "float"}})
 	repo := &stubSeriesRepo{queryRows: []*orm.DataRecord{
 		{Sid: 7, TimeMS: 100, EndMS: 150, Closed: true, Values: map[string]any{"value": 1.0}},
@@ -82,14 +79,6 @@ func TestHistSeriesFeederSurfacesReadErrors(t *testing.T) {
 
 func TestHistProviderAddsCustomSeriesToReplay(t *testing.T) {
 	resetDataSourcesForTest(t)
-	oldTime := btime.CurTimeMS
-	oldBackTest := core.BackTestMode
-	btime.CurTimeMS = 100
-	core.BackTestMode = true
-	t.Cleanup(func() {
-		btime.CurTimeMS = oldTime
-		core.BackTestMode = oldBackTest
-	})
 	src := newStubRegistrySource("macro_replay")
 	catalog := NewDataSourceCatalog()
 	if err := catalog.RegisterDataSource(src); err != nil {

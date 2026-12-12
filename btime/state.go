@@ -71,13 +71,3 @@ func (c *ClockState) Now() *time.Time {
 	now := bntp.Now().UTC()
 	return &now
 }
-
-// SetTimeMS updates the legacy compatibility clock without a torn write.
-func SetTimeMS(timeMS int64) {
-	atomic.StoreInt64(&CurTimeMS, timeMS)
-}
-
-// AdvanceTimeMS atomically advances the legacy compatibility clock.
-func AdvanceTimeMS(delta int64) int64 {
-	return atomic.AddInt64(&CurTimeMS, delta)
-}

@@ -6,9 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -26,12 +24,6 @@ func (s *observationSource) WarmupStart(ctx context.Context, sub *orm.Subscripti
 }
 
 func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	oldBacktest := core.BackTestMode
-	core.BackTestMode = true
-	t.Cleanup(func() { core.BackTestMode = oldBacktest })
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
-	btime.CurTimeMS = 100
 	base := newStubRegistrySource("event_replay")
 	base.info.TimeFrame = "event"
 	base.info.Binding.Fields = []orm.SeriesField{{Name: "value", Type: "int"}, {Name: "nullable", Type: "string"}}

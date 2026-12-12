@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -329,10 +330,11 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 }
 
 func newDashboardClientIO(session *Session, addr, aesKey string) (*utils2.ClientIO, *errs.Error) {
+	var state *core.State
 	if session != nil {
-		return utils2.NewClientIOWithState(session.Core, addr, aesKey)
+		state = session.Core
 	}
-	return utils2.NewClientIO(addr, aesKey)
+	return utils2.NewClientIOWithState(state, addr, aesKey)
 }
 
 func getSessionSecret(proxy string) (string, *errs.Error) {

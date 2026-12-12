@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -51,8 +50,6 @@ func (r *pageTrackingRepo) QuerySeriesRange(ctx context.Context, info *orm.Serie
 }
 
 func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
-	old := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = old })
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}})
 	var trace []int64
 	var drains []int64
@@ -109,8 +106,6 @@ func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *test
 }
 
 func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
-	old := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = old })
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}, {Name: "n", Type: "int"}})
 	values := map[string]any{"value": nil, "label": "x", "flag": true, "n": int64(3)}
 	repo := &pageTrackingRepo{stubSeriesRepo: stubSeriesRepo{queryRows: []*orm.DataRecord{
@@ -138,10 +133,6 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 }
 
 func TestSeriesPrefetchBudgetAcross500Streams(t *testing.T) {
-	oldTime, oldMode := btime.CurTimeMS, core.BackTestMode
-	core.BackTestMode = true
-	btime.CurTimeMS = 100
-	t.Cleanup(func() { btime.CurTimeMS = oldTime; core.BackTestMode = oldMode })
 	catalog := NewDataSourceCatalog()
 	src := newStubRegistrySource("budget_macro")
 	if err := catalog.RegisterDataSource(src); err != nil {
@@ -225,10 +216,6 @@ func TestHistoryDrainCancellationDuringCallback(t *testing.T) {
 }
 
 func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
-	oldTime, oldMode := btime.CurTimeMS, core.BackTestMode
-	core.BackTestMode = true
-	btime.CurTimeMS = 100
-	t.Cleanup(func() { btime.CurTimeMS = oldTime; core.BackTestMode = oldMode })
 	catalog := NewDataSourceCatalog()
 	src := newStubRegistrySource("mixed_budget")
 	if err := catalog.RegisterDataSource(src); err != nil {
@@ -280,10 +267,6 @@ func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
 }
 
 func TestGenericSubscriptionInitializationFailureCannotReplay(t *testing.T) {
-	oldTime, oldMode := btime.CurTimeMS, core.BackTestMode
-	core.BackTestMode = true
-	btime.CurTimeMS = 100
-	t.Cleanup(func() { btime.CurTimeMS = oldTime; core.BackTestMode = oldMode })
 	catalog := NewDataSourceCatalog()
 	src := newStubRegistrySource("invalid_projection")
 	if err := catalog.RegisterDataSource(src); err != nil {
@@ -304,10 +287,6 @@ func TestGenericSubscriptionInitializationFailureCannotReplay(t *testing.T) {
 }
 
 func TestLegacySeriesSubsUnionRetainsDefaultProjection(t *testing.T) {
-	oldTime, oldMode := btime.CurTimeMS, core.BackTestMode
-	core.BackTestMode = true
-	btime.CurTimeMS = 100
-	t.Cleanup(func() { btime.CurTimeMS = oldTime; core.BackTestMode = oldMode })
 	catalog := NewDataSourceCatalog()
 	src := newStubRegistrySource("legacy_union")
 	src.info.Binding.Fields = append(src.info.Binding.Fields, orm.SeriesField{Name: "label", Type: "string"})

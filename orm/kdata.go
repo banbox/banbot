@@ -1282,7 +1282,7 @@ func deliverFastBulkOHLCV(handler func(string, string, []*banexg.Kline, []*AdjIn
 }
 
 func allowImplicitKlineDownload() bool {
-	return !core.BackTestMode || !DefaultConfig().BTNoKlineDownload
+	return currentDefaultRun().Mode != core.RunModeBackTest || !DefaultConfig().BTNoKlineDownload
 }
 
 func klineDownloadDisabledError(operation string) *errs.Error {
@@ -1323,7 +1323,7 @@ func MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, sy
 }
 
 func parseDownArgs(tfMSecs int64, startMS, endMS int64, limit int, withUnFinish bool) (int64, int64) {
-	return parseDownArgsAt(tfMSecs, startMS, endMS, limit, withUnFinish, btime.TimeMS())
+	return parseDownArgsAt(tfMSecs, startMS, endMS, limit, withUnFinish, btime.UTCStamp())
 }
 
 // bulkBarWindow is the one time window a bulk request reads for all its instruments: the union of each

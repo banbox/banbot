@@ -177,11 +177,11 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 }
 
 func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
-	oldEnvReal := core.EnvReal
+	oldEnvReal := testEnvReal
 	const account = "runtime-wallet-account"
-	core.EnvReal = false
+	testEnvReal = false
 	t.Cleanup(func() {
-		core.EnvReal = oldEnvReal
+		testEnvReal = oldEnvReal
 	})
 
 	mgr := &OrderMgr{Account: account}

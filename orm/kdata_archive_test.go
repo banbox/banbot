@@ -65,12 +65,12 @@ func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
 }
 
 func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
-	core.BackTestMode = false
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
-		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 	})
 
 	now := btime.UTCStamp()
@@ -97,12 +97,12 @@ func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
 }
 
 func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
-	core.BackTestMode = false
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
-		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 	})
 
 	now := btime.UTCStamp()
@@ -119,12 +119,12 @@ func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
 }
 
 func TestFetchApiOHLCVCanDisableArchive(t *testing.T) {
-	oldBacktest, oldNoDownload, oldNetDisable := core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable
-	core.BackTestMode = false
+	oldNoDownload := DefaultConfig().BTNoKlineDownload
+	setDefaultBackTest(t, false)
 	DefaultConfig().BTNoKlineDownload = false
-	core.NetDisable = false
+	setDefaultNetDisable(t, false)
 	t.Cleanup(func() {
-		core.BackTestMode, DefaultConfig().BTNoKlineDownload, core.NetDisable = oldBacktest, oldNoDownload, oldNetDisable
+		DefaultConfig().BTNoKlineDownload = oldNoDownload
 	})
 
 	now := btime.UTCStamp()

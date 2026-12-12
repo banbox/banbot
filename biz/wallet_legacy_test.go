@@ -7,7 +7,6 @@ import (
 
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -74,12 +73,12 @@ func TestLegacyWalletLegalValuesUseStableCoinOrder(t *testing.T) {
 func enableLegacyWalletReplay(t *testing.T) {
 	t.Helper()
 	originalData := testCfg
-	originalBacktest := core.BackTestMode
+	originalBacktest := testBackTest
 	t.Cleanup(func() {
 		testCfg = originalData
-		core.BackTestMode = originalBacktest
+		testBackTest = originalBacktest
 	})
-	core.BackTestMode = true
+	testBackTest = true
 	testCfg.BTLegacyWallet = true
 }
 

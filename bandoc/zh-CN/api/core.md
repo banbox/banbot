@@ -6,7 +6,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 任务级可变核心状态由 `core.State` 表示，并由 `runtime.Runtime` 在创建任务时持有。它包含运行模式和环境、交易对与市场状态、订单簿、任务性能以及该任务自己的取消信号。组件通过 Runtime 注入的具体状态或依赖投影访问这些数据；任务的市场取 `State.Markets []MarketRef`（按标签排序，创建任务时设定一次），交易对、禁入时间、订单簿和任务性能只有 `*State` 方法，没有包级变量。
 
-包级只保留进程级内容：运行模式/环境标志（`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`）、`Ctx`/`StopAll`/`BotRunning`、`Cache` 与版本常量，以及操作它们的 `Setup`、`SetRunMode`、`SetRunEnv`、`Sleep`。它们对整个进程生效，不提供任务间隔离。
+包级只保留进程级内容：`Ctx`/`StopAll`、`Cache`、`ExitCalls`、`SysLang` 与版本常量，以及操作它们的 `Setup`、`Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式/环境（`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`、`NetDisable`、`ConcurNum`、`NumTaCache`）没有包级变量，只在 `core.State` 上，由 `State.SetRunMode`/`State.SetRunEnv` 设置。
 
 ## 核心结构体
 
@@ -72,18 +72,6 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 返回：
 - `*errs.Error` - 初始化过程中的错误信息，如果成功则返回nil
-
-### SetRunMode
-设置系统运行模式。
-
-参数：
-- `mode string` - 运行模式标识符
-
-### SetRunEnv
-设置系统运行环境。
-
-参数：
-- `env string` - 运行环境标识符
 
 ### Sleep
 带有中断检查的休眠函数。

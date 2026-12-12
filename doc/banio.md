@@ -55,7 +55,7 @@ NewClientIOWithContext(ctx context.Context, addr, aesKey string) (*ClientIO, *er
 NewClientIOWithState(state *core.State, addr, aesKey string, contexts ...context.Context) (*ClientIO, *errs.Error)
 ```
 
-显式任务使用所属 context/state；包级 NewClientIO 是兼容入口。GetVal(key,timeout) 和 SetVal(*KeyValExpire) 访问服务器键值缓存，不是 SeriesStore，也不提供时序/PIT 查询。
+显式任务使用所属 context/state；客户端没有进程级运行模式：`NewClientIOWithState` 取任务 `core.State` 的模式，`NewClientIOWithContext` 返回的客户端需自行设置 `RunMode`，非 live 时 `RunForever` 拒绝运行。GetVal(key,timeout) 和 SetVal(*KeyValExpire) 访问服务器键值缓存，不是 SeriesStore，也不提供时序/PIT 查询。
 
 ## ServerIO
 

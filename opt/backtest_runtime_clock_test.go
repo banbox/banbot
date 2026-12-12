@@ -25,10 +25,7 @@ func TestRuntimeOrderMatchStateCopiesRegistration(t *testing.T) {
 	}
 }
 
-func TestBackTestRuntimeClockDoesNotChangeProcessClock(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	t.Cleanup(func() { btime.CurTimeMS = oldTime })
-
+func TestBackTestRuntimeClockIsOwnedByTheRuntime(t *testing.T) {
 	state, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +38,5 @@ func TestBackTestRuntimeClockDoesNotChangeProcessClock(t *testing.T) {
 	lite.SetTimeMS(1_700_000_000_000)
 	if got := lite.TimeMS(); got != 1_700_000_000_000 {
 		t.Fatalf("typed backtest clock = %d, want %d", got, int64(1_700_000_000_000))
-	}
-	if btime.CurTimeMS != oldTime {
-		t.Fatalf("process clock = %d, want %d", btime.CurTimeMS, oldTime)
 	}
 }

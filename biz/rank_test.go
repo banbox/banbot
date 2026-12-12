@@ -21,7 +21,7 @@ import (
 // TestPairRankings calculates rankings for source pairs across multiple cron-triggered refreshes
 func TestPairRankings(t *testing.T) {
 	testutil.RequireIntegration(t)
-	core.BackTestMode = true
+	testBackTest = true
 	args := &config.CmdArgs{NoDefault: false}
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}

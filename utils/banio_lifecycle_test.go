@@ -14,10 +14,6 @@ import (
 )
 
 func TestClientIORunForeverUsesRuntimeState(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -234,10 +230,6 @@ func TestBanConnLoopPingStopJoinWaitsForPing(t *testing.T) {
 }
 
 func TestBanConnStopJoinWaitsForFallbackAndBadMessageHandlers(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	for _, test := range []struct {
 		name  string
@@ -341,10 +333,6 @@ func TestBanConnStopJoinWaitsForFallbackAndBadMessageHandlers(t *testing.T) {
 }
 
 func TestBanConnCloseFromHandlerRequiresOwnerJoin(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	serverConn, clientConn := net.Pipe()
 	t.Cleanup(func() {

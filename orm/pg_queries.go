@@ -67,7 +67,7 @@ ORDER BY time`, projection, tblName, sid, buildPgTimeFilter(startMs, endMs))
 	}
 	rows, err := q.db.Query(context.Background(), sqlText)
 	items, err := mapToKlines(fam, rows, err)
-	if core.BackTestMode && log.Level().Level() == zap.DebugLevel {
+	if q.klineRuntimeOptions().Backtest && log.Level().Level() == zap.DebugLevel {
 		var firstMS, lastMS int64
 		if len(items) > 0 {
 			firstMS = items[0].Time

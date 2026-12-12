@@ -6,7 +6,7 @@ btime 包提供了时间处理相关的功能。
 
 每个 `runtime.Runtime` 持有独立的 `btime.ClockState`：回测推进自己的模拟时间，实盘读取实时 UTC 时间。任务内的业务代码应通过 Runtime 传入的 ClockState 读取或推进时间，避免不同任务互相影响。
 
-下方的包级时间函数读取进程级兼容时钟（`CurTimeMS`，由 `SetTimeMS(timeMS int64)` / `AdvanceTimeMS(delta int64) int64` 原子更新）；它们不能作为多个 Runtime 并行运行时的任务时钟。
+包级没有模拟时钟：`UTCStamp`/`UTCTime` 总是读取真实时间，任务时间只存在于各自的 `ClockState`，因此多个 Runtime（含并行回测）互不影响。
 
 ## ClockState 方法与回测示例
 
@@ -23,12 +23,6 @@ fmt.Println(nextMS - startMS) // 60000
 
 ## 公开方法
 
-### TimeMS
-获取兼容调用链当前时间戳（毫秒）；回测取兼容模拟时钟，实盘取真实时间。
-
-返回：
-- `int64` - 当前时间戳
-
 ### UTCTime
 获取当前UTC时间的10位秒级浮点数时间戳。
 
@@ -41,23 +35,11 @@ fmt.Println(nextMS - startMS) // 60000
 返回：
 - `int64` - 13位毫秒时间戳
 
-### Time
-获取当前10位秒级时间戳。在实盘模式下返回实时时间，回测模式下返回回测时间。
-
-返回：
-- `float64` - 10位秒级时间戳
-
 ### MSToTime
 将13位毫秒时间戳转换为time.Time对象。
 
 参数：
 - `timeMSecs int64` - 13位毫秒时间戳
-
-返回：
-- `*time.Time` - 时间对象指针
-
-### Now
-获取当前UTC时间。在实盘模式下返回实时时间，回测模式下返回回测时间。
 
 返回：
 - `*time.Time` - 时间对象指针

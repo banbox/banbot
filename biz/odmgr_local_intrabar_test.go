@@ -11,11 +11,11 @@ import (
 
 func enableStrictHistoricalIntrabarTest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, testCfg
+	oldMode, oldData := testBackTest, testCfg
 	t.Cleanup(func() {
-		core.BackTestMode, testCfg = oldMode, oldData
+		testBackTest, testCfg = oldMode, oldData
 	})
-	core.BackTestMode = true
+	testBackTest = true
 }
 
 // intrabarMgrForTest binds a local manager to a snapshot of the run mode and
@@ -72,7 +72,7 @@ func TestLegacyIntrabarFlagDoesNotAffectNonBacktestSimulation(t *testing.T) {
 	enableStrictHistoricalIntrabarTest(t)
 	bar := &orm.SeriesOHLCV{Open: 100, High: 110, Low: 90, Close: 105}
 
-	core.BackTestMode = false
+	testBackTest = false
 	testCfg.BTLegacyIntrabar = false
 	want := intrabarMgrForTest(t).simMarketPrice(bar, 0.1)
 	testCfg.BTLegacyIntrabar = true
@@ -147,7 +147,7 @@ func TestStopEntryTriggerPreservesModeSemantics(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			core.BackTestMode = test.backtest
+			testBackTest = test.backtest
 			testCfg.BTLegacyIntrabar = test.legacy
 			if got := stopEntryTriggeredWith(test.isBuy, test.trigger, 90, 110, intrabarMgrForTest(t).legacyIntrabarEnabled()); got != test.want {
 				t.Fatalf("triggered = %v, want %v", got, test.want)
@@ -186,7 +186,7 @@ func TestLegacyEntryStopAlreadyCrossed(t *testing.T) {
 		t.Fatal("current backtests must retain current stop validation")
 	}
 	testCfg.BTLegacyIntrabar = true
-	core.BackTestMode = false
+	testBackTest = false
 	if legacyEntryStopAlreadyCrossedWith(false, 90, 100, intrabarMgrForTest(t).legacyIntrabarEnabled()) {
 		t.Fatal("non-backtest simulation must retain current stop validation")
 	}

@@ -8,10 +8,7 @@ import (
 )
 
 func TestNewMarketsUsesVenueBoundEnvironmentCredentials(t *testing.T) {
-	oldEnv := core.RunEnv
-	t.Cleanup(func() { core.RunEnv = oldEnv })
 	// the process environment must not leak into a runtime that names its own
-	core.RunEnv = core.RunEnvProd
 
 	cfg := &config.Config{
 		Env:     core.RunEnvTest,

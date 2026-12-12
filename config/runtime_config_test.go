@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/banbox/banbot/core"
 )
 
 func TestResolveDataDirIsExplicitAndDoesNotInstallGlobal(t *testing.T) {
@@ -55,7 +53,7 @@ func TestResolveDataDirUsesEnvironmentWhenExplicitIsEmpty(t *testing.T) {
 }
 
 func TestLoadRuntimeSnapshotDoesNotInstallGlobals(t *testing.T) {
-	previousDir, previousMode := DataDir, core.RunMode
+	previousDir := DataDir
 	args := &CmdArgs{DataDir: t.TempDir(), NoDefault: true, ConfigData: `
 name: isolated
 env: dry_run
@@ -82,7 +80,7 @@ accounts:
 		view.LimitVolSecs != 10 || view.SpiderAddr != "127.0.0.1:6789" {
 		t.Fatalf("runtime configuration was not normalized: %#v", view)
 	}
-	if DataDir != previousDir || core.RunMode != previousMode || args.Inited {
+	if DataDir != previousDir || args.Inited {
 		t.Fatal("loading runtime configuration modified process or caller state")
 	}
 }

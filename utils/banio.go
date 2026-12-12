@@ -633,19 +633,13 @@ Both the server-side and client-side will call this method
 服务器端和客户端都会调用此方法
 */
 func (c *BanConn) RunForever() *errs.Error {
-	return c.runForever("")
+	return c.runForever(core.RunModeLive)
 }
 
-// runForever uses runMode when supplied. An empty mode retains the legacy
-// process-wide gate used by BanConn and callers built before runtime state was
-// introduced.
+// runForever refuses to run unless runMode is live: connections only exist in live runtimes.
 func (c *BanConn) runForever(runMode string) *errs.Error {
-	if runMode == "" {
-		if !core.LiveMode {
-			return errs.NewMsg(errs.CodeRunTime, "BanConn is unavailable in mode %s", core.RunMode)
-		}
-	} else if runMode != core.RunModeLive {
-		return errs.NewMsg(errs.CodeRunTime, "BanConn is unavailable in mode %s", runMode)
+	if runMode != core.RunModeLive {
+		return errs.NewMsg(errs.CodeRunTime, "BanConn is unavailable in mode %q", runMode)
 	}
 	if !c.beginLoop() {
 		return nil
@@ -719,7 +713,7 @@ func (c *BanConn) connect() {
 		c.lockConnect.Unlock()
 		return
 	}
-	if c.Ready && btime.TimeMS()-c.RefreshMS < 2000 {
+	if c.Ready && btime.UTCStamp()-c.RefreshMS < 2000 {
 		// 连接已经刷新，跳过本次重试
 		c.lockConnect.Unlock()
 		return
@@ -737,7 +731,7 @@ func (c *BanConn) connect() {
 	doConnect(c)
 	c.lockConnect.Lock()
 	c.connecting = false
-	c.RefreshMS = btime.TimeMS()
+	c.RefreshMS = btime.UTCStamp()
 	conn := c.Conn
 	stopped := c.stopped
 	if conn != nil && !stopped {
@@ -758,11 +752,6 @@ func (c *BanConn) connect() {
 			c.runReInit(reInitConn)
 		}
 	}
-}
-
-// LoopPing should be called from client
-func (c *BanConn) LoopPing(intvSecs int) {
-	c.loopPing(core.Ctx, intvSecs)
 }
 
 // LoopPingContext runs the client ping loop against an explicit lifecycle.
@@ -1303,7 +1292,7 @@ func (s *ServerIO) SetVal(args *KeyValExpire) {
 	}
 	s.Data[args.Key] = args.Val
 	if args.ExpireSecs > 0 {
-		s.DataExp[args.Key] = btime.TimeMS() + int64(args.ExpireSecs*1000)
+		s.DataExp[args.Key] = btime.UTCStamp() + int64(args.ExpireSecs*1000)
 	} else {
 		delete(s.DataExp, args.Key)
 	}
@@ -1321,12 +1310,12 @@ func (s *ServerIO) GetVal(key string) string {
 	}
 	exp, hasExp := s.DataExp[key]
 	s.dataMu.RUnlock()
-	if !hasExp || btime.TimeMS() < exp {
+	if !hasExp || btime.UTCStamp() < exp {
 		return val
 	}
 	s.dataMu.Lock()
 	defer s.dataMu.Unlock()
-	if exp, ok := s.DataExp[key]; ok && btime.TimeMS() >= exp {
+	if exp, ok := s.DataExp[key]; ok && btime.UTCStamp() >= exp {
 		delete(s.Data, key)
 		delete(s.DataExp, key)
 		return ""
@@ -1419,7 +1408,7 @@ func (s *ServerIO) WrapConn(conn net.Conn) *BanConn {
 		Data:        map[string]interface{}{},
 		Listens:     map[string]ConnCB{},
 		waits:       make(map[string]chan []byte),
-		RefreshMS:   btime.TimeMS(),
+		RefreshMS:   btime.UTCStamp(),
 		Ready:       true,
 		Remote:      conn.RemoteAddr().String(),
 		aesKey:      s.aesKey,
@@ -1460,16 +1449,10 @@ type ClientIO struct {
 	RunMode string
 }
 
-// RunForever uses the mode captured by a typed constructor. A zero mode keeps
-// the legacy global fallback for callers using NewClientIO or a literal
-// ClientIO.
+// RunForever uses the mode captured by NewClientIOWithState (or set on the
+// client); a client without a live run mode refuses to run.
 func (c *ClientIO) RunForever() *errs.Error {
 	return c.BanConn.runForever(c.RunMode)
-}
-
-// NewClientIO should call LoopPing & RunForever later
-func NewClientIO(addr, aesKey string) (*ClientIO, *errs.Error) {
-	return NewClientIOWithContext(core.Ctx, addr, aesKey)
 }
 
 // NewClientIOWithContext creates a client whose initial dial and reconnects
@@ -1500,7 +1483,7 @@ func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLeg
 			Remote:    conn.RemoteAddr().String(),
 			Listens:   map[string]ConnCB{},
 			waits:     make(map[string]chan []byte),
-			RefreshMS: btime.TimeMS(),
+			RefreshMS: btime.UTCStamp(),
 			Ready:     true,
 			aesKey:    aesKey,
 		},
@@ -1524,7 +1507,7 @@ func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLeg
 				if dialCtx.Err() != nil {
 					return
 				}
-				curMS := btime.TimeMS()
+				curMS := btime.UTCStamp()
 				tipRetryTimesLock.Lock()
 				nextMS, _ := tipRetryTimes[addr]
 				if curMS > nextMS {
@@ -1550,7 +1533,7 @@ func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLeg
 
 // NewClientIOWithState binds the client lifecycle and run mode to one runtime
 // state. A missing or empty state mode is deliberately treated as non-live;
-// this constructor never falls back to core.LiveMode.
+// there is no process-wide mode to fall back to.
 func NewClientIOWithState(state *core.State, addr, aesKey string, contexts ...context.Context) (*ClientIO, *errs.Error) {
 	ctx := context.Background()
 	runMode := core.RunModeOther
@@ -1648,8 +1631,8 @@ func GetNetLock(key string, timeout int) (int32, *errs.Error) {
 	if timeout == 0 {
 		timeout = 30
 	}
-	stopAt := btime.Time() + float64(timeout)
-	for btime.Time() < stopAt {
+	stopAt := btime.UTCTime() + float64(timeout)
+	for btime.UTCTime() < stopAt {
 		core.Sleep(time.Microsecond * 10)
 		val, err = GetServerData(lockKey)
 		if err != nil {

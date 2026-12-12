@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	utils2 "github.com/banbox/banexg/utils"
@@ -61,7 +60,7 @@ type DataFields struct {
 }
 
 func NewDataHub(limit ...int) *DataHub {
-	curLimit := max(DefaultDataHubCache, core.NumTaCache)
+	curLimit := DefaultDataHubCache
 	explicit := false
 	if len(limit) > 0 && limit[0] > 0 {
 		curLimit = limit[0]

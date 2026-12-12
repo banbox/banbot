@@ -144,9 +144,6 @@ func TestStartApiWithDepsAllowsDisabledAPI(t *testing.T) {
 // An unbound handler owns an empty runtime: every read is neutral or an
 // error, whatever the process-wide configuration holds.
 func TestUnboundAPIHandlersNeverReadProcessState(t *testing.T) {
-	oldEnv, oldStart := core.RunEnv, core.StartAt
-	core.RunEnv, core.StartAt = core.RunEnvDryRun, 42
-	t.Cleanup(func() { core.RunEnv, core.StartAt = oldEnv, oldStart })
 
 	h := newAPIHandlers(nil)
 	if h.deps == nil || h.remote == nil {

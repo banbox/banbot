@@ -80,7 +80,7 @@
 | instrument_sync.go | `Catalog.SyncVenue`（按场所市场表增量同步主表）、`Catalog.Register`（登记自定义/抽象品种）、运行时登记 `ensureVenueInstruments` |
 | instrument_complete.go | `Catalog.completeVenueMaster`（任何运行模式下补齐主表缺失的品种与无事实的品种）、`Instrument.factless`、`symbolCurrencies`（由代码推导币种） |
 | catalog_markets.go | 市场绑定与路由：`Catalog.BindMarkets`/`Markets`、`MarketOf`/`MarketOfSID`/`MarketOfSymbol`/`MarketFor`/`MarketForSymbol`、`InMarket`、`ListMarket`/`MarketSymbols`、`ResolveIn`、`DataExchange`/`TradeExchange`/`PaperExchange`/`SymbolExchange`/`SymbolPaperExchange`；配置品种名解析 `MarketSymbol`/`ResolveMarketSymbols`/`FindMarket`/`ResolveConfigSymbols`；启动同步 `SyncMarkets`（`MarketSyncOptions`、`MarketSyncReport`）与 `LiveSyncOptions` |
-| default_config.go | 进程默认存储路径使用的配置：`DefaultConfig()`（未设置时为空 `Config`，永不为 nil）、`SetDefaultConfig(cfg)`（nil 清除）；仅供 `orm.Setup`/`orm.Conn` 与无选项辅助函数（无 Runtime 的命令行维护工具与测试）读取，Runtime 路径传自己的 `config.Snapshot` |
+| default_config.go | 进程默认存储路径使用的配置与运行模式：`DefaultConfig()`（未设置时为空 `Config`，永不为 nil）、`SetDefaultConfig(cfg)`（nil 清除）、`DefaultRun`/`SetDefaultRun(run)`（`Mode`、`NetDisable`、`ConcurNum`，未设置为零值：非回测、非实盘；`LegacyKlineRuntimeOptions`、品种表快照模式和隐式 K 线下载开关据此判断，`core` 没有包级运行模式）；仅供 `orm.Setup`/`orm.Conn` 与无选项辅助函数（无 Runtime 的命令行维护工具与测试）读取，Runtime 路径传自己的 `config.Snapshot` |
 | symbol_state.go / symbol_queries.go | `Catalog`（实例级内存品种目录：sid/(scope,symbol)/别名索引、规则集缓存、订阅集合）与 `SIDAllocator`（SID 分配与 reservation 围栏）；`CatalogQueries` 把查询句柄绑定到一个 `Catalog` |
 | exsymbol.go | 品种加载（`LoadVenue`/`LoadAll`）、`EnsureInstruments`（新增）、`EnsureCurSymbols*`、上市日探测、`ParseShort`/`ToShort`、聚合规则；品种读写只有 `*Catalog` 方法与显式接收 catalog/exchange 的函数，没有包级默认品种目录 |
 | exsymbol_recovery.go | `instrument_q` 新增写入的恢复标记与共享 SID ledger 的持久化、对账、回放 |

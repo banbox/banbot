@@ -112,13 +112,7 @@ func TestInitTasksWithStateAssignsDistinctAccountIDs(t *testing.T) {
 	}
 }
 
-func TestOrderStateSimulationCounterDoesNotUseLegacyCore(t *testing.T) {
-	oldMatch, oldCount := core.SimOrderMatch, core.NewNumInSim
-	t.Cleanup(func() {
-		core.SimOrderMatch, core.NewNumInSim = oldMatch, oldCount
-	})
-	core.SimOrderMatch = true
-	core.NewNumInSim = 0
+func TestOrderStateSimulationCounterUsesRuntimeCore(t *testing.T) {
 	runtimeCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,8 +126,8 @@ func TestOrderStateSimulationCounterDoesNotUseLegacyCore(t *testing.T) {
 	if saveErr := order.Save(); saveErr != nil {
 		t.Fatal(saveErr)
 	}
-	if runtimeCore.NewSimOrderCount() != 1 || core.NewNumInSim != 0 {
-		t.Fatalf("simulation counters runtime=%d legacy=%d, want 1/0", runtimeCore.NewSimOrderCount(), core.NewNumInSim)
+	if runtimeCore.NewSimOrderCount() != 1 {
+		t.Fatalf("simulation counter runtime=%d, want 1", runtimeCore.NewSimOrderCount())
 	}
 }
 

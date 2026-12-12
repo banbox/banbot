@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -17,9 +16,9 @@ func enableStrictHistoricalCoverageTest(t *testing.T) {
 	// A private configuration: the process default may carry the time range, database or coverage of an
 	// earlier test's initApp (DefaultConfig() returns a throw-away value while none is installed), and the
 	// strict-replay proofs below clip against that range.
-	previousMode, previousCfg := core.BackTestMode, defaultCfg.Load()
-	t.Cleanup(func() { core.BackTestMode = previousMode; SetDefaultConfig(previousCfg) })
-	core.BackTestMode = true
+	previousCfg := defaultCfg.Load()
+	t.Cleanup(func() { SetDefaultConfig(previousCfg) })
+	setDefaultBackTest(t, true)
 	SetDefaultConfig(&config.Config{BTStrict: true, BTNoKlineDownload: true})
 }
 
@@ -119,7 +118,7 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 		name   string
 		change func()
 	}{
-		{name: "non-backtest", change: func() { core.BackTestMode = false }},
+		{name: "non-backtest", change: func() { setDefaultBackTest(t, false) }},
 		{name: "non-strict replay", change: func() { DefaultConfig().BTStrict = false }},
 		{name: "download-enabled replay", change: func() { DefaultConfig().BTNoKlineDownload = false }},
 		{name: "explicit later query", change: func() {}},
@@ -137,7 +136,7 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			core.BackTestMode = true
+			setDefaultBackTest(t, true)
 			DefaultConfig().BTStrict = true
 			DefaultConfig().BTNoKlineDownload = true
 			coverage.ListingPrefixes = nil
@@ -843,10 +842,10 @@ func TestHistoricalCoverageForwardReadBackfillsAllowedRows(t *testing.T) {
 }
 
 func TestAutoFetchSeriesStrictReadsLocalWithOriginalArgs(t *testing.T) {
-	previousMode, previousData := core.BackTestMode, *DefaultConfig()
-	core.BackTestMode = true
+	previousData := *DefaultConfig()
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTNoKlineDownload: true}
-	t.Cleanup(func() { core.BackTestMode, *DefaultConfig() = previousMode, previousData })
+	t.Cleanup(func() { *DefaultConfig() = previousData })
 
 	downloads, reads := 0, 0
 	_, rows, err := autoFetchSeries("1h", 0, 12345, 7, true, nil,
@@ -866,9 +865,7 @@ func TestAutoFetchSeriesStrictReadsLocalWithOriginalArgs(t *testing.T) {
 }
 
 func TestAutoFetchSeriesDownloadPreservesLegacyReadWindow(t *testing.T) {
-	previousMode := core.BackTestMode
-	core.BackTestMode = false
-	t.Cleanup(func() { core.BackTestMode = previousMode })
+	setDefaultBackTest(t, false)
 
 	downloads, reads := 0, 0
 	_, _, err := autoFetchSeries("1h", 1_699_999_200_001, 1_700_006_400_001, 7, true, nil,
@@ -891,10 +888,10 @@ func TestAutoFetchSeriesDownloadPreservesLegacyReadWindow(t *testing.T) {
 }
 
 func TestAutoFetchSeriesBacktestWithoutStrictGateDownloads(t *testing.T) {
-	previousMode, previousData := core.BackTestMode, *DefaultConfig()
-	core.BackTestMode = true
+	previousData := *DefaultConfig()
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTNoKlineDownload: false}
-	t.Cleanup(func() { core.BackTestMode, *DefaultConfig() = previousMode, previousData })
+	t.Cleanup(func() { *DefaultConfig() = previousData })
 
 	downloads, reads := 0, 0
 	_, _, err := autoFetchSeries("1h", 1_699_999_200_001, 1_700_006_400_001, 7, false, nil,
@@ -971,8 +968,8 @@ func TestHistoricalCoverageAllowsWithOptionsUsesRuntimeRange(t *testing.T) {
 }
 
 func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
-	previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
-	core.BackTestMode = true
+	previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
+	setDefaultBackTest(t, true)
 	DefaultConfig().BTStrict = true
 	DefaultConfig().BTNoKlineDownload = true
 	DefaultConfig().HistoricalCoverage = &config.HistoricalCoverageConfig{
@@ -982,7 +979,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+		*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 	})
 
 	q := &Queries{}
@@ -1069,8 +1066,8 @@ func TestHistoricalCoverageIsolatedBySymbol(t *testing.T) {
 }
 
 func TestFastBulkHistoricalCoverageAndNoDownloadGate(t *testing.T) {
-	previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
-	core.BackTestMode = true
+	previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTStrict: true, BTNoKlineDownload: true}
 	DefaultConfig().HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
@@ -1079,7 +1076,7 @@ func TestFastBulkHistoricalCoverageAndNoDownloadGate(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+		*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 	})
 	if allowImplicitKlineDownload() {
 		t.Fatal("strict historical backtest allowed FastBulk download")
@@ -1088,14 +1085,14 @@ func TestFastBulkHistoricalCoverageAndNoDownloadGate(t *testing.T) {
 		!strings.Contains(strings.ToLower(err.Error()), "download is disabled") {
 		t.Fatalf("low-level implicit download error=%v", err)
 	}
-	core.BackTestMode = false
+	setDefaultBackTest(t, false)
 	if !allowImplicitKlineDownload() || historicalCoverageForQuery("BTC/USDT:USDT") != nil {
 		t.Fatal("live/raw K-line reads were constrained by historical coverage")
 	}
 }
 
 func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) {
-	previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
+	previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -1103,7 +1100,7 @@ func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) 
 		},
 	}
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+		*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 	})
 
 	for _, test := range []struct {
@@ -1119,7 +1116,7 @@ func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) 
 		{name: "live", strict: true, noDownload: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			core.BackTestMode = test.backtest
+			setDefaultBackTest(t, test.backtest)
 			*DefaultConfig() = config.Config{BTStrict: test.strict, BTNoKlineDownload: test.noDownload}
 			DefaultConfig().HistoricalCoverage = coverage
 			got := historicalCoverageForQuery("BTC/USDT:USDT")
@@ -1131,12 +1128,12 @@ func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) 
 }
 
 func TestStrictBacktestRejectsEveryPublicKlineDownloadEntry(t *testing.T) {
-	previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
-	core.BackTestMode = true
+	previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTNoKlineDownload: true}
 	DefaultConfig().HistoricalCoverage = nil
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+		*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 	})
 
 	tests := []struct {
@@ -1169,8 +1166,8 @@ func TestStrictBacktestRejectsEveryPublicKlineDownloadEntry(t *testing.T) {
 }
 
 func TestStrictFastBulkAllowsAuditedDatabaseReadPath(t *testing.T) {
-	previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
-	core.BackTestMode = true
+	previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTStrict: true, BTNoKlineDownload: true}
 	DefaultConfig().HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
@@ -1179,7 +1176,7 @@ func TestStrictFastBulkAllowsAuditedDatabaseReadPath(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+		*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 	})
 
 	if err := FastBulkOHLCV(nil, nil, "1h", 100, 500, 0, nil); err != nil {
@@ -1208,12 +1205,12 @@ func TestFastBulkNoDownloadMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			previousMode, previousData, previousCoverage := core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage
-			core.BackTestMode = true
+			previousData, previousCoverage := *DefaultConfig(), DefaultConfig().HistoricalCoverage
+			setDefaultBackTest(t, true)
 			*DefaultConfig() = config.Config{BTStrict: tc.strict, BTNoKlineDownload: true}
 			DefaultConfig().HistoricalCoverage = tc.coverage
 			t.Cleanup(func() {
-				core.BackTestMode, *DefaultConfig(), DefaultConfig().HistoricalCoverage = previousMode, previousData, previousCoverage
+				*DefaultConfig(), DefaultConfig().HistoricalCoverage = previousData, previousCoverage
 			})
 			err := FastBulkOHLCV(nil, nil, "1h", 100, 500, 0, nil)
 			if tc.reject {
@@ -1229,11 +1226,11 @@ func TestFastBulkNoDownloadMatrix(t *testing.T) {
 }
 
 func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
-	previousMode, previousData := core.BackTestMode, *DefaultConfig()
-	core.BackTestMode = true
+	previousData := *DefaultConfig()
+	setDefaultBackTest(t, true)
 	*DefaultConfig() = config.Config{BTNoKlineDownload: true, Markets: config.SingleMarket("crypto", "binance", "linear")}
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig() = previousMode, previousData
+		*DefaultConfig() = previousData
 	})
 
 	linear, err := newTestExchange("binance", "linear")
@@ -1274,12 +1271,12 @@ func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
 }
 
 func TestNonBacktestFetchRetainsNetDisableSemantics(t *testing.T) {
-	previousMode, previousData, previousNetDisable := core.BackTestMode, *DefaultConfig(), core.NetDisable
-	core.BackTestMode = false
+	previousData := *DefaultConfig()
+	setDefaultBackTest(t, false)
 	*DefaultConfig() = config.Config{BTNoKlineDownload: true}
-	core.NetDisable = true
+	setDefaultNetDisable(t, true)
 	t.Cleanup(func() {
-		core.BackTestMode, *DefaultConfig(), core.NetDisable = previousMode, previousData, previousNetDisable
+		*DefaultConfig() = previousData
 	})
 	if err := FetchApiOHLCV(context.Background(), nil, "BTC/USDT:USDT", "1m", 1, 2, nil); err != nil {
 		t.Fatalf("non-backtest fetch was rejected: %v", err)
@@ -1287,15 +1284,15 @@ func TestNonBacktestFetchRetainsNetDisableSemantics(t *testing.T) {
 }
 
 func TestFastBulkDoesNotRefilterAuditedQueryRows(t *testing.T) {
-	previousMode, previousCoverage := core.BackTestMode, DefaultConfig().HistoricalCoverage
-	core.BackTestMode = true
+	previousCoverage := DefaultConfig().HistoricalCoverage
+	setDefaultBackTest(t, true)
 	DefaultConfig().HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
 			"BTC/USDT:USDT": {"1h": {{StartMS: 100, StopMS: 500}, {StartMS: 700, StopMS: 1000}}},
 		},
 	}
-	t.Cleanup(func() { core.BackTestMode, DefaultConfig().HistoricalCoverage = previousMode, previousCoverage })
+	t.Cleanup(func() { DefaultConfig().HistoricalCoverage = previousCoverage })
 
 	adj := &AdjInfo{}
 	var got []*banexg.Kline

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -14,12 +13,12 @@ import (
 // configuration before issue 111).
 func enableDefaultBacktest(t *testing.T) {
 	t.Helper()
-	oldMode, oldData := core.BackTestMode, testCfg
-	core.BackTestMode = true
+	oldMode, oldData := testBackTest, testCfg
+	testBackTest = true
 	testCfg.BTStrict = false
 	testCfg.BTLegacyWallet = false
 	t.Cleanup(func() {
-		core.BackTestMode = oldMode
+		testBackTest = oldMode
 		testCfg = oldData
 	})
 }
@@ -76,7 +75,7 @@ func TestDefaultBacktestAccountsAndRuntimeDepsAreOrdered(t *testing.T) {
 		}
 	}
 	// live mode keeps the cheap unordered walk
-	core.BackTestMode = false
+	testBackTest = false
 	if orderedBacktestFor(processDepsForTest(t)) {
 		t.Fatal("non-backtest must not pay for ordering")
 	}

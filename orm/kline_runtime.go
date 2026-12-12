@@ -35,20 +35,26 @@ type KlineRuntimeOptions struct {
 	OnWriteRecords  func(int64)
 }
 
-// LegacyKlineRuntimeOptions snapshots the package facade for compatibility
-// callers. New runners should construct options from their own state.
+// LegacyKlineRuntimeOptions snapshots the process-default storage path (SetDefaultConfig, SetDefaultRun) for
+// option-less helpers. Runners construct options from their own state (NewKlineRuntimeOptions).
 func LegacyKlineRuntimeOptions() KlineRuntimeOptions {
 	cfg := DefaultConfig()
+	run := currentDefaultRun()
+	backtest := run.Mode == core.RunModeBackTest
+	concurNum := run.ConcurNum
+	if concurNum <= 0 {
+		concurNum = 2
+	}
 	return KlineRuntimeOptions{
-		Backtest:           core.BackTestMode,
-		Live:               core.LiveMode,
-		StrictReplay:       core.BackTestMode && cfg.BTStrict && cfg.BTNoKlineDownload,
+		Backtest:           backtest,
+		Live:               run.Mode == core.RunModeLive,
+		StrictReplay:       backtest && cfg.BTStrict && cfg.BTNoKlineDownload,
 		NoDownload:         cfg.BTNoKlineDownload,
-		NetDisable:         core.NetDisable,
+		NetDisable:         run.NetDisable,
 		HistoricalCoverage: cfg.HistoricalCoverage,
 		TimeRangeEndMS:     timeRangeEnd(cfg.TimeRange),
-		ConcurNum:          core.ConcurNum,
-		NowMS:              btime.TimeMS(),
+		ConcurNum:          concurNum,
+		NowMS:              btime.UTCStamp(),
 		ClockValid:         true,
 		Sleep:              core.Sleep,
 	}

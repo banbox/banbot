@@ -76,10 +76,6 @@ func TestBatchStatesAreIsolated(t *testing.T) {
 }
 
 func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
-	oldTime := btime.CurTimeMS
-	btime.SetTimeMS(1)
-	t.Cleanup(func() { btime.SetTimeMS(oldTime) })
-
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100_000)
 	state := strat.NewBatchState()
@@ -87,9 +83,9 @@ func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
 	AddBatchJobWithRuntimeDeps(&RuntimeDeps{Clock: clock}, state, "default", "1m",
 		batchTestJob(strategy, "BTC/USDT"), nil)
 
-	ready, _ := state.TakeReady(btime.CurTimeMS+core.DelayBatchMS+1, false)
+	ready, _ := state.TakeReady(1+core.DelayBatchMS+1, false)
 	if len(ready) != 0 {
-		t.Fatalf("runtime batch became ready at legacy time: %d", len(ready))
+		t.Fatalf("runtime batch became ready before its owned clock: %d", len(ready))
 	}
 	ready, _ = state.TakeReady(clock.TimeMS()+core.DelayBatchMS+1, false)
 	if len(ready) != 1 {

@@ -125,10 +125,6 @@ func TestBanConnWriteIdleDeadlineAllowsSlowProgress(t *testing.T) {
 }
 
 func TestBanConnCoreStopFromHandlerDoesNotDeadlock(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	serverConn, clientConn := net.Pipe()
 	t.Cleanup(func() {
@@ -174,10 +170,6 @@ func TestBanConnCoreStopFromHandlerDoesNotDeadlock(t *testing.T) {
 }
 
 func TestBanConnStopJoinWaitsForAdmittedHandler(t *testing.T) {
-	oldMode, oldLive := core.RunMode, core.LiveMode
-	core.RunMode = core.RunModeLive
-	core.LiveMode = true
-	t.Cleanup(func() { core.RunMode, core.LiveMode = oldMode, oldLive })
 
 	serverConn, clientConn := net.Pipe()
 	t.Cleanup(func() {
@@ -243,7 +235,6 @@ func TestBanConnStopJoinWaitsForAdmittedHandler(t *testing.T) {
 
 func TestBanServer(t *testing.T) {
 	requireManualBanIOTest(t)
-	core.SetRunMode(core.RunModeLive)
 	server := NewBanServer("127.0.0.1:6789", "")
 	go func() {
 		for {
@@ -355,7 +346,7 @@ func TestServerIOValuesConcurrentAndExpired(t *testing.T) {
 
 	server.SetVal(&KeyValExpire{Key: "expired", Val: "value"})
 	server.dataMu.Lock()
-	server.DataExp["expired"] = btime.TimeMS() - 1
+	server.DataExp["expired"] = btime.UTCStamp() - 1
 	server.dataMu.Unlock()
 	if got := server.GetVal("expired"); got != "" {
 		t.Fatalf("expired value = %q, want empty", got)
@@ -364,16 +355,16 @@ func TestServerIOValuesConcurrentAndExpired(t *testing.T) {
 
 func TestBanClient(t *testing.T) {
 	requireManualBanIOTest(t)
-	core.SetRunMode(core.RunModeLive)
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
 	log.Setup("debug", "")
-	client, err := NewClientIO("127.0.0.1:6789", "")
+	client, err := NewClientIOWithContext(core.Ctx, "127.0.0.1:6789", "")
 	if err != nil {
 		panic(err)
 	}
-	go client.LoopPing(1)
+	client.RunMode = core.RunModeLive
+	go client.LoopPingContext(core.Ctx, 1)
 	go client.RunForever()
 	err = client.SetVal(&KeyValExpire{
 		Key: "vv1",
@@ -425,7 +416,6 @@ func calculateMD5(data []byte) string {
 
 // TestBanConnConcurrentLargeData 测试并发发送大数据时的连接稳定性
 func TestBanConnConcurrentLargeData(t *testing.T) {
-	core.SetRunMode(core.RunModeLive)
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second) // 增加超时时间，因为数据变大了
 	defer cancel()
 	core.Ctx = ctx
@@ -497,10 +487,11 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	// 创建客户端连接
-	client, err := NewClientIO(addr, "")
+	client, err := NewClientIOWithContext(core.Ctx, addr, "")
 	if err != nil {
 		t.Fatalf("failed to create client: %v", err)
 	}
+	client.RunMode = core.RunModeLive
 
 	// 统计收到的确认消息
 	receivedAcks := make(chan string, 100)

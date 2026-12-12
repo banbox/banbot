@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -80,13 +79,10 @@ func TestInspectRequiresValidMarkets(t *testing.T) {
 func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	const strategyName = "runtime_plan_explicit_binding_fixture"
 	oldDataDir := config.DataDir
-	oldBacktest, oldLive, oldNet, oldTime := core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS
 	t.Cleanup(func() {
 		config.DataDir = oldDataDir
-		core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS = oldBacktest, oldLive, oldNet, oldTime
 	})
 	config.DataDir = "legacy-data-dir"
-	core.BackTestMode, core.LiveMode, core.NetDisable, btime.CurTimeMS = false, true, false, 123
 
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}, OnStartUp: func(job *strat.StratJob) {
@@ -105,9 +101,8 @@ func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	if len(output.Policies) != 1 || len(output.Policies[0].SelectedSymbols) != 1 {
 		t.Fatalf("snapshot default account max_pair was not used: %+v", output.Policies)
 	}
-	if config.DataDir != "legacy-data-dir" ||
-		core.BackTestMode || !core.LiveMode || core.NetDisable || btime.CurTimeMS != 123 {
-		t.Fatal("Inspect modified legacy runtime globals")
+	if config.DataDir != "legacy-data-dir" {
+		t.Fatal("Inspect modified the process data directory")
 	}
 }
 
