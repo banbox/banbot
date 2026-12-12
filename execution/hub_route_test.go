@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -298,5 +299,35 @@ func TestHubServerRejectsMalformedRequests(t *testing.T) {
 		if got := do(tc.method, tc.route, []byte(tc.body)); got != tc.want {
 			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A client that cancels its request (a restarting robot cancels its in-flight reads) is not an owner failure:
+// the error observer is not told, so "owner refusals" cannot be inflated by a departure. A real failure still is.
+func TestErrorObserverIgnoresCallerCancellation(t *testing.T) {
+	core := &hubCore{}
+	var seen []string
+	core.SetErrorObserver(func(path string, err error) { seen = append(seen, path+": "+err.Error()) })
+	// a read that is cancelled while in flight returns the cancellation of the request's own context
+	slow := newHubRoute("slow-read", func(ctx context.Context, _ *Hub, _ hubNone) (hubNone, error) {
+		<-ctx.Done()
+		return hubNone{}, fmt.Errorf("read: %w", ctx.Err())
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	go cancel()
+	if _, ok := slow.execute(ctx, core, hubNone{}); ok {
+		t.Fatal("a cancelled request succeeded")
+	}
+	if len(seen) != 0 {
+		t.Fatalf("a caller's cancellation was reported as an owner failure: %v", seen)
+	}
+	failing := newHubRoute("failing", func(context.Context, *Hub, hubNone) (hubNone, error) { return hubNone{}, errors.New("boom") })
+	if _, ok := failing.execute(context.Background(), core, hubNone{}); ok || len(seen) != 1 {
+		t.Fatalf("a real failure must still be observed: %v", seen)
+	}
+	// a deadline of the owner's own work under a live request context is a failure, not a departure
+	timeout := newHubRoute("timeout", func(context.Context, *Hub, hubNone) (hubNone, error) { return hubNone{}, context.DeadlineExceeded })
+	if timeout.execute(context.Background(), core, hubNone{}); len(seen) != 2 {
+		t.Fatalf("an owner-side deadline must be observed: %v", seen)
 	}
 }

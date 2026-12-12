@@ -127,13 +127,22 @@ func (r hubRoute[Req, Resp]) execute(ctx context.Context, c *hubCore, req Req) (
 		}
 		return hubReply[Resp]{Fault: fault}, true
 	}
-	if observe := c.onError.Load(); observe != nil {
+	// A caller that gave up (its context is done and the error is that cancellation) is not an owner failure:
+	// the command did not fail, the client left. It is still a generic failure to that caller, but it is not
+	// reported as a refusal (a restarting robot cancels its in-flight reads).
+	if observe := c.onError.Load(); observe != nil && !callerGaveUp(ctx, err) {
 		(*observe)("/v1/"+r.name, err)
 	}
 	if code := hubRejectionCode(err, r.entryRejections != nil && r.entryRejections(req)); code != "" {
 		return hubReply[Resp]{Fault: &hubFault{Rejected: code}}, true
 	}
 	return hubReply[Resp]{}, false
+}
+
+// callerGaveUp reports an error that is only the cancellation of the request's own context.
+func callerGaveUp(ctx context.Context, err error) bool {
+	cause := ctx.Err()
+	return cause != nil && errors.Is(err, cause)
 }
 
 // err is the client-side decoding of a reply's fixed flags and codes.
