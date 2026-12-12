@@ -181,7 +181,7 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 		}
 		if args.run != nil {
 			args.run.finish(runCtx.Err(), runErr)
-			s.BroadcastWS("", map[string]interface{}{"type": "heavyPrg", "name": "", "progress": 0})
+			s.publishHeavy("", 0)
 		}
 		if runErr != nil && runCtx.Err() == nil {
 			s.logger().Error("data tools task failed",

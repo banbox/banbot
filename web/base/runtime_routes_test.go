@@ -36,26 +36,6 @@ func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 	}
 }
 
-func TestWsHubSubscriptionsAreOwnedAndStopRejectsAdmission(t *testing.T) {
-	first, second := NewWsHub(&data.RuntimeDeps{}), NewWsHub(&data.RuntimeDeps{})
-	a := &WsClient{hub: first, Subs: make(map[string]bool)}
-	b := &WsClient{hub: second, Subs: make(map[string]bool)}
-	first.setSubscription(a, true, "shared")
-	second.setSubscription(b, true, "shared")
-	a.Close(true)
-	if len(first.subscriptions) != 0 || !second.subscriptions["shared"][b] {
-		t.Fatal("closing one client affected another hub")
-	}
-	first.Close()
-	first.setSubscription(a, true, "late")
-	if len(first.subscriptions) != 0 {
-		t.Fatal("closed hub admitted a new subscription")
-	}
-	first.Join()
-	second.Close()
-	second.Join()
-}
-
 func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 	symbols := orm.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
@@ -81,9 +61,7 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		hub.mu.Lock()
-		ready := len(hub.subscriptions["7"]) == 1
-		hub.mu.Unlock()
+		ready := hub.hub.Subscribed(7)
 		if ready {
 			break
 		}

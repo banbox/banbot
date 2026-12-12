@@ -213,7 +213,7 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 | --- | --- |
 | `GET .../symbols` | 新增可选查询参数 `market`（标签）；返回项的 `exchange` 改为 `venue`，`market` 为标签，新增 `sid`、`scope`、`asset`、`kind` |
 | `GET .../hist`、`GET .../order_excursion` | 查询参数 `exchange` 删除；新增 `sid` 与 `market`（标签）；给出 `sid` 时 `symbol` 可省略 |
-| K 线 WebSocket 的 `subscribe` / `unsubscribe` | 消息的 `exchange` 删除；新增 `sid`、`market`（标签） |
+| K 线 WebSocket 的 `subscribe` / `unsubscribe` | 消息的 `exchange` 删除；新增 `sid`、`market`（标签）。推送帧统一为 `{topic:"series",data:{series,secs,upd}}`，原 `{a,series,secs,upd}` 不再使用 |
 
 需要单一市场的请求在多市场运行时不指定市场会返回 400（`... works on one market, this runtime has N (...): name the market`）。
 

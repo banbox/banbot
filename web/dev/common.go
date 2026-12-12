@@ -130,7 +130,7 @@ func (s *DevServer) executeBtTask(task *ormu.Task) {
 	err = s.runBtCommand(cmd, task)
 
 	s.updateBtTaskResult(task, err, time.Since(started))
-	s.BroadcastWS("", map[string]interface{}{"type": "btPrg", "taskId": task.ID, "progress": 1})
+	s.publishBtProgress(task.ID, 1)
 }
 
 // 更新任务状态，基于taskID进行缓存，每个task间隔5s才更新一次数据库
@@ -272,11 +272,7 @@ func (s *DevServer) handleProgress(progressStr string, taskID int64) error {
 		s.logger().Warn("invalid progress", zap.String("progress", progressStr))
 		return err
 	}
-	s.BroadcastWS("", map[string]interface{}{
-		"type":     "btPrg",
-		"taskId":   taskID,
-		"progress": prgVal,
-	})
+	s.publishBtProgress(taskID, prgVal)
 	return s.updateBtProgress(taskID, prgVal)
 }
 
