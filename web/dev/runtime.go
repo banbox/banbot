@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -167,14 +168,7 @@ func (s *DevServer) symbols() *orm.Catalog {
 }
 
 func dataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
-	if deps == nil || deps.Storage == nil {
-		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server storage is required")
-	}
-	sess, conn, err := deps.Storage.Conn(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	return sess.WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return symbols.Connect(ctx, deps)
 }
 
 // markets are the markets of the dev runtime (label order), nil for a setup-only server.
