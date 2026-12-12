@@ -76,7 +76,7 @@ concur_num: 2  # Concurrent number of symbol candle downloads, default is 2 symb
 order_type: market  # Order type: market for market orders, limit for limit orders
 stop_enter_bars: 20  # Cancel the limit entry order if it is not filled within this many candles, default is 0 (disabled)
 prefire: 0  # Whether to trigger 10% ahead of the bar’s completion time
-margin_add_rate: 0.66  # For futures contracts, add margin when the loss reaches this ratio of the initial margin to avoid liquidation, default is 0.66
+margin_add_rate: 0.66  # Deprecated: v1 ignores it in backtest and live (no margin top-up; a non-default value logs a warning). Cross liquidates on account equity, isolated on the reserved margin
 stake_amount: 15  # Default amount per order, lower priority than stake_pct
 stake_pct: 50  # Percentage of account to use for each order, based on the nominal value
 max_stake_amt: 5000  # Max order amount of 5k, valid only if stake_pct is specified

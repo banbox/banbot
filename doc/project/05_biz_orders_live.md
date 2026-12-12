@@ -217,7 +217,7 @@
 | 分档杠杆（按名义价值自动截断并缩量） | 拒绝 | 不自动适配；超出档位的下单由交易所拒绝并作为错误返回 | owner 读取分档表，下单前截断杠杆并按比例缩量，保证金预算同步 |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` | execution 的 Hub/账户 owner 增加 testnet 会话标识与凭据域，并在适配器切换端点 |
 | 保证金模式（`margin_mode`） | prod：支持（按品种经 banexg `MarginModeSetter.SetMarginMode` 设置）；dry_run：`isolated` 拒绝，`cross` 支持 | `entry/hub_robot_config.go` 仅在显式配置时把模式写入每个保证金品种的 `BanexgInstrument.MarginMode`，`BanexgAdapter.ApplyLeverage` 在杠杆之前调用 `SetMarginMode`；交易所无该能力时 `isolated` 启动报错（`cross` 视为交易所默认，忽略）；dry_run 的 `Store` 模拟账户只有全仓记账，配置 `isolated` 启动报错；现货忽略；未配置不触碰交易所 | `Store` 账户的逐仓记账（预留保证金、单仓强平） |
-| 追加保证金（`margin_add_rate`） | 忽略 | 告警；风险由 owner 的 `risk_limit` 准入与亏损熔断承担 | owner 周期检查维持保证金率并调用追加保证金接口 |
+| 追加保证金（`margin_add_rate`） | 忽略（回测同样忽略，非默认值时 `BackTest.Init` 告警；v0.9.7 的该键只是把亏损并入订单冻结保证金，不改变成交与强平，v1 全仓按账户权益、逐仓按预留保证金强平，无需追加） | 告警；风险由 owner 的 `risk_limit` 准入与亏损熔断承担 | owner 周期检查维持保证金率并调用追加保证金接口 |
 | 爆仓扣费（`charge_on_bomb`） | 忽略 | 告警；仅回测/模拟钱包使用 | 账本在强平事件上扣除残余保证金 |
 | 限价摆放（`put_limit_secs`、`odbook_ttl`） | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`（`DefaultLimitPrice`）与 `near_limit_bps` 决定，不再按订单簿估算成交等待并回退本地触发 | owner 读取订单簿估算成交时间，远离成交的限价保持本地待发 |
 | 账户轮询间隔（`account_pull_secs`） | 忽略 | 告警；余额与权益来自账户 owner 的账本和场所快照 | owner 增加可配置的快照拉取周期 |

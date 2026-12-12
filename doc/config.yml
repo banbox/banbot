@@ -73,7 +73,7 @@ concur_num: 2  # 标的K线并发下载数，默认2个标的
 order_type: market  # 下单类型：market市价单  limit限价单
 stop_enter_bars: 20  # 限价入场单超过多少个蜡烛未成交则取消入场，默认0不启用
 prefire: 0  # 是否在bar即将完成时，提前10%时间触发
-margin_add_rate: 0.66  # 交易合约时，如出现亏损，亏损达到初始保证金比率的此值时，进行追加保证金，避免强平，默认0.66
+margin_add_rate: 0.66  # 已废弃（v1 忽略，不追加保证金；非默认值会告警）。全仓按账户权益强平，逐仓按预留保证金强平
 stake_amount: 15  # 单笔订单默认本金，优先级低于stake_pct
 stake_pct: 50 # 单笔开单金额百分比，名义价值
 max_stake_amt: 5000 # 单笔上限5k，仅stake_pct有值时有效
