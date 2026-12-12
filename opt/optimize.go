@@ -47,6 +47,8 @@ type optRun struct {
 	snapshot *config.Snapshot
 	runner   *TrialRunner
 	slots    chan struct{}
+	// eval evaluates policies as one trial; nil runs a back-test on the runner (runBTOnce). Tests replace it.
+	eval func(snapshot *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error)
 }
 
 func newOptRun(args *config.CmdArgs, set optSettings, snapshot *config.Snapshot, runner *TrialRunner) *optRun {
@@ -591,6 +593,9 @@ func (o *optRun) evaluate(jobs []trialJob, snapshot *config.Snapshot, detailDir 
 }
 
 func (o *optRun) runTrial(snapshot *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
+	if o.eval != nil {
+		return o.eval(snapshot, policies)
+	}
 	return runBTOnce(o.runner, snapshot, policies)
 }
 
