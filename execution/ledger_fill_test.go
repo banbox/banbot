@@ -47,7 +47,9 @@ func TestPlanFillEntriesAreTheCommitOrder(t *testing.T) {
 		{ID: "x", Strategy: "a", Lot: "la", Side: Buy, Kind: EntryIntent, Steps: 6},
 		{ID: "y", Strategy: "b", Lot: "lb", Side: Buy, Kind: EntryIntent, Steps: 4}}}}
 	plan, err := planFill(fillInput{Order: order, Report: FillReport{EventID: "e1", AtMS: 9}, Steps: 10, Cost: intentPrice("1000"), Accrued: dnum.Zero, Fee: intentPrice("0.07"),
-		LoadLot: func(s StrategyID, l VirtualLotID) (VirtualLot, error) { return VirtualLot{Strategy: s, ID: l, Instrument: inst}, nil }})
+		LoadLot: func(s StrategyID, l VirtualLotID) (VirtualLot, error) {
+			return VirtualLot{Strategy: s, ID: l, Instrument: inst}, nil
+		}})
 	if err != nil || len(plan.Entries) != 2+boolInt(!plan.Residual.IsZero()) {
 		t.Fatal(plan.Entries, err)
 	}

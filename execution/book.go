@@ -61,7 +61,13 @@ type bookInst struct {
 	// accrKey and accrPer cache the accrued interest per quantity unit of a bond (see accruedValue).
 	accrKey int64
 	accrPer dnum.Dec
+	// linear / spot fast path: the strategy choices of the trade loop, resolved once at registration
+	cashSettled, spot, inverse bool
 }
+
+func (bi *bookInst) IsCashSettled() bool { return bi.cashSettled }
+func (bi *bookInst) IsSpot() bool        { return bi.spot }
+func (bi *bookInst) IsInverse() bool     { return bi.inverse }
 
 // BookOptions configures NewBook.
 type BookOptions struct {
@@ -114,7 +120,8 @@ func (b *Book) Register(instruments ...Instrument) error {
 			}
 		}
 		bi := &bookInst{Instrument: inst.Clone(), stepF: inst.QuantityStep.InexactFloat64(), usesOffset: inst.UsesOffsets(),
-			lockDays: inst.SellLockDays(), settle: inst.settlement(), coverKnown: inst.Rules == nil || inst.Rules.CoverKnown()}
+			lockDays: inst.SellLockDays(), settle: inst.settlement(), coverKnown: inst.Rules == nil || inst.Rules.CoverKnown(),
+			cashSettled: inst.IsCashSettled(), spot: inst.IsSpot(), inverse: inst.IsInverse()}
 		b.insts[inst.ID] = bi
 		b.touchValue(inst.ID)
 		if _, ok := b.scales[inst.SettlementCurrency]; !ok {

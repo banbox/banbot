@@ -348,7 +348,7 @@ func signedSteps(side OrderSide, steps int64) int64 {
 // bookClosed reports a dated instrument (option, bond, dated contract) whose Book position was closed by a
 // terminal event (redemption, expiry close, exercise): its life is over and it accepts no new activity.
 func (s *Store) bookClosed(tx *storeTxn, inst Instrument) (bool, error) {
-	if !inst.IsOption() && inst.Bond == nil && !inst.IsDated() {
+	if !inst.model().Life.Terminable() {
 		return false, nil
 	}
 	p, err := (&storeBookBackend{s: s, tx: tx}).loadPosition(inst.ID)
@@ -368,11 +368,9 @@ func (s *Store) rejectBookClosed(tx *storeTxn, inst Instrument) error {
 
 // ---- short option admission ----
 
-// admitShortOption gates an order that writes an option: the margin is the venue's amount, else the rule
-// set's option margin model applied to the underlying's price (the Book's shortOptionMargin, so the account
-// and the in-memory ledger agree). Neither is RejectNoMarginModel, an unknown underlying price
-// RejectUnderlyingUnavailable, and cash that does not cover the margin net of the premium received
-// RejectInsufficientFunds. Closing a long option is not an opening order and is not gated.
+// admitShortOption gates an order that writes an option (see optionMargin.AdmitShort for the rules). Closing a
+// long option is not an opening order and is not gated. The store only supplies the ports: the bound
+// descriptor, the underlying's mark from the account's environment, the Book's margin and its buying power.
 func (s *Store) admitShortOption(ctx context.Context, tx *storeTxn, order OrderIntent, nowMS int64) error {
 	inst := order.Instrument
 	if !inst.IsOption() || order.Side != Sell || order.ReduceOnly || inst.Option == nil {
@@ -382,48 +380,38 @@ func (s *Store) admitShortOption(ctx context.Context, tx *storeTxn, order OrderI
 	if err != nil {
 		bound = inst
 	}
-	reject := func(code string) error { return &OrderRejection{Instrument: inst.ID, Code: code} }
-	if bound.Rules == nil {
-		if inst.Option.StressBounded() {
-			return nil // a declared research stress bound is the collateral (Instrument.Collateral)
+	var b *Book
+	var bi *bookInst
+	book := func() error {
+		var err error
+		if b == nil {
+			b, bi, err = s.txBookFor(tx, bound)
 		}
-		return reject(RejectNoMarginModel)
-	}
-	m := bound.Rules.Margin()
-	venueAmount := m.Mode != "cash" && (m.AmountShort > 0 || m.Amount > 0)
-	if !venueAmount && !m.Option.Known() {
-		if inst.Option.StressBounded() {
-			return nil
-		}
-		return reject(RejectNoMarginModel)
-	}
-	under := dnum.Zero
-	if !venueAmount {
-		var ok bool
-		if under, ok = s.Env().Mark(ctx, inst.Option.UnderlyingID, nowMS); !ok {
-			return reject(RejectUnderlyingUnavailable)
-		}
-	}
-	b, bi, err := s.txBookFor(tx, bound)
-	if err != nil {
 		return err
 	}
-	margin, known := bi.shortOptionMargin(order.Steps, order.Observation.Price, under)
-	if !known {
-		return reject(RejectNoMarginModel)
-	}
-	premium := bound.Notional(order.Steps, order.Observation.Price)
-	need := dnum.Max(margin.Sub(premium), dnum.Zero)
-	if c, ok := b.cash[bound.SettlementCurrency]; (!ok && b.backend != nil) || ok {
-		power := dnum.Zero
-		if ok {
-			power = c.BuyingPower(bound.settlement().CashReuse)
-		} else if loaded, lerr := b.backend.loadCash(bound.SettlementCurrency); lerr == nil && loaded != nil {
-			power = loaded.BuyingPower(bound.settlement().CashReuse)
-		}
-		if need.GreaterThan(power) {
-			return reject(RejectInsufficientFunds)
-		}
-	}
-	return nil
+	return bound.model().Margin.AdmitShort(ShortAdmission{Instrument: bound, Declared: inst, Steps: order.Steps, Price: order.Observation.Price,
+		Underlying: func() (dnum.Dec, bool) { return s.Env().Mark(ctx, inst.Option.UnderlyingID, nowMS) },
+		Margin: func(steps int64, price, under dnum.Dec) (dnum.Dec, bool, error) {
+			if err := book(); err != nil {
+				return dnum.Zero, false, err
+			}
+			margin, known := bi.shortOptionMargin(steps, price, under)
+			return margin, known, nil
+		},
+		BuyingPower: func() (dnum.Dec, bool) {
+			if book() != nil {
+				return dnum.Zero, false
+			}
+			reuse := bound.settlement().CashReuse
+			if c, ok := b.cash[bound.SettlementCurrency]; ok {
+				return c.BuyingPower(reuse), true
+			}
+			if b.backend == nil {
+				return dnum.Zero, false
+			}
+			if loaded, lerr := b.backend.loadCash(bound.SettlementCurrency); lerr == nil && loaded != nil {
+				return loaded.BuyingPower(reuse), true
+			}
+			return dnum.Zero, true
+		}})
 }

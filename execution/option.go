@@ -1,8 +1,6 @@
 package execution
 
 import (
-	"errors"
-
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/rule"
 )
@@ -58,9 +56,7 @@ func (i Instrument) IsInverse() bool {
 }
 
 // IsDated reports a contract with an expiry (futures and options).
-func (i Instrument) IsDated() bool {
-	return i.Valuation == ValuationLinearFuture || i.Valuation == ValuationInverseFuture || i.IsOption()
-}
+func (i Instrument) IsDated() bool { return i.model().Life.Dated() }
 
 // IsCashSettled reports that a trade moves its full value through cash (spot and option premium), as opposed
 // to the profit-and-loss settlement of linear and inverse contracts.
@@ -72,7 +68,7 @@ func (i Instrument) ShortAllowed() bool {
 	if i.Rules != nil {
 		return i.Rules.ShortAllowed()
 	}
-	return !i.IsSpot()
+	return i.model().Settlement.DefaultShort()
 }
 
 // HasPerpetualFunding follows the rule set's funding flag; plain descriptors pay funding on perpetuals.
@@ -80,7 +76,7 @@ func (i Instrument) HasPerpetualFunding() bool {
 	if i.Rules != nil {
 		return i.Rules.Settlement().Funding
 	}
-	return i.Valuation == ValuationLinearPerpetual || i.Valuation == ValuationInversePerpetual
+	return i.model().Settlement.DefaultFunding()
 }
 
 // Clone owns the optional descriptor; decimal values themselves are immutable.
@@ -105,17 +101,11 @@ func (i Instrument) Clone() Instrument {
 	}
 	return i
 }
-func (i Instrument) ValidMark(p dnum.Dec) bool {
-	return p.IsPositive() || i.IsOption() && p.IsZero()
-}
+func (i Instrument) ValidMark(p dnum.Dec) bool { return i.model().ValidMark(p) }
+
+// CheckExecutionTime refuses execution at or after the end of the instrument's life (option expiry, bond maturity).
 func (i Instrument) CheckExecutionTime(atMS int64) error {
-	if i.IsOption() && (i.Option == nil || atMS >= i.Option.ExpiryMS) {
-		return errors.New("execution: option execution at or after expiry")
-	}
-	if i.Bond != nil && atMS >= i.Bond.MaturityAtMS() {
-		return errors.New("execution: bond execution at or after maturity")
-	}
-	return nil
+	return i.model().Life.CheckExecution(i, atMS)
 }
 func (i Instrument) OptionPayoff(fixing dnum.Dec) dnum.Dec { return i.Option.Payoff(fixing) }
 
@@ -140,43 +130,15 @@ func (i Instrument) Collateral(steps int64, mark, perpetualRate dnum.Dec) dnum.D
 }
 
 func (i Instrument) collateral(steps int64, mark, perpetualRate dnum.Dec) dnum.Dec {
-	if i.IsSpot() {
-		return i.Notional(absSteps(steps), mark)
-	}
-	if !i.IsOption() {
-		return i.Notional(absSteps(steps), mark).Mul(perpetualRate)
-	}
-	if steps >= 0 {
-		return i.Notional(steps, mark)
-	}
-	if !i.Option.StressBounded() {
-		// No declared stress scenario: the strike notional bounds the loss of a written put and stands for a
-		// written call's margin (admission uses the venue's amount or the rule set's model, never this). It is
-		// never the premium alone and never zero.
-		return i.Notional(absSteps(steps), i.Option.Strike)
-	}
-	bound := i.Option.Strike
-	if i.Option.Right == "call" {
-		bound = dnum.Max(dnum.Zero, i.Option.UnderlyingStressMax.Sub(i.Option.Strike))
-	}
-	return i.Notional(absSteps(steps), bound)
+	return i.model().Margin.Collateral(i, steps, mark, perpetualRate)
 }
 
 func tradeCash(i Instrument, side OrderSide, cost, realized, fee dnum.Dec) dnum.Dec {
-	if !i.IsCashSettled() {
-		return realized.Sub(fee)
-	}
-	if side == Buy {
-		return cost.Neg().Sub(fee)
-	}
-	return cost.Sub(fee)
+	return i.model().TradeCash(side, cost, realized, fee)
 }
 
 // RiskGross reports an option stress exposure (at least its premium), so a low
 // premium cannot bypass a gross cap. Perpetual gross remains marked notional.
 func (i Instrument) RiskGross(steps int64, mark dnum.Dec) dnum.Dec {
-	if i.IsOption() {
-		return i.inBase(dnum.Max(i.Notional(absSteps(steps), mark), i.collateral(steps, mark, dnum.NewFromInt(1))))
-	}
-	return i.inBase(i.Notional(absSteps(steps), mark))
+	return i.inBase(i.model().Margin.RiskGross(i, steps, mark))
 }
