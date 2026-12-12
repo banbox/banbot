@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -35,11 +36,7 @@ func webBacktestArgs(spec *config.RunSpec, taskPath string, separate bool) strin
 		// directory below it instead of allocating an unrelated sibling.
 		outPath += "/run"
 	}
-	args := fmt.Sprintf("-out %s -prg uiPrg -no-default -config %s/config.yml", outPath, taskPath)
-	if separate {
-		args = "-separate " + args
-	}
-	return args
+	return tasks.BacktestArgs(outPath, taskPath+"/config.yml", separate)
 }
 
 func readUnifiedBacktestReport(base string) (*unifiedBacktestReport, string, error) {

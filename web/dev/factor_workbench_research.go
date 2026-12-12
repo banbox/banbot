@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
@@ -336,7 +337,7 @@ func newFactorResearchCommand(ctx context.Context, exe, dir string) *exec.Cmd {
 		"--level", "error", "--datadir", dir, "--config", filepath.Join(dir, "config.yml"))
 	cmd.Dir = dir
 	cmd.Env = []string{"BanDataDir=" + dir, "GOMEMLIMIT=768MiB", "GOMAXPROCS=2"}
-	configureOptimizeProcess(cmd)
+	sched.ConfigureProcessTree(cmd)
 	return cmd
 }
 

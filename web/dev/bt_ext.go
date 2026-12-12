@@ -142,40 +142,7 @@ func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) 
 func btSeparate(task *ormu.Task) bool {
 	var info struct{ Separate bool }
 	_ = json.Unmarshal([]byte(task.Info), &info)
-	return info.Separate || slices.Contains(strings.Fields(task.Args), "-separate")
-}
-
-// Preserve the recorded flags, changing only the output and config destinations.
-func btRerunArgs(original, newPath, fallback string) (string, error) {
-	if original == "" {
-		return fallback, nil
-	}
-	args := strings.Split(original, " ")
-	output, input := false, false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-out", "-config":
-			if i+1 >= len(args) || !strings.HasPrefix(args[i+1], "$backtest/") {
-				return "", fmt.Errorf("invalid recorded backtest %s path", args[i])
-			}
-			if args[i] == "-out" && !output {
-				suffix := ""
-				if strings.HasSuffix(args[i+1], "/run") && strings.Contains(fallback, "-out "+newPath+"/run ") {
-					suffix = "/run"
-				}
-				args[i+1], output = newPath+suffix, true
-			} else if args[i] == "-config" && !input {
-				args[i+1], input = newPath+"/config.yml", true
-			} else {
-				return "", fmt.Errorf("duplicate recorded backtest flag %s", args[i])
-			}
-			i++
-		}
-	}
-	if !output || !input {
-		return "", errors.New("recorded backtest is missing -out or -config")
-	}
-	return strings.Join(args, " "), nil
+	return info.Separate || tasks.ArgsSeparate(task.Args)
 }
 
 type btSubmission struct {
@@ -246,7 +213,7 @@ func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmissio
 		reserved = append(reserved, absPath)
 		path := filepath.Base(absPath)
 		btPath := "$backtest/" + path
-		args, err := btRerunArgs(item.original, btPath, webBacktestArgs(item.spec, btPath, item.separate))
+		args, err := tasks.RerunArgs(item.original, btPath, webBacktestArgs(item.spec, btPath, item.separate))
 		if err != nil {
 			return nil, err
 		}

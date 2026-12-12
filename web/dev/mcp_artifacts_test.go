@@ -66,7 +66,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("corrected batch: %+v", result)
 	}
 	original := btExtAddTask(t, s, ormu.AddTaskParams{Path: "legacy", Config: btExtTestConfig,
-		Args: "-datadir /private/unused -separate -config /private/unused -out /private/unused", Status: ormu.BtStatusDone})
+		Args: "--datadir /private/unused --separate --config /private/unused --out /private/unused", Status: ormu.BtStatusDone})
 	rerun := mcpArtifactRerunArgs{mcpTaskArgs: mcpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
 	first = callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	replay := callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
@@ -78,7 +78,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		<-s.notify
 	}
 	task := <-s.notify
-	want := "-separate -out $backtest/" + task.Path + " -prg uiPrg -no-default -config $backtest/" + task.Path + "/config.yml"
+	want := "--separate --out $backtest/" + task.Path + " --prg uiPrg --no-default --config $backtest/" + task.Path + "/config.yml"
 	if task.Args != want {
 		t.Fatalf("unexpected rerun command %q", task.Args)
 	}

@@ -3,7 +3,6 @@ package dev
 import (
 	"context"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -53,19 +53,17 @@ type DevServer struct {
 	packages          packageService
 	mcpWrites         mcpIdem
 
-	ctx             context.Context
-	cancel          context.CancelFunc
-	wg              sync.WaitGroup
-	notify          chan *ormu.Task
-	taskMu          sync.Mutex
-	runningBtTasks  map[int64]*exec.Cmd
-	taskStatusCache map[int64]*taskStatusInfo
-	ordersMu        sync.Mutex
-	cacheOrders     []*ormo.InOutOrder
-	cachePath       string
-	dataTools       DataToolsManager
-	factorResearch  factorResearchService
-	draftSecrets    backtestDraftSecrets
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
+	sched          *sched.Scheduler
+	notify         chan *ormu.Task // the scheduler queue, kept as a field for the submitters and tests
+	ordersMu       sync.Mutex
+	cacheOrders    []*ormo.InOutOrder
+	cachePath      string
+	dataTools      DataToolsManager
+	factorResearch factorResearchService
+	draftSecrets   backtestDraftSecrets
 
 	wsMu     sync.RWMutex
 	stopped  atomic.Bool
@@ -118,14 +116,17 @@ func newDevServer(deps DevDeps) *DevServer {
 		copied.Tables = slices.Clone(copied.Tables)
 		setupArgs = &copied
 	}
-	return &DevServer{Data: deps.Data,
+	s := &DevServer{Data: deps.Data,
 		configPaths: append([]string(nil), deps.ConfigPaths...),
 		setupOnly:   deps.SetupOnly,
 		setupArgs:   setupArgs,
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
 		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
-		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
+		wsHub:           wshub.New[string](wshub.Options{})}
+	s.sched = s.newScheduler()
+	s.notify = s.sched.Queue()
+	return s
 }
 
 func (s *DevServer) PubDBPath() string {

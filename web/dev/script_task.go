@@ -233,7 +233,7 @@ func (s *DevServer) SubmitScriptRun(ctx context.Context, req ScriptRunRequest) (
 	scriptRuns.Store(key, cancel)
 	go func() {
 		defer s.releaseScriptRun()
-		defer lease.close()
+		defer lease.Close()
 		defer scriptRuns.Delete(key)
 		defer cancel()
 		s.executeScriptRun(runCtx, task, info, req)

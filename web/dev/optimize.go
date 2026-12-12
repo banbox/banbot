@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,24 +17,24 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/op"
+	tasks "github.com/banbox/banbot/web/workspace/task"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
 
-const optimizeMode = "optimize"
+const optimizeMode = tasks.ModeOptimize
 const optimizeMaxTrials = 10000
-const optimizeResultsDir = "results"
+const optimizeResultsDir = sched.ResultsDir
 
 var optimizeSamplers = []string{"bayes", "tpe", "random", "cmaes", "ipop-cmaes", "bipop-cmaes", "grid"}
 var optimizeTrialID = regexp.MustCompile(`^[a-zA-Z0-9]{12}$`)
-var optimizeTaskPath = regexp.MustCompile(`^(run|key)-[a-z0-9]+$`)
 
 type OptimizeRequest struct {
 	Strategy       string                        `json:"strategy,omitempty"`
@@ -51,11 +50,7 @@ type OptimizeRequest struct {
 	IdempotencyKey string                        `json:"idempotency_key"`
 }
 
-type optimizeLaunch struct {
-	Settings opt.WorkbenchOptions `json:"settings"`
-	Args     []string             `json:"args"`
-	Expected int                  `json:"expected"`
-}
+type optimizeLaunch = sched.OptimizeLaunch
 
 type OptimizeTask struct {
 	ID       int64   `json:"id"`
@@ -79,7 +74,7 @@ func optimizeTaskView(task *ormu.Task) OptimizeTask {
 
 func (s *DevServer) regOptimizeAPI(api fiber.Router) {
 	if s.Data != nil && s.Data.Storage != nil {
-		s.startOptimizeScheduler()
+		s.sched.StartOptimize()
 	}
 }
 
@@ -165,8 +160,7 @@ func prepareOptimizeLaunch(req OptimizeRequest, cfg *config.Config) (optimizeLau
 			maxGroups += 3
 		}
 	}
-	command, windows := "optimize", int64(1)
-	var rollingArgs []string
+	windows := int64(1)
 	if req.ReviewPeriod != "" || req.RunPeriod != "" {
 		review, err := utils2.TFToSecSafe(req.ReviewPeriod)
 		run, runErr := utils2.TFToSecSafe(req.RunPeriod)
@@ -175,15 +169,12 @@ func prepareOptimizeLaunch(req OptimizeRequest, cfg *config.Config) (optimizeLau
 			return launch, fmt.Errorf("rolling optimization requires review and test periods of at least 1h and room for a test window")
 		}
 		windows = 1 + (span-int64(review)-1)/int64(run)
-		command = "bt-opt"
-		rollingArgs = []string{"--review-period", req.ReviewPeriod, "--run-period", req.RunPeriod}
 	}
 	if int64(maxGroups)*int64(req.Rounds)*windows > optimizeMaxTrials {
 		return launch, fmt.Errorf("optimization exceeds %d trials", optimizeMaxTrials)
 	}
 	launch.Expected = groups * req.Rounds * int(windows)
-	launch.Args = append([]string{command, "--opt-rounds", strconv.Itoa(req.Rounds), "--sampler", req.Sampler,
-		"--concur", strconv.Itoa(req.Concurrency), "--picker", req.Picker, "--no-default"}, rollingArgs...)
+	launch.Args = tasks.OptimizeArgs(req.Rounds, req.Sampler, req.Concurrency, req.Picker, req.ReviewPeriod, req.RunPeriod)
 	return launch, nil
 }
 
@@ -250,69 +241,7 @@ func (s *DevServer) SubmitOptimize(ctx context.Context, req OptimizeRequest) (in
 	if err != nil {
 		return 0, err
 	}
-	return s.enqueueOptimize(ctx, cfg, taskPath, raw, launch)
-}
-
-func (s *DevServer) enqueueOptimize(ctx context.Context, cfg *config.Config, taskPath string, raw []byte, launch optimizeLaunch) (int64, error) {
-	s.taskMu.Lock()
-	defer s.taskMu.Unlock()
-	qu, conn, err := s.Conn()
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close()
-	if taskPath != "" {
-		tasks, err := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: optimizeMode, Path: taskPath, Limit: 1})
-		if err != nil {
-			return 0, err
-		}
-		if len(tasks) > 0 {
-			return tasks[0].ID, nil
-		}
-	}
-	dir := filepath.Join(s.DataDir(), optimizeMode)
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return 0, err
-	}
-	if err := optimizeRealDir(dir); err != nil {
-		return 0, err
-	}
-	var outputDir string
-	var ioErr error
-	if taskPath == "" {
-		outputDir, ioErr = os.MkdirTemp(dir, "run-")
-		taskPath = filepath.Base(outputDir)
-	} else {
-		outputDir = filepath.Join(dir, taskPath)
-		ioErr = os.Mkdir(outputDir, 0700)
-	}
-	if ioErr != nil {
-		return 0, ioErr
-	}
-	accepted := false
-	defer func() {
-		if !accepted {
-			_ = os.RemoveAll(outputDir)
-		}
-	}()
-	if ioErr = os.WriteFile(filepath.Join(outputDir, "config.yml"), raw, 0600); ioErr != nil {
-		return 0, ioErr
-	}
-	if ioErr = os.Mkdir(filepath.Join(outputDir, optimizeResultsDir), 0700); ioErr != nil {
-		return 0, ioErr
-	}
-	encoded, ioErr := json.Marshal(launch)
-	if ioErr != nil {
-		return 0, ioErr
-	}
-	task, taskErr := qu.AddTask(ctx, ormu.AddTaskParams{Mode: optimizeMode, Path: taskPath, Args: string(encoded),
-		Strats: strings.Join(cfg.Strats(), ","), Periods: strings.Join(cfg.RunTimeFrames(), ","), Pairs: cfg.ShowPairs(),
-		CreateAt: btime.UTCStamp(), StartAt: cfg.TimeRange.StartMS, StopAt: cfg.TimeRange.EndMS, Status: ormu.BtStatusInit})
-	if taskErr != nil {
-		return 0, taskErr
-	}
-	accepted = true
-	return task.ID, nil
+	return s.sched.EnqueueOptimize(ctx, sched.OptimizeJob{Config: cfg, TaskPath: taskPath, Raw: raw, Launch: launch})
 }
 
 func (s *DevServer) listOptimizeTasks(ctx context.Context, in optListIn) (op.Page[OptimizeTask], error) {
@@ -337,48 +266,19 @@ func (s *DevServer) listOptimizeTasks(ctx context.Context, in optListIn) (op.Pag
 }
 
 func (s *DevServer) getOptimizeTask(ctx context.Context, id int64) (*ormu.Task, error) {
-	qu, conn, err := s.Conn()
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	task, taskErr := qu.GetTask(ctx, id)
-	if (taskErr != nil && errors.Is(taskErr, sql.ErrNoRows)) || (taskErr == nil && task.Mode != optimizeMode) {
-		return nil, fiber.NewError(fiber.StatusNotFound, "optimization task not found")
-	}
-	if taskErr != nil {
-		return nil, taskErr
-	}
-	return task, nil
+	task, err := s.sched.OptimizeTask(ctx, id)
+	return task, faultError(err)
 }
 
-func optimizeRealDir(dir string) error {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid optimization output directory")
-	}
-	return nil
-}
+func optimizeRealDir(dir string) error { return faultError(sched.RealDir(dir)) }
 
 func (s *DevServer) optimizeDir(task *ormu.Task) (string, error) {
-	if !optimizeTaskPath.MatchString(task.Path) {
-		return "", fiber.NewError(fiber.StatusBadRequest, "invalid optimization task path")
-	}
-	base := filepath.Join(s.DataDir(), optimizeMode)
-	dir := filepath.Join(base, task.Path)
-	for _, path := range []string{base, dir} {
-		if err := optimizeRealDir(path); err != nil {
-			return "", err
-		}
-	}
-	return dir, nil
+	dir, err := sched.OptimizeDir(s.DataDir(), task)
+	return dir, faultError(err)
 }
 
 func (s *DevServer) optimizeSnapshot(task *ormu.Task) ([]byte, error) {
-	if !optimizeTaskPath.MatchString(task.Path) {
+	if !tasks.ValidOptimizePath(task.Path) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid optimization task path")
 	}
 	return readReportSnapshot(s.DataDir(), filepath.Join(optimizeMode, task.Path, "config.yml"))

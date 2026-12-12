@@ -147,9 +147,7 @@ func (s *DevServer) centerTaskDetail(ctx context.Context, id int64) (taskCenterD
 	view := taskCenterDetail{taskCenterRow: centerRowOf(task)}
 	switch task.Mode {
 	case "backtest", optimizeMode:
-		s.taskMu.Lock()
-		view.CanCancel = s.canCancelResearchTask(task)
-		s.taskMu.Unlock()
+		view.CanCancel = s.sched.CanCancelLocked(task)
 		view.Error = tasks.Failure(task)
 		view.Log, view.LogPartial = s.researchTaskLog(task)
 	case scriptRunMode:

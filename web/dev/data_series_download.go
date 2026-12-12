@@ -324,7 +324,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	go func() {
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
-		defer lease.close()
+		defer lease.Close()
 		defer cancel()
 		run.stage(MaintenanceDownloading)
 		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, orm.NewSeriesRepo(deps.Storage),

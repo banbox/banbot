@@ -149,7 +149,7 @@ func (s *DevServer) StartResearchBacktests() error {
 	if err := s.RecoverTaskExecutions(); err != nil {
 		return err
 	}
-	s.startBtTaskScheduler()
+	s.sched.Start()
 	return nil
 }
 

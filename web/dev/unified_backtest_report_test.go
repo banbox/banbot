@@ -44,7 +44,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := webBacktestArgs(spec, "$backtest/task", false)
-			if !strings.Contains(args, "-out $backtest/task/run ") || !strings.Contains(args, "-config $backtest/task/config.yml") {
+			if !strings.Contains(args, "--out $backtest/task/run ") || !strings.Contains(args, "--config $backtest/task/config.yml") {
 				t.Fatalf("ordinary command escaped reserved task subtree: %s", args)
 			}
 			// Ordinary entry reserves the requested output with this same allocator.

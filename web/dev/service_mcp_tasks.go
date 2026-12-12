@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
 type mcpSubmission struct {
@@ -29,7 +30,7 @@ func newMCPSubmission(mode, key string, input any) (*mcpSubmission, error) {
 }
 
 func (s *mcpSubmission) begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	if err := ensureMCPTaskStatus(ctx, db); err != nil {
+	if err := tasks.EnsureStatusLog(ctx, db); err != nil {
 		return nil, err
 	}
 	tx, err := db.BeginTx(ctx, nil)

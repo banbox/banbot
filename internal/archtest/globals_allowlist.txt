@@ -194,7 +194,6 @@ web/base: advInds  # map
 web/base: baseInds  # map
 web/base: val  # mutated
 
-web/dev: btInfoKeys  # map,mutated
 web/dev: scriptRuns  # sync.Map,mutated
 web/dev: validActions  # map
 
