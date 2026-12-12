@@ -213,6 +213,11 @@ func staleEntry(m *TimeSeriesMetadata, now int64) bool {
 	return m.CreatedMS > 0 && now-m.CreatedMS > window.Milliseconds()
 }
 
+// applyPendingCommand is validate -> plan -> commit. Validation and admission read the stored receipt, the
+// policy and the book; the revision of the lot is planned by the pure functions of pending_command_plan.go
+// (planPendingCreate, reviseEntry, reviseExit, pendingCommandCheckpoints); the commit is the one
+// advancePendingDefinitions transaction. The exchange cancellations a revision needs (cancelForEntry,
+// cancelForExit) are effects that must precede the sizing, so they sit between admission and revision.
 func (s *SharedAccount) applyPendingCommand(ctx context.Context, c PendingCommand, hash [32]byte, now int64) (int64, error) {
 	if err := c.validate(); err != nil {
 		return 0, err
@@ -223,66 +228,16 @@ func (s *SharedAccount) applyPendingCommand(ctx context.Context, c PendingComman
 		}
 	}
 	receiptName := "pending-command:" + c.ID
-	body, err := s.store.StrategyCheckpoint(ctx, c.Strategy, receiptName)
-	if err == nil {
-		var receipt pendingCommandReceipt
-		if err := json.Unmarshal(body, &receipt); err != nil {
-			return 0, err
-		}
-		if receipt.Hash != hash {
-			return 0, errors.New("execution: pending command identity reused")
-		}
-		// Only the latest immutable plan may resume sends. Newer autonomous
-		// ticks or revisions have already carried/replaced the old allocation.
-		latest, err := s.store.LatestPlan(ctx)
-		if err != nil {
-			return 0, err
-		}
-		if latest.ID != receipt.PlanID {
-			return receipt.Revision, nil
-		}
-		if !s.ready {
-			return 0, errors.New("execution: pending replay requires reconciliation")
-		}
-		prepared, err := s.restorePreparedRebalance(ctx, receipt.PlanID)
-		if err != nil {
-			return 0, err
-		}
-		return receipt.Revision, s.SendPrepared(prepared, s.SendTime(now), ctx)
+	if revision, replayed, err := s.replayPendingCommand(ctx, c, receiptName, hash, now); replayed || err != nil {
+		return revision, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
-	}
-	ordering, err := s.strategyOrderingCheckpoints(ctx, []StrategyRebalance{{Strategy: c.Strategy, StrategyEpoch: c.StrategyEpoch, StrategySequence: c.StrategySequence}})
+	ordering, err := s.admitPendingCommand(ctx, c, now)
 	if err != nil {
 		return 0, err
-	}
-	policy, err := s.store.AccountPolicy(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if !policy.StrategyGrossLimits[c.Strategy].IsPositive() {
-		return 0, errors.New("execution: pending command requires a reconciled, declared strategy")
-	}
-	if !s.ready {
-		// A new entry is refused with a typed code so the robot drops it and
-		// keeps running; it left nothing behind. Exits, edits and protection
-		// changes stay hard errors (fail closed).
-		if c.Create != nil {
-			return 0, rejectedAt(RejectAccountNotReady, "execution: account is not reconciled; new entry refused", rejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: EntryIntent})
-		}
-		return 0, errors.New("execution: pending command requires a reconciled, declared strategy")
-	}
-	// A frozen create resent long after its signal (robot restart, outage) would
-	// fill at a price the strategy never chose. Checked after the receipt branch
-	// above so an already accepted command still replays idempotently.
-	if c.Create != nil && c.Metadata != nil && staleEntry(c.Metadata, now) {
-		return 0, rejectedAt(RejectStaleEntry, "execution: entry signal is stale; new entry refused", rejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: EntryIntent})
 	}
 	revisionName := "pending-revision:" + string(c.Lot)
-	body, err = s.store.StrategyCheckpoint(ctx, c.Strategy, revisionName)
 	var revision int64
-	if err == nil {
+	if body, err := s.store.StrategyCheckpoint(ctx, c.Strategy, revisionName); err == nil {
 		if err := json.Unmarshal(body, &revision); err != nil {
 			return 0, err
 		}
@@ -303,138 +258,26 @@ func (s *SharedAccount) applyPendingCommand(ctx context.Context, c PendingComman
 		}
 	}
 	now = s.SendTime(now)
-	var extraCheckpoints []StrategyCheckpoint
-	if c.Metadata != nil {
-		entrySide := OrderSide("")
-		if c.Create != nil {
-			entrySide = c.Create.Side
-		} else if index >= 0 {
-			entrySide = definitions[index].Order.Entry.Side
-		}
-		if c.Metadata.Short != (entrySide == Sell) {
-			return 0, errors.New("execution: time-series metadata direction differs from entry")
-		}
-		if c.Action != PendingCreate {
-			body, err := s.store.StrategyCheckpoint(ctx, c.Strategy, TimeSeriesMetadataName(c.Lot))
-			if err != nil {
-				return 0, err
-			}
-			var old TimeSeriesMetadata
-			if err := json.Unmarshal(body, &old); err != nil {
-				return 0, err
-			}
-			if !old.sameIdentity(*c.Metadata) {
-				return 0, errors.New("execution: time-series metadata identity changed")
-			}
-		}
+	if err := s.checkCommandMetadata(ctx, c, definitions, index); err != nil {
+		return 0, err
 	}
+	var extraCheckpoints []StrategyCheckpoint
 	if c.Action == PendingCreate {
 		if index >= 0 || revision != 0 {
 			return 0, errors.New("execution: pending lot already exists")
 		}
-		market, ok := s.markets[c.Create.Instrument]
-		if !ok {
-			return 0, errors.New("execution: pending instrument not registered")
-		}
-		if err := checkOrderPriceTick(market.instrument, append(protectionLimits(c.Create.Protections), c.Create.Conditions.Limit)...); err != nil {
-			return 0, err
-		}
-		snapshot, err := s.store.Snapshot(ctx)
+		definition, admission, err := s.createPendingDefinition(ctx, c, hash, definitions, now)
 		if err != nil {
 			return 0, err
 		}
-		for _, lot := range snapshot.Lots {
-			if lot.Strategy == c.Strategy && lot.ID == c.Lot {
-				return 0, errors.New("execution: pending lot already has attributed inventory")
-			}
-		}
-		if plan, err := s.store.LatestPlan(ctx); err == nil {
-			for _, target := range plan.Targets {
-				if target.Strategy == c.Strategy && target.Lot == c.Lot {
-					return 0, errors.New("execution: pending lot already has a target")
-				}
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
-		}
-		admission, err := s.admitTimeSeriesCreate(ctx, c, snapshot, definitions)
-		if err != nil {
-			return 0, err
-		}
-		extraCheckpoints = append(extraCheckpoints, admission...)
-		definition := PendingDefinition{Instrument: market.instrument.Clone(), Policy: c.Create.Policy, Specs: c.Create.Protections, Order: PendingOrder{Strategy: c.Strategy, Lot: c.Lot}}
-		definition.Order.Entry = EligibleIntent{ID: VirtualIntentID(fmt.Sprintf("pending-entry/%x", hash)), Account: s.AccountKey(), Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: EntryIntent, Side: c.Create.Side, QuantitySteps: c.Create.QuantitySteps, Conditions: c.Create.Conditions, State: PendingCondition}
-		if err := definition.Order.Entry.Validate(); err != nil {
-			return 0, err
-		}
-		if c.Create.OCOGroup != "" {
-			definition.Order.OCOGroup, definition.Order.OCOSeq = c.Create.OCOGroup, nextOCOSeq(definitions)
-		}
-		if c.Create.StopBars > 0 {
-			if err := s.BindPendingFeedExpiryAt(ctx, &definition.Order, c.Create.Feed, c.Create.StopBars, now); err != nil {
-				return 0, err
-			}
-		}
+		extraCheckpoints = admission
 		definitions = append(definitions, definition)
 	} else {
 		if index < 0 {
 			return 0, errors.New("execution: pending command lot not found")
 		}
-		d := &definitions[index]
-		// Every order price is checked before cancellations or any other write.
-		prices := protectionLimits(c.Protections)
-		if c.Exit != nil {
-			prices = append(prices, c.Exit.Conditions.Limit)
-		}
-		if err := checkOrderPriceTick(d.Instrument, append(prices, c.Limit)...); err != nil {
+		if err := s.reviseDefinition(ctx, &definitions[index], c, hash, now); err != nil {
 			return 0, err
-		}
-		if c.Action == PendingSetExit || c.Action == PendingEditExitLimit || c.Action == PendingCancelExit {
-			if err := s.applyPendingExit(ctx, d, c, hash, now); err != nil {
-				return 0, err
-			}
-		} else if c.Action == PendingSetProtections {
-			if err := s.cancelNativeForLot(ctx, &d.Order, now); err != nil {
-				return 0, err
-			}
-			d.Specs = c.Protections
-			d.Order.Protections = nil
-			d.Order.ProtectionLevels = nil
-			d.Order.ProtectionDone = nil
-		} else {
-			if d.Order.Exit != nil {
-				return 0, errors.New("execution: entry command after an exit is not supported")
-			}
-			if c.Action == PendingEditLimit && (d.Order.Canceled || d.Order.Entry.State == Filled || d.Order.Entry.State == Expired || d.Order.Entry.State == Canceled || !d.Order.Entry.Conditions.Limit.IsPositive()) {
-				return 0, errors.New("execution: only an active limit entry can be edited")
-			}
-			snapshot, err := s.store.Snapshot(ctx)
-			if err != nil {
-				return 0, err
-			}
-			if err := s.cancelPendingEntries(ctx, snapshot, &d.Order, d.Instrument.ID, now, false); err != nil {
-				return 0, err
-			}
-			snapshot, err = s.store.Snapshot(ctx)
-			if err != nil {
-				return 0, err
-			}
-			held := pendingLot(snapshot, &d.Order, d.Instrument.ID).SignedSteps
-			d.Order.Entry.ReservedSteps = 0
-			d.Order.Entry.FilledSteps = absSteps(held)
-			d.Order.Entry.VenueLimit = nil
-			d.Order.Desired = held
-			if c.Action == PendingCancelEntry {
-				d.Order.Canceled = true
-				d.Order.Entry.State = Canceled
-			} else {
-				d.Order.Entry.Conditions.Limit = c.Limit
-				d.Order.Entry.ID = VirtualIntentID(fmt.Sprintf("pending-entry/%x", hash))
-				d.Order.Entry.State = PendingCondition
-				if d.Order.Entry.FilledSteps >= d.Order.Entry.QuantitySteps {
-					d.Order.Entry.State = Filled
-				}
-			}
 		}
 	}
 	if err := validatePendingBook(definitions); err != nil {
@@ -446,46 +289,187 @@ func (s *SharedAccount) applyPendingCommand(ctx context.Context, c PendingComman
 	}
 	definitions[index].CommandRevision = revision
 	planID := fmt.Sprintf("pending-command-%x", hash)
-	body, _ = json.Marshal(pendingCommandReceipt{Hash: hash, Revision: revision, PlanID: planID})
-	version, _ := json.Marshal(revision)
-	checkpoints := []StrategyCheckpoint{{Strategy: c.Strategy, Name: receiptName, Payload: body}, {Strategy: c.Strategy, Name: revisionName, Payload: version}}
-	checkpoints = append(checkpoints, ordering...)
-	checkpoints = append(checkpoints, extraCheckpoints...)
-	if c.Metadata != nil {
-		metadataCopy := *c.Metadata
-		if exit := definitions[index].Order.Exit; exit != nil {
-			conditions := exit.Conditions
-			metadataCopy.ExitConditions = &conditions
-			metadataCopy.ExitQuantitySteps = exit.QuantitySteps
-		} else {
-			metadataCopy.ExitConditions = nil
-			metadataCopy.ExitQuantitySteps = 0
-		}
-		c.Metadata = &metadataCopy
-		metadata, err := timeSeriesMetadataCheckpoint(c.Strategy, c.Lot, *c.Metadata)
-		if err != nil {
-			return 0, err
-		}
-		checkpoints = append(checkpoints, metadata)
+	checkpoints, err := pendingCommandCheckpoints(c, hash, revision, planID, now, definitions[index], ordering, extraCheckpoints)
+	if err != nil {
+		return 0, err
 	}
-	kind := EntryIntent
-	if c.Action == PendingSetExit || c.Action == PendingEditExitLimit || c.Action == PendingCancelExit {
-		kind = ExitIntent
-	}
-	checkpoints[0].Events = []StrategyAcceptedEvent{{Strategy: c.Strategy, Lot: c.Lot, Kind: kind, CommandID: c.ID, AtMS: now, Metadata: c.Metadata}}
 	if err := s.advancePendingDefinitions(ctx, definitions, now, checkpoints, planID); err != nil {
 		return 0, err
 	}
 	return revision, nil
 }
 
+// replayPendingCommand answers a retry of an accepted command: only the latest immutable plan may resume
+// sends; a newer autonomous tick or revision has already carried or replaced the old allocation.
+func (s *SharedAccount) replayPendingCommand(ctx context.Context, c PendingCommand, receiptName string, hash [32]byte, now int64) (int64, bool, error) {
+	body, err := s.store.StrategyCheckpoint(ctx, c.Strategy, receiptName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, true, err
+	}
+	var receipt pendingCommandReceipt
+	if err := json.Unmarshal(body, &receipt); err != nil {
+		return 0, true, err
+	}
+	if receipt.Hash != hash {
+		return 0, true, errors.New("execution: pending command identity reused")
+	}
+	latest, err := s.store.LatestPlan(ctx)
+	if err != nil {
+		return 0, true, err
+	}
+	if latest.ID != receipt.PlanID {
+		return receipt.Revision, true, nil
+	}
+	if !s.ready {
+		return 0, true, errors.New("execution: pending replay requires reconciliation")
+	}
+	prepared, err := s.restorePreparedRebalance(ctx, receipt.PlanID)
+	if err != nil {
+		return 0, true, err
+	}
+	return receipt.Revision, true, s.SendPrepared(prepared, s.SendTime(now), ctx)
+}
+
+// admitPendingCommand gates a new command: the strategy must be declared and the account reconciled, and a
+// time-series create must not be stale. It returns the ordering checkpoints of the command.
+func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingCommand, now int64) ([]StrategyCheckpoint, error) {
+	ordering, err := s.strategyOrderingCheckpoints(ctx, []StrategyRebalance{{Strategy: c.Strategy, StrategyEpoch: c.StrategyEpoch, StrategySequence: c.StrategySequence}})
+	if err != nil {
+		return nil, err
+	}
+	policy, err := s.store.AccountPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ordering, admitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.ready, now)
+}
+
+// checkCommandMetadata validates the time-series metadata of a command against the entry it belongs to.
+func (s *SharedAccount) checkCommandMetadata(ctx context.Context, c PendingCommand, definitions []PendingDefinition, index int) error {
+	if c.Metadata == nil {
+		return nil
+	}
+	entrySide := OrderSide("")
+	if c.Create != nil {
+		entrySide = c.Create.Side
+	} else if index >= 0 {
+		entrySide = definitions[index].Order.Entry.Side
+	}
+	if c.Metadata.Short != (entrySide == Sell) {
+		return errors.New("execution: time-series metadata direction differs from entry")
+	}
+	if c.Action != PendingCreate {
+		body, err := s.store.StrategyCheckpoint(ctx, c.Strategy, TimeSeriesMetadataName(c.Lot))
+		if err != nil {
+			return err
+		}
+		var old TimeSeriesMetadata
+		if err := json.Unmarshal(body, &old); err != nil {
+			return err
+		}
+		if !old.sameIdentity(*c.Metadata) {
+			return errors.New("execution: time-series metadata identity changed")
+		}
+	}
+	return nil
+}
+
+// createPendingDefinition admits a new lot: instrument, tick, free lot identity, risk admission, then the pure
+// definition and the feed expiry binding.
+func (s *SharedAccount) createPendingDefinition(ctx context.Context, c PendingCommand, hash [32]byte, definitions []PendingDefinition, now int64) (PendingDefinition, []StrategyCheckpoint, error) {
+	var none PendingDefinition
+	market, ok := s.markets[c.Create.Instrument]
+	if !ok {
+		return none, nil, errors.New("execution: pending instrument not registered")
+	}
+	if err := checkOrderPriceTick(market.instrument, append(protectionLimits(c.Create.Protections), c.Create.Conditions.Limit)...); err != nil {
+		return none, nil, err
+	}
+	snapshot, err := s.store.Snapshot(ctx)
+	if err != nil {
+		return none, nil, err
+	}
+	var latest *Plan
+	if plan, err := s.store.LatestPlan(ctx); err == nil {
+		latest = &plan
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return none, nil, err
+	}
+	if err := checkLotFree(c, snapshot, latest); err != nil {
+		return none, nil, err
+	}
+	admission, err := s.admitTimeSeriesCreate(ctx, c, snapshot, definitions)
+	if err != nil {
+		return none, nil, err
+	}
+	definition, err := planPendingCreate(c, hash, s.AccountKey(), market.instrument.Clone(), definitions)
+	if err != nil {
+		return none, nil, err
+	}
+	if c.Create.StopBars > 0 {
+		if err := s.BindPendingFeedExpiryAt(ctx, &definition.Order, c.Create.Feed, c.Create.StopBars, now); err != nil {
+			return none, nil, err
+		}
+	}
+	return definition, admission, nil
+}
+
+// reviseDefinition applies an edit, cancel, exit or protection command to an existing definition: prices first,
+// then the exchange cancellations the revision needs, then the pure revision.
+func (s *SharedAccount) reviseDefinition(ctx context.Context, d *PendingDefinition, c PendingCommand, hash [32]byte, now int64) error {
+	// Every order price is checked before cancellations or any other write.
+	prices := protectionLimits(c.Protections)
+	if c.Exit != nil {
+		prices = append(prices, c.Exit.Conditions.Limit)
+	}
+	if err := checkOrderPriceTick(d.Instrument, append(prices, c.Limit)...); err != nil {
+		return err
+	}
+	switch {
+	case c.Action == PendingSetExit || c.Action == PendingEditExitLimit || c.Action == PendingCancelExit:
+		return s.applyPendingExit(ctx, d, c, hash, now)
+	case c.Action == PendingSetProtections:
+		if err := s.cancelNativeForLot(ctx, &d.Order, now); err != nil {
+			return err
+		}
+		reviseProtections(d, c)
+		return nil
+	}
+	if err := checkEntryCommand(d, c); err != nil {
+		return err
+	}
+	held, err := s.cancelForEntry(ctx, d, now)
+	if err != nil {
+		return err
+	}
+	reviseEntry(d, c, held, hash)
+	return nil
+}
+
+// cancelForEntry cancels the lot's pending entry reservations and returns the lot's authoritative holding.
+func (s *SharedAccount) cancelForEntry(ctx context.Context, d *PendingDefinition, now int64) (int64, error) {
+	snapshot, err := s.store.Snapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.cancelPendingEntries(ctx, snapshot, &d.Order, d.Instrument.ID, now, false); err != nil {
+		return 0, err
+	}
+	if snapshot, err = s.store.Snapshot(ctx); err != nil {
+		return 0, err
+	}
+	return pendingLot(snapshot, &d.Order, d.Instrument.ID).SignedSteps, nil
+}
+
+// applyPendingExit revises the exit of one lot: the command must fit the exit's state, every venue order of the
+// lot is cancelled (authoritative before sizing), then the pure revision runs on the resulting holding.
 func (s *SharedAccount) applyPendingExit(ctx context.Context, d *PendingDefinition, c PendingCommand, hash [32]byte, now int64) error {
 	o := &d.Order
-	if c.Action != PendingSetExit && (o.Exit == nil || o.Exit.State == Filled || o.Exit.State == Canceled || o.Exit.State == Expired) {
-		return errors.New("execution: exit command requires an active exit")
-	}
-	if c.Action == PendingEditExitLimit && !o.Exit.Conditions.Limit.IsPositive() {
-		return errors.New("execution: only a limit exit can be edited")
+	if err := checkExitCommand(o, c); err != nil {
+		return err
 	}
 	if err := s.cancelNativeForLot(ctx, o, now); err != nil {
 		return err
@@ -500,58 +484,10 @@ func (s *SharedAccount) applyPendingExit(ctx context.Context, d *PendingDefiniti
 	if err := s.cancelPendingReservations(ctx, snapshot, o, d.Instrument.ID, ExitIntent, now, false); err != nil {
 		return err
 	}
-	snapshot, err = s.store.Snapshot(ctx)
-	if err != nil {
+	if snapshot, err = s.store.Snapshot(ctx); err != nil {
 		return err
 	}
 	held := pendingLot(snapshot, o, d.Instrument.ID).SignedSteps
-	o.Canceled, o.Entry.State = true, Canceled
-	o.Entry.ReservedSteps, o.ResumeEntrySteps = 0, 0
-	o.Entry.VenueLimit, o.NativeExitOrders = nil, nil
-	if c.Action == PendingCancelExit {
-		remaining := max(int64(0), absSteps(held)-absSteps(o.Desired))
-		o.Exit.FilledSteps = o.Exit.QuantitySteps - min(o.Exit.QuantitySteps, remaining)
-		o.Exit.State, o.Exit.ReservedSteps = Canceled, 0
-		o.Exit.VenueLimit = nil
-		o.Desired = held
-		return nil
-	}
-	goal := o.Desired
-	if c.Action == PendingSetExit {
-		if held == 0 {
-			o.Desired, o.Exit = 0, nil
-			return nil
-		}
-		steps := c.Exit.QuantitySteps
-		if steps == 0 {
-			steps = absSteps(held)
-		}
-		goal = max(int64(0), absSteps(held)-steps)
-		if held < 0 {
-			goal = -goal
-		}
-		side := Sell
-		if o.Entry.Side == Sell {
-			side = Buy
-		}
-		o.Exit = &EligibleIntent{Account: s.AccountKey(), Strategy: c.Strategy, Lot: c.Lot, Instrument: d.Instrument.ID, Kind: ExitIntent, Side: side, Conditions: c.Exit.Conditions}
-		o.LastProtection = ""
-	} else {
-		o.Exit.Conditions.Limit = c.Limit
-	}
-	// Editing keeps the original absolute goal. Final fills can satisfy it, but
-	// must never turn an edit into a second reduction or reopen a closed lot.
-	steps := max(int64(0), absSteps(held)-absSteps(goal))
-	o.Desired = held
-	o.Exit.ID = VirtualIntentID(fmt.Sprintf("pending-exit/%x", hash))
-	o.Exit.FilledSteps, o.Exit.ReservedSteps = 0, 0
-	o.Exit.VenueLimit = nil
-	o.Exit.State = Filled
-	if steps > 0 {
-		o.Exit.QuantitySteps = steps
-		o.Desired, o.Exit.State = goal, PendingCondition
-	} else {
-		o.Exit.FilledSteps = o.Exit.QuantitySteps
-	}
+	reviseExit(d, c, s.AccountKey(), held, hash)
 	return nil
 }
