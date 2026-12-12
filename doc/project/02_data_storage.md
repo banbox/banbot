@@ -108,19 +108,27 @@
 | storage_page.go | 按订阅读取一页序列数据（非 K 线与 K 线两条路径） |
 | series_prefetch.go | HistProvider 的分页大小与预取行预算配置 |
 | hist_series_feeder.go | 独立时序（非 K 线）的分页回放 feeder（`HistSeriesFeeder`） |
-| feeder.go | 单交易对 feeder：`SeriesFeeder` / `DBSeriesFeeder`，多周期聚合、预热、回调触发；`TfSeriesLoader` 分批读库 |
+| pipeline/ | 每品种的 bar 流水线（不依赖 data）：`BarAssembler`（每个（品种, 目标周期）一个，只持有未闭合桶 `WaitBar`、缺口游标 `SubNextMS`、投递游标 `NextMS` 与批量合成缓冲）、`Policy`（`Revisable` 允许乱序/修正，`BatchSynthesis` 批量合成）、`Env`（日历、重采样、缺口读取、复权重定锚）与实盘专用的 `OpenBarGate`（未闭合 bar 的近似完成启发式） |
+| pipeline_env.go | `barEnv`（`pipeline.Env` 的 data 实现：以 RuntimeDeps 的品种目录重采样与读缺口，feeder 上附带复权）与 `feederPolicy`（一次解析 feeder 的准入策略） |
+| feeder.go | 单交易对 feeder：`SeriesFeeder` / `DBSeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `fireCallBacks`；`TfSeriesLoader` 分批读库 |
 | limit_gap.go | 价带缺失跟踪：feeder 发现已闭合 bar 缺少表族的涨跌停价列时记入 `RuntimeDeps.MissingLimitSids()` 并告警一次 |
 | feeder_adjust.go | feeder 的读取时复权（`feederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
-| provider.go | 泛型 `Provider[T]`；`HistProvider`（回测回放堆）与 `LiveProvider`（实时 ingress、wait-bar） |
+| feeder_set.go | `FeederSet`（与运行模式无关：holders、订阅差分、唯一的一份预热 `warmJobs`、多市场预热回放对齐）与 `Driver` 接口 |
+| driver_hist.go | 回测 `Driver`：`heapDriver`（单线程最小堆调度、`BarPriority` 排序、回放进度与排空观察者） |
+| driver_live.go | 实盘 `Driver`：`socketDriver`（独占爬虫 socket 读循环，消息即各 feeder 的邮箱） |
+| provider.go | `HistProvider`（`FeederSet` + `heapDriver`）与 `LiveProvider`（`FeederSet` + `socketDriver`）：订阅/预热收尾、独立序列、逐笔 |
+| live_ingress.go | 实盘 ingress 阶段：爬虫源 bar → 订阅最细周期 bar 的 `BarAssembler` 装配（`assembleSource`），以及按品种的 `OpenBarGate` 与有序锁（`ingressSlot`） |
 | ws_feeder.go | `TradeFeeder`：按小时加载逐笔成交并回放 |
 | ws_loader.go | `WsDataLoader`：归档 zip 下载、按小时切分、二进制缓存读写 |
 | spider.go | `LiveSpider` 实时采集进程：miner、ws 订阅、轮询 K 线、写入队列消费 |
 | spider_feed.go | 收盘事实观察者（`ClosedSeriesObserver`）与 pinned feed 注册 |
 | subscription.go | 订阅规范化、历史 Provider 一次性安装、Live kline 订阅安装 |
-| subscription_plan.go | 订阅计划编译（`SubscriptionPlan`）、预热校验、Live 安装生命周期（`SubscriptionInstallation`） |
+| subscription_plan.go | 订阅计划编译（`SubscriptionPlan`，不可变）、Bootstrap、回测 `InstallSubscriptionPlan` |
+| subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、`prepareLivePlan`、emit/pending/activate、Stop/Join |
+| subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`verifiedLiveWarmup`（边界与连续性）、`warmupReady` |
 | live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
 | live_revision.go | kline 修正（revision）账本与准入判定 |
-| watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消、K 线/价格/成交/深度回调、重连重放 |
+| watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消（`WatchJob` 登记）、消息按 sid 与身份路由、K 线/价格/成交/深度回调、重连重放；不做聚合 |
 | runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（身份解析、时钟、配置视图）；`Strategies` 是 `series.StrategyState` 端口，由 `strat.State` 实现，data 不 import strat |
 | series_query.go | 时序读取服务 `QuerySeries`/`SeriesSchema`/`ResolveSeriesQueryInfo`（`SeriesArgs`/`SeriesResult`）：Web、MCP、脚本 `data.read` 共用 |
 | common.go | 1m/1h K 线落库、缺口补齐、小时级修复推送 |
@@ -161,10 +169,11 @@
 | `FuncDataSource` | data/func_source.go:15 | 用函数回调实现 DataSource |
 | `IDataFeeder` / `SeriesFeeder` / `DBSeriesFeeder` | data/feeder.go | 单交易对回放与多周期聚合；`validateFeederRuntimeIdentity` 以品种所属市场的行情场所与市场类型为身份（`deps.For(ins)`），校验品种在该场所上（`Scope` 为场所或 `Catalog.OnVenue`）；市场类型不同且品种不属于任何市场时，只有回测放行（作为 K 线参考），实盘报错并提示在 `markets` 中为它增加市场 |
 | `HistSeriesFeeder` | data/hist_series_feeder.go:14 | 独立时序分页回放 |
-| `Provider[T]` / `HistProvider` / `LiveProvider` | data/provider.go:88 / :303 / :997 | 回测堆调度与实盘 ingress |
+| `FeederSet` / `Driver` / `HistProvider` / `LiveProvider` | data/feeder_set.go / data/driver_hist.go、driver_live.go / data/provider.go | 与模式无关的 holders+订阅差分+预热，加回测堆调度或实盘 socket 驱动；provider = FeederSet + Driver |
+| `pipeline.BarAssembler` / `pipeline.OpenBarGate` | data/pipeline/ | 每（品种, 周期）一个的 bar 装配器与实盘未闭合 bar 启发式 |
 | `TradeFeeder` / `WsDataLoader` | data/ws_feeder.go:17 / data/ws_loader.go:41 | 逐笔回放与归档缓存 |
 | `LiveSpider` / `Miner` | data/spider.go:301 / :155 | 实时采集进程与交易所 miner |
-| `SubscriptionPlan` / `SubscriptionInstallation` | data/subscription_plan.go:52 / :568 | 订阅计划（不可变）与 Live 安装生命周期 |
+| `SubscriptionPlan` / `SubscriptionInstallation` | data/subscription_plan.go / data/subscription_install.go | 订阅计划（不可变）与 Live 安装状态机 |
 | `LiveSeriesRevision` | data/live_revision.go:13 | kline 修正记录（Revision、SourceVersion、EventTime） |
 | `SeriesWatcher` | data/watcher.go | 爬虫 WebSocket 订阅客户端。订阅身份（行情场所 id、场所市场类型）按品种所属市场确定：`WatchJobs`/`UnWatchJobs` 的 `exgName`/`marketType` 为空时逐个标的取其市场身份并按身份分组发送，非空时作为期望身份校验；收到的 K 线/成交/深度消息按该标的订阅时的身份（`pairIdentity`）准入，价格消息按已订阅身份集合准入，因此一个 Runtime 可同时订阅多个市场（多个场所或同一场所的多个市场类型） |
 
@@ -290,9 +299,9 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 5. 回测回放
 
 - `NewHistProviderWithRuntimeDeps`（data/provider.go:353）→ `SetSeriesSubs`（:439，独立序列建 HistSeriesFeeder）→ `SubWarmPairs`（:628）→ `subWarmPairs`（:187）→ newFeeder（:390，`NewDBSeriesFeederWithRuntimeDeps`）→ `WarmTfs`（feeder.go:815）→ `getTfKlines`（:319，`AutoFetchSeriesWithOptions`）。
-- 运行：`LoopMain`（provider.go:771）→ `runHistFeedersWithDrainObserver`（:860）按 `getNextMS` 的最小堆调度（同一 bar 时间的并列项：回测 `histBarOrderFor` 为哈希序，键 = `BarPriority(barMS, symbol, bt_bar_order_seed)`，64 位 FNV-1a 加终混，中性、可复现、与输入顺序及品种增删无关；非回测保持品种名升序；再并列按品种名/插入序，issue 112；堆项是 `*histFeederHeapItem`，缓存 `ms`（`getNextMS`）与 `symbol`，只在弹出并推进的那个 feeder 重新读取（`refresh`），`Less` 只比较缓存的 int64、字符串和 bar 时间级的哈希优先级，不走接口；堆内 feeder 的下一 bar 时间只在自身推进或版本变化重建堆时改变）；每步 `GetBatch` → `CallNext` → `RunBatch` → `onNewData` → `onStateOhlcvsWithErr` → `fireCallBacks`。
-- 回测逐 bar 路径：`Feeder.feedMode`（`feedMode`：backtest/live/isolated/reference/timeRange，首次使用时解析并冻结）取代每 bar 对 `RuntimeDeps` 的 `isBacktest/isLive/timeRange/IsReference` 查询；`Feeder.needEnrich` 用 `klineFieldPlan`（按周期缓存，键为 `strat.State.InfoJobsVersion()` 与 feeder 自身 `subscriptionFields`）判断是否存在默认 OHLCV 以外的订阅字段，没有则整段库内补列（`enrichStoredKlineFieldsWithRuntimeDepsAndReader`）被跳过，有则行为不变（自定义字段与 NULL 语义保持）；`DBSeriesFeeder.RunBatch` 不再克隆源 bar（加载器的行只发出一次，就地写入 `Ins/Sid/IsWarmUp`，用 `rowBuf` 传入 `onNewData`），每根 bar 只在出口 `fireCallBacks` 克隆一次；`syncSymbolState` 只在 `SetSeek/SubTfs` 调用，不在 `CallNext/RunBatch` 逐 bar 调用。
-- 粗周期合成：`SeriesFeeder.onNewData` 对非最小周期状态用源 bar（1h 及以上周期用 1h 物理 bar）逐根合成。回测中源 bar 只是延长该状态未闭合的桶时（`deferOpenBucket`：`OHLCVBucketStep` 判定同桶且未收盘，且无历史覆盖规则、非隔离订阅），不立即合成，只记入 `PairTFCache.pend`；桶收盘（或换桶、缺口修复）时把 `pend` 与当前 bar 一次传给 `ResampleDataSeriesWithSymbolState`，合并顺序与逐根合成相同，收盘 bar 逐字节一致，未闭合桶的 `WaitBar`/`Latest` 在收盘前不更新。
+- 运行：`LoopMain` → `heapDriver.Drive`（driver_hist.go）→ `runHistFeedersWithDrainObserver` 按 `getNextMS` 的最小堆调度（同一 bar 时间的并列项：回测 `histBarOrderFor` 为哈希序，键 = `BarPriority(barMS, symbol, bt_bar_order_seed)`，64 位 FNV-1a 加终混，中性、可复现、与输入顺序及品种增删无关；非回测保持品种名升序；再并列按品种名/插入序，issue 112；堆项是 `*histFeederHeapItem`，缓存 `ms`（`getNextMS`）与 `symbol`，只在弹出并推进的那个 feeder 重新读取（`refresh`），`Less` 只比较缓存的 int64、字符串和 bar 时间级的哈希优先级，不走接口；堆内 feeder 的下一 bar 时间只在自身推进或版本变化重建堆时改变）；每步 `GetBatch` → `CallNext` → `RunBatch` → `onNewData` → `onStateOhlcvsWithErr` → `fireCallBacks`。
+- 回测逐 bar 路径：`Feeder.feedMode`（`feedMode`：backtest/live/reference/timeRange，加上 `pipeline.Policy` 与 `ownsClock`，首次使用时由 `feederPolicy` 解析并冻结；隔离订阅 = `Policy.Revisable` 且不动共享时钟，feeder 内没有 `isolated` 分支）取代每 bar 对 `RuntimeDeps` 的 `isBacktest/isLive/timeRange/IsReference` 查询；`Feeder.needEnrich` 用 `klineFieldPlan`（按周期缓存，键为 `strat.State.InfoJobsVersion()` 与 feeder 自身 `subscriptionFields`）判断是否存在默认 OHLCV 以外的订阅字段，没有则整段库内补列（`enrichStoredKlineFieldsWithRuntimeDepsAndReader`）被跳过，有则行为不变（自定义字段与 NULL 语义保持）；`DBSeriesFeeder.RunBatch` 不再克隆源 bar（加载器的行只发出一次，就地写入 `Ins/Sid/IsWarmUp`，用 `rowBuf` 传入 `onNewData`），每根 bar 只在出口 `fireCallBacks` 克隆一次；`syncSymbolState` 只在 `SetSeek/SubTfs` 调用，不在 `CallNext/RunBatch` 逐 bar 调用。
+- 粗周期合成：`SeriesFeeder.ingest`（`onNewData` 是其布尔包装）对非最小周期状态用源 bar（1h 及以上周期用 1h 物理 bar）经 `BarAssembler.Feed` 逐根合成（缺口修复 `FillLacks` → 合并 → `Close` 结算桶与投递游标），回测与实盘共用这一条路径。回测中源 bar 只是延长该状态未闭合的桶时（批量合成 `Policy.BatchSynthesis`：`OHLCVBucketStep` 判定同桶且未收盘，且无历史覆盖规则、非隔离订阅），不立即合成，只记入 assembler 的 `pend`；桶收盘（或换桶、缺口修复）时把 `pend` 与当前 bar 一次传给 `ResampleDataSeriesWithSymbolState`，合并顺序与逐根合成相同，收盘 bar 逐字节一致，未闭合桶的 `WaitBar`/`Latest` 在收盘前不更新。
 - 细周期缺数据时由粗周期驱动：`DBSeriesFeeder` 的调度时刻是最细周期加载器与粗粒度加载器（`Feeder.hour`）下一根 bar 结束时刻的较小者。仅当最细周期已存 bar 缺失（中间有洞、起点晚于或终点早于粗周期 bar）时粗周期 bar 才会先到（`coarseLeads`，只在回测生效）：此时 `GetBatch` 返回 `coarseBatch`，`CallNext` 不推进最细周期加载器，`RunBatch` 走 `SeriesFeeder.onCoarseData`，只给由粗粒度加载器合成的状态（≥ 粗周期）喂这根 bar，最细周期及由它合成的状态在该区间没有回调。有因子线的品种先经 `adjustCoarse` 按该 bar 的时间重定锚点（与 `adjustIncoming` 相同的事件与重放）。因此粗周期 bar 始终在自身 `EndMS` 送达，不会等细周期恢复后一次性补发。`refine_tf` 的撮合周期在该区间没有 bar，订单按策略周期的 bar 撮合。
 - 独立序列回放：`HistSeriesFeeder.CallNext`（hist_series_feeder.go:143）→ `orm.SeriesStore.Read`。
 - 逐笔回放：`TradeFeeder.CallNext`（ws_feeder.go:161）→ `loadNextBatch`（:205）→ `WsDataLoader.LoadTrades`（ws_loader.go:270）。缓存未命中时 `submitTask` → `downloadWorker` → `downloadJob`（:616，归档 URL 经 `exg.BuildArchiveURLForExchange`）→ `SplitBigZip`（:347）→ 每小时 `.bin`（`writeBinaryTrades`，:773）。
@@ -300,9 +309,9 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 6. 实盘接入
 
 - `NewLiveProviderWithRuntimeDeps`（provider.go，`deps` 或 `deps.Strategies` 为空时返回错误）→ `NewSeriesWatcherWithRuntimeDeps`：创建 SeriesWatcher，挂载 `makeOnSeriesMsg` / `makeOnTrade` / `makeOnDepth`。多市场 Runtime 中 `newFeeder` 以 sid 对应的 `*orm.Instrument` 为入参，feeder 在构造时绑定其品种所属市场的依赖视图（`deps.For(ins)`）；`HistProvider.downIfNeed` 按 feeder 所属市场的行情场所下载（`feederDownloadVenues`，无 K 线接口的场所跳过）；`isolateSubscriptionDeps` 在多市场下复制各市场的品种与场所别名并保持市场绑定。时序数据源（资金费率、持仓量、标记/指数/溢价 K 线）与 `ReadSubscriptionPageWithRuntimeDeps` 同样按订阅品种的市场取场所。
-- 消息处理：`makeOnSeriesMsg`（:1419）做 ingress 锁与 wait-bar 判定 → `runHandler`（:1339）→ `onNewData` → `OnDataSeries`。
-- 订阅安装：`InstallLivePlan`（data/subscription_plan.go:946）/ `PrepareLivePlan`（:977）→ `prepareLivePlan`（:1006）：每个源建 group，托管源调 `SubscribeManaged`，其余源以 goroutine 调 `SubscribeLive`。随后 `warmupLive`（:415）读闭合历史，`verifiedLiveWarmup`（:480）校验边界与连续性，`validateSources`，最后 `activate`（:809）冲刷 pending。
-- 代际隔离：`NewGeneration`（data/live_generation.go:34）；有 kline 时必须由 `generationFactory` 返回独立 provider。`PrepareSubscriptionPlan`（:278）→ `configureSubscriptionIngress`（:92）→ `isolateSubscriptionDeps`（:61）→ `StartSubscriptionLoop`（:258）。
+- 消息处理：watcher 只解码、按 sid 与身份路由并带上来源流（`SeriesMsg.Stream`），不聚合；`makeOnSeriesMsg` → `assembleSource`（live_ingress.go，爬虫 `ohlcv` 流的 1m 源 bar 经 `BarAssembler` 装配成订阅最细周期的 bar；它在 revision 准入与库内补列之前，因为二者都以订阅周期的 bar 为单位）→ 按品种有序锁 → `OpenBarGate.Admit`（更新频率低于周期时的近似完成，仅实盘）→ `runHandler` → `onNewData`（与回测同一函数）→ `OnDataSeries`。回测与实盘对同一源 bar 流产出相同的闭合 bar，由 `TestBacktestAndLiveEmitTheSameClosedBars` 随机验证（缺口、部分桶、时段日历、24x7）；已知差异：成交量为 0 且桶内源 bar 很少的桶不保留（`keepOHLCVBucket`），因此该判定依赖一次喂入的 bar 数。
+- 订阅安装（`SubscriptionInstallation` 状态机）：`InstallLivePlan` / `PrepareLivePlan` → `prepareLivePlan`（Planned）：每个源建 group，`begin`（→Warming）后托管源调 `SubscribeManaged`，其余源以 goroutine 调 `SubscribeLive`。随后 `warmupLive` 读闭合历史（`verifiedLiveWarmup` 校验边界与连续性），`verify`（`warmupReady` + `validateSources`，→Verified），`activate`（→Active）冲刷 pending；`Stop` 在任一状态进入 Closed（终态）。`advance` 只允许相邻的前进，`activate`/`CommitPrepared` 要求 Verified。隔离订阅是独立的 provider（独立的 `FeederSet`、装配器与 ingress），其 feeder 以 `Policy.Revisable` 运行。
+- 代际隔离：`NewGeneration`（data/live_generation.go）；有 kline 时必须由 `generationFactory` 返回独立 provider。`PrepareSubscriptionPlan` → `configureSubscriptionIngress` → `isolateSubscriptionDeps` → `StartSubscriptionLoop`。
 
 ### 7. 爬虫采集（LiveSpider）
 

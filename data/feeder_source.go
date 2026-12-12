@@ -4,9 +4,9 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
 // FeederSource supplies the stored data of a SeriesFeeder from memory: the raw warm-up history, the factor line
@@ -48,7 +48,7 @@ func NewSourceSeriesFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string,
 	}
 	f.States = nil
 	for _, tf := range tfs {
-		f.States = append(f.States, &PairTFCache{TimeFrame: tf, TFSecs: utils2.TFToSecs(tf)})
+		f.States = append(f.States, pipeline.New(tf))
 	}
 	return f, nil
 }

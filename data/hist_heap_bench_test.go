@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/data/pipeline"
 	"math"
 	"testing"
 
@@ -78,7 +79,7 @@ func BenchmarkDBFeederRunBatch(b *testing.B) {
 				Instrument: adjInsA,
 				deps:       deps,
 				symbols:    symbols,
-				States:     []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
+				States:     []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
 				tfBars:     make(map[string][]*orm.DataSeries),
 				adjust:     feederAdjust{mode: core.AdjFront, appliedMS: math.MinInt64},
 				CallBack:   func(*orm.DataSeries) {},

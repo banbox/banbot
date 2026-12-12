@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/data/pipeline"
 	"slices"
 	"sync"
 	"testing"
@@ -53,8 +54,8 @@ func TestContinuousRoutesRowsByRollTable(t *testing.T) {
 		{StartMS: 0, Factor: 1, Share: 1, SubID: a.ID, Ins: a},
 		{StartMS: rollMS, Factor: 0.98, Share: 1, SubID: b.ID, Ins: b},
 	})
-	feeder := &recordFeeder{stubDataFeeder: &stubDataFeeder{sid: cont.ID, symbol: cont.Symbol, states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}}}}
-	provider := &LiveProvider{symbols: symbols, deps: liveProviderTestDeps(), Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{cont.ID: feeder}}}
+	feeder := &recordFeeder{stubDataFeeder: &stubDataFeeder{sid: cont.ID, symbol: cont.Symbol, states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}}}}
+	provider := &LiveProvider{symbols: symbols, deps: liveProviderTestDeps(), FeederSet: FeederSet{holders: map[int32]IDataFeeder{cont.ID: feeder}}}
 	provider.continuousJobs(cont, line, "1m", 0)
 
 	// the wanted contracts: the one in effect and the one of the upcoming point
@@ -105,8 +106,8 @@ func TestContinuousDropKeepsContractsInUse(t *testing.T) {
 		{StartMS: 0, Factor: 1, Share: 1, SubID: a.ID, Ins: a},
 		{StartMS: time.Now().Add(time.Hour).UnixMilli(), Factor: 0.98, Share: 1, SubID: b.ID, Ins: b},
 	})
-	direct := &stubDataFeeder{sid: a.ID, symbol: a.Symbol, states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}}}
-	provider := &LiveProvider{symbols: symbols, deps: liveProviderTestDeps(), Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{a.ID: direct}}}
+	direct := &stubDataFeeder{sid: a.ID, symbol: a.Symbol, states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}}}
+	provider := &LiveProvider{symbols: symbols, deps: liveProviderTestDeps(), FeederSet: FeederSet{holders: map[int32]IDataFeeder{a.ID: direct}}}
 	jobs := provider.continuousJobs(cont, line, "1m", 0)
 	if len(jobs) != 2 || jobs[0].Ins.ID != a.ID || jobs[1].Ins.ID != b.ID {
 		t.Fatalf("watch jobs: %+v", jobs)
