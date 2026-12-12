@@ -85,19 +85,16 @@ func (independentPortfolioPolicy) Propose(input factor.PortfolioContext, _ json.
 
 func TestCustomPolicyAndQuantilesDoNotRequireLegacyK(t *testing.T) {
 	const custom = "independent-policy-v1"
-	if err := RegisterPortfolioPolicy(custom, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) {
+	rg := NewDefaultRegistry()
+	if err := rg.RegisterPortfolioPolicy(custom, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) {
 		return independentPortfolioPolicy{}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		portfolioPolicies.Lock()
-		delete(portfolioPolicies.factories, custom)
-		portfolioPolicies.Unlock()
-	})
 	for _, name := range []string{"lifecycle-v1", custom} {
 		t.Run(name, func(t *testing.T) {
 			c := archiveConfig(t, false)
+			c.Registry = rg
 			c.Manifest.Portfolio.Policy = name
 			c.Manifest.Portfolio.K = 0
 			if name == "lifecycle-v1" {

@@ -16,9 +16,8 @@ type roundColumns struct {
 	refPos []int32 // positions of Universe.Reference inside sids
 }
 
-// reset prepares the columns for nodes nodes over the sorted active sids.
+// reset prepares the columns for nodes nodes over the sorted active sids, backed by the reused slab.
 func (rc *roundColumns) reset(nodes int, sids []int32, reference []int32) {
-	rc.sids = sids
 	n := len(sids)
 	if need := nodes * n; cap(rc.slab) < need {
 		rc.slab = make([]Numeric, need)
@@ -26,6 +25,13 @@ func (rc *roundColumns) reset(nodes int, sids []int32, reference []int32) {
 		rc.slab = rc.slab[:need]
 		clear(rc.slab)
 	}
+	rc.bind(nodes, sids, reference)
+}
+
+// bind prepares empty column slots over the sorted active sids; callers attach externally owned columns
+// (Batch node slabs) to rc.cols before running a cross-sectional operator on them.
+func (rc *roundColumns) bind(nodes int, sids []int32, reference []int32) {
+	rc.sids = sids
 	if cap(rc.cols) < nodes {
 		rc.cols = make([][]Numeric, nodes)
 	} else {
@@ -40,8 +46,11 @@ func (rc *roundColumns) reset(nodes int, sids []int32, reference []int32) {
 	}
 }
 
-// alloc binds node's column to its slab region and returns it.
+// alloc returns node's column: the externally bound one, else its region of the round slab.
 func (rc *roundColumns) alloc(node int) []Numeric {
+	if col := rc.cols[node]; col != nil {
+		return col // bound externally (Batch)
+	}
 	n := len(rc.sids)
 	col := rc.slab[node*n : (node+1)*n : (node+1)*n]
 	rc.cols[node] = col
@@ -73,34 +82,4 @@ var missingNumeric = Numeric{math.NaN(), Missing}
 // opScratch is reusable per-evaluator storage for cross-sectional operators.
 type opScratch struct {
 	points, targets, deviations []point
-}
-
-// batchCS adapts the dense cross-sectional operators to Batch's per-time map columns. Its buffers are
-// reused across times and nodes of one Batch call.
-type batchCS struct {
-	rc     roundColumns
-	cs     opScratch
-	inputs []int
-}
-
-// run evaluates one CS node at one snapshot; deps are the map columns of that time.
-func (b *batchCS) run(node compiledNode, snapshot *Snapshot, deps []map[int32]Numeric, side *sideEval) map[int32]Numeric {
-	sids := activeFactorSIDs(snapshot.spec)
-	k := len(node.inputs)
-	b.rc.reset(k+1, sids, snapshot.spec.Universe.Reference)
-	b.inputs = b.inputs[:0]
-	for i, dep := range node.inputs {
-		col := b.rc.alloc(i)
-		for pos, sid := range sids {
-			if v, ok := deps[dep][sid]; ok {
-				col[pos] = v
-			} else {
-				col[pos] = missingNumeric
-			}
-		}
-		b.inputs = append(b.inputs, i)
-	}
-	node.inputs = b.inputs
-	crossSection(node, k, snapshot, &b.rc, side, &b.cs)
-	return b.rc.materialize(k)
 }

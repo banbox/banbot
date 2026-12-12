@@ -16,17 +16,14 @@ func (scopeCustomPolicy) Propose(factor.PortfolioContext, json.RawMessage) (fact
 
 func TestPolicyScopeRetainsOpaqueCustomCheckpoint(t *testing.T) {
 	const name = "scope-custom-v1"
-	if err := RegisterPortfolioPolicy(name, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) { return scopeCustomPolicy{}, nil }); err != nil {
+	rg := NewDefaultRegistry()
+	if err := rg.RegisterPortfolioPolicy(name, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) { return scopeCustomPolicy{}, nil }); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		portfolioPolicies.Lock()
-		delete(portfolioPolicies.factories, name)
-		portfolioPolicies.Unlock()
-	})
 	for _, raw := range []string{`[1,2]`, `42`, `"opaque"`} {
 		t.Run(raw, func(t *testing.T) {
 			c := paperConfig(t, archiveConfig(t, false))
+			c.Registry = rg
 			c.Chunks = nil
 			c.Manifest.Portfolio.Policy = name
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"

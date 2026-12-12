@@ -3,6 +3,7 @@ package factor
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/registry"
 	"math"
 	"slices"
 	"sort"
@@ -222,6 +223,23 @@ func TransferCohortContributions(cohorts []PortfolioCohort, grid int64) float64 
 	}
 	return moved
 }
+
+// CohortProposer replaces the whole lifecycle round with a staggered-batch (cohort) proposal.
+type CohortProposer interface {
+	Propose(p *LifecyclePolicy, c PortfolioContext, s LifecycleState, due bool, round int64) (PortfolioProposal, error)
+}
+
+type cohortProposer struct{}
+
+func (cohortProposer) Propose(p *LifecyclePolicy, c PortfolioContext, s LifecycleState, due bool, round int64) (PortfolioProposal, error) {
+	return p.proposeCohort(c, s, due, round)
+}
+
+// cohortProposers is keyed by TransitionConfig.Mode; modes without an entry run the lifecycle round.
+var cohortProposers = registry.New[string, CohortProposer]("factor.policy.cohort")
+
+func init() { cohortProposers.MustRegister("cohort", cohortProposer{}) }
+
 func (p *LifecyclePolicy) proposeCohort(c PortfolioContext, s LifecycleState, due bool, round int64) (PortfolioProposal, error) {
 	var reasons []Diagnostic
 	if err := ReconcileCohortContributions(s.Cohorts, c.Positions, c.GridTime); err != nil {
@@ -240,23 +258,12 @@ func (p *LifecyclePolicy) proposeCohort(c PortfolioContext, s LifecycleState, du
 			cooldownSIDs[sid] = true
 		}
 	}
-	selected := map[int32]float64{}
-	selectionValid := !c.RiskOnly
-	if c.RiskOnly {
-	} else if c.Ideal != nil {
-		selected = c.Ideal.Targets()
-	} else {
-		ideal, diag, err := SelectPortfolioScoreCooldown(c.Frame, c.Universe, c.Spec, cfg, c.ScoreName, c.Groups, cooldownSIDs)
-		if err != nil {
-			return PortfolioProposal{}, err
-		}
-		reasons = append(reasons, diag...)
-		if ideal == nil {
-			selectionValid = false
-		} else {
-			selected = ideal.Targets()
-		}
+	sel := &lifeRound{p: p, c: c, s: s, cfg: cfg, cooldown: cooldownSIDs}
+	selected, selectionValid, diags, err := sel.selectIdeal()
+	if err != nil {
+		return PortfolioProposal{}, err
 	}
+	reasons = append(reasons, diags...)
 	if due && selectionValid {
 		for sid, w := range selected {
 			if life := s.Assets[sid]; life != nil && life.Direction != 0 && signed(w) != life.Direction {
@@ -268,11 +275,7 @@ func (p *LifecyclePolicy) proposeCohort(c PortfolioContext, s LifecycleState, du
 				}
 			}
 		}
-		scores := map[int32]float64{}
-		for _, v := range policyScores(c.Frame, c.Universe, c.ScoreName) {
-			scores[v.sid] = v.score
-		}
-		var err error
+		scores := sel.frameScores()
 		if !c.PreserveIdealWeights {
 			selected, err = AllocateSelectedContext(selected, cfg, c, scores)
 			if err != nil {
@@ -401,7 +404,10 @@ func (p *LifecyclePolicy) proposeCohort(c PortfolioContext, s LifecycleState, du
 	}
 	emit := expired || due && selectionValid
 	if emit {
-		if err := p.constrain(c, s, targets, hard, &reasons, cfg); err != nil {
+		limits := &lifeRound{p: p, c: c, s: s, reasons: reasons}
+		err := limits.runConstraints(cfg, targets, hard)
+		reasons = limits.reasons
+		if err != nil {
 			return PortfolioProposal{}, err
 		}
 		for sid, target := range targets {

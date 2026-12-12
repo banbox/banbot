@@ -64,7 +64,7 @@ func modelFixture() ([]TrainingSample, TrainingWindow) {
 }
 func TestModelPITPurgeFuturePerturbationAndPublishRecovery(t *testing.T) {
 	rows, window := modelFixture()
-	artifact, predictor, err := FitModel("linear-ridge-v1", "manifest", []string{"x"}, nil, rows, window, 11)
+	artifact, predictor, err := DefaultModels().Fit("linear-ridge-v1", "manifest", []string{"x"}, nil, rows, window, 11)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,22 +74,22 @@ func TestModelPITPurgeFuturePerturbationAndPublishRecovery(t *testing.T) {
 	}
 	rows[len(rows)-1].Label = math.NaN()
 	rows[len(rows)-1].Features = []float64{-1e9}
-	changed, _, err := FitModel("linear-ridge-v1", "manifest", []string{"x"}, nil, rows, window, 11)
+	changed, _, err := DefaultModels().Fit("linear-ridge-v1", "manifest", []string{"x"}, nil, rows, window, 11)
 	if err != nil || changed.ID != artifact.ID {
 		t.Fatalf("future changed past model: %v", err)
 	}
-	if _, err := RestoreModel(artifact, 10); err == nil {
+	if _, err := DefaultModels().Restore(artifact, 10); err == nil {
 		t.Fatal("unpublished model loaded")
 	}
 	directory := t.TempDir()
-	path, err := PublishModel(directory, artifact)
+	path, err := DefaultModels().Publish(directory, artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = PublishModel(directory, artifact); err != nil {
+	if _, err = DefaultModels().Publish(directory, artifact); err != nil {
 		t.Fatal("retry:", err)
 	}
-	_, restored, err := LoadModel(path, 15)
+	_, restored, err := DefaultModels().Load(path, 15)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestModelPITPurgeFuturePerturbationAndPublishRecovery(t *testing.T) {
 		t.Fatal("restore changed prediction")
 	}
 	artifact.Payload = json.RawMessage(`{"Coefficients":[99,99]}`)
-	if _, err := RestoreModel(artifact, 15); err == nil {
+	if _, err := DefaultModels().Restore(artifact, 15); err == nil {
 		t.Fatal("payload corruption accepted")
 	}
 	windows, err := RollingWindows(1, 100, 20, 10, 10, 2, 3)

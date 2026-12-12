@@ -38,6 +38,8 @@ type assetState struct {
 	nodes []*ta.Series
 	// technical holds per-node indicator input series, indexed by node index and allocated lazily.
 	technical [][]*ta.Series
+	// win is the one-element input slice handed to window Step kernels without allocating.
+	win [1]*ta.Series
 }
 
 func cloneTechnical(src [][]*ta.Series, env *ta.BarEnv) [][]*ta.Series {
@@ -192,6 +194,7 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	s.syncSubAssets(allSIDs, snapshot.spec.SIDMap)
 	rc := &s.rc
 	rc.reset(len(s.plan.nodes), allSIDs, snapshot.spec.Universe.Reference)
+	s.loadFields(snapshot, allSIDs)
 	for _, stage := range s.plan.stages {
 		if stage.kind == StageTS {
 			for _, index := range stage.nodes {
@@ -206,6 +209,8 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 					case s.plan.isSubTFNode(index):
 						rc.cols[index][pos] = s.evaluateSubTFNode(index, sid, pos, snapshot, rc)
 						continue
+					case node.kind == kindField && !s.plan.isSubTFNode(index):
+						value = rc.cols[index][pos] // filled by loadFields
 					case node.kind == kindAsOf:
 						value = s.evaluateAsOfNode(index, node, sid, pos, snapshot, rc, snapshot.spec.GridTime)
 					case node.kind.isSide():
@@ -272,6 +277,27 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	return cloneFrame(frame), nil
 }
 
+// loadFields reads every Session-evaluated field column of the round in one pass per asset and stream:
+// one snapshot row lookup serves all of the plan's fields of that stream.
+func (s *Session) loadFields(snapshot *Snapshot, sids []int32) {
+	rc := &s.rc
+	for _, g := range s.plan.fields {
+		for _, index := range g.nodes {
+			rc.alloc(index)
+		}
+		for pos, sid := range sids {
+			row, ok := snapshot.rows[StreamKey{sid, g.source, g.timeFrame}]
+			var values map[string]any
+			if ok {
+				values = row.Series.Values
+			}
+			for k, index := range g.nodes {
+				rc.cols[index][pos] = Number(values, g.names[k])
+			}
+		}
+	}
+}
+
 // appendNodeValue grows a decision-grid output with less spare capacity
 // than append's small-slice doubling. Series still owns logical appends and
 // timestamp checks, and the normal trimming pass controls retained length.
@@ -291,34 +317,14 @@ func appendNodeValue(series *ta.Series, value float64) {
 func (s *Session) fork() (*Session, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	copy := &Session{plan: s.plan, contextHash: s.contextHash, universeHash: s.universeHash, universeVersion: s.universeVersion, revision: s.revision, assets: make(map[int32]*assetState, len(s.assets)), latest: cloneFrame(s.latest), lastGrid: s.lastGrid, warmSnapshot: s.warmSnapshot, updates: slices.Clone(s.updates), side: s.side.fork()}
+	// latest is never mutated inside a Session (Evaluate replaces it and hands out clones), so it is shared.
+	copy := &Session{plan: s.plan, contextHash: s.contextHash, universeHash: s.universeHash, universeVersion: s.universeVersion, revision: s.revision, assets: make(map[int32]*assetState, len(s.assets)), latest: s.latest, lastGrid: s.lastGrid, warmSnapshot: s.warmSnapshot, updates: slices.Clone(s.updates), side: s.side.fork()}
 	for sid, asset := range s.assets {
-		for _, series := range asset.env.Items {
-			if series.More != nil && series.DupMore == nil {
-				if _, immutable := series.More.(float64); !immutable {
-					return nil, 0, errors.New("factor: indicator state has no safe clone contract")
-				}
-			}
+		cloned, err := cloneAssetState(asset, s.plan.retention)
+		if err != nil {
+			return nil, 0, err
 		}
-		hasExtraState := false
-		asset.env.Data.Range(func(_, _ any) bool { hasExtraState = true; return false })
-		if hasExtraState {
-			return nil, 0, errors.New("factor: environment extra state has no safe clone contract")
-		}
-		env := asset.env.Clone()
-		for id, series := range env.Items {
-			series.ID = id
-			series.Time = asset.env.Items[id].Time
-			series.Data = slices.Clone(series.Data)
-		}
-		nodes := make([]*ta.Series, len(asset.nodes))
-		for i, series := range asset.nodes {
-			if series != nil {
-				nodes[i] = env.Items[series.ID]
-			}
-		}
-		technical := cloneTechnical(asset.technical, env)
-		copy.assets[sid] = &assetState{env: env, nodes: nodes, technical: technical}
+		copy.assets[sid] = cloned
 	}
 	subAssets, err := s.forkSubAssets()
 	if err != nil {
@@ -396,7 +402,7 @@ func (s *Session) evaluateTS(index int, node compiledNode, asset *assetState, si
 		return snapshot.RefNumeric(node.spec.RefSymbol, node.spec.Source, node.spec.SourceTimeFrame, node.spec.Field)
 	case kindSectorCode:
 		return evaluateSectorCode(snapshot, sid)
-	case kindLag, kindReturn, kindEMA, kindStddev:
+	case kindWindow:
 		return evaluateWindow(index, node, asset, rc.cols[node.inputs[0]][pos])
 	case kindBound, kindTechnical, kindCustom:
 	default:
@@ -425,41 +431,25 @@ func (s *Session) evaluateTS(index int, node compiledNode, asset *assetState, si
 	}
 }
 
-// evaluateWindow advances the lag/return/ema/stddev operators on the node's input series.
+// evaluateWindow advances a window operator (lag/return/ema/stddev) on the input node's retained series.
 func evaluateWindow(index int, node compiledNode, asset *assetState, input Numeric) Numeric {
 	series := asset.nodes[node.inputs[0]]
-	period := int(node.spec.Parameters["period"])
-	var value float64
-	switch node.kind {
-	case kindLag:
-		value = series.Get(period)
-	case kindReturn:
-		value = ta.ROCR(series, period).Get(0) - 1
-	case kindEMA:
-		value = ta.EMA(series, period).Get(0)
-	default: // kindStddev
-		ddof := int(node.spec.Parameters["ddof"])
-		stdInput := series
-		if ddof >= 10 {
-			// banta.StdDevBy keys its sub-series cache on period*10+ddof, which
-			// collides across distinct (period, ddof) pairs when ddof >= 10.
-			if asset.technical == nil {
-				asset.technical = make([][]*ta.Series, len(asset.nodes))
-			}
-			dedicated := asset.technical[index]
-			if dedicated == nil {
-				dedicated = []*ta.Series{asset.env.NewSeries(nil)}
-				asset.technical[index] = dedicated
-			}
-			dedicated[0].Append(input.Value)
-			stdInput = dedicated[0]
+	if node.dedicated {
+		if asset.technical == nil {
+			asset.technical = make([][]*ta.Series, len(asset.nodes))
 		}
-		result, _ := ta.StdDevBy(stdInput, period, ddof)
-		value = result.Get(0)
+		dedicated := asset.technical[index]
+		if dedicated == nil {
+			dedicated = []*ta.Series{asset.env.NewSeries(nil)}
+			asset.technical[index] = dedicated
+		}
+		dedicated[0].Append(input.Value)
+		series = dedicated[0]
 	}
-	result := numeric(value)
+	asset.win[0] = series
+	result := numeric(node.step(asset.win[:]))
 	if result.Validity != Valid {
-		if input.Validity != Valid && node.kind != kindLag {
+		if input.Validity != Valid && node.propagate {
 			return Numeric{math.NaN(), input.Validity}
 		}
 		result.Validity = Warmup

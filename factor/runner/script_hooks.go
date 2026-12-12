@@ -352,11 +352,6 @@ func andEntryFilter(native, scripted func(PairFilterContext) bool) func(PairFilt
 	return func(c PairFilterContext) bool { return native(c) && scripted(c) }
 }
 
-var scriptRegistrations = struct {
-	sync.Mutex
-	byName map[string]scriptRegistration
-}{byName: map[string]scriptRegistration{}}
-
 type scriptRegistration struct {
 	identity string
 	audit    *ScriptHookAudit
@@ -364,23 +359,23 @@ type scriptRegistration struct {
 
 // claimScriptName makes registration idempotent for the same identity and
 // rejects a 12-hex-prefix collision between different identities.
-func claimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
-	scriptRegistrations.Lock()
-	defer scriptRegistrations.Unlock()
-	if prior, ok := scriptRegistrations.byName[name]; ok {
+func (rg *Registry) claimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	if prior, ok := rg.scripts[name]; ok {
 		if prior.identity != identity {
 			return nil, true, fmt.Errorf("runner: script hook name %q collides with a different script identity", name)
 		}
 		return prior.audit, true, nil
 	}
-	scriptRegistrations.byName[name] = scriptRegistration{identity, audit}
+	rg.scripts[name] = scriptRegistration{identity, audit}
 	return audit, false, nil
 }
 
-func releaseScriptName(name string) {
-	scriptRegistrations.Lock()
-	delete(scriptRegistrations.byName, name)
-	scriptRegistrations.Unlock()
+func (rg *Registry) releaseScriptName(name string) {
+	rg.mu.Lock()
+	delete(rg.scripts, name)
+	rg.mu.Unlock()
 }
 
 // scriptHookHint explains an unregistered script-derived name: every script
@@ -405,18 +400,18 @@ func markScriptParamsUsed(p *Params, ref ScriptRef) {
 // returned name in YAML `definition`. Another script version registers another
 // name, so earlier positions and archives stay bound to the version that opened
 // them. An existing spec.EntryFilter is ANDed before the script.
-func RegisterScriptPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (PairsSpec, error)) (string, *ScriptHookAudit, error) {
-	return registerScriptPairs(base, ref, opts, build, RegisterPairs)
+func (rg *Registry) RegisterScriptPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (PairsSpec, error)) (string, *ScriptHookAudit, error) {
+	return registerScriptPairs(rg, base, ref, opts, build, rg.RegisterPairs)
 }
 
 // RegisterScriptRollingPairs is RegisterScriptPairs for RegisterRollingPairs.
-func RegisterScriptRollingPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (RollingPairsSpec, error)) (string, *ScriptHookAudit, error) {
-	return registerScriptPairs(base, ref, opts, build, RegisterRollingPairs)
+func (rg *Registry) RegisterScriptRollingPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (RollingPairsSpec, error)) (string, *ScriptHookAudit, error) {
+	return registerScriptPairs(rg, base, ref, opts, build, rg.RegisterRollingPairs)
 }
 
 type pairsSpecLike interface{ PairsSpec | RollingPairsSpec }
 
-func registerScriptPairs[S pairsSpecLike](base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (S, error), register func(string, func(*Params) (S, error)) error) (string, *ScriptHookAudit, error) {
+func registerScriptPairs[S pairsSpecLike](rg *Registry, base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (S, error), register func(string, func(*Params) (S, error)) error) (string, *ScriptHookAudit, error) {
 	if base == "" || build == nil {
 		return "", nil, errors.New("runner: script pairs needs base name and build function")
 	}
@@ -432,7 +427,7 @@ func registerScriptPairs[S pairsSpecLike](base string, ref ScriptRef, opts Scrip
 	}
 	name := base + "-js-" + identity[:12]
 	audit := newScriptAudit(ref)
-	audit, existed, err := claimScriptName(name, identity, audit)
+	audit, existed, err := rg.claimScriptName(name, identity, audit)
 	if err != nil || existed {
 		return name, audit, err
 	}
@@ -452,7 +447,7 @@ func registerScriptPairs[S pairsSpecLike](base string, ref ScriptRef, opts Scrip
 		return spec, nil
 	}
 	if err := register(name, wrapped); err != nil {
-		releaseScriptName(name)
+		rg.releaseScriptName(name)
 		return "", nil, err
 	}
 	return name, audit, nil
@@ -572,7 +567,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 // `portfolio.builder`. Builders are stateless and pure: each decision gets the
 // frozen Frame/Universe and returns target weights. Any script error fails the
 // decision (no silent fallback weights).
-func RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *ScriptHookAudit, error) {
+func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *ScriptHookAudit, error) {
 	if err := ref.validate(ScriptSlotPortfolio); err != nil {
 		return "", nil, err
 	}
@@ -585,11 +580,11 @@ func RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *Sc
 	}
 	name := "js-" + ref.Name + "-v" + identity[:12]
 	audit := newScriptAudit(ref)
-	audit, existed, err := claimScriptName(name, identity, audit)
+	audit, existed, err := rg.claimScriptName(name, identity, audit)
 	if err != nil || existed {
 		return name, audit, err
 	}
-	err = RegisterPortfolioFactory(name, func(c Config) (PortfolioBuilder, error) {
+	err = rg.RegisterPortfolioFactory(name, func(c Config) (PortfolioBuilder, error) {
 		names := maps.Clone(c.Snapshot.SIDMap)
 		bySymbol := make(map[string]int32, len(names))
 		for sid, s := range names {
@@ -645,7 +640,7 @@ func RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *Sc
 		return nil
 	})
 	if err != nil {
-		releaseScriptName(name)
+		rg.releaseScriptName(name)
 		return "", nil, err
 	}
 	return name, audit, nil

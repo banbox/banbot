@@ -61,7 +61,7 @@ func TestBasketsSpecAndRegistrationValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if boundDefinitionBuilder("unit-pure-basket") != "" {
+	if Default().boundDefinitionBuilder("unit-pure-basket") != "" {
 		t.Fatal("BuildBasketsRegistration mutated global registry before Register()")
 	}
 	plan, combo, err := reg.Definition(Config{Factor: research.MomentumVolConfig{TimeFrame: "1h"}})

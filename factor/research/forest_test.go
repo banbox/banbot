@@ -14,7 +14,7 @@ func TestForestFitArtifactsRespectMaturityAndPublication(t *testing.T) {
 	}
 	w := TrainingWindow{Start: 1, End: 1000, FitAsOf: 1000, TestStart: 1001, TestEnd: 1100, MinSamples: 40}
 	params := json.RawMessage(`{"Trees":16,"MaxDepth":3,"MinSamplesLeaf":1,"MaxFeatures":1,"Seed":19}`)
-	a, p, err := FitModel(RandomForestModel, "manifest-v1", []string{"primary-quality"}, params, rows, w, 1000)
+	a, p, err := DefaultModels().Fit(RandomForestModel, "manifest-v1", []string{"primary-quality"}, params, rows, w, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,10 +24,10 @@ func TestForestFitArtifactsRespectMaturityAndPublication(t *testing.T) {
 			t.Fatalf("binary learner predict %g: %g %v", x, pred, err)
 		}
 	}
-	if _, err = RestoreModel(a, 999); err == nil {
+	if _, err = DefaultModels().Restore(a, 999); err == nil {
 		t.Fatal("used model before publication")
 	}
-	restored, err := RestoreModel(a, 1001)
+	restored, err := DefaultModels().Restore(a, 1001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestForestFitArtifactsRespectMaturityAndPublication(t *testing.T) {
 	}
 	// A future-label row must not change model training or serialized trees.
 	rows = append(rows, TrainingSample{SID: 1, DecisionTime: 900, FeaturesAvailableAt: 900, LabelEnd: 1200, MatureAt: 1200, AvailableAt: 1200, Features: []float64{0}, Label: 1})
-	b, _, err := FitModel(RandomForestModel, "manifest-v1", []string{"primary-quality"}, params, rows, w, 1000)
+	b, _, err := DefaultModels().Fit(RandomForestModel, "manifest-v1", []string{"primary-quality"}, params, rows, w, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +54,7 @@ func TestForestRejectsContinuousLabelsAndUnknownParameters(t *testing.T) {
 	if _, err := tt.Fit([]TrainingSample{{Features: []float64{1}, Label: .5}}); err == nil {
 		t.Fatal("continuous label accepted as binary")
 	}
-	modelRegistry.RLock()
-	factory := modelRegistry.factories[RandomForestModel]
-	modelRegistry.RUnlock()
+	factory := DefaultModels().Factory(RandomForestModel)
 	for _, raw := range []string{`{"Typo":1}`, `{} {}`} {
 		if _, err := factory(json.RawMessage(raw)); err == nil {
 			t.Fatal("bad forest config accepted")

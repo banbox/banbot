@@ -1,10 +1,10 @@
 package expr
 
 import (
+	"errors"
 	"fmt"
 	"github.com/banbox/banbot/utils"
 	"maps"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,23 +355,41 @@ func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 	if n, handled, err := c.sideCall(path, e); handled {
 		return n, err
 	}
-	if n, handled, err := c.indicatorCall(path, e); handled {
-		return n, err
-	}
 	if n, handled, err := c.sectorOrQuantileCall(path, e); handled {
 		return n, err
 	}
-	arities := map[string]int{
-		"field": 2, "positive": 1, "sign": 1, "clip": 3,
-		"abs": 1, "log": 1, "sqrt": 1, "pow": 2, "min": 2, "max": 2,
-		"gt": 2, "ge": 2, "lt": 2, "le": 2, "where": 3, "if_else": 3,
-		"ts.lag": 2, "ts.return": 2, "ts.ret": 2, "ts.ema": 2, "ts.std": 3,
-		"cs.rank": 1, "cs.pct_rank": 1, "cs.zscore": 1, "cs.robust_zscore": 1,
-		"cs.mean": 1, "cs.sum": 1,
-		"cs.mad_winsorize": 2, "cs.winsorize": 2, "cs.quantile": 2,
-		"group.residual": 2, "group.demean": 3, "group.zscore": 3,
+	if n, handled, err := c.operatorCall(path, e); handled {
+		return n, err
 	}
-	if e.text == "group.ols" || e.text == "group.wls" {
+	switch e.text {
+	case "field":
+		if len(e.args) != 2 {
+			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.text, 2, len(e.args))
+		}
+		if e.args[0].kind != 's' || e.args[1].kind != 's' {
+			return nil, c.error(path, e, "field expects two string literals")
+		}
+		return c.field(path, e, e.args[0].text, e.args[1].text)
+	case "group.demean", "group.zscore":
+		if len(e.args) != 3 {
+			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.text, 3, len(e.args))
+		}
+		a, err := c.lower(path, e.args[0])
+		if err != nil {
+			return nil, err
+		}
+		if e.args[1].kind != 's' || e.args[2].kind != 's' {
+			return nil, c.error(path, e, "group source and field must be string literals")
+		}
+		field, err := c.field(path, e, e.args[1].text, e.args[2].text)
+		if err != nil {
+			return nil, err
+		}
+		if e.text == "group.demean" {
+			return factor.GroupDemeanByField(a, field), nil
+		}
+		return factor.GroupZScoreByField(a, field), nil
+	case "group.ols", "group.wls":
 		minimum := 2
 		if e.text == "group.wls" {
 			minimum = 3
@@ -392,153 +410,64 @@ func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 		}
 		return factor.MultiResidual(nodes[0], nodes[1:]...), nil
 	}
-	count, ok := arities[e.text]
+	return nil, c.error(path, e, "unknown function %q", e.text)
+}
+
+// operatorCall lowers a call to any operator that declares an expression form in the factor.OpDef registry:
+// node arguments first (or the kline shorthand), then numeric parameters validated by the declared kinds.
+func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool, error) {
+	def, ok := factor.LookupExpr(e.text)
 	if !ok {
-		return nil, c.error(path, e, "unknown function %q", e.text)
+		return nil, false, nil
 	}
-	if len(e.args) != count {
-		return nil, c.error(path, e, "%s expects %d arguments, got %d", e.text, count, len(e.args))
+	form := def.Expr
+	shape := form.Shape(len(e.args))
+	if !shape.UseDefaults && len(e.args) != shape.Expected {
+		return nil, true, c.error(path, e, "%s expects %d arguments, got %d", e.text, shape.Expected, len(e.args))
 	}
-	if e.text == "field" {
-		if e.args[0].kind != 's' || e.args[1].kind != 's' {
-			return nil, c.error(path, e, "field expects two string literals")
+	var inputs []*factor.Node
+	offset := shape.Inputs
+	if shape.UseDefaults {
+		var err error
+		if inputs, err = c.resolveDefaultKlineFields(path, e, form.Defaults...); err != nil {
+			return nil, true, err
 		}
-		return c.field(path, e, e.args[0].text, e.args[1].text)
+		offset = 0
+	} else {
+		inputs = make([]*factor.Node, shape.Inputs)
+		for i := range inputs {
+			n, err := c.lower(path, e.args[i])
+			if err != nil {
+				return nil, true, err
+			}
+			inputs[i] = n
+		}
 	}
-	a, err := c.lower(path, e.args[0])
+	params := make([]float64, len(shape.Params))
+	for i := range params {
+		arg := e.args[offset+i]
+		value, err := c.number(path, arg)
+		if err != nil {
+			return nil, true, err
+		}
+		if msg := shape.CheckParam(i, value); msg != "" {
+			return nil, true, c.error(path, arg, "%s", msg)
+		}
+		params[i] = value
+	}
+	n, err := form.Build(inputs, params)
 	if err != nil {
-		return nil, err
+		var ee *factor.ExprError
+		if errors.As(err, &ee) {
+			at := e
+			if ee.Arg >= 0 && ee.Arg < len(e.args) {
+				at = e.args[ee.Arg]
+			}
+			return nil, true, c.error(path, at, "%s", ee.Msg)
+		}
+		return nil, true, err
 	}
-	if e.text == "group.demean" || e.text == "group.zscore" {
-		if e.args[1].kind != 's' || e.args[2].kind != 's' {
-			return nil, c.error(path, e, "group source and field must be string literals")
-		}
-		field, err := c.field(path, e, e.args[1].text, e.args[2].text)
-		if err != nil {
-			return nil, err
-		}
-		if e.text == "group.demean" {
-			return factor.GroupDemeanByField(a, field), nil
-		}
-		return factor.GroupZScoreByField(a, field), nil
-	}
-	switch e.text {
-	case "positive":
-		return factor.Positive(a), nil
-	case "sign":
-		return factor.Sign(a), nil
-	case "abs":
-		return factor.Abs(a), nil
-	case "log":
-		return factor.Log(a), nil
-	case "sqrt":
-		return factor.Sqrt(a), nil
-	case "cs.rank":
-		return factor.Rank(a), nil
-	case "cs.pct_rank":
-		return factor.PctRank(a), nil
-	case "cs.zscore":
-		return factor.ZScore(a), nil
-	case "cs.robust_zscore":
-		return factor.RobustZScore(a), nil
-	case "cs.mean":
-		return factor.CsMean(a), nil
-	case "cs.sum":
-		return factor.CsSum(a), nil
-	case "clip":
-		lo, err := c.number(path, e.args[1])
-		if err != nil {
-			return nil, err
-		}
-		hi, err := c.number(path, e.args[2])
-		if err != nil {
-			return nil, err
-		}
-		if lo > hi {
-			return nil, c.error(path, e.args[1], "clip requires lo <= hi")
-		}
-		return factor.Clip(a, lo, hi), nil
-	case "where", "if_else":
-		b, err := c.lower(path, e.args[1])
-		if err != nil {
-			return nil, err
-		}
-		d, err := c.lower(path, e.args[2])
-		if err != nil {
-			return nil, err
-		}
-		return factor.Where(a, b, d), nil
-	case "pow", "min", "max", "gt", "ge", "lt", "le", "group.residual":
-		b, err := c.lower(path, e.args[1])
-		if err != nil {
-			return nil, err
-		}
-		switch e.text {
-		case "pow":
-			return factor.Pow(a, b), nil
-		case "min":
-			return factor.Min(a, b), nil
-		case "max":
-			return factor.Max(a, b), nil
-		case "gt":
-			return factor.Gt(a, b), nil
-		case "ge":
-			return factor.Ge(a, b), nil
-		case "lt":
-			return factor.Lt(a, b), nil
-		case "le":
-			return factor.Le(a, b), nil
-		default:
-			return factor.Residual(a, b), nil
-		}
-	}
-	v, err := c.number(path, e.args[1])
-	if err != nil {
-		return nil, err
-	}
-	switch e.text {
-	case "cs.mad_winsorize":
-		if v <= 0 {
-			return nil, c.error(path, e.args[1], "MAD multiple must be positive")
-		}
-		return factor.MADWinsorize(a, v), nil
-	case "cs.winsorize":
-		if v < 0 || v >= .5 {
-			return nil, c.error(path, e.args[1], "winsorize tail must be [0,0.5)")
-		}
-		return factor.Winsorize(a, v), nil
-	case "cs.quantile":
-		if v < 0 || v > 1 {
-			return nil, c.error(path, e.args[1], "quantile must be [0,1]")
-		}
-		return factor.Quantile(a, v), nil
-	}
-	if e.text == "ts.lag" && v == 0 {
-		return a, nil
-	}
-	if v < 1 || v > maxWindow || v != math.Trunc(v) {
-		return nil, c.error(path, e.args[1], "window must be an integer in [1,%d] (lag also permits zero)", maxWindow)
-	}
-	period := int(v)
-	switch e.text {
-	case "ts.lag":
-		return factor.Lag(a, period), nil
-	case "ts.return", "ts.ret":
-		return factor.Return(a, period), nil
-	case "ts.ema":
-		return factor.EMA(a, period), nil
-	case "ts.std":
-		ddof, err := c.number(path, e.args[2])
-		if err != nil {
-			return nil, err
-		}
-		if ddof < 0 || ddof >= v || ddof != math.Trunc(ddof) {
-			return nil, c.error(path, e.args[2], "ddof must be an integer in [0,window)")
-		}
-		return factor.StdDev(a, period, int(ddof)), nil
-	default:
-		return nil, c.error(path, e, "unknown function %q", e.text)
-	}
+	return n, true, nil
 }
 
 func (c *compiler) resolveDefaultKlineFields(path string, e *expression, fields ...string) ([]*factor.Node, error) {
@@ -554,366 +483,4 @@ func (c *compiler) resolveDefaultKlineFields(path string, e *expression, fields 
 		nodes[i] = n
 	}
 	return nodes, nil
-}
-
-type indicatorParamKind uint8
-
-const (
-	paramPeriod indicatorParamKind = iota
-	paramNonNegative
-	paramPositive
-	paramUnitInterval
-)
-
-func (c *compiler) indicatorCall(path string, e *expression) (*factor.Node, bool, error) {
-	inputCount, minPeriod := 1, 1
-	paramKinds := []indicatorParamKind{paramPeriod}
-	var defaultKlineFields []string
-
-	switch e.text {
-	case "ts.sma", "ts.rma", "ts.wma", "ts.decay_linear", "ts.rsi", "ts.roc", "ts.mom", "ts.cci", "ts.highest", "ts.lowest",
-		"ts.dema", "ts.tema", "ts.trima", "ts.er",
-		"ts.sum", "ts.product", "ts.rank", "ts.zscore", "ts.argmax", "ts.argmin", "ts.slope", "ts.rsquare":
-	case "ts.hma":
-		minPeriod = 2
-	case "ts.skew":
-		minPeriod = 3
-	case "ts.kurt":
-		minPeriod = 4
-	case "ts.hurst":
-		minPeriod = 8
-	case "ts.kama":
-		if len(e.args) == 4 {
-			paramKinds = []indicatorParamKind{paramPeriod, paramPeriod, paramPeriod}
-		}
-	case "ts.alma":
-		if len(e.args) != 2 {
-			paramKinds = []indicatorParamKind{paramPeriod, paramUnitInterval, paramPositive}
-		}
-	case "ts.kalman1d":
-		paramKinds = []indicatorParamKind{paramPositive, paramPositive}
-	case "ts.stc":
-		paramKinds = []indicatorParamKind{paramPeriod, paramPeriod, paramPeriod}
-	case "ts.corr", "ts.cov", "ts.beta":
-		inputCount = 2
-	case "ts.vwma":
-		inputCount = 2
-		defaultKlineFields = []string{"close", "volume"}
-	case "ts.obv":
-		inputCount, paramKinds = 2, nil
-		defaultKlineFields = []string{"close", "volume"}
-	case "ts.volume_delta", "ts.cvd":
-		inputCount, paramKinds = 2, nil
-		defaultKlineFields = []string{"volume", "buy_volume"}
-	case "ts.rolling_cvd", "ts.taker_buy_ratio":
-		inputCount = 2
-		defaultKlineFields = []string{"volume", "buy_volume"}
-	case "ts.aroon_up", "ts.aroon_down", "ts.aroon_osc",
-		"ts.donchian_upper", "ts.donchian_mid", "ts.donchian_middle", "ts.donchian_lower",
-		"ts.ichimoku_conversion", "ts.ichimoku_base", "ts.parkinson_vol":
-		inputCount = 2
-		defaultKlineFields = []string{"high", "low"}
-	case "ts.sar":
-		inputCount = 2
-		defaultKlineFields = []string{"high", "low"}
-		if len(e.args) == 0 || len(e.args) == 2 {
-			paramKinds = nil
-		} else {
-			paramKinds = []indicatorParamKind{paramPositive, paramPositive, paramPositive}
-		}
-	case "ts.tr":
-		inputCount, paramKinds = 3, nil
-		defaultKlineFields = []string{"high", "low", "close"}
-	case "ts.atr", "ts.stoch", "ts.willr",
-		"ts.adx", "ts.dmi_plus", "ts.plus_di", "ts.dmi_minus", "ts.minus_di",
-		"ts.natr", "ts.vortex_plus", "ts.vortex_minus":
-		inputCount = 3
-		defaultKlineFields = []string{"high", "low", "close"}
-	case "ts.chop":
-		inputCount, minPeriod = 3, 2
-		defaultKlineFields = []string{"high", "low", "close"}
-	case "ts.keltner_upper", "ts.keltner_mid", "ts.keltner_middle", "ts.keltner_lower":
-		inputCount = 3
-		paramKinds = []indicatorParamKind{paramPeriod, paramNonNegative}
-		defaultKlineFields = []string{"high", "low", "close"}
-	case "ts.supertrend", "ts.supertrend_dir":
-		inputCount = 3
-		paramKinds = []indicatorParamKind{paramPeriod, paramPositive}
-		defaultKlineFields = []string{"high", "low", "close"}
-	case "ts.adl":
-		inputCount, paramKinds = 4, nil
-		defaultKlineFields = []string{"high", "low", "close", "volume"}
-	case "ts.mfi", "ts.cmf":
-		inputCount = 4
-		defaultKlineFields = []string{"high", "low", "close", "volume"}
-	case "ts.adosc", "ts.chaikin_osc":
-		inputCount = 4
-		paramKinds = []indicatorParamKind{paramPeriod, paramPeriod}
-		defaultKlineFields = []string{"high", "low", "close", "volume"}
-	case "ts.garman_klass_vol":
-		inputCount = 4
-		defaultKlineFields = []string{"open", "high", "low", "close"}
-	case "ts.yang_zhang_vol":
-		inputCount, minPeriod = 4, 2
-		defaultKlineFields = []string{"open", "high", "low", "close"}
-	case "ts.macd", "ts.macd_signal", "ts.macd_hist":
-		paramKinds = []indicatorParamKind{paramPeriod, paramPeriod, paramPeriod}
-	case "ts.bbands_upper", "ts.bbands_middle", "ts.bbands_lower":
-		paramKinds = []indicatorParamKind{paramPeriod, paramNonNegative, paramNonNegative}
-	default:
-		return nil, false, nil
-	}
-
-	parameterCount := len(paramKinds)
-	count := inputCount + parameterCount
-	useDefaultFields := len(defaultKlineFields) > 0 && len(e.args) == parameterCount
-	if !useDefaultFields && len(e.args) != count {
-		return nil, true, c.error(path, e, "%s expects %d arguments, got %d", e.text, count, len(e.args))
-	}
-	var inputs []*factor.Node
-	paramOffset := inputCount
-	if useDefaultFields {
-		var err error
-		inputs, err = c.resolveDefaultKlineFields(path, e, defaultKlineFields...)
-		if err != nil {
-			return nil, true, err
-		}
-		paramOffset = 0
-	} else {
-		inputs = make([]*factor.Node, inputCount)
-		for i := range inputs {
-			n, err := c.lower(path, e.args[i])
-			if err != nil {
-				return nil, true, err
-			}
-			inputs[i] = n
-		}
-	}
-	parameters := make([]float64, parameterCount)
-	for i, kind := range paramKinds {
-		arg := e.args[paramOffset+i]
-		value, err := c.number(path, arg)
-		if err != nil {
-			return nil, true, err
-		}
-		switch kind {
-		case paramNonNegative:
-			if value < 0 {
-				return nil, true, c.error(path, arg, "multiplier must be nonnegative")
-			}
-		case paramPositive:
-			if value <= 0 {
-				return nil, true, c.error(path, arg, "parameter must be positive")
-			}
-		case paramUnitInterval:
-			if value < 0 || value > 1 {
-				return nil, true, c.error(path, arg, "offset must be in [0,1]")
-			}
-		default:
-			if value < float64(minPeriod) || value > factor.MaxIndicatorPeriod || value != math.Trunc(value) {
-				return nil, true, c.error(path, arg, "window must be an integer in [%d,%d]", minPeriod, factor.MaxIndicatorPeriod)
-			}
-		}
-		parameters[i] = value
-	}
-	a := inputs[0]
-	period := 0
-	if len(parameters) > 0 {
-		period = int(parameters[0])
-	}
-	var result *factor.Node
-	switch e.text {
-	case "ts.sma":
-		result = factor.SMA(a, period)
-	case "ts.rma":
-		result = factor.RMA(a, period)
-	case "ts.wma":
-		result = factor.WMA(a, period)
-	case "ts.decay_linear":
-		result = factor.DecayLinear(a, period)
-	case "ts.dema":
-		result = factor.DEMA(a, period)
-	case "ts.tema":
-		result = factor.TEMA(a, period)
-	case "ts.hma":
-		result = factor.HMA(a, period)
-	case "ts.kama":
-		if len(parameters) == 3 {
-			if parameters[1] >= parameters[2] {
-				return nil, true, c.error(path, e, "KAMA requires fast < slow")
-			}
-			result = factor.KAMABy(a, period, int(parameters[1]), int(parameters[2]))
-		} else {
-			result = factor.KAMA(a, period)
-		}
-	case "ts.alma":
-		if len(parameters) == 1 {
-			result = factor.ALMA(a, period, 0.85, 6.0)
-		} else {
-			result = factor.ALMA(a, period, parameters[1], parameters[2])
-		}
-	case "ts.trima":
-		result = factor.TRIMA(a, period)
-	case "ts.er":
-		result = factor.ER(a, period)
-	case "ts.kalman1d":
-		result = factor.Kalman1D(a, parameters[0], parameters[1])
-	case "ts.hurst":
-		result = factor.Hurst(a, period)
-	case "ts.vwma":
-		result = factor.VWMA(a, inputs[1], period)
-	case "ts.corr":
-		result = factor.TsCorr(a, inputs[1], period)
-	case "ts.cov":
-		result = factor.TsCov(a, inputs[1], period)
-	case "ts.beta":
-		result = factor.TsBeta(a, inputs[1], period)
-	case "ts.sum":
-		result = factor.TsSum(a, period)
-	case "ts.product":
-		result = factor.TsProduct(a, period)
-	case "ts.rank":
-		result = factor.TsRank(a, period)
-	case "ts.zscore":
-		result = factor.TsZScore(a, period)
-	case "ts.argmax":
-		result = factor.TsArgMax(a, period)
-	case "ts.argmin":
-		result = factor.TsArgMin(a, period)
-	case "ts.skew":
-		result = factor.TsSkew(a, period)
-	case "ts.kurt":
-		result = factor.TsKurt(a, period)
-	case "ts.slope":
-		result = factor.TsSlope(a, period)
-	case "ts.rsquare":
-		result = factor.TsRSquare(a, period)
-	case "ts.rsi":
-		result = factor.RSI(a, period)
-	case "ts.roc":
-		result = factor.ROC(a, period)
-	case "ts.mom":
-		result = factor.MOM(a, period)
-	case "ts.tr":
-		result = factor.TR(a, inputs[1], inputs[2])
-	case "ts.atr":
-		result = factor.ATR(a, inputs[1], inputs[2], period)
-	case "ts.cci":
-		result = factor.CCI(a, period)
-	case "ts.stoch":
-		result = factor.Stoch(a, inputs[1], inputs[2], period)
-	case "ts.willr":
-		result = factor.WillR(a, inputs[1], inputs[2], period)
-	case "ts.adx":
-		result = factor.ADX(a, inputs[1], inputs[2], period)
-	case "ts.dmi_plus", "ts.plus_di":
-		result = factor.PlusDI(a, inputs[1], inputs[2], period)
-	case "ts.dmi_minus", "ts.minus_di":
-		result = factor.MinusDI(a, inputs[1], inputs[2], period)
-	case "ts.natr":
-		result = factor.NATR(a, inputs[1], inputs[2], period)
-	case "ts.chop":
-		result = factor.CHOP(a, inputs[1], inputs[2], period)
-	case "ts.aroon_up":
-		result = factor.AroonUp(a, inputs[1], period)
-	case "ts.aroon_down":
-		result = factor.AroonDown(a, inputs[1], period)
-	case "ts.aroon_osc":
-		result = factor.AroonOsc(a, inputs[1], period)
-	case "ts.vortex_plus":
-		result = factor.VortexPlus(a, inputs[1], inputs[2], period)
-	case "ts.vortex_minus":
-		result = factor.VortexMinus(a, inputs[1], inputs[2], period)
-	case "ts.donchian_upper":
-		result = factor.DonchianUpper(a, inputs[1], period)
-	case "ts.donchian_mid", "ts.donchian_middle":
-		result = factor.DonchianMid(a, inputs[1], period)
-	case "ts.donchian_lower":
-		result = factor.DonchianLower(a, inputs[1], period)
-	case "ts.keltner_upper":
-		result = factor.KeltnerUpper(a, inputs[1], inputs[2], period, parameters[1])
-	case "ts.keltner_mid", "ts.keltner_middle":
-		result = factor.KeltnerMid(a, inputs[1], inputs[2], period, parameters[1])
-	case "ts.keltner_lower":
-		result = factor.KeltnerLower(a, inputs[1], inputs[2], period, parameters[1])
-	case "ts.supertrend":
-		result = factor.Supertrend(a, inputs[1], inputs[2], period, parameters[1])
-	case "ts.supertrend_dir":
-		result = factor.SupertrendDir(a, inputs[1], inputs[2], period, parameters[1])
-	case "ts.sar":
-		if len(parameters) == 0 {
-			result = factor.SAR(a, inputs[1], 0.02, 0.02, 0.2)
-		} else {
-			if parameters[2] < parameters[0] {
-				return nil, true, c.error(path, e, "SAR requires max >= start")
-			}
-			result = factor.SAR(a, inputs[1], parameters[0], parameters[1], parameters[2])
-		}
-	case "ts.stc":
-		if parameters[0] >= parameters[1] {
-			return nil, true, c.error(path, e, "STC requires fast < slow")
-		}
-		result = factor.STC(a, period, int(parameters[1]), int(parameters[2]))
-	case "ts.ichimoku_conversion":
-		result = factor.IchimokuConversion(a, inputs[1], period)
-	case "ts.ichimoku_base":
-		result = factor.IchimokuBase(a, inputs[1], period)
-	case "ts.obv":
-		result = factor.OBV(a, inputs[1])
-	case "ts.mfi":
-		result = factor.MFI(a, inputs[1], inputs[2], inputs[3], period)
-	case "ts.cmf":
-		result = factor.CMF(a, inputs[1], inputs[2], inputs[3], period)
-	case "ts.adl":
-		result = factor.ADL(a, inputs[1], inputs[2], inputs[3])
-	case "ts.adosc", "ts.chaikin_osc":
-		if parameters[0] >= parameters[1] {
-			return nil, true, c.error(path, e, "ADOSC requires fast < slow")
-		}
-		result = factor.ChaikinOsc(a, inputs[1], inputs[2], inputs[3], period, int(parameters[1]))
-	case "ts.volume_delta":
-		result = factor.VolumeDelta(a, inputs[1])
-	case "ts.cvd":
-		result = factor.CVD(a, inputs[1])
-	case "ts.rolling_cvd":
-		result = factor.RollingCVD(a, inputs[1], period)
-	case "ts.taker_buy_ratio":
-		result = factor.TakerBuyRatio(a, inputs[1], period)
-	case "ts.parkinson_vol":
-		result = factor.ParkinsonVol(a, inputs[1], period)
-	case "ts.garman_klass_vol":
-		result = factor.GarmanKlassVol(a, inputs[1], inputs[2], inputs[3], period)
-	case "ts.yang_zhang_vol":
-		result = factor.YangZhangVol(a, inputs[1], inputs[2], inputs[3], period)
-	case "ts.highest":
-		result = factor.Highest(a, period)
-	case "ts.lowest":
-		result = factor.Lowest(a, period)
-	case "ts.macd", "ts.macd_signal", "ts.macd_hist":
-		if parameters[0] >= parameters[1] {
-			return nil, true, c.error(path, e, "MACD requires fast < slow")
-		}
-		line, signal, hist := factor.MACD(a, period, int(parameters[1]), int(parameters[2]))
-		switch e.text {
-		case "ts.macd":
-			result = line
-		case "ts.macd_signal":
-			result = signal
-		default:
-			result = hist
-		}
-	case "ts.bbands_upper", "ts.bbands_middle", "ts.bbands_lower":
-		upper, middle, lower := factor.BBands(a, period, parameters[1], parameters[2])
-		switch e.text {
-		case "ts.bbands_upper":
-			result = upper
-		case "ts.bbands_middle":
-			result = middle
-		default:
-			result = lower
-		}
-	default:
-		return nil, true, c.error(path, e, "unknown indicator %q", e.text)
-	}
-	return result, true, nil
 }

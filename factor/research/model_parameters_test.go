@@ -6,9 +6,7 @@ import (
 )
 
 func TestLinearModelParameters(t *testing.T) {
-	modelRegistry.RLock()
-	factory := modelRegistry.factories["linear-ridge-v1"]
-	modelRegistry.RUnlock()
+	factory := DefaultModels().Factory("linear-ridge-v1")
 	if factory == nil {
 		t.Fatal("linear model is not registered")
 	}

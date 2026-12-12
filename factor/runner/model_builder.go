@@ -21,7 +21,7 @@ type ModelBuilderConfig struct {
 	Artifacts  []research.ModelArtifact
 }
 
-func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error {
+func (rg *Registry) RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error {
 	if config.ManifestID == "" || len(config.Artifacts) == 0 {
 		return errors.New("runner: model builder needs training manifest and artifacts")
 	}
@@ -37,7 +37,7 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 		if artifact.ManifestID != frozen.ManifestID {
 			return errors.New("runner: model builder artifact manifest mismatch")
 		}
-		if _, err := research.RestoreModel(artifact, max(artifact.AvailableAt, artifact.Window.End+1)); err != nil {
+		if _, err := rg.Models.Restore(artifact, max(artifact.AvailableAt, artifact.Window.End+1)); err != nil {
 			return err
 		}
 	}
@@ -62,7 +62,7 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 	}
 	sum := sha256.Sum256(raw)
 	fingerprint := hex.EncodeToString(sum[:])
-	err = RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	err = rg.RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
 		if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
 			return nil, nil, errors.New("runner: model builder frame identity mismatch")
 		}
@@ -76,7 +76,7 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 		if selected == nil {
 			return nil, []factor.Diagnostic{{Code: "model-unavailable", Detail: "no model artifact is matured and published at this decision"}}, nil
 		}
-		predictor, err := research.RestoreModel(*selected, frame.DecisionTime)
+		predictor, err := rg.Models.Restore(*selected, frame.DecisionTime)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -133,5 +133,5 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 	if err != nil {
 		return err
 	}
-	return RegisterPortfolioBuilderIdentity(name, fingerprint)
+	return rg.RegisterPortfolioBuilderIdentity(name, fingerprint)
 }
