@@ -9,19 +9,19 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
 )
 
-// CryptoTrader is the shell an execution-backed robot borrows from the live
-// package: it owns the dashboard API server, the runtime scheduler handle and
-// the shutdown phases. It places no orders and drives no data provider; the
+// LiveShell is the shell an execution-backed robot borrows from the live
+// package: it holds the handle of the dashboard API server (started by the
+// entry through a WebAPIStarter), the runtime scheduler handle and the shutdown
+// phases. It places no orders and drives no data provider; the
 // legacy live order stack that used to run here (LiveOrderMgr, Init/Run) was
 // removed, see doc/project/05_biz_orders_live.md.
-type CryptoTrader struct {
+type LiveShell struct {
 	biz.Trader
 	dataDeps                  *data.RuntimeDeps
-	apiServer                 *web.ApiServer
+	apiServer                 SeriesPublisher
 	scheduler                 com.Scheduler
 	runtime                   RuntimeLifecycle
 	shutdownLock              sync.Mutex
@@ -34,9 +34,9 @@ type CryptoTrader struct {
 	dashboardLifecycleOwner   func(context.Context) *lifecycle.Snapshot
 }
 
-// CryptoTraderStartupFunc is invoked by the entries once the trader exists and
+// ShellStartupFunc is invoked by the entries once the trader exists and
 // before the robot starts feeding data.
-type CryptoTraderStartupFunc func(ctx context.Context, trader *CryptoTrader) error
+type ShellStartupFunc func(ctx context.Context, trader *LiveShell) error
 
 // RuntimeLifecycle is the small lifecycle surface a live trader needs.
 type RuntimeLifecycle interface {
@@ -49,11 +49,11 @@ type RuntimeLifecycle interface {
 // explicit shutdown phase. Runtime.OnCloseWait registration order is otherwise
 // coupled to startup timing.
 type runtimeShutdownLifecycle struct {
-	owner *CryptoTrader
+	owner *LiveShell
 }
 
 // SetDashboardLifecycle binds the read-only account timeline before StartWebAPI.
-func (t *CryptoTrader) SetDashboardLifecycle(account string, journal *lifecycle.Journal, owner func(context.Context) *lifecycle.Snapshot) {
+func (t *LiveShell) SetDashboardLifecycle(account string, journal *lifecycle.Journal, owner func(context.Context) *lifecycle.Snapshot) {
 	t.dashboardLifecycleAccount = account
 	t.dashboardLifecycleJournal = journal
 	t.dashboardLifecycleOwner = owner
@@ -96,9 +96,9 @@ func (l *runtimeShutdownLifecycle) OnCloseWait(call func()) {
 	l.owner.registerShutdownJoin(call)
 }
 
-// NewCryptoTraderWithRuntimeDeps binds the trader shell to one explicit
+// NewShellWithRuntimeDeps binds the trader shell to one explicit
 // runtime. The lifecycle must come from the same dependency owner.
-func NewCryptoTraderWithRuntimeDeps(deps biz.RuntimeDeps) (*CryptoTrader, *errs.Error) {
+func NewShellWithRuntimeDeps(deps biz.RuntimeDeps) (*LiveShell, *errs.Error) {
 	boundTrader, err := biz.NewTraderWithRuntimeDeps(deps)
 	if err != nil {
 		return nil, err
@@ -107,19 +107,19 @@ func NewCryptoTraderWithRuntimeDeps(deps biz.RuntimeDeps) (*CryptoTrader, *errs.
 	if !ok {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit live runtime callback owner must provide its lifecycle")
 	}
-	trader := &CryptoTrader{Trader: boundTrader}
+	trader := &LiveShell{Trader: boundTrader}
 	bound := trader.RuntimeDependencies()
-	if err := validateCryptoTraderRuntimeDeps(bound); err != nil {
+	if err := validateShellRuntimeDeps(bound); err != nil {
 		return nil, err
 	}
 	trader.dataDeps = bound.DataDeps()
 	if trader.dataDeps.IdentityErr != nil {
 		return nil, errs.New(core.ErrRunTime, trader.dataDeps.IdentityErr)
 	}
-	return bindCryptoTraderRuntime(trader, lifecycle), nil
+	return bindShellRuntime(trader, lifecycle), nil
 }
 
-func bindCryptoTraderRuntime(trader *CryptoTrader, lifecycle RuntimeLifecycle) *CryptoTrader {
+func bindShellRuntime(trader *LiveShell, lifecycle RuntimeLifecycle) *LiveShell {
 	if lifecycle != nil {
 		trader.runtime = lifecycle
 		if owner, ok := lifecycle.(interface{ Scheduler() com.Scheduler }); ok {
@@ -135,7 +135,7 @@ func bindCryptoTraderRuntime(trader *CryptoTrader, lifecycle RuntimeLifecycle) *
 	return trader
 }
 
-func validateCryptoTraderRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
+func validateShellRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit live runtime requires runtime dependencies")
 	}
@@ -145,36 +145,53 @@ func validateCryptoTraderRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 	return nil
 }
 
-// StartWebAPI starts the dashboard API of an execution-backed robot: it drives
-// its own provider and order manager and only borrows the trader for its API
-// server and shutdown phases. It is a no-op when api_server is disabled.
-func (t *CryptoTrader) StartWebAPI() *errs.Error {
-	if t.RuntimeDependencies() == nil {
+// SeriesPublisher is the dashboard server surface the shell drives: it pushes
+// one live row to the subscribers.
+type SeriesPublisher interface {
+	PublishSeries(msg *data.SeriesMsg)
+}
+
+// ShellLifecycle is what a dashboard server registers its stop and join
+// callbacks with. The shell also answers DashboardLifecycle(account) on it.
+type ShellLifecycle interface {
+	OnClose(func())
+	OnCloseWait(func())
+}
+
+// WebAPIStarter starts the dashboard API server of one runtime. The entry owns
+// the web server: live never imports it. A disabled api_server returns a nil
+// publisher and no error.
+type WebAPIStarter func(lifecycle ShellLifecycle, deps biz.RuntimeDeps) (SeriesPublisher, *errs.Error)
+
+// StartWebAPI starts the dashboard API of an execution-backed robot through
+// start: it drives its own provider and order manager and only borrows the
+// shell for its API server handle and shutdown phases. A nil start is a no-op.
+func (t *LiveShell) StartWebAPI(start WebAPIStarter) *errs.Error {
+	deps := t.RuntimeDependencies()
+	if deps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "web api requires a runtime-bound trader")
 	}
-	return t.startWebAPI()
+	if start == nil {
+		return nil
+	}
+	server, err := start(&runtimeShutdownLifecycle{owner: t}, *deps)
+	if err != nil {
+		return err
+	}
+	t.apiServer = server
+	return nil
 }
 
 // PublishSeries pushes one live row to dashboard subscribers. It is the
 // observer an execution-backed runtime connects to its feed; without a running
 // API server it does nothing.
-func (t *CryptoTrader) PublishSeries(msg *data.SeriesMsg) {
+func (t *LiveShell) PublishSeries(msg *data.SeriesMsg) {
 	if t != nil && t.apiServer != nil && msg != nil {
 		t.apiServer.PublishSeries(msg)
 	}
 }
 
-func (t *CryptoTrader) startWebAPI() *errs.Error {
-	deps := t.RuntimeDependencies()
-	if deps == nil {
-		return errs.NewMsg(core.ErrBadConfig, "web api requires a runtime-bound trader")
-	}
-	var err *errs.Error
-	t.apiServer, err = web.StartApiWithRuntimeDeps(&runtimeShutdownLifecycle{owner: t}, *deps)
-	return err
-}
-
-func (t *CryptoTrader) currentTimeMS() int64 {
+func (t *LiveShell) currentTimeMS() int64 {
 	if t.nowMSFn != nil {
 		return t.nowMSFn()
 	}
@@ -184,14 +201,14 @@ func (t *CryptoTrader) currentTimeMS() int64 {
 	return t.TimeMS()
 }
 
-func (t *CryptoTrader) schedulerForRun() com.Scheduler {
+func (t *LiveShell) schedulerForRun() com.Scheduler {
 	if t == nil {
 		return nil
 	}
 	return t.scheduler
 }
 
-func (t *CryptoTrader) registerShutdownJoin(call func()) {
+func (t *LiveShell) registerShutdownJoin(call func()) {
 	if t == nil || call == nil {
 		return
 	}
@@ -205,7 +222,7 @@ func (t *CryptoTrader) registerShutdownJoin(call func()) {
 	t.shutdownLock.Unlock()
 }
 
-func (t *CryptoTrader) registerShutdownStop(call func()) {
+func (t *LiveShell) registerShutdownStop(call func()) {
 	if t == nil || call == nil {
 		return
 	}
@@ -221,7 +238,7 @@ func (t *CryptoTrader) registerShutdownStop(call func()) {
 
 // stopAndJoinRegisteredResources closes every registered resource. Stops run
 // before joins so callbacks cannot admit new work while a wait is in progress.
-func (t *CryptoTrader) stopAndJoinRegisteredResources() {
+func (t *LiveShell) stopAndJoinRegisteredResources() {
 	if t == nil {
 		return
 	}
@@ -245,7 +262,7 @@ func (t *CryptoTrader) stopAndJoinRegisteredResources() {
 
 // runShutdownPhases is the sole runtime wait hook: it stops the registered
 // components, then joins them.
-func (t *CryptoTrader) runShutdownPhases() {
+func (t *LiveShell) runShutdownPhases() {
 	if t == nil {
 		return
 	}

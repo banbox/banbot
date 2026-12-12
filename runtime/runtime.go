@@ -1420,6 +1420,13 @@ func (r *Runtime) Close() {
 	}
 }
 
+// Shutdown is Close followed by Join: it returns once every owned component
+// has stopped. It is the single teardown call for composed runtimes.
+func (r *Runtime) Shutdown() {
+	r.Close()
+	r.Join()
+}
+
 // Join waits for a requested Close to finish. It is a no-op before Close starts
 // and during an unrequested synchronous stop phase. Stop-hook owner callbacks
 // must not call Join: a requested close can only finish after the callback

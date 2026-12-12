@@ -65,7 +65,7 @@ type ScriptSignal struct {
 // the enabled scripts and binds the remote-command and Telegram entry points.
 // It stops with the trader. The enabled set survives restarts; the runner
 // never fires for bars that closed before it started.
-func StartScriptSignal(trader *CryptoTrader, opts ScriptSignalOptions) (*ScriptSignal, *errs.Error) {
+func StartScriptSignal(trader *LiveShell, opts ScriptSignalOptions) (*ScriptSignal, *errs.Error) {
 	if trader == nil || opts.Registry == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "script signal requires a trader and a script registry")
 	}

@@ -95,16 +95,14 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 		InspectPaper:      inspectManagedPaper(rt.BizDeps().DataDeps()),
 	})
 	if err != nil {
-		rt.Close()
-		rt.Join()
+		rt.Shutdown()
 		session.close()
 		return nil, nil, err
 	}
 	cleanup := func() {
 		server.Stop()
 		server.Join()
-		rt.Close()
-		rt.Join()
+		rt.Shutdown()
 		session.close()
 	}
 	return server, cleanup, nil

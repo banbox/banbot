@@ -17,8 +17,8 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
-	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
@@ -171,7 +171,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 	return nil
 }
 
-func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.CryptoTraderStartupFunc) (result error) {
+func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.ShellStartupFunc) (result error) {
 	if err := rejectExecutionDump(args); err != nil {
 		return err
 	}
@@ -204,7 +204,7 @@ func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *con
 	if _, err := session.ensureVenues(snapshot, core.RunModeLive); err != nil {
 		return err
 	}
-	if profileErr := session.startProfiles(); profileErr != nil {
+	if profileErr := session.liveLauncher(TopologyEmbedded).StartProfiles(); profileErr != nil {
 		return profileErr
 	}
 	// Prepare all accounts before any strategy receives live observations.
@@ -240,152 +240,198 @@ func runTimeSeriesExecution(ctx context.Context, args *config.CmdArgs, spec *con
 	return result
 }
 
-func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, startup live.CryptoTraderStartupFunc) (result error) {
+// runTimeSeriesExecutionAccount runs one embedded time-series account owner: plan (validation), assemble
+// (adapter, bridge, runtime options), launch, run.
+func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, startup live.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
+	plan, err := s.planTimeSeriesExecution(ctx, snapshot, c, &binding)
+	if err != nil {
+		return err
+	}
+	asm, err := s.assembleTimeSeriesExecution(ctx, snapshot, c, &binding, plan)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, asm.release()) }()
+	launcher := s.liveLauncher(TopologyEmbedded)
+	handle, err := launcher.Open(ctx, LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: asm.options, Symbols: binding.Symbols, Journal: journal, Startup: startup,
+		Prepare:  func(rt *runtimepkg.Runtime) error { return asm.bringUp(ctx, rt, c, &binding, journal) },
+		BindJobs: legacyJobsBinder(&binding)})
+	if err != nil {
+		return err
+	}
+	defer handle.Shutdown()
+	account := handle.Runtime.SharedExecution()
+	installation, err := installTimeSeriesData(launcher, handle, &binding)
+	if err != nil {
+		return err
+	}
+	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
+	reports, err := account.ReportErrors()
+	if err != nil {
+		return err
+	}
+	defer journal.BeginStop()
+	return waitTimeSeriesEmbedded(ctx, handle.Runtime, account, installation, reports, c.AccountID)
+}
+
+// timeSeriesExecutionPlan is the validated account facts of an embedded time-series robot.
+type timeSeriesExecutionPlan struct {
+	venue *accountVenue
+	units []execution.BanexgInstrument
+}
+
+// planTimeSeriesExecution validates the account binding and resolves its instrument units. It creates no
+// resource apart from the funding evidence request.
+func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding) (timeSeriesExecutionPlan, error) {
+	var plan timeSeriesExecutionPlan
 	if binding.Legacy == nil || binding.Legacy.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
-		return errors.New("time-series execution: complete verified account binding required")
+		return plan, errors.New("time-series execution: complete verified account binding required")
 	}
 	if evidence, err := binding.VerifyFunding(ctx, c.Manifest.Costs.FundingPolicy); err != nil || evidence == "" {
-		return errors.Join(errors.New("time-series execution: authoritative funding evidence required"), err)
+		return plan, errors.Join(errors.New("time-series execution: authoritative funding evidence required"), err)
 	}
-	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	venue, venueErr := s.bindingVenue(snapshot.View(), binding, c.AccountID)
 	if venueErr != nil {
-		return venueErr
+		return plan, venueErr
 	}
-	units := slices.Clone(binding.AccountInstruments)
-	if len(units) == 0 {
+	plan.venue = venue
+	plan.units = slices.Clone(binding.AccountInstruments)
+	if len(plan.units) == 0 {
 		for sid, unit := range c.Execution.Instruments {
-			units = append(units, execution.BanexgInstrument{Symbol: c.Snapshot.SIDMap[sid], Instrument: unit})
+			plan.units = append(plan.units, execution.BanexgInstrument{Symbol: c.Snapshot.SIDMap[sid], Instrument: unit})
 		}
 	}
 	for symbol, instrument := range binding.Legacy.Bridge.Instruments {
 		found := false
-		for _, unit := range units {
+		for _, unit := range plan.units {
 			found = found || unit.Symbol == symbol && sameFactorInstrument(unit.Instrument, instrument)
 		}
 		if !found {
-			return fmt.Errorf("time-series execution: bridge instrument %s lacks matching account SDK units", symbol)
+			return plan, fmt.Errorf("time-series execution: bridge instrument %s lacks matching account SDK units", symbol)
 		}
 	}
 	if leverage, levErr := declaredAccountLeverage(snapshot.View(), c.AccountID); levErr != nil || leverage > 0 {
-		return errors.Join(errors.New("time-series execution: declared leverage is applied by the Hub account owner; embedded execution providers do not support it"), levErr)
+		return plan, errors.Join(errors.New("time-series execution: declared leverage is applied by the Hub account owner; embedded execution providers do not support it"), levErr)
 	}
-	adapter, err := execution.NewBanexgAdapter(ctx, venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: units, Transport: binding.Transport, Absence: binding.Absence})
+	return plan, nil
+}
+
+// timeSeriesExecutionAssembly is the wired (not yet started) account owner of an embedded robot.
+type timeSeriesExecutionAssembly struct {
+	options runtimepkg.Options
+	adapter *execution.BanexgAdapter
+	bridge  biz.SharedOrderBridgeConfig
+	units   []execution.BanexgInstrument
+	observe func(context.Context, string) (execution.VisibleQuote, error)
+	release func() error
+}
+
+// assembleTimeSeriesExecution wires the account owner of an embedded time-series robot: the venue adapter, the
+// strategy bridge, the shared execution options and the in-process Hub port the order manager trades through.
+// release closes the Hub port and the borrowed account after the runtime has shut down.
+func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, plan timeSeriesExecutionPlan) (asm *timeSeriesExecutionAssembly, err error) {
+	asm = &timeSeriesExecutionAssembly{units: plan.units, release: func() error { return nil }}
+	asm.adapter, err = execution.NewBanexgAdapter(ctx, plan.venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	bridge := *binding.Legacy.Bridge
+	asm.bridge = *binding.Legacy.Bridge
 	// One shared reuse window for the bridge and the account's pending
 	// execution: time-series consumers need a valid quote, not a fresh REST
 	// book per read (see execution.EmbeddedQuoteReuse).
-	observe := execution.ReuseRecentQuotes(adapter.Observe, execution.EmbeddedQuoteReuse)
-	bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
-		return observe(ctx, id)
+	asm.observe = execution.ReuseRecentQuotes(asm.adapter.Observe, execution.EmbeddedQuoteReuse)
+	asm.bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+		return asm.observe(ctx, id)
 	}
-	bridge.OrderPolicy = execution.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
-	bridge.DefaultLimitPrice = adapter.DefaultLimitPrice
-	if err := bridge.Validate(); err != nil {
-		return err
+	asm.bridge.OrderPolicy = execution.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
+	asm.bridge.DefaultLimitPrice = asm.adapter.DefaultLimitPrice
+	if err = asm.bridge.Validate(); err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(c.Execution.StorePath), 0755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(c.Execution.SenderLeaseDir, 0755); err != nil {
-		return err
-	}
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
-	if err != nil {
-		return err
-	}
-	for _, source := range binding.Sources {
-		if err := catalog.RegisterDataSource(source); err != nil {
-			return err
+	for _, dir := range []string{filepath.Dir(c.Execution.StorePath), c.Execution.SenderLeaseDir} {
+		if err = os.MkdirAll(dir, 0755); err != nil {
+			return nil, err
 		}
 	}
-	cfg := mixedLiveAccountConfig(snapshot.View(), c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
-	cfg.APIServer = accountDashboardConfig(snapshot.View(), c.AccountID)
+	catalog, err := bindingCatalog(binding)
+	if err != nil {
+		return nil, err
+	}
+	cfg := s.liveAccountConfig(snapshot, c.AccountID)
 	sourceOptions, err := factorSourcePlanOptions(s.runSpec.Config().Data)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
-	options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &bridge)
-	if err != nil {
-		return err
+	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
+		return nil, err
 	}
-	runtimeOptions := runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, AccountOwnerKey: &binding.Account, SharedExecution: &options, SharedMarketData: true, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
+	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
 	// The order facade is always biz.HubOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer borrow.Release()
 	embedded, err := execution.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
 	if err != nil {
-		return err
+		borrow.Release()
+		return nil, err
 	}
-	// Registered before the runtime: runs after rt.Close, once the
-	// HubOrderMgr no longer polls the port.
-	defer func() { result = errors.Join(result, embedded.Close()) }()
-	hubBridge, err := tsHubLocalBridge(snapshot, binding.Account, bridge, embedded.Port())
+	// Closed after the runtime: the HubOrderMgr no longer polls the port.
+	asm.release = func() error { err := embedded.Close(); borrow.Release(); return err }
+	hubBridge, err := tsHubLocalBridge(snapshot, binding.Account, asm.bridge, embedded.Port())
 	if err != nil {
-		return err
+		return nil, errors.Join(err, asm.release())
 	}
 	hubBridge.Refused = binding.refused
-	runtimeOptions.HubOrderBridge = hubBridge
-	rt, err := s.process.NewRuntime(runtimeOptions)
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	// Notifications (rpc_channels) for this execution-backed runtime; never fails the robot.
-	defer attachRuntimeNotifications(rt)()
-	rt.Core.LogFile = s.logArgs.Logfile
-	warnIgnoredExecutionConfig(snapshot.View())
-	// Embedded mode holds the account credentials. The execution-backed order
-	// managers do not honour AccountConfig.NoTrade, so a failed check stops the
-	// robot (fail closed) instead of silently trading a misconfigured account.
-	if checkErr := s.verifyEmbeddedAccounts(rt.BizDeps()); checkErr != nil {
-		return checkErr
-	}
-	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheChecked(symbol); err != nil {
-			return err
-		}
-	}
-	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
-	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
-		return syncErr
-	}
-	account := rt.SharedExecution()
-	var instruments []execution.Instrument
-	for _, unit := range units {
-		instruments = append(instruments, unit.Instrument)
-	}
-	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
-		return observe(ctx, id)
-	}, rt.Clock.TimeMS); err != nil {
-		return err
-	}
+	asm.options.HubOrderBridge = hubBridge
+	return asm, nil
+}
+
+// timeSeriesStrategies lists the strategy IDs the account's bridge and legacy jobs bind.
+func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, legacy *FactorLegacyLiveBinding, scope string) (map[execution.StrategyID]bool, error) {
 	strategies := map[execution.StrategyID]bool{}
-	if binding.Legacy.automatic {
+	if legacy.automatic {
 		for _, configured := range bridge.Strategies {
 			strategies[configured.ID] = true
 		}
-	} else {
-		for _, job := range binding.Legacy.Jobs {
-			if job == nil || job.Strat == nil {
-				return errors.New("time-series execution: incomplete legacy job")
-			}
-			configured, ok := bridge.Strategies[job.Strat.Name]
-			if !ok {
-				return errors.New("time-series execution: legacy job strategy is undeclared")
-			}
-			strategies[configured.ID] = true
+		return strategies, nil
+	}
+	for _, job := range legacy.Jobs {
+		if job == nil || job.Strat == nil {
+			return nil, fmt.Errorf("%s: incomplete legacy job", scope)
 		}
+		configured, ok := bridge.Strategies[job.Strat.Name]
+		if !ok {
+			return nil, fmt.Errorf("%s: legacy job strategy is undeclared", scope)
+		}
+		strategies[configured.ID] = true
+	}
+	return strategies, nil
+}
+
+// bringUp is the account bring-up of an embedded robot after the market sync: quote sources, strategy bindings,
+// capital, startup order recovery, cash recovery, reconciliation and the observed report workers.
+func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepkg.Runtime, c runner.Config, binding *FactorLiveBinding, journal *lifecycle.Journal) error {
+	account := rt.SharedExecution()
+	instruments := make([]execution.Instrument, 0, len(a.units))
+	for _, unit := range a.units {
+		instruments = append(instruments, unit.Instrument)
+	}
+	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+		return a.observe(ctx, id)
+	}, rt.Clock.TimeMS); err != nil {
+		return err
+	}
+	// The legacy jobs are bound after the bring-up (Launcher stage bind); automatic bindings declare theirs up front.
+	strategies, err := timeSeriesStrategies(&a.bridge, binding.Legacy, "time-series execution")
+	if err != nil {
+		return err
 	}
 	if err := account.ValidateAccountBindings(strategies); err != nil {
 		return err
@@ -398,79 +444,36 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
 		return err
 	}
-	if err := adapter.RecoverCash(ctx, account); err != nil {
+	if err := a.adapter.RecoverCash(ctx, account); err != nil {
 		return err
 	}
 	if err := account.ReconcileStartup("time-series-live-startup", rt.Clock.TimeMS(), journal); err != nil {
 		return err
 	}
-	if err := account.StartObservedReports(ctx, journal); err != nil {
-		return err
-	}
-	if err := bindTimeSeriesJobs(func() error {
-		if binding.Legacy.automatic {
-			return loadMixedLiveJobs(rt, &binding)
-		}
-		return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
-	}); err != nil {
-		return err
-	}
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
-	if traderErr != nil {
-		return traderErr
-	}
-	// Scripts must be installed before StartWebAPI: the MCP registry is built there.
-	if err := startScriptHost(trader); err != nil {
-		return err
-	}
-	// The dashboard reads this runtime's projected orders and archived history.
-	trader.SetDashboardLifecycle(c.AccountID, journal, nil)
-	if apiErr := trader.StartWebAPI(); apiErr != nil {
-		return apiErr
-	}
-	if startup != nil {
-		if err := startup(ctx, trader); err != nil {
-			return err
-		}
-	}
-	rt.NotifyStarted()
-	provider, providerErr := rt.NewFactorLiveProvider(func(*orm.DataSeries) {}, nil)
-	if providerErr != nil {
-		return providerErr
-	}
-	installation, err := rt.InstallTimeSeriesLive(provider)
-	if err != nil {
-		return err
-	}
-	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
-	startExecutionRobotCrons(rt, trader, provider, binding.Legacy.Subscriptions)
-	reports, err := account.ReportErrors()
-	if err != nil {
-		return err
-	}
-	// Funding is recovered by the account's private report worker (on demand
-	// after a cash mismatch and at least every few minutes, tolerating transient
-	// venue errors). A separate 5s poll here exhausted the venue's income rate
-	// limit and froze the account on the first transient failure.
-	//
-	// A failed HubOrderMgr stops the runtime; the account is frozen below.
+	return account.StartObservedReports(ctx, journal)
+}
+
+// waitTimeSeriesEmbedded ends with the context, the runtime (a failed HubOrderMgr), the account's report worker
+// or the market data subscription; a failed order manager or source freezes the account.
+//
+// Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
+// every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
+// rate limit and froze the account on the first transient failure.
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *data.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
-	defer journal.BeginStop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-runtimeDone:
-			err := hubRobotRuntimeError(rt, c.AccountID)
-			if manager, ok := biz.GetOdMgrWithState(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
-				err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
-			}
-			return err
-		case err := <-reports:
-			return err
-		case err := <-installation.Errors():
-			return errors.Join(err, account.FreezeFailure("time-series-source-error", rt.Clock.TimeMS()))
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-runtimeDone:
+		err := hubRobotRuntimeError(rt, accountID)
+		if manager, ok := biz.GetOdMgrWithState(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
+		return err
+	case err := <-reports:
+		return err
+	case err := <-installation.Errors():
+		return errors.Join(err, account.FreezeFailure("time-series-source-error", rt.Clock.TimeMS()))
 	}
 }
 

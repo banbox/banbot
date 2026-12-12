@@ -88,7 +88,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	cfg := snapshot.View()
 	sources, err := resolveSeriesSourcesWithCatalog(rt.Catalog, args.Tables)
 	if err != nil {

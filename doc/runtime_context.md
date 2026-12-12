@@ -61,11 +61,11 @@ Process 是账户发送权、共享账户和 SID registry/allocator 的 owner；
 
 live runner 当前建立了三层停机边界：
 
-1. `CryptoTrader` 通过 `Runtime.OnClose` 注册 stop hook。Runtime stop 后先禁止新的延迟 batch callback，并关闭 `LiveProvider`。
+1. `LiveShell` 通过 `Runtime.OnClose` 注册 stop hook。Runtime stop 后先禁止新的延迟 batch callback，并关闭 `LiveProvider`。
 2. `LiveProvider.Close` 先关闭 provider handler admission，再调用 socket `ClientIO.Stop`，最后等待已经接纳的 series handler。
 3. `BanConn.Stop` 禁止 socket handler admission 和重连，关闭活动连接，并等待已经接纳的 listener、fallback 和 bad-message handler。provider handler 内再启动的 nested callback 因此也在 join 范围内。
 
-`CryptoTrader` 的运行入口返回前还会等待已接纳的延迟 batch callback。entry 的顺序是 `t.Run()` 返回后才执行 deferred `rt.Close()`，因此正常 runner 路径会先 stop/join provider、socket 和 trader callback，再 reset Runtime-owned state。该保证依赖当前 runner wiring；`Runtime.Close` 本身并未拥有所有 live goroutine，不能单独证明任意嵌入调用都已 join。
+`LiveShell` 的运行入口返回前还会等待已接纳的延迟 batch callback。entry 的顺序是 `t.Run()` 返回后才执行 deferred `rt.Close()`，因此正常 runner 路径会先 stop/join provider、socket 和 trader callback，再 reset Runtime-owned state。该保证依赖当前 runner wiring；`Runtime.Close` 本身并未拥有所有 live goroutine，不能单独证明任意嵌入调用都已 join。
 
 ## 5. 交易所语义与热路径
 

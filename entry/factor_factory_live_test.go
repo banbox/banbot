@@ -72,7 +72,7 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), verifyAccounts: skipAccountVerify}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	defer session.close()
 	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	if err := session.runFactorsLive(ctx, snapshot, []runner.Config{c}, binding, io.Discard); !errors.Is(err, want) {

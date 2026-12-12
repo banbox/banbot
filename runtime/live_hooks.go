@@ -16,7 +16,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// Responsibilities that live.CryptoTrader performs around the shared
+// Responsibilities that live.LiveShell performs around the shared
 // biz.Trader and that the execution-backed live path performs here instead:
 // batch firing (live/crypto_trader.go handleWarmupSeries/handleLiveSeries/
 // delayExecBatch), strategy shutdown hooks (exitCleanUpWithRuntime), strategy
@@ -133,7 +133,7 @@ func (r *Runtime) runStrategyShutdown() {
 
 // ------------------------------------------------------------ batch firing
 
-// batchFeed mirrors CryptoTrader.feedDataSeries before Trader.FeedDataSeries:
+// batchFeed mirrors LiveShell.feedDataSeries before Trader.FeedDataSeries:
 // warmup rows fire pending batches of finished bars synchronously, live rows
 // arm the delay timer that collects every symbol of the same bar.
 func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {

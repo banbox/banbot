@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// skipAccountVerify is the session.verifyAccounts substitute of tests whose
+// skipAccountVerify is the LaunchHooks.Verify substitute of tests whose
 // exchange fakes have no account-access endpoint; they exercise ledger and
 // quote wiring, not the account check, which is covered by this file and by the
 // live package tests.
@@ -29,7 +29,7 @@ func (deniedAccessExchange) FetchAccountAccess(map[string]interface{}) (*banexg.
 
 func TestProductionVerifierFailsClosedAndIsLiveVerifier(t *testing.T) {
 	cfg := &config.AccountConfig{}
-	err := (&explicitEntrySession{}).verifyEmbeddedAccounts(biz.RuntimeDeps{
+	err := (&Launcher{}).verify(biz.RuntimeDeps{
 		Core:     &core.State{EnvReal: true},
 		Markets:  fakeAccountMarkets(deniedAccessExchange{}, "", "acc"),
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},

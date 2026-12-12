@@ -85,7 +85,7 @@ func runFinDown(ctx context.Context, args *config.CmdArgs, statements, since str
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
 		Core: rt.Core, Clock: rt.Clock, Config: snapshot.View(), DataDir: snapshot.DataDir,
 		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets,

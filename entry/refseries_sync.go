@@ -112,7 +112,7 @@ func runRefSync(ctx context.Context, args *config.CmdArgs, flags *refSyncFlags, 
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	if ctx == nil {
 		ctx = rt.Context()
 	}

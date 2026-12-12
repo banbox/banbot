@@ -26,9 +26,9 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 ```
 研究层     lab/afml lab/chan（研究工具箱，L8；生产包禁止 import，archtest 强制）
-入口层     main → entry（Cobra 命令、Hub、回测/实盘/因子装配）   web（dev/live/base/inspect/mcp/agent/ui）
+入口层     main → entry（Cobra 命令、Hub、RunPlan/Launcher 启动、回测/实盘/因子装配；仪表盘 Web 服务由 entry 启动）   web（dev/live/base/inspect/mcp/agent/ui）
 运行态层   runtime.Process → runtime.Runtime（任务专属状态）      config（UnifiedConfig→RunSpec→Snapshot）
-交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳） opt（回测/优化）
+交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳 LiveShell，不依赖 web） opt（回测/优化）
 因子层     factor（DAG、Session、portfolio、policy） factor/stat factor/expr factor/runner factor/backtest factor/research
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层）
@@ -73,7 +73,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 ## 4. 核心数据流
 
-1. `entry` 解析命令与配置，生成唯一 RunSpec，按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）。
+1. `entry` 解析命令与配置，生成唯一 RunSpec，由 `NewRunPlan` 得到纯数据运行计划（Profile/Route/Topology/Services，合法性规则在 `config/run_plan.go`，与 Web 预检共用），按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）；实盘机器人经 `Launcher` 的固定阶段启动（见 [08](08_entry_opt_web_rpc.md)「启动架构」）。
 2. 按 `run_policy.engine` 分派：时序 → `goods` 选品 + `strat` 生成 Job；因子 → `factor/runner` 构建定义、Universe、决策计划。
 3. `data` 把行情或第三方数据统一转成 `orm.DataSeries`（回测由 `HistProvider`+feeder 回放，实盘由 `LiveProvider`+`LiveSpider`）。bar 的对齐与闭合时刻由品种的交易日历（`orm.Instrument.Calendar()`，[09](09_calendar.md)）给出，K 线按品种族存入 `bar_{family}_{tf}`，读取时按市场 `adjust` 复权。
 4. 时序：`biz.Trader` 分发到 Job，策略产生 `EnterReq/ExitReq`（只入队不下单），经回调交给订单管理器。因子：快照冻结当轮可见数据 → Session 计算 → 组合/policy 生成目标。

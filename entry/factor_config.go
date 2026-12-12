@@ -110,274 +110,9 @@ func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.M
 		if policy.Engine != config.EngineFactor {
 			continue
 		}
-		c := runner.Config{Mode: mode, MaxRecords: defaultFactorMaxRecords, MaxPending: 64, LatencyMS: 1, ExpiryMS: 60000, InitialNAV: 10000, Definition: policy.Name, Factor: research.DefaultMomentumVolConfig()}
-		if c.Definition == "MomentumVol" {
-			c.Definition = "momentum-vol"
-		}
-		c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}}
-		if u.Root.BaseCurrency != "" {
-			c.Manifest.Currency = u.Root.BaseCurrency
-		}
-		if nav := u.Root.WalletAmounts[c.Manifest.Currency]; nav > 0 {
-			c.InitialNAV = nav
-		}
-		timeframe := "1h"
-		frames := policy.RunTimeframes
-		if len(frames) == 0 {
-			frames = u.Root.RunTimeframes
-		}
-		if len(frames) > 1 {
-			return nil, fmt.Errorf("factor %s: one decision timeframe is required", policy.Name)
-		}
-		if len(frames) == 1 {
-			timeframe = frames[0]
-		}
-		seconds, err := utils.TFToSecSafe(timeframe)
-		if err != nil || seconds <= 0 {
-			return nil, fmt.Errorf("factor %s: invalid decision timeframe", policy.Name)
-		}
-		c.DecisionInterval, c.Factor.TimeFrame = int64(seconds)*1000, timeframe
-		c.Manifest.Labels = []research.LabelSpec{{Name: timeframe, Kind: research.ExecutableReturn, Horizon: c.DecisionInterval, PeriodsPerYear: wallClockPeriodsPerYear(c.DecisionInterval)}}
-		c.StrategyID, c.AccountID = policy.ID, policyAccount(u, policy)
-		if c.StrategyID == "" {
-			c.StrategyID = policy.Name
-		}
-		if c.AccountID == "" {
-			c.AccountID = "default"
-		}
-		for key, value := range policy.Params {
-			switch key {
-			case "window":
-				if value != float64(int(value)) {
-					return nil, fmt.Errorf("factor window must be an integer")
-				}
-				c.Factor.Window = int(value)
-			case "k":
-				if value != float64(int(value)) {
-					return nil, fmt.Errorf("factor k must be an integer")
-				}
-				c.Manifest.Portfolio.K = int(value)
-			case "swapPerBars", "holdBars":
-				return nil, fmt.Errorf("factor %s: %s has ambiguous semantics; use portfolio.rebalance or holding/transition", policy.Name, key)
-			default:
-			}
-		}
-		fields := make(map[string]any)
-		for key, value := range policy.Factor {
-			switch key {
-			case "archive", "portfolio", "decision", "research", "universe", "rolling_universe":
-			default:
-				fields[key] = value
-			}
-		}
-		if err := decodeFactorFields(fields, &c); err != nil {
-			return nil, fmt.Errorf("factor %s: %w", policy.Name, err)
-		}
-		if policy.Factor["universe"] != nil && policy.Factor["rolling_universe"] != nil {
-			return nil, fmt.Errorf("factor %s: universe and rolling_universe cannot both be set", policy.Name)
-		}
-		for _, uKey := range []string{"universe", "rolling_universe"} {
-			if rawUniv, ok := policy.Factor[uKey].(map[string]any); ok {
-				var rc factor.RollingUniverseConfig
-				if err := decodeFactorFields(rawUniv, &rc); err != nil {
-					return nil, fmt.Errorf("factor %s %s: %w", policy.Name, uKey, err)
-				}
-				c.RollingUniverse = &rc
-			}
-		}
-		if portfolio, ok := policy.Factor["portfolio"].(map[string]any); ok {
-			if portfolio["universe"] != nil && portfolio["rolling_universe"] != nil {
-				return nil, fmt.Errorf("factor %s: portfolio.universe and portfolio.rolling_universe cannot both be set", policy.Name)
-			}
-			portfolioCopy := make(map[string]any, len(portfolio))
-			for k, v := range portfolio {
-				if k == "rolling_universe" {
-					portfolioCopy["universe"] = v
-				} else {
-					portfolioCopy[k] = v
-				}
-			}
-			if err := decodeFactorFields(portfolioCopy, &c.Manifest.Portfolio); err != nil {
-				return nil, err
-			}
-			if err := c.Manifest.Portfolio.ValidatePolicy(); err != nil {
-				return nil, err
-			}
-		}
-		if decision, ok := policy.Factor["decision"].(map[string]any); ok {
-			if enabled, _ := decision["source_event_decisions"].(bool); enabled {
-				source, _ := decision["source"].(string)
-				clockFrame, _ := decision["timeframe"].(string)
-				if source == "" || clockFrame == "" {
-					return nil, fmt.Errorf("factor %s: source-event decisions require explicit decision.source and decision.timeframe", policy.Name)
-				}
-				c.Factor.Source, c.Factor.TimeFrame = source, clockFrame
-			} else if decision["source"] != nil || decision["timeframe"] != nil {
-				return nil, fmt.Errorf("factor %s: decision.source/timeframe require source_event_decisions", policy.Name)
-			}
-			for key, value := range decision {
-				if key == "source" || key == "timeframe" {
-					continue
-				}
-				mapped := map[string]string{"interval_ms": "DecisionInterval", "delay_ms": "DecisionDelayMS", "latency_ms": "LatencyMS", "expiry_ms": "ExpiryMS", "max_pending": "MaxPending", "source_event_decisions": "SourceEventDecisions"}[key]
-				if mapped == "" {
-					return nil, fmt.Errorf("unknown factor decision key %s", key)
-				}
-				fields = map[string]any{mapped: value}
-				if err := decodeFactorFields(fields, &c); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if researchFields, ok := policy.Factor["research"].(map[string]any); ok {
-			for key, value := range researchFields {
-				switch key {
-				case "labels":
-					if err := decodeFactorFields(map[string]any{"Labels": value}, &c.Manifest); err != nil {
-						return nil, err
-					}
-				case "label_wait_ms":
-					if err := decodeFactorFields(map[string]any{"LabelWaitMS": value}, &c); err != nil {
-						return nil, err
-					}
-				case "panel":
-					mode, isString := value.(string)
-					if !isString {
-						return nil, fmt.Errorf("factor research.panel must be the string all or none, got %v", value)
-					}
-					switch strings.ToLower(strings.TrimSpace(mode)) {
-					case "", "all":
-						c.Panel = ""
-					case "none":
-						c.Panel = "none"
-					default:
-						return nil, fmt.Errorf("factor research.panel must be all or none, got %v", value)
-					}
-				default:
-					return nil, fmt.Errorf("unknown factor research key %s", key)
-				}
-			}
-		}
-		if path, ok := policy.Factor["archive"].(string); ok && path != "" {
-			c.Chunks = []runner.Chunk{{Path: path}}
-		}
-		c.Mode = mode
-		if c.Expressions != nil {
-			// policy.name identifies a strategy; only factor.definition selects a Go builder.
-			explicitDefinition := false
-			for key := range policy.Factor {
-				explicitDefinition = explicitDefinition || strings.EqualFold(key, "definition")
-			}
-			if !explicitDefinition {
-				c.Definition = ""
-			}
-			if c.Expressions.TimeFrame == "" {
-				c.Expressions.TimeFrame = timeframe
-			}
-			if c.Expressions.TimeFrame != timeframe {
-				return nil, fmt.Errorf("run_policy[%d].factor.expressions.timeframe must match run_timeframes", index)
-			}
-			if _, _, err := runner.CompileDefinition(c); err != nil {
-				return nil, fmt.Errorf("run_policy[%d].factor: %w", index, err)
-			}
-		}
-		if c.Manifest.Parameters == nil {
-			c.Manifest.Parameters = make(map[string]float64)
-		}
-		for key, value := range policy.Params {
-			c.Manifest.Parameters[key] = value
-		}
-		if policy.ID != "" {
-			c.StrategyID = policy.ID
-		}
-		if policy.Account != "" {
-			c.AccountID = policy.Account
-		}
-		identity := c.AccountID + "/" + c.StrategyID
-		if identities[identity] {
-			return nil, fmt.Errorf("factor %s: repeated definitions require distinct id values", policy.Name)
-		}
-		identities[identity] = true
-		if policy.CapitalWeight != nil {
-			c.AccountInitialNAV = c.InitialNAV
-			c.InitialNAV *= policyCapitalWeight(u, policy, c.AccountID)
-		}
-		for chunkIndex := range c.Chunks {
-			field := fmt.Sprintf("run_policy[%d].chunks[%d].path", index, chunkIndex)
-			if _, ok := policy.Factor["archive"]; ok {
-				field = fmt.Sprintf("run_policy[%d].archive", index)
-			}
-			if !filepath.IsAbs(c.Chunks[chunkIndex].Path) {
-				path, err := spec.ResolvePath(field)
-				if err != nil {
-					return nil, err
-				}
-				c.Chunks[chunkIndex].Path = path
-			}
-		}
-		if err := applyAccountExecutionConfig(spec, c.AccountID, &c.Execution); err != nil {
+		c, err := buildOneFactorConfig(spec, u, mode, inspectArchive, index, policy, identities)
+		if err != nil {
 			return nil, err
-		}
-		if funding, ok := accountExecutionFields(u, c.AccountID)["funding_policy"].(string); ok {
-			c.Manifest.Costs.FundingPolicy = funding
-		}
-		if maxRecords, ok := u.Data["max_records"]; ok {
-			if err := decodeFactorFields(map[string]any{"MaxRecords": maxRecords}, &c); err != nil {
-				return nil, err
-			}
-		}
-		if archive, ok := u.Data["archive"].(string); ok && len(c.Chunks) == 0 {
-			path, err := spec.ResolvePath("data.archive")
-			if err != nil {
-				return nil, err
-			}
-			c.Chunks = []runner.Chunk{{Path: path}}
-			_ = archive
-		}
-		for key := range u.Data {
-			if len(c.Chunks) > 0 && key != "max_records" && key != "archive" && key != "pit_policy" {
-				return nil, fmt.Errorf("data.%s: archive driver cannot apply a storage subscription override", key)
-			}
-		}
-		if pit, ok := u.Data["pit_policy"].(string); ok && len(c.Chunks) > 0 && pit != "available-at" && pit != "strict" {
-			return nil, fmt.Errorf("data.pit_policy: unsupported archive visibility policy %q", pit)
-		}
-		explicitFundingSource := false
-		for key := range policy.Factor {
-			if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "fundingsource") {
-				explicitFundingSource = true
-				break
-			}
-		}
-		if mode != runner.Trade && len(c.Chunks) == 0 && (c.Manifest.Costs.FundingPolicy == "required-stream" || c.Manifest.Costs.FundingPolicy == "storage") && c.FundingSource == "" && !explicitFundingSource {
-			c.FundingSource = orm.SeriesSourceFundingRate
-		}
-		if mode != runner.Trade && len(c.Chunks) > 0 && inspectArchive {
-			if err := deriveArchiveIdentity(&c); err != nil {
-				return nil, err
-			}
-		} else if mode != runner.Trade && len(c.Chunks) == 0 {
-			if err := preflightFactorStorageConfig(spec, &c); err != nil {
-				return nil, err
-			}
-		}
-		if mode == runner.Trade {
-			// Live drafts have a different label/capital contract. Reuse live
-			// rejection of replay-only capabilities before the legacy assembly.
-			replayOnly := c.SourceEventDecisions || c.OptionExpirySource != "" || c.TerminalSettlementSource != "" || c.Execution.PaperFillModel != ""
-			for _, instrument := range c.Execution.Instruments {
-				replayOnly = replayOnly || instrument.IsOption() || instrument.Option != nil || instrument.IsSpot()
-			}
-			if replayOnly {
-				if err := runner.ValidateLiveConfig(c); err != nil {
-					return nil, fmt.Errorf("factor %s: %w", policy.Name, err)
-				}
-			}
-			if _, _, err := runner.CompileDefinition(c); err != nil {
-				return nil, err
-			}
-		} else if err := runner.ValidateStaticConfig(c); err != nil {
-			return nil, fmt.Errorf("factor %s: %w", policy.Name, err)
 		}
 		result = append(result, c)
 	}
@@ -385,6 +120,375 @@ func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.M
 		return nil, errors.New("factor: run_policy contains no factor strategy")
 	}
 	return result, nil
+}
+
+// buildOneFactorConfig runs the plan -> assemble stages for one factor policy.
+func buildOneFactorConfig(spec *config.RunSpec, u *config.UnifiedConfig, mode runner.Mode, inspectArchive bool, index int, policy *config.PolicyV2, identities map[string]bool) (runner.Config, error) {
+	var zero runner.Config
+	c := newFactorBaseConfig(u, policy, mode)
+	timeframe, err := applyFactorTimeframe(u, policy, &c)
+	if err != nil {
+		return zero, err
+	}
+	if err := applyFactorPolicySettings(policy, &c); err != nil {
+		return zero, err
+	}
+	if path, ok := policy.Factor["archive"].(string); ok && path != "" {
+		c.Chunks = []runner.Chunk{{Path: path}}
+	}
+	c.Mode = mode
+	if err := applyFactorExpressions(index, policy, timeframe, &c); err != nil {
+		return zero, err
+	}
+	if err := applyFactorIdentity(u, policy, identities, &c); err != nil {
+		return zero, err
+	}
+	if err := applyFactorDataAndExecution(spec, u, index, policy, &c); err != nil {
+		return zero, err
+	}
+	if err := inspectFactorStorage(spec, mode, inspectArchive, policy, &c); err != nil {
+		return zero, err
+	}
+	if err := validateFactorConfig(mode, policy, &c); err != nil {
+		return zero, err
+	}
+	return c, nil
+}
+
+// newFactorBaseConfig builds the default runner config of a policy before any override applies.
+func newFactorBaseConfig(u *config.UnifiedConfig, policy *config.PolicyV2, mode runner.Mode) runner.Config {
+	c := runner.Config{Mode: mode, MaxRecords: defaultFactorMaxRecords, MaxPending: 64, LatencyMS: 1, ExpiryMS: 60000, InitialNAV: 10000, Definition: policy.Name, Factor: research.DefaultMomentumVolConfig()}
+	if c.Definition == "MomentumVol" {
+		c.Definition = "momentum-vol"
+	}
+	c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}}
+	if u.Root.BaseCurrency != "" {
+		c.Manifest.Currency = u.Root.BaseCurrency
+	}
+	if nav := u.Root.WalletAmounts[c.Manifest.Currency]; nav > 0 {
+		c.InitialNAV = nav
+	}
+	return c
+}
+
+// applyFactorTimeframe derives the decision timeframe, default label and strategy/account ids.
+func applyFactorTimeframe(u *config.UnifiedConfig, policy *config.PolicyV2, c *runner.Config) (string, error) {
+	timeframe := "1h"
+	frames := policy.RunTimeframes
+	if len(frames) == 0 {
+		frames = u.Root.RunTimeframes
+	}
+	if len(frames) > 1 {
+		return "", fmt.Errorf("factor %s: one decision timeframe is required", policy.Name)
+	}
+	if len(frames) == 1 {
+		timeframe = frames[0]
+	}
+	seconds, err := utils.TFToSecSafe(timeframe)
+	if err != nil || seconds <= 0 {
+		return "", fmt.Errorf("factor %s: invalid decision timeframe", policy.Name)
+	}
+	c.DecisionInterval, c.Factor.TimeFrame = int64(seconds)*1000, timeframe
+	c.Manifest.Labels = []research.LabelSpec{{Name: timeframe, Kind: research.ExecutableReturn, Horizon: c.DecisionInterval, PeriodsPerYear: wallClockPeriodsPerYear(c.DecisionInterval)}}
+	c.StrategyID, c.AccountID = policy.ID, policyAccount(u, policy)
+	if c.StrategyID == "" {
+		c.StrategyID = policy.Name
+	}
+	if c.AccountID == "" {
+		c.AccountID = "default"
+	}
+	return timeframe, nil
+}
+
+// applyFactorPolicySettings applies params, factor fields, universe, portfolio, decision and research sections in order.
+func applyFactorPolicySettings(policy *config.PolicyV2, c *runner.Config) error {
+	if err := applyFactorParams(policy, c); err != nil {
+		return err
+	}
+	fields := make(map[string]any)
+	for key, value := range policy.Factor {
+		switch key {
+		case "archive", "portfolio", "decision", "research", "universe", "rolling_universe":
+		default:
+			fields[key] = value
+		}
+	}
+	if err := decodeFactorFields(fields, c); err != nil {
+		return fmt.Errorf("factor %s: %w", policy.Name, err)
+	}
+	if err := applyFactorUniverse(policy, c); err != nil {
+		return err
+	}
+	if err := applyFactorPortfolio(policy, c); err != nil {
+		return err
+	}
+	if err := applyFactorDecision(policy, c); err != nil {
+		return err
+	}
+	return applyFactorResearch(policy, c)
+}
+
+func applyFactorParams(policy *config.PolicyV2, c *runner.Config) error {
+	for key, value := range policy.Params {
+		switch key {
+		case "window":
+			if value != float64(int(value)) {
+				return fmt.Errorf("factor window must be an integer")
+			}
+			c.Factor.Window = int(value)
+		case "k":
+			if value != float64(int(value)) {
+				return fmt.Errorf("factor k must be an integer")
+			}
+			c.Manifest.Portfolio.K = int(value)
+		case "swapPerBars", "holdBars":
+			return fmt.Errorf("factor %s: %s has ambiguous semantics; use portfolio.rebalance or holding/transition", policy.Name, key)
+		default:
+		}
+	}
+	return nil
+}
+
+func applyFactorUniverse(policy *config.PolicyV2, c *runner.Config) error {
+	if policy.Factor["universe"] != nil && policy.Factor["rolling_universe"] != nil {
+		return fmt.Errorf("factor %s: universe and rolling_universe cannot both be set", policy.Name)
+	}
+	for _, uKey := range []string{"universe", "rolling_universe"} {
+		if rawUniv, ok := policy.Factor[uKey].(map[string]any); ok {
+			var rc factor.RollingUniverseConfig
+			if err := decodeFactorFields(rawUniv, &rc); err != nil {
+				return fmt.Errorf("factor %s %s: %w", policy.Name, uKey, err)
+			}
+			c.RollingUniverse = &rc
+		}
+	}
+	return nil
+}
+
+func applyFactorPortfolio(policy *config.PolicyV2, c *runner.Config) error {
+	portfolio, ok := policy.Factor["portfolio"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	if portfolio["universe"] != nil && portfolio["rolling_universe"] != nil {
+		return fmt.Errorf("factor %s: portfolio.universe and portfolio.rolling_universe cannot both be set", policy.Name)
+	}
+	portfolioCopy := make(map[string]any, len(portfolio))
+	for k, v := range portfolio {
+		if k == "rolling_universe" {
+			portfolioCopy["universe"] = v
+		} else {
+			portfolioCopy[k] = v
+		}
+	}
+	if err := decodeFactorFields(portfolioCopy, &c.Manifest.Portfolio); err != nil {
+		return err
+	}
+	return c.Manifest.Portfolio.ValidatePolicy()
+}
+
+func applyFactorDecision(policy *config.PolicyV2, c *runner.Config) error {
+	decision, ok := policy.Factor["decision"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	if enabled, _ := decision["source_event_decisions"].(bool); enabled {
+		source, _ := decision["source"].(string)
+		clockFrame, _ := decision["timeframe"].(string)
+		if source == "" || clockFrame == "" {
+			return fmt.Errorf("factor %s: source-event decisions require explicit decision.source and decision.timeframe", policy.Name)
+		}
+		c.Factor.Source, c.Factor.TimeFrame = source, clockFrame
+	} else if decision["source"] != nil || decision["timeframe"] != nil {
+		return fmt.Errorf("factor %s: decision.source/timeframe require source_event_decisions", policy.Name)
+	}
+	for key, value := range decision {
+		if key == "source" || key == "timeframe" {
+			continue
+		}
+		mapped := map[string]string{"interval_ms": "DecisionInterval", "delay_ms": "DecisionDelayMS", "latency_ms": "LatencyMS", "expiry_ms": "ExpiryMS", "max_pending": "MaxPending", "source_event_decisions": "SourceEventDecisions"}[key]
+		if mapped == "" {
+			return fmt.Errorf("unknown factor decision key %s", key)
+		}
+		if err := decodeFactorFields(map[string]any{mapped: value}, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyFactorResearch(policy *config.PolicyV2, c *runner.Config) error {
+	researchFields, ok := policy.Factor["research"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	for key, value := range researchFields {
+		switch key {
+		case "labels":
+			if err := decodeFactorFields(map[string]any{"Labels": value}, &c.Manifest); err != nil {
+				return err
+			}
+		case "label_wait_ms":
+			if err := decodeFactorFields(map[string]any{"LabelWaitMS": value}, c); err != nil {
+				return err
+			}
+		case "panel":
+			mode, isString := value.(string)
+			if !isString {
+				return fmt.Errorf("factor research.panel must be the string all or none, got %v", value)
+			}
+			switch strings.ToLower(strings.TrimSpace(mode)) {
+			case "", "all":
+				c.Panel = ""
+			case "none":
+				c.Panel = "none"
+			default:
+				return fmt.Errorf("factor research.panel must be all or none, got %v", value)
+			}
+		default:
+			return fmt.Errorf("unknown factor research key %s", key)
+		}
+	}
+	return nil
+}
+
+// applyFactorExpressions reconciles inline expressions with the decision timeframe and compiles them.
+func applyFactorExpressions(index int, policy *config.PolicyV2, timeframe string, c *runner.Config) error {
+	if c.Expressions == nil {
+		return nil
+	}
+	// policy.name identifies a strategy; only factor.definition selects a Go builder.
+	explicitDefinition := false
+	for key := range policy.Factor {
+		explicitDefinition = explicitDefinition || strings.EqualFold(key, "definition")
+	}
+	if !explicitDefinition {
+		c.Definition = ""
+	}
+	if c.Expressions.TimeFrame == "" {
+		c.Expressions.TimeFrame = timeframe
+	}
+	if c.Expressions.TimeFrame != timeframe {
+		return fmt.Errorf("run_policy[%d].factor.expressions.timeframe must match run_timeframes", index)
+	}
+	if _, _, err := runner.CompileDefinition(*c); err != nil {
+		return fmt.Errorf("run_policy[%d].factor: %w", index, err)
+	}
+	return nil
+}
+
+// applyFactorIdentity finalises parameters, ids, capital weight and checks the account/strategy identity is unique.
+func applyFactorIdentity(u *config.UnifiedConfig, policy *config.PolicyV2, identities map[string]bool, c *runner.Config) error {
+	if c.Manifest.Parameters == nil {
+		c.Manifest.Parameters = make(map[string]float64)
+	}
+	for key, value := range policy.Params {
+		c.Manifest.Parameters[key] = value
+	}
+	if policy.ID != "" {
+		c.StrategyID = policy.ID
+	}
+	if policy.Account != "" {
+		c.AccountID = policy.Account
+	}
+	identity := c.AccountID + "/" + c.StrategyID
+	if identities[identity] {
+		return fmt.Errorf("factor %s: repeated definitions require distinct id values", policy.Name)
+	}
+	identities[identity] = true
+	if policy.CapitalWeight != nil {
+		c.AccountInitialNAV = c.InitialNAV
+		c.InitialNAV *= policyCapitalWeight(u, policy, c.AccountID)
+	}
+	return nil
+}
+
+// applyFactorDataAndExecution resolves archive paths and applies account execution and data section overrides.
+func applyFactorDataAndExecution(spec *config.RunSpec, u *config.UnifiedConfig, index int, policy *config.PolicyV2, c *runner.Config) error {
+	for chunkIndex := range c.Chunks {
+		field := fmt.Sprintf("run_policy[%d].chunks[%d].path", index, chunkIndex)
+		if _, ok := policy.Factor["archive"]; ok {
+			field = fmt.Sprintf("run_policy[%d].archive", index)
+		}
+		if !filepath.IsAbs(c.Chunks[chunkIndex].Path) {
+			path, err := spec.ResolvePath(field)
+			if err != nil {
+				return err
+			}
+			c.Chunks[chunkIndex].Path = path
+		}
+	}
+	if err := applyAccountExecutionConfig(spec, c.AccountID, &c.Execution); err != nil {
+		return err
+	}
+	if funding, ok := accountExecutionFields(u, c.AccountID)["funding_policy"].(string); ok {
+		c.Manifest.Costs.FundingPolicy = funding
+	}
+	if maxRecords, ok := u.Data["max_records"]; ok {
+		if err := decodeFactorFields(map[string]any{"MaxRecords": maxRecords}, c); err != nil {
+			return err
+		}
+	}
+	if archive, ok := u.Data["archive"].(string); ok && len(c.Chunks) == 0 {
+		path, err := spec.ResolvePath("data.archive")
+		if err != nil {
+			return err
+		}
+		c.Chunks = []runner.Chunk{{Path: path}}
+		_ = archive
+	}
+	for key := range u.Data {
+		if len(c.Chunks) > 0 && key != "max_records" && key != "archive" && key != "pit_policy" {
+			return fmt.Errorf("data.%s: archive driver cannot apply a storage subscription override", key)
+		}
+	}
+	if pit, ok := u.Data["pit_policy"].(string); ok && len(c.Chunks) > 0 && pit != "available-at" && pit != "strict" {
+		return fmt.Errorf("data.pit_policy: unsupported archive visibility policy %q", pit)
+	}
+	return nil
+}
+
+// inspectFactorStorage picks the funding source and inspects the archive or storage subscription.
+func inspectFactorStorage(spec *config.RunSpec, mode runner.Mode, inspectArchive bool, policy *config.PolicyV2, c *runner.Config) error {
+	explicitFundingSource := false
+	for key := range policy.Factor {
+		if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "fundingsource") {
+			explicitFundingSource = true
+			break
+		}
+	}
+	if mode != runner.Trade && len(c.Chunks) == 0 && (c.Manifest.Costs.FundingPolicy == "required-stream" || c.Manifest.Costs.FundingPolicy == "storage") && c.FundingSource == "" && !explicitFundingSource {
+		c.FundingSource = orm.SeriesSourceFundingRate
+	}
+	if mode != runner.Trade && len(c.Chunks) > 0 && inspectArchive {
+		return deriveArchiveIdentity(c)
+	} else if mode != runner.Trade && len(c.Chunks) == 0 {
+		return preflightFactorStorageConfig(spec, c)
+	}
+	return nil
+}
+
+// validateFactorConfig applies the live or static runner validation to the assembled config.
+func validateFactorConfig(mode runner.Mode, policy *config.PolicyV2, c *runner.Config) error {
+	if mode != runner.Trade {
+		if err := runner.ValidateStaticConfig(*c); err != nil {
+			return fmt.Errorf("factor %s: %w", policy.Name, err)
+		}
+		return nil
+	}
+	// Live drafts have a different label/capital contract. Reuse live
+	// rejection of replay-only capabilities before the legacy assembly.
+	replayOnly := c.SourceEventDecisions || c.OptionExpirySource != "" || c.TerminalSettlementSource != "" || c.Execution.PaperFillModel != ""
+	for _, instrument := range c.Execution.Instruments {
+		replayOnly = replayOnly || instrument.IsOption() || instrument.Option != nil || instrument.IsSpot()
+	}
+	if replayOnly {
+		if err := runner.ValidateLiveConfig(*c); err != nil {
+			return fmt.Errorf("factor %s: %w", policy.Name, err)
+		}
+	}
+	_, _, err := runner.CompileDefinition(*c)
+	return err
 }
 
 func policyAccount(u *config.UnifiedConfig, policy *config.PolicyV2) string {
@@ -607,8 +711,7 @@ func runFactorConfigs(ctx context.Context, configs []runner.Config, factory Fact
 		return nil, err
 	}
 	defer func() {
-		task.Close()
-		task.Join()
+		task.Shutdown()
 		process.Close()
 		resultErr = errors.Join(resultErr, process.CloseError())
 	}()
