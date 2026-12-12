@@ -69,7 +69,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})

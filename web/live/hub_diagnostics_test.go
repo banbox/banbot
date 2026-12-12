@@ -22,14 +22,18 @@ func TestHubDiagnosticsAccountAccess(t *testing.T) {
 		name, account, token, query string
 		status                      int
 	}{
-		{"unauthenticated", "acc", "", "?diagnostics=1", http.StatusUnauthorized},
-		{"outside JWT roles", "private", token, "?diagnostics=1", http.StatusForbidden},
-		{"outside robot scope", "other", token, "?diagnostics=1", http.StatusForbidden},
-		{"authorized", "acc", token, "?diagnostics=1&account=other&path=private-owner-socket", http.StatusOK},
+		{"unauthenticated", "acc", "", "?x=1", http.StatusUnauthorized},
+		{"outside JWT roles", "private", token, "?x=1", http.StatusForbidden},
+		{"outside robot scope", "other", token, "?x=1", http.StatusForbidden},
+		{"authorized", "acc", token, "?account=other&path=private-owner-socket", http.StatusOK},
 		{"status contract unchanged", "acc", token, "", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/bot/exec_status"+tc.query, nil)
+			path := "/api/bot/exec_status"
+			if tc.query != "" {
+				path = "/api/bot/hub_diagnostics"
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.Header.Set("X-Account", tc.account)
 			if tc.token != "" {
 				req.Header.Set("X-Authorization", "Bearer "+tc.token)
@@ -117,8 +121,8 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 				c.Locals("accounts", map[string]string{"acc": "read", "other": "read"})
 				return c.Next()
 			})
-			h.regStatusAPI(api)
-			req := httptest.NewRequest(http.MethodGet, "/api/bot/exec_status?diagnostics=1", nil)
+			h.mountDashboardOps(api)
+			req := httptest.NewRequest(http.MethodGet, "/api/bot/hub_diagnostics", nil)
 			req.Header.Set("X-Account", tc.account)
 			res := wp12Request(t, app, req)
 			defer res.Body.Close()

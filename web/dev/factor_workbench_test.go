@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/op"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func TestFactorWorkbenchDraftRoundTrip(t *testing.T) {
 
 func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 	app := fiber.New()
-	app.Post("/validate", validateWorkbenchExpression)
+	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorAuthOps()[0])
 	spec := "schema_version: 1\ntimeframe: 1h\nbindings: {close: {source: kline, timeframe: 1h}}\n"
 	for _, tc := range []struct {
 		raw    string
@@ -76,7 +77,7 @@ func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 		{spec + "outputs: {score: bad_function(close.close)}", 400, "outputs.score"},
 		{spec + "outputs: {score: close.close}\n---\nextra: ignored", 400, "one YAML document"},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/validate", strings.NewReader(fmt.Sprintf(`{"spec":%q}`, tc.raw)))
+		req := httptest.NewRequest(http.MethodPost, "/factor_validate", strings.NewReader(fmt.Sprintf(`{"spec":%q}`, tc.raw)))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := app.Test(req)
 		if err != nil {
@@ -169,7 +170,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	request(http.MethodPost, "/factor_research", "", true, 403)
 	server.factorResearch.enabled = true
 	request(http.MethodPost, "/factor_research", "http://different-origin", true, 403)
-	request(http.MethodGet, "/factor_research/id?id=../../outside", "", true, 404)
+	request(http.MethodGet, "/factor_research/id?id=../../outside", "", true, 400)
 	request(http.MethodGet, "/factor_research/artifact?kind=../../outside", "", true, 400)
 	request(http.MethodGet, "/factor_research/artifact?kind=panel&offset=-1", "", true, 400)
 

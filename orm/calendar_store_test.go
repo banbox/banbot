@@ -92,10 +92,8 @@ func (db *calendarFakeDB) Exec(_ context.Context, sql string, args ...interface{
 		db.days = append(db.days, calendarFakeDay{ts: time.UnixMicro(int64(len(db.days) + 1)), id: args[0].(string),
 			date: args[1].(int32), sessions: args[2].(string), half: args[3].(bool)})
 	case strings.HasPrefix(sql, "DELETE FROM "+calendarDayTablePg):
-		for _, date := range args[1].([]int32) {
-			db.days = append(db.days, calendarFakeDay{ts: time.UnixMicro(int64(len(db.days) + 1)), id: args[0].(string),
-				date: date, deleted: true})
-		}
+		db.days = append(db.days, calendarFakeDay{ts: time.UnixMicro(int64(len(db.days) + 1)), id: args[0].(string),
+			date: args[1].(int32), deleted: true})
 	case strings.HasPrefix(sql, "INSERT INTO "+calendarCovTablePg):
 		db.covs = append(db.covs, calendarFakeCov{ts: time.UnixMicro(int64(len(db.covs) + 1)), id: args[0].(string),
 			tz: args[1].(string), from: args[2].(int32), to: args[3].(int32), source: args[4].(string),
@@ -314,7 +312,7 @@ func TestSaveCalendarQuestDayVisibilityTimeoutDoesNotAdvanceCoverage(t *testing.
 	ctx := context.Background()
 
 	_, err := q.SaveCalendar(ctx, calendarTestUpdate(20240102, 20240105, 20240102, 20240103, 20240104, 20240105))
-	requireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_day_q calendar=XSHG")
+	requireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_day_q calendar_id=XSHG")
 	if db.dayProbes != 3 {
 		t.Fatalf("day visibility polls = %d, want the whole wait budget of 3", db.dayProbes)
 	}
@@ -348,7 +346,7 @@ func TestSaveCalendarQuestCoverageVisibilityTimeoutIsRetryable(t *testing.T) {
 	db.applyAfter, db.covProbes = 1000, 0
 	db.dayProbes = 1000
 	_, err := q.SaveCalendar(ctx, calendarTestUpdate(20240104, 20240105, 20240104, 20240105))
-	requireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_cov_q calendar=XSHG")
+	requireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_cov_q calendar_id=XSHG")
 	cov, err := q.GetCalendarCoverage(ctx, "XSHG")
 	if err != nil || cov == nil || cov.To != 20240103 {
 		t.Fatalf("visible coverage after timeout = %+v err=%v, want the old range", cov, err)

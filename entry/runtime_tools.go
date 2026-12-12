@@ -22,7 +22,7 @@ func runExplicitDataServer(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 
 	runtimeFor := biz.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
@@ -45,7 +45,7 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 
 	market, err := rt.Markets.Pick("correlation", args.Market, marketFlagHint)
 	if err != nil {
@@ -96,7 +96,7 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	market, err := rt.Markets.Pick("live kline comparison", args.Market, marketFlagHint)
 	if err != nil {
 		return err

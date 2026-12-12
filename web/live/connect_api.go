@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/connect"
@@ -136,7 +137,8 @@ func (h *apiHandlers) requestPrincipal(c *fiber.Ctx) (op.Principal, error) {
 	level, _ := c.Locals("mcp_level").(string)
 	roles, _ := c.Locals("accounts").(map[string]string)
 	verified, _ := c.Locals(jwtVerifiedKey{}).(bool)
-	return op.Principal{User: user, Actor: user, Account: c.Get("X-Account"), Roles: roles, Verified: verified,
+	expiry, _ := c.Locals(tokenExpiryKey{}).(time.Time)
+	return op.Principal{User: user, Actor: user, Account: c.Get("X-Account"), Roles: roles, Verified: verified, TokenExpiry: expiry,
 		Level: liveMCPLevel(level), IP: h.clientIP(c), Origin: c.Protocol() + "://" + c.Hostname()}, nil
 }
 

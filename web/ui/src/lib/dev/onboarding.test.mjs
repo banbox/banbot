@@ -73,7 +73,7 @@ test('persists only workspace, ID and task kind after an authorized lookup', asy
 	const calls = [];
 	const request = async (path, query) => {
 		calls.push([path, query]);
-		return query ? { code: 200, data: { id: 7, pairs: 'BTC/USDT', url: 'ignored' } } : flat;
+		return query ? { code: 200, id: 7, pairs: 'BTC/USDT', url: 'ignored' } : flat;
 	};
 	await rememberOnboardingTask(request, store, download, active);
 	assert.deepEqual(calls, [
@@ -84,7 +84,7 @@ test('persists only workspace, ID and task kind after an authorized lookup', asy
 });
 
 test('refuses to remember failed, mismatched or stale lookups', async () => {
-	for (const result of [{ code: 403 }, { code: 404 }, { code: 200, data: { id: 8 } }]) {
+	for (const result of [{ code: 403 }, { code: 404 }, { code: 200, id: 8 }]) {
 		const store = storage(null);
 		await rememberOnboardingTask(
 			async (_path, query) => (query ? result : flat),
@@ -114,7 +114,7 @@ test('validates a saved task before resuming and uses the latest backtest as fal
 	const calls = [];
 	const request = async (path, query) => {
 		calls.push([path, query]);
-		return { code: 200, data: { id: Number(query.id ?? query.task_id) } };
+		return { code: 200, id: Number(query.id ?? query.task_id) };
 	};
 	assert.deepEqual(await continuationTask(request, storage(saved), latest, active), download);
 	assert.deepEqual(calls.splice(0), [['/dev/download_task', { id: '7' }]]);

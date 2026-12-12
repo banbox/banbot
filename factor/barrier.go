@@ -290,7 +290,8 @@ func (b *RoundBarrier) Compute(token RoundToken, owner *Session, now func() int6
 		return Frame{}, err
 	}
 	current.published = true
-	b.latest = cloneFrame(frame)
+	// frame is already caller-owned (Evaluate hands out a clone), so it becomes the barrier's copy as is.
+	b.latest = frame
 	b.hasLatest = true
 	return cloneFrame(frame), nil
 }

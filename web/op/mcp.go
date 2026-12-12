@@ -15,6 +15,9 @@ import (
 func MCP(reg *mcp.Registry, ops ...Op) {
 	for _, o := range ops {
 		meta := o.Meta()
+		if meta.NoMCP {
+			continue
+		}
 		limit := meta.MaxBytes
 		if limit <= 0 {
 			limit = DefaultMaxBytes
@@ -22,7 +25,8 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 		reg.RegisterTool(mcp.Tool{
 			Name: meta.Name, Description: meta.Summary, InputSchema: o.InSchema(),
 			Level: meta.Level, Exposure: meta.Exposure, Idempotent: meta.Idempotent,
-		}, func(ctx context.Context, raw json.RawMessage, _ *mcp.Source) (any, error) {
+		}, func(ctx context.Context, raw json.RawMessage, source *mcp.Source) (any, error) {
+			ctx = context.WithValue(ctx, sourceKey{}, source)
 			out, err := o.Call(ctx, func(dst any) error {
 				if len(raw) == 0 {
 					return nil
@@ -34,6 +38,16 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			})
 			if err != nil {
 				return nil, err
+			}
+			if pass, ok := o.(interface{ passthrough() bool }); ok && pass.passthrough() {
+				return out, nil
+			}
+			if c, ok := out.(Cursorer); ok && c.Next() != "" && source != nil {
+				source.NextCursor = c.Next()
+			}
+			if t, ok := out.(TaskRef); ok && t.RefTaskID() > 0 && source != nil {
+				id := t.RefTaskID()
+				source.TaskID = &id
 			}
 			body, err := utils2.Marshal(out)
 			if err != nil {
@@ -56,4 +70,18 @@ func Names(exposure Exposure, ops ...Op) []string {
 		}
 	}
 	return names
+}
+
+// AnnotateSource lets a handler describe the data of an MCP result (task, window, timezone) in the
+// result's source block. Over REST there is no source, so the call is a no-op.
+func AnnotateSource(ctx context.Context, fn func(*mcp.Source)) {
+	if source, _ := ctx.Value(sourceKey{}).(*mcp.Source); source != nil {
+		fn(source)
+	}
+}
+
+// IsMCP reports whether the call came through an MCP tool (its result has a source block).
+func IsMCP(ctx context.Context) bool {
+	source, _ := ctx.Value(sourceKey{}).(*mcp.Source)
+	return source != nil
 }

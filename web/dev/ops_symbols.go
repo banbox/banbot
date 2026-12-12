@@ -27,8 +27,7 @@ type symbolGapsIn struct {
 	TimeFrame string `json:"timeframe,omitempty" query:"tf" validate:"tf" jsonschema:"Timeframe whose coverage gaps are listed"`
 	StartMS   int64  `json:"start_ms,omitempty" query:"start" validate:"gte=0"`
 	EndMS     int64  `json:"end_ms,omitempty" query:"end" validate:"gte=0"`
-	Offset    int    `json:"offset,omitempty" query:"offset" validate:"gte=0"`
-	Limit     int    `json:"limit,omitempty" query:"limit" jsonschema:"1 to 1000, default 20"`
+	op.PageIn
 }
 
 func (in *symbolGapsIn) Validate() error {
@@ -39,8 +38,8 @@ func (in *symbolGapsIn) Validate() error {
 }
 
 type symbolGapsOut struct {
-	Data  []*orm.SRange `json:"data"`
-	Total int64         `json:"total"`
+	op.Page[*orm.SRange]
+	Total int64 `json:"total"`
 }
 
 type symbolDataIn struct {
@@ -107,15 +106,26 @@ func (s *DevServer) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbo
 	if tfErr != nil {
 		return symbolGapsOut{}, tfErr
 	}
+	offset, cursorErr := op.ParseIntCursor(in.Cursor)
+	if cursorErr != nil {
+		return symbolGapsOut{}, cursorErr
+	}
 	hasData := false
 	ranges, total, err2 := sess.FindSRanges(orm.FindSRangesArgs{
 		Sid: in.ID, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
-		Start: in.StartMS, Stop: in.EndMS, Offset: in.Offset, Limit: in.Limit, HasData: &hasData,
+		Start: in.StartMS, Stop: in.EndMS, Offset: int(offset), Limit: in.Limit, HasData: &hasData,
 	})
 	if err2 != nil {
 		return symbolGapsOut{}, err2
 	}
-	return symbolGapsOut{Data: ranges, Total: total}, nil
+	out := symbolGapsOut{Page: op.Page[*orm.SRange]{Items: ranges}, Total: total}
+	if out.Items == nil {
+		out.Items = []*orm.SRange{}
+	}
+	if len(ranges) > 0 && offset+int64(len(ranges)) < total {
+		out.NextCursor = op.IntCursor(offset + int64(len(ranges)))
+	}
+	return out, nil
 }
 
 func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
@@ -140,7 +150,7 @@ func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbo
 		return symbolDataOut{}, fmt.Errorf("dev server symbol state is required")
 	}
 	exs := deps.Symbols.BySID(in.ID)
-	rows, err := sess.QuerySeries(exs, in.TimeFrame, start, in.EndMS, limit, false)
+	rows, err := sess.Read(ctx, orm.ReadRequest{Ins: exs, TimeFrame: in.TimeFrame, StartMS: start, EndMS: in.EndMS, Limit: limit, WithUnfinished: false})
 	if err != nil {
 		return symbolDataOut{}, err
 	}
@@ -175,9 +185,16 @@ func (s *DevServer) symbolOps() []op.Op {
 		}.Bind(s),
 		op.Operation[*DevServer, symbolGapsIn, symbolGapsOut]{
 			Meta: op.Meta{Name: "get_symbol_gaps", Path: "/symbol_gaps", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 1000, Default: 20},
-				Summary: "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with offset"},
+				Summary: "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor"},
 			Handle: func(ctx context.Context, s *DevServer, in symbolGapsIn) (symbolGapsOut, error) {
 				return s.getSymbolGapsOp(ctx, in)
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, symbolListIn, symbolListOut]{
+			Meta: op.Meta{Name: "list_symbols", Path: "/symbols", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 5000, Default: 20},
+				Summary: "List symbols in SID order; page with the returned next_cursor"},
+			Handle: func(ctx context.Context, s *DevServer, in symbolListIn) (symbolListOut, error) {
+				return s.listSymbols(ctx, in)
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, symbolDataIn, symbolDataOut]{

@@ -11,8 +11,6 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/web/base"
-	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,24 +34,8 @@ type factorDraftResult struct {
 	Policies []factorDraftPolicy `json:"policies"`
 }
 
-func handleFactorParamsDraft(c *fiber.Ctx) error {
-	args := new(factorDraftArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	out, err := handleFactorParamsDraftCore(args)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": err.Error()})
-	}
-	return c.JSON(out)
-}
-
-func handleFactorParamsDraftCore(args *factorDraftArgs) (fiber.Map, error) {
-	result, err := editFactorDraft(args)
-	if err != nil {
-		return nil, err
-	}
-	return fiber.Map{"data": result}, nil
+func handleFactorParamsDraftCore(args *factorDraftArgs) (*factorDraftResult, error) {
+	return editFactorDraft(args)
 }
 
 // The CLI replaces run_policy as a whole on overlay. Find the last editor

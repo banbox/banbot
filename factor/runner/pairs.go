@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/expr"
@@ -163,13 +162,12 @@ const (
 //
 // The strategy binds its own portfolio builder, so YAML only needs
 // `name: <name>`. Wire it with `run_timeframes` for the decision bar.
-func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
+func (rg *Registry) RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
 	if name == "" || build == nil {
 		return errors.New("runner: pairs strategy needs name and build function")
 	}
 	builderName := name + "-pairs-v1"
-	pairsLegResolvers.Store(builderName, build)
-	err := RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	err := rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
 		spec, err := resolvePairsSpec(build, c)
 		if err != nil {
 			return nil, research.ComboSpec{}, err
@@ -179,7 +177,7 @@ func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
 	if err != nil {
 		return err
 	}
-	err = RegisterPortfolioFactory(builderName, func(c Config) (PortfolioBuilder, error) {
+	err = rg.RegisterPortfolioFactory(builderName, func(c Config) (PortfolioBuilder, error) {
 		spec, err := resolvePairsSpec(build, c)
 		if err != nil {
 			return nil, err
@@ -211,7 +209,10 @@ func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
 	if err != nil {
 		return err
 	}
-	bindDefinitionBuilder(name, builderName)
+	if err = rg.pairLegs.Register(builderName, build); err != nil {
+		return err
+	}
+	rg.bindDefinitionBuilder(name, builderName)
 	return nil
 }
 
@@ -1175,22 +1176,14 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 	return build, tracker, nil
 }
 
-// pairsLegResolvers maps a registered pairs portfolio builder name to its spec constructor, so the runner can
-// derive the pair legs of a run (070: per-pair PIT).
-var pairsLegResolvers sync.Map
-
 // registeredPairLegs returns the (Y, X) SIDs of the run's pairs strategy, nil when the run is not a pairs one.
 func registeredPairLegs(c Config) [][2]int32 {
 	name := c.Manifest.Portfolio.Builder
 	if name == "" {
-		name = boundDefinitionBuilder(c.Definition)
+		name = c.registry().boundDefinitionBuilder(c.Definition)
 	}
-	v, ok := pairsLegResolvers.Load(name)
-	if !ok {
-		return nil
-	}
-	build, _ := v.(func(*Params) (PairsSpec, error))
-	if build == nil {
+	build, ok := c.registry().pairLegs.Lookup(name)
+	if !ok || build == nil {
 		return nil
 	}
 	spec, err := resolvePairsSpec(build, c)

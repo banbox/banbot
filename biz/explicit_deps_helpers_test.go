@@ -376,7 +376,7 @@ func sidsOf(items []*orm.Instrument) []int32 {
 	return sids
 }
 
-// testDataDeps returns the data-side deps of a hand-built RuntimeDeps, creating them from its Env when the fixture
+// testDataDeps returns the data-side deps of a hand-built *RuntimeDeps, creating them from its Env when the fixture
 // was not assembled by a Runtime.
 func testDataDeps(d *RuntimeDeps) *data.RuntimeDeps {
 	if d.Data == nil {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -289,26 +288,34 @@ func (s *DevServer) cancelMaintenanceTask(ctx context.Context, id int64, mode st
 	return &result, nil
 }
 
-func (s *DevServer) getDownloadTask(c *fiber.Ctx) error {
-	id, err := strconv.ParseInt(c.Query("id"), 10, 64)
-	if err != nil || id <= 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid download task ID")
-	}
-	task, err := s.mcpTask(c.UserContext(), id, &mcp.Source{}, false)
+type downloadTaskIn struct {
+	ID int64 `json:"id" query:"id" validate:"required,gt=0" jsonschema:"Download task ID"`
+}
+
+type downloadTaskOut struct {
+	ID          int64                  `json:"id"`
+	Status      int64                  `json:"status"`
+	Progress    float64                `json:"progress"`
+	Pairs       string                 `json:"pairs"`
+	Periods     string                 `json:"periods"`
+	CreateAt    int64                  `json:"createAt"`
+	StartAt     int64                  `json:"startAt"`
+	StopAt      int64                  `json:"stopAt"`
+	Maintenance *taskCenterMaintenance `json:"maintenance"`
+}
+
+func (s *DevServer) getDownloadTask(ctx context.Context, in downloadTaskIn) (downloadTaskOut, error) {
+	task, err := s.mcpTask(ctx, in.ID, &mcp.Source{}, false)
 	if err != nil {
 		var toolErr *mcp.ToolError
 		if errors.As(err, &toolErr) && toolErr.Stage == "lookup" {
-			return fiber.ErrNotFound
+			return downloadTaskOut{}, fiber.ErrNotFound
 		}
-		return err
+		return downloadTaskOut{}, err
 	}
 	if task.Mode != mcpDownloadMode {
-		return fiber.ErrNotFound
+		return downloadTaskOut{}, fiber.ErrNotFound
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{
-		"id": task.ID, "status": task.Status, "progress": task.Progress,
-		"pairs": task.Pairs, "periods": task.Periods,
-		"createAt": task.CreateAt, "startAt": task.StartAt, "stopAt": task.StopAt,
-		"maintenance": s.maintenanceTaskDetails(task),
-	}})
+	return downloadTaskOut{ID: task.ID, Status: task.Status, Progress: task.Progress, Pairs: task.Pairs, Periods: task.Periods,
+		CreateAt: task.CreateAt, StartAt: task.StartAt, StopAt: task.StopAt, Maintenance: s.maintenanceTaskDetails(task)}, nil
 }

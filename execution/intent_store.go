@@ -20,13 +20,10 @@ func (s *Store) LotEntryTime(ctx context.Context, strategy StrategyID, lot Virtu
 	if !canonicalID(string(strategy)) || !canonicalID(string(lot)) || entrySide != Buy && entrySide != Sell {
 		return 0, errors.New("execution: invalid lot entry timestamp scope")
 	}
-	operation := opReadLotEntryBuy
-	if entrySide == Sell {
-		operation = opReadLotEntrySell
-	}
 	var atMS int64
-	err := s.readRecord(ctx, func(tx *storeTxn) error {
-		return tx.QueryRow(operation, s.accountID, string(strategy), string(lot)).Scan(&atMS)
+	err := s.readRecord(ctx, func(tx *storeTxn) (err error) {
+		atMS, err = tx.repo.LotEntryAt(strategy, lot, entrySide == Buy)
+		return err
 	})
 	return atMS, err
 }
@@ -37,13 +34,10 @@ func (s *Store) LotEntrySteps(ctx context.Context, strategy StrategyID, lot Virt
 	if !canonicalID(string(strategy)) || !canonicalID(string(lot)) || entrySide != Buy && entrySide != Sell {
 		return 0, errors.New("execution: invalid lot entry quantity scope")
 	}
-	operation := opReadLotEntryStepsBuy
-	if entrySide == Sell {
-		operation = opReadLotEntryStepsSell
-	}
 	var steps int64
-	err := s.readRecord(ctx, func(tx *storeTxn) error {
-		return tx.QueryRow(operation, s.accountID, string(strategy), string(lot)).Scan(&steps)
+	err := s.readRecord(ctx, func(tx *storeTxn) (err error) {
+		steps, err = tx.repo.LotEntrySteps(strategy, lot, entrySide == Buy)
+		return err
 	})
 	return steps, err
 }
@@ -112,8 +106,7 @@ func (s *Store) saveAcceptedCheckpoint(ctx context.Context, checkpoint StrategyC
 				}
 				id := "accepted-" + rebalanceID(event.Strategy, "/", event.Lot, "/", event.Kind, "/", event.CommandID)
 				legacyID := "accepted-" + legacyRebalanceID(event.Strategy, "/", event.Lot, "/", event.Kind, "/", event.CommandID)
-				var previousKind, previousBody string
-				if err := tx.QueryRow(opReadEvent, s.accountID, legacyID).Scan(&previousKind, &previousBody); err == nil {
+				if previousKind, previousBody, err := tx.repo.Event(legacyID); err == nil {
 					// An equal old fact is a retry. A colliding old tuple with a
 					// different body belongs to its own new framed namespace.
 					if previousKind == "StrategyAccepted" {
@@ -149,16 +142,8 @@ func (s *Store) saveAcceptedCheckpoint(ctx context.Context, checkpoint StrategyC
 func (s *Store) StrategyTotals(ctx context.Context, strategy StrategyID) (StrategyTotals, error) {
 	var totals StrategyTotals
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var fee, funding string
-		if err := tx.QueryRow(opReadStrategyTotals, s.accountID, string(strategy)).Scan(&fee, &funding); err != nil {
-			return err
-		}
 		var err error
-		totals.Fees, err = dnum.NewFromString(fee)
-		if err != nil {
-			return err
-		}
-		totals.Funding, err = dnum.NewFromString(funding)
+		totals.Fees, totals.Funding, err = tx.repo.StrategyTotals(strategy)
 		return err
 	})
 	return totals, err
@@ -167,8 +152,8 @@ func (s *Store) StrategyTotals(ctx context.Context, strategy StrategyID) (Strate
 func (s *Store) LatestPlan(ctx context.Context) (Plan, error) {
 	var plan Plan
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var body string
-		if err := tx.QueryRow(opReadLatestPlan, s.accountID).Scan(&body); err != nil {
+		body, err := tx.repo.LatestPlan()
+		if err != nil {
 			return err
 		}
 		return json.Unmarshal([]byte(body), &plan)
@@ -179,17 +164,19 @@ func (s *Store) LatestPlan(ctx context.Context) (Plan, error) {
 func (s *Store) Intent(ctx context.Context, id VirtualIntentID) (EligibleIntent, error) {
 	var intent EligibleIntent
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var body string
-		if err := tx.QueryRow(opReadIntentRuntime, s.accountID, string(id)).Scan(&body); err != nil {
+		body, err := tx.repo.IntentRuntime(string(id))
+		if err != nil {
 			return err
 		}
 		if err := json.Unmarshal([]byte(body), &intent); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(opReadIntentFilled, s.accountID, string(id), s.accountID, string(id)).Scan(&intent.FilledSteps); err != nil {
+		intent.FilledSteps, err = tx.repo.IntentFilled(string(id))
+		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(opReadIntentReserved, s.accountID, string(id)).Scan(&intent.ReservedSteps); err != nil {
+		intent.ReservedSteps, err = tx.repo.IntentReserved(string(id))
+		if err != nil {
 			return err
 		}
 		if intent.FilledSteps > intent.QuantitySteps {
@@ -218,14 +205,13 @@ func (s *Store) EvaluateIntent(ctx context.Context, id VirtualIntentID, observat
 		return intent, 0, errors.New("execution: invisible/expired intent observation")
 	}
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var body string
-		if err := tx.QueryRow(opReadIntentRuntime, s.accountID, string(id)).Scan(&body); err != nil {
+		body, err := tx.repo.IntentRuntime(string(id))
+		if err != nil {
 			return err
 		}
 		if err := json.Unmarshal([]byte(body), &intent); err != nil {
 			return err
 		}
-		var err error
 		available, err = intent.Evaluate(observation.Price, nowMS, observation.Bar)
 		if err != nil {
 			return err
@@ -234,11 +220,11 @@ func (s *Store) EvaluateIntent(ctx context.Context, id VirtualIntentID, observat
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(opUpdateIntentRuntime, body, s.accountID, string(id)); err != nil {
+		if err := tx.repo.SetIntentRuntime(string(id), body); err != nil {
 			return err
 		}
-		var consumed int64
-		if err := tx.QueryRow(opReadIntentConsumed, s.accountID, string(id), s.accountID, string(id)).Scan(&consumed); err != nil {
+		consumed, err := tx.repo.IntentConsumed(string(id))
+		if err != nil {
 			return err
 		}
 		available = max(0, available-consumed)
@@ -250,8 +236,8 @@ func (s *Store) EvaluateIntent(ctx context.Context, id VirtualIntentID, observat
 func (s *Store) Lot(ctx context.Context, strategy StrategyID, id VirtualLotID) (VirtualLot, error) {
 	var lot VirtualLot
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var body string
-		if err := tx.QueryRow(opReadLot, s.accountID, string(strategy), string(id)).Scan(&body); err != nil {
+		body, err := tx.repo.Lot(strategy, id)
+		if err != nil {
 			return err
 		}
 		return json.Unmarshal([]byte(body), &lot)
@@ -265,7 +251,9 @@ func (s *Store) StrategyCheckpoint(ctx context.Context, strategy StrategyID, nam
 	}
 	var body string
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		return tx.QueryRow(opReadStrategyCheckpoint, s.accountID, string(strategy), name).Scan(&body)
+		var err error
+		body, err = tx.repo.StrategyCheckpoint(strategy, name)
+		return err
 	})
 	return json.RawMessage(body), err
 }
@@ -277,7 +265,7 @@ func (s *Store) SaveStrategyCheckpoint(ctx context.Context, strategy StrategyID,
 		return errors.New("execution: invalid strategy checkpoint")
 	}
 	return s.commit(ctx, func(tx *storeTxn) error {
-		_, err := tx.Exec(opPutStrategyCheckpoint, s.accountID, string(strategy), name, string(body))
+		err := tx.repo.PutStrategyCheckpoint(strategy, name, string(body))
 		return err
 	})
 }

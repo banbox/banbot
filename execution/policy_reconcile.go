@@ -81,7 +81,7 @@ func (s *SharedAccount) cancelPolicyEntries(ctx context.Context, strategy Strate
 					return err
 				}
 				if err := s.store.commit(ctx, func(tx *storeTxn) error {
-					_, err := tx.Exec(opUpdateIntentRuntime, body, s.store.accountID, string(current.ID))
+					err := tx.repo.SetIntentRuntime(string(current.ID), body)
 					return err
 				}); err != nil {
 					return err

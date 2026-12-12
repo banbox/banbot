@@ -71,7 +71,7 @@ type AdjustmentSyncResult struct {
 var (
 	// adjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending.
 	adjDailyBars = func(_ context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
-		rows, err := q.QuerySeries(ins, "1d", 1, endMS, 0, false)
+		rows, err := q.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		if err != nil {
 			return nil, err
 		}

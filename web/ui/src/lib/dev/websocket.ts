@@ -1,5 +1,6 @@
 import { site } from '$lib/stores/site';
 import { get } from 'svelte/store';
+import type { DevFrame } from '$lib/ws.gen';
 
 let ws: WebSocket | undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
@@ -49,52 +50,62 @@ export function initWsConn(cb?: () => void) {
 
 	ws.onmessage = (event) => {
 		try {
-			const result = JSON.parse(event.data);
+			const frame = JSON.parse(event.data) as DevFrame;
 			// 如果响应中包含id，则调用对应的回调函数
-			if (result.id && callbacks[result.id]) {
-				callbacks[result.id](result);
-				delete callbacks[result.id];
-			} else if (result.type === 'status') {
-				site.update((s) => {
-					Object.assign(s, result.data);
-					return s;
-				});
-			} else if (result.type === 'heavyPrg') {
-				site.update((s) => {
-					s.heavyName = result.name;
-					s.heavyProgress = result.progress;
-					return s;
-				});
-			} else if (result.type === 'btPrg') {
-				const key = `btPrg_${result.taskId}`;
-				if (listeners[key]) {
-					listeners[key].forEach((callback) => callback(result));
-				}
-				if (result.progress >= 0.99999) {
-					delete btPrgs[result.taskId];
-				} else {
-					btPrgs[result.taskId] = result.progress;
-				}
-				const siteShot = get(site);
-				if (siteShot.heavyName == '' || siteShot.heavyName == 'backtest') {
-					let done = 0;
-					for (const prg of Object.values(btPrgs)) {
-						done += prg;
-					}
-					const total = Object.keys(btPrgs).length;
-					let name = 'backtest';
-					if (total == 0) {
-						done = 0;
-						name = '';
-					}
+			if (frame.id && callbacks[frame.id]) {
+				callbacks[frame.id](frame);
+				delete callbacks[frame.id];
+			}
+			switch (frame.topic) {
+				case 'status':
 					site.update((s) => {
-						s.heavyName = name;
-						s.heavyProgress = done / total;
+						Object.assign(s, frame.data);
 						return s;
 					});
+					break;
+				case 'heavyPrg':
+					site.update((s) => {
+						s.heavyName = frame.data.name;
+						s.heavyProgress = frame.data.progress;
+						return s;
+					});
+					break;
+				case 'btPrg': {
+					const { taskId, progress } = frame.data;
+					const key = `btPrg_${taskId}`;
+					if (listeners[key]) {
+						listeners[key].forEach((callback) => callback(frame.data));
+					}
+					if (progress >= 0.99999) {
+						delete btPrgs[taskId];
+					} else {
+						btPrgs[taskId] = progress;
+					}
+					const siteShot = get(site);
+					if (siteShot.heavyName == '' || siteShot.heavyName == 'backtest') {
+						let done = 0;
+						for (const prg of Object.values(btPrgs)) {
+							done += prg;
+						}
+						const total = Object.keys(btPrgs).length;
+						let name = 'backtest';
+						if (total == 0) {
+							done = 0;
+							name = '';
+						}
+						site.update((s) => {
+							s.heavyName = name;
+							s.heavyProgress = done / total;
+							return s;
+						});
+					}
+					break;
 				}
-			} else if (result.type) {
-				console.log(`ws dev unknown msg:`, result);
+				case 'error':
+					console.warn(`ws dev error:`, frame.data);
+					break;
+				default:
+					console.log(`ws dev unknown msg:`, frame);
 			}
 		} catch (err) {
 			console.error(`Failed to parse WebSocket ${path} message:`, err);

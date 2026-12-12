@@ -1079,7 +1079,7 @@ func EnsureListDatesWithStateAndOptions(sess *Queries, state *Catalog, exchange 
 			}
 		} else {
 			var rows []*DataSeries
-			rows, err = sess.QuerySeries(exs, "1m", startMS, 0, 1, false)
+			rows, err = sess.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1m", StartMS: startMS, EndMS: 0, Limit: 1, WithUnfinished: false})
 			if len(rows) > 0 {
 				listMS = rows[0].TimeMS
 			}

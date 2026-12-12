@@ -70,7 +70,8 @@
 		}
 		return result;
 	});
-	let pageCursor: number | undefined;
+	let pageCursor: string | undefined;
+	let nextCursor = '';
 	let fetching = false;
 	let requestSequence = 0;
 	let cancelling = $state<number[]>([]);
@@ -104,18 +105,18 @@
 	async function loadPage(next: boolean) {
 		console.log('fetch tasks on load page', next);
 		if (next) {
-			await fetchTasks(tasks[tasks.length - 1].id);
+			await fetchTasks(nextCursor);
 		} else {
 			await fetchTasks();
 		}
 	}
 
-	async function fetchTasks(maxId?: number) {
+	async function fetchTasks(cursor?: string) {
 		if (loading) return;
-		await doFetchTasks(maxId, true);
+		await doFetchTasks(cursor, true);
 	}
 
-	async function doFetchTasks(maxId?: number, show: boolean = true) {
+	async function doFetchTasks(cursor?: string, show: boolean = true) {
 		const request = ++requestSequence;
 		fetching = true;
 		if (show) loading = true;
@@ -126,7 +127,7 @@
 			range: selectedRange,
 			assets: true,
 			limit: pageSize,
-			maxId: maxId || 0
+			cursor
 		});
 		if (request !== requestSequence) return;
 		fetching = false;
@@ -141,10 +142,11 @@
 		}
 		loaded = true;
 		loadError = '';
-		tasks = rsp.data ?? [];
-		pageCursor = maxId;
-		hasPrev = !!(maxId && maxId > 0);
-		hasNext = tasks.length >= pageSize;
+		tasks = rsp.items ?? [];
+		pageCursor = cursor;
+		nextCursor = rsp.next_cursor ?? '';
+		hasPrev = !!cursor;
+		hasNext = !!nextCursor;
 	}
 
 	function showStrats(name: string) {
@@ -309,7 +311,7 @@
 		if (!editingTask) return;
 
 		const rsp = await postApi('/dev/update_note', {
-			taskId: editingTask.id,
+			task_id: editingTask.id,
 			note: editingNote
 		});
 

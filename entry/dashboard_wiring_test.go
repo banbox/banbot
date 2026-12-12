@@ -67,23 +67,39 @@ func funcWiring(t *testing.T, file, name string) (assignsAPIServer, startsWebAPI
 	return
 }
 
+// Every robot assembler takes its configuration from liveAccountConfig, which carries the account's dashboard
+// section; the launcher starts the dashboard API unconditionally, before the caller's startup callback.
 func TestExecutionEntriesPassDashboardConfigAndStartAPI(t *testing.T) {
-	for _, c := range []struct {
-		file, fn string
-		starts   bool
-	}{
-		{"time_series_hub.go", "runTimeSeriesHubAccount", true},
-		{"time_series_execution.go", "runTimeSeriesExecutionAccount", true},
-		{"factor_hub.go", "runFactorHubAccount", true},
-		{"factor_live.go", "runFactorsLiveWithStartup", true},
+	for _, c := range []struct{ file, fn string }{
+		{"time_series_hub.go", "timeSeriesHubRobot"},
+		{"time_series_execution.go", "assembleTimeSeriesExecution"},
+		{"factor_hub.go", "factorHubRobot"},
+		{"factor_live_run.go", "assembleFactorLive"},
 	} {
-		assigns, starts, unconditional := funcWiring(t, c.file, c.fn)
-		if !assigns {
-			t.Errorf("%s %s does not set APIServer from accountDashboardConfig", c.file, c.fn)
+		if !funcCalls(funcDecl(t, c.file, c.fn), "liveAccountConfig") {
+			t.Errorf("%s %s does not take its configuration from liveAccountConfig", c.file, c.fn)
 		}
-		if c.starts && (!starts || !unconditional) {
-			t.Errorf("%s %s must call trader.StartWebAPI() unconditionally (not inside `if startup != nil`): starts=%v unconditional=%v", c.file, c.fn, starts, unconditional)
+	}
+	if assigns, _, _ := funcWiring(t, "launcher.go", "liveAccountConfig"); !assigns {
+		t.Error("liveAccountConfig does not set APIServer from accountDashboardConfig")
+	}
+	fd := funcDecl(t, "launcher.go", "startShell")
+	var webPos, startupPos token.Pos
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				switch {
+				case sel.Sel.Name == "StartWebAPI":
+					webPos = call.Pos()
+				case sel.Sel.Name == "Startup":
+					startupPos = call.Pos()
+				}
+			}
 		}
+		return true
+	})
+	if !webPos.IsValid() || !startupPos.IsValid() || webPos > startupPos {
+		t.Errorf("Launcher.startShell must start the web API before the startup callback (web=%v startup=%v)", webPos, startupPos)
 	}
 }
 

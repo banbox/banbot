@@ -9,7 +9,7 @@
 ## DATA-1 回测与实盘两套"每品种处理管线"应合并为单一 SeriesPipeline
 - 优先级：P0；工作量：L
 - 证据：
-  - 实盘一条消息要经过三段聚合与补洞：`SeriesWatcher.onSpiderSeries`（watcher.go:575-668）做 `fillLacksWithRuntimeDeps`、`buildAggSeriesWithRuntimeDeps`、`PairTFCache.getFinishes`；`LiveProvider.deliverSeries`（provider.go:1405-1475）做 wait-bar 判定；`SeriesFeeder.onNewData`（feeder.go:788-905）和 `feedDerivedState` 再聚合一次。
+  - 实盘一条消息要经过三段聚合与补洞：`SeriesWatcher.onSpiderSeries`（watcher.go:575-668）做 `fillLacksWithRuntimeDeps`、`buildAggSeries`、`PairTFCache.getFinishes`；`LiveProvider.deliverSeries`（provider.go:1405-1475）做 wait-bar 判定；`SeriesFeeder.onNewData`（feeder.go:788-905）和 `feedDerivedState` 再聚合一次。
   - 回测走 `DBSeriesFeeder.RunBatch` → `onNewData`，另有 `deferOpenBucket`、`coarseBatch`、`onCoarseData`、`hour` loader 等分支。
   - `PairTFCache` 同时是 watcher 的 job 状态和 feeder 的周期状态（feeder.go:28-40）。其中 `WaitBar`/`Latest`/`pend` 三套"未完成 bar"语义分散在 watcher、provider（`Feeder.WaitData`）、feeder 三处，共 28 处引用。
   - feeder.go 的 `onNewData` 115 行，`SubTfs` 104 行，`SetNext` 106 行，`HistProvider.SubWarmPairs` 110 行。

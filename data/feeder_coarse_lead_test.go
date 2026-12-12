@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
@@ -67,9 +68,9 @@ func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBS
 			Instrument: exs,
 			symbols:    symbols,
 			deps:       deps,
-			States: []*PairTFCache{
+			States: []*pipeline.BarAssembler{
 				{TimeFrame: "5m", TFSecs: 300},
-				{TimeFrame: "1h", TFSecs: 3600, physicalOnly: true},
+				{TimeFrame: "1h", TFSecs: 3600, PhysicalOnly: true},
 				{TimeFrame: "4h", TFSecs: 14400},
 			},
 			hour:   loader("1h", coarseLeadHour, coarse),

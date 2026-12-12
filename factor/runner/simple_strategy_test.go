@@ -195,11 +195,11 @@ func TestPairsBindsBuilderAndTradesSpreadReversion(t *testing.T) {
 func TestPairsRunsHavePrivateStateAndValidateInput(t *testing.T) {
 	registerTestPairs(t, "test-pairs-state")
 	c := pairsTestConfig("test-pairs-state", map[string]float64{"window": 5})
-	a, ok, err := newPortfolioBuilder("test-pairs-state-pairs-v1", c)
+	a, ok, err := Default().newPortfolioBuilder("test-pairs-state-pairs-v1", c)
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	b, _, _ := newPortfolioBuilder("test-pairs-state-pairs-v1", c)
+	b, _, _ := Default().newPortfolioBuilder("test-pairs-state-pairs-v1", c)
 	uni := factor.Universe{Version: "u", Tradable: []int32{1, 2}}
 	feed := func(build PortfolioBuilder, n int) []factor.Diagnostic {
 		var d []factor.Diagnostic
@@ -218,7 +218,7 @@ func TestPairsRunsHavePrivateStateAndValidateInput(t *testing.T) {
 	// Unknown symbol is rejected when the run state is built, before any decision.
 	missing := pairsTestConfig("test-pairs-state", map[string]float64{"window": 5})
 	missing.Snapshot.SIDMap = map[int32]string{1: "ETH"}
-	if _, _, err = newPortfolioBuilder("test-pairs-state-pairs-v1", missing); err == nil {
+	if _, _, err = Default().newPortfolioBuilder("test-pairs-state-pairs-v1", missing); err == nil {
 		t.Fatal("missing symbol accepted")
 	}
 	// Invalid thresholds are caught by the pure validator.
@@ -232,7 +232,7 @@ func TestPairsRunsHavePrivateStateAndValidateInput(t *testing.T) {
 
 // validatePairsForTest runs only the pure builder validator.
 func validatePairsForTest(c Config) error {
-	_, _, err := validatePortfolioBuilder(boundDefinitionBuilder(c.Definition), c)
+	_, _, err := Default().validatePortfolioBuilder(Default().boundDefinitionBuilder(c.Definition), c)
 	return err
 }
 

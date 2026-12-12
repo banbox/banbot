@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
 	exgutils "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -35,22 +34,18 @@ type researchDraftSource struct {
 	InputFingerprint  any    `json:"input_fingerprint,omitempty"`
 }
 
-func (s *DevServer) getBacktestOptimizeDraft(c *fiber.Ctx) error {
-	var args btTaskID
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	task, snapshot, err := s.optimizeDraftSnapshot(c.UserContext(), args.TaskID)
+func (s *DevServer) getBacktestOptimizeDraft(ctx context.Context, args btTaskID) (draftOut, error) {
+	task, snapshot, err := s.optimizeDraftSnapshot(ctx, args.TaskID)
 	if err != nil {
-		return err
+		return draftOut{}, err
 	}
 	draft, start, end, err := makeBacktestOptimizeDraft(snapshot, task)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnprocessableEntity, err.Error())
+		return draftOut{}, fiber.NewError(fiber.StatusUnprocessableEntity, err.Error())
 	}
 	draft, _, err = redactOptimizeDraft(draft)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnprocessableEntity, "saved backtest configuration is invalid")
+		return draftOut{}, fiber.NewError(fiber.StatusUnprocessableEntity, "saved backtest configuration is invalid")
 	}
 	inputs := s.btCompareRow(task).Inputs
 	source := researchDraftSource{
@@ -58,8 +53,7 @@ func (s *DevServer) getBacktestOptimizeDraft(c *fiber.Ctx) error {
 		DataSource: optimizeDraftEvidence(inputs["dataSource"]), StrategyVersion: optimizeDraftEvidence(inputs["strategyVersion"]),
 		ConfigFingerprint: inputs["configFingerprint"], InputFingerprint: inputs["inputFingerprint"],
 	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source}})
+	return draftOut{Config: string(draft), Source: source}, nil
 }
 
 func (s *DevServer) optimizeDraftSnapshot(ctx context.Context, id int64) (*ormu.Task, string, error) {
@@ -277,87 +271,83 @@ type dataDraftArgs struct {
 	EndMS     int64             `json:"end_ms" validate:"gt=0"`
 }
 
-func (s *DevServer) getDataBacktestDraft(c *fiber.Ctx) error {
-	var args dataDraftArgs
-	if err := base.VerifyArg(c, &args, base.ArgBody); err != nil {
-		return err
-	}
+func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs) (draftOut, error) {
 	if len(args.Configs) == 0 && len(args.Paths) == 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
 	}
 	if len(args.Configs) == 0 {
 		var available []string
 		for _, path := range args.Paths {
 			if path != "@config.yml" && path != "@config.local.yml" {
-				return fiber.NewError(fiber.StatusBadRequest, "unsupported workspace configuration path")
+				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "unsupported workspace configuration path")
 			}
 			file, err := s.parsePath(path)
 			if err != nil {
-				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
+				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
 			}
 			if _, err := s.editorFileOpPath(s.DataDir(), file, false); err != nil {
-				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
+				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
 			}
 			info, err := os.Lstat(file)
 			if os.IsNotExist(err) && path == "@config.local.yml" {
 				continue
 			}
 			if err != nil || !info.Mode().IsRegular() {
-				return fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration file")
+				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration file")
 			}
 			available = append(available, path)
 		}
 		if len(available) == 0 {
-			return fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
+			return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
 		}
 		args.Paths = available
 	}
 	if args.StartMS >= args.EndMS {
-		return fiber.NewError(fiber.StatusBadRequest, "start must precede end")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "start must precede end")
 	}
 	if seconds, err := exgutils.TFToSecSafe(args.Timeframe); err != nil || seconds <= 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid K-line timeframe")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid K-line timeframe")
 	}
 	symbols := s.symbols()
 	if symbols == nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
+		return draftOut{}, fiber.NewError(fiber.StatusServiceUnavailable, "symbol registry is unavailable")
 	}
 	// the sid names the instrument; its market is the one the draft policies are narrowed to
 	symbol := symbols.BySID(args.SID)
 	market := symbols.MarketOf(symbol)
 	if symbol == nil || market == nil {
-		return fiber.NewError(fiber.StatusNotFound, "symbol not found in the markets of this runtime")
+		return draftOut{}, fiber.NewError(fiber.StatusNotFound, "symbol not found in the markets of this runtime")
 	}
 	if len(args.Paths) == 0 {
 		args.Paths = defaultConfigPaths(args.Configs)
 	}
 	dir, paths, prepareErr := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
 	if prepareErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
 	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration")
 	}
 	raw, yamlErr := spec.EffectiveYAML(false)
 	if yamlErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "could not resolve data draft configuration")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "could not resolve data draft configuration")
 	}
 	draft, draftErr := makeDataBacktestDraft(raw, &args, symbol.Symbol, market.Label)
 	if draftErr != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration: a time-series strategy is required")
+		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration: a time-series strategy is required")
 	}
 	draft, _, draftErr = s.draftSecrets.redact(draft)
 	if draftErr != nil {
-		return draftErr
+		return draftOut{}, draftErr
 	}
 	source := researchDraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
 			"market": market.Label, "venue": market.DataVenueID(), "series": "kline",
 			"namespace": optimizeDraftEvidence(spec.Config().Data)["namespace"],
 		}}
-	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source}})
+	return draftOut{Config: string(draft), Source: source}, nil
 }
 
 func setResearchWindow(fields map[string]any, start, end int64) {
@@ -403,39 +393,35 @@ func makeDataBacktestDraft(raw []byte, args *dataDraftArgs, pair, market string)
 	return yaml.Marshal(fields)
 }
 
-func (s *DevServer) getOptimizeTrialDraft(c *fiber.Ctx) error {
-	id, err := optimizeID(c.Query("id"))
-	if err != nil {
-		return err
-	}
-	trialID := c.Query("trial")
+func (s *DevServer) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (trialDraftOut, error) {
+	id, trialID := in.ID, in.Trial
 	if !optimizeTrialID.MatchString(trialID) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
+		return trialDraftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
 	}
-	task, err := s.getOptimizeTask(c.UserContext(), id)
+	task, err := s.getOptimizeTask(ctx, id)
 	if err != nil {
-		return err
+		return trialDraftOut{}, err
 	}
-	results, err := s.getOptimizeTrials(c.UserContext(), id, true)
+	results, err := s.getOptimizeTrials(ctx, id, true)
 	if err != nil {
-		return err
+		return trialDraftOut{}, err
 	}
 	index := slices.IndexFunc(results.Trials, func(trial opt.WorkbenchTrial) bool { return trial.ID == trialID })
 	if index < 0 {
-		return fiber.NewError(fiber.StatusNotFound, "optimization trial not found")
+		return trialDraftOut{}, fiber.NewError(fiber.StatusNotFound, "optimization trial not found")
 	}
 	raw, err := s.optimizeSnapshot(task)
 	if err != nil {
-		return err
+		return trialDraftOut{}, err
 	}
 	trial := results.Trials[index]
 	draft, err := makeTrialBacktestDraft(raw, trial)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnprocessableEntity, "invalid optimization trial draft configuration")
+		return trialDraftOut{}, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid optimization trial draft configuration")
 	}
 	draft, fingerprint, err := s.draftSecrets.redact(draft)
 	if err != nil {
-		return err
+		return trialDraftOut{}, err
 	}
 	source := researchDraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
@@ -443,7 +429,7 @@ func (s *DevServer) getOptimizeTrialDraft(c *fiber.Ctx) error {
 		data := configDataSource(cfg.Root, optimizeDraftEvidence(cfg.Data)["namespace"])
 		source.DataSource = data
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"config": string(draft), "source": source, "legacy": trial.ReplayPolicy == ""}})
+	return trialDraftOut{draftOut: draftOut{Config: string(draft), Source: source}, Legacy: trial.ReplayPolicy == ""}, nil
 }
 
 func makeTrialBacktestDraft(raw []byte, trial opt.WorkbenchTrial) ([]byte, error) {

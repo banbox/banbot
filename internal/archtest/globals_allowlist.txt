@@ -60,7 +60,6 @@ execution/dnum: pow10u  # mutated
 execution: hubRejectCodes  # map
 execution: nextGeneration  # atomic.Uint64,mutated
 execution: rollCloseFailFast  # map
-execution: sqliteStatements  # map
 execution: venueRejectCodes  # map
 
 exg: calendarBarKinds  # map
@@ -72,14 +71,6 @@ exg: ruleCovers  # map
 exg: ruleDeliveries  # map
 exg: ruleExercises  # map
 exg: ruleOddLots  # map
-
-factor/research: modelRegistry  # mutated
-
-factor/runner: definitionMetadata  # map,mutated
-factor/runner: definitions  # mutated
-factor/runner: pairsLegResolvers  # sync.Map,mutated
-factor/runner: portfolioPolicies  # mutated
-factor/runner: scriptRegistrations  # mutated
 
 factor/stat: johansenMaxEigIntercept  # mutated
 factor/stat: johansenMaxEigInterceptTrend  # mutated

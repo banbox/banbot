@@ -30,6 +30,10 @@ type SeriesMsg struct {
 	NotifySeries
 	Sid    int32  // instrument id the rows are for; every consumer resolves the instrument from it
 	Market string // label of the instrument's market ("" outside every market)
+	// Stream is the spider stream the message came from. "ohlcv" carries closed source bars of the spider's own
+	// timeframe, which the live ingress turns into the bars of the feeder; anything else (or empty) is delivered as
+	// it is.
+	Stream string `json:"-"`
 }
 
 /** *******************************  Spider 爬虫部分   ****************************
@@ -143,7 +147,8 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 }
 
 type FetchJob struct {
-	PairTFCache
+	TimeFrame string
+	TFSecs    int
 	Pair      string
 	CheckSecs int
 	Since     int64

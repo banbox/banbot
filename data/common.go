@@ -1,9 +1,11 @@
 package data
 
 import (
-	"github.com/banbox/banbot/calendar"
+	"context"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -163,7 +165,7 @@ func trySaveSeries(deps *RuntimeDeps, job *SaveSeries, tfSecs int,
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
-			_, err = sess.InsertSeries(job.TimeFrame, exs, addRows, true)
+			_, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
 				storedEnd := endMS
@@ -251,7 +253,7 @@ func ensureSeriesTo(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
-		saveRows, err := sess.QuerySeries(exs, tf, 0, 0, 1, false)
+		saveRows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
@@ -349,55 +351,6 @@ func gapRecoverySymbol(symbols *orm.Catalog, exs *orm.Instrument) (*orm.Instrume
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s not found in runtime symbol state", exs.Symbol)
 	}
 	return resolved, nil
-}
-
-func (j *PairTFCache) fillLacks(deps *RuntimeDeps, exs *orm.Instrument, subTfSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
-	if deps == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "gap recovery requires explicit runtime dependencies")
-	}
-	if err := deps.context().Err(); err != nil {
-		return nil, errs.New(errs.CodeCancel, err)
-	}
-	if deps.Symbols == nil {
-		return nil, errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required for gap recovery")
-	}
-	exs, err := gapRecoverySymbol(deps.Symbols, exs)
-	if err != nil {
-		return nil, err
-	}
-	if j.SubNextMS == 0 || j.SubNextMS >= startMS {
-		j.SubNextMS = max(j.SubNextMS, endMS)
-		return nil, nil
-	}
-	// 这里NextMS < startMS，出现了bar缺失，查询更新。
-	fetchTF := utils2.SecsToTF(subTfSecs)
-	tfMSecs := int64(j.TFSecs * 1000)
-	// Read the sub-bars of the bucket the first missing bar belongs to from where that bucket opens (before its
-	// label when a daily bar starts with a night session).
-	cal := deps.Symbols.Calendar(exs)
-	bigStartMS := cal.BarOpen(tfMSecs, cal.Align(tfMSecs, j.SubNextMS))
-	var preRows []*orm.DataSeries
-	_, preRows, err = autoFetchOhlcv(deps, exs, fetchTF, bigStartMS, startMS)
-	if err != nil {
-		return nil, err
-	}
-	var doneBars []*orm.DataSeries
-	j.WaitBar = nil
-	if len(preRows) > 0 {
-		fromTFMS := int64(subTfSecs * 1000)
-		var oldBars []*orm.DataSeries
-		oldBars, _, err = buildAggSeries(deps, exs, j.TimeFrame, preRows,
-			tfMSecs, 0, nil, fromTFMS, false)
-		if err != nil {
-			return nil, err
-		}
-		if len(oldBars) > 0 {
-			j.WaitBar = oldBars[len(oldBars)-1]
-			doneBars = oldBars[:len(oldBars)-1]
-		}
-	}
-	j.SubNextMS = endMS
-	return doneBars, nil
 }
 
 func autoFetchOhlcv(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, endMS int64) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {

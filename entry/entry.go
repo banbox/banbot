@@ -40,7 +40,7 @@ func RunTrade(args *config.CmdArgs) *errs.Error {
 	return RunTradeWith(args, nil)
 }
 
-func RunTradeWith(args *config.CmdArgs, startup live.CryptoTraderStartupFunc) *errs.Error {
+func RunTradeWith(args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
 	return runExplicitTrade(args, startup)
 }
 
@@ -89,7 +89,7 @@ func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *confi
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	market, err := rt.Markets.Pick("kline maintenance", args.Market, marketFlagHint)
 	if err != nil {
 		return err
@@ -132,7 +132,7 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	market, err := rt.Markets.Pick("kline correction", args.Market, marketFlagHint)
 	if err != nil {
 		return err
@@ -220,7 +220,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	sess, conn, err := runtimeToolQueries(rt, snapshot.View(), "kline zip import", args.Market)
 	if err != nil {
 		return err
@@ -266,7 +266,7 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
+	defer func() { rt.Shutdown() }()
 	cfg := snapshot.View()
 	market, err := rt.Markets.Pick("kline aggregation", args.Market, marketFlagHint)
 	if err != nil {

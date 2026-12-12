@@ -80,7 +80,7 @@ func (g *Gateway) runLink(conn *websocket.Conn, record nodeTokenRecord, digest s
 	var hello Frame
 	if err != nil || json.Unmarshal(raw, &hello) != nil || hello.Type != FrameHello || hello.Version != 1 ||
 		hello.NodeID != record.NodeID || len(hello.Accounts) == 0 || len(hello.Accounts) > len(record.Accounts) ||
-		len(hello.WriteActions) > len(writeTools)+len(writeReads) || hello.DashboardURL != "" && !validDashboardURL(hello.DashboardURL) {
+		len(hello.WriteActions) > len(g.contract.writes) || hello.DashboardURL != "" && !validDashboardURL(hello.DashboardURL) {
 		l.close("rejected", "invalid hello")
 		return
 	}
@@ -101,7 +101,7 @@ func (g *Gateway) runLink(conn *websocket.Conn, record nodeTokenRecord, digest s
 	}
 	l.botVersion = cleanLabel(hello.BotVersion)
 	for _, action := range hello.WriteActions {
-		if IsWriteAction(action) && !slices.Contains(l.writeActions, action) {
+		if g.contract.IsWriteAction(action) && !slices.Contains(l.writeActions, action) {
 			l.writeActions = append(l.writeActions, action)
 		}
 	}

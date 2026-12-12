@@ -24,20 +24,18 @@ func TestDownloadTaskDetails(t *testing.T) {
 		t.Fatal(insertErr)
 	}
 	path := fmt.Sprintf("download_task?id=%d", task.ID)
-	var body struct {
-		Data map[string]any `json:"data"`
-	}
+	var body map[string]any
 	btExtRequest(t, s, http.MethodGet, path, nil, 200, &body)
-	if body.Data["status"] != float64(ormu.BtStatusRunning) || body.Data["pairs"] != "BTC/USDT" ||
-		body.Data["periods"] != "5m" || body.Data["config"] != nil || body.Data["startAt"] != float64(10) {
-		t.Fatalf("unexpected task details: %+v", body.Data)
+	if body["status"] != float64(ormu.BtStatusRunning) || body["pairs"] != "BTC/USDT" ||
+		body["periods"] != "5m" || body["config"] != nil || body["startAt"] != float64(10) {
+		t.Fatalf("unexpected task details: %+v", body)
 	}
 	if err := q.UpdateTask(t.Context(), ormu.UpdateTaskParams{ID: task.ID, Status: ormu.BtStatusDone, Progress: 1}); err != nil {
 		t.Fatal(err)
 	}
 	btExtRequest(t, s, http.MethodGet, path, nil, 200, &body)
-	if body.Data["status"] != float64(ormu.BtStatusDone) || body.Data["progress"] != float64(1) {
-		t.Fatalf("unexpected terminal task: %+v", body.Data)
+	if body["status"] != float64(ormu.BtStatusDone) || body["progress"] != float64(1) {
+		t.Fatalf("unexpected terminal task: %+v", body)
 	}
 	other := btExtAddTask(t, s, ormu.AddTaskParams{})
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("download_task?id=%d", other.ID), nil, 404, nil)

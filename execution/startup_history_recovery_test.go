@@ -134,7 +134,7 @@ func TestStartupRecoversTerminalHistoryInPages(t *testing.T) {
 			// Legacy imported orders can have a venue identity without a
 			// locally numbered submit attempt; they still need recovery.
 			if err := s.commit(context.Background(), func(tx *storeTxn) error {
-				_, err := tx.Exec(opUpdateOrderAttempt, 0, "0", s.accountID, "order-000")
+				err := tx.repo.SetOrderAttempt("order-000", 0, "0")
 				return err
 			}); err != nil {
 				t.Fatal(err)

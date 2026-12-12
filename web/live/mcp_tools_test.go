@@ -72,8 +72,8 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	}, dataDir, "")
 	h := newAPIHandlers(deps)
 	h.initApprovals(cfg)
-	if h.approvals != nil && h.approvals.store != nil {
-		t.Cleanup(h.approvals.close)
+	if h.approvals != nil && h.approvals.Store != nil {
+		t.Cleanup(h.approvals.Close)
 	} else if cfg.Enable && cfg.Approvals.Enable {
 		t.Fatal("expected the approval store to initialize")
 	}
@@ -161,8 +161,8 @@ func TestLiveMCPToolLevels(t *testing.T) {
 		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit",
 		"get_inspect_result", "list_operations", "get_kill_switch", "list_approval_rules",
-		"get_equity_curve", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "get_incomes",
-		"get_exchange_positions", "get_close_preview", "get_trade_download", "get_notification_status", "get_kline"}
+		"get_equity_curve", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "list_incomes",
+		"list_exchange_orders", "get_exchange_symbols", "get_hub_diagnostics", "get_private_exchange_data", "get_exchange_positions", "get_close_preview", "get_trade_download", "get_notification_status", "get_kline"}
 	operate := append(slices.Clone(read), "close_order", "set_trading_switch", "trip_kill_switch", "refresh_wallet", "start_trade_download")
 	trade := append(slices.Clone(operate), "close_all_orders", "force_enter", "set_job_enabled", "set_job_params")
 	for _, tc := range []struct {
@@ -264,8 +264,8 @@ func TestLiveMCPReadTools(t *testing.T) {
 			t.Fatal("configuration contains a credential")
 		}
 	}
-	first := call("list_orders", map[string]any{"limit": 2}, false, `"next_cursor":2`)
-	call("list_orders", map[string]any{"limit": 2, "before_id": first.Source.NextCursor}, false, `"next_cursor":null`)
+	first := call("list_orders", map[string]any{"limit": 2}, false, `"next_cursor":"Mg"`)
+	call("list_orders", map[string]any{"limit": 2, "cursor": first.Source.NextCursor}, false, `"next_cursor":null`)
 }
 
 func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
@@ -295,7 +295,7 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 			}
 		})
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"orderId":"all"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"order_id":"all"}`))
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trading-admin"))
 	req.Header.Set("X-Account", "no-manager")
 	req.Header.Set("Content-Type", "application/json")

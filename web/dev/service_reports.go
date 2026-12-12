@@ -76,8 +76,8 @@ func (s *DevServer) listBacktests(ctx context.Context, args *backtestListArgs) (
 }
 
 type backtestTaskArgs struct {
-	TaskID   int64 `query:"task_id" validate:"required"`
-	Research bool  `query:"research"`
+	TaskID   int64 `query:"task_id" json:"task_id" validate:"required"`
+	Research bool  `query:"research" json:"research,omitempty"`
 }
 
 func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs) (map[string]any, error) {
@@ -169,19 +169,19 @@ func (s *DevServer) backtestSummary(ctx context.Context, args *backtestTaskArgs)
 }
 
 type backtestOrderArgs struct {
-	TaskID             int64  `query:"task_id" validate:"required"`
-	Page               int    `query:"page"`
-	PageSize           int    `query:"page_size"`
-	Symbol             string `query:"symbol"`
-	Strategy           string `query:"strategy"`
-	EnterTag           string `query:"enter_tag"`
-	ExitTag            string `query:"exit_tag"`
-	StartMS            int64  `query:"start_ms"`
-	EndMS              int64  `query:"end_ms"`
-	SortField          string `query:"sort_field"`
-	SortOrder          string `query:"sort_order"`
-	Summary            bool   `query:"summary"`
-	IncludeResultIndex bool   `query:"include_result_index"`
+	TaskID             int64  `query:"task_id" json:"task_id" validate:"required"`
+	Page               int    `query:"page" json:"page,omitempty"`
+	PageSize           int    `query:"page_size" json:"page_size,omitempty"`
+	Symbol             string `query:"symbol" json:"symbol,omitempty"`
+	Strategy           string `query:"strategy" json:"strategy,omitempty"`
+	EnterTag           string `query:"enter_tag" json:"enter_tag,omitempty"`
+	ExitTag            string `query:"exit_tag" json:"exit_tag,omitempty"`
+	StartMS            int64  `query:"start_ms" json:"start_ms,omitempty"`
+	EndMS              int64  `query:"end_ms" json:"end_ms,omitempty"`
+	SortField          string `query:"sort_field" json:"sort_field,omitempty"`
+	SortOrder          string `query:"sort_order" json:"sort_order,omitempty"`
+	Summary            bool   `query:"summary" json:"summary,omitempty"`
+	IncludeResultIndex bool   `query:"include_result_index" json:"include_result_index,omitempty"`
 }
 
 func (s *DevServer) backtestOrders(ctx context.Context, args *backtestOrderArgs) (map[string]any, error) {

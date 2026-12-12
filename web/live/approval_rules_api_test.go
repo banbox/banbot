@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/web/approval"
 )
 
 func TestApprovalReasonCodes(t *testing.T) {
@@ -14,8 +16,8 @@ func TestApprovalReasonCodes(t *testing.T) {
 		"rule_rule_not_active": "rule_not_active", "rule_symbol_not_allowed": "rule_symbol", "rule_pair_not_allowed": "rule_symbol",
 		"preview_changed": "preview_changed", "approval_expired": "approval_expired", "something odd": "other",
 	} {
-		if got := approvalReasonCode(reason); got != want {
-			t.Errorf("approvalReasonCode(%q)=%q want %q", reason, got, want)
+		if got := approval.ReasonCode(reason); got != want {
+			t.Errorf("approval.ReasonCode(%q)=%q want %q", reason, got, want)
 		}
 	}
 }
@@ -63,9 +65,9 @@ func TestApprovalRulesReadOnlyAndUsage(t *testing.T) {
 	}
 	// The usage view and the quota check read the same records.
 	a := h.approvals
-	records, err := approvalDailyRecords(a.store.db, a.policy.Node, "acc", "trader", time.Now())
-	if err != nil || len(records) != 1 {
-		t.Fatalf("daily records %v %v", records, err)
+	usage, err := a.Store.DailyUsage(a.Policy.Node, "acc", "trader", time.Now())
+	if err != nil || usage.Calls != 1 {
+		t.Fatalf("daily usage %v %v", usage, err)
 	}
 
 	// The approval carries its daily usage, limit and rule reference.

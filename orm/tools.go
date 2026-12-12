@@ -1073,7 +1073,7 @@ func importKlines(sess *Queries, ctx context.Context, sid int32, block *KlineBlo
 		if err := ctx.Err(); err != nil {
 			return errs.New(errs.CodeRunTime, err)
 		}
-		count, err := sess.InsertOHLCVSeriesContext(ctx, block.Timeframe, sid, rows[start:end])
+		count, err := sess.Insert(ctx, InsertRequest{TimeFrame: block.Timeframe, Sid: sid, Rows: rows[start:end]})
 		if count > 0 && sess.options != nil && sess.options.OnWriteRecords != nil && (err == nil || sess.isQuestDB()) {
 			sess.options.OnWriteRecords(count)
 		}

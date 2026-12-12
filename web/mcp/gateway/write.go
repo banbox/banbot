@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -11,29 +12,71 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 )
 
-// The gateway only forwards requests for approvals. Approving, rejecting, executing and resetting
-// the kill switch stay on the robot and are not part of this closed set.
-var writeTools = []string{
-	"set_trading_switch", "close_order", "close_all_orders", "force_enter", "set_job_params", "set_job_enabled",
-	"propose_script_preauth", "trip_kill_switch",
+const (
+	// gatewayWrite is the exposure of every forwardable approval request.
+	gatewayWrite = mcp.ExposeLocal | mcp.ExposeRemote | mcp.ExposeGatewayWrite
+	// gatewayApprovalRead is the exposure of the reads of the caller's own approval requests.
+	gatewayApprovalRead = gatewayWrite | mcp.ExposeGatewayApprovalRead | mcp.ExposeGatewayOperate
+)
+
+func writeToolAt[In any](r *mcp.Registry, name, description string, level mcp.Level, handler func(context.Context, In, *mcp.Source) (any, error)) {
+	mcp.RegisterExposed(r, name, description, level, gatewayWrite|mcp.ExposeGatewayOperate, handler)
 }
 
-// writeReads read the caller's own approval operations and are allowed with any write grant.
-var writeReads = []string{"get_operation", "list_operations"}
+func writeTool[In any](r *mcp.Registry, name, description string, level mcp.Level, handler func(context.Context, In, *mcp.Source) (any, error)) {
+	mcp.RegisterExposed(r, name, description, level, gatewayWrite, handler)
+}
 
 const writeCallTimeout = 10 * time.Second
 
-// IsWriteAction reports whether name may be granted for forwarding through the gateway.
-func IsWriteAction(name string) bool {
-	return slices.Contains(writeTools, name) || slices.Contains(writeReads, name)
+// Contract is the gateway's tool contract: which tools robots must expose for forwarding. It is read
+// from the exposure declared on the gateway's own registrations, so there is no second name list.
+type Contract struct {
+	reads, writes, approvalReads, operate map[string]bool
 }
 
-// WriteActions lists every forwardable action name.
-func WriteActions() []string { return append(slices.Clone(writeTools), writeReads...) }
+// NewContract inspects the gateway tools.
+func NewContract() Contract {
+	r := mcp.NewRegistry("", "")
+	registerTools(nil, r)
+	registerWriteTools(nil, r)
+	c := Contract{reads: map[string]bool{}, writes: map[string]bool{}, approvalReads: map[string]bool{}, operate: map[string]bool{}}
+	for _, name := range r.Exposed(mcp.ExposeGateway) {
+		c.reads[name] = true
+	}
+	for _, name := range r.Exposed(mcp.ExposeGatewayWrite) {
+		c.writes[name] = true
+	}
+	for _, name := range r.Exposed(mcp.ExposeGatewayApprovalRead) {
+		c.approvalReads[name] = true
+	}
+	for _, name := range r.Exposed(mcp.ExposeGatewayOperate) {
+		c.operate[name] = true
+	}
+	return c
+}
 
-func (t tokenRecord) writeAllowed(nodeID, tool string) bool {
+// AccountReads lists the account reads a robot must offer to the gateway.
+func (c Contract) AccountReads() []string { return slices.Sorted(maps.Keys(c.reads)) }
+
+// WriteActions lists every forwardable write action (including the approval reads).
+func (c Contract) WriteActions() []string { return slices.Sorted(maps.Keys(c.writes)) }
+
+// IsAccountRead reports whether the gateway offers name as an account read.
+func (c Contract) IsAccountRead(name string) bool { return c.reads[name] }
+
+// IsWriteAction reports whether name may be granted for forwarding through the gateway.
+func (c Contract) IsWriteAction(name string) bool { return c.writes[name] }
+
+// OperateActions lists the write actions an operate-level token may forward.
+func (c Contract) OperateActions() []string { return slices.Sorted(maps.Keys(c.operate)) }
+
+// IsApprovalRead reports whether name only reads the caller's own approval requests.
+func (c Contract) IsApprovalRead(name string) bool { return c.approvalReads[name] }
+
+func (t tokenRecord) writeAllowed(c Contract, nodeID, tool string) bool {
 	actions := t.WriteActions[nodeID]
-	if slices.Contains(writeReads, tool) {
+	if c.IsApprovalRead(tool) {
 		return len(actions) > 0
 	}
 	return slices.Contains(actions, tool)
@@ -93,56 +136,56 @@ type killArgs struct {
 
 func registerWriteTools(g *Gateway, r *mcp.Registry) {
 	const target = " The node and account come from list_nodes. This only files an approval request on the robot; an administrator must approve it in that robot's dashboard. "
-	mcp.Register(r, "set_trading_switch", "Request resuming new entries or pausing them for 1 to 168 hours."+target, mcp.Operate,
+	writeToolAt(r, "set_trading_switch", "Request resuming new entries or pausing them for 1 to 168 hours."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			switchArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "set_trading_switch", a.switchArgs, a.Confirm)
 		})
-	mcp.Register(r, "close_order", "Request closing a single bot order by ID."+target, mcp.Operate,
+	writeToolAt(r, "close_order", "Request closing a single bot order by ID."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			closeArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "close_order", a.closeArgs, a.Confirm)
 		})
-	mcp.Register(r, "close_all_orders", "Request closing every active bot order of the account."+target, mcp.Operate,
+	writeTool(r, "close_all_orders", "Request closing every active bot order of the account."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			confirmation
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "close_all_orders", a.confirmation, a.Confirm)
 		})
-	mcp.Register(r, "force_enter", "Request a manual entry through an active strategy task."+target, mcp.Operate,
+	writeTool(r, "force_enter", "Request a manual entry through an active strategy task."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			entryArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "force_enter", a.entryArgs, a.Confirm)
 		})
-	mcp.Register(r, "set_job_params", "Request new numeric parameters on one active strategy task."+target, mcp.Operate,
+	writeTool(r, "set_job_params", "Request new numeric parameters on one active strategy task."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			paramsArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "set_job_params", a.paramsArgs, a.Confirm)
 		})
-	mcp.Register(r, "set_job_enabled", "Request pausing or resuming new entries for a strategy task."+target, mcp.Operate,
+	writeTool(r, "set_job_enabled", "Request pausing or resuming new entries for a strategy task."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			enabledArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "set_job_enabled", a.enabledArgs, a.Confirm)
 		})
-	mcp.Register(r, "propose_script_preauth", "Request a script pre-authorization on the robot."+target, mcp.Operate,
+	writeTool(r, "propose_script_preauth", "Request a script pre-authorization on the robot."+target, mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
 			preauthArgs
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "propose_script_preauth", a.Arguments, a.Confirm)
 		})
-	mcp.Register(r, "trip_kill_switch", "Immediately stop new Agent-driven writes on one robot (self protection). Resetting it is only possible on the robot."+
+	writeToolAt(r, "trip_kill_switch", "Immediately stop new Agent-driven writes on one robot (self protection). Resetting it is only possible on the robot."+
 		" The node and account come from list_nodes.", mcp.Operate,
 		func(ctx context.Context, a struct {
 			targetArgs
@@ -150,7 +193,7 @@ func registerWriteTools(g *Gateway, r *mcp.Registry) {
 		}, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a.targetArgs, "trip_kill_switch", a.killArgs, false)
 		})
-	mcp.Register(r, "get_operation", "Read one of your own approval requests on a robot by ID. The node comes from list_nodes.", mcp.Operate,
+	mcp.RegisterExposed(r, "get_operation", "Read one of your own approval requests on a robot by ID. The node comes from list_nodes.", mcp.Operate, gatewayApprovalRead,
 		func(ctx context.Context, a struct {
 			targetArgs
 			ID string `json:"id"`
@@ -159,7 +202,7 @@ func registerWriteTools(g *Gateway, r *mcp.Registry) {
 				ID string `json:"id"`
 			}{a.ID}, false)
 		})
-	mcp.Register(r, "list_operations", "List your recent approval requests on a robot. The node comes from list_nodes.", mcp.Operate,
+	mcp.RegisterExposed(r, "list_operations", "List your recent approval requests on a robot. The node comes from list_nodes.", mcp.Operate, gatewayApprovalRead,
 		func(ctx context.Context, a targetArgs, _ *mcp.Source) (any, error) {
 			return g.forwardWrite(ctx, a, "list_operations", struct{}{}, false)
 		})
@@ -170,14 +213,14 @@ func (g *Gateway) forwardWrite(ctx context.Context, target targetArgs, tool stri
 		return nil, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "confirmation", Field: "confirm", Reason: "approve through the robot dashboard"}
 	}
 	token, _ := ctx.Value(principalKey{}).(tokenRecord)
-	if !ValidIdentity(target.Node) || !token.writeAllowed(target.Node, tool) {
+	if !ValidIdentity(target.Node) || !token.writeAllowed(g.contract, target.Node, tool) {
 		return nil, toolError("authorization", "action", "write action is not granted for this node")
 	}
 	n, _, err := g.authorize(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	if n.link == nil || !slices.Contains(n.link.writeActions, tool) && !slices.Contains(writeReads, tool) {
+	if n.link == nil || !slices.Contains(n.link.writeActions, tool) && !g.contract.IsApprovalRead(tool) {
 		return nil, toolError("authorization", "action", "node does not accept this write action")
 	}
 	raw, err := json.Marshal(inner)

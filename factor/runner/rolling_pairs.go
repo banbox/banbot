@@ -122,12 +122,12 @@ type RollingPairsSpec struct {
 // RegisterRollingPairs registers a rolling formation-and-trading pairs strategy
 // that periodically re-selects pairs from the run's universe without hardcoding
 // symbol literals in Go code.
-func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, error)) error {
+func (rg *Registry) RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, error)) error {
 	if name == "" || build == nil {
 		return errors.New("runner: rolling pairs strategy needs name and build function")
 	}
 	builderName := name + "-rolling-pairs-v1"
-	err := RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	err := rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
 		spec, err := resolveRollingPairsSpec(build, c)
 		if err != nil {
 			return nil, research.ComboSpec{}, err
@@ -137,7 +137,7 @@ func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, er
 	if err != nil {
 		return err
 	}
-	err = RegisterPortfolioFactory(builderName, func(c Config) (PortfolioBuilder, error) {
+	err = rg.RegisterPortfolioFactory(builderName, func(c Config) (PortfolioBuilder, error) {
 		spec, err := resolveRollingPairsSpec(build, c)
 		if err != nil {
 			return nil, err
@@ -165,7 +165,7 @@ func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, er
 	if err != nil {
 		return err
 	}
-	bindDefinitionBuilder(name, builderName)
+	rg.bindDefinitionBuilder(name, builderName)
 	return nil
 }
 

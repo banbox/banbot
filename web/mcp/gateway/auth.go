@@ -33,6 +33,7 @@ type tokenRegistry struct {
 }
 
 type tokenStore struct {
+	contract       Contract
 	path, audience string
 	maxLifetime    time.Duration
 	nodeSecrets    map[[sha256.Size]byte]bool
@@ -56,7 +57,7 @@ func (t tokenStore) read() (tokenRegistry, error) {
 				return tokenRegistry{}, errors.New("invalid token registry write grant")
 			}
 			for _, action := range actions {
-				if !IsWriteAction(action) {
+				if !t.contract.IsWriteAction(action) {
 					return tokenRegistry{}, errors.New("invalid token registry write action")
 				}
 			}

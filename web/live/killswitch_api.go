@@ -75,11 +75,7 @@ func cleanKillReason(reason string) string {
 
 // syncBlockMarker links the blocked config key and the mcp-approvals.block marker to the kill switch on a real account.
 func (h *apiHandlers) syncBlockMarker() {
-	a := h.approvals
-	if a == nil || !a.real || core.KillSwitchTripped() || !a.markerBlocked() {
-		return
-	}
-	h.tripKillSwitch("approvals_blocked", "system", a.realAccount)
+	h.approvals.SyncBlockMarker()
 }
 
 func (h *apiHandlers) regKillSwitchAPI(api fiber.Router) {
@@ -100,9 +96,9 @@ func (h *apiHandlers) killSwitchView(account string, admin, writer bool) fiber.M
 	st := core.KillSwitch()
 	return fiber.Map{"on": st.On, "reason": st.Reason, "by": st.By, "at_ms": st.AtMS,
 		"can_trip": writer, "can_reset": admin,
-		"block_marker":      a != nil && a.markerBlocked(),
+		"block_marker":      a != nil && a.MarkerBlocked(),
 		"approvals_enabled": a != nil && h.approvalEnvOK(),
-		"real_account":      a != nil && a.real}
+		"real_account":      a != nil && a.Real}
 }
 
 // GET /api/bot/kill_switch returns the current state and what the caller may do.
@@ -157,13 +153,13 @@ func (h *apiHandlers) postKillSwitch(c *fiber.Ctx) error {
 			if err := h.authenticatePassword(c, user, req.Password); err != nil {
 				return err
 			}
-			if a := h.approvals; a != nil && a.real && a.markerBlocked() {
+			if a := h.approvals; a != nil && a.Real && a.MarkerBlocked() {
 				return fiber.NewError(fiber.StatusConflict, "remove api_server.mcp.approvals.blocked and the mcp-approvals.block marker first")
 			}
 			core.ResetKillSwitch(user)
 			a := h.approvals
 			if a != nil {
-				a.failStreak.Store(0)
+				a.ResetFailures()
 			}
 			h.remote.RecordControlEvent(account, user, "kill_switch", "reset")
 		default:

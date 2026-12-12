@@ -55,8 +55,7 @@ func (s *Store) TerminalSettled(ctx context.Context, instrument Instrument) (boo
 	id, _ := (TerminalSettlement{Instrument: instrument}).identity()
 	settled := false
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		var kind, body string
-		err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &body)
+		kind, body, err := tx.repo.Event(id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -84,8 +83,7 @@ func (s *Store) TerminalSettled(ctx context.Context, instrument Instrument) (boo
 func (s *Store) rejectTerminalInstrument(tx *storeTxn, instrument Instrument) error {
 
 	id, _ := (TerminalSettlement{Instrument: instrument}).identity()
-	var kind, body string
-	err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &body)
+	_, _, err := tx.repo.Event(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -123,8 +121,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 		}
 		// Unsent intents only remain executable while both plan and intent are valid.
 		// Submitted orders are checked independently below, even after plan expiry.
-		var planBody string
-		planErr := tx.QueryRow(opReadLatestPlan, s.accountID).Scan(&planBody)
+		planBody, planErr := tx.repo.LatestPlan()
 		if planErr != nil && !errors.Is(planErr, sql.ErrNoRows) {
 			return planErr
 		}
@@ -137,16 +134,16 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 				if declared.Instrument != event.Instrument.ID {
 					continue
 				}
-				var currentBody string
-				if err := tx.QueryRow(opReadIntentRuntime, s.accountID, string(declared.ID)).Scan(&currentBody); err != nil {
+				currentBody, err := tx.repo.IntentRuntime(string(declared.ID))
+				if err != nil {
 					return err
 				}
 				var current EligibleIntent
 				if err := json.Unmarshal([]byte(currentBody), &current); err != nil {
 					return err
 				}
-				var filled int64
-				if err := tx.QueryRow(opReadIntentFilled, s.accountID, string(declared.ID), s.accountID, string(declared.ID)).Scan(&filled); err != nil {
+				filled, err := tx.repo.IntentFilled(string(declared.ID))
+				if err != nil {
 					return err
 				}
 				if plan.ExpiresMS > event.AtMS && filled < current.QuantitySteps && current.State != Canceled && current.State != Expired && (current.Conditions.ExpiresAtMS == 0 || current.Conditions.ExpiresAtMS > event.AtMS) {
@@ -154,21 +151,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 				}
 			}
 		}
-		rows, err := tx.Query(opListActiveOrders, s.accountID)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for rows.Next() {
-			var orderID string
-			if err := rows.Scan(&orderID); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, orderID)
-		}
-		err = rows.Err()
-		rows.Close()
+		ids, err := tx.repo.ActiveOrderIDs()
 		if err != nil {
 			return err
 		}
@@ -181,11 +164,11 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 				return errors.New("execution: pending or uncertain terminal instrument order blocks terminal settlement")
 			}
 		}
-		lots, err := optionRows(tx, opListActiveLots, s.accountID)
+		lots, err := decodeLots(tx.repo.ActiveLots())
 		if err != nil {
 			return err
 		}
-		external, err := optionRows(tx, opListExternalPositions, s.accountID)
+		external, err := decodeLots(tx.repo.ExternalPositions())
 		if err != nil {
 			return err
 		}
@@ -236,7 +219,7 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(opPutExternalPosition, s.accountID, lot.Instrument.ID, lot.SignedSteps, b); err != nil {
+				if err := tx.repo.PutExternalPosition(lot.Instrument.ID, lot.SignedSteps, b); err != nil {
 					return err
 				}
 			}
@@ -450,8 +433,7 @@ func (s *Store) PositionSettled(ctx context.Context, i Instrument) (bool, error)
 }
 
 func (s *Store) recordTerminalEvent(tx *storeTxn, e TerminalSettlement, id, body string) (bool, error) {
-	var kind, previous string
-	err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &previous)
+	kind, previous, err := tx.repo.Event(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.recordEvent(tx, id, "TerminalSettlement", body)
 	}

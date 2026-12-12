@@ -60,8 +60,8 @@
 			...(warmup != null && { warmup_bars: warmup })
 		});
 		pending = false;
-		if (response.code === 200 && ['compiled', 'bound'].includes(response.data?.status)) {
-			result = response.data;
+		if (response.code === 200 && ['compiled', 'bound'].includes(response.status)) {
+			result = response as unknown as typeof result;
 		} else {
 			error = response.msg || m.u4_derived_error();
 		}

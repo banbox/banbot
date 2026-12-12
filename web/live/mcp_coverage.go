@@ -7,9 +7,5 @@ import "github.com/banbox/banbot/web/mcp"
 // Trading writes (closing exchange positions, applying config edits) are not
 // registered here: they must go through the approval flow in mcpWrite.
 func (h *apiHandlers) registerMCPCoverage(r *mcp.Registry) {
-	h.registerMCPEquity(r)
-	h.registerMCPIncomes(r)
-	h.registerMCPPositions(r)
-	h.registerMCPSettings(r)
 	h.registerMCPKline(r)
 }

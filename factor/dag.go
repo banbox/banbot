@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 )
 
 type NodeKind string
@@ -259,6 +260,11 @@ type compiledNode struct {
 	// kind and bound are resolved once by bindNode when the plan is compiled.
 	kind  nodeKind
 	bound func([]Numeric) Numeric
+	// step is the incremental kernel of technical and window nodes; batch is its optional vectorized override.
+	step  StepFn
+	batch BatchFn
+	// propagate/dedicated are the window operator flags resolved by bindNode.
+	propagate, dedicated bool
 }
 type Plan struct {
 	hash        string
@@ -271,6 +277,15 @@ type Plan struct {
 	subMeta     *subTFPlanMeta
 	nodeHistory []bool
 	side        *planSideMeta
+	// fields groups the Session-evaluated field nodes by (source, timeframe), so each round reads one
+	// snapshot row per asset and stream and fills all of its field columns in a single pass.
+	fields []fieldGroup
+}
+
+type fieldGroup struct {
+	source, timeFrame string
+	nodes             []int // node indices
+	names             []string
 }
 
 func (p *Plan) Hash() string        { return p.hash }
@@ -380,30 +395,20 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 			dependencyIDs[i] = plan.nodes[index].id
 			dependencyWarmup = max(dependencyWarmup, plan.nodes[index].spec.WarmupLength)
 		}
-		period := int(spec.Parameters["period"])
-		if _, technical := indicatorDefinition(spec.Operator); technical {
-			warmup, retention := indicatorLookback(spec)
+		if def, registered := opRegistry.Lookup(spec.Operator); registered && (def.Kind == OpTechnical || def.Kind == OpWindow) {
+			warmup, retention := def.lookback(spec)
 			spec.WarmupLength = dependencyWarmup + warmup
 			spec.StateRetention = max(spec.StateRetention, retention)
-		} else {
-			switch spec.Operator {
-			case opAsOfNode:
-				warm, err := asofNodeWarmup(spec, dependencyWarmup)
-				if err != nil {
-					return 0, err
-				}
-				spec.WarmupLength = warm
-				spec.StateRetention = max(spec.StateRetention, 1)
-			case "lag", "return":
-				spec.WarmupLength = dependencyWarmup + period
-				spec.StateRetention = max(spec.StateRetention, period+1)
-			case "ema", "stddev":
-				spec.WarmupLength = dependencyWarmup + period - 1
-				spec.StateRetention = max(spec.StateRetention, period)
-			default:
-				spec.WarmupLength = max(spec.WarmupLength, dependencyWarmup)
-				spec.StateRetention = max(spec.StateRetention, 1)
+		} else if spec.Operator == opAsOfNode {
+			warm, err := asofNodeWarmup(spec, dependencyWarmup)
+			if err != nil {
+				return 0, err
 			}
+			spec.WarmupLength = warm
+			spec.StateRetention = max(spec.StateRetention, 1)
+		} else {
+			spec.WarmupLength = max(spec.WarmupLength, dependencyWarmup)
+			spec.StateRetention = max(spec.StateRetention, 1)
 		}
 		id, err := contentHash(struct {
 			Spec         NodeSpec
@@ -450,13 +455,13 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 	}
 	plan.side = side
 	plan.nodeHistory = make([]bool, len(plan.nodes))
+	plan.fields = buildFieldGroups(plan)
 	for i, node := range plan.nodes {
 		if plan.isSubTFNode(i) {
 			continue
 		}
-		// Keep this in sync with the history readers in Session.evaluateTS.
-		switch node.spec.Operator {
-		case "lag", "return", "ema", "stddev":
+		// Window operators read the retained history of their input node.
+		if node.kind == kindWindow {
 			plan.nodeHistory[node.inputs[0]] = true
 		}
 	}
@@ -543,11 +548,10 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 		return errors.New("factor: negative warmup/retention")
 	}
 	expectedKind := TS
-	switch spec.Operator {
-	case "rank", "pct-rank", "zscore", "winsorize", "quantile", "robust-zscore", "mad-winsorize", "cs-mean", "cs-sum":
-		expectedKind = CS
-	case "group-demean", "group-zscore", "residual", "multi-residual", "weighted-residual",
-		"sector-demean", "sector-zscore", "sector-rank", "sector-pct-rank", "quantile-group-demean", "quantile-group-zscore", "quantile-group-rank", "quantile-group-pct-rank":
+	def, registered := opRegistry.Lookup(spec.Operator)
+	if registered {
+		expectedKind = def.Node
+	} else if spec.Operator == "sector-demean" || spec.Operator == "sector-zscore" || spec.Operator == "sector-rank" || spec.Operator == "sector-pct-rank" || strings.HasPrefix(spec.Operator, "quantile-group-") {
 		expectedKind = GROUP
 	}
 	if spec.Kind != expectedKind {
@@ -576,8 +580,8 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 		}
 		return nil
 	}
-	if contract, exists := indicatorDefinition(spec.Operator); exists {
-		return validateIndicator(spec, count, contract)
+	if registered && def.Kind == OpTechnical {
+		return def.validateTechnical(spec, count)
 	}
 	if isSectorOrQuantileOperator(spec.Operator) {
 		return validateSectorOrQuantileNode(spec, count)
@@ -585,30 +589,8 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 	if handled, err := validateSideNode(spec, count); handled {
 		return err
 	}
-	if arity, ok := pointwiseArity(spec.Operator); ok {
-		if count != arity {
-			return fmt.Errorf("factor: %s requires %d dependencies", spec.Operator, arity)
-		}
-		switch spec.Operator {
-		case "constant":
-			if _, exists := spec.Parameters["value"]; !exists || len(spec.Parameters) != 1 {
-				return errors.New("factor: constant requires one declared value")
-			}
-		case "clip":
-			lo, okLo := spec.Parameters["lo"]
-			hi, okHi := spec.Parameters["hi"]
-			if !okLo || !okHi || len(spec.Parameters) != 2 {
-				return errors.New("factor: clip requires lo and hi parameters")
-			}
-			if lo > hi {
-				return errors.New("factor: clip requires lo <= hi")
-			}
-		default:
-			if len(spec.Parameters) != 0 {
-				return fmt.Errorf("factor: %s does not accept scalar parameters", spec.Operator)
-			}
-		}
-		return nil
+	if registered {
+		return def.validateOther(spec, count)
 	}
 	if handled, err := validateMTFOrRefNode(spec, count); handled {
 		return err
@@ -619,72 +601,7 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 		}
 		return nil
 	}
-	if spec.Operator == "linear" {
-		if count == 0 || len(spec.Parameters) != count {
-			return errors.New("factor: linear requires one weight per dependency")
-		}
-		for i := 0; i < count; i++ {
-			if _, exists := spec.Parameters[fmt.Sprintf("weight%d", i)]; !exists {
-				return errors.New("factor: missing declared linear weight")
-			}
-		}
-		return nil
-	}
-	if spec.Operator == "residual" {
-		if count != 2 {
-			return errors.New("factor: residual requires y and x")
-		}
-		return nil
-	}
-	if spec.Operator == "multi-residual" || spec.Operator == "weighted-residual" {
-		minimum := 2
-		if spec.Operator == "weighted-residual" {
-			minimum = 3
-		}
-		if count < minimum {
-			return errors.New("factor: neutralization needs response and exposures")
-		}
-		return nil
-	}
-	if count != 1 {
-		return fmt.Errorf("factor: %s requires one dependency", spec.Operator)
-	}
-	switch spec.Operator {
-	case "lag", "return", "ema", "stddev":
-		period := spec.Parameters["period"]
-		if period < 1 || period != float64(int(period)) {
-			return errors.New("factor: positive integer period required")
-		}
-		if spec.Operator == "stddev" {
-			ddof := spec.Parameters["ddof"]
-			if ddof < 0 || ddof >= period || ddof != float64(int(ddof)) {
-				return errors.New("factor: invalid ddof")
-			}
-		}
-	case "rank", "pct-rank", "zscore", "robust-zscore", "cs-mean", "cs-sum":
-		if (spec.Operator == "pct-rank" || spec.Operator == "cs-mean" || spec.Operator == "cs-sum") && len(spec.Parameters) != 0 {
-			return fmt.Errorf("factor: %s does not accept scalar parameters", spec.Operator)
-		}
-	case "mad-winsorize":
-		if spec.Parameters["multiple"] <= 0 {
-			return errors.New("factor: positive MAD multiple required")
-		}
-	case "winsorize":
-		if q := spec.Parameters["tail"]; q < 0 || q >= 0.5 {
-			return errors.New("factor: winsor tail must be [0,0.5)")
-		}
-	case "quantile":
-		if q := spec.Parameters["q"]; q < 0 || q > 1 {
-			return errors.New("factor: quantile must be [0,1]")
-		}
-	case "group-demean", "group-zscore":
-		if spec.Source == "" || spec.GroupField == "" {
-			return errors.New("factor: group source/field required")
-		}
-	default:
-		return fmt.Errorf("factor: unregistered operator %s", spec.Operator)
-	}
-	return nil
+	return fmt.Errorf("factor: unregistered operator %s", spec.Operator)
 }
 
 func MomentumVolatility(source, field, timeframe string, window int) (*Plan, error) {
@@ -694,4 +611,23 @@ func MomentumVolatility(source, field, timeframe string, window int) (*Plan, err
 	zMomentum := ZScore(Winsorize(momentum, 0.01))
 	zVolatility := ZScore(Winsorize(volatility, 0.01))
 	return New().Add("momentum", momentum).Add("volatility", volatility).Add("score", Linear([]*Node{zMomentum, zVolatility}, []float64{1, -1})).Compile()
+}
+
+func buildFieldGroups(p *Plan) []fieldGroup {
+	var groups []fieldGroup
+	for i, n := range p.nodes {
+		if n.kind != kindField || p.isSubTFNode(i) {
+			continue
+		}
+		at := slices.IndexFunc(groups, func(g fieldGroup) bool {
+			return g.source == n.spec.Source && g.timeFrame == n.spec.SourceTimeFrame
+		})
+		if at < 0 {
+			groups = append(groups, fieldGroup{source: n.spec.Source, timeFrame: n.spec.SourceTimeFrame})
+			at = len(groups) - 1
+		}
+		groups[at].nodes = append(groups[at].nodes, i)
+		groups[at].names = append(groups[at].names, n.spec.Field)
+	}
+	return groups
 }

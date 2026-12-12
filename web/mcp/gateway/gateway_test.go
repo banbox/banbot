@@ -170,7 +170,7 @@ func connect(t *testing.T, url, bearer string) *protocol.ClientSession {
 type readResult struct {
 	RequestID string `json:"request_id"`
 	Source    struct {
-		NextCursor *int `json:"next_cursor"`
+		NextCursor *string `json:"next_cursor"`
 	} `json:"source"`
 	Data struct {
 		Node      string          `json:"node"`
@@ -391,7 +391,7 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 		}
 		var req struct {
 			Name      string         `json:"name"`
-			Arguments map[string]int `json:"arguments"`
+			Arguments map[string]any `json:"arguments"`
 		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -407,14 +407,14 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 			return
 		}
 		seq := requests.Add(1)
-		if req.Arguments["limit"] != 2 || seq == 1 && len(req.Arguments) != 1 || seq == 2 && req.Arguments["before_id"] != 42 {
+		if req.Arguments["limit"] != float64(2) || seq == 1 && len(req.Arguments) != 1 || seq == 2 && req.Arguments["cursor"] != "NDI" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if seq == 1 {
-			_, _ = io.WriteString(w, `{"source":{"next_cursor":42},"data":{"orders":[9007199254740993]}}`)
+			_, _ = io.WriteString(w, `{"source":{"next_cursor":"NDI"},"data":{"items":[9007199254740993]}}`)
 		} else {
-			_, _ = io.WriteString(w, `{"source":{"next_cursor":null},"data":{"orders":[]}}`)
+			_, _ = io.WriteString(w, `{"source":{"next_cursor":null},"data":{"items":[]}}`)
 		}
 	}))
 	defer node.Close()
@@ -434,15 +434,15 @@ func TestGatewayFixedTargetsAndPagination(t *testing.T) {
 	session := connect(t, srv.URL, clientToken)
 	args := map[string]any{"node": "east", "account": "paper"}
 	first := call(t, session, "list_orders", args, "")
-	if first.RequestID == "" || first.Source.NextCursor == nil || *first.Source.NextCursor != 42 ||
-		string(first.Data.Source) != `{"next_cursor":42}` || string(first.Data.Data) != `{"orders":[9007199254740993]}` {
+	if first.RequestID == "" || first.Source.NextCursor == nil || *first.Source.NextCursor != "NDI" ||
+		string(first.Data.Source) != `{"next_cursor":"NDI"}` || string(first.Data.Data) != `{"items":[9007199254740993]}` {
 		t.Fatalf("unexpected first page: %+v", first)
 	}
 	cached := call(t, session, "list_orders", args, "")
-	if !cached.Data.Cached || cached.Source.NextCursor == nil || *cached.Source.NextCursor != 42 {
+	if !cached.Data.Cached || cached.Source.NextCursor == nil || *cached.Source.NextCursor != "NDI" {
 		t.Fatalf("cached page lost its cursor: %+v", cached)
 	}
-	args["before_id"] = 42
+	args["cursor"] = "NDI"
 	last := call(t, session, "list_orders", args, "")
 	if last.Source.NextCursor != nil {
 		t.Fatalf("terminal page has a cursor: %+v", last)

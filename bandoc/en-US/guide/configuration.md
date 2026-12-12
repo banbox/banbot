@@ -237,6 +237,7 @@ database:  # Database configuration, supports QuestDB and TimescaleDB
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
   qdb_mem_pct: 0.3 # QuestDB only: memory usage ratio, range 0~1
   qdb_max_mem_mb: 16384 # QuestDB only: maximum database memory usage, in MB
+  # ilp_addr: 127.0.0.1:9000 # QuestDB only: HTTP endpoint of ILP bulk writes (host:port or http(s)://host:port); default is the url host on port 9000; "off" uses parameterized INSERT instead
 spider_addr: 127.0.0.1:6789  # Port and address monitored by the spider process
 rpc_channels:  # RPC channels for sending message notifications
   # Email notification channel

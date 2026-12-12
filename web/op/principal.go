@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"time"
 
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -20,8 +21,16 @@ type Principal struct {
 	Roles map[string]string
 	// Verified marks a fresh interactive login (a JWT), as opposed to an API key.
 	Verified bool
+	// TokenExpiry is when the login token ends; the zero time when the entry has no expiring token.
+	TokenExpiry time.Time
 	// IP is the client address and Origin its scheme://host as the server sees it.
 	IP, Origin string
+	// SameOrigin marks a browser request that passed the same-origin check; handlers that accept
+	// browser-held secrets require it.
+	SameOrigin bool
+	// IdempotencyKey is the Idempotency-Key request header; operations that accept a key in their input
+	// fall back to it.
+	IdempotencyKey string
 }
 
 // Can reports whether the principal may use level on account. An empty account
@@ -51,4 +60,10 @@ func RequireAccount(ctx context.Context) (Principal, error) {
 		return Principal{}, &APIError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "account", Reason: "an authenticated account is required"}
 	}
 	return p, nil
+}
+
+// PrincipalSameOrigin reports whether the request of ctx passed the same-origin check.
+func PrincipalSameOrigin(ctx context.Context) bool {
+	p, _ := PrincipalFrom(ctx)
+	return p.SameOrigin
 }

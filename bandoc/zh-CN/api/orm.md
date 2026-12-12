@@ -214,16 +214,18 @@ _ = events
 
 独立 SeriesStore 写完整记录。`NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` 定义并写既有 K 线的扩展列，`Write(ctx,target,rows)` 更新目标品种所属表族表中已有的 `(sid,time)` 行，缺少目标 K 线时失败；`Read(ctx,target,startMS,endMS,limit)` 读取，`EnsureFor(ctx,target)` 为该品种的表族补齐扩展列。不要把扩展标签 Name 当成独立 source，策略订阅仍使用 `Source: "kline"`。
 
-`GetSeries/AutoFetchSeries` 返回 `([]*AdjInfo, []*DataSeries, *errs.Error)`，前者为复权信息，后者为未复权的原始价格序列；显式 Queries 提供 `GetSeriesFields`、`QuerySeriesFields` 和批量字段投影接口。未指定字段时读取默认 K 线字段；指定时按投影读取，后续 feeder/回调保留 Values。下文 GetOHLCV/AutoFetchOHLCV 是默认 K 线兼容视图，不应通过这些固定字段 API 传递任意自定义列。
+`GetSeries/AutoFetchSeries` 返回 `([]*AdjInfo, []*DataSeries, *errs.Error)`，前者为复权信息，后者为未复权的原始价格序列；显式 Queries 提供 `GetSeriesFields`、`Read` 和批量字段投影接口。未指定字段时读取默认 K 线字段；指定时按投影读取，后续 feeder/回调保留 Values。下文 GetOHLCV/AutoFetchOHLCV 是默认 K 线兼容视图，不应通过这些固定字段 API 传递任意自定义列。
 
 常用字段读取签名如下（`q` 为所属 Storage 的 Queries，并通过 `WithKlineRuntimeOptions` 绑定任务选项；`limit=0` 不限制行数，应自行按窗口分页）：
 
 ```go
-func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string,
-    startMS, endMS int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error)
+func (q *Queries) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
+// ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
 func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
+
+写入使用 `q.Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`：带 `Ins` 时登记写入区间，仅给 `Sid` 时只写行。
 
 传入所需字段列表以读取扩展列。DataSeries 查询返回原始价格并附带 Adj；不会自动应用复权。需要完整自定义字段时，不要转换为 `banexg.Kline` 再转回。
 

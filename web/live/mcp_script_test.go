@@ -120,8 +120,9 @@ func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
 }
 
 func TestGatewayReadNeverExposesScriptTools(t *testing.T) {
+	contract := gateway.NewContract()
 	for _, name := range scriptmcp.ToolNames {
-		if gateway.IsAccountRead(name) {
+		if contract.IsAccountRead(name) {
 			t.Errorf("%s must not be reachable through the read-only gateway", name)
 		}
 	}

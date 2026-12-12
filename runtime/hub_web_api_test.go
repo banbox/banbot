@@ -53,7 +53,7 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("orders %s: %d %v", status, code, body)
 		}
-		list, _ := body["data"].([]any)
+		list, _ := body["items"].([]any)
 		return list
 	}
 
@@ -92,8 +92,8 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 	// position belongs to the execution account.
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/close_exg_pos", `{"symbol":"all"}`},
-		{http.MethodGet, "/orders?source=position", ""},
-		{http.MethodGet, "/orders?source=exchange", ""},
+		{http.MethodGet, "/exchange_positions", ""},
+		{http.MethodGet, "/exchange_orders?symbol=BTC", ""},
 		{http.MethodGet, "/incomes?intype=REALIZED_PNL", ""},
 	} {
 		if code, body := call(tc.method, tc.path, tc.body); code == http.StatusOK {
@@ -107,7 +107,7 @@ func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 	// Closing through the dashboard goes to the strategy order manager. The
 	// exit fills 10 above the entry, so the closed order has a real profit.
 	f.owner.price = dnum.NewFromInt(110)
-	code, closed := call(http.MethodPost, "/exit_order", `{"orderId":"`+jsonInt(od.ID)+`"}`)
+	code, closed := call(http.MethodPost, "/exit_order", `{"order_id":"`+jsonInt(od.ID)+`"}`)
 	if code != http.StatusOK || closed["closeNum"].(float64) != 1 || closed["errMsg"] != "" {
 		t.Fatalf("exit order: %d %v", code, closed)
 	}

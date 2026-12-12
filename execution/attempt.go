@@ -58,8 +58,7 @@ func (s *Store) recordOrderAttempt(tx *storeTxn, attempt OrderAttempt) error {
 	if attempt.Phase == AttemptResult {
 		legacyID += "-" + legacyRebalanceID(body)
 	}
-	var oldKind, oldBody string
-	if err := tx.QueryRow(opReadEvent, s.accountID, legacyID).Scan(&oldKind, &oldBody); err == nil {
+	if oldKind, oldBody, err := tx.repo.Event(legacyID); err == nil {
 		if oldKind != "OrderAttempt" || oldBody != body {
 			return errors.New("execution: legacy attempt identity reused with different fact")
 		}
@@ -76,10 +75,9 @@ func (s *Store) recordOrderAttempt(tx *storeTxn, attempt OrderAttempt) error {
 
 func (s *Store) readAttempt(tx *storeTxn, orderID string, number int64, phase AttemptPhase) (OrderAttempt, error) {
 	var attempt OrderAttempt
-	var kind, body string
-	err := tx.QueryRow(opReadEvent, s.accountID, s.attemptIdentity(orderID, number, phase)).Scan(&kind, &body)
+	kind, body, err := tx.repo.Event(s.attemptIdentity(orderID, number, phase))
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRow(opReadEvent, s.accountID, s.legacyAttemptIdentity(orderID, number, phase)).Scan(&kind, &body)
+		kind, body, err = tx.repo.Event(s.legacyAttemptIdentity(orderID, number, phase))
 	}
 	if err != nil {
 		return attempt, err
@@ -123,16 +121,11 @@ func (s *Store) OrderAttempts(ctx context.Context, orderID string) ([]OrderAttem
 	}
 	var attempts []OrderAttempt
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		rows, err := tx.Query(opListAttemptEvents, s.accountID, orderID)
+		bodies, err := tx.repo.AttemptEvents(orderID)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var body string
-			if err := rows.Scan(&body); err != nil {
-				return err
-			}
+		for _, body := range bodies {
 			var attempt OrderAttempt
 			if err := json.Unmarshal([]byte(body), &attempt); err != nil {
 				return err
@@ -141,7 +134,7 @@ func (s *Store) OrderAttempts(ctx context.Context, orderID string) ([]OrderAttem
 				attempts = append(attempts, attempt)
 			}
 		}
-		return rows.Err()
+		return nil
 	})
 	return attempts, err
 }

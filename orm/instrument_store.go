@@ -532,27 +532,33 @@ DELETE FROM instrument WHERE sid = (SELECT sid FROM v)`, args...); err != nil {
 
 /* ***************************  symbol_alias  *************************** */
 
+// aliasSpec declares symbol_alias, the ids other sources use for an instrument, keyed by (source, raw_id,
+// start_ms). Its PG index on sid is created by the migration script.
+var aliasSpec = &TableSpec{
+	Quest: aliasTableQ, Pg: "symbol_alias", PgPKName: "symbol_alias_pkey", PgOpenOnNewLine: true,
+	Cols: []ColSpec{
+		{Name: "source", Type: ColSymbol, Key: true, PgType: "varchar(64)"},
+		{Name: "raw_id", Type: ColString, Key: true, PgType: "varchar(128)"},
+		{Name: "start_ms", Type: ColInt64, Key: true, PgDefault: "0"},
+		{Name: "sid", Type: ColInt32, NoDefault: true},
+		{Name: "end_ms", Type: ColInt64},
+	},
+}
+
 // ListAliases returns the live aliases of source ("" = every source).
 func (q *Queries) ListAliases(ctx context.Context, source string) ([]*SymbolAlias, error) {
-	var sqlText string
-	var args []any
-	if q.isQuestDB() {
-		sqlText = `SELECT sid, source, raw_id, start_ms, end_ms
-FROM (SELECT * FROM symbol_alias_q
-  LATEST BY source, raw_id, start_ms)
-WHERE coalesce(is_deleted, false) = false`
-		if source != "" {
-			sqlText += ` AND source = $1`
-			args = []any{source}
-		}
-	} else {
-		sqlText = `SELECT sid, source, raw_id, start_ms, end_ms FROM symbol_alias`
-		if source != "" {
-			sqlText += ` WHERE source = $1`
-			args = []any{source}
-		}
+	var f CurrentFilter
+	if source != "" {
+		f.Keys = append(f.Keys, Eq("source", source))
 	}
-	sqlText += ` ORDER BY source, raw_id, start_ms`
+	b := q.backend()
+	unlock, err := b.ReadLock(ctx, b.Table(aliasSpec))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	sqlText, args := b.SelectCurrent(aliasSpec, []string{"sid", "source", "raw_id", "start_ms", "end_ms"}, f,
+		" ORDER BY source, raw_id, start_ms")
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err

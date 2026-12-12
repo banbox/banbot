@@ -27,12 +27,12 @@ const ServerName = mcp.ServerFleet
 
 // pairedWriteActions maps a pairing level to the approval-request tools the token may forward.
 // Tokens never get approve, reject, execute or kill-switch reset.
-func pairedWriteActions(level pairing.Level) []string {
+func pairedWriteActions(c Contract, level pairing.Level) []string {
 	switch level {
 	case pairing.LevelTrade:
-		return WriteActions()
+		return c.WriteActions()
 	case pairing.LevelOperate:
-		return []string{"set_trading_switch", "close_order", "trip_kill_switch", "get_operation", "list_operations"}
+		return c.OperateActions()
 	}
 	return nil
 }
@@ -76,7 +76,7 @@ func (g *Gateway) pairedPrincipal(secret string) (tokenRecord, bool) {
 	if len(grants) == 0 {
 		return tokenRecord{}, false
 	}
-	actions := pairedWriteActions(token.Level)
+	actions := pairedWriteActions(g.contract, token.Level)
 	var writes map[string][]string
 	if len(actions) > 0 {
 		writes = make(map[string][]string, len(grants))

@@ -72,7 +72,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	var created, warmed []string
-	p := &Provider[IDataFeeder]{
+	p := &FeederSet{
 		deps: &RuntimeDeps{
 			Env: &rtenv.Env{Symbols: symbols},
 		},
@@ -120,7 +120,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
 	}
-	provider := &Provider[IHistDataFeeder]{deps: deps}
+	provider := &FeederSet{deps: deps}
 	var closed []int64
 	makeFeeder := func(kind string) *DBSeriesFeeder {
 		return &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{

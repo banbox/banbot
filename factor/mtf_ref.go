@@ -628,7 +628,9 @@ type subAssetScopeState struct {
 	cached         map[int]Numeric
 }
 
-func cloneAssetState(src *assetState) (*assetState, error) {
+// cloneAssetState deep-copies one asset's computation state. keep > 0 copies only the newest keep
+// observations of every series (the plan's retention bounds every lookback), keep == 0 copies everything.
+func cloneAssetState(src *assetState, keep int) (*assetState, error) {
 	for _, series := range src.env.Items {
 		if series.More != nil && series.DupMore == nil {
 			if _, immutable := series.More.(float64); !immutable {
@@ -645,7 +647,11 @@ func cloneAssetState(src *assetState) (*assetState, error) {
 	for id, series := range env.Items {
 		series.ID = id
 		series.Time = src.env.Items[id].Time
-		series.Data = slices.Clone(series.Data)
+		data := series.Data
+		if keep > 0 && len(data) > keep {
+			data = data[len(data)-keep:]
+		}
+		series.Data = slices.Clone(data)
 	}
 	nodes := make([]*ta.Series, len(src.nodes))
 	for i, series := range src.nodes {
@@ -708,7 +714,7 @@ func (s *Session) forkSubAssets() (map[int32][]*subAssetScopeState, error) {
 	for sid, states := range s.subAssets {
 		clonedStates := make([]*subAssetScopeState, len(states))
 		for i, st := range states {
-			clonedAsset, err := cloneAssetState(st.asset)
+			clonedAsset, err := cloneAssetState(st.asset, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -874,102 +880,4 @@ func asofStreamsFresh(streams []subStreamRef, sid int32, snapshot *Snapshot, ref
 		}
 	}
 	return true
-}
-
-// --- Batch Sub-Timeframe Evaluation ---
-
-func (p *Plan) evaluateBatchSubTFTSSpan(node compiledNode, sp sidSpan, snapshots []*Snapshot, columns [][]map[int32]Numeric, index int) error {
-	scopeIdx := p.subMeta.nodeScope[index]
-	sc := p.subMeta.scopes[scopeIdx]
-	sid := sp.sid
-	spanLen := sp.end - sp.start
-
-	var stepTimes []int
-	var stepBarTimes []int64
-	barIndexAtOffset := make([]int, spanLen)
-	var lastBarTime int64
-	for offset := 0; offset < spanLen; offset++ {
-		t := sp.start + offset
-		barTime, ok := resolveScopeBarTime(sc, sid, snapshots[t], lastBarTime)
-		if !ok {
-			barIndexAtOffset[offset] = -1
-			continue
-		}
-		if barTime > lastBarTime {
-			stepTimes = append(stepTimes, t)
-			stepBarTimes = append(stepBarTimes, barTime)
-			lastBarTime = barTime
-		}
-		barIndexAtOffset[offset] = len(stepTimes) - 1
-	}
-
-	kLen := len(stepTimes)
-	if kLen == 0 {
-		for offset := 0; offset < spanLen; offset++ {
-			columns[index][sp.start+offset][sid] = Numeric{math.NaN(), Missing}
-		}
-		return nil
-	}
-
-	// Build compressed step-level views of snapshots and upstream columns so
-	// evaluateBatchTSSpan / evaluateBatchAsOfNode runs strictly once per closed bar.
-	if node.spec.Operator == opAsOfNode {
-		dep := node.inputs[0]
-		compressed := make([]Numeric, kLen)
-		for k, t := range stepTimes {
-			val := columns[dep][t][sid]
-			if node.spec.MaxAge > 0 && !asofStreamsFresh(p.subMeta.asofStreams[index], sid, snapshots[t], stepBarTimes[k], node.spec.MaxAge) {
-				val = Numeric{math.NaN(), Missing}
-			}
-			compressed[k] = val
-		}
-		for offset := 0; offset < spanLen; offset++ {
-			k := barIndexAtOffset[offset]
-			if k < 0 {
-				columns[index][sp.start+offset][sid] = Numeric{math.NaN(), Missing}
-			} else {
-				columns[index][sp.start+offset][sid] = compressed[k]
-			}
-		}
-		return nil
-	}
-
-	compSnapshots := make([]*Snapshot, kLen)
-	compColumns := make([][]map[int32]Numeric, len(p.nodes))
-	for _, dep := range node.inputs {
-		compColumns[dep] = make([]map[int32]Numeric, kLen)
-		for k, t := range stepTimes {
-			compColumns[dep][k] = map[int32]Numeric{sid: columns[dep][t][sid]}
-		}
-	}
-	compColumns[index] = make([]map[int32]Numeric, kLen)
-	for k, t := range stepTimes {
-		compSnapshots[k] = snapshots[t]
-		compColumns[index][k] = make(map[int32]Numeric, 1)
-	}
-	if err := evaluateBatchTSSpanCore(node, sidSpan{sid: sid, start: 0, end: kLen}, compSnapshots, compColumns, index); err != nil {
-		return err
-	}
-	for offset := 0; offset < spanLen; offset++ {
-		k := barIndexAtOffset[offset]
-		if k < 0 {
-			columns[index][sp.start+offset][sid] = Numeric{math.NaN(), Missing}
-		} else {
-			columns[index][sp.start+offset][sid] = compColumns[index][k][sid]
-		}
-	}
-	return nil
-}
-
-func (p *Plan) evaluateBatchAsOfNodeSpan(node compiledNode, sp sidSpan, snapshots []*Snapshot, columns [][]map[int32]Numeric, index int) {
-	sid := sp.sid
-	dep := node.inputs[0]
-	streams := p.subMeta.asofStreams[index]
-	for t := sp.start; t < sp.end; t++ {
-		val := columns[dep][t][sid]
-		if node.spec.MaxAge > 0 && !asofStreamsFresh(streams, sid, snapshots[t], snapshots[t].spec.GridTime, node.spec.MaxAge) {
-			val = Numeric{math.NaN(), Missing}
-		}
-		columns[index][t][sid] = val
-	}
 }

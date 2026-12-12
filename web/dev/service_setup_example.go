@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/setup"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
 	banutils "github.com/banbox/banexg/utils"
@@ -92,11 +94,11 @@ func (d *setupDraft) applyStarter(fields []setupField, changes map[string]any, i
 	policies := []map[string]any{{
 		"engine": config.EngineTimeSeries, "name": strategy, "pairs": []string{pair}, "run_timeframes": []string{tf},
 	}}
-	if err := setSetupValue(d.local.root, []string{"run_policy"}, policies); err != nil {
+	if err := setup.SetValue(d.local.root, []string{"run_policy"}, policies); err != nil {
 		invalid["starter.strategy"] = "invalid"
 	}
 	if createWallet {
-		if err := setSetupValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currency: balance}); err != nil {
+		if err := setup.SetValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currency: balance}); err != nil {
 			invalid["starter.balance"] = "invalid"
 		}
 	}

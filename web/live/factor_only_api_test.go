@@ -52,10 +52,10 @@ func TestFactorOnlyRuntimeRoutesNeverPanicOrFail5xx(t *testing.T) {
 	RegisterBotAPI(app, h.deps)
 
 	getURLs := []string{
-		"/version", "/balance", "/today_num", "/statistics", "/incomes?intype=x",
-		"/task_pairs", "/exs_map", "/orders?source=bot", "/orders?source=exchange",
-		"/orders?source=position", "/config", "/stg_jobs", "/performance?groupBy=day",
-		"/get_down_trade?id=1&source=x", "/group_sta", "/bot_info",
+		"/version", "/balance", "/today_num", "/statistics", "/incomes?type=X",
+		"/task_pairs", "/exs_map", "/orders", "/exchange_orders?symbol=A",
+		"/exchange_positions", "/config", "/stg_jobs", "/performance?group_by=day",
+		"/trade_download?id=1&source=x", "/group_sta", "/bot_info",
 	}
 	for _, url := range getURLs {
 		func() {
@@ -70,7 +70,7 @@ func TestFactorOnlyRuntimeRoutesNeverPanicOrFail5xx(t *testing.T) {
 			}
 		}()
 	}
-	for _, url := range []string{"/balance", "/orders?source=exchange", "/orders?source=position", "/incomes?intype=x"} {
+	for _, url := range []string{"/balance", "/exchange_orders?symbol=A", "/exchange_positions", "/incomes?type=X"} {
 		code, body := doReq(t, app, http.MethodGet, url, "")
 		if code != http.StatusBadRequest || !strings.Contains(body, "factor-only Hub robot") {
 			t.Errorf("GET %s = %d %q, want 400 with the factor-only message", url, code, body)
@@ -82,12 +82,12 @@ func TestFactorOnlyRuntimeRoutesNeverPanicOrFail5xx(t *testing.T) {
 	}
 
 	posts := map[string]string{
-		"/exit_order":       `{"orderId":"all"}`,
-		"/close_exg_pos":    `{"symbol":"all"}`,
-		"/refresh_wallet":   ``,
-		"/calc_profits":     ``,
-		"/delay_entry":      `{"secs":1}`,
-		"/start_down_trade": `{"startTime":"2024-01-01","endTime":"2024-01-02","source":"x"}`,
+		"/exit_order":           `{"order_id":"all"}`,
+		"/close_exg_pos":        `{"symbol":"all"}`,
+		"/refresh_wallet":       ``,
+		"/calc_profits":         ``,
+		"/delay_entry":          `{"secs":1}`,
+		"/start_trade_download": `{"start_time":"2024-01-01","end_time":"2024-01-02","source":"x"}`,
 	}
 	for url, body := range posts {
 		func() {

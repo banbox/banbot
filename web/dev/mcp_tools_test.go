@@ -41,7 +41,16 @@ func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args a
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r.Call(t.Context(), level, name, raw)
+	result := r.Call(t.Context(), level, name, raw)
+	// operations answer with serialized JSON; tests inspect it as generic values
+	if body, ok := result.Data.(json.RawMessage); ok {
+		var value any
+		if err := json.Unmarshal(body, &value); err != nil {
+			t.Fatal(err)
+		}
+		result.Data = value
+	}
+	return result
 }
 
 func TestMCPSubmitBacktestIdempotency(t *testing.T) {

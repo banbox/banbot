@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/web/wshub"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -108,6 +109,8 @@ func dashboardTopics(query string) (map[string]bool, bool) {
 	return topics, true
 }
 
+// dashboardEvent is the payload of the events topic: which dashboard data changed. Clients refetch
+// the matching HTTP queries; Change details a bot order change.
 type dashboardEvent struct {
 	Topics   []string             `json:"topics"`
 	Snapshot bool                 `json:"snapshot,omitempty"`
@@ -115,7 +118,21 @@ type dashboardEvent struct {
 	Change   *biz.DashboardChange `json:"change,omitempty"`
 }
 
+// topicEvents is the one topic of the dashboard socket (/api/bot/ws).
+var topicEvents = wshub.Topic[dashboardEvent]{Name: "events", Doc: "Dashboard data changed; refetch the listed topics."}
+
+// WsTopics describes the dashboard WebSocket topics for the generated TypeScript types.
+func WsTopics() []wshub.Desc { return []wshub.Desc{topicEvents.Desc()} }
+
+// serveDashboardEvents admits the socket to the events hub: every event is queued to the client's
+// own bounded queue and written by its writer goroutine, so a stalled browser only loses its events.
 func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
+	h.events.Serve(wshub.FiberConn{Conn: conn}, func(client *wshub.Client[string]) {
+		h.runDashboardEvents(conn, client)
+	})
+}
+
+func (h *apiHandlers) runDashboardEvents(conn *websocket.Conn, client *wshub.Client[string]) {
 	const (
 		refreshPeriod = 2 * time.Second
 		writeTimeout  = 3 * time.Second
@@ -155,7 +172,8 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 		_ = conn.Close()
 	}()
 	writeEvent := func(event dashboardEvent) bool {
-		return conn.SetWriteDeadline(time.Now().Add(writeTimeout)) == nil && conn.WriteJSON(event) == nil
+		frame, err := topicEvents.Frame(event)
+		return err == nil && client.Send(frame)
 	}
 	var changes <-chan biz.DashboardChange
 	account := conn.Locals("dashboardEventAccount").(string)

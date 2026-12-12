@@ -29,18 +29,18 @@ func benchmarkStore(b *testing.B, backend string, history int) (*Store, string, 
 		for n := range history {
 			id := fmt.Sprintf("history-%06d", n)
 			planBody, _ := payload(Plan{ID: id, Sequence: int64(n), DecisionMS: 10, ExpiresMS: 1000})
-			if _, err := tx.Exec(opInsertPlan, store.accountID, id, n, planBody); err != nil {
+			if err := tx.repo.InsertPlan(id, int64(n), planBody); err != nil {
 				return err
 			}
 			orderBody, _ := payload(OrderIntent{ID: id, PlanID: id, Instrument: instrument, Side: Buy, Steps: 1})
-			if _, err := tx.Exec(opInsertOrder, store.accountID, id, id, orderBody, "client-"+id, string(OrderFilled)); err != nil {
+			if err := tx.repo.InsertOrder(id, id, orderBody, "client-"+id, OrderFilled); err != nil {
 				return err
 			}
 			lotBody, _ := payload(VirtualLot{Strategy: "a", ID: VirtualLotID(id), Instrument: instrument})
-			if _, err := tx.Exec(opPutLot, store.accountID, "a", id, 0, lotBody); err != nil {
+			if err := tx.repo.PutLot("a", VirtualLotID(id), 0, lotBody); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(opInsertEvent, store.accountID, id, "ArchivedAudit", `{}`); err != nil {
+			if err := tx.repo.InsertEvent(id, "ArchivedAudit", `{}`); err != nil {
 				return err
 			}
 			if err := store.commitAccountEvent(tx, id, intentPrice("0"), nil); err != nil {
@@ -114,7 +114,7 @@ func BenchmarkExecutionStoreRetainedHistory(b *testing.B) {
 					for range b.N {
 						nextAttempt++
 						err := store.commit(ctx, func(tx *storeTxn) error {
-							if _, err := tx.Exec(opUpdateOrderAttempt, nextAttempt, "1", store.accountID, orderID); err != nil {
+							if err := tx.repo.SetOrderAttempt(orderID, nextAttempt, "1"); err != nil {
 								return err
 							}
 							return store.recordOrderAttempt(tx, OrderAttempt{OrderID: orderID, Number: nextAttempt, Kind: SubmitAttempt, Generation: 1, AtMS: 11, Phase: AttemptStarted, Result: "Sending"})

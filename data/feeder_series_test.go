@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
@@ -277,7 +278,7 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 		deps:       histSeriesTestDeps(),
 		// The subscription requests a stored extension field the row lacks.
 		subscriptionFields: map[string][]string{tf: {"open_interest"}},
-		States:             []*PairTFCache{{TimeFrame: tf, TFSecs: 60}},
+		States:             []*pipeline.BarAssembler{{TimeFrame: tf, TFSecs: 60}},
 		tfBars:             make(map[string][]*orm.DataSeries),
 		CallBack:           func(*orm.DataSeries) { called++ },
 		readKlineFields: func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {

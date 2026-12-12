@@ -65,14 +65,14 @@ func realDBRollTable(t *testing.T, storage *Storage) {
 				TimeFrame: "1d", Closed: true, Ins: ins, Values: map[string]any{"open": price - 0.5, "high": price + 1, "low": price - 1,
 					"close": price, "volume": vol, FieldOpenInterest: vol}})
 		}
-		if n, err := q.InsertSeries("1d", ins, rows, true); err != nil || n != int64(len(rows)) {
+		if n, err := q.Insert(context.Background(), InsertRequest{TimeFrame: "1d", Ins: ins, Rows: rows, AggBig: true}); err != nil || n != int64(len(rows)) {
 			t.Fatalf("insert %s: n=%d err=%v", ins.Symbol, n, err)
 		}
 	}
 	waitBars := func(ins *Instrument, n int) {
 		t.Helper()
 		realDBEventually(t, ins.Symbol+" daily bars", func() bool {
-			rows, err := q.QuerySeriesFields(ins, "1d", nil, 1, nowMS, 0, false)
+			rows, err := q.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", Fields: nil, StartMS: 1, EndMS: nowMS, Limit: 0, WithUnfinished: false})
 			return err == nil && len(rows) == n
 		})
 	}

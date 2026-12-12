@@ -37,9 +37,6 @@ type DefinitionMetadata struct {
 	DataRequirements []DefinitionInput     `json:"data_requirements,omitempty"`
 }
 
-// Written only by explicit metadata registration, under the definitions lock.
-var definitionMetadata map[string]DefinitionMetadata
-
 func momentumVolMetadata() DefinitionMetadata {
 	cfg := research.DefaultMomentumVolConfig()
 	windowMin, kMin := 2.0, 1.0
@@ -60,7 +57,7 @@ func momentumVolMetadata() DefinitionMetadata {
 // RegisterDefinitionMetadata attaches an owned, read-only declaration to an
 // already registered definition. The builder continues to own validation.
 // Parameter defaults are scalar values accepted by the corresponding YAML fields.
-func RegisterDefinitionMetadata(name string, metadata DefinitionMetadata) error {
+func (rg *Registry) RegisterDefinitionMetadata(name string, metadata DefinitionMetadata) error {
 	if strings.TrimSpace(metadata.Version) == "" {
 		return fmt.Errorf("runner: definition %q metadata requires a version", name)
 	}
@@ -81,31 +78,25 @@ func RegisterDefinitionMetadata(name string, metadata DefinitionMetadata) error 
 			return fmt.Errorf("runner: parameter %q default must be a scalar", param.Name)
 		}
 	}
-	definitions.Lock()
-	defer definitions.Unlock()
-	if definitions.builders[name] == nil || name == "momentum-vol" || definitionMetadata[name].ID != "" {
+	_, registered := rg.builders.Lookup(name)
+	_, described := rg.metadata.Lookup(name)
+	metadata.Name, metadata.ID = name, "factor:"+name
+	if !registered || name == "momentum-vol" || described || rg.metadata.Register(name, cloneDefinitionMetadata(metadata)) != nil {
 		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
 	}
-	if definitionMetadata == nil {
-		definitionMetadata = make(map[string]DefinitionMetadata)
-	}
-	metadata.Name, metadata.ID = name, "factor:"+name
-	definitionMetadata[name] = cloneDefinitionMetadata(metadata)
 	return nil
 }
 
 // DescribeDefinition looks up a registered name, including older registrations
 // that have no explicit declaration.
-func DescribeDefinition(name string) (DefinitionMetadata, bool) {
+func (rg *Registry) DescribeDefinition(name string) (DefinitionMetadata, bool) {
 	if name == "momentum-vol" {
 		return momentumVolMetadata(), true
 	}
-	definitions.RLock()
-	defer definitions.RUnlock()
-	if definitions.builders[name] == nil {
+	if _, ok := rg.builders.Lookup(name); !ok {
 		return DefinitionMetadata{}, false
 	}
-	if metadata, ok := definitionMetadata[name]; ok {
+	if metadata, ok := rg.metadata.Lookup(name); ok {
 		return cloneDefinitionMetadata(metadata), true
 	}
 	return DefinitionMetadata{ID: "factor:" + name, Name: name}, true

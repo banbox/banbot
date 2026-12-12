@@ -204,8 +204,7 @@ func (s *Store) dueCoupons(ctx context.Context, bonds []Instrument, held map[str
 func (s *Store) eventKnown(ctx context.Context, id string) (bool, error) {
 	known := false
 	err := s.readRecord(ctx, func(tx *storeTxn) error {
-		var kind, body string
-		err := tx.QueryRow(opReadEvent, s.accountID, id).Scan(&kind, &body)
+		_, _, err := tx.repo.Event(id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

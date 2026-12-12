@@ -214,16 +214,18 @@ The snippet assumes initialized Storage, schema, target, ctx, and time bounds. `
 
 Independent SeriesStore writes complete records. `NewKLineSeriesInfo` / `NewKLineSeriesStoreWithStorage(info, storage)` define/write extension columns on existing K-lines. `Write(ctx,target,rows)` updates existing `(sid,time)` rows in the family table of the target instrument and fails when a target K-line is missing; `Read(ctx,target,startMS,endMS,limit)` reads them, and `EnsureFor(ctx,target)` adds the extension columns to that instrument's family. An extension's Name is a label, not an independent source; subscribe with `Source: "kline"`.
 
-`GetSeries/AutoFetchSeries` return `([]*AdjInfo, []*DataSeries, *errs.Error)`: adjustment info plus unadjusted raw-price series; explicit Queries provide `GetSeriesFields`, `QuerySeriesFields`, and batched projections. Omitting fields reads the default K-line fields; an explicit field list selects the projection. Feeders and callbacks retain Values. GetOHLCV/AutoFetchOHLCV below are default K-line compatibility views and cannot transport arbitrary extension columns.
+`GetSeries/AutoFetchSeries` return `([]*AdjInfo, []*DataSeries, *errs.Error)`: adjustment info plus unadjusted raw-price series; explicit Queries provide `GetSeriesFields`, `Read`, and batched projections. Omitting fields reads the default K-line fields; an explicit field list selects the projection. Feeders and callbacks retain Values. GetOHLCV/AutoFetchOHLCV below are default K-line compatibility views and cannot transport arbitrary extension columns.
 
 Common field-read signatures are below (`q` belongs to the selected Storage and binds task options through `WithKlineRuntimeOptions`; `limit=0` does not bound rows, so page large requests by time window):
 
 ```go
-func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string,
-    startMS, endMS int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error)
+func (q *Queries) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
+// ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
 func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
+
+Writes use `q.Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`; with `Ins` the written range is registered, without it (`Sid` only) just the rows are written.
 
 Pass the required field list to read extension columns. DataSeries queries return raw prices with Adj metadata; they do not apply adjustment automatically. Do not convert to `banexg.Kline` and back when custom fields must be retained.
 

@@ -22,7 +22,7 @@ type SeriesWatcher struct {
 	*utils.ClientIO
 	deps    *RuntimeDeps
 	symbols *orm.Catalog
-	jobs    map[string]map[int32]*PairTFCache
+	jobs    map[string]map[int32]*WatchJob
 	jobLock sync.RWMutex
 	// idents is the spider identity (data venue id, venue market type) of every watched pair: the identity of
 	// the market that serves its instrument. An instrument (sid) belongs to one market, so it has one identity.
@@ -43,18 +43,6 @@ type WatchJob struct {
 	Since     int64
 }
 
-func (j *PairTFCache) getFinishes(rows []*orm.DataSeries, lastFinish bool) []*orm.DataSeries {
-	if len(rows) == 0 {
-		return rows
-	}
-	j.WaitBar = nil
-	if !lastFinish {
-		j.WaitBar = rows[len(rows)-1]
-		rows = rows[:len(rows)-1]
-	}
-	return rows
-}
-
 // NewSeriesWatcher binds websocket callbacks and mutable
 // market state to one runtime.
 func NewSeriesWatcher(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
@@ -73,7 +61,7 @@ func NewSeriesWatcher(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Err
 		ClientIO: client,
 		deps:     deps,
 		symbols:  symbols,
-		jobs:     make(map[string]map[int32]*PairTFCache),
+		jobs:     make(map[string]map[int32]*WatchJob),
 	}
 	res.Listens[core.WsSubKLine] = res.onSpiderSeries
 	res.Listens["ohlcv"] = res.onSpiderSeries
@@ -329,7 +317,7 @@ func (w *SeriesWatcher) getPrefix(exgName, marketType, jobType string) string {
 	return fmt.Sprintf("%s_%s_%s_", jobType, exgName, marketType)
 }
 
-func (w *SeriesWatcher) GetJob(msgType string, symbol int32) *PairTFCache {
+func (w *SeriesWatcher) GetJob(msgType string, symbol int32) *WatchJob {
 	w.jobLock.RLock()
 	pairMap, ok := w.jobs[msgType]
 	if ok {
@@ -341,10 +329,10 @@ func (w *SeriesWatcher) GetJob(msgType string, symbol int32) *PairTFCache {
 	return nil
 }
 
-func (w *SeriesWatcher) GetJobs(msgType string) map[int32]*PairTFCache {
+func (w *SeriesWatcher) GetJobs(msgType string) map[int32]*WatchJob {
 	w.jobLock.RLock()
 	pairMap, _ := w.jobs[msgType]
-	var res map[int32]*PairTFCache
+	var res map[int32]*WatchJob
 	if len(pairMap) > 0 {
 		res = maps.Clone(pairMap)
 	}
@@ -353,12 +341,12 @@ func (w *SeriesWatcher) GetJobs(msgType string) map[int32]*PairTFCache {
 }
 
 // job=nil means delete
-func (w *SeriesWatcher) setJob(msgType string, symbol int32, job *PairTFCache) {
+func (w *SeriesWatcher) setJob(msgType string, symbol int32, job *WatchJob) {
 	w.jobLock.Lock()
 	pairMap, ok := w.jobs[msgType]
 	if job != nil {
 		if !ok {
-			pairMap = make(map[int32]*PairTFCache)
+			pairMap = make(map[int32]*WatchJob)
 			w.jobs[msgType] = pairMap
 		}
 		pairMap[symbol] = job
@@ -476,7 +464,7 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 			tags = append(tags, prefix+j.Symbol)
 		}
 		pairs = append(pairs, j.Symbol)
-		w.setJob(jobType, exs.ID, &PairTFCache{TimeFrame: j.TimeFrame, TFSecs: tfSecs, exSymbol: exs, SubNextMS: j.Since})
+		w.setJob(jobType, exs.ID, &WatchJob{Ins: exs, Symbol: j.Symbol, TimeFrame: j.TimeFrame, Since: j.Since})
 		if j.Since > 0 {
 			// 尽早启动延迟监听，避免spider始终未发送k线
 			tfMSecs := int64(tfSecs * 1000)
@@ -614,57 +602,26 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 	lastRowMS := series.Rows[len(series.Rows)-1].TimeMS
 	tfMSecs := int64(series.TFSecs * 1000)
 	// The label of the next bar the instrument's calendar expects (the next open across a break or a close).
-	nextBarMS := job.exSymbol.Calendar().NextBar(tfMSecs, lastRowMS)
+	nextBarMS := job.Ins.Calendar().NextBar(tfMSecs, lastRowMS)
 	w.setPairMS(sid, nextBarMS, tfMSecs)
 	var msg = &SeriesMsg{
 		NotifySeries: series,
 		Sid:          sid,
 		Market:       marketLabelOf(w.symbols, ins),
+		Stream:       msgType,
 	}
 	logFields := []zap.Field{zap.String("key", key), zap.Int("num", len(series.Rows)),
 		zap.Int64("nextMS", nextBarMS)}
 	if msgType == core.WsSubKLine {
 		log.Debug("spider uohlcv", logFields...)
-		w.OnDataMsg(msg)
-		return
-	}
-	log.Debug("spider ohlcv", logFields...)
-	// 记录收到的bar数量
-	timeFrame := utils2.SecsToTF(series.TFSecs)
-	w.addTfPairHits(timeFrame, sid, len(series.Rows))
-	// 检测并填充缺失的K线
-	olds, err := job.fillLacks(w.deps, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
-	if err != nil {
-		log.Error("fillLacks fail", zap.String("pair", pair), zap.Error(err))
-		return
-	}
-	// 归集更新指定的周期
-	var finishes []*orm.DataSeries
-	if series.TFSecs < job.TFSecs {
-		//和旧的bar_row合并更新，判断是否有完成的bar
-		curRows := series.Rows
-		if job.WaitBar != nil {
-			olds = append(olds, job.WaitBar)
-		}
-		jobMSecs := int64(job.TFSecs * 1000)
-		var aggRows []*orm.DataSeries
-		var lastDone bool
-		aggRows, lastDone, err = buildAggSeries(w.deps, job.exSymbol, utils2.SecsToTF(job.TFSecs),
-			curRows, jobMSecs, 0, olds, tfMSecs, false)
-		if err != nil {
-			log.Error("build series fail", zap.String("pair", pair), zap.Error(err))
-			return
-		}
-		finishes = job.getFinishes(aggRows, lastDone)
 	} else {
-		finishes = series.Rows
+		log.Debug("spider ohlcv", logFields...)
+		// 记录收到的bar数量
+		w.addTfPairHits(utils2.SecsToTF(series.TFSecs), sid, len(series.Rows))
 	}
-	if len(finishes) > 0 {
-		msg.TFSecs = job.TFSecs
-		msg.Interval = job.TFSecs
-		msg.Rows = finishes
-		w.OnDataMsg(msg)
-	}
+	// The watcher only routes: building the bars a consumer needs from the source bars is the live ingress
+	// (live_ingress.go), behind the handler.
+	w.OnDataMsg(msg)
 }
 
 func (w *SeriesWatcher) onPriceUpdate(raw *utils.IOMsgRaw) {

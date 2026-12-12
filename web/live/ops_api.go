@@ -1,7 +1,6 @@
 package live
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/biz"
@@ -10,8 +9,6 @@ import (
 )
 
 func (h *apiHandlers) regOpsAPI(api fiber.Router) {
-	api.Get("/ops", h.getOps)
-	api.Get("/remote_audit", h.getRemoteAudit)
 	api.Post("/force_enter", h.postOps(biz.RemoteActionForceEnter))
 	api.Post("/set_job_params", h.postOps(biz.RemoteActionSetJobParams))
 	api.Post("/set_job_enabled", h.postOps(biz.RemoteActionSetJobEnabled))
@@ -24,16 +21,6 @@ func canWriteOps(c *fiber.Ctx, account string) bool {
 	}
 	// RegisterBotAPI delegates access control to its caller.
 	return c.Locals("user") == nil
-}
-
-func (h *apiHandlers) getOps(c *fiber.Ctx) error {
-	return wrapAccount(c, func(account string) error {
-		return c.JSON(fiber.Map{
-			"can_write":      canWriteOps(c, account) && h.remote.CanOperate(account),
-			"entry_until_ms": h.remote.EntryPauseUntil(account),
-			"jobs":           h.remote.JobControls(account),
-		})
-	})
 }
 
 type opsRequest struct {
@@ -91,27 +78,4 @@ func (h *apiHandlers) postOps(action string) fiber.Handler {
 			return c.JSON(fiber.Map{"idempotent": res.Idempotent, "submitted": res.Submitted, "entry_until_ms": res.UntilMS})
 		})
 	}
-}
-
-func (h *apiHandlers) getRemoteAudit(c *fiber.Ctx) error {
-	return wrapAccount(c, func(account string) error {
-		limit := 100
-		if raw := c.Query("limit"); raw != "" {
-			value, err := strconv.Atoi(raw)
-			if err != nil || value < 1 || value > 200 {
-				return fiber.NewError(fiber.StatusBadRequest, "limit must be 1 to 200")
-			}
-			limit = value
-		}
-		records, err := h.remote.RemoteAudit(biz.RemoteAuditFilter{
-			Account: account, Source: c.Query("source"), Action: c.Query("action"), Actor: c.Query("actor"), Limit: limit,
-		})
-		if err != nil {
-			return err
-		}
-		for i := range records {
-			records[i].ApprovalID = ""
-		}
-		return c.JSON(fiber.Map{"records": records, "dropped": h.remote.RemoteAuditDropped()})
-	})
 }

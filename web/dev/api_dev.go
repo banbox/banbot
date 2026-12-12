@@ -5,13 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"mime"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +17,6 @@ import (
 
 	utils2 "github.com/banbox/banexg/utils"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
@@ -29,7 +25,6 @@ import (
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
@@ -53,51 +48,20 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	}
 	op.Fiber(api, op.FiberOptions{}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
-	api.Get("/strat_tree", s.getStratTree)
-	api.Get("/bt_tasks", s.getBtTasks)
-	api.Get("/bt_options", s.getBtOptions)
-	api.Post("/file_op", s.handleFileOp)
-	api.Post("/new_strat", s.handleNewStrat)
-	api.Get("/text", s.getText)
-	api.Get("/texts", s.getTexts)
-	api.Post("/save_text", s.saveText)
-	api.Get("/build_envs", getBuildEnvs)
-	api.Post("/build", s.handleBuild)
-	api.Get("/logs", s.getLogs)
-	api.Get("/available_strats", getAvailableStrats)
-	api.Post("/factor_params_draft", handleFactorParamsDraft)
 	s.regFactorResearchAPI(api)
-	api.Post("/backtest_preflight", s.handleBacktestPreflight)
-	api.Post("/run_backtest", s.handleRunBacktest)
-	api.Get("/bt_detail", s.getBtDetail)
-	api.Get("/bt_orders", s.getBtOrders)
-	api.Get("/bt_signals", s.getBtSignals)
-	api.Get("/bt_order_lifecycle", s.getBacktestOrderLifecycle)
-	api.Get("/bt_config", s.getBtConfig)
-	api.Get("/bt_logs", s.getBtLogs)
 	api.Get("/bt_html", s.getBtHtml)
-	api.Get("/bt_strat_tree", s.getBtStratTree)
-	api.Get("/bt_strat_text", s.getBtStratText)
-	api.Get("/symbols", s.getSymbolsHandler)
-	api.Post("/data_tools", s.handleDataTools)
 	api.Get("/download", s.handleDownload)
 	api.Get("/compare_assets", s.getCompareAssets)
-	api.Post("/update_note", s.handleUpdateNote)
-	api.Post("/del_bt_reports", s.delBacktestReports)
-	s.regFactorReportAPI(api)
-	s.regBtExtAPI(api)
+	s.regBtOps(api)
 	s.regOptimizeAPI(api)
 	s.regAgentAPI(api)
 	s.regScriptAPI(api)
 	s.regTaskCenterAPI(api)
 	s.regDeployAPI(api)
 	s.regPackageAPI(api)
-	api.Get("/download_task", s.getDownloadTask)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard()}}, s.diagnosticOps()...)
 	api.Post("/data_series_download", sameOriginDataDiagnostic(s.handleDataSeriesDownload))
-	api.Get("/data_derived_diagnostics", sameOriginDataDiagnostic(s.getDataDerivedDiagnostics))
-	api.Get("/data_audit_reports", sameOriginDataDiagnostic(s.getDataAuditReports))
-	api.Get("/data_audit_report", sameOriginDataDiagnostic(s.getDataAuditReport))
+	s.mountStrict(api, s.auditOps())
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {
@@ -111,33 +75,7 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 	s.wg.Add(1)
 	s.wsMu.Unlock()
 	defer s.wg.Done()
-	client := s.NewWsClient(c)
-	if client.closed.Load() {
-		return
-	}
-	client.HandleForever()
-}
-
-func (s *DevServer) getStratTree(c *fiber.Ctx) error {
-	result, err := s.strategyTree()
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": result})
-}
-
-// handleFileOp 处理文件操作请求
-func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
-	var op = new(fileOpArgs)
-	if err := base.VerifyArg(c, op, base.ArgBody); err != nil {
-		return err
-	}
-	if err := s.handleFileOpCore(*op); err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
+	s.serveWs(c)
 }
 
 // fileOpArgs is one editor file operation.
@@ -234,27 +172,6 @@ func (s *DevServer) handleFileOpCore(op fileOpArgs) error {
 	}
 
 	return nil
-}
-
-func (s *DevServer) handleNewStrat(c *fiber.Ctx) error {
-	type NewStratArgs struct {
-		Folder        string `json:"folder" validate:"required"`
-		Name          string `json:"name" validate:"required"`
-		AgentScaffold bool   `json:"agent_scaffold"`
-	}
-
-	var args = new(NewStratArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	err := s.makeNewStrat(args.Folder, args.Name, args.AgentScaffold)
-	if err != nil {
-		return err
-	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
 }
 
 func (s *DevServer) parsePath(curPath string) (string, error) {
@@ -545,131 +462,9 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 	return nil
 }
 
-func (s *DevServer) getText(c *fiber.Ctx) error {
-	type textArgs struct {
-		Path string `query:"path" validate:"required"`
-	}
-	args := new(textArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-	result, err := s.readEditorText(args.Path)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
 func textDigest(content []byte) string {
 	digest := sha256.Sum256(content)
 	return hex.EncodeToString(digest[:])
-}
-
-func (s *DevServer) getTexts(c *fiber.Ctx) error {
-	type TextArgs struct {
-		Paths []string `query:"paths" validate:"required"`
-	}
-
-	var args = new(TextArgs)
-	err := base.VerifyArg(c, args, base.ArgQuery)
-	if err != nil {
-		return err
-	}
-
-	contents := make(map[string]string)
-	var realPath string
-	for _, path := range args.Paths {
-		realPath, err = s.parsePath(path)
-		if err != nil {
-			return err
-		}
-		if !utils.Exists(realPath) {
-			continue
-		}
-
-		content, err2 := utils.ReadTextFile(realPath)
-		if err2 != nil {
-			return err2
-		}
-		contents[path] = content
-	}
-
-	return c.JSON(contents)
-}
-
-func (s *DevServer) saveText(c *fiber.Ctx) error {
-	args := new(editorSaveArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	result, err := s.writeEditorText(args)
-	if failure, ok := err.(*editorError); ok {
-		return c.Status(failure.status).JSON(fiber.Map{"msg": failure.message})
-	}
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// handleBuild 处理编译请求
-func (s *DevServer) handleBuild(c *fiber.Ctx) error {
-	args := new(editorBuildArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	result, err := s.buildStrategy(c.UserContext(), args)
-	if failure, ok := err.(*editorError); ok {
-		body := fiber.Map{"msg": failure.message}
-		if id, ok := result["task_id"]; ok {
-			body["data"] = fiber.Map{"task_id": id}
-		}
-		return c.Status(failure.status).JSON(body)
-	}
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-func (s *DevServer) getLogs(c *fiber.Ctx) error {
-	type LogArgs struct {
-		End   int64 `query:"end"`
-		Limit int64 `query:"limit" validate:"gte=0,lte=1048576"` // bytes
-	}
-
-	var args = new(LogArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile() == "" {
-		return c.JSON(fiber.Map{"code": 400, "msg": "no log file"})
-	}
-	data, pos, err := utils.ReadFileTail(s.Data.Core.LogFile(), args.Limit, args.End)
-	if err != nil {
-		return err
-	}
-
-	return c.JSON(fiber.Map{
-		"data":  string(data),
-		"start": pos,
-	})
-}
-
-// getBtTasks 获取回测任务列表
-func (s *DevServer) getBtTasks(c *fiber.Ctx) error {
-
-	var args = new(backtestListArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.listBacktests(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": result})
 }
 
 type assetChartDataset struct {
@@ -774,110 +569,6 @@ func readAssetLines(file string, maxPoints int) ([]float64, []float64, error) {
 	return reals, used, nil
 }
 
-// getBtOptions 获取回测选项列表
-func (s *DevServer) getBtOptions(c *fiber.Ctx) error {
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Close()
-
-	options, err := qu.GetTaskOptions(context.Background())
-	if err != nil {
-		return err
-	}
-
-	// 处理策略列表
-	stratMap := make(map[string]int)
-	for _, o := range options {
-		strats := strings.Split(o.Strats, ",")
-		for _, s := range strats {
-			if s = strings.TrimSpace(s); s != "" {
-				oldNum, _ := stratMap[s]
-				stratMap[s] = oldNum + 1
-			}
-		}
-	}
-	strats := make([]core.StrVal[int], 0, len(stratMap))
-	for s, v := range stratMap {
-		strats = append(strats, core.StrVal[int]{
-			Str: s, Val: v,
-		})
-	}
-	sort.Slice(strats, func(i, j int) bool {
-		return strats[i].Val > strats[j].Val
-	})
-
-	// 处理周期列表
-	periodMap := make(map[string]int)
-	for _, o := range options {
-		periods := strings.Split(o.Periods, ",")
-		for _, p := range periods {
-			if p = strings.TrimSpace(p); p != "" {
-				periodMap[p] = utils2.TFToSecs(p)
-			}
-		}
-	}
-	periods := make([]string, 0, len(periodMap))
-	for p := range periodMap {
-		periods = append(periods, p)
-	}
-	sort.SliceStable(periods, func(i, j int) bool {
-		return periodMap[periods[i]] < periodMap[periods[j]]
-	})
-
-	// 处理日期范围
-	dateMap := make(map[string]bool)
-	for _, o := range options {
-		if o.StartAt > 0 && o.StopAt > 0 {
-			// The browser sends this string back as a UTC task filter.
-			startStr := btime.ToDateStr(o.StartAt, "20060102")
-			stopStr := btime.ToDateStr(o.StopAt, "20060102")
-			dateRange := fmt.Sprintf("%s-%s", startStr, stopStr)
-			dateMap[dateRange] = true
-		}
-	}
-	dates := make([]string, 0, len(dateMap))
-	for d := range dateMap {
-		dates = append(dates, d)
-	}
-	sort.Strings(dates)
-
-	return c.JSON(fiber.Map{
-		"strats":  strats,
-		"periods": periods,
-		"ranges":  dates,
-	})
-}
-
-func getAvailableStrats(c *fiber.Ctx) error {
-	strategies, err := availableStrategies(c.UserContext())
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": strategies})
-}
-
-// handleRunBacktest 处理回测请求
-func (s *DevServer) handleRunBacktest(c *fiber.Ctx) error {
-	args := new(runBacktestArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	resolved, err := s.draftSecrets.resolve(c, args.Configs, args.Paths)
-	if err != nil {
-		return err
-	}
-	task, err := s.submitBacktest(c.UserContext(), args, nil)
-	if err != nil {
-		if resolved {
-			return backtestDraftSubmitError(err)
-		}
-		return err
-	}
-	return c.JSON(fiber.Map{"code": 200, "data": task.Path})
-}
-
 // getBtPath 获取回测输出目录
 func (s *DevServer) getBtPath(taskID int64) (string, error) {
 	qu, conn, err2 := s.Conn()
@@ -921,76 +612,6 @@ func parseBtResult(path string) (*opt.BTResult, error) {
 		return nil, fmt.Errorf("unmarshal json failed: %v", err)
 	}
 	return res, nil
-}
-
-// getBtDetail 获取回测详情
-func (s *DevServer) getBtDetail(c *fiber.Ctx) error {
-	var args = new(backtestTaskArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.backtestSummary(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// getBtOrders 获取回测订单
-func (s *DevServer) getBtOrders(c *fiber.Ctx) error {
-	var args = new(backtestOrderArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.backtestOrders(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// getBtConfig 获取回测配置
-func (s *DevServer) getBtConfig(c *fiber.Ctx) error {
-	type ConfigArgs struct {
-		TaskID int64 `query:"task_id" validate:"required"`
-	}
-	var args = new(ConfigArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	btPath, err := s.getBtPath(args.TaskID)
-	if err != nil {
-		return fmt.Errorf("get backtest path failed: %v", err)
-	}
-
-	// 读取config.yml
-	configPath := filepath.Join(btPath, "config.yml")
-	if !utils.Exists(configPath) {
-		btPath, err = s.getBtReportPath(args.TaskID, "config.yml")
-		if err != nil {
-			return fmt.Errorf("get backtest path failed: %v", err)
-		}
-		configPath = filepath.Join(btPath, "config.yml")
-	}
-	baseDir, err := filepath.Abs(s.DataDir())
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(baseDir, configPath)
-	if err != nil {
-		return err
-	}
-	content, err := readReportSnapshot(baseDir, rel)
-	if err != nil {
-		return fmt.Errorf("read config file failed: %v", err)
-	}
-
-	return c.JSON(fiber.Map{
-		"data": string(content),
-	})
 }
 
 // getBtHtml 获取回测HTML报告
@@ -1040,141 +661,6 @@ func (s *DevServer) openBacktestReportFile(path string) (*os.File, error) {
 		return nil, err
 	}
 	return openWorkspaceFile(baseDir, rel)
-}
-
-// getBtStratTree 获取回测策略代码文件树
-func (s *DevServer) getBtStratTree(c *fiber.Ctx) error {
-	type TreeArgs struct {
-		TaskID int64 `query:"task_id" validate:"required"`
-	}
-	var args = new(TreeArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	btPath, err := s.getBtReportPath(args.TaskID, "detail.json")
-	if err != nil {
-		return fmt.Errorf("get backtest path failed: %v", err)
-	}
-
-	var files []FileNode
-	err = filepath.Walk(btPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// 只处理strat_开头的目录及其内容
-		relPath, err := filepath.Rel(btPath, path)
-		if err != nil {
-			return err
-		}
-		relPath = strings.ReplaceAll(relPath, "\\", "/")
-
-		parts := strings.Split(relPath, "/")
-		if len(parts) > 0 && !strings.HasPrefix(parts[0], "strat_") && parts[0] != "." {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		if relPath == "." {
-			return nil
-		}
-
-		if info.IsDir() {
-			files = append(files, FileNode{
-				Path: relPath + "/",
-			})
-		} else {
-			files = append(files, FileNode{
-				Path:  relPath,
-				Size:  info.Size(),
-				Stamp: info.ModTime().UnixMilli(),
-			})
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return fmt.Errorf("walk directory failed: %v", err)
-	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-		"data": files,
-	})
-}
-
-func (s *DevServer) getBtStratText(c *fiber.Ctx) error {
-	type TextArgs struct {
-		TaskID int64  `query:"task_id" validate:"required"`
-		Path   string `query:"path" validate:"required"`
-	}
-
-	var args = new(TextArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	btPath, err := s.getBtReportPath(args.TaskID, "detail.json")
-	if err != nil {
-		return err
-	}
-
-	filePath, pathErr := reportFilePath(btPath, args.Path)
-	if pathErr != nil {
-		return pathErr
-	}
-	file, err := s.openBacktestReportFile(filePath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	content, err := io.ReadAll(file)
-	if err != nil {
-		return err
-	}
-	if !utils.IsTextContent(content) {
-		return fiber.NewError(fiber.StatusBadRequest, "report file is not text")
-	}
-
-	return c.JSON(fiber.Map{
-		"data": string(content),
-	})
-}
-
-// GetSymbolsHandler 获取交易品种列表
-func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
-
-	var args = new(symbolListArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.listSymbols(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// getBuildEnvs 获取Go支持的所有构建环境
-func getBuildEnvs(c *fiber.Ctx) error {
-	// 执行 go tool dist list 命令
-	cmd := exec.Command("go", "tool", "dist", "list")
-	output, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("execute command failed: %v", err)
-	}
-
-	// 将输出按行分割
-	envs := strings.Split(strings.TrimSpace(string(output)), "\n")
-
-	return c.JSON(fiber.Map{
-		"data": envs,
-	})
 }
 
 // handleDownload 处理文件下载请求
@@ -1283,27 +769,15 @@ func (s *DevServer) getCompareAssets(c *fiber.Ctx) error {
 	return c.Send(content)
 }
 
-func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
-	var args = new(delBtReportsArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	out, err := s.delBacktestReportsCore(*args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(out)
-}
-
 type delBtReportsArgs struct {
 	IDs    []int64  `json:"ids"`
 	Hashes []string `json:"hashes"`
 }
 
-func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (fiber.Map, error) {
+func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, error) {
 	qu, conn, err2 := s.Conn()
 	if err2 != nil {
-		return nil, err2
+		return btDeleteOut{}, err2
 	}
 	defer conn.Close()
 
@@ -1336,7 +810,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (fiber.Map, er
 	for _, hash := range args.Hashes {
 		path, pathErr := s.taskBaseDir(&ormu.Task{Path: hash})
 		if pathErr != nil {
-			return nil, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
+			return btDeleteOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
 		}
 		files[path] = utils.Exists(path)
 		rows, err := qu.FindTasks(context.Background(), ormu.FindTasksParams{
@@ -1369,24 +843,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (fiber.Map, er
 			s.logger().Error("delete records fail", zap.Error(err))
 		}
 	}
-	return fiber.Map{
-		"success": len(files) - failNum,
-		"fail":    failNum,
-	}, nil
-}
-
-// handleUpdateNote 处理更新回测任务备注的请求
-func (s *DevServer) handleUpdateNote(c *fiber.Ctx) error {
-	var args = new(updateNoteArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	if err := s.handleUpdateNoteCore(*args); err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
+	return btDeleteOut{Success: len(files) - failNum, Fail: failNum}, nil
 }
 
 type updateNoteArgs struct {

@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
 	"testing"
 
@@ -9,6 +10,11 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
+
+// fillLacksTest runs the gap recovery of an assembler in the environment of one instrument.
+func fillLacksTest(a *pipeline.BarAssembler, deps *RuntimeDeps, exs *orm.Instrument, srcSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
+	return a.FillLacks(&barEnv{deps: deps, exs: exs}, srcSecs, startMS, endMS)
+}
 
 func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
 	state := orm.NewCatalogForVenue("binance")
@@ -26,12 +32,12 @@ func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
 		{name: "foreign symbol", exs: &orm.Instrument{ID: 2, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cache := &PairTFCache{TimeFrame: "1m", TFSecs: 60}
-			_, err := cache.fillLacks(&RuntimeDeps{
+			cache := &pipeline.BarAssembler{TimeFrame: "1m", TFSecs: 60}
+			_, err := fillLacksTest(cache, &RuntimeDeps{
 				Env: &rtenv.Env{Symbols: state},
 			}, test.exs, 60, 1_000, 2_000)
 			if err == nil || err.Code != core.ErrInvalidSymbol {
-				t.Fatalf("fillLacks error = %v, want invalid symbol", err)
+				t.Fatalf("fillLacksWithRuntimeDeps error = %v, want invalid symbol", err)
 			}
 			if cache.SubNextMS != 0 {
 				t.Fatalf("SubNextMS = %d, want unchanged after validation failure", cache.SubNextMS)
@@ -42,11 +48,11 @@ func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
 
 func TestFillLacksRejectsMissingRuntimeDeps(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	cache := &PairTFCache{TimeFrame: "1m", TFSecs: 60}
-	if rows, err := cache.fillLacks(nil, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrBadConfig || rows != nil {
+	cache := &pipeline.BarAssembler{TimeFrame: "1m", TFSecs: 60}
+	if rows, err := fillLacksTest(cache, nil, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrBadConfig || rows != nil {
 		t.Fatalf("nil deps gap recovery rows=%v err=%v, want bad config", rows, err)
 	}
-	if rows, err := cache.fillLacks(&RuntimeDeps{
+	if rows, err := fillLacksTest(cache, &RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrInvalidSymbol || rows != nil {
 		t.Fatalf("gap recovery without symbol state rows=%v err=%v, want invalid symbol", rows, err)
@@ -156,8 +162,8 @@ func TestCanceledRuntimeSkipsDataRepairIO(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Symbols: orm.NewCatalogForVenue("runtime")},
 	}
-	cache := &PairTFCache{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}
-	if _, got := cache.fillLacks(deps, &orm.Instrument{ID: 7, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}, 60, 2, 3); got == nil || got.Code != errs.CodeCancel {
+	cache := &pipeline.BarAssembler{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}
+	if _, got := fillLacksTest(cache, deps, &orm.Instrument{ID: 7, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}, 60, 2, 3); got == nil || got.Code != errs.CodeCancel {
 		t.Fatalf("canceled gap repair error = %v, want cancellation", got)
 	}
 	DownEmitHourKlines(deps, &LiveProvider{}, map[int32]int64{7: 1})

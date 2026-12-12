@@ -99,8 +99,15 @@ func Number(values map[string]any, field string) Numeric {
 	if !exists {
 		return Numeric{math.NaN(), Missing}
 	}
-	if value == nil {
+	switch x := value.(type) {
+	case nil:
 		return Numeric{math.NaN(), Null}
+	case float64: // the K-line / extension scalar types skip reflection
+		return numeric(x)
+	case int64:
+		return numeric(float64(x))
+	case int:
+		return numeric(float64(x))
 	}
 	v := reflect.ValueOf(value)
 	var number float64
@@ -375,6 +382,7 @@ func writeFloatBits(buffer *bytes.Buffer, f float64) {
 var (
 	typeAnyHeader     = typeHeader(reflect.TypeOf((*any)(nil)).Elem())
 	typeMapStringAny  = reflect.TypeOf(map[string]any(nil))
+	typeVersionRecord = reflect.TypeOf(VersionRecord{})
 	typeMapStrHeader  = typeHeader(typeMapStringAny)
 	typeStringHeader  = typeHeader(reflect.TypeOf(""))
 	typeFloat64Header = typeHeader(reflect.TypeOf(float64(0)))
@@ -425,6 +433,14 @@ func canonical(buffer *bytes.Buffer, value reflect.Value, active *map[visit]bool
 	if !value.IsValid() {
 		buffer.WriteString("nil;")
 		return nil
+	}
+	if value.Type() == typeVersionRecord && value.CanInterface() {
+		// Scalar-only records (every K-line/extension row) encode without reflection; the bytes equal the
+		// reflective encoding (pinned by TestRecordHasherMatchesLegacy), type header included.
+		record := value.Interface().(VersionRecord)
+		if canonicalRecord(buffer, &record) {
+			return nil
+		}
 	}
 	buffer.WriteString(typeHeader(value.Type()))
 	kind := value.Kind()

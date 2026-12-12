@@ -551,15 +551,6 @@ func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrume
 }
 
 func (h *apiHandlers) regStatusAPI(api fiber.Router) {
-	api.Get("/exec_status", func(c *fiber.Ctx) error {
-		return h.withStatusAccount(c, func(account string) error {
-			market, _ := c.Locals("dashboardMarket").(*dashboardMarket)
-			if c.Query("diagnostics") == "1" {
-				return h.getHubDiagnostics(c, account, market)
-			}
-			return c.JSON(h.readExecutionStatus(account, market, c.Query("factor_targets") == "1"))
-		})
-	})
 	h.regEventsAPI(api)
 }
 

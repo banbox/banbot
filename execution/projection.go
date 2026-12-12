@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/execution/dnum"
 )
 
 type CommittedEvent struct {
@@ -37,58 +36,20 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 	}
 	var events []CommittedEvent
 	err := s.commit(ctx, func(tx *storeTxn) error {
-		rows, err := tx.Query(opListCommittedEvents, s.accountID, checkpoint, limit)
+		rows, err := tx.repo.CommittedEvents(checkpoint, limit)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var e CommittedEvent
-			var body string
-			if err := rows.Scan(&e.ID, &e.Kind, &e.Checkpoint, &body); err != nil {
-				rows.Close()
-				return err
-			}
-			e.Payload = json.RawMessage(body)
-			events = append(events, e)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
+		for _, r := range rows {
+			events = append(events, CommittedEvent{ID: r.ID, Kind: r.Kind, Checkpoint: r.Checkpoint, Payload: json.RawMessage(r.Payload)})
 		}
 		for n := range events {
-			rows, err := tx.Query(opListEventPostings, s.accountID, events[n].ID)
+			postings, err := tx.repo.EventPostings(events[n].ID)
 			if err != nil {
 				return err
 			}
-			for rows.Next() {
-				entry := LedgerEntry{EventID: events[n].ID}
-				var cash, fee, realized string
-				if err := rows.Scan(&entry.ID, &entry.Kind, &entry.Strategy, &entry.Lot, &entry.QuantityDelta, &cash, &fee, &realized, &entry.AtMS); err != nil {
-					rows.Close()
-					return err
-				}
-				entry.CashDelta, err = dnum.NewFromString(cash)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				entry.Fee, err = dnum.NewFromString(fee)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				entry.RealizedPnL, err = dnum.NewFromString(realized)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				events[n].Ledger = append(events[n].Ledger, entry)
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return err
+			for _, p := range postings {
+				events[n].Ledger = append(events[n].Ledger, LedgerEntry{ID: p.ID, EventID: p.EventID, Kind: p.Kind, Strategy: p.Strategy, Lot: p.Lot, QuantityDelta: p.Quantity, CashDelta: p.Cash, Fee: p.Fee, RealizedPnL: p.Realized, AtMS: p.AtMS})
 			}
 		}
 		return nil
@@ -101,8 +62,8 @@ func (s *Store) ProjectionCursor(ctx context.Context, name string) (int64, error
 		return 0, errors.New("execution: invalid projection identity")
 	}
 	var cursor int64
-	err := s.commit(ctx, func(tx *storeTxn) error {
-		err := tx.QueryRow(opReadProjection, s.accountID, name).Scan(&cursor)
+	err := s.commit(ctx, func(tx *storeTxn) (err error) {
+		cursor, err = tx.repo.Projection(name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -115,22 +76,21 @@ func (s *Store) AdvanceProjection(ctx context.Context, name string, checkpoint i
 		return errors.New("execution: invalid projection cursor")
 	}
 	return s.commit(ctx, func(tx *storeTxn) error {
-		var latest int64
-		if err := tx.QueryRow(opReadAccountCheckpoint, s.accountID).Scan(&latest); err != nil {
+		latest, err := tx.repo.AccountCheckpoint()
+		if err != nil {
 			return err
 		}
 		if checkpoint > latest {
 			return errors.New("execution: projection cannot advance beyond committed events")
 		}
-		var previous int64
-		err := tx.QueryRow(opReadProjection, s.accountID, name).Scan(&previous)
+		previous, err := tx.repo.Projection(name)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if checkpoint < previous {
 			return errors.New("execution: projection cursor regressed")
 		}
-		_, err = tx.Exec(opPutProjection, s.accountID, name, checkpoint)
+		err = tx.repo.PutProjection(name, checkpoint)
 		return err
 	})
 }

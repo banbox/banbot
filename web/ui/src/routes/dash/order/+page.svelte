@@ -15,6 +15,7 @@
 	import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
+	import type { OrderEvent } from '$lib/order/lifecycle';
 	import { fmtAmount, getFirstValid } from '$lib/common';
 	import Icon from '$lib/Icon.svelte';
 	import { EmptyState, PageHeader, Panel } from '$lib/ui';
@@ -109,17 +110,16 @@
 		registerFocusTarget('order', async (id) => {
 			if (!/^[1-9]\d{0,17}$/.test(id) || !$acc.token) return false;
 			const response = await getAccApi('/agent/order', { id });
-			if (response.code !== 200 || !response.data) return false;
-			selectedOrder = response.data;
+			if (response.code !== 200 || !response.id) return false;
+			selectedOrder = response as unknown as InOutOrder;
 			showOdDetail = true;
 			return true;
 		})
 	);
 	let selectedExgOrder = $state<BanExgOrder | null>(null);
 	let selectedExgPos = $state<Position | null>(null);
-	let pageFirst = $state(0);
-	let pageLast = $state(0);
-	let pageCursor: number | undefined;
+	// Cursors of the bot order pages seen so far: pageCursors[n - 1] opens page n (the first is empty).
+	let pageCursors = $state.raw<string[]>(['']);
 	let orderRequest = 0;
 	let pendingOrders: Promise<unknown> | undefined;
 	type OrderQuery = Record<string, string | number | undefined>;
@@ -190,10 +190,16 @@
 
 	async function loadLifecycle(id: number) {
 		const account = $acc;
-		const result = await getAccApi('/order_lifecycle', { id });
-		if (account !== $acc) return [];
-		if (result.code !== 200) throw new Error(result.msg);
-		return result.events ?? [];
+		const events: OrderEvent[] = [];
+		let cursor: string | undefined;
+		do {
+			const result = await getAccApi('/order_lifecycle', { order_id: id, limit: 200, cursor });
+			if (account !== $acc) return [];
+			if (result.code !== 200) throw new Error(result.msg);
+			events.push(...(result.events ?? []));
+			cursor = result.next_cursor || undefined;
+		} while (cursor);
+		return events;
 	}
 
 	async function loadTradeSummary() {
@@ -201,46 +207,58 @@
 		const stopMs = parseInputTime(search.stopMs);
 		if (Number.isNaN(startMs) || Number.isNaN(stopMs))
 			return { code: 400, msg: m.invalid_input_time() };
-		return getAccApi('/trade_summary', { ...search, source: 'bot', startMs, stopMs });
+		return getAccApi('/trade_summary', {
+			symbols: search.symbols || undefined,
+			strategy: search.strategy || undefined,
+			side: search.dirt || undefined,
+			start_ms: startMs || undefined,
+			end_ms: stopMs || undefined
+		});
 	}
 
 	async function loadData(page: number) {
 		if (tabName !== 'bot' && privateData !== 'ready') return;
-		const data: OrderQuery = { ...search };
-		data.startMs = parseInputTime(search.startMs);
-		data.stopMs = parseInputTime(search.stopMs);
-		if (Number.isNaN(data.startMs) || Number.isNaN(data.stopMs)) {
+		const startMs = parseInputTime(search.startMs);
+		const stopMs = parseInputTime(search.stopMs);
+		if (Number.isNaN(startMs) || Number.isNaN(stopMs)) {
 			alerts.error(m.invalid_input_time());
 			return;
 		}
-		data.source = tabName;
-
+		const filter = { start_ms: startMs || undefined, side: search.dirt || undefined };
+		let data: OrderQuery;
 		if (tabName === 'bot') {
-			data.limit = pageSize;
-			data.afterId =
-				page === 1
-					? undefined
-					: page < currentPage
-						? pageFirst
-						: page > currentPage
-							? -pageLast
-							: pageCursor;
+			const cursor = pageCursors[page - 1];
+			if (cursor === undefined) return;
+			data = {
+				...filter,
+				stop_ms: stopMs || undefined,
+				status: search.status || undefined,
+				symbol: search.symbols || undefined,
+				strategy: search.strategy || undefined,
+				limit: pageSize,
+				cursor: cursor || undefined
+			};
 		} else if (tabName === 'exchange') {
 			// exchange和position必须传symbols
-			if (!data.symbols) {
+			if (!search.symbols) {
 				alerts.error(m.symbol_required());
 				return;
 			}
-			data.limit = limitSize;
+			data = { ...filter, symbol: search.symbols, limit: limitSize };
+		} else {
+			data = { symbols: search.symbols || undefined };
 		}
-
 		await fetchOrders(page, data);
 	}
 
 	async function fetchOrders(page: number, data: OrderQuery, isCurrent = () => true) {
 		const account = $acc;
 		const request = ++orderRequest;
-		const pending = getAccApi('/orders', data);
+		const tab = tabName;
+		const path =
+			{ bot: '/orders', exchange: '/exchange_orders', position: '/exchange_positions' }[tabName] ??
+			'/orders';
+		const pending = getAccApi(path, data);
 		pendingOrders = pending;
 		let rsp: Awaited<typeof pending>;
 		fetching++;
@@ -250,28 +268,23 @@
 			fetching--;
 			if (pendingOrders === pending) pendingOrders = undefined;
 		}
-		if (!isCurrent() || account !== $acc || request !== orderRequest || data.source !== tabName)
-			return;
+		if (!isCurrent() || account !== $acc || request !== orderRequest || tab !== tabName) return;
 		if (tabName === 'bot') {
 			botOrderState = rsp.code === 200 ? 'ready' : 'error';
 			orderFailure = rsp.code === 200 ? undefined : diagnosticFailure(rsp.code, rsp.msg);
 		}
 		if (rsp.code !== 200) return;
-		let res = rsp.data ?? [];
+		let res = rsp.items ?? [];
 		exFilter = '';
 
 		if (tabName === 'bot') {
 			if (res.length === 0 && page > currentPage) return;
 			currentPage = page;
-			pageCursor = data.afterId as number | undefined;
 			botQuery = data;
 			banodList = res;
-			if (res.length > 0) {
-				pageFirst = res[0].id;
-				pageLast = res[res.length - 1].id;
-			}
+			pageCursors = [...pageCursors.slice(0, page), ...(rsp.next_cursor ? [rsp.next_cursor] : [])];
 		} else if (tabName === 'exchange') {
-			if (data.status) {
+			if (search.status) {
 				const oldNum = res.length;
 				res = res.filter((od: BanExgOrder) => od.filled);
 				exFilter = m.dashm_filtered_count({ shown: res.length, total: oldNum });
@@ -288,7 +301,7 @@
 			await pendingOrders.catch(() => {});
 		}
 		if (isCurrent() && tabName === 'bot') {
-			await fetchOrders(currentPage, botQuery ?? { source: 'bot', limit: pageSize }, isCurrent);
+			await fetchOrders(currentPage, botQuery ?? { limit: pageSize }, isCurrent);
 		}
 	}
 
@@ -301,7 +314,12 @@
 		else positionCloseReceipt = undefined;
 		closeReview = { account, target };
 		showCloseReview = true;
-		const rsp = await getAccApi('/close_preview', target);
+		const rsp = await getAccApi('/close_preview', {
+			source: target.source,
+			...(target.source === 'bot'
+				? { order_id: target.orderId }
+				: { symbol: target.symbol, side: target.side, amount: target.amount })
+		});
 		if (!isCurrent() || request !== closeRequest || account !== $acc || !showCloseReview) return;
 		closeReview =
 			rsp.code === 200 && rsp.account === account.account && Array.isArray(rsp.items)
@@ -319,7 +337,18 @@
 	async function submitClose() {
 		const review = closeReview;
 		if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
-		const { source, ...body } = review.target;
+		const target = review.target;
+		const source = target.source;
+		const body =
+			target.source === 'bot'
+				? { order_id: target.orderId }
+				: {
+						symbol: target.symbol,
+						side: target.side,
+						amount: target.amount,
+						order_type: target.orderType,
+						price: target.price
+					};
 		const isCurrent = receiptSession.capture();
 		closeSubmitting = true;
 		try {
@@ -327,7 +356,6 @@
 			if (!isCurrent() || review.account !== $acc) return;
 			showCloseReview = false;
 			const result = operationReceipt(rsp, true);
-			const target = review.target;
 			if (target.source === 'bot') botCloseReceipt = { result, id: target.orderId };
 			else positionCloseReceipt = { result, symbol: target.symbol, side: target.side };
 			if (rsp.code !== 200) return;
@@ -480,8 +508,8 @@
 		let current = true;
 		void getAccApi('/agent/order', { id }).then((response) => {
 			if (!current) return;
-			if (response.code === 200 && response.data) {
-				selectedOrder = response.data;
+			if (response.code === 200 && response.id) {
+				selectedOrder = response as unknown as InOutOrder;
 				showOdDetail = true;
 			} else {
 				alerts.error(m.agent_order_missing());
@@ -529,7 +557,7 @@
 		detailExchange = '';
 		let current = true;
 		void untrack(() => getAccApi('/exs_map')).then((rsp) => {
-			if (current && rsp.code === 200) detailExchange = rsp.data?.[symbol]?.venue ?? '';
+			if (current && rsp.code === 200) detailExchange = rsp.symbols?.[symbol]?.venue ?? '';
 		});
 		return () => {
 			current = false;
@@ -553,8 +581,7 @@
 				pendingOrders = undefined;
 				botQuery = undefined;
 				currentPage = 1;
-				pageCursor = undefined;
-				pageFirst = pageLast = 0;
+				pageCursors = [''];
 				banodList = [];
 				botOrderState = 'loading';
 				exgodList = [];
@@ -987,7 +1014,7 @@
 					<button
 						type="button"
 						class="join-item btn btn-sm"
-						disabled={!banodList.length}
+						disabled={pageCursors[currentPage] === undefined}
 						onclick={() => loadData(currentPage + 1)}
 					>
 						{m.next_page()}

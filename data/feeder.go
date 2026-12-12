@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -26,18 +27,6 @@ type FnDataSeries = func(evt *orm.DataSeries)
 type FuncEnvEnd = func(evt *orm.DataSeries)
 type FuncAdjEvent = func(evt *orm.AdjEvent)
 type FnGetInt64 = func() int64
-
-type PairTFCache struct {
-	TimeFrame    string
-	TFSecs       int
-	exSymbol     *orm.Instrument
-	physicalOnly bool
-	SubNextMS    int64 // Record the start timestamp of the next bar expected to be received. If it is inconsistent, the bar is missing and needs to be queried and updated. 记录子周期K线下一个期待收到的bar起始时间戳，如果不一致，则出现了bar缺失，需查询更新。
-	NextMS       int64 // 当前周期下一个K线期望的时间戳
-	WaitBar      *orm.DataSeries
-	Latest       *orm.DataSeries
-	pend         []*orm.DataSeries // source bars of the open bucket not yet merged into WaitBar (see deferOpenBucket)
-}
 
 /*
 Feeder
@@ -60,9 +49,8 @@ type Feeder struct {
 	*orm.Instrument
 	symbols    *orm.Catalog
 	deps       *RuntimeDeps
-	States     []*PairTFCache
+	States     []*pipeline.BarAssembler
 	hour       *TfSeriesLoader
-	WaitData   *orm.DataSeries
 	CallBack   FnDataSeries
 	OnEnvEnd   FuncEnvEnd                   // A continuous series rolled to another contract: positions on the old one are closed first 连续合约换月，需先平仓
 	OnAdjEvent FuncAdjEvent                 // extra observer of adjustment events, after the strategy state handled them
@@ -72,7 +60,10 @@ type Feeder struct {
 	// limit); nil reads the database.
 	readWarm func(tf string, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error)
 	// actionsAt replaces the corp_action read of an ex-date event; nil reads the database.
-	actionsAt          func(sid int32, exMS int64) ([]*orm.CorpAction, error)
+	actionsAt func(sid int32, exMS int64) ([]*orm.CorpAction, error)
+	// readGap replaces the read of stored source bars [startMS, endMS) of tf that recovers a hole in the source
+	// stream; nil reads the database.
+	readGap            func(tf string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
 	isWarmUp           bool // Is it currently in preheating state? 当前是否预热状态
 	coverage           *config.HistoricalCoverageConfig
 	readKlineFields    klineFieldReader
@@ -84,6 +75,7 @@ type Feeder struct {
 	mode feedMode
 	// fieldPlans caches, per timeframe, whether bars need the stored-field enrichment pass.
 	fieldPlans map[string]*klineFieldPlan
+	envVal     barEnv // see env
 }
 
 // feedMode is the run-constant part of the feeder's environment. It is resolved on first use (the first
@@ -93,9 +85,12 @@ type feedMode struct {
 	ready     bool
 	backtest  bool
 	live      bool
-	isolated  bool
 	reference bool // a back-test reference instrument outside the configured markets
 	timeRange *config.TimeTuple
+	// policy says how the assemblers of the feeder admit bars; ownsClock whether the feeder moves the simulated
+	// clock to the end of every bar it delivers (see feederPolicy).
+	policy    pipeline.Policy
+	ownsClock bool
 }
 
 func (f *Feeder) feedMode() *feedMode {
@@ -103,8 +98,8 @@ func (f *Feeder) feedMode() *feedMode {
 	if !m.ready {
 		d := f.deps
 		m.backtest, m.live = d.isBacktest(), d.isLive()
-		m.isolated = d != nil && d.IsolatedSubscriptions
 		m.reference = m.backtest && d.IsReference(f.Instrument)
+		m.policy, m.ownsClock = feederPolicy(d, m.backtest, m.live, m.reference)
 		m.timeRange = d.timeRange()
 		m.ready = true
 	}
@@ -143,7 +138,7 @@ func (f *Feeder) needEnrich(tf string) bool {
 	return plan.need
 }
 
-func (f *Feeder) getStates() []*PairTFCache {
+func (f *Feeder) getStates() []*pipeline.BarAssembler {
 	return f.States
 }
 
@@ -155,14 +150,6 @@ func (f *Feeder) getSid() int32 {
 	return f.ID
 }
 
-func (f *Feeder) getWaitData() *orm.DataSeries {
-	return f.WaitData
-}
-
-func (f *Feeder) setWaitData(evt *orm.DataSeries) {
-	f.WaitData = evt
-}
-
 /*
 SubTfs
 Add monitoring to States and return the newly added TimeFrames
@@ -170,7 +157,7 @@ Add monitoring to States and return the newly added TimeFrames
 */
 func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	var oldTfs = make(map[string]bool)
-	var stateMap = make(map[string]*PairTFCache)
+	var stateMap = make(map[string]*pipeline.BarAssembler)
 	var minTfSecs = 0 // 记录最小时间周期
 	if len(f.States) > 0 {
 		for _, sta := range f.States {
@@ -190,12 +177,12 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	adds := make([]string, 0, len(timeFrames))
 	for _, tf := range timeFrames {
 		if sta, ok := stateMap[tf]; ok {
-			sta.physicalOnly = false
+			sta.PhysicalOnly = false
 			delete(oldTfs, tf)
 			continue
 		}
 		tfSecs := utils2.TFToSecs(tf)
-		sta := &PairTFCache{
+		sta := &pipeline.BarAssembler{
 			TimeFrame: tf,
 			TFSecs:    tfSecs,
 		}
@@ -207,13 +194,13 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	}
 	// If you need to delete the unintroduced state, record the state of the minimum period to prevent rebuilding from blank again.
 	// 如果需要删除未传入的，记录下最小周期的state，防止再次从空白重建
-	var minDel *PairTFCache
+	var minDel *pipeline.BarAssembler
 	if delOther && len(oldTfs) > 0 {
 		// Delete the time period passed in this time
 		// 删除此次为传入的时间周期
 		for tf := range oldTfs {
 			if sta, ok := stateMap[tf]; ok {
-				if sta.TFSecs == minTfSecs && (minDel == nil || comparePairTFCache(sta, minDel) < 0) {
+				if sta.TFSecs == minTfSecs && (minDel == nil || pipeline.Compare(sta, minDel) < 0) {
 					minDel = sta
 				}
 				delete(stateMap, tf)
@@ -228,21 +215,21 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	}
 	// Sort all periods from small to large. The first one must be the least common multiple of all subsequent states, so that all subsequent states can be updated from the first one.
 	// 对所有周期从小到大排序，第一个必须是后续所有states的最小公倍数，以便能从第一个更新后续所有
-	slices.SortFunc(newStates, comparePairTFCache)
+	slices.SortFunc(newStates, pipeline.Compare)
 	coarseTF, hourSecs := coarseTimeframe(f.Calendar(), newStates[0].TFSecs)
 	maxTfSecs := newStates[len(newStates)-1].TFSecs
 	if maxTfSecs > hourSecs {
 		// 1h及以上k线，不应从小周期k线归集，否则会有差异，应直接使用数据库从交易所获取的。
 		if _, ok := stateMap[coarseTF]; !ok {
 			// 当需要1h以上级别数据，但未订阅1h时，需插入1h，以便后续从1h归集
-			sta := &PairTFCache{
+			sta := &pipeline.BarAssembler{
 				TimeFrame:    coarseTF,
 				TFSecs:       hourSecs,
-				physicalOnly: true,
+				PhysicalOnly: true,
 			}
 			stateMap[coarseTF] = sta
 			newStates = utils.ValsOfMap(stateMap)
-			slices.SortFunc(newStates, comparePairTFCache)
+			slices.SortFunc(newStates, pipeline.Compare)
 		}
 	}
 	secs := make([]int, len(newStates))
@@ -252,10 +239,10 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	minSecs := utils.GcdInts(secs)
 	if minSecs != newStates[0].TFSecs {
 		if minDel != nil && minDel.TFSecs == minSecs {
-			newStates = append([]*PairTFCache{minDel}, newStates...)
+			newStates = append([]*pipeline.BarAssembler{minDel}, newStates...)
 		} else {
 			minTf := utils2.SecsToTF(minSecs)
-			newStates = append([]*PairTFCache{{TFSecs: minSecs, TimeFrame: minTf}}, newStates...)
+			newStates = append([]*pipeline.BarAssembler{{TFSecs: minSecs, TimeFrame: minTf}}, newStates...)
 		}
 	}
 	if maxTfSecs >= hourSecs {
@@ -297,16 +284,16 @@ func (f *Feeder) coarseTF() (string, int) {
 	return coarseTimeframe(f.Calendar(), minSecs)
 }
 
-func physicalConsumerTimeframe(states []*PairTFCache, coarse ...string) string {
+func physicalConsumerTimeframe(states []*pipeline.BarAssembler, coarse ...string) string {
 	coarseTF := "1h"
 	if len(coarse) > 0 && coarse[0] != "" {
 		coarseTF = coarse[0]
 	}
 	hourSecs := utils2.TFToSecs(coarseTF)
 	physical := false
-	var consumer *PairTFCache
+	var consumer *pipeline.BarAssembler
 	for _, state := range states {
-		if state.TimeFrame == coarseTF && state.physicalOnly {
+		if state.TimeFrame == coarseTF && state.PhysicalOnly {
 			physical = true
 		}
 		if state.TFSecs > hourSecs && (consumer == nil || state.TFSecs > consumer.TFSecs) {
@@ -319,20 +306,13 @@ func physicalConsumerTimeframe(states []*PairTFCache, coarse ...string) string {
 	return consumer.TimeFrame
 }
 
-func comparePairTFCache(a, b *PairTFCache) int {
-	if order := cmp.Compare(a.TFSecs, b.TFSecs); order != 0 {
-		return order
-	}
-	return cmp.Compare(a.TimeFrame, b.TimeFrame)
-}
-
 /*
 Update State and trigger callback (internal automatic restoration)
 bars original unweighted K-line
 更新State并触发回调（内部自动复权）
 bars 原始未复权的K线
 */
-func (f *Feeder) onStateOhlcvs(state *PairTFCache, rows []*orm.DataSeries, lastOk bool) []*orm.DataSeries {
+func (f *Feeder) onStateOhlcvs(state *pipeline.BarAssembler, rows []*orm.DataSeries, lastOk bool) []*orm.DataSeries {
 	finishRows, err := f.onStateOhlcvsWithErr(state, rows, lastOk)
 	if err != nil {
 		f.deps.logger().Error("fire kline callback fail", zap.String("pair", f.Symbol), zap.Error(err))
@@ -340,13 +320,13 @@ func (f *Feeder) onStateOhlcvs(state *PairTFCache, rows []*orm.DataSeries, lastO
 	return finishRows
 }
 
-func (f *Feeder) onStateOhlcvsWithErr(state *PairTFCache, rows []*orm.DataSeries, lastOk bool) ([]*orm.DataSeries, *errs.Error) {
+func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.DataSeries, lastOk bool) ([]*orm.DataSeries, *errs.Error) {
 	for _, row := range rows {
 		if row == nil {
 			return nil, errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot update state: pair=%s timeframe=%s", f.Symbol, state.TimeFrame)
 		}
 	}
-	if !state.physicalOnly && !lastOk && len(rows) > 0 && f.coverage != nil &&
+	if !state.PhysicalOnly && !lastOk && len(rows) > 0 && f.coverage != nil &&
 		!orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, state.TimeFrame,
 			rows[len(rows)-1].TimeMS, f.klineOptions()) {
 		lastOk = true
@@ -355,33 +335,10 @@ func (f *Feeder) onStateOhlcvsWithErr(state *PairTFCache, rows []*orm.DataSeries
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	latest := rows[len(rows)-1]
-	previousLatest, previousWait := state.Latest, state.WaitBar
-	state.Latest = latest
-	isolated := f.feedMode().isolated
-	if isolated && previousLatest != nil && previousLatest.TimeMS > latest.TimeMS {
-		state.Latest = previousLatest
-	}
-	if state.WaitBar != nil && state.WaitBar.TimeMS < rows[0].TimeMS {
-		rows = append([]*orm.DataSeries{state.WaitBar}, rows...)
-	}
-	state.WaitBar = nil
-	finishRows := rows
-	if !lastOk {
-		finishRows = rows[:len(rows)-1]
-		state.WaitBar = latest
-	}
-	if isolated && previousWait != nil && previousWait.TimeMS > latest.TimeMS {
-		state.WaitBar = previousWait
-	}
-	tfMSecs := int64(state.TFSecs * 1000)
-	for len(finishRows) > 0 && finishRows[0].TimeMS < state.NextMS && !isolated {
-		finishRows = finishRows[1:]
-	}
+	finishRows := state.Close(rows, lastOk, f.Calendar(), f.feedMode().policy)
 	if len(finishRows) > 0 {
-		state.NextMS = max(state.NextMS, f.Calendar().NextBar(tfMSecs, finishRows[len(finishRows)-1].TimeMS))
 		f.addTfKlines(state.TimeFrame, finishRows)
-		if err := f.fireCallBacks(state.TimeFrame, tfMSecs, finishRows); err != nil {
+		if err := f.fireCallBacks(state.TimeFrame, state.TFMS(), finishRows); err != nil {
 			return finishRows, err
 		}
 	}
@@ -436,7 +393,7 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *utils.PrgB
 
 func (f *Feeder) addTfKlines(tf string, rows []*orm.DataSeries) {
 	olds, _ := f.tfBars[tf]
-	if f.deps != nil && f.deps.IsolatedSubscriptions {
+	if f.feedMode().policy.Revisable {
 		for _, row := range rows {
 			index, exists := slices.BinarySearchFunc(olds, row.TimeMS, func(old *orm.DataSeries, timeMS int64) int {
 				return cmp.Compare(old.TimeMS, timeMS)
@@ -474,12 +431,12 @@ func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 		}
 	}
 	mode := f.feedMode()
-	referenceMarket, isolated, backtest, timeRange := mode.reference, mode.isolated, mode.backtest, mode.timeRange
+	backtest, timeRange := mode.backtest, mode.timeRange
 	// A bar is known at its end: TimeMS + timeframe around the clock, the end of its last session otherwise.
 	cal := f.Calendar()
 	for _, row := range rows {
 		barEnd := cal.BarEnd(tfMSecs, row.TimeMS)
-		if !referenceMarket && (!isLive || f.isWarmUp) && !isolated {
+		if mode.ownsClock && (!isLive || f.isWarmUp) {
 			f.deps.setTimeMS(barEnd)
 		}
 		evt := row.CloneWithExSymbol(f.Instrument)
@@ -517,7 +474,7 @@ func (f *Feeder) filterHistoricalCoverageRows(timeframe string, rows []*orm.Data
 		return rows
 	}
 	for _, state := range f.States {
-		if state.TimeFrame == timeframe && state.physicalOnly {
+		if state.TimeFrame == timeframe && state.PhysicalOnly {
 			return rows
 		}
 	}
@@ -586,8 +543,6 @@ func buildAggSeries(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 type IDataFeeder interface {
 	getSymbol() string
 	getSid() int32
-	getWaitData() *orm.DataSeries
-	setWaitData(evt *orm.DataSeries)
 	/*
 		SubTfs Subscribe to data for a specified time period for the current target. Multiple 为当前标的订阅指定时间周期的数据，可多个
 	*/
@@ -596,8 +551,10 @@ type IDataFeeder interface {
 		WarmTfs The preheating time period gives the number of K lines to the specified time. 预热时间周期给定K线数量到指定时间
 	*/
 	WarmTfs(curMS int64, tfNums map[string]int, pBar *utils.PrgBar) (int64, map[string][2]int, *errs.Error)
+	// onNewData feeds closed source bars of timeframe barTfMSecs; it reports whether the finest timeframe of the
+	// feeder closed a bar.
 	onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error)
-	getStates() []*PairTFCache
+	getStates() []*pipeline.BarAssembler
 }
 
 /*
@@ -815,7 +772,7 @@ func (f *SeriesFeeder) warmTfWithErr(tf string, rows []*orm.DataSeries) (int64, 
 	}
 	f.isWarmUp = true
 	defer func() { f.isWarmUp = false }()
-	if f.deps != nil && f.deps.IsolatedSubscriptions {
+	if f.feedMode().policy.Revisable {
 		f.addTfKlines(tf, rows)
 	}
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
@@ -844,45 +801,47 @@ bars are K lines that have not been re-righted and will be re-righted internally
 bars 是未复权的K线，内部会进行复权
 */
 func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error) {
+	done, err := f.ingest(barTfMSecs, rows)
+	return len(done) > 0, err
+}
+
+func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
 	if len(rows) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	for _, row := range rows {
 		if row == nil {
-			return false, errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot be processed: pair=%s", f.Symbol)
+			return nil, errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot be processed: pair=%s", f.Symbol)
 		}
 	}
 	var err *errs.Error
 	// Incoming bars are raw: adjust them with the current anchor, after re-anchoring (event, replay of the
 	// warm-up) when the instrument's factor changed by the time of these bars.
 	if f.adjust.active() {
-		var done, fed bool
-		if rows, fed, done, err = f.adjustIncoming(barTfMSecs, rows); err != nil || done {
-			return fed, err
+		var done bool
+		var closed []*orm.DataSeries
+		if rows, closed, done, err = f.adjustIncoming(barTfMSecs, rows); err != nil || done {
+			return closed, err
 		}
 	}
+	env := f.env()
 	state := f.States[0]
-	staMSecs := int64(state.TFSecs * 1000)
+	staMSecs := state.TFMS()
 	var ohlcvs []*orm.DataSeries
 	var lastOk bool
 	if barTfMSecs < staMSecs {
-		var olds []*orm.DataSeries
-		if state.WaitBar != nil {
-			olds = append(olds, state.WaitBar)
-		}
-		ohlcvs, lastOk, err = buildAggSeries(f.deps, f.Instrument, state.TimeFrame, rows,
-			staMSecs, f.PreFire, olds, barTfMSecs, false, f.isWarmUp)
+		ohlcvs, lastOk, err = state.Merge(env, rows, barTfMSecs, f.PreFire, f.isWarmUp)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 	} else if barTfMSecs == staMSecs {
 		ohlcvs, lastOk = rows, true
 	} else {
 		barTf := utils2.SecsToTF(int(barTfMSecs / 1000))
-		return false, errs.NewMsg(core.ErrInvalidBars, "bar intv invalid, %v expect %v, cur: %v", f.Symbol, state.TimeFrame, barTf)
+		return nil, errs.NewMsg(core.ErrInvalidBars, "bar intv invalid, %v expect %v, cur: %v", f.Symbol, state.TimeFrame, barTf)
 	}
 	if len(ohlcvs) == 0 {
-		return false, nil
+		return nil, nil
 	}
 	// The time the newest source bar is complete at: coarse bars that ended by then can be read.
 	endMS := f.Calendar().BarEnd(barTfMSecs, rows[len(rows)-1].TimeMS)
@@ -896,7 +855,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		firstReadHours = f.hour.FirstRead
 		hourBars = f.hour.ReadTo(endMS, true)
 		if f.hour.loadErr != nil {
-			return false, f.hour.loadErr
+			return nil, f.hour.loadErr
 		}
 		hourBars = f.adjust.apply(hourBars)
 	}
@@ -910,10 +869,9 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		if barTfMSecs < staMSecs {
 			// The last unfinished data should be kept here
 			// 这里应该保留最后未完成的数据
-			ohlcvs, _, err = buildAggSeries(f.deps, f.Instrument, state.TimeFrame, rows,
-				staMSecs, f.PreFire, nil, barTfMSecs, false, f.isWarmUp)
+			ohlcvs, _, err = env.Resample(state.TimeFrame, rows, staMSecs, f.PreFire, nil, barTfMSecs, f.isWarmUp)
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 		} else {
 			// 前面过滤了>，这里一定相等
@@ -923,7 +881,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 			state = f.States[i]
 			curRows := ohlcvs
 			srcMSecs := staMSecs
-			if useHour && int64(state.TFSecs)*1000 >= hourMSecs {
+			if useHour && state.TFMS() >= hourMSecs {
 				if len(hourBars) == 0 {
 					continue
 				}
@@ -931,14 +889,14 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 				srcMSecs = hourMSecs
 			}
 			if err := f.feedDerivedState(state, curRows, srcMSecs); err != nil {
-				return false, err
+				return nil, err
 			}
 		}
 	}
 	isWarmUp := false
-	if useHour && int64(minState.TFSecs)*1000 >= hourMSecs {
+	if useHour && minState.TFMS() >= hourMSecs {
 		if len(hourBars) == 0 {
-			return false, nil
+			return nil, nil
 		}
 		minOhlcvs = hourBars
 		lastOk = true
@@ -952,51 +910,27 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 	}
 	doneBars, err := f.onStateOhlcvsWithErr(minState, minOhlcvs, lastOk)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if isWarmUp {
 		f.isWarmUp = false
 	}
-	return len(doneBars) > 0, nil
+	return doneBars, nil
 }
 
 // feedDerivedState aggregates source bars of srcMSecs (the finest state's bars, or the coarse loader's) into a
 // coarser state and fires its finished bars. A hole before the first row is recovered from the stored bars.
-func (f *SeriesFeeder) feedDerivedState(state *PairTFCache, curRows []*orm.DataSeries, srcMSecs int64) *errs.Error {
-	subEndMS := f.Calendar().NextBar(srcMSecs, curRows[len(curRows)-1].TimeMS)
-	waitBefore := state.WaitBar
-	olds, err := state.fillLacks(f.deps, f.Instrument, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
-	if err != nil {
+func (f *SeriesFeeder) feedDerivedState(state *pipeline.BarAssembler, curRows []*orm.DataSeries, srcMSecs int64) *errs.Error {
+	mode := f.feedMode()
+	pol := mode.policy
+	if f.coverage != nil {
+		pol.BatchSynthesis = false
+	}
+	agg, lastDone, deferred, err := state.Feed(f.env(), curRows, srcMSecs, f.PreFire, f.isWarmUp, pol)
+	if err != nil || deferred {
 		return err
 	}
-	if state.WaitBar != waitBefore {
-		// rebuilt from stored (raw) bars
-		state.WaitBar = f.adjust.applyOne(state.WaitBar)
-	}
-	olds = f.adjust.apply(olds)
-	if state.WaitBar != waitBefore {
-		// Gap recovery rebuilt the open bucket from stored bars, which already include the deferred rows.
-		state.pend = nil
-	}
-	bigTfMSecs := int64(state.TFSecs * 1000)
-	if len(olds) == 0 && f.deferOpenBucket(state, curRows, bigTfMSecs, srcMSecs) {
-		state.pend = append(state.pend, curRows[0])
-		return nil
-	}
-	if len(state.pend) > 0 {
-		merged := make([]*orm.DataSeries, 0, len(state.pend)+len(curRows))
-		merged = append(append(merged, state.pend...), curRows...)
-		curRows, state.pend = merged, state.pend[:0]
-	}
-	if state.WaitBar != nil {
-		olds = append(olds, state.WaitBar)
-	}
-	curOhlcvs, lastDone, err := buildAggSeries(f.deps, f.Instrument, state.TimeFrame,
-		curRows, bigTfMSecs, f.PreFire, olds, srcMSecs, false, f.isWarmUp)
-	if err != nil {
-		return err
-	}
-	_, err = f.onStateOhlcvsWithErr(state, curOhlcvs, lastDone)
+	_, err = f.onStateOhlcvsWithErr(state, agg, lastDone)
 	return err
 }
 
@@ -1021,10 +955,10 @@ func (f *SeriesFeeder) onCoarseData(endMS int64) *errs.Error {
 	}
 	hourBars = f.adjust.apply(hourBars)
 	hourMSecs := f.hour.TFMSecs
-	// coarsest first, as onNewData does
+	// coarsest first, as ingest does
 	for i := len(f.States) - 1; i >= 1; i-- {
 		state := f.States[i]
-		if int64(state.TFSecs)*1000 < hourMSecs {
+		if state.TFMS() < hourMSecs {
 			continue
 		}
 		if err := f.feedDerivedState(state, hourBars, hourMSecs); err != nil {
@@ -1032,28 +966,6 @@ func (f *SeriesFeeder) onCoarseData(endMS int64) *errs.Error {
 		}
 	}
 	return nil
-}
-
-// deferOpenBucket reports whether the source bar only extends the open bucket of a
-// coarse state without finishing it, so that aggregating it can wait until the
-// bucket closes. Re-aggregating the whole open bucket on every source bar costs
-// O(bar count) per bucket for a result nobody reads: an unfinished bucket is
-// only kept in state.WaitBar and the next call resumes from it. Deferring and
-// resampling all the bars of the bucket in one call performs the same merges in
-// the same order, so the finished bar is identical. Only plain backtest replay
-// qualifies (no coverage rules, no isolated subscriptions), and the state must
-// already hold the open bucket the bar belongs to.
-var deferOpenBuckets = true // switched off by tests to compare against per-bar aggregation
-
-func (f *SeriesFeeder) deferOpenBucket(state *PairTFCache, rows []*orm.DataSeries, toTFMS, fromTFMS int64) bool {
-	if !deferOpenBuckets || state.WaitBar == nil || len(rows) != 1 || f.coverage != nil {
-		return false
-	}
-	if m := f.feedMode(); m.isolated || !m.backtest {
-		return false
-	}
-	start, finishes, ok := orm.OHLCVBucketStep(rows[0], toTFMS, f.PreFire, fromTFMS, f.Calendar())
-	return ok && !finishes && start == state.WaitBar.TimeMS
 }
 
 type Batch interface {

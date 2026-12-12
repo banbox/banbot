@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/op"
 	"io"
 	"net"
 	"net/http"
@@ -80,10 +81,10 @@ run_policy:
 		return []DeployCheck{{"data", "deploy_database", "fail"}}
 	}})
 	s.deployment.enabled = true
-	s.deployment.runs.revision = "sha256:previous-build"
+	s.deployment.runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
-	optionsApp.Get("/options", s.deployOptions)
-	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/options", nil))
+	op.Fiber(optionsApp, op.FiberOptions{}, s.deployOps()[0])
+	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.deployment.runs.revision = revision
+	s.deployment.runs.Revision = revision
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(webBasicAuth("dev-secret"))
 	s.regDeployAPI(app.Group("/api/dev"))
@@ -158,13 +159,13 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	var preview struct{ Data deployPreview }
+	var preview deployPreview
 	response := request("preview", string(body), "", origin, true, 200)
-	if err := json.Unmarshal(response, &preview); err != nil || preview.Data.ID == "" || preview.Data.CanStart ||
-		!strings.Contains(preview.Data.Config, "env: dry_run") {
+	if err := json.Unmarshal(response, &preview); err != nil || preview.ID == "" || preview.CanStart ||
+		!strings.Contains(preview.Config, "env: dry_run") {
 		t.Fatalf("unexpected preview: %s (%v)", response, err)
 	}
-	id := preview.Data.ID
+	id := preview.ID
 	request("start", `{"id":"`+id+`"}`, "", origin, true, 409)
 	request("live-preview", `{"id":"`+id+`","account":"paper","env":"prod"}`, "", origin, true, 403)
 	review := request("live-preview", `{"id":"`+id+`","account":"live","env":"prod"}`, "", origin, true, 200)

@@ -10,7 +10,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { getApi, postApi } from '$lib/netio';
+	import { getApi, postApi, withData } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import AllConfig from '$lib/dev/AllConfig.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
@@ -139,12 +139,12 @@
 			sourceID
 				? backtestSnapshot(sourceID, true)
 				: optimization && trial
-					? getApi('/dev/opt_trial_draft', { id: optimization, trial })
+					? withData(getApi('/dev/opt_trial_draft', { id: optimization, trial }))
 					: range
-						? postApi('/dev/bt_data_draft', { paths, ...range })
+						? withData(postApi('/dev/bt_data_draft', { paths, ...range }))
 						: getApi('/dev/texts', { paths })
 		]);
-		if (stratRsp.code === 200) strats = stratRsp.data;
+		if (stratRsp.code === 200) strats = stratRsp.strategies ?? [];
 		else alerts.error(stratRsp.msg || 'load strats failed');
 		if (catalogRsp.code === 200 && catalogRsp.data?.version === 1) catalog = catalogRsp.data;
 		if (rsp.code != 200) {
@@ -165,9 +165,9 @@
 			return;
 		}
 		paths.forEach((p) => {
-			if (rsp[p]) {
+			if (rsp.files?.[p]) {
 				activeTab = p.substring(1);
-				tabs[activeTab] = rsp[p];
+				tabs[activeTab] = rsp.files[p];
 			}
 		});
 		pickTab(activeTab);
@@ -234,7 +234,7 @@
 			if (!active || !factorsOpen || revision !== configRevision) return;
 			const draft =
 				rsp.code === 200
-					? currentFactorDraft(rsp.data, revision, configRevision, request.paths)
+					? currentFactorDraft(rsp, revision, configRevision, request.paths)
 					: null;
 			factorResult = {
 				revision,
@@ -267,7 +267,7 @@
 		}
 		const draft =
 			rsp.code === 200
-				? currentFactorDraft(rsp.data, revision, configRevision, request.paths, true)
+				? currentFactorDraft(rsp, revision, configRevision, request.paths, true)
 				: null;
 		if (!draft || draft.config === undefined) {
 			factorResult = {
@@ -290,7 +290,7 @@
 		checking = true;
 		checkError = '';
 		inspection = null;
-		const rsp = await postApi('/dev/backtest_preflight', editorConfigs());
+		const rsp = await withData(postApi('/dev/backtest_preflight', editorConfigs()));
 		checking = false;
 		if (draft !== currentDraft) {
 			checkError = m.preflight_stale();

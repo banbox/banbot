@@ -223,7 +223,7 @@ func (r *Runtime) openOrderCount() int {
 }
 
 // NotifyStarted sends the startup status message (same wording as the legacy
-// order-sync message of live.CryptoTrader).
+// order-sync message of live.LiveShell).
 func (r *Runtime) NotifyStarted() {
 	n := r.Notifier()
 	if n == nil {

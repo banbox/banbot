@@ -115,19 +115,12 @@ func (e *OwnerExecutor) prepareRebalance(request CombinedRebalance, checkpoints 
 				}
 				result.Plan = existing
 				return e.Store.commit(ctx, func(tx *storeTxn) error {
-					rows, err := tx.Query(opListPlanOrders, e.Store.accountID, request.PlanID)
+					ids, err := tx.repo.PlanOrderIDs(request.PlanID)
 					if err != nil {
 						return err
 					}
-					defer rows.Close()
-					for rows.Next() {
-						var id string
-						if err := rows.Scan(&id); err != nil {
-							return err
-						}
-						result.OrderIDs = append(result.OrderIDs, id)
-					}
-					return rows.Err()
+					result.OrderIDs = append(result.OrderIDs, ids...)
+					return nil
 				})
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err

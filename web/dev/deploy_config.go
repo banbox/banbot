@@ -3,9 +3,8 @@ package dev
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"fmt"
-	"io"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"maps"
 	"os"
 	"reflect"
@@ -18,7 +17,6 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
@@ -71,28 +69,15 @@ func deployBinaryRevision() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return deployFileRevision(path)
-}
-
-func deployFileRevision(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	digest := sha256.New()
-	if _, err := io.Copy(digest, file); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("sha256:%x", digest.Sum(nil)), nil
+	return deploy.FileRevision(path)
 }
 
 func (d *deploymentService) checkedRevision() (string, error) {
 	current, err := deployBinaryRevision()
-	if err != nil || d.runs.revision == "" {
+	if err != nil || d.runs.Revision == "" {
 		return "", fiber.NewError(fiber.StatusServiceUnavailable, "deploy_revision_unavailable")
 	}
-	if current != d.runs.revision {
+	if current != d.runs.Revision {
 		return "", fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 	}
 	return current, nil
@@ -107,18 +92,10 @@ func paperDeployAccount(name string, account *config.AccountConfig) bool {
 	return err == nil && cost <= 16
 }
 
-func (s *DevServer) deployOptions(c *fiber.Ctx) error {
-	out, err := s.deployOptionsCore()
-	if err != nil {
-		return err
-	}
-	return deployResponse(c, out)
-}
-
-func (s *DevServer) deployOptionsCore() (any, error) {
+func (s *DevServer) deployOptionsCore() (deployOptionsOut, error) {
 	revision, err := s.deployment.checkedRevision()
 	if err != nil {
-		return nil, err
+		return deployOptionsOut{}, err
 	}
 	base := s.deployment.base.Config().Root
 	paper, live := []string{}, []string{}
@@ -130,9 +107,9 @@ func (s *DevServer) deployOptionsCore() (any, error) {
 			live = append(live, name)
 		}
 	}
-	return fiber.Map{
-		"strategies": append([]string{}, slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))...),
-		"revision":   revision, "paper_accounts": paper, "live_accounts": live,
+	return deployOptionsOut{
+		Strategies: append([]string{}, slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))...),
+		Revision:   revision, PaperAccounts: paper, LiveAccounts: live,
 	}, nil
 }
 
@@ -191,50 +168,38 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deployReque
 	return spec.Config(), nil
 }
 
-func (s *DevServer) previewDeploy(c *fiber.Ctx) error {
-	var request deployRequest
-	if err := deployBody(c, &request); err != nil {
-		return err
-	}
-	out, err := s.previewDeployCore(c.UserContext(), request)
-	if err != nil {
-		return err
-	}
-	return deployResponse(c, out)
-}
-
-func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest) (any, error) {
+func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest) (deployPreview, error) {
 	if request.Port < 1024 || request.Port > 65535 || !deployAccountName.MatchString(request.Account) ||
 		(request.Source != "strategy" && request.Source != "backtest" && request.Source != "trial") {
-		return nil, fiber.ErrBadRequest
+		return deployPreview{}, fiber.ErrBadRequest
 	}
 	d := &s.deployment
 	if !d.beginCheck() {
-		return nil, fiber.ErrTooManyRequests
+		return deployPreview{}, fiber.ErrTooManyRequests
 	}
 	defer d.endCheck()
 	base := d.base.Config()
 	account := base.Root.Accounts[request.Account]
 	if !paperDeployAccount(request.Account, account) {
-		return nil, fiber.NewError(fiber.StatusForbidden, "deploy_paper_account_required")
+		return deployPreview{}, fiber.NewError(fiber.StatusForbidden, "deploy_paper_account_required")
 	}
 	revision, err := d.checkedRevision()
 	if err != nil {
-		return nil, err
+		return deployPreview{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	source := base
 	if request.Source == "strategy" {
 		if request.Revision != revision {
-			return nil, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
+			return deployPreview{}, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 		}
 		source, err = selectDeployStrategy(base, request.Strategy)
 	} else {
 		source, err = s.deployResearchInput(ctx, request)
 	}
 	if err != nil {
-		return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
+		return deployPreview{}, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
 	}
 	draft := &deployDraft{
 		deployPreview: deployPreview{ID: strings.ToLower(rand.Text())},
@@ -260,7 +225,7 @@ func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest
 	if err == nil {
 		visible, redactErr := draft.spec.EffectiveYAML(true)
 		if redactErr != nil {
-			return nil, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
+			return deployPreview{}, fiber.NewError(fiber.StatusUnprocessableEntity, "deploy_source_unavailable")
 		}
 		draft.Config = string(visible)
 		draft.Checks = append(draft.Checks, deployPortCheck(request.Port))
@@ -271,7 +236,7 @@ func (s *DevServer) previewDeployCore(ctx context.Context, request deployRequest
 	}
 	draft.CanStart = !deployFailed(draft.Checks)
 	if draft.spec != nil && !d.save(draft) {
-		return nil, fiber.ErrTooManyRequests
+		return deployPreview{}, fiber.ErrTooManyRequests
 	}
 	return draft.deployPreview, nil
 }
@@ -317,24 +282,10 @@ func selectDeployStrategy(base *config.UnifiedConfig, name string) (*config.Unif
 	return &source, nil
 }
 
-// soleDeployMarket returns the one market a managed paper deployment runs on: the configuration's only market,
-// which must be a linear market with a broker. nil when the configuration does not have that shape.
-func soleDeployMarket(root *config.Config) (string, *config.MarketConfig) {
-	if root == nil || len(root.Markets) != 1 {
-		return "", nil
-	}
-	for label, market := range root.Markets {
-		if market != nil && market.Type == banexg.MarketLinear && market.TradeVenue() != "" {
-			return label, market
-		}
-	}
-	return "", nil
-}
-
 func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, draft *deployDraft) (map[string]any, error) {
 	root := base.Root
 	// A managed paper robot trades one linear market through the Hub; research and deployment must agree on it.
-	label, market := soleDeployMarket(root)
+	label, market := deploy.SoleMarket(root)
 	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Root.Markets, root.Markets) ||
 		len(source.RunPolicy) == 0 || len(source.RunPolicy) > 16 {
 		return nil, fmt.Errorf("research and deployment market must match")

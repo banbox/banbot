@@ -46,22 +46,18 @@ func (t forestTrainer) Restore(raw json.RawMessage) (Predictor, error) {
 	return &forestPredictor{m}, nil
 }
 
-func init() {
-	if err := RegisterModel(RandomForestModel, func(raw json.RawMessage) (Trainer, error) {
-		config := stat.DefaultRandomForestConfig()
-		if len(raw) > 0 {
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&config); err != nil {
-				return nil, err
-			}
-			var extra any
-			if err := decoder.Decode(&extra); err != io.EOF {
-				return nil, errors.New("research: random forest parameters contain trailing JSON")
-			}
+func forestModelFactory(raw json.RawMessage) (Trainer, error) {
+	config := stat.DefaultRandomForestConfig()
+	if len(raw) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&config); err != nil {
+			return nil, err
 		}
-		return forestTrainer{config}, nil
-	}); err != nil {
-		panic(err)
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			return nil, errors.New("research: random forest parameters contain trailing JSON")
+		}
 	}
+	return forestTrainer{config}, nil
 }

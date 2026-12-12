@@ -69,7 +69,7 @@ func rollHasBar(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (
 	if hook := q.storage.hooks().RollHasBar; hook != nil {
 		return hook(ctx, q, ins, dayMS)
 	}
-	rows, err := q.QuerySeriesFields(ins, "1d", []string{klineClose}, dayMS, dayMS+1, 1, false)
+	rows, err := q.Read(ctx, ReadRequest{Ins: ins, TimeFrame: "1d", Fields: []string{klineClose}, StartMS: dayMS, EndMS: dayMS + 1, Limit: 1, WithUnfinished: false})
 	if err != nil {
 		return false, err
 	}

@@ -81,7 +81,7 @@ func TestResidualStatArbValidationAndRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if boundDefinitionBuilder("pure-res-statarb") != "" {
+	if Default().boundDefinitionBuilder("pure-res-statarb") != "" {
 		t.Fatal("BuildResidualStatArbRegistration mutated global registry before Register()")
 	}
 	if plan, combo, err := reg.Definition(Config{Factor: research.MomentumVolConfig{TimeFrame: "1h"}}); err != nil || plan == nil || len(combo.Columns) != 1 {

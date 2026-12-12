@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/data/pipeline"
 	"sync"
 	"testing"
 
@@ -56,7 +57,7 @@ func NewFactorLiveGenerationHarness(deps *RuntimeDeps) (*FactorLiveGenerationHar
 	factory = func(_ context.Context, _ *SubscriptionPlan) (*LiveProvider, error) {
 		h.mu.Lock()
 		index := len(h.providers)
-		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}, deps: deps, wsSubs: deps.Strategies.WsJobs(deps.Symbols)}}
+		p := &LiveProvider{catalog: deps.Catalog, deps: deps, symbols: deps.Symbols, FeederSet: FeederSet{holders: map[int32]IDataFeeder{}, deps: deps, wsSubs: deps.Strategies.WsJobs(deps.Symbols)}}
 		p.generationFactory = factory
 		p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 			if symbol == nil {
@@ -65,7 +66,7 @@ func NewFactorLiveGenerationHarness(deps *RuntimeDeps) (*FactorLiveGenerationHar
 			feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, tfBars: map[string][]*orm.DataSeries{}}}
 			for _, tf := range tfs {
 				seconds, _ := utils2.TFToSecSafe(tf)
-				feeder.States = append(feeder.States, &PairTFCache{TimeFrame: tf, TFSecs: seconds})
+				feeder.States = append(feeder.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: seconds})
 			}
 			return &generationWarmupFeeder{SeriesFeeder: feeder, harness: h, index: index}, nil
 		}
@@ -151,9 +152,9 @@ func (h *FactorLiveGenerationHarness) Cached(index int, pair, timeframe string, 
 // Historical warming/storage and spider sockets are outside this fixture.
 func FactorLiveProviderFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, consume FnDataSeries) (*LiveProvider, func(*SeriesMsg)) {
 	t.Helper()
-	p := &LiveProvider{Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{}}, deps: deps, symbols: deps.Symbols}
+	p := &LiveProvider{FeederSet: FeederSet{holders: map[int32]IDataFeeder{}}, deps: deps, symbols: deps.Symbols}
 	for _, symbol := range symbols {
-		p.setHolder(symbol.ID, &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
+		p.setHolder(symbol.ID, &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: map[string][]*orm.DataSeries{}, States: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
 	}
 	onMessage := makeOnSeriesMsg(p)
 	t.Cleanup(func() { _ = p.Stop(); p.Join() })
@@ -184,9 +185,9 @@ func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *utils.Pr
 // FactorLiveWarmupFixture runs the real SubWarmPairs orchestration and the
 // actual SeriesFeeder warmup callbacks. Only historical storage fetches and
 // spider network subscription are replaced by already-loaded typed rows.
-func FactorLiveWarmupFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, history map[int32][]*orm.DataSeries, consume FnDataSeries) *Provider[IDataFeeder] {
+func FactorLiveWarmupFixture(t *testing.T, deps *RuntimeDeps, symbols []*orm.Instrument, history map[int32][]*orm.DataSeries, consume FnDataSeries) *FeederSet {
 	t.Helper()
-	p := &Provider[IDataFeeder]{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: deps.Strategies.WsJobs(deps.Symbols)}
+	p := &FeederSet{deps: deps, holders: make(map[int32]IDataFeeder), wsSubs: deps.Strategies.WsJobs(deps.Symbols)}
 	p.newFeeder = func(symbol *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 		feeder := &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, CallBack: consume, tfBars: make(map[string][]*orm.DataSeries)}}
 		feeder.SubTfs(tfs, false)

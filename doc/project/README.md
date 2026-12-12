@@ -26,9 +26,9 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 ```
 研究层     lab/afml lab/chan（研究工具箱，L8；生产包禁止 import，archtest 强制）
-入口层     main → entry（Cobra 命令、Hub、回测/实盘/因子装配）   web（dev/live/base/inspect/mcp/agent/ui）
+入口层     main → entry（Cobra 命令、Hub、RunPlan/Launcher 启动、回测/实盘/因子装配；仪表盘 Web 服务由 entry 启动）   web（dev/live/base/inspect/mcp/agent/ui）
 运行态层   runtime.Process → runtime.Runtime（任务专属状态）      config（UnifiedConfig→RunSpec→Snapshot）
-交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳） opt（回测/优化）
+交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳 LiveShell，不依赖 web） opt（回测/优化）
 因子层     factor（DAG、Session、portfolio、policy） factor/stat factor/expr factor/runner factor/backtest factor/research
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层） rtenv（一个 Runtime 的共享句柄 `Env`，与 orm 同层）
@@ -46,7 +46,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `core/ config/ utils/ btime/ com/ audit/ cmd/ internal/ _testcom/ scripts/ docker/` | 常量、进程级运行标志与 `core.State`、配置分层合并与 RunSpec、市场/场所/账户/换月/品种池配置（`markets`、`venues`、`base_currency`、`markets.<label>.roll/universe`）的校验、时钟、按 sid 的价格缓存、工具库、审计、启动入口、生命周期日志、离线性能门禁、`internal/{archtest,registry,lock}`（架构护栏测试 `go test ./internal/archtest/`、泛型注册表、可切换死锁检测的锁） | [01_foundation.md](01_foundation.md) |
 | `rtenv/` | 不可变共享句柄 `Env{Core, Clock, Config 快照, Symbols, Storage, Markets}`：Runtime 构造一次，`biz`/`data`/`goods` 的 `RuntimeDeps` 与 `strat.State` 内嵌同一个 `*Env`（再加本包独有句柄），不再各自复制这六项；`Env.MarketOf(ins)` 是品种→市场的唯一入口 | [01_foundation.md](01_foundation.md) |
 | `series/` | data 与策略运行时之间的契约层：`DataSub`（= `orm.Subscription`）、`DataSubKey`/`ParseDataSubKey`、基本面 `FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader`，以及 data 反向调用策略状态的端口 `StrategyState`、`WsJobs`/`WsJob`、`DataJob`/`FundamentalsLoader`（由 `strat` 实现，经 `data.RuntimeDeps.Strategies` 注入，data 不再 import strat） | [02_data_storage.md](02_data_storage.md)、[04_strategy_runtime.md](04_strategy_runtime.md) |
-| `orm/ orm/qdbx/ orm/sql/ derive/ data/` | `DataSeries` 模型；证券主表（`Instrument` 版本、别名、内存目录 `Catalog`、市场绑定）；按品种族分表的 K 线与复权/公司行为；换月表与连续合约；基本面、分组成员、参考序列与汇率、债券/期权数据；交易日历存储；QuestDB/PG 读写与表替换（`orm/qdbx`：QuestDB 可见性等待、经校验的表替换与恢复标记、表租约）；派生序列；历史补齐、回放 feeder、实盘采集、逐笔归档、Web 与 MCP 共用的时序读取和下载 | [02_data_storage.md](02_data_storage.md) |
+| `orm/ orm/qdbx/ orm/sql/ derive/ data/ data/pipeline/` | `DataSeries` 模型；证券主表（`Instrument` 版本、别名、内存目录 `Catalog`、市场绑定）；按品种族分表的 K 线与复权/公司行为；换月表与连续合约；基本面、分组成员、参考序列与汇率、债券/期权数据；交易日历存储；QuestDB/PG 读写与表替换（`orm/qdbx`：QuestDB 可见性等待、经校验的表替换与恢复标记、表租约）；派生序列；历史补齐、回放 feeder 与回测/实盘共用的 bar 装配流水线（`data/pipeline`）、实盘采集、逐笔归档、Web 与 MCP 共用的时序读取和下载 | [02_data_storage.md](02_data_storage.md) |
 | `orm/ormo/ orm/ormu/` | 订单、钱包快照、权益快照（SQLite）与 UI 任务（SQLite），与 `orm` 同目录但职责独立 | [02](02_data_storage.md)（末尾说明）、[05](05_biz_orders_live.md) |
 | `exg/ goods/` | banexg 适配层与可选能力接口、市场上下文与场所会话（`exg.Markets`/`MarketCtx`/`Venue`）、banexg 日历与市场事实到 `calendar`/`rule` 的转换；按（策略, 市场）选品的 producer、品种池与过滤器流水线；国内市场（仅文档 `doc/cn_markets/`） | [03_exchange_goods.md](03_exchange_goods.md) |
 | `calendar/` | 纯包：交易日历（交易日、时段、开收盘）与按周期分桶、`FullDay`（24x7）、模板展开、注册表、报表年化 | [09_calendar.md](09_calendar.md) |
@@ -61,7 +61,11 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `entry/ opt/ opt/repro/ rpc/ notify/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知渠道与 Telegram（`rpc`）、通知端口与消息类型（`notify`，biz 只依赖它）、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/ web/base/ web/dev/ web/live/ web/credential/ web/inspect/ web/ui/` | 共享 API、开发 Web API、实盘 API 与鉴权、凭据生成、独立巡检进程、前端静态资源与 SvelteKit 源码 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/mcp/ web/mcp/gateway/ web/mcp/pairing/ web/scriptmcp/ web/agent/` | MCP 工具、资源与提示注册，参数 schema、授权过滤、结构化错误、任务进度通知；独立只读网关与配对令牌；脚本 MCP 工具；浏览器助手 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」「独立只读 MCP 网关」「浏览器助手」 |
+| `web/wshub/` | 三类 WebSocket 共用的泛型 `Hub[K]`（每客户端有界队列与写协程）与 `Topic[M]` 主题声明 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「WebSocket Hub」 |
+| `web/approval/` | 实盘审批领域：SQLite 审批账本与额度占用、规则策略与预览、派发守卫与对账；不依赖 fiber 和 `web/live`，宿主经 `Ports` 注入运行时服务 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「实盘审批包」 |
+| `web/workspace/deploy/ web/workspace/setup/` | 与传输层无关的开发端业务：托管模拟盘部署运行器、配置 YAML 编辑 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `web/op/ web/connect/ web/opgen/` | Web 操作层（`Operation` → Fiber 路由、MCP 工具、OpenAPI 3.1、统一错误与主体）、开发端与实盘共用的配对令牌服务、生成 `api.gen.ts` 的命令 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
+| `web/workspace/task/ web/workspace/report/` | 开发端工作区业务（不依赖 Fiber 与 `web/dev`）：任务状态生命周期、任务日志脱敏与读取、失败摘要；回测日志分页与回放时刻识别 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `research/ packaging/mcp/ scripts/mcp-smoke/` | 外部时序策略的 schema 3 Go 工作流、离线验收、技能与可选 Python 分析工具；Claude Code 插件与技能打包；MCP 冒烟测试程序 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md#外部策略研究支持包) |
 
 既有的专题文档（保持独立）：
@@ -74,7 +78,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 ## 4. 核心数据流
 
-1. `entry` 解析命令与配置，生成唯一 RunSpec，按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）。
+1. `entry` 解析命令与配置，生成唯一 RunSpec，由 `NewRunPlan` 得到纯数据运行计划（Profile/Route/Topology/Services，合法性规则在 `config/run_plan.go`，与 Web 预检共用），按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）；实盘机器人经 `Launcher` 的固定阶段启动（见 [08](08_entry_opt_web_rpc.md)「启动架构」）。
 2. 按 `run_policy.engine` 分派：时序 → `goods` 选品 + `strat` 生成 Job；因子 → `factor/runner` 构建定义、Universe、决策计划。
 3. `data` 把行情或第三方数据统一转成 `orm.DataSeries`（回测由 `HistProvider`+feeder 回放，实盘由 `LiveProvider`+`LiveSpider`）。bar 的对齐与闭合时刻由品种的交易日历（`orm.Instrument.Calendar()`，[09](09_calendar.md)）给出，K 线按品种族存入 `bar_{family}_{tf}`，读取时按市场 `adjust` 复权。
 4. 时序：`biz.Trader` 分发到 Job，策略产生 `EnterReq/ExitReq`（只入队不下单），经回调交给订单管理器。因子：快照冻结当轮可见数据 → Session 计算 → 组合/policy 生成目标。

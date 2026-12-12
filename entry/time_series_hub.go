@@ -10,10 +10,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -31,7 +31,7 @@ func timeSeriesUsesHub(spec *config.RunSpec, accounts []string) bool {
 	return false
 }
 
-func runTimeSeriesHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs map[string]runner.Config, accounts []string, startup live.CryptoTraderStartupFunc) (result error) {
+func runTimeSeriesHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs map[string]runner.Config, accounts []string, startup live.ShellStartupFunc) (result error) {
 	for _, account := range accounts {
 		provider, _ := accountExecutionFields(spec.Config(), account)["live_provider"].(string)
 		if provider != "" && provider != "banexg" && provider != "hub" {
@@ -50,7 +50,7 @@ func runTimeSeriesHubSpec(ctx context.Context, args *config.CmdArgs, spec *confi
 	if err := ensureRobotPublicExchange(session, public); err != nil {
 		return err
 	}
-	if profileErr := session.startProfiles(); profileErr != nil {
+	if profileErr := session.liveLauncher(TopologyHub).StartProfiles(); profileErr != nil {
 		return profileErr
 	}
 	bindings := make([]FactorLiveBinding, len(accounts))
@@ -126,103 +126,88 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 	return rt.Context().Err()
 }
 
-func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.CryptoTraderStartupFunc) (result error) {
+// runTimeSeriesHubAccount runs one Hub-owned time-series robot: assemble the launch, start it, run the loop.
+func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
-	bridge, err := robotTSHubBridge(snapshot, binding, client)
+	robot, err := s.timeSeriesHubRobot(ctx, snapshot, c, &binding, client, journal, startup)
 	if err != nil {
 		return err
 	}
-	venue, venueErr := s.bindingVenue(snapshot.View(), &binding, c.AccountID)
+	launcher := s.liveLauncher(TopologyHub)
+	handle, err := launcher.Open(ctx, robot)
+	if err != nil {
+		return err
+	}
+	defer handle.Shutdown()
+	installation, err := installTimeSeriesData(launcher, handle, &binding)
+	if err != nil {
+		return err
+	}
+	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
+	defer journal.BeginStop()
+	return waitTimeSeriesHub(ctx, handle.Runtime, installation, c.AccountID)
+}
+
+// timeSeriesHubRobot assembles the launch of a Hub time-series robot: public market data and the Hub order
+// bridge only. The SDK has public capabilities only; private account lifecycle stays behind the Hub socket, so no
+// SharedExecution owner is created.
+func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
+	bridge, err := robotTSHubBridge(snapshot, *binding, client)
+	if err != nil {
+		return LiveRobot{}, err
+	}
+	venue, venueErr := s.bindingVenue(snapshot.View(), binding, c.AccountID)
 	if venueErr != nil {
-		return venueErr
+		return LiveRobot{}, venueErr
 	}
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+	catalog, err := bindingCatalog(binding)
 	if err != nil {
-		return err
-	}
-	for _, source := range binding.Sources {
-		if err := catalog.RegisterDataSource(source); err != nil {
-			return err
-		}
+		return LiveRobot{}, err
 	}
 	sourceOptions, err := factorSourcePlanOptions(s.runSpec.Config().Data)
 	if err != nil {
-		return err
+		return LiveRobot{}, err
 	}
-	cfg := mixedLiveAccountConfig(snapshot.View(), c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
-	cfg.APIServer = accountDashboardConfig(snapshot.View(), c.AccountID)
-	// The SDK above has public capabilities only; private account lifecycle stays
-	// behind the Hub socket. In particular no SharedExecution owner is created.
-	rt, err := s.process.NewRuntime(runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, HubMarketData: true, HubOrderBridge: bridge, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()})
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	// Notifications (rpc_channels) for this execution-backed runtime; never fails the robot.
-	defer attachRuntimeNotifications(rt)()
-	rt.Core.SetLogFile(s.logArgs.Logfile)
-	warnIgnoredExecutionConfig(snapshot.View())
-	for _, symbol := range binding.Symbols {
-		if err := rt.Symbols.CacheChecked(symbol); err != nil {
-			return err
-		}
-	}
-	// start-up sync of the runtime's markets: instruments, then the configured names (Runtime.SyncMarkets)
-	if syncErr := s.syncRuntime(ctx, rt); syncErr != nil {
-		return syncErr
-	}
-	if binding.Legacy.automatic {
-		if err := loadMixedLiveJobs(rt, &binding); err != nil {
-			return err
-		}
-	} else if err := rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions); err != nil {
-		return err
-	}
-	trader, traderErr := live.NewCryptoTrader(rt.BizDeps())
-	if traderErr != nil {
-		return traderErr
-	}
-	// Scripts must be installed before StartWebAPI: the MCP registry is built there.
-	if err := startScriptHost(trader); err != nil {
-		return err
-	}
-	// The dashboard reads this runtime's projected orders and archived history.
-	trader.SetDashboardLifecycle(c.AccountID, journal, client.LifecycleReader(binding.Account))
-	if apiErr := trader.StartWebAPI(); apiErr != nil {
-		return apiErr
-	}
-	if startup != nil {
-		if err := startup(ctx, trader); err != nil {
-			return err
-		}
-	}
-	rt.NotifyStarted()
+	cfg := s.liveAccountConfig(snapshot, c.AccountID)
+	options := s.liveRuntimeOptions(ctx, snapshot, cfg, venue, catalog, sourceOptions)
+	options.HubMarketData, options.HubOrderBridge = true, bridge
+	return LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: options, Symbols: binding.Symbols, Journal: journal,
+		LifecycleOwner: client.LifecycleReader(binding.Account), Startup: startup, BindJobs: legacyJobsBinder(binding)}, nil
+}
+
+// installTimeSeriesData starts the market data of a started time-series robot: the live provider, its
+// subscription installation and the maintenance jobs. The caller stops and joins the installation.
+func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *FactorLiveBinding) (*data.SubscriptionInstallation, error) {
+	rt := handle.Runtime
 	// NewFactorLiveProvider returns *errs.Error: assigning it to the function's
 	// error variable would turn a nil pointer into a non-nil error and end the
 	// robot with an empty error right after startup.
 	provider, providerErr := rt.NewFactorLiveProvider(func(*orm.DataSeries) {}, nil)
 	if providerErr != nil {
-		return providerErr
+		return nil, providerErr
 	}
 	installation, err := rt.InstallTimeSeriesLive(provider)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
-	startExecutionRobotCrons(rt, trader, provider, binding.Legacy.Subscriptions)
-	defer journal.BeginStop()
+	launcher.StartCrons(handle, provider, binding.Legacy.Subscriptions)
+	return installation, nil
+}
+
+// waitTimeSeriesHub ends with the context, the runtime or the market data subscription of a Hub robot.
+func waitTimeSeriesHub(ctx context.Context, rt *runtimepkg.Runtime, installation *data.SubscriptionInstallation, account string) error {
 	select {
 	case <-ctx.Done():
 	case <-rt.Context().Done():
 	case err := <-installation.Errors():
-		log.Warn("time-series robot stopping: market data subscription ended", zap.String("account", c.AccountID), zap.Error(err))
+		log.Warn("time-series robot stopping: market data subscription ended", zap.String("account", account), zap.Error(err))
 		return err
 	}
 	// Parent cancellation can make both contexts ready. Check the order
 	// manager in either case and let the deferred subscription join report
 	// any producer failure that raced with shutdown.
-	err = hubRobotRuntimeError(rt, c.AccountID)
+	err := hubRobotRuntimeError(rt, account)
 	if err == nil || err == context.Canceled {
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
@@ -231,6 +216,6 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 			}
 		}
 	}
-	log.Warn("time-series robot stopping: context ended", zap.String("account", c.AccountID), zap.Error(err), zap.NamedError("cause", context.Cause(rt.Context())))
+	log.Warn("time-series robot stopping: context ended", zap.String("account", account), zap.Error(err), zap.NamedError("cause", context.Cause(rt.Context())))
 	return err
 }

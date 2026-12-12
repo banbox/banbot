@@ -84,12 +84,12 @@
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W3-ENV | 不可变 `Env` + 各包窄 Deps（指针传递、禁止包间投影），`core.State` 拆分与 `Mode` 枚举，去 `With*` 后缀（runtime/biz/data/goods/strat/core） | FND-1, BIZ-7, FND-6, FND-3 | 待启动 | |
-| W3-BACKEND | orm `Backend` 方言接口 + `VersionedTable` + QuestDB ILP 批写（双后端） | ORM-2, ORM-13, ORM-5, ORM-8 | 待启动 | |
-| W3-LEDGER | execution `ledger.Apply` 纯函数 + Store 单次提交、订单状态转移表、Repository 收敛内存后端 | EXE-3, EXE-7, EXE-2 | 待启动 | |
-| W3-PIPE | data `BarAssembler` 单一管线（回测/实盘共用）、FeederSet+Driver、订阅安装状态机 | DATA-1, DATA-5, DATA-9 | 待启动 | |
-| W3-LAUNCH | entry `RunPlan`+`Launcher`+`withRuntime`，live 启动序列去重，计划/校验/装配三段，live 不再启动 web | ENT-2, ENT-3, XC-3(live→web) | 待启动 | |
-| W3-WEB | 剩余 MCP 工具与 REST 路由迁入 Operation、gateway 名单由 Exposure 派生、统一游标分页、合并三套 WS | WEB-1(续), WEB-7(续), WEB-9(续), WEB-11 | 待启动 | |
-| W3-FACTOR | expr 读算子注册表、fork/commit 写时复制、Batch 稠密列、组合管线 Selector/Allocator/Constraints、显式 Registry | FAC-2(续), FAC-3(续), FAC-8, FAC-6 | 待启动 | |
+| W3-ENV | 不可变 `Env` + 各包窄 Deps（指针传递、禁止包间投影），`core.State` 拆分与 `Mode` 枚举，去 `With*` 后缀（runtime/biz/data/goods/strat/core） | FND-1, BIZ-7, FND-6, FND-3 | 进行中（基于 1af2e16c） | |
+| W3-BACKEND | orm `Backend` 方言接口 + `VersionedTable` + QuestDB ILP 批写（双后端） | ORM-2, ORM-13, ORM-5, ORM-8 | 已合并 | refactor/w3-backend 8b5719ae..b5465b85；ILP 已在本机临时 QuestDB 上经 RealDB BarFamilyIO 验证（NULL/缺失/自定义列）；isQuestDB 分支 163→145，adj/fin/instrument/kline 未迁 |
+| W3-LEDGER | execution `ledger.Apply` 纯函数 + Store 单次提交、订单状态转移表、Repository 收敛内存后端 | EXE-3, EXE-7, EXE-2 | 进行中（基于 1af2e16c） | |
+| W3-PIPE | data `BarAssembler` 单一管线（回测/实盘共用）、FeederSet+Driver、订阅安装状态机 | DATA-1, DATA-5, DATA-9 | 已合并 | refactor/w3-pipe d135a40d..c9702885；`data/pipeline` BarAssembler；回测/实盘等价性测试；1m→最细周期组装保留在实盘 ingress（同一 BarAssembler 类型） |
+| W3-LAUNCH | entry `RunPlan`+`Launcher`+`withRuntime`，live 启动序列去重，计划/校验/装配三段，live 不再启动 web | ENT-2, ENT-3, XC-3(live→web) | 已合并 | refactor/w3-launch bac0923f, 13b86d05；Hub 机器人按计划跳过账户校验（无凭据）；遗留 3 个 >80 行函数 |
+| W3-WEB | 剩余 MCP 工具与 REST 路由迁入 Operation、gateway 名单由 Exposure 派生、统一游标分页、合并三套 WS | WEB-1(续), WEB-7(续), WEB-9(续), WEB-11 | 已合并 | refactor/w3-web 3641afa0..；gateway 名单由注册 Exposure 派生；`wshub.Hub[K]`；`web/approval`、`web/workspace/*`；遗留约 25 个 MCP 工具与部分路由、web/dev 仍约 31k 行 |
+| W3-FACTOR | expr 读算子注册表、fork/commit 写时复制、Batch 稠密列、组合管线 Selector/Allocator/Constraints、显式 Registry | FAC-2(续), FAC-3(续), FAC-8, FAC-6 | 已合并 | refactor/w3-factor 7f30c67a..cc3296ba；81 个算子 Batch==增量性质测试；policy.go 1138→148 行；COW 改为保留窗口复制（逐资产 COW 无收益且有并发风险）；FAC-12 留作计划 |
 
 第 4 波（依赖第 3 波）：`runtime.Exec` 类型化与 `Account` 抽象（FND-4、BIZ-3）、TSOrderMgr 统一（BIZ-1）、超参 TrialRunner（ENT-1）、引擎注册（ENT-4）、配置 2 层化（FND-8）、剩余反向边与 utils 解散（XC-2、FND-9）、策略 SDK（FND-2、FND-10）、包拆分（ORM-3、EXE-1、DATA-4、BIZ-5）。

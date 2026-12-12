@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
@@ -67,73 +66,67 @@ func (s *DevServer) researchRunInfo(task *ormu.Task) map[string]any {
 }
 
 type benchmarkArgs struct {
-	TaskID int64  `query:"task_id" validate:"gt=0"`
-	Symbol string `query:"symbol"`
+	TaskID int64  `json:"task_id" query:"task_id" validate:"gt=0"`
+	Symbol string `json:"symbol,omitempty" query:"symbol"`
 }
 
-func (s *DevServer) getResearchCurve(c *fiber.Ctx) error {
-	var args btTaskID
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
+type researchCurve struct {
+	Plots struct {
+		Labels []string  `json:"labels"`
+		Real   []float64 `json:"real"`
+	} `json:"plots"`
+	DailyEquity [][2]float64 `json:"dailyEquity"`
+}
+
+func (s *DevServer) getResearchCurve(ctx context.Context, args btTaskID) (*researchCurve, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
-		return connErr
+		return nil, connErr
 	}
-	task, taskErr := getBacktestTask(c.UserContext(), qu, args.TaskID)
+	task, taskErr := getBacktestTask(ctx, qu, args.TaskID)
 	conn.Close()
 	if taskErr != nil {
-		return taskErr
+		return nil, taskErr
 	}
 	if task.Status != ormu.BtStatusDone || btSeparate(task) {
-		return c.JSON(fiber.Map{"data": nil})
+		return nil, nil
 	}
 	dirs, err := s.taskReportDirs(task)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(dirs) == 0 {
-		return c.JSON(fiber.Map{"data": nil})
+		return nil, nil
 	}
 	root, err := os.OpenRoot(firstReportDir(dirs, "detail.json"))
 	if os.IsNotExist(err) {
-		return c.JSON(fiber.Map{"data": nil})
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	file, err := root.Open("detail.json")
 	if os.IsNotExist(err) {
-		return c.JSON(fiber.Map{"data": nil})
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer file.Close()
-	var curve struct {
-		Plots struct {
-			Labels []string  `json:"labels"`
-			Real   []float64 `json:"real"`
-		} `json:"plots"`
-		DailyEquity [][2]float64 `json:"dailyEquity"`
-	}
+	var curve researchCurve
 	if err := json.NewDecoder(file).Decode(&curve); err != nil {
-		return err
+		return nil, err
 	}
-	return c.JSON(fiber.Map{"data": curve})
+	return &curve, nil
 }
 
-func (s *DevServer) getBacktestBenchmark(c *fiber.Ctx) error {
-	var args benchmarkArgs
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	out, err := s.getBacktestBenchmarkCore(c.UserContext(), args)
+func (s *DevServer) getBacktestBenchmark(ctx context.Context, args benchmarkArgs) (map[string]any, error) {
+	out, err := s.getBacktestBenchmarkCore(ctx, args)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.JSON(out)
+	return out, nil
 }
 
 func (s *DevServer) getBacktestBenchmarkCore(parent context.Context, args benchmarkArgs) (fiber.Map, error) {
@@ -203,7 +196,7 @@ func (s *DevServer) getBacktestBenchmarkCore(parent context.Context, args benchm
 	}
 	defer dbConn.Release()
 	query := sess.WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-	rows, readErr := query.QuerySeriesFields(symbol, "1d", []string{"close"}, start, end, maxDays, false)
+	rows, readErr := query.Read(parent, orm.ReadRequest{Ins: symbol, TimeFrame: "1d", Fields: []string{"close"}, StartMS: start, EndMS: end, Limit: maxDays, WithUnfinished: false})
 	if readErr != nil {
 		return nil, readErr
 	}

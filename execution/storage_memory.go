@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 )
 
@@ -71,37 +70,6 @@ const (
 	replaceRecord
 )
 
-func argString(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case int:
-		return strconv.Itoa(v)
-	}
-	return fmt.Sprint(value)
-}
-func argInt(value any) int64 { v := reflectInteger(value); return v }
-func reflectInteger(value any) int64 {
-	switch v := value.(type) {
-	case int64:
-		return v
-	case int:
-		return int64(v)
-	case uint64:
-		return int64(v)
-	case int32:
-		return int64(v)
-	}
-	panic(fmt.Sprintf("execution: invalid integer argument %T", value))
-}
-func argBool(value any) bool {
-	if v, ok := value.(bool); ok {
-		return v
-	}
-	return argInt(value) != 0
-}
 func terminalOrder(state string) bool {
 	return state == "Canceled" || state == "Rejected" || state == "Filled"
 }
@@ -136,11 +104,11 @@ func recordKey(kind recordKind, r memoryRecord) memoryKey {
 	return key
 }
 
-func (tx *storeTxn) selectRecords(kind recordKind, predicate func(memoryRecord) bool) []memoryRecord {
+func (tx *memRepo) selectRecords(kind recordKind, predicate func(memoryRecord) bool) []memoryRecord {
 	return tx.selectRecordsWhere(kind, "", nil, predicate)
 }
 
-func (tx *storeTxn) selectRecordsWhere(kind recordKind, where string, args []any, predicate func(memoryRecord) bool) []memoryRecord {
+func (tx *memRepo) selectRecordsWhere(kind recordKind, where string, args []any, predicate func(memoryRecord) bool) []memoryRecord {
 	var records []memoryRecord
 	for _, r := range tx.memory.records[kind] {
 		if predicate(r) {
@@ -155,7 +123,7 @@ func (tx *storeTxn) selectRecordsWhere(kind recordKind, where string, args []any
 	return records
 }
 
-func (tx *storeTxn) validateRecord(kind recordKind, r memoryRecord, key memoryKey) error {
+func (tx *memRepo) validateRecord(kind recordKind, r memoryRecord, key memoryKey) error {
 	has := func(kind recordKind, a, b string) bool {
 		_, ok := tx.memoryRecord(kind, memoryKey{r.Account, a, b})
 		return ok
@@ -204,7 +172,7 @@ func (tx *storeTxn) validateRecord(kind recordKind, r memoryRecord, key memoryKe
 	return nil
 }
 
-func (tx *storeTxn) stageRecord(kind recordKind, key memoryKey, r memoryRecord) {
+func (tx *memRepo) stageRecord(kind recordKind, key memoryKey, r memoryRecord) {
 	rows := tx.memory.records[kind]
 	if rows == nil {
 		rows = make(map[memoryKey]memoryRecord)
@@ -260,7 +228,7 @@ func (tx *storeTxn) stageRecord(kind recordKind, key memoryKey, r memoryRecord) 
 	}
 }
 
-func stageMemoryIndex[K comparable, V comparable](tx *storeTxn, index map[K]V, key K, value V) {
+func stageMemoryIndex[K comparable, V comparable](tx *memRepo, index map[K]V, key K, value V) {
 	previous, present := index[key]
 	if present && previous == value {
 		return
@@ -274,7 +242,7 @@ func stageMemoryIndex[K comparable, V comparable](tx *storeTxn, index map[K]V, k
 	})
 	index[key] = value
 }
-func stageActiveRecord(tx *storeTxn, index map[memoryKey]bool, key memoryKey, active bool) {
+func stageActiveRecord(tx *memRepo, index map[memoryKey]bool, key memoryKey, active bool) {
 	if active {
 		stageMemoryIndex(tx, index, key, true)
 		return
@@ -284,7 +252,7 @@ func stageActiveRecord(tx *storeTxn, index map[memoryKey]bool, key memoryKey, ac
 		delete(index, key)
 	}
 }
-func (tx *storeTxn) indexRecord(index map[memoryKey][]memoryKey, owner, key memoryKey) {
+func (tx *memRepo) indexRecord(index map[memoryKey][]memoryKey, owner, key memoryKey) {
 	previous, present := index[owner]
 	tx.undo = append(tx.undo, func() {
 		if present {
@@ -296,14 +264,14 @@ func (tx *storeTxn) indexRecord(index map[memoryKey][]memoryKey, owner, key memo
 	index[owner] = append(previous, key)
 }
 
-func (tx *storeTxn) lookupRecords(kind recordKind, key memoryKey) []memoryRecord {
+func (tx *memRepo) lookupRecords(kind recordKind, key memoryKey) []memoryRecord {
 	r, present := tx.memoryRecord(kind, key)
 	if !present {
 		return nil
 	}
 	return []memoryRecord{r}
 }
-func (tx *storeTxn) activeRecords(kind recordKind, index map[memoryKey]bool, predicate func(memoryRecord) bool) []memoryRecord {
+func (tx *memRepo) activeRecords(kind recordKind, index map[memoryKey]bool, predicate func(memoryRecord) bool) []memoryRecord {
 	var records []memoryRecord
 	for key, active := range index {
 		if active {
@@ -315,7 +283,7 @@ func (tx *storeTxn) activeRecords(kind recordKind, index map[memoryKey]bool, pre
 	}
 	return records
 }
-func (tx *storeTxn) indexedRecords(kind recordKind, index map[memoryKey][]memoryKey, owner memoryKey) []memoryRecord {
+func (tx *memRepo) indexedRecords(kind recordKind, index map[memoryKey][]memoryKey, owner memoryKey) []memoryRecord {
 	var records []memoryRecord
 	for _, key := range index[owner] {
 		records = append(records, tx.memory.records[kind][key])
@@ -337,7 +305,7 @@ func (tx *storeTxn) indexedRecords(kind recordKind, index map[memoryKey][]memory
 	return records
 }
 
-func (tx *storeTxn) putRecord(kind recordKind, r memoryRecord, conflict recordConflict, update func(*memoryRecord)) error {
+func (tx *memRepo) putRecord(kind recordKind, r memoryRecord, conflict recordConflict, update func(*memoryRecord)) error {
 	if r.Cash == "" {
 		r.Cash = "0"
 	}
@@ -386,7 +354,7 @@ func (tx *storeTxn) putRecord(kind recordKind, r memoryRecord, conflict recordCo
 	return nil
 }
 
-func (tx *storeTxn) updateRecord(kind recordKind, key memoryKey, update func(*memoryRecord)) error {
+func (tx *memRepo) updateRecord(kind recordKind, key memoryKey, update func(*memoryRecord)) error {
 	r, present := tx.memoryRecord(kind, key)
 	if !present {
 		return nil

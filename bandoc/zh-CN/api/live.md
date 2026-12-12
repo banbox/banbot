@@ -10,15 +10,15 @@ live 提供实盘机器人的外壳：Dashboard API、维护定时任务、账�
 
 Hub 账户生命周期独立于机器人。Stop/Join 机器人仅关闭自己的借用与回调；已提交挂单/保护由 Hub 继续推进。Hub 重启恢复无凭据身份后等待注册认证，期间本地保护未激活。操作步骤与故障边界见[共享账户指南](../guide/execution.md)。
 
-## CryptoTrader
+## LiveShell
 
-`NewCryptoTrader(deps *biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` 是唯一构造入口；`deps.Callbacks` 必须同时实现该任务的 `RuntimeLifecycle`（`Context()`、`OnClose(func())`、`OnCloseWait(func())`），依赖缺失返回错误。`CryptoTraderStartupFunc`（`func(context.Context, *CryptoTrader) error`）由 entry 在交易器创建后、开始喂入数据前调用，经 `entry.RunTradeWith(args, startup)` 传入。
+`NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error)` 是唯一构造入口；`deps.Callbacks` 必须同时实现该任务的 `RuntimeLifecycle`（`Context()`、`OnClose(func())`、`OnCloseWait(func())`），依赖缺失返回错误。`ShellStartupFunc`（`func(context.Context, *LiveShell) error`）由 entry 在交易器创建后、开始喂入数据前调用，经 `entry.RunTradeWith(args, startup)` 传入。
 
 | API | 用途 |
 | --- | --- |
-| `(*CryptoTrader).StartWebAPI() *errs.Error` | 启动 Dashboard API；`api_server` 未启用时不做任何事 |
-| `(*CryptoTrader).PublishSeries(msg *data.SeriesMsg)` | 向 Dashboard 订阅者推送一行实时数据 |
-| `(*CryptoTrader).SetDashboardLifecycle(account, journal, owner)` | 在 `StartWebAPI` 之前绑定只读的账户时间轴 |
+| `(*LiveShell).StartWebAPI(start WebAPIStarter) *errs.Error` | 经 entry 提供的 `WebAPIStarter` 启动 Dashboard API（`live` 不依赖 `web`）；`api_server` 未启用时不做任何事 |
+| `(*LiveShell).PublishSeries(msg *data.SeriesMsg)` | 向 Dashboard 订阅者推送一行实时数据 |
+| `(*LiveShell).SetDashboardLifecycle(account, journal, owner)` | 在 `StartWebAPI` 之前绑定只读的账户时间轴 |
 | `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | 注册维护任务并启动任务的 scheduler |
 | `VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | 启动时的账户体检，以错误返回失败项 |
 | `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | 对一个场所会话上的单个账户执行体检 |

@@ -124,7 +124,7 @@ func TestWP12LegacyWriteRouteRoles(t *testing.T) {
 			h.regApiBiz(app.Group("/api/bot", h.authMiddleware(wp12Secret)))
 			for _, route := range []struct{ path, role string }{
 				{"exit_order", "trade"}, {"close_exg_pos", "trade"}, {"delay_entry", "trade"},
-				{"calc_profits", "trade"}, {"refresh_wallet", "operate"}, {"start_down_trade", "operate"},
+				{"calc_profits", "trade"}, {"refresh_wallet", "operate"}, {"start_trade_download", "operate"},
 			} {
 				for _, user := range cfg.Users {
 					token := wp12Token(t, user.Username, time.Now().Add(time.Hour))
@@ -135,10 +135,6 @@ func TestWP12LegacyWriteRouteRoles(t *testing.T) {
 						req.Header.Set("X-Account", account)
 						rsp := wp12Request(t, app, req)
 						role := user.AccRoles[account]
-						if account == "foreign" && !strict && route.path != "calc_profits" && route.path != "refresh_wallet" {
-							// These legacy handlers validate the body before checking membership.
-							continue
-						}
 						blocked := account == "foreign" || strict && role != "admin" && !strings.EqualFold(role, route.role)
 						if (rsp.StatusCode == http.StatusForbidden) != blocked {
 							t.Errorf("%s %q on %s: status = %d, want forbidden = %t", route.path, role, account, rsp.StatusCode, blocked)

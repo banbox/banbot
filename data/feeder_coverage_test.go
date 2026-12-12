@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rtenv"
 	"strings"
@@ -134,7 +135,7 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 
 func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
 	called := make([]int64, 0, 1)
-	state := &PairTFCache{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
+	state := &pipeline.BarAssembler{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
@@ -162,7 +163,7 @@ func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
 
 func TestFeederHistoricalCoverageRecomputesLastCompletedRow(t *testing.T) {
 	called := make([]int64, 0, 1)
-	state := &PairTFCache{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
+	state := &pipeline.BarAssembler{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
@@ -196,11 +197,11 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 	}
 
 	t.Run("internal physical state accepts authorized row", func(t *testing.T) {
-		state := &PairTFCache{TimeFrame: "1h", TFSecs: 60 * 60, physicalOnly: true}
+		state := &pipeline.BarAssembler{TimeFrame: "1h", TFSecs: 60 * 60, PhysicalOnly: true}
 		var called []*orm.DataSeries
 		feeder := &Feeder{
 			Instrument: &orm.Instrument{Symbol: symbol},
-			States:     []*PairTFCache{state},
+			States:     []*pipeline.BarAssembler{state},
 			CallBack:   func(evt *orm.DataSeries) { called = append(called, evt) },
 			tfBars:     make(map[string][]*orm.DataSeries),
 			coverage:   coverage,
@@ -224,11 +225,11 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 	})
 
 	t.Run("explicit state still requires logical coverage", func(t *testing.T) {
-		state := &PairTFCache{TimeFrame: "1h", TFSecs: 60 * 60}
+		state := &pipeline.BarAssembler{TimeFrame: "1h", TFSecs: 60 * 60}
 		var called []*orm.DataSeries
 		feeder := &Feeder{
 			Instrument: &orm.Instrument{Symbol: symbol},
-			States:     []*PairTFCache{state},
+			States:     []*pipeline.BarAssembler{state},
 			CallBack:   func(evt *orm.DataSeries) { called = append(called, evt) },
 			tfBars:     make(map[string][]*orm.DataSeries),
 			coverage:   coverage,
@@ -247,7 +248,7 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	const hour = int64(60 * 60 * 1000)
 	symbol := "WLD/USDT:USDT"
-	state := &PairTFCache{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
+	state := &pipeline.BarAssembler{TimeFrame: "8h", TFSecs: 8 * 60 * 60}
 	called := make([]int64, 0, 1)
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 24 * hour,
@@ -279,11 +280,11 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 
 func TestSeriesFeederWarmupStateUsesLastAllowedRow(t *testing.T) {
 	called := make([]int64, 0, 1)
-	state := &PairTFCache{TimeFrame: "1h", TFSecs: 3600}
+	state := &pipeline.BarAssembler{TimeFrame: "1h", TFSecs: 3600}
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
-		States:     []*PairTFCache{state},
+		States:     []*pipeline.BarAssembler{state},
 		coverage: &config.HistoricalCoverageConfig{
 			BaselineEndMS: 500,
 			Bars: map[string]map[string][]config.HistoricalCoverageRange{

@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banexg/utils"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banexg/errs"
@@ -34,7 +35,7 @@ type apiServer struct {
 	app            *fiber.App
 	hub            *base.WsHub
 	marketFeed     *dashboardMarket
-	approvals      *liveApprovals
+	approvals      *approval.Service
 	approvalClose  sync.Once
 	done           chan struct{}
 	shutdownDone   chan struct{}
@@ -80,7 +81,7 @@ func (s *apiServer) Join() {
 		if s.hub != nil {
 			s.hub.Join()
 		}
-		s.approvalClose.Do(s.approvals.close)
+		s.approvalClose.Do(s.approvals.Close)
 	}
 }
 
@@ -216,7 +217,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	}
 	err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
 	if err_ != nil {
-		handlers.approvals.close()
+		handlers.approvals.Close()
 		if hub != nil {
 			hub.Close()
 			hub.Join()
@@ -226,7 +227,9 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 
 	addr := fmt.Sprintf("%s:%v", cfg.BindIPAddr, cfg.Port)
 	log.Info("serve bot api at", zap.String("addr", addr))
-	handlers.startApprovalReconciliation(approvalReconcileInterval)
+	if handlers.approvals != nil {
+		handlers.approvals.StartReconciliation(approval.ReconcileInterval)
+	}
 	server := newAPIServerWithHub(app, func() error { return app.Listen(addr) }, hub)
 	server.marketFeed = dashboard
 	server.approvals = handlers.approvals

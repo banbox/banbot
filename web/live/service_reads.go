@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp/gateway"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
@@ -33,19 +34,20 @@ func (h *apiHandlers) requireDashboardOrderManager(account string) *errs.Error {
 	return nil
 }
 
+// botOrderArgs filters a read of bot orders (see readBotOrders). AfterID counts like the order table: positive
+// means after that ID, negative means before.
 type botOrderArgs struct {
-	StartMs   int64  `query:"startMs"`
-	StopMs    int64  `query:"stopMs"`
-	Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
-	AfterID   int    `query:"afterId"`
-	Symbols   string `query:"symbols"`
-	Status    string `query:"status"`
-	Dirt      string `query:"dirt"`
-	Strategy  string `query:"strategy"`
-	TimeFrame string `query:"timeFrame"`
-	Source    string `query:"source" validate:"required"`
-	EnterTag  string `query:"enterTag"`
-	ExitTag   string `query:"exitTag"`
+	StartMs   int64
+	StopMs    int64
+	Limit     int
+	AfterID   int
+	Symbols   string
+	Status    string
+	Dirt      string
+	Strategy  string
+	TimeFrame string
+	EnterTag  string
+	ExitTag   string
 }
 
 type botOrder struct {
@@ -64,20 +66,18 @@ func (h *apiHandlers) readOrderDetail(ctx context.Context, account string, id in
 	return orders[0], nil
 }
 
-func (h *apiHandlers) readShutdownProgress(ctx context.Context, account string) map[string]any {
+func (h *apiHandlers) readShutdownProgress(ctx context.Context, account string) *shutdownProgress {
 	journal, readOwner := h.lifecycleSources(account)
-	result := map[string]any{"code": 200, "robot": journal.Snapshot()}
+	result := &shutdownProgress{Robot: journal.Snapshot()}
 	if readOwner != nil {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		if owner := readOwner(ctx); owner != nil {
-			result["owner"] = owner
-		}
+		result.Owner = readOwner(ctx)
 	}
 	return result
 }
 
-func (h *apiHandlers) readFactorDetails(ctx context.Context, account string) (factorDashboardState, error) {
+func (h *apiHandlers) readFactorDetails(ctx context.Context, account string, includePairs bool) (factorDashboardState, error) {
 	// The dashboard snapshot and pair callback are robot-wide. Require a
 	// provable account binding before exposing them through MCP.
 	if owner := h.deps.DefaultAccount; owner != "" {
@@ -90,7 +90,7 @@ func (h *apiHandlers) readFactorDetails(ctx context.Context, account string) (fa
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	state := h.readFactorState(ctx)
-	if state.Enabled {
+	if state.Enabled && includePairs {
 		if callback, ok := h.deps.Callbacks.(interface {
 			DashboardFactorPairs() []runner.DashboardStrategyPairs
 		}); ok {
@@ -330,19 +330,27 @@ func (h *apiHandlers) readConfig() ([]byte, error) {
 	return data, nil
 }
 
-func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (map[string]any, error) {
-	type JobItem struct {
-		Pair      string  `json:"pair"`
-		Strategy  string  `json:"strategy"`
-		TF        string  `json:"tf"`
-		Price     float64 `json:"price"`
-		OdNum     int     `json:"odNum"`
-		LastBarMS int64   `json:"lastBarMS"`
-	}
+// stratJobItem is one strategy task of an account.
+type stratJobItem struct {
+	Pair      string  `json:"pair"`
+	Strategy  string  `json:"strategy"`
+	TF        string  `json:"tf"`
+	Price     float64 `json:"price"`
+	OdNum     int     `json:"odNum"`
+	LastBarMS int64   `json:"lastBarMS"`
+}
+
+// stratJobs are the strategy tasks of an account with the loaded strategy versions.
+type stratJobs struct {
+	Jobs   []*stratJobItem `json:"jobs"`
+	Strats map[string]int  `json:"strats"`
+}
+
+func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (*stratJobs, error) {
 	jobs := h.jobs(acc)
 	versions := h.strategyVersions()
 	accountVersions := make(map[string]int)
-	items := make([]*JobItem, 0, len(jobs))
+	items := make([]*stratJobItem, 0, len(jobs))
 	openOds, lock := h.openOrders(acc)
 	if lock == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
@@ -378,7 +386,7 @@ func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (map[string
 			if len(arr) < 2 {
 				continue
 			}
-			item := &JobItem{
+			item := &stratJobItem{
 				Pair:      arr[0],
 				TF:        arr[1],
 				Strategy:  stgName,
@@ -392,16 +400,20 @@ func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (map[string
 	if h.gatewayRead {
 		versions = accountVersions
 	}
-	return map[string]any{
-		"jobs":   items,
-		"strats": versions,
-	}, nil
+	return &stratJobs{Jobs: items, Strats: versions}, nil
 }
 
-func (h *apiHandlers) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (map[string]any, error) {
+// performance is the closed-order profit grouped by the requested key, with the entry and exit tag groups.
+type performance struct {
+	Items  []*GroupItem `json:"items"`
+	Enters []*GroupItem `json:"enters"`
+	Exits  []*GroupItem `json:"exits"`
+}
+
+func (h *apiHandlers) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (*performance, error) {
 	taskID := h.taskID(acc)
 	if requireTask && taskID <= 0 {
-		return map[string]any{"items": []*GroupItem{}, "enters": []*GroupItem{}, "exits": []*GroupItem{}}, nil
+		return &performance{Items: []*GroupItem{}, Enters: []*GroupItem{}, Exits: []*GroupItem{}}, nil
 	}
 	sess, conn, err := h.orderReadConn(ctx)
 	if err != nil {
@@ -436,7 +448,7 @@ func (h *apiHandlers) readPerformance(ctx context.Context, acc string, data perf
 			return performanceDate(od.RealEnterMS(), data.GroupBy, location)
 		}
 	default:
-		return map[string]any{"code": 400, "msg": "unsupport group type: " + data.GroupBy}, nil
+		return nil, op.Invalid("group_by", "unsupported group type: "+data.GroupBy)
 	}
 	res := groupOrders(orders, odKey)
 	enterTags := groupOrders(orders, func(od *ormo.InOutOrder) string {
@@ -445,18 +457,14 @@ func (h *apiHandlers) readPerformance(ctx context.Context, acc string, data perf
 	exitTags := groupOrders(orders, func(od *ormo.InOutOrder) string {
 		return od.ExitTag
 	})
-	return map[string]any{"items": res, "enters": enterTags, "exits": exitTags}, nil
+	return &performance{Items: res, Enters: enterTags, Exits: exitTags}, nil
 }
 
 type performanceArgs struct {
-	GroupBy   string   `query:"groupBy"`
-	Pairs     []string `query:"pairs"`
-	Start     int64    `query:"start"`
-	Stop      int64    `query:"stop"`
-	StartSecs int64    `query:"startSecs"`
-	StopSecs  int64    `query:"stopSecs"`
-	Timezone  string   `query:"timezone"`
-	Limit     int      `query:"limit"`
+	GroupBy string
+	Pairs   []string
+	Start   int64
+	Stop    int64
 }
 
 func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
@@ -470,7 +478,16 @@ func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
 	return utils.ReadFileTail(logFile, limit, end)
 }
 
-func (h *apiHandlers) readBotInfo(ctx context.Context, account string) (map[string]any, error) {
+// botInfo is the process load and trading-entry state of the robot.
+type botInfo struct {
+	CPUPct       float64 `json:"cpuPct"`
+	RAMPct       float64 `json:"ramPct"`
+	LastProcess  int64   `json:"lastProcess"`
+	Env          string  `json:"env"`
+	AllowTradeAt int64   `json:"allowTradeAt"`
+}
+
+func (h *apiHandlers) readBotInfo(ctx context.Context, account string) (*botInfo, error) {
 	percent, err := cpu.PercentWithContext(ctx, time.Second, false)
 	if err != nil {
 		return nil, err
@@ -479,11 +496,6 @@ func (h *apiHandlers) readBotInfo(ctx context.Context, account string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"cpuPct":       percent[0],
-		"ramPct":       v.UsedPercent,
-		"lastProcess":  h.lastProcessMS(),
-		"env":          h.runEnv(),
-		"allowTradeAt": h.noEnterUntil(account),
-	}, nil
+	return &botInfo{CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: h.lastProcessMS(), Env: h.runEnv(),
+		AllowTradeAt: h.noEnterUntil(account)}, nil
 }

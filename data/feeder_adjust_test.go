@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
@@ -135,7 +136,7 @@ func (r *adjRun) add(ins *orm.Instrument, raw []*orm.DataSeries, line *orm.Facto
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: ins,
 		deps:       r.deps,
-		States:     []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
+		States:     []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
 		tfBars:     make(map[string][]*orm.DataSeries),
 		readWarm:   adjWarmReader(raw),
 		adjust:     feederAdjust{line: line, mode: mode, appliedMS: math.MinInt64, live: r.deps.isLive()},
@@ -532,7 +533,7 @@ func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 			deps: &RuntimeDeps{
 				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},
 			},
-			States:   []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
+			States:   []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
 			tfBars:   make(map[string][]*orm.DataSeries),
 			adjust:   feederAdjust{line: line, mode: core.AdjFront, appliedMS: math.MinInt64},
 			CallBack: func(*orm.DataSeries) {},

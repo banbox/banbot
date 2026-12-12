@@ -43,7 +43,7 @@
 				void getAccApi('/exs_map').then((result) => {
 					if (!active) return;
 					lookingUp = false;
-					if (result.code === 200) symbols = result.data ?? {};
+					if (result.code === 200) symbols = result.symbols ?? {};
 					else error = diagnosticFailure(result.code, result.msg);
 				})
 		);

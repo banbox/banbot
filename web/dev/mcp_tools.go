@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +21,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {
@@ -35,6 +35,7 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerMCPBacktest(r)
 	s.registerMCPResearchTasks(r)
 	s.registerMCPTaskCenter(r)
+	op.MCP(r, s.btOps()...)
 	s.registerMCPData(r)
 	s.registerArtifactTools(r)
 	registerMCPKnowledge(r)
@@ -49,11 +50,11 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 }
 
 type mcpPathArgs struct {
-	Path string `json:"path" jsonschema:"Strategy project relative Go source path"`
+	Path string `json:"path" validate:"required" jsonschema:"Strategy project relative Go source path"`
 }
 
 type mcpStrategyArgs struct {
-	Name   string `json:"name" jsonschema:"Registered strategy name or factor catalog ID"`
+	Name   string `json:"name" validate:"required" jsonschema:"Registered strategy name or factor catalog ID"`
 	Engine string `json:"engine,omitempty" jsonschema:"Optional engine: time_series or factor"`
 }
 
@@ -123,82 +124,7 @@ func (s *DevServer) mcpProjectPath(path string, source bool) (string, error) {
 }
 
 func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
-	mcp.Register(r, "list_strategies", "List registered strategies and Go source paths", mcp.Read,
-		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {
-			sources, err := s.strategyTree()
-			if err != nil {
-				return nil, err
-			}
-			names, err := availableStrategies(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if len(names) == 1 && names[0] == "" {
-				names = []string{}
-			}
-			return struct {
-				strategyCatalogData
-				TimeSeries []string   `json:"time_series"`
-				Sources    []FileNode `json:"sources"`
-			}{strategyCatalog(), names, slices.DeleteFunc(sources, func(node FileNode) bool {
-				return filepath.Ext(node.Path) != ".go"
-			})}, nil
-		})
-	mcp.Register(r, "get_strategy_source", "Read Go strategy source and its current revision digest", mcp.Read,
-		func(_ context.Context, args mcpPathArgs, _ *mcp.Source) (any, error) {
-			path, err := s.mcpProjectPath(args.Path, true)
-			if err != nil {
-				return nil, err
-			}
-			return s.readEditorText(path)
-		})
-	mcp.Register(r, "get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", mcp.Read,
-		func(_ context.Context, args mcpStrategyArgs, _ *mcp.Source) (any, error) {
-			return strategyParams(args)
-		})
-	mcp.Register(r, "save_strategy_source", "Save an existing Go source file using its current digest", mcp.Edit,
-		func(_ context.Context, args mcpSaveArgs, _ *mcp.Source) (any, error) {
-			path, err := s.mcpProjectPath(args.Path, true)
-			if err != nil {
-				return nil, err
-			}
-			result, err := s.writeEditorText(&editorSaveArgs{Path: path, Content: args.Content, Digest: args.Digest})
-			if failure, ok := err.(*editorError); ok {
-				code := mcp.CodeInvalidArgument
-				if failure.status == http.StatusConflict {
-					code = mcp.CodeConflict
-				}
-				return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.message, Code: code}
-			}
-			return result, err
-		})
-	mcp.Register(r, "build", "Build the strategy project using the Web build service", mcp.Edit,
-		func(ctx context.Context, args editorBuildArgs, _ *mcp.Source) (any, error) {
-			for field, target := range map[string]string{"os": args.OS, "arch": args.Arch} {
-				if target != "" && !mcpBuildTarget.MatchString(target) {
-					return nil, mcpError("validation", field, "expected a Go build target name")
-				}
-			}
-			if args.Path != "" {
-				// Validate the final output name that the build service will use.
-				if args.OS == "windows" && !strings.HasSuffix(args.Path, ".exe") {
-					args.Path += ".exe"
-				}
-				path, err := s.mcpProjectPath(args.Path, false)
-				if err != nil {
-					return nil, err
-				}
-				if args.OS == "windows" && !strings.HasSuffix(path, ".exe") {
-					return nil, mcpError("validation", "path", "expected a Windows build output ending in .exe")
-				}
-				args.Path = path
-			}
-			result, err := s.buildStrategy(ctx, &args)
-			if failure, ok := err.(*editorError); ok && failure.status == http.StatusBadRequest {
-				return nil, &mcp.ToolError{Stage: "build", Reason: failure.message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
-			}
-			return result, err
-		})
+	op.MCP(r, s.strategyToolOps()...)
 }
 
 func strategyParams(args mcpStrategyArgs) (result any, err error) {
@@ -256,19 +182,18 @@ type mcpTaskArgs struct {
 type mcpBacktestListArgs struct {
 	Strategy string `json:"strategy,omitempty"`
 	Period   string `json:"period,omitempty"`
-	BeforeID int64  `json:"before_id,omitempty"`
-	Limit    int64  `json:"limit,omitempty"`
+	op.PageIn
 }
 
 type mcpLogArgs struct {
 	mcpTaskArgs
 	Query  string `json:"query,omitempty"`
-	Before int64  `json:"before,omitempty"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"Byte cursor from source.next_cursor; omit for the newest lines"`
 	Limit  int64  `json:"limit_bytes,omitempty"`
 }
 
 func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
-	mcp.Register(r, "backtest_preflight", "Validate editor YAML and inspect local K-line coverage", mcp.Read,
+	op.RegisterTool(r, "backtest_preflight", "Validate editor YAML and inspect local K-line coverage", mcp.Read,
 		func(ctx context.Context, args preflightArgs, _ *mcp.Source) (any, error) {
 			if err := validateMCPConfigs(args); err != nil {
 				return nil, err
@@ -285,7 +210,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			report.EffectiveConfig = ""
 			return report, nil
 		})
-	mcp.Register(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Run,
+	op.RegisterTool(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Run,
 		func(ctx context.Context, args mcpBacktestSubmitArgs, source *mcp.Source) (any, error) {
 			if err := validateMCPConfigs(args.preflightArgs); err != nil {
 				return nil, err
@@ -305,24 +230,32 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			setMCPTaskSource(source, task)
 			return s.mcpLoadTaskView(ctx, task)
 		})
-	mcp.Register(r, "get_task", "Read a persistent task status, optionally waiting for progress notifications", mcp.Read, s.mcpGetTask)
-	mcp.Register(r, "list_backtests", "List backtest tasks newest first", mcp.Read,
+	op.RegisterTool(r, "get_task", "Read a persistent task status, optionally waiting for progress notifications", mcp.Read, s.mcpGetTask)
+	op.RegisterTool(r, "list_backtests", "List backtest tasks newest first", mcp.Read,
 		func(ctx context.Context, args mcpBacktestListArgs, source *mcp.Source) (any, error) {
-			limit := pageLimit(args.Limit, 20, 100)
-			tasks, err := s.listBacktests(ctx, &backtestListArgs{Mode: "backtest", Strat: args.Strategy, Period: args.Period, MaxID: args.BeforeID, Limit: limit + 1})
+			maxID, err := op.ParseIntCursor(args.Cursor)
 			if err != nil {
 				return nil, err
 			}
-			if int64(len(tasks)) > limit {
-				tasks = tasks[:limit]
-				source.NextCursor = tasks[len(tasks)-1]["id"]
+			limit := pageLimit(int64(args.Limit), 20, 100)
+			tasks, err := s.listBacktests(ctx, &backtestListArgs{Mode: "backtest", Strat: args.Strategy, Period: args.Period, MaxID: maxID, Limit: limit + 1})
+			if err != nil {
+				return nil, err
 			}
-			for _, task := range tasks {
+			page := op.NewPage(tasks, int(limit), func(last btTaskRow) string {
+				id, _ := last["id"].(int64)
+				return op.IntCursor(id)
+			})
+			for _, task := range page.Items {
 				omitMCPTaskInternals(task)
 			}
-			return tasks, nil
+			source.NextCursor = nil
+			if page.NextCursor != "" {
+				source.NextCursor = page.NextCursor
+			}
+			return page, nil
 		})
-	mcp.Register(r, "get_backtest_summary", "Read the report summary and metrics for a backtest task", mcp.Read,
+	op.RegisterTool(r, "get_backtest_summary", "Read the report summary and metrics for a backtest task", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
 			if err != nil {
@@ -343,7 +276,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			delete(report, "path")
 			return report, nil
 		})
-	mcp.Register(r, "get_backtest_orders", "Read one page of backtest orders", mcp.Read,
+	op.RegisterTool(r, "get_backtest_orders", "Read one page of backtest orders", mcp.Read,
 		func(ctx context.Context, args backtestOrderArgs, source *mcp.Source) (any, error) {
 			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
 				return nil, err
@@ -360,36 +293,23 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			return result, nil
 		})
-	mcp.Register(r, "get_backtest_signals", "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page", mcp.Read,
-		func(ctx context.Context, args backtestSignalArgs, source *mcp.Source) (any, error) {
-			task, err := s.mcpTask(ctx, args.TaskID, source, true)
-			if err != nil {
-				return nil, err
-			}
-			page, err := s.backtestSignals(ctx, task, args)
-			var invalid *backtestSignalArgError
-			if errors.As(err, &invalid) {
-				return nil, mcpError("validation", invalid.field, invalid.message)
-			}
-			if err != nil {
-				return nil, err
-			}
-			if page.NextCursor != "" {
-				source.NextCursor = page.NextCursor
-			}
-			return page, nil
-		})
-	mcp.Register(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
+	op.RegisterTool(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
 		func(ctx context.Context, args mcpLogArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
 			if err != nil {
 				return nil, err
 			}
-			lines, before, err := s.searchBacktestLogs(task, args.Query, args.Before, pageLimit(args.Limit, 8192, 32768))
-			if before > 0 {
-				source.NextCursor = before
+			before, err := op.ParseIntCursor(args.Cursor)
+			if err != nil {
+				return nil, err
 			}
-			return lines, err
+			lines, next, err := s.searchBacktestLogs(task, args.Query, before, pageLimit(args.Limit, 8192, 32768))
+			page := op.Page[string]{Items: lines}
+			if next > 0 {
+				page.NextCursor = op.IntCursor(next)
+				source.NextCursor = page.NextCursor
+			}
+			return page, err
 		})
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
@@ -182,13 +183,21 @@ func TestConfigEditWriteFailureAndExpiredPreview(t *testing.T) {
 			return errs.NewMsg(errs.CodeIOWriteFail, "mock write failure (private path)")
 		},
 	}
-	app := fiber.New()
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	app.Post("/apply", func(c *fiber.Ctx) error {
 		overlay, err := readConfigEditOverlay(path)
 		if err != nil {
 			return err
 		}
-		return editor.apply(c, "admin", "acc", path, overlay)
+		var in configEditApplyIn
+		if err := json.Unmarshal(c.Body(), &in); err != nil {
+			return err
+		}
+		out, err := editor.apply(in, "admin", "acc", path, overlay)
+		if err != nil {
+			return err
+		}
+		return c.JSON(out)
 	})
 	body := fmtConfigApply(id, "key")
 	failed := configEditTestRequest(t, app, fiber.MethodPost, "/apply", "acc", "", body, 500)

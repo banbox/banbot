@@ -179,11 +179,11 @@ func (f *SeriesFeeder) anchorWarmUp(curMS int64) *errs.Error {
 
 // adjustIncoming re-anchors when a factor point is in effect by the newest incoming bar, and returns the rows
 // adjusted with the current anchor. done tells that the rows were already fed (the batch was split at the point).
-func (f *SeriesFeeder) adjustIncoming(barTfMSecs int64, rows []*orm.DataSeries) (out []*orm.DataSeries, fed, done bool, err *errs.Error) {
+func (f *SeriesFeeder) adjustIncoming(barTfMSecs int64, rows []*orm.DataSeries) (out, closed []*orm.DataSeries, done bool, err *errs.Error) {
 	a := &f.adjust
 	f.refreshLine()
 	if a.line.Empty() {
-		return rows, false, false, nil
+		return rows, nil, false, nil
 	}
 	if !a.started {
 		a.setAnchor(rows[0].TimeMS - 1)
@@ -191,7 +191,7 @@ func (f *SeriesFeeder) adjustIncoming(barTfMSecs int64, rows []*orm.DataSeries) 
 	f.publishLine()
 	next, ok := a.due(rows[len(rows)-1].TimeMS)
 	if !ok {
-		return a.apply(rows), false, false, nil
+		return a.apply(rows), nil, false, nil
 	}
 	// Bars before the point belong to the old price space: feed them first.
 	split := 0
@@ -199,17 +199,17 @@ func (f *SeriesFeeder) adjustIncoming(barTfMSecs int64, rows []*orm.DataSeries) 
 		split++
 	}
 	if split > 0 {
-		if fed, err = f.onNewData(barTfMSecs, rows[:split]); err != nil {
-			return nil, fed, true, err
+		if closed, err = f.ingest(barTfMSecs, rows[:split]); err != nil {
+			return nil, closed, true, err
 		}
 		rows = rows[split:]
 	}
 	if err = f.reAnchor(rows[0].TimeMS, rows[0].TimeMS, false); err != nil {
-		return nil, fed, true, err
+		return nil, closed, true, err
 	}
 	// Re-enter: a later point inside the same batch is handled the same way.
-	more, err := f.onNewData(barTfMSecs, rows)
-	return nil, fed || more, true, err
+	more, err := f.ingest(barTfMSecs, rows)
+	return nil, append(closed, more...), true, err
 }
 
 // adjustCoarse is adjustIncoming for a bar of the coarse loader fed on its own (onCoarseData): it re-anchors
@@ -276,10 +276,7 @@ func (f *SeriesFeeder) reAnchor(anchorMS, warmMS int64, warmup bool) *errs.Error
 			return orm.RescaleSeries(row, price, volume)
 		}
 		for _, state := range f.States {
-			state.WaitBar, state.Latest = move(state.WaitBar), move(state.Latest)
-			for i, row := range state.pend {
-				state.pend[i] = move(row)
-			}
+			state.Move(move)
 		}
 	}
 	clear(f.tfBars)

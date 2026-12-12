@@ -77,16 +77,14 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 			"configs": input["configs"], "paths": input["paths"],
 			"index": 0, "changes": map[string]any{"window": window, "panel": "none"},
 		})
-		var draft struct {
-			Data struct{ Config string }
-		}
-		if status != http.StatusOK || json.Unmarshal(body, &draft) != nil || draft.Data.Config == "" {
+		var draft struct{ Config string }
+		if status != http.StatusOK || json.Unmarshal(body, &draft) != nil || draft.Config == "" {
 			t.Fatalf("draft window=%d status=%d body=%s", window, status, body)
 		}
-		if err := os.WriteFile(path, []byte(draft.Data.Config), 0600); err != nil {
+		if err := os.WriteFile(path, []byte(draft.Config), 0600); err != nil {
 			t.Fatal(err)
 		}
-		input["configs"] = map[string]string{key: draft.Data.Config}
+		input["configs"] = map[string]string{key: draft.Config}
 		status, body = post("run_backtest", input)
 		cliErr := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: t.TempDir()})
 		if window == 1 {

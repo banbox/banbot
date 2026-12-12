@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,19 +42,20 @@ func TestMCPTaskCenter(t *testing.T) {
 	conn.Close()
 
 	r := s.MCPRegistry()
-	list := func(args mcpCenterTaskListArgs, mode string, next any) {
+	list := func(args taskListIn, mode string, next any) {
 		t.Helper()
 		page := callMCP(t, r, mcp.Read, "list_tasks", args)
-		tasks, ok := page.Data.([]mcpCenterTask)
-		if page.Error != nil || !ok || len(tasks) != 1 || tasks[0].ID != ids[mode] ||
-			tasks[0].Stage != "succeeded" || page.Source.NextCursor != next {
+		var body op.Page[taskCenterRow]
+		raw, _ := json.Marshal(page.Data)
+		if err := json.Unmarshal(raw, &body); err != nil || page.Error != nil || len(body.Items) != 1 || body.Items[0].ID != ids[mode] ||
+			body.Items[0].Stage != "succeeded" || page.Source.NextCursor != next {
 			t.Fatalf("page = %+v", page)
 		}
 	}
-	list(mcpCenterTaskListArgs{Limit: 1}, dataImportMode, ids[dataImportMode])
-	list(mcpCenterTaskListArgs{BeforeID: ids[dataImportMode], Limit: 1}, buildTaskMode, nil)
-	list(mcpCenterTaskListArgs{Mode: buildTaskMode, Status: ormu.BtStatusDone}, buildTaskMode, nil)
-	if got := callMCP(t, r, mcp.Read, "list_tasks", mcpCenterTaskListArgs{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
+	list(taskListIn{PageIn: op.PageIn{Limit: 1}}, dataImportMode, op.IntCursor(ids[dataImportMode]))
+	list(taskListIn{PageIn: op.PageIn{Cursor: op.IntCursor(ids[dataImportMode]), Limit: 1}}, buildTaskMode, nil)
+	list(taskListIn{Mode: buildTaskMode, Status: ormu.BtStatusDone}, buildTaskMode, nil)
+	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("unsupported mode = %+v", got)
 	}
 	if got := callMCP(t, r, mcp.Read, "get_task_center_status", mcpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {
@@ -68,8 +72,8 @@ func TestMCPTaskCenter(t *testing.T) {
 	uri := fmt.Sprintf("%s%d/status", mcpTaskCenterResource, ids[buildTaskMode])
 	res, readErr := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: uri})
 	want, _ := json.Marshal(task.Data)
-	if readErr != nil || len(res.Contents) != 1 || res.Contents[0].Text != string(want) || strings.Contains(string(want), "private") {
-		t.Fatalf("resource = %+v, %v, want %s", res, readErr, want)
+	if readErr != nil || len(res.Contents) != 1 || !sameJSON(res.Contents[0].Text, string(want)) || strings.Contains(string(want), "private") {
+		t.Fatalf("resource = %+v, %v, want %s got %v", res, readErr, want, res.Contents[0].Text)
 	}
 	for _, suffix := range []string{"01/status", "../1/status", fmt.Sprintf("%d/status", ids["unrelated"])} {
 		if _, err := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: mcpTaskCenterResource + suffix}); err == nil {
@@ -97,9 +101,7 @@ func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 	t.Cleanup(s.Stop)
 	s.deployment.base = &config.RunSpec{}
 	s.deployment.inspect = func(context.Context, *config.RunSpec, string) []DeployCheck { return nil }
-	s.deployment.runs.runs = map[string]deployRecord{
-		"paper-1": {ID: "paper-1", Account: "paper", Status: deployRunning, Port: 12345, Failure: "private-error", Journal: "private-journal"},
-	}
+	s.deployment.runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
 	for _, tc := range []struct {
 		name, password, host string
 		enabled, forwarded   bool
@@ -177,4 +179,9 @@ func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func sameJSON(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }

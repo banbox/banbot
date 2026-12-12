@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -57,8 +56,8 @@ type explicitEntrySession struct {
 	live *exg.Markets
 	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
 	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
-	// verifyAccounts replaces the embedded-robot account check; nil = live.VerifyLiveAccounts.
-	verifyAccounts func(*biz.RuntimeDeps) error
+	// hooks replace launch stages (test doubles of the Launcher); the zero value runs the real stages.
+	hooks          LaunchHooks
 	profileStarted bool
 	profileStop    func()
 }
@@ -373,8 +372,7 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 		return nil, err
 	}
 	if err = s.syncRuntime(ctx, rt); err != nil {
-		rt.Close()
-		rt.Join()
+		rt.Shutdown()
 		return nil, err
 	}
 	return rt, nil
@@ -561,51 +559,44 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 }
 
 func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Snapshot, outDir, prgOut string, orderLifecycle bool) (string, *errs.Error) {
-	cfg := snapshot.View()
-	startAt := int64(0)
-	if cfg != nil && cfg.TimeRange != nil {
-		startAt = cfg.TimeRange.StartMS
-	}
-	rt, err := session.newRuntime(snapshot, core.RunModeBackTest, startAt)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		rt.Close()
-		rt.Join()
-	}()
-	logger, logErr := session.configureRuntimeLogger(rt.Notifications)
-	if logErr != nil {
-		return "", logErr
-	}
-	rt.Core.SetLogger(logger)
-	b, err := opt.NewBackTest(rt.BizDeps(), false, outDir)
-	if err != nil {
-		return "", err
-	}
-	b.OrderLifecycle = orderLifecycle
-	if profileErr := session.startProfiles(); profileErr != nil {
-		return "", profileErr
-	}
-	if prgOut != "" {
-		lastSave := btime.UTCStamp()
-		b.PBar.AddTrigger("", func(_ string, rate float64) {
-			cur := btime.UTCStamp()
-			if cur-lastSave < 200 && rate < 1 {
-				return
-			}
-			lastSave = cur
-			fmt.Printf("%s: %v\n", prgOut, rate)
-		})
-	}
-	return executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
+	var result string
+	err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
+		logger, logErr := session.configureRuntimeLogger(rt.Notifications)
+		if logErr != nil {
+			return logErr
+		}
+		rt.Core.SetLogger(logger)
+		b, err := opt.NewBackTest(rt.BizDeps(), false, outDir)
+		if err != nil {
+			return err
+		}
+		b.OrderLifecycle = orderLifecycle
+		if profileErr := session.commandLauncher(CommandBacktest).StartProfiles(); profileErr != nil {
+			return profileErr
+		}
+		if prgOut != "" {
+			lastSave := btime.UTCStamp()
+			b.PBar.AddTrigger("", func(_ string, rate float64) {
+				cur := btime.UTCStamp()
+				if cur-lastSave < 200 && rate < 1 {
+					return
+				}
+				lastSave = cur
+				fmt.Printf("%s: %v\n", prgOut, rate)
+			})
+		}
+		var runErr *errs.Error
+		result, runErr = executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
+		return runErr
+	})
+	return result, err
 }
 
-func runExplicitTrade(args *config.CmdArgs, startup live.CryptoTraderStartupFunc) *errs.Error {
+func runExplicitTrade(args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
 	return runExplicitTradeContext(context.Background(), args, startup)
 }
 
-func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup live.CryptoTraderStartupFunc) *errs.Error {
+func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
@@ -616,11 +607,20 @@ func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup 
 	return runExplicitTradeSpecContext(ctx, args, spec, startup)
 }
 
-func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.CryptoTraderStartupFunc) *errs.Error {
-	if err := rejectUnsupportedLiveEnv(spec); err != nil {
-		return err
+func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.ShellStartupFunc) *errs.Error {
+	plan, planErr := NewRunPlan(spec, CommandTrade)
+	if planErr != nil {
+		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
+		// history check first so a cold-history declaration is still reported before the refusal.
+		if spec != nil && spec.Config() != nil && spec.Config().Root.Env == "" {
+			if err := validateLegacyHistory(spec); err != nil {
+				return errs.New(core.ErrBadConfig, err)
+			}
+		}
+		return errs.NewMsg(core.ErrBadConfig, "%s", planErr.Error())
 	}
-	if slices.Contains(spec.Engines(), config.EngineFactor) {
+	switch plan.Route {
+	case RouteFactor:
 		configs, buildErr := buildFactorConfigs(spec, runner.Trade)
 		if buildErr != nil {
 			return errs.New(core.ErrBadConfig, buildErr)
@@ -628,37 +628,15 @@ func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec
 		if runErr := runFactorLiveSpecWithArgs(ctx, args, spec, configs, "", os.Stdout, startup); runErr != nil {
 			return errs.New(core.ErrRunTime, runErr)
 		}
-		return nil
-	}
-	if (spec.Config().Root.Env == core.RunEnvProd || spec.Config().Root.Env == core.RunEnvDryRun) && (len(spec.Config().Execution) > 0 || len(spec.Config().AccountExecution) > 0) {
+	default:
 		if err := runTimeSeriesExecution(ctx, args, spec, startup); err != nil {
 			return errs.New(core.ErrRunTime, err)
 		}
-		return nil
 	}
-	if spec.Config().Root.Env == core.RunEnvProd || spec.Config().Root.Env == core.RunEnvDryRun {
-		return errs.NewMsg(core.ErrBadConfig, "time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the legacy live sender is disabled")
-	}
-	// Only an unset env reaches here (normalized configs default to dry_run).
-	// Keep the history check first so a cold-history declaration is still
-	// reported before the refusal.
-	if err := validateLegacyHistory(spec); err != nil {
-		return errs.New(core.ErrBadConfig, err)
-	}
-	return errs.NewMsg(core.ErrBadConfig, "%s", unsupportedLiveEnvMessage(spec.Config().Root.Env))
+	return nil
 }
 
-// errUnsupportedTestnet is the refusal for env: test in live trading: the
-// legacy order stack that served testnet was removed and the execution path
-// only accepts prod and dry_run.
-const errUnsupportedTestnet = "testnet live trading is not supported by the execution path; use env: dry_run or prod"
-
-func unsupportedLiveEnvMessage(env string) string {
-	if env == core.RunEnvTest {
-		return errUnsupportedTestnet
-	}
-	return fmt.Sprintf("live trading env %q is not supported by the execution path; use env: dry_run or prod", env)
-}
+func unsupportedLiveEnvMessage(env string) string { return config.UnsupportedLiveEnvMessage(env) }
 
 // rejectUnsupportedLiveEnv refuses, at startup, the live environments only the removed legacy order stack
 // served: anything but prod and dry_run (testnet). Market types are not refused here: every instrument is
@@ -667,9 +645,8 @@ func rejectUnsupportedLiveEnv(spec *config.RunSpec) *errs.Error {
 	if spec == nil || spec.Config() == nil {
 		return nil
 	}
-	root := spec.Config().Root
-	if env := root.Env; env != "" && env != core.RunEnvProd && env != core.RunEnvDryRun {
-		return errs.NewMsg(core.ErrBadConfig, "%s", unsupportedLiveEnvMessage(env))
+	if err := config.ValidateLiveEnv(spec.Config().Root.Env); err != nil {
+		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
 	}
 	return nil
 }
@@ -680,24 +657,21 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer session.close()
+	return session.withRuntime(ProfileData, snapshot, func(rt *runtime.Runtime) *errs.Error {
+		logger, logErr := session.configureRuntimeLogger(rt.Notifications)
+		if logErr != nil {
+			return logErr
+		}
+		rt.Core.SetLogger(logger)
+		if profileErr := session.commandLauncher(CommandData).StartProfiles(); profileErr != nil {
+			return profileErr
+		}
+		return downloadRunPairs(rt, snapshot, logger)
+	})
+}
 
-	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
-	if err != nil {
-		return err
-	}
-	defer func() {
-		rt.Close()
-		rt.Join()
-	}()
-	logger, logErr := session.configureRuntimeLogger(rt.Notifications)
-	if logErr != nil {
-		return logErr
-	}
-	rt.Core.SetLogger(logger)
-	if profileErr := session.startProfiles(); profileErr != nil {
-		return profileErr
-	}
-
+// downloadRunPairs downloads the klines of the run's pairs and timeframes from the data venue of each pair.
+func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *zap.Logger) *errs.Error {
 	cfg := snapshot.View()
 	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
@@ -743,11 +717,11 @@ func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt 
 	if snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "backtest time range is required")
 	}
-	rt, err := s.newRuntime(snapshot, core.RunModeBackTest, snapshot.View().TimeRange.StartMS)
+	rt, err := s.openRuntime(ProfileTrial, snapshot)
 	if err != nil {
 		return nil, nil, err
 	}
-	cleanup := func() { rt.Close(); rt.Join() }
+	cleanup := rt.Shutdown
 	logger, err := s.configureRuntimeLogger(rt.Notifications)
 	if err != nil {
 		cleanup()
@@ -781,7 +755,7 @@ func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *co
 	input.InPath = snapshot.ParsePath(input.InPath)
 	input.OutPath = snapshot.ParsePath(input.OutPath)
 	resolveOptimizeEnv(&input)
-	if err := session.startProfiles(); err != nil {
+	if err := session.commandLauncher(CommandOptimize).StartProfiles(); err != nil {
 		return err
 	}
 	return run(&input, snapshot, session.backtestFactory)
@@ -793,16 +767,9 @@ func runExplicitReport(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer session.close()
-	startMS := int64(0)
-	if snapshot.View().TimeRange != nil {
-		startMS = snapshot.View().TimeRange.StartMS
-	}
-	rt, err := session.newRuntime(snapshot, core.RunModeBackTest, startMS)
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Close(); rt.Join() }()
-	return opt.BuildBtResult(args, rt.BizDeps())
+	return session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
+		return opt.BuildBtResult(args, rt.BizDeps())
+	})
 }
 
 func runExplicitFactors(configs, raw []string) error {
@@ -812,14 +779,12 @@ func runExplicitFactors(configs, raw []string) error {
 		return err
 	}
 	defer session.close()
-	startMS := int64(0)
-	if snapshot.View().TimeRange != nil {
-		startMS = snapshot.View().TimeRange.StartMS
-	}
-	rt, err := session.newRuntime(snapshot, core.RunModeBackTest, startMS)
-	if err != nil {
+	var runErr error
+	if err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
+		runErr = opt.BtFactors(raw, rt.BizDeps())
+		return nil
+	}); err != nil {
 		return err
 	}
-	defer func() { rt.Close(); rt.Join() }()
-	return opt.BtFactors(raw, rt.BizDeps())
+	return runErr
 }

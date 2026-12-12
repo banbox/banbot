@@ -115,10 +115,10 @@ func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
 	if err := StartExecutionRobotCrons(nil, &data.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
 		t.Fatal("nil trader must be rejected")
 	}
-	if err := StartExecutionRobotCrons(&CryptoTrader{}, &data.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
+	if err := StartExecutionRobotCrons(&LiveShell{}, &data.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
 		t.Fatal("trader without runtime dependencies must be rejected")
 	}
-	if err := StartExecutionRobotCrons(&CryptoTrader{}, nil, ExecutionRobotCronOptions{}); err == nil {
+	if err := StartExecutionRobotCrons(&LiveShell{}, nil, ExecutionRobotCronOptions{}); err == nil {
 		t.Fatal("nil provider must be rejected")
 	}
 }

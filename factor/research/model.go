@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/quant/risk"
 )
 
@@ -102,23 +102,38 @@ type Trainer interface {
 }
 type ModelFactory func(json.RawMessage) (Trainer, error)
 
-var modelRegistry = struct {
-	sync.RWMutex
-	factories map[string]ModelFactory
-}{factories: map[string]ModelFactory{}}
+// Models is an explicit model-factory registry. DefaultModels returns a fresh
+// instance with the built-in models, so independent owners never share state.
+type Models struct {
+	factories *registry.Registry[string, ModelFactory]
+}
 
-func RegisterModel(name string, factory ModelFactory) error {
+// NewModels returns an empty registry.
+func NewModels() *Models {
+	return &Models{factories: registry.New[string, ModelFactory]("research.model")}
+}
+
+// DefaultModels returns a new registry holding the built-in models.
+func DefaultModels() *Models {
+	m := NewModels()
+	m.factories.MustRegister("linear-ridge-v1", linearModelFactory)
+	m.factories.MustRegister(RandomForestModel, forestModelFactory)
+	return m
+}
+
+// Register adds a model factory under a unique name.
+func (m *Models) Register(name string, factory ModelFactory) error {
 	if name == "" || factory == nil {
 		return errors.New("research: model requires versioned name and factory")
 	}
-	modelRegistry.Lock()
-	defer modelRegistry.Unlock()
-	if modelRegistry.factories[name] != nil {
+	if err := m.factories.Register(name, factory); err != nil {
 		return errors.New("research: model already registered")
 	}
-	modelRegistry.factories[name] = factory
 	return nil
 }
+
+// Factory returns the registered factory for name.
+func (m *Models) Factory(name string) ModelFactory { return m.factories.Get(name) }
 
 type LinearModel struct{ Coefficients []float64 }
 
@@ -177,25 +192,23 @@ func (t linearTrainer) Restore(raw json.RawMessage) (Predictor, error) {
 	}
 	return &model, nil
 }
-func init() {
-	_ = RegisterModel("linear-ridge-v1", func(raw json.RawMessage) (Trainer, error) {
-		var t linearTrainer
-		if len(raw) > 0 {
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&t); err != nil {
-				return nil, err
-			}
-			var extra any
-			if err := dec.Decode(&extra); err != io.EOF {
-				return nil, errors.New("research: linear model parameters contain trailing JSON")
-			}
+func linearModelFactory(raw json.RawMessage) (Trainer, error) {
+	var t linearTrainer
+	if len(raw) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&t); err != nil {
+			return nil, err
 		}
-		if !finiteValues(t.Ridge) || t.Ridge < 0 {
-			return nil, errors.New("research: invalid ridge")
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			return nil, errors.New("research: linear model parameters contain trailing JSON")
 		}
-		return t, nil
-	})
+	}
+	if !finiteValues(t.Ridge) || t.Ridge < 0 {
+		return nil, errors.New("research: invalid ridge")
+	}
+	return t, nil
 }
 
 type ModelArtifact struct {
@@ -210,7 +223,7 @@ type ModelArtifact struct {
 }
 
 func artifactID(artifact ModelArtifact) (string, error) { artifact.ID = ""; return hashJSON(artifact) }
-func FitModel(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error) {
+func (m *Models) Fit(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error) {
 	if manifest == "" || availableAt < window.FitAsOf || len(features) == 0 {
 		return ModelArtifact{}, nil, errors.New("research: invalid model lineage/publication")
 	}
@@ -230,9 +243,7 @@ func FitModel(name, manifest string, features []string, params json.RawMessage, 
 			return ModelArtifact{}, nil, errors.New("research: model feature dimensions mismatch")
 		}
 	}
-	modelRegistry.RLock()
-	factory := modelRegistry.factories[name]
-	modelRegistry.RUnlock()
+	factory := m.factories.Get(name)
 	if factory == nil {
 		return ModelArtifact{}, nil, errors.New("research: unregistered model")
 	}
@@ -255,7 +266,7 @@ func FitModel(name, manifest string, features []string, params json.RawMessage, 
 	artifact.ID, err = artifactID(artifact)
 	return artifact, predictor, err
 }
-func RestoreModel(artifact ModelArtifact, asof int64) (Predictor, error) {
+func (m *Models) Restore(artifact ModelArtifact, asof int64) (Predictor, error) {
 	id, err := artifactID(artifact)
 	if err != nil {
 		return nil, err
@@ -271,9 +282,7 @@ func RestoreModel(artifact ModelArtifact, asof int64) (Predictor, error) {
 		}
 		seen[feature] = true
 	}
-	modelRegistry.RLock()
-	factory := modelRegistry.factories[artifact.Model]
-	modelRegistry.RUnlock()
+	factory := m.factories.Get(artifact.Model)
 	if factory == nil {
 		return nil, errors.New("research: unregistered artifact model")
 	}
@@ -286,8 +295,8 @@ func RestoreModel(artifact ModelArtifact, asof int64) (Predictor, error) {
 
 // PublishModel writes one immutable content-addressed file. A interrupted temp
 // write leaves the published version intact; retry validates an existing file.
-func PublishModel(directory string, artifact ModelArtifact) (string, error) {
-	if _, err := RestoreModel(artifact, max(artifact.AvailableAt, artifact.Window.End+1)); err != nil {
+func (m *Models) Publish(directory string, artifact ModelArtifact) (string, error) {
+	if _, err := m.Restore(artifact, max(artifact.AvailableAt, artifact.Window.End+1)); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(directory, 0755); err != nil {
@@ -328,7 +337,7 @@ func PublishModel(directory string, artifact ModelArtifact) (string, error) {
 	}
 	return path, nil
 }
-func LoadModel(path string, asof int64) (ModelArtifact, Predictor, error) {
+func (m *Models) Load(path string, asof int64) (ModelArtifact, Predictor, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return ModelArtifact{}, nil, err
@@ -337,7 +346,7 @@ func LoadModel(path string, asof int64) (ModelArtifact, Predictor, error) {
 	if err = json.Unmarshal(data, &artifact); err != nil {
 		return ModelArtifact{}, nil, err
 	}
-	predictor, err := RestoreModel(artifact, asof)
+	predictor, err := m.Restore(artifact, asof)
 	if err != nil {
 		return ModelArtifact{}, nil, fmt.Errorf("research: restore model: %w", err)
 	}

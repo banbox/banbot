@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/scriptmcp"
 )
 
@@ -212,19 +213,21 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 	return pendingView(snap), nil
 }
 
+const pendingAgentNote = "Only a human administrator can approve this in the dashboard (password required). You cannot approve it; wait, then re-read the script state. Do not retry with a new idempotency key."
+
 func pendingView(it scriptPending) map[string]any {
 	return map[string]any{
 		"approval_id": it.ID, "approval_url": "/script_approvals?id=" + it.ID, "status": it.Status,
 		"expires_at_ms": it.ExpiresMS, "kind": it.Kind,
-		"approve_path": "/api/bot/script_approvals/" + it.ID + "/approve",
-		"agent_note":   "Only a human administrator can approve this in the dashboard (password required). You cannot approve it; wait, then re-read the script state. Do not retry with a new idempotency key.",
+		"approve_path": "/api/bot/script_approvals/approve",
+		"agent_note":   pendingAgentNote,
 	}
 }
 
 // ---- MCP tools ----
 
-type proposePreAuthArgs struct {
-	Script           string   `json:"script" jsonschema:"Stored script name"`
+type proposePreAuthIn struct {
+	Script           string   `json:"script" validate:"required" jsonschema:"Stored script name"`
 	Hash             string   `json:"hash,omitempty" jsonschema:"Exact program hash the rule binds to; omitted binds to the latest stored version"`
 	Carrier          string   `json:"carrier,omitempty" jsonschema:"Strategy that carries the orders (js:<name> for strategy scripts); omitted allows any"`
 	Symbols          []string `json:"symbols" jsonschema:"Whitelisted symbols, no wildcards"`
@@ -232,18 +235,57 @@ type proposePreAuthArgs struct {
 	DailyMaxNotional float64  `json:"daily_max_notional" jsonschema:"Maximum total entry notional per UTC day"`
 	DailyMaxCount    int      `json:"daily_max_count" jsonschema:"Maximum entries per UTC day"`
 	ReduceOnly       bool     `json:"reduce_only,omitempty" jsonschema:"Allow exits only"`
-	ValidHours       float64  `json:"valid_hours" jsonschema:"Validity after approval in hours, at most 168 (7 days)"`
+	ValidHours       float64  `json:"valid_hours" validate:"gt=0,lte=168" jsonschema:"Validity after approval in hours, at most 168 (7 days)"`
 	Reason           string   `json:"reason,omitempty" jsonschema:"Why the script should trade, shown to the operator"`
-	IdempotencyKey   string   `json:"idempotency_key"`
+	IdempotencyKey   string   `json:"idempotency_key" validate:"required,max=128"`
 }
 
-type preAuthListArgs struct {
+type preAuthProposalSummary struct {
+	Script           string   `json:"script"`
+	Version          int      `json:"version"`
+	Hash             string   `json:"hash"`
+	Account          string   `json:"account"`
+	Carrier          string   `json:"carrier"`
+	Symbols          []string `json:"symbols"`
+	MaxCost          float64  `json:"max_cost"`
+	DailyMaxNotional float64  `json:"daily_max_notional"`
+	DailyMaxCount    int      `json:"daily_max_count"`
+	ReduceOnly       bool     `json:"reduce_only"`
+	ValidHours       float64  `json:"valid_hours"`
+}
+
+type preAuthProposal struct {
+	ApprovalID  string                 `json:"approval_id"`
+	ApprovalURL string                 `json:"approval_url"`
+	Status      string                 `json:"status"`
+	ExpiresAtMS int64                  `json:"expires_at_ms"`
+	Kind        string                 `json:"kind"`
+	ApprovePath string                 `json:"approve_path"`
+	AgentNote   string                 `json:"agent_note"`
+	Summary     preAuthProposalSummary `json:"summary"`
+	TellUser    string                 `json:"tell_user"`
+}
+
+type preAuthListIn struct {
 	Script          string `json:"script,omitempty"`
 	IncludeInactive bool   `json:"include_inactive,omitempty"`
 }
 
-type preAuthRevokeArgs struct {
-	ID string `json:"id"`
+type pendingBrief struct {
+	ApprovalID  string             `json:"approval_id"`
+	Kind        string             `json:"kind"`
+	Script      string             `json:"script"`
+	Hash        string             `json:"hash"`
+	Applicant   string             `json:"applicant"`
+	ExpiresAtMS int64              `json:"expires_at_ms"`
+	Rule        *biz.ScriptPreAuth `json:"rule"`
+	ValidHours  float64            `json:"valid_hours"`
+}
+
+type preAuthListOut struct {
+	Rules   []biz.ScriptPreAuth `json:"rules"`
+	Pending []pendingBrief      `json:"pending"`
+	Paused  string              `json:"paused"`
 }
 
 func (h *apiHandlers) scriptGuard() (*biz.ScriptPreAuthGuard, error) {
@@ -255,44 +297,57 @@ func (h *apiHandlers) scriptGuard() (*biz.ScriptPreAuthGuard, error) {
 	return g, nil
 }
 
-// registerScriptPreAuthTools adds propose/list/revoke. There is deliberately
-// no tool that creates a rule or approves a proposal.
-func (h *apiHandlers) registerScriptPreAuthTools(r *mcp.Registry) {
-	mcp.Register(r, "propose_script_preauth",
-		"Propose a pre-authorization rule that lets ONE script version trade on the real account within hard limits. It only creates a pending proposal; a human administrator must approve it in the dashboard (password). After calling, tell the user the script, hash, symbols, per-order and daily limits and validity, ask them to approve, and wait. You cannot approve or create rules yourself",
-		mcp.Edit, h.proposeScriptPreAuth)
-	mcp.Register(r, "list_script_preauth", "List script pre-authorization rules of this account with today's usage and pending proposals", mcp.Read, h.listScriptPreAuth)
-	mcp.Register(r, "revoke_script_preauth", "Revoke a pre-authorization rule immediately (lowers privileges; allowed for Agents)", mcp.Operate, h.revokeScriptPreAuth)
+// scriptPreAuthAgentOps are the Agent tools: propose, list and revoke. There is deliberately no tool that
+// creates a rule or approves a proposal. Proposals are approval requests the gateway may forward.
+func (h *apiHandlers) scriptPreAuthAgentOps() []op.Op {
+	return []op.Op{
+		op.Operation[*apiHandlers, proposePreAuthIn, preAuthProposal]{
+			Meta: op.Meta{Name: "propose_script_preauth",
+				Summary: "Propose a pre-authorization rule that lets ONE script version trade on the real account within hard limits. It only creates a pending proposal; a human administrator must approve it in the dashboard (password). After calling, tell the user the script, hash, symbols, per-order and daily limits and validity, ask them to approve, and wait. You cannot approve or create rules yourself",
+				Level:   op.Edit, Exposure: writeExposure},
+			Handle: h.proposeScriptPreAuth,
+		}.Bind(h),
+		op.Operation[*apiHandlers, preAuthListIn, preAuthListOut]{
+			Meta: op.Meta{Name: "list_script_preauth", Summary: "List script pre-authorization rules of this account with today's usage and pending proposals",
+				Level: op.Read, Idempotent: true},
+			Handle: h.listScriptPreAuth,
+		}.Bind(h),
+		op.Operation[*apiHandlers, scriptRuleIDIn, biz.ScriptPreAuth]{
+			Meta:   op.Meta{Name: "revoke_script_preauth", Summary: "Revoke a pre-authorization rule immediately (lowers privileges; allowed for Agents)", Level: op.Operate},
+			Handle: h.revokeScriptPreAuth,
+		}.Bind(h),
+	}
 }
 
-func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuthArgs, _ *mcp.Source) (any, error) {
+func (h *apiHandlers) registerScriptPreAuthTools(r *mcp.Registry) {
+	op.MCP(r, op.WithAccount(h.scriptPreAuthAgentOps()...)...)
+}
+
+func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, _ *apiHandlers, a proposePreAuthIn) (preAuthProposal, error) {
 	identity, err := mcpIdentity(ctx)
 	if err != nil {
-		return nil, err
+		return preAuthProposal{}, err
 	}
 	g, err := h.scriptGuard()
 	if err != nil {
-		return nil, err
+		return preAuthProposal{}, err
 	}
 	if h.approvalDryRun() {
-		return nil, liveToolError("validation", "account", "this is a paper/dry_run account: scripts trade without pre-authorization")
+		return preAuthProposal{}, liveToolError("validation", "account", "this is a paper/dry_run account: scripts trade without pre-authorization")
 	}
 	if core.KillSwitchTripped() {
-		return nil, liveToolError("authorization", "kill_switch", "the kill switch is tripped; only a human admin can reset it")
+		return preAuthProposal{}, liveToolError("authorization", "kill_switch", "the kill switch is tripped; only a human admin can reset it")
 	}
-	if strings.TrimSpace(a.IdempotencyKey) == "" || len(a.IdempotencyKey) > 128 {
-		return nil, liveToolError("validation", "idempotency_key", "provide a key up to 128 bytes")
-	}
-	if a.ValidHours <= 0 || a.ValidHours > scriptMaxProposeHour {
-		return nil, liveToolError("validation", "valid_hours", "expected 0 < valid_hours <= 168")
+	if strings.TrimSpace(a.IdempotencyKey) == "" {
+		return preAuthProposal{}, liveToolError("validation", "idempotency_key", "provide a key up to 128 bytes")
 	}
 	env := h.scriptEnv()
 	if env == nil || env.Store == nil {
-		return nil, liveToolError("availability", "script", "the script engine is not configured on this node")
+		return preAuthProposal{}, liveToolError("availability", "script", "the script engine is not configured on this node")
 	}
 	hist, herr := env.Store.History(ctx, a.Script)
 	if herr != nil || len(hist) == 0 {
-		return nil, liveToolError("validation", "script", "unknown script "+a.Script)
+		return preAuthProposal{}, liveToolError("validation", "script", "unknown script "+a.Script)
 	}
 	hash := strings.TrimSpace(a.Hash)
 	if hash == "" {
@@ -305,7 +360,7 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 		}
 	}
 	if ver == 0 {
-		return nil, liveToolError("validation", "hash", "no stored version of "+a.Script+" has this program hash (see get_script_history)")
+		return preAuthProposal{}, liveToolError("validation", "hash", "no stored version of "+a.Script+" has this program hash (see get_script_history)")
 	}
 	rule := biz.ScriptPreAuth{
 		Script: a.Script, Hash: hash, Account: identity.Account, Carrier: a.Carrier, Symbols: a.Symbols,
@@ -317,7 +372,7 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 	probe.ValidFromMS = time.Now().UnixMilli()
 	probe.ValidUntilMS = probe.ValidFromMS + int64(a.ValidHours*float64(time.Hour/time.Millisecond))
 	if verr := g.ValidateNew(&probe); verr != nil {
-		return nil, liveToolError("validation", "rule", verr.Error())
+		return preAuthProposal{}, liveToolError("validation", "rule", verr.Error())
 	}
 	rule.Symbols = probe.Symbols
 	it, err := h.scriptProposals().add(&scriptPending{
@@ -326,69 +381,64 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 		Note: truncateRunes(a.Reason, 300), idem: a.IdempotencyKey,
 	}, scriptProposalTTL)
 	if err != nil {
-		return nil, liveToolError("confirmation", "approval", err.Error())
+		return preAuthProposal{}, liveToolError("confirmation", "approval", err.Error())
 	}
 	snap := h.scriptProposals().snapshot(it.ID)
 	biz.NotifyApproval(h.deps.Notifications, "script_preauth_proposed", identity.Account,
 		fmt.Sprintf("script_preauth proposal id=%s script=%s hash=%s symbols=%s max_cost=%g daily=%g/%d hours=%g by %s",
 			snap.ID, a.Script, shortHash(hash), strings.Join(rule.Symbols, ","), a.MaxCost, a.DailyMaxNotional, a.DailyMaxCount, a.ValidHours, identity.User),
 		map[string]any{"approval_id": snap.ID, "script": a.Script, "applicant": identity.User})
-	out := pendingView(snap)
-	out["status"] = "pending_human_approval"
-	out["summary"] = map[string]any{"script": a.Script, "version": ver, "hash": hash, "account": identity.Account, "carrier": a.Carrier,
-		"symbols": rule.Symbols, "max_cost": a.MaxCost, "daily_max_notional": a.DailyMaxNotional, "daily_max_count": a.DailyMaxCount,
-		"reduce_only": a.ReduceOnly, "valid_hours": a.ValidHours}
-	out["tell_user"] = "Repeat these limits to the user and ask a human administrator to approve proposal " + snap.ID +
-		" in the dashboard (Script approvals). Nothing trades until then, and a changed script hash invalidates the rule."
-	return out, nil
+	return preAuthProposal{ApprovalID: snap.ID, ApprovalURL: "/script_approvals?id=" + snap.ID, Status: "pending_human_approval",
+		ExpiresAtMS: snap.ExpiresMS, Kind: snap.Kind, ApprovePath: "/api/bot/script_approvals/approve", AgentNote: pendingAgentNote,
+		Summary: preAuthProposalSummary{Script: a.Script, Version: ver, Hash: hash, Account: identity.Account, Carrier: a.Carrier,
+			Symbols: rule.Symbols, MaxCost: a.MaxCost, DailyMaxNotional: a.DailyMaxNotional, DailyMaxCount: a.DailyMaxCount,
+			ReduceOnly: a.ReduceOnly, ValidHours: a.ValidHours},
+		TellUser: "Repeat these limits to the user and ask a human administrator to approve proposal " + snap.ID +
+			" in the dashboard (Script approvals). Nothing trades until then, and a changed script hash invalidates the rule."}, nil
 }
 
-func (h *apiHandlers) listScriptPreAuth(ctx context.Context, a preAuthListArgs, _ *mcp.Source) (any, error) {
+func (h *apiHandlers) listScriptPreAuth(ctx context.Context, _ *apiHandlers, a preAuthListIn) (preAuthListOut, error) {
 	identity, err := mcpIdentity(ctx)
 	if err != nil {
-		return nil, err
+		return preAuthListOut{}, err
 	}
 	g, err := h.scriptGuard()
 	if err != nil {
-		return nil, err
+		return preAuthListOut{}, err
 	}
 	rules, lerr := g.List(identity.Account, a.Script, a.IncludeInactive)
 	if lerr != nil {
-		return nil, liveToolError("storage", "script_preauth", "cannot read rules")
+		return preAuthListOut{}, liveToolError("storage", "script_preauth", "cannot read rules")
 	}
 	if rules == nil {
 		rules = []biz.ScriptPreAuth{}
 	}
-	var pending []map[string]any
+	pending := []pendingBrief{}
 	for _, it := range h.scriptProposals().list(identity.Account) {
 		if it.Status == "pending" && (a.Script == "" || it.Script == a.Script) {
-			pending = append(pending, scriptPendingBrief(it))
+			pending = append(pending, pendingBrief{ApprovalID: it.ID, Kind: it.Kind, Script: it.Script, Hash: it.Hash,
+				Applicant: it.Applicant, ExpiresAtMS: it.ExpiresMS, Rule: it.Rule, ValidHours: it.ValidHours})
 		}
 	}
-	return map[string]any{"rules": rules, "pending": pending, "paused": g.Paused()}, nil
+	return preAuthListOut{Rules: rules, Pending: pending, Paused: g.Paused()}, nil
 }
 
-func scriptPendingBrief(it scriptPending) map[string]any {
-	return map[string]any{"approval_id": it.ID, "kind": it.Kind, "script": it.Script, "hash": it.Hash, "applicant": it.Applicant,
-		"expires_at_ms": it.ExpiresMS, "rule": it.Rule, "valid_hours": it.ValidHours}
-}
-
-func (h *apiHandlers) revokeScriptPreAuth(ctx context.Context, a preAuthRevokeArgs, _ *mcp.Source) (any, error) {
+func (h *apiHandlers) revokeScriptPreAuth(ctx context.Context, _ *apiHandlers, a scriptRuleIDIn) (biz.ScriptPreAuth, error) {
 	identity, err := mcpIdentity(ctx)
 	if err != nil {
-		return nil, err
+		return biz.ScriptPreAuth{}, err
 	}
 	g, err := h.scriptGuard()
 	if err != nil {
-		return nil, err
+		return biz.ScriptPreAuth{}, err
 	}
 	rule, gerr := g.Get(a.ID)
 	if gerr != nil || rule.Account != identity.Account {
-		return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "validation", Field: "id", Reason: "unknown rule"}
+		return biz.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "validation", Field: "id", Reason: "unknown rule"}
 	}
 	out, rerr := g.Revoke(a.ID, identity.Actor)
 	if rerr != nil {
-		return nil, liveToolError("storage", "script_preauth", "cannot revoke rule")
+		return biz.ScriptPreAuth{}, liveToolError("storage", "script_preauth", "cannot revoke rule")
 	}
 	h.recordScriptControl(identity.Account, identity.Actor, "script_preauth_revoked", out.ID)
 	biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", identity.Account, "script_preauth "+out.ID+" revoked by "+identity.Actor,

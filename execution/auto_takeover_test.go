@@ -126,8 +126,8 @@ func TestAutoTakeoverExternalQuarantinesAmbiguousAndActiveBooks(t *testing.T) {
 
 func (s *Store) recordOnlyTakeoverTestEvent(tx *storeTxn) error {
 	// A raw external descriptor without its source trades is not sufficient.
-	var body string
-	if err := tx.QueryRow(opReadExternalPosition, s.accountID, "BTC").Scan(&body); err != nil {
+	body, err := tx.repo.ExternalPosition("BTC")
+	if err != nil {
 		return err
 	}
 	var lot VirtualLot
@@ -136,8 +136,7 @@ func (s *Store) recordOnlyTakeoverTestEvent(tx *storeTxn) error {
 	}
 	lot.CostBasis = lot.CostBasis.Add(intentPrice("1"))
 	updated, _ := payload(lot)
-	_, err := tx.Exec(opPutExternalPosition, s.accountID, "BTC", lot.SignedSteps, updated)
-	return err
+	return tx.repo.PutExternalPosition("BTC", lot.SignedSteps, updated)
 }
 
 func TestAutoTakeoverExternalRollbackAndRestart(t *testing.T) {

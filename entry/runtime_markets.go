@@ -136,7 +136,7 @@ func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.
 	if err != nil {
 		return nil, nil, err
 	}
-	return child.DataDeps(), func() { child.Close(); child.Join() }, nil
+	return child.DataDeps(), func() { child.Shutdown() }, nil
 }
 
 // identityExchange returns the data venue session of a (venue id, market type) identity with its market table

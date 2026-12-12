@@ -65,55 +65,59 @@ type MembershipSyncResult struct {
 	Unknown   []string // symbols of the source that are not in the catalog, ascending; they are not stored
 }
 
-func (q *Queries) membershipSyncTable() string {
-	if q.isQuestDB() {
-		return membershipSyncTableQ
-	}
-	return membershipSyncTablePg
+type membershipSyncRow struct {
+	MembershipSyncState
+	deleted bool
 }
+
+// membershipSyncTable is the versioned table of watermarks, scoped by group.
+var membershipSyncTable = NewVersionedTable(VersionedSpec[[2]string, membershipSyncRow]{
+	Table:  membershipSyncSpec,
+	Scope:  "grp",
+	Select: []string{"through_ms", "snapshot_ms", "updated_ms"},
+	Key:    func(r *membershipSyncRow) [2]string { return [2]string{r.Group, r.Source} },
+	Args: func(r *membershipSyncRow) []any {
+		return []any{r.Group, r.Source, r.ThroughMS, r.SnapshotMS, r.UpdatedMS}
+	},
+	Scan: func(scan func(dest ...any) error, row *membershipSyncRow) error {
+		var through, snapshot, updated *int64
+		if err := scan(&through, &snapshot, &updated); err != nil {
+			return err
+		}
+		if through != nil {
+			row.ThroughMS = *through
+		}
+		if snapshot != nil {
+			row.SnapshotMS = *snapshot
+		}
+		if updated != nil {
+			row.UpdatedMS = *updated
+		}
+		return nil
+	},
+	Deleted:    func(r *membershipSyncRow) bool { return r.deleted },
+	SetDeleted: func(r *membershipSyncRow, v bool) { r.deleted = v },
+})
 
 // GetMembershipSync returns the watermark of a group from a source, nil when it was never synced.
 func (q *Queries) GetMembershipSync(ctx context.Context, group, source string) (*MembershipSyncState, *errs.Error) {
-	var sqlText string
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(membershipSyncTableQ)
-		defer unlock()
-		sqlText = `SELECT through_ms, snapshot_ms, updated_ms FROM (SELECT * FROM ` + membershipSyncTableQ + `
-  LATEST BY grp, source WHERE grp = $1 AND source = $2)
-WHERE coalesce(is_deleted, false) = false`
-	} else {
-		sqlText = `SELECT through_ms, snapshot_ms, updated_ms FROM ` + membershipSyncTablePg + ` WHERE grp = $1 AND source = $2`
-	}
-	rows, err := q.db.Query(ctx, sqlText, group, source)
+	rows, err := membershipSyncTable.Current(ctx, q, CurrentFilter{Keys: []CondFn{Eq("grp", group), Eq("source", source)}}, "")
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
 	}
-	defer rows.Close()
-	var state *MembershipSyncState
-	for rows.Next() {
-		var through, snapshot, updated *int64
-		if err := rows.Scan(&through, &snapshot, &updated); err != nil {
-			return nil, NewDbErr(core.ErrDbReadFail, err)
-		}
-		state = &MembershipSyncState{Group: group, Source: source}
-		if through != nil {
-			state.ThroughMS = *through
-		}
-		if snapshot != nil {
-			state.SnapshotMS = *snapshot
-		}
-		if updated != nil {
-			state.UpdatedMS = *updated
-		}
+	if len(rows) == 0 {
+		return nil, nil
 	}
-	if err := rows.Err(); err != nil {
-		return nil, NewDbErr(core.ErrDbReadFail, err)
-	}
-	return state, nil
+	state := rows[len(rows)-1].MembershipSyncState
+	state.Group, state.Source = group, source
+	return &state, nil
 }
 
 // SetMembershipSync stores the watermark of a group from a source; deleted removes it, so the next sync asks
 // the source for its whole history again.
+//
+// A watermark that cannot be read back yet is not lost: the version stays written. The error makes the caller
+// retry instead of planning the next sync from the old watermark.
 func (q *Queries) SetMembershipSync(ctx context.Context, state *MembershipSyncState, deleted bool) *errs.Error {
 	if state == nil || state.Source == "" {
 		return errs.NewMsg(core.ErrBadConfig, "membership sync state needs a group and a source")
@@ -121,39 +125,8 @@ func (q *Queries) SetMembershipSync(ctx context.Context, state *MembershipSyncSt
 	if err := validMembershipGroup(state.Group); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	if !q.isQuestDB() {
-		var err error
-		if deleted {
-			_, err = q.db.Exec(ctx, `DELETE FROM `+membershipSyncTablePg+` WHERE grp = $1 AND source = $2`, state.Group, state.Source)
-		} else {
-			_, err = q.db.Exec(ctx, `INSERT INTO `+membershipSyncTablePg+` (grp, source, through_ms, snapshot_ms, updated_ms)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (grp, source) DO UPDATE SET through_ms = EXCLUDED.through_ms, snapshot_ms = EXCLUDED.snapshot_ms,
-  updated_ms = EXCLUDED.updated_ms`, state.Group, state.Source, state.ThroughMS, state.SnapshotMS, state.UpdatedMS)
-		}
-		if err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
-		return nil
-	}
-	table := membershipSyncTableQ
-	unlock := q.LockCompactTableRead(table)
-	defer unlock()
-	version, err := q.reserveMetadataVersions(ctx, table, 1, time.Time{})
-	if err != nil {
-		return NewDbErr(core.ErrDbExecFail, err)
-	}
-	if _, err := q.db.Exec(ctx, "INSERT INTO "+table+
-		" (ts,grp,source,through_ms,snapshot_ms,updated_ms,is_deleted) VALUES ($1,$2,$3,$4,$5,$6,"+boolLit(deleted)+")",
-		version, state.Group, state.Source, state.ThroughMS, state.SnapshotMS, state.UpdatedMS); err != nil {
-		return NewDbErr(core.ErrDbExecFail, err)
-	}
-	// A watermark that cannot be read back yet is not lost: the version stays written. The error makes the
-	// caller retry instead of planning the next sync from the old watermark.
-	if err := waitForQuestGroupVersionVisible(ctx, q, table, state.Group, version); err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
-	}
-	return nil
+	_, err := membershipSyncTable.Save(ctx, q, state.Group, []membershipSyncRow{{MembershipSyncState: *state, deleted: deleted}})
+	return err
 }
 
 // SyncMembership downloads the membership of group from a venue with banexg.ConstituentFetcher and stores it,
@@ -188,12 +161,12 @@ func syncMembership(ctx context.Context, q *Queries, fetcher banexg.ConstituentF
 	// One sync per group of this storage inside the process.
 	defer q.storage.membershipSync.Lock(group)()
 
-	if q.isQuestDB() {
-		// An earlier sync may have written a watermark that was not applied when it returned.
-		if err := waitForQuestWalApplied(ctx, q, membershipSyncTableQ, "group="+group); err != nil {
-			return nil, NewDbErr(core.ErrDbReadFail, err)
-		}
+	// An earlier sync may have written a watermark that was not applied when it returned.
+	release, waitErr := q.backend().BeginWrite(ctx, q, membershipSyncSpec, "group="+group)
+	if waitErr != nil {
+		return nil, NewDbErr(core.ErrDbReadFail, waitErr)
 	}
+	release()
 	state, err := q.GetMembershipSync(ctx, group, source)
 	if err != nil {
 		return nil, err

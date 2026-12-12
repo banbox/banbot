@@ -4,48 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/gofiber/fiber/v2"
 )
-
-func (h *apiHandlers) getOrderLifecycle(c *fiber.Ctx) error {
-	if _, authenticated := c.Locals("accounts").(map[string]string); !authenticated {
-		return fiber.ErrUnauthorized
-	}
-	return h.withStatusAccount(c, func(account string) error {
-		id, err := strconv.ParseInt(c.Query("id"), 10, 64)
-		if err != nil || id <= 0 {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
-		}
-		if h.deps.Trading == nil {
-			return fiber.ErrNotFound
-		}
-		manager, ok := h.deps.Trading.OrderManager(account).(*biz.HubOrderMgr)
-		if !ok || manager == nil {
-			return fiber.ErrNotFound
-		}
-		ctx, cancel := context.WithTimeout(c.UserContext(), execution.OrderLifecycleTimeout)
-		defer cancel()
-		order, lot, archiveKey, err := h.lookupLifecycleOrder(ctx, account, id)
-		if err != nil {
-			return err
-		}
-		result, err := manager.ReadOrderLifecycle(ctx, order, lot, archiveKey)
-		switch {
-		case errors.Is(err, execution.ErrOrderLifecycleUnavailable):
-			return fiber.ErrNotFound
-		case errors.Is(err, execution.ErrOrderLifecycleLimit):
-			return fiber.NewError(fiber.StatusUnprocessableEntity, "order lifecycle exceeds event limit")
-		case err != nil:
-			return fiber.NewError(fiber.StatusServiceUnavailable, "order lifecycle unavailable")
-		}
-		return c.JSON(result)
-	})
-}
 
 func (h *apiHandlers) lookupLifecycleOrder(ctx context.Context, account string, id int64) (ormo.IOrder, string, string, error) {
 	open, lock := h.openOrders(account)

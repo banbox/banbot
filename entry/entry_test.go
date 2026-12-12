@@ -199,7 +199,7 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 		t.Fatal(backtestErr)
 	}
 	liveRunnerDeps := liveRuntime.BizDeps()
-	liveTrader, traderErr := live.NewCryptoTrader(liveRunnerDeps)
+	liveTrader, traderErr := live.NewShell(liveRunnerDeps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}

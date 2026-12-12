@@ -23,11 +23,14 @@ database:
   auto_create: true
   qdb_mem_pct: 0.3       # Allocation ratio of total system memory, valid range (0,1]
   qdb_max_mem_mb: 16384  # Maximum memory usage in MB
+  # ilp_addr: 127.0.0.1:9000  # HTTP endpoint for ILP bulk writes (default: url host, port 9000; "off" disables)
 ```
 
 When a connection fails and the backend is identified as QuestDB, banbot attempts to install and start QuestDB on the machine running the bot; it does not deploy a remote server. Automatic installation supports macOS, Linux, and Windows and requires network access on first use. Preinstall the database for offline use. The automatically started database uses `<BanDataDir>/qdbdata`. For remote failures, check the target service, address, port, and credentials first; local startup cannot recover a remote service.
 
 `qdb_mem_pct` defaults to 0.3 and `qdb_max_mem_mb` to 16384. They tune locally started QuestDB, rather than imposing a hard limit on an existing remote service or the whole process. The ratio uses total system memory; zero or invalid ratios fall back to the default.
+
+K-line bulk writes go through the QuestDB line protocol (ILP) over HTTP, the `ilp_addr` endpoint (default: the host of `url`, port 9000, with the credentials of `url` as basic auth). NULL values are omitted from the line, numbers are coerced to the column type, and a value ILP cannot carry (for example a JSON value) or a failed ILP request falls back to a parameterized INSERT, which is safe because the bar tables deduplicate on `(sid, ts)`. After a failed request ILP is skipped for 30 seconds. Set `ilp_addr: off` to always use INSERT. ILP writes are asynchronous like INSERT: dependent reads wait for visibility first.
 
 QuestDB WAL writes become visible asynchronously; a successful write does not guarantee the next query sees it. When maintaining data through SQL, wait for expected data, verify replacement tables before swapping, and retain recovery markers on timeout. A single empty query must not trigger deletion of the old table or recovery state.
 

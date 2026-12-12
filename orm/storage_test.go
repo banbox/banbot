@@ -159,7 +159,7 @@ func TestExplicitSeriesQueryRequiresKlineRuntimeOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:series-options")).WithSeriesCatalog(state)
-	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil || !strings.Contains(err.Error(), "K-line runtime options") {
+	if _, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1m", Fields: nil, StartMS: 1, EndMS: 2, Limit: 0, WithUnfinished: false}); err == nil || !strings.Contains(err.Error(), "K-line runtime options") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing K-line runtime options error", err)
 	}
 }
@@ -175,7 +175,7 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 		WithSeriesCatalog(state).
 		WithExchange(exchange).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{})
-	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil ||
+	if _, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1m", Fields: nil, StartMS: 1, EndMS: 2, Limit: 0, WithUnfinished: false}); err == nil ||
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), "runtime clock") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing runtime clock error", err)
 	}
@@ -193,9 +193,9 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 	wantClockErr("InsertKLines", insertErr)
 	_, insertAutoErr := q.InsertKLinesAuto("1m", exs, []*banexg.Kline{{Time: 1}}, false)
 	wantClockErr("InsertKLinesAuto", insertAutoErr)
-	_, seriesErr := q.InsertOHLCVSeries("1m", exs.ID, []*DataSeries{{Sid: exs.ID, TimeMS: 1}})
+	_, seriesErr := q.Insert(context.Background(), InsertRequest{TimeFrame: "1m", Sid: exs.ID, Rows: []*DataSeries{{Sid: exs.ID, TimeMS: 1}}})
 	wantClockErr("InsertOHLCVSeries", seriesErr)
-	_, seriesAutoErr := q.InsertOHLCVSeriesAuto("1m", exs, []*DataSeries{{Sid: exs.ID, TimeMS: 1}}, false)
+	_, seriesAutoErr := q.Insert(context.Background(), InsertRequest{TimeFrame: "1m", Ins: exs, Rows: []*DataSeries{{Sid: exs.ID, TimeMS: 1}}, AggBig: false})
 	wantClockErr("InsertOHLCVSeriesAuto", seriesAutoErr)
 	wantClockErr("UpdateKRange", q.UpdateKRange(exs, "1m", 1, 2, false))
 }
@@ -209,7 +209,7 @@ func TestExplicitSeriesQueryRequiresExchangeAdapter(t *testing.T) {
 	q := NewWithStorage(nil, NewStorage(nil, true, "storage:series-exchange")).
 		WithSeriesCatalog(state).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: 123, ClockValid: true})
-	if _, err := q.QuerySeriesFields(exs, "1m", nil, 1, 2, 0, false); err == nil || !strings.Contains(err.Error(), "exchange adapter") {
+	if _, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1m", Fields: nil, StartMS: 1, EndMS: 2, Limit: 0, WithUnfinished: false}); err == nil || !strings.Contains(err.Error(), "exchange adapter") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing exchange adapter error", err)
 	}
 }

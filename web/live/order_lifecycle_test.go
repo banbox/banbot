@@ -29,7 +29,7 @@ func TestOrderLifecycleRouteRequiresAuthorizedAccount(t *testing.T) {
 	}
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.regOrderReadAPI(app.Group("/api/bot", h.authMiddleware(secret)))
+	h.mountDashboardOps(app.Group("/api/bot", h.authMiddleware(secret)))
 
 	for _, tc := range []struct {
 		account, token, id string
@@ -41,7 +41,7 @@ func TestOrderLifecycleRouteRequiresAuthorizedAccount(t *testing.T) {
 		{"acc", token, "0", 400},
 		{"acc", token, "21", 404},
 	} {
-		req := httptest.NewRequest("GET", "/api/bot/order_lifecycle?id="+tc.id, nil)
+		req := httptest.NewRequest("GET", "/api/bot/order_lifecycle?order_id="+tc.id, nil)
 		req.Header.Set("X-Account", tc.account)
 		if tc.token != "" {
 			req.Header.Set("X-Authorization", "Bearer "+tc.token)

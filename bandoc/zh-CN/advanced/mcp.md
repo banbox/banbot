@@ -98,7 +98,7 @@ api_server:
 
 用 `openssl rand -hex 32` 为每个机器人生成不同的随机凭据，再从该节点的 `token_file` 或 `token_env` 向网关注入相同值。远程机器人使用 HTTPS URL。网关另有客户端令牌清单，校验 SHA-256 摘要、audience 和有效期（上限由网关配置 `max_token_hours` 决定，默认 24 小时，最长 720 小时，可随时撤销）。客户端须获准访问目标节点和账户，且主体须获机器人授权。原子替换清单可轮换或撤销令牌。完整配置和生成命令见仓库的 `docker/gateway.md`。
 
-调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。节点检查已绑定的执行账本是否属于所选账户。订单下一页把顶层 `source.next_cursor` 传给 `before_id`，游标为 `null` 表示已到末页。网关绩效查询最多覆盖 31 天。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
+调用 `list_nodes` 获取可用节点和账户，读取时显式选定两者。节点检查已绑定的执行账本是否属于所选账户。订单下一页把顶层 `source.next_cursor` 作为 `cursor` 传回，游标为 `null` 表示已到末页。网关绩效查询最多覆盖 31 天。结果包含节点、来源及网关取数时间，`cached: true` 表示命中缓存。工具错误使用共用 MCP 错误字段。过载返回 `rate_limited`，节点超时或不可用返回 `unavailable`，两者均提供重试建议。
 
 ### 机器人主动注册与一个入口管理多台机器人
 
@@ -136,7 +136,7 @@ api_server:
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
 2. 用 `get_data_coverage` 检查数据。用 `query_series` 读取原始时序值，并将响应中的 `source.next_cursor` 作为下一页的 `after_ms`。查询时间使用 Unix 毫秒。K 线自定义列填在 `fields` 中。
 3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
-4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 的偏移字段传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。
+4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 的偏移字段传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
 
@@ -148,7 +148,7 @@ api_server:
 
 用 `list_tasks` 查找研究、构建、下载和导入任务，再用 `get_task_center_status` 或 `banbot://tasks/v1/{task_id}/status` 按 ID 查询状态。如果开发 Web 在回环地址启用密码保护与托管部署，直接连接并通过认证的 MCP HTTP 客户端还可用 `list_deployments` 和 `get_deployment` 查询模拟部署。
 
-在实盘 MCP 中，`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取所选账户最近保存的巡检发现。`list_operations` 可查找自己近期的审批 ID，`get_operation` 返回指定审批详情。
+在实盘 MCP 中，`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取所选账户最近保存的巡检发现。`list_operations` 可查找自己近期的审批 ID（返回 `{items, next_cursor}`，用 `cursor` 翻页），`get_operation` 返回指定审批详情。
 
 用 `banbot://reports/v1/optimizations/{task_id}/trials` 读取优化试验首屏，后续页使用 `get_optimize_trials`。
 

@@ -99,7 +99,7 @@ banbot 内部主链路已经统一改为 `orm.DataSeries`：
 
 - `data.Feeder` / `data.Provider` 回调统一为 `FnDataSeries`
 - `biz.Trader` 主入口为 `FeedDataSeries` / `FeedSeries`
-- `live.CryptoTrader`、`opt.BackTestLite`、`opt.BackTest` 统一消费 `DataSeries`
+- `live.LiveShell`、`opt.BackTestLite`、`opt.BackTest` 统一消费 `DataSeries`
 - `strat.DataHub` 将 `DataSeries` 处理为按订阅隔离的 `DataFields`
 
 ### 3.2 统一仓储名称：`SeriesRepo`
@@ -698,7 +698,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ### 8.2 实盘链路
 
-`CryptoTrader` 已统一改为消费 `DataSeries`：
+`LiveShell` 已统一改为消费 `DataSeries`：
 
 - 闭合 kline 仍通过内置 OHLCV 适配器进入 `FeedDataSeries`
 - 有 kline 扩展字段订阅时，缺字段的闭合行按并集回读并合并到 DataSeries.Values；已有键（包括显式 NULL）不覆盖

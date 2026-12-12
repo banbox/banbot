@@ -49,6 +49,15 @@ func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 func (e *preAuthEnv) rest(method, path, user string, body any) (int, map[string]any) {
 	e.t.Helper()
 	var rd io.Reader
+	// the id of the old /x/:id/verb routes travels in the body now
+	if m := regexp.MustCompile(`^/(script_approvals|script_preauth)/([^/]+)/(approve|reject|revoke)$`).FindStringSubmatch(path); m != nil && m[2] != "resume" {
+		fields := map[string]any{"id": m[2]}
+		if raw, err := json.Marshal(body); err == nil && body != nil {
+			_ = json.Unmarshal(raw, &fields)
+			fields["id"] = m[2]
+		}
+		path, body = "/"+m[1]+"/"+m[3], fields
+	}
 	if body != nil {
 		raw, _ := json.Marshal(body)
 		rd = strings.NewReader(string(raw))

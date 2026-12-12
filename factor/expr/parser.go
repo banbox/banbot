@@ -14,7 +14,6 @@ const (
 	maxNodes       = 8192
 	maxDepth       = 64
 	maxDefinitions = 512
-	maxWindow      = 10_000
 )
 
 const (

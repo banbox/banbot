@@ -54,10 +54,8 @@ func TestLiveListEndpointsRejectExcessiveLimit(t *testing.T) {
 		c.Locals("accounts", map[string]string{"acc": "admin"})
 		return c.Next()
 	})
-	app.Get("/orders", h.getOrders)
-	app.Get("/incomes", h.getIncomes)
-	app.Get("/log", h.getLog)
-	for _, path := range []string{"/orders?source=bot&limit=1001", "/incomes?intype=x&limit=1001", "/log?limit=1048577"} {
+	h.mountDashboardOps(app)
+	for _, path := range []string{"/orders?limit=201", "/incomes?type=REALIZED_PNL&limit=1001", "/log?limit=1048577"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Account", "acc")
 		rsp, err := app.Test(req)

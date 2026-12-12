@@ -61,7 +61,7 @@ func newPolicyRun(c Config, comboCols ...string) (*policyRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	policy, err := NewPortfolioPolicy(config)
+	policy, err := c.registry().NewPortfolioPolicy(config)
 	if err != nil {
 		return nil, err
 	}

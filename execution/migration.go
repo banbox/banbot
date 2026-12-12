@@ -89,7 +89,9 @@ func (s *Store) Migration(ctx context.Context, id string) (MigrationCheckpoint, 
 		if !present {
 			return sql.ErrNoRows
 		}
-		return tx.QueryRow(opReadMigration, s.accountID, id).Scan(&result.ID, &result.SourceHash, &result.SourceVersion, &result.SchemaVersion, &result.State)
+		row, err := tx.repo.Migration(id)
+		result = MigrationCheckpoint{ID: row.ID, SourceHash: row.SourceHash, SourceVersion: row.SourceVersion, SchemaVersion: int(row.SchemaVersion), State: row.State}
+		return err
 	})
 	return result, err
 }
@@ -104,8 +106,8 @@ func (s *Store) LegacySource(ctx context.Context, strategy StrategyID, lot Virtu
 		if !present {
 			return sql.ErrNoRows
 		}
-		var body string
-		if err := tx.QueryRow(opReadLegacySource, s.accountID, string(strategy), string(lot)).Scan(&body); err != nil {
+		body, err := tx.repo.LegacySource(strategy, lot)
+		if err != nil {
 			return err
 		}
 		return json.Unmarshal([]byte(body), &mapping)

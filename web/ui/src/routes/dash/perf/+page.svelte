@@ -45,7 +45,7 @@
 			alerts.error(m.invalid_input_time());
 			return;
 		}
-		return { start, stop };
+		return { start_ms: start || undefined, end_ms: stop || undefined };
 	}
 
 	let performanceRequest = 0;
@@ -88,11 +88,10 @@
 		const times = timeFilters(timezone);
 		if (!times) return;
 		const data = {
-			groupBy: tabName,
+			group_by: tabName,
 			pairs: selectedPairs,
 			...times,
-			timezone,
-			limit: 30
+			timezone
 		};
 
 		loading = true;

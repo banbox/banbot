@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,44 +41,32 @@ type factorResearchStatus struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func (s *DevServer) regFactorResearchAPI(api fiber.Router) {
-	api.Post("/factor_draft", requireFactorWorkbenchAuth, handleWorkbenchDraft)
-	api.Post("/factor_validate", requireFactorWorkbenchAuth, validateWorkbenchExpression)
-	api.Get("/factor_research", requireFactorWorkbenchAuth, func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"data": fiber.Map{"enabled": s.factorResearch.enabled}})
-	})
-	api.Post("/factor_research", requireFactorWorkbenchAuth, s.submitFactorResearch)
-	api.Get("/factor_research/id", requireFactorWorkbenchAuth, s.getFactorResearch)
-	api.Get("/factor_research/artifact", requireFactorWorkbenchAuth, s.getFactorArtifact)
-}
-
+// requireFactorWorkbenchAuth admits only the password-authenticated developer session.
 func requireFactorWorkbenchAuth(c *fiber.Ctx) error {
 	// Set by the developer Basic Auth middleware after credential verification.
 	if c.Locals(devWebAuthUserKey{}) != "banbot" {
-		return factorWorkbenchError(c, 403, fmt.Errorf("start the developer Web server with --password to use the factor workbench"))
+		return fiber.NewError(fiber.StatusForbidden, "start the developer Web server with --password to use the factor workbench")
 	}
 	return c.Next()
 }
 
-func (s *DevServer) submitFactorResearch(c *fiber.Ctx) error {
+// requireResearchEnabled refuses submissions while the research switch is off.
+func (s *DevServer) requireResearchEnabled(c *fiber.Ctx) error {
 	if !s.factorResearch.enabled {
-		return factorWorkbenchError(c, 403, fmt.Errorf("developer factor research is disabled"))
+		return fiber.NewError(fiber.StatusForbidden, "developer factor research is disabled")
 	}
+	return c.Next()
+}
+
+// requireResearchOrigin rejects a cross-origin research submission.
+func requireResearchOrigin(c *fiber.Ctx) error {
 	if origin := c.Get(fiber.HeaderOrigin); origin != "" {
 		u, err := url.Parse(origin)
 		if err != nil || u.Host != c.Hostname() || (u.Scheme != "http" && u.Scheme != "https") {
-			return factorWorkbenchError(c, 403, fmt.Errorf("research requests must come from the developer Web origin"))
+			return fiber.NewError(fiber.StatusForbidden, "research requests must come from the developer Web origin")
 		}
 	}
-	var req factorResearchSubmitIn
-	if err := c.BodyParser(&req); err != nil {
-		return factorWorkbenchError(c, 400, fmt.Errorf("invalid research request"))
-	}
-	status, err := s.submitFactorResearchCore(req)
-	if err != nil {
-		return workbenchReply(c, err)
-	}
-	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"data": status})
+	return c.Next()
 }
 
 type factorResearchSubmitIn struct {
@@ -467,76 +454,53 @@ func (s *DevServer) factorResearchJob(id string) (*os.Root, factorResearchStatus
 	return root, status, nil
 }
 
-func (s *DevServer) getFactorResearch(c *fiber.Ctx) error {
-	out, err := s.getFactorResearchCore(c.Query("id"))
-	if err != nil {
-		return workbenchReply(c, err)
-	}
-	return c.JSON(out)
-}
-
-func (s *DevServer) getFactorResearchCore(id string) (fiber.Map, error) {
+func (s *DevServer) getFactorResearchCore(id string) (factorResearchStatus, error) {
 	if !s.factorResearch.enabled {
-		return nil, failWorkbench(403, "developer factor research is disabled")
+		return factorResearchStatus{}, failWorkbench(403, "developer factor research is disabled")
 	}
 	root, status, err := s.factorResearchJob(id)
 	if err != nil {
-		return nil, failWorkbench(404, "research job not found")
+		return factorResearchStatus{}, failWorkbench(404, "research job not found")
 	}
 	defer root.Close()
-	return fiber.Map{"data": status}, nil
-}
-
-func (s *DevServer) getFactorArtifact(c *fiber.Ctx) error {
-	if !s.factorResearch.enabled {
-		return factorWorkbenchError(c, 403, fmt.Errorf("developer factor research is disabled"))
-	}
-	offset, err := strconv.Atoi(c.Query("offset", "0"))
-	if err != nil {
-		offset = -1
-	}
-	out, err := s.getFactorArtifactCore(c.Query("id"), c.Query("kind"), offset)
-	if err != nil {
-		return workbenchReply(c, err)
-	}
-	return c.JSON(out)
+	return status, nil
 }
 
 // getFactorArtifactCore reads one page of a finished job's output; a negative offset is invalid.
-func (s *DevServer) getFactorArtifactCore(id, kind string, offset int) (fiber.Map, error) {
+func (s *DevServer) getFactorArtifactCore(id, kind string, offset int) (factorArtifactPage, error) {
 	if !s.factorResearch.enabled {
-		return nil, failWorkbench(403, "developer factor research is disabled")
+		return factorArtifactPage{}, failWorkbench(403, "developer factor research is disabled")
 	}
 	switch kind {
 	case "summary", "evaluation", "portfolio", "panel":
 	default:
-		return nil, failWorkbench(400, "unknown research artifact")
+		return factorArtifactPage{}, failWorkbench(400, "unknown research artifact")
 	}
 	if offset < 0 || offset > factorOutputLimit {
-		return nil, failWorkbench(400, "invalid artifact offset")
+		return factorArtifactPage{}, failWorkbench(400, "invalid artifact offset")
 	}
 	root, status, err := s.factorResearchJob(id)
 	if err != nil {
-		return nil, failWorkbench(404, "research job not found")
+		return factorArtifactPage{}, failWorkbench(404, "research job not found")
 	}
 	defer root.Close()
 	if status.Status != "done" {
-		return nil, failWorkbench(409, "research results are unavailable")
+		return factorArtifactPage{}, failWorkbench(409, "research results are unavailable")
 	}
 	info, err := root.Lstat("output.jsonl")
 	if err != nil || !info.Mode().IsRegular() || info.Size() > factorOutputLimit {
-		return nil, failWorkbench(404, "research output is unavailable")
+		return factorArtifactPage{}, failWorkbench(404, "research output is unavailable")
 	}
 	file, err := root.Open("output.jsonl")
 	if err != nil {
-		return nil, failWorkbench(404, "research output is unavailable")
+		return factorArtifactPage{}, failWorkbench(404, "research output is unavailable")
 	}
 	defer file.Close()
 	result, err := readFactorArtifact(file, kind, offset)
 	if err != nil {
-		return nil, failWorkbench(422, "research output contains an unreadable row")
+		return factorArtifactPage{}, failWorkbench(422, "research output contains an unreadable row")
 	}
-	return fiber.Map{"data": result}, nil
+	return result, nil
 }
 
 type factorArtifactPage struct {

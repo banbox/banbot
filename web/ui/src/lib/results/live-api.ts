@@ -36,15 +36,34 @@ export interface FactorState {
 }
 
 export async function getFactorState(includePairs = true): Promise<FactorState> {
-	const response = await getAccApi(
-		includePairs ? '/factor_state' : '/factor_state?include_pairs=0'
-	);
-	if (response.code === 404)
-		return { enabled: false, ledger_ready: false, rebalance_ms: 0, positions: [] };
-	if (response.code !== 200 || !Array.isArray(response.positions)) {
-		throw new Error(response.msg || String(response.code));
-	}
-	return response as typeof response & FactorState;
+	// The server pages positions first, then model pairs; follow the cursor and merge the pages.
+	let state: FactorState | undefined;
+	let cursor: string | undefined;
+	do {
+		const response = await getAccApi('/factor_state', {
+			limit: 200,
+			cursor,
+			include_pairs: includePairs ? undefined : 0
+		});
+		if (response.code === 404)
+			return { enabled: false, ledger_ready: false, rebalance_ms: 0, positions: [] };
+		if (response.code !== 200 || !Array.isArray(response.positions)) {
+			throw new Error(response.msg || String(response.code));
+		}
+		const page = response as typeof response & FactorState;
+		if (!state) {
+			state = page;
+		} else {
+			state.positions = [...state.positions, ...page.positions];
+			for (const strategy of page.pair_states ?? []) {
+				const known = state.pair_states?.find((item) => item.strategy === strategy.strategy);
+				if (known) known.pairs = [...(known.pairs ?? []), ...(strategy.pairs ?? [])];
+				else state.pair_states = [...(state.pair_states ?? []), strategy];
+			}
+		}
+		cursor = (response.next_cursor as string | undefined) || undefined;
+	} while (cursor);
+	return state;
 }
 
 const readyAccount = derived([acc, site], ([$acc, $site]) =>

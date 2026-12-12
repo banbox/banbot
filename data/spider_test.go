@@ -167,8 +167,8 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 			Env:          &rtenv.Env{Symbols: symbols},
 			ExchangeName: "custom", MarketType: "macro"},
 		symbols: symbols,
-		jobs: map[string]map[int32]*PairTFCache{
-			"ohlcv": {exs.ID: {TimeFrame: "1d", TFSecs: 86400, exSymbol: exs}},
+		jobs: map[string]map[int32]*WatchJob{
+			"ohlcv": {exs.ID: {TimeFrame: "1d", Ins: exs}},
 		},
 	}
 	var got *SeriesMsg
@@ -274,7 +274,9 @@ func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
 	}
 }
 
-func TestSeriesWatcherGapRecoveryUsesExplicitSymbolState(t *testing.T) {
+// The live ingress assembles the spider's source bars into the bars of the watched timeframe with the runtime's
+// own symbol state (the aggregation rule of the instrument comes from its catalog entry).
+func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
 	const pair = "RATE_US"
 	const startMS = int64(1_700_000_040_000)
 	symbols := orm.NewCatalogForVenue("china")
@@ -284,34 +286,34 @@ func TestSeriesWatcherGapRecoveryUsesExplicitSymbolState(t *testing.T) {
 		t.Fatal(err)
 	}
 	exs := symbols.Get("china", pair)
-	w := &SeriesWatcher{
-		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Symbols: symbols},
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
 
-			Exchange:     noFetchExchange{},
-			ExchangeName: "china",
-			MarketType:   "spot",
-		},
+		Exchange:     noFetchExchange{},
+		ExchangeName: "china",
+		MarketType:   "spot",
+	}
+	p := &LiveProvider{
+		deps:    deps,
 		symbols: symbols,
-		jobs: map[string]map[int32]*PairTFCache{
-			"ohlcv": {exs.ID: {TimeFrame: "2m", TFSecs: 120, exSymbol: exs, SubNextMS: startMS - 60_000}},
+		SeriesWatcher: &SeriesWatcher{
+			deps:    deps,
+			symbols: symbols,
+			jobs: map[string]map[int32]*WatchJob{
+				"ohlcv": {exs.ID: {TimeFrame: "2m", Ins: exs, Since: startMS - 60_000}},
+			},
 		},
 	}
-	var got *SeriesMsg
-	w.OnDataMsg = func(msg *SeriesMsg) { got = msg }
 	rows := []*orm.DataSeries{
 		{Source: "rates", Sid: exs.ID, TimeMS: startMS, EndMS: startMS + 60_000, Values: map[string]any{"rate": 1.0}},
 		{Source: "rates", Sid: exs.ID, TimeMS: startMS + 60_000, EndMS: startMS + 120_000, Values: map[string]any{"rate": 3.0}},
 	}
-	raw, marshalErr := utils2.Marshal(NotifySeries{TFSecs: 60, Interval: 60, Rows: rows})
-	if marshalErr != nil {
-		t.Fatal(marshalErr)
-	}
+	msg := &SeriesMsg{NotifySeries: NotifySeries{TFSecs: 60, Interval: 60, Rows: rows}, Sid: exs.ID, Stream: "ohlcv"}
 
-	w.onSpiderSeries(&utils.IOMsgRaw{Action: "ohlcv_china_spot_" + pair, Data: raw})
+	got := p.assembleSource(exs, msg)
 
-	if got == nil || len(got.Rows) != 1 {
-		t.Fatalf("expected one recovered aggregate, got %+v", got)
+	if got == nil || len(got.Rows) != 1 || got.TFSecs != 120 || got.Interval != 120 {
+		t.Fatalf("expected one recovered aggregate of the watched timeframe, got %+v", got)
 	}
 	if got.Rows[0].Sid != exs.ID || got.Rows[0].Values["rate"] != 2.0 {
 		t.Fatalf("aggregate used wrong symbol catalog: %+v", got.Rows[0])

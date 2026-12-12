@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"net"
 	"strconv"
 	"strings"
@@ -23,31 +24,23 @@ func deployPortCheck(port int) DeployCheck {
 	return deployCheck("config", "deploy_dashboard_port", err == nil)
 }
 
-func (s *DevServer) previewLiveDeploy(c *fiber.Ctx) error {
-	var request struct {
-		ID      string `json:"id"`
-		Account string `json:"account"`
-		Env     string `json:"env"`
-	}
-	if err := deployBody(c, &request); err != nil {
-		return err
-	}
+func (s *DevServer) previewLiveDeployCore(request deployLiveReviewIn) (deployLiveReviewOut, error) {
 	if !deployAccountName.MatchString(request.Account) || (request.Env != "prod" && request.Env != "test") {
-		return fiber.ErrBadRequest
+		return deployLiveReviewOut{}, fiber.ErrBadRequest
 	}
 	d := &s.deployment
 	draft := d.draft(request.ID)
 	if draft == nil {
-		return fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
+		return deployLiveReviewOut{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
 	}
 	base := d.base.Config()
 	target := base.Root.Accounts[request.Account]
 	if target == nil || target.NoTrade || request.Account == draft.request.Account || paperDeployAccount(request.Account, target) {
-		return fiber.NewError(fiber.StatusForbidden, "deploy_live_account_required")
+		return deployLiveReviewOut{}, fiber.NewError(fiber.StatusForbidden, "deploy_live_account_required")
 	}
 	// the broker of the deployment's market; the target account must be able to trade there
 	var exchange string
-	if _, market := soleDeployMarket(base.Root); market != nil {
+	if _, market := deploy.SoleMarket(base.Root); market != nil {
 		exchange = market.TradeVenue()
 	}
 	var hasCredentials bool
@@ -65,7 +58,7 @@ func (s *DevServer) previewLiveDeploy(c *fiber.Ctx) error {
 	}
 	diff, err := liveDeployDiff(draft, request.Account, request.Env, exchange, hasCredentials, targetExecution)
 	if err != nil {
-		return fiber.ErrInternalServerError
+		return deployLiveReviewOut{}, fiber.ErrInternalServerError
 	}
 	checks := []DeployCheck{
 		deployCheck("config", "deploy_live_environment", request.Env == "prod"),
@@ -75,7 +68,7 @@ func (s *DevServer) previewLiveDeploy(c *fiber.Ctx) error {
 		{"account", "deploy_live_permission_review", "warn"},
 		{"account", "deploy_live_audit_review", "warn"},
 	}
-	return deployResponse(c, fiber.Map{"diff": diff, "checks": checks})
+	return deployLiveReviewOut{Diff: diff, Checks: checks}, nil
 }
 
 func liveDeployDiff(draft *deployDraft, account, env, exchange string, hasCredentials bool, targetExecution map[string]any) (string, error) {

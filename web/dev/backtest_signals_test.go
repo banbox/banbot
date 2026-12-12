@@ -43,18 +43,18 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 	path := fmt.Sprintf("bt_signals?task_id=%d&symbol=BTC%%2FUSDT&timeframe=1m&start_ms=100&end_ms=120", task.ID)
 	var first, second backtestSignalPage
 	btExtRequest(t, s, http.MethodGet, path+"&limit=1", nil, http.StatusOK, &first)
-	if !first.Available || first.Version != 1 || first.NextCursor == "" || len(first.Records) != 1 {
+	if !first.Available || first.Version != 1 || first.NextCursor == "" || len(first.Items) != 1 {
 		t.Fatalf("first page = %+v", first)
 	}
-	row := first.Records[0]
+	row := first.Items[0]
 	if row.Kind != "signal" || row.TimeMS != 100 || row.BarMS != 90 || row.Status != "accepted" || !reflect.DeepEqual(row.OrderIDs, []string{"1"}) {
 		t.Fatalf("signal row = %+v", row)
 	}
 	btExtRequest(t, s, http.MethodGet, path+"&cursor="+first.NextCursor, nil, http.StatusOK, &second)
-	if len(second.Records) != 1 || second.NextCursor != "" {
+	if len(second.Items) != 1 || second.NextCursor != "" {
 		t.Fatalf("second page = %+v", second)
 	}
-	row = second.Records[0]
+	row = second.Items[0]
 	if row.Kind != "fill" || row.TimeMS != 110 || row.Price != 3.5 || row.Amount != 2 {
 		t.Fatalf("fill row = %+v", row)
 	}
@@ -62,13 +62,13 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 	reg := s.MCPRegistry()
 	args := backtestSignalArgs{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120, Limit: 1}
 	got := callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
-	if got.Error != nil || !reflect.DeepEqual(got.Data, first) || got.Source.NextCursor != first.NextCursor ||
+	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), first) || got.Source.NextCursor != first.NextCursor ||
 		got.Source.TaskID == nil || *got.Source.TaskID != task.ID {
 		t.Fatalf("MCP first page = %+v", got)
 	}
 	args.Cursor, args.Limit = first.NextCursor, 0
 	got = callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
-	if got.Error != nil || !reflect.DeepEqual(got.Data, second) || got.Source.NextCursor != nil {
+	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), second) || got.Source.NextCursor != nil {
 		t.Fatalf("MCP second page = %+v", got)
 	}
 }
@@ -84,19 +84,19 @@ func TestBacktestSignalsBoundedScan(t *testing.T) {
 	args := backtestSignalArgs{Symbol: "target"}
 	first, err := s.backtestSignals(t.Context(), task, args)
 	wantCursor := fmt.Sprint(len(signalsHeader) + backtestSignalsScanBytes/len(nonmatch)*len(nonmatch))
-	if err != nil || !first.Available || first.Records == nil || len(first.Records) != 0 || first.NextCursor != wantCursor {
+	if err != nil || !first.Available || first.Items == nil || len(first.Items) != 0 || first.NextCursor != wantCursor {
 		t.Fatalf("bounded sparse page = %+v, %v, want cursor %s", first, err, wantCursor)
 	}
 	args.Cursor = first.NextCursor
 	last, err := s.backtestSignals(t.Context(), task, args)
-	if err != nil || len(last.Records) != 1 || last.Records[0].Symbol != "target" || last.NextCursor != "" {
+	if err != nil || len(last.Items) != 1 || last.Items[0].Symbol != "target" || last.NextCursor != "" {
 		t.Fatalf("resumed sparse page = %+v, %v", last, err)
 	}
 
 	writeSignalsReport(t, s, task.Path, signalsHeader+strings.Repeat(match+"\n", 501))
 	first, err = s.backtestSignals(t.Context(), task, backtestSignalArgs{Limit: 99999})
-	if err != nil || len(first.Records) != 500 || first.NextCursor == "" {
-		t.Fatalf("count-capped page contains %d records, cursor %q, error %v", len(first.Records), first.NextCursor, err)
+	if err != nil || len(first.Items) != 500 || first.NextCursor == "" {
+		t.Fatalf("count-capped page contains %d records, cursor %q, error %v", len(first.Items), first.NextCursor, err)
 	}
 }
 
@@ -107,7 +107,7 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 	path := fmt.Sprintf("bt_signals?task_id=%d", task.ID)
 	var absent map[string]any
 	btExtRequest(t, s, http.MethodGet, path, nil, http.StatusOK, &absent)
-	if !reflect.DeepEqual(absent, map[string]any{"available": false, "records": []any{}}) {
+	if !reflect.DeepEqual(absent, map[string]any{"available": false, "items": []any{}}) {
 		t.Fatalf("missing report = %#v", absent)
 	}
 	for _, test := range []struct {

@@ -204,6 +204,7 @@ type DatabaseConfig struct {
 	SIDRegistryURL string  `yaml:"sid_registry_url,omitempty" mapstructure:"sid_registry_url"` // PostgreSQL registry for QuestDB multi-writer SID allocation
 	QdbMemPct      float64 `yaml:"qdb_mem_pct,omitempty" mapstructure:"qdb_mem_pct"`           // QuestDB memory usage ratio (0~1), default 0.3
 	QdbMaxMemMB    int     `yaml:"qdb_max_mem_mb,omitempty" mapstructure:"qdb_max_mem_mb"`     // QuestDB max memory in MB, default 16384
+	IlpAddr        string  `yaml:"ilp_addr,omitempty" mapstructure:"ilp_addr"`                 // QuestDB HTTP endpoint for ILP bulk writes: host:port or http(s)://host:port; default <url host>:9000; "off" disables ILP
 }
 
 type APIServerConfig struct {

@@ -10,15 +10,15 @@ One task can trade several markets. An account registers its declared instrument
 
 Hub account lifetime is independent of robots. Robot Stop/Join closes its own borrow and callbacks; Hub continues committed pending orders/protection. After restart Hub restores credential-free identities and awaits registration authentication, with local protection inactive in the meantime. See [Shared accounts](../guide/execution.md) for operation and failure boundaries.
 
-## CryptoTrader
+## LiveShell
 
-`NewCryptoTrader(deps *biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `CryptoTraderStartupFunc` (`func(context.Context, *CryptoTrader) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(args, startup)`.
+`NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `ShellStartupFunc` (`func(context.Context, *LiveShell) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(args, startup)`.
 
 | API | Purpose |
 | --- | --- |
-| `(*CryptoTrader).StartWebAPI() *errs.Error` | Start the Dashboard API; does nothing when `api_server` is disabled |
-| `(*CryptoTrader).PublishSeries(msg *data.SeriesMsg)` | Push one live row to Dashboard subscribers |
-| `(*CryptoTrader).SetDashboardLifecycle(account, journal, owner)` | Bind the read-only account timeline before `StartWebAPI` |
+| `(*LiveShell).StartWebAPI(start WebAPIStarter) *errs.Error` | Start the Dashboard API through the entry-supplied `WebAPIStarter` (`live` does not import `web`); does nothing when `api_server` is disabled |
+| `(*LiveShell).PublishSeries(msg *data.SeriesMsg)` | Push one live row to Dashboard subscribers |
+| `(*LiveShell).SetDashboardLifecycle(account, journal, owner)` | Bind the read-only account timeline before `StartWebAPI` |
 | `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | Register the maintenance jobs and start the task's scheduler |
 | `VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
 | `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |

@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/op"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -77,65 +78,6 @@ func optimizeTaskView(task *ormu.Task) OptimizeTask {
 }
 
 func (s *DevServer) regOptimizeAPI(api fiber.Router) {
-	api.Get("/bt_optimize_draft", s.getBacktestOptimizeDraft)
-	api.Get("/opt_options", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"data": fiber.Map{"samplers": optimizeSamplers, "pickers": slices.Sorted(maps.Keys(opt.MapCalcOptBest))}})
-	})
-	api.Post("/run_optimize", func(c *fiber.Ctx) error {
-		var req struct {
-			OptimizeRequest
-			SourceTaskID int64 `json:"source_task_id"`
-		}
-		if err := c.BodyParser(&req); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid optimization request")
-		}
-		if key := c.Get("Idempotency-Key"); key != "" {
-			req.IdempotencyKey = key
-		}
-		if req.SourceTaskID != 0 {
-			if err := s.restoreOptimizeDraft(c.UserContext(), req.SourceTaskID, &req.OptimizeRequest); err != nil {
-				return err
-			}
-		}
-		id, err := s.SubmitOptimize(c.UserContext(), req.OptimizeRequest)
-		if err != nil {
-			if req.SourceTaskID != 0 {
-				var failure *fiber.Error
-				if errors.As(err, &failure) && failure.Code < 500 {
-					return fiber.NewError(failure.Code, "optimization draft failed validation")
-				}
-				return fiber.NewError(fiber.StatusInternalServerError, "could not submit optimization draft")
-			}
-			return err
-		}
-		return c.JSON(fiber.Map{"data": fiber.Map{"task_id": id}})
-	})
-	api.Get("/opt_tasks", s.listOptimizeTasks)
-	api.Get("/opt_trials", func(c *fiber.Ctx) error {
-		id, err := optimizeID(c.Query("id"))
-		if err != nil {
-			return err
-		}
-		results, err := s.GetOptimizeTrials(c.UserContext(), id)
-		if err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{"data": results})
-	})
-	api.Get("/opt_trial_detail", s.getOptimizeDetail)
-	api.Get("/opt_trial_draft", devSameOrigin, s.getOptimizeTrialDraft)
-	api.Post("/cancel_optimize", devSameOrigin, devCancellationRequest, func(c *fiber.Ctx) error {
-		var req struct {
-			ID int64 `json:"id"`
-		}
-		if err := c.BodyParser(&req); err != nil || req.ID <= 0 {
-			return fiber.NewError(fiber.StatusBadRequest, "positive task id is required")
-		}
-		if _, err := s.cancelResearchTask(c.UserContext(), req.ID, optimizeMode); err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{"data": fiber.Map{"task_id": req.ID}})
-	})
 	if s.Data != nil && s.Data.Storage != nil {
 		s.startOptimizeScheduler()
 	}
@@ -373,21 +315,25 @@ func (s *DevServer) enqueueOptimize(ctx context.Context, cfg *config.Config, tas
 	return task.ID, nil
 }
 
-func (s *DevServer) listOptimizeTasks(c *fiber.Ctx) error {
-	qu, conn, err := s.Conn()
+func (s *DevServer) listOptimizeTasks(ctx context.Context, in optListIn) (op.Page[OptimizeTask], error) {
+	maxID, err := op.ParseIntCursor(in.Cursor)
 	if err != nil {
-		return err
+		return op.Page[OptimizeTask]{}, err
+	}
+	qu, conn, connErr := s.Conn()
+	if connErr != nil {
+		return op.Page[OptimizeTask]{}, connErr
 	}
 	defer conn.Close()
-	tasks, err := qu.FindTasks(c.UserContext(), ormu.FindTasksParams{Mode: optimizeMode, Limit: 100})
-	if err != nil {
-		return err
+	tasks, findErr := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: optimizeMode, MaxID: maxID, Limit: int64(in.Limit) + 1})
+	if findErr != nil {
+		return op.Page[OptimizeTask]{}, findErr
 	}
 	result := make([]OptimizeTask, 0, len(tasks))
 	for _, task := range tasks {
 		result = append(result, optimizeTaskView(task))
 	}
-	return c.JSON(fiber.Map{"data": result})
+	return op.NewPage(result, in.Limit, func(last OptimizeTask) string { return op.IntCursor(last.ID) }), nil
 }
 
 func (s *DevServer) getOptimizeTask(ctx context.Context, id int64) (*ormu.Task, error) {
@@ -518,18 +464,6 @@ func readOptimizeRows[T any](root *os.Root, name string, rows *[]T) error {
 		*rows = append(*rows, row)
 	}
 	return scanner.Err()
-}
-
-func (s *DevServer) getOptimizeDetail(c *fiber.Ctx) error {
-	id, err := optimizeID(c.Query("id"))
-	if err != nil {
-		return err
-	}
-	out, err := s.getOptimizeDetailCore(c.UserContext(), id, c.Query("trial"))
-	if err != nil {
-		return err
-	}
-	return c.JSON(out)
 }
 
 func (s *DevServer) getOptimizeDetailCore(ctx context.Context, id int64, trial string) (fiber.Map, error) {
