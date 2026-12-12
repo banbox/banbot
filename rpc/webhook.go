@@ -27,6 +27,7 @@ type WebHook struct {
 	name       string
 	wg         sync.WaitGroup
 	stateMu    sync.RWMutex
+	joinMu     sync.Mutex // serializes Join: msgArr is only touched by the consumer and the final discard
 	owner      *rpcOwner
 	msgArr     []map[string]string // 待发送列表
 	retryNum   int                 // msgArr中已经尝试发送、无需再次计数的消息数
@@ -326,6 +327,9 @@ func (h *WebHook) Join() {
 		return
 	}
 	h.Stop()
+	// Close(ctx) may run Join from several goroutines (a cancelled Close followed by a waiting one).
+	h.joinMu.Lock()
+	defer h.joinMu.Unlock()
 	owner := h.lifecycleOwner()
 	owner.join()
 	h.discardPending()
