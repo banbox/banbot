@@ -74,7 +74,10 @@ func TestCloseRequiresExecutionOwner(t *testing.T) {
 		for _, raw := range []bool{false, true} {
 			exchange := &closeToolExchange{}
 			deps := closeToolDeps(exchange)
-			deps.Core.EnvReal = envReal
+			if envReal {
+				deps.Core.SetMode(core.ModeLive)
+				deps.Core.SetEnv(core.EnvProd)
+			}
 			_, err := CloseOrdersWithRuntimeDeps(deps, TradeCloseRequest{Accounts: []string{"a"}, Exchange: raw, Confirmed: true})
 			if err == nil || !strings.Contains(err.Error(), "execution account") {
 				t.Fatalf("close without an execution owner = %v, want refusal", err)

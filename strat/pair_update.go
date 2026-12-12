@@ -200,7 +200,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 			allowedSet[p.ID] = true
 		}
 	}
-	if admissionState != nil && admissionState.BackTestMode {
+	if admissionState != nil && admissionState.IsBacktest() {
 		for _, exs := range adds {
 			if err := checkBacktestTradingMarket(admissionState, hooks.SymbolState, exs); err != nil {
 				return nil, err

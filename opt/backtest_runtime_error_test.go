@@ -109,7 +109,7 @@ func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}, true, nil, nil, nil)
@@ -228,7 +228,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	// one linear market: the spot instrument of the same venue is outside it, a reference instrument
 	symbols := orm.NewCatalogForVenue("test")
 	spot := &orm.Instrument{ID: 71, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}

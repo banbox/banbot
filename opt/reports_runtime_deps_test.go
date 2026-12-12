@@ -73,7 +73,7 @@ func replayReportDepsForTest(cfg *config.Config) *ReportDeps {
 	}
 	storage := orm.NewStorage(nil, false, "report-replay-test")
 	return NewReportDeps(completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Config: config.NewSnapshot(cfg), Storage: storage, Symbols: orm.NewCatalogWithStorage(storage, nil, "test")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(cfg), Storage: storage, Symbols: orm.NewCatalogWithStorage(storage, nil, "test")},
 	}))
 }
 

@@ -32,7 +32,7 @@ func TestBackTestRuntimeClockIsOwnedByTheRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock},

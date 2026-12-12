@@ -149,7 +149,7 @@ func (f *ScriptFilter) run(deps *RuntimeDeps, pairs []string, timeMS int64) ([]s
 		Seed:      timeMS, // deterministic Math.random per timeMS
 		Providers: host.Providers(deps, timeMS),
 		Granted:   []script.Capability{script.CapDataRead},
-		Backtest:  deps != nil && deps.Core != nil && deps.Core.BackTestMode,
+		Backtest:  deps != nil && deps.Core != nil && deps.Core.IsBacktest(),
 	}, false)
 	if err != nil {
 		return nil, err

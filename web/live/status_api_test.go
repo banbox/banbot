@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"os"
@@ -73,7 +74,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			ctx := context.Background()
 			deps := testHandlerDeps(t)
 			deps.DefaultAccount = "acc"
-			deps.Core.RunEnv = tc.env
+			deps.Core.SetEnv(core.ParseEnv(tc.env))
 			deps.Core.SetBotRunning(true)
 			now := time.Now().UnixMilli()
 			deps.Clock.SetTimeMS(now)

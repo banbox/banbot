@@ -18,7 +18,7 @@ func lossStopDeps(t *testing.T, backtest bool, cfg *config.Config) *RuntimeDeps 
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode = backtest
+	state.SetMode(core.ModeBy(backtest, false))
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	return &RuntimeDeps{

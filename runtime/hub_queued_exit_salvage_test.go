@@ -71,7 +71,7 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	obsCore, logs := observer.New(zap.WarnLevel)
 	f.manager.CleanUp()
 	deps := f.rt.BizDeps()
-	f.rt.Core.Logger = zap.New(obsCore)
+	f.rt.Core.SetLogger(zap.New(obsCore))
 	port := &salvagePort{HubPort: f.client}
 	bridge := *f.bridge
 	bridge.Client = port

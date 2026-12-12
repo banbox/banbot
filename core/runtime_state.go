@@ -23,43 +23,37 @@ type admissionSnapshot struct {
 // such as Cache are not owned by State. It is intentionally a concrete type so
 // hot paths can use direct field access.
 type State struct {
-	// Logger is bound before execution and never installed globally.
-	Logger       *zap.Logger
-	LogFile      string
-	RunMode      string
-	RunEnv       string
-	StartAt      int64
-	EnvReal      bool
-	LiveMode     bool
-	BackTestMode bool
+	// logger is bound before execution and never installed globally.
+	logger  *zap.Logger
+	logFile string
+	// mode, env and the fields below are fixed at construction (see Option) and read without a lock.
+	mode          Mode
+	env           EnvKind
+	startAt       int64
+	numTaCache    int
+	concurNum     int
+	parallelOnBar bool
+	netDisable    bool
 
 	tFSecs map[string]int
-	// Markets are the configured markets of the runtime, in label order; set once at construction.
-	Markets      []MarketRef
-	CheckWallets bool
+	// markets are the configured markets of the runtime, in label order; set at construction.
+	markets      []MarketRef
+	checkWallets bool
 	stgPairTfs   map[string]map[int32]string
-	// Pairs lists the sids of the admitted instruments; one symbol traded in two markets is two sids.
-	Pairs         []int32
+	// pairs lists the sids of the admitted instruments; one symbol traded in two markets is two sids.
+	pairs         []int32
 	banPairsUntil map[int32]int64
 	noEnterUntil  map[string]int64
 	tfPairHits    map[string]map[int32]int
 	jobPerfs      map[string]*JobPerf
 	stratPerfSta  map[string]*PerfSta
 	odBooks       map[int32]*banexg.OrderBook
-	NumTaCache    int
 	orderMatchTfs map[string]bool
-
-	CPUProfile    bool
-	MemProfile    bool
-	NetDisable    bool
-	ParallelOnBar bool
-	ConcurNum     int
-	SysLang       string
 
 	tfPairHitsLock deadlock.RWMutex
 	lockOdMatch    sync.RWMutex
-	StopAll        func()
-	BotRunning     bool
+	stopAll        func()
+	botRunning     bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -121,16 +115,45 @@ func (s *State) InSimOrderMatch() bool {
 	return s != nil && s.simOrderMatch.Load()
 }
 
+// Option configures a State at construction. Mode, environment and the hot-read
+// settings are fixed afterwards, so readers need no lock.
+type Option func(*State)
+
+// WithMode sets the run mode.
+func WithMode(mode Mode) Option { return func(s *State) { s.mode = mode } }
+
+// WithEnv sets the run environment.
+func WithEnv(env EnvKind) Option { return func(s *State) { s.env = env } }
+
+// WithStartAt sets the run start time in milliseconds.
+func WithStartAt(startAt int64) Option { return func(s *State) { s.startAt = startAt } }
+
+// WithMarkets sets the configured market identities, in label order.
+func WithMarkets(markets []MarketRef) Option { return func(s *State) { s.markets = markets } }
+
+// WithLogger binds the runtime logger.
+func WithLogger(logger *zap.Logger) Option { return func(s *State) { s.logger = logger } }
+
+// WithNetDisable forbids network downloads for this runtime.
+func WithNetDisable(disable bool) Option { return func(s *State) { s.netDisable = disable } }
+
+// WithParallelOnBar lets the per-bar account callbacks of a backtest run in parallel.
+func WithParallelOnBar(parallel bool) Option { return func(s *State) { s.parallelOnBar = parallel } }
+
+// WithNumTaCache sets the indicator cache length (bars) of strategy environments.
+func WithNumTaCache(num int) Option { return func(s *State) { s.numTaCache = num } }
+
+// WithConcurNum sets the concurrency of data downloads and bulk reads.
+func WithConcurNum(num int) Option { return func(s *State) { s.concurNum = num } }
+
 // NewState creates a self-contained core state and derives a private
 // cancellation context from parent.
-func NewState(parent context.Context) (*State, *errs.Error) {
+func NewState(parent context.Context, opts ...Option) (*State, *errs.Error) {
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
 	state := &State{
-		RunMode:       RunModeOther,
-		RunEnv:        RunEnvDryRun,
 		tFSecs:        make(map[string]int),
 		stgPairTfs:    make(map[string]map[int32]string),
 		banPairsUntil: make(map[int32]int64),
@@ -140,13 +163,155 @@ func NewState(parent context.Context) (*State, *errs.Error) {
 		stratPerfSta:  make(map[string]*PerfSta),
 		odBooks:       make(map[int32]*banexg.OrderBook),
 		orderMatchTfs: make(map[string]bool),
-		NumTaCache:    1500,
-		ConcurNum:     2,
+		numTaCache:    1500,
+		concurNum:     2,
 		ctx:           ctx,
 		cancel:        cancel,
-		BotRunning:    true,
+		botRunning:    true,
+	}
+	for _, opt := range opts {
+		opt(state)
 	}
 	return state, nil
+}
+
+// NewStateWith creates a State with a background context, for derived and
+// test states that have no parent runtime. Zero-value Options leave the
+// defaults of NewState.
+func NewStateWith(opts ...Option) *State {
+	state, _ := NewState(context.Background(), opts...)
+	return state
+}
+
+// SetMode and SetEnv change the run mode and environment of a State. They exist for composition-time
+// adjustment and for tests; readers do not lock, so they must not race with a running Runtime.
+func (s *State) SetMode(mode Mode) {
+	if s != nil {
+		s.mode = mode
+	}
+}
+
+// SetEnv changes the run environment (see SetMode).
+func (s *State) SetEnv(env EnvKind) {
+	if s != nil {
+		s.env = env
+	}
+}
+
+// SetNetDisable changes the network switch (composition time and tests; see SetMode).
+func (s *State) SetNetDisable(disable bool) {
+	if s != nil {
+		s.netDisable = disable
+	}
+}
+
+// Mode is the run mode.
+func (s *State) Mode() Mode {
+	if s == nil {
+		return ModeOther
+	}
+	return s.mode
+}
+
+// EnvKind is the run environment.
+func (s *State) EnvKind() EnvKind {
+	if s == nil {
+		return EnvDryRun
+	}
+	return s.env
+}
+
+// IsLive reports a live run (real or dry_run account).
+func (s *State) IsLive() bool { return s != nil && s.mode == ModeLive }
+
+// IsBacktest reports a backtest run.
+func (s *State) IsBacktest() bool { return s != nil && s.mode == ModeBacktest }
+
+// IsReal reports a live run on a real account (environment other than dry_run).
+func (s *State) IsReal() bool { return s != nil && s.mode == ModeLive && s.env != EnvDryRun }
+
+// StartAt is the run start time in milliseconds.
+func (s *State) StartAt() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.startAt
+}
+
+// NetDisabled reports that network downloads are forbidden.
+func (s *State) NetDisabled() bool { return s != nil && s.netDisable }
+
+// ParallelOnBar reports that per-bar account callbacks may run in parallel.
+func (s *State) ParallelOnBar() bool { return s != nil && s.parallelOnBar }
+
+// NumTaCache is the indicator cache length (bars) of strategy environments.
+func (s *State) NumTaCache() int {
+	if s == nil {
+		return 0
+	}
+	return s.numTaCache
+}
+
+// ConcurNum is the concurrency of data downloads and bulk reads.
+func (s *State) ConcurNum() int {
+	if s == nil {
+		return 0
+	}
+	return s.concurNum
+}
+
+// Markets are the configured market identities, in label order.
+func (s *State) Markets() []MarketRef {
+	if s == nil {
+		return nil
+	}
+	return s.markets
+}
+
+// SetMarkets replaces the market identities. It is a composition-time step (a runtime that fences its venue
+// sessions republishes them before anything reads), not for concurrent use.
+func (s *State) SetMarkets(markets []MarketRef) {
+	if s != nil {
+		s.markets = markets
+	}
+}
+
+// LogFile is the path of the runtime log file ("" when logging to the console only).
+func (s *State) LogFile() string {
+	if s == nil {
+		return ""
+	}
+	return s.logFile
+}
+
+// SetLogFile records the runtime log file path (composition time).
+func (s *State) SetLogFile(path string) {
+	if s != nil {
+		s.logFile = path
+	}
+}
+
+// SetLogger binds the runtime logger (composition time).
+func (s *State) SetLogger(logger *zap.Logger) {
+	if s != nil {
+		s.logger = logger
+	}
+}
+
+// SetStopAll registers the callback that Stop runs to end the whole run (a backtest ending itself, a live
+// run shutting the process down).
+func (s *State) SetStopAll(stop func()) {
+	if s != nil {
+		s.stopAll = stop
+	}
+}
+
+// StopAllFunc returns the callback registered by SetStopAll (nil when none).
+func (s *State) StopAllFunc() func() {
+	if s == nil {
+		return nil
+	}
+	return s.stopAll
 }
 
 // EnsureRuntimeMaps initializes the mutable map fields used by strategy and
@@ -203,7 +368,7 @@ func (s *State) IsBotRunning() bool {
 		return false
 	}
 	s.flagsMu.RLock()
-	running := s.BotRunning
+	running := s.botRunning
 	s.flagsMu.RUnlock()
 	return running
 }
@@ -214,7 +379,7 @@ func (s *State) SetBotRunning(running bool) {
 		return
 	}
 	s.flagsMu.Lock()
-	s.BotRunning = running
+	s.botRunning = running
 	s.flagsMu.Unlock()
 }
 
@@ -224,7 +389,7 @@ func (s *State) ShouldCheckWallets() bool {
 		return false
 	}
 	s.flagsMu.RLock()
-	check := s.CheckWallets
+	check := s.checkWallets
 	s.flagsMu.RUnlock()
 	return check
 }
@@ -235,15 +400,7 @@ func (s *State) SetCheckWallets(check bool) {
 		return
 	}
 	s.flagsMu.Lock()
-	s.CheckWallets = check
-	s.flagsMu.Unlock()
-}
-
-func (s *State) SetRunMode(mode string) {
-	s.flagsMu.Lock()
-	s.RunMode = mode
-	s.LiveMode = mode == RunModeLive
-	s.BackTestMode = mode == RunModeBackTest
+	s.checkWallets = check
 	s.flagsMu.Unlock()
 }
 
@@ -261,17 +418,6 @@ func (s *State) OnExit(call func()) {
 	}
 	s.exitCalls = append(s.exitCalls, call)
 	s.exitLock.Unlock()
-}
-
-func (s *State) SetRunEnv(env string) {
-	s.flagsMu.Lock()
-	s.RunEnv = env
-	if s.LiveMode {
-		s.EnvReal = env != RunEnvDryRun
-	} else {
-		s.EnvReal = false
-	}
-	s.flagsMu.Unlock()
 }
 
 // PairEnabled reports whether a symbol belongs to this Runtime's active pair
@@ -307,7 +453,7 @@ func (s *State) SetPairs(pairs, additionalAllowed []int32) {
 		enabled[pair] = true
 	}
 	s.admissionMu.Lock()
-	s.Pairs = slices.Clone(pairs)
+	s.pairs = slices.Clone(pairs)
 	s.publishAdmissionLocked(enabled)
 	s.flagsMu.Lock()
 	for pair := range s.banPairsUntil {
@@ -332,8 +478,8 @@ func (s *State) SetAdmissionPair(sid int32, enabled bool) {
 		next = make(map[int32]bool)
 	}
 	next[sid] = enabled
-	if enabled && !slices.Contains(s.Pairs, sid) {
-		s.Pairs = append(s.Pairs, sid)
+	if enabled && !slices.Contains(s.pairs, sid) {
+		s.pairs = append(s.pairs, sid)
 	}
 	s.publishAdmissionLocked(next)
 	s.admissionMu.Unlock()
@@ -354,7 +500,7 @@ func (s *State) SetAdmissionSnapshot(active map[int32]bool) {
 	// Pairs is a public compatibility field. Include entries written there
 	// before the first typed admission update instead of silently dropping
 	// them when the initial snapshot was already published.
-	for _, pair := range s.Pairs {
+	for _, pair := range s.pairs {
 		if _, ok := next[pair]; !ok {
 			next[pair] = active[pair]
 		}
@@ -369,8 +515,8 @@ func (s *State) SetAdmissionSnapshot(active map[int32]bool) {
 		if _, ok := next[pair]; !ok {
 			next[pair] = enabled
 		}
-		if enabled && !slices.Contains(s.Pairs, pair) {
-			s.Pairs = append(s.Pairs, pair)
+		if enabled && !slices.Contains(s.pairs, pair) {
+			s.pairs = append(s.pairs, pair)
 		}
 	}
 	s.publishAdmissionLocked(next)
@@ -383,7 +529,7 @@ func (s *State) AdmissionPairs() []int32 {
 		return nil
 	}
 	s.admissionMu.RLock()
-	pairs := slices.Clone(s.Pairs)
+	pairs := slices.Clone(s.pairs)
 	s.admissionMu.RUnlock()
 	return pairs
 }
@@ -780,8 +926,8 @@ func (s *State) admissionSnapshotLocked() *admissionSnapshot {
 }
 
 func (s *State) initAdmissionSnapshotLocked() *admissionSnapshot {
-	enabled := make(map[int32]bool, len(s.Pairs))
-	for _, sid := range s.Pairs {
+	enabled := make(map[int32]bool, len(s.pairs))
+	for _, sid := range s.pairs {
 		enabled[sid] = true
 	}
 	snapshot := &admissionSnapshot{enabled: enabled}
@@ -952,7 +1098,7 @@ func (s *State) Stop() {
 		calls = s.exitCalls
 		s.exitCalls = nil
 		s.exitLock.Unlock()
-		stopAll = s.StopAll
+		stopAll = s.stopAll
 		s.SetBotRunning(false)
 	})
 	if stopAll != nil {

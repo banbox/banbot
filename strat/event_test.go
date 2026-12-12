@@ -41,7 +41,11 @@ func feedEvents(t *testing.T, live bool) []string {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.LiveMode, coreState.BackTestMode = live, !live
+	if live {
+		coreState.SetMode(core.ModeLive)
+	} else {
+		coreState.SetMode(core.ModeBacktest)
+	}
 	job := &StratJob{rt: &jobRuntime{core: coreState}, Strat: st, Ins: stock, TimeFrame: "30m", Env: &ta.BarEnv{}}
 
 	bar := func(start, end, status string, warm bool) {

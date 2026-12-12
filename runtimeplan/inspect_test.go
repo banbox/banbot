@@ -472,7 +472,7 @@ func TestInspectionBarEnvMatchesRuntimeSIDAndReuse(t *testing.T) {
 		t.Fatalf("symbol/timeframe environment was not reused: first=%p second=%p count=%d", first, second, len(envs))
 	}
 	value, ok := first.Data.Load("sid")
-	if !ok || value != int64(symbol.ID) || first.MaxCache != runtimeCore.NumTaCache {
+	if !ok || value != int64(symbol.ID) || first.MaxCache != runtimeCore.NumTaCache() {
 		t.Fatalf("runtime environment metadata mismatch: sid=%v ok=%v max_cache=%d", value, ok, first.MaxCache)
 	}
 }

@@ -699,9 +699,9 @@ func (b *BackTest) Init() *errs.Error {
 		}
 	}
 	if startAt == 0 {
-		startAt = deps.Core.StartAt
+		startAt = deps.Core.StartAt()
 	}
-	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.RunMode, startAt, endAt, !b.isOpt)
+	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.Mode().String(), startAt, endAt, !b.isOpt)
 	if err != nil {
 		return err
 	}
@@ -1285,7 +1285,7 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, dep
 	cfg := runtimeConfigForDeps(deps)
 	runRange := runtimeTimeRangeForDeps(deps)
 	curTime := deps.Clock.TimeMS()
-	envReal := deps.Core.EnvReal
+	envReal := deps.Core.IsReal()
 	if isFirst {
 		if cfg != nil && cfg.PairMgr != nil && cfg.PairMgr.Cron != "" {
 			schedule, err_ := runtimeCronSchedule(cfg.PairMgr.Cron)
@@ -1447,18 +1447,14 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
 ) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
-	state, err := core.NewState(parent.Core.Context())
+	state, err := core.NewState(parent.Core.Context(),
+		core.WithLogger(parent.Core.Log()), core.WithMode(core.ModeBacktest), core.WithEnv(parent.Core.EnvKind()),
+		core.WithStartAt(group.StartMS), core.WithMarkets(parent.Markets.Refs()), core.WithNetDisable(parent.Core.NetDisabled()),
+		core.WithParallelOnBar(parent.Core.ParallelOnBar()), core.WithNumTaCache(parent.Core.NumTaCache()),
+		core.WithConcurNum(parent.Core.ConcurNum()))
 	if err != nil {
 		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
 	}
-	state.Logger = parent.Core.Log()
-	state.SetRunMode(core.RunModeBackTest)
-	state.SetRunEnv(parent.Core.RunEnv)
-	state.StartAt = group.StartMS
-	state.Markets = parent.Markets.Refs()
-	state.NetDisable = parent.Core.NetDisable
-	state.ParallelOnBar = parent.Core.ParallelOnBar
-	state.NumTaCache, state.ConcurNum = parent.Core.NumTaCache, parent.Core.ConcurNum
 	state.SetPairs(parent.Core.AdmissionPairs(), nil)
 	clock := btime.NewClockState(true, parent.Config.Location())
 	clock.SetTimeMS(group.StartMS)

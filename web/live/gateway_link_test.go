@@ -39,7 +39,8 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 		MaxCalls: 20, MaxInFlight: 8,
 	}}
 	deps := testHandlerDeps(t)
-	deps.Core.RunMode, deps.Core.RunEnv, deps.Core.EnvReal = core.RunModeLive, core.RunEnvDryRun, false
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvDryRun)
 	deps.Market = com.NewMarketState()
 	deps.DefaultAccount = "acc"
 	roles := map[string]string{"acc": "guest"}

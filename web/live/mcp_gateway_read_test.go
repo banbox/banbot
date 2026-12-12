@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/core"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -154,7 +155,9 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 
 func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.DefaultAccount, deps.Core.EnvReal = "acc", true
+	deps.DefaultAccount = "acc"
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvProd)
 	bindTestMarket(deps, &apiExchangeStub{}, "acc") // FetchBalance would fail via the embedded nil exchange.
 	deps.Trading.Wallet("acc").Items["USDT"] = &biz.ItemWallet{Coin: "USDT", Available: 17}
 	deps.Strategies = strat.NewState()

@@ -132,7 +132,7 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
 	env.deps = &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
 
 		Refs: env.refs, LoadBars: env.bars.load}
 	for _, symbol := range []string{"AAPL", "MSFT", "NVDA", "TSLA"} {
@@ -174,7 +174,7 @@ func wantSet(t *testing.T, what string, got []string, want ...string) {
 // market B produces from its universe.
 func TestSelectionStaticPairsInOneMarketDoNotDisableUniversesInOthers(t *testing.T) {
 	env := newUniEnv(t)
-	env.deps.Core.BackTestMode = false // live: the futures venue names the dominant contract
+	env.deps.Core.SetMode(core.ModeLive) // live: the futures venue names the dominant contract
 	env.cfg.Pairs = []string{"ETH/USDT:USDT"}
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Symbols: []string{"MSFT", "AAPL"}}
 	env.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: "main"}}
@@ -411,7 +411,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 // the production carries the roll metadata.
 func TestUniverseFutureMainAndChain(t *testing.T) {
 	env := newUniEnv(t)
-	env.deps.Core.BackTestMode = false
+	env.deps.Core.SetMode(core.ModeLive)
 	env.cfg.RunPolicy = []*config.RunPolicyConfig{
 		{Name: "main", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeMain}}},
 		{Name: "chain", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeChain, Depth: 2}}},
@@ -662,7 +662,7 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, PairMgr: &config.PairMgrConfig{}}
 	rates := map[string]float64{"HKD/USD": 0.125}
 	deps := &RuntimeDeps{
-		Env:      &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
 		LoadBars: bars.load,
 		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)

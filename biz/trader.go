@@ -101,7 +101,7 @@ func (d *RuntimeDeps) StrictBacktest() bool {
 		return false
 	}
 	cfg := d.ConfigView()
-	return d.Core != nil && d.Core.BackTestMode && cfg != nil && cfg.BTStrict
+	return d.Core != nil && d.Core.IsBacktest() && cfg != nil && cfg.BTStrict
 }
 
 // OrderedBacktest reports whether this runtime is a backtest, in which every fill-relevant iteration uses a stable
@@ -110,7 +110,7 @@ func (d *RuntimeDeps) OrderedBacktest() bool {
 	if d == nil {
 		return false
 	}
-	return d.Core != nil && d.Core.BackTestMode
+	return d.Core != nil && d.Core.IsBacktest()
 }
 
 // StrictHistoricalReplay reports the legacy order-metric compatibility mode
@@ -389,14 +389,14 @@ func (t *Trader) SetTimeMS(timeMS int64) {
 
 func (t *Trader) liveMode() bool {
 	if state := t.coreState(); state != nil {
-		return state.LiveMode
+		return state.IsLive()
 	}
 	return false
 }
 
 func (t *Trader) parallelOnBar() bool {
 	if state := t.coreState(); state != nil {
-		return state.ParallelOnBar
+		return state.ParallelOnBar()
 	}
 	return false
 }
@@ -458,7 +458,7 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.Instrument, 
 		// The market part: an instrument outside every market is only a back-test kline reference.
 		// (scope, symbol) is unique in the catalog, so such a reference cannot shadow a market's symbol.
 		if exs.Scope != "" && deps.outsideMarkets(exs) {
-			if !state.BackTestMode ||
+			if !state.IsBacktest() ||
 				orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
 				return nil, invalidRuntimeSeriesSymbol(evt)
 			}
@@ -1019,7 +1019,7 @@ func (t *Trader) feedClosedSeriesSerial(runs *accountRunSet, evt *orm.DataSeries
 
 func (t *Trader) backtestMode() bool {
 	if state := t.coreState(); state != nil {
-		return state.BackTestMode
+		return state.IsBacktest()
 	}
 	return false
 }

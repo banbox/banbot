@@ -24,7 +24,7 @@ func TestStateExitCallbacksAreScopedAndIdempotent(t *testing.T) {
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("exit callbacks = %d, want 2", got)
 	}
-	if state.BotRunning {
+	if state.IsBotRunning() {
 		t.Fatal("state remains running after Stop")
 	}
 }
@@ -60,11 +60,11 @@ func TestStateCallbacksCanReenterStopAndClose(t *testing.T) {
 
 	var stopAllCalls atomic.Int32
 	var exitCalls atomic.Int32
-	state.StopAll = func() {
+	state.SetStopAll(func() {
 		stopAllCalls.Add(1)
 		state.Stop()
 		state.Close()
-	}
+	})
 	state.OnExit(func() {
 		exitCalls.Add(1)
 		state.Stop()
@@ -325,30 +325,49 @@ func TestStateSerializesSimulationMatchPasses(t *testing.T) {
 	}
 }
 
-func TestStateSetRunModeAndEnvConcurrent(t *testing.T) {
-	state, err := NewState(nil)
-	if err != nil {
-		t.Fatal(err)
+func TestStateModeAndEnvFlagsAreDerived(t *testing.T) {
+	cases := []struct {
+		name                 string
+		mode                 Mode
+		env                  EnvKind
+		live, backtest, real bool
+	}{
+		{"default", ModeOther, EnvDryRun, false, false, false},
+		{"live dry_run", ModeLive, EnvDryRun, true, false, false},
+		{"live test", ModeLive, EnvTest, true, false, true},
+		{"live prod", ModeLive, EnvProd, true, false, true},
+		{"backtest prod", ModeBacktest, EnvProd, false, true, false},
+		{"data prod", ModeData, EnvProd, false, false, false},
 	}
-	t.Cleanup(state.Close)
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 200; j++ {
-				state.SetRunMode(RunModeLive)
-				state.SetRunEnv(RunEnvProd)
-			}
-		}()
+	for _, c := range cases {
+		state := NewStateWith(WithMode(c.mode), WithEnv(c.env))
+		t.Cleanup(state.Close)
+		if state.IsLive() != c.live || state.IsBacktest() != c.backtest || state.IsReal() != c.real {
+			t.Errorf("%s: live=%v backtest=%v real=%v, want %v/%v/%v", c.name,
+				state.IsLive(), state.IsBacktest(), state.IsReal(), c.live, c.backtest, c.real)
+		}
+		if state.Mode() != c.mode || state.EnvKind() != c.env {
+			t.Errorf("%s: mode/env = %v/%v", c.name, state.Mode(), state.EnvKind())
+		}
 	}
-	wg.Wait()
-	if !state.LiveMode || state.BackTestMode || !state.EnvReal {
-		t.Fatalf("unexpected flags live=%v bt=%v real=%v", state.LiveMode, state.BackTestMode, state.EnvReal)
+	var nilState *State
+	if nilState.IsLive() || nilState.IsBacktest() || nilState.IsReal() || nilState.Mode() != ModeOther {
+		t.Fatal("a nil State must report the neutral mode")
 	}
-	state.SetRunMode(RunModeBackTest)
-	state.SetRunEnv(RunEnvProd)
-	if state.EnvReal {
-		t.Fatal("EnvReal must be false outside live mode")
+}
+
+func TestModeAndEnvRoundTripWireNames(t *testing.T) {
+	for _, name := range []string{RunModeLive, RunModeBackTest, RunModeData, RunModeOther} {
+		if got := ParseMode(name).String(); got != name {
+			t.Errorf("mode %q round-trips to %q", name, got)
+		}
+	}
+	for _, name := range []string{RunEnvProd, RunEnvTest, RunEnvDryRun} {
+		if got := ParseEnv(name).String(); got != name {
+			t.Errorf("env %q round-trips to %q", name, got)
+		}
+	}
+	if ParseMode("") != ModeOther || ParseEnv("") != EnvDryRun || ParseMode("x") != ModeOther {
+		t.Fatal("unknown names must map to the neutral values")
 	}
 }

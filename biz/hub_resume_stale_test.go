@@ -30,7 +30,7 @@ func resumeMgr(t *testing.T, port execution.HubPort) (*HubOrderMgr, *observer.Ob
 	m := reviewMgr(t)
 	m.config.Client = port
 	obsCore, logs := observer.New(zapcore.DebugLevel)
-	m.deps.Core = &core.State{Logger: zap.New(obsCore)}
+	m.deps.Core = core.NewStateWith(core.WithLogger(zap.New(obsCore)))
 	return m, logs
 }
 

@@ -163,7 +163,7 @@ func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 			if job == nil {
 				return
 			}
-			if deps.Core != nil && deps.Core.LiveMode && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
+			if deps.Core != nil && deps.Core.IsLive() && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
 				// latest price from the data venue of the job's market
 				if exchange := deps.MarketFor(job.Ins).DataExchange(); exchange == nil {
 					log.Warn("refresh latest price fail: no market serves the pair", zap.String("pair", job.Ins.Symbol))

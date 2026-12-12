@@ -28,7 +28,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 	defer func() { deferOpenBuckets = old }()
 
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	state := &core.State{BackTestMode: true}
+	state := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	symbols := orm.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
 	deps := &RuntimeDeps{

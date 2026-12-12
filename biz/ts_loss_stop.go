@@ -17,7 +17,7 @@ import (
 // never applied fatal_stop. An empty fatal_stop yields an empty policy, which
 // disables the breaker.
 func timeSeriesLossStop(deps *RuntimeDeps) (policy execution.LossStopPolicy, active bool, err error) {
-	if deps.Core == nil || deps.Core.BackTestMode || deps.Config == nil || deps.Config.View() == nil {
+	if deps.Core == nil || deps.Core.IsBacktest() || deps.Config == nil || deps.Config.View() == nil {
 		return policy, false, nil
 	}
 	cfg := deps.Config.View()

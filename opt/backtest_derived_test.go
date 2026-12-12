@@ -25,7 +25,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	state.SetBotRunning(true)
 	symbols := orm.NewCatalogForVenue("test")
 	a := &orm.Instrument{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}

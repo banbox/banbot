@@ -158,7 +158,7 @@ func TestFinViewNoLookAhead(t *testing.T) {
 	ins := &orm.Instrument{ID: 101, Scope: "XT", Symbol: "AAA"}
 	store := &finFakeStore{}
 	finStory(store, ins.ID)
-	h := newFinHarness(t, &core.State{BackTestMode: true}, store, ins)
+	h := newFinHarness(t, core.NewStateWith(core.WithMode(core.ModeBacktest)), store, ins)
 	h.feed(finDate(2022, 4, 1), finDate(2022, 4, 30), true)
 	h.feed(finDate(2022, 5, 1), finDate(2023, 5, 25), false)
 
@@ -219,7 +219,7 @@ func TestFinViewTimeStepsBack(t *testing.T) {
 	ins := &orm.Instrument{ID: 102, Scope: "XT", Symbol: "AAB"}
 	store := &finFakeStore{}
 	finStory(store, ins.ID)
-	h := newFinHarness(t, &core.State{BackTestMode: true}, store, ins)
+	h := newFinHarness(t, core.NewStateWith(core.WithMode(core.ModeBacktest)), store, ins)
 	h.feed(finDate(2022, 4, 1), finDate(2023, 5, 25), false)
 	if obs := h.at(t, finDate(2023, 5, 25)); obs.revenue != 160 || obs.yoy != 80 {
 		t.Fatalf("end of the first pass: %+v", obs)
@@ -261,8 +261,8 @@ func TestFinViewBacktestAndLiveSamePath(t *testing.T) {
 		h.feed(finDate(2022, 4, 1), finDate(2023, 4, 25), false)
 		return h, h.obs
 	}
-	_, bt := run(&core.State{BackTestMode: true})
-	live, lv := run(&core.State{LiveMode: true})
+	_, bt := run(core.NewStateWith(core.WithMode(core.ModeBacktest)))
+	live, lv := run(core.NewStateWith(core.WithMode(core.ModeLive)))
 	if len(bt) == 0 || len(bt) != len(lv) {
 		t.Fatalf("bars: back-test %d live %d", len(bt), len(lv))
 	}
@@ -483,7 +483,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	finStory(store, a.ID)
 	finStory(store, b.ID)
 	state := NewState()
-	state.Core = &core.State{BackTestMode: true}
+	state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 	state.SetFinLoader(store.load)
 	var synced [][]series.FinDemand
 	var loadsAtSync []int
@@ -573,7 +573,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		t.Fatalf("a failed refresh keeps the loaded timelines")
 	}
 	// live retries on the next event instead
-	state.Core = &core.State{LiveMode: true}
+	state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 3), false))
 	store.err = nil
 	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 4), false))

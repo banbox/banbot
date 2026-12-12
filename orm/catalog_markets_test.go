@@ -658,7 +658,7 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		liveMarkets := &exg.Markets{}
 		liveMarkets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, liveFeed, liveBroker)
 		liveCatalog.BindMarkets(liveMarkets)
-		liveCore := &core.State{RunMode: core.RunModeLive, LiveMode: true}
+		liveCore := core.NewStateWith(core.WithMode(core.ModeLive), core.WithMode(core.ModeLive))
 		reports, err := liveCatalog.SyncMarkets(context.Background(), liveMarkets, MarketSyncOptions{Core: liveCore, NowMS: 1000})
 		if err != nil {
 			t.Fatal(err)
@@ -683,9 +683,9 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		// the venues now report other facts and more instruments: the stored facts stay, the instruments the
 		// master does not know are stored once (by whichever of these runs comes first)
 		for name, state := range map[string]*core.State{
-			"backtest": {RunMode: core.RunModeBackTest, BackTestMode: true},
-			"data":     {RunMode: core.RunModeData},
-			"offline":  {RunMode: core.RunModeLive, LiveMode: true, NetDisable: true},
+			"backtest": core.NewStateWith(core.WithMode(core.ModeBacktest)),
+			"data":     core.NewStateWith(core.WithMode(core.ModeData)),
+			"offline":  core.NewStateWith(core.WithMode(core.ModeLive), core.WithNetDisable(true)),
 		} {
 			t.Run(name, func(t *testing.T) {
 				feed := newMarketVenue("feed", "", stockAt("AAPL", "XNAS", 0.5, "UTC"), stockAt("TSLA", "XNAS", 0.5, "UTC"))

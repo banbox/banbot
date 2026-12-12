@@ -31,7 +31,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳） opt（回测/优化）
 因子层     factor（DAG、Session、portfolio、policy） factor/stat factor/expr factor/runner factor/backtest factor/research
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
-数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层）
+数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层） rtenv（一个 Runtime 的共享句柄 `Env`，与 orm 同层）
 市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价） quant/risk（协方差、线代、组合分配）
 基础层     core btime com utils config audit notify internal（llm 依赖 config，位于 config 之上）
 外部       banexg（交易所） banta（技术指标）
@@ -44,6 +44,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 目录 | 一句话职责 | 详细文档 |
 |------|-----------|----------|
 | `core/ config/ utils/ btime/ com/ audit/ cmd/ internal/ _testcom/ scripts/ docker/` | 常量、进程级运行标志与 `core.State`、配置分层合并与 RunSpec、市场/场所/账户/换月/品种池配置（`markets`、`venues`、`base_currency`、`markets.<label>.roll/universe`）的校验、时钟、按 sid 的价格缓存、工具库、审计、启动入口、生命周期日志、离线性能门禁、`internal/{archtest,registry,lock}`（架构护栏测试 `go test ./internal/archtest/`、泛型注册表、可切换死锁检测的锁） | [01_foundation.md](01_foundation.md) |
+| `rtenv/` | 不可变共享句柄 `Env{Core, Clock, Config 快照, Symbols, Storage, Markets}`：Runtime 构造一次，`biz`/`data`/`goods` 的 `RuntimeDeps` 与 `strat.State` 内嵌同一个 `*Env`（再加本包独有句柄），不再各自复制这六项；`Env.MarketOf(ins)` 是品种→市场的唯一入口 | [01_foundation.md](01_foundation.md) |
 | `series/` | data 与策略运行时之间的契约层：`DataSub`（= `orm.Subscription`）、`DataSubKey`/`ParseDataSubKey`、基本面 `FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader`，以及 data 反向调用策略状态的端口 `StrategyState`、`WsJobs`/`WsJob`、`DataJob`/`FundamentalsLoader`（由 `strat` 实现，经 `data.RuntimeDeps.Strategies` 注入，data 不再 import strat） | [02_data_storage.md](02_data_storage.md)、[04_strategy_runtime.md](04_strategy_runtime.md) |
 | `orm/ orm/qdbx/ orm/sql/ derive/ data/` | `DataSeries` 模型；证券主表（`Instrument` 版本、别名、内存目录 `Catalog`、市场绑定）；按品种族分表的 K 线与复权/公司行为；换月表与连续合约；基本面、分组成员、参考序列与汇率、债券/期权数据；交易日历存储；QuestDB/PG 读写与表替换（`orm/qdbx`：QuestDB 可见性等待、经校验的表替换与恢复标记、表租约）；派生序列；历史补齐、回放 feeder、实盘采集、逐笔归档、Web 与 MCP 共用的时序读取和下载 | [02_data_storage.md](02_data_storage.md) |
 | `orm/ormo/ orm/ormu/` | 订单、钱包快照、权益快照（SQLite）与 UI 任务（SQLite），与 `orm` 同目录但职责独立 | [02](02_data_storage.md)（末尾说明）、[05](05_biz_orders_live.md) |
@@ -87,8 +88,8 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 - **交易所无关**：差异全部在 banexg；banbot 里不得出现 `if exchange == "xxx"`。
 - **DataSeries 兼容**：不引入 typed OHLCV 快速路径；聚合、复权、序列化、DataHub、feeder 必须保留自定义字段及其类型/NULL 语义。
 - **QuestDB WAL 写后读**：写入后不能凭一次即时读取做回退或破坏性操作；`DROP/RENAME` 表替换前必须验证替换表快照；可见性超时要保留恢复标记。相关改动必须带超时/轮询路径或删除前验证的回归测试（详见 [02](02_data_storage.md)、[../db.md](../db.md)）。
-- **运行状态只经显式依赖传递**：组合根 `entry` 构建 `runtime.Runtime`，再投影为 `biz.RuntimeDeps`（`Runtime.BizDeps()`）/ `data.RuntimeDeps`（`DataDeps()`）/ `goods.RuntimeDeps`，各模块只有 `*WithRuntimeDeps` / `*WithState` 入口与 typed state 方法。一个 Runtime 持有一组市场（配置 `markets`，`deps.Markets *exg.Markets`），没有“当前交易所”：品种所在市场 = `deps.Symbols.MarketOf(ins)`（行情场所 `DataExchange()`、下单场所 `TradeExchange()`），账户的场所 = `deps.Markets.AccountExchange(account)`，市场身份 = `deps.Core.Markets`，品种 = `deps.Symbols`，价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略与 Job = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。依赖缺失时返回错误或中性值，不回退到进程级状态。
-- **仍为进程级的内容**：`core` 的版本常量、`Ctx/StopAll` 与退出回调（没有运行模式/环境标志，运行模式只在 `core.State`）；`config.DataDir`（进程目录）与语言消息表；`btime` 没有包级模拟时钟（`btime.UTCStamp/UTCTime` 只读真实时间，任务时间只经 `ClockState`）；`orm` 没有进程级默认存储（连接池与协调状态都属于 `orm.Storage`，无 Runtime 的维护命令也先 `OpenStorage`）；策略、数据源、品种挑选器（`RegisterPairPicker`）的静态注册表；熔断开关（`core.TripKillSwitch`）。清单见 [../runtime_context.md](../runtime_context.md)「进程级状态」。
+- **运行状态只经显式依赖传递**：组合根 `entry` 构建 `runtime.Runtime`，`Runtime` 内嵌一个不可变的 `*rtenv.Env`，并直接构造各包的依赖结构（`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`，`DataDeps()` 给 `*data.RuntimeDeps`，goods 依赖由调用方在同一个 Env 上组装）；各包的依赖结构内嵌同一个 `*Env`，全部以指针传递，不存在包间投影或值拷贝。一个 Runtime 持有一组市场（配置 `markets`，`deps.Markets *exg.Markets`），没有“当前交易所”：品种所在市场 = `deps.MarketOf(ins)`（行情场所 `DataExchange()`、下单场所 `TradeExchange()`），账户的场所 = `deps.Markets.AccountExchange(account)`，市场身份 = `deps.Core.Markets()`，品种 = `deps.Symbols`，价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略与 Job = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`，运行模式 = `deps.Core.IsLive()/IsBacktest()/IsReal()`。依赖缺失时返回错误或中性值，不回退到进程级状态。
+- **仍为进程级的内容**：`core` 的版本常量、`Ctx/StopAll` 与退出回调（没有运行模式/环境标志，运行模式只在 `core.State` 的 `Mode`/`EnvKind`）；`config.DataDir`（进程目录）与语言消息表；`btime` 没有包级模拟时钟（`btime.UTCStamp/UTCTime` 只读真实时间，任务时间只经 `ClockState`）；`orm` 没有进程级默认存储（连接池与协调状态都属于 `orm.Storage`，无 Runtime 的维护命令也先 `OpenStorage`）；策略、数据源、品种挑选器（`RegisterPairPicker`）的静态注册表；熔断开关（`core.TripKillSwitch`）。清单见 [../runtime_context.md](../runtime_context.md)「进程级状态」。
 - **规则与日历是数据**：`calendar`、`rule`、`pricing` 是只依赖标准库的纯包，没有交易所名或市场名分支；差异来自 banexg 提供的日历/规则事实（`exg.CalendarRefOf`、`exg.RuleSpec`）与内嵌 profile。
 - **sid 是品种身份**：运行期所有按品种登记的状态以 sid 为键，字符串名只出现在配置与线协议边界，经 `Catalog` 解析（同一代码在多个市场时须写 `label@symbol`）。
 - **执行层单写入者**：同一物理账户只有一个 `AccountOwner`，网络写入只能经 `OwnerExecutor`。Hub 通过 epoch 与序号校验策略写者，并以固定码回传写者顺序拒绝。

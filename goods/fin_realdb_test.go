@@ -127,7 +127,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	// ---- back-test: the store is read once and every refresh answers for its own time ----
 	refs := NewRefData()
 	deps := &RuntimeDeps{
-		Env:  &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
 		Refs: refs}
 
 	got, err := member.FilterWithRuntimeDeps(deps, all, at(29))
@@ -180,7 +180,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 
 	// without a runtime cache every refresh reads the store itself and answers the same
 	bare := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
 	}
 	got, err = bigCap.FilterWithRuntimeDeps(bare, all, at(45)-1)
 	wantPairs(t, "market cap without a cache", got, err, "B.SH", "C.SH")

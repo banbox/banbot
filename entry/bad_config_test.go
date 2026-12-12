@@ -57,7 +57,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			return err
 		}
 		defer runtimeCore.Close()
-		runtimeCore.SetRunMode(core.RunModeBackTest)
+		runtimeCore.SetMode(core.ModeBacktest)
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
 		symbols := orm.NewCatalogForVenue("binance")

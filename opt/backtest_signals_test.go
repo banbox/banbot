@@ -31,7 +31,7 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 				Accounts:        map[string]*config.AccountConfig{"default": {}},
 			})
 			deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-				Env: &rtenv.Env{Core: &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}, Config: cfg},
+				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest)), Config: cfg},
 			})
 			trader := newBacktestTraderForTest(t, deps)
 			biz.InitSimOrderMgr(deps, nil, false)

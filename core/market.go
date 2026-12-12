@@ -16,13 +16,13 @@ func (s *State) MarketRefs() []MarketRef {
 	if s == nil {
 		return nil
 	}
-	return s.Markets
+	return s.markets
 }
 
 // MarketRef returns a market by label.
 func (s *State) MarketRef(label string) (MarketRef, bool) {
 	if s != nil {
-		for _, market := range s.Markets {
+		for _, market := range s.markets {
 			if market.Label == label {
 				return market, true
 			}
@@ -36,8 +36,8 @@ func (s *State) MarketLabels() []string {
 	if s == nil {
 		return nil
 	}
-	labels := make([]string, 0, len(s.Markets))
-	for _, market := range s.Markets {
+	labels := make([]string, 0, len(s.markets))
+	for _, market := range s.markets {
 		labels = append(labels, market.Label)
 	}
 	return labels

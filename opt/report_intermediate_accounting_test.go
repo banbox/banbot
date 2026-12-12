@@ -17,7 +17,7 @@ func TestPrintBtResultSkipsFinalAccountingInvariantForIntermediateReports(t *tes
 	logCore, logs := observer.New(zap.ErrorLevel)
 	deps := &ReportDeps{
 		Config:         config.NewSnapshot(&config.Config{}),
-		Core:           &core.State{Logger: zap.New(logCore)},
+		Core:           core.NewStateWith(core.WithLogger(zap.New(logCore))),
 		Trading:        biz.NewTradingState(),
 		DefaultAccount: "default",
 	}

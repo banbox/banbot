@@ -13,8 +13,8 @@ func (s *State) Log() *zap.Logger {
 	if s == nil {
 		return log.L()
 	}
-	if s.Logger == nil {
+	if s.logger == nil {
 		return silentLogger
 	}
-	return s.Logger
+	return s.logger
 }

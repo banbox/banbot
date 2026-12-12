@@ -749,11 +749,11 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeLive)
-	coreState.BackTestMode = false
-	coreState.EnvReal = true
+	coreState.SetMode(core.ModeLive)
+	coreState.SetMode(core.ModeLive)
+	coreState.SetEnv(core.EnvProd)
 	obsCore, logs := observer.New(zap.WarnLevel)
-	coreState.Logger = zap.New(zapcore.NewTee(obsCore, zaptest.NewLogger(t, zaptest.Level(zap.WarnLevel)).Core()))
+	coreState.SetLogger(zap.New(zapcore.NewTee(obsCore, zaptest.NewLogger(t, zaptest.Level(zap.WarnLevel)).Core())))
 	rt.logs = logs
 
 	clock := btime.NewClockState(true, nil)

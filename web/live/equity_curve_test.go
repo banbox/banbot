@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/core"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,7 +18,10 @@ import (
 func equityTestApp(t *testing.T, real bool) (*fiber.App, *biz.RuntimeDeps, int64) {
 	t.Helper()
 	deps := testHandlerDeps(t)
-	deps.Core.EnvReal = real
+	if real {
+		deps.Core.SetMode(core.ModeLive)
+		deps.Core.SetEnv(core.EnvProd)
+	}
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	if err := ormo.InitLiveTasksWithState(deps.Orders, []string{"acc"}, "bot", real); err != nil {
 		t.Fatal(err)
@@ -115,7 +119,7 @@ func TestEquityCurveJustStartedReturnsLivePointAndValidatesKind(t *testing.T) {
 
 func TestEquityCurveWithoutTaskIsUnavailable(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Core.EnvReal = true
+	deps.Core.SetEnv(core.EnvProd)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	RegisterBotAPI(app, deps)
 	code, bot := getEquity(t, app, "")

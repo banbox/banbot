@@ -47,7 +47,8 @@ func liveMCPTestApp(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHan
 func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string) (*fiber.App, *apiHandlers) {
 	t.Helper()
 	deps := testHandlerDeps(t)
-	deps.Core.RunMode, deps.Core.RunEnv, deps.Core.EnvReal = core.RunModeLive, core.RunEnvDryRun, false
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvDryRun)
 	deps.Market = com.NewMarketState()
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
 	deps.Accounts["no-manager"] = &config.AccountConfig{}
@@ -275,7 +276,7 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 		cfg.Approvals.Rules = append(cfg.Approvals.Rules, rule)
 	}
 	app, h := liveMCPTestApp(t, cfg)
-	h.deps.Core.RunMode = core.RunModeData
+	h.deps.Core.SetMode(core.ModeData)
 	h.deps.Trading.SetOrderManager("blocked", &liveMCPOrderManager{})
 	for _, tc := range []struct{ account, tool, reason string }{
 		{"blocked", "close_all_orders", "account cannot operate"},

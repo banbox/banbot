@@ -297,7 +297,7 @@ func (s *State) OpenOrdersSnapshot(account string) ([]*ormo.InOutOrder, bool) {
 	if s == nil || s.runtimeOrders == nil || s.Core == nil || account == "" {
 		return nil, false
 	}
-	if !s.Core.BackTestMode && s.runtimeOrders.GetSyncStamp(account) <= 0 {
+	if !s.Core.IsBacktest() && s.runtimeOrders.GetSyncStamp(account) <= 0 {
 		return nil, false
 	}
 	orders, lock := s.runtimeOrders.GetOpenODs(account)
@@ -377,7 +377,7 @@ func runtimeCoreFor(state *State, coreState *core.State) *core.State {
 // longer depends on `bt_strict`.
 func strictBacktestFor(state *State, coreState *core.State) bool {
 	runtimeCore := runtimeCoreFor(state, coreState)
-	return runtimeCore != nil && runtimeCore.BackTestMode
+	return runtimeCore != nil && runtimeCore.IsBacktest()
 }
 
 func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
@@ -389,7 +389,7 @@ func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
 			return nil
 		}
 		accounts := state.ConfigView().Accounts
-		if state.Core == nil || !state.Core.EnvReal {
+		if state.Core == nil || !state.Core.IsReal() {
 			account := runtimeDefaultAccountFor(state)
 			if account == "" {
 				account = "default"
@@ -415,7 +415,7 @@ func runtimeDefaultAccountFor(state *State) string {
 		return ""
 	}
 	accounts := state.ConfigView().Accounts
-	if state.Core == nil || !state.Core.EnvReal {
+	if state.Core == nil || !state.Core.IsReal() {
 		return "default"
 	}
 	names := slices.Sorted(maps.Keys(accounts))

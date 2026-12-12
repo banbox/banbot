@@ -17,7 +17,7 @@ import (
 // EnsureTimeSeriesOrderTask creates or loads the trades-database task that
 // owns archived orders of a live runtime. Without a task nothing is archived.
 func EnsureTimeSeriesOrderTask(deps *RuntimeDeps) {
-	if deps.Core == nil || !deps.Core.LiveMode || deps.Orders == nil {
+	if deps.Core == nil || !deps.Core.IsLive() || deps.Orders == nil {
 		return
 	}
 	if deps.Orders.GetTaskID(deps.DefaultAccount) >= 0 {
@@ -27,7 +27,7 @@ func EnsureTimeSeriesOrderTask(deps *RuntimeDeps) {
 	if deps.Config != nil && deps.Config.View() != nil && deps.Config.View().Name != "" {
 		name = deps.Config.View().Name
 	}
-	if err := ormo.InitLiveTasksWithState(deps.Orders, []string{deps.DefaultAccount}, name, deps.Core.EnvReal); err != nil {
+	if err := ormo.InitLiveTasksWithState(deps.Orders, []string{deps.DefaultAccount}, name, deps.Core.IsReal()); err != nil {
 		deps.Logger().Warn("order history disabled: trades database task unavailable", zap.String("account", deps.DefaultAccount), zap.Error(err))
 	}
 }

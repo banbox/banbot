@@ -109,11 +109,11 @@ func runtimeStakeAmount(cfg *config.Config, accounts map[string]*config.AccountC
 }
 
 func (s *StratJob) runtimeLive() bool {
-	return s != nil && s.rtCore() != nil && s.rtCore().LiveMode
+	return s != nil && s.rtCore() != nil && s.rtCore().IsLive()
 }
 
 func (s *StratJob) runtimeBacktest() bool {
-	return s != nil && s.rtCore() != nil && s.rtCore().BackTestMode
+	return s != nil && s.rtCore() != nil && s.rtCore().IsBacktest()
 }
 
 func (s *StratJob) runtimeTimeMS() int64 {

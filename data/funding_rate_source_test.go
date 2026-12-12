@@ -379,7 +379,7 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 					t.Fatal(loadErr)
 				}
 			} else {
-				coreState.NetDisable = true
+				coreState.SetNetDisable(true)
 			}
 			cat.BindRuntimeDeps(&RuntimeDeps{
 				Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: snap},

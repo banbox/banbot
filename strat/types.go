@@ -233,6 +233,10 @@ func (s *StratJob) BindRuntimeMarket(prices *com.PriceState, clock *btime.ClockS
 	if s == nil {
 		return
 	}
+	if s.rt != nil && s.rt.prices == prices && s.rt.clock == clock {
+		// the trader rebinds on every bar: an unchanged context allocates nothing
+		return
+	}
 	next := jobRuntime{}
 	if s.rt != nil {
 		next = *s.rt

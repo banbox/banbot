@@ -217,7 +217,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 		},
 	}
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{EnvReal: true}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive))},
 
 		Accounts: source,
 	})
@@ -240,7 +240,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 	makeTrader := func(account string, balance float64) (Trader, *BanWallets) {
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Config: config.NewSnapshot(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
 
 			Accounts:       map[string]*config.AccountConfig{account: {}},
 			DefaultAccount: account,
@@ -298,8 +298,8 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 	if _, err := RefreshJobsWithRuntimeDeps(nil, symbols, nil, nil, false, nil); err == nil {
 		t.Fatal("job refresh without runtime dependencies was accepted")
 	}
-	if len(state.Pairs) != 1 || state.Pairs[0] != 77 || !state.PairEnabled(77) {
-		t.Fatalf("runtime pair state changed on rejected refresh: %v", state.Pairs)
+	if len(state.AdmissionPairs()) != 1 || state.AdmissionPairs()[0] != 77 || !state.PairEnabled(77) {
+		t.Fatalf("runtime pair state changed on rejected refresh: %v", state.AdmissionPairs())
 	}
 }
 

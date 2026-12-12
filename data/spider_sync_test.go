@@ -168,13 +168,13 @@ func TestLiveSyncOptionsSkipNonAuthoritativeTables(t *testing.T) {
 	if !live(exchange, &core.State{}, exchange.all) {
 		t.Fatal("live table: no sync")
 	}
-	if live(exchange, &core.State{BackTestMode: true}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithMode(core.ModeBacktest)), exchange.all) {
 		t.Error("back-test (a configured market snapshot may be loaded): synced")
 	}
-	if live(exchange, &core.State{RunMode: core.RunModeData}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithMode(core.ModeData)), exchange.all) {
 		t.Error("data run: synced")
 	}
-	if live(exchange, &core.State{NetDisable: true}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithNetDisable(true)), exchange.all) {
 		t.Error("offline run: synced")
 	}
 	if live(exchange, &core.State{}, nil) {

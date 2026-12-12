@@ -43,18 +43,18 @@ func NewKlineRuntimeOptions(runtimeCore *core.State, cfg *config.Config, nowMS i
 		ConcurNum:  2,
 	}
 	if runtimeCore != nil {
-		options.Backtest = runtimeCore.BackTestMode
-		options.Live = runtimeCore.LiveMode
-		options.NetDisable = runtimeCore.NetDisable
-		if runtimeCore.ConcurNum > 0 {
-			options.ConcurNum = runtimeCore.ConcurNum
+		options.Backtest = runtimeCore.IsBacktest()
+		options.Live = runtimeCore.IsLive()
+		options.NetDisable = runtimeCore.NetDisabled()
+		if runtimeCore.ConcurNum() > 0 {
+			options.ConcurNum = runtimeCore.ConcurNum()
 		}
 		options.Sleep = runtimeCore.Sleep
 	}
 	if cfg != nil {
 		options.NoDownload = cfg.BTNoKlineDownload
 		options.HistoricalCoverage = cfg.HistoricalCoverage
-		options.StrictReplay = runtimeCore != nil && runtimeCore.BackTestMode && cfg.BTStrict &&
+		options.StrictReplay = runtimeCore != nil && runtimeCore.IsBacktest() && cfg.BTStrict &&
 			cfg.BTNoKlineDownload && cfg.HistoricalCoverage != nil
 		options.TimeRangeEndMS = timeRangeEnd(cfg.TimeRange)
 		if cfg.ConcurNum > 0 && runtimeCore == nil {

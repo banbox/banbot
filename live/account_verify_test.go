@@ -37,7 +37,7 @@ func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.Ru
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Markets: markets, Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSnapshot(&config.Config{})},
 
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
 	}

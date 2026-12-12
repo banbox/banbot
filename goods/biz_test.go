@@ -60,7 +60,7 @@ func TestUseFrozenStaticPairsRequiresUnfilteredStrictHistoricalReplay(t *testing
 		cfg.BTNoKlineDownload = true
 		return cfg
 	}
-	backtest := &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}
+	backtest := core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest))
 
 	if !useFrozenStaticPairsWithRuntime(newConfig(), backtest, []string{"BTC/USDT:USDT"}) {
 		t.Fatal("strict no-download replay did not preserve frozen static pairs")
@@ -104,7 +104,7 @@ func TestUseFrozenStaticPairsWithRuntimeDataModeSkipsVolumeLookup(t *testing.T) 
 		PairFilters: []*config.CommonPairFilter{{Name: "VolumePairFilter"}},
 		PairMgr:     &config.PairMgrConfig{ForceFilters: true},
 	}
-	state := &core.State{RunMode: core.RunModeData}
+	state := core.NewStateWith(core.WithMode(core.ModeData))
 
 	if !useFrozenStaticPairsWithRuntime(cfg, state, []string{"BTC/USDT:USDT"}) {
 		t.Fatal("data runtime did not preserve static pairs before the implicit 1h volume lookup")

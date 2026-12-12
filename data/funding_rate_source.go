@@ -74,7 +74,7 @@ func (s *FundingRateDataSource) runtimeDeps() *RuntimeDeps {
 func (s *FundingRateDataSource) AllowHistoryDownload() bool {
 	deps := s.runtimeDeps()
 	if deps != nil {
-		if deps.Core != nil && deps.Core.NetDisable {
+		if deps.Core != nil && deps.Core.NetDisabled() {
 			return false
 		}
 		// the venue of a single-market runtime; with several markets the venue is per instrument (FetchHistory)

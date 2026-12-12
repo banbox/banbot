@@ -112,7 +112,7 @@ type adjRun struct {
 func newAdjRun(t *testing.T, live bool) *adjRun {
 	state := strat.NewState()
 	state.BindRuntimeOrders(ormo.NewOrderState())
-	coreState := &core.State{BackTestMode: !live, LiveMode: live}
+	coreState := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)))
 	r := &adjRun{t: t, state: state, jobs: map[int32]*strat.StratJob{}, feeders: map[int32]*SeriesFeeder{},
 		recs: map[int32][]adjRec{}, orders: map[int32][]int64{}, slAtReplay: map[int32]float64{}}
 	symbols := orm.NewCatalogForVenue("test")
@@ -530,7 +530,7 @@ func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 		feeder := &SeriesFeeder{Feeder: Feeder{
 			Instrument: adjInsA,
 			deps: &RuntimeDeps{
-				Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Symbols: symbols},
+				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},
 			},
 			States:   []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
 			tfBars:   make(map[string][]*orm.DataSeries),

@@ -21,7 +21,7 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstCore.BackTestMode = true
+	firstCore.SetMode(core.ModeBacktest)
 	firstClock := btime.NewClockState(true, nil)
 	firstClock.SetTimeMS(111)
 	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Clock: firstClock, Config: config.WrapSnapshot(&config.Config{BTStrict: true}, "")})
@@ -30,7 +30,7 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondCore.BackTestMode = true
+	secondCore.SetMode(core.ModeBacktest)
 	secondClock := btime.NewClockState(true, nil)
 	secondClock.SetTimeMS(222)
 	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Clock: secondClock, Config: config.WrapSnapshot(&config.Config{BTStrict: false}, "")})
@@ -62,7 +62,7 @@ func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtimeCore.BackTestMode = true
+		runtimeCore.SetMode(core.ModeBacktest)
 		state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 		orders := ormo.NewOrderState()
 		state.BindRuntimeOrders(orders)
@@ -106,7 +106,7 @@ func TestStratJobOpenOrdersSnapshotRequiresLiveSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.BackTestMode = false
+	runtimeCore.SetMode(core.ModeLive)
 	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
@@ -126,7 +126,8 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer coreState.Close()
-	coreState.EnvReal = true
+	coreState.SetMode(core.ModeLive)
+	coreState.SetEnv(core.EnvProd)
 	cfg := &config.Config{
 		StakeAmount: 100,
 		Accounts: map[string]*config.AccountConfig{
@@ -179,7 +180,7 @@ func TestExplicitStrategyStateNormalizesNonRealAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.EnvReal = false
+	runtimeCore.SetEnv(core.EnvDryRun)
 	cfg := &config.Config{Accounts: map[string]*config.AccountConfig{
 		"z-account": {},
 		"a-account": {},
@@ -197,7 +198,8 @@ func TestExplicitStrategyStateNormalizesNonRealAccounts(t *testing.T) {
 		t.Fatalf("default account = %q, want default", got)
 	}
 
-	runtimeCore.EnvReal = true
+	runtimeCore.SetMode(core.ModeLive)
+	runtimeCore.SetEnv(core.EnvProd)
 	accounts = runtimeAccountsFor(state)
 	if len(accounts) != 2 || accounts["a-account"] == nil || accounts["z-account"] == nil {
 		t.Fatalf("real account map = %v, want original accounts", accounts)

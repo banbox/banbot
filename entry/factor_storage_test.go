@@ -1,9 +1,9 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strconv"
 	"strings"

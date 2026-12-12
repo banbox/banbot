@@ -212,7 +212,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 	if s.brackets == nil {
 		s.brackets = make(map[banexg.BanExchange]bool)
 	}
-	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.RunMode, s.netDisable, s.logger, s.brackets)
+	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.Mode().String(), s.netDisable, s.logger, s.brackets)
 }
 
 // initLeverageBrackets prepares the contract margin rules of every market's rule venue (its trading venue, else
@@ -449,7 +449,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
 	}
-	rt.Core.LogFile = s.logArgs.Logfile
+	rt.Core.SetLogFile(s.logArgs.Logfile)
 	return rt, nil
 }
 
@@ -578,7 +578,7 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 	if logErr != nil {
 		return "", logErr
 	}
-	rt.Core.Logger = logger
+	rt.Core.SetLogger(logger)
 	b, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), false, outDir)
 	if err != nil {
 		return "", err
@@ -693,7 +693,7 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 	if logErr != nil {
 		return logErr
 	}
-	rt.Core.Logger = logger
+	rt.Core.SetLogger(logger)
 	if profileErr := session.startProfiles(); profileErr != nil {
 		return profileErr
 	}
@@ -753,7 +753,7 @@ func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt 
 		cleanup()
 		return nil, nil, err
 	}
-	rt.Core.Logger = logger
+	rt.Core.SetLogger(logger)
 	bt, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), isOpt, outDir)
 	if err != nil {
 		cleanup()

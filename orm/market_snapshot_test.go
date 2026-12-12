@@ -200,7 +200,7 @@ func TestLoadMarketsUsesSnapshotWithoutLiveMarketRequest(t *testing.T) {
 	}}
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
 	markets, loadErr := LoadMarkets(NewCatalogForVenue("binance"), exchange, false,
-		MarketLoad{Config: cfg, DataDir: dataDir, Core: &core.State{BackTestMode: true}})
+		MarketLoad{Config: cfg, DataDir: dataDir, Core: core.NewStateWith(core.WithMode(core.ModeBacktest))})
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -239,7 +239,7 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.SetRunMode(core.RunModeBackTest)
+	runtimeCore.SetMode(core.ModeBacktest)
 	exchange := &snapshotMarketExchange{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}
 	markets, loadErr := LoadMarkets(NewCatalogForVenue("binance"), exchange,
 		false, MarketLoadOf(runtimeSnapshot, runtimeCore))
@@ -252,10 +252,10 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 }
 
 func TestMarketSnapshotModeIncludesDataCommandsButNotLive(t *testing.T) {
-	if !marketSnapshotModeFor(&core.State{RunMode: core.RunModeData}) {
+	if !marketSnapshotModeFor(core.NewStateWith(core.WithMode(core.ModeData))) {
 		t.Fatal("data commands must allow frozen market snapshots")
 	}
-	if marketSnapshotModeFor(&core.State{RunMode: core.RunModeLive}) {
+	if marketSnapshotModeFor(core.NewStateWith(core.WithMode(core.ModeLive))) {
 		t.Fatal("live mode must not allow frozen market snapshots")
 	}
 }
@@ -285,7 +285,7 @@ func TestMarketSnapshotUsesDeterministicLeverageBrackets(t *testing.T) {
 	cfg := &config.Config{Venues: map[string]map[string]interface{}{
 		"binance": {"market_snapshot": "@market-snapshots/frozen.json"},
 	}}
-	backtest := &core.State{BackTestMode: true}
+	backtest := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	exchange := &snapshotLeverageExchange{id: "binance"}
 	initializeLeverageBrackets(exchange, "default", hasConfiguredMarketSnapshotForConfig(cfg, "binance", backtest))
 	if exchange.loadCalls != 0 || exchange.initCalls != 1 {

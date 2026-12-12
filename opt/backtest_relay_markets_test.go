@@ -68,8 +68,8 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
-	state.Markets = markets.Refs()
+	state.SetMode(core.ModeBacktest)
+	state.SetMarkets(markets.Refs())
 	parent := completeBacktestDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Symbols: symbols, Markets: markets, Config: config.NewSnapshot(&config.Config{
 			BaseCurrency:  "USDT",

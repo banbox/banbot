@@ -51,7 +51,7 @@ func TestPairRankings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	symbols := orm.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)

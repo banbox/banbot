@@ -105,7 +105,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer emptyCore.Close()
-	emptyCore.SetRunMode(core.RunModeBackTest)
+	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
 	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: orm.NewCatalog()})
 	zeroJob := &StratJob{Strat: &TradeStrat{Name: "zero", runtimeExplicit: true}, Account: "default"}
@@ -218,7 +218,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_060_000)

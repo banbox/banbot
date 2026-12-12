@@ -180,7 +180,7 @@ func (h *apiHandlers) marketRefs() []core.MarketRef {
 
 func (h *apiHandlers) startAt() int64 {
 	if h.deps.Core != nil {
-		return h.deps.Core.StartAt
+		return h.deps.Core.StartAt()
 	}
 	return 0
 }
@@ -195,7 +195,7 @@ func (h *apiHandlers) noEnterUntil(account string) int64 {
 
 func (h *apiHandlers) runEnv() string {
 	if h.deps.Core != nil {
-		return h.deps.Core.RunEnv
+		return h.deps.Core.EnvKind().String()
 	}
 	return ""
 }
@@ -346,7 +346,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 	}
 	// Only data-mode runtimes (no legacy trading composition at all) are refused;
 	// a legacy runtime always builds its order manager before the API starts.
-	if h.deps.Core == nil || h.deps.Core.RunMode != core.RunModeData {
+	if h.deps.Core == nil || h.deps.Core.Mode() != core.ModeData {
 		return false
 	}
 	return h.deps.Trading == nil || h.deps.Trading.OrderManager(account) == nil
@@ -376,7 +376,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
 	if h.deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
-	if !h.deps.Core.EnvReal {
+	if !h.deps.Core.IsReal() {
 		return nil
 	}
 	exchange, exgErr := h.accountExchange(wallet.Account)

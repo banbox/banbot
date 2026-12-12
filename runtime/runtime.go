@@ -26,7 +26,6 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -830,33 +829,28 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			}
 		}
 	}
-	coreState, err := core.NewState(opts.Context)
+	coreOpts := []core.Option{
+		core.WithMode(core.ParseMode(opts.Mode)),
+		core.WithEnv(core.ParseEnv(opts.Env)),
+		core.WithStartAt(opts.StartAt),
+		core.WithMarkets(opts.Markets.Refs()),
+		core.WithNetDisable(opts.NetDisable),
+		core.WithParallelOnBar(opts.ParallelOnBar),
+	}
+	if opts.Logger != nil {
+		coreOpts = append(coreOpts, core.WithLogger(opts.Logger))
+	}
+	if opts.NumTaCache > 0 {
+		coreOpts = append(coreOpts, core.WithNumTaCache(opts.NumTaCache))
+	}
+	if opts.ConcurNum > 0 {
+		coreOpts = append(coreOpts, core.WithConcurNum(opts.ConcurNum))
+	}
+	coreState, err := core.NewState(opts.Context, coreOpts...)
 	if err != nil {
 		return nil, err
 	}
-	if opts.Logger != nil {
-		coreState.Logger = opts.Logger
-	}
-	if opts.Mode == "" {
-		opts.Mode = core.RunModeOther
-	}
-	if opts.Env == "" {
-		opts.Env = core.RunEnvDryRun
-	}
-	coreState.SetRunMode(opts.Mode)
-	coreState.SetRunEnv(opts.Env)
-	coreState.StartAt = opts.StartAt
-	coreState.SysLang = utils.GetSystemLanguage()
-	coreState.Markets = opts.Markets.Refs()
-	coreState.NetDisable = opts.NetDisable
-	coreState.ParallelOnBar = opts.ParallelOnBar
-	if opts.NumTaCache > 0 {
-		coreState.NumTaCache = opts.NumTaCache
-	}
-	if opts.ConcurNum > 0 {
-		coreState.ConcurNum = opts.ConcurNum
-	}
-	clock := btime.NewClockState(coreState.BackTestMode, snapshot.Location())
+	clock := btime.NewClockState(coreState.IsBacktest(), snapshot.Location())
 	if opts.StartAt != 0 {
 		clock.SetTimeMS(opts.StartAt)
 	}
@@ -931,7 +925,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		schedulerBorrowed: opts.SchedulerBorrowed,
 		closeDone:         make(chan struct{}),
 	}
-	runtime.Orders.SetLive(coreState.LiveMode)
+	runtime.Orders.SetLive(coreState.IsLive())
 	runtime.publishInitialPairs()
 	if opts.LegacyExecution != nil {
 		// The legacy sender fences every trading venue session of the markets for this runtime only: each account
@@ -945,7 +939,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 		// this runtime's own view of the markets, with the fenced sessions in place of the shared ones
 		runtime.Env = runtime.Env.With(func(e *rtenv.Env) { e.Markets = view })
-		runtime.Core.Markets = runtime.Markets.Refs()
+		runtime.Core.SetMarkets(runtime.Markets.Refs())
 		symbols.BindMarkets(runtime.Markets)
 		for _, wrapped := range wrappers {
 			runtime.OnClose(wrapped.Stop)

@@ -24,8 +24,8 @@ func TestExplicitEntryRuntimePreservesSnapshotLocation(t *testing.T) {
 		if rt.Config.Location() != location {
 			t.Fatalf("%s entry lost display location: %v", mode, rt.Config.Location())
 		}
-		if rt.Core.LogFile != session.logArgs.Logfile {
-			t.Fatalf("%s entry lost log file: %q", mode, rt.Core.LogFile)
+		if rt.Core.LogFile() != session.logArgs.Logfile {
+			t.Fatalf("%s entry lost log file: %q", mode, rt.Core.LogFile())
 		}
 	}
 }

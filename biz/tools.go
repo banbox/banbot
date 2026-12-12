@@ -1104,7 +1104,7 @@ func NewExgOrderSetWithRuntimeDeps(deps *RuntimeDeps, account, exgName, market s
 	if info == nil || info.ID != exgName || info.MarketType != market {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange identity %q/%q does not match order cache %q/%q", infoID(info), infoMarket(info), exgName, market)
 	}
-	apiKey := deps.AccountConfigs()[account].Secret(exgName, deps.Core.RunEnv).APIKey
+	apiKey := deps.AccountConfigs()[account].Secret(exgName, deps.Core.EnvKind().String()).APIKey
 	if len(apiKey) > 5 {
 		apiKey = apiKey[:5]
 	}

@@ -161,7 +161,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	defer func() { rt.Close(); rt.Join() }()
 	// Notifications (rpc_channels) for this execution-backed runtime; never fails the robot.
 	defer attachRuntimeNotifications(rt)()
-	rt.Core.LogFile = s.logArgs.Logfile
+	rt.Core.SetLogFile(s.logArgs.Logfile)
 	warnIgnoredExecutionConfig(snapshot.View())
 	for _, symbol := range binding.Symbols {
 		if err := rt.Symbols.CacheChecked(symbol); err != nil {

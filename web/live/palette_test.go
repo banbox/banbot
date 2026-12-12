@@ -99,8 +99,8 @@ func TestPaletteRouteAuthorization(t *testing.T) {
 
 func TestPaletteScopedLiteralSearch(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Core.RunMode = core.RunModeLive
-	deps.Core.RunEnv = core.RunEnvProd
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvProd)
 	deps.Strategies = strat.NewState()
 	deps.Symbols = orm.NewCatalogForVenue("test")
 	job := &strat.StratJob{}
@@ -174,14 +174,14 @@ func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 		{name: "unbound data runtime", unbound: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			deps.Core.RunEnv = tc.environment
+			deps.Core.SetEnv(core.ParseEnv(tc.environment))
 			deps.HubOrderBridge = nil
-			deps.Core.RunMode = core.RunModeLive
+			deps.Core.SetMode(core.ModeLive)
 			if tc.hub {
 				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{}
 			}
 			if tc.unbound {
-				deps.Core.RunMode = core.RunModeData
+				deps.Core.SetMode(core.ModeData)
 			}
 			res := paletteTestRequest(t, paletteTestAPI(t, deps), token, "acc", "job", http.StatusOK)
 			var payload base.PaletteOut

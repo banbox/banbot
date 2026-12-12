@@ -90,8 +90,7 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []
 	defer markets.Close()
 	// the replay derives its bridge instruments from the venue's market table (the configured market snapshot
 	// in a back-test) before any runtime exists; every runtime then runs the common start-up sync
-	replayCore := &core.State{}
-	replayCore.SetRunMode(core.RunModeBackTest)
+	replayCore := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	for _, venue := range markets.Venues() {
 		if _, loadErr := orm.LoadMarkets(nil, venue.Exchange(), false, orm.MarketLoadOf(snapshot, replayCore)); loadErr != nil {
 			return nil, loadErr

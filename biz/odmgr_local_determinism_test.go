@@ -114,7 +114,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 		for _, id := range permutation {
 			orders = append(orders, &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id}})
 		}
-		(&SimBroker{entryGate: entryGate{runtimeCore: processDepsForTest(t).Core}, backtest: processDepsForTest(t).Core.BackTestMode}).sortMapOrdersForBacktest(orders)
+		(&SimBroker{entryGate: entryGate{runtimeCore: processDepsForTest(t).Core}, backtest: processDepsForTest(t).Core.IsBacktest()}).sortMapOrdersForBacktest(orders)
 		if got := orderIDs(orders); !slices.Equal(got, []int64{1, 2, 3}) {
 			t.Fatalf("permutation %v map rescan order = %v, want [1 2 3]", permutation, got)
 		}

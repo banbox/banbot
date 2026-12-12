@@ -59,7 +59,7 @@ func BenchmarkClosedBarOpenOrders(b *testing.B) {
 		}
 		mgr := &SimBroker{}
 		trader := &Trader{runtime: &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
 		}}
 		b.Run("sort/"+strconv.Itoa(size), func(b *testing.B) {
 			for b.Loop() {

@@ -26,7 +26,7 @@ func FundamentalsDownloadAllowed(deps *RuntimeDeps) bool {
 	if deps == nil {
 		return false
 	}
-	if deps.Core != nil && deps.Core.NetDisable {
+	if deps.Core != nil && deps.Core.NetDisabled() {
 		return false
 	}
 	if cfg := deps.configView(); cfg != nil && cfg.BTNoKlineDownload && deps.isBacktest() {

@@ -130,7 +130,6 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 
 func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
-	deps.Core.ParallelOnBar = false
 
 	exs := &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	env, err := ta.NewBarEnv("binance", "spot", exs.Symbol, "1m")
@@ -224,7 +223,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 		DataHub: strat.NewDataHub(),
 	})
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},
 
@@ -299,7 +298,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 		},
 	)
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSnapshot(&config.Config{
 			Markets:  config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},
@@ -334,7 +333,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 
 	// A reference instrument is only a back-test kline reference: a live runtime rejects it.
 	liveDeps := *trader.runtime
-	liveDeps.Core = &core.State{LiveMode: true}
+	liveDeps.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 	liveTrader := Trader{runtime: &liveDeps}
 	if _, err := liveTrader.ResolveDataSeriesSymbol(bar(true)); err == nil || err.Code != core.ErrInvalidSymbol {
 		t.Fatalf("spot reference in a live runtime returned %v, want InvalidSymbol", err)

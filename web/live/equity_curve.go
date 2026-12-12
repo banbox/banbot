@@ -78,7 +78,7 @@ func (h *apiHandlers) getEquityCurve(c *fiber.Ctx) error {
 }
 
 func (h *apiHandlers) envReal() bool {
-	return h.deps.Core != nil && h.deps.Core.EnvReal
+	return h.deps.Core != nil && h.deps.Core.IsReal()
 }
 
 func (h *apiHandlers) readEquityCurve(ctx context.Context, account string, args equityCurveArgs) (*equityCurveResp, error) {

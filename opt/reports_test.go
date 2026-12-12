@@ -29,11 +29,11 @@ func TestBTResultLoggerIsScopedToReportRuntime(t *testing.T) {
 	secondCore, secondLogs := observer.New(zap.ErrorLevel)
 	first := &BTResult{
 		lastPlotMS: 2,
-		reportDeps: &ReportDeps{Core: &core.State{Logger: zap.New(firstCore)}},
+		reportDeps: &ReportDeps{Core: core.NewStateWith(core.WithLogger(zap.New(firstCore)))},
 	}
 	second := &BTResult{
 		lastPlotMS: 3,
-		reportDeps: &ReportDeps{Core: &core.State{Logger: zap.New(secondCore)}},
+		reportDeps: &ReportDeps{Core: core.NewStateWith(core.WithLogger(zap.New(secondCore)))},
 	}
 	wallets := &biz.BanWallets{}
 
@@ -57,7 +57,7 @@ func TestBTResultLoggerIsScopedToReportRuntime(t *testing.T) {
 func TestBTResultGroupMetricsUseReportDeps(t *testing.T) {
 	logCore, _ := observer.New(zap.WarnLevel)
 	result := &BTResult{reportDeps: &ReportDeps{
-		Core:   &core.State{Logger: zap.New(logCore)},
+		Core:   core.NewStateWith(core.WithLogger(zap.New(logCore))),
 		Config: config.NewSnapshot(&config.Config{WalletAmounts: map[string]float64{"USDT": 100}}),
 	}}
 	err := result.groupByPairs([]*ormo.InOutOrder{{

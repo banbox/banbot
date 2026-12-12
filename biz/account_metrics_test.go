@@ -125,8 +125,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.CheckWallets = true
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetCheckWallets(true)
 
 	clock := btime.NewClockState(true, nil)
 	baseMS := int64(1_700_000_000_000 / 3600_000 * 3600_000)
@@ -335,8 +335,8 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(coreErr)
 		}
 		defer coreState.Close()
-		coreState.SetRunMode(core.RunModeLive)
-		coreState.SetRunEnv(core.RunEnvProd)
+		coreState.SetMode(core.ModeLive)
+		coreState.SetEnv(core.EnvProd)
 
 		deps := completeTraderDepsForTest(&RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState},
@@ -375,7 +375,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(coreErr)
 		}
 		defer coreState.Close()
-		coreState.SetRunMode(core.RunModeBackTest)
+		coreState.SetMode(core.ModeBacktest)
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
@@ -481,7 +481,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(coreErr)
 		}
 		defer coreState.Close()
-		coreState.SetRunMode(core.RunModeBackTest)
+		coreState.SetMode(core.ModeBacktest)
 
 		deps := completeTraderDepsForTest(&RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState},

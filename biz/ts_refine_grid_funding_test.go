@@ -264,9 +264,9 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(baseHour - 2*hourMS)
 
@@ -545,8 +545,8 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 	t.Run("coarse-only synthetic test gracefully degrades to main timeframe", func(t *testing.T) {
 		coreState, _ := core.NewState(nil)
 		t.Cleanup(coreState.Close)
-		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.BackTestMode = true
+		coreState.SetMode(core.ModeBacktest)
+		coreState.SetMode(core.ModeBacktest)
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
 		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
@@ -622,8 +622,8 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(coreState.Close)
-		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.BackTestMode = true
+		coreState.SetMode(core.ModeBacktest)
+		coreState.SetMode(core.ModeBacktest)
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)

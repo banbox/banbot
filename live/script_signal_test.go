@@ -51,7 +51,7 @@ func newSigEnv(t *testing.T) *sigEnv {
 func (e *sigEnv) start() {
 	e.reg = script.NewRegistry(e.store, script.RegistryOptions{MaxFailures: 2})
 	e.deps = &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvDryRun}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvDryRun))},
 
 		Trading:  biz.NewTradingState(),
 		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",

@@ -76,7 +76,7 @@ func DownFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "fundamentals download needs runtime dependencies")
 	}
-	if deps.Core != nil && deps.Core.NetDisable {
+	if deps.Core != nil && deps.Core.NetDisabled() {
 		return nil, errs.NewMsg(core.ErrBadConfig, "fundamentals download: the network is disabled")
 	}
 	if opts.NowMS <= 0 {

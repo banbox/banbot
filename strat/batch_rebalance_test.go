@@ -155,7 +155,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 
 	barStopMS := int64(1_700_003_600_000)
 	clock := btime.NewClockState(true, nil)

@@ -307,7 +307,7 @@ func LoadJobFundamentals(ctx context.Context, jobs []*StratJob, startMS, endMS i
 // loadStateFundamentals loads the fundamentals of the jobs of one state for the window that starts at their warm-up.
 func loadStateFundamentals(ctx context.Context, state *State, jobs []*StratJob, startMS, endMS int64) *errs.Error {
 	fromMS, toMS := startMS, endMS
-	if state.Core == nil || !state.Core.BackTestMode {
+	if state.Core == nil || !state.Core.IsBacktest() {
 		toMS = 0
 	}
 	for _, job := range jobs {

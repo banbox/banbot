@@ -124,7 +124,7 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 			t.Fatalf("policy pairs = %v / %v, want each resolved in its own market", cfg.RunPolicy[0].Pairs, cfg.RunPolicy[1].Pairs)
 		}
 
-		coreState := &core.State{RunMode: core.RunModeData}
+		coreState := core.NewStateWith(core.WithMode(core.ModeData))
 		coreState.SetPairBanUntil(9999, 1) // a ban of an instrument that is not selected
 		binanceLoads, feedLoads, brokerLoads := binance.Loads(), feed.Loads(), broker.Loads()
 		deps := &goods.RuntimeDeps{
@@ -238,7 +238,7 @@ func TestRefreshPairListKeepsTheBrokersFacts(t *testing.T) {
 		}
 		cfg := &config.Config{BaseCurrency: "USD", Pairs: []string{"AAPL"}}
 		deps := &goods.RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{RunMode: core.RunModeData}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeData)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
 		}
 		if pairs, err := goods.RefreshPairListWithRuntimeDeps(deps, 2000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"AAPL"}) {
 			t.Fatalf("pairs = %v, %v", pairs, err)

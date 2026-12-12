@@ -13,8 +13,8 @@ func TestSharedCloseToolUsesAttributedExecutionOrders(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	filled := f.entry(t, &strat.EnterReq{Tag: "filled", Amount: 1})
 	f.entry(t, &strat.EnterReq{Tag: "pending", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
-	f.rt.Core.LiveMode = true
-	f.rt.Core.SetRunEnv(core.RunEnvProd)
+	f.rt.Core.SetMode(core.ModeLive)
+	f.rt.Core.SetEnv(core.EnvProd)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	deps.Accounts = deps.Config.View().Accounts

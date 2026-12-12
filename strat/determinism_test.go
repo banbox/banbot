@@ -41,7 +41,7 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	strategies := NewStateWithEnv(&rtenv.Env{Core: state, Config: config.WrapSnapshot(cfg, "")})
 	strategies.BindRuntimeAccounts(cfg.Accounts)
 	orders := ormo.NewOrderState()

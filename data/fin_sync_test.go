@@ -103,28 +103,28 @@ func TestFundamentalsDownloadSwitchesAndTargets(t *testing.T) {
 		t.Fatalf("nil deps")
 	}
 	if !FundamentalsDownloadAllowed(&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{LiveMode: true}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
 	}) {
 		t.Fatalf("a plain live runtime may download")
 	}
 	if FundamentalsDownloadAllowed(&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{NetDisable: true}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
 	}) {
 		t.Fatalf("NetDisable must switch the download off")
 	}
 	noDown := config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
 	if FundamentalsDownloadAllowed(&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Config: noDown},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: noDown},
 	}) {
 		t.Fatalf("bt_no_kline_download must switch the download off in a back-test")
 	}
 	if !FundamentalsDownloadAllowed(&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{LiveMode: true}, Config: noDown},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Config: noDown},
 	}) {
 		t.Fatalf("bt_no_kline_download is a back-test switch")
 	}
 	deps := &RuntimeDeps{
-		Env:      &rtenv.Env{Core: &core.State{LiveMode: true}},
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
 		Exchange: fake}
 	if got := finSyncTargets(deps, []*orm.Instrument{ins, ins, nil, {ID: 0, Symbol: "X"}, {ID: 12, Symbol: "C", Combined: true}}); len(got) != 1 || got[0].ins != ins {
 		t.Fatalf("targets = %+v", got)
@@ -142,10 +142,10 @@ func TestFundamentalsDownloadSwitchesAndTargets(t *testing.T) {
 	// no storage, a venue without the capability or a disabled network: nothing is requested
 	for name, d := range map[string]*RuntimeDeps{
 		"net disabled": {
-			Env:      &rtenv.Env{Core: &core.State{NetDisable: true}},
+			Env:      &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
 			Exchange: fake},
 		"no storage": {
-			Env:      &rtenv.Env{Core: &core.State{LiveMode: true}},
+			Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
 			Exchange: fake},
 	} {
 		if n := EnsureFundamentals(context.Background(), d, []*orm.Instrument{ins}, nil, 1); n != 0 || fake.callCount() != 0 {
@@ -226,7 +226,7 @@ func TestDownFundamentalsSummary(t *testing.T) {
 		t.Fatalf("bare venue: %+v %v", bare, err)
 	}
 	if _, err := DownFundamentals(context.Background(), &RuntimeDeps{
-		Env:      &rtenv.Env{Core: &core.State{NetDisable: true}},
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
 		Exchange: fake}, []*orm.Instrument{a}, opts); err == nil {
 		t.Fatalf("a disabled network is an error for the tool")
 	}
@@ -376,7 +376,7 @@ func TestInstallFundamentalsOncePerState(t *testing.T) {
 		Env: &rtenv.Env{},
 	})
 	InstallFundamentals(&RuntimeDeps{
-		Env:        &rtenv.Env{Core: &core.State{BackTestMode: true}},
+		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
 		Strategies: state})
 	if !state.HasFinSync() {
 		t.Fatalf("the hook must be installed")
@@ -496,7 +496,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		conn.Release()
 
 		state := strat.NewState()
-		state.Core = &core.State{BackTestMode: true}
+		state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 		deps := &RuntimeDeps{
 			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
 			Strategies: state, Exchange: &finBareVenue{}}
@@ -588,7 +588,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		ins := &orm.Instrument{ID: sid, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid)}
 		fake := &finFakeVenue{reports: finFakeReports()}
 		state := strat.NewState()
-		state.Core = &core.State{LiveMode: true}
+		state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 		deps := &RuntimeDeps{
 			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
 			Strategies: state, Exchange: fake}
@@ -596,11 +596,11 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 
 		// switched off: nothing is requested
 		off := *deps
-		off.Core = &core.State{NetDisable: true}
+		off.Core = core.NewStateWith(core.WithNetDisable(true))
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("NetDisable: extended=%d calls=%d", n, fake.callCount())
 		}
-		off.Core = &core.State{BackTestMode: true}
+		off.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 		off.Config = config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("bt_no_kline_download: extended=%d calls=%d", n, fake.callCount())

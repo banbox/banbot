@@ -38,7 +38,7 @@ func readRuntimeAccountMetrics(deps *RuntimeDeps, account string) strat.AccountM
 		return strat.AccountMetrics{}
 	}
 	acc := account
-	if (deps.Core == nil || !deps.Core.EnvReal) && deps.DefaultAccount != "" {
+	if (deps.Core == nil || !deps.Core.IsReal()) && deps.DefaultAccount != "" {
 		acc = deps.DefaultAccount
 	} else if acc == "" {
 		acc = deps.DefaultAccount
@@ -48,7 +48,7 @@ func readRuntimeAccountMetrics(deps *RuntimeDeps, account string) strat.AccountM
 		return strat.AccountMetrics{}
 	}
 	var open []*ormo.InOutOrder
-	ordersSynced := deps.Core == nil || !deps.Core.EnvReal
+	ordersSynced := deps.Core == nil || !deps.Core.IsReal()
 	if deps.Orders != nil {
 		if deps.Orders.GetSyncStamp(acc) > 0 {
 			ordersSynced = true
@@ -693,7 +693,7 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 			open = appendOpenOrders((*snapBuf)[:0], run.openOds)
 			run.openLock.Unlock()
 		}
-		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
+		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.IsReal() ||
 			(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(run.name) > 0)
 		m := wallet.accountMetrics(open, ordersSynced, false) // only the equity is observed
 		if snapBuf != nil {

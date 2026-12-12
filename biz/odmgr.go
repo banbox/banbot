@@ -234,7 +234,7 @@ func (o *SimBroker) stopAll() func() {
 	if o == nil || o.runtimeCore == nil {
 		return nil
 	}
-	return o.runtimeCore.StopAll
+	return o.runtimeCore.StopAllFunc()
 }
 
 func (o *SimBroker) setBotRunning(running bool) {
@@ -532,7 +532,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 		o.prices = deps.Market.Prices
 	}
 	if o.clock == nil {
-		o.clock = btime.NewClockState(o.runtimeCore.BackTestMode, nil)
+		o.clock = btime.NewClockState(o.runtimeCore.IsBacktest(), nil)
 	}
 	if o.prices == nil {
 		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
@@ -547,7 +547,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 	})
 	deps = &own
 	if deps.Orders != nil {
-		deps.Orders.SetLive(o.runtimeCore.LiveMode)
+		deps.Orders.SetLive(o.runtimeCore.IsLive())
 	}
 	if deps.Market == nil {
 		deps.Market = &com.MarketState{Prices: o.prices}
@@ -558,7 +558,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	}
 	o.walletDeps = deps
-	o.backtest = o.runtimeCore.BackTestMode
+	o.backtest = o.runtimeCore.IsBacktest()
 	o.live = false // a SimBroker never serves a live account
 	o.runtimeCfg = makeRuntimeOrderConfig(deps, o.Account)
 	if deps.Trading != nil {

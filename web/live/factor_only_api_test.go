@@ -19,7 +19,7 @@ import (
 func factorOnlyHubDeps(t *testing.T) *apiHandlers {
 	t.Helper()
 	deps := testHandlerDeps(t)
-	deps.Core.SetRunMode(core.RunModeData)
+	deps.Core.SetMode(core.ModeData)
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	// Create the trades database the way a started runtime has it.
 	if _, conn, err := deps.Orders.Conn(true); err != nil {

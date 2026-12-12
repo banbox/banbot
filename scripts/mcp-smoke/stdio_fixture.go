@@ -81,7 +81,7 @@ func runStdioFixture(args []string) error {
 		return stateErr
 	}
 	defer state.Close()
-	state.Logger = logger
+	state.SetLogger(logger)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: orm.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},

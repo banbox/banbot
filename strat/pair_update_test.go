@@ -230,8 +230,8 @@ func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
 	if first.PairEnabled(pairID("SECOND-ADDED/USDT")) || second.PairEnabled(pairID("FIRST-ADDED/USDT")) {
 		t.Fatalf("pair rotation leaked between runtimes: first=%v second=%v", first.AdmissionPairs(), second.AdmissionPairs())
 	}
-	if len(first.Pairs) != 2 || len(second.Pairs) != 2 || first.Pairs[0] != pairID("FIRST/USDT") || second.Pairs[0] != pairID("SECOND/USDT") {
-		t.Fatalf("runtime pair snapshots changed unexpectedly: first=%v second=%v", first.Pairs, second.Pairs)
+	if len(first.AdmissionPairs()) != 2 || len(second.AdmissionPairs()) != 2 || first.AdmissionPairs()[0] != pairID("FIRST/USDT") || second.AdmissionPairs()[0] != pairID("SECOND/USDT") {
+		t.Fatalf("runtime pair snapshots changed unexpectedly: first=%v second=%v", first.AdmissionPairs(), second.AdmissionPairs())
 	}
 	if firstStrategies.accJobs[config.DefAcc][EnvKey{Sid: pairID("FIRST-ADDED/USDT"), TF: "1s"}][stg.Name] == nil ||
 		secondStrategies.accJobs[config.DefAcc][EnvKey{Sid: pairID("SECOND-ADDED/USDT"), TF: "1s"}][stg.Name] == nil ||
@@ -404,7 +404,7 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	const exchange, primary, valid, invalid, tf = "runtime", "spot", "ADA/USDT", "ETH/USDT", "1s"
 	symbols := orm.NewCatalogForVenue(exchange)
 	// the same symbol in another scope: the historical feed could not tell it from the venue's own BTC/USDT

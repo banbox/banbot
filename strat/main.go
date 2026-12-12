@@ -516,7 +516,7 @@ func initBarEnv(exs *orm.Instrument, tf string) *ta.BarEnv {
 // its symbol names on the runtime's venue: the same symbol of another scope would be merged into that feed. A
 // reference of another market type must also be known to the catalog.
 func checkHistoricalReferenceSubscriptions(state *core.State, symbols *orm.Catalog, subs []*DataSub) *errs.Error {
-	if state == nil || !state.BackTestMode || symbols == nil {
+	if state == nil || !state.IsBacktest() || symbols == nil {
 		return nil
 	}
 	for _, sub := range subs {
@@ -559,7 +559,7 @@ func marketsAccept(symbols *orm.Catalog, exs *orm.Instrument) bool {
 // checkBacktestTradingMarket rejects a trading instrument that no market of the runtime lists: it can only be
 // read as an auxiliary data subscription.
 func checkBacktestTradingMarket(state *core.State, symbols *orm.Catalog, exs *orm.Instrument) *errs.Error {
-	if state == nil || !state.BackTestMode || symbols == nil || exs == nil || exs.Kind == "" ||
+	if state == nil || !state.IsBacktest() || symbols == nil || exs == nil || exs.Kind == "" ||
 		marketsAccept(symbols, exs) {
 		return nil
 	}
@@ -593,10 +593,10 @@ func newBarEnvForState(strategyState *State, state *core.State, exs *orm.Instrum
 		panic(err)
 	}
 	env.MaxCache = 1500
-	if strategyState != nil && strategyState.Core != nil && strategyState.Core.NumTaCache > 0 {
-		env.MaxCache = strategyState.Core.NumTaCache
-	} else if state != nil && state.NumTaCache > 0 {
-		env.MaxCache = state.NumTaCache
+	if strategyState != nil && strategyState.Core != nil && strategyState.Core.NumTaCache() > 0 {
+		env.MaxCache = strategyState.Core.NumTaCache()
+	} else if state != nil && state.NumTaCache() > 0 {
+		env.MaxCache = state.NumTaCache()
 	}
 	env.Data.Store("sid", int64(exs.ID))
 	return env

@@ -31,8 +31,8 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	t.Cleanup(state.Stop)
-	state.LogFile = path
-	state.Logger = zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zapcore.EncoderConfig{MessageKey: "msg"}), writer, zap.InfoLevel))
+	state.SetLogFile(path)
+	state.SetLogger(zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zapcore.EncoderConfig{MessageKey: "msg"}), writer, zap.InfoLevel)))
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshotWithDirs(nil, dir, "")},
 	}})

@@ -76,7 +76,7 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 		b.Fatal(err)
 	}
 	b.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	policy := &config.RunPolicyConfig{Name: strategyName, MaxOpen: 16, MaxSimulOpen: 4}
 	cfg := &config.Config{
 		MaxOpenOrders: 64, MaxSimulOpen: 8,

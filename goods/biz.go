@@ -198,10 +198,10 @@ func useFrozenStaticPairsWithRuntime(cfg *config.Config, state *core.State, pair
 	if cfg == nil {
 		return false
 	}
-	if state != nil && state.RunMode == core.RunModeData && len(pairs) > 0 {
+	if state != nil && state.Mode() == core.ModeData && len(pairs) > 0 {
 		return true
 	}
-	backtest := state != nil && state.BackTestMode
+	backtest := state != nil && state.IsBacktest()
 	return len(pairs) > 0 && len(cfg.PairFilters) == 0 &&
 		(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters) && backtest && cfg.BTStrict && cfg.BTNoKlineDownload
 }

@@ -174,7 +174,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		t.Fatal(coreErr)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.SetRunMode(core.RunModeBackTest)
+	runtimeCore.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 

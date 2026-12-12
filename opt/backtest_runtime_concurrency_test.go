@@ -264,7 +264,7 @@ func TestBacktestRuntimeCancellationIsolatedFromSibling(t *testing.T) {
 	if gotB.wallet != 1_000+float64(len(barsB)) || gotB.prices[len(gotB.prices)-1] != barsB[len(barsB)-1].price {
 		t.Fatalf("sibling runtime state changed unexpectedly: %+v", gotB)
 	}
-	if b.runtime.Core.BotRunning == false {
+	if b.runtime.Core.IsBotRunning() == false {
 		t.Fatal("sibling runtime was stopped with cancelled runner")
 	}
 	if a.lite.FeedDataSeries(&orm.DataSeries{

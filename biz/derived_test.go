@@ -46,7 +46,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		clock := btime.NewClockState(true, nil)
-		state := &core.State{BackTestMode: !live, EnvReal: true}
+		state := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)), core.WithEnv(core.EnvProd))
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
 			Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
 
@@ -206,7 +206,8 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrume
 		t.Fatal(err)
 	}
 	clock := btime.NewClockState(true, nil)
-	state := &core.State{BackTestMode: !live, EnvReal: true}
+	// two accounts only run side by side on a real live runtime; `live` only selects how the derived hub flushes
+	state := core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
 

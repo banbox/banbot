@@ -120,7 +120,7 @@ func (d *RuntimeDeps) refData() *RefData {
 }
 
 func (d *RuntimeDeps) backTest() bool {
-	return d.Core != nil && d.Core.BackTestMode
+	return d.Core != nil && d.Core.IsBacktest()
 }
 
 // evalTime is the time a point-in-time filter answers for: the time of the refresh (the back-test clock in a

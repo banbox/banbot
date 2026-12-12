@@ -26,8 +26,8 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 	first, second := testHandlerDeps(t), testHandlerDeps(t)
 	for index, deps := range []*biz.RuntimeDeps{first, second} {
 		content := fmt.Sprintf("runtime-log-%d", index)
-		deps.Core.LogFile = filepath.Join(t.TempDir(), "owned.log")
-		if err := os.WriteFile(deps.Core.LogFile, []byte(content), 0600); err != nil {
+		deps.Core.SetLogFile(filepath.Join(t.TempDir(), "owned.log"))
+		if err := os.WriteFile(deps.Core.LogFile(), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 		app := fiber.New()
@@ -44,7 +44,7 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 		if err != nil || response.StatusCode != http.StatusOK || result.Data != content {
 			t.Fatalf("runtime log response = %+v, status %d, error %v", result, response.StatusCode, err)
 		}
-		deps.Core.LogFile = ""
+		deps.Core.SetLogFile("")
 		response, err = app.Test(httptest.NewRequest(http.MethodGet, "/log", nil))
 		if err != nil {
 			t.Fatal(err)

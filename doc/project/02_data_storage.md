@@ -121,7 +121,7 @@
 | live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
 | live_revision.go | kline 修正（revision）账本与准入判定 |
 | watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消、K 线/价格/成交/深度回调、重连重放 |
-| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（身份解析、时钟、配置视图）；`Strategies` 是 `series.StrategyState` 端口，由 `strat.State` 实现，data 不 import strat |
+| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（内嵌共享的 `*rtenv.Env`；身份解析、时钟、配置视图；`NewRuntimeDeps(env, ...)` 由 Runtime/relay 构造）；`Strategies` 是 `series.StrategyState` 端口，由 `strat.State` 实现，data 不 import strat |
 | series_query.go | 时序读取服务 `QuerySeries`/`SeriesSchema`/`ResolveSeriesQueryInfo`（`SeriesArgs`/`SeriesResult`）：Web、MCP、脚本 `data.read` 共用 |
 | common.go | 1m/1h K 线落库、缺口补齐、小时级修复推送 |
 | tools.go | Tick 转 1m、ZIP 批处理、CSV 绩效指标计算（离线工具） |
@@ -157,7 +157,7 @@
 | `ObservationWarmupSource` | data/series_source.go:35 | event 流按真实观测计数预热 |
 | `SeriesRuntime` / `SeriesPlan` | data/series_source.go:94 / :263 | 回测补齐与实盘激活的统一入口（`ThirdPartySeriesBootstrap` 为兼容别名） |
 | `DataSourceCatalog` / `DataSourceFactory` | data/source_catalog.go:13 / :22 | 数据源注册表；工厂为每个 Runtime 生成独立实例 |
-| `RuntimeDeps` | data/runtime_deps.go | Runtime 依赖集合（Catalog、Storage、Symbols、Config、Clock、`Markets` 等）。行情按品种从其市场的行情场所读取：`For(ins)`/`ForSymbol(symbol)`/`ForMarket(m)` 返回限定到该市场的视图（`Exchange` = 行情场所；根依赖调用过 `EnableScopes()` 时按市场缓存）；`Exchange`/`ExchangeName`/`MarketType` 字段是“一个市场”的作用域，供直接针对单个场所的调用方设置；`IsReference(ins)` 判断品种是否在所有市场之外（参考数据） |
+| `RuntimeDeps` | data/runtime_deps.go | Runtime 依赖集合（内嵌共享的 `*rtenv.Env`：Symbols、Storage、Config、Clock、`Markets`；另有 Catalog、Market、Strategies 等）。行情按品种从其市场的行情场所读取：`For(ins)`/`ForSymbol(symbol)`/`ForMarket(m)` 返回限定到该市场的视图（`Exchange` = 行情场所；根依赖调用过 `EnableScopes()` 时按市场缓存）；`Exchange`/`ExchangeName`/`MarketType` 字段是“一个市场”的作用域，供直接针对单个场所的调用方设置；`IsReference(ins)` 判断品种是否在所有市场之外（参考数据） |
 | `FuncDataSource` | data/func_source.go:15 | 用函数回调实现 DataSource |
 | `IDataFeeder` / `SeriesFeeder` / `DBSeriesFeeder` | data/feeder.go | 单交易对回放与多周期聚合；`validateFeederRuntimeIdentity` 以品种所属市场的行情场所与市场类型为身份（`deps.For(ins)`），校验品种在该场所上（`Scope` 为场所或 `Catalog.OnVenue`）；市场类型不同且品种不属于任何市场时，只有回测放行（作为 K 线参考），实盘报错并提示在 `markets` 中为它增加市场 |
 | `HistSeriesFeeder` | data/hist_series_feeder.go:14 | 独立时序分页回放 |

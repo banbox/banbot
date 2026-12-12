@@ -146,7 +146,7 @@ func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
 		if h.deps.Core == nil || h.deps.Market == nil || h.deps.Market.Prices == nil || h.deps.Markets.Len() == 0 {
 			return errs.NewMsg(core.ErrBadConfig, "runtime core, prices, and markets are required")
 		}
-		if h.deps.Core.LiveMode {
+		if h.deps.Core.IsLive() {
 			seen := make(map[int32]bool)
 			for _, jobMap := range jobs {
 				for _, job := range jobMap {
@@ -361,7 +361,7 @@ func (h *apiHandlers) accountToShow(sess *ormo.Queries, account string) (bool, e
 		if h.deps.Core == nil {
 			return false, errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 		}
-		envReal, runMode := h.deps.Core.EnvReal, h.deps.Core.RunMode
+		envReal, runMode := h.deps.Core.IsReal(), h.deps.Core.Mode().String()
 		if envReal {
 			taskName += "/" + account
 		}

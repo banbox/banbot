@@ -15,7 +15,7 @@ func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env:     &rtenv.Env{},
 		Trading: NewTradingState(), Strategies: &strat.State{}}
-	manager := &SimBroker{entryGate: entryGate{runtimeCore: &core.State{BackTestMode: true}}, backtest: true}
+	manager := &SimBroker{entryGate: entryGate{runtimeCore: core.NewStateWith(core.WithMode(core.ModeBacktest))}, backtest: true}
 	deps.Trading.SetOrderManager("test", manager)
 	var observed []int
 	manager.afterEnter = func(*ormo.InOutOrder) *errs.Error {

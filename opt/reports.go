@@ -293,12 +293,12 @@ func (d *ReportDeps) strictBacktest() bool {
 		return false
 	}
 	cfg := d.configView()
-	return d.Core.BackTestMode && cfg != nil && cfg.BTStrict
+	return d.Core.IsBacktest() && cfg != nil && cfg.BTStrict
 }
 
 // orderedBacktest: every backtest walks maps / open orders in a stable order (config.OrderedBacktest).
 func (d *ReportDeps) orderedBacktest() bool {
-	return d != nil && d.Core != nil && d.Core.BackTestMode
+	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
 func (d *ReportDeps) wallet() *biz.BanWallets {
@@ -2493,7 +2493,7 @@ func calcCumCurveFX(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int6
 // endMS, carrying the last close inside the window forward.
 func (d *ReportDeps) replayQueryEndMS(endMS int64) int64 {
 	var timeRange *config.TimeTuple
-	backtest := d.Core != nil && d.Core.BackTestMode
+	backtest := d.Core != nil && d.Core.IsBacktest()
 	if cfg := d.configView(); cfg != nil {
 		timeRange = cfg.TimeRange
 	}

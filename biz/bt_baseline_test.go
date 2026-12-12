@@ -398,9 +398,9 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		tb.Fatal(err)
 	}
 	defer coreState.Close()
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(bars[0].ms)
 

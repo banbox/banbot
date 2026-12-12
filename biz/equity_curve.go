@@ -76,7 +76,7 @@ func CollectEquityInputs(ctx context.Context, deps *RuntimeDeps, account string,
 		return in, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	in.TaskID = deps.Orders.GetTaskID(account)
-	in.Real = deps.Core != nil && deps.Core.EnvReal
+	in.Real = deps.Core != nil && deps.Core.IsReal()
 	if in.TaskID <= 0 {
 		return in, nil
 	}

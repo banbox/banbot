@@ -88,9 +88,9 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 
 	clock := btime.NewClockState(true, nil)
 	startMS := int64(1_700_000_040_000)
@@ -552,7 +552,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(curNow)
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol}

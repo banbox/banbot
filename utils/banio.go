@@ -1541,9 +1541,7 @@ func NewClientIOWithState(state *core.State, addr, aesKey string, contexts ...co
 		if state.Context() != nil {
 			ctx = state.Context()
 		}
-		if state.RunMode != "" {
-			runMode = state.RunMode
-		}
+		runMode = state.Mode().String()
 	}
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]

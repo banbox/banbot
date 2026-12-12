@@ -48,7 +48,7 @@ func (b benchBatch) TimeMS() int64 { return int64(b) }
 
 func benchmarkHistHeap(b *testing.B, symbols, bars int) {
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
 	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
@@ -74,7 +74,7 @@ func BenchmarkDBFeederRunBatch(b *testing.B) {
 	symbols := orm.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Symbols: symbols},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},
 	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {

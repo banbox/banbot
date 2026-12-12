@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/core"
 	"slices"
 	"testing"
 
@@ -12,7 +13,8 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
 	deps.Accounts = map[string]*config.AccountConfig{"b": {}, "a": {}}
 	deps.DefaultAccount = "a"
-	deps.Core.EnvReal = true
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvProd)
 
 	first := trader.accountRuns()
 	if first != trader.accountRuns() {
@@ -69,7 +71,7 @@ func TestAccountRunsSimulatedAccountsShareDefault(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
 	deps.Accounts = map[string]*config.AccountConfig{"x": {}, "y": {NoTrade: true}}
 	deps.DefaultAccount = "def"
-	deps.Core.EnvReal = false
+	deps.Core.SetEnv(core.EnvDryRun)
 	mgr := &SimBroker{}
 	deps.Trading.SetOrderManager("def", mgr)
 	runs := trader.accountRuns()

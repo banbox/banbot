@@ -60,7 +60,7 @@ type SimBroker struct {
 	showLog      bool
 	zeroAmts     map[string]int
 	stopBacktest func()
-	// simParallel is chosen when the manager is bound to its runtime: only with Core.ParallelOnBar can ProcessOrders
+	// simParallel is chosen when the manager is bound to its runtime: only with Core.ParallelOnBar() can ProcessOrders
 	// run concurrently with itself, so only then it takes simMu; serial on-bar processing pays no lock.
 	simParallel bool
 	simMu       sync.Mutex
@@ -83,7 +83,7 @@ func InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...
 	requireRuntimeDeps(deps)
 	var stopBacktest func()
 	if deps.Core != nil {
-		stopBacktest = deps.Core.StopAll
+		stopBacktest = deps.Core.StopAllFunc()
 	}
 	if len(stops) > 0 {
 		stopBacktest = stops[0]
@@ -102,7 +102,7 @@ func InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...
 				stopBacktest: stopBacktest,
 			}
 			odMgr.bindRuntimeDeps(deps)
-			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar()
 			odMgr.subscribeAdjEvents(deps)
 			odMgr.afterEnter = makeLocalAfterEnter(odMgr)
 			deps.Trading.SetOrderManager(account, odMgr)
@@ -110,7 +110,7 @@ func InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...
 		}
 		if odMgr, ok := manager.(*SimBroker); ok {
 			odMgr.bindRuntimeDeps(deps)
-			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar()
 			odMgr.callBack = callBack
 			odMgr.stopBacktest = stopBacktest
 			odMgr.subscribeAdjEvents(deps)

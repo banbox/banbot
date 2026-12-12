@@ -70,7 +70,7 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Kind: orm.KindSpot},
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
 		},
 		CallBack: func(evt *orm.DataSeries) {
 			calls++
@@ -96,7 +96,7 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 	}
 	coverageDeps := func(backtest, strict, noDownload bool) *RuntimeDeps {
 		return &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{BackTestMode: backtest}, Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSnapshotWithDirs(&config.Config{
 				BTStrict: strict, BTNoKlineDownload: noDownload, HistoricalCoverage: coverage,
 			}, "", "")},
 		}
@@ -262,7 +262,7 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{ID: 7, Scope: "binance", Symbol: symbol, ListMs: 4 * hour},
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{
 				BTStrict: true, BTNoKlineDownload: true, HistoricalCoverage: coverage,
 			}, "", "")},
 		},
@@ -354,7 +354,7 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock},
 
 			Strategies: runtimeStrategies,
 		},

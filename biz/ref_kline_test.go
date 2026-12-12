@@ -33,8 +33,8 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.CheckWallets = true
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetCheckWallets(true)
 
 	clock := btime.NewClockState(true, nil)
 	dayMS := int64(86400_000)

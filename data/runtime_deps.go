@@ -366,19 +366,19 @@ func (d *RuntimeDeps) exchange() banexg.BanExchange {
 }
 
 func (d *RuntimeDeps) isBacktest() bool {
-	return d != nil && d.Core != nil && d.Core.BackTestMode
+	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
 func (d *RuntimeDeps) isLive() bool {
-	return d != nil && d.Core != nil && d.Core.LiveMode
+	return d != nil && d.Core != nil && d.Core.IsLive()
 }
 
 // defaultNumTACache is used when the runtime core does not set NumTaCache.
 const defaultNumTACache = 1500
 
 func (d *RuntimeDeps) numTACache() int {
-	if d != nil && d.Core != nil && d.Core.NumTaCache > 0 {
-		return d.Core.NumTaCache
+	if d != nil && d.Core != nil && d.Core.NumTaCache() > 0 {
+		return d.Core.NumTaCache()
 	}
 	return defaultNumTACache
 }

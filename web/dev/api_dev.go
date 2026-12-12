@@ -643,10 +643,10 @@ func (s *DevServer) getLogs(c *fiber.Ctx) error {
 		return err
 	}
 
-	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile == "" {
+	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile() == "" {
 		return c.JSON(fiber.Map{"code": 400, "msg": "no log file"})
 	}
-	data, pos, err := utils.ReadFileTail(s.Data.Core.LogFile, args.Limit, args.End)
+	data, pos, err := utils.ReadFileTail(s.Data.Core.LogFile(), args.Limit, args.End)
 	if err != nil {
 		return err
 	}

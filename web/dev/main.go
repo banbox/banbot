@@ -285,7 +285,7 @@ func newWebApp() *fiber.App {
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""
 	if server.Data.Core != nil {
-		sysLang = server.Data.Core.SysLang
+		sysLang = utils.GetSystemLanguage()
 	}
 	return ui.ServeStaticAt(app, server.DataDir(), sysLang)
 }

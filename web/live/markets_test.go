@@ -21,7 +21,7 @@ func bindTestMarket(deps *biz.RuntimeDeps, exchange banexg.BanExchange, accounts
 	markets.AddMarket(&exg.MarketCtx{Label: "main", Type: marketType, Accounts: accounts}, exchange, exchange)
 	deps.Markets = markets
 	if deps.Core != nil {
-		deps.Core.Markets = markets.Refs()
+		deps.Core.SetMarkets(markets.Refs())
 	}
 	if deps.Symbols != nil {
 		deps.Symbols.BindMarkets(markets)

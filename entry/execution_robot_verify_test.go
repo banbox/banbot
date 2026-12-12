@@ -31,7 +31,7 @@ func (deniedAccessExchange) FetchAccountAccess(map[string]interface{}) (*banexg.
 func TestProductionVerifierFailsClosedAndIsLiveVerifier(t *testing.T) {
 	cfg := &config.AccountConfig{}
 	err := (&explicitEntrySession{}).verifyEmbeddedAccounts(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Markets: fakeAccountMarkets(deniedAccessExchange{}, "", "acc"), Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: fakeAccountMarkets(deniedAccessExchange{}, "", "acc"), Config: config.NewSnapshot(&config.Config{})},
 
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
 	})

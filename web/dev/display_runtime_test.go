@@ -49,7 +49,6 @@ func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 		if stateErr != nil {
 			t.Fatal(stateErr)
 		}
-		state.SysLang = "en-US"
 		t.Cleanup(state.Close)
 		server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, directory, ""), Core: state},

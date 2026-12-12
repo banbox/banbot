@@ -63,7 +63,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 			symbol: {tf: {{StartMS: startMS, StopMS: startMS + 60_000}}},
 		},
 	}
-	options := NewKlineRuntimeOptions(&core.State{BackTestMode: true}, &cfg, time.Now().UnixMilli(), storage)
+	options := NewKlineRuntimeOptions(core.NewStateWith(core.WithMode(core.ModeBacktest)), &cfg, time.Now().UnixMilli(), storage)
 	var got []*banexg.Kline
 	err = FastBulkOHLCVWithSymbolStateAndOptions(integrationSymbols, exchange, []string{symbol}, tf, startMS, startMS+60_000, 0,
 		func(_, _ string, rows []*banexg.Kline, _ []*AdjInfo) { got = rows }, options)

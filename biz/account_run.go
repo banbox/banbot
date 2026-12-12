@@ -58,7 +58,7 @@ func (s *accountRunSet) valid(d *RuntimeDeps, trading *TradingState) bool {
 // accountsRenamed reports that every execution account is served by the default account: a simulated runtime
 // keeps its orders, manager and wallet under DefaultAccount.
 func (d *RuntimeDeps) accountsRenamed() bool {
-	return d.Core != nil && !d.Core.EnvReal && d.DefaultAccount != ""
+	return d.Core != nil && !d.Core.IsReal() && d.DefaultAccount != ""
 }
 
 // accountKey maps an execution account to the account owning its manager, wallet and open orders.

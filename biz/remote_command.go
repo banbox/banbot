@@ -102,7 +102,7 @@ func (s *RemoteCommandService) approvalEnvOK() bool {
 	if s.deps.Core == nil {
 		return false
 	}
-	if s.deps.Core.RunEnv == core.RunEnvDryRun && !s.deps.Core.EnvReal {
+	if s.deps.Core.EnvKind() == core.EnvDryRun && !s.deps.Core.IsReal() {
 		return true
 	}
 	if !s.realApprovals.Load() {

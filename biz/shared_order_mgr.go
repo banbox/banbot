@@ -534,7 +534,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 	if exs == nil || req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing shared entry symbol/request"))
 	}
-	if m.deps.Core != nil && m.deps.Core.EnvReal {
+	if m.deps.Core != nil && m.deps.Core.IsReal() {
 		defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
 		if req.Leverage != 0 && req.Leverage != defaults.accountLeverage {
 			return nil, sharedBridgeError(errors.New("biz: live execution does not support requested leverage changes"))

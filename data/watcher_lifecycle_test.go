@@ -117,7 +117,7 @@ func TestSeriesWatcherRunForeverJoinsPingAfterClientStop(t *testing.T) {
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	state.SetRunMode(core.RunModeLive)
+	state.SetMode(core.ModeLive)
 	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}, listener.Addr().String())

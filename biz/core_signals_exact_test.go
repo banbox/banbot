@@ -37,8 +37,8 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 		t.Fatal(err)
 	}
 	defer coreState.Close()
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(blStartMS - blWarmBars*blTFMS)

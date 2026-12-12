@@ -25,7 +25,7 @@ func enableStrictHistoricalIntrabarTest(t *testing.T) {
 func intrabarMgrForTest(t testing.TB) *SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
-	mgr := &SimBroker{entryGate: entryGate{runtimeCore: deps.Core}, backtest: deps.Core.BackTestMode}
+	mgr := &SimBroker{entryGate: entryGate{runtimeCore: deps.Core}, backtest: deps.Core.IsBacktest()}
 	mgr.runtimeCfg = makeRuntimeOrderConfig(deps, config.DefAcc)
 	return mgr
 }
@@ -95,12 +95,12 @@ func TestLocalOrderMgrIntrabarHelpersUseRuntimeMode(t *testing.T) {
 		{name: "runtime live", backtest: false, legacy: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			state := &core.State{BackTestMode: test.backtest}
+			state := core.NewStateWith(core.WithMode(core.ModeBy(test.backtest, false)))
 			runtimeConfig := config.NewSnapshot(&config.Config{
 				BTLegacyIntrabar: test.legacy,
 				Accounts:         map[string]*config.AccountConfig{config.DefAcc: {}},
 			})
-			mgr := &SimBroker{entryGate: entryGate{runtimeCore: state}, backtest: state.BackTestMode}
+			mgr := &SimBroker{entryGate: entryGate{runtimeCore: state}, backtest: state.IsBacktest()}
 			mgr.runtimeCfg = makeRuntimeOrderConfig(&RuntimeDeps{
 				Env: &rtenv.Env{Core: state, Config: runtimeConfig},
 			}, config.DefAcc)

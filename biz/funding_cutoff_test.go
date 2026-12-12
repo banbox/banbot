@@ -17,7 +17,7 @@ func TestStoredFundingStopsAtBacktestCutoff(t *testing.T) {
 	mgr.walletDeps.Config = config.NewSnapshotWithDirs(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: endMS - 2*stepMS, EndMS: endMS},
 	}, t.TempDir(), "")
-	mgr.runtimeCore.SetRunMode(core.RunModeBackTest)
+	mgr.runtimeCore.SetMode(core.ModeBacktest)
 	mgr.symbols = orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
 	if err := mgr.symbols.CacheChecked(&orm.Instrument{
 		ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol,

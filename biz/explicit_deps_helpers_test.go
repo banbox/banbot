@@ -54,9 +54,15 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.BackTestMode = testBackTest
-	state.LiveMode = testLive
-	state.EnvReal = testEnvReal
+	switch {
+	case testBackTest:
+		state.SetMode(core.ModeBacktest)
+	case testLive:
+		state.SetMode(core.ModeLive)
+	}
+	if testEnvReal {
+		state.SetEnv(core.EnvProd)
+	}
 	clock := btime.NewClockState(testBackTest, nil)
 	if testBackTest {
 		clock.SetTimeMS(btime.UTCStamp())
@@ -191,8 +197,9 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode, coreState.EnvReal = true, false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_704_067_200_000)
 	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")

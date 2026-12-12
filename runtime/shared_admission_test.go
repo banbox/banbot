@@ -27,7 +27,7 @@ func TestSharedAdmissionRejectsBeforeExecution(t *testing.T) {
 			case "paused":
 				f.rt.Core.SetNoEnterUntil("default", 1000)
 			case "other":
-				f.rt.Core.RunMode = core.RunModeOther
+				f.rt.Core.SetMode(core.ModeOther)
 			}
 			before, err := f.rt.SharedExecution().Snapshot(context.Background())
 			if err != nil {

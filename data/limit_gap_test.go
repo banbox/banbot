@@ -19,7 +19,7 @@ func limitGapDeps(live bool) (*RuntimeDeps, *observer.ObservedLogs) {
 	sink, logs := observer.New(zapcore.WarnLevel)
 	clock := btime.NewClockState(true, nil)
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: !live, LiveMode: live, Logger: zap.New(sink)}, Clock: clock},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(!live, live)), core.WithLogger(zap.New(sink))), Clock: clock},
 	}, logs
 }
 

@@ -2,7 +2,7 @@
 
 本文记录性能优先的 `Process -> Runtime` 架构。typed state 和局部双实例测试不等同于完整的多 Runtime 业务并发隔离。
 
-运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，经 `Runtime.BizDeps()` / `DataDeps()` 投影为 `biz.RuntimeDeps`、`data.RuntimeDeps`，品种筛选用 `goods.RuntimeDeps`。一个 Runtime 持有一组市场（`deps.Markets *exg.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.Symbols.MarketOf(ins)`，其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
+运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 快照、Symbols、Storage、Markets），并直接构造各包的依赖：`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`（带同一个 Env 与 `Data`），`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.RuntimeDeps`。每个依赖结构内嵌同一个 `*Env`，只增加本包独有的句柄，全部以指针传递，包与包之间没有 Deps 投影或值拷贝。一个 Runtime 持有一组市场（`deps.Markets *exg.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.MarketOf(ins)`（`Env.MarketOf`：目录里的市场，单市场运行时回退到唯一市场），其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets()`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
 
 仍为进程级的内容见第 9 节「进程级状态」。
 
@@ -30,22 +30,17 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 | 字段 | 当前职责 |
 | --- | --- |
-| `Core` | `core.State`：运行模式/环境、pairs、订单匹配周期、运行和取消状态 |
-| `Config` | `config.Snapshot`：构造时深拷贝的配置与目录 |
-| `Clock` | `btime.ClockState`：实时或模拟时间 |
+| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Snapshot`：构造时深拷贝的配置与目录）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
 | `Market` | `com.MarketState`：价格和复制进度 |
-| `Symbols` | `orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root |
-| `Storage` | `orm.Storage`：显式连接池、数据库后端和存储协调身份 |
 | `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
 | `Cron` | 实例 scheduler（`com.Scheduler`），构造时绑定语言和时区 |
 | `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖；biz 经 `RuntimeDeps.Notifications`（`notify.Notifier`）、`ScriptCommands`、`NotificationTester` 使用，不导入 `rpc` |
-| `Markets` | `exg.Markets`：按标签排序的市场上下文（`exg.MarketCtx`）及其共享的场所会话；关闭责任由创建它的入口承担 |
 | `FactorState` | 可选因子组件，持有 replay 配置和输出/账户 sink 借用 |
 
-领域类型仍由原包定义，`runtime` 负责构造、组合和关闭。`Runtime.Close` 先停止调度、通知及注册的后台任务，等待 callback/join，再清空 `Market`、`Symbols`、`Batch`、`Strategies`、`Orders`、`Trading` 并关闭 `Core`。`Storage` 和 `Markets` 的场所会话是显式依赖，不能因为一个 Runtime 关闭就误关另一个 Runtime 共享的连接；创建资源的入口负责关闭，`Process.Close` 释放其持有的 SID registry。
+领域类型仍由原包定义，`runtime` 负责构造、组合和关闭。`Runtime.Close` 先停止调度、通知及注册的后台任务，等待 callback/join，再清空 `Market`、`Symbols`、`Batch`、`Strategies`、`Orders`、`Trading` 并关闭 `Core`。`Storage` 和 `Markets`（按标签排序的 `exg.MarketCtx` 及其共享的场所会话）是显式依赖，不能因为一个 Runtime 关闭就误关另一个 Runtime 共享的连接；创建资源的入口负责关闭，`Process.Close` 释放其持有的 SID registry。
 
 ## 3. 显式入口、inspection 与因子状态
 
@@ -101,7 +96,7 @@ QuestDB 写后读仍遵守以下规则：只有 `pgx.ErrNoRows` 等“尚不可�
 
 entry 的 trade/backtest/optimize/bt-opt/sim-bt/test-pickers/collect-opt/bt-result/bt-factor 均接入显式状态；优化工厂负责每轮创建和释放 Runtime，报告经 `opt.NewReportDeps(biz.RuntimeDeps)` 读取该 Runtime 的状态。
 
-`biz.RuntimeDeps.DataDeps()` 是统一数据依赖投影。Symbols、Storage、Catalog、Callbacks 和时钟跟随同一 owner；relay 使用私有核心、策略、订单和交易状态，借用父任务的外部资源。`data` 的 provider/feeder/watcher/loader 构造函数只有 `...WithRuntimeDeps` 形式，`deps` 缺失时返回错误。
+`biz.RuntimeDeps.Data` 是 Runtime 用同一个 Env 构造的数据依赖（`data.NewRuntimeDeps`，`DataDeps()` 只返回它，biz 不再投影）；Symbols、Storage、Catalog、Callbacks 和时钟跟随同一 owner。relay 派生新的 Env（私有核心、时钟、配置，借用父任务的目录、存储与市场）和私有策略、订单、交易状态，借用父任务的外部资源；派生 Env 用 `Env.With`，不修改共享的 Env。`data` 的 provider/feeder/watcher/loader 构造函数要求非 nil 的 `deps`，缺失时返回错误。
 
 显式 live 的 HTTP/API/auth 和 WebSocket 使用实例状态，WebSocket 慢客户端的监控发送有界且不阻塞交易循环；关闭等待所有接纳的 handler/writer 后完成。回调、provider、调度器的 stop/join 保护仍保留。
 

@@ -404,7 +404,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 					t.Fatal(lErr)
 				}
 			} else {
-				cState.NetDisable = true
+				cState.SetNetDisable(true)
 			}
 			catOff.BindRuntimeDeps(&RuntimeDeps{
 				Env: &rtenv.Env{Core: cState, Clock: btime.NewClockState(true, nil), Config: snap},

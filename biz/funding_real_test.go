@@ -170,7 +170,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
 	btc := &orm.Instrument{ID: 201, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
 	if err := symbols.CacheChecked(btc); err != nil {

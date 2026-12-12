@@ -8,7 +8,7 @@
 
 - **biz**：交易执行核心。包括 `Trader`（K 线/数据系列分发到策略、批量回调、订单事件）、订单管理器（`odmgr` 系列：本地回测 `SimBroker`、混合因子+时序回测的共享账户 `SharedOrderMgr`（仅回测）、实盘/dry_run 的 `HubOrderMgr`（内嵌或 Hub 远端，含混合账户的时序部分）；实盘与 dry_run 一律经 execution 模块）、模拟账户账本 `AccountLedger`（每账户一个 `execution.Book`，回测记账的唯一入口，见「9. 账本与钱包视图」）与只读钱包视图 `BanWallets`、共享账户检查点/接管/迁移、连续合约移仓与到期保护（`roll*.go`）、远程命令（web/telegram/cli/mcp/script 平仓、入场、任务控制与交易开关）、审计、时序命令桥与投影、gRPC 特征数据服务、回测确定性辅助、离线工具（K 线导入导出、回放、订单缓存）。
 - **live**：execution 机器人借用的外壳 `CryptoTrader`（仪表盘 API、scheduler、关停相位）、账户检查（`account_check.go`）、运行时定时任务（`runtime_cron.go`、`execution_crons.go`）、平仓工具（`tools.go`）。不再有行情循环、订单管理器注册与账户同步。
-- 边界原则：biz 只有一条显式路径，全部入口为 `*WithRuntimeDeps` / `*WithState` 版本，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器）挂在 `TradingState` 上随运行时释放；通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫挂在 `TradingState.ScriptPreAuth()`。仅熔断开关（`core`）是进程级，订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 都是实例，`core.OnKillSwitch` 无退订，停止后守卫变为空操作。
+- 边界原则：biz 只有一条显式路径，状态经 `*biz.RuntimeDeps`（内嵌共享的 `*rtenv.Env`：`Core`、`Clock`、`Config`、`Symbols`、`Storage`、`Markets`；另有 `Market`、`Strategies`、`Orders`、`Trading`、`Notifications` 等）以指针传入，没有值拷贝；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器）挂在 `TradingState` 上随运行时释放；通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫挂在 `TradingState.ScriptPreAuth()`。仅熔断开关（`core`）是进程级，订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 都是实例，`core.OnKillSwitch` 无退订，停止后守卫变为空操作。
 
 ## 目录/文件地图
 
@@ -19,7 +19,7 @@
 | `biz/biz.go` | 选币 `RefreshPairsWithRuntimeDeps`、任务刷新 `RefreshJobsWithRuntimeDeps`；订单事件订阅 `InitOdSubsWithRuntimeDeps`；批量任务 `AddBatchJobWithRuntimeDeps`/`TryFireBatchesWithRuntimeDeps`；数据目录初始化 `InitDataDirAt(dir)`；`applyHedgeOff`、`flushCallbackOrders`（execution 路径回调后的 HedgeOff 与请求冲刷，见「订单事件」） |
 | `biz/trader.go` | `Trader` 与 `RuntimeDeps` 定义；`FeedDataSeries` 分发；串行/并行的账户策略回调 |
 | `biz/derived.go` | Trader 的派生序列 hub，按流索引闭合腿，按规格共享求值和对齐，向已注册的账户任务分发 |
-| `biz/runtime_deps.go` | `RuntimeDeps` 投影为 `data.RuntimeDeps` 副本 |
+| `biz/runtime_deps.go` | `RuntimeDeps.DataDeps()`（返回 Runtime 绑定的 `Data`）、按品种/符号取市场的辅助 |
 | `biz/runtime_logger.go` | Trader/RuntimeDeps 的 logger 取值 |
 | `biz/runtime_state.go` | `TradingState`：按账户注册 OrderManager / Wallet，并持有该运行时的服务：Hub 账户读取器（`hubReader`/`hubTS`）、Hub 结算管理器（`hubSettle`）、仪表盘变动流（`dashboard`）、脚本控制器（`scripts`）、远程审计写入器（`audit`）；`Reset` 一并释放，没有以运行时指针为键的包级 `sync.Map` |
 | `biz/account_run.go` | 每 bar 的账户快照 `accountRunSet`：按名称排序的 `[]accountRun`（账户键、实际账户名、配置、订单管理器、`*SimBroker`、未平订单 map 与锁、钱包）加全部已登记管理器 `[]managerRun`；`Trader.accountRuns()` 只比较版本（`TradingState.ver`、`OrderState.OpenGeneration`、账户数、`accountsRenamed`、默认账户）并在变化时重建，换入 `TradingState.runs` |
@@ -93,7 +93,7 @@
 ## 核心类型与接口
 
 - **`Trader`**（`biz/trader.go`）：持有 batchState、按需构建的派生序列 hub 与 `runtime *RuntimeDeps`。构造 `NewTraderWithRuntimeDeps` 校验绑定，`BindRuntimeDeps` 由组合根一次性绑定。
-- **`RuntimeDeps`**（`biz/trader.go`）：单个 runtime 的全部可变状态：Core、Clock、Market、Batch、Strategies、Orders、Trading、Config、Accounts、Symbols、Storage、Exchange、Notifications、DefaultAccount。
+- **`RuntimeDeps`**（`biz/trader.go`）：内嵌共享的 `*rtenv.Env`（Core、Clock、Config、Symbols、Storage、Markets），加 `Data`（Runtime 用同一 Env 构造的 `*data.RuntimeDeps`）、Market、Batch、Strategies、Orders、Trading、Accounts、Catalog、Callbacks、Notifications、DefaultAccount 等 biz 独有句柄。全程以指针传递；`SimBroker` 绑定时在派生的 Env 上保留自己的副本（补齐缺省的 Core/Clock/Market 不回写调用方）。
 - **`TradingState`**（`biz/runtime_state.go`）：`orderManagers` / `wallets` 两张按账户注册表（`Wallet` 懒创建，`LookupWallet` 只读不分配）。`Reset` 不关闭管理器，调用方须先等回调结束。
 - **`IOrderMgr`**（`biz/odmgr.go`）：`OrderSubmitter`（`EnterOrder`、`ExitOpenOrders`、`ExitOrder`）+ `BarProcessor`（`ProcessOrders`、`UpdateByDataSeries`、`OnEnvEnd`）+ `OrderCloser`（`ExitAndFill`、`CleanUp`）。`RelayOrders` 不在其中：回测驱动经 `SimOrderMgr` 类型断言调用（`SharedOrderMgr`/`HubOrderMgr` 也实现 `OrderRelayer`）。
 - **`runtimeOrderConfig`**（`biz/odmgr.go`）：绑定时从 `RuntimeDeps.Config` 拷贝的不可变快照；`makeRuntimeOrderConfig` 填默认值（LimitVolSecs=10、BTNetCost=15）。

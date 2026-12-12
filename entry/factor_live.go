@@ -682,7 +682,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	defer func() { rt.Close(); rt.Join() }()
 	// Notifications (rpc_channels) for this execution-backed runtime; never fails the robot.
 	defer attachRuntimeNotifications(rt)()
-	rt.Core.LogFile = s.logArgs.Logfile
+	rt.Core.SetLogFile(s.logArgs.Logfile)
 	warnIgnoredExecutionConfig(snapshot.View())
 	// Embedded mode holds the account credentials. The execution-backed order
 	// managers do not honour AccountConfig.NoTrade, so a failed check stops the

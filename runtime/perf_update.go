@@ -233,7 +233,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	t.calcs.Add(1)
 	// Same persistence as the process-global legacy path: strat_perfs.yml is
 	// what bindLiveHooks loads at the next start.
-	if deps.Core.LiveMode && deps.Config != nil && deps.Config.DataDir != "" {
+	if deps.Core.IsLive() && deps.Config != nil && deps.Config.DataDir != "" {
 		deps.Core.DumpPerfs(deps.Config.DataDir)
 	}
 }

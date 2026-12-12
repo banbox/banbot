@@ -462,7 +462,7 @@ type performanceArgs struct {
 func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
 	logFile := ""
 	if h.deps.Core != nil {
-		logFile = h.deps.Core.LogFile
+		logFile = h.deps.Core.LogFile()
 	}
 	if logFile == "" {
 		return nil, 0, errNoLogFile

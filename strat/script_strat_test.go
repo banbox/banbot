@@ -532,7 +532,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 		t.Fatal(bad)
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
-	cs := &core.State{LiveMode: true, EnvReal: true}
+	cs := core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
 	job.rt = withJobCore(job.rt, cs)
 	h := &scriptStrat{state: env.state, name: "fake"}
 	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: "e"}
@@ -543,7 +543,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 		t.Fatal("real-money live trade must be rejected without authorizer")
 	}
 	// foreign symbol is rejected too
-	cs.EnvReal = false
+	cs.SetEnv(core.EnvDryRun)
 	setLegacyAuth(env.state, func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
 	_ = sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Symbol: "ETH/USDT"})
 }
@@ -605,7 +605,7 @@ function onData(ctx){ throw new Error('boom'); }`
 	}
 	recordIntents(env.state, &intentRec{})
 	job := newScriptJob(t, ts, "BTC/USDT")
-	job.rt = withJobCore(job.rt, &core.State{BackTestMode: true})
+	job.rt = withJobCore(job.rt, core.NewStateWith(core.WithMode(core.ModeBacktest)))
 	var msg string
 	func() {
 		defer func() {
@@ -642,7 +642,7 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	job.Account = "acc"
-	job.rt = withJobCore(job.rt, &core.State{LiveMode: true, EnvReal: true})
+	job.rt = withJobCore(job.rt, core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd)))
 	var got ScriptTradeRequest
 	released := 0
 	var denyErr error

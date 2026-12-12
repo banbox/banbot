@@ -96,7 +96,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 }
 
 func marketSnapshotModeFor(runtimeCore *core.State) bool {
-	return runtimeCore != nil && (runtimeCore.BackTestMode || runtimeCore.RunMode == core.RunModeData)
+	return runtimeCore != nil && (runtimeCore.IsBacktest() || runtimeCore.Mode() == core.ModeData)
 }
 
 func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketStore, markets banexg.MarketMap,

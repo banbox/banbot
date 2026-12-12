@@ -103,11 +103,11 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	}
 	core.ResetKillSwitch("test setup")
 	deps := testHandlerDeps(t)
-	deps.Core.RunMode = core.RunModeLive
+	deps.Core.SetMode(core.ModeLive)
 	if opts.paperRuntime {
-		deps.Core.RunEnv, deps.Core.EnvReal = core.RunEnvDryRun, false
+		deps.Core.SetEnv(core.EnvDryRun)
 	} else {
-		deps.Core.RunEnv, deps.Core.EnvReal = core.RunEnvProd, true
+		deps.Core.SetEnv(core.EnvProd)
 	}
 	deps.Market = com.NewMarketState()
 	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}

@@ -108,21 +108,6 @@ func funcCalls(fd *ast.FuncDecl, name string) bool {
 	return found
 }
 
-func funcAssignsField(fd *ast.FuncDecl, field string) bool {
-	found := false
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		if as, ok := n.(*ast.AssignStmt); ok {
-			for _, lhs := range as.Lhs {
-				if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == field {
-					found = true
-				}
-			}
-		}
-		return true
-	})
-	return found
-}
-
 var executionRobotEntries = []struct{ file, fn string }{
 	{"time_series_hub.go", "runTimeSeriesHubAccount"},
 	{"time_series_execution.go", "runTimeSeriesExecutionAccount"},
@@ -138,8 +123,8 @@ func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 		if !funcCalls(fd, "startExecutionRobotCrons") {
 			t.Errorf("%s.%s does not start the execution robot crons", e.file, e.fn)
 		}
-		if !funcAssignsField(fd, "LogFile") {
-			t.Errorf("%s.%s does not set rt.Core.LogFile", e.file, e.fn)
+		if !funcCalls(fd, "SetLogFile") {
+			t.Errorf("%s.%s does not call rt.Core.SetLogFile", e.file, e.fn)
 		}
 		if !funcCalls(fd, "warnIgnoredExecutionConfig") {
 			t.Errorf("%s.%s does not warn about ignored config keys", e.file, e.fn)

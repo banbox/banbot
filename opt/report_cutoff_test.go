@@ -15,7 +15,7 @@ func TestReportKlineQueryStopsAtBacktestCutoff(t *testing.T) {
 		want     int64
 	}{{"backtest", true, endMS}, {"not a replay", false, endMS + 86_400_000}} {
 		deps := &ReportDeps{
-			Core: &core.State{BackTestMode: test.backtest},
+			Core: core.NewStateWith(core.WithMode(core.ModeBy(test.backtest, false))),
 			Config: config.NewSnapshotWithDirs(&config.Config{
 				TimeRange: &config.TimeTuple{StartMS: endMS - 86_400_000, EndMS: endMS},
 			}, t.TempDir(), ""),

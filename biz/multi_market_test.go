@@ -138,7 +138,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 		t.Fatal("a data-only market must still serve data and simulated fills")
 	}
 
-	state := &core.State{EnvReal: true, LiveMode: true, RunEnv: core.RunEnvProd}
+	state := core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
 
@@ -285,7 +285,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	}
 
 	// bans: banning one market's instrument leaves the other tradable
-	mgr := &SimBroker{entryGate: entryGate{Account: "acc-a", runtimeCore: coreState}, backtest: coreState.BackTestMode}
+	mgr := &SimBroker{entryGate: entryGate{Account: "acc-a", runtimeCore: coreState}, backtest: coreState.IsBacktest()}
 	coreState.SetPairBanUntil(insA.ID, 20_000)
 	if !mgr.pairIsBanned(insA.ID, 10_000) || mgr.pairIsBanned(insB.ID, 10_000) {
 		t.Fatal("a pair ban must apply to its own instrument only")

@@ -29,7 +29,7 @@ func (b *stratBridge) ledgerOf(account string) *AccountLedger {
 		return nil
 	}
 	acc := account
-	if (b.deps.Core == nil || !b.deps.Core.EnvReal) && b.deps.DefaultAccount != "" {
+	if (b.deps.Core == nil || !b.deps.Core.IsReal()) && b.deps.DefaultAccount != "" {
 		acc = b.deps.DefaultAccount
 	} else if acc == "" {
 		acc = b.deps.DefaultAccount

@@ -198,7 +198,7 @@ func scriptDeps(real bool, env string, mgr IOrderMgr) *RuntimeDeps {
 		trading.SetOrderManager("acc", mgr)
 	}
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{RunEnv: env, EnvReal: real}},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.ParseEnv(env)), core.WithMode(core.ModeBy(false, real)))},
 
 		Trading: trading, Orders: ormo.NewOrderState(),
 		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",

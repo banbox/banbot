@@ -39,7 +39,7 @@ func completeCryptoTraderDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Core = &core.State{}
 	}
 	if deps.Clock == nil {
-		deps.Clock = btime.NewClockState(deps.Core.BackTestMode, nil)
+		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
 	}
 	if deps.Market == nil {
 		deps.Market = com.NewMarketState()

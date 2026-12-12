@@ -57,7 +57,7 @@ func VerifyLiveAccountsWithRuntimeDeps(deps *biz.RuntimeDeps) error {
 func checkLiveAccountsWithRuntimeDeps(deps *biz.RuntimeDeps) map[string]string {
 	failed := make(map[string]string)
 	state := deps.Core
-	if state == nil || !state.EnvReal || deps.Markets.Len() == 0 {
+	if state == nil || !state.IsReal() || deps.Markets.Len() == 0 {
 		return failed
 	}
 	logger := deps.Logger()

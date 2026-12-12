@@ -32,7 +32,7 @@ func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBS
 	symbols.Cache(exs)
 	clock := btime.NewClockState(true, nil)
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: symbols},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols},
 	}
 	start := int64(1_700_000_000_000) / (4 * coarseLeadHour) * (4 * coarseLeadHour)
 	bar := func(tf string, ms, tfMS int64) *orm.DataSeries {
@@ -184,7 +184,7 @@ func TestCoarseLoaderDoesNotLeadCompleteFineBars(t *testing.T) {
 // A live feeder keeps its schedule: the coarse loader is only read along with the finest bars.
 func TestCoarseLoaderLeadsOnlyInBacktest(t *testing.T) {
 	feeder, deps, _ := coarseLeadFeeder(t, 8, func(h int) bool { return h >= 6 })
-	deps.Core.BackTestMode = false
+	deps.Core.SetMode(core.ModeLive)
 	if feeder.coarseLeads() {
 		t.Fatal("coarse loader leads outside a back-test")
 	}

@@ -118,7 +118,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	// one linear market: the spot instrument is outside the runtime's markets = reference data
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
 	}
 	provider := &Provider[IHistDataFeeder]{deps: deps}
 	var closed []int64

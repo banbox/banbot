@@ -52,7 +52,7 @@ func TestWatchOhlcv(t *testing.T) {
 	if err_ != nil {
 		panic(err_)
 	}
-	state.LiveMode = true
+	state.SetMode(core.ModeLive)
 	symbols := orm.NewCatalogWithStorage(storage, nil, only.DataVenueID())
 	symbols.BindMarkets(markets)
 	deps := &RuntimeDeps{

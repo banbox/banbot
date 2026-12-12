@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	butils "github.com/banbox/banbot/utils"
 	"net"
 	"strings"
 	"sync"
@@ -211,7 +212,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	var err_ error
 	sysLang := ""
 	if deps.Core != nil {
-		sysLang = deps.Core.SysLang
+		sysLang = butils.GetSystemLanguage()
 	}
 	err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
 	if err_ != nil {

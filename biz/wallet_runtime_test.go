@@ -34,8 +34,8 @@ func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Confi
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeLive)
-	state.SetRunEnv(core.RunEnvDryRun)
+	state.SetMode(core.ModeLive)
+	state.SetEnv(core.EnvDryRun)
 	symbols := orm.NewCatalogForVenue("binance")
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
@@ -144,8 +144,8 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeLive)
-	state.SetRunEnv(core.RunEnvDryRun)
+	state.SetMode(core.ModeLive)
+	state.SetEnv(core.EnvDryRun)
 	noBase := newBanWallets("default")
 	noBase.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
@@ -171,7 +171,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	}
 
 	// a real account's money is the venue's: it never gets a simulated ledger
-	state.SetRunEnv(core.RunEnvProd)
+	state.SetEnv(core.EnvProd)
 	realAcc := newBanWallets("default")
 	realAcc.bindRuntimeDeps(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},

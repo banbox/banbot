@@ -699,8 +699,8 @@ func (d *DataFields) Has(name string) bool {
 func (s *StratJob) defaultDataHubLimit() int {
 	limit := DefaultDataHubCache
 	if s != nil {
-		if s.rtCore() != nil && s.rtCore().NumTaCache > limit {
-			limit = s.rtCore().NumTaCache
+		if s.rtCore() != nil && s.rtCore().NumTaCache() > limit {
+			limit = s.rtCore().NumTaCache()
 		}
 		if s.Strat != nil && s.Strat.WarmupNum > 0 {
 			limit = max(limit, s.Strat.WarmupNum+100)

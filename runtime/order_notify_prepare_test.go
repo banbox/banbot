@@ -16,7 +16,7 @@ import (
 func TestNotifierRealPrepareWithEmptySessionStaysEnabled(t *testing.T) {
 	obsCore, logs := observer.New(zap.WarnLevel)
 	rt := &Runtime{
-		Env:           &rtenv.Env{Core: &core.State{Logger: zap.New(obsCore)}},
+		Env:           &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore)))},
 		Notifications: rpc.NewSession(nil, nil),
 	}
 	n := rt.Notifier()

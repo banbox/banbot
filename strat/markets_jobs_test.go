@@ -69,9 +69,9 @@ func newMarketsJobsFixture(t *testing.T) *marketsJobsFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeLive)
 	// every configured account is a job owner
-	state.EnvReal = true
+	state.SetEnv(core.EnvProd)
 	f.core = state
 	f.clock = btime.NewClockState(true, nil)
 	f.clock.SetTimeMS(1_700_000_000_000)
@@ -305,8 +305,8 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.EnvReal = true
+	coreState.SetMode(core.ModeLive)
+	coreState.SetEnv(core.EnvProd)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	cfg := &config.Config{

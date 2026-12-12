@@ -163,7 +163,7 @@ func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
 	w.runtimeConfig = deps.Config
 	w.runtimeAccounts = deps.AccountConfigs()
 	w.runtimeAccountsMu = deps.AccountsMu
-	w.runtimeBacktest = deps.Core != nil && deps.Core.BackTestMode
+	w.runtimeBacktest = deps.Core != nil && deps.Core.IsBacktest()
 	var fixed map[string]float64
 	if deps.Config != nil {
 		if cfg := deps.Config.View(); cfg != nil {
@@ -218,7 +218,7 @@ func (w *BanWallets) logLedger(msg string, fields ...any) {
 }
 
 func (w *BanWallets) envReal() bool {
-	return w != nil && w.runtimeCore != nil && w.runtimeCore.EnvReal
+	return w != nil && w.runtimeCore != nil && w.runtimeCore.IsReal()
 }
 
 // Base is the account's base currency: config base_currency, else the only currency the wallet was funded
