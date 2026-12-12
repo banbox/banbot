@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"reflect"
 	"strings"
@@ -117,7 +118,7 @@ func TestFactorDraftClearsOptionalDecisionFields(t *testing.T) {
 
 func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 	app := fiber.New()
-	app.Post("/factor-edit", handleFactorParamsDraft)
+	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorParamsOp())
 	body := map[string]any{
 		"configs": map[string]string{
 			"@config.yml":       "run_policy: [{engine: factor, name: momentum-vol}]",
@@ -126,11 +127,11 @@ func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 		"definition": "momentum-vol",
 		"paths":      []string{"@config.yml", "@config.local.yml"},
 	}
-	status, result, err := editorRequest(app, http.MethodPost, "/factor-edit", body)
+	status, result, err := editorRequest(app, http.MethodPost, "/factor_params_draft", body)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v err=%v", status, result, err)
 	}
-	data := result["data"].(map[string]any)
+	data := result
 	if data["path"] != "@config.local.yml" || len(data["policies"].([]any)) != 1 {
 		t.Fatalf("wrong configuration layer: %v", data)
 	}

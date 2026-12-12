@@ -179,6 +179,32 @@ export interface DevGetDataSeriesDiagnosticsInput {
 
 export type DevGetDataSeriesDiagnosticsOutput = null | { coverage?: null | { spans: null | Array<{ end_ms: number; start_ms: number; state: string; }>; sparse: boolean; truncated: boolean; }; coverage_error?: boolean; data: null | Array<{ closed: boolean; end_ms: number; time_ms: number; values: Record<string, unknown>; }>; download_available?: boolean; fields?: null | Array<string>; schema: null | { fields: null | Array<{ name: string; nullability: string; role?: string; type: string; }>; source: string; stored_timeframe: string; table: string; timeframe: string; }; symbol?: string; values_error?: boolean; };
 
+export interface DevListDataAuditReportsInput {
+	cursor?: string;
+	limit?: number;
+	archive?: string;
+	start?: null | number;
+	end?: null | number;
+}
+
+export type DevListDataAuditReportsOutput = { items: null | Array<{ archive?: string; end_ms?: null | number; id: string; kind: string; modified_ms: number; start_ms?: null | number; }>; next_cursor?: string; };
+
+export interface DevGetDataAuditReportInput {
+	id: string;
+}
+
+export type DevGetDataAuditReportOutput = { archive?: string; end_ms?: null | number; id: string; kind: string; modified_ms: number; report: unknown; start_ms?: null | number; };
+
+export interface DevGetDataDerivedDiagnosticsInput {
+	expression?: string;
+	timeframe?: string;
+	warmup_bars?: string;
+	spec?: string;
+	job_symbol?: string;
+}
+
+export type DevGetDataDerivedDiagnosticsOutput = null | { alignment?: null | { fill: string; live_wait_ms: number; max_wait_ms: number; mode: string; ohlc: boolean; }; binding_error?: string; declaration_id?: string; declaration_sid?: number; input_modes: null | Array<string>; project_go_limitation: string; source?: string; source_legs?: null | Array<{ exchange?: string; fields: null | Array<string>; market?: string; sid?: number; source: string; symbol: string; }>; status: string; stream_id?: string; stream_sid?: number; timeframe?: string; warmup?: null | { lookback_bars: number; max_window_bars: number; requested_bars: number; source_bars: number; }; };
+
 export interface DevCreateConnectCodeInput {
 	level?: string;
 	client?: string;
@@ -202,6 +228,54 @@ export interface DevRevokeConnectTokenInput {
 }
 
 export type DevRevokeConnectTokenOutput = { ok: boolean; };
+
+export interface DevGetDeployOptionsInput {
+}
+
+export type DevGetDeployOptionsOutput = { live_accounts: null | Array<string>; paper_accounts: null | Array<string>; revision: string; strategies: null | Array<string>; };
+
+export interface DevPreviewDeployInput {
+	source: "strategy" | "backtest" | "trial";
+	strategy?: string;
+	revision?: string;
+	task_id?: number;
+	trial?: string;
+	account: string;
+	port?: number;
+}
+
+export type DevPreviewDeployOutput = { can_start: boolean; checks: null | Array<{ area: string; code: string; status: string; }>; config: string; id: string; };
+
+export interface DevStartDeployRunInput {
+	id: string;
+}
+
+export type DevStartDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+
+export interface DevListDeployRunsInput {
+}
+
+export type DevListDeployRunsOutput = { items: null | Array<{ account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; }>; };
+
+export interface DevGetDeployRunInput {
+	id: string;
+}
+
+export type DevGetDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+
+export interface DevStopDeployRunInput {
+	id: string;
+}
+
+export type DevStopDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+
+export interface DevPreviewLiveDeployInput {
+	id: string;
+	account: string;
+	env: "prod" | "test";
+}
+
+export type DevPreviewLiveDeployOutput = { checks: null | Array<{ area: string; code: string; status: string; }>; diff: string; };
 
 export interface DevKlineHistInput {
 	sid?: number;
@@ -257,8 +331,12 @@ export const devOperations = {
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
 	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
 	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
+	get_data_audit_report: { method: 'GET', path: '/api/dev/data_audit_report', level: 'read' },
+	get_data_derived_diagnostics: { method: 'GET', path: '/api/dev/data_derived_diagnostics', level: 'read' },
 	get_data_series_diagnostics: { method: 'GET', path: '/api/dev/data_series_diagnostics', level: 'read' },
 	get_data_source_capabilities: { method: 'GET', path: '/api/dev/data_source_capabilities', level: 'read' },
+	get_deploy_options: { method: 'GET', path: '/api/dev/deploy/options', level: 'read' },
+	get_deploy_run: { method: 'GET', path: '/api/dev/deploy/run', level: 'read' },
 	get_editor_text: { method: 'GET', path: '/api/dev/text', level: 'read' },
 	get_editor_texts: { method: 'GET', path: '/api/dev/texts', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
@@ -272,10 +350,14 @@ export const devOperations = {
 	list_available_strategies: { method: 'GET', path: '/api/dev/available_strats', level: 'read' },
 	list_build_envs: { method: 'GET', path: '/api/dev/build_envs', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/dev/connect/tokens', level: 'read' },
+	list_data_audit_reports: { method: 'GET', path: '/api/dev/data_audit_reports', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/kline/data_sources', level: 'read' },
+	list_deploy_runs: { method: 'GET', path: '/api/dev/deploy/runs', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
 	list_series_ranges: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
 	list_symbols: { method: 'GET', path: '/api/dev/symbols', level: 'read' },
+	preview_deploy: { method: 'POST', path: '/api/dev/deploy/preview', level: 'operate' },
+	preview_live_deploy: { method: 'POST', path: '/api/dev/deploy/live-preview', level: 'operate' },
 	revoke_connect_token: { method: 'POST', path: '/api/dev/connect/revoke', level: 'read' },
 	run_data_tool: { method: 'POST', path: '/api/dev/data_tools', level: 'trade' },
 	save_editor_text: { method: 'POST', path: '/api/dev/save_text', level: 'trade' },
@@ -284,6 +366,8 @@ export const devOperations = {
 	script_api_list: { method: 'GET', path: '/api/dev/script/list', level: 'read' },
 	script_api_runs: { method: 'GET', path: '/api/dev/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/dev/palette', level: 'read' },
+	start_deploy_run: { method: 'POST', path: '/api/dev/deploy/start', level: 'trade' },
+	stop_deploy_run: { method: 'POST', path: '/api/dev/deploy/stop', level: 'trade' },
 } as const;
 
 export interface DevOperationTypes {
@@ -292,8 +376,12 @@ export interface DevOperationTypes {
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
 	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
 	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
+	get_data_audit_report: { input: DevGetDataAuditReportInput; output: DevGetDataAuditReportOutput };
+	get_data_derived_diagnostics: { input: DevGetDataDerivedDiagnosticsInput; output: DevGetDataDerivedDiagnosticsOutput };
 	get_data_series_diagnostics: { input: DevGetDataSeriesDiagnosticsInput; output: DevGetDataSeriesDiagnosticsOutput };
 	get_data_source_capabilities: { input: DevGetDataSourceCapabilitiesInput; output: DevGetDataSourceCapabilitiesOutput };
+	get_deploy_options: { input: DevGetDeployOptionsInput; output: DevGetDeployOptionsOutput };
+	get_deploy_run: { input: DevGetDeployRunInput; output: DevGetDeployRunOutput };
 	get_editor_text: { input: DevGetEditorTextInput; output: DevGetEditorTextOutput };
 	get_editor_texts: { input: DevGetEditorTextsInput; output: DevGetEditorTextsOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
@@ -307,10 +395,14 @@ export interface DevOperationTypes {
 	list_available_strategies: { input: DevListAvailableStrategiesInput; output: DevListAvailableStrategiesOutput };
 	list_build_envs: { input: DevListBuildEnvsInput; output: DevListBuildEnvsOutput };
 	list_connect_tokens: { input: DevListConnectTokensInput; output: DevListConnectTokensOutput };
+	list_data_audit_reports: { input: DevListDataAuditReportsInput; output: DevListDataAuditReportsOutput };
 	list_data_sources: { input: DevListDataSourcesInput; output: DevListDataSourcesOutput };
+	list_deploy_runs: { input: DevListDeployRunsInput; output: DevListDeployRunsOutput };
 	list_kline_symbols: { input: DevListKlineSymbolsInput; output: DevListKlineSymbolsOutput };
 	list_series_ranges: { input: DevListSeriesRangesInput; output: DevListSeriesRangesOutput };
 	list_symbols: { input: DevListSymbolsInput; output: DevListSymbolsOutput };
+	preview_deploy: { input: DevPreviewDeployInput; output: DevPreviewDeployOutput };
+	preview_live_deploy: { input: DevPreviewLiveDeployInput; output: DevPreviewLiveDeployOutput };
 	revoke_connect_token: { input: DevRevokeConnectTokenInput; output: DevRevokeConnectTokenOutput };
 	run_data_tool: { input: DevRunDataToolInput; output: DevRunDataToolOutput };
 	save_editor_text: { input: DevSaveEditorTextInput; output: DevSaveEditorTextOutput };
@@ -319,6 +411,8 @@ export interface DevOperationTypes {
 	script_api_list: { input: DevScriptApiListInput; output: DevScriptApiListOutput };
 	script_api_runs: { input: DevScriptApiRunsInput; output: DevScriptApiRunsOutput };
 	search_palette: { input: DevSearchPaletteInput; output: DevSearchPaletteOutput };
+	start_deploy_run: { input: DevStartDeployRunInput; output: DevStartDeployRunOutput };
+	stop_deploy_run: { input: DevStopDeployRunInput; output: DevStopDeployRunOutput };
 }
 
 export interface LiveExchangeConnectCodeInput {

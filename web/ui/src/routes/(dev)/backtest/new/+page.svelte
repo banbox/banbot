@@ -234,7 +234,7 @@
 			if (!active || !factorsOpen || revision !== configRevision) return;
 			const draft =
 				rsp.code === 200
-					? currentFactorDraft(rsp.data, revision, configRevision, request.paths)
+					? currentFactorDraft(rsp, revision, configRevision, request.paths)
 					: null;
 			factorResult = {
 				revision,
@@ -267,7 +267,7 @@
 		}
 		const draft =
 			rsp.code === 200
-				? currentFactorDraft(rsp.data, revision, configRevision, request.paths, true)
+				? currentFactorDraft(rsp, revision, configRevision, request.paths, true)
 				: null;
 		if (!draft || draft.config === undefined) {
 			factorResult = {

@@ -21,10 +21,10 @@ export type Validation = Partial<
 >;
 
 function data<T>(result: ApiResult): T {
-	if (result.code !== 200 || result.data == null) {
+	if (result.code !== 200) {
 		throw new Error(result.msg || m.u5_factor_request_failed());
 	}
-	return result.data as T;
+	return result as unknown as T;
 }
 
 export async function factorDraft(
@@ -50,6 +50,15 @@ export async function researchStatus(id: string) {
 	return data<Run>(await getApi('/dev/factor_research/id', { id }));
 }
 
+// The server pages with opaque cursors (base64url of the decimal row offset); the view keeps row offsets.
+const offsetCursor = (offset: number) =>
+	offset > 0 ? btoa(String(offset)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '';
+const cursorOffset = (cursor?: string) =>
+	cursor ? Number(atob(cursor.replace(/-/g, '+').replace(/_/g, '/'))) : undefined;
+
 export async function researchArtifact(id: string, kind: ArtifactKind, offset: number) {
-	return data<ArtifactPage>(await getApi('/dev/factor_research/artifact', { id, kind, offset }));
+	const page = data<{ items: unknown[]; next_cursor?: string }>(
+		await getApi('/dev/factor_research/artifact', { id, kind, cursor: offsetCursor(offset) })
+	);
+	return { rows: page.items, next: cursorOffset(page.next_cursor) } as ArtifactPage;
 }
