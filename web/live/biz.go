@@ -27,6 +27,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
@@ -48,7 +49,7 @@ type apiHandlers struct {
 	remote         *biz.RemoteCommandService
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
-	approvals      *liveApprovals
+	approvals      *approval.Service
 	events         *wshub.Hub[string]
 
 	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
@@ -102,7 +103,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)
 	h.regScriptAPI(api)
-	h.regApprovalAPI(api)
+	h.regKillSwitchAPI(api)
 	h.regConfigEditAPI(api)
 	h.regSettingsDiagnosticsAPI(api)
 }

@@ -71,8 +71,8 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	}, dataDir, "")
 	h := newAPIHandlers(deps)
 	h.initApprovals(cfg)
-	if h.approvals != nil && h.approvals.store != nil {
-		t.Cleanup(h.approvals.close)
+	if h.approvals != nil && h.approvals.Store != nil {
+		t.Cleanup(h.approvals.Close)
 	} else if cfg.Enable && cfg.Approvals.Enable {
 		t.Fatal("expected the approval store to initialize")
 	}

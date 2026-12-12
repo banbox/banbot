@@ -30,14 +30,6 @@ type mcpInspectResult struct {
 	Report    *mcpInspectSnapshot `json:"report,omitempty"`
 }
 
-type mcpOperationStatus struct {
-	ID          string `json:"id"`
-	Action      string `json:"action"`
-	Status      string `json:"status"`
-	CreatedAtMS int64  `json:"created_at_ms"`
-	ExpiresAtMS int64  `json:"expires_at_ms"`
-}
-
 func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
 	registerLiveRead(r, "get_inspect_result", "Read the latest inspector findings for the selected account", liveAccountRead(mcpReadInspectResult))
 	mcp.RegisterResource(r, mcpInspectResource, "Latest inspector snapshot for the selected account", "application/json", mcp.Read,
@@ -52,33 +44,6 @@ func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
 			}
 			raw, err := json.Marshal(result)
 			return string(raw), err
-		})
-	mcp.Register(r, "list_operations", "List up to 50 of your recent approval operations for the selected account. Use get_operation for details by ID.", mcp.Read,
-		func(ctx context.Context, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			identity, err := mcpIdentity(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if identity.User == "" {
-				return nil, liveToolError("authorization", "user", "an authenticated user is required")
-			}
-			items := make([]mcpOperationStatus, 0)
-			a := h.approvals
-			if a == nil {
-				return items, nil
-			}
-			records, _, err := a.store.list(a.policy.Node, identity.Account, identity.User, time.Now().UnixMilli())
-			if err != nil {
-				return nil, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "approval journal unavailable"}
-			}
-			for _, record := range records {
-				status, _ := a.operationStatus(record)
-				items = append(items, mcpOperationStatus{
-					ID: record.ID, Action: record.Action, Status: status,
-					CreatedAtMS: record.CreatedAtMS, ExpiresAtMS: record.ExpiresAtMS,
-				})
-			}
-			return items, nil
 		})
 }
 

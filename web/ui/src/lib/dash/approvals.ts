@@ -106,12 +106,12 @@ export async function refreshApprovals() {
 }
 
 export async function getApproval(id: string) {
-	const response = await getAccApi('/approvals/' + id);
+	const response = await getAccApi('/approval', { id });
 	return { code: response.code, item: readApproval(response, id) };
 }
 
 export async function decideApproval(id: string, decision: ApprovalDecision, password: string) {
-	const response = await postAccApi(`/approvals/${id}/${decision}`, { password });
+	const response = await postAccApi(`/approval/${decision}`, { id, password });
 	return { code: response.code, msg: response.msg ?? '', item: readApproval(response, id) };
 }
 

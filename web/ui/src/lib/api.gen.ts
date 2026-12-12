@@ -238,6 +238,45 @@ export interface LiveSearchPaletteInput {
 
 export type LiveSearchPaletteOutput = { capabilities?: null | { config: boolean; logs: boolean; rebate: boolean; tools: boolean; }; data: null | Array<{ id?: string; kind: string; label: string; market?: string; pair?: string; path?: string; strategy?: string; timeframe?: string; venue?: string; }>; partial: boolean; };
 
+export interface LiveListApprovalsInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type LiveListApprovalsOutput = { can_approve: boolean; can_verify: boolean; enabled: boolean; items: null | Array<{ account: string; action: string; applicant: string; approved_at_ms?: number; approver?: string; completed_at_ms?: number; created_at_ms: number; daily_limit: null | { calls: null | number; notional: Record<string, number>; }; daily_used: { calls: number; notional: Record<string, number>; }; dispatched_at_ms?: number; evidence?: null | Array<{ command_id: string; order_id?: number; status: string; }>; expires_at_ms: number; id: string; node: string; preview: { notional: Record<string, number>; parameters: { all?: boolean; disable_hours?: number; enabled: boolean; entry?: null | { cost: number; limit: number; side: string; stop_loss: number; }; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; order_id?: number; params?: Record<string, number>; }; targets: null | Array<{ currency?: string; notional: number; order_id?: number; pair?: string; quantity?: number; state: string; strategy?: string; timeframe?: string; }>; }; reason?: string; reason_code?: string; reconciliation?: null | { checked_at_ms: number; conclusion: string; source: string; verified_at_ms?: number; verified_by?: string; }; result?: null | { close_count: number; entry_until_ms?: null | number; failed_count: number; submitted: boolean; targets?: null | Array<{ order_id: number; pair: string; status: string; strategy: string; }>; }; rule_ref: null | string; status: string; }>; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; next_cursor?: string; pending_count: number; real_account: boolean; };
+
+export interface LiveGetApprovalInput {
+	id: string;
+}
+
+export type LiveGetApprovalOutput = { account: string; action: string; applicant: string; approved_at_ms?: number; approver?: string; completed_at_ms?: number; created_at_ms: number; daily_limit: null | { calls: null | number; notional: Record<string, number>; }; daily_used: { calls: number; notional: Record<string, number>; }; dispatched_at_ms?: number; evidence?: null | Array<{ command_id: string; order_id?: number; status: string; }>; expires_at_ms: number; id: string; node: string; preview: { notional: Record<string, number>; parameters: { all?: boolean; disable_hours?: number; enabled: boolean; entry?: null | { cost: number; limit: number; side: string; stop_loss: number; }; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; order_id?: number; params?: Record<string, number>; }; targets: null | Array<{ currency?: string; notional: number; order_id?: number; pair?: string; quantity?: number; state: string; strategy?: string; timeframe?: string; }>; }; reason?: string; reason_code?: string; reconciliation?: null | { checked_at_ms: number; conclusion: string; source: string; verified_at_ms?: number; verified_by?: string; }; result?: null | { close_count: number; entry_until_ms?: null | number; failed_count: number; submitted: boolean; targets?: null | Array<{ order_id: number; pair: string; status: string; strategy: string; }>; }; rule_ref: null | string; status: string; };
+
+export interface LiveApproveApprovalInput {
+	id: string;
+	password: string;
+}
+
+export type LiveApproveApprovalOutput = { account: string; action: string; applicant: string; approved_at_ms?: number; approver?: string; completed_at_ms?: number; created_at_ms: number; daily_limit: null | { calls: null | number; notional: Record<string, number>; }; daily_used: { calls: number; notional: Record<string, number>; }; dispatched_at_ms?: number; evidence?: null | Array<{ command_id: string; order_id?: number; status: string; }>; expires_at_ms: number; id: string; node: string; preview: { notional: Record<string, number>; parameters: { all?: boolean; disable_hours?: number; enabled: boolean; entry?: null | { cost: number; limit: number; side: string; stop_loss: number; }; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; order_id?: number; params?: Record<string, number>; }; targets: null | Array<{ currency?: string; notional: number; order_id?: number; pair?: string; quantity?: number; state: string; strategy?: string; timeframe?: string; }>; }; reason?: string; reason_code?: string; reconciliation?: null | { checked_at_ms: number; conclusion: string; source: string; verified_at_ms?: number; verified_by?: string; }; result?: null | { close_count: number; entry_until_ms?: null | number; failed_count: number; submitted: boolean; targets?: null | Array<{ order_id: number; pair: string; status: string; strategy: string; }>; }; rule_ref: null | string; status: string; };
+
+export interface LiveRejectApprovalInput {
+	id: string;
+	password: string;
+}
+
+export type LiveRejectApprovalOutput = { account: string; action: string; applicant: string; approved_at_ms?: number; approver?: string; completed_at_ms?: number; created_at_ms: number; daily_limit: null | { calls: null | number; notional: Record<string, number>; }; daily_used: { calls: number; notional: Record<string, number>; }; dispatched_at_ms?: number; evidence?: null | Array<{ command_id: string; order_id?: number; status: string; }>; expires_at_ms: number; id: string; node: string; preview: { notional: Record<string, number>; parameters: { all?: boolean; disable_hours?: number; enabled: boolean; entry?: null | { cost: number; limit: number; side: string; stop_loss: number; }; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; order_id?: number; params?: Record<string, number>; }; targets: null | Array<{ currency?: string; notional: number; order_id?: number; pair?: string; quantity?: number; state: string; strategy?: string; timeframe?: string; }>; }; reason?: string; reason_code?: string; reconciliation?: null | { checked_at_ms: number; conclusion: string; source: string; verified_at_ms?: number; verified_by?: string; }; result?: null | { close_count: number; entry_until_ms?: null | number; failed_count: number; submitted: boolean; targets?: null | Array<{ order_id: number; pair: string; status: string; strategy: string; }>; }; rule_ref: null | string; status: string; };
+
+export interface LiveVerifyApprovalInput {
+	id: string;
+	password: string;
+}
+
+export type LiveVerifyApprovalOutput = { account: string; action: string; applicant: string; approved_at_ms?: number; approver?: string; completed_at_ms?: number; created_at_ms: number; daily_limit: null | { calls: null | number; notional: Record<string, number>; }; daily_used: { calls: number; notional: Record<string, number>; }; dispatched_at_ms?: number; evidence?: null | Array<{ command_id: string; order_id?: number; status: string; }>; expires_at_ms: number; id: string; node: string; preview: { notional: Record<string, number>; parameters: { all?: boolean; disable_hours?: number; enabled: boolean; entry?: null | { cost: number; limit: number; side: string; stop_loss: number; }; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; order_id?: number; params?: Record<string, number>; }; targets: null | Array<{ currency?: string; notional: number; order_id?: number; pair?: string; quantity?: number; state: string; strategy?: string; timeframe?: string; }>; }; reason?: string; reason_code?: string; reconciliation?: null | { checked_at_ms: number; conclusion: string; source: string; verified_at_ms?: number; verified_by?: string; }; result?: null | { close_count: number; entry_until_ms?: null | number; failed_count: number; submitted: boolean; targets?: null | Array<{ order_id: number; pair: string; status: string; strategy: string; }>; }; rule_ref: null | string; status: string; };
+
+export interface LiveListApprovalRulesInput {
+}
+
+export type LiveListApprovalRulesOutput = { account: string; approvals_enabled: boolean; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; real_account: boolean; rules: null | Array<{ account: string; actions: null | Array<string>; allow_params: Record<string, { Max: number; Min: number; }>; allow_symbols: null | Array<string>; daily_max_calls: null | number; daily_max_notional: Record<string, number>; id: string; index: number; max_calls: number; max_cumulative: Record<string, number>; max_in_flight: number; max_order: Record<string, number>; pairs: null | Array<string>; principal: string; reduce_only: boolean; status: string; strategies: null | Array<string>; used_today: { calls: number; notional: Record<string, number>; }; used_window: { calls: number; notional: Record<string, number>; }; valid_from_ms: null | number; valid_until_ms: null | number; }>; slippage_buffer: number; ttl_seconds: number; window_seconds: number; };
+
 export interface LiveScriptApiListInput {
 }
 
@@ -263,6 +302,63 @@ export interface LiveScriptApiGetInput {
 }
 
 export type LiveScriptApiGetOutput = { data: unknown; };
+
+export interface LiveListScriptPreauthRulesInput {
+	script?: string;
+	include_inactive?: boolean;
+}
+
+export type LiveListScriptPreauthRulesOutput = { can_create: boolean; enabled: boolean; items: null | Array<{ account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }>; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; latched: boolean; max_valid_hours: number; paused: string; real_account: boolean; };
+
+export interface LiveCreateScriptPreauthInput {
+	script?: string;
+	hash?: string;
+	carrier?: string;
+	symbols?: null | Array<string>;
+	max_cost?: number;
+	daily_max_notional?: number;
+	daily_max_count?: number;
+	reduce_only?: boolean;
+	valid_from_ms?: number;
+	valid_until_ms?: number;
+	valid_hours?: number;
+	password: string;
+}
+
+export type LiveCreateScriptPreauthOutput = { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; };
+
+export interface LiveRevokePreauthRuleInput {
+	id: string;
+}
+
+export type LiveRevokePreauthRuleOutput = { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; };
+
+export interface LiveResumeScriptTradingInput {
+	password: string;
+}
+
+export type LiveResumeScriptTradingOutput = { kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; latched: boolean; paused: string; };
+
+export interface LiveListScriptApprovalsInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type LiveListScriptApprovalsOutput = { can_approve: boolean; items: null | Array<{ account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; }>; next_cursor?: string; pending_count: number; ttl_seconds: number; };
+
+export interface LiveApproveScriptApprovalInput {
+	id: string;
+	password?: string;
+}
+
+export type LiveApproveScriptApprovalOutput = { account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; };
+
+export interface LiveRejectScriptApprovalInput {
+	id: string;
+	password?: string;
+}
+
+export type LiveRejectScriptApprovalOutput = { account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; };
 
 export interface LiveGetAgentOrderInput {
 	id: number;
@@ -343,44 +439,70 @@ export interface LiveCalcIndicatorInput {
 export type LiveCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const liveOperations = {
+	approve_approval: { method: 'POST', path: '/api/bot/approval/approve', level: 'read' },
+	approve_script_approval: { method: 'POST', path: '/api/bot/script_approvals/approve', level: 'read' },
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/bot/connect/code', level: 'read' },
+	create_script_preauth: { method: 'POST', path: '/api/bot/script_preauth', level: 'read' },
 	exchange_connect_code: { method: 'POST', path: '/api/connect/exchange', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
+	get_approval: { method: 'GET', path: '/api/bot/approval', level: 'read' },
 	get_bot_version: { method: 'GET', path: '/api/bot/version', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
 	get_risk_summary: { method: 'GET', path: '/api/bot/risk_summary', level: 'read' },
 	get_series: { method: 'GET', path: '/api/bot/kline/series', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
+	list_approval_rules: { method: 'GET', path: '/api/bot/approval_rules', level: 'read' },
+	list_approvals: { method: 'GET', path: '/api/bot/approvals', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/bot/connect/tokens', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/bot/kline/data_sources', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
+	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
+	reject_approval: { method: 'POST', path: '/api/bot/approval/reject', level: 'read' },
+	reject_script_approval: { method: 'POST', path: '/api/bot/script_approvals/reject', level: 'read' },
+	resume_script_trading: { method: 'POST', path: '/api/bot/script_preauth/resume', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
+	revoke_preauth_rule: { method: 'POST', path: '/api/bot/script_preauth/revoke', level: 'read' },
 	script_api_get: { method: 'GET', path: '/api/bot/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/bot/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/bot/script/list', level: 'read' },
 	script_api_runs: { method: 'GET', path: '/api/bot/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/bot/palette', level: 'read' },
+	verify_approval: { method: 'POST', path: '/api/bot/approval/verify', level: 'read' },
 } as const;
 
 export interface LiveOperationTypes {
+	approve_approval: { input: LiveApproveApprovalInput; output: LiveApproveApprovalOutput };
+	approve_script_approval: { input: LiveApproveScriptApprovalInput; output: LiveApproveScriptApprovalOutput };
 	calc_indicator: { input: LiveCalcIndicatorInput; output: LiveCalcIndicatorOutput };
 	create_connect_code: { input: LiveCreateConnectCodeInput; output: LiveCreateConnectCodeOutput };
+	create_script_preauth: { input: LiveCreateScriptPreauthInput; output: LiveCreateScriptPreauthOutput };
 	exchange_connect_code: { input: LiveExchangeConnectCodeInput; output: LiveExchangeConnectCodeOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
+	get_approval: { input: LiveGetApprovalInput; output: LiveGetApprovalOutput };
 	get_bot_version: { input: LiveGetBotVersionInput; output: LiveGetBotVersionOutput };
 	get_indicator_catalog: { input: LiveGetIndicatorCatalogInput; output: LiveGetIndicatorCatalogOutput };
 	get_risk_summary: { input: LiveGetRiskSummaryInput; output: LiveGetRiskSummaryOutput };
 	get_series: { input: LiveGetSeriesInput; output: LiveGetSeriesOutput };
 	kline_hist: { input: LiveKlineHistInput; output: LiveKlineHistOutput };
+	list_approval_rules: { input: LiveListApprovalRulesInput; output: LiveListApprovalRulesOutput };
+	list_approvals: { input: LiveListApprovalsInput; output: LiveListApprovalsOutput };
 	list_connect_tokens: { input: LiveListConnectTokensInput; output: LiveListConnectTokensOutput };
 	list_data_sources: { input: LiveListDataSourcesInput; output: LiveListDataSourcesOutput };
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
+	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
+	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };
+	reject_approval: { input: LiveRejectApprovalInput; output: LiveRejectApprovalOutput };
+	reject_script_approval: { input: LiveRejectScriptApprovalInput; output: LiveRejectScriptApprovalOutput };
+	resume_script_trading: { input: LiveResumeScriptTradingInput; output: LiveResumeScriptTradingOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
+	revoke_preauth_rule: { input: LiveRevokePreauthRuleInput; output: LiveRevokePreauthRuleOutput };
 	script_api_get: { input: LiveScriptApiGetInput; output: LiveScriptApiGetOutput };
 	script_api_history: { input: LiveScriptApiHistoryInput; output: LiveScriptApiHistoryOutput };
 	script_api_list: { input: LiveScriptApiListInput; output: LiveScriptApiListOutput };
 	script_api_runs: { input: LiveScriptApiRunsInput; output: LiveScriptApiRunsOutput };
 	search_palette: { input: LiveSearchPaletteInput; output: LiveSearchPaletteOutput };
+	verify_approval: { input: LiveVerifyApprovalInput; output: LiveVerifyApprovalOutput };
 }
 

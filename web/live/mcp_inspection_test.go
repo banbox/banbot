@@ -82,7 +82,8 @@ func TestLiveMCPDiscoverOwnOperations(t *testing.T) {
 	}
 	id := created.Data.(map[string]any)["approval_id"]
 	listed, failed, raw := callLiveMCP(t, ctx, session, "list_operations", nil)
-	items, ok := listed.Data.([]any)
+	page, _ := listed.Data.(map[string]any)
+	items, ok := page["items"].([]any)
 	if failed || !ok || len(items) != 1 {
 		t.Fatalf("own operations = %s", raw)
 	}
@@ -97,7 +98,7 @@ func TestLiveMCPDiscoverOwnOperations(t *testing.T) {
 	for _, tc := range []struct{ user, account string }{{"reader", "acc"}, {"approver", "acc"}, {"trader", "blocked"}} {
 		other, ctx := liveMCPSession(t, app, tc.user, tc.account)
 		_, failed, raw := callLiveMCP(t, ctx, other, "list_operations", nil)
-		if failed || !strings.Contains(raw, `"data":[]`) {
+		if failed || !strings.Contains(raw, `"data":{"items":[]}`) {
 			t.Errorf("operations for %s/%s = %s", tc.user, tc.account, raw)
 		}
 	}

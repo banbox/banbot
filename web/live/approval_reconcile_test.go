@@ -1,7 +1,6 @@
 package live
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"os"
@@ -12,23 +11,24 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banexg/errs"
 )
 
 const crashedApprovalID = "0123456789abcdef0123456789abcdef"
 
-func claimApprovalFixture(t *testing.T, h *apiHandlers, id, action string) approvalRecord {
+func claimApprovalFixture(t *testing.T, h *apiHandlers, id, action string) approval.Record {
 	t.Helper()
 	record := journalApprovalFixture(id)
-	record.Node, record.Account, record.Applicant = h.approvals.policy.Node, "acc", "trader"
+	record.Node, record.Account, record.Applicant = h.approvals.Policy.Node, "acc", "trader"
 	record.Actor, record.Action, record.Approver = "trader/test-client", action, "approver"
-	record.Command = approvalCommand{}
-	record = createJournalFixture(t, h.approvals.store, record)
+	record.Command = approval.Command{}
+	record = createJournalFixture(t, h.approvals.Store, record)
 	record.Status = "dispatching"
-	if err := h.approvals.store.transition(record, "pending", nil); err != nil {
+	if err := h.approvals.Store.Transition(record, "pending", nil); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := h.approvals.store.get(record.Node, record.Account, id)
+	claimed, err := h.approvals.Store.Get(record.Node, record.Account, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +39,14 @@ func TestApprovalReconcileProcessCrash(t *testing.T) {
 	const childDir = "BANBOT_TEST_CRASHED_APPROVAL_DIR"
 	if dir := os.Getenv(childDir); dir != "" {
 		_, h := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
-		guard, err := h.approvals.claimDispatchGuard(crashedApprovalID)
+		guard, err := h.approvals.ClaimDispatchGuard(crashedApprovalID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		record := claimApprovalFixture(t, h, crashedApprovalID, "force_enter")
 		// Age the journal as though the process was down for the timeout.
-		record.DispatchedAtMS = time.Now().Add(-approvalDispatchTimeout - time.Second).UnixMilli()
-		if err := updateApprovalFixture(h.approvals.store, record); err != nil {
+		record.DispatchedAtMS = time.Now().Add(-approval.DispatchTimeout - time.Second).UnixMilli()
+		if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := guard.Stat(); err != nil {
@@ -64,8 +64,8 @@ func TestApprovalReconcileProcessCrash(t *testing.T) {
 		t.Fatalf("crash fixture: %v, %s", err, output)
 	}
 	_, h := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
-	store := h.approvals.store
-	record, err := store.get(h.approvals.policy.Node, "acc", crashedApprovalID)
+	store := h.approvals.Store
+	record, err := store.Get(h.approvals.Policy.Node, "acc", crashedApprovalID)
 	if err != nil || record.Status != "dispatching" {
 		t.Fatalf("crash journal = %+v, %v", record, err)
 	}
@@ -75,14 +75,14 @@ func TestApprovalReconcileProcessCrash(t *testing.T) {
 	pending.ExpiresAtMS = time.Now().Add(time.Minute).UnixMilli()
 	pending = createJournalFixture(t, store, pending)
 	pending.Status = "dispatching"
-	limit := approvalDispatchLimits{MaxInFlight: 1}
-	if err := store.transition(pending, "pending", &limit); !errors.Is(err, errApprovalLimit) {
+	limit := approval.DispatchLimits{MaxInFlight: 1}
+	if err := store.Transition(pending, "pending", &limit); !errors.Is(err, approval.ErrLimit) {
 		t.Fatalf("crashed claim must initially occupy its slot: %v", err)
 	}
-	h.startApprovalReconciliation(time.Hour)
+	h.approvals.StartReconciliation(time.Hour)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		record, err = store.get(record.Node, record.Account, record.ID)
+		record, err = store.Get(record.Node, record.Account, record.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,57 +94,57 @@ func TestApprovalReconcileProcessCrash(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	limits := approvalDispatchLimits{MaxInFlight: 1, MaxCalls: 1, Window: time.Hour}
-	if err := store.transition(pending, "pending", &limits); !errors.Is(err, errApprovalLimit) {
+	limits := approval.DispatchLimits{MaxInFlight: 1, MaxCalls: 1, Window: time.Hour}
+	if err := store.Transition(pending, "pending", &limits); !errors.Is(err, approval.ErrLimit) {
 		t.Fatalf("dispatch rate budget was incorrectly released: %v", err)
 	}
-	if err := store.transition(pending, "pending", &limit); err != nil {
+	if err := store.Transition(pending, "pending", &limit); err != nil {
 		t.Fatalf("stale concurrency slot was not released: %v", err)
 	}
-	duplicate, err := store.getByKey(record)
+	duplicate, err := store.GetByKey(record)
 	if err != nil || duplicate.Status != "unknown" || duplicate.ID != record.ID {
 		t.Fatalf("lost durable idempotency: %+v, %v", duplicate, err)
 	}
-	if err := store.transition(record, "pending", &limit); !errors.Is(err, errApprovalConflict) {
+	if err := store.Transition(record, "pending", &limit); !errors.Is(err, approval.ErrConflict) {
 		t.Fatalf("crashed dispatch became replayable: %v", err)
 	}
 }
 
-func updateApprovalFixture(store *approvalStore, record approvalRecord) error {
-	return store.write(func(tx *sql.Tx) error { return updateApproval(tx, record) })
+func updateApprovalFixture(store *approval.Store, record approval.Record) error {
+	return store.Put(record)
 }
 
 func TestApprovalReconcilePeriodicActiveGuard(t *testing.T) {
 	dir := t.TempDir()
 	_, worker := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
 	_, reader := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
-	guard, err := worker.approvals.claimDispatchGuard(crashedApprovalID)
+	guard, err := worker.approvals.ClaimDispatchGuard(crashedApprovalID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = guard.Close() })
 	record := claimApprovalFixture(t, worker, crashedApprovalID, "close_order")
-	if got := reader.reconcileApprovals(time.Now(), 0); got != 0 {
+	if got := reader.approvals.ReconcileAll(time.Now(), 0); got != 0 {
 		t.Fatalf("unexpected cursor %d", got)
 	}
-	record.DispatchedAtMS = time.Now().Add(-approvalDispatchTimeout - time.Second).UnixMilli()
-	if err := updateApprovalFixture(worker.approvals.store, record); err != nil {
+	record.DispatchedAtMS = time.Now().Add(-approval.DispatchTimeout - time.Second).UnixMilli()
+	if err := updateApprovalFixture(worker.approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
-	reader.reconcileApprovals(time.Now(), 0)
-	active, err := reader.approvals.store.get(record.Node, record.Account, record.ID)
+	reader.approvals.ReconcileAll(time.Now(), 0)
+	active, err := reader.approvals.Store.Get(record.Node, record.Account, record.ID)
 	if err != nil || active.Status != "dispatching" {
 		t.Fatalf("another process's active dispatch was reconciled: %+v, %v", active, err)
 	}
 	// Start the periodic worker while the guard is held, then let a later tick recover.
-	reader.startApprovalReconciliation(10 * time.Millisecond)
+	reader.approvals.StartReconciliation(10 * time.Millisecond)
 	time.Sleep(30 * time.Millisecond)
 	if err := guard.Close(); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		resolved, err := reader.approvals.store.get(record.Node, record.Account, record.ID)
+		resolved, err := reader.approvals.Store.Get(record.Node, record.Account, record.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestApprovalReconcileVerification(t *testing.T) {
 	app, h := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
 	other, _ := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
 	record := claimApprovalFixture(t, h, crashedApprovalID, "force_enter")
-	h.reconcileApprovals(time.UnixMilli(record.DispatchedAtMS).Add(approvalDispatchTimeout), 0)
+	h.approvals.ReconcileAll(time.UnixMilli(record.DispatchedAtMS).Add(approval.DispatchTimeout), 0)
 	suffix := "/" + record.ID + "/verify"
 	cases := []struct {
 		user, account, password, path string
@@ -202,7 +202,7 @@ func TestApprovalReconcileVerification(t *testing.T) {
 		t.Fatalf("verification view = %+v", verified)
 	}
 	var count int
-	if err := h.approvals.store.db.QueryRow(`SELECT count(*) FROM approval_verification_audit
+	if err := h.approvals.Store.DB().QueryRow(`SELECT count(*) FROM approval_verification_audit
 		WHERE node=? AND account=? AND approval_id=? AND verifier=? AND verified_at>0`,
 		record.Node, record.Account, record.ID, "approver").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("verification audit rows = %d, %v", count, err)
@@ -214,20 +214,20 @@ func TestApprovalReconcileRemoteCommandOutcome(t *testing.T) {
 	seedLiveApprovalOrders(h, &liveMCPOrderManager{})
 	record := claimApprovalFixture(t, h, crashedApprovalID, "resume_entries")
 	record.Command.Enable = true
-	if err := updateApprovalFixture(h.approvals.store, record); err != nil {
+	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
 	h.deps.Core.SetNoEnterUntil(record.Account, h.nowMS()+60_000)
 	allow := func() *errs.Error { return nil }
 	boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
-	if _, err := h.remote.DispatchApprovedMCP(record.command(), record.ID, nil, allow, allow, boundary); err != nil {
+	if _, err := h.remote.DispatchApprovedMCP(record.RemoteCommand(), record.ID, nil, allow, allow, boundary); err != nil {
 		t.Fatal(err)
 	}
 	// A later operator changed the account state. Reconciliation only reads.
 	currentPause := h.nowMS() + 120_000
 	h.deps.Core.SetNoEnterUntil(record.Account, currentPause)
-	h.reconcileApprovals(time.Now(), 0)
-	resolved, err := h.approvals.store.get(record.Node, record.Account, record.ID)
+	h.approvals.ReconcileAll(time.Now(), 0)
+	resolved, err := h.approvals.Store.Get(record.Node, record.Account, record.ID)
 	if err != nil || resolved.Status != "succeeded" || resolved.Reconciliation == nil ||
 		resolved.Reconciliation.Source != "remote_idempotency" || h.remote.EntryPauseUntil(record.Account) != currentPause {
 		t.Fatalf("idempotency reconciliation = %+v, %v", resolved, err)
@@ -248,7 +248,7 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 			seedLiveApprovalOrders(original, &liveMCPOrderManager{})
 			record := claimApprovalFixture(t, original, crashedApprovalID, "resume_entries")
 			record.Command.Enable = true
-			if err := updateApprovalFixture(original.approvals.store, record); err != nil {
+			if err := updateApprovalFixture(original.approvals.Store, record); err != nil {
 				t.Fatal(err)
 			}
 			check := func() *errs.Error {
@@ -258,7 +258,7 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 				return nil
 			}
 			boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
-			_, dispatchErr := original.remote.DispatchApprovedMCP(record.command(), record.ID, nil, check, check, boundary)
+			_, dispatchErr := original.remote.DispatchApprovedMCP(record.RemoteCommand(), record.ID, nil, check, check, boundary)
 			if (dispatchErr != nil) != tc.deny {
 				t.Fatalf("dispatch = %v", dispatchErr)
 			}
@@ -267,8 +267,8 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 				t.Fatalf("audit = %+v, %v", audit, err)
 			}
 			app, restarted := liveMCPTestAppInDir(t, liveApprovalTestConfig(), dir)
-			restarted.reconcileApprovals(time.Now(), 0)
-			resolved, err := restarted.approvals.store.get(record.Node, record.Account, record.ID)
+			restarted.approvals.ReconcileAll(time.Now(), 0)
+			resolved, err := restarted.approvals.Store.Get(record.Node, record.Account, record.ID)
 			if err != nil || resolved.Status != tc.status || resolved.Reconciliation == nil ||
 				resolved.Reconciliation.Source != "remote_audit" || resolved.Reconciliation.Conclusion != tc.conclusion {
 				t.Fatalf("audit reconciliation = %+v, %v", resolved, err)
@@ -287,23 +287,23 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 }
 
 func TestApprovalReconcileOrderTargets(t *testing.T) {
-	record := approvalRecord{Action: "close_all_orders", Preview: approvalPreview{
-		Targets: []approvalTarget{{OrderID: 1, Pair: "ETH/USDT"}, {OrderID: 2, Pair: "ETH/USDT"}},
+	record := approval.Record{Action: "close_all_orders", Preview: approval.Preview{
+		Targets: []approval.Target{{OrderID: 1, Pair: "ETH/USDT"}, {OrderID: 2, Pair: "ETH/USDT"}},
 	}}
 	evidence := []biz.RemoteApprovalEvidence{
 		{OrderID: 1, Status: "hub_acknowledged"},
 		{OrderID: 2, Status: "hub_pending"},
 	}
-	if status, _ := reconcileOrderTargets(record, evidence); status != "" {
+	if status, _ := approval.ReconcileOrderTargets(record, evidence); status != "" {
 		t.Fatalf("incomplete evidence concluded %q", status)
 	}
 	evidence[1].Status = "hub_rejected"
-	status, result := reconcileOrderTargets(record, evidence)
+	status, result := approval.ReconcileOrderTargets(record, evidence)
 	if status != "partial" || result.CloseCount != 1 || result.FailedCount != 1 || len(result.Targets) != 2 {
 		t.Fatalf("mixed evidence = %s, %+v", status, result)
 	}
 	evidence[0].Status = "hub_rejected"
-	if status, _ := reconcileOrderTargets(record, evidence); status != "failed" {
+	if status, _ := approval.ReconcileOrderTargets(record, evidence); status != "failed" {
 		t.Fatalf("rejected evidence concluded %q", status)
 	}
 }
@@ -315,18 +315,18 @@ func TestApprovalViewOfStaleDispatchingRecordUsesCurrentRow(t *testing.T) {
 	_, h := liveMCPTestApp(t, liveApprovalTestConfig())
 	a := h.approvals
 	stale := claimApprovalFixture(t, h, "fedcba9876543210fedcba9876543210", "pause_entries")
-	if status, reason := a.operationStatus(stale); status != "unknown" || reason != "dispatch_interrupted" {
+	if status, reason := a.OperationStatus(stale); status != "unknown" || reason != "dispatch_interrupted" {
 		t.Fatalf("a dispatching row without a running dispatch is interrupted: %s %s", status, reason)
 	}
 	done := stale
 	done.Status, done.CompletedAtMS = "succeeded", time.Now().UnixMilli()
-	if err := a.store.transition(done, "dispatching", nil); err != nil {
+	if err := a.Store.Transition(done, "dispatching", nil); err != nil {
 		t.Fatal(err)
 	}
-	if status, reason := a.operationStatus(stale); status != "succeeded" || reason != "" {
+	if status, reason := a.OperationStatus(stale); status != "succeeded" || reason != "" {
 		t.Fatalf("stale dispatching copy of a finished approval: %s %s", status, reason)
 	}
-	if view := a.view(stale); view["status"] != "succeeded" || view["completed_at_ms"] == nil {
+	if view := a.View(stale); view.Status != "succeeded" || view.CompletedAtMS == 0 {
 		t.Fatalf("view of a stale copy: %v", view)
 	}
 }

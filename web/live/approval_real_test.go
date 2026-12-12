@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
@@ -138,8 +139,8 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 		stopKillSwitchPersistence()
 		core.ResetKillSwitch("test cleanup")
 	})
-	if h.approvals != nil && h.approvals.store != nil {
-		t.Cleanup(h.approvals.close)
+	if h.approvals != nil && h.approvals.Store != nil {
+		t.Cleanup(h.approvals.Close)
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	auth := h.authMiddleware(liveMCPSecret)
@@ -227,7 +228,7 @@ func TestRealApprovalsDefaultOff(t *testing.T) {
 	}
 	// Paper runtimes are untouched by the new switch.
 	_, paper, _ := realApprovalApp(t, cfg, realOpts{paperRuntime: true})
-	if paper.approvals == nil || paper.approvals.real {
+	if paper.approvals == nil || paper.approvals.Real {
 		t.Fatal("dry_run approvals must still work without allow_real_account")
 	}
 }
@@ -271,7 +272,7 @@ func TestRealApprovalRulesAreRejectedWithoutHardLimits(t *testing.T) {
 			mutate(&cfg.Approvals.Rules[0])
 			_, h, _ := realApprovalApp(t, cfg, realOpts{})
 			if h.approvals != nil {
-				t.Fatalf("an incomplete rule was loaded on a real account: %+v", h.approvals.policy.Rules)
+				t.Fatalf("an incomplete rule was loaded on a real account: %+v", h.approvals.Policy.Rules)
 			}
 		})
 	}
@@ -281,7 +282,7 @@ func TestRealApprovalRulesAreRejectedWithoutHardLimits(t *testing.T) {
 	bad.Principal, bad.DailyMaxCalls = "other-agent", 0
 	cfg.Approvals.Rules = append(cfg.Approvals.Rules, bad)
 	_, h, _ := realApprovalApp(t, cfg, realOpts{})
-	if h.approvals == nil || len(h.approvals.policy.Rules) != 1 || h.approvals.policy.Rules[0].Principal != "trader" {
+	if h.approvals == nil || len(h.approvals.Policy.Rules) != 1 || h.approvals.Policy.Rules[0].Principal != "trader" {
 		t.Fatal("expected only the complete rule to load")
 	}
 }
@@ -337,12 +338,12 @@ func TestRealApprovalSelfApprovalAndExpiry(t *testing.T) {
 		t.Fatal(raw)
 	}
 	// The applicant cannot approve their own request even if they also hold an admin login.
-	record, err := h.approvals.store.get("test-node", "acc", id)
+	record, err := h.approvals.Store.Get("test-node", "acc", id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.Applicant = "approver"
-	if err := updateApprovalFixture(h.approvals.store, record); err != nil {
+	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
 	if got := approveAs(t, app, id, "approver", liveApprovalPassword); got != http.StatusForbidden {
@@ -352,9 +353,9 @@ func TestRealApprovalSelfApprovalAndExpiry(t *testing.T) {
 	if id2 == "" {
 		t.Fatal(raw)
 	}
-	record, _ = h.approvals.store.get("test-node", "acc", id2)
+	record, _ = h.approvals.Store.Get("test-node", "acc", id2)
 	record.ExpiresAtMS = time.Now().Add(-time.Second).UnixMilli()
-	if err := updateApprovalFixture(h.approvals.store, record); err != nil {
+	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
 	if got := approveAs(t, app, id2, "approver", liveApprovalPassword); got != http.StatusConflict || len(manager.exitIDs()) != 0 {
@@ -430,8 +431,8 @@ func TestRealApprovalDailyQuotas(t *testing.T) {
 	t.Run("concurrent claims cannot overshoot", func(t *testing.T) {
 		// Every claim runs in the same IMMEDIATE transaction that counts the day, so racing claims cannot pass together.
 		store := openTestApprovalJournal(t, t.TempDir())
-		limits := approvalDispatchLimits{DailyCalls: 2, DailyNotional: map[string]float64{"USDT": 1000}}
-		var records []approvalRecord
+		limits := approval.DispatchLimits{DailyCalls: 2, DailyNotional: map[string]float64{"USDT": 1000}}
+		var records []approval.Record
 		for i := 0; i < 8; i++ {
 			record := journalApprovalFixture("e000000000000000000000000000000" + string(rune('0'+i)))
 			record.Node, record.Account = "n", "acc"
@@ -444,7 +445,7 @@ func TestRealApprovalDailyQuotas(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				record.Status = "dispatching"
-				errs[i] = store.transition(record, "pending", &limits)
+				errs[i] = store.Transition(record, "pending", &limits)
 			}()
 		}
 		wg.Wait()
@@ -452,7 +453,7 @@ func TestRealApprovalDailyQuotas(t *testing.T) {
 		for _, err := range errs {
 			if err == nil {
 				granted++
-			} else if !errors.Is(err, errApprovalDaily) {
+			} else if !errors.Is(err, approval.ErrDaily) {
 				t.Fatalf("unexpected error %v", err)
 			}
 		}
@@ -485,17 +486,17 @@ func TestRealApprovalDailyQuotas(t *testing.T) {
 func TestRealApprovalDailyQuotaReleasesNonExecuted(t *testing.T) {
 	store := openTestApprovalJournal(t, t.TempDir())
 	now := time.Now()
-	limits := approvalDispatchLimits{DailyCalls: 1, DailyNotional: map[string]float64{"USDT": 10}}
+	limits := approval.DispatchLimits{DailyCalls: 1, DailyNotional: map[string]float64{"USDT": 10}}
 	claim := func(id, status string, notional float64) error {
 		record := journalApprovalFixture(id)
 		record.Node, record.Account = "n", "acc"
 		record.Preview.Notional = map[string]float64{"USDT": notional}
 		record = createJournalFixture(t, store, record)
 		record.Status = "dispatching"
-		err := store.transition(record, "pending", &limits)
+		err := store.Transition(record, "pending", &limits)
 		if err == nil && status != "dispatching" {
 			record.Status = status
-			err = store.transition(record, "dispatching", nil)
+			err = store.Transition(record, "dispatching", nil)
 		}
 		return err
 	}
@@ -519,36 +520,36 @@ func TestApprovalViolationRules(t *testing.T) {
 		MaxOrder: map[string]float64{"USDT": 100}, MaxCumulative: map[string]float64{"USDT": 500},
 		AllowParams: map[string]config.ParamRange{"size": {Min: 1, Max: 3}},
 	}
-	target := func(n float64) approvalPreview {
-		return approvalPreview{Targets: []approvalTarget{{Pair: "ETH/USDT", Strategy: "s", Currency: "USDT", Notional: n}},
+	target := func(n float64) approval.Preview {
+		return approval.Preview{Targets: []approval.Target{{Pair: "ETH/USDT", Strategy: "s", Currency: "USDT", Notional: n}},
 			Notional: map[string]float64{"USDT": n}}
 	}
 	now := time.Now()
-	if v := approvalViolation(rule, "close_order", target(50), now); v != "" {
+	if v := approval.Violation(rule, "close_order", target(50), now); v != "" {
 		t.Fatalf("clean preview refused: %s", v)
 	}
 	rule.ReduceOnly = true
-	if v := approvalViolation(rule, "force_enter", target(50), now); v != "reduce_only" {
+	if v := approval.Violation(rule, "force_enter", target(50), now); v != "reduce_only" {
 		t.Fatalf("reduce_only must refuse entries, got %q", v)
 	}
-	if v := approvalViolation(rule, "close_order", target(50), now); v != "" {
+	if v := approval.Violation(rule, "close_order", target(50), now); v != "" {
 		t.Fatalf("reduce_only must allow closes, got %q", v)
 	}
 	rule.ReduceOnly = false
 	p := target(10)
 	p.Parameters.Params = map[string]float64{"size": 2}
-	if v := approvalViolation(rule, "set_job_params", p, now); v != "" {
+	if v := approval.Violation(rule, "set_job_params", p, now); v != "" {
 		t.Fatalf("in-range param refused: %s", v)
 	}
 	p.Parameters.Params = map[string]float64{"size": 9}
-	if v := approvalViolation(rule, "set_job_params", p, now); v != "param_range" {
+	if v := approval.Violation(rule, "set_job_params", p, now); v != "param_range" {
 		t.Fatalf("out of range param: %q", v)
 	}
 	p.Parameters.Params = map[string]float64{"leverage": 2}
-	if v := approvalViolation(rule, "set_job_params", p, now); v != "param_not_allowed" {
+	if v := approval.Violation(rule, "set_job_params", p, now); v != "param_not_allowed" {
 		t.Fatalf("unlisted param: %q", v)
 	}
-	if v := approvalViolation(nil, "close_order", p, now); v != "no_rule" {
+	if v := approval.Violation(nil, "close_order", p, now); v != "no_rule" {
 		t.Fatalf("nil rule: %q", v)
 	}
 }
@@ -676,7 +677,7 @@ func TestRealKillSwitchBlockedConfigAndMarker(t *testing.T) {
 	if core.KillSwitchTripped() {
 		t.Fatal("setup")
 	}
-	if err := os.WriteFile(h.approvals.blockFile, nil, 0600); err != nil {
+	if err := os.WriteFile(h.approvals.BlockFile(), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	h.syncBlockMarker()
@@ -686,7 +687,7 @@ func TestRealKillSwitchBlockedConfigAndMarker(t *testing.T) {
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusConflict {
 		t.Fatalf("reset with marker returned %d", status)
 	}
-	if err := os.Remove(h.approvals.blockFile); err != nil {
+	if err := os.Remove(h.approvals.BlockFile()); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, body := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusOK {
@@ -773,8 +774,8 @@ func TestRealUnknownDispatchPausesPrincipal(t *testing.T) {
 		t.Fatalf("approving for a paused principal returned %d", got)
 	}
 	// Reconciliation finds no order evidence and keeps the outcome unknown (needs review).
-	h.reconcileApprovals(time.Now(), 0)
-	stored, err := h.approvals.store.get("test-node", "acc", first)
+	h.approvals.ReconcileAll(time.Now(), 0)
+	stored, err := h.approvals.Store.Get("test-node", "acc", first)
 	if err != nil || stored.Status != "unknown" || stored.Reconciliation == nil || stored.Reconciliation.Conclusion != "needs_review" {
 		t.Fatalf("reconciliation without evidence: %+v %v", stored, err)
 	}
@@ -796,26 +797,26 @@ func TestRealInterruptedDispatchIsReconciledAndPauses(t *testing.T) {
 	}
 	_, h, notes := realApprovalApp(t, realApprovalConfig(), realOpts{})
 	record := claimApprovalFixture(t, h, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "close_order")
-	record.DispatchedAtMS = time.Now().Add(-approvalDispatchTimeout - time.Second).UnixMilli()
-	if err := updateApprovalFixture(h.approvals.store, record); err != nil {
+	record.DispatchedAtMS = time.Now().Add(-approval.DispatchTimeout - time.Second).UnixMilli()
+	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := h.approvals.store.pausedApproval("test-node", "acc", "trader", "", time.Now(), approvalDispatchTimeout); err != nil || id != record.ID {
+	if id, err := h.approvals.Store.PausedApproval("test-node", "acc", "trader", "", time.Now(), approval.DispatchTimeout); err != nil || id != record.ID {
 		t.Fatalf("a timed out dispatching record must pause its principal: %q %v", id, err)
 	}
-	h.reconcileApprovals(time.Now(), 0)
-	stored, _ := h.approvals.store.get("test-node", "acc", record.ID)
+	h.approvals.ReconcileAll(time.Now(), 0)
+	stored, _ := h.approvals.Store.Get("test-node", "acc", record.ID)
 	if stored.Status != "unknown" || stored.Reconciliation == nil || stored.Reconciliation.Source != "insufficient_evidence" {
 		t.Fatalf("no evidence must keep the approval unknown: %+v", stored)
 	}
 	notes.waitFor(t, "unknown")
 	// It stays charged against the daily quota until someone resolves it.
-	limits := approvalDispatchLimits{DailyCalls: 1}
+	limits := approval.DispatchLimits{DailyCalls: 1}
 	other := journalApprovalFixture("cccccccccccccccccccccccccccccccc")
 	other.Node, other.Account, other.Applicant = "test-node", "acc", "trader"
-	other = createJournalFixture(t, h.approvals.store, other)
+	other = createJournalFixture(t, h.approvals.Store, other)
 	other.Status = "dispatching"
-	if err := h.approvals.store.transition(other, "pending", &limits); err == nil {
+	if err := h.approvals.Store.Transition(other, "pending", &limits); err == nil {
 		t.Fatal("an unknown dispatch released its daily quota")
 	}
 }
@@ -825,23 +826,23 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	_, h, notes := realApprovalApp(t, cfg, realOpts{})
 	record := journalApprovalFixture("dddddddddddddddddddddddddddddddd")
 	record.Node, record.Account, record.Status = "test-node", "acc", "unknown"
-	if h.approvals.policy.FailureTripLimit(true) != 3 {
+	if h.approvals.Policy.FailureTripLimit(true) != 3 {
 		t.Fatal("default must be 3")
 	}
-	h.afterDispatch(record)
-	h.afterDispatch(record)
+	h.approvals.AfterDispatch(record)
+	h.approvals.AfterDispatch(record)
 	if core.KillSwitchTripped() {
 		t.Fatal("tripped too early")
 	}
 	record.Status = "succeeded"
-	h.afterDispatch(record) // a success resets the streak
+	h.approvals.AfterDispatch(record) // a success resets the streak
 	record.Status = "unknown"
-	h.afterDispatch(record)
-	h.afterDispatch(record)
+	h.approvals.AfterDispatch(record)
+	h.approvals.AfterDispatch(record)
 	if core.KillSwitchTripped() {
 		t.Fatal("the streak was not reset by a success")
 	}
-	h.afterDispatch(record)
+	h.approvals.AfterDispatch(record)
 	if !core.KillSwitchTripped() || !strings.Contains(core.KillSwitch().Reason, "3 consecutive") || core.KillSwitch().By != "system" {
 		t.Fatalf("3 consecutive failures must trip: %+v", core.KillSwitch())
 	}
@@ -850,7 +851,7 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	cfg = realApprovalConfig()
 	cfg.Approvals.MaxConsecutiveFailures = 1
 	_, h2, _ := realApprovalApp(t, cfg, realOpts{})
-	h2.afterDispatch(record)
+	h2.approvals.AfterDispatch(record)
 	if !core.KillSwitchTripped() {
 		t.Fatal("max_consecutive_failures=1 did not trip")
 	}

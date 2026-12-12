@@ -1,4 +1,4 @@
-package live
+package approval
 
 import (
 	"errors"
@@ -9,13 +9,7 @@ import (
 	"github.com/banbox/banbot/biz"
 )
 
-const (
-	approvalReconcileInterval = 10 * time.Second
-	approvalDispatchTimeout   = 2 * time.Minute
-	approvalReconcileBatch    = 64
-)
-
-type approvalReconciliation struct {
+type Reconciliation struct {
 	Conclusion   string `json:"conclusion"`
 	Source       string `json:"source"`
 	CheckedAtMS  int64  `json:"checked_at_ms"`
@@ -23,11 +17,9 @@ type approvalReconciliation struct {
 	VerifiedAtMS int64  `json:"verified_at_ms,omitempty"`
 }
 
-// The guard spans the claim, the dispatch, and the receipt, including when
-// multiple processes open the journal. The OS releases it on process exit.
-func (a *liveApprovals) claimDispatchGuard(id string) (*os.File, error) {
-	if !validApprovalID(id) {
-		return nil, errApprovalNotFound
+func (a *Service) ClaimDispatchGuard(id string) (*os.File, error) {
+	if !ValidID(id) {
+		return nil, ErrNotFound
 	}
 	if err := os.Mkdir(a.dispatchDir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
@@ -44,18 +36,17 @@ func (a *liveApprovals) claimDispatchGuard(id string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lockApprovalDispatch(file); err != nil {
+	if err := lockDispatch(file); err != nil {
 		_ = file.Close()
 		if dispatchLockBusy(err) {
-			return nil, errApprovalConflict
+			return nil, ErrConflict
 		}
 		return nil, err
 	}
 	return file, nil
 }
 
-func (h *apiHandlers) startApprovalReconciliation(interval time.Duration) {
-	a := h.approvals
+func (a *Service) StartReconciliation(interval time.Duration) {
 	if a == nil {
 		return
 	}
@@ -65,82 +56,80 @@ func (h *apiHandlers) startApprovalReconciliation(interval time.Duration) {
 		defer a.workers.Done()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		cursor := h.reconcileApprovals(time.Now(), 0)
+		cursor := a.ReconcileAll(time.Now(), 0)
 		for {
 			select {
 			case <-a.stopReconcile:
 				return
 			case <-ticker.C:
-				h.syncBlockMarker()
-				cursor = h.reconcileApprovals(time.Now(), cursor)
+				a.SyncBlockMarker()
+				cursor = a.ReconcileAll(time.Now(), cursor)
 			}
 		}
 	}()
 }
 
-func (h *apiHandlers) reconcileApprovals(now time.Time, cursor int64) int64 {
-	a := h.approvals
-	if a == nil || !h.approvalEnvOK() {
+func (a *Service) ReconcileAll(now time.Time, cursor int64) int64 {
+	if a == nil || !a.EnvOK() {
 		return 0
 	}
-	records, next, err := a.store.unresolved(a.policy.Node, h.deps.DefaultAccount, cursor, now.Add(-approvalWindow).UnixMilli())
+	records, next, err := a.Store.Unresolved(a.Policy.Node, a.ports.DefaultAccount(), cursor, now.Add(-Window).UnixMilli())
 	if err != nil {
-		logApprovalStoreError("list unresolved approvals", "")
+		LogStoreError("list unresolved approvals", "")
 		return cursor
 	}
 	idsByAccount := make(map[string][]string)
 	for _, record := range records {
-		if validApprovalID(record.ID) {
+		if ValidID(record.ID) {
 			idsByAccount[record.Account] = append(idsByAccount[record.Account], record.ID)
 		}
 	}
 	audits := make(map[string]map[string]biz.RemoteAuditRecord, len(idsByAccount))
 	for account, ids := range idsByAccount {
-		records, err := h.remote.MCPApprovalAudit(account, ids)
+		records, err := a.ports.Remote().MCPApprovalAudit(account, ids)
 		if err == nil {
 			audits[account] = records
 		}
 	}
 	for _, record := range records {
-		if validApprovalID(record.ID) {
-			h.reconcileApproval(record, audits[record.Account][record.ID], now)
+		if ValidID(record.ID) {
+			a.reconcileApproval(record, audits[record.Account][record.ID], now)
 		}
 	}
 	return next
 }
 
-func (h *apiHandlers) reconcileApproval(record approvalRecord, audit biz.RemoteAuditRecord, now time.Time) {
-	a := h.approvals
+func (a *Service) reconcileApproval(record Record, audit biz.RemoteAuditRecord, now time.Time) {
 	var guard *os.File
 	if record.Status == "dispatching" {
 		var err error
-		guard, err = a.claimDispatchGuard(record.ID)
+		guard, err = a.ClaimDispatchGuard(record.ID)
 		if err != nil {
-			if !errors.Is(err, errApprovalConflict) {
-				logApprovalStoreError("lock unresolved dispatch", record.ID)
+			if !errors.Is(err, ErrConflict) {
+				LogStoreError("lock unresolved dispatch", record.ID)
 			}
 			return
 		}
 		defer guard.Close()
 	}
-	status, conclusion, source, result := h.approvalConclusion(record, audit)
+	status, conclusion, source, result := a.approvalConclusion(record, audit)
 	if record.Status == "dispatching" && conclusion == "needs_review" &&
-		now.Before(time.UnixMilli(record.DispatchedAtMS).Add(approvalDispatchTimeout)) {
+		now.Before(time.UnixMilli(record.DispatchedAtMS).Add(DispatchTimeout)) {
 		return
 	}
-	outcome := approvalReconciliation{Conclusion: conclusion, Source: source, CheckedAtMS: now.UnixMilli()}
-	err := a.store.reconcile(record, status, outcome, result)
-	if err != nil && !errors.Is(err, errApprovalConflict) {
-		logApprovalStoreError("reconcile approval", record.ID)
+	outcome := Reconciliation{Conclusion: conclusion, Source: source, CheckedAtMS: now.UnixMilli()}
+	err := a.Store.Reconcile(record, status, outcome, result)
+	if err != nil && !errors.Is(err, ErrConflict) {
+		LogStoreError("reconcile approval", record.ID)
 	}
 	if err == nil && record.Status == "dispatching" && status == "unknown" {
 		// An interrupted dispatch has no evidence: say so loudly; the principal stays paused on real accounts.
 		record.Status = status
-		h.notifyApproval("unknown", record, "dispatch interrupted and no order evidence found; this principal is paused until an admin verifies the outcome")
+		a.Notify("unknown", record, "dispatch interrupted and no order evidence found; this principal is paused until an admin verifies the outcome")
 	}
 	if err == nil && status != "unknown" && record.Status == "dispatching" {
 		record.Status = status
-		h.notifyApproval("reconciled", record, "reconciled from "+source+": "+conclusion)
+		a.Notify("reconciled", record, "reconciled from "+source+": "+conclusion)
 	}
 	if err == nil && guard != nil {
 		_ = guard.Close()
@@ -148,9 +137,9 @@ func (h *apiHandlers) reconcileApproval(record approvalRecord, audit biz.RemoteA
 	}
 }
 
-func (h *apiHandlers) approvalConclusion(record approvalRecord, audit biz.RemoteAuditRecord) (status, conclusion, source string, result *approvalResult) {
-	cmd := record.command()
-	if status, result := reconcileOrderTargets(record, h.approvalOrderEvidence(record)); status != "" {
+func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord) (status, conclusion, source string, result *Result) {
+	cmd := record.RemoteCommand()
+	if status, result := ReconcileOrderTargets(record, a.OrderEvidence(record)); status != "" {
 		conclusion := "executed"
 		if status == "failed" {
 			conclusion = "not_executed"
@@ -158,9 +147,9 @@ func (h *apiHandlers) approvalConclusion(record approvalRecord, audit biz.Remote
 		return status, conclusion, "order_manager", result
 	}
 	if cmd.Action != biz.RemoteActionForceEnter {
-		if outcome, ok := h.remote.MCPApprovalOutcome(cmd); ok &&
+		if outcome, ok := a.ports.Remote().MCPApprovalOutcome(cmd); ok &&
 			(cmd.Action != biz.RemoteActionCloseOrder || outcome.CloseNum > 0 && outcome.CloseNum == len(record.Preview.Targets)) {
-			return "succeeded", "executed", "remote_idempotency", &approvalResult{
+			return "succeeded", "executed", "remote_idempotency", &Result{
 				Submitted: outcome.Submitted, CloseCount: outcome.CloseNum, EntryUntilMS: outcome.UntilMS,
 			}
 		}
@@ -170,7 +159,7 @@ func (h *apiHandlers) approvalConclusion(record approvalRecord, audit biz.Remote
 		case "ok":
 			if cmd.Action != biz.RemoteActionForceEnter &&
 				(cmd.Action != biz.RemoteActionCloseOrder || audit.CloseNum > 0 && audit.CloseNum == len(record.Preview.Targets)) {
-				return "succeeded", "executed", "remote_audit", &approvalResult{
+				return "succeeded", "executed", "remote_audit", &Result{
 					Submitted: audit.Submitted, CloseCount: audit.CloseNum, EntryUntilMS: audit.UntilMS,
 				}
 			}
@@ -181,19 +170,19 @@ func (h *apiHandlers) approvalConclusion(record approvalRecord, audit biz.Remote
 	return "unknown", "needs_review", "insufficient_evidence", nil
 }
 
-func reconcileOrderTargets(record approvalRecord, evidence []biz.RemoteApprovalEvidence) (string, *approvalResult) {
+func ReconcileOrderTargets(record Record, evidence []biz.RemoteApprovalEvidence) (string, *Result) {
 	if record.Action == "force_enter" {
 		if len(evidence) == 1 {
 			switch evidence[0].Status {
 			case "hub_acknowledged":
-				return "succeeded", &approvalResult{Submitted: true}
+				return "succeeded", &Result{Submitted: true}
 			case "hub_rejected":
 				return "failed", nil
 			}
 		}
 		return "", nil
 	}
-	if record.command().Action != biz.RemoteActionCloseOrder || len(record.Preview.Targets) == 0 {
+	if record.RemoteCommand().Action != biz.RemoteActionCloseOrder || len(record.Preview.Targets) == 0 {
 		return "", nil
 	}
 	byOrder := make(map[int64]string, len(evidence))
@@ -212,7 +201,7 @@ func reconcileOrderTargets(record approvalRecord, evidence []biz.RemoteApprovalE
 			}
 		}
 	}
-	result := &approvalResult{}
+	result := &Result{}
 	for _, target := range record.Preview.Targets {
 		state := byOrder[target.OrderID]
 		if state == "" || target.OrderID <= 0 {
