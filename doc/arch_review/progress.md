@@ -19,7 +19,7 @@
 | W1-BIZ | biz/ Trader 账户预解析、死代码、全局注册表 | BIZ-4, BIZ-13, BIZ-11, BIZ-6 | 进行中 | |
 | W1-STRAT | strat/、core/、com/ 热路径与残留全局 | FND-5, FND-7(部分), FND-6(Mode 枚举) | 进行中 | |
 | W1-WEB | web/ 全局状态、分页上限、bt_tasks 卡片、WS 扇出、同源 | WEB-8, WEB-7, WEB-9, WEB-5 | 进行中 | |
-| W1-ENTRY | entry/、opt/、llm/、rpc/ 死代码与 env 侧信道 | ENT-11, ENT-10(llm), ENT-8 | 进行中 | |
+| W1-ENTRY | entry/、opt/、llm/、rpc/ 死代码与 env 侧信道 | ENT-11, ENT-10(llm), ENT-8, ENT-7(trials.jsonl) | 已合并 | refactor/w1-entry 4fff54a9..；遗留：`normalizeLegacyFlags`（web/dev 仍写单横线参数）、opt 拆包、`BacktestOptions{Mode}`、采样器注册表、bayes 种子 |
 
 ## 合并注意
 
