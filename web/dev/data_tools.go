@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/utils"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -53,14 +54,6 @@ func (args *DataToolsArgs) AddMaintenanceRecords(count int64) {
 	}
 }
 
-var validActions = map[string]bool{
-	"download": true,
-	"export":   true,
-	"import":   true,
-	"purge":    true,
-	"correct":  true,
-}
-
 // EndTask 结束任务
 func (m *DataToolsManager) EndTask() {
 	m.runningMux.Lock()
@@ -72,7 +65,7 @@ func (s *DevServer) runDataTools(ctx context.Context, deps *data.RuntimeDeps, ar
 	if s.maintenance == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "dev server maintenance runner is required")
 	}
-	tasks, weights := dataToolProgress(args.Action)
+	tasks, weights := wdata.ToolProgress(args.Action)
 	pBar := utils.NewStagedPrg(tasks, weights)
 	pBar.AddTrigger("", func(task string, progress float64) {
 		if args.run != nil {
@@ -81,19 +74,4 @@ func (s *DevServer) runDataTools(ctx context.Context, deps *data.RuntimeDeps, ar
 		s.publishHeavy(task, progress)
 	})
 	return s.maintenance(ctx, deps, args, pBar)
-}
-
-func dataToolProgress(action string) ([]string, []float64) {
-	switch action {
-	case "download":
-		return []string{"downKline"}, []float64{1}
-	case "export":
-		return []string{"holes", "kline"}, []float64{1, 5}
-	case "import":
-		return []string{"kline", "range"}, []float64{3, 1}
-	case "purge":
-		return []string{"purge"}, []float64{1}
-	default:
-		return []string{"syncTFs"}, []float64{1}
-	}
 }
