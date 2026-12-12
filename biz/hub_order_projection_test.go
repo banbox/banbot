@@ -95,7 +95,7 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 		if r.URL.Path == "/v1/ts-projection" {
 			p := page
 			p.Cursor = cursor
-			json.NewEncoder(w).Encode(map[string]any{"TSProjection": p})
+			json.NewEncoder(w).Encode(map[string]any{"Result": p})
 		} else {
 			acks++
 			if acks == 1 {

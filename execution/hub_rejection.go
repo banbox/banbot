@@ -133,18 +133,18 @@ func hubRejection(code string) error {
 	return &RejectedError{Code: code, Err: errors.New("execution: hub rejected the command: " + code)}
 }
 
-// hubRPCRejection chooses the fixed code reported for a failed hub operation.
+// hubRejectionCode chooses the fixed code reported for a failed hub operation.
 // Venue minimum and stale writer failures apply across operations. Plan
-// rejection codes are reported only for a new entry: a failed exit, edit or
-// protection change can come from another lot in the combined plan.
-func hubRPCRejection(path string, request hubRPCRequest, err error) string {
+// rejection codes are reported only for a new entry (entry): a failed exit, edit
+// or protection change can come from another lot in the combined plan.
+func hubRejectionCode(err error, entry bool) string {
 	if errors.Is(err, ErrVenueMinimum) {
 		return hubRejectedVenueMinimum
 	}
 	if errors.Is(err, ErrStaleStrategyWriter) {
 		return hubRejectedStaleWriter
 	}
-	if path == "/v1/pending-command" && request.Pending != nil && request.Pending.Action == PendingCreate {
+	if entry {
 		if code, ok := RejectionCode(err); ok {
 			return code
 		}

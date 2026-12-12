@@ -156,7 +156,7 @@ func TestHubTimeSeriesAtomicExitProjectionAndReplay(t *testing.T) {
 	}
 }
 
-func TestHubTimeSeriesRPCRejectsMissingPayloads(t *testing.T) {
+func TestHubTimeSeriesRPCRejectsEmptyPayloads(t *testing.T) {
 	hub, _ := NewHub(func(context.Context, HubAccountRegistration) (HubAccountBinding, error) {
 		t.Fatal("malformed request must not initialize account")
 		return HubAccountBinding{}, nil
@@ -169,9 +169,10 @@ func TestHubTimeSeriesRPCRejectsMissingPayloads(t *testing.T) {
 	defer server.Close()
 	client := NewHubClient(path)
 	defer client.Close()
-	for _, route := range []string{"ts-exit", "ts-projection"} {
-		if _, err := client.call(context.Background(), route, hubRPCRequest{}); err == nil {
-			t.Fatal("missing payload accepted", route)
-		}
+	if _, err := client.ApplyTimeSeriesExit(context.Background(), AccountKey{}, TimeSeriesExitCommand{}); err == nil {
+		t.Fatal("empty exit accepted")
+	}
+	if _, err := client.TimeSeriesProjection(context.Background(), AccountKey{}, TimeSeriesProjectionRequest{}); err == nil {
+		t.Fatal("empty projection accepted")
 	}
 }

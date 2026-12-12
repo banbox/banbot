@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func strategyService(t *testing.T, memory bool) (*SharedAccountBorrow, *PaperAdapter) {
+func strategyService(t testing.TB, memory bool) (*SharedAccountBorrow, *PaperAdapter) {
 	t.Helper()
 	registry := &AccountRegistry{}
 	owner, err := registry.Acquire(testIntent(Buy).Account)

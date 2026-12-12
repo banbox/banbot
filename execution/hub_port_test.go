@@ -18,7 +18,7 @@ type portHub struct {
 	key      AccountKey
 }
 
-func newPortHub(t *testing.T, mutate func(*Instrument)) *portHub {
+func newPortHub(t testing.TB, mutate func(*Instrument)) *portHub {
 	t.Helper()
 	b, _ := strategyService(t, true)
 	market := b.service.markets["BTC"]
@@ -185,56 +185,67 @@ func TestLocalHubPortMatchesSocketClassification(t *testing.T) {
 }
 
 // Classes that need an owner failure the test Hub cannot produce are checked
-// through the shared failure encoding and client decoding (the transport-free
-// core of both paths).
+// through a route whose handler fails as told, over the shared failure encoding
+// (JSON-encoded like the socket) and client decoding.
 func TestHubReplyMappingClasses(t *testing.T) {
 	risk := rejected(RejectRiskLimit, "secret detail")
-	create := hubRPCRequest{Pending: &PendingCommand{Action: PendingCreate}}
-	exit := hubRPCRequest{TSExit: &TimeSeriesExitCommand{}}
+	type outcome struct {
+		resp PolicyReceipt
+		err  error
+	}
+	run := func(entry bool, o outcome) (error, error) {
+		route := newHubRoute("probe", func(context.Context, *Hub, hubNone) (PolicyReceipt, error) { return o.resp, o.err })
+		if entry {
+			route = route.withEntryRejections(func(hubNone) bool { return true })
+		}
+		var observed error
+		core := &hubCore{}
+		observe := func(_ string, err error) { observed = err }
+		core.SetErrorObserver(observe)
+		reply, ok := route.execute(context.Background(), core, hubNone{})
+		if !ok {
+			return errors.New("execution: hub operation failed; inspect account recovery state before retrying"), observed
+		}
+		body, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded hubReply[PolicyReceipt]
+		if err = json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		_, err = route.decode(decoded)
+		return err, observed
+	}
 	cases := []struct {
-		name    string
-		path    string
-		request hubRPCRequest
-		result  hubRPCResponse
-		err     error
-		want    string
+		name  string
+		entry bool
+		out   outcome
+		want  string
 	}{
-		{"venue minimum on exit", "/v1/ts-exit", exit, hubRPCResponse{}, &venueMinimumError{Instrument: "BTC"}, "venue_minimum"},
-		{"venue minimum on edit", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingEditLimit}}, hubRPCResponse{}, ErrVenueMinimum, "venue_minimum"},
-		{"rejection on create", "/v1/pending-command", create, hubRPCResponse{}, risk, "rejected:" + RejectRiskLimit},
-		{"rejection on exit kind", "/v1/ts-exit", exit, hubRPCResponse{}, risk, genericHubFailure},
-		{"wrapped rejection on exit kind", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingSetExit}}, hubRPCResponse{}, errors.Join(errors.New("x"), risk), genericHubFailure},
-		{"policy cancellation recovery", "/v1/policy-cancel-entries", hubRPCRequest{}, hubRPCResponse{}, fmt.Errorf("wrap: %w", ErrPolicyCancellationRecoveryRequired), "cancellation_recovery"},
-		{"target send failed", "/v1/target-resume", hubRPCRequest{}, hubRPCResponse{TargetRecovery: &HubTargetRecovery{Found: true}}, errors.New("send failed: secret"), "other:execution: accepted hub target send requires account recovery"},
-		{"arbitrary raw error", "/v1/snapshot", hubRPCRequest{}, hubRPCResponse{}, errors.New("secret token abc"), genericHubFailure},
-		{"context canceled in owner", "/v1/snapshot", hubRPCRequest{}, hubRPCResponse{}, context.Canceled, genericHubFailure},
+		{"venue minimum on exit", false, outcome{err: &venueMinimumError{Instrument: "BTC"}}, "venue_minimum"},
+		{"venue minimum on edit", false, outcome{err: ErrVenueMinimum}, "venue_minimum"},
+		{"rejection on create", true, outcome{err: risk}, "rejected:" + RejectRiskLimit},
+		{"rejection on exit kind", false, outcome{err: risk}, genericHubFailure},
+		{"wrapped rejection on exit kind", false, outcome{err: errors.Join(errors.New("x"), risk)}, genericHubFailure},
+		{"policy cancellation recovery", false, outcome{err: fmt.Errorf("wrap: %w", ErrPolicyCancellationRecoveryRequired)}, "cancellation_recovery"},
+		{"policy evidence changed", false, outcome{err: ErrPolicyEvidenceChanged}, "other:" + ErrPolicyEvidenceChanged.Error()},
+		{"accepted send failed", false, outcome{resp: PolicyReceipt{Accepted: true}, err: errors.New("send failed: secret")}, "other:" + errHubSendFailed.Error()},
+		{"arbitrary raw error", false, outcome{err: errors.New("secret token abc")}, genericHubFailure},
+		{"context canceled in owner", false, outcome{err: context.Canceled}, genericHubFailure},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var observed error
-			observe := func(_ string, err error) { observed = err }
-			reply, ok := hubFailureReply(tc.path, tc.request, tc.result, tc.err, &observe)
-			var err error
-			if ok {
-				body, e := json.Marshal(reply)
-				if e != nil {
-					t.Fatal(e)
-				}
-				var decoded hubRPCResponse
-				if e = json.Unmarshal(body, &decoded); e != nil {
-					t.Fatal(e)
-				}
-				err = hubReplyError(decoded)
-			} else {
-				err = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
-			}
+			err, observed := run(tc.entry, tc.out)
 			if got := classifyPortError(err); got != tc.want {
 				t.Fatalf("want %q, got %q", tc.want, got)
 			}
 			if err != nil && strings.Contains(err.Error(), "secret") {
 				t.Fatalf("raw text leaked: %v", err)
 			}
-			_ = observed
+			if tc.out.err != nil && tc.name == "arbitrary raw error" && observed == nil {
+				t.Fatal("observer did not get the raw error")
+			}
 		})
 	}
 }

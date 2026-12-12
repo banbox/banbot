@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-func fundStrategies(t *testing.T, s *Store) {
+func fundStrategies(t testing.TB, s *Store) {
 	t.Helper()
 	for _, event := range []CashEvent{{ID: "initial", Kind: Reconciliation, AccountDelta: intentPrice("1000"), Postings: []CashPosting{{Amount: intentPrice("1000")}}}, {ID: "capital", Kind: CapitalTransfer, Postings: []CashPosting{{Strategy: "a", Amount: intentPrice("500")}, {Strategy: "b", Amount: intentPrice("500")}, {Amount: intentPrice("-1000")}}}} {
 		if _, err := s.ApplyCashEvent(context.Background(), event); err != nil {
