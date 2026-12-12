@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -88,10 +90,10 @@ func (s *DevServer) registerBuildTask(ctx context.Context, info *buildTaskInfo) 
 }
 
 func (s *DevServer) finishBuildTask(id int64, info *buildTaskInfo, output []byte, outputPath string, buildErr error) {
-	info.Log, info.Partial = taskLogTail(string(output), false)
+	info.Log, info.Partial = tasks.LogTail(string(output), false)
 	status := int64(ormu.BtStatusDone)
 	if buildErr != nil {
-		status, info.Error = ormu.BtStatusFail, safeTaskText(buildErr.Error())
+		status, info.Error = ormu.BtStatusFail, tasks.SafeText(buildErr.Error())
 	} else if stat, err := os.Lstat(outputPath); err == nil && stat.Mode().IsRegular() {
 		info.Artifact, info.Size, info.ModTime = true, stat.Size(), stat.ModTime().UnixNano()
 	}
@@ -125,7 +127,7 @@ func (s *DevServer) buildTaskDetails(task *ormu.Task) (*taskCenterBuild, string,
 			file.Close()
 		}
 	}
-	return &info.taskCenterBuild, safeTaskText(info.Error), safeTaskText(info.Log), info.Partial
+	return &info.taskCenterBuild, tasks.SafeText(info.Error), tasks.SafeText(info.Log), info.Partial
 }
 
 func (s *DevServer) openBuildArtifact(info *buildTaskInfo) (*os.File, error) {

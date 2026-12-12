@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -173,24 +175,7 @@ func waitMCPTaskStatus(ctx context.Context, db *sql.DB, task *ormu.Task, updated
 	}
 }
 
-func mcpTaskLifecycle(status int64) (stage string, terminal bool) {
-	switch status {
-	case ormu.BtStatusInit:
-		return "queued", false
-	case ormu.BtStatusRunning:
-		return "running", false
-	case ormu.BtStatusDone:
-		return "succeeded", true
-	case ormu.BtStatusFail:
-		return "failed", true
-	case btStatusCancelled:
-		return "cancelled", true
-	case btStatusInterrupted:
-		return "interrupted", true
-	default:
-		return "unknown", false
-	}
-}
+func mcpTaskLifecycle(status int64) (stage string, terminal bool) { return tasks.Lifecycle(status) }
 
 func (s *DevServer) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64) map[string]any {
 	view := mcpTaskView(task)

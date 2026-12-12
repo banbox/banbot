@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -29,7 +31,7 @@ import (
 )
 
 const (
-	btStatusCancelled = ormu.BtStatusFail + 1
+	btStatusCancelled = tasks.StatusCancelled
 	btCancelGrace     = 3 * time.Second
 	btGridLimit       = 64
 	btCompareLimit    = 8

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/report"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
@@ -191,7 +193,7 @@ func TestBacktestLogReplayTimestamps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := backtestLogReplayTime(line.Bytes(), location)
+		got := report.ReplayTime(line.Bytes(), location)
 		if got != tc.want {
 			t.Errorf("%q: got %d, want %d", line.String(), got, tc.want)
 		}
@@ -202,11 +204,11 @@ func TestBacktestLogReplayTimestamps(t *testing.T) {
 		"stake amount changed by stake_pct d=2020/07/01 12:00:00.000 old=2 new=3",
 	} {
 		legacy := "2026/12/05 12:00:00.000 INFO " + message
-		if got := backtestLogReplayTime([]byte(legacy), location); got != replay.UnixMilli() {
+		if got := report.ReplayTime([]byte(legacy), location); got != replay.UnixMilli() {
 			t.Errorf("legacy %q: got %d, want %d", legacy, got, replay.UnixMilli())
 		}
 		modern := "2026/12/05 07:00:00.000 -05:00 INFO " + message
-		if got := backtestLogReplayTime([]byte(modern), nil); got != 0 {
+		if got := report.ReplayTime([]byte(modern), nil); got != 0 {
 			t.Errorf("modern %q without a saved timezone: got %d, want 0", modern, got)
 		}
 	}
@@ -219,20 +221,20 @@ func TestBacktestLogPageBounds(t *testing.T) {
 	}
 	defer file.Close()
 	match := "2026/12/05 12:00:00.000 INFO late derived leg sid=5 time_ms=100\n"
-	padding := strings.Repeat("x", 4*(backtestLogPageBytes+backtestLogLineLookback)) + "\n"
+	padding := strings.Repeat("x", 4*(report.LogPageBytes+report.LogLineLookback)) + "\n"
 	if _, err := file.WriteString(match + padding + match); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := readBacktestLogPage(file, backtestLogArgs{Limit: 1 << 40}, nil)
-	if err != nil || len(raw.Data) != backtestLogPageBytes {
+	raw, err := report.ReadLogPage(file, report.LogQuery{Limit: 1 << 40}, nil)
+	if err != nil || len(raw.Data) != report.LogPageBytes {
 		t.Fatalf("raw page length %d: %v", len(raw.Data), err)
 	}
-	args := backtestLogArgs{StartMS: 100, EndMS: 101, Limit: 1 << 40}
+	args := report.LogQuery{StartMS: 100, EndMS: 101, Limit: 1 << 40}
 	previous := int64(len(match + padding + match))
 	pages, count := 0, 0
 	for previous > 0 && pages < 20 {
-		page, err := readBacktestLogPage(file, args, nil)
-		if err != nil || page.Start >= previous || previous-page.Start > backtestLogPageBytes+backtestLogLineLookback {
+		page, err := report.ReadLogPage(file, args, nil)
+		if err != nil || page.Start >= previous || previous-page.Start > report.LogPageBytes+report.LogLineLookback {
 			t.Fatalf("page from %d: %+v (%v)", previous, page, err)
 		}
 		if page.Data == match && page.Status == "ok" {

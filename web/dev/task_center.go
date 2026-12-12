@@ -8,15 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
+
+	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/gofiber/fiber/v2"
 )
 
-const taskCenterModes = "('data_download','data_import','build','backtest','optimize','script_run')"
-const taskLogLimit = 32 << 10
+const taskCenterModes = tasks.Modes
 
 type taskCenterRow struct {
 	ID       int64   `json:"id"`
@@ -71,22 +70,6 @@ func (s *DevServer) lookupCenterTask(ctx context.Context, id int64) (*ormu.Task,
 	return task, err
 }
 
-func taskFailure(task *ormu.Task) string {
-	if task.Status != ormu.BtStatusFail {
-		return ""
-	}
-	var info struct {
-		Info string `json:"info"`
-		Run  struct {
-			Errors []string `json:"errors"`
-		} `json:"run"`
-	}
-	if json.Unmarshal([]byte(task.Info), &info) == nil {
-		return safeTaskText(strings.TrimSpace(strings.Join(append([]string{info.Info}, info.Run.Errors...), "\n")))
-	}
-	return safeTaskText(task.Info)
-}
-
 func (s *DevServer) openResearchTaskRoot(task *ormu.Task) (*os.Root, error) {
 	path := task.Path
 	switch task.Mode {
@@ -125,7 +108,7 @@ func (s *DevServer) openResearchTaskRoot(task *ormu.Task) (*os.Root, error) {
 const backtestFailureLog = "command-error.log"
 
 func (s *DevServer) recordBacktestFailureLog(task *ormu.Task, output string) {
-	log, _ := taskLogTail(output, false)
+	log, _ := tasks.LogTail(output, false)
 	if log == "" {
 		return
 	}
@@ -173,47 +156,9 @@ func (s *DevServer) researchTaskLog(task *ormu.Task) (string, bool) {
 		}
 	}
 	for _, name := range candidates {
-		if log, partial := readCenterLog(root, name); log != "" {
+		if log, partial := tasks.ReadLog(root, name); log != "" {
 			return log, partial
 		}
 	}
 	return "", false
-}
-
-func readCenterLog(root *os.Root, name string) (string, bool) {
-	// Stat first to skip pipes and devices in old or manually imported reports.
-	info, err := root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	file, err := root.Open(name)
-	if err != nil {
-		return "", false
-	}
-	defer file.Close()
-	size := info.Size()
-	data, err := io.ReadAll(io.NewSectionReader(file, max(0, size-taskLogLimit), min(size, taskLogLimit)))
-	if err != nil {
-		return "", false
-	}
-	return taskLogTail(string(data), size > taskLogLimit)
-}
-
-func taskLogTail(raw string, partial bool) (string, bool) {
-	if len(raw) > taskLogLimit {
-		raw, partial = raw[len(raw)-taskLogLimit:], true
-	}
-	if partial {
-		// The first line might start inside a credential value.
-		_, raw, _ = strings.Cut(raw, "\n")
-	}
-	return safeTaskText(raw), partial
-}
-
-var taskURLCredentials = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@`)
-var taskCredentialField = regexp.MustCompile(`(?i)([\w-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signature|authorization)[\w-]*["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|(?:basic|bearer)\s+[^\s,;}]+|[^\s,;&}]+)`)
-
-func safeTaskText(text string) string {
-	text = taskURLCredentials.ReplaceAllString(text, "${1}[redacted]@")
-	return taskCredentialField.ReplaceAllString(text, "${1}[redacted]")
 }

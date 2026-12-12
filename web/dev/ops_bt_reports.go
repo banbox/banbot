@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/report"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
@@ -150,7 +152,7 @@ func (s *DevServer) btReportOps() []op.Op {
 		bind(s, readMeta("get_bt_strat_tree", "/bt_strat_tree", "List the strategy source files saved with a report"), s.btStratTree),
 		bind(s, readMeta("get_bt_strat_text", "/bt_strat_text", "Read one strategy source file saved with a report"), s.btStratText),
 		bind(s, readMeta("get_bt_order_lifecycle", "/bt_order_lifecycle", "Read the recorded events of one backtest order"), s.btOrderLifecycle),
-		bind(s, withPaging(readMeta("get_bt_logs", "/bt_logs", "Read a page of the backtest log, newest text first"), backtestLogPageBytes, 10240), s.btLogPage),
+		bind(s, withPaging(readMeta("get_bt_logs", "/bt_logs", "Read a page of the backtest log, newest text first"), report.LogPageBytes, 10240), s.btLogPage),
 		bind(s, withPaging(readMeta("get_process_logs", "/logs", "Read a page of the developer server's process log, newest text first"), 1<<20, 10240), s.processLogPage),
 		bind(s, writeMeta("update_note", "/update_note", "Set the note of a backtest task", op.Edit),
 			func(ctx context.Context, in btNoteIn) (op.Ack, error) {
@@ -305,12 +307,12 @@ func (s *DevServer) btLogPage(ctx context.Context, in btLogIn) (btLogOut, error)
 	if in.EndMS > 0 && in.StartMS > in.EndMS {
 		return btLogOut{}, op.Invalid("start_ms", "start_ms must not exceed end_ms")
 	}
-	args := backtestLogArgs{TaskID: in.TaskID, End: end, Limit: int64(in.Limit), StartMS: in.StartMS, EndMS: in.EndMS}
+	args := report.LogQuery{End: end, Limit: int64(in.Limit), StartMS: in.StartMS, EndMS: in.EndMS}
 	queries, conn, connErr := s.Conn()
 	if connErr != nil {
 		return btLogOut{}, connErr
 	}
-	task, lookupErr := queries.GetTask(ctx, args.TaskID)
+	task, lookupErr := queries.GetTask(ctx, in.TaskID)
 	conn.Close()
 	if errors.Is(lookupErr, sql.ErrNoRows) || lookupErr == nil && task.Mode != "backtest" {
 		return btLogOut{}, fiber.ErrNotFound
@@ -318,20 +320,20 @@ func (s *DevServer) btLogPage(ctx context.Context, in btLogIn) (btLogOut, error)
 	if lookupErr != nil {
 		return btLogOut{}, lookupErr
 	}
-	file, openErr := s.openBacktestLog(task, !args.filtered())
+	file, openErr := s.openBacktestLog(task, !args.Filtered())
 	if openErr != nil {
 		return btLogOut{}, openErr
 	}
 	if file == nil {
 		page := btLogOut{Status: "missing"}
-		if !args.filtered() {
+		if !args.Filtered() {
 			page.Data = "no logs"
 		}
 		return page, nil
 	}
 	defer file.Close()
 	var location *time.Location
-	if args.filtered() && len(task.Config) <= 1<<20 {
+	if args.Filtered() && len(task.Config) <= 1<<20 {
 		var cfg struct {
 			DisplayTimezone string `yaml:"display_timezone"`
 		}
@@ -339,7 +341,7 @@ func (s *DevServer) btLogPage(ctx context.Context, in btLogIn) (btLogOut, error)
 			location, _ = time.LoadLocation(cfg.DisplayTimezone)
 		}
 	}
-	page, readErr := readBacktestLogPage(file, args, location)
+	page, readErr := report.ReadLogPage(file, args, location)
 	if readErr != nil {
 		return btLogOut{}, fmt.Errorf("read backtest log: %w", readErr)
 	}

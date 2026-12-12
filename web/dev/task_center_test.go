@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
 )
@@ -151,17 +153,17 @@ func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	secretLog := strings.Repeat("line\n", taskLogLimit) + "database=postgres://user:db-credential@host/demo\napi_key: \"hidden value\"\n"
+	secretLog := strings.Repeat("line\n", tasks.LogLimit) + "database=postgres://user:db-credential@host/demo\napi_key: \"hidden value\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "out.log"), []byte(secretLog), 0600); err != nil {
 		t.Fatal(err)
 	}
 	task := &ormu.Task{Mode: "backtest", Path: "run", Status: ormu.BtStatusFail, Info: `{"batchId":"group","info":"authentication failed: token=private-value"}`}
 	log, partial := s.researchTaskLog(task)
-	if !partial || len(log) > taskLogLimit || strings.Contains(log, "db-credential") || strings.Contains(log, "hidden value") ||
+	if !partial || len(log) > tasks.LogLimit || strings.Contains(log, "db-credential") || strings.Contains(log, "hidden value") ||
 		!strings.Contains(log, "api_key: [redacted]") {
 		t.Fatalf("unexpected bounded log (%d bytes, partial=%t)", len(log), partial)
 	}
-	if got := taskFailure(task); got != "authentication failed: token=[redacted]" {
+	if got := tasks.Failure(task); got != "authentication failed: token=[redacted]" {
 		t.Fatalf("failure: %q", got)
 	}
 	if err := os.Remove(filepath.Join(dir, "out.log")); err != nil {

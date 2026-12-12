@@ -3,6 +3,8 @@ package dev
 import (
 	"context"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -68,8 +70,8 @@ func (s *DevServer) taskOps() []op.Op {
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, taskIDIn, taskCenterDetail]{
-			Meta: op.Meta{Name: "get_center_task", Path: "/task", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read the detail of one task center task, including its log tail", Exposure: op.ExposeLocal | op.ExposeRemote},
+			Meta: op.Meta{Name: "get_center_task", Path: "/task", Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true,
+				Summary: "Read the detail of one task center task, including its log tail"},
 			Handle: func(ctx context.Context, s *DevServer, in taskIDIn) (taskCenterDetail, error) {
 				return s.centerTaskDetail(ctx, in.ID)
 			},
@@ -95,8 +97,8 @@ func centerRowOf(task *ormu.Task) taskCenterRow {
 	stage, _ := mcpTaskLifecycle(task.Status)
 	return taskCenterRow{
 		ID: task.ID, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreateAt: task.CreateAt,
-		StartAt: task.StartAt, StopAt: task.StopAt, Strats: safeTaskText(task.Strats),
-		Periods: safeTaskText(task.Periods), Pairs: safeTaskText(task.Pairs),
+		StartAt: task.StartAt, StopAt: task.StopAt, Strats: tasks.SafeText(task.Strats),
+		Periods: tasks.SafeText(task.Periods), Pairs: tasks.SafeText(task.Pairs),
 	}
 }
 
@@ -120,21 +122,21 @@ func (s *DevServer) listCenterTasks(ctx context.Context, in taskListIn) (op.Page
 		return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
 	}
 	defer rows.Close()
-	tasks := make([]taskCenterRow, 0, in.Limit+1)
+	list := make([]taskCenterRow, 0, in.Limit+1)
 	for rows.Next() {
 		var row taskCenterRow
 		if err := rows.Scan(&row.ID, &row.Mode, &row.Status, &row.Progress, &row.CreateAt, &row.StartAt, &row.StopAt,
 			&row.Strats, &row.Periods, &row.Pairs); err != nil {
 			return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
 		}
-		row.Strats, row.Periods, row.Pairs = safeTaskText(row.Strats), safeTaskText(row.Periods), safeTaskText(row.Pairs)
+		row.Strats, row.Periods, row.Pairs = tasks.SafeText(row.Strats), tasks.SafeText(row.Periods), tasks.SafeText(row.Pairs)
 		row.Stage, _ = mcpTaskLifecycle(row.Status)
-		tasks = append(tasks, row)
+		list = append(list, row)
 	}
 	if rows.Err() != nil {
 		return op.Page[taskCenterRow]{}, mcpCenterTasksUnavailable()
 	}
-	return op.NewPage(tasks, in.Limit, func(last taskCenterRow) string { return op.IntCursor(last.ID) }), nil
+	return op.NewPage(list, in.Limit, func(last taskCenterRow) string { return op.IntCursor(last.ID) }), nil
 }
 
 func (s *DevServer) centerTaskDetail(ctx context.Context, id int64) (taskCenterDetail, error) {
@@ -148,7 +150,7 @@ func (s *DevServer) centerTaskDetail(ctx context.Context, id int64) (taskCenterD
 		s.taskMu.Lock()
 		view.CanCancel = s.canCancelResearchTask(task)
 		s.taskMu.Unlock()
-		view.Error = taskFailure(task)
+		view.Error = tasks.Failure(task)
 		view.Log, view.LogPartial = s.researchTaskLog(task)
 	case scriptRunMode:
 		sv := scriptRunView(task)
@@ -162,8 +164,8 @@ func (s *DevServer) centerTaskDetail(ctx context.Context, id int64) (taskCenterD
 		view.Maintenance = s.maintenanceTaskDetails(task)
 		view.CanCancel = s.canCancelMaintenanceTask(task.ID)
 		if view.Maintenance != nil {
-			view.Maintenance.Failure = safeTaskText(view.Maintenance.Failure)
-			view.Maintenance.Archive = safeTaskText(view.Maintenance.Archive)
+			view.Maintenance.Failure = tasks.SafeText(view.Maintenance.Failure)
+			view.Maintenance.Archive = tasks.SafeText(view.Maintenance.Archive)
 		}
 	}
 	return view, nil
