@@ -2,11 +2,66 @@ package dev
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"net"
 	"net/url"
+	"strings"
 
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	wdata "github.com/banbox/banbot/web/workspace/data"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/gofiber/fiber/v2"
 )
+
+// wsFailure maps a workspace service failure to the shared API error; other errors pass through.
+func wsFailure(err error) error {
+	var failure *fail.Error
+	if !errors.As(err, &failure) {
+		return err
+	}
+	out := &mcp.ToolError{Stage: failure.Stage, Field: failure.Field, Reason: failure.Reason}
+	switch failure.Kind {
+	case fail.KindInvalid:
+		out.Code, out.Stage = mcp.CodeInvalidArgument, "validation"
+	case fail.KindNotFound:
+		out.Code, out.Stage = mcp.CodeNotFound, "lookup"
+	case fail.KindUnavailable:
+		out.Code, out.Stage = mcp.CodeUnavailable, "execution"
+	case fail.KindConflict:
+		out.Code, out.Stage = mcp.CodeConflict, "conflict"
+	case fail.KindBusy:
+		out.Code, out.Stage, out.Retryable, out.RetryAfterMS = mcp.CodeInProgress, "submission", true, 1000
+	}
+	return out
+}
+
+// auditFailure maps an audit report read failure to the status the page expects.
+func auditFailure(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fiber.NewError(fiber.StatusNotFound, "data audit report not found")
+	case errors.Is(err, wdata.ErrAuditInvalid):
+		return fiber.NewError(fiber.StatusUnprocessableEntity, wdata.ErrAuditInvalid.Error())
+	case errors.Is(err, wdata.ErrAuditLimit):
+		return fiber.NewError(fiber.StatusServiceUnavailable, wdata.ErrAuditLimit.Error())
+	case errors.Is(err, wdata.ErrAuditBusy):
+		return fiber.NewError(fiber.StatusServiceUnavailable, wdata.ErrAuditBusy.Error())
+	default:
+		return fiber.NewError(fiber.StatusInternalServerError, "failed to read data audit reports")
+	}
+}
+
+// auditReader reads the audit reports of this server's data directory.
+func (s *DevServer) auditReader() *wdata.AuditReader {
+	s.lazy.mu.Lock()
+	defer s.lazy.mu.Unlock()
+	if s.lazy.audit == nil {
+		s.lazy.audit = wdata.NewAuditReader(s.DataDir)
+	}
+	return s.lazy.audit
+}
 
 // dataAuditListIn filters stored audit reports; start and end bound the data range a report covers.
 type dataAuditListIn struct {
@@ -17,7 +72,7 @@ type dataAuditListIn struct {
 }
 
 func (in *dataAuditListIn) Validate() error {
-	if in.Archive != "" && !dataAuditArchivePattern.MatchString(in.Archive) {
+	if in.Archive != "" && !wdata.ValidArchiveName(in.Archive) {
 		return op.Invalid("archive", "invalid audit archive name")
 	}
 	if in.Start != nil && in.End != nil && *in.Start >= *in.End {
@@ -31,7 +86,7 @@ type dataAuditIDIn struct {
 }
 
 func (in *dataAuditIDIn) Validate() error {
-	if !validDataAuditID(in.ID) {
+	if !wdata.ValidAuditID(in.ID) {
 		return op.Invalid("id", "invalid data audit report ID")
 	}
 	return nil
@@ -46,37 +101,22 @@ type derivedDiagnosticIn struct {
 	JobSymbol  string `json:"job_symbol,omitempty" query:"job_symbol"`
 }
 
-// acquireDataAuditSlot admits one concurrent audit read; the release function frees the slot.
-func acquireDataAuditSlot() (release func(), ok bool) {
-	select {
-	case dataAuditReadSlots <- struct{}{}:
-		return func() { <-dataAuditReadSlots }, true
-	default:
-		return nil, false
-	}
-}
-
 // auditOps are the data audit report and derived diagnostic reads under /api/dev. They sit behind the local
 // same-origin guard and reject duplicate or unknown query parameters (see mountStrict).
 func (s *DevServer) auditOps() []strictOp {
 	return []strictOp{
-		{[]string{"archive", "start", "end", "cursor", "limit"}, op.Operation[*DevServer, dataAuditListIn, op.Page[dataAuditReportSummary]]{
+		{[]string{"archive", "start", "end", "cursor", "limit"}, op.Operation[*DevServer, dataAuditListIn, op.Page[wdata.AuditSummary]]{
 			Meta: op.Meta{Name: "list_data_audit_reports", Path: "/data_audit_reports", Level: op.Read, Idempotent: true, NoStore: true,
-				Paging:  &op.Paging{Max: dataAuditMaxEntries, Default: 100},
+				Paging:  &op.Paging{Max: wdata.AuditMaxEntries, Default: 100},
 				Summary: "List stored data audit reports, newest first"},
-			Handle: func(_ context.Context, s *DevServer, in dataAuditListIn) (op.Page[dataAuditReportSummary], error) {
+			Handle: func(_ context.Context, s *DevServer, in dataAuditListIn) (op.Page[wdata.AuditSummary], error) {
 				offset, err := op.ParseIntCursor(in.Cursor)
 				if err != nil {
-					return op.Page[dataAuditReportSummary]{}, err
+					return op.Page[wdata.AuditSummary]{}, err
 				}
-				release, ok := acquireDataAuditSlot()
-				if !ok {
-					return op.Page[dataAuditReportSummary]{}, fiber.NewError(fiber.StatusServiceUnavailable, "data audit report reader is busy")
-				}
-				defer release()
-				reports, err := listDataAuditReports(s.DataDir(), dataAuditFilter{archive: in.Archive, start: in.Start, end: in.End})
+				reports, err := s.auditReader().List(wdata.AuditFilter{Archive: in.Archive, Start: in.Start, End: in.End})
 				if err != nil {
-					return op.Page[dataAuditReportSummary]{}, dataAuditHTTPError(err)
+					return op.Page[wdata.AuditSummary]{}, auditFailure(err)
 				}
 				if int64(len(reports)) > offset {
 					reports = reports[offset:]
@@ -84,36 +124,25 @@ func (s *DevServer) auditOps() []strictOp {
 					reports = nil
 				}
 				// reports are sorted; the cursor is the offset of the first report of the next page
-				page := op.NewPage(reports, in.Limit, func(dataAuditReportSummary) string { return op.IntCursor(offset + int64(in.Limit)) })
+				page := op.NewPage(reports, in.Limit, func(wdata.AuditSummary) string { return op.IntCursor(offset + int64(in.Limit)) })
 				return page, nil
 			},
 		}.Bind(s)},
-		{[]string{"id"}, op.Operation[*DevServer, dataAuditIDIn, dataAuditReportDetail]{
+		{[]string{"id"}, op.Operation[*DevServer, dataAuditIDIn, wdata.AuditDetail]{
 			Meta: op.Meta{Name: "get_data_audit_report", Path: "/data_audit_report", Level: op.Read, Idempotent: true, NoStore: true,
 				Summary: "Read one stored data audit report"},
-			Handle: func(_ context.Context, s *DevServer, in dataAuditIDIn) (dataAuditReportDetail, error) {
-				release, ok := acquireDataAuditSlot()
-				if !ok {
-					return dataAuditReportDetail{}, fiber.NewError(fiber.StatusServiceUnavailable, "data audit report reader is busy")
-				}
-				defer release()
-				root, err := openDataAuditRoot(s.DataDir())
+			Handle: func(_ context.Context, s *DevServer, in dataAuditIDIn) (wdata.AuditDetail, error) {
+				report, err := s.auditReader().Read(in.ID)
 				if err != nil {
-					return dataAuditReportDetail{}, dataAuditHTTPError(err)
-				}
-				defer root.Close()
-				budget := int64(dataAuditMaxFileBytes)
-				report, err := readDataAuditReport(root, in.ID, &budget)
-				if err != nil {
-					return dataAuditReportDetail{}, dataAuditHTTPError(err)
+					return wdata.AuditDetail{}, auditFailure(err)
 				}
 				return report, nil
 			},
 		}.Bind(s)},
-		{[]string{"expression", "timeframe", "warmup_bars", "spec", "job_symbol"}, op.Operation[*DevServer, derivedDiagnosticIn, *derivedDiagnosticResult]{
+		{[]string{"expression", "timeframe", "warmup_bars", "spec", "job_symbol"}, op.Operation[*DevServer, derivedDiagnosticIn, *wdata.DerivedResult]{
 			Meta: op.Meta{Name: "get_data_derived_diagnostics", Path: "/data_derived_diagnostics", Level: op.Read, Idempotent: true, NoStore: true,
 				Summary: "Compile and bind a derived-series declaration and report its input requirements"},
-			Handle: func(_ context.Context, s *DevServer, in derivedDiagnosticIn) (*derivedDiagnosticResult, error) {
+			Handle: func(_ context.Context, s *DevServer, in derivedDiagnosticIn) (*wdata.DerivedResult, error) {
 				query := url.Values{}
 				for key, value := range map[string]string{"expression": in.Expression, "timeframe": in.Timeframe,
 					"warmup_bars": in.WarmupBars, "spec": in.Spec, "job_symbol": in.JobSymbol} {
@@ -121,10 +150,10 @@ func (s *DevServer) auditOps() []strictOp {
 						query.Set(key, value)
 					}
 				}
-				if len(query.Encode()) > maxDerivedDiagnosticQuery {
+				if len(query.Encode()) > wdata.MaxDerivedQuery {
 					return nil, fiber.NewError(fiber.StatusRequestURITooLong, "derived diagnostic query is too large")
 				}
-				result, err := s.previewDerivedDiagnostic(query)
+				result, err := wdata.PreviewDerived(s.Data, query)
 				if err != nil {
 					return nil, op.Invalid("query", err.Error())
 				}
@@ -189,4 +218,66 @@ func strictOps(ops []strictOp) []op.Op {
 		out[i] = item.op
 	}
 	return out
+}
+
+// diagnosticOps are the data diagnostics reads. They sit behind the local same-origin guard.
+func (s *DevServer) diagnosticOps() []op.Op {
+	return []op.Op{
+		op.Operation[*DevServer, struct{}, wdata.SourceCapabilitiesOut]{
+			Meta: op.Meta{Name: "get_data_source_capabilities", Path: "/data_source_capabilities", Level: op.Read, Idempotent: true,
+				Summary: "List the data sources, their timeframes and whether they can be downloaded"},
+			Handle: func(_ context.Context, s *DevServer, _ struct{}) (wdata.SourceCapabilitiesOut, error) {
+				out, err := wdata.SourceCapabilities(s.Data)
+				return out, wsFailure(err)
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, diagnosticSeriesIn, *wdata.SeriesResult]{
+			Meta: op.Meta{Name: "get_data_series_diagnostics", Path: "/data_series_diagnostics", Level: op.Read, Idempotent: true,
+				Summary: "Read the schema, coverage and a page of values of one stored series"},
+			Handle: func(ctx context.Context, s *DevServer, in diagnosticSeriesIn) (*wdata.SeriesResult, error) {
+				out, err := wdata.SeriesDiagnostics(ctx, s.Data, wdata.SeriesArgs(in))
+				return out, wsFailure(err)
+			},
+		}.Bind(s),
+		s.seriesDownloadOp(),
+	}
+}
+
+// diagnosticSeriesIn is the series diagnostics selector; its cross-field bounds live in the data service.
+type diagnosticSeriesIn wdata.SeriesArgs
+
+func (in *diagnosticSeriesIn) Validate() error {
+	return wsFailure(wdata.ValidateSeriesArgs(wdata.SeriesArgs(*in)))
+}
+
+// The production dev listener requires Basic Auth off loopback. Apply an
+// origin check as well so a different site cannot use the local browser's
+// credentials or the password-free loopback listener.
+func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		host := string(c.Request().Header.Host())
+		if c.Locals(devWebAuthUserKey{}) != "banbot" && !localDiagnosticHost(host) {
+			return fiber.ErrUnauthorized
+		}
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		if !sameOriginDevRequest(c) {
+			return fiber.ErrForbidden
+		}
+		return next(c)
+	}
+}
+
+// diagnosticGuard is sameOriginDataDiagnostic as route middleware.
+func diagnosticGuard() fiber.Handler {
+	return sameOriginDataDiagnostic(func(c *fiber.Ctx) error { return c.Next() })
+}
+
+type devWebAuthUserKey struct{}
+
+func localDiagnosticHost(host string) bool {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		name = strings.Trim(host, "[]")
+	}
+	return strings.EqualFold(name, "localhost") || net.ParseIP(name).IsLoopback()
 }

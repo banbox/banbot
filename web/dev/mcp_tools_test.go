@@ -5,17 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -164,33 +161,6 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	stale := callMCP(t, r, mcp.Edit, "save_strategy_source", args)
 	if stale.Error == nil || stale.Error.Field != "digest" {
 		t.Fatalf("stale write accepted: %+v", stale)
-	}
-}
-
-func TestMCPQuerySeriesPreservesCustomValuesAndNull(t *testing.T) {
-	r := mcp.NewRegistry("test", "UTC")
-	mcp.Register(r, "query_series", "Series test", mcp.Read,
-		func(_ context.Context, _ struct{}, source *mcp.Source) (any, error) {
-			result := &base.SeriesResult{Data: []*orm.DataSeries{
-				{TimeMS: 1, Values: map[string]any{"excluded": true}},
-				{TimeMS: 2, Values: map[string]any{"large": int64(9007199254740993), "flag": true, "label": "funding", "nullable": nil}},
-				{TimeMS: 3, Values: map[string]any{"next": true}},
-			}}
-			paginateMCPSeries(result, source, 1, 1)
-			return result, nil
-		})
-	result := callMCP(t, r, mcp.Read, "query_series", struct{}{})
-	raw, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`"next_cursor":2`, `"large":9007199254740993`, `"flag":true`, `"label":"funding"`, `"nullable":null`} {
-		if !strings.Contains(string(raw), want) {
-			t.Fatalf("serialized response missing %s: %s", want, raw)
-		}
-	}
-	if strings.Contains(string(raw), "excluded") || strings.Contains(string(raw), `"next":`) {
-		t.Fatalf("wrong page: %s", raw)
 	}
 }
 

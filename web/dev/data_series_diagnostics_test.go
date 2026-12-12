@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"io"
 	"math/rand"
 	"net/http"
@@ -102,7 +103,7 @@ func TestDataSeriesDiagnosticsSchemaOnly(t *testing.T) {
 			if resp.StatusCode != 200 {
 				return
 			}
-			var got diagnosticSeriesResult
+			var got wdata.SeriesResult
 			if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 				t.Fatal(err)
 			}
@@ -272,9 +273,7 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 
 	// The MCP schema tool describes the family table of the instrument it is asked about.
 	schemaOf := func(sid int32, fields ...string) (orm.KlineProjectionSchema, error) {
-		got, err := s.mcpSeriesSchema(ctx, mcpSeriesSchemaToolArgs{
-			mcpSeriesSchemaArgs: mcpSeriesSchemaArgs{Source: orm.SeriesSourceKline, TimeFrame: "1m", Fields: fields}, SID: sid,
-		})
+		got, err := wdata.SeriesSchema(ctx, s.Data, wdata.Selector{Source: orm.SeriesSourceKline, TimeFrame: "1m", Fields: fields}, sid)
 		if err != nil {
 			return orm.KlineProjectionSchema{}, err
 		}
