@@ -27,7 +27,7 @@ func (*cleanupTestExchange) CalculateFee(string, string, string, float64, float6
 // setupLocalCleanupTest builds a local order manager for account "cleanup-test". A simulated account
 // (envReal false) is funded with 1,000,000 USDT on its account ledger; hand-built filled orders get their
 // instrument and ledger position from seedLedgerOrdersForTest.
-func setupLocalCleanupTest(t *testing.T, backtest, envReal bool) *LocalOrderMgr {
+func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *LocalOrderMgr {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
