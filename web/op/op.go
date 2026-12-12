@@ -7,12 +7,14 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/go-playground/validator/v10"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -195,6 +197,12 @@ func (b *bound[D, In, Out]) Call(ctx context.Context, decode func(any) error) (a
 	}
 	out, err := b.handle(ctx, b.deps, in)
 	if err != nil {
+		var fe *fiber.Error
+		var failure *APIError
+		if errors.As(err, &fe) && !errors.As(err, &failure) {
+			// transport errors from shared services classify the same way on every entry
+			return nil, &APIError{Code: mcp.CodeOfStatus(fe.Code), Stage: "request", Reason: fe.Message, Status: fe.Code}
+		}
 		return nil, err
 	}
 	return out, nil

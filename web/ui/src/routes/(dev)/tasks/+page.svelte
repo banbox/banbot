@@ -116,7 +116,7 @@
 	let status = $state(0);
 	let tasks = $state<Task[]>([]);
 	let selected = $state<Task>();
-	let next = $state(0);
+	let next = $state('');
 	let paged = false;
 	let listBusy = $state(true);
 	let detailBusy = $state(true);
@@ -130,18 +130,18 @@
 
 	async function loadList(
 		filters: { mode: string; status: number },
-		before = 0,
+		cursor = '',
 		background = false
 	) {
 		const request = ++listRequest;
 		if (!background) listBusy = true;
-		const res = await getApi('/dev/tasks', { ...filters, before });
+		const res = await getApi('/dev/tasks', { ...filters, cursor });
 		if (request !== listRequest) return;
 		listBusy = false;
 		if (res.code === 200) {
-			tasks = before ? [...tasks, ...res.data.tasks] : res.data.tasks;
-			next = res.data.next;
-			paged = !!before || (background && paged);
+			tasks = cursor ? [...tasks, ...res.items] : res.items;
+			next = res.next_cursor ?? '';
+			paged = !!cursor || (background && paged);
 			listError = '';
 		} else {
 			listError = m.task_list_error();
@@ -156,7 +156,7 @@
 		if (request !== detailRequest) return;
 		detailBusy = false;
 		if (res.code === 200) {
-			selected = res.data;
+			selected = res as unknown as Task;
 			detailError = '';
 		} else {
 			detailError = res.code === 404 ? m.task_missing() : m.task_detail_error();
@@ -177,7 +177,7 @@
 		const interval = setInterval(() => {
 			if (taskID && !detailBusy && (selected?.status === 1 || selected?.status === 2))
 				void loadDetail(taskID, true);
-			if (!listBusy && !paged) void loadList({ mode, status }, 0, true);
+			if (!listBusy && !paged) void loadList({ mode, status }, '', true);
 		}, 4000);
 		return () => {
 			clearInterval(interval);
@@ -200,13 +200,13 @@
 		if (cancelling || !(await modals.confirm(m.task_confirm_cancel({ id: task.id })))) return;
 		cancelling = true;
 		notice = '';
-		const res = await postApi('/dev/cancel_task', { id: task.id });
+		const res = await postApi('/dev/cancel_task', { task_id: task.id });
 		cancelling = false;
 		if (String(task.id) === taskID) {
 			if (res.code !== 200) notice = res.msg || m.task_detail_error();
 			await loadDetail(taskID, true);
 		}
-		await loadList({ mode, status }, 0, true);
+		await loadList({ mode, status }, '', true);
 	}
 
 	async function rerunBacktest(task: Task) {

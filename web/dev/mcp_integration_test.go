@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,19 +40,20 @@ func TestMCPTaskCenter(t *testing.T) {
 	conn.Close()
 
 	r := s.MCPRegistry()
-	list := func(args mcpCenterTaskListArgs, mode string, next any) {
+	list := func(args taskListIn, mode string, next any) {
 		t.Helper()
 		page := callMCP(t, r, mcp.Read, "list_tasks", args)
-		tasks, ok := page.Data.([]mcpCenterTask)
-		if page.Error != nil || !ok || len(tasks) != 1 || tasks[0].ID != ids[mode] ||
-			tasks[0].Stage != "succeeded" || page.Source.NextCursor != next {
+		var body op.Page[taskCenterRow]
+		raw, _ := json.Marshal(page.Data)
+		if err := json.Unmarshal(raw, &body); err != nil || page.Error != nil || len(body.Items) != 1 || body.Items[0].ID != ids[mode] ||
+			body.Items[0].Stage != "succeeded" || page.Source.NextCursor != next {
 			t.Fatalf("page = %+v", page)
 		}
 	}
-	list(mcpCenterTaskListArgs{Limit: 1}, dataImportMode, ids[dataImportMode])
-	list(mcpCenterTaskListArgs{BeforeID: ids[dataImportMode], Limit: 1}, buildTaskMode, nil)
-	list(mcpCenterTaskListArgs{Mode: buildTaskMode, Status: ormu.BtStatusDone}, buildTaskMode, nil)
-	if got := callMCP(t, r, mcp.Read, "list_tasks", mcpCenterTaskListArgs{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
+	list(taskListIn{PageIn: op.PageIn{Limit: 1}}, dataImportMode, op.IntCursor(ids[dataImportMode]))
+	list(taskListIn{PageIn: op.PageIn{Cursor: op.IntCursor(ids[dataImportMode]), Limit: 1}}, buildTaskMode, nil)
+	list(taskListIn{Mode: buildTaskMode, Status: ormu.BtStatusDone}, buildTaskMode, nil)
+	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("unsupported mode = %+v", got)
 	}
 	if got := callMCP(t, r, mcp.Read, "get_task_center_status", mcpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {

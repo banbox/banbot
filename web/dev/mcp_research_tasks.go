@@ -34,18 +34,6 @@ func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
 			}
 			return comparison, nil
 		})
-	mcp.Register(r, "cancel_task", "Cancel a queued or locally running backtest or optimization", mcp.Run,
-		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
-			if args.TaskID <= 0 {
-				return nil, mcpError("validation", "task_id", "expected a positive task ID")
-			}
-			source.TaskID = &args.TaskID
-			task, err := s.cancelResearchTask(ctx, args.TaskID, "")
-			if err != nil {
-				return nil, mcpResearchTaskError(err, "cancellation", "task_id")
-			}
-			return s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: task.ID}, source)
-		})
 	mcp.Register(r, "compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", mcp.Read,
 		func(ctx context.Context, args mcpCompareArgs, _ *mcp.Source) (any, error) {
 			comparison, err := s.compareBacktests(ctx, args.TaskIDs)

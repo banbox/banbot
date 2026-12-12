@@ -38,6 +38,10 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			if c, ok := out.(Cursorer); ok && c.Next() != "" && source != nil {
 				source.NextCursor = c.Next()
 			}
+			if t, ok := out.(TaskRef); ok && t.RefTaskID() > 0 && source != nil {
+				id := t.RefTaskID()
+				source.TaskID = &id
+			}
 			body, err := utils2.Marshal(out)
 			if err != nil {
 				return nil, &APIError{Code: mcp.CodeInternal, Stage: "result", Reason: "result is not serializable"}

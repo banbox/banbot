@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
@@ -37,23 +38,21 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 		}
 	}
 
-	var list struct {
-		Data struct{ Tasks []taskCenterRow }
-	}
+	var list op.Page[taskCenterRow]
 	btExtRequest(t, restarted, "GET", "tasks?status=6", nil, 200, &list)
-	if len(list.Data.Tasks) != 4 {
-		t.Fatalf("interrupted tasks: %+v", list.Data.Tasks)
+	if len(list.Items) != 4 {
+		t.Fatalf("interrupted tasks: %+v", list.Items)
 	}
 	registry := restarted.MCPRegistry()
 	for _, original := range []*ormu.Task{download, imported, backtest, optimize} {
-		var body struct{ Data taskCenterDetail }
+		var body taskCenterDetail
 		btExtRequest(t, restarted, "GET", fmt.Sprintf("task?id=%d", original.ID), nil, 200, &body)
-		if body.Data.Status != btStatusInterrupted || body.Data.Progress != original.Progress || body.Data.CanCancel {
-			t.Fatalf("HTTP task = %+v", body.Data)
+		if body.Status != btStatusInterrupted || body.Progress != original.Progress || body.CanCancel {
+			t.Fatalf("HTTP task = %+v", body)
 		}
 		result := callMCP(t, registry, mcp.Read, "get_task_center_status", mcpTaskArgs{TaskID: original.ID})
-		center, ok := result.Data.(mcpCenterTask)
-		if result.Error != nil || !ok || center.Stage != "interrupted" || center.Status != body.Data.Status || center.Progress != original.Progress {
+		center, ok := resultData[taskStatusOut](t, result)
+		if result.Error != nil || !ok || center.Stage != "interrupted" || center.Status != body.Status || center.Progress != original.Progress {
 			t.Fatalf("MCP task center result = %+v", result)
 		}
 		if original.Mode == dataImportMode {

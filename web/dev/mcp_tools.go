@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {
@@ -35,6 +36,7 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerMCPBacktest(r)
 	s.registerMCPResearchTasks(r)
 	s.registerMCPTaskCenter(r)
+	op.MCP(r, s.btOps()...)
 	s.registerMCPData(r)
 	s.registerArtifactTools(r)
 	registerMCPKnowledge(r)

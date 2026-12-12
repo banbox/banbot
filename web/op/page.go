@@ -64,3 +64,7 @@ func ParseIntCursor(cursor string) (int64, error) {
 type Ack struct {
 	OK bool `json:"ok"`
 }
+
+// TaskRef is implemented by outputs that describe one background task; the MCP adapter copies the
+// ID to the tool result's source.task_id.
+type TaskRef interface{ RefTaskID() int64 }
