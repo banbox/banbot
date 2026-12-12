@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/llm"
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -248,7 +247,7 @@ func parseUnifiedLayers(raws [][]byte, paths []string, metadata ...*loadedConfig
 	if err := applyLLMConfig(llmMerged, result.Root); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
-	if err := llm.ResolveModels(result.Root.LLMModels); err != nil {
+	if err := ResolveLLMModels(result.Root.LLMModels); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	if err := result.Validate(); err != nil {

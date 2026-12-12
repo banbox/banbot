@@ -87,9 +87,9 @@ func readInspectConfig(path string) ([]byte, error) {
 }
 
 type inspectServices struct {
-	RPCChannels map[string]map[string]any      `yaml:"rpc_channels"`
-	Mail        *config.MailConfig             `yaml:"mail"`
-	LLMModels   map[string]*llm.LLMModelConfig `yaml:"llm_models"`
+	RPCChannels map[string]map[string]any         `yaml:"rpc_channels"`
+	Mail        *config.MailConfig                `yaml:"mail"`
+	LLMModels   map[string]*config.LLMModelConfig `yaml:"llm_models"`
 }
 
 func loadInspectServices(path string) (*config.Config, error) {
@@ -109,7 +109,7 @@ func loadInspectServices(path string) (*config.Config, error) {
 	}
 	cfg.RPCChannels, cfg.Mail, cfg.LLMModels = services.RPCChannels, services.Mail, services.LLMModels
 	for _, channel := range cfg.RPCChannels {
-		llm.SubstituteEnvValue(channel)
+		config.SubstituteEnvValue(channel)
 		kind, _ := channel["type"].(string)
 		switch kind {
 		case "wework":
@@ -128,8 +128,8 @@ func loadInspectServices(path string) (*config.Config, error) {
 		channel["msg_types"] = []string{inspectMsgType}
 	}
 	if cfg.Mail != nil {
-		cfg.Mail.Username = llm.SubstituteEnvVars(cfg.Mail.Username)
-		cfg.Mail.Password = llm.SubstituteEnvVars(cfg.Mail.Password)
+		cfg.Mail.Username = config.SubstituteEnvVars(cfg.Mail.Username)
+		cfg.Mail.Password = config.SubstituteEnvVars(cfg.Mail.Password)
 	}
 	cfg.Webhook = map[string]map[string]string{inspectMsgType: {
 		"content": "Banbot inspection: {node} / {account}\nSnapshot: {snapshot_at}\n{finding}: {count}\n{link}",
@@ -168,15 +168,15 @@ func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, [
 		return nil, nil
 	}
 	// Reuse the selected model's existing data-sharing opt-in.
-	if err := llm.ResolveModels(cfg.LLMModels); err != nil {
+	if err := config.ResolveLLMModels(cfg.LLMModels); err != nil {
 		return nil, errors.New("invalid inspector model configuration")
 	}
 	selected := cfg.LLMModels[name]
 	if selected == nil || !selected.AgentShareTradingData {
 		return nil, errors.New("inspector summary requires agent_share_trading_data on the selected model")
 	}
-	selected.APIKey = llm.SubstituteEnvVars(selected.APIKey)
-	model, err := llm.GetLLMModel(cfg, name)
+	selected.APIKey = config.SubstituteEnvVars(selected.APIKey)
+	model, err := llm.NewToolCallingChatModel(selected)
 	if err != nil {
 		return nil, errors.New("cannot initialize inspector summary model")
 	}
@@ -190,6 +190,11 @@ func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, [
 			input = append(input, count{finding.Code, finding.Count})
 		}
 		raw, _ := json.Marshal(input)
+		if selected.Timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(selected.Timeout)*time.Second)
+			defer cancel()
+		}
 		msg, err := model.Generate(ctx, []*schema.Message{
 			schema.SystemMessage("Summarize these inspection findings in one short sentence. Use only the supplied rule codes and counts."),
 			schema.UserMessage(string(raw)),

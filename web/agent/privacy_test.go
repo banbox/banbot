@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/llm"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/cloudwego/eino/schema"
 	"github.com/gofiber/fiber/v2"
@@ -25,7 +24,7 @@ func TestAgentTradingDataSharing(t *testing.T) {
 					return map[string]string{"private": "trading-data-sentinel"}, nil
 				})
 			}
-			cfg := &config.Config{LLMModels: map[string]*llm.LLMModelConfig{"model": {AgentShareTradingData: share}}}
+			cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{"model": {AgentShareTradingData: share}}}
 			s := NewServer(t.Context(), cfg)
 			s.withModel(scriptedModel{next: func(_ context.Context, history []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
 				initial := history[0].Content
@@ -80,8 +79,8 @@ func TestAgentPrivateResearchTaskResult(t *testing.T) {
 }
 
 func TestAgentSharingRequiresExplicitModelConfig(t *testing.T) {
-	models := map[string]*llm.LLMModelConfig{"parent": {AgentShareTradingData: true}, "child": {Extend: "parent"}}
-	if err := llm.ResolveModels(models); err != nil {
+	models := map[string]*config.LLMModelConfig{"parent": {AgentShareTradingData: true}, "child": {Extend: "parent"}}
+	if err := config.ResolveLLMModels(models); err != nil {
 		t.Fatal(err)
 	}
 	if models["child"].AgentShareTradingData || !models["parent"].AgentShareTradingData {

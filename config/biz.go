@@ -16,7 +16,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/llm"
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -220,7 +219,7 @@ func extractLLMSection(rawData []byte) (map[string]interface{}, error) {
 	}
 	llmSection := make(map[string]interface{})
 	if v, ok := unpak["llm_models"]; ok {
-		llmSection["llm_models"] = llm.SubstituteEnvValue(v)
+		llmSection["llm_models"] = SubstituteEnvValue(v)
 	}
 	if len(llmSection) == 0 {
 		return nil, nil
@@ -233,7 +232,7 @@ func applyLLMConfig(llmSection map[string]interface{}, res *Config) error {
 		return nil
 	}
 	var cfg struct {
-		LLMModels map[string]*llm.LLMModelConfig `mapstructure:"llm_models"`
+		LLMModels map[string]*LLMModelConfig `mapstructure:"llm_models"`
 	}
 	if err := mapstructure.Decode(llmSection, &cfg); err != nil {
 		return err
@@ -245,7 +244,7 @@ func applyLLMConfig(llmSection map[string]interface{}, res *Config) error {
 }
 
 // GetLLMModel returns LLM model configuration by name.
-func (c *Config) GetLLMModel(name string) (*llm.LLMModelConfig, error) {
+func (c *Config) GetLLMModel(name string) (*LLMModelConfig, error) {
 	if c == nil || c.LLMModels == nil {
 		return nil, fmt.Errorf("LLM model '%s' not found", name)
 	}
@@ -640,7 +639,7 @@ func (c *Config) Clone() *Config {
 		res.Database = &item
 	}
 	if c.LLMModels != nil {
-		res.LLMModels = make(map[string]*llm.LLMModelConfig, len(c.LLMModels))
+		res.LLMModels = make(map[string]*LLMModelConfig, len(c.LLMModels))
 		for name, model := range c.LLMModels {
 			if model == nil {
 				res.LLMModels[name] = nil

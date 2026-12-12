@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/llm"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/gofiber/fiber/v2"
 )
@@ -50,7 +49,7 @@ func TestAgentModelProbeUsesSelectedModelAndRedactsResults(t *testing.T) {
 				fmt.Fprint(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"private-model-output"},"finish_reason":"stop"}]}`)
 			}))
 			defer provider.Close()
-			s := NewServer(t.Context(), &config.Config{LLMModels: map[string]*llm.LLMModelConfig{
+			s := NewServer(t.Context(), &config.Config{LLMModels: map[string]*config.LLMModelConfig{
 				"z": {Name: "other-model", BaseURL: provider.URL + "/unexpected"},
 				"a": {
 					APIType: apiType, Name: "selected-model", APIKey: "private-key", BaseURL: provider.URL + "/v1",
