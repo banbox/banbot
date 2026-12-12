@@ -138,9 +138,9 @@ func (s *Scheduler) SubmitBacktest(ctx context.Context, req BacktestRequest, sub
 // previous task row at the copy. owned reports whether a row owns the backup, so a later failure
 // must keep it; otherwise the caller removes the returned directory on failure.
 func backupReport(ctx context.Context, qu *ormu.Queries, root, basePath, hash string) (abs string, owned bool, err error) {
-	oldTasks, err := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: tasks.ModeBacktest, Path: hash})
-	if err != nil {
-		return "", false, err
+	oldTasks, findErr := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: tasks.ModeBacktest, Path: hash})
+	if findErr != nil {
+		return "", false, findErr
 	}
 	var old *ormu.Task
 	name := hash + "_bak"

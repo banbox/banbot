@@ -6,9 +6,12 @@ package symbols
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -144,4 +147,57 @@ func ReadBars(ctx context.Context, deps *data.RuntimeDeps, q BarQuery) ([][]floa
 		result[i] = vals
 	}
 	return result, nil
+}
+
+// Coverage reads one page of stored series coverage with the total of all matches.
+func Coverage(ctx context.Context, deps *data.RuntimeDeps, args orm.ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, error) {
+	if deps == nil {
+		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
+	}
+	sess, conn, err := Connect(ctx, deps)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer conn.Release()
+	rows, total, err2 := sess.ListSeriesRangeSummaries(args)
+	if err2 != nil {
+		return nil, 0, err2
+	}
+	return rows, total, nil
+}
+
+// Search lists the instruments of the given markets whose symbol contains symbol (case-insensitive)
+// and whose settle currency (the quote when unset) equals settle (any when empty), in SID order. It
+// returns the page of up to limit+1 instruments after afterID and the total of all matches; the
+// extra row tells whether another page follows.
+func Search(catalog *orm.Catalog, markets []*exg.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
+	all := make(map[int32]*orm.Instrument)
+	for _, market := range markets {
+		for sid, ins := range catalog.ListMarket(market) {
+			if _, ok := all[sid]; !ok {
+				all[sid] = ins
+			}
+		}
+	}
+	low := strings.ToLower(symbol)
+	filtered := make([]*orm.Instrument, 0, len(all))
+	for _, ins := range all {
+		if low != "" && !strings.Contains(strings.ToLower(ins.Symbol), low) {
+			continue
+		}
+		have := ins.Settle
+		if have == "" {
+			have = ins.Quote
+		}
+		if settle != "" && have != settle {
+			continue
+		}
+		filtered = append(filtered, ins)
+	}
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].ID < filtered[j].ID })
+	total := len(filtered)
+	if afterID > 0 {
+		filtered = filtered[sort.Search(len(filtered), func(i int) bool { return int64(filtered[i].ID) > afterID }):]
+	}
+	return filtered[:min(len(filtered), limit+1)], total
 }

@@ -196,8 +196,6 @@ web/base: advInds  # map
 web/base: baseInds  # map
 web/base: val  # mutated
 
-web/dev: scriptRuns  # sync.Map,mutated
-
 web/inspect: findingPaths  # map
 
 web/live: dummyHashMu  # sync.Mutex,mutated

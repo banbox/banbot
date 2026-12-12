@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -13,6 +12,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
+	wsymbols "github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -64,39 +64,7 @@ func (s *DevServer) listSymbols(_ context.Context, in symbolListIn) (symbolListO
 		}
 		selected = []*exg.MarketCtx{market}
 	}
-	allSymbols := make(map[int32]*orm.Instrument)
-	for _, market := range selected {
-		for sid, ins := range symbols.ListMarket(market) {
-			if _, ok := allSymbols[sid]; !ok {
-				allSymbols[sid] = ins
-			}
-		}
-	}
-	lowSymbol := strings.ToLower(in.Symbol)
-	filtered := make([]*orm.Instrument, 0, len(allSymbols))
-	for _, ins := range allSymbols {
-		if lowSymbol != "" && !strings.Contains(strings.ToLower(ins.Symbol), lowSymbol) {
-			continue
-		}
-		settle := ins.Settle
-		if settle == "" {
-			settle = ins.Quote
-		}
-		if in.Settle != "" && settle != in.Settle {
-			continue
-		}
-		filtered = append(filtered, ins)
-	}
-	sort.Slice(filtered, func(i, j int) bool { return filtered[i].ID < filtered[j].ID })
-	total := len(filtered)
-	if afterID > 0 {
-		index := sort.Search(len(filtered), func(i int) bool { return int64(filtered[i].ID) > afterID })
-		filtered = filtered[index:]
-	}
-	// one extra row tells whether another page follows
-	if len(filtered) > in.Limit+1 {
-		filtered = filtered[:in.Limit+1]
-	}
+	filtered, total := wsymbols.Search(symbols, selected, in.Symbol, in.Settle, afterID, in.Limit)
 	views := make([]*base.SymbolView, len(filtered))
 	for i, item := range filtered {
 		views[i] = base.NewSymbolView(symbols, item)
@@ -121,33 +89,19 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([
 		val := args.HasData == "true" || args.HasData == "1"
 		hasData = &val
 	}
-	// coverage is read from the shared storage; the runtime catalog names the instruments of every market
 	if s == nil || s.Data == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
-	deps := s.Data
-	sess, conn, err := dataConnFor(ctx, deps)
+	ranges, total, err := wsymbols.Coverage(ctx, s.Data, orm.ListSeriesRangeSummariesArgs{Source: args.Source, Table: args.Table,
+		TimeFrame: args.TimeFrame, Sid: args.Sid, HasData: hasData, Offset: args.Offset, Limit: args.Limit})
 	if err != nil {
 		return nil, 0, err
-	}
-	defer conn.Release()
-	ranges, total, err2 := sess.ListSeriesRangeSummaries(orm.ListSeriesRangeSummariesArgs{
-		Source:    args.Source,
-		Table:     args.Table,
-		TimeFrame: args.TimeFrame,
-		Sid:       args.Sid,
-		HasData:   hasData,
-		Offset:    args.Offset,
-		Limit:     args.Limit,
-	})
-	if err2 != nil {
-		return nil, 0, err2
 	}
 	rows := make([]*seriesRangeRow, len(ranges))
 	for i, item := range ranges {
 		rows[i] = &seriesRangeRow{Sid: item.Sid, Table: item.Table, Source: item.Source, Timeframe: item.Timeframe,
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
-			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
+			Symbol: base.NewSymbolView(s.Data.Symbols, item.Symbol)}
 	}
 	return rows, total, nil
 }

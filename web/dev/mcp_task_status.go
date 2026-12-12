@@ -21,13 +21,6 @@ type mcpTaskStatusArgs struct {
 	WaitMS int64 `json:"wait_ms,omitempty" validate:"min=0,max=5000" jsonschema:"Wait up to this many milliseconds (0 to 5000) when a progress token is supplied"`
 }
 
-type mcpTaskRetrySuggestion struct {
-	Action  string `json:"action"`
-	Tool    string `json:"tool"`
-	AfterMS int64  `json:"after_ms,omitempty"`
-	Reason  string `json:"reason"`
-}
-
 func (s *DevServer) prepareMCPTaskStatus(ctx context.Context) error {
 	_, conn, err := s.Conn()
 	if err != nil {
@@ -74,47 +67,9 @@ func mcpTaskLifecycle(status int64) (stage string, terminal bool) { return tasks
 
 func (s *DevServer) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64) map[string]any {
 	view := mcpTaskView(task)
-	stage, terminal := mcpTaskLifecycle(task.Status)
-	view["status"], view["progress"] = task.Status, task.Progress
-	view["stage"] = stage
-	view["terminal"] = terminal
-	view["updated_at_ms"] = nil
-	if updated.Valid {
-		view["updated_at_ms"] = updated.Int64
-	} else if task.CreateAt > 0 && stage == "queued" {
-		view["updated_at_ms"] = task.CreateAt
-	}
+	tasks.StampStatus(view, task, updated)
 	view["artifacts"] = s.mcpTaskArtifacts(task)
-	view["retry_suggestion"] = mcpTaskRetry(task.Mode, stage)
 	return view
-}
-
-func mcpTaskRetry(mode, stage string) *mcpTaskRetrySuggestion {
-	switch stage {
-	case "queued", "running":
-		return &mcpTaskRetrySuggestion{Action: "poll", Tool: "get_task", AfterMS: 1000,
-			Reason: "Use the same task ID to check for updates."}
-	case "failed", "cancelled", "interrupted":
-		tool := "submit_backtest"
-		switch mode {
-		case optimizeMode:
-			tool = "submit_optimize"
-		case mcpDownloadMode:
-			tool = "submit_data_download"
-		}
-		reason := "Review the failure before submitting a replacement with a new idempotency key."
-		if stage == "cancelled" {
-			reason = "Submit with a new idempotency key to start a replacement."
-		} else if stage == "interrupted" {
-			reason = "The executor exited. Submit with a new idempotency key to start a replacement."
-			if mode == "backtest" {
-				return &mcpTaskRetrySuggestion{Action: "rerun", Tool: "rerun_backtest", Reason: "Rerun from the saved configuration with a new idempotency key."}
-			}
-		}
-		return &mcpTaskRetrySuggestion{Action: "resubmit", Tool: tool, Reason: reason}
-	default:
-		return nil
-	}
 }
 
 func (s *DevServer) mcpTaskArtifacts(task *ormu.Task) []string {

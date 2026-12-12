@@ -68,6 +68,10 @@ func reportErr(err error) error {
 		return fiber.NewError(http.StatusConflict, err.Error())
 	case errors.Is(err, report.ErrUnavailable):
 		return fiber.NewError(http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, report.ErrConflict):
+		return fiber.NewError(http.StatusConflict, err.Error())
+	case errors.Is(err, report.ErrUnprocessable):
+		return fiber.NewError(http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, report.ErrNotText):
 		return fiber.NewError(http.StatusBadRequest, err.Error())
 	}
