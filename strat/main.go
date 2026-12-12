@@ -663,12 +663,13 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 	if strategyState == nil {
 		return nil, func() {}, errs.NewMsg(core.ErrRunTime, "strategy state is required")
 	}
-	runtimeCore := runtimeCoreFor(strategyState, state)
-	runtimeClock := strategyState.Clock
 	if exchange == nil {
 		// the venue of the instrument's market
 		exchange = strategyState.exchangeOf(exs)
 	}
+	// the jobs of one pass share one runtime context (prices are attached when the trader binds them)
+	jobRT := &jobRuntime{state: strategyState, core: runtimeCoreFor(strategyState, state), clock: strategyState.Clock,
+		symbols: symbols, exchange: exchange}
 	market := strategyState.marketOf(exs)
 	strategyState.ensureMaps()
 	envKey := Key(exs, tf)
@@ -705,21 +706,17 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				continue
 			}
 			job = &StratJob{
-				Strat:           stgy,
-				Env:             env,
-				Ins:             exs,
-				TimeFrame:       tf,
-				Account:         account,
-				TPMaxs:          make(map[int64]float64),
-				CloseLong:       true,
-				CloseShort:      true,
-				ExgStopLoss:     true,
-				ExgTakeProfit:   true,
-				symbols:         symbols,
-				strategyState:   strategyState,
-				runtimeCore:     runtimeCore,
-				runtimeClock:    runtimeClock,
-				runtimeExchange: exchange,
+				Strat:         stgy,
+				Env:           env,
+				Ins:           exs,
+				TimeFrame:     tf,
+				Account:       account,
+				TPMaxs:        make(map[int64]float64),
+				CloseLong:     true,
+				CloseShort:    true,
+				ExgStopLoss:   true,
+				ExgTakeProfit: true,
+				rt:            jobRT,
 			}
 			job.DataHub = newJobDataHub(job)
 			if stgy.OnStartUp != nil {
@@ -727,11 +724,14 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				started = append(started, job)
 			}
 		} else {
-			job.symbols = symbols
-			job.strategyState = strategyState
-			job.runtimeCore = runtimeCore
-			job.runtimeClock = runtimeClock
-			job.runtimeExchange = exchange
+			// an existing job keeps its prices; the rest of its context follows this pass
+			if job.rt == nil || job.rt.prices == nil {
+				job.rt = jobRT
+			} else {
+				rebound := *jobRT
+				rebound.prices = job.rt.prices
+				job.rt = &rebound
+			}
 			if job.DataHub != nil {
 				job.DataHub.raiseMinCache(job.defaultDataHubLimit())
 			}
@@ -747,7 +747,7 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				job.SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
 			}
 		}
-		if err := checkHistoricalReferenceSubscriptions(runtimeCore, symbols, subs); err != nil {
+		if err := checkHistoricalReferenceSubscriptions(jobRT.core, symbols, subs); err != nil {
 			return nil, cancel, err
 		}
 		for _, sub := range subs {
@@ -773,9 +773,9 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 		if matchTf != tf {
 			logWarm(exs.ID, matchTf, 0)
 		}
-		if runtimeCore != nil {
-			runtimeCore.EnsureRuntimeMaps()
-			runtimeCore.SetOrderMatchEnabled(matchTf, true)
+		if jobRT.core != nil {
+			jobRT.core.EnsureRuntimeMaps()
+			jobRT.core.SetOrderMatchEnabled(matchTf, true)
 		}
 		for _, item := range prepared {
 			account, job, subs := item.account, item.job, item.subs

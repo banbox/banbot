@@ -404,12 +404,12 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		for i, q := range enters {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
-			s.runtimeCore.Log().Warn("ignore unhandle Entry", fields...)
+			s.rtCore().Log().Warn("ignore unhandle Entry", fields...)
 		}
 		for i, q := range exits {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
-			s.runtimeCore.Log().Warn("ignore unhandle Exit", fields...)
+			s.rtCore().Log().Warn("ignore unhandle Exit", fields...)
 		}
 	} else {
 		_, _ = s.DrainOrderRequests()

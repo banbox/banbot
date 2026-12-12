@@ -105,17 +105,17 @@ func (s *StratJob) effectiveAccountKey() string {
 	if s.Account != "" {
 		return s.Account
 	}
-	if s.strategyState != nil {
-		s.strategyState.runtimeBindMu.Lock()
-		acc := s.strategyState.accountMetricsAccount
+	if s.jobState() != nil {
+		s.jobState().runtimeBindMu.Lock()
+		acc := s.jobState().accountMetricsAccount
 		if acc == "" {
-			acc = s.strategyState.orderProcessorAccount
+			acc = s.jobState().orderProcessorAccount
 		}
-		s.strategyState.runtimeBindMu.Unlock()
+		s.jobState().runtimeBindMu.Unlock()
 		if acc != "" {
 			return acc
 		}
-		if def := runtimeDefaultAccountFor(s.strategyState); def != "" {
+		if def := runtimeDefaultAccountFor(s.jobState()); def != "" {
 			return def
 		}
 	}
@@ -127,8 +127,8 @@ func (s *StratJob) readAccountMetrics() AccountMetrics {
 		return AccountMetrics{}
 	}
 	acc := s.effectiveAccountKey()
-	if s.strategyState != nil {
-		state := s.strategyState
+	if s.jobState() != nil {
+		state := s.jobState()
 		state.runtimeBindMu.Lock()
 		reader := state.accountMetrics
 		state.runtimeBindMu.Unlock()
@@ -152,8 +152,8 @@ func (s *StratJob) observePeakEquity(candidates ...float64) float64 {
 		}
 	}
 	acc := s.effectiveAccountKey()
-	if s.strategyState != nil {
-		return s.strategyState.ObserveAccountEquity(acc, best)
+	if s.jobState() != nil {
+		return s.jobState().ObserveAccountEquity(acc, best)
 	}
 	// Without a strategy state the High-Water Mark is tracked on the job itself.
 	execState := s.executionState()
@@ -176,8 +176,8 @@ func (s *StratJob) currentPeakEquity(hint float64) float64 {
 	}
 	acc := s.effectiveAccountKey()
 	var stored float64
-	if s.strategyState != nil {
-		stored = s.strategyState.AccountPeakEquity(acc)
+	if s.jobState() != nil {
+		stored = s.jobState().AccountPeakEquity(acc)
 	} else {
 		execState := s.executionState()
 		execState.mu.Lock()
@@ -199,8 +199,8 @@ func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, map[string]*confi
 		accounts, mu := s.Strat.runtimeAccountsFor(s)
 		return cfg, accounts, mu
 	}
-	if s.strategyState != nil {
-		return s.strategyState.ConfigView(), s.strategyState.runtimeAccounts, s.strategyState.runtimeAccountsMu
+	if s.jobState() != nil {
+		return s.jobState().ConfigView(), s.jobState().runtimeAccounts, s.jobState().runtimeAccountsMu
 	}
 	return nil, nil, nil
 }
@@ -211,16 +211,16 @@ func (s *StratJob) coinFallbackPrice(coin string) float64 {
 			return 1
 		}
 	}
-	if s != nil && s.runtimePrices != nil {
-		if p := s.runtimePrices.GetCcyPriceAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
+	if s != nil && s.rtPrices() != nil {
+		if p := s.rtPrices().GetCcyPriceAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
 			return p
 		}
-		if p := s.runtimePrices.GetCcyLastBarPrice(coin); p > 0 {
+		if p := s.rtPrices().GetCcyLastBarPrice(coin); p > 0 {
 			return p
 		}
 	}
 	if s != nil && s.Ins != nil && s.Env != nil {
-		if s.Ins.Base == coin && s.runtimePrices != nil && s.runtimePrices.IsParityCurrency(s.Ins.Quote) {
+		if s.Ins.Base == coin && s.rtPrices() != nil && s.rtPrices().IsParityCurrency(s.Ins.Quote) {
 			if c := s.Env.Close.Get(0); isFinitePositive(c) {
 				return c
 			}

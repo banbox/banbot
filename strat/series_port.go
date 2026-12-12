@@ -72,10 +72,10 @@ func (j *StratJob) DataSubs() []*DataSub {
 
 // Fundamentals is the loader bound to the job's state; nil for a job without fundamentals subscriptions.
 func (j *StratJob) Fundamentals() series.FundamentalsLoader {
-	if j == nil || j.strategyState == nil || j.Strat == nil || j.Strat.OnDataSubs == nil {
+	if j == nil || j.jobState() == nil || j.Strat == nil || j.Strat.OnDataSubs == nil {
 		return nil
 	}
-	return stateFundamentals{j.strategyState}
+	return stateFundamentals{j.jobState()}
 }
 
 // stateFundamentals is the series.FundamentalsLoader of one State (a comparable key per state).

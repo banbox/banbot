@@ -73,10 +73,9 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 		minTfSecs := utils2.TFToSecs(tf)
 		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
 			job := &StratJob{
-				Strat:         stgy,
-				TimeFrame:     tf,
-				symbols:       symbols,
-				strategyState: strategyState,
+				Strat:     stgy,
+				TimeFrame: tf,
+				rt:        &jobRuntime{state: strategyState, symbols: symbols},
 			}
 			job.DataHub = newJobDataHub(job)
 			infos := CollectDataSubs(job)

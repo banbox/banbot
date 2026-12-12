@@ -533,7 +533,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	cs := &core.State{LiveMode: true, EnvReal: true}
-	job.runtimeCore = cs
+	job.rt = withJobCore(job.rt, cs)
 	h := &scriptStrat{state: env.state, name: "fake"}
 	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: "e"}
 	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
@@ -605,7 +605,7 @@ function onData(ctx){ throw new Error('boom'); }`
 	}
 	recordIntents(env.state, &intentRec{})
 	job := newScriptJob(t, ts, "BTC/USDT")
-	job.runtimeCore = &core.State{BackTestMode: true}
+	job.rt = withJobCore(job.rt, &core.State{BackTestMode: true})
 	var msg string
 	func() {
 		defer func() {
@@ -642,7 +642,7 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	job.Account = "acc"
-	job.runtimeCore = &core.State{LiveMode: true, EnvReal: true}
+	job.rt = withJobCore(job.rt, &core.State{LiveMode: true, EnvReal: true})
 	var got ScriptTradeRequest
 	released := 0
 	var denyErr error
@@ -674,4 +674,14 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	if released != 1 {
 		t.Fatal("a denial reserved nothing")
 	}
+}
+
+// withJobCore returns a copy of rt with the core state replaced (tests rebind a job's mode).
+func withJobCore(rt *jobRuntime, coreState *core.State) *jobRuntime {
+	next := jobRuntime{}
+	if rt != nil {
+		next = *rt
+	}
+	next.core = coreState
+	return &next
 }

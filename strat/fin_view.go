@@ -98,7 +98,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		return finNone
 	}
 	st := &jobFin{lastMS: math.MaxInt64}
-	if state := s.strategyState; state != nil {
+	if state := s.jobState(); state != nil {
 		st.store = &state.fin
 		fromMS := tMS
 		if fromMS <= 0 {

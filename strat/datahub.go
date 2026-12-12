@@ -699,8 +699,8 @@ func (d *DataFields) Has(name string) bool {
 func (s *StratJob) defaultDataHubLimit() int {
 	limit := DefaultDataHubCache
 	if s != nil {
-		if s.runtimeCore != nil && s.runtimeCore.NumTaCache > limit {
-			limit = s.runtimeCore.NumTaCache
+		if s.rtCore() != nil && s.rtCore().NumTaCache > limit {
+			limit = s.rtCore().NumTaCache
 		}
 		if s.Strat != nil && s.Strat.WarmupNum > 0 {
 			limit = max(limit, s.Strat.WarmupNum+100)
@@ -743,7 +743,7 @@ func (s *StratJob) bindData(evt *orm.DataSeries) {
 		return // the hub was replaced after binding: it only needed its cache floor
 	}
 	var fin []*DataSub
-	subs := collectDataSubs(s.symbols, s, &fin)
+	subs := collectDataSubs(s.rtSymbols(), s, &fin)
 	if s.fin == nil && s.inspect == nil {
 		s.bindFinSubs(fin, dataEndMS(evt))
 	}

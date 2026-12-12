@@ -223,7 +223,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			}
 		}
 		prices.SetBarPriceAt(barStopMS, exSymbols[i], sp.price)
-		job := &StratJob{
+		job := &StratJob{rt: &jobRuntime{symbols: symState},
 			Strat:         stgy,
 			Env:           env,
 			DataHub:       NewDataHub(),
@@ -235,7 +235,6 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			ExgStopLoss:   true,
 			ExgTakeProfit: true,
 			LastBarMS:     barStopMS,
-			symbols:       symState,
 		}
 		job.BindRuntimeState(stratState, coreState, clock)
 		job.BindRuntimeMarket(prices, clock)

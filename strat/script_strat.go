@@ -901,7 +901,7 @@ func (s *State) scriptHostOrNil() *ScriptHost {
 }
 
 func scriptRealLive(job *StratJob) bool {
-	return job != nil && job.runtimeCore != nil && job.runtimeCore.LiveMode && job.runtimeCore.EnvReal
+	return job != nil && job.rtCore() != nil && job.rtCore().LiveMode && job.rtCore().EnvReal
 }
 
 func argFloat(args map[string]any, key string) float64 {

@@ -266,7 +266,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		runtimeClock:    clock,
 		runtimeExplicit: true,
 	}
-	job := &StratJob{
+	job := &StratJob{rt: &jobRuntime{symbols: symbols},
 		Strat:         stgy,
 		Env:           env,
 		DataHub:       NewDataHub(),
@@ -277,7 +277,6 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		CloseShort:    true,
 		ExgStopLoss:   true,
 		ExgTakeProfit: true,
-		symbols:       symbols,
 	}
 	job.BindRuntimeState(state, coreState, clock)
 	job.BindRuntimeMarket(prices, clock)
@@ -410,7 +409,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	// order is the rule set's (a bridge refusing below_min_notional turns it into EvtOrderRejected).
 	tinyJob, _ := newRiskSizingTestJob(t, banexg.MarketLinear, baseCfg, 100, 2000, 1000)
 	tinyJob.Strat.OnEvent = func(*StratJob, *Event) {}
-	tinyJob.strategyState.BindAccountBridge(&fakeBridge{probe: func(p EntryProbe) EntryVerdict {
+	tinyJob.jobState().BindAccountBridge(&fakeBridge{probe: func(p EntryProbe) EntryVerdict {
 		if p.CostBase < 5 {
 			return EntryVerdict{Reason: "below_min_notional"}
 		}
@@ -419,8 +418,8 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	if err := tinyJob.OpenOrder(&EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err != nil {
 		t.Fatalf("a typed refusal is not an error: %v", err.Short())
 	}
-	if tinyJob.PendingEntryCount() != 0 || tinyJob.strategyState.RejectCounts()["below_min_notional"] != 1 {
-		t.Fatalf("tiny risk-sized cost: pending=%d counts=%v", tinyJob.PendingEntryCount(), tinyJob.strategyState.RejectCounts())
+	if tinyJob.PendingEntryCount() != 0 || tinyJob.jobState().RejectCounts()["below_min_notional"] != 1 {
+		t.Fatalf("tiny risk-sized cost: pending=%d counts=%v", tinyJob.PendingEntryCount(), tinyJob.jobState().RejectCounts())
 	}
 
 	// 12) Invalid RiskRate and invalid stop-loss direction rejected.

@@ -749,7 +749,7 @@ func TestEnsureStratJobWithRuntimeStateWithoutCoreTouchesNoCoreState(t *testing.
 		func(int32, string, int) {}, accStratLimits{}, nil)
 
 	job := strategyState.accJobs[config.DefAcc][ek("BTC/USDT", "15m")][stgy.Name]
-	if job == nil || job.runtimeCore != nil {
+	if job == nil || job.rtCore() != nil {
 		t.Fatalf("unbound explicit state job = %+v, want a registered job without a core state", job)
 	}
 	if got := otherCore.OrderMatchTfsSnapshot(); len(got) != 1 || !got["other"] {

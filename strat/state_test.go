@@ -83,7 +83,7 @@ func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
 	addOrder(firstOrders, "other", 2)
 	addOrder(secondOrders, "first", 3)
 
-	firstJob := &StratJob{Account: "first", strategyState: first}
+	firstJob := &StratJob{rt: &jobRuntime{state: first}, Account: "first"}
 	firstSnapshot, ok := firstJob.OpenOrdersSnapshot()
 	if !ok || len(firstSnapshot) != 1 || firstSnapshot[0].ID != 1 {
 		t.Fatalf("first snapshot = %#v, ok=%v", firstSnapshot, ok)
@@ -93,7 +93,7 @@ func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
 	if !ok || check[0].ID != 1 {
 		t.Fatalf("snapshot mutated runtime state: %#v, ok=%v", check, ok)
 	}
-	secondJob := &StratJob{Account: "first", strategyState: second}
+	secondJob := &StratJob{rt: &jobRuntime{state: second}, Account: "first"}
 	secondSnapshot, ok := secondJob.OpenOrdersSnapshot()
 	if !ok || len(secondSnapshot) != 1 || secondSnapshot[0].ID != 3 {
 		t.Fatalf("second runtime snapshot = %#v, ok=%v", secondSnapshot, ok)
@@ -110,7 +110,7 @@ func TestStratJobOpenOrdersSnapshotRequiresLiveSync(t *testing.T) {
 	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
-	job := &StratJob{Account: "live", strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Account: "live"}
 	if _, ok := job.OpenOrdersSnapshot(); ok {
 		t.Fatal("unsynchronized live state was treated as authoritative")
 	}
@@ -138,10 +138,9 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	state.BindRuntimeAccounts(accounts)
 	var accountsMu sync.RWMutex
 	state.BindRuntimeAccountsLock(&accountsMu)
-	job := &StratJob{
-		Strat:         &TradeStrat{runtimeConfig: cfg},
-		Account:       "live",
-		strategyState: state,
+	job := &StratJob{rt: &jobRuntime{state: state},
+		Strat:   &TradeStrat{runtimeConfig: cfg},
+		Account: "live",
 	}
 	if got := job.Strat.GetStakeAmount(job); got != 42 {
 		t.Fatalf("initial runtime stake amount = %v, want 42", got)

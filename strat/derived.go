@@ -82,14 +82,14 @@ func (s *StratJob) DeriveSub(tf, expression string, aliases ...Legs) *DataSub {
 			}
 		}
 	}
-	if s == nil || s.strategyState == nil {
+	if s == nil || s.jobState() == nil {
 		return NewDeriveSub(spec)
 	}
 	key, err := json.Marshal(spec)
 	if err != nil {
 		panic(err)
 	}
-	return s.strategyState.inlineDerivedDeclaration(string(key), spec).subscription()
+	return s.jobState().inlineDerivedDeclaration(string(key), spec).subscription()
 }
 
 func (s *State) inlineDerivedDeclaration(key string, spec *derive.Spec) *derivedDeclaration {

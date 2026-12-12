@@ -104,7 +104,7 @@ func newFinHarness(t *testing.T, coreState *core.State, store *finFakeStore, ins
 			yoyG: view.YoYGrowth("revenue"), dataRevenue: fields.Raw("revenue"), dataPub: fields.Int64(orm.FinColPubMS),
 			ready: s.DataHub.AllReady()}
 	}
-	h.job = &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", strategyState: h.state, runtimeCore: coreState}
+	h.job = &StratJob{rt: &jobRuntime{state: h.state, core: coreState}, Strat: stgy, Ins: ins, TimeFrame: "1d"}
 	h.job.DataHub = newJobDataHub(h.job)
 	return h
 }
@@ -343,7 +343,7 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	stgy := &TradeStrat{Name: "fin_multi", OnDataSubs: func(*StratJob) []*DataSub {
 		return []*DataSub{subTTM, subPeer, subVal, subRep}
 	}}
-	job := &StratJob{Strat: stgy, Ins: own, TimeFrame: "1d", strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: own, TimeFrame: "1d"}
 	job.DataHub = newJobDataHub(job)
 	step := func(day int64) { job.SetData(finBar(own, day, false)) }
 
@@ -409,7 +409,7 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 	state.SetFinLoader(store.load)
 	sub := FinSub(orm.FinIncome, "", "revenue")
 	stgy := &TradeStrat{Name: "fin_onbar", OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }, OnBar: func(*StratJob) {}}
-	job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", strategyState: state, Env: &ta.BarEnv{}}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Env: &ta.BarEnv{}}
 	job.DataHub = newJobDataHub(job)
 	bar := func(day int64, warm bool) float64 {
 		job.Env.TimeStop = day + finTestDay
@@ -497,7 +497,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	newJob := func(ins *orm.Instrument, account string, fields ...string) (*StratJob, *DataSub) {
 		sub := FinSub(orm.FinIncome, "", fields...)
 		stgy := &TradeStrat{Name: "fin_share", WarmupNum: 10, OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }}
-		job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", Account: account, strategyState: state}
+		job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Account: account}
 		job.DataHub = newJobDataHub(job)
 		return job, sub
 	}
@@ -599,7 +599,7 @@ func finBenchJob(tb testing.TB, withFin bool) (*StratJob, int64) {
 		subs := []*DataSub{FinSub(orm.FinIncome, "", "revenue"), FinSub(orm.FinValuation, "", "pe")}
 		stgy.OnDataSubs = func(*StratJob) []*DataSub { return subs }
 	}
-	job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1m", strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1m"}
 	job.DataHub = newJobDataHub(job)
 	start := finDate(2023, 6, 1)
 	job.advanceFin(start, false)

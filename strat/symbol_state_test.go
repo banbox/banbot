@@ -91,8 +91,8 @@ func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 	explicit.Cache(&orm.Instrument{
 		ID: 4, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
-	job := &StratJob{
-		symbols:   explicit,
+	job := &StratJob{rt: &jobRuntime{symbols: explicit},
+
 		Ins:       &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		TimeFrame: "1m",
 		Strat: &TradeStrat{

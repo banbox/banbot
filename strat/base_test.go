@@ -12,8 +12,8 @@ import (
 func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 	spotCore := &core.State{}
 
-	linear := &StratJob{
-		runtimeCore:  spotCore,
+	linear := &StratJob{rt: &jobRuntime{core: spotCore},
+
 		Ins:          &orm.Instrument{Scope: "runtime-a", Kind: orm.KindPerp},
 		MaxOpenShort: 0,
 		CloseLong:    true,
@@ -36,12 +36,12 @@ func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 
 // Whether a job may sell short follows its own instrument, not the market name of its env or of the runtime core.
 func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
-	perp := &StratJob{runtimeCore: &core.State{}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindPerp},
+	perp := &StratJob{rt: &jobRuntime{core: &core.State{}}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindPerp},
 		Env: &ta.BarEnv{MarketType: banexg.MarketSpot}, CloseLong: true, CloseShort: true}
 	if !perp.CanOpen(true) {
 		t.Fatal("a perp instrument was treated as spot because of its env market")
 	}
-	spot := &StratJob{runtimeCore: &core.State{}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindSpot},
+	spot := &StratJob{rt: &jobRuntime{core: &core.State{}}, Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindSpot},
 		Env: &ta.BarEnv{MarketType: banexg.MarketLinear}, CloseLong: true, CloseShort: true}
 	if spot.CanOpen(true) {
 		t.Fatal("a spot instrument was allowed to short because of its env market")

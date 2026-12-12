@@ -158,8 +158,8 @@ func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 
 	stateA := orm.NewCatalog()
 	stateB := orm.NewCatalog()
-	jobA := &StratJob{symbols: stateA}
-	jobB := &StratJob{symbols: stateB}
+	jobA := &StratJob{rt: &jobRuntime{symbols: stateA}}
+	jobB := &StratJob{rt: &jobRuntime{symbols: stateB}}
 	legacyJob := &StratJob{}
 	lockJobsWriteForState(state)
 	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{

@@ -264,13 +264,10 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 	state.Markets = exg.MarketsOf(ex)
 	symbols.BindMarkets(state.Markets)
 
-	job := &StratJob{
-		Strat:           &TradeStrat{WarmupNum: 120},
-		Ins:             eth,
-		TimeFrame:       "15m",
-		symbols:         symbols,
-		strategyState:   state,
-		runtimeExchange: ex,
+	job := &StratJob{rt: &jobRuntime{symbols: symbols, state: state, exchange: ex},
+		Strat:     &TradeStrat{WarmupNum: 120},
+		Ins:       eth,
+		TimeFrame: "15m",
 	}
 	job.DataHub = newJobDataHub(job)
 
@@ -341,13 +338,13 @@ func TestRefSymbolLookupUsesCatalogOnly(t *testing.T) {
 		{stock, "BRK/B", 0, "venue"},
 		{spot, "BTC", 0, "venue"},
 	} {
-		job := &StratJob{Ins: c.job, symbols: symbols}
+		job := &StratJob{rt: &jobRuntime{symbols: symbols}, Ins: c.job}
 		got := job.resolveRefExSymbol(c.typed, true)
 		if got == nil || got.ID != c.wantSid || got.Symbol != map[bool]string{true: got.Symbol, false: c.typed}[c.wantSid > 0] {
 			t.Errorf("%s job, typed %q: got %+v, want sid %d", c.job.Symbol, c.typed, got, c.wantSid)
 		}
 	}
-	job := &StratJob{Ins: symbols.BySID(4), symbols: symbols, Strat: &TradeStrat{}}
+	job := &StratJob{rt: &jobRuntime{symbols: symbols}, Ins: symbols.BySID(4), Strat: &TradeStrat{}}
 	if sub := job.RefKlineSub("MSFT", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 5 {
 		t.Fatalf("a listed reference was not resolved through the venue's alias: %+v", sub)
 	}

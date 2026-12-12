@@ -50,8 +50,8 @@ func unlockInfoJobsReadForState(state *State) {
 }
 
 func CollectDataSubs(job *StratJob) []*DataSub {
-	if job != nil && job.symbols != nil {
-		return CollectDataSubsWithSymbolState(job.symbols, job)
+	if job != nil && job.rtSymbols() != nil {
+		return CollectDataSubsWithSymbolState(job.rtSymbols(), job)
 	}
 	return CollectDataSubsWithSymbolState(nil, job)
 }

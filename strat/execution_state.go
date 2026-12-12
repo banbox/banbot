@@ -45,13 +45,13 @@ func (s *StratJob) ProcessRuntimeOrders() ([]*ormo.InOutOrder, []*ormo.InOutOrde
 	if s == nil {
 		return nil, nil, nil, false
 	}
-	if s.strategyState == nil {
-		if s.runtimeCore != nil || s.runtimeClock != nil || s.runtimePrices != nil || (s.Strat != nil && s.Strat.runtimeExplicit) {
+	if s.jobState() == nil {
+		if s.rtCore() != nil || s.rtClock() != nil || s.rtPrices() != nil || (s.Strat != nil && s.Strat.runtimeExplicit) {
 			return nil, nil, errs.NewMsg(core.ErrBadConfig, "job runtime strategy state is not bound"), true
 		}
 		return nil, nil, nil, false
 	}
-	state := s.strategyState
+	state := s.jobState()
 	state.runtimeBindMu.Lock()
 	process := state.orderProcessor
 	state.runtimeBindMu.Unlock()

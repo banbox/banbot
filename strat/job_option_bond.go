@@ -191,8 +191,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 	var facts BondFacts
 	var ok bool
 	var err error
-	if s.strategyState != nil {
-		if load := s.strategyState.bondLoad.Load(); load != nil && *load != nil {
+	if s.jobState() != nil {
+		if load := s.jobState().bondLoad.Load(); load != nil && *load != nil {
 			facts, ok, err = (*load)(s.Ins)
 		} else {
 			facts, ok, err = s.loadBondFacts()
@@ -213,8 +213,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 // seriesStore is the series store of the job's runtime (the storage of its catalog).
 func (s *StratJob) seriesStore() *orm.SeriesStore {
 	var symbols *orm.Catalog
-	if s.strategyState != nil {
-		symbols = s.strategyState.Symbols
+	if s.jobState() != nil {
+		symbols = s.jobState().Symbols
 	}
 	return orm.SeriesStoreOf(symbols)
 }
