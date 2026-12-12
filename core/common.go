@@ -9,37 +9,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-	"github.com/dgraph-io/ristretto"
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 )
-
-var Cache *ristretto.Cache
-
-func Setup() *errs.Error {
-	var err_ error
-	Cache, err_ = ristretto.NewCache(&ristretto.Config{
-		NumCounters: 1e5,
-		MaxCost:     1 << 26,
-		BufferItems: 64,
-	})
-	if err_ != nil {
-		return errs.New(ErrRunTime, err_)
-	}
-	return nil
-}
-
-func GetCacheVal[T any](key interface{}, defVal T) T {
-	obj, has := Cache.Get(key)
-	if has {
-		if val, ok := obj.(T); ok {
-			return val
-		}
-	}
-	return defVal
-}
 
 // AddExitCall registers a process-wide cleanup callback for the legacy
 // facade. Runtime-owned code should use State.OnExit instead; this helper is

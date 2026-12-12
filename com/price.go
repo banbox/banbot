@@ -1,7 +1,7 @@
 package com
 
 // PriceExpireMS is the default staleness limit for cached prices.
-var PriceExpireMS = int64(60000)
+const PriceExpireMS = int64(60000)
 
 // PriceStrictExpireMS is the stricter staleness limit (10s) for callers that
 // decide on the price instead of tolerating PriceExpireMS.

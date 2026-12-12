@@ -122,59 +122,116 @@ type ScriptTradeRequest struct {
 // when the order is then not queued. A refusal is never a script failure.
 type ScriptTradeAuthorizer func(req ScriptTradeRequest) (release func(), err error)
 
-type scriptHostState struct {
+// ScriptHost is the script wiring one strat.State resolves "js:" strategies through: the version source, the
+// ctx.notify delivery and the trade pre-authorization. A host is shared by reference, so every State it is
+// attached to (State.SetScriptHost) sees later setter calls; two States with different hosts are fully isolated.
+type ScriptHost struct {
+	mu         sync.RWMutex
 	src        ScriptSource
 	notifier   ScriptNotifier
 	authorizer ScriptTradeAuthorizer
 }
 
-var scriptHost atomic.Pointer[scriptHostState]
+// NewScriptHost creates an empty host; without a source no "js:" strategy resolves.
+func NewScriptHost() *ScriptHost { return &ScriptHost{} }
 
-func updateScriptHost(fn func(s *scriptHostState)) {
-	for {
-		old := scriptHost.Load()
-		next := &scriptHostState{}
-		if old != nil {
-			*next = *old
-		}
-		fn(next)
-		if scriptHost.CompareAndSwap(old, next) {
-			return
-		}
-	}
+// SetSource installs the script version source.
+func (h *ScriptHost) SetSource(src ScriptSource) {
+	h.mu.Lock()
+	h.src = src
+	h.mu.Unlock()
 }
 
-// SetScriptSource installs the script version source and registers the "js:"
-// strategy resolver (so Runtimes created earlier also see new scripts).
-func SetScriptSource(src ScriptSource) {
-	updateScriptHost(func(s *scriptHostState) { s.src = src })
+// SetNotifier injects the ctx.notify delivery function.
+func (h *ScriptHost) SetNotifier(fn ScriptNotifier) {
+	h.mu.Lock()
+	h.notifier = fn
+	h.mu.Unlock()
+}
+
+// SetTradeAuthorizer injects the pre-authorization check. Without one, script trade intents are rejected on
+// real-money live accounts (decision D1) and allowed in backtest, paper/dry_run.
+func (h *ScriptHost) SetTradeAuthorizer(fn ScriptTradeAuthorizer) {
+	h.mu.Lock()
+	h.authorizer = fn
+	h.mu.Unlock()
+}
+
+func (h *ScriptHost) source() ScriptSource {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.src
+}
+
+func (h *ScriptHost) notify() ScriptNotifier {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.notifier
+}
+
+func (h *ScriptHost) authorize() ScriptTradeAuthorizer {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.authorizer
+}
+
+// SetScriptHost attaches the script wiring of this State (nil detaches it).
+func (s *State) SetScriptHost(h *ScriptHost) {
+	if s == nil {
+		return
+	}
+	s.scriptHost.Store(h)
+}
+
+// ScriptHost returns the host attached to the State, creating an empty one on first use.
+func (s *State) ScriptHost() *ScriptHost {
+	if s == nil {
+		return nil
+	}
+	if h := s.scriptHost.Load(); h != nil {
+		return h
+	}
+	s.scriptHost.CompareAndSwap(nil, NewScriptHost())
+	return s.scriptHost.Load()
+}
+
+// SetScriptSource installs the script version source of this State.
+func (s *State) SetScriptSource(src ScriptSource) { s.ScriptHost().SetSource(src) }
+
+// SetScriptNotifier injects the ctx.notify delivery function of this State.
+func (s *State) SetScriptNotifier(fn ScriptNotifier) { s.ScriptHost().SetNotifier(fn) }
+
+// SetScriptTradeAuthorizer injects the pre-authorization check of this State.
+func (s *State) SetScriptTradeAuthorizer(fn ScriptTradeAuthorizer) {
+	s.ScriptHost().SetTradeAuthorizer(fn)
+}
+
+func (s *State) scriptSource() ScriptSource {
+	if s == nil {
+		return nil
+	}
+	return s.scriptHostOrNil().source()
+}
+
+func init() {
+	// The "js:" resolver is static; the script table it consults belongs to the State asking.
 	RegisterStrategyResolver(ScriptStratPrefix, StrategyResolver{
 		Resolve: resolveScriptStrategy,
 		Prepare: prepareScriptPolicy,
 	})
 }
 
-// SetScriptNotifier injects the ctx.notify delivery function.
-func SetScriptNotifier(fn ScriptNotifier) {
-	updateScriptHost(func(s *scriptHostState) { s.notifier = fn })
-}
-
-// SetScriptTradeAuthorizer injects the pre-authorization check. Without one,
-// script trade intents are rejected on real-money live accounts (decision D1)
-// and allowed in backtest, paper/dry_run.
-func SetScriptTradeAuthorizer(fn ScriptTradeAuthorizer) {
-	updateScriptHost(func(s *scriptHostState) { s.authorizer = fn })
-}
-
-func scriptSource() ScriptSource {
-	if s := scriptHost.Load(); s != nil {
-		return s.src
-	}
-	return nil
-}
-
-func resolveScriptStrategy(name string) (FuncMakeStrat, bool) {
-	src := scriptSource()
+func resolveScriptStrategy(state *State, name string) (FuncMakeStrat, bool) {
+	src := state.scriptSource()
 	if src == nil {
 		return nil, false
 	}
@@ -182,11 +239,11 @@ func resolveScriptStrategy(name string) (FuncMakeStrat, bool) {
 	if _, ok := src.Active(sname); !ok {
 		return nil, false
 	}
-	return newScriptStratFactory(sname), true
+	return newScriptStratFactory(state, sname), true
 }
 
-func prepareScriptPolicy(pol *config.RunPolicyConfig) {
-	src := scriptSource()
+func prepareScriptPolicy(state *State, pol *config.RunPolicyConfig) {
+	src := state.scriptSource()
 	if src == nil {
 		return
 	}
@@ -260,6 +317,7 @@ func parseScriptParam(raw any) scriptParamSpec {
 
 // scriptStrat is the per-TradeStrat adapter state shared by all its jobs.
 type scriptStrat struct {
+	state  *State
 	name   string
 	pol    *config.RunPolicyConfig
 	pinned *ScriptVersion
@@ -308,9 +366,9 @@ func scriptIncompatible(pinned, next *ScriptVersion) string {
 	return ""
 }
 
-func newScriptStratFactory(sname string) FuncMakeStrat {
+func newScriptStratFactory(state *State, sname string) FuncMakeStrat {
 	return func(pol *config.RunPolicyConfig) *TradeStrat {
-		src := scriptSource()
+		src := state.scriptSource()
 		pol.Require(src != nil, "script source is not configured")
 		v, ok := src.Active(sname)
 		pol.Requiref(ok && v != nil, "script strategy %q is not active", sname)
@@ -318,7 +376,7 @@ func newScriptStratFactory(sname string) FuncMakeStrat {
 		hasData, hasBar := v.has("onData"), v.has("onBar")
 		pol.Requiref(!(hasData && hasBar), "script %q defines both onData and onBar; they are mutually exclusive", sname)
 		pol.Requiref(hasData || hasBar, "script %q needs onData(ctx) or onBar(ctx)", sname)
-		h := &scriptStrat{name: sname, pol: pol, pinned: v, jobs: make(map[*StratJob]*scriptJobState)}
+		h := &scriptStrat{state: state, name: sname, pol: pol, pinned: v, jobs: make(map[*StratJob]*scriptJobState)}
 		for k, raw := range v.Meta.Params {
 			sp := parseScriptParam(raw)
 			if !sp.hasRange {
@@ -370,7 +428,7 @@ func newScriptStratFactory(sname string) FuncMakeStrat {
 // resolve returns the version to run now: the registry's active version when
 // it is hot-swappable against the pinned one, otherwise the pinned version.
 func (h *scriptStrat) resolve() *ScriptVersion {
-	src := scriptSource()
+	src := h.state.scriptSource()
 	if src == nil {
 		return h.pinned
 	}
@@ -680,7 +738,7 @@ func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input 
 	if effects {
 		in.Providers = script.Providers{
 			Intents: &scriptIntentSink{h: h, job: job, hash: v.Hash, evKey: evKey, warmup: job.IsWarmUpState()},
-			Notify:  &scriptNotifySink{job: job, name: h.name, warmup: job.IsWarmUpState()},
+			Notify:  &scriptNotifySink{state: h.state, job: job, name: h.name, warmup: job.IsWarmUpState()},
 		}
 	}
 	defer func() {
@@ -698,10 +756,10 @@ func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input 
 				panic(fmt.Errorf("script %s (hash %.12s) failed in backtest at %s %s: %w",
 					h.name, v.Hash, jobSymbol(job), job.TimeFrame, err))
 			}
-			if src := scriptSource(); src != nil {
+			if src := h.state.scriptSource(); src != nil {
 				src.ReportFailure(h.name, v.Hash, err)
 			}
-		} else if src, okSrc := scriptSource().(ScriptSuccessReporter); okSrc {
+		} else if src, okSrc := h.state.scriptSource().(ScriptSuccessReporter); okSrc {
 			src.ReportSuccess(h.name, v.Hash)
 		}
 	}()
@@ -710,6 +768,7 @@ func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input 
 
 // scriptNotifySink forwards ctx.notify to the injected ScriptNotifier.
 type scriptNotifySink struct {
+	state  *State
 	job    *StratJob
 	name   string
 	warmup bool
@@ -719,8 +778,8 @@ func (n *scriptNotifySink) Notify(ctx context.Context, msg script.Notice) error 
 	if n.warmup {
 		return nil
 	}
-	if s := scriptHost.Load(); s != nil && s.notifier != nil {
-		return s.notifier(ctx, n.name, n.job, msg)
+	if fn := n.state.scriptHostOrNil().notify(); fn != nil {
+		return fn(ctx, n.name, n.job, msg)
 	}
 	log.Info("script notify", zap.String("script", n.name), zap.String("level", msg.Level), zap.String("msg", msg.Message))
 	return nil
@@ -753,7 +812,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 	}
 	real := scriptRealLive(job)
 	var release func()
-	if auth := scriptAuthorizer(); auth != nil {
+	if auth := k.h.state.scriptHostOrNil().authorize(); auth != nil {
 		fn, err := auth(ScriptTradeRequest{
 			Job: job, Script: k.h.name, Hash: k.hash, Intent: in, Account: job.Account, Symbol: jobSymbol(job),
 			Carrier: ScriptStratPrefix + k.h.name, Real: real, Notional: scriptNotional(job, in),
@@ -833,11 +892,12 @@ func shortHash(h string) string {
 	return h
 }
 
-func scriptAuthorizer() ScriptTradeAuthorizer {
-	if s := scriptHost.Load(); s != nil {
-		return s.authorizer
+// scriptHostOrNil is the attached script wiring (nil when none; its readers are nil-safe).
+func (s *State) scriptHostOrNil() *ScriptHost {
+	if s == nil {
+		return nil
 	}
-	return nil
+	return s.scriptHost.Load()
 }
 
 func scriptRealLive(job *StratJob) bool {

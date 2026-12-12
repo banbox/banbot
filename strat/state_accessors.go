@@ -13,6 +13,81 @@ import ta "github.com/banbox/banta"
 type jobRegistrySnapshot struct {
 	jobs       map[string]map[EnvKey]map[string]*StratJob
 	pairStrats map[int32]map[string]*TradeStrat
+	// dispatch is the dense bar-path index over jobs (account -> sid -> timeframe), built with the snapshot.
+	dispatch jobDispatch
+}
+
+// jobDispatch is the prebuilt lookup table of the bar path: the jobs of one account and EnvKey are found by a
+// short scan of the accounts (a runtime has one or two), an array index by sid, and a scan of the few timeframes
+// of that sid, without hashing. It is immutable once published with its snapshot.
+type jobDispatch struct {
+	accounts []accountDispatch
+}
+
+type accountDispatch struct {
+	name   string
+	minSid int32
+	dense  [][]envSlot         // indexed by sid-minSid; used when the sids are compact
+	sparse map[int32][]envSlot // fallback for widely scattered sids
+}
+
+type envSlot struct {
+	tf   string
+	jobs map[string]*StratJob
+}
+
+func buildJobDispatch(jobs map[string]map[EnvKey]map[string]*StratJob) jobDispatch {
+	table := jobDispatch{accounts: make([]accountDispatch, 0, len(jobs))}
+	for account, byEnv := range jobs {
+		acc := accountDispatch{name: account}
+		bySid := make(map[int32][]envSlot, len(byEnv))
+		first := true
+		var maxSid int32
+		for key, envJobs := range byEnv {
+			bySid[key.Sid] = append(bySid[key.Sid], envSlot{tf: key.TF, jobs: envJobs})
+			if first || key.Sid < acc.minSid {
+				acc.minSid = key.Sid
+			}
+			if first || key.Sid > maxSid {
+				maxSid = key.Sid
+			}
+			first = false
+		}
+		if span := int64(maxSid) - int64(acc.minSid) + 1; !first && span <= int64(len(bySid))*8+64 {
+			acc.dense = make([][]envSlot, span)
+			for sid, slots := range bySid {
+				acc.dense[sid-acc.minSid] = slots
+			}
+		} else {
+			acc.sparse = bySid
+		}
+		table.accounts = append(table.accounts, acc)
+	}
+	return table
+}
+
+func (t *jobDispatch) lookup(account string, key EnvKey) map[string]*StratJob {
+	for i := range t.accounts {
+		acc := &t.accounts[i]
+		if acc.name != account {
+			continue
+		}
+		var slots []envSlot
+		if acc.dense != nil {
+			if idx := int64(key.Sid) - int64(acc.minSid); idx >= 0 && idx < int64(len(acc.dense)) {
+				slots = acc.dense[idx]
+			}
+		} else {
+			slots = acc.sparse[key.Sid]
+		}
+		for j := range slots {
+			if slots[j].tf == key.TF {
+				return slots[j].jobs
+			}
+		}
+		return nil
+	}
+	return nil
 }
 
 type infoJobRegistrySnapshot map[string]map[string]map[JobKey]*StratJob
@@ -32,6 +107,7 @@ func cloneJobRegistrySnapshot(s *State) *jobRegistrySnapshot {
 	for pair, strategies := range s.pairStrats {
 		result.pairStrats[pair] = maps.Clone(strategies)
 	}
+	result.dispatch = buildJobDispatch(result.jobs)
 	return result
 }
 
@@ -55,19 +131,20 @@ func (s *State) registrySnapshot() *jobRegistrySnapshot {
 	if s == nil {
 		return nil
 	}
-	s.jobsMu.RLock()
-	snapshot := s.jobsSnapshot
-	dirty := s.jobsSnapshotDirty.Load()
-	s.jobsMu.RUnlock()
-	if snapshot != nil && !dirty {
-		return snapshot
+	// Lock-free fast path. The dirty flag is read before the pointer: the rebuild stores the pointer and then
+	// clears the flag, so a reader that sees "clean" also sees the pointer that made it clean.
+	if !s.jobsSnapshotDirty.Load() {
+		if snapshot := s.jobsSnapshot.Load(); snapshot != nil {
+			return snapshot
+		}
 	}
 	s.jobsMu.Lock()
-	if s.jobsSnapshot == nil || s.jobsSnapshotDirty.Load() {
-		s.jobsSnapshot = cloneJobRegistrySnapshot(s)
+	snapshot := s.jobsSnapshot.Load()
+	if snapshot == nil || s.jobsSnapshotDirty.Load() {
+		snapshot = cloneJobRegistrySnapshot(s)
+		s.jobsSnapshot.Store(snapshot)
 		s.jobsSnapshotDirty.Store(false)
 	}
-	snapshot = s.jobsSnapshot
 	s.jobsMu.Unlock()
 	return snapshot
 }
@@ -79,20 +156,19 @@ func (s *State) infoRegistrySnapshot() infoJobRegistrySnapshot {
 	if s == nil {
 		return nil
 	}
-	s.infoJobsMu.RLock()
-	snapshot := s.infoSnapshot
-	dirty := s.infoSnapshotDirty.Load()
-	s.infoJobsMu.RUnlock()
-	if snapshot != nil && !dirty {
-		return *snapshot
+	if !s.infoSnapshotDirty.Load() {
+		if snapshot := s.infoSnapshot.Load(); snapshot != nil {
+			return *snapshot
+		}
 	}
 	s.infoJobsMu.Lock()
-	if s.infoSnapshot == nil || s.infoSnapshotDirty.Load() {
-		snapshot := cloneInfoJobRegistrySnapshot(s)
-		s.infoSnapshot = &snapshot
+	snapshot := s.infoSnapshot.Load()
+	if snapshot == nil || s.infoSnapshotDirty.Load() {
+		fresh := cloneInfoJobRegistrySnapshot(s)
+		snapshot = &fresh
+		s.infoSnapshot.Store(snapshot)
 		s.infoSnapshotDirty.Store(false)
 	}
-	snapshot = s.infoSnapshot
 	s.infoJobsMu.Unlock()
 	return *snapshot
 }
@@ -198,13 +274,7 @@ func (s *State) JobMapView(account string, key EnvKey) map[string]*StratJob {
 	if s == nil {
 		return nil
 	}
-	snapshot := s.registrySnapshot()
-	accountJobs := snapshot.jobs[account]
-	if accountJobs == nil {
-		return nil
-	}
-	jobs := accountJobs[key]
-	return jobs
+	return s.registrySnapshot().dispatch.lookup(account, key)
 }
 
 // JobMaps returns copied primary job maps for one account. Use JobMapsView for

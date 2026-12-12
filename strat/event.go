@@ -99,7 +99,13 @@ func (s *StratJob) emit(evt *Event) {
 }
 
 func (s *StratJob) wantsEvents() bool {
-	return s != nil && s.Strat != nil && s.Strat.OnEvent != nil
+	if s == nil {
+		return false
+	}
+	if f := s.flags.Load(); f&jobFlagBound != 0 {
+		return f&jobFlagEvents != 0
+	}
+	return s.Strat != nil && s.Strat.OnEvent != nil // before the first event the flags are not yet known
 }
 
 // queueEvent keeps an event produced outside the bar callbacks (a rejection) until the next delivery point.
@@ -220,8 +226,11 @@ func (s *StratJob) AfterBar(bar *orm.DataSeries) {
 		return
 	}
 	ev := &s.ev
+	if ev.day == 0 || ev.closedDay == ev.day {
+		return
+	}
 	cal := s.Cal()
-	if ev.day == 0 || ev.closedDay == ev.day || cal.Is24x7() {
+	if cal.Is24x7() {
 		return
 	}
 	_, closeMS, ok := dayBounds(cal, ev.day)

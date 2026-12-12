@@ -739,7 +739,7 @@ func RegisterStrategy(name string, factory FuncMakeStrat) {
 // GetStrategyFactory returns a registered process-wide strategy definition.
 func GetStrategyFactory(name string) (FuncMakeStrat, bool) {
 	stratMakeMu.RLock()
-	factory, ok := lookupStratFactoryLocked(stratFactories, name)
+	factory, ok := lookupStratFactoryLocked(nil, stratFactories, name)
 	stratMakeMu.RUnlock()
 	return factory, ok
 }
@@ -751,8 +751,8 @@ func GetStrategyFactory(name string) (FuncMakeStrat, bool) {
 // (pol.ID()+pol.ToYaml()) is computed, so a changed definition never hits a
 // stale cached TradeStrat. It must not change pol.ID().
 type StrategyResolver struct {
-	Resolve func(name string) (FuncMakeStrat, bool)
-	Prepare func(pol *config.RunPolicyConfig)
+	Resolve func(state *State, name string) (FuncMakeStrat, bool)
+	Prepare func(state *State, pol *config.RunPolicyConfig)
 }
 
 var stratResolvers = make(map[string]StrategyResolver)
@@ -767,14 +767,15 @@ func RegisterStrategyResolver(prefix string, r StrategyResolver) {
 	stratMakeMu.Unlock()
 }
 
-// lookupStratFactoryLocked requires stratMakeMu to be held (read or write).
-func lookupStratFactoryLocked(table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
+// lookupStratFactoryLocked requires stratMakeMu to be held (read or write). state is the State asking: a
+// dynamic resolver reads its own wiring from it.
+func lookupStratFactoryLocked(state *State, table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
 	if fn, ok := table[name]; ok {
 		return fn, true
 	}
 	for prefix, r := range stratResolvers {
 		if strings.HasPrefix(name, prefix) {
-			if fn, ok := r.Resolve(name); ok && fn != nil {
+			if fn, ok := r.Resolve(state, name); ok && fn != nil {
 				return fn, true
 			}
 		}
@@ -782,18 +783,18 @@ func lookupStratFactoryLocked(table map[string]FuncMakeStrat, name string) (Func
 	return nil, false
 }
 
-func lookupStratFactory(table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
+func lookupStratFactory(state *State, table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
 	stratMakeMu.RLock()
 	defer stratMakeMu.RUnlock()
-	return lookupStratFactoryLocked(table, name)
+	return lookupStratFactoryLocked(state, table, name)
 }
 
-func prepareStratPolicy(pol *config.RunPolicyConfig) {
+func prepareStratPolicy(state *State, pol *config.RunPolicyConfig) {
 	if pol == nil {
 		return
 	}
 	stratMakeMu.RLock()
-	var prepare func(*config.RunPolicyConfig)
+	var prepare func(*State, *config.RunPolicyConfig)
 	for prefix, r := range stratResolvers {
 		if r.Prepare != nil && strings.HasPrefix(pol.Name, prefix) {
 			prepare = r.Prepare
@@ -802,7 +803,7 @@ func prepareStratPolicy(pol *config.RunPolicyConfig) {
 	}
 	stratMakeMu.RUnlock()
 	if prepare != nil {
-		prepare(pol)
+		prepare(state, pol)
 	}
 }
 

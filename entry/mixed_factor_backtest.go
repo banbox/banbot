@@ -131,6 +131,16 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 	u := spec.Config()
 	p := runtimepkg.NewProcess()
 	defer func() { p.Close(); resultErr = errors.Join(resultErr, p.CloseError()) }()
+	// TS strategies in a mixed replay may be js: scripts; borrow the shared script wiring.
+	if snapshot != nil {
+		scripts, scriptErr := installScriptHost(snapshot.DataDir)
+		if scriptErr != nil {
+			return nil, scriptErr
+		}
+		if scripts != nil {
+			p.SetScriptHost(scripts.host)
+		}
+	}
 	accounts := map[string]replayAccount{}
 	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(ctx, configs, func(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
 		accounts[key.Account] = replayAccount{key: key, opts: opts}

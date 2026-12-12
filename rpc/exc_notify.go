@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/dgraph-io/ristretto"
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 	"go.uber.org/zap/buffer"
@@ -23,7 +23,37 @@ const (
 var (
 	keyLastMap = map[string]int64{}
 	lockExcKey deadlock.Mutex
+
+	// excCache coalesces repeated exception messages by key until the next send.
+	excCache     *ristretto.Cache
+	excCacheOnce sync.Once
+	excCacheErr  error
 )
+
+// excCacheOrNil lazily builds the exception coalescing cache owned by rpc.
+func excCacheOrNil() *ristretto.Cache {
+	excCacheOnce.Do(func() {
+		excCache, excCacheErr = ristretto.NewCache(&ristretto.Config{
+			NumCounters: 1e5,
+			MaxCost:     1 << 26,
+			BufferItems: 64,
+		})
+	})
+	if excCacheErr != nil {
+		log.Error("create exception cache fail", zap.Error(excCacheErr))
+		return nil
+	}
+	return excCache
+}
+
+func excCacheVal[T any](cache *ristretto.Cache, key string, defVal T) T {
+	if obj, has := cache.Get(key); has {
+		if val, ok := obj.(T); ok {
+			return val
+		}
+	}
+	return defVal
+}
 
 func NewExcNotify() *ExcNotify {
 	level := zap.NewAtomicLevel()
@@ -246,24 +276,21 @@ func (e *ExcEncoder) addFields(fields []zapcore.Field) {
 }
 
 func TrySendExc(cacheKey string, content string) {
-	if core.Cache == nil {
-		err := core.Setup()
-		if err != nil {
-			log.Error("run core.Setup fail", zap.Error(err))
-			return
-		}
+	cache := excCacheOrNil()
+	if cache == nil {
+		return
 	}
-	ttl, valid := core.Cache.GetTTL(cacheKey)
+	ttl, valid := cache.GetTTL(cacheKey)
 	var numVal int
 	if valid {
 		// With content, number of updates and last message. 有内容，更新数量和最后的消息
-		numVal = core.GetCacheVal(cacheKey, 0)
+		numVal = excCacheVal(cache, cacheKey, 0)
 	} else {
 		// No content, save and set the sending time. 没有内容，保存并设置发送时间
 		ttl = time.Millisecond * time.Duration(keyIntv)
 	}
-	core.Cache.SetWithTTL(cacheKey, numVal+1, 1, ttl)
-	core.Cache.SetWithTTL(cacheKey+"_text", content, 1, ttl)
+	cache.SetWithTTL(cacheKey, numVal+1, 1, ttl)
+	cache.SetWithTTL(cacheKey+"_text", content, 1, ttl)
 	lockExcKey.Lock()
 	lastMS, ok := keyLastMap[cacheKey]
 	lockExcKey.Unlock()
@@ -295,10 +322,14 @@ func sendExcAfter(waitMS int64, key string) {
 	waits := time.Millisecond * time.Duration(waitMS)
 	time.AfterFunc(waits, func() {
 		textKey := key + "_text"
-		num := core.GetCacheVal(key, 0)
-		content := core.GetCacheVal(textKey, "")
-		core.Cache.Del(key)
-		core.Cache.Del(textKey)
+		cache := excCacheOrNil()
+		if cache == nil {
+			return
+		}
+		num := excCacheVal(cache, key, 0)
+		content := excCacheVal(cache, textKey, "")
+		cache.Del(key)
+		cache.Del(textKey)
 		if num == 0 {
 			return
 		}

@@ -1184,7 +1184,7 @@ func (b *BackTest) cronDumpBtStatus() {
 
 func (b *BackTest) schedulerForRun() com.Scheduler {
 	if b == nil {
-		return com.Cron()
+		return com.NewScheduler()
 	}
 	b.schedulerMu.Lock()
 	defer b.schedulerMu.Unlock()

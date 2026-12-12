@@ -124,7 +124,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 默认存储配置 | `orm/default_config.go`：`DefaultConfig()` / `SetDefaultConfig(cfg)` | 进程默认存储路径（`orm.Setup`/`orm.Conn` 与无选项辅助函数）使用的配置；未设置时为空 `Config` | 仅 `orm` 包内（数据库连接、压缩锁、K 线下载开关、无 Runtime 的品种表加载） |
 | 默认通知配置 | `rpc/notify.go`：`defaultCfg` | 进程默认 RPC 会话（包级 `SendMsg` 路径）的配置，由 `InitRPCWithConfig` 记录 | 仅 `rpc` 包内 |
 | 默认存储运行模式 | `orm/default_config.go`：`DefaultRun` / `SetDefaultRun(run)` | 进程默认存储路径（无 Runtime 的无选项辅助函数）使用的运行模式、`NetDisable`、`ConcurNum`；未设置时为零值（非回测、非实盘）。`core` 没有包级运行模式/环境标志，Runtime 的模式只在 `core.State` | 仅 `orm` 包内（`LegacyKlineRuntimeOptions`、品种表快照模式、隐式 K 线下载开关） |
-| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`、`Cache`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`Cache`：`rpc`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
+| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态 | 订阅它的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`utils`（BanIO）、`orm`、`rpc` |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |

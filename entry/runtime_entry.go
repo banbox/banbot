@@ -97,7 +97,8 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	}
 	// Scripts (js: strategies, ScriptFilter) resolve from the shared registry
 	// in every command: backtest, optimize, dev server and live.
-	if _, scriptErr := installScriptHost(snapshot.DataDir); scriptErr != nil {
+	scripts, scriptErr := installScriptHost(snapshot.DataDir)
+	if scriptErr != nil {
 		return nil, nil, errs.New(core.ErrRunTime, scriptErr)
 	}
 	logArgs := runtimeLogArgs(*args, snapshot, commands...)
@@ -123,8 +124,12 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		return nil, nil, err
 	}
 	opened = true
+	process := runtime.NewProcess()
+	if scripts != nil {
+		process.SetScriptHost(scripts.host)
+	}
 	return &explicitEntrySession{
-		process:     runtime.NewProcess(),
+		process:     process,
 		runSpec:     spec,
 		ctx:         ctx,
 		cancel:      cancel,

@@ -28,8 +28,9 @@ function onData(ctx){
 }`
 
 type scriptTestEnv struct {
-	t   *testing.T
-	reg *script.Registry
+	t     *testing.T
+	reg   *script.Registry
+	state *State
 }
 
 func (e *scriptTestEnv) put(name, src string) *script.Program {
@@ -61,14 +62,10 @@ func newScriptEnv(t *testing.T) *scriptTestEnv {
 	store := script.NewFileStore(t.TempDir())
 	reg := script.NewRegistry(store)
 	scriptStores.Store(reg, store)
-	SetScriptSource(NewScriptRegistrySource(reg))
-	t.Cleanup(func() {
-		scriptStores.Delete(reg)
-		SetScriptSource(nil)
-		SetScriptTradeAuthorizer(nil)
-		SetScriptNotifier(nil)
-	})
-	return &scriptTestEnv{t: t, reg: reg}
+	state := NewState()
+	state.SetScriptSource(NewScriptRegistrySource(reg))
+	t.Cleanup(func() { scriptStores.Delete(reg) })
+	return &scriptTestEnv{t: t, reg: reg, state: state}
 }
 
 type intentRec struct {
@@ -89,16 +86,16 @@ func (r *intentRec) snapshot() []string {
 }
 
 // setLegacyAuth adapts a simple allow/deny function to the request form.
-func setLegacyAuth(fn func(job *StratJob, name, hash string, in script.Intent) error) {
-	SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
+func setLegacyAuth(state *State, fn func(job *StratJob, name, hash string, in script.Intent) error) {
+	state.SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
 		return nil, fn(r.Job, r.Script, r.Hash, r.Intent)
 	})
 }
 
 // recordIntents installs an authorizer that records every intent and rejects
 // it, so no order machinery is touched.
-func recordIntents(rec *intentRec) {
-	setLegacyAuth(func(job *StratJob, name, hash string, in script.Intent) error {
+func recordIntents(state *State, rec *intentRec) {
+	setLegacyAuth(state, func(job *StratJob, name, hash string, in script.Intent) error {
 		rec.add(fmt.Sprintf("%s/%s/%s", in.Action, in.Side, in.Tag))
 		return errors.New("recorded")
 	})
@@ -138,10 +135,10 @@ func TestScriptDualMAMatchesGoVersion(t *testing.T) {
 	env := newScriptEnv(t)
 	env.put("dual_ma", dualMAScript)
 	rec := &intentRec{}
-	recordIntents(rec)
+	recordIntents(env.state, rec)
 
 	pol := &config.RunPolicyConfig{Name: "js:dual_ma"}
-	ts, bad := NewState().NewStrategyChecked(pol)
+	ts, bad := env.state.NewStrategyChecked(pol)
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -190,7 +187,7 @@ func TestScriptDualMAMatchesGoVersion(t *testing.T) {
 func TestScriptPolicyHashInCacheKey(t *testing.T) {
 	env := newScriptEnv(t)
 	env.put("dual_ma", dualMAScript)
-	state := NewState() // created before any later registration
+	state := env.state // created before any later registration
 	pol := func() *config.RunPolicyConfig { return &config.RunPolicyConfig{Name: "js:dual_ma"} }
 
 	p1 := pol()
@@ -230,8 +227,8 @@ func TestScriptHotSwapAndRejectIncompatible(t *testing.T) {
 	env.put("hs", `const meta={name:'hs',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
 function onData(ctx){ ctx.enter({side:'long', tag:'v1'}); }`)
 	rec := &intentRec{}
-	recordIntents(rec)
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:hs"})
+	recordIntents(env.state, rec)
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:hs"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -256,14 +253,14 @@ function onData(ctx){ const s=ctx.state; s.n=(s.n||0)+1; if (s.n%3===0) ctx.ente
 	b := strings.Replace(a, "'a'", "'b'", 1)
 	env.put("cr", a)
 	var calls atomic.Int64
-	setLegacyAuth(func(job *StratJob, name, hash string, in script.Intent) error {
+	setLegacyAuth(env.state, func(job *StratJob, name, hash string, in script.Intent) error {
 		calls.Add(1)
 		if in.Tag != "a" && in.Tag != "b" {
 			t.Errorf("unexpected tag %q", in.Tag)
 		}
 		return errors.New("recorded")
 	})
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:cr"})
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:cr"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -314,12 +311,12 @@ function onData(ctx){ ctx.enter({side:'long', tag:'good'}); }`
 	bad := `const meta={name:'fl',slot:'strategy',capabilities:['trade'],timeframes:['1h']};
 function onData(ctx){ ctx.enter({side:'long', tag:'half'}); throw new Error('boom'); }`
 	env.put("fl", good)
-	ts, berr := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fl"})
+	ts, berr := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fl"})
 	if berr != nil {
 		t.Fatal(berr)
 	}
 	rec := &intentRec{}
-	recordIntents(rec)
+	recordIntents(env.state, rec)
 	job := newScriptJob(t, ts, "BTC/USDT")
 	feedBar(t, job, 1)
 	env.put("fl", bad)
@@ -347,8 +344,8 @@ func TestScriptBacktestDeterministic(t *testing.T) {
 function onData(ctx){ if (Math.random() > 0.5) ctx.enter({side:'long', tag:'r'+Math.floor(ctx.asof/1000)+'_'+Math.random().toFixed(6)}); }`)
 	run := func() string {
 		rec := &intentRec{}
-		recordIntents(rec)
-		ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:rnd"})
+		recordIntents(env.state, rec)
+		ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:rnd"})
 		if bad != nil {
 			t.Fatal(bad)
 		}
@@ -388,8 +385,8 @@ func fakeVersion(hash string, stateVer int, entries map[string]bool, call func(i
 
 func TestScriptStateVersionMigrateAndReset(t *testing.T) {
 	src := &fakeScriptSource{}
-	SetScriptSource(src)
-	t.Cleanup(func() { SetScriptSource(nil) })
+	env := &scriptTestEnv{t: t, state: NewState()}
+	env.state.SetScriptSource(src)
 	var seen []string
 	call := func(in script.CallInput) (*script.Result, error) {
 		switch in.Entry {
@@ -403,7 +400,7 @@ func TestScriptStateVersionMigrateAndReset(t *testing.T) {
 		return &script.Result{}, nil
 	}
 	src.cur.Store(fakeVersion("h1", 1, map[string]bool{"onData": true}, call))
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -429,8 +426,8 @@ func float64FromState(v any) float64 {
 
 func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 	src := &fakeScriptSource{}
-	SetScriptSource(src)
-	t.Cleanup(func() { SetScriptSource(nil) })
+	env := &scriptTestEnv{t: t, state: NewState()}
+	env.state.SetScriptSource(src)
 	mode := "exit"
 	src.cur.Store(fakeVersion("c1", 0, map[string]bool{"onData": true, "onCheckExit": true}, func(in script.CallInput) (*script.Result, error) {
 		if in.Entry != "onCheckExit" {
@@ -446,7 +443,7 @@ func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 		}
 		return &script.Result{Output: map[string]any{"tag": "tp", "rate": 0.5}}, nil
 	}))
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -478,15 +475,15 @@ func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 
 func TestScriptFactoryRejectsBadScripts(t *testing.T) {
 	src := &fakeScriptSource{}
-	SetScriptSource(src)
-	t.Cleanup(func() { SetScriptSource(nil) })
+	env := &scriptTestEnv{t: t, state: NewState()}
+	env.state.SetScriptSource(src)
 	noop := func(script.CallInput) (*script.Result, error) { return &script.Result{}, nil }
 	for name, v := range map[string]*ScriptVersion{
 		"both":    fakeVersion("x", 0, map[string]bool{"onData": true, "onBar": true}, noop),
 		"neither": fakeVersion("x", 0, map[string]bool{"onOrder": true}, noop),
 	} {
 		src.cur.Store(v)
-		_, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:" + name})
+		_, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:" + name})
 		if bad == nil {
 			t.Fatalf("%s: want BadConfig", name)
 		}
@@ -494,7 +491,7 @@ func TestScriptFactoryRejectsBadScripts(t *testing.T) {
 	other := fakeVersion("x", 0, map[string]bool{"onData": true}, noop)
 	other.Meta.Slot = script.SlotSignal
 	src.cur.Store(other)
-	if _, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:sig"}); bad == nil {
+	if _, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:sig"}); bad == nil {
 		t.Fatal("non strategy slot must be rejected")
 	}
 }
@@ -525,19 +522,19 @@ func TestScriptIntentConversionAndIdempotentID(t *testing.T) {
 
 func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	src := &fakeScriptSource{}
-	SetScriptSource(src)
-	t.Cleanup(func() { SetScriptSource(nil); SetScriptTradeAuthorizer(nil) })
+	env := &scriptTestEnv{t: t, state: NewState()}
+	env.state.SetScriptSource(src)
 	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
 		return &script.Result{}, nil
 	}))
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	cs := &core.State{LiveMode: true, EnvReal: true}
 	job.runtimeCore = cs
-	h := &scriptStrat{name: "fake"}
+	h := &scriptStrat{state: env.state, name: "fake"}
 	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: "e"}
 	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
 		t.Fatalf("rejections must not surface as script failures: %v", err)
@@ -547,7 +544,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	}
 	// foreign symbol is rejected too
 	cs.EnvReal = false
-	setLegacyAuth(func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
+	setLegacyAuth(env.state, func(*StratJob, string, string, script.Intent) error { return errors.New("recorded") })
 	_ = sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Symbol: "ETH/USDT"})
 }
 
@@ -602,11 +599,11 @@ function onData(ctx){ ctx.enter({side:'long', tag:'good'}); }`
 function onData(ctx){ throw new Error('boom'); }`
 	env.put("bf", good)
 	env.put("bf", bad)
-	ts, berr := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:bf"})
+	ts, berr := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:bf"})
 	if berr != nil {
 		t.Fatal(berr)
 	}
-	recordIntents(&intentRec{})
+	recordIntents(env.state, &intentRec{})
 	job := newScriptJob(t, ts, "BTC/USDT")
 	job.runtimeCore = &core.State{BackTestMode: true}
 	var msg string
@@ -634,12 +631,12 @@ function onData(ctx){ throw new Error('boom'); }`
 
 func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	src := &fakeScriptSource{}
-	SetScriptSource(src)
-	t.Cleanup(func() { SetScriptSource(nil); SetScriptTradeAuthorizer(nil) })
+	env := &scriptTestEnv{t: t, state: NewState()}
+	env.state.SetScriptSource(src)
 	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
 		return &script.Result{}, nil
 	}))
-	ts, bad := NewState().NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
+	ts, bad := env.state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:fake"})
 	if bad != nil {
 		t.Fatal(bad)
 	}
@@ -649,14 +646,14 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	var got ScriptTradeRequest
 	released := 0
 	var denyErr error
-	SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
+	env.state.SetScriptTradeAuthorizer(func(r ScriptTradeRequest) (func(), error) {
 		got = r
 		if denyErr != nil {
 			return nil, denyErr
 		}
 		return func() { released++ }, nil
 	})
-	sink := &scriptIntentSink{h: &scriptStrat{name: "fake"}, job: job, hash: "hh", evKey: "e"}
+	sink := &scriptIntentSink{h: &scriptStrat{state: env.state, name: "fake"}, job: job, hash: "hh", evKey: "e"}
 	// invalid side: authorizer allowed (quota reserved) but the order is not
 	// queued, so the quota is released; the rejection is not a script failure.
 	in := script.Intent{Action: "enter", Side: "bogus", Args: map[string]any{"legalCost": 50.0, "leverage": 2.0}}
