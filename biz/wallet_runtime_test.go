@@ -184,7 +184,7 @@ func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
 		testEnvReal = oldEnvReal
 	})
 
-	mgr := &OrderMgr{Account: account}
+	mgr := &SimBroker{entryGate: entryGate{Account: account}}
 	mgr.bindRuntimeDeps(RuntimeDeps{Core: &core.State{}})
 	if mgr.wallet == nil {
 		t.Fatal("runtime manager did not bind a wallet")

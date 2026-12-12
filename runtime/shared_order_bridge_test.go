@@ -61,12 +61,12 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	}
 	var callbacks []bool
 	var callbackExits []float64
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), func(od *ormo.InOutOrder, entry bool) {
+	biz.InitBridgeOrderMgr(rt.BizDeps(), func(od *ormo.InOutOrder, entry bool) {
 		callbacks = append(callbacks, entry)
 		if !entry && od.Exit != nil {
 			callbackExits = append(callbackExits, od.Exit.Filled)
 		}
-	}, false)
+	})
 	manager := biz.GetOdMgrWithState(rt.Trading, "default")
 	if _, ok := manager.(*biz.SharedOrderMgr); !ok {
 		t.Fatal("legacy callback installed independent local manager")
@@ -182,7 +182,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err := restarted.SharedExecution().Reconcile("restart", 103); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(restarted.BizDeps(), func(*ormo.InOutOrder, bool) { t.Fatal("restore replayed trade-generating callback") }, false)
+	biz.InitBridgeOrderMgr(restarted.BizDeps(), func(*ormo.InOutOrder, bool) { t.Fatal("restore replayed trade-generating callback") })
 	if len(capture.orders) != 5 {
 		t.Fatal("restart repeated venue send")
 	}

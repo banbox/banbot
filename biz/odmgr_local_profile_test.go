@@ -119,7 +119,7 @@ func TestOHLCProfileRejectsNonFinitePendingFill(t *testing.T) {
 		{name: "OCO stop entry infinity", stop: true, ocoGroup: "group"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			mgr.callBack = func(*ormo.InOutOrder, bool) {
 				t.Error("fill callback ran for a non-finite price")
@@ -160,7 +160,7 @@ func TestOHLCProfileOCORejectsInvalidCandidateInEitherOrder(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Symbol: "OHLC/USDT:USDT", Base: "OHLC", Quote: "USDT", Settle: "USDT"}
 	for _, name := range []string{"finite first", "invalid first"} {
 		t.Run(name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			finite := ohlcPendingEntry(1, exs.Symbol, startMS)
 			finite.Stop, finite.OCOGroup = 95, "group"
@@ -189,7 +189,7 @@ func TestOHLCProfileOCORejectsInvalidCandidateInEitherOrder(t *testing.T) {
 func TestOHLCProfileRejectedFillKeepsLaterStopArmed(t *testing.T) {
 	const startMS int64 = 1_700_000_040_000
 	exs := &orm.Instrument{ID: 1, Symbol: "OHLC/USDT:USDT", Base: "OHLC", Quote: "USDT", Settle: "USDT"}
-	mgr := setupLocalCleanupTest(t, true, true)
+	mgr := setupLocalCleanupTest(t, true, false)
 	mgr.clock.SetTimeMS(startMS + 60_000)
 	mgr.runtimeCfg.slippageBps = 100
 
@@ -236,7 +236,7 @@ func TestOHLCProfileProtectiveExitPreservesTSCallbacks(t *testing.T) {
 		{"blocked SL suppresses TP", 115, 0, 0, 0, "", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.runtimeCfg.legacyIntrabar = true
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
@@ -247,6 +247,7 @@ func TestOHLCProfileProtectiveExitPreservesTSCallbacks(t *testing.T) {
 			od.BindState(mgr.orderState())
 			od.SetInfo(ormo.OdInfoStopLoss, &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 95, Limit: test.slLimit, Tag: "fixed_sl"}})
 			od.SetInfo(ormo.OdInfoTakeProfit, &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 105, Limit: test.tpLimit, Tag: "fixed_tp"}})
+			seedLedgerOrdersForTest(t, mgr, od)
 			callbacks := 0
 			mgr.callBack = func(callbackOrder *ormo.InOutOrder, isEnter bool) {
 				callbacks++
@@ -306,7 +307,7 @@ func TestStopExitTagIgnoresFunding(t *testing.T) {
 		{"net gain, negative funding", 105, -1000, 0, core.ExitTagSLTake},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			mgr := setupLocalCleanupTest(t, true, true)
+			mgr := setupLocalCleanupTest(t, true, false)
 			mgr.runtimeCfg.legacyIntrabar = true
 			mgr.clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
@@ -319,6 +320,7 @@ func TestStopExitTagIgnoresFunding(t *testing.T) {
 			od.BindState(mgr.orderState())
 			od.SetLedger(&ormo.OrderLedger{Funding: test.funding})
 			od.SetInfo(ormo.OdInfoStopLoss, &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: test.slPrice, Limit: test.slPrice}})
+			seedLedgerOrdersForTest(t, mgr, od)
 			bar := &orm.SeriesOHLCV{Time: startMS, Open: 106, High: 110, Low: 90, Close: 100}
 			if err := mgr.tryFillTriggers(od, bar, "1m", 0); err != nil {
 				t.Fatal(err)

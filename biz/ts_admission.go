@@ -72,7 +72,8 @@ func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.R
 		policies[name] = policy
 	}
 	previous := state.Admission
-	gate := OrderMgr{Account: deps.DefaultAccount, clock: deps.Clock, runtimeCore: deps.Core, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount), BarMS: previous.BarMS, simulOpen: previous.SimulOpen, simulOpenSt: maps.Clone(previous.Strategies)}
+	gate := newEntryGate(deps, deps.DefaultAccount)
+	gate.BarMS, gate.simulOpen, gate.simulOpenSt = previous.BarMS, previous.SimulOpen, maps.Clone(previous.Strategies)
 	limits := sharedEntryLimits{MaxOpen: gate.maxOpenOrders(), MaxSimul: gate.maxSimulOpen()}
 	if previous.AccountLimits != nil && *previous.AccountLimits != limits {
 		if !adopt {
@@ -146,6 +147,6 @@ func timeSeriesRoundMS(exs *orm.Instrument, tf string, nowMS int64) int64 {
 // account admission policy registered with the account owner. The owner is the
 // authority across robots; the robot-side check stays as the early filter.
 func timeSeriesAdmissionPolicy(deps RuntimeDeps) execution.AdmissionPolicy {
-	gate := OrderMgr{Account: deps.DefaultAccount, runtimeCore: deps.Core, walletDeps: deps, runtimeCfg: makeRuntimeOrderConfig(deps, deps.DefaultAccount)}
+	gate := newEntryGate(deps, deps.DefaultAccount)
 	return execution.AdmissionPolicy{MaxOpenOrders: max(0, gate.maxOpenOrders()), MaxSimulOpen: max(0, gate.maxSimulOpen())}
 }

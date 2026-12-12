@@ -773,7 +773,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 	copy.StratName = name
 	defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
 	// Rejected in dry_run as in live: the owner trades one account leverage.
-	gate := OrderMgr{runtimeCfg: defaults}
+	gate := entryGate{runtimeCfg: defaults}
 	if copy.Leverage != 0 && copy.Leverage != gate.accountLeverage() {
 		return 0, errors.New("biz: Hub leverage changes are unsupported")
 	}

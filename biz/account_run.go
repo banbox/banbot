@@ -16,7 +16,7 @@ type accountRun struct {
 	name     string // account that owns the manager, wallet and open orders serving key (see Trader.accountName)
 	cfg      *config.AccountConfig
 	mgr      IOrderMgr
-	local    *LocalOrderMgr // mgr when it is a simulated manager
+	local    *SimBroker // mgr when it is a simulated manager
 	openOds  map[int64]*ormo.InOutOrder
 	openLock *deadlock.Mutex
 	wallet   *BanWallets // nil until the wallet exists
@@ -115,7 +115,7 @@ func buildAccountRuns(d *RuntimeDeps, trading *TradingState) *accountRunSet {
 			run.mgr = trading.OrderManager(name)
 			run.wallet = trading.LookupWallet(name)
 		}
-		run.local, _ = run.mgr.(*LocalOrderMgr)
+		run.local, _ = run.mgr.(*SimBroker)
 		if d.Orders != nil {
 			run.openOds, run.openLock = d.Orders.GetOpenODs(name)
 		} else {

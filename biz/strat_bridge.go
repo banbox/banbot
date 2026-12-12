@@ -176,14 +176,14 @@ func (l *AccountLedger) stratExposure(sid int32) strat.Exposure {
 
 // reportRejection hands a refusal of the order manager to the strategy state: counted by reason and queued
 // as EvtOrderRejected for the job that placed the order.
-func (o *OrderMgr) reportRejection(od *ormo.InOutOrder, code string, enter bool) {
+func (o *SimBroker) reportRejection(od *ormo.InOutOrder, code string, enter bool) {
 	if o.walletDeps.Strategies != nil {
 		o.walletDeps.Strategies.NotifyOrderRejected(o.Account, od, code, enter)
 	}
 }
 
 // reportRequestRejection is reportRejection for an entry request refused before an order existed.
-func (o *OrderMgr) reportRequestRejection(exs *orm.Instrument, tf string, req *strat.EnterReq, code, msg string) {
+func (o *SimBroker) reportRequestRejection(exs *orm.Instrument, tf string, req *strat.EnterReq, code, msg string) {
 	if o.walletDeps.Strategies != nil {
 		o.walletDeps.Strategies.NotifyRequestRejected(o.Account, exs, req.StratName, tf, req, code, msg)
 	}

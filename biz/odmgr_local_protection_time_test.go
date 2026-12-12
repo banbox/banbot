@@ -62,7 +62,7 @@ func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 
 // rebindExchangeForTest makes exchange the venue of the manager's (linear) market: manager, catalog and wallet
 // resolve instruments to it.
-func rebindExchangeForTest(mgr *LocalOrderMgr, exchange banexg.BanExchange) {
+func rebindExchangeForTest(mgr *SimBroker, exchange banexg.BanExchange) {
 	markets := marketsTyped(exchange, banexg.MarketLinear)
 	mgr.markets = markets
 	mgr.symbols.BindMarkets(markets)

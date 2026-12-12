@@ -483,7 +483,7 @@ func TestHubLegacyMigrationCrashConvergesAndRollback(t *testing.T) {
 	if err = rt.SharedExecution().Reconcile("rollback", 200); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	if _, ok := biz.GetOdMgrWithState(rt.Trading, "default").(*biz.SharedOrderMgr); !ok {
 		t.Fatalf("rollback manager is %T", biz.GetOdMgrWithState(rt.Trading, "default"))
 	}

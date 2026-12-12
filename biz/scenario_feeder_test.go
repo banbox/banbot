@@ -2,7 +2,7 @@ package biz
 
 // Scenarios that run the REAL data path in front of the back-test engine: raw bars go into a data.SeriesFeeder
 // (read-time adjustment, re-anchoring at an ex-date or a roll, warm-up replay, adjustment events), whose callback
-// is Trader.FeedDataSeries; LocalOrderMgr and the account ledger consume the events the feeder emits through the
+// is Trader.FeedDataSeries; SimBroker and the account ledger consume the events the feeder emits through the
 // strategy state. Stored data (raw history, adj_factors, corp_action) is served by data.FeederSource.
 
 import (

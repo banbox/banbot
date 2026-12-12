@@ -15,11 +15,11 @@ func TestInitLocalOrderMgrUsesScopedBacktestStop(t *testing.T) {
 	liveStopCalls := 0
 	localStopCalls := 0
 	core.StopAll = func() { liveStopCalls++ }
-	InitLocalOrderMgrWithRuntimeDeps(deps, nil, false, func() { localStopCalls++ })
+	InitSimOrderMgr(deps, nil, false, func() { localStopCalls++ })
 
-	odMgr, ok := deps.Trading.OrderManager("default").(*LocalOrderMgr)
+	odMgr, ok := deps.Trading.OrderManager("default").(*SimBroker)
 	if !ok {
-		t.Fatalf("order manager type = %T, want *LocalOrderMgr", deps.Trading.OrderManager("default"))
+		t.Fatalf("order manager type = %T, want *SimBroker", deps.Trading.OrderManager("default"))
 	}
 	odMgr.stopBacktest()
 	if localStopCalls != 1 || liveStopCalls != 0 {

@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
@@ -24,23 +23,51 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
-	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
 const ExitTagOCOCancel = "oco_cancel"
 
-type IOrderMgr interface {
-	ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
-	RelayOrders(orders []*ormo.InOutOrder) *errs.Error
+// OrderSubmitter takes the strategy's entry and exit requests.
+type OrderSubmitter interface {
 	EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
 	ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
 	ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error)
+}
+
+// BarProcessor is driven by the trader once per job and per series row.
+type BarProcessor interface {
+	ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
 	UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error
-	ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error
 	OnEnvEnd(evt *orm.DataSeries) *errs.Error
+}
+
+// OrderCloser force-closes orders (expiry guard, pair removal, rolls) and releases the manager at the end.
+type OrderCloser interface {
+	ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error
 	CleanUp() *errs.Error
 }
+
+// IOrderMgr is the account order manager every runtime kind (SimBroker, HubOrderMgr, SharedOrderMgr) provides.
+type IOrderMgr interface {
+	OrderSubmitter
+	BarProcessor
+	OrderCloser
+}
+
+// OrderRelayer re-submits the open orders of another run (delayed-order relay of a backtest batch). It is not
+// part of IOrderMgr: only the backtest driver and the account bridges' tests use it.
+type OrderRelayer interface {
+	RelayOrders(orders []*ormo.InOutOrder) *errs.Error
+}
+
+// SimOrderMgr is the simulation-only surface of SimBroker beyond IOrderMgr.
+type SimOrderMgr interface {
+	IOrderMgr
+	OrderRelayer
+}
+
+var _ SimOrderMgr = (*SimBroker)(nil)
 
 type FuncHandleIOrder = func(order *ormo.InOutOrder) *errs.Error
 
@@ -72,42 +99,6 @@ type observedSeriesKey struct {
 	timeframe string
 }
 
-type OrderMgr struct {
-	callBack        func(order *ormo.InOutOrder, isEnter bool)
-	afterEnter      FuncHandleIOrder
-	afterExit       FuncHandleIOrder
-	prices          *com.PriceState
-	clock           *btime.ClockState
-	markets         *exg.Markets
-	dump            *orm.DumpSink
-	runtimeCore     *core.State
-	symbols         *orm.Catalog
-	wallet          *BanWallets
-	walletDeps      RuntimeDeps
-	runtimeCfg      runtimeOrderConfig
-	Account         string
-	BarMS           int64
-	simulOpen       int // Simultaneously open number in the current bar
-	simulOpenSt     map[string]int
-	seenSeriesMu    sync.RWMutex
-	seenSeriesEndMS map[observedSeriesKey]int64
-	signalLog       *BacktestSignalLog
-	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
-	sortedOpens []*ormo.InOutOrder
-
-	fundingMu       sync.Mutex
-	fundingRepo     orm.SeriesRepo
-	fundingLoaded   map[int32]bool
-	fundingStored   map[int32][]fundingRatePoint
-	fundingStreamed map[int32][]fundingRatePoint
-
-	// rejects counts the orders the account ledger refused, by instrument and code (see surfaceReject).
-	rejects map[rejectKey]int
-	// forceClose marks the final close of a run: a close the rules would refuse now (T+N locks, suspension) is
-	// booked as a fact instead of leaving the position open.
-	forceClose bool
-}
-
 func accountMaxOpenOrders(accounts map[string]*config.AccountConfig, account string) int {
 	if acc := accounts[account]; acc != nil && acc.MaxOpenOrders > 0 {
 		return acc.MaxOpenOrders
@@ -118,67 +109,35 @@ func accountMaxOpenOrders(accounts map[string]*config.AccountConfig, account str
 // The configuration accessors below read only the snapshot copied when the
 // manager was bound (runtimeCfg); an unbound or nil manager yields zero values.
 
-func (o *OrderMgr) orderType() string {
+func (o *SimBroker) orderType() string {
 	if o == nil {
 		return ""
 	}
 	return o.runtimeCfg.orderType
 }
 
-func (o *OrderMgr) stopEnterBars() int {
+func (o *SimBroker) stopEnterBars() int {
 	if o == nil {
 		return 0
 	}
 	return o.runtimeCfg.stopEnterBars
 }
 
-func (o *OrderMgr) maxOpenOrders() int {
-	if o == nil {
-		return 0
-	}
-	if o.runtimeCfg.accountMaxOpenOrders > 0 {
-		return o.runtimeCfg.accountMaxOpenOrders
-	}
-	return o.runtimeCfg.maxOpenOrders
-}
-
-func (o *OrderMgr) maxSimulOpen() int {
-	if o == nil {
-		return 0
-	}
-	return o.runtimeCfg.maxSimulOpen
-}
-
-func (o *OrderMgr) backtestNetCost() float64 {
+func (o *SimBroker) backtestNetCost() float64 {
 	if o == nil {
 		return 0
 	}
 	return o.runtimeCfg.backtestNetCost
 }
 
-func (o *OrderMgr) accountLeverage() float64 {
-	if o == nil || o.runtimeCfg.accountLeverage == 0 {
-		return 1 // An omitted leverage must not cause infinite margin requirements.
-	}
-	return o.runtimeCfg.accountLeverage
-}
-
-// priceNow is the time of the manager's clock, 0 without a clock.
-func (o *OrderMgr) priceNow() int64 {
-	if o != nil && o.clock != nil {
-		return o.clock.TimeMS()
-	}
-	return 0
-}
-
-func (o *OrderMgr) priceSafeExp(sid int32, side string, expMS int64) float64 {
+func (o *SimBroker) priceSafeExp(sid int32, side string, expMS int64) float64 {
 	if o != nil && o.prices != nil {
 		return o.prices.GetPriceSafeExpAt(o.priceNow(), sid, side, expMS)
 	}
 	return -1
 }
 
-func (o *OrderMgr) priceExp(sid int32, side string, expMS int64) float64 {
+func (o *SimBroker) priceExp(sid int32, side string, expMS int64) float64 {
 	price := o.priceSafeExp(sid, side, expMS)
 	if price < 0 {
 		panic(fmt.Errorf("invalid symbol for price: %s", o.sidName(sid)))
@@ -186,7 +145,7 @@ func (o *OrderMgr) priceExp(sid int32, side string, expMS int64) float64 {
 	return price
 }
 
-func (o *OrderMgr) lastBarPrice(sid int32) float64 {
+func (o *SimBroker) lastBarPrice(sid int32) float64 {
 	if o != nil && o.prices != nil {
 		return o.prices.GetLastBarPriceAt(sid)
 	}
@@ -194,7 +153,7 @@ func (o *OrderMgr) lastBarPrice(sid int32) float64 {
 }
 
 // lastBarTime is the time the last bar price of an instrument was registered (0 = never).
-func (o *OrderMgr) lastBarTime(sid int32) int64 {
+func (o *SimBroker) lastBarTime(sid int32) int64 {
 	if o != nil && o.prices != nil {
 		return o.prices.GetLastBarTimeAt(sid)
 	}
@@ -202,7 +161,7 @@ func (o *OrderMgr) lastBarTime(sid int32) int64 {
 }
 
 // sidName is the symbol of an instrument id for messages ("sid N" when the catalog does not know it).
-func (o *OrderMgr) sidName(sid int32) string {
+func (o *SimBroker) sidName(sid int32) string {
 	if o != nil && o.symbols != nil {
 		if ins := o.symbols.BySID(sid); ins != nil {
 			return ins.Symbol
@@ -212,7 +171,7 @@ func (o *OrderMgr) sidName(sid int32) string {
 }
 
 // market is the market that serves an instrument of this manager's runtime (nil = none).
-func (o *OrderMgr) market(ins *orm.Instrument) *exg.MarketCtx {
+func (o *SimBroker) market(ins *orm.Instrument) *exg.MarketCtx {
 	if o == nil {
 		return nil
 	}
@@ -221,12 +180,12 @@ func (o *OrderMgr) market(ins *orm.Instrument) *exg.MarketCtx {
 
 // exchangeFor is the venue whose instrument rules (fees, precision, limits, leverage) apply to an instrument:
 // the venue of its market. nil when no market of the runtime serves it.
-func (o *OrderMgr) exchangeFor(ins *orm.Instrument) banexg.BanExchange {
+func (o *SimBroker) exchangeFor(ins *orm.Instrument) banexg.BanExchange {
 	return o.market(ins).PaperExchange()
 }
 
 // instrument returns the catalog instrument of an order (nil when the catalog does not know it).
-func (o *OrderMgr) instrument(od *ormo.InOutOrder) *orm.Instrument {
+func (o *SimBroker) instrument(od *ormo.InOutOrder) *orm.Instrument {
 	if o == nil || o.symbols == nil || od == nil {
 		return nil
 	}
@@ -240,7 +199,7 @@ func (o *OrderMgr) instrument(od *ormo.InOutOrder) *orm.Instrument {
 
 // marketTypeOf is the venue market type an instrument is traded as: the type of its market (a margin market
 // trades spot instruments), else the type derived from the instrument itself.
-func (o *OrderMgr) marketTypeOf(ins *orm.Instrument) string {
+func (o *SimBroker) marketTypeOf(ins *orm.Instrument) string {
 	if o == nil {
 		return exg.MarketTypeOf(ins.Kind, ins.Inverse)
 	}
@@ -251,67 +210,38 @@ func (o *OrderMgr) marketTypeOf(ins *orm.Instrument) string {
 }
 
 // isContractOf reports whether positions of an instrument follow the contract model (margin, funding).
-func (o *OrderMgr) isContractOf(ins *orm.Instrument) bool {
+func (o *SimBroker) isContractOf(ins *orm.Instrument) bool {
 	return ins.IsContract() || banexg.IsContract(o.marketTypeOf(ins))
 }
 
-func (o *OrderMgr) isLive() bool {
-	return o != nil && o.runtimeCore != nil && o.runtimeCore.LiveMode
+func (o *SimBroker) isBacktest() bool {
+	return o != nil && o.backtest
 }
 
-func (o *OrderMgr) isEnvReal() bool {
-	return o != nil && o.runtimeCore != nil && o.runtimeCore.EnvReal
-}
-
-func (o *OrderMgr) isBacktest() bool {
-	return o != nil && o.runtimeCore != nil && o.runtimeCore.BackTestMode
-}
-
-func (o *OrderMgr) runMode() string {
-	if o == nil || o.runtimeCore == nil {
-		return ""
-	}
-	return o.runtimeCore.RunMode
-}
-
-func (o *OrderMgr) pairIsBanned(pair int32, nowMS int64) bool {
-	if o == nil || o.runtimeCore == nil {
-		return false
-	}
-	return o.runtimeCore.IsPairBanned(pair, nowMS)
-}
-
-func (o *OrderMgr) noEnterUntilFor(account string) (int64, bool) {
-	if o == nil || o.runtimeCore == nil {
-		return 0, false
-	}
-	return o.runtimeCore.NoEnterUntilFor(account)
-}
-
-func (o *OrderMgr) setNoEnterUntil(account string, untilMS int64) {
+func (o *SimBroker) setNoEnterUntil(account string, untilMS int64) {
 	if o != nil && o.runtimeCore != nil {
 		o.runtimeCore.SetNoEnterUntil(account, untilMS)
 	}
 }
 
-func (o *OrderMgr) checkWallets() bool {
+func (o *SimBroker) checkWallets() bool {
 	return o != nil && o.runtimeCore != nil && o.runtimeCore.ShouldCheckWallets()
 }
 
-func (o *OrderMgr) stopAll() func() {
+func (o *SimBroker) stopAll() func() {
 	if o == nil || o.runtimeCore == nil {
 		return nil
 	}
 	return o.runtimeCore.StopAll
 }
 
-func (o *OrderMgr) setBotRunning(running bool) {
+func (o *SimBroker) setBotRunning(running bool) {
 	if o != nil && o.runtimeCore != nil {
 		o.runtimeCore.SetBotRunning(running)
 	}
 }
 
-func (o *OrderMgr) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType string, limit float64) {
+func (o *SimBroker) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType string, limit float64) {
 	if exitAt == 0 {
 		exitAt = o.priceNow()
 	}
@@ -357,11 +287,11 @@ func (o *OrderMgr) setExit(od *ormo.InOutOrder, exitAt int64, tag, orderType str
 	}
 }
 
-func (o *OrderMgr) inSimOrderMatch() bool {
+func (o *SimBroker) inSimOrderMatch() bool {
 	return o != nil && o.runtimeCore != nil && o.runtimeCore.InSimOrderMatch()
 }
 
-func (o *OrderMgr) canClose(od *ormo.InOutOrder) bool {
+func (o *SimBroker) canClose(od *ormo.InOutOrder) bool {
 	if od == nil || od.ExitTag != "" {
 		return false
 	}
@@ -382,7 +312,7 @@ func (o *OrderMgr) canClose(od *ormo.InOutOrder) bool {
 // RecordFundingSeries records a non-warmup settled funding_rate event observed
 // during backtest replay so OrderMgr can settle exact bilateral funding even
 // when series events are fed directly without a backing database.
-func (o *OrderMgr) RecordFundingSeries(sid int32, evt *orm.DataSeries) {
+func (o *SimBroker) RecordFundingSeries(sid int32, evt *orm.DataSeries) {
 	if o == nil || !o.isBacktest() || evt == nil || evt.IsWarmUp || sid == 0 {
 		return
 	}
@@ -416,7 +346,7 @@ func (o *OrderMgr) RecordFundingSeries(sid int32, evt *orm.DataSeries) {
 	}
 }
 
-func (o *OrderMgr) symbolFundingPoints(sid int32) ([]fundingRatePoint, bool) {
+func (o *SimBroker) symbolFundingPoints(sid int32) ([]fundingRatePoint, bool) {
 	if o == nil || sid == 0 {
 		return nil, false
 	}
@@ -523,7 +453,7 @@ func fundingApproxCost(notional, aprPct float64, holdMS int64) float64 {
 // filled is cancelled; a filled one is closed through the account ledger, which books the trade and returns
 // its quantity and fees. A ledger rejection (the position is not sellable now) is returned as an error
 // carrying the typed code, with the order left open.
-func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
+func (o *SimBroker) localExit(od *ormo.InOutOrder, exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
 		price = o.priceSafeExp(int32(od.Sid), "", com.Day10MSecs)
 		if price <= 0 {
@@ -539,7 +469,7 @@ func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pric
 	if exitAt == 0 {
 		exitAt = o.priceNow()
 	}
-	filled := od.Enter.Filled > 0 && !o.isEnvReal()
+	filled := od.Enter.Filled > 0
 	if filled {
 		hadExit, oldTag, oldAt := od.Exit, od.ExitTag, od.ExitAt
 		if odType == "" {
@@ -587,7 +517,7 @@ func (o *OrderMgr) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pric
 	return od.Save()
 }
 
-func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
+func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 	o.runtimeCore = deps.Core
 	if o.runtimeCore == nil {
 		o.runtimeCore, _ = core.NewState(nil)
@@ -600,8 +530,7 @@ func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
 		o.prices = deps.Market.Prices
 	}
 	if o.clock == nil {
-		backtest := o.runtimeCore.BackTestMode
-		o.clock = btime.NewClockState(backtest, nil)
+		o.clock = btime.NewClockState(o.runtimeCore.BackTestMode, nil)
 	}
 	if o.prices == nil {
 		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
@@ -618,6 +547,8 @@ func (o *OrderMgr) bindRuntimeDeps(deps RuntimeDeps) {
 		deps.Market.Prices = o.prices
 	}
 	o.walletDeps = deps
+	o.backtest = o.runtimeCore.BackTestMode
+	o.live = false // a SimBroker never serves a live account
 	o.runtimeCfg = makeRuntimeOrderConfig(deps, o.Account)
 	if deps.Trading != nil {
 		o.wallet = deps.Trading.Wallet(o.Account)
@@ -668,14 +599,7 @@ func makeRuntimeOrderConfig(deps RuntimeDeps, account string) runtimeOrderConfig
 	return result
 }
 
-func (o *OrderMgr) orderState() *ormo.OrderState {
-	if o == nil {
-		return nil
-	}
-	return o.walletDeps.Orders
-}
-
-func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
+func (o *SimBroker) fireOdChange(od *ormo.InOutOrder, evt int) {
 	if o.signalLog != nil {
 		o.signalLog.fill(o.Account, od, evt)
 	}
@@ -685,17 +609,8 @@ func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
 	}
 }
 
-// openOrders returns the open orders of the manager's runtime order state.
-// Without an order state it returns an empty map with its own lock.
-func (o *OrderMgr) openOrders() (map[int64]*ormo.InOutOrder, *deadlock.Mutex) {
-	if state := o.orderState(); state != nil {
-		return state.GetOpenODs(o.Account)
-	}
-	return map[int64]*ormo.InOutOrder{}, &deadlock.Mutex{}
-}
-
 // taskID is the task of the manager's runtime order state, 0 without one.
-func (o *OrderMgr) taskID() int64 {
+func (o *SimBroker) taskID() int64 {
 	if state := o.orderState(); state != nil {
 		return state.GetTaskID(o.Account)
 	}
@@ -703,7 +618,7 @@ func (o *OrderMgr) taskID() int64 {
 }
 
 // orderInstrument returns the instrument of an order through the manager-owned symbol catalog.
-func (o *OrderMgr) orderInstrument(od *ormo.InOutOrder) (*orm.Instrument, *errs.Error) {
+func (o *SimBroker) orderInstrument(od *ormo.InOutOrder) (*orm.Instrument, *errs.Error) {
 	if o == nil || o.symbols == nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "runtime symbol state is required")
 	}
@@ -715,7 +630,7 @@ func (o *OrderMgr) orderInstrument(od *ormo.InOutOrder) (*orm.Instrument, *errs.
 
 // walletsForOrder returns the runtime wallet of the manager's account. A
 // manager without a runtime wallet registry owns its wallet.
-func (o *OrderMgr) walletsForOrder() *BanWallets {
+func (o *SimBroker) walletsForOrder() *BanWallets {
 	if o == nil {
 		return nil
 	}
@@ -730,11 +645,11 @@ func (o *OrderMgr) walletsForOrder() *BanWallets {
 	return o.wallet
 }
 
-func (o *OrderMgr) executionDeps() *RuntimeDeps {
+func (o *SimBroker) executionDeps() *RuntimeDeps {
 	return &o.walletDeps
 }
 
-func (o *OrderMgr) refineTimeFrame(strategy, timeframe string) string {
+func (o *SimBroker) refineTimeFrame(strategy, timeframe string) string {
 	if o != nil && o.walletDeps.Strategies != nil {
 		return o.walletDeps.Strategies.RefineTimeFrame(strategy, timeframe)
 	}
@@ -758,7 +673,7 @@ func seriesEndMSForMatch(evt *orm.DataSeries) int64 {
 	return evt.TimeMS
 }
 
-func (o *OrderMgr) recordSeriesObserved(sid int32, tf string, endMS int64) {
+func (o *SimBroker) recordSeriesObserved(sid int32, tf string, endMS int64) {
 	if o == nil || sid == 0 || tf == "" || endMS <= 0 {
 		return
 	}
@@ -773,7 +688,7 @@ func (o *OrderMgr) recordSeriesObserved(sid int32, tf string, endMS int64) {
 	o.seenSeriesMu.Unlock()
 }
 
-func (o *OrderMgr) lastObservedSeriesEndMS(sid int32, tf string) int64 {
+func (o *SimBroker) lastObservedSeriesEndMS(sid int32, tf string) int64 {
 	if o == nil || sid == 0 || tf == "" {
 		return 0
 	}
@@ -787,7 +702,7 @@ func (o *OrderMgr) lastObservedSeriesEndMS(sid int32, tf string) int64 {
 // effectiveMatchTimeFrame resolves the sub-bar matching timeframe for od, gracefully
 // degrading to od.Timeframe on a coarse bar in backtests ONLY when no finer refine_tf
 // sub-bar was delivered inside (evt.TimeMS, evtEndMS] (e.g. synthetic coarse-only tests).
-func (o *OrderMgr) effectiveMatchTimeFrame(od *ormo.InOutOrder, evt *orm.DataSeries) string {
+func (o *SimBroker) effectiveMatchTimeFrame(od *ormo.InOutOrder, evt *orm.DataSeries) string {
 	if od == nil {
 		return ""
 	}
@@ -808,7 +723,7 @@ func (o *OrderMgr) effectiveMatchTimeFrame(od *ormo.InOutOrder, evt *orm.DataSer
 	return matchTf
 }
 
-func (o *OrderMgr) syncJobOrders(job *strat.StratJob) {
+func (o *SimBroker) syncJobOrders(job *strat.StratJob) {
 	if o == nil || job == nil {
 		return
 	}
@@ -823,17 +738,7 @@ func (o *OrderMgr) syncJobOrders(job *strat.StratJob) {
 	}
 }
 
-func (o *OrderMgr) ensureLatestPrice(ins *orm.Instrument) *errs.Error {
-	if o == nil || o.prices == nil {
-		return errs.NewMsg(core.ErrExgNotInit, "runtime prices are required for %s", ins.Symbol)
-	}
-	if o.priceSafeExp(ins.ID, "", com.PriceExpireMS) > 0 {
-		return nil
-	}
-	return o.prices.RefreshLatestPriceAt(o.priceNow(), o.market(ins).DataExchange(), o.symbols, ins)
-}
-
-func (o *OrderMgr) legacyIntrabarEnabled() bool {
+func (o *SimBroker) legacyIntrabarEnabled() bool {
 	return o != nil && o.isBacktest() && o.runtimeCfg.legacyIntrabar
 }
 
@@ -877,173 +782,6 @@ func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
 	return firstErr
 }
 
-func (o *OrderMgr) allowOrderEnter(exs *orm.Instrument, tf string, enters []*strat.EnterReq) ([]*strat.EnterReq, map[string]int) {
-	return o.allowOrderEnterObserved(exs, tf, enters, nil)
-}
-
-func (o *OrderMgr) allowOrderEnterObserved(exs *orm.Instrument, tf string, enters []*strat.EnterReq, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
-	openOds, lock := o.openOrders()
-	lock.Lock()
-	openNum := len(openOds)
-	stratOdNum := make(map[string]int)
-	for _, od := range openOds {
-		stratOdNum[od.Strategy]++
-	}
-	lock.Unlock()
-	return o.allowOrderEnterWithCounts(exs, tf, enters, openNum, stratOdNum, nil, 0, reject)
-}
-
-func rejectEntries(reject func(*strat.EnterReq, string), entries []*strat.EnterReq, reason string) {
-	if reject != nil {
-		for _, req := range entries {
-			reject(req, reason)
-		}
-	}
-}
-
-// allowOrderEnterWithCounts shares the admission rules with the account-owned
-// bridge. That path supplies committed counts instead of a Runtime projection.
-func (o *OrderMgr) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
-	curMS := o.priceNow()
-	rawNum := len(enters)
-	if o.pairIsBanned(exs.ID, curMS) {
-		rejectEntries(reject, enters, "pair_banned")
-		return nil, map[string]int{"BanPair": rawNum}
-	}
-	if o.runMode() == core.RunModeOther {
-		rejectEntries(reject, enters, "no_order_mode")
-		// Does not involve order mode, prohibit opening orders
-		// 不涉及订单模式，禁止开单
-		return nil, map[string]int{"NoOrderMode": rawNum}
-	}
-	pairZapField := zap.String("pair", exs.Symbol)
-	stopUntil, _ := o.noEnterUntilFor(o.Account)
-	if curMS < stopUntil {
-		rejectEntries(reject, enters, "account_entry_disabled")
-		if o.isLive() {
-			o.Logger().Warn("any enter forbid", pairZapField)
-		}
-		o.addAccFailOpens(strat.FailOpenNoEntry, len(enters))
-		return nil, map[string]int{"AccNoEntry": rawNum}
-	}
-	if barStopMS == 0 {
-		barStopMS = barRoundMS(exs, tf, curMS)
-	}
-	if o.BarMS < barStopMS {
-		o.BarMS = barStopMS
-		o.simulOpen = 0
-		o.simulOpenSt = make(map[string]int)
-	}
-	maxOpenNum := o.maxOpenOrders()
-	orgNum := len(enters)
-	allowed := o.checkOrderNum(enters, openNum, maxOpenNum, "max_open_orders")
-	if reject != nil {
-		rejectEntries(reject, enters[len(allowed):], "max_open_orders")
-	}
-	enters = allowed
-	if maxSimulOpen := o.maxSimulOpen(); len(enters) > 0 && maxSimulOpen > 0 {
-		allowed = o.checkOrderNum(enters, o.simulOpen, maxSimulOpen, "max_simul_open")
-		if reject != nil {
-			rejectEntries(reject, enters[len(allowed):], "max_simul_open")
-		}
-		enters = allowed
-	}
-	if orgNum > len(enters) {
-		o.addAccFailOpens(strat.FailOpenNumLimit, orgNum-len(enters))
-	}
-	if len(enters) == 0 {
-		return nil, map[string]int{"OpenTooMuch": rawNum}
-	}
-	numCut := rawNum - len(enters)
-	tagMap := map[string]int{}
-	if numCut > 0 {
-		tagMap["OpenTooMuch"] = numCut
-	}
-	// Check whether the maximum number of orders opened by the strategy is exceeded
-	// 检查是否超出策略最大开单数量
-	skipNum := 0
-	res := make([]*strat.EnterReq, 0, len(enters))
-	for _, req := range enters {
-		num, _ := stratOdNum[req.StratName]
-		simulNum, _ := o.simulOpenSt[req.StratName]
-		// Runtime-owned strategy registries do not necessarily populate the
-		// legacy global PairStrats map. Missing metadata must not turn an
-		// otherwise valid request into a nil-pointer panic; common account and
-		// strategy-name limits above still apply.
-		var pol *config.RunPolicyConfig
-		var stgy *strat.TradeStrat
-		if o.walletDeps.Strategies != nil {
-			stgy = o.walletDeps.Strategies.Get(exs.ID, req.StratName)
-		}
-		if stgy != nil {
-			pol = stgy.Policy
-		}
-		if declared := policies[req.StratName]; declared != nil {
-			pol = declared
-		}
-		if pol != nil {
-			if pol.MaxOpen > 0 && num >= pol.MaxOpen {
-				if reject != nil {
-					reject(req, "strategy_max_open")
-				}
-				skipNum += 1
-				continue
-			}
-			if pol.MaxSimulOpen > 0 && simulNum >= pol.MaxSimulOpen {
-				if reject != nil {
-					reject(req, "strategy_max_simul_open")
-				}
-				skipNum += 1
-				continue
-			}
-		}
-		stratOdNum[req.StratName] = num + 1
-		o.simulOpenSt[req.StratName] = simulNum + 1
-		o.simulOpen += 1
-		res = append(res, req)
-	}
-	if skipNum > 0 {
-		o.addAccFailOpens(strat.FailOpenNumLimitPol, skipNum)
-	}
-	numCut = rawNum - len(enters)
-	if numCut > 0 {
-		tagMap["OpenTooMuch"] = numCut
-	}
-	return res, tagMap
-}
-
-func (o *OrderMgr) addAccFailOpens(tag string, num int) {
-	if num <= 0 {
-		return
-	}
-	if o != nil && o.walletDeps.Strategies != nil {
-		o.walletDeps.Strategies.AddAccFailOpens(o.Account, tag, num)
-	}
-}
-
-func (o *OrderMgr) checkOrderNum(enters []*strat.EnterReq, oldNum, maxNum int, tag string) []*strat.EnterReq {
-	return checkOrderNumWithLive(enters, oldNum, maxNum, tag, o.isLive())
-}
-
-func checkOrderNumWithLive(enters []*strat.EnterReq, oldNum, maxNum int, tag string, live bool) []*strat.EnterReq {
-	cutNum := oldNum + len(enters) - maxNum
-	if maxNum > 0 && cutNum > 0 {
-		if maxNum > oldNum {
-			enters = enters[:maxNum-oldNum]
-			if live {
-				log.Warn("cut enters by", zap.String("tag", tag),
-					zap.Int("left", len(enters)), zap.Int("cut", cutNum))
-			}
-		} else {
-			enters = nil
-			if live {
-				log.Warn("skip enters by", zap.String("tag", tag), zap.Int("cut", cutNum))
-			}
-		}
-	}
-	return enters
-}
-
 /*
 ProcessOrders
 Execute order entry and exit requests
@@ -1055,7 +793,7 @@ Live trading: monitor the exchange to return the order status to update the entr
 回测：调用方根据下一个bar执行入场/出场订单，更新状态
 实盘：监听交易所返回订单状态更新入场出场
 */
-func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if job == nil || !job.BeginOrderProcessing() {
 		return nil, nil, nil
 	}
@@ -1100,7 +838,7 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 		}
 		if len(enters) > 0 {
 			rawNum := len(enters)
-			logRejected := o.isLive()
+			logRejected := false
 			for _, req := range enters {
 				logRejected = logRejected || req.Log
 			}
@@ -1168,7 +906,7 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 	return entOrders, extOrders, nil
 }
 
-func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
+func (o *SimBroker) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 	taskId := o.taskID()
 	for _, odr := range orders {
 		exs, resolveErr := o.orderInstrument(odr)
@@ -1239,11 +977,11 @@ func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 	return nil
 }
 
-func (o *OrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
 	return o.enterOrder(exs, tf, req, true)
 }
 
-func (o *OrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, doCheck bool) (*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, doCheck bool) (*ormo.InOutOrder, *errs.Error) {
 	// what the instrument allows comes from its rule set: short selling, and whether leverage applies at all
 	// (a fully paid instrument has none)
 	adjustable := exs.Kind != orm.KindSpot // without a rule set: contracts have adjustable leverage
@@ -1290,12 +1028,6 @@ func (o *OrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterRe
 	odSide := banexg.OdSideBuy
 	if req.Short {
 		odSide = banexg.OdSideSell
-	}
-	if o.isLive() {
-		err := o.ensureLatestPrice(exs)
-		if err != nil {
-			return nil, err
-		}
 	}
 	price := o.priceSafeExp(exs.ID, odSide, com.PriceExpireMS)
 	if price < 0 {
@@ -1472,7 +1204,7 @@ func entryInitPriceWith(short bool, stop, limit, price float64, legacyIntrabar b
 	return price
 }
 
-func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	// Filter matching orders 筛选匹配的订单
 	var matches []*ormo.InOutOrder
 	openOds, lock := o.openOrders()
@@ -1532,11 +1264,6 @@ func (o *OrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InO
 		lock.Unlock()
 	}
 	if len(matches) == 0 {
-		if o.isLive() {
-			fields := req.GetZapFields(nil, zap.String("acc", o.Account), zap.String("pair", pairs),
-				zap.Int("all", len(openOds)))
-			o.Logger().Warn("no match orders to exit", fields...)
-		}
 		return nil, nil
 	}
 	var exitAmount float64
@@ -1684,7 +1411,7 @@ func compareExitOpenOrders(a, b *ormo.InOutOrder, preferFilled bool) int {
 	return 0
 }
 
-func (o *OrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	if od.ExitTag != "" || (od.Exit != nil && od.Exit.Amount > 0) {
 		// Exit一旦有值，表示全部退出
 		return nil, nil
@@ -1714,7 +1441,7 @@ func (o *OrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InO
 	return o.exitOrder(od, req)
 }
 
-func (o *OrderMgr) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	// It has been confirmed externally that it is not a limit price stop profit
 	// 外部已确认不是限价止盈
 	odType := core.OrderTypeEnums[req.OrderType]
@@ -1752,7 +1479,7 @@ func (o *OrderMgr) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InO
 	return o.postOrderExit(od)
 }
 
-func (o *OrderMgr) postOrderExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) postOrderExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *errs.Error) {
 	err := od.Save()
 	if err != nil {
 		return od, err
@@ -1769,7 +1496,7 @@ UpdateByDataSeries
 Use the price to update the profit of the order, etc. It may trigger a margin call
 使用价格更新订单的利润等。可能会触发爆仓
 */
-func (o *OrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+func (o *SimBroker) updateOrderProfits(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
 	if evt == nil {
 		return nil
 	}
@@ -1847,7 +1574,7 @@ func seriesOHLCVCompat(evt *orm.DataSeries) *orm.SeriesOHLCV {
 // The part of a filled order is a quantity the instrument can trade: it is rounded to the nearest quantity
 // step. A part that rounds to nothing returns nil (there is nothing to split off); when nothing would be
 // left, od itself is returned: the whole order is the part.
-func (o *OrderMgr) CutOrder(od *ormo.InOutOrder, enterRate, exitRate float64) *ormo.InOutOrder {
+func (o *SimBroker) CutOrder(od *ormo.InOutOrder, enterRate, exitRate float64) *ormo.InOutOrder {
 	amount := od.Enter.Amount * enterRate
 	if w := o.wallet; w != nil && w.ledger != nil && od.Enter.Filled > 0 {
 		if li := w.ledger.insts[int32(od.Sid)]; li != nil && li.step > 0 {
@@ -1869,14 +1596,11 @@ finishOrder
 It will be saved internally to the database during the actual trading.
 实盘时内部会保存到数据库。
 */
-func (o *OrderMgr) finishOrder(od *ormo.InOutOrder) *errs.Error {
+func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
 	od.UpdateProfits(0)
 	err := od.Save()
 	if o != nil {
 		account := o.walletDeps.DefaultAccount
-		if account == "" && o.runtimeCore != nil && !o.runtimeCore.EnvReal {
-			account = o.Account
-		}
 		if account == "" {
 			account = o.Account
 		}
@@ -1891,8 +1615,4 @@ func (o *OrderMgr) finishOrder(od *ormo.InOutOrder) *errs.Error {
 		}
 	}
 	return err
-}
-
-func (o *OrderMgr) CleanUp() *errs.Error {
-	return nil
 }

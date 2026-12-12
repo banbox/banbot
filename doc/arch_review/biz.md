@@ -63,10 +63,10 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 - 回测热路径里每次下单还要过实盘判断。
 - `OrderMgr` 的 `walletDeps RuntimeDeps` 是整份 deps 值拷贝，增加了隐式耦合。
 
-理想终态：
+理想终态（已实施，见 `doc/project/05_biz_orders_live.md`；撮合不与 `PaperAdapter` 统一，见 `match_decision.md`）：
 - 删除基类，把 `LocalOrderMgr` 改名为 `SimBroker`，职责只有一个：回测/模拟撮合 + 账本接线。构造时就确定回测模式，没有 `isLive/isEnvReal` 分支。
-- `IOrderMgr` 接口按能力拆小：`OrderSubmitter`（Enter/Exit/Edit）、`BarProcessor`（ProcessOrders/UpdateByDataSeries）、`Closer`（CleanUp/OnEnvEnd）。`RelayOrders`、`ExitAndFill` 这类只有回测用的方法放到 SimBroker 自有接口。
-- 工厂改为 `NewOrderManagers(deps, kind)`，按账户 `AccountKind` 创建，不再用 deps 里的指针判空做路由。
+- `IOrderMgr` 按能力拆为 `OrderSubmitter`、`BarProcessor`（含 `OnEnvEnd`）、`OrderCloser`（`ExitAndFill`/`CleanUp`）；`ExitAndFill` 被 Trader/roll 在三种管理器上调用，故留在公共接口，`RelayOrders` 进入回测专用的 `OrderRelayer`/`SimOrderMgr`。实施中发现：原基类还被 Hub/Shared/时序准入当作“入场准入门”使用（`allowOrderEnterWithCounts`、`accountLeverage`），这部分抽为 `entryGate`（`biz/entry_gate.go`），其实盘告警日志保留。
+- 工厂按账户种类拆为 `InitSimOrderMgr`、`InitHubOrderMgr`、`InitSharedOrderMgr`，实盘调用方用 `InitBridgeOrderMgr`（有 Hub 桥用 Hub，否则共享账户；两者皆无则 panic，不再静默回落到本地回测管理器）。
 - `exchangeFor` 取杠杆这类逻辑，改为在 `EnterReq` 入口前由 Account 层解析好杠杆再传入，SimBroker 内不碰交易所对象。
 
 收益：热路径少约 20 处条件判断和一层方法间接；代码约减 300 行；命名与职责一致。

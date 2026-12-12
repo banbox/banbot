@@ -27,7 +27,7 @@ func (*cleanupTestExchange) CalculateFee(string, string, string, float64, float6
 // setupLocalCleanupTest builds a local order manager for account "cleanup-test". A simulated account
 // (envReal false) is funded with 1,000,000 USDT on its account ledger; hand-built filled orders get their
 // instrument and ledger position from seedLedgerOrdersForTest.
-func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *LocalOrderMgr {
+func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *SimBroker {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -38,7 +38,7 @@ func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *LocalOrderMgr 
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15,
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
+	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
 	if !envReal {
 		mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
@@ -184,7 +184,7 @@ func TestCleanupMissingPriceDoesNotSkipFollowingOrder(t *testing.T) {
 }
 
 func TestNonBacktestCleanupStillRejectsStalePrice(t *testing.T) {
-	mgr := setupLocalCleanupTest(t, true, true)
+	mgr := setupLocalCleanupTest(t, true, false)
 	const symbol = "LIVE-CLEANUP/USDT:USDT"
 	mgr.clock.SetTimeMS(1_700_000_000_000)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)

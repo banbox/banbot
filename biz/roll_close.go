@@ -47,7 +47,7 @@ type rollCloses struct {
 }
 
 // rollBook is the back-test's state machine; nil outside a back-test (live uses the Hub and shared managers').
-func (o *LocalOrderMgr) rollBook() *rollBook {
+func (o *SimBroker) rollBook() *rollBook {
 	if !o.isBacktest() {
 		return nil
 	}
@@ -61,7 +61,7 @@ func (o *LocalOrderMgr) rollBook() *rollBook {
 }
 
 // BackdateRollEntry stamps a new leg placed at the roll bar as decided at the bar's open.
-func (o *LocalOrderMgr) BackdateRollEntry(od *ormo.InOutOrder, atMS int64) {
+func (o *SimBroker) BackdateRollEntry(od *ormo.InOutOrder, atMS int64) {
 	if od == nil || od.Enter == nil || !o.isBacktest() || od.Status != ormo.InOutStatusInit {
 		return
 	}
@@ -70,7 +70,7 @@ func (o *LocalOrderMgr) BackdateRollEntry(od *ormo.InOutOrder, atMS int64) {
 	od.Enter.CreateAt, od.Enter.UpdateAt, od.EnterAt = atMS, atMS, atMS
 }
 
-type localRoll struct{ o *LocalOrderMgr }
+type localRoll struct{ o *SimBroker }
 
 func (x *localRoll) begin(b *rollBook, job *strat.StratJob, ods []*ormo.InOutOrder, evt *orm.AdjEvent) {
 	o := x.o
@@ -138,7 +138,7 @@ func (x *localRoll) try(b *rollBook, leg *rollLeg, od *ormo.InOutOrder, _ *strat
 
 // rollDeferReason names why the old contract's raw bar could not take the close: the market guard's verdict
 // (the same codes as the live pre-check), "unfilled" when the guard allowed the fill.
-func (o *LocalOrderMgr) rollDeferReason(od *ormo.InOutOrder, raw *orm.DataSeries) string {
+func (o *SimBroker) rollDeferReason(od *ormo.InOutOrder, raw *orm.DataSeries) string {
 	_, li, err := o.ledgerInst(od)
 	if err != nil || li == nil {
 		return rollReasonUnfilled
@@ -167,7 +167,7 @@ func (x *localRoll) forceClose(_ *rollBook, _ *rollLeg, od *ormo.InOutOrder, _ i
 }
 
 // rollFallbackClose closes the old leg at the old contract's last known price, as a fact (T+N locks included).
-func (o *LocalOrderMgr) rollFallbackClose(od *ormo.InOutOrder, notify bool) {
+func (o *SimBroker) rollFallbackClose(od *ormo.InOutOrder, notify bool) {
 	was := o.forceClose
 	o.forceClose = true
 	defer func() { o.forceClose = was }()
@@ -181,7 +181,7 @@ func (o *LocalOrderMgr) rollFallbackClose(od *ormo.InOutOrder, notify bool) {
 }
 
 // oldContractBar reads the raw bar of the old contract that opens when the continuous bar does.
-func (o *LocalOrderMgr) oldContractBar(old *orm.Instrument, bar *orm.DataSeries) (*orm.DataSeries, *errs.Error) {
+func (o *SimBroker) oldContractBar(old *orm.Instrument, bar *orm.DataSeries) (*orm.DataSeries, *errs.Error) {
 	endMS := seriesEndMSForMatch(bar)
 	reader := o.rolls.reader
 	if reader == nil {
@@ -200,7 +200,7 @@ func (o *LocalOrderMgr) oldContractBar(old *orm.Instrument, bar *orm.DataSeries)
 }
 
 // storedRollBar reads the unadjusted stored bar of ins from the series storage, like the feeders do.
-func (o *LocalOrderMgr) storedRollBar(ins *orm.Instrument, tf string, startMS, endMS int64) (*orm.DataSeries, *errs.Error) {
+func (o *SimBroker) storedRollBar(ins *orm.Instrument, tf string, startMS, endMS int64) (*orm.DataSeries, *errs.Error) {
 	deps := o.walletDeps.DataDeps()
 	if deps.Storage == nil && (deps.Symbols == nil || deps.Symbols.Storage() == nil) {
 		return nil, nil

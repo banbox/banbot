@@ -164,7 +164,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	}
 
 	// the order manager of that account still resolves the venue rules of each instrument by its market
-	mgr := &OrderMgr{Account: "acc-b"}
+	mgr := &SimBroker{entryGate: entryGate{Account: "acc-b"}}
 	mgr.bindRuntimeDeps(deps)
 	insBBB, _ := symbols.Resolve("BBB/USDT")
 	insAAA, _ := symbols.Resolve("AAA/USDT")
@@ -284,7 +284,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	}
 
 	// bans: banning one market's instrument leaves the other tradable
-	mgr := &OrderMgr{Account: "acc-a", runtimeCore: coreState}
+	mgr := &SimBroker{entryGate: entryGate{Account: "acc-a", runtimeCore: coreState}, backtest: coreState.BackTestMode}
 	coreState.SetPairBanUntil(insA.ID, 20_000)
 	if !mgr.pairIsBanned(insA.ID, 10_000) || mgr.pairIsBanned(insB.ID, 10_000) {
 		t.Fatal("a pair ban must apply to its own instrument only")

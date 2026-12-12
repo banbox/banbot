@@ -604,7 +604,7 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 		marginRate = bridge.Risk.MarginRate
 	} else {
 		defaults := makeRuntimeOrderConfig(deps, deps.DefaultAccount)
-		gate := OrderMgr{runtimeCfg: defaults}
+		gate := entryGate{runtimeCfg: defaults}
 		if lvg := gate.accountLeverage(); lvg > 0 {
 			marginRate = dnum.NewFromInt(1).Div(dnum.NewFromFloat(lvg))
 		}

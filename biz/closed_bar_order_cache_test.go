@@ -56,7 +56,7 @@ func BenchmarkClosedBarOpenOrders(b *testing.B) {
 		for id := range int64(size) {
 			open[id+1] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id + 1, EnterAt: id * 7 % int64(size)}}
 		}
-		mgr := &LocalOrderMgr{}
+		mgr := &SimBroker{}
 		trader := &Trader{runtime: &RuntimeDeps{Core: &core.State{BackTestMode: true}}}
 		b.Run("sort/"+strconv.Itoa(size), func(b *testing.B) {
 			for b.Loop() {

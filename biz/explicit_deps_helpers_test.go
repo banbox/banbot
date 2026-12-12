@@ -145,10 +145,10 @@ func ledgerInsForTest(id int32, symbol, kind string) *orm.Instrument {
 }
 
 // ledgerRig is a back-test runtime with one simulated account ("default") whose money is an account ledger,
-// driven through the real LocalOrderMgr.
+// driven through the real SimBroker.
 type ledgerRig struct {
 	deps    RuntimeDeps
-	mgr     *LocalOrderMgr
+	mgr     *SimBroker
 	wallets *BanWallets
 }
 
@@ -223,8 +223,8 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
-	return &ledgerRig{deps: deps, mgr: deps.Trading.OrderManager("default").(*LocalOrderMgr), wallets: wallets}
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
+	return &ledgerRig{deps: deps, mgr: deps.Trading.OrderManager("default").(*SimBroker), wallets: wallets}
 }
 
 // at moves the clock and records price as the instrument's last bar price.
@@ -323,7 +323,7 @@ var insCache sync.Map
 // produced for them: an instrument with rule facts in the manager's catalog (created for a symbol the catalog
 // does not hold: a perpetual for "BASE/QUOTE:SETTLE", else spot), the order's Sid, a funded account, and the
 // filled entry booked in the account ledger so that the exit has a position to close.
-func seedLedgerOrdersForTest(t testing.TB, mgr *LocalOrderMgr, orders ...*ormo.InOutOrder) {
+func seedLedgerOrdersForTest(t testing.TB, mgr *SimBroker, orders ...*ormo.InOutOrder) {
 	t.Helper()
 	wallets := mgr.walletsForOrder()
 	ledger := wallets.Ledger()

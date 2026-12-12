@@ -83,7 +83,7 @@ func TestOrderFillRequiresAccountLedger(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	state.BackTestMode = true
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "default", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: map[string]int{}}
+	mgr := &SimBroker{entryGate: entryGate{Account: "default"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: map[string]int{}}
 	mgr.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{}), Markets: exg.MarketsOf(orderExchange)})
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Sid: 1, Symbol: "FEE/USDT", Timeframe: "1m"},

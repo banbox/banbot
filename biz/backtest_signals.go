@@ -156,7 +156,7 @@ func (s *BacktestSignalLog) Close(publish bool) error {
 
 // SetBacktestSignalLog binds collection before replay and detaches it after
 // the run. Historical order processing is serial within a backtest runtime.
-func (o *LocalOrderMgr) SetBacktestSignalLog(log *BacktestSignalLog) {
+func (o *SimBroker) SetBacktestSignalLog(log *BacktestSignalLog) {
 	if o.isBacktest() {
 		o.signalLog = log
 	}

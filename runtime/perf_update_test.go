@@ -293,7 +293,7 @@ func sharedPerfFixture(t *testing.T, enable bool) (*sharedTriggerFixture, *close
 	rec := &closeRecorder{}
 	f := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	rec.rt = f.rt
-	biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), rec.callback, false)
+	biz.InitBridgeOrderMgr(f.rt.BizDeps(), rec.callback)
 	f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
 	if enable {
 		enablePerf(t, f.rt, perfTestConfig(true))

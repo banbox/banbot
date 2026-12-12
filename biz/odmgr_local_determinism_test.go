@@ -113,7 +113,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 		for _, id := range permutation {
 			orders = append(orders, &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id}})
 		}
-		(&LocalOrderMgr{OrderMgr: OrderMgr{runtimeCore: processDepsForTest(t).Core}}).sortMapOrdersForBacktest(orders)
+		(&SimBroker{entryGate: entryGate{runtimeCore: processDepsForTest(t).Core}, backtest: processDepsForTest(t).Core.BackTestMode}).sortMapOrdersForBacktest(orders)
 		if got := orderIDs(orders); !slices.Equal(got, []int64{1, 2, 3}) {
 			t.Fatalf("permutation %v map rescan order = %v, want [1 2 3]", permutation, got)
 		}
@@ -292,7 +292,7 @@ func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(i
 
 // deterministicSeedPositions funds the manager's simulated account and books the filled entry of every order
 // into its ledger, so that the exits have positions to close.
-func deterministicSeedPositions(t testing.TB, mgr *LocalOrderMgr, orders ...*ormo.InOutOrder) {
+func deterministicSeedPositions(t testing.TB, mgr *SimBroker, orders ...*ormo.InOutOrder) {
 	t.Helper()
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 100_000})
 	seedLedgerOrdersForTest(t, mgr, orders...)
@@ -300,7 +300,7 @@ func deterministicSeedPositions(t testing.TB, mgr *LocalOrderMgr, orders ...*orm
 
 // deterministicLocalMgr binds a local manager to the given runtime pieces and
 // to a snapshot of the run mode and configuration the test set so far.
-func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *com.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *LocalOrderMgr {
+func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *com.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
 	deps.Markets, deps.Clock, deps.Orders = marketsTyped(exchange, banexg.MarketLinear), clock, orders
@@ -313,7 +313,7 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *co
 	if err := deps.Symbols.CacheChecked(deterministicInstrument()); err != nil {
 		t.Fatal(err)
 	}
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: config.DefAcc}}
+	mgr := &SimBroker{entryGate: entryGate{Account: config.DefAcc}}
 	mgr.bindRuntimeDeps(*deps)
 	return mgr
 }

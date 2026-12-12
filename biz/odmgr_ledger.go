@@ -24,7 +24,7 @@ import (
 
 // ledger returns the account ledger of the simulated account, nil when the account has none (a real account,
 // or no base currency).
-func (o *OrderMgr) ledger() *AccountLedger {
+func (o *SimBroker) ledger() *AccountLedger {
 	w := o.walletsForOrder()
 	if w == nil {
 		return nil
@@ -41,7 +41,7 @@ func (o *OrderMgr) ledger() *AccountLedger {
 }
 
 // ledgerInst registers the order's instrument in the ledger.
-func (o *OrderMgr) ledgerInst(od *ormo.InOutOrder) (*AccountLedger, *ledgerInst, *errs.Error) {
+func (o *SimBroker) ledgerInst(od *ormo.InOutOrder) (*AccountLedger, *ledgerInst, *errs.Error) {
 	l := o.ledger()
 	if l == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "simulated account %s has no ledger: set base_currency and wallet_amounts", o.Account)
@@ -61,7 +61,7 @@ func (o *OrderMgr) ledgerInst(od *ormo.InOutOrder) (*AccountLedger, *ledgerInst,
 // yet. The instrument is registered while a bar is matched, when the clock already reads the bar's end but
 // fills are dated inside the bar: the settlements after the ledger's settlement time (the bar's start) are
 // still ahead of such a fill. The ones before the fill find no position (settleFunding).
-func (o *OrderMgr) loadFunding(l *AccountLedger, li *ledgerInst) {
+func (o *SimBroker) loadFunding(l *AccountLedger, li *ledgerInst) {
 	if !li.rules.Settlement().Funding || !o.isBacktest() {
 		return
 	}
@@ -83,7 +83,7 @@ func (o *OrderMgr) loadFunding(l *AccountLedger, li *ledgerInst) {
 // settleFunding applies the funding settlements of the instrument due up to a fill dated fillMS before the
 // fill is booked, so that funding follows the time the position was really held: a settlement between the
 // start of the bar and the fill belongs to the position before the fill.
-func (o *OrderMgr) settleFunding(l *AccountLedger, li *ledgerInst, fillMS int64) *errs.Error {
+func (o *SimBroker) settleFunding(l *AccountLedger, li *ledgerInst, fillMS int64) *errs.Error {
 	if !o.isBacktest() {
 		return nil
 	}
@@ -104,14 +104,14 @@ func rejectionOf(err error) *execution.OrderRejection {
 
 // surfaceReject records a ledger rejection on the order (Info[OdInfoReject] holds the typed code) and logs
 // it: the first rejection of each code per symbol as a warning, the rest at debug level.
-func (o *OrderMgr) surfaceReject(od *ormo.InOutOrder, code string, enter bool) {
+func (o *SimBroker) surfaceReject(od *ormo.InOutOrder, code string, enter bool) {
 	od.SetInfo(ormo.OdInfoReject, code)
 	o.noteReject(od, code, enter)
 }
 
 // noteReject counts a refused request on od and tells the strategy and the log, without marking the order:
 // the order itself goes on (a partial exit too small to trade leaves it open and whole).
-func (o *OrderMgr) noteReject(od *ormo.InOutOrder, code string, enter bool) {
+func (o *SimBroker) noteReject(od *ormo.InOutOrder, code string, enter bool) {
 	o.reportRejection(od, code, enter)
 	if o.rejects == nil {
 		o.rejects = make(map[rejectKey]int)
@@ -127,7 +127,7 @@ func (o *OrderMgr) noteReject(od *ormo.InOutOrder, code string, enter bool) {
 }
 
 // RejectCounts returns how many orders the ledger rejected, by "symbol code".
-func (o *OrderMgr) RejectCounts() map[string]int {
+func (o *SimBroker) RejectCounts() map[string]int {
 	res := make(map[string]int, len(o.rejects))
 	for k, v := range o.rejects {
 		res[o.sidName(k.Sid)+" "+k.Code] += v
@@ -153,7 +153,7 @@ func normOrderType(sub *ormo.ExOrder) {
 	}
 }
 
-func (o *OrderMgr) minOpenRate() float64 {
+func (o *SimBroker) minOpenRate() float64 {
 	if cfg := o.walletDeps.ConfigView(); cfg != nil && cfg.MinOpenRate != 0 {
 		return cfg.MinOpenRate
 	}
@@ -174,7 +174,7 @@ func feeInSettle(l *AccountLedger, li *ledgerInst, fill ledgerFill) float64 {
 
 // bookEntry sizes, checks and books the entry of od at the raw price. It returns a typed rejection when the
 // ledger refuses the order (the order is then untouched).
-func (o *OrderMgr) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
 	l, li, err := o.ledgerInst(od)
 	if err != nil {
 		return nil, err
@@ -244,13 +244,13 @@ func (o *OrderMgr) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, s
 
 // bookExit books the exit of the order's filled quantity at the raw price and fills the exit leg from the
 // ledger's result. A typed rejection (not sellable under T+N, suspended) leaves the order untouched.
-func (o *OrderMgr) bookExit(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookExit(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
 	return o.bookExitWith(od, price, fillMS, status, o.forceClose)
 }
 
 // bookExitWith is bookExit; force books the close as a fact when the rules would refuse it now (the final
 // close of a run sells positions still locked by T+N).
-func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64, status string, force bool) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64, status string, force bool) (*execution.OrderRejection, *errs.Error) {
 	l, li, err := o.ledgerInst(od)
 	if err != nil {
 		return nil, err
@@ -328,7 +328,7 @@ func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64
 // settleApproxFunding charges the constant-rate funding approximation (bt_funding_apr) of an order on a
 // perpetual without funding data: notional at entry x apr x holding years, paid by longs and received by
 // shorts under a positive rate. It is booked to the ledger as a funding settlement and attributed to the order.
-func (o *OrderMgr) settleApproxFunding(l *AccountLedger, li *ledgerInst, od *ormo.InOutOrder, exitMS int64) {
+func (o *SimBroker) settleApproxFunding(l *AccountLedger, li *ledgerInst, od *ormo.InOutOrder, exitMS int64) {
 	apr := o.runtimeCfg.fundingApr
 	if apr == 0 || !o.isBacktest() || !li.rules.Settlement().Funding {
 		return
@@ -360,8 +360,8 @@ func (o *OrderMgr) settleApproxFunding(l *AccountLedger, li *ledgerInst, od *orm
 
 // exitRejection tells whether the ledger would refuse closing the order now (the quantity bought today on
 // a T+1 market, a suspended instrument). nil when it can be closed or was never filled.
-func (o *OrderMgr) exitRejection(od *ormo.InOutOrder, status string) *execution.OrderRejection {
-	if od == nil || od.Enter == nil || !(od.Enter.Filled > 0) || o.isEnvReal() {
+func (o *SimBroker) exitRejection(od *ormo.InOutOrder, status string) *execution.OrderRejection {
+	if od == nil || od.Enter == nil || !(od.Enter.Filled > 0) {
 		return nil
 	}
 	l := o.ledger()
@@ -422,7 +422,7 @@ func (li *ledgerInst) rawPrice(price float64) float64 {
 
 // observeBar feeds the bar to the ledger before it is matched: settlement events due at its start are applied
 // (day rolls, daily marks, funding, corporate actions), and the instrument's adjustment factor is noted.
-func (o *LocalOrderMgr) advanceLedger(evt *orm.DataSeries) *errs.Error {
+func (o *SimBroker) advanceLedger(evt *orm.DataSeries) *errs.Error {
 	w := o.wallet
 	if w == nil || w.ledger == nil {
 		return nil
@@ -443,7 +443,7 @@ func (o *LocalOrderMgr) advanceLedger(evt *orm.DataSeries) *errs.Error {
 }
 
 // observeClose hands the finished bar's raw close (and settlement price) to the ledger as the instrument's mark.
-func (o *LocalOrderMgr) observeClose(evt *orm.DataSeries) {
+func (o *SimBroker) observeClose(evt *orm.DataSeries) {
 	w := o.wallet
 	if w == nil || w.ledger == nil {
 		return
@@ -470,7 +470,7 @@ func (o *LocalOrderMgr) observeClose(evt *orm.DataSeries) {
 }
 
 // openOrdersOf lists the account's open orders of an instrument that hold a position, in a stable order.
-func (o *OrderMgr) openOrdersOf(sid int32) []*ormo.InOutOrder {
+func (o *SimBroker) openOrdersOf(sid int32) []*ormo.InOutOrder {
 	openOds, lock := o.openOrders()
 	lock.Lock()
 	var res []*ormo.InOutOrder
@@ -488,7 +488,7 @@ func (o *OrderMgr) openOrdersOf(sid int32) []*ormo.InOutOrder {
 // dividends and coupons are attributed to the open orders of the instrument by quantity, a split restates
 // their quantities and entry prices; an expiry, delisting, exercise, expiry close or bond redemption ends the
 // position in the ledger and closes them at the price it settled at (see settleExit).
-func (o *OrderMgr) onLedgerEvent(ev execution.BookEvent, res execution.EventResult) {
+func (o *SimBroker) onLedgerEvent(ev execution.BookEvent, res execution.EventResult) {
 	l := o.wallet.ledger
 	li := l.byID[ev.Instrument]
 	if li == nil {
@@ -609,7 +609,7 @@ func settleExit(li *ledgerInst, ev execution.BookEvent) (tag string, price float
 	return core.ExitTagExpiry, price, true
 }
 
-func (o *OrderMgr) attribute(od *ormo.InOutOrder, li *ledgerInst, funding, income float64) {
+func (o *SimBroker) attribute(od *ormo.InOutOrder, li *ledgerInst, funding, income float64) {
 	if funding == 0 && income == 0 {
 		return
 	}
@@ -626,7 +626,7 @@ func (o *OrderMgr) attribute(od *ormo.InOutOrder, li *ledgerInst, funding, incom
 // checkLiquidation applies the rule-driven liquidation test to the account: equity below the maintenance
 // margin of its margined positions. An account that cannot be valued is not liquidated (the ledger warns
 // once about what is missing).
-func (o *LocalOrderMgr) checkLiquidation() *errs.Error {
+func (o *SimBroker) checkLiquidation() *errs.Error {
 	w := o.wallet
 	if w == nil || w.ledger == nil {
 		return nil
@@ -645,7 +645,7 @@ func (o *LocalOrderMgr) checkLiquidation() *errs.Error {
 // liquidateIsolated closes, at the last price, every isolated position whose own margin no longer covers its
 // maintenance requirement (exit tag liquidation). The account goes on: the loss of such a position was limited to
 // its margin when it closed (AccountLedger.CapLoss).
-func (o *LocalOrderMgr) liquidateIsolated(l *AccountLedger) *errs.Error {
+func (o *SimBroker) liquidateIsolated(l *AccountLedger) *errs.Error {
 	due := l.IsolatedDue()
 	if len(due) == 0 {
 		return nil

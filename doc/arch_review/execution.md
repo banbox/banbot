@@ -104,14 +104,15 @@ execution/sim     (Paper、CrossVenue、OHLCProfile、backtest_rules、market_gu
 - 文档自述 `backtest_rules.go` 的“订单与钱包状态由调用方（当前为 `biz.LocalOrderMgr`）持有，实盘不使用”。
 - `execution` 里同时存在 `PaperAdapter`（实现 ExecutionAdapter）和 biz 内的 `LocalOrderMgr` 两套回测撮合路径，另外还有 `OHLCProfile` 被 biz 直接使用（6 处）。
 
-**问题**：回测撮合有至少三处（Paper、OHLCProfile、biz.LocalOrderMgr）的重叠语义；`backtest_rules.go` 是无状态浮点函数，与 dnum 精确十进制账本是两套数值体系。
+**问题（按 `match_decision.md` 修正）**：只有两条真正的撮合路径且输入模型不同——回测是 bar 路径模型（`OHLCProfile`，float64，无持久化），dry_run 是实时盘口（`PaperAdapter`，dnum，先落库）。`PaperAdapter` 不使用 `OHLCProfile`，三处重叠的说法不成立；真正的问题是回测专用代码（`ohlc_profile.go`、`backtest_rules.go`、`MatchPendingGuarded`）放在实盘包里，使 `execution` 依赖 `orm`。
 
-**目标架构**
-- `execution/sim`：`PaperAdapter` 为唯一撮合实现，`OHLCProfile` 作为其 bar 驱动模式；`biz.LocalOrderMgr` 迁移为 sim 的使用方。
-- 浮点规则函数放在 sim 内，注明仅用于回测近似，不得进入 ledger。
+**目标架构（已实施）**
+- 不把回测并入 `PaperAdapter`（估算内存版 +27%、落盘版约 16 倍，且缺口、OCO、会话时钟等语义无法表达），也不抽共享撮合内核（会计内核 `Book` 与 `GuardFill`/`MarketState` 已共享）。
+- `execution/sim`：`OHLCProfile`、回测记账规则与 `MatchPendingGuarded` 迁入，`sim` 导入 `execution`，反向不成立；`internal/archtest` 断言 `execution` 的依赖不含 `orm`/`execution/sim`。
+- 浮点规则函数留在 sim 内，仅用于回测近似，不得进入 ledger。
 
-**收益**：单一撮合语义，实盘包瘦身 ≈10%。
-**性能影响**：无或略正。**工作量** M。**优先级** P1。
+**收益**：实盘包去掉 `orm` 依赖与约 1k 行回测专用代码。
+**性能影响**：无（跨包调用同一批导出值方法，基准 A/B 对比）。**工作量** M。**优先级** P1。
 
 ---
 

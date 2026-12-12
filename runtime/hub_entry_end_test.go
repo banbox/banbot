@@ -19,7 +19,7 @@ import (
 )
 
 // An accepted entry that dies unfilled, or an entry the Hub manager drops, ends in
-// one OdChgExitFill with a Delete order and a LocalOrderMgr exit tag, so a
+// one OdChgExitFill with a Delete order and a SimBroker exit tag, so a
 // strategy that waits for it (pending flag) is told what the backtest tells it.
 
 type endEvent struct {
@@ -327,7 +327,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 	}
 }
 
-// LocalOrderMgr refuses max_open_orders silently: no order, no callback.
+// SimBroker refuses max_open_orders silently: no order, no callback.
 func TestHubEntryRefusedByAdmissionStaysSilent(t *testing.T) {
 	r := newHubAdmissionRig(t, &config.Config{MaxOpenOrders: 2})
 	ends := hubRecordEnds(r.f)

@@ -83,7 +83,7 @@ func TestSharedGlobalExitBudgetRefreshesFinalCancelFillAndSurvivesRestart(t *tes
 	if err := rt.SharedExecution().Reconcile("global-budget-restart", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgrWithState(rt.Trading, "default")
 	before := len(adapter.trace)
 	// A repeated cancellation of already-consumed pending quantity cannot

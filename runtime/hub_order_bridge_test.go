@@ -79,7 +79,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if f.rt.SharedExecution() != nil || f.rt.accountOwner != nil || f.rt.BizDeps().SharedOrderBridge != nil {
 		t.Fatal("remote robot acquired local execution state")
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	if got := biz.GetOdMgrWithState(f.rt.Trading, "default"); got != f.manager {
 		t.Fatalf("job loader replaced remote facade with %T", got)
 	}

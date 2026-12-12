@@ -318,7 +318,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 
 	tfScores := map[int32]map[string]float64{exs.ID: {"1h": 1.0}}
 	warms, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, tfScores, deps.Orders)
@@ -476,7 +476,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	//   grid_re_buy_98 -> 101.0: +3.0
 	//   grid_sell_102 -> 102.0 (CleanUp at 102.0): 0.0
 	// Total net profit = +10.0 USDT -> wallet balance = 10,010.0 USDT.
-	mgr := deps.Trading.OrderManager("default").(*LocalOrderMgr)
+	mgr := deps.Trading.OrderManager("default").(*SimBroker)
 	if cleanErr := mgr.CleanUp(); cleanErr != nil {
 		t.Fatalf("CleanUp: %v", cleanErr)
 	}
@@ -574,7 +574,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 		InitFakeWalletsWithRuntimeDeps(deps)
-		InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 		if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
 			t.Fatal(err)
 		}
@@ -655,9 +655,9 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 		wallets := InitFakeWalletsWithRuntimeDeps(deps)
-		InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 		deps.Market.Prices.SetBarPriceAt(baseMS, exs, 100.0)
-		mgr := deps.Trading.OrderManager("default").(*LocalOrderMgr)
+		mgr := deps.Trading.OrderManager("default").(*SimBroker)
 
 		// Open equal-notional 1000 USDT (10 contracts @ 100) Long + Short at baseMS (makeLocalAfterEnter bumps +1ms; pin EnterAt=baseMS for exact 10d comparison).
 		var enterErr *errs.Error

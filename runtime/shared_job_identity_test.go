@@ -98,7 +98,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 		t.Fatal(err)
 	}
 	before := len(callbacks)
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager = biz.GetOdMgrWithState(rt.Trading, "default").(*biz.SharedOrderMgr)
 	fast, slow = jobs()
 	if err := manager.BindJobs([]*strat.StratJob{fast, slow}); err != nil {

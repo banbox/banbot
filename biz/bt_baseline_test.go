@@ -380,14 +380,14 @@ type blResult struct {
 
 // blRun executes the workload. dump=false skips building the text result so the
 // benchmark measures the engine only.
-func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)) blResult {
+func blRun(tb testing.TB, bars []blBar, dump bool, setup ...func(*SimBroker)) blResult {
 	tb.Helper()
 	return blRunWith(tb, blCur, blSymbols, bars, dump, setup...)
 }
 
 // blRunWith is blRun with the workload passed explicitly instead of read from the package variables, so several
 // runs can execute in one process at the same time.
-func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar, dump bool, setup ...func(*LocalOrderMgr)) blResult {
+func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar, dump bool, setup ...func(*SimBroker)) blResult {
 	tb.Helper()
 	blMarketType := blCur.marketType
 	blQuote := func() string { return blQuoteOf(blSymbols) }
@@ -482,9 +482,9 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	for _, configure := range setup {
-		configure(deps.Trading.OrderManager("default").(*LocalOrderMgr))
+		configure(deps.Trading.OrderManager("default").(*SimBroker))
 	}
 
 	tfScores := make(map[int32]map[string]float64, len(exsList))
@@ -547,7 +547,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	if !dump {
 		return blResult{}
 	}
-	if mgr, ok := deps.Trading.OrderManager("default").(*LocalOrderMgr); ok {
+	if mgr, ok := deps.Trading.OrderManager("default").(*SimBroker); ok {
 		if rejects := mgr.RejectCounts(); len(rejects) > 0 {
 			tb.Logf("%s: orders rejected by the ledger: %v", blCur.name, rejects)
 		}
@@ -720,7 +720,7 @@ func blCompareGolden(t *testing.T, name, got string) {
 // blFeedFunding hands a settled funding_rate point to the account's order manager, as the trader does for a
 // subscribed funding series.
 func blFeedFunding(deps RuntimeDeps, symbol string, evt *orm.DataSeries) {
-	if mgr, ok := deps.Trading.OrderManager("default").(*LocalOrderMgr); ok {
+	if mgr, ok := deps.Trading.OrderManager("default").(*SimBroker); ok {
 		if ins, _ := deps.Symbols.Resolve(symbol); ins != nil {
 			mgr.RecordFundingSeries(ins.ID, evt)
 		}

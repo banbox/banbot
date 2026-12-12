@@ -12,9 +12,7 @@ import (
 
 func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	deps := RuntimeDeps{Trading: NewTradingState(), Strategies: &strat.State{}}
-	manager := &LocalOrderMgr{OrderMgr: OrderMgr{
-		runtimeCore: &core.State{BackTestMode: true},
-	}}
+	manager := &SimBroker{entryGate: entryGate{runtimeCore: &core.State{BackTestMode: true}}, backtest: true}
 	deps.Trading.SetOrderManager("test", manager)
 	var observed []int
 	manager.afterEnter = func(*ormo.InOutOrder) *errs.Error {
