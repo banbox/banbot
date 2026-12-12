@@ -37,8 +37,10 @@ type AccountLedger struct {
 	insts   map[int32]*ledgerInst
 	byID    map[string]*ledgerInst
 	order   []*ledgerInst // registration order
-	emitter *execution.SettleEmitter
-	fx      *ledgerFX
+	// fallback lists the instruments whose mark is the runtime's last bar price (ledgerInst.fallback).
+	fallback []*ledgerInst
+	emitter  *execution.SettleEmitter
+	fx       *ledgerFX
 	// withdrawn is cash taken out of trading (WithdrawLegal): no longer in the Book, still the owner's.
 	withdrawn map[string]dnum.Dec
 	deposits  int
@@ -95,7 +97,10 @@ type ledgerInst struct {
 	// position is computed with it (0 = the rule's default).
 	leverage float64
 	closeRef *float64 // the emitter's last observed close of the instrument (SettleEmitter.CloseRef)
-	markF    float64  // last mark handed to the book
+	// fallback is set while the instrument has no observed close: its mark is the runtime's last bar price, which
+	// moves (or appears) without the ledger being told, so Value reports it to the book (l.fallback).
+	fallback bool
+	markF    float64 // last mark handed to the book
 	markD    dnum.Dec
 	// factor is the adjustment factor of the instrument's last fed bar (fed price = raw price x factor).
 	factor float64
@@ -135,6 +140,7 @@ func newAccountLedger(account, base string) (*AccountLedger, error) {
 	if err != nil {
 		return nil, err
 	}
+	book.TrackMarks()
 	l := &AccountLedger{account: account, base: base, book: book,
 		insts: map[int32]*ledgerInst{}, byID: map[string]*ledgerInst{}, withdrawn: map[string]dnum.Dec{},
 		warned: map[string]bool{}, fx: &ledgerFX{}}
@@ -225,6 +231,7 @@ func (l *AccountLedger) Reset() error {
 	if err != nil {
 		return err
 	}
+	book.TrackMarks()
 	for _, li := range l.order {
 		if err := book.Register(li.inst); err != nil {
 			return err
@@ -397,11 +404,31 @@ func (l *AccountLedger) markOf(li *ledgerInst) float64 {
 		return p
 	}
 	if l.prices != nil {
+		// the price the runtime holds moves (or appears) without the ledger being told
+		if !li.fallback {
+			li.fallback = true
+			l.fallback = append(l.fallback, li)
+		}
 		if p := l.prices.GetLastBarPriceAt(li.ins.ID); p > 0 {
 			return p
 		}
 	}
 	return 0
+}
+
+// moveFallbackMarks tells the book that the marks taken from the runtime's last bar price may have moved, and
+// drops the instruments that have an observed close since.
+func (l *AccountLedger) moveFallbackMarks() {
+	kept := l.fallback[:0]
+	for _, li := range l.fallback {
+		if !li.fallback {
+			continue
+		}
+		l.book.MarkMoved(li.id)
+		kept = append(kept, li)
+	}
+	clear(l.fallback[len(kept):])
+	l.fallback = kept
 }
 
 // Value prices the account in its base currency. The result is cached until the ledger or the marks change.
@@ -411,6 +438,9 @@ func (l *AccountLedger) Value() (execution.AccountValue, error) {
 		return l.value, l.valErr
 	}
 	l.fx.priced = false
+	if len(l.fallback) > 0 {
+		l.moveFallbackMarks()
+	}
 	v, err := l.book.Value(l, l.fx)
 	l.valPriced = l.fx.priced
 	l.value, l.valErr, l.valVer = v, err, l.ver
@@ -1011,6 +1041,10 @@ func (l *AccountLedger) ObserveBar(li *ledgerInst, endMS int64, close, settle fl
 	if settle > 0 {
 		l.emitter.ObserveSettle(li.id, endMS, settle)
 	}
+	if close > 0 {
+		li.fallback = false
+	}
+	l.book.MarkMoved(li.id)
 	// A mark only changes the account value of a held instrument (or an FX source, see ObserveFXSource): a
 	// flat instrument keeps the cached value.
 	if l.valPriced || l.freePriced || l.book.Holds(li.id) {
@@ -1343,6 +1377,8 @@ func (w *BanWallets) ObserveMark(sid int32, atMS int64, price float64) {
 	}
 	if li := w.ledger.insts[sid]; li != nil && price > 0 {
 		w.ledger.emitter.ObservePrice(li.id, atMS, price)
+		li.fallback = false
+		w.ledger.book.MarkMoved(li.id)
 	}
 	w.ledger.ver++
 }

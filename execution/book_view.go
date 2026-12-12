@@ -95,8 +95,18 @@ func (v AccountValue) LiquidationDue() (bool, error) {
 	return v.MaintMargin.IsPositive() && v.Equity.LessThan(v.MaintMargin), nil
 }
 
-// Value prices the whole account in the base currency.
+// Value prices the whole account in the base currency. A Book that TrackMarks values it incrementally (see
+// book_valagg.go); any other Book prices every position, as ValueFull does.
 func (b *Book) Value(marks Marks, fx FXRates) (AccountValue, error) {
+	if b.track {
+		return b.valueTracked(marks, fx)
+	}
+	return b.ValueFull(marks, fx)
+}
+
+// ValueFull prices the whole account in the base currency from scratch: every held position is valued at its
+// mark. It is the reference the incremental Value is checked against.
+func (b *Book) ValueFull(marks Marks, fx FXRates) (AccountValue, error) {
 	v := AccountValue{Base: b.base, Available: true}
 	if err := b.loadAll(); err != nil {
 		return v, err

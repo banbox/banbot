@@ -860,11 +860,28 @@ type intradayBarSpan struct {
 	stopMS  int64
 }
 
+// intradaySpanRun is n consecutive bars (barNum, barNum+1, ...) of equal length width that start stride apart:
+// the bars of a feed without gaps are one run, a session market has one run per session. Recording a bar then
+// costs a comparison instead of an append, and the history of a job is a handful of runs.
+type intradaySpanRun struct {
+	barNum  int
+	startMS int64
+	width   int64
+	stride  int64 // set by the run's second bar
+	n       int
+}
+
+func (r *intradaySpanRun) span(i int) intradayBarSpan {
+	start := r.startMS + int64(i)*r.stride
+	return intradayBarSpan{barNum: r.barNum + i, startMS: start, stopMS: start + r.width}
+}
+
 type intradayJobState struct {
 	mu            sync.Mutex
 	lastBarNum    int
 	lastStopMS    int64
-	barSpans      []intradayBarSpan
+	spanRuns      []intradaySpanRun // the history the trackers are rebuilt from (at most maxIntradayBarSpanHist bars)
+	spanCount     int
 	openingRanges map[orbTrackerKey]*OpeningRangeTracker
 	sessionRanges map[sessionTrackerKey]*SessionRangeTracker
 	prevPeriods   map[int]*PrevPeriodTracker
@@ -889,15 +906,14 @@ func (s *StratJob) intradayState() *intradayJobState {
 func (st *intradayJobState) resetLocked() {
 	st.lastBarNum = 0
 	st.lastStopMS = 0
-	st.barSpans = st.barSpans[:0]
+	st.spanRuns, st.spanCount = st.spanRuns[:0], 0
 	clear(st.openingRanges)
 	clear(st.sessionRanges)
 	clear(st.prevPeriods)
 }
 
 func (st *intradayJobState) syncEnvBarLocked(env *ta.BarEnv) bool {
-	o, h, l, c, v, ok := readEnvCurrentOHLCV(env)
-	if !ok {
+	if !validEnvBar(env) {
 		return false
 	}
 	if st.lastStopMS > 0 && (env.TimeStop < st.lastStopMS || env.BarNum < st.lastBarNum) {
@@ -908,16 +924,11 @@ func (st *intradayJobState) syncEnvBarLocked(env *ta.BarEnv) bool {
 	}
 	st.lastBarNum = env.BarNum
 	st.lastStopMS = env.TimeStop
-	st.barSpans = append(st.barSpans, intradayBarSpan{
-		barNum:  env.BarNum,
-		startMS: env.TimeStart,
-		stopMS:  env.TimeStop,
-	})
-	if len(st.barSpans) > maxIntradayBarSpanHist {
-		excess := len(st.barSpans) - trimIntradayBarSpansTo
-		copy(st.barSpans, st.barSpans[excess:])
-		st.barSpans = st.barSpans[:trimIntradayBarSpansTo]
+	st.addSpanLocked(intradayBarSpan{barNum: env.BarNum, startMS: env.TimeStart, stopMS: env.TimeStop})
+	if len(st.openingRanges) == 0 && len(st.sessionRanges) == 0 && len(st.prevPeriods) == 0 {
+		return true // no tracker to feed: the bar's values are read when a tracker is created (replaySpansLocked)
 	}
+	o, h, l, c, v, _ := readEnvCurrentOHLCV(env)
 	for _, tr := range st.openingRanges {
 		tr.UpdateBar(env.TimeStart, env.TimeStop, env.TFMSecs, o, h, l, c, v)
 	}
@@ -930,28 +941,84 @@ func (st *intradayJobState) syncEnvBarLocked(env *ta.BarEnv) bool {
 	return true
 }
 
+// addSpanLocked records a bar of the job's history, keeping the last maxIntradayBarSpanHist bars: when the history
+// is longer it is cut to the newest trimIntradayBarSpansTo.
+func (st *intradayJobState) addSpanLocked(sp intradayBarSpan) {
+	width := sp.stopMS - sp.startMS
+	if n := len(st.spanRuns); n > 0 {
+		r := &st.spanRuns[n-1]
+		if r.barNum+r.n == sp.barNum && r.width == width {
+			if r.n == 1 && sp.startMS > r.startMS {
+				r.stride = sp.startMS - r.startMS
+				r.n++
+				st.spanCount++
+				st.trimSpansLocked()
+				return
+			}
+			if r.n > 1 && sp.startMS == r.startMS+int64(r.n)*r.stride {
+				r.n++
+				st.spanCount++
+				st.trimSpansLocked()
+				return
+			}
+		}
+	}
+	st.spanRuns = append(st.spanRuns, intradaySpanRun{barNum: sp.barNum, startMS: sp.startMS, width: width, n: 1})
+	st.spanCount++
+	st.trimSpansLocked()
+}
+
+func (st *intradayJobState) trimSpansLocked() {
+	if st.spanCount <= maxIntradayBarSpanHist {
+		return
+	}
+	excess := st.spanCount - trimIntradayBarSpansTo
+	st.spanCount = trimIntradayBarSpansTo
+	drop := 0
+	for drop < len(st.spanRuns) && st.spanRuns[drop].n <= excess {
+		excess -= st.spanRuns[drop].n
+		drop++
+	}
+	if excess > 0 {
+		r := &st.spanRuns[drop]
+		r.barNum += excess
+		r.startMS += int64(excess) * r.stride
+		r.n -= excess
+		if r.n == 1 {
+			r.stride = 0
+		}
+	}
+	if drop > 0 {
+		st.spanRuns = st.spanRuns[:copy(st.spanRuns, st.spanRuns[drop:])]
+	}
+}
+
 func (st *intradayJobState) replaySpansLocked(env *ta.BarEnv, feed func(startMS, stopMS, tfMS int64, o, h, l, c, v float64)) {
-	if env == nil || env.Close == nil || len(st.barSpans) == 0 {
+	if env == nil || env.Close == nil || st.spanCount == 0 {
 		return
 	}
 	avail := env.Close.Len()
 	if env.Open == nil || env.High == nil || env.Low == nil || avail == 0 {
 		return
 	}
-	for _, sp := range st.barSpans {
-		offset := env.BarNum - sp.barNum
-		if offset < 0 || offset >= avail {
-			continue
+	for ri := range st.spanRuns {
+		run := &st.spanRuns[ri]
+		for i := 0; i < run.n; i++ {
+			sp := run.span(i)
+			offset := env.BarNum - sp.barNum
+			if offset < 0 || offset >= avail {
+				continue
+			}
+			o := env.Open.Get(offset)
+			h := env.High.Get(offset)
+			l := env.Low.Get(offset)
+			c := env.Close.Get(offset)
+			v := 0.0
+			if env.Volume != nil && offset < env.Volume.Len() {
+				v = env.Volume.Get(offset)
+			}
+			feed(sp.startMS, sp.stopMS, env.TFMSecs, o, h, l, c, v)
 		}
-		o := env.Open.Get(offset)
-		h := env.High.Get(offset)
-		l := env.Low.Get(offset)
-		c := env.Close.Get(offset)
-		v := 0.0
-		if env.Volume != nil && offset < env.Volume.Len() {
-			v = env.Volume.Get(offset)
-		}
-		feed(sp.startMS, sp.stopMS, env.TFMSecs, o, h, l, c, v)
 	}
 }
 
@@ -985,7 +1052,7 @@ func (st *intradayJobState) ensurePrevPeriodLocked(env *ta.BarEnv, anchorMinutes
 		// If a later call requests a deeper window than previously retained,
 		// rebuild from available cached barSpans when that provides more history.
 		tr.ensureCapacity(minDays)
-		if len(tr.completedDays) < minDays && len(st.barSpans) > 1 {
+		if len(tr.completedDays) < minDays && st.spanCount > 1 {
 			rebuilt := NewPrevPeriodTracker(anchor, tr.maxDays)
 			st.replaySpansLocked(env, rebuilt.UpdateBar)
 			if len(rebuilt.completedDays) > len(tr.completedDays) {
@@ -1155,6 +1222,18 @@ func (s *StratJob) RBreakerLevelsBy(anchorMinutesUTC int, f1, f2, f3 float64) (R
 	}
 	tr := st.ensurePrevPeriodLocked(s.Env, anchorMinutesUTC, 1)
 	return tr.RBreakerLevelsBy(f1, f2, f3)
+}
+
+// validEnvBar reports whether the current bar of env can be read as OHLCV (readEnvCurrentOHLCV) without reading
+// the volume.
+func validEnvBar(env *ta.BarEnv) bool {
+	if env == nil || env.BarNum <= 0 || env.TimeStop <= env.TimeStart {
+		return false
+	}
+	if env.Open == nil || env.High == nil || env.Low == nil || env.Close == nil || env.Close.Len() == 0 {
+		return false
+	}
+	return validOHLC(env.Open.Get(0), env.High.Get(0), env.Low.Get(0), env.Close.Get(0))
 }
 
 func readEnvCurrentOHLCV(env *ta.BarEnv) (open, high, low, close, volume float64, ok bool) {

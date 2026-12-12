@@ -188,7 +188,15 @@ const accruedCacheMS = 15 * 60 * 1000
 
 // SetValuationTime sets the instant bond interest is accrued to when the account is valued (Value). 0, the
 // default, leaves accrued interest out of the value.
-func (b *Book) SetValuationTime(ms int64) { b.valuedAtMS = ms }
+func (b *Book) SetValuationTime(ms int64) {
+	if old := b.valuedAtMS; b.agg != nil && ((old <= 0) != (ms <= 0) || old/accruedCacheMS != ms/accruedCacheMS) {
+		// the accrued interest of every held bond moves with the bucket of the valuation time
+		for id := range b.agg.bonds {
+			b.agg.dirty[id] = struct{}{}
+		}
+	}
+	b.valuedAtMS = ms
+}
 
 // AccruedInterest is the interest accrued at atMS on the position of a bond instrument (the sum over long
 // units, less the short units), in its settlement currency.
