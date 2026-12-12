@@ -119,12 +119,11 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`utils`（BanIO）、`orm`、`rpc` |
-| orm 进程内缓存与句柄表 | `orm/srange.go`：`srangesCache`（键含存储 identity）；`orm/pub_meta_queries.go`：`insKlineLocks`；`orm/kline_insert_lock.go`：`heldKlineInsertLocks`；`orm/base.go`：SQLite 连接池与路径初始化表（`sqlitePools`、`trackedDBs`、`dbPathInit`） | sranges 内存缓存、K 线插入的进程内互斥、SQLite 连接复用；连接池、表租约、压缩状态、写入/同步锁、建库标记等其余协调状态已归 `orm.Storage` | `orm` 包内 |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
 ## 10. 剩余风险
 
-- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁与建库标记属于各自的 `orm.Storage`。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
+- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `orm.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
 - 生产 typed live 的主要 cron、订单/钱包循环与 Web 已接入实例生命周期；仍应对外部组件和自定义嵌入路径验证 stop/join，不能推断任意外部 goroutine 都自动归属 Runtime。
 - 未配置 registry 时，Process 内 allocator 和本地 lease 只协调同一主机的 single-writer；配置 registry 后 PostgreSQL 的 sequence/unique key 才是跨进程 SID 协调边界。
 - QuestDB snapshot 通过 schema、每 SID 行数和样本验证，不是逐单元格全表校验；WAL timeout、rename 中断和 backup 恢复仍需运维可见性。
