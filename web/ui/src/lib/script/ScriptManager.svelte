@@ -13,6 +13,7 @@
 	import { fmtDateStr } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { approvalList } from '$lib/dash/approvals';
+	import { loadAllPages } from '$lib/dash/paging';
 	import * as m from '$lib/paraglide/messages.js';
 	import { diffLines, changedLines, collapseDiff } from './diff';
 	import {
@@ -238,7 +239,7 @@
 
 	async function loadApprovals() {
 		if (!live) return;
-		const rsp = await api.approvals();
+		const rsp = await loadAllPages((cursor) => api.approvals(cursor));
 		approvals = rsp.code === 200 && Array.isArray(rsp.items) ? (rsp.items as ScriptApproval[]) : [];
 	}
 

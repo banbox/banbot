@@ -76,7 +76,8 @@ export function scriptApi(live: boolean) {
 		runs: (name?: string, limit = 100, before?: number): Promise<ApiResult> =>
 			read('/runs', { ...(name ? { name } : {}), limit, ...(before ? { before } : {}) }),
 		// live only: pending activate/rollback proposals of scripts that can trade
-		approvals: (): Promise<ApiResult> => getAccApi('/script_approvals'),
+		approvals: (cursor?: string): Promise<ApiResult> =>
+			getAccApi('/script_approvals', cursor ? { cursor } : undefined),
 		// research only
 		run: (body: Record<string, unknown>): Promise<ApiResult> => postApi('/dev/script/run', body),
 		preview: (action: ScriptAction, name: string, version: number): Promise<ApiResult> =>
