@@ -146,3 +146,34 @@ func TestBuildInfoFinishAndArtifact(t *testing.T) {
 		t.Fatalf("failed = %+v", failed)
 	}
 }
+
+func TestMaintenanceDetails(t *testing.T) {
+	params, details := NewMaintenance(MaintenanceSpec{Import: true, Market: "crypto", Venue: "binance", Folder: "/data/in/archive",
+		Pairs: []string{"BTC/USDT", "ETH/USDT"}, Periods: []string{"1m"}, StartMS: 1, EndMS: 2})
+	if params.Mode != ModeImport || params.Pairs != "BTC/USDT,ETH/USDT" || details.Archive != "archive" || details.Stage != "preparing" {
+		t.Fatalf("params = %+v details = %+v", params, details)
+	}
+	for range 12 {
+		details.AddEvent("downloading")
+	}
+	for _, event := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+		details.AddEvent(event)
+	}
+	if len(details.Events) != 8 || details.Events[7] != "i" {
+		t.Fatalf("events = %v", details.Events)
+	}
+	legacy := MaintenanceOf(&ormu.Task{Mode: ModeDownload, Status: ormu.BtStatusRunning, CreateAt: 5})
+	if legacy.Stage != MaintenanceDownloading || legacy.UpdatedAt != 5 {
+		t.Fatalf("legacy = %+v", legacy)
+	}
+	interrupted := MaintenanceOf(&ormu.Task{Mode: ModeImport, Status: StatusInterrupted, Info: params.Info})
+	if interrupted.Events[len(interrupted.Events)-1] != "interrupted" {
+		t.Fatalf("interrupted = %+v", interrupted)
+	}
+	if MaintenanceOf(&ormu.Task{Mode: ModeBacktest}) != nil {
+		t.Fatal("non-maintenance row decoded")
+	}
+	if code, _ := MaintenanceFailure(ModeImport, 0); code != "unknown" {
+		t.Fatalf("code = %q", code)
+	}
+}

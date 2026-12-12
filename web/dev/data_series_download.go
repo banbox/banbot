@@ -314,7 +314,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 		StartMs: args.StartMS, EndMs: args.EndMS,
 	})
 	details.Records = nil
-	params.Info = details.encode()
+	params.Info = details.Encode()
 	task, lease, err := s.insertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.finish(ctx, tx, id) })
 	if err != nil {
 		return nil, err

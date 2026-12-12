@@ -23,7 +23,7 @@
 
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
-| 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线，保留给开发 Web 持久化的回测任务参数，`web/dev` 以单横线形式写入 `task.Args`）。 |
+| 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理。命令行只接受 `--flag` 形式（隐式 web 调用要求首个参数以 `--` 开头）。 |
 | | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
 | | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断、项目脚手架，以及独立只读网关。 |
 | | `instrument_rules.go` | `instrument import-rules` 命令：解析文件或经 `exg.MarketHistoryProvider` 取历史市场表，调用 `ImportRuleVersions` 写入历史规则版本，格式见 §4.1。 |
@@ -105,8 +105,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
 | `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，按字节向前翻页（`cursor`、`limit`，响应 `{data,status,next_cursor}`）。 |
 | `dev/script_task.go` | 任务中心 mode `script_run`：运行 research/ui 脚本（数据读取经 `script/hosts`，副作用只捕获不派发），任务行保存源码（config）、复现参数（args：哈希、asof、seed、params、input）与摘要（info）；结果落盘 `<data_dir>/script_run/<id>/result.json`，`ScriptRunResult` 按 `rows` 偏移游标分页（单页 ≤48KB，首页带 columns/series/markers 等其余字段）；最多 4 个并行，5 分钟超时，取消经 ctx 中断解释器；重启后未完成任务标记为 interrupted；任务档提交通过 `DevServer` 自己的 `scriptmcp.Env.TaskSubmitter` 提供（无包级注册点）。 |
-| `dev/task_center.go`、`dev/task_build.go`、`dev/download_task.go` | 工作区任务查询、取消能力、构建记录与二进制读取、维护任务的阶段和记录统计。 |
-| `dev/common.go` | 回测任务调度（`startBtTaskScheduler`）、子进程执行 `executeBtTask`、进度解析、结果收集 `collectBtResults`、报告目录与路径约束。 |
+| `dev/task_center.go`、`dev/task_build.go`、`dev/download_task.go` | 任务中心 HTTP/MCP 适配：任务详情聚合、构建产物路径解析与 `task_artifact` 流式下载、维护任务运行器的遥测写入；状态与存取规则在 `web/workspace/task`。 |
+| `dev/common.go`、`dev/task_recovery.go`、`dev/service_cancel.go` | 回测调度适配：`newScheduler` 把 `web/workspace/task/sched` 接到本服务的数据库、目录与进度推送；`collectBtTaskResult` 按统一/普通/`--separate` 顺序读报告；`taskBaseDir`/`taskReportDirs` 与路径辅助函数转调 `workspace/task`；`faultError` 把 `sched.Fault` 映射为 HTTP 状态；`cancelResearchTask`、`RecoverTaskExecutions` 为薄封装。 |
 | `dev/strat.go`、`dev/preflight.go`、`dev/unified_backtest_report.go`、`dev/data_tools.go`、`dev/websocket.go` | 策略模板与 Go 注册代码生成、回测预检、统一回测报告读取、数据工具任务、开发端 WebSocket 与构建状态。 |
 | `live/main.go` | `apiServer` 生命周期、`startAPIServer`（CORS、路由分组、静态资源、监听）。 |
 | `live/auth.go` | 公开接口（`/login`、`/auth_options`、`/captcha_challenge`、`/ping`、`/strat_call`）、JWT 签发与中间件、策略回调鉴权。`login_guard.go` 限流锁定与客户端 IP，`turnstile.go` Turnstile 校验与 `auth_options`，`pow_captcha.go` 内置 PoW 验证码；`web/credential` 凭据生成工具。 |
@@ -212,7 +212,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 1. `entry/main.go` `RunCmd` 安装信号处理，调用 `ExecuteContext`。命令返回错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`）或未捕获的 `*config.BadParamError` 统一经 `writeCommandError` 向 `os.Stderr` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`）并以退出码 1 结束；真正的运行时 panic 则输出 `banbot panic raw stack:`。`ExecuteContext` 仅将未捕获的 `*config.BadParamError` 转为 `*errs.Error` 返回，其余 panic（含 `runtime.Error`）保持原样抛出。
 2. 若首参数是非帮助/版本的 `-xxx`，`isImplicitWebInvocation` 把请求交给 `web.NewDevCommandWithFactory(newDevWebServer)`，即默认启动开发 Web。
 3. `NewRootCommand`先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`common.go`）和 `registerExtraCommands` 挂载命令。`AddCommand`/`AddCommandFactory`（`common.go`）供外部嵌入注册。
-4. `normalizeLegacyFlags`（`main.go`）把单横线长参数（如 `-datadir`）改写为双横线。
+4. 长参数一律使用双横线（`--datadir`）；单横线长参数不再被改写。Web 工作区持久化的回测任务参数（`task.Args`）也是双横线形式，旧版本写入的单横线行在服务启动恢复时由 `task.MigrateLegacyArgs` 一次性改写。
 
 #### CLI 查询的 JSON 契约
 
@@ -483,11 +483,17 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 **统一游标分页**：所有列表操作声明 `Meta.Paging{Max, Default}`，输入内嵌 `op.PageIn{cursor, limit}`，输出为 `op.Page[T]{items, next_cursor}`（可再带 `total` 等字段）。游标是不透明字符串；位置游标由 `op.IntCursor`（十进制偏移或 ID 的 base64url）生成，`op.ParseIntCursor` 解码，`op.NewPage` 按 `limit+1` 探测下一页。MCP 适配器把 `next_cursor` 复制到结果的 `source.next_cursor`。已按此分页的开发端操作：`symbols`（≤ 5000）、`symbol_gaps`（≤ 1000）、`series_ranges`/`get_data_coverage`（≤ 500）、`data_audit_reports`（≤ 512）、`factor_research/artifact`（≤ 25）。
 
 **工作区包（`web/workspace/`）**：与 HTTP/MCP 无关、依赖显式传入的业务包。`workspace/deploy` 是托管模拟盘部署运行器（子进程、私有配置/资产/日志/租约、运行记录与恢复）；`workspace/setup` 是配置文件的 YAML 节点编辑（解析、密钥遮蔽与还原、原子保存）。`web/dev` 只做路由、鉴权与错误映射。
-已迁移为操作的路由：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}` 与公开的 `/api/connect/exchange`。开发端回测域（`web/dev/ops_bt*.go`、`ops_optimize.go`、`ops_tasks.go`）已全部迁移为操作：`bt_tasks`、`bt_options`、`bt_detail`、`bt_orders`、`bt_config`、`bt_strat_tree`、`bt_strat_text`、`bt_order_lifecycle`、`bt_logs`、`bt_signals`、`logs`、`update_note`、`del_bt_reports`、`backtest_preflight`、`run_backtest`、`backtest_snapshot`、`cancel_backtest`、`rerun_backtest`、`run_backtest_grid`、`backtest_batch`、`compare_metrics`、`compare_backtest_results`、`bt_benchmark`、`bt_research_curve`、`bt_factor_timeline`、`bt_data_draft`、`bt_optimize_draft`、`opt_*`、`run_optimize`、`cancel_optimize`、`download_task` 与任务中心。仅界面使用的路由声明 `NoMCP`，同名 MCP 工具（`list_backtests`、`get_backtest_summary` 等）经 `op.RegisterTool`/`op.Tool` 注册为只含 MCP 的操作，沿用 `mcp.Source` 报告任务与游标。依赖 Fiber 的原始响应（`bt_html`、`compare_assets`、`task_artifact`、`download`、WebSocket）保留手写处理器。
+已迁移为操作的路由：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}` 与公开的 `/api/connect/exchange`。开发端回测域（`web/dev/ops_bt*.go`、`ops_optimize.go`、`ops_tasks.go`）已全部迁移为操作：`bt_tasks`、`bt_options`、`bt_detail`、`bt_orders`、`bt_config`、`bt_strat_tree`、`bt_strat_text`、`bt_order_lifecycle`、`bt_logs`、`bt_signals`、`logs`、`update_note`、`del_bt_reports`、`backtest_preflight`、`run_backtest`、`backtest_snapshot`、`cancel_backtest`、`rerun_backtest`、`run_backtest_grid`、`backtest_batch`、`compare_metrics`、`compare_backtest_results`、`bt_benchmark`、`bt_research_curve`、`bt_factor_timeline`、`bt_data_draft`、`bt_optimize_draft`、`opt_*`、`run_optimize`、`cancel_optimize`、`download_task` 与任务中心。仅界面使用的路由声明 `NoMCP`，同名 MCP 工具（`list_backtests`、`get_backtest_summary` 等）经 `op.RegisterTool`/`op.Tool` 注册为只含 MCP 的操作，沿用 `mcp.Source` 报告任务与游标。依赖 Fiber 的原始响应（`bt_html`、`compare_assets`、`task_artifact`、`download`、WebSocket）保留手写处理器，仍走同一套鉴权、同源与级别中间件（`task_artifact` 是构建二进制的流式下载，WebSocket 是持续推送，二者无法用 JSON 输入输出表达）。任务状态资源 `banbot://tasks/v1/{task_id}/status` 是 MCP 资源模板而非工具，同样保持手写。
 - **统一分页**：列表操作内嵌 `op.PageIn{cursor,limit}` 并在 `Meta.Paging` 声明上限与默认值，返回 `op.Page[T]{items,next_cursor}`；游标不透明（`op.IntCursor` 编码 ID 或字节偏移）。MCP 适配器把 `next_cursor` 同步到结果 `source.next_cursor`。`bt_orders`（`page`/`page_size`，需要总数与随机跳页）、`bt_factor_timeline`（`offset`/`line`）与 `get_optimize_trials`（双列表偏移）仍使用各自的表格式分页。
 - **响应约定**：操作返回裸输出对象，纯写入返回 `{ok:true}`（`op.Ack`）；前端经 `withData`（`web/ui/src/lib/netio.ts`）把裸对象读成 `data`。
 - **`op.Tool`/`op.RegisterTool`**：MCP 专用工具的过渡写法，保持 `mcp.Register` 签名，输入 schema、严格解码与权限由操作层提供，结果原样传递；新接口应写成带 `In`/`Out` 结构体的 `op.Operation`。
-- **`web/workspace`**：不依赖 Fiber 与 `web/dev` 的业务子包。`workspace/task` 含任务状态生命周期（`StatusCancelled`、`StatusInterrupted`、`Lifecycle`）、任务日志脱敏与读取（`SafeText`、`LogTail`、`ReadLog`）和失败摘要；`workspace/report` 含回测日志分页与回放时刻识别（`ReadLogPage`、`ReplayTime`）。回测子进程调度、任务表状态机与恢复、报告读取器、artifact 批处理仍在 `web/dev`，后续迁入。
+- **`web/workspace`**：不依赖 Fiber、`web/op` 与 `web/dev` 的业务子包，依赖以显式 `Deps` 传入。
+  - `workspace/task`：任务状态生命周期（`StatusCancelled`、`StatusInterrupted`、`Lifecycle`）、模式常量（`ModeBacktest` 等、`CenterMode`）、日志脱敏与读取（`SafeText`、`LogTail`、`ReadLog`、`ResearchLog`、`RecordFailureLog`）、失败摘要；任务参数（`BacktestArgs`、`RerunArgs`、`OptimizeArgs`、`OptimizeRunArgs`，一律 `--flag` 形式）与旧行迁移（`NormalizeArgs`、`MigrateLegacyArgs`，幂等）；报告路径约束（`ResolveReportRoot`、`BaseDir`、`ReportDirs`、`PathWithin`）；报告发现与回写（`CollectResults`、`CollectTask`、`CollectSeparate`）；任务状态触发器与读取（`EnsureStatusLog`、`LoadStatus`、`WaitStatus`）；任务中心列表（`ListCenter`、`Row`）；幂等提交键存储（`Submission`）；构建任务记录与产物校验（`BuildInfo`）；数据维护任务详情（`Maintenance`、`MaintenanceFailure`）。
+  - `workspace/task/sched`：回测调度器（`Scheduler`：队列、最多 3 个并发子进程、进度节流写库、结果收集、取消与强杀宽限 `CancelGrace`）、优化派发与启动（`StartOptimize`、`EnqueueOptimize`、`OptimizeLaunch`）、执行租约（`Lease`，数据目录 `.dev-task-executions` 下的 flock/句柄继承文件锁，跨平台）与启动恢复（`Recover`：先迁移旧参数，再把执行者已不存在的 running 行标为 interrupted，仍被子进程持锁的行后台复查）。失败以 `*Fault`（`ErrNotFound`/`ErrConflict`/`ErrInvalid`）返回，由适配层映射状态码。`Deps` 含上下文、WaitGroup、任务库连接、日志、目录、进度推送、报告读取器与 info 装饰函数。
+  - `workspace/optimize`：优化请求校验为启动计划（`PrepareLaunch`）、试验与窗口结果读取（`ReadResults`、`ReadDetail`）；只经 `opt` 的公开 API。
+  - `workspace/scriptrun`：脚本运行任务的落盘结果与分页（`WriteResult`、`ReadPage`、`ViewOf`）。
+  - `workspace/report`：回测日志分页与回放时刻识别（`ReadLogPage`、`ReplayTime`）。
+  报告读取器与 artifact 批处理其余部分仍在 `web/dev`。
 其余路由仍为手写 Fiber 处理器，逐步迁移。
 实盘端已迁移的路由（与 MCP 工具同一定义）：
 `/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}`、账户读写（`bot_info`、`balance`、`account_snapshot`、`stg_jobs`、`today_num`、`statistics`、`task_pairs`、`group_sta`、`performance`、`equity_curve`、`orders`、`exchange_orders`、`exchange_positions`、`incomes`、`close_preview`、`trade_summary`、`exec_status`、`hub_diagnostics`、`lifecycle`、`exs_map`、`private_exchange_data`、`order_detail`、`order_lifecycle`、`factor_state`、`remote_audit`、`log`、`ops`、`order_halt`、`config`（YAML 文本为 `{yaml}`）、`config_edit*`、`settings_notifications*`、`refresh_wallet`、`calc_profits`、`exit_order`、`close_exg_pos`、`delay_entry`、`start_trade_download`、`trade_download`）与公开的 `/api/connect/exchange`；仅 MCP 的操作（无路径）有 `get_config`、`query_series`、`get_kill_switch`、`trip_kill_switch`、`get_inspect_result`。写路由不接受查询串，带请求体时声明的 `Content-Type` 必须是 JSON（415），`Principal.IdempotencyKey` 承载 `Idempotency-Key` 头。其余路由仍为手写 Fiber 处理器（认证与登录、WebSocket、审批、kill switch REST、`ops` 写操作、脚本预授权、`/api/inspect_result`、Agent 对话），逐步迁移。
@@ -715,7 +721,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 因子与时序：`backtest --mode weights|events`、`trade --dry-run --live-provider`。
 
 ### 5.3 环境变量
-- `BanDataDir`、`BanStratDir`：Web 回测子进程继承（`dev/common.go`）。
+- `BanDataDir`、`BanStratDir`：Web 回测与优化子进程继承（`workspace/task/sched`）。
 - `BANBOT_OPT_WORKBENCH`、`BANBOT_BT_ORDER_LIFECYCLE`、`BANBOT_LIFECYCLE`：控制面开关，只由 `entry/process_env.go` 读取并转成 `CmdArgs` 字段；优化子进程之间用 `--data-prepared`/`--workbench-spec` 参数传递。
 
 ### 5.4 外部服务
@@ -742,7 +748,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 在 `entry` 中用 `newRuntimeConfigCommand` / `newConfigCommandContext` 构造命令，用 `bind*` 绑定参数，并在 `registerBuiltInCommands`（`common.go`）中挂载；或在嵌入场景用 `AddCommand`/`AddCommandFactory`。
 - 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Snapshot`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
 - 别名用 `withAliases`。注意 `cmp_orders`、`collect_opt` 等别名挂在 `tool` 组下，不会出现在根命令。
-- 若新增长参数，`normalizeLegacyFlags` 会自动识别；修改时注意不要引入与已有长参数同名的单横线输入。
+- 若 Web 工作区要回放某命令的参数，须按 `--flag value` 写入任务记录，并同步更新 `entry` 的“工作区任务参数可被 cobra 解析”测试（`TestWorkspaceTaskArgsParseAsCobraFlags`）。
 - 面向子进程或 worker 的内部开关用隐藏 flag（如 `bindOptInternal`），不要新增环境变量通道。
 
 ### 7.2 新增或替换因子实盘 provider
@@ -756,11 +762,11 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 7.4 新增回测报告指标
 - 在 `BTResult`（`reports.go`）中增加字段，由 `ReportDeps`（`NewReportDeps(biz.RuntimeDeps)`）提供数据；不要引入包级状态。
-- 若影响 `run.json` 或报告结构，同步检查 `web/dev/common.go` 的结果收集与前端读取。
+- 若影响 `run.json` 或报告结构，同步检查 `web/workspace/task/collect.go`、`web/dev/unified_backtest_report.go` 的结果收集与前端读取。
 
 ### 7.5 新增开发 Web API
 - 新接口优先写成 `op.Operation`（入参结构体用 `json`/`query`/`validate` tag），加入 `DevServer.readOps()`/`apiMounts()`，`RegAPI` 用 `op.Fiber` 挂载；需要 MCP 工具时用 `op.MCP` 注册同一个操作。随后运行 `go generate ./web/opgen`。非 JSON 输入输出的特殊路由才在 `RegAPI`（`api_dev.go`）直接登记 Fiber 处理器。
-- 处理用户路径时必须做包含校验：参考 `common.go` 中的 `pathWithin`与 `filepath.IsLocal`。`parsePath`/`handleFileOp` 等文件操作入口必须经过该校验，禁止路径穿越与符号链接逃逸。
+- 处理用户路径时必须做包含校验：参考 `workspace/task` 的 `PathWithin` 与 `filepath.IsLocal`。`parsePath`/`handleFileOp` 等文件操作入口必须经过该校验，禁止路径穿越与符号链接逃逸。
 
 ### 7.6 新增实盘 API
 - 账户维度接口写成 `accountOp(h, meta, fn)`（`web/live/ops_common.go`，函数签名带账户、入参结构体、出参结构体），加入 `dashboardOps()`（同时是 MCP 工具）、`dashboardOnlyOps()`/`controlOps()`/`configEditOps()`（仅 REST）或 `toolOps()`（含仅 MCP 的工具），写操作用 `accountWriteOp` 声明角色，运行 `go generate ./web/opgen`；仍手写的路由（认证、WebSocket、审批、kill switch、`ops` 写操作、脚本预授权、`/api/inspect_result`、Agent 对话）放在 `regApiBiz` 下并使用 `wrapAccount`；公开接口只放 `regApiPub`（`auth.go`）。只读历史曲线类接口（如 `equity_curve`）用 `orderReadConn` 读订单库，不占用写连接。
@@ -884,7 +890,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 ### 7.10 易踩坑
 - 发布版本使用 `git tag`，先修改 `core/data.go` 的 `Version`。
 - 优化与回测子进程依赖 `os.Executable()` 重入。修改 `optimizeChildBaseArgs` 时要保留 `--out`、`--config`、`--data-prepared` 等必要参数。
-- Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`dev/common.go`），路径中不能含空格。
+- Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`workspace/task/sched/backtest.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `orm.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
 - 实盘路径不应绕过订单管理器与 `execution.SharedAccount`，否则会破坏账户归属与对账。
 - **`*errs.Error` 与 `error` 不可混用**（仓库级门禁 `scripts/typednil_test.go` 见 `01_foundation.md`「常见易踩坑」；新增违规必须修复或登记白名单）：`rt.NewFactorLiveProvider`、`live.NewShell`、`shell.StartWebAPI` 返回 `*errs.Error`。把它的结果赋给 `error` 类型变量（例如函数里已有的 `err`）会把 nil 指针变成非 nil 的 `error` 接口，机器人在启动后立即以空错误退出。必须用专用变量（如 `providerErr`、`traderErr`、`apiErr`）接收；`entry/typed_nil_error_test.go` 对 `time_series_hub.go`、`time_series_execution.go` 中 `NewFactorLiveProvider` 的赋值做了静态检查。

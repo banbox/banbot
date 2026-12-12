@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/scriptrun"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/btime"
@@ -28,15 +27,10 @@ import (
 // (args) and a small summary (info); the full result lives in
 // <data_dir>/script_run/<id>/result.json and is served in cursor pages.
 const (
-	scriptRunMode     = "script_run"
-	scriptRunDir      = "script_run"
-	scriptRunFile     = "result.json"
+	scriptRunMode     = tasks.ModeScript
 	scriptRunTimeout  = 5 * time.Minute
-	scriptRunMaxBytes = 16 << 20
+	scriptRunMaxBytes = scriptrun.MaxBytes
 	scriptRunParallel = 4
-	scriptRunPageMax  = 500
-	// scriptRunPageBytes keeps one page below the 64KB tool-result ceiling.
-	scriptRunPageBytes = 48 << 10
 )
 
 var (
@@ -64,67 +58,13 @@ type ScriptRunRequest struct {
 	MaxRows   int // total data rows budget (0: hosts default)
 }
 
-// scriptRunInfo is the persisted summary (task.info) and the reproduction record.
-type scriptRunInfo struct {
-	Name       string              `json:"name"`
-	Slot       script.Slot         `json:"slot"`
-	Hash       string              `json:"hash"`
-	AsOfMS     int64               `json:"asof_ms"`
-	Seed       int64               `json:"seed"`
-	Params     map[string]any      `json:"params,omitempty"`
-	Granted    []script.Capability `json:"granted,omitempty"`
-	Stage      string              `json:"stage"` // running|done|failed|cancelled
-	Error      *script.ScriptError `json:"error,omitempty"`
-	Rows       int                 `json:"rows,omitempty"`
-	Bytes      int                 `json:"bytes,omitempty"`
-	DurationMS int64               `json:"duration_ms,omitempty"`
-	UpdatedAt  int64               `json:"updated_at"`
-}
+type (
+	scriptRunInfo = scriptrun.Info
+	ScriptRunView = scriptrun.View
+	ScriptRunPage = scriptrun.Page
+)
 
-// ScriptRunView is the agent-facing task status.
-type ScriptRunView struct {
-	TaskID   int64         `json:"task_id"`
-	Status   int64         `json:"status"`
-	State    string        `json:"state"`
-	Progress float64       `json:"progress"`
-	Info     scriptRunInfo `json:"info"`
-}
-
-// ScriptRunPage is one cursor page of a finished run. Offset based cursor:
-// pass NextOffset back as offset while it is non-zero.
-type ScriptRunPage struct {
-	ScriptRunView
-	Offset     int              `json:"offset"`
-	TotalRows  int              `json:"total_rows"`
-	Rows       []any            `json:"rows,omitempty"`
-	NextOffset int              `json:"next_offset,omitempty"`
-	Extra      map[string]any   `json:"extra,omitempty"` // columns/series/markers/... (first page only)
-	Logs       []script.LogLine `json:"logs,omitempty"`
-	UI         []script.UICmd   `json:"ui,omitempty"`
-}
-
-func scriptRunState(status int64) string {
-	switch status {
-	case ormu.BtStatusRunning:
-		return "running"
-	case ormu.BtStatusDone:
-		return "done"
-	case ormu.BtStatusFail:
-		return "failed"
-	case btStatusCancelled:
-		return "cancelled"
-	case btStatusInterrupted:
-		return "interrupted"
-	}
-	return "queued"
-}
-
-func scriptRunView(task *ormu.Task) ScriptRunView {
-	info := scriptRunInfo{}
-	_ = json.Unmarshal([]byte(task.Info), &info)
-	return ScriptRunView{TaskID: task.ID, Status: task.Status, State: scriptRunState(task.Status),
-		Progress: task.Progress, Info: info}
-}
+func scriptRunView(task *ormu.Task) ScriptRunView { return scriptrun.ViewOf(task) }
 
 func (s *DevServer) admitScriptRun() error {
 	s.dataTools.runningMux.Lock()
@@ -265,7 +205,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 			jerr = fmt.Errorf("result is %d bytes, above the %d byte limit", len(raw), scriptRunMaxBytes)
 		}
 		if jerr == nil {
-			jerr = s.writeScriptRunResult(task.ID, raw)
+			jerr = scriptrun.WriteResult(s.DataDir(), task.ID, raw)
 		}
 		if jerr != nil {
 			status, progress = ormu.BtStatusFail, 0
@@ -275,7 +215,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 			break
 		}
 		info.Stage, info.Bytes = "done", len(raw)
-		_, info.Rows = splitScriptOutput(res.Output)
+		_, info.Rows = scriptrun.SplitOutput(res.Output)
 	}
 	info.UpdatedAt = btime.UTCStamp()
 	raw, _ := json.Marshal(info)
@@ -292,7 +232,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 		if saveErr == nil {
 			if n, _ := out.RowsAffected(); n == 0 {
 				// Cancelled (or recovered) while running: the artifact is not owned by a done task.
-				s.removeScriptRunResult(task.ID)
+				scriptrun.RemoveResult(s.DataDir(), task.ID)
 			}
 		}
 	}
@@ -314,36 +254,6 @@ func scriptRunError(ctx context.Context, err error) *script.ScriptError {
 		return &script.ScriptError{Kind: "runtime", Message: "script task was cancelled"}
 	}
 	return &script.ScriptError{Kind: "runtime", Message: tasks.SafeText(boundedDiagnostic(err.Error()))}
-}
-
-func scriptRunPath(id int64) string { return path.Join(scriptRunDir, strconv.FormatInt(id, 10)) }
-
-func (s *DevServer) openScriptRunRoot() (*os.Root, error) {
-	return os.OpenRoot(s.DataDir())
-}
-
-func (s *DevServer) writeScriptRunResult(id int64, raw []byte) error {
-	root, err := s.openScriptRunRoot()
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	dir := scriptRunPath(id)
-	if err = root.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp := path.Join(dir, scriptRunFile+".tmp")
-	if err = root.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return root.Rename(tmp, path.Join(dir, scriptRunFile))
-}
-
-func (s *DevServer) removeScriptRunResult(id int64) {
-	if root, err := s.openScriptRunRoot(); err == nil {
-		defer root.Close()
-		_ = root.RemoveAll(scriptRunPath(id))
-	}
 }
 
 func (s *DevServer) scriptRunTask(ctx context.Context, id int64) (*ormu.Task, error) {
@@ -414,95 +324,17 @@ func (s *DevServer) CancelScriptRun(ctx context.Context, id int64) (*ScriptRunVi
 	return &view, nil
 }
 
-// splitScriptOutput separates the paged rows from the other protocol fields.
-func splitScriptOutput(output any) (extra map[string]any, rows int) {
-	raw, err := json.Marshal(output)
-	if err != nil {
-		return nil, 0
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		var arr []any
-		if json.Unmarshal(raw, &arr) != nil {
-			return map[string]any{"value": output}, 0
-		}
-		return map[string]any{"rows": arr}, len(arr)
-	}
-	if arr, ok := m["rows"].([]any); ok {
-		return m, len(arr)
-	}
-	return m, 0
-}
-
-// ScriptRunResult serves a finished run in cursor pages of its `rows`; the
-// other protocol fields (columns, series, markers, ...), logs and UI commands
-// come with the first page only.
+// ScriptRunResult serves a finished run in cursor pages of its rows (see scriptrun.ReadPage).
 func (s *DevServer) ScriptRunResult(ctx context.Context, id int64, offset, limit int) (*ScriptRunPage, error) {
 	if offset < 0 {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "expected a nonnegative cursor")
 	}
-	if limit <= 0 {
-		limit = 100
-	}
-	limit = min(limit, scriptRunPageMax)
 	task, err := s.scriptRunTask(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	page := &ScriptRunPage{ScriptRunView: scriptRunView(task), Offset: offset}
-	if task.Status != ormu.BtStatusDone {
-		return page, nil
-	}
-	root, err := s.openScriptRunRoot()
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	raw, err := root.ReadFile(path.Join(scriptRunPath(id), scriptRunFile))
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusNotFound, "script task result is not available")
-	}
-	var res struct {
-		Output json.RawMessage  `json:"output"`
-		Logs   []script.LogLine `json:"logs"`
-		UI     []script.UICmd   `json:"ui"`
-	}
-	if err = json.Unmarshal(raw, &res); err != nil {
-		return nil, err
-	}
-	var output any
-	if len(res.Output) > 0 {
-		if err = json.Unmarshal(res.Output, &output); err != nil {
-			return nil, err
-		}
-	}
-	extra, total := splitScriptOutput(output)
-	var rows []any
-	if v, ok := extra["rows"].([]any); ok {
-		rows = v
-		delete(extra, "rows")
-	}
-	page.TotalRows = total
-	if offset == 0 {
-		page.Extra, page.Logs, page.UI = extra, res.Logs, res.UI
-	}
-	size := 0
-	end := min(offset, len(rows))
-	for end < len(rows) && end-offset < limit {
-		rb, _ := json.Marshal(rows[end])
-		if size+len(rb) > scriptRunPageBytes && end > offset {
-			break
-		}
-		size += len(rb)
-		end++
-	}
-	if offset < len(rows) {
-		page.Rows = rows[offset:end]
-	}
-	if end < len(rows) {
-		page.NextOffset = end
-	}
-	return page, nil
+	page, err := scriptrun.ReadPage(s.DataDir(), task, offset, limit)
+	return page, faultError(err)
 }
 
 // submitScriptTask turns a scriptmcp.RunRequest into a script_run task.
