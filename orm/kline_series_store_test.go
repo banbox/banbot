@@ -20,13 +20,13 @@ func TestKLineSeriesStoreRejectsReservedColumns(t *testing.T) {
 
 func TestKLineSeriesStoreIgnoresQuestDBDuplicateColumn(t *testing.T) {
 	duplicate := errors.New("duplicate column [name=open_interest]")
-	if !shouldIgnoreKLineSeriesAddColumnError(duplicate, true) {
+	if !archiveDialect(true).IgnoreAddColumnError(duplicate) {
 		t.Fatal("expected QuestDB duplicate column error to be ignored")
 	}
-	if shouldIgnoreKLineSeriesAddColumnError(errors.New("permission denied"), true) {
+	if archiveDialect(true).IgnoreAddColumnError(errors.New("permission denied")) {
 		t.Fatal("expected unrelated QuestDB error to be returned")
 	}
-	if shouldIgnoreKLineSeriesAddColumnError(duplicate, false) {
+	if archiveDialect(false).IgnoreAddColumnError(duplicate) {
 		t.Fatal("expected PostgreSQL duplicate column error to be returned")
 	}
 }
@@ -36,7 +36,7 @@ func TestKLineSeriesStoreBuildsBackendSQL(t *testing.T) {
 	if got := KLineSeriesTimeColumn(true); got != "ts" {
 		t.Fatalf("expected QuestDB time column ts, got %q", got)
 	}
-	addSQL := buildKLineSeriesAddColumnSQL("bar_crypto_1h", field, true)
+	addSQL := archiveDialect(true).AddColumnSQL("bar_crypto_1h", field)
 	if !strings.Contains(addSQL, `ALTER TABLE "bar_crypto_1h" ADD COLUMN IF NOT EXISTS "metric_value" DOUBLE`) {
 		t.Fatalf("unexpected QuestDB add column SQL: %s", addSQL)
 	}
@@ -48,7 +48,7 @@ func TestKLineSeriesStoreBuildsBackendSQL(t *testing.T) {
 	if got := KLineSeriesTimeColumn(false); got != "time" {
 		t.Fatalf("expected TimescaleDB time column time, got %q", got)
 	}
-	addSQL = buildKLineSeriesAddColumnSQL("bar_crypto_1h", field, false)
+	addSQL = archiveDialect(false).AddColumnSQL("bar_crypto_1h", field)
 	if !strings.Contains(addSQL, `ALTER TABLE "bar_crypto_1h" ADD COLUMN IF NOT EXISTS "metric_value" DOUBLE PRECISION`) {
 		t.Fatalf("unexpected TimescaleDB add column SQL: %s", addSQL)
 	}
@@ -118,7 +118,7 @@ func TestKLineSeriesStoreEnsureLockedRunsUnderHeldTableReadLock(t *testing.T) {
 		return newInterfaceRows([][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}}), nil
 	}}
 
-	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), true)
+	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), archiveDialect(true))
 	unlockTable, lockErr := storage.lockCompactTableRead(context.Background(), binding.Table)
 	if lockErr != nil {
 		t.Fatalf("hold table read lock: %v", lockErr)
@@ -156,7 +156,7 @@ func (f rowScannerFunc) Scan(dest ...any) error {
 // Ensure must read the columns first, and tolerate that answer when another writer added the column meanwhile.
 func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 	info := NewKLineSeriesInfo("custom_metric", "1m", []SeriesField{{Name: "metric_value", Type: "float"}, {Name: "note", Type: "string"}})
-	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), true)
+	binding := resolveBarSeriesBinding(info, BarFamilyByName(BarFamilyStock), archiveDialect(true))
 	noop := errors.New("ERROR: statement is either no-op, or contains multiple transactions, such as 'alter table add column col1, col2', and currently not supported for WAL tables (SQLSTATE 00000)")
 	columns := [][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}}
 	var statements []string
@@ -201,7 +201,7 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 	if err := store.ensureLocked(context.Background(), q, binding); err == nil {
 		t.Fatal("another DDL failure was swallowed")
 	}
-	if shouldIgnoreKLineSeriesAddColumnError(noop, false) {
+	if archiveDialect(false).IgnoreAddColumnError(noop) {
 		t.Fatal("the QuestDB no-op answer must not be ignored on TimescaleDB")
 	}
 }
@@ -212,7 +212,7 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 func TestBarSeriesVisibilityWaitsForAColumnTheWALHasNotAppliedYet(t *testing.T) {
 	info := NewKLineSeriesInfo("custom", "1m", []SeriesField{{Name: "metric", Type: "float"}})
 	stock := barPeriphInstruments()[BarFamilyStock]
-	binding := resolveBarSeriesBinding(info, stock.BarFamily(), true)
+	binding := resolveBarSeriesBinding(info, stock.BarFamily(), archiveDialect(true))
 	row := &DataRecord{Sid: stock.ID, TimeMS: 100, Values: map[string]any{"metric": 1.5}}
 	invalid := errors.New("ERROR: Invalid column: metric (SQLSTATE 00000)")
 	calls := 0

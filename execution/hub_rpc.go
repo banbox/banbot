@@ -323,6 +323,12 @@ func (c *HubClient) ResetOrderHalt(ctx context.Context, account AccountKey, by s
 	return err
 }
 
+// ReopenRejectedOrder is the audited operator command that moves a rejected order that later received a fill
+// back to Unknown for recovery (order_reopen.go). It reports false for a replay of a recorded command.
+func (c *HubClient) ReopenRejectedOrder(ctx context.Context, account AccountKey, cmd OrderReopen) (bool, error) {
+	return callHub(ctx, c, routeOrderReopen, hubAccountCmd[OrderReopen]{account, cmd})
+}
+
 func (c *HubClient) SetAdmissionPolicy(ctx context.Context, account AccountKey, registrant string, policy AdmissionPolicy) error {
 	_, err := callHub(ctx, c, routeSetAdmission, hubAdmissionReq{account, registrant, policy})
 	return err

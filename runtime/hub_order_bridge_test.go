@@ -76,7 +76,7 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 }
 func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	if f.rt.SharedExecution() != nil || f.rt.accountOwner != nil || f.rt.BizDeps().SharedOrderBridge != nil {
+	if f.rt.SharedExecution() != nil || f.rt.AccountOwner() != nil || f.rt.BizDeps().SharedOrderBridge != nil {
 		t.Fatal("remote robot acquired local execution state")
 	}
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)

@@ -6,7 +6,7 @@ import (
 )
 
 func (b *BackTest) startSignalLog() func(publish bool) {
-	if b.isOpt || b.dataPrep || b.OutDir == "" {
+	if b.mode == ModeTrial || b.OutDir == "" {
 		return nil
 	}
 	cfg := b.runConfig()

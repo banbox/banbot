@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
@@ -34,7 +34,7 @@ type Deps struct {
 	// Wg tracks the background goroutines so the owner can wait for them.
 	Wg *sync.WaitGroup
 	// Conn opens the task database; the caller closes the returned connection.
-	Conn func() (*ormu.Queries, *orm.TrackedDB, *errs.Error)
+	Conn func() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error)
 	// Log returns the logger.
 	Log func() *zap.Logger
 	// DataDir, StrategyDir and BacktestDir return the workspace directories handed to child processes.

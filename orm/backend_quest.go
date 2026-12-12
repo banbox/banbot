@@ -112,10 +112,10 @@ func (b *questBackend) insertSQL(spec *TableSpec, rows [][]any, deleted []bool) 
 	return sb.String(), args
 }
 
-func (b *questBackend) AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool) (time.Time, error) {
-	first, err := q.reserveMetadataVersions(ctx, spec.Quest, len(rows), time.Time{})
+func (b *questBackend) AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool, opts AppendOpts) ([]time.Time, error) {
+	first, err := q.reserveMetadataVersions(ctx, spec.Quest, len(rows), opts.Floor)
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
 	stride := 1
 	for i := range spec.Cols {
@@ -123,19 +123,19 @@ func (b *questBackend) AppendVersions(ctx context.Context, q *Queries, spec *Tab
 			stride++
 		}
 	}
-	var last time.Time
+	stamps := make([]time.Time, len(rows))
 	for off := 0; off < len(rows); off += questVersionBatch {
 		end := min(off+questVersionBatch, len(rows))
 		sqlText, args := b.insertSQL(spec, rows[off:end], deleted[off:end])
 		for i := 0; i < end-off; i++ {
-			last = first.Add(time.Duration(off+i) * time.Microsecond)
-			args[i*stride] = last
+			stamps[off+i] = first.Add(time.Duration(off+i) * time.Microsecond)
+			args[i*stride] = stamps[off+i]
 		}
 		if _, err := q.db.Exec(ctx, sqlText, args...); err != nil {
-			return time.Time{}, err
+			return nil, err
 		}
 	}
-	return last, nil
+	return stamps, nil
 }
 
 func (b *questBackend) BulkInsert(ctx context.Context, q *Queries, req *BulkInsert) (int64, error) {

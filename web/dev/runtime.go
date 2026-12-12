@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
 	wdata "github.com/banbox/banbot/web/workspace/data"
@@ -54,6 +55,7 @@ type DevServer struct {
 		connect *connect.Service
 		audit   *wdata.AuditReader
 		project *editor.Project
+		sqlite  *sqlitex.Registry
 	}
 
 	maintenance       DataToolsRunner
@@ -144,7 +146,7 @@ func (s *DevServer) PubDBPath() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return filepath.Join(s.Data.Config.DataDir, orm.DbPub+".db")
+	return filepath.Join(s.Data.Config.DataDir, ormu.DBName+".db")
 }
 
 func (s *DevServer) DataDir() string {
@@ -280,11 +282,21 @@ func (s *DevServer) ParsePath(path string) string {
 	return s.Data.Config.ParsePath(path)
 }
 
-func (s *DevServer) Conn() (*ormu.Queries, *orm.TrackedDB, *errs.Error) {
+// sqliteRegistry owns the SQLite pools of this server.
+func (s *DevServer) sqliteRegistry() *sqlitex.Registry {
+	s.lazy.mu.Lock()
+	defer s.lazy.mu.Unlock()
+	if s.lazy.sqlite == nil {
+		s.lazy.sqlite = sqlitex.NewRegistry()
+	}
+	return s.lazy.sqlite
+}
+
+func (s *DevServer) Conn() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if s.PubDBPath() == "" {
 		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server data directory is required")
 	}
-	queries, conn, err := ormu.ConnAt(s.PubDBPath())
+	queries, conn, err := ormu.ConnAt(s.sqliteRegistry(), s.PubDBPath())
 	return queries, conn, err
 }
 
@@ -308,5 +320,6 @@ func (s *DevServer) Stop() {
 func (s *DevServer) Join() {
 	if s != nil {
 		s.wg.Wait()
+		s.sqliteRegistry().Close()
 	}
 }

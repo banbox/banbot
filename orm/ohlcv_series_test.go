@@ -664,9 +664,7 @@ FOR EACH ROW EXECUTE FUNCTION `+trigFn+`()`); err != nil {
 	defer func() { _, _ = q.db.Exec(ctx, `DROP TRIGGER IF EXISTS `+trigFn+` ON bar_crypto_1m`) }()
 	// The failed write keeps the in-process and file ownership of the job for its recovery; release both.
 	defer func() {
-		insKlineLocksmu.Lock()
-		ts := insKlineLocks[q.insertLockKey(sid, "1m")]
-		insKlineLocksmu.Unlock()
+		ts, _ := q.insLocks().get(q.insertLockKey(sid, "1m"))
 		_ = q.releaseInsertOwnership(sid, "1m", ts)
 	}()
 

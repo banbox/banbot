@@ -32,7 +32,7 @@ type backtestLifecycle struct {
 }
 
 func (b *BackTest) startOrderLifecycle() *backtestLifecycle {
-	if !b.OrderLifecycle || b.isOpt || b.dataPrep || b.OutDir == "" {
+	if !b.OrderLifecycle || b.mode == ModeTrial || b.OutDir == "" {
 		return nil
 	}
 	sidecar, err := newBacktestLifecycle(b.OutDir)

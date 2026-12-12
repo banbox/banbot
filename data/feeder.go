@@ -382,8 +382,17 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 	if f.symbols != nil {
 		sess = sess.WithSeriesCatalog(f.symbols)
 	}
-	_, fetchedRows, err := sess.AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
-		f.deps.KlineOptions())
+	fetch := func() ([]*orm.DataSeries, *errs.Error) {
+		_, rows, fetchErr := sess.AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
+			f.deps.KlineOptions())
+		return rows, fetchErr
+	}
+	var fetchedRows []*orm.DataSeries
+	if cache := f.deps.windowCache(); cache != nil && f.deps.isBacktest() {
+		fetchedRows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: tf, To: endMS, Limit: limit, Variant: "warm"}, fetch)
+	} else {
+		fetchedRows, err = fetch()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1416,6 +1425,47 @@ func dropUnfinishedTail(rows []*orm.DataSeries, nowMS int64) []*orm.DataSeries {
 	return rows
 }
 
+// readPage reads one page of the loader's window from storage, retrying transient connection failures.
+func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
+	const maxSeriesLoadRetries = 3
+	var rows []*orm.DataSeries
+	var err *errs.Error
+	for retry := 0; retry < maxSeriesLoadRetries; retry++ {
+		rows = nil
+		err = nil
+		var sess *orm.Queries
+		var conn *pgxpool.Conn
+		var connErr *errs.Error
+		sess, conn, connErr = f.deps.conn()
+		if connErr != nil {
+			err = connErr
+		} else {
+			sess = sess.WithReadContext(f.context())
+			if f.symbols != nil {
+				sess = sess.WithSeriesCatalog(f.symbols)
+			}
+			sess = sess.WithKlineRuntimeOptions(f.deps.KlineOptions())
+			if f.allowPhysicalRead {
+				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
+					f.physicalConsumerTimeframe,
+					f.offsetMS, endMS, batchSize, withUnFinish)
+			} else {
+				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
+					f.offsetMS, endMS, batchSize, withUnFinish)
+			}
+			conn.Release()
+		}
+		if err == nil || err.Code != core.ErrDbConnFail || retry == maxSeriesLoadRetries-1 {
+			break
+		}
+		f.deps.logger().Warn("retry loading kline after transient db connection failure",
+			zap.String("pair", f.Symbol), zap.String("tf", f.Timeframe),
+			zap.Int("attempt", retry+1), zap.Error(err))
+		f.deps.sleep(time.Second * time.Duration(retry+1))
+	}
+	return rows, err
+}
+
 func (f *TfSeriesLoader) SetNext() {
 	if f.loadErr != nil {
 		return
@@ -1456,41 +1506,20 @@ func (f *TfSeriesLoader) SetNext() {
 	}
 	withUnFinish := !backtest
 	fields := f.readFields()
+	read := func() ([]*orm.DataSeries, *errs.Error) {
+		return f.readPage(fields, endMS, batchSize, withUnFinish)
+	}
 	var rows []*orm.DataSeries
 	var err *errs.Error
-	const maxSeriesLoadRetries = 3
-	for retry := 0; retry < maxSeriesLoadRetries; retry++ {
-		rows = nil
-		err = nil
-		var sess *orm.Queries
-		var conn *pgxpool.Conn
-		var connErr *errs.Error
-		sess, conn, connErr = f.deps.conn()
-		if connErr != nil {
-			err = connErr
-		} else {
-			sess = sess.WithReadContext(f.context())
-			if f.symbols != nil {
-				sess = sess.WithSeriesCatalog(f.symbols)
-			}
-			sess = sess.WithKlineRuntimeOptions(f.deps.KlineOptions())
-			if f.allowPhysicalRead {
-				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
-					f.physicalConsumerTimeframe,
-					f.offsetMS, endMS, batchSize, withUnFinish)
-			} else {
-				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
-					f.offsetMS, endMS, batchSize, withUnFinish)
-			}
-			conn.Release()
+	if cache := f.deps.windowCache(); cache != nil && backtest && !withUnFinish {
+		variant := "series"
+		if f.allowPhysicalRead {
+			variant = "physical:" + f.physicalConsumerTimeframe
 		}
-		if err == nil || err.Code != core.ErrDbConnFail || retry == maxSeriesLoadRetries-1 {
-			break
-		}
-		f.deps.logger().Warn("retry loading kline after transient db connection failure",
-			zap.String("pair", f.Symbol), zap.String("tf", f.Timeframe),
-			zap.Int("attempt", retry+1), zap.Error(err))
-		f.deps.sleep(time.Second * time.Duration(retry+1))
+		rows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: f.Timeframe, Fields: fields, From: f.offsetMS,
+			To: endMS, Limit: batchSize, Variant: variant + "|" + strconv.FormatInt(f.BatchBytes, 10)}, read)
+	} else {
+		rows, err = read()
 	}
 	if err == nil && withUnFinish && len(rows) > 0 {
 		// Live: the query appends the unfinished current bar stamped with its full end;

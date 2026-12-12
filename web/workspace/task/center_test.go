@@ -11,7 +11,7 @@ import (
 )
 
 func TestListCenterPagesNewestFirstAndRedacts(t *testing.T) {
-	qu, conn, openErr := ormu.ConnAt(filepath.Join(t.TempDir(), "banpub.db"))
+	qu, conn, openErr := ormu.ConnAt(testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
@@ -45,7 +45,7 @@ func TestListCenterPagesNewestFirstAndRedacts(t *testing.T) {
 }
 
 func TestSubmissionIsIdempotentAndRejectsReusedKeys(t *testing.T) {
-	qu, conn, openErr := ormu.ConnAt(filepath.Join(t.TempDir(), "banpub.db"))
+	qu, conn, openErr := ormu.ConnAt(testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
 	if openErr != nil {
 		t.Fatal(openErr)
 	}

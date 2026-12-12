@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// srangesCacheKey uniquely identifies a (sid, tbl, timeframe) combination.
+// srangesCacheKey identifies a (sid, tbl, timeframe) combination of one storage's cache.
 type srangesCacheKey struct {
-	storage   string
 	sid       int32
 	tbl       string
 	timeframe string
@@ -22,21 +21,102 @@ type srangesCacheEntry struct {
 	spans []srangeSpan // always sorted by StartMs, non-overlapping, non-zero
 }
 
-var (
-	srangesCache     = make(map[srangesCacheKey]*srangesCacheEntry)
-	srangesCacheLock sync.RWMutex
-)
+// srangesCache is the in-process segment cache of one Storage. It is part of the write-then-read semantics of
+// QuestDB: a writer updates it synchronously, so reads of the same process never see the WAL lag. A nil cache is
+// empty and drops every update (a Queries without a Storage).
+type srangesCache struct {
+	mu sync.RWMutex
+	m  map[srangesCacheKey]*srangesCacheEntry
+}
 
-// srangesCacheGet returns the cached covered (has_data=true) MSRanges for a key.
-// Returns nil if no cache entry exists.
-func srangesCacheGet(sid int32, tbl, tf string) []MSRange {
-	return (&Queries{}).cachedSRanges(sid, tbl, tf)
+func (c *srangesCache) get(key srangesCacheKey) (*srangesCacheEntry, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.RLock()
+	entry, ok := c.m[key]
+	c.mu.RUnlock()
+	return entry, ok
+}
+
+func (c *srangesCache) set(key srangesCacheKey, spans []srangeSpan) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.m == nil {
+		c.m = make(map[srangesCacheKey]*srangesCacheEntry)
+	}
+	c.m[key] = &srangesCacheEntry{spans: spans}
+	c.mu.Unlock()
+}
+
+func (c *srangesCache) del(key srangesCacheKey) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.m, key)
+	c.mu.Unlock()
+}
+
+// clearWindow removes the interior of [startMs, stopMs) from the entry of key, keeping the spans outside it.
+func (c *srangesCache) clearWindow(key srangesCacheKey, startMs, stopMs int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry := c.m[key]
+	if entry == nil {
+		return
+	}
+	kept := entry.spans[:0]
+	for _, s := range entry.spans {
+		kept = append(kept, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
+	}
+	if len(kept) == 0 {
+		delete(c.m, key)
+	} else {
+		c.m[key] = &srangesCacheEntry{spans: kept}
+	}
+}
+
+// replaceWindow replaces the interior of [startMs, stopMs) of the entry of key with fresh, keeping the spans
+// outside it.
+func (c *srangesCache) replaceWindow(key srangesCacheKey, startMs, stopMs int64, fresh []srangeSpan) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var newSpans []srangeSpan
+	if entry := c.m[key]; entry != nil {
+		newSpans = make([]srangeSpan, 0, len(entry.spans)+len(fresh))
+		for _, s := range entry.spans {
+			newSpans = append(newSpans, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
+		}
+	} else {
+		newSpans = make([]srangeSpan, 0, len(fresh))
+	}
+	newSpans = append(newSpans, fresh...)
+	sort.Slice(newSpans, func(i, j int) bool { return newSpans[i].StartMs < newSpans[j].StartMs })
+	if c.m == nil {
+		c.m = make(map[srangesCacheKey]*srangesCacheEntry)
+	}
+	c.m[key] = &srangesCacheEntry{spans: mergeSRangeSpans(newSpans)}
+}
+
+// sranges is the segment cache of the storage; nil without a storage.
+func (q *Queries) sranges() *srangesCache {
+	if q == nil || q.storage == nil {
+		return nil
+	}
+	return &q.storage.sranges
 }
 
 func (q *Queries) cachedSRanges(sid int32, tbl, tf string) []MSRange {
-	srangesCacheLock.RLock()
-	entry, ok := srangesCache[q.srangesKey(sid, tbl, tf)]
-	srangesCacheLock.RUnlock()
+	entry, ok := q.sranges().get(srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf})
 	if !ok {
 		return nil
 	}
@@ -49,26 +129,16 @@ func (q *Queries) cachedSRanges(sid int32, tbl, tf string) []MSRange {
 	return out
 }
 
-func srangesCacheGetSpans(sid int32, tbl, tf string) ([]srangeSpan, bool) {
-	return (&Queries{}).cachedSRangeSpans(sid, tbl, tf)
-}
-
 func (q *Queries) cachedSRangeSpans(sid int32, tbl, tf string) ([]srangeSpan, bool) {
-	srangesCacheLock.RLock()
-	entry, ok := srangesCache[q.srangesKey(sid, tbl, tf)]
-	srangesCacheLock.RUnlock()
+	entry, ok := q.sranges().get(srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf})
 	if !ok || entry == nil {
 		return nil, false
 	}
 	return append([]srangeSpan(nil), entry.spans...), true
 }
 
-// srangesCacheUpdate replaces the cached segment list for a key.
-func srangesCacheUpdate(sid int32, tbl, tf string, segs []srangeSpan) {
-	key := srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf}
-	srangesCacheLock.Lock()
-	srangesCache[key] = &srangesCacheEntry{spans: segs}
-	srangesCacheLock.Unlock()
+func (q *Queries) deleteCachedSRanges(sid int32, tbl, tf string) {
+	q.sranges().del(srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf})
 }
 
 func keepSRangeSpanOutsideWindow(s srangeSpan, startMs, stopMs int64) []srangeSpan {
@@ -91,26 +161,6 @@ func keepSRangeSpanOutsideWindow(s srangeSpan, startMs, stopMs int64) []srangeSp
 		}
 	}
 	return out
-}
-
-// srangesCacheDel removes the cache entry for a key (used when sranges are deleted).
-func srangesCacheDel(sid int32, tbl, tf string) {
-	(&Queries{}).deleteCachedSRanges(sid, tbl, tf)
-}
-
-func (q *Queries) srangesKey(sid int32, table, timeframe string) srangesCacheKey {
-	identity := ""
-	if q.storage != nil {
-		identity = q.storage.Identity()
-	}
-	return srangesCacheKey{storage: identity, sid: sid, tbl: table, timeframe: timeframe}
-}
-
-func (q *Queries) deleteCachedSRanges(sid int32, tbl, tf string) {
-	key := q.srangesKey(sid, tbl, tf)
-	srangesCacheLock.Lock()
-	delete(srangesCache, key)
-	srangesCacheLock.Unlock()
 }
 
 type MSRange struct {
@@ -348,14 +398,15 @@ func overlaySRangeSpans(base, overrides []srangeSpan) []srangeSpan {
 }
 
 func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
-	if !q.isQuestDB() {
-		return q.listSRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
-	}
+	return q.backend().ListSRanges(ctx, q, sid, table, timeframe, startMs, stopMs)
+}
+
+func (q *Queries) listSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "ListSRanges")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "ListSRanges")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -382,9 +433,10 @@ func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe s
 }
 
 func (q *Queries) getCoveredRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]MSRange, error) {
-	if !q.isQuestDB() {
-		return q.getCoveredRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
-	}
+	return q.backend().CoveredRanges(ctx, q, sid, table, timeframe, startMs, stopMs)
+}
+
+func (q *Queries) coveredRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]MSRange, error) {
 	rows, err := q.ListSRanges(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
 		return nil, err
@@ -432,9 +484,10 @@ func (q *Queries) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, 
 	if startMs >= stopMs {
 		return nil
 	}
-	if !q.isQuestDB() {
-		return q.UpdateSRangesWithHolesPg(ctx, sid, table, timeframe, startMs, stopMs, holes)
-	}
+	return q.backend().UpdateSRangesWithHoles(ctx, q, sid, table, timeframe, startMs, stopMs, holes)
+}
+
+func (q *Queries) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []MSRange) error {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 
@@ -524,21 +577,7 @@ func (q *Queries) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, 
 	newSpansFromWant = mergeSRangeSpans(newSpansFromWant)
 	if len(newSpansFromWant) == 0 {
 		// Nothing to insert; update cache to remove the window interior only.
-		key := q.srangesKey(sid, table, timeframe)
-		srangesCacheLock.Lock()
-		entry := srangesCache[key]
-		if entry != nil {
-			kept := entry.spans[:0]
-			for _, s := range entry.spans {
-				kept = append(kept, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
-			}
-			if len(kept) == 0 {
-				delete(srangesCache, key)
-			} else {
-				srangesCache[key] = &srangesCacheEntry{spans: kept}
-			}
-		}
-		srangesCacheLock.Unlock()
+		q.sranges().clearWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs)
 		q.MarkTableForCompact("sranges_q", len(delList))
 		return nil
 	}
@@ -549,22 +588,7 @@ func (q *Queries) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, 
 	q.MarkTableForCompact("sranges_q", len(delList))
 
 	// Update in-process cache: replace the window interior while keeping spans outside.
-	key := q.srangesKey(sid, table, timeframe)
-	srangesCacheLock.Lock()
-	entry := srangesCache[key]
-	var newSpans []srangeSpan
-	if entry != nil {
-		newSpans = make([]srangeSpan, 0, len(entry.spans)+len(newSpansFromWant))
-		for _, s := range entry.spans {
-			newSpans = append(newSpans, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
-		}
-	} else {
-		newSpans = make([]srangeSpan, 0, len(newSpansFromWant))
-	}
-	newSpans = append(newSpans, newSpansFromWant...)
-	sort.Slice(newSpans, func(i, j int) bool { return newSpans[i].StartMs < newSpans[j].StartMs })
-	srangesCache[key] = &srangesCacheEntry{spans: mergeSRangeSpans(newSpans)}
-	srangesCacheLock.Unlock()
+	q.sranges().replaceWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs, newSpansFromWant)
 	return nil
 }
 
@@ -589,9 +613,10 @@ func (q *Queries) UpdateSRanges(ctx context.Context, sid int32, table, timeframe
 	if startMs >= stopMs {
 		return nil
 	}
-	if !q.isQuestDB() {
-		return q.UpdateSRangesPg(ctx, sid, table, timeframe, startMs, stopMs, hasData)
-	}
+	return q.backend().UpdateSRanges(ctx, q, sid, table, timeframe, startMs, stopMs, hasData)
+}
+
+func (q *Queries) updateSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 
@@ -667,21 +692,7 @@ func (q *Queries) UpdateSRanges(ctx context.Context, sid int32, table, timeframe
 	}
 
 	if len(segs) == 0 {
-		key := q.srangesKey(sid, table, timeframe)
-		srangesCacheLock.Lock()
-		entry := srangesCache[key]
-		if entry != nil {
-			kept := entry.spans[:0]
-			for _, s := range entry.spans {
-				kept = append(kept, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
-			}
-			if len(kept) == 0 {
-				delete(srangesCache, key)
-			} else {
-				srangesCache[key] = &srangesCacheEntry{spans: kept}
-			}
-		}
-		srangesCacheLock.Unlock()
+		q.sranges().clearWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs)
 		q.MarkTableForCompact("sranges_q", len(delList))
 		return nil
 	}
@@ -698,22 +709,7 @@ func (q *Queries) UpdateSRanges(ctx context.Context, sid int32, table, timeframe
 	// Synchronously update in-process cache so subsequent reads in the same
 	// process are not affected by QuestDB WAL commit lag (<100 ms).
 	// Keep existing spans outside [startMs, stopMs), replace interior with newly computed segs.
-	key := q.srangesKey(sid, table, timeframe)
-	srangesCacheLock.Lock()
-	entry := srangesCache[key]
-	var newSpans []srangeSpan
-	if entry != nil {
-		newSpans = make([]srangeSpan, 0, len(entry.spans)+len(segSpans))
-		for _, s := range entry.spans {
-			newSpans = append(newSpans, keepSRangeSpanOutsideWindow(s, startMs, stopMs)...)
-		}
-	} else {
-		newSpans = make([]srangeSpan, 0, len(segSpans))
-	}
-	newSpans = append(newSpans, segSpans...)
-	sort.Slice(newSpans, func(i, j int) bool { return newSpans[i].StartMs < newSpans[j].StartMs })
-	srangesCache[key] = &srangesCacheEntry{spans: mergeSRangeSpans(newSpans)}
-	srangesCacheLock.Unlock()
+	q.sranges().replaceWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs, segSpans)
 	return nil
 }
 

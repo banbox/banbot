@@ -10,8 +10,8 @@ import (
 	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
@@ -189,7 +189,7 @@ func (s *DevServer) mcpBacktestReportSnapshot(ctx context.Context, id int64, res
 // artifactStore binds the artifact package to this server.
 func (s *DevServer) artifactStore() *artifact.Store {
 	return &artifact.Store{Deps: artifact.Deps{
-		Conn: func() (*ormu.Queries, *orm.TrackedDB, error) {
+		Conn: func() (*ormu.Queries, *sqlitex.TrackedDB, error) {
 			queries, conn, err := s.Conn()
 			if err != nil {
 				return nil, nil, err

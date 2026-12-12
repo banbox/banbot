@@ -1,9 +1,10 @@
 package opt
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -39,7 +40,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			BaseCurrency:  "USDT",
 		})},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite.runErr != nil {
 		t.Fatal(lite.runErr)
 	}

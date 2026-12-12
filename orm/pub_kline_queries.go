@@ -13,9 +13,10 @@ import (
 )
 
 func (q *Queries) PurgeKlineUn() *errs.Error {
-	if !q.isQuestDB() {
-		return q.purgeKlineUnPg()
-	}
+	return q.backend().PurgeKlineUn(q)
+}
+
+func (q *Queries) purgeKlineUnQuest() *errs.Error {
 	releaseTable, acquired, err := q.storage.tableLocks().TryExclusive("kline_un_q")
 	if err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
@@ -58,14 +59,10 @@ DEDUP UPSERT KEYS(sid, timeframe, ts)`)
 }
 
 func (q *Queries) DelKInfo(sid int32, timeFrame string) *errs.Error {
-	ctx := context.Background()
-	tbl := q.barTable(sid, timeFrame)
-	if !q.isQuestDB() {
-		if err := q.delKInfoPg(ctx, sid, tbl, timeFrame); err != nil {
-			return NewDbErr(core.ErrDbExecFail, err)
-		}
-		return nil
-	}
+	return q.backend().DelKInfo(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
+}
+
+func (q *Queries) delKInfoQuest(ctx context.Context, sid int32, tbl, timeFrame string) *errs.Error {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	rows, err := q.db.Query(ctx, `SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
@@ -114,11 +111,10 @@ WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND coalesce(is_deleted, false) =
 }
 
 func (q *Queries) GetKlineRange(sid int32, timeFrame string) (int64, int64) {
-	ctx := context.Background()
-	tbl := q.barTable(sid, timeFrame)
-	if !q.isQuestDB() {
-		return q.getKlineRangePg(ctx, sid, tbl, timeFrame)
-	}
+	return q.backend().GetKlineRange(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
+}
+
+func (q *Queries) getKlineRangeQuest(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	row := q.db.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
@@ -157,10 +153,10 @@ func (q *Queries) GetKlineRanges(sidList []int32, timeFrame string) map[int32][2
 }
 
 func (q *Queries) getBarTableRanges(sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
-	ctx := context.Background()
-	if !q.isQuestDB() {
-		return q.getKlineRangesPg(ctx, sidList, tbl, timeFrame)
-	}
+	return q.backend().BarTableRanges(context.Background(), q, sidList, tbl, timeFrame)
+}
+
+func (q *Queries) barTableRangesQuest(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 
@@ -196,10 +192,10 @@ GROUP BY sid`, sidText)
 }
 
 func (q *Queries) DelKLineUn(sid int32, timeFrame string) *errs.Error {
-	ctx := context.Background()
-	if !q.isQuestDB() {
-		return q.delKLineUnPg(ctx, sid, timeFrame)
-	}
+	return q.backend().DelKLineUn(context.Background(), q, sid, timeFrame)
+}
+
+func (q *Queries) delKLineUnQuest(ctx context.Context, sid int32, timeFrame string) *errs.Error {
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
 	ts, err := q.reserveMetadataVersions(ctx, "kline_un_q", 1, time.Time{})

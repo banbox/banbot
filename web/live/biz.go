@@ -4,18 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 
@@ -81,7 +83,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regScriptAPI(api)
 }
 
-func (h *apiHandlers) wallet(account string) *biz.BanWallets {
+func (h *apiHandlers) wallet(account string) *biz.VenueBalances {
 	if h.deps.Trading == nil {
 		return nil
 	}
@@ -102,14 +104,14 @@ func (h *apiHandlers) taskID(account string) int64 {
 	return h.deps.Orders.GetTaskID(account)
 }
 
-func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
+func (h *apiHandlers) orderConn(write bool) (*ormo.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if h.deps.Orders == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	return h.deps.Orders.Conn(write)
 }
 
-func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *orm.TrackedDB, *errs.Error) {
+func (h *apiHandlers) orderReadConn(ctx context.Context) (*ormo.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if h.deps.Orders == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
@@ -335,7 +337,7 @@ func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 
 // syncWallet fetches the latest exchange balances into wallet. Unless force is set,
 // it only fetches when the last fetch is older than biz.WalletStaleMS.
-func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
+func (h *apiHandlers) syncWallet(wallet *biz.VenueBalances, force bool) error {
 	if h.deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
@@ -363,7 +365,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
 
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
-func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface{} {
+func (h *apiHandlers) walletItems(wallet *biz.VenueBalances) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
@@ -514,7 +516,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		return nil, err
 	}
 	_, _, backed, _ := h.executionAccount(acc)
-	var wallets *biz.BanWallets
+	var wallets *biz.VenueBalances
 	if !backed {
 		if h.unboundAccount(acc) {
 			return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)

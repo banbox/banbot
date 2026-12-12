@@ -302,7 +302,7 @@ func executionCashItems(data map[string]any, view execution.AccountView, metrics
 	return data["items"]
 }
 
-func (h *apiHandlers) walletBalance(wallet *biz.BanWallets) map[string]any {
+func (h *apiHandlers) walletBalance(wallet *biz.VenueBalances) map[string]any {
 	if view := wallet.AccountView(); view != nil {
 		// a simulated account: per-currency cash straight from its ledger
 		total := wallet.FiatValue(true)

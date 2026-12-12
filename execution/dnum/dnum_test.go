@@ -16,7 +16,7 @@ import (
 // same value, the same exponent (so the same text) and the same coefficient.
 
 func randCoef(r *rand.Rand) *big.Int {
-	switch r.Intn(12) {
+	switch r.Intn(13) {
 	case 0:
 		return big.NewInt(0)
 	case 1:
@@ -51,6 +51,23 @@ func randCoef(r *rand.Rand) *big.Int {
 			v.Neg(v)
 		}
 		return v
+	case 9: // between 2^63 and 2^127
+		v := new(big.Int).Rand(r, new(big.Int).Lsh(big.NewInt(1), uint(64+r.Intn(63))))
+		v.Add(v, new(big.Int).Lsh(big.NewInt(1), 63))
+		if r.Intn(2) == 0 {
+			v.Neg(v)
+		}
+		return v
+	case 10: // around the int128 limit and the int64 limit
+		v := new(big.Int).Lsh(big.NewInt(1), uint([]int{63, 64, 126, 127}[r.Intn(4)]))
+		v.Add(v, big.NewInt(r.Int63n(5)-3))
+		if v.BitLen() > 127 {
+			v.Sub(v, big.NewInt(4))
+		}
+		if r.Intn(2) == 0 {
+			v.Neg(v)
+		}
+		return v
 	default:
 		return big.NewInt(r.Int63n(1e12) - 5e11)
 	}
@@ -75,7 +92,45 @@ func randPair(r *rand.Rand) (Dec, decimal.Decimal) {
 	return FromDecimal(d), d
 }
 
-func same(t *testing.T, what string, got Dec, want decimal.Decimal, args ...any) {
+// squeeze is the value the library must produce for want: want itself when its coefficient fits 127
+// bits, else want without trailing zeros as far as needed; ok is false when it still does not fit.
+func squeeze(want decimal.Decimal) (decimal.Decimal, bool) {
+	b, e := want.Coefficient(), want.Exponent()
+	for b.BitLen() > 127 {
+		q, r := new(big.Int).QuoRem(b, big.NewInt(10), new(big.Int))
+		if r.Sign() != 0 {
+			return want, false
+		}
+		b, e = q, e+1
+	}
+	return decimal.NewFromBigInt(b, e), true
+}
+
+// capture runs f and returns its panic value.
+func capture(f func() Dec) (d Dec, p any) {
+	defer func() { p = recover() }()
+	return f(), nil
+}
+
+// same checks that mk() has the value, exponent and representation of want, or that it panics with
+// ErrOverflow exactly when want has no 127-bit representation.
+func same(t *testing.T, what string, mk func() Dec, want decimal.Decimal, args ...any) {
+	t.Helper()
+	w, ok := squeeze(want)
+	got, p := capture(mk)
+	if !ok {
+		if p != ErrOverflow {
+			t.Fatalf("%s %v: want overflow panic for %s, got %v / %s", what, args, want, p, got)
+		}
+		return
+	}
+	if p != nil {
+		t.Fatalf("%s %v: unexpected panic %v for %s", what, args, p, want)
+	}
+	sameDec(t, what, got, w, args...)
+}
+
+func sameDec(t *testing.T, what string, got Dec, want decimal.Decimal, args ...any) {
 	t.Helper()
 	g := got.Decimal()
 	if got.Exponent() != want.Exponent() || !g.Equal(want) || got.String() != want.String() || got.Coefficient().Cmp(want.Coefficient()) != 0 {
@@ -98,13 +153,13 @@ func TestConvertRoundTrip(t *testing.T) {
 	r := rand.New(rand.NewSource(seedBase + 1))
 	for i := 0; i < rounds; i++ {
 		a, ad := randPair(r)
-		same(t, "roundtrip", a, ad)
-		same(t, "decimal roundtrip", FromDecimal(a.Decimal()), ad)
+		sameDec(t, "roundtrip", a, ad)
+		same(t, "decimal roundtrip", func() Dec { return FromDecimal(a.Decimal()) }, ad)
 		if got, want := a.Sign(), ad.Sign(); got != want {
 			t.Fatalf("sign %s: %d %d", ad, got, want)
 		}
-		same(t, "neg", a.Neg(), ad.Neg(), ad)
-		same(t, "abs", a.Abs(), ad.Abs(), ad)
+		same(t, "neg", func() Dec { return a.Neg() }, ad.Neg(), ad)
+		same(t, "abs", func() Dec { return a.Abs() }, ad.Abs(), ad)
 		if a.IsZero() != ad.IsZero() || a.IsPositive() != ad.IsPositive() || a.IsNegative() != ad.IsNegative() {
 			t.Fatalf("predicates %s", ad)
 		}
@@ -130,9 +185,9 @@ func TestBinaryOps(t *testing.T) {
 		} else {
 			b, bd = randPair(r)
 		}
-		same(t, "add", a.Add(b), ad.Add(bd), ad, bd)
-		same(t, "sub", a.Sub(b), ad.Sub(bd), ad, bd)
-		same(t, "mul", a.Mul(b), ad.Mul(bd), ad, bd)
+		same(t, "add", func() Dec { return a.Add(b) }, ad.Add(bd), ad, bd)
+		same(t, "sub", func() Dec { return a.Sub(b) }, ad.Sub(bd), ad, bd)
+		same(t, "mul", func() Dec { return a.Mul(b) }, ad.Mul(bd), ad, bd)
 		if got, want := a.Cmp(b), ad.Cmp(bd); got != want {
 			t.Fatalf("cmp %s %s: %d %d", ad, bd, got, want)
 		}
@@ -140,16 +195,21 @@ func TestBinaryOps(t *testing.T) {
 			a.LessThanOrEqual(b) != ad.LessThanOrEqual(bd) || a.GreaterThanOrEqual(b) != ad.GreaterThanOrEqual(bd) {
 			t.Fatalf("comparison helpers %s %s", ad, bd)
 		}
-		same(t, "max", Max(a, b), decimal.Max(ad, bd), ad, bd)
-		same(t, "min", Min(a, b), decimal.Min(ad, bd), ad, bd)
+		same(t, "max", func() Dec { return Max(a, b) }, decimal.Max(ad, bd), ad, bd)
+		same(t, "min", func() Dec { return Min(a, b) }, decimal.Min(ad, bd), ad, bd)
 		if !bd.IsZero() && ad.Exponent()-bd.Exponent() < 200 && ad.Exponent()-bd.Exponent() > -200 {
-			same(t, "div", a.Div(b), ad.Div(bd), ad, bd)
+			same(t, "div", func() Dec { return a.Div(b) }, ad.Div(bd), ad, bd)
 			p := int32(r.Intn(20))
-			same(t, "divround", a.DivRound(b, p), ad.DivRound(bd, p), ad, bd, p)
-			q, rem := a.QuoRem(b, p)
+			same(t, "divround", func() Dec { return a.DivRound(b, p) }, ad.DivRound(bd, p), ad, bd, p)
 			qd, rd := ad.QuoRem(bd, p)
-			same(t, "quo", q, qd, ad, bd, p)
-			same(t, "rem", rem, rd, ad, bd, p)
+			_, qok := squeeze(qd)
+			_, rok := squeeze(rd)
+			if qok && rok {
+				same(t, "quo", func() Dec { q, _ := a.QuoRem(b, p); return q }, qd, ad, bd, p)
+				same(t, "rem", func() Dec { _, rem := a.QuoRem(b, p); return rem }, rd, ad, bd, p)
+			} else if _, pn := capture(func() Dec { q, _ := a.QuoRem(b, p); return q }); pn != ErrOverflow {
+				t.Fatalf("quorem %s %s %d: want overflow, got %v", ad, bd, p, pn)
+			}
 		}
 	}
 }
@@ -162,18 +222,18 @@ func TestRounding(t *testing.T) {
 		if r.Intn(8) == 0 {
 			places = int32(r.Intn(120)) - 60
 		}
-		same(t, "round", a.Round(places), ad.Round(places), ad, places)
-		same(t, "ceil", a.RoundCeil(places), ad.RoundCeil(places), ad, places)
-		same(t, "floor", a.RoundFloor(places), ad.RoundFloor(places), ad, places)
-		same(t, "rounddown", a.RoundDown(places), ad.RoundDown(places), ad, places)
-		same(t, "roundup", a.RoundUp(places), ad.RoundUp(places), ad, places)
-		same(t, "truncate", a.Truncate(places), ad.Truncate(places), ad, places)
+		same(t, "round", func() Dec { return a.Round(places) }, ad.Round(places), ad, places)
+		same(t, "ceil", func() Dec { return a.RoundCeil(places) }, ad.RoundCeil(places), ad, places)
+		same(t, "floor", func() Dec { return a.RoundFloor(places) }, ad.RoundFloor(places), ad, places)
+		same(t, "rounddown", func() Dec { return a.RoundDown(places) }, ad.RoundDown(places), ad, places)
+		same(t, "roundup", func() Dec { return a.RoundUp(places) }, ad.RoundUp(places), ad, places)
+		same(t, "truncate", func() Dec { return a.Truncate(places) }, ad.Truncate(places), ad, places)
 		if ad.Exponent() > -100 && ad.Exponent() < 100 {
-			same(t, "Floor", a.Floor(), ad.Floor(), ad)
-			same(t, "Ceil", a.Ceil(), ad.Ceil(), ad)
+			same(t, "Floor", func() Dec { return a.Floor() }, ad.Floor(), ad)
+			same(t, "Ceil", func() Dec { return a.Ceil() }, ad.Ceil(), ad)
 		}
 		if ad.Exponent() > -50 && ad.Exponent() < 50 {
-			same(t, "shift", a.Shift(places), ad.Shift(places), ad, places)
+			same(t, "shift", func() Dec { return a.Shift(places) }, ad.Shift(places), ad, places)
 		}
 	}
 }
@@ -210,7 +270,7 @@ func TestMulDivInt(t *testing.T) {
 			continue
 		}
 		want, _ := ad.Mul(decimal.NewFromInt(n)).QuoRem(decimal.NewFromInt(d), scale)
-		same(t, "muldiv", a.MulDivInt(n, d, scale), want, ad, n, d, scale)
+		same(t, "muldiv", func() Dec { return a.MulDivInt(n, d, scale) }, want, ad, n, d, scale)
 	}
 }
 
@@ -239,12 +299,12 @@ func TestFloat(t *testing.T) {
 				continue
 			}
 		}
-		same(t, "fromfloat", NewFromFloat(f), decimal.NewFromFloat(f), f)
+		same(t, "fromfloat", func() Dec { return NewFromFloat(f) }, decimal.NewFromFloat(f), f)
 		if got := NewFromFloat(f).InexactFloat64(); got != f && math.Abs(f) < 1e300 && math.Abs(f) > 1e-300 {
 			t.Fatalf("float round trip %v: %v", f, got)
 		}
 	}
-	same(t, "zero float", NewFromFloat(0), decimal.NewFromFloat(0))
+	same(t, "zero float", func() Dec { return NewFromFloat(0) }, decimal.NewFromFloat(0))
 	for _, f := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		func() {
 			defer func() {
@@ -280,13 +340,13 @@ func TestTextAndJSON(t *testing.T) {
 		if err := json.Unmarshal(raw, &backD); err != nil {
 			t.Fatal(err)
 		}
-		same(t, "json round trip", back, backD, string(raw))
+		same(t, "json round trip", func() Dec { return back }, backD, string(raw))
 		parsed, err := NewFromString(ad.String())
 		pd, _ := decimal.NewFromString(ad.String())
 		if err != nil {
 			t.Fatal(err)
 		}
-		same(t, "parse", parsed, pd, ad.String())
+		same(t, "parse", func() Dec { return parsed }, pd, ad.String())
 		c := a.Canonical()
 		cd := ad.Normalize()
 		if c.Exponent() != cd.Exponent() && !ad.IsZero() || !c.Equal(a) {
@@ -303,7 +363,7 @@ func TestTextAndJSON(t *testing.T) {
 			t.Fatalf("parse %q: errors %v %v", s, err1, err2)
 		}
 		if err1 == nil {
-			same(t, "parse", got, want, s)
+			sameDec(t, "parse", got, want, s)
 		}
 	}
 }
@@ -338,11 +398,11 @@ func TestLedgerShapes(t *testing.T) {
 		p, q, f := RequireFromString(c.price), RequireFromString(c.qty), RequireFromString(c.fee)
 		pd, qd, fd := decimal.RequireFromString(c.price), decimal.RequireFromString(c.qty), decimal.RequireFromString(c.fee)
 		notional, notionalD := p.Mul(q), pd.Mul(qd)
-		same(t, "notional", notional, notionalD, c)
-		same(t, "fee", notional.Mul(f).Round(8), notionalD.Mul(fd).Round(8), c)
-		same(t, "inverse", NewFromInt(1).Div(p), decimal.NewFromInt(1).Div(pd), c)
-		same(t, "inverse notional", q.Div(p).Round(12), qd.Div(pd).Round(12), c)
-		same(t, "accumulate", notional.Add(notional).Sub(notional.Neg()), notionalD.Add(notionalD).Sub(notionalD.Neg()), c)
+		same(t, "notional", func() Dec { return notional }, notionalD, c)
+		same(t, "fee", func() Dec { return notional.Mul(f).Round(8) }, notionalD.Mul(fd).Round(8), c)
+		same(t, "inverse", func() Dec { return NewFromInt(1).Div(p) }, decimal.NewFromInt(1).Div(pd), c)
+		same(t, "inverse notional", func() Dec { return q.Div(p).Round(12) }, qd.Div(pd).Round(12), c)
+		same(t, "accumulate", func() Dec { return notional.Add(notional).Sub(notional.Neg()) }, notionalD.Add(notionalD).Sub(notionalD.Neg()), c)
 	}
 }
 
@@ -356,7 +416,7 @@ func TestScanValue(t *testing.T) {
 		if err := b.Scan(v); err != nil {
 			t.Fatal(err)
 		}
-		same(t, "scan", a, b, v)
+		sameDec(t, "scan", a, b, v)
 		out, _ := a.Value()
 		want, _ := b.Value()
 		if out != want {

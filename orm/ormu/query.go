@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/sqlitex"
 
 	"github.com/banbox/banexg/errs"
 )
@@ -31,7 +31,7 @@ func (q *Queries) FindTasks(ctx context.Context, arg FindTasksParams) ([]*Task, 
 		FROM task WHERE 1=1 `)
 
 	// 使用通用构建器减少重复代码
-	params, paramCount := orm.BuildQuery(&b, nil, 1, []orm.IfParam{
+	params, paramCount := sqlitex.BuildQuery(&b, nil, 1, []sqlitex.IfParam{
 		{Cond: arg.Mode != "", Val: arg.Mode, Tpl: "AND mode = $%d "},
 		{Cond: arg.Path != "", Val: arg.Path, Tpl: "AND path = $%d "},
 		{Cond: arg.Status > 0, Val: arg.Status, Tpl: "AND status = $%d "},
@@ -47,7 +47,7 @@ func (q *Queries) FindTasks(ctx context.Context, arg FindTasksParams) ([]*Task, 
 	b.WriteString("ORDER BY id DESC ")
 
 	// LIMIT 也通过构建器添加
-	params, _ = orm.BuildQuery(&b, params, paramCount, []orm.IfParam{{
+	params, _ = sqlitex.BuildQuery(&b, params, paramCount, []sqlitex.IfParam{{
 		Cond: arg.Limit > 0,
 		Val:  arg.Limit,
 		Tpl:  "LIMIT $%d",

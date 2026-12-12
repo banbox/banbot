@@ -29,7 +29,7 @@ func cleanupSharedSIDReservations(t *testing.T, allocator *SIDAllocator) {
 			return
 		}
 		if len(marker.Rows) > 0 {
-			if err := removeSharedSIDReservations(allocator, marker.Rows); err != nil {
+			if err := removeSharedSIDReservations(recoverySync{}, allocator, marker.Rows); err != nil {
 				t.Errorf("remove shared SID reservation marker during cleanup: %v", err)
 			}
 		}
@@ -86,7 +86,7 @@ func TestBindExSymbolRecoveryDirUsesSharedStorageIdentityForReservations(t *test
 }
 
 func TestQuestDBSIDAllocationRejectsMissingStorageIdentity(t *testing.T) {
-	_, err := acquireSIDReservationLease(context.Background(), NewSIDAllocatorForNamespace(""), true)
+	_, err := acquireSIDReservationLease(recoverySync{}, context.Background(), NewSIDAllocatorForNamespace(""), true)
 	var configErr *errs.Error
 	if !errors.As(err, &configErr) || configErr.Code != core.ErrBadConfig {
 		t.Fatalf("missing storage identity error = %v, want BadConfig", err)
@@ -174,7 +174,7 @@ func TestSIDAllocatorPendingReservationRequiresConfirmation(t *testing.T) {
 func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "recovery")
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
-	if _, err := writePendingExSymbolMarkerForNamespace(root, "storage-a", []exSymbolRecoveryRow{row}); err != nil {
+	if _, err := writePendingExSymbolMarkerForNamespace(recoverySync{}, root, "storage-a", []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	allocator := NewSIDAllocatorForNamespace("storage-b")
@@ -203,7 +203,7 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Combined: true, ListMs: 10, DelistMs: 20, AggRules: `{"price":"last"}`}}
-	path, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row})
+	path, err := writePendingExSymbolMarker(recoverySync{}, filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 	allocator := NewSIDAllocatorForNamespace("shared:" + t.Name())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "okx", Kind: KindPerp, Symbol: "BTC/USDT"}}
-	path, err := publishSharedSIDReservations(allocator, []exSymbolRecoveryRow{row})
+	path, err := publishSharedSIDReservations(recoverySync{}, allocator, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestReadSharedSIDReservationMarkerRejectsIncompleteEntryAfterPublishedMarke
 		Namespace: allocator.Namespace(),
 		Rows:      []exSymbolRecoveryRow{row},
 	}
-	if _, err := persistExSymbolRecoveryMarker(root, filepath.Join(root, sidReservationMarkerName), marker); err != nil {
+	if _, err := persistExSymbolRecoveryMarker(recoverySync{}, root, filepath.Join(root, sidReservationMarkerName), marker); err != nil {
 		t.Fatal(err)
 	}
 	incomplete := filepath.Join(root, "sid-reservation~incomplete")
@@ -294,37 +294,33 @@ func TestReadSharedSIDReservationMarkerRejectsIncompleteEntryAfterPublishedMarke
 }
 
 func TestPublishSharedSIDReservationsResyncsExistingMarkerFileAndDirectory(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	allocator := NewSIDAllocatorForNamespace("test:" + t.Name())
 	allocator.identityMu.Lock()
 	allocator.reservationRoot = root
 	allocator.identityMu.Unlock()
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 29, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
-	path, err := publishSharedSIDReservations(allocator, []exSymbolRecoveryRow{row})
+	path, err := publishSharedSIDReservations(rs, allocator, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	oldFileSync := syncExSymbolRecoveryFile
-	oldDirSync := syncExSymbolRecoveryDir
 	var events []string
-	syncExSymbolRecoveryFile = func(*os.File) error {
+	hooks.SyncRecoveryFile = func(*os.File) error {
 		events = append(events, "file")
 		return nil
 	}
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		if dir != root {
 			return fmt.Errorf("unexpected directory sync: %s", dir)
 		}
 		events = append(events, "directory")
 		return nil
 	}
-	t.Cleanup(func() {
-		syncExSymbolRecoveryFile = oldFileSync
-		syncExSymbolRecoveryDir = oldDirSync
-	})
 
-	if got, err := publishSharedSIDReservations(allocator, []exSymbolRecoveryRow{row}); err != nil || got != path {
+	if got, err := publishSharedSIDReservations(rs, allocator, []exSymbolRecoveryRow{row}); err != nil || got != path {
 		t.Fatalf("republish existing marker = (%q, %v), want %q", got, err, path)
 	}
 	if !reflect.DeepEqual(events, []string{"file", "directory"}) {
@@ -333,23 +329,23 @@ func TestPublishSharedSIDReservationsResyncsExistingMarkerFileAndDirectory(t *te
 }
 
 func TestRemovePendingExSymbolMarkerSyncsParentDirectory(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	path := filepath.Join(root, "exsymbol-1.pending.json")
 	if err := os.WriteFile(path, []byte("marker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldSync := syncExSymbolRecoveryDir
 	var synced string
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			return fmt.Errorf("marker still exists during directory sync: %v", err)
 		}
 		synced = dir
 		return nil
 	}
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	if err := removePendingExSymbolMarker(path); err != nil {
+	if err := removePendingExSymbolMarker(rs, path); err != nil {
 		t.Fatal(err)
 	}
 	if synced != root {
@@ -358,17 +354,17 @@ func TestRemovePendingExSymbolMarkerSyncsParentDirectory(t *testing.T) {
 }
 
 func TestRemovePendingExSymbolMarkerRestoresOnDirectorySyncFailure(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	path := filepath.Join(root, "exsymbol-1.pending.json")
 	want := []byte("marker")
 	if err := os.WriteFile(path, want, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldSync := syncExSymbolRecoveryDir
-	syncExSymbolRecoveryDir = func(string) error { return errors.New("directory sync failed") }
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
+	hooks.SyncRecoveryDir = func(string) error { return errors.New("directory sync failed") }
 
-	if err := removePendingExSymbolMarker(path); err == nil {
+	if err := removePendingExSymbolMarker(rs, path); err == nil {
 		t.Fatal("marker removal unexpectedly succeeded")
 	}
 	got, err := os.ReadFile(path)
@@ -381,19 +377,19 @@ func TestRemovePendingExSymbolMarkerRestoresOnDirectorySyncFailure(t *testing.T)
 }
 
 func TestRemovePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	path := filepath.Join(root, "exsymbol-1.pending.json")
 	if err := os.WriteFile(path, []byte("marker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldFileSync := syncExSymbolRecoveryFile
-	oldDirSync := syncExSymbolRecoveryDir
 	var events []string
-	syncExSymbolRecoveryFile = func(*os.File) error {
+	hooks.SyncRecoveryFile = func(*os.File) error {
 		events = append(events, "file")
 		return nil
 	}
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			return fmt.Errorf("marker still exists during directory sync: %v", err)
 		}
@@ -403,12 +399,8 @@ func TestRemovePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() {
-		syncExSymbolRecoveryFile = oldFileSync
-		syncExSymbolRecoveryDir = oldDirSync
-	})
 
-	if err := removePendingExSymbolMarker(path); err != nil {
+	if err := removePendingExSymbolMarker(rs, path); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(events, []string{"file", "directory"}) {
@@ -422,11 +414,11 @@ func TestRemovePendingExSymbolMarkerRowsPreservesUnresolvedRows(t *testing.T) {
 		{Instrument: Instrument{ID: 11, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}},
 		{Instrument: Instrument{ID: 12, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}},
 	}
-	path, err := writePendingExSymbolMarker(root, rows)
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := removePendingExSymbolMarkerRows(path, rows[1:]); err != nil {
+	if err := removePendingExSymbolMarkerRows(recoverySync{}, path, rows[1:]); err != nil {
 		t.Fatal(err)
 	}
 	marker, err := readPendingExSymbolMarker(path)
@@ -436,7 +428,7 @@ func TestRemovePendingExSymbolMarkerRowsPreservesUnresolvedRows(t *testing.T) {
 	if !reflect.DeepEqual(marker.Rows, rows[:1]) {
 		t.Fatalf("remaining recovery rows = %+v, want %+v", marker.Rows, rows[:1])
 	}
-	if err := removePendingExSymbolMarkerRows(path, rows[:1]); err != nil {
+	if err := removePendingExSymbolMarkerRows(recoverySync{}, path, rows[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -445,17 +437,17 @@ func TestRemovePendingExSymbolMarkerRowsPreservesUnresolvedRows(t *testing.T) {
 }
 
 func TestWritePendingExSymbolMarkerSyncsNewDirectoryParentsBeforePublish(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	base := t.TempDir()
 	root := filepath.Join(base, "nested", "recovery")
-	oldSync := syncExSymbolRecoveryDir
 	var synced []string
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		synced = append(synced, dir)
 		return qdbx.SyncDirectory(dir)
 	}
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
+	path, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 1, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,19 +461,19 @@ func TestWritePendingExSymbolMarkerSyncsNewDirectoryParentsBeforePublish(t *test
 }
 
 func TestWritePendingExSymbolMarkerRetainsPublishedFileWhenDirectorySyncFails(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
-	oldSync := syncExSymbolRecoveryDir
 	var syncCalls int
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		syncCalls++
 		if dir == root {
 			return errors.New("published directory sync failed")
 		}
 		return qdbx.SyncDirectory(dir)
 	}
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
+	path, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err == nil || !strings.Contains(err.Error(), "published directory sync failed") {
 		t.Fatalf("write error = %v, want published directory sync failure", err)
 	}
@@ -497,27 +489,23 @@ func TestWritePendingExSymbolMarkerRetainsPublishedFileWhenDirectorySyncFails(t 
 }
 
 func TestWritePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
-	oldFileSync := syncExSymbolRecoveryFile
-	oldDirSync := syncExSymbolRecoveryDir
 	var events []string
-	syncExSymbolRecoveryFile = func(*os.File) error {
+	hooks.SyncRecoveryFile = func(*os.File) error {
 		events = append(events, "file")
 		return nil
 	}
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		if dir != root {
 			return fmt.Errorf("unexpected directory sync: %s", dir)
 		}
 		events = append(events, "directory")
 		return nil
 	}
-	t.Cleanup(func() {
-		syncExSymbolRecoveryFile = oldFileSync
-		syncExSymbolRecoveryDir = oldDirSync
-	})
 
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
+	path, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,22 +518,18 @@ func TestWritePendingExSymbolMarkerSyncsFileBeforeDirectory(t *testing.T) {
 }
 
 func TestWritePendingExSymbolMarkerDoesNotPublishWhenFileSyncFails(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	wantErr := errors.New("file sync failed")
-	oldFileSync := syncExSymbolRecoveryFile
-	oldDirSync := syncExSymbolRecoveryDir
 	directorySyncs := 0
-	syncExSymbolRecoveryFile = func(*os.File) error { return wantErr }
-	syncExSymbolRecoveryDir = func(string) error {
+	hooks.SyncRecoveryFile = func(*os.File) error { return wantErr }
+	hooks.SyncRecoveryDir = func(string) error {
 		directorySyncs++
 		return nil
 	}
-	t.Cleanup(func() {
-		syncExSymbolRecoveryFile = oldFileSync
-		syncExSymbolRecoveryDir = oldDirSync
-	})
 
-	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}}); !errors.Is(err, wantErr) {
+	if _, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}}); !errors.Is(err, wantErr) {
 		t.Fatalf("write error = %v, want %v", err, wantErr)
 	}
 	if directorySyncs != 0 {
@@ -561,22 +545,22 @@ func TestWritePendingExSymbolMarkerDoesNotPublishWhenFileSyncFails(t *testing.T)
 }
 
 func TestFindPendingExSymbolMarkerMergesAndSyncsCompatibleRows(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first})
+	path, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{first})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSync := syncExSymbolRecoveryDir
 	var synced string
-	syncExSymbolRecoveryDir = func(dir string) error {
+	hooks.SyncRecoveryDir = func(dir string) error {
 		synced = dir
 		return nil
 	}
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
 
-	got, err := findPendingExSymbolMarker(root, "", []exSymbolRecoveryRow{first, second})
+	got, err := findPendingExSymbolMarker(rs, root, "", []exSymbolRecoveryRow{first, second})
 	if err != nil || got != path {
 		t.Fatalf("find/update marker = (%q, %v), want %q", got, err, path)
 	}
@@ -596,14 +580,14 @@ func TestFindPendingExSymbolMarkerMergesMultipleOverlappingMarkers(t *testing.T)
 	root := t.TempDir()
 	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
-	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first}); err != nil {
+	if _, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{first}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{second}); err != nil {
+	if _, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{second}); err != nil {
 		t.Fatal(err)
 	}
 
-	path, err := findPendingExSymbolMarker(root, "", []exSymbolRecoveryRow{first, second})
+	path, err := findPendingExSymbolMarker(recoverySync{}, root, "", []exSymbolRecoveryRow{first, second})
 	if err != nil {
 		t.Fatalf("merge multiple markers: %v", err)
 	}
@@ -626,18 +610,18 @@ func TestFindPendingExSymbolMarkerMergesMultipleOverlappingMarkers(t *testing.T)
 }
 
 func TestFindPendingExSymbolMarkerRetainsUpdatedStateWhenDirectorySyncFails(t *testing.T) {
+	hooks := &StorageHooks{}
+	rs := recoverySync{hooks: hooks}
 	root := t.TempDir()
 	first := exSymbolRecoveryRow{Instrument: Instrument{ID: 7, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
 	second := exSymbolRecoveryRow{Instrument: Instrument{ID: 8, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{first})
+	path, err := writePendingExSymbolMarker(rs, root, []exSymbolRecoveryRow{first})
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSync := syncExSymbolRecoveryDir
-	syncExSymbolRecoveryDir = func(string) error { return errors.New("directory sync failed") }
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
+	hooks.SyncRecoveryDir = func(string) error { return errors.New("directory sync failed") }
 
-	if _, err := findPendingExSymbolMarker(root, "", []exSymbolRecoveryRow{first, second}); err == nil {
+	if _, err := findPendingExSymbolMarker(rs, root, "", []exSymbolRecoveryRow{first, second}); err == nil {
 		t.Fatal("marker update unexpectedly succeeded")
 	}
 	marker, err := readPendingExSymbolMarker(path)
@@ -654,7 +638,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
-	if _, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{row}); err != nil {
+	if _, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	queried := false
@@ -711,7 +695,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 		t.Fatal(err)
 	}
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
-	if _, err := writePendingExSymbolMarkerForNamespace(filepath.Join(dataDir, "recovery"), allocator.Namespace(), []exSymbolRecoveryRow{row}); err != nil {
+	if _, err := writePendingExSymbolMarkerForNamespace(recoverySync{}, filepath.Join(dataDir, "recovery"), allocator.Namespace(), []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	scenario := &addSymbolsRetryScenario{
@@ -936,7 +920,7 @@ func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.
 		t.Fatalf("initial reservation = %d, want 23", got)
 	}
 	conflict := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{conflict})
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{conflict})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -966,7 +950,7 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 	state := NewCatalogForVenue("binance")
 	state.Cache(&Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT", ListMs: 10})
 	conflict := exSymbolRecoveryRow{Instrument: Instrument{ID: 23, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT", ListMs: 20}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{conflict})
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{conflict})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1002,7 +986,7 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
-	if _, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{previous}); err != nil {
+	if _, err := writePendingExSymbolMarker(recoverySync{}, filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{previous}); err != nil {
 		t.Fatal(err)
 	}
 	next := exSymbolRecoveryRow{Instrument: Instrument{ID: 18, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
@@ -1057,7 +1041,7 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT"}}
-	if _, err := writePendingExSymbolMarker(filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row}); err != nil {
+	if _, err := writePendingExSymbolMarker(recoverySync{}, filepath.Join(dataDir, "recovery"), []exSymbolRecoveryRow{row}); err != nil {
 		t.Fatal(err)
 	}
 	inserts := 0
@@ -1097,7 +1081,7 @@ func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *te
 	}
 	visible := exSymbolRecoveryRow{Instrument: Instrument{ID: 18, Scope: "binance", Kind: KindSpot, Symbol: "ETH/USDT"}}
 	unresolved := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
-	pending, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{visible, unresolved})
+	pending, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{visible, unresolved})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1216,7 +1200,7 @@ func TestReconcilePendingExSymbolMarkerOfAnotherScopeIsConfirmedAndFencesSID(t *
 		t.Fatal(err)
 	}
 	other := exSymbolRecoveryRow{Instrument: Instrument{ID: 101, Scope: "okx", Kind: KindPerp, Symbol: "BTC/USDT"}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{other})
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{other})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1256,7 +1240,7 @@ func TestReconcilePendingExSymbolMarkerPropagatesHardQueryFailure(t *testing.T) 
 	root := filepath.Join(t.TempDir(), "recovery")
 	state := NewCatalogForVenue("binance")
 	row := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{row})
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{row})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1280,7 +1264,7 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 	want := exSymbolRecoveryRow{Instrument: Instrument{ID: 19, Scope: "binance", Kind: KindSpot, Symbol: "SOL/USDT"}}
 	actual := want
 	actual.Symbol = "ETH/USDT"
-	path, err := writePendingExSymbolMarker(root, []exSymbolRecoveryRow{want})
+	path, err := writePendingExSymbolMarker(recoverySync{}, root, []exSymbolRecoveryRow{want})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1340,9 +1324,7 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 
 func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T) {
 	storage := testStorage(t, true)
-	oldSync := syncExSymbolRecoveryDir
-	syncExSymbolRecoveryDir = func(string) error { return errors.New("directory sync failed") }
-	t.Cleanup(func() { syncExSymbolRecoveryDir = oldSync })
+	storage.opts.Hooks.SyncRecoveryDir = func(string) error { return errors.New("directory sync failed") }
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)

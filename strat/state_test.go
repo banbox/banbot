@@ -136,9 +136,8 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	}
 	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(cfg, "")})
 	accounts := map[string]*config.AccountConfig{"live": {StakePctAmt: 42}}
-	state.BindRuntimeAccounts(accounts)
-	var accountsMu sync.RWMutex
-	state.BindRuntimeAccountsLock(&accountsMu)
+	book := rtenv.NewAccountBook(accounts)
+	state.BindRuntimeAccounts(book)
 	job := &StratJob{rt: &jobRuntime{state: state},
 		Strat:   &TradeStrat{runtimeConfig: cfg},
 		Account: "live",
@@ -146,9 +145,9 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	if got := job.Strat.GetStakeAmount(job); got != 42 {
 		t.Fatalf("initial runtime stake amount = %v, want 42", got)
 	}
-	accountsMu.Lock()
+	book.Lock()
 	accounts["live"].StakePctAmt = 17
-	accountsMu.Unlock()
+	book.Unlock()
 	if got := job.Strat.GetStakeAmount(job); got != 17 {
 		t.Fatalf("updated runtime stake amount = %v, want 17", got)
 	}
@@ -157,9 +156,9 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	go func() {
 		defer group.Done()
 		for i := 0; i < 1000; i++ {
-			accountsMu.Lock()
+			book.Lock()
 			accounts["live"].StakePctAmt = float64(i + 1)
-			accountsMu.Unlock()
+			book.Unlock()
 		}
 	}()
 	go func() {

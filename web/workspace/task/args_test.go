@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"path/filepath"
 	"testing"
 
@@ -50,7 +51,7 @@ func TestNormalizeArgsIsIdempotent(t *testing.T) {
 }
 
 func TestMigrateLegacyArgsRewritesStoredRows(t *testing.T) {
-	qu, conn, err := ormu.ConnAt(filepath.Join(t.TempDir(), "banpub.db"))
+	qu, conn, err := ormu.ConnAt(testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,4 +91,11 @@ func TestMigrateLegacyArgsRewritesStoredRows(t *testing.T) {
 	if n, mErr = MigrateLegacyArgs(ctx, conn.DB); mErr != nil || n != 0 {
 		t.Fatalf("second run migrated %d rows, %v", n, mErr)
 	}
+}
+
+func testReg(t *testing.T) *sqlitex.Registry {
+	t.Helper()
+	reg := sqlitex.NewRegistry()
+	t.Cleanup(func() { reg.Close() })
+	return reg
 }

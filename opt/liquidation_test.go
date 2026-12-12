@@ -12,20 +12,20 @@ import (
 )
 
 func TestOnLiquidationRecordsAndKeepsContextAlive(t *testing.T) {
-	for _, isOpt := range []bool{false, true} {
-		bt := &BackTestLite{isOpt: isOpt, dp: newHistProviderForTest(t)}
+	for _, isOpt := range []BacktestMode{ModeFull, ModeTrial} {
+		bt := &BackTestLite{mode: isOpt, dp: newHistProviderForTest(t)}
 		bt.onLiquidation("BTC/USDT:USDT")
 		first := bt.liquidation
 		if first == nil || first.symbol != "BTC/USDT:USDT" || !strings.Contains(first.reason, "BOMB") {
-			t.Fatalf("isOpt=%v liquidation = %+v", isOpt, first)
+			t.Fatalf("mode=%v liquidation = %+v", isOpt, first)
 		}
 		// later symbols of the same bar must not replace the first record
 		bt.onLiquidation("ETH/USDT:USDT")
 		if bt.liquidation != first {
-			t.Fatalf("isOpt=%v: liquidation record was replaced", isOpt)
+			t.Fatalf("mode=%v: liquidation record was replaced", isOpt)
 		}
 		if bt.runErr != nil || bt.resolveLoopError(nil) != nil {
-			t.Fatalf("isOpt=%v: liquidation must not be a run error: %v", isOpt, bt.runErr)
+			t.Fatalf("mode=%v: liquidation must not be a run error: %v", isOpt, bt.runErr)
 		}
 	}
 }

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -24,10 +24,12 @@ func testScheduler(t *testing.T, dir string) *Scheduler {
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	t.Cleanup(func() { cancel(); wg.Wait() })
+	reg := sqlitex.NewRegistry()
+	t.Cleanup(func() { reg.Close() })
 	return New(Deps{
 		Ctx: ctx, Wg: &wg, Log: zap.NewNop,
-		Conn: func() (*ormu.Queries, *orm.TrackedDB, *errs.Error) {
-			return ormu.ConnAt(filepath.Join(dir, "banpub.db"))
+		Conn: func() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error) {
+			return ormu.ConnAt(reg, filepath.Join(dir, "banpub.db"))
 		},
 		DataDir: func() string { return dir }, StrategyDir: func() string { return dir },
 		BacktestDir: func() string { return filepath.Join(dir, "backtest") },

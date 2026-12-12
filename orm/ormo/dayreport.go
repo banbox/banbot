@@ -7,14 +7,13 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/orm"
 )
 
 // BaseConv converts amounts to the account base currency with an FX provider. A nil *BaseConv, a nil Rate or
 // an empty Base means "no conversion": amounts in a currency other than Base are then unavailable.
 type BaseConv struct {
 	Base string
-	Rate orm.FXRateFunc
+	Rate func(from, to string, tsMS int64) (rate float64, ok bool)
 }
 
 // Convert values amount of currency from in the base currency as of tsMS. An empty from and from == Base are

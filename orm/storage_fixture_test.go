@@ -31,6 +31,12 @@ func testQueries(t testing.TB, db DBTX, questDB bool, opts ...StorageOption) *Qu
 	return storage.NewQueries(db).WithKlineRuntimeOptions(testKlineOptions(storage))
 }
 
+// queriesOn binds db to storage like testQueries does, sharing the storage (and with it the caches) with other
+// handles of one test.
+func queriesOn(storage *Storage, db DBTX) *Queries {
+	return storage.NewQueries(db).WithKlineRuntimeOptions(testKlineOptions(storage))
+}
+
 // testKlineOptions are the K-line runtime options of a plain unit test: not a back-test, not live, a fixed clock.
 func testKlineOptions(storage *Storage) KlineRuntimeOptions {
 	return NewKlineRuntimeOptions(&core.State{}, &config.Config{}, 1_700_000_000_000, storage)

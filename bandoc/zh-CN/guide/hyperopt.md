@@ -24,7 +24,8 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | `--sampler-seed` | goptuna 采样器（`tpe`、`random`、`cmaes` 系列）的随机种子，默认 0；`bayes` 不受其控制 |
 | `--picker` | 结果挑选方法，默认 `good3` |
 | `--each-pairs` | 按品种分别搜索 |
-| `--concur` | 并发任务数，默认 1；多策略组可通过编译后的可执行文件启动子进程并行，不是单组内每轮并发 |
+| `--concur` | 同时优化的策略组数量，默认 1 |
+| `--parallel` | 本进程内同时评估的试验数，默认 `min(CPU 核数, 8)`；所有策略组的试验共享这些名额。给定 `--sampler-seed` 与 `--parallel` 时结果可复现（每批试验一起提出、按顺序回告） |
 | `--bt-strict` | 覆盖严格回测设置；覆盖证据要求见[回测指南](./backtest.md) |
 
 优化命令没有 `--timerange` / `--pairs` 参数；通过 YAML 或 `--config-data` 设置训练区间和标的。`run_policy[].dirt` 为空时多空一起运行，`long` / `short` 限定方向；`any` 会分别搜索多、空、双向情况，最终可能生成多个策略条目。

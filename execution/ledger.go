@@ -247,57 +247,23 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if order.State == OrderPrepared || order.State == OrderRejected {
 			return errors.New("execution: fill for unsent/rejected order")
 		}
-		_, tickRemainder := report.Price.QuoRem(order.Intent.Instrument.PriceTick, 0)
-		if !report.Cumulative && !tickRemainder.IsZero() {
-			return errors.New("execution: fill price violates instrument tick")
-		}
-		mode := "incremental"
-		if report.Cumulative {
-			mode = "cumulative"
-		}
 		oldMode, err := tx.repo.OrderReportMode(report.OrderID)
 		if err != nil {
 			return err
 		}
-		if oldMode != "" && oldMode != mode && !(oldMode == "incremental" && report.AuthoritativeSnapshot) {
-			return errors.New("execution: mixed fill report streams require adapter normalization")
+		inc, err := deriveFillIncrement(order, report, oldMode)
+		if err != nil {
+			return err
 		}
-		steps, fee := report.Steps, report.Fee
-		cost := report.Cost
-		if cost.IsZero() {
-			cost = order.Intent.Instrument.Notional(report.Steps, report.Price)
-		}
-		if !report.Cumulative && !cost.Equal(order.Intent.Instrument.Notional(report.Steps, report.Price)) {
-			return errors.New("execution: incremental fill cost does not match units/price")
-		}
-		if report.Cumulative {
-			if report.Steps < order.FilledSteps {
-				return errors.New("execution: cumulative fill highwater regressed")
-			}
-			steps -= order.FilledSteps
-			fee = fee.Sub(order.ReportedFee)
-			cost = cost.Sub(order.ReportedCost)
-			if steps == 0 {
-				if !cost.IsZero() {
-					return errors.New("execution: cumulative cost changed without quantity")
-				}
-				if !fee.IsZero() {
-					if err := s.feeCorrection(tx, order, report, fee); err != nil {
-						return err
-					}
-					applied = true
-				}
-				if err := tx.repo.SetOrderReportMode(report.OrderID, mode); err != nil {
+		steps, fee, cost, mode := inc.Steps, inc.Fee, inc.Cost, inc.Mode
+		if inc.FeeOnly {
+			if !fee.IsZero() {
+				if err := s.feeCorrection(tx, order, report, fee); err != nil {
 					return err
 				}
-				return nil
+				applied = true
 			}
-		}
-		if !cost.IsPositive() {
-			return errors.New("execution: cumulative cost highwater regressed")
-		}
-		if steps > order.Intent.Steps-order.FilledSteps {
-			return errors.New("execution: fill exceeds frozen real order")
+			return tx.repo.SetOrderReportMode(report.OrderID, mode)
 		}
 		// a bond fill pays (receives) accrued interest on top of the clean cost; a dirty-quoting venue has it
 		// inside the reported cost. The highwater keeps the venue's own cost.
@@ -313,33 +279,8 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err != nil {
 			return err
 		}
-		for _, sh := range plan.Shares {
-			a := sh.Allocation
-			if err := s.writeLot(tx, sh.Lot); err != nil {
-				return err
-			}
-			if err := tx.repo.AddAllocationFilled(report.OrderID, a.ID, sh.Units); err != nil {
-				return err
-			}
-			if err := s.addCashIn(tx, currency, a.Strategy, sh.Cash); err != nil {
-				return err
-			}
-			if err := s.addStrategyTotalsIn(tx, currency, a.Strategy, sh.Fee, dnum.Zero); err != nil {
-				return err
-			}
-			if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "ExchangeFill", Strategy: a.Strategy, Lot: a.Lot, QuantityDelta: sh.Delta, CashDelta: sh.PostingCash, RealizedPnL: sh.Realized, Fee: sh.Fee, AtMS: report.AtMS}); err != nil {
-				return err
-			}
-		}
-		realizedTotal := plan.Realized
-		residual := plan.Residual
-		if !residual.IsZero() {
-			if err := s.addCashIn(tx, currency, "", residual.Neg()); err != nil {
-				return err
-			}
-			if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "FeeResidual", CashDelta: residual.Neg(), Fee: residual, AtMS: report.AtMS}); err != nil {
-				return err
-			}
+		if err := s.commitFillPlan(tx, currency, report.OrderID, plan); err != nil {
+			return err
 		}
 		filled := order.FilledSteps + steps
 		if err := s.applyNativeFillState(ctx, tx, order, report, filled); err != nil {
@@ -359,45 +300,120 @@ func (s *Store) ApplyFill(ctx context.Context, report FillReport) (bool, error) 
 		if err != nil {
 			return err
 		}
-		var actualRealized, accountCash dnum.Dec
-		if s.hedged(order.Intent.Instrument) {
-			// A two-sided account position is what the Book booked by the fill's open/close flag: opening
-			// the opposite side realises nothing. writeActual restates both sides from the Book.
-			actualRealized, accountCash = booked.Realized, booked.Cash
-			actual.RealizedPnL, actual.Fees = actual.RealizedPnL.Add(booked.Realized), actual.Fees.Add(fee)
-		} else {
-			oldActual := actual.SignedSteps
-			if actualRealized, err = updateLot(&actual, order.Intent.Side, EntryIntent, steps, cost, fee); err != nil {
-				return err
-			}
-			accruedCash, _ := lotAccrued(&actual, order.Intent.Side, oldActual, steps, accrued, order.Intent.Instrument.MoneyScale)
-			accountCash = tradeCash(actual.Instrument, order.Intent.Side, cost, actualRealized, fee).Add(accruedCash)
-		}
-		if err := s.writeActual(tx, actual); err != nil {
+		account, err := planAccountFill(accountFillInput{Instrument: order.Intent.Instrument, Side: order.Intent.Side, EventID: report.EventID, AtMS: report.AtMS,
+			Steps: steps, Cost: cost, Accrued: accrued, Fee: fee, Actual: actual, Hedged: s.hedged(order.Intent.Instrument), Booked: booked, Allocated: plan.Realized})
+		if err != nil {
 			return err
 		}
-		reclassification := realizedTotal.Sub(actualRealized)
-		if order.Intent.Instrument.IsCashSettled() {
-			reclassification = dnum.Zero
-		}
-		if err := s.reclassifyIn(tx, currency, report.EventID, reclassification, report.AtMS); err != nil {
-			return err
-		}
-		if err := s.ledger(tx, LedgerEntry{EventID: report.EventID, Kind: "RealAccountFill", QuantityDelta: func() int64 {
-			if order.Intent.Side == Sell {
-				return -steps
-			}
-			return steps
-		}(), CashDelta: accountCash, RealizedPnL: actualRealized, Fee: fee, AtMS: report.AtMS}); err != nil {
-			return err
-		}
-		if err := s.commitEventCash(tx, report.EventID, currency, accountCash, nil); err != nil {
+		if err := s.commitAccountFill(tx, currency, report.EventID, report.AtMS, account); err != nil {
 			return err
 		}
 		applied = true
 		return nil
 	})
 	return applied, err
+}
+
+// commitFillPlan writes the strategy side of a fill plan: lots, allocation highwaters, strategy cash and totals,
+// the fee residual and the plan's postings.
+func (s *Store) commitFillPlan(tx *storeTxn, currency, orderID string, plan fillPlan) error {
+	for _, sh := range plan.Shares {
+		a := sh.Allocation
+		if err := s.writeLot(tx, sh.Lot); err != nil {
+			return err
+		}
+		if err := tx.repo.AddAllocationFilled(orderID, a.ID, sh.Units); err != nil {
+			return err
+		}
+		if err := s.addCashIn(tx, currency, a.Strategy, sh.Cash); err != nil {
+			return err
+		}
+		if err := s.addStrategyTotalsIn(tx, currency, a.Strategy, sh.Fee, dnum.Zero); err != nil {
+			return err
+		}
+	}
+	if !plan.Residual.IsZero() {
+		if err := s.addCashIn(tx, currency, "", plan.Residual.Neg()); err != nil {
+			return err
+		}
+	}
+	for _, entry := range plan.Entries {
+		if err := s.ledger(tx, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commitAccountFill writes the real account side of a fill: the position, the reclassification, the posting and
+// the account cash of the event.
+func (s *Store) commitAccountFill(tx *storeTxn, currency, eventID string, atMS int64, fill accountFill) error {
+	if err := s.writeActual(tx, fill.Actual); err != nil {
+		return err
+	}
+	if err := s.reclassifyIn(tx, currency, eventID, fill.Reclassify, atMS); err != nil {
+		return err
+	}
+	if err := s.ledger(tx, fill.Entry); err != nil {
+		return err
+	}
+	return s.commitEventCash(tx, eventID, currency, fill.Cash, nil)
+}
+
+// fillIncrement is what one report adds to the order: the new steps, fee and cost since the stored highwater, and
+// the report mode. FeeOnly marks a cumulative report that changed no quantity (only a fee correction follows).
+type fillIncrement struct {
+	Steps   int64
+	Fee     dnum.Dec
+	Cost    dnum.Dec
+	Mode    string
+	FeeOnly bool
+}
+
+// deriveFillIncrement validates a report against the stored order and its report mode and returns the
+// increment over the stored highwaters (pure).
+func deriveFillIncrement(order StoredOrder, report FillReport, oldMode string) (fillIncrement, error) {
+	var inc fillIncrement
+	inst := order.Intent.Instrument
+	if _, tickRemainder := report.Price.QuoRem(inst.PriceTick, 0); !report.Cumulative && !tickRemainder.IsZero() {
+		return inc, errors.New("execution: fill price violates instrument tick")
+	}
+	inc.Mode = "incremental"
+	if report.Cumulative {
+		inc.Mode = "cumulative"
+	}
+	if oldMode != "" && oldMode != inc.Mode && !(oldMode == "incremental" && report.AuthoritativeSnapshot) {
+		return inc, errors.New("execution: mixed fill report streams require adapter normalization")
+	}
+	inc.Steps, inc.Fee, inc.Cost = report.Steps, report.Fee, report.Cost
+	if inc.Cost.IsZero() {
+		inc.Cost = inst.Notional(report.Steps, report.Price)
+	}
+	if !report.Cumulative && !inc.Cost.Equal(inst.Notional(report.Steps, report.Price)) {
+		return inc, errors.New("execution: incremental fill cost does not match units/price")
+	}
+	if report.Cumulative {
+		if report.Steps < order.FilledSteps {
+			return inc, errors.New("execution: cumulative fill highwater regressed")
+		}
+		inc.Steps -= order.FilledSteps
+		inc.Fee = inc.Fee.Sub(order.ReportedFee)
+		inc.Cost = inc.Cost.Sub(order.ReportedCost)
+		if inc.Steps == 0 {
+			if !inc.Cost.IsZero() {
+				return inc, errors.New("execution: cumulative cost changed without quantity")
+			}
+			inc.FeeOnly = true
+			return inc, nil
+		}
+	}
+	if !inc.Cost.IsPositive() {
+		return inc, errors.New("execution: cumulative cost highwater regressed")
+	}
+	if inc.Steps > order.Intent.Steps-order.FilledSteps {
+		return inc, errors.New("execution: fill exceeds frozen real order")
+	}
+	return inc, nil
 }
 
 func (s *Store) feeCorrection(tx *storeTxn, order StoredOrder, report FillReport, fee dnum.Dec) error {

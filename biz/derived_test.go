@@ -50,7 +50,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
 			Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
 
-			Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
+			Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}, "second": {}})})
 		deps := trader.RuntimeDependencies()
 		envs := make(map[int32]*ta.BarEnv)
 		for _, leg := range legs {
@@ -211,7 +211,7 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrume
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
 
-		Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}, "second": {}})})
 	deps := trader.RuntimeDependencies()
 	for _, account := range []string{"default", "second"} {
 		deps.Trading.SetOrderManager(account, &batchRuntimeOrderMgr{})

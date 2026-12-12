@@ -35,19 +35,7 @@ func (q *Queries) ListSeriesRangeSummaries(args ListSeriesRangeSummariesArgs) ([
 	defer unlock()
 	ctx := context.Background()
 	where, params := buildSeriesRangeSummaryWhere(args)
-	fromSQL := fmt.Sprintf(`FROM sranges
-  WHERE %s`, where)
-	if q.isQuestDB() {
-		keyArgs := args
-		keyArgs.HasData = nil
-		keyWhere, _ := buildSeriesRangeSummaryWhere(keyArgs)
-		fromSQL = fmt.Sprintf(`FROM (
-    SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted
-    FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms
-    WHERE %s
-  )
-  WHERE coalesce(is_deleted, false) = false AND %s`, keyWhere, where)
-	}
+	fromSQL := q.backend().SRangeSummaryFrom(args, where)
 	countSQL := fmt.Sprintf(`SELECT count(*) FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
   %s
@@ -200,7 +188,7 @@ ORDER BY start_ms DESC`, keyWhereClause, whereClause)
 func (q *Queries) ListSRangesBySid(ctx context.Context, sid int32) ([]*SRange, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	rows, err := q.db.Query(ctx, listSRangesBySidQuery(q.isQuestDB()), sid)
+	rows, err := q.db.Query(ctx, q.backend().SRangesBySidSQL(), sid)
 	if err != nil {
 		return nil, err
 	}
@@ -214,24 +202,6 @@ func (q *Queries) ListSRangesBySid(ctx context.Context, sid int32) ([]*SRange, e
 		out = append(out, &r)
 	}
 	return out, rows.Err()
-}
-
-func listSRangesBySidQuery(questDB bool) string {
-	if !questDB {
-		return `SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
-FROM sranges
-WHERE sid = $1
-ORDER BY tbl, timeframe, start_ms`
-	}
-	return `SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
-FROM (
-  SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted
-  FROM sranges_q
-  LATEST BY sid, tbl, timeframe, start_ms
-  WHERE sid = $1
-)
-WHERE coalesce(is_deleted, false) = false
-ORDER BY tbl, timeframe, start_ms`
 }
 
 // barTablesPredicate matches the sranges rows of the bar tables of every family: the kline source. It is an

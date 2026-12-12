@@ -101,6 +101,7 @@ type SharedAccount struct {
 	cancel               context.CancelFunc
 	owner                *AccountHandle
 	store                *Store
+	env                  *LedgerEnv // the market ports of the ledger (FX, calendars, marks); the store reads through it
 	executor             *OwnerExecutor
 	opts                 SharedExecutionOptions
 	ready                bool
@@ -139,9 +140,11 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	if err != nil {
 		return nil, err
 	}
-	store.SetFXRates(opts.FX)
+	env := NewLedgerEnv()
+	env.SetFX(opts.FX)
+	store.UseEnv(env)
 	if opts.Calendars != nil {
-		store.SetCalendars(opts.Calendars)
+		env.SetCalendars(opts.Calendars)
 		if paper, ok := opts.Adapter.(*PaperAdapter); ok && paper != nil {
 			paper.SetCalendars(opts.Calendars)
 		}
@@ -158,7 +161,7 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	guard := NewSubmitGuard(opts.SubmitGuard)
-	account := &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, guard: guard, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, opts: opts}
+	account := &SharedAccount{ctx: ctx, cancel: cancel, owner: owner, store: store, env: env, guard: guard, executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, opts: opts}
 	// the halted state of the order-rate guard is stored: a restart keeps the account halted until it is reset
 	if err := account.bindOrderHalt(); err != nil {
 		cancel()
@@ -166,6 +169,14 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		return nil, err
 	}
 	return account, nil
+}
+
+// ledgerEnv is the account's market ports; an account built without NewSharedAccount uses its store's.
+func (s *SharedAccount) ledgerEnv() *LedgerEnv {
+	if s.env != nil {
+		return s.env
+	}
+	return s.store.Env()
 }
 
 func (s *SharedAccount) Matches(opts SharedExecutionOptions) bool { return s.opts.Same(opts) }

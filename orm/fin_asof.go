@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -80,7 +78,7 @@ func (q *Queries) streamFinTimelines(ctx context.Context, opts FinLoadOptions, f
 		}
 		list.Sids = nil
 	}
-	sel := newFinSelection(opts.Statement, fields, q.isQuestDB(), false)
+	sel := newFinSelection(opts.Statement, fields, q.backend(), false)
 	// Map the timeline's field order onto the scan order (standard columns first, extracted fields after).
 	scanIdx := make(map[string]int, len(sel.names))
 	for i, name := range sel.names {
@@ -330,8 +328,8 @@ func (q *Queries) finAsOfSQL(ctx context.Context, query *FinAsOfQuery, refs []Fi
 	for i, ref := range refs {
 		names[i] = ref.Name
 	}
-	questDB := q.isQuestDB()
-	sel := newFinSelection(query.Statement, names, questDB, false)
+	be := q.backend()
+	sel := newFinSelection(query.Statement, names, be, false)
 	valIdx := make([]int, len(refs)) // matrix field -> scan value
 	for i, name := range names {
 		valIdx[i] = -1
@@ -354,7 +352,6 @@ func (q *Queries) finAsOfSQL(ctx context.Context, query *FinAsOfQuery, refs []Fi
 	nSid := len(query.Sids)
 	inline := len(query.Sids) <= finMaxInlineSids
 	for ti, tMS := range query.Times {
-		var sql string
 		args := []any{q.finTS(tMS)}
 		lower := ""
 		if query.Period == FinPeriodDaily {
@@ -365,20 +362,7 @@ func (q *Queries) finAsOfSQL(ctx context.Context, query *FinAsOfQuery, refs []Fi
 			args = append(args, q.finTS(max(tMS-lookback, 1)))
 			lower = " AND ts >= $2"
 		}
-		if questDB {
-			sidIn := ""
-			if inline {
-				sidIn = " AND sid IN (" + buildIntList(query.Sids) + ")"
-			}
-			sql = "SELECT " + sel.columns() + " FROM " + table + " WHERE ts <= $1" + lower + " AND " + periodIn + sidIn +
-				" LATEST ON ts PARTITION BY sid, period_end, period"
-		} else {
-			lowerF := strings.ReplaceAll(lower, "ts", "f.ts")
-			sql = "SELECT x.* FROM unnest($" + strconv.Itoa(len(args)+1) + "::int4[]) AS s(id) CROSS JOIN LATERAL (SELECT " +
-				sel.columns() + " FROM " + table + " f WHERE f.sid = s.id AND f.ts <= $1" + lowerF + " AND " + periodIn +
-				" ORDER BY f.period_end DESC, (f.period = 'quarter') DESC, f.ts DESC LIMIT 1) x"
-			args = append(args, query.Sids)
-		}
+		sql, args := be.FinAsOfSQL(sel.columns(), table, periodIn, args, lower != "", query.Sids, inline)
 		// best[s] is the period chosen so far for instrument s at this time (QuestDB returns one row per period).
 		base := ti * nSid
 		kindOf := make([]uint8, nSid)
@@ -465,31 +449,8 @@ func (q *Queries) GetFinFingerprint(ctx context.Context, statement string, fromM
 	}
 	where, args := q.finWhere(FinListOptions{PubFrom: fromMS, PubTo: toMS})
 	var fp FinFingerprint
-	if q.isQuestDB() {
-		// max(ts) over no rows yields no row on QuestDB, so count and max are read separately.
-		if err := q.db.QueryRow(ctx, "SELECT count() FROM "+table+where, args...).Scan(&fp.Rows); err != nil {
-			return fp, NewDbErr(core.ErrDbReadFail, err)
-		}
-		if fp.Rows > 0 {
-			rows, err := q.db.Query(ctx, "SELECT ts FROM "+table+where+" ORDER BY ts DESC LIMIT 1", args...)
-			if err != nil {
-				return fp, NewDbErr(core.ErrDbReadFail, err)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var ts time.Time
-				if err := rows.Scan(&ts); err != nil {
-					return fp, NewDbErr(core.ErrDbReadFail, err)
-				}
-				fp.LastPubMS = ts.UnixMilli()
-			}
-			if err := rows.Err(); err != nil {
-				return fp, NewDbErr(core.ErrDbReadFail, err)
-			}
-		}
-		return fp, nil
-	}
-	if err := q.db.QueryRow(ctx, "SELECT count(*), coalesce(max(ts), 0) FROM "+table+where, args...).Scan(&fp.Rows, &fp.LastPubMS); err != nil {
+	var err error
+	if fp.Rows, fp.LastPubMS, err = q.backend().TimeWindowStats(ctx, q, table, where, args); err != nil {
 		return fp, NewDbErr(core.ErrDbReadFail, err)
 	}
 	return fp, nil

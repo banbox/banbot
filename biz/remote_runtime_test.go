@@ -18,7 +18,7 @@ func TestRemoteCommandRuntimeIsolation(t *testing.T) {
 		return NewRemoteCommandService(&RuntimeDeps{
 			Env: &rtenv.Env{Core: state, Clock: clock},
 
-			Accounts: map[string]*config.AccountConfig{"owned": {}},
+			Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {}}),
 		})
 	}
 	command := RemoteCommand{Source: RemoteSourceTelegram, Account: "owned", Action: RemoteActionTradingSwitch, DisableHours: 1}

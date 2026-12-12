@@ -176,7 +176,7 @@ func (s *Service) inspectOnboardingBacktest(ctx context.Context) (OnboardingStat
 	} else if err != nil {
 		return OnboardingError, 0
 	}
-	conn, err := orm.DbLite(orm.DbPub, path, false, 1000)
+	conn, err := ormu.OpenAt(ctx, s.SQLite(), path, false, 1000)
 	if err != nil {
 		return OnboardingError, 0
 	}

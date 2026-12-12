@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -125,8 +124,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 
 		DefaultAccount: "default",
 	}
@@ -563,7 +561,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
 
 		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: strat.NewState(),
-		DefaultAccount: "default", SharedExecution: borrow,
+		DefaultAccount: "default", ExecBinding: SharedExec(borrow, nil),
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	bridgeCfg := &SharedOrderBridgeConfig{

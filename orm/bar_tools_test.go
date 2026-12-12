@@ -171,7 +171,7 @@ func TestTransferImportWritesTheFamilyTablePerFamily(t *testing.T) {
 			{TimeMS: start + day, EndMS: start + 2*day, Values: barArchiveValues(fam, 11, nulls...)},
 		}
 		block := &KlineBlock{ExsId: 1, Timeframe: "1d"}
-		if err := encodeTransferBlock(block, fields, rows, false); err != nil {
+		if err := encodeTransferBlock(block, fields, rows, archiveDialect(false)); err != nil {
 			t.Fatal(err)
 		}
 		// the target table of this family has no extension column yet; the tables of the other families are

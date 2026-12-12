@@ -28,12 +28,7 @@ const (
 	aliasTableQ      = "symbol_alias_q"
 )
 
-func (q *Queries) instrumentSelect() string {
-	if q.isQuestDB() {
-		return strings.Replace(instrumentColumns, "sid, ts,", "sid, cast(ts as long) ts,", 1)
-	}
-	return instrumentColumns
-}
+func (q *Queries) instrumentSelect() string { return q.backend().InstrumentSelect() }
 
 func scanInstruments(rows pgx.Rows) ([]*Instrument, error) {
 	defer rows.Close()
@@ -50,14 +45,7 @@ func scanInstruments(rows pgx.Rows) ([]*Instrument, error) {
 
 // ListScopes returns the scopes that have at least one live instrument.
 func (q *Queries) ListScopes(ctx context.Context) ([]string, error) {
-	sqlText := `SELECT DISTINCT scope FROM instrument ORDER BY scope`
-	if q.isQuestDB() {
-		sqlText = `SELECT DISTINCT scope
-FROM (SELECT * FROM instrument_q
-  LATEST BY sid)
-WHERE coalesce(is_deleted, false) = false
-ORDER BY scope`
-	}
+	sqlText := q.backend().ListScopesSQL()
 	rows, err := q.db.Query(ctx, sqlText)
 	if err != nil {
 		return nil, err
@@ -76,27 +64,7 @@ ORDER BY scope`
 
 // ListInstruments returns the current version of every live instrument of scope ("" = every scope), by sid.
 func (q *Queries) ListInstruments(ctx context.Context, scope string) ([]*Instrument, error) {
-	var sqlText string
-	var args []any
-	if q.isQuestDB() {
-		sqlText = `SELECT ` + q.instrumentSelect() + `
-FROM (SELECT * FROM instrument_q
-  LATEST BY sid)
-WHERE coalesce(is_deleted, false) = false`
-		if scope != "" {
-			sqlText += ` AND scope = $1`
-			args = []any{scope}
-		}
-		sqlText += `
-ORDER BY sid`
-	} else {
-		sqlText = `SELECT ` + instrumentColumns + ` FROM instrument`
-		if scope != "" {
-			sqlText += ` WHERE scope = $1`
-			args = []any{scope}
-		}
-		sqlText += ` ORDER BY sid`
-	}
+	sqlText, args := q.backend().ListInstrumentsSQL(scope)
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -134,11 +102,7 @@ type instrumentVersion struct {
 // listInstrumentVersions returns every stored version, tombstones included, ordered by (sid, ts).
 // sid 0 = every instrument of scope ("" = all).
 func (q *Queries) listInstrumentVersions(ctx context.Context, scope string, sid int32) ([]instrumentVersion, error) {
-	table := "instrument_ver"
-	if q.isQuestDB() {
-		table = instrumentTableQ
-	}
-	sqlText := `SELECT ` + q.instrumentSelect() + `, coalesce(is_deleted, false) FROM ` + table
+	sqlText := `SELECT ` + q.instrumentSelect() + `, coalesce(is_deleted, false) FROM ` + q.backend().InstrumentVersionTable()
 	var args []any
 	switch {
 	case sid > 0:
@@ -341,13 +305,8 @@ func (q *Queries) updateInstrument(ctx context.Context, state *Catalog, sid int3
 	if state == nil {
 		return false, fmt.Errorf("instrument catalog is required")
 	}
-	var cur *Instrument
-	var err error
-	if q.isQuestDB() {
-		cur, err = waitForQuestInstrumentVisible(ctx, q, sid)
-	} else {
-		cur, err = q.pgInstrumentBySID(ctx, sid)
-	}
+	be := q.backend()
+	cur, err := be.CurrentInstrument(ctx, q, sid)
 	if err != nil || cur == nil {
 		return false, fmt.Errorf("update instrument: sid %d not found: %w", sid, err)
 	}
@@ -366,29 +325,7 @@ func (q *Queries) updateInstrument(ctx context.Context, state *Catalog, sid int3
 		}
 		return false, nil
 	}
-	if !q.isQuestDB() {
-		next.Ver = max(time.Now().UnixMicro(), cur.Ver+1)
-		args, err := instrumentArgs(next, next.Ver)
-		if err != nil {
-			return false, err
-		}
-		if _, err := q.db.Exec(ctx, pgUpdateInstrumentSQL, args...); err != nil {
-			return false, err
-		}
-		return true, state.publish(next, base)
-	}
-	ts, err := q.reserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(state.sidAllocator()), instrumentTableQ, 1, cur.VerTime())
-	if err != nil {
-		return false, err
-	}
-	next.Ver = ts.UnixMicro()
-	if err := insertInstrumentQuest(ctx, q.db, next, ts, false); err != nil {
-		return false, err
-	}
-	if err := state.publish(next, base); err != nil {
-		return true, err
-	}
-	return true, waitForQuestInstrumentTimestampVisible(ctx, q, sid, ts)
+	return be.WriteInstrumentVersion(ctx, q, state, cur, next, func() error { return state.publish(next, base) })
 }
 
 // SaveInstrument persists the facts of item as a new version of the instrument with the same ID. Nothing is
@@ -450,44 +387,7 @@ func (q *CatalogQueries) SaveInstruments(ctx context.Context, items []*Instrumen
 	if len(todo) == 0 {
 		return 0, nil
 	}
-	if !q.isQuestDB() {
-		for i, next := range todo {
-			next.Ver = max(time.Now().UnixMicro(), next.Ver+1)
-			args, err := instrumentArgs(next, next.Ver)
-			if err != nil {
-				return i, err
-			}
-			if _, err := q.db.Exec(ctx, pgUpdateInstrumentSQL, args...); err != nil {
-				return i, err
-			}
-			if err := state.publish(next, nil); err != nil {
-				return i + 1, err
-			}
-		}
-		return len(todo), nil
-	}
-	start, err := q.reserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(state.sidAllocator()),
-		instrumentTableQ, len(todo), time.UnixMicro(floor).UTC())
-	if err != nil {
-		return 0, err
-	}
-	stamps := make([]time.Time, len(todo))
-	for i, next := range todo {
-		stamps[i] = start.Add(time.Duration(i) * time.Microsecond)
-		next.Ver = stamps[i].UnixMicro()
-		if err := insertInstrumentQuest(ctx, q.db, next, stamps[i], false); err != nil {
-			return i, err
-		}
-		if err := state.publish(next, nil); err != nil {
-			return i + 1, err
-		}
-	}
-	for i, next := range todo {
-		if err := waitForQuestInstrumentTimestampVisible(ctx, q.Queries, next.ID, stamps[i]); err != nil {
-			return len(todo), err
-		}
-	}
-	return len(todo), nil
+	return q.backend().WriteInstrumentVersions(ctx, q.Queries, state, todo, floor, func(next *Instrument) error { return state.publish(next, nil) })
 }
 
 // DelInstrument removes an instrument from the live master: a tombstone version on QuestDB, the current row on
@@ -497,37 +397,7 @@ func (q *CatalogQueries) DelInstrument(ctx context.Context, sid int32) error {
 	if state == nil {
 		return fmt.Errorf("explicit storage requires an explicit instrument catalog")
 	}
-	if !q.isQuestDB() {
-		cur, err := q.pgInstrumentBySID(ctx, sid)
-		if err != nil || cur == nil {
-			return err
-		}
-		cur.Ver = max(time.Now().UnixMicro(), cur.Ver+1)
-		args, err := instrumentArgs(cur, cur.Ver)
-		if err != nil {
-			return err
-		}
-		if _, err := q.db.Exec(ctx, `WITH v AS (INSERT INTO instrument_ver (`+instrumentColumns+`, is_deleted)
-VALUES (`+instrumentParams+`, true) RETURNING sid)
-DELETE FROM instrument WHERE sid = (SELECT sid FROM v)`, args...); err != nil {
-			return err
-		}
-		state.forget(sid)
-		return nil
-	}
-	cur, err := waitForQuestInstrumentVisible(ctx, q.Queries, sid)
-	if err != nil {
-		return err
-	}
-	ts, err := q.reserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(state.sidAllocator()), instrumentTableQ, 1, cur.VerTime())
-	if err != nil {
-		return err
-	}
-	if err := insertInstrumentQuest(ctx, q.db, cur, ts, true); err != nil {
-		return err
-	}
-	state.forget(sid)
-	return waitForQuestInstrumentTimestampVisible(ctx, q.Queries, sid, ts)
+	return q.backend().DeleteInstrument(ctx, q.Queries, state, sid)
 }
 
 /* ***************************  symbol_alias  *************************** */
@@ -612,38 +482,5 @@ func (q *CatalogQueries) writeAliases(ctx context.Context, aliases []*SymbolAlia
 	if len(todo) == 0 {
 		return nil
 	}
-	if !q.isQuestDB() {
-		for _, a := range todo {
-			var err error
-			if del {
-				_, err = q.db.Exec(ctx, `DELETE FROM symbol_alias WHERE source = $1 AND raw_id = $2 AND start_ms = $3`, a.Source, a.RawID, a.StartMs)
-			} else {
-				_, err = q.db.Exec(ctx, `INSERT INTO symbol_alias (source, raw_id, start_ms, sid, end_ms)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (source, raw_id, start_ms) DO UPDATE SET sid = EXCLUDED.sid, end_ms = EXCLUDED.end_ms`,
-					a.Source, a.RawID, a.StartMs, a.Sid, a.EndMs)
-			}
-			if err != nil {
-				return err
-			}
-			state.applyAlias(a, del)
-		}
-		return nil
-	}
-	ts, err := q.reserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(state.sidAllocator()), aliasTableQ, len(todo), time.Time{})
-	if err != nil {
-		return err
-	}
-	last := ts
-	for i, a := range todo {
-		last = ts.Add(time.Duration(i) * time.Microsecond)
-		if _, err := q.db.Exec(ctx, `INSERT INTO symbol_alias_q (ts, source, raw_id, start_ms, sid, end_ms, is_deleted)
-VALUES ($1, $2, $3, $4, $5, $6, $7)`, last, a.Source, a.RawID, a.StartMs, a.Sid, a.EndMs, del); err != nil {
-			return err
-		}
-		state.applyAlias(a, del)
-	}
-	return waitForQuestTimestampVisible(ctx, q.Queries, `SELECT max(ts) FROM symbol_alias_q`, nil, last, func() error {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=symbol_alias_q rows=%d", len(todo))
-	})
+	return q.backend().WriteAliases(ctx, q.Queries, state, todo, del)
 }

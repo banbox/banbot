@@ -2,10 +2,11 @@ package opt
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

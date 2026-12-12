@@ -17,7 +17,7 @@ func TestRecoveryFilePublishReplaceAndResync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := writeAndSyncExSymbolRecoveryFile(file, payload); err != nil {
+		if err := writeAndSyncExSymbolRecoveryFile(recoverySync{}, file, payload); err != nil {
 			t.Fatal(err)
 		}
 		if err := file.Close(); err != nil {
@@ -29,7 +29,7 @@ func TestRecoveryFilePublishReplaceAndResync(t *testing.T) {
 		if err := qdbx.SyncDirectory(root); err != nil {
 			t.Fatal(err)
 		}
-		if err := syncExistingExSymbolRecoveryFile(target); err != nil {
+		if err := syncExistingExSymbolRecoveryFile(recoverySync{}, target); err != nil {
 			t.Fatal(err)
 		}
 		got, err := os.ReadFile(target)

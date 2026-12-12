@@ -19,7 +19,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -48,9 +47,9 @@ var runtimeDepsBindMu sync.Mutex
 // Each explicit trader owns its strategy, order, trading, market, and clock
 // state. A trader without *RuntimeDeps has no state: its entry points fail.
 type RuntimeDeps struct {
-	HubOrderBridge    *HubOrderBridgeConfig
-	SharedExecution   *execution.SharedAccountBorrow
-	SharedOrderBridge *SharedOrderBridgeConfig
+	// ExecBinding is the runtime's execution composition (local, shared account or Hub); its fields are
+	// promoted (deps.SharedExecution, deps.HubOrderBridge, deps.SharedOrderBridge).
+	ExecBinding
 	// Env is the runtime's shared handles (Core, Clock, Config, Symbols, Storage, Markets).
 	*rtenv.Env
 	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).
@@ -60,15 +59,12 @@ type RuntimeDeps struct {
 	Strategies *strat.State
 	Orders     *ormo.OrderState
 	Trading    *TradingState
-	// Accounts is the execution-facing account map owned by the runtime root.
-	// Config remains immutable input; wallet and strategy state share this map.
-	Accounts map[string]*config.AccountConfig
-	// AccountsMu protects mutable execution fields (currently StakePctAmt) in
-	// Accounts. The composition root owns the lock and passes the same pointer
-	// to Trader, Wallet, and Strategy.
-	AccountsMu *sync.RWMutex
-	Catalog    *data.DataSourceCatalog
-	Callbacks  data.CallbackTracker
+	// Accounts is the execution-facing account book owned by the runtime root: the cloned account
+	// configurations and the lock of their mutable fields (StakePctAmt). Trader, wallet and strategy state
+	// share this pointer; Config remains immutable input.
+	Accounts  *rtenv.AccountBook
+	Catalog   *data.DataSourceCatalog
+	Callbacks data.CallbackTracker
 	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
 	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.
 	CorpActions func(ctx context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error)
@@ -82,6 +78,8 @@ type RuntimeDeps struct {
 	NotificationTester NotificationTester
 	Dump               *orm.DumpSink
 	DefaultAccount     string
+	// Forker derives independent runtimes from this one (nil: the runtime cannot be forked).
+	Forker Forker
 }
 
 // ConfigView returns the immutable configuration owned by this runtime. A
@@ -128,7 +126,7 @@ func (d *RuntimeDeps) AccountConfigs() map[string]*config.AccountConfig {
 	if d == nil {
 		return nil
 	}
-	return d.Accounts
+	return d.Accounts.Map()
 }
 
 type parallelError struct {
@@ -155,7 +153,7 @@ func NewTrader(deps *RuntimeDeps) (Trader, *errs.Error) {
 	if !deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "order state is not bound to this runtime")
 	}
-	if !deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.Accounts, deps.Orders) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "strategy state is not bound to this runtime")
 	}
 	if !deps.Strategies.OrderProcessorBindingsMatch(deps.Trading, deps.DefaultAccount) {
@@ -174,17 +172,17 @@ func BindRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 	}
 	runtimeDepsBindMu.Lock()
 	defer runtimeDepsBindMu.Unlock()
-	if deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.AccountsMu, deps.Orders) &&
+	if deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.Accounts, deps.Orders) &&
 		deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return bindRuntimeOrderProcessor(deps)
 	}
-	if !deps.Strategies.CanBindRuntime(deps.Env, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.CanBindRuntime(deps.Env, deps.Accounts, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state is already bound to another runtime")
 	}
 	if !deps.Orders.CanBindRuntime(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return errs.NewMsg(core.ErrBadConfig, "order state is already bound to another runtime")
 	}
-	if !deps.Strategies.BindRuntimeOnce(deps.Env, deps.Accounts, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.BindRuntimeOnce(deps.Env, deps.Accounts, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state changed while binding runtime")
 	}
 	if !deps.Orders.BindRuntimeOnce(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
@@ -208,7 +206,7 @@ func BindRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.BTLegacyOrderMetrics,
 		})
 	}
-	for account := range deps.Accounts {
+	for account := range deps.Accounts.Map() {
 		deps.Strategies.EnsureAccount(account)
 	}
 	return nil
@@ -230,9 +228,6 @@ func validateTraderRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 	}
 	if deps.Accounts == nil {
 		missing = append(missing, "accounts")
-	}
-	if deps.AccountsMu == nil {
-		missing = append(missing, "accounts lock")
 	}
 	if deps.Markets.Len() == 0 {
 		missing = append(missing, "markets")
@@ -857,8 +852,8 @@ func (t *Trader) matchStage(runs *accountRunSet, mevt *orm.DataSeries, accOrders
 				return updateErr
 			}
 			accOrders[i] = stillOpen(allOrders)
-		} else if run.local != nil {
-			if updateErr := run.local.UpdateByDataSeries(nil, mevt); updateErr != nil {
+		} else if run.bars != nil {
+			if updateErr := run.bars.UpdateByDataSeries(nil, mevt); updateErr != nil {
 				return updateErr
 			}
 		}
@@ -869,7 +864,7 @@ func (t *Trader) matchStage(runs *accountRunSet, mevt *orm.DataSeries, accOrders
 // openOrdersOf returns the account's open orders in execution order (a snapshot or the manager's cache).
 func (t *Trader) openOrdersOf(run *accountRun) []*ormo.InOutOrder {
 	run.openLock.Lock()
-	orders := t.closedBarOpenOrders(run.openOds, run.mgr)
+	orders := t.closedBarOpenOrders(run.openOds, run.bars)
 	run.openLock.Unlock()
 	return orders
 }
@@ -1031,8 +1026,8 @@ func (t *Trader) recordAccountSeriesObserved(runs *accountRunSet, sid int32, evt
 	endMS := seriesEndMSForMatch(evt)
 	for i := range runs.runs {
 		run := &runs.runs[i]
-		if run.trades() && run.local != nil {
-			run.local.recordSeriesObserved(sid, evt.TimeFrame, endMS)
+		if run.trades() && run.bars != nil {
+			run.bars.recordSeriesObserved(sid, evt.TimeFrame, endMS)
 		}
 	}
 }
@@ -1043,14 +1038,14 @@ func (t *Trader) hasCoarseFallbackOrders(runs *accountRunSet, sid int32, evt *or
 	}
 	for i := range runs.runs {
 		run := &runs.runs[i]
-		if !run.trades() || run.local == nil {
+		if !run.trades() || run.bars == nil {
 			continue
 		}
 		run.openLock.Lock()
 		matched := false
 		for _, od := range run.openOds {
 			if od != nil && od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == sid &&
-				od.Timeframe == evt.TimeFrame && run.local.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
+				od.Timeframe == evt.TimeFrame && run.bars.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
 				matched = true
 				break
 			}

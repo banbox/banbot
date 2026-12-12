@@ -18,7 +18,8 @@ func (r *Runtime) FactorLegacySubscriptions() []*series.DataSub {
 // BindFactorLegacyJobs restores the real TS facade and publishes configured
 // jobs into the same Trader registry used by ordinary runtime callbacks.
 func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.DataSub) error {
-	if r.sharedOrderBridge == nil || len(jobs) == 0 || len(subs) == 0 {
+	bridge := r.execBridge()
+	if bridge == nil || len(jobs) == 0 || len(subs) == 0 {
 		return errors.New("runtime: explicit legacy bridge/jobs/subscriptions required")
 	}
 	subs = slices.Clone(subs)
@@ -41,7 +42,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 				return errors.New("runtime: primary legacy kline job requires configured environment")
 			}
 		}
-		if _, ok := r.sharedOrderBridge.Strategies[job.Strat.Name]; !ok {
+		if _, ok := bridge.Strategies[job.Strat.Name]; !ok {
 			return errors.New("runtime: unknown legacy strategy binding")
 		}
 		symbol := r.Symbols.BySID(job.Ins.ID)

@@ -1,13 +1,13 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -20,7 +20,7 @@ import (
 func TestReportDepsProjectionCompleteness(t *testing.T) {
 	wantFields := []string{
 		"Config", "Core", "Clock", "Market", "Symbols", "Storage", "Strategies",
-		"Orders", "Trading", "Markets", "Accounts", "AccountsMu", "DefaultAccount",
+		"Orders", "Trading", "Markets", "Accounts", "DefaultAccount",
 	}
 	typ := reflect.TypeOf(ReportDeps{})
 	gotFields := make([]string, typ.NumField())
@@ -38,9 +38,9 @@ func TestReportDepsProjectionCompleteness(t *testing.T) {
 	if projected.Config != source.Config || projected.Core != source.Core || projected.Clock != source.Clock ||
 		projected.Market != source.Market || projected.Symbols != source.Symbols || projected.Storage != source.Storage ||
 		projected.Strategies != source.Strategies || projected.Orders != source.Orders || projected.Trading != source.Trading ||
-		projected.Markets != source.Markets || projected.AccountsMu != source.AccountsMu ||
+		projected.Markets != source.Markets ||
 		projected.DefaultAccount != source.DefaultAccount ||
-		reflect.ValueOf(projected.Accounts).Pointer() != reflect.ValueOf(source.Accounts).Pointer() {
+		projected.Accounts != source.Accounts {
 		t.Fatal("NewReportDeps did not preserve every report-owned runtime dependency")
 	}
 
@@ -48,9 +48,9 @@ func TestReportDepsProjectionCompleteness(t *testing.T) {
 	if roundTrip.Config != source.Config || roundTrip.Core != source.Core || roundTrip.Clock != source.Clock ||
 		roundTrip.Market != source.Market || roundTrip.Symbols != source.Symbols || roundTrip.Storage != source.Storage ||
 		roundTrip.Strategies != source.Strategies || roundTrip.Orders != source.Orders || roundTrip.Trading != source.Trading ||
-		roundTrip.Markets != source.Markets || roundTrip.AccountsMu != source.AccountsMu ||
+		roundTrip.Markets != source.Markets ||
 		roundTrip.DefaultAccount != source.DefaultAccount ||
-		reflect.ValueOf(roundTrip.Accounts).Pointer() != reflect.ValueOf(source.Accounts).Pointer() {
+		roundTrip.Accounts != source.Accounts {
 		t.Fatal("ReportDeps round trip lost a report-owned runtime dependency")
 	}
 }
@@ -122,7 +122,7 @@ func TestReplayStakeUpdateWritesTheRuntimeAccount(t *testing.T) {
 	}
 	deps := replayReportDepsForTest(source)
 	biz.InitFakeWallets(deps.bizRuntimeDeps())
-	if got := deps.Accounts[deps.DefaultAccount].StakePctAmt; got != 1_000 {
+	if got := deps.Accounts.Get(deps.DefaultAccount).StakePctAmt; got != 1_000 {
 		t.Fatalf("replay stake amount = %v, want 1000", got)
 	}
 	// the replay owns its account configs: the configuration it was built from is not written
@@ -133,7 +133,7 @@ func TestReplayStakeUpdateWritesTheRuntimeAccount(t *testing.T) {
 
 func TestReplayReportWalletUsesItsOwnDefaultAccount(t *testing.T) {
 	deps := replayReportDepsForTest(&config.Config{WalletAmounts: map[string]float64{"USDT": 1_000}})
-	if deps.DefaultAccount != "default" || deps.Accounts[deps.DefaultAccount] == nil {
+	if deps.DefaultAccount != "default" || deps.Accounts.Get(deps.DefaultAccount) == nil {
 		t.Fatalf("replay default account = %q, accounts = %#v", deps.DefaultAccount, deps.Accounts)
 	}
 	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
@@ -166,14 +166,14 @@ func TestReportDepsRejectsUnboundSymbolsWithExplicitStorage(t *testing.T) {
 func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"default": {}}
 	base := &ReportDeps{
-		Config:         config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
-		Market:         marketstate.NewMarketState(),
-		Symbols:        orm.NewCatalogForVenue("binance"),
-		Storage:        orm.NewStorage(nil, false, "runtime-report"),
-		Trading:        biz.NewTradingState(),
-		Orders:         ormo.NewOrderState(),
-		Accounts:       accounts,
-		AccountsMu:     &sync.RWMutex{},
+		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+		Market:   marketstate.NewMarketState(),
+		Symbols:  orm.NewCatalogForVenue("binance"),
+		Storage:  orm.NewStorage(nil, false, "runtime-report"),
+		Trading:  biz.NewTradingState(),
+		Orders:   ormo.NewOrderState(),
+		Accounts: rtenv.NewAccountBook(accounts),
+
 		DefaultAccount: "default",
 	}
 	cases := []struct {
@@ -185,7 +185,6 @@ func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 		{name: "storage", mutate: func(deps *ReportDeps) { deps.Storage = nil }, want: "storage"},
 		{name: "market", mutate: func(deps *ReportDeps) { deps.Market = nil }, want: "market prices"},
 		{name: "accounts", mutate: func(deps *ReportDeps) { deps.Accounts = nil }, want: "accounts"},
-		{name: "accounts lock", mutate: func(deps *ReportDeps) { deps.AccountsMu = nil }, want: "accounts lock"},
 		{name: "default account", mutate: func(deps *ReportDeps) { deps.DefaultAccount = "" }, want: "default account"},
 	}
 	for _, testCase := range cases {
@@ -201,7 +200,7 @@ func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 
 func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"report": {}}
-	accountsMu := &sync.RWMutex{}
+	book := rtenv.NewAccountBook(accounts)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_000)
 	market := marketstate.NewMarketState()
@@ -212,12 +211,11 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 		Market: market,
 
 		Trading:        biz.NewTradingState(),
-		Accounts:       accounts,
-		AccountsMu:     accountsMu,
+		Accounts:       book,
 		DefaultAccount: "report",
 	}
 	projected := NewReportDeps(runtimeDeps).bizRuntimeDeps()
-	if projected.Accounts["report"] != accounts["report"] || projected.AccountsMu != accountsMu {
+	if projected.Accounts != book {
 		t.Fatal("report projection lost runtime account ownership")
 	}
 	biz.InitFakeWallets(projected)

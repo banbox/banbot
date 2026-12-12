@@ -1,17 +1,15 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -63,21 +61,24 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := core.NewState(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(state.Close)
-	state.SetMode(core.ModeBacktest)
-	state.SetMarkets(markets.Refs())
-	parent := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Symbols: symbols, Markets: markets, Config: config.NewSnapshot(&config.Config{
+	symbols.BindMarkets(markets)
+	process := runtimepkg.NewProcess()
+	t.Cleanup(process.Close)
+	rt, rtErr := process.NewRuntime(runtimepkg.Options{
+		Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, StartAt: 60_000, Markets: markets, SharedSymbols: symbols,
+		Config: &config.Config{
 			BaseCurrency:  "USDT",
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			Accounts:      map[string]*config.AccountConfig{config.DefAcc: {}},
 			TimeRange:     &config.TimeTuple{StartMS: 60_000, EndMS: 600_000},
-		})},
+		},
 	})
+	if rtErr != nil {
+		t.Fatal(rtErr)
+	}
+	t.Cleanup(rt.Shutdown)
+	parent := rt.BizDeps()
+	state := parent.Core
 
 	group := &strat.PolicyGroup{StartMS: 60_000}
 	relay, lite, cleanup, relayErr := newRelayRuntime(parent, symbols, group, 120_000, nil, nil)
@@ -88,9 +89,10 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	if lite == nil || lite.runErr != nil {
 		t.Fatalf("relay back-test = %+v", lite)
 	}
-	if relay.Markets != markets || relay.Core == parent.Core || relay.Market == parent.Market {
-		t.Fatal("relay runtime must share the parent's markets and own its core and market state")
+	if relay.Markets != markets || relay.Core == parent.Core || relay.Market == parent.Market || relay.Symbols != symbols {
+		t.Fatal("relay runtime must share the parent's markets and catalog and own its core and market state")
 	}
+	_ = state
 	if got := relay.Core.MarketLabels(); !slices.Equal(got, []string{"alpha_spot", "beta_spot"}) {
 		t.Fatalf("relay core markets = %v", got)
 	}

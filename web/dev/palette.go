@@ -3,7 +3,7 @@ package dev
 import (
 	"context"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/base"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
@@ -11,7 +11,7 @@ import (
 func (s *DevServer) searchPalette(ctx context.Context, _ *DevServer, query string) (base.PaletteOut, error) {
 	palette := wdata.Palette{
 		ProjectDir: s.getRootDir,
-		TaskDB: func() (*orm.TrackedDB, error) {
+		TaskDB: func() (*sqlitex.TrackedDB, error) {
 			_, conn, err := s.Conn()
 			if err != nil {
 				return nil, err

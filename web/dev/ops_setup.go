@@ -20,6 +20,7 @@ func (s *DevServer) setupService() *setup.Service {
 	deps := setup.Deps{
 		DataDir: s.DataDir, ConfigPaths: s.configPaths, Args: s.setupArgs, SetupOnly: s.setupOnly,
 		PubDBPath: s.PubDBPath,
+		SQLite:    s.sqliteRegistry,
 		Running: func() *config.Config {
 			if s.Data == nil || s.Data.Config == nil {
 				return nil

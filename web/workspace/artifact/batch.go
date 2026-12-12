@@ -12,8 +12,8 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/workspace/report"
 )
@@ -43,7 +43,7 @@ type Ticket interface {
 // Deps is what a Store needs from the hosting server.
 type Deps struct {
 	// Conn opens the task database.
-	Conn func() (*ormu.Queries, *orm.TrackedDB, error)
+	Conn func() (*ormu.Queries, *sqlitex.TrackedDB, error)
 	// BacktestDir is the report output root.
 	BacktestDir func() string
 	// TaskDir resolves a task's report directory below BacktestDir.

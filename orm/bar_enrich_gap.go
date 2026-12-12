@@ -171,7 +171,11 @@ func questBarEnrichGapState(ctx context.Context, q *Queries, sid int32, timeFram
 // written record stays, and a gap is never dropped or re-created because one read did not show it yet.
 // TimescaleDB writes are visible at commit, so there is nothing to wait for.
 func confirmBarEnrichGap(ctx context.Context, q *Queries, sid int32, timeFrame, kind string, startMS, stopMS int64, pending bool) *errs.Error {
-	if !q.isQuestDB() || startMS >= stopMS {
+	return q.backend().ConfirmBarEnrichGap(ctx, q, sid, timeFrame, kind, startMS, stopMS, pending)
+}
+
+func confirmBarEnrichGapQuest(ctx context.Context, q *Queries, sid int32, timeFrame, kind string, startMS, stopMS int64, pending bool) *errs.Error {
+	if startMS >= stopMS {
 		return nil
 	}
 	ok, err := q.waitGrace(ctx, func() (bool, error) {
@@ -306,14 +310,8 @@ func derivedBarTimeframes(cal *calendar.Calendar, timeFrame string) []*KlineAgg 
 // whose gaps are all filled; BarEnrichGapsOf is the precise answer.
 func (q *Queries) barEnrichGapTimeframes(ctx context.Context, sid int32, kind string) ([]string, *errs.Error) {
 	table := barEnrichGapTable(kind)
-	sqlText := `SELECT DISTINCT timeframe FROM sranges WHERE sid = $1 AND tbl = $2 AND has_data`
-	var unlock func()
-	if q.isQuestDB() {
-		sqlText = `SELECT DISTINCT timeframe FROM (SELECT * FROM sranges_q
-  LATEST BY sid, tbl, timeframe, start_ms WHERE sid = $1 AND tbl = $2)
-WHERE coalesce(is_deleted, false) = false AND has_data = true`
-		unlock = q.LockCompactTableRead("sranges_q")
-	}
+	sqlText := q.backend().GapTimeframesSQL()
+	unlock := q.backend().SRangeLock(q)
 	seen := map[string]bool{}
 	rows, err := q.db.Query(ctx, sqlText, sid, table)
 	if err == nil {
@@ -329,16 +327,14 @@ WHERE coalesce(is_deleted, false) = false AND has_data = true`
 			err = rows.Err()
 		}
 	}
-	if unlock != nil {
-		unlock()
-	}
+	unlock()
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
 	}
 	var out []string
 	for _, tf := range StoredKlineTimeframes() {
-		if !seen[tf] && q.isQuestDB() {
-			seen[tf] = len(q.cachedSRanges(sid, table, tf)) > 0
+		if !seen[tf] {
+			seen[tf] = q.backend().SRangeWritten(q, sid, table, tf)
 		}
 		if seen[tf] {
 			out = append(out, tf)
@@ -350,7 +346,11 @@ WHERE coalesce(is_deleted, false) = false AND has_data = true`
 // confirmBarEnrichGaps waits for the gaps a download recorded to be persisted-visible on QuestDB. Best effort:
 // a timeout is logged, the records stay.
 func (q *Queries) confirmBarEnrichGaps(ctx context.Context, b *barBatchEnricher) {
-	if b == nil || !q.isQuestDB() {
+	q.backend().ConfirmBarEnrichGaps(ctx, q, b)
+}
+
+func (q *Queries) confirmBarEnrichGapsQuest(ctx context.Context, b *barBatchEnricher) {
+	if b == nil {
 		return
 	}
 	for kind, hull := range b.recorded {
@@ -535,14 +535,7 @@ func (q *Queries) barTimes(ctx context.Context, exs *Instrument, timeFrame strin
 		return nil, NewDbErr(core.ErrDbReadFail, lockErr)
 	}
 	defer unlock()
-	sqlText := fmt.Sprintf("SELECT time FROM %s WHERE sid = $1 AND time >= $2 AND time < $3 ORDER BY time LIMIT %d",
-		quoteIdent(table), limit)
-	args := []any{exs.ID, startMS, stopMS}
-	if q.isQuestDB() {
-		sqlText = fmt.Sprintf("SELECT cast(ts as long)/1000 FROM %s WHERE sid = $1 AND ts >= cast($2 as timestamp) AND ts < cast($3 as timestamp) ORDER BY ts LIMIT %d",
-			quoteIdent(table), limit)
-		args = []any{exs.ID, startMS * 1000, min(stopMS, barMaxTimeMS) * 1000}
-	}
+	sqlText, args := q.backend().BarTimesSQL(quoteIdent(table), exs.ID, startMS, stopMS, limit)
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
@@ -564,15 +557,6 @@ func (q *Queries) barTimes(ctx context.Context, exs *Instrument, timeFrame strin
 
 // barMaxTimeMS bounds a time argument sent to QuestDB as a timestamp (year 9999).
 const barMaxTimeMS = int64(253402300799000)
-
-// barTimeBound is the SQL placeholder and the argument of a bar time bound: the int8 column on TimescaleDB, the
-// designated timestamp (microseconds) on QuestDB.
-func barTimeBound(quest bool, pos int, timeMS int64) (string, any) {
-	if quest {
-		return fmt.Sprintf("cast($%d as timestamp)", pos), timeMS * 1000
-	}
-	return fmt.Sprintf("$%d", pos), timeMS
-}
 
 // barColumnRun is a run of consecutive bars that get the same values for the same columns.
 type barColumnRun struct {
@@ -637,9 +621,9 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 			return errs.NewMsg(core.ErrBadConfig, "bar column update: %v is not a column of family %s", field, fam.Name)
 		}
 	}
-	quest := q.isQuestDB()
+	be := q.backend()
 	table := fam.Table(timeFrame)
-	timeColumn := KLineSeriesTimeColumn(quest)
+	timeColumn := be.BarTimeColumn()
 	unlock, lockErr := q.tableReadLock(ctx, table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
@@ -654,8 +638,8 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 			args = append(args, run.values[j])
 		}
 		n := len(run.names)
-		fromSQL, fromArg := barTimeBound(quest, n+2, run.fromMS)
-		toSQL, toArg := barTimeBound(quest, n+3, run.toMS)
+		fromSQL, fromArg := be.BarTimeBound(n+2, run.fromMS)
+		toSQL, toArg := be.BarTimeBound(n+3, run.toMS)
 		sqlText := fmt.Sprintf("UPDATE %s SET %s WHERE sid = $%d AND %s >= %s AND %s <= %s", quoteIdent(table),
 			strings.Join(assigns, ", "), n+1, quoteIdent(timeColumn), fromSQL, quoteIdent(timeColumn), toSQL)
 		args = append(args, exs.ID, fromArg, toArg)
@@ -666,32 +650,13 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 	check := func() (bool, error) {
 		return q.barColumnsStored(ctx, table, timeColumn, exs.ID, fields, rows)
 	}
-	if !quest {
-		ok, err := check()
-		if err != nil {
-			return NewDbErr(core.ErrDbReadFail, err)
-		}
-		if !ok {
-			return errs.NewMsg(core.ErrDbExecFail, "bar column update not stored: table=%s sid=%d start=%d end=%d",
-				table, exs.ID, runs[0].fromMS, runs[len(runs)-1].toMS)
-		}
-		return nil
-	}
-	ok, err := q.waitGrace(ctx, check)
-	if err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
-	}
-	if !ok {
-		return errs.NewMsg(core.ErrTimeout, "questdb bar column update not visible before timeout: table=%s sid=%d start=%d end=%d",
-			table, exs.ID, runs[0].fromMS, runs[len(runs)-1].toMS)
-	}
-	return nil
+	return be.AwaitBarColumns(ctx, q, check, table, exs.ID, runs[0].fromMS, runs[len(runs)-1].toMS)
 }
 
 // barColumnsStored reads the columns of fields for the time span of rows and reports whether every non-NULL
 // value rows carry is stored on its bar.
 func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string, sid int32, fields []*BarField, rows []*DataSeries) (bool, error) {
-	quest := q.isQuestDB()
+	be := q.backend()
 	first, last := int64(0), int64(0)
 	want := make(map[int64]*DataSeries, len(rows))
 	for _, row := range rows {
@@ -705,21 +670,17 @@ func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string
 		want[row.TimeMS] = row
 	}
 	cols := make([]string, 0, len(fields)+1)
-	if quest {
-		cols = append(cols, fmt.Sprintf("cast(%s as long)/1000", quoteIdent(timeColumn)))
-	} else {
-		cols = append(cols, quoteIdent(timeColumn))
-	}
+	cols = append(cols, be.TimeMSExpr(quoteIdent(timeColumn)))
 	for _, field := range fields {
 		cols = append(cols, quoteIdent(field.Name))
 	}
-	fromSQL, fromArg := barTimeBound(quest, 2, first)
-	toSQL, toArg := barTimeBound(quest, 3, last)
+	fromSQL, fromArg := be.BarTimeBound(2, first)
+	toSQL, toArg := be.BarTimeBound(3, last)
 	sqlText := fmt.Sprintf("SELECT %s FROM %s WHERE sid = $1 AND %s >= %s AND %s <= %s", strings.Join(cols, ", "),
 		quoteIdent(table), quoteIdent(timeColumn), fromSQL, quoteIdent(timeColumn), toSQL)
 	dbRows, err := q.db.Query(ctx, sqlText, sid, fromArg, toArg)
 	if err != nil {
-		if quest && isQuestColumnNotVisibleErr(err) {
+		if be.ColumnNotVisible(err) {
 			return false, nil
 		}
 		return false, err
@@ -766,7 +727,7 @@ func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string
 		}
 	}
 	if err = dbRows.Err(); err != nil {
-		if quest && isQuestColumnNotVisibleErr(err) {
+		if be.ColumnNotVisible(err) {
 			return false, nil
 		}
 		return false, err

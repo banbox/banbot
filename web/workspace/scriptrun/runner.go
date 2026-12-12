@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/workspace/fail"
 	tasks "github.com/banbox/banbot/web/workspace/task"
@@ -38,7 +38,7 @@ type Deps struct {
 	// Parent returns the context bounding the runs; nil means no bound.
 	Parent  func() context.Context
 	DataDir func() string
-	Conn    func() (*ormu.Queries, *orm.TrackedDB, *errs.Error)
+	Conn    func() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error)
 	Log     func() *zap.Logger
 	// Admit registers a run with the owner (refusing while it stops); the returned func ends it.
 	Admit func() (done func(), err error)

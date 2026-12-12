@@ -33,15 +33,15 @@ func (r *Runtime) InstallFactorReplay(configs []runner.Config, sinks []runner.Si
 		}
 		owned[index] = copyConfig
 	}
-	r.closeMu.Lock()
+	r.life.mu.Lock()
 	if r.FactorState != nil || r.Context().Err() != nil {
-		r.closeMu.Unlock()
+		r.life.mu.Unlock()
 		return errors.New("runtime: factor component already installed or task stopped")
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	state := &FactorState{ctx: ctx, cancel: cancel, configs: owned, sinks: append([]runner.Sink(nil), sinks...), outputs: append([]runner.Output(nil), outputs...)}
 	r.FactorState = state
-	r.closeMu.Unlock()
+	r.life.mu.Unlock()
 	r.OnClose(state.Stop)
 	r.OnCloseWait(state.Join)
 	return nil

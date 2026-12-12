@@ -16,7 +16,7 @@ import (
 // functions (BTResult.recordUlcer / collectUlcer for the daily Ulcer metrics, utils.CalcDrawDown, CalcMeasuresByReal).
 // It is a pure function: it changes no backtest behavior.
 //
-// Model (BTResult.logState, biz.BanWallets.EquityWithOrders):
+// Model (BTResult.logState, biz.VenueBalances.EquityWithOrders):
 //
 //	equity(T) = initial capital + sum(profit of orders closed by T) + sum(Profit of the orders still open at T)
 //

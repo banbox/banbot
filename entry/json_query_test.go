@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/sqlitex"
 )
 
 func TestJSONQueryProcess(t *testing.T) {
@@ -115,7 +116,9 @@ func createJSONQueryTask(t *testing.T, dir string) string {
 	// Initialize through the normal dev persistence path using an unadorned
 	// filename, then move the fixture to exercise percent-encoded SQLite URIs.
 	src := filepath.Join(t.TempDir(), "banpub.db")
-	queries, conn, err := ormu.ConnAt(src)
+	reg := sqlitex.NewRegistry()
+	defer reg.Close()
+	queries, conn, err := ormu.ConnAt(reg, src)
 	if err != nil {
 		t.Fatal(err)
 	}

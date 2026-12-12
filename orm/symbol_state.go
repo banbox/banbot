@@ -310,7 +310,7 @@ func (s *Catalog) BindStorage(storage *Storage) error {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.storage != nil && s.storage != storage {
-		if s.storage.Identity() != storage.Identity() || s.storage.IsQuestDB() != storage.IsQuestDB() {
+		if s.storage.Identity() != storage.Identity() || !s.storage.sameEngine(storage) {
 			return fmt.Errorf("instrument catalog is already bound to %s", s.storage)
 		}
 	}

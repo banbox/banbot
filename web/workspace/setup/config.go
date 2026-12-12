@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"gopkg.in/yaml.v3"
 )
@@ -500,6 +501,8 @@ type Deps struct {
 	Storage *orm.Storage
 	// PubDBPath is the path of the shared task database.
 	PubDBPath func() string
+	// SQLite returns the registry owning the SQLite pools.
+	SQLite func() *sqlitex.Registry
 	// Running returns the running configuration; nil or a nil result when none is loaded.
 	Running func() *config.Config
 }

@@ -3,11 +3,12 @@ package opt
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -84,14 +85,14 @@ func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 			Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
-	if !backtestKlineDownloadAllowed(false, deps) {
+	if !backtestKlineDownloadAllowed(ModeFull, deps) {
 		t.Fatal("normal backtests should download missing klines by default")
 	}
-	if backtestKlineDownloadAllowed(true, deps) {
+	if backtestKlineDownloadAllowed(ModeTrial, deps) {
 		t.Fatal("optimization backtests should not download klines")
 	}
 	deps.Config = config.NewSnapshot(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
-	if backtestKlineDownloadAllowed(false, deps) {
+	if backtestKlineDownloadAllowed(ModeFull, deps) {
 		t.Fatal("bt_no_kline_download should disable implicit kline downloads")
 	}
 }

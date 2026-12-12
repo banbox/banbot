@@ -2,13 +2,13 @@ package opt
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"testing"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"slices"
-	"strings"
-	"sync"
-	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -55,13 +55,10 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if deps.Accounts == nil {
-		deps.Accounts = config.CloneAccountConfigsForRuntime(deps.Config.View().Accounts)
+		deps.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(deps.Config.View().Accounts))
 	}
-	if len(deps.Accounts) == 0 {
-		deps.Accounts = map[string]*config.AccountConfig{"default": {}}
-	}
-	if deps.AccountsMu == nil {
-		deps.AccountsMu = &sync.RWMutex{}
+	if deps.Accounts.Len() == 0 {
+		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
 		deps.Symbols = orm.NewCatalogForVenue(venue)
@@ -125,7 +122,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
 	}

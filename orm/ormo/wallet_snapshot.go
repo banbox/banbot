@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -35,7 +35,7 @@ const (
 	walletSnapshotDeleteBatchSize = 200
 )
 
-func ensureWalletSnapshotTables(db *orm.TrackedDB) *errs.Error {
+func ensureWalletSnapshotTables(db *sqlitex.TrackedDB) *errs.Error {
 	ctx := context.Background()
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS wallet_snapshot (

@@ -818,14 +818,15 @@ func TestProbeBypassOnlyWhenCoveredButNoKlines(t *testing.T) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 func TestSrangesCacheSetAndGet(t *testing.T) {
+	tq := testQueries(t, nil, true)
 	sid := int32(99901)
 	tbl := "bar_crypto_1m"
 	tf := "1m"
 	// Clear any existing entry
-	srangesCacheDel(sid, tbl, tf)
+	tq.deleteCachedSRanges(sid, tbl, tf)
 
 	// Initially nil
-	if got := srangesCacheGet(sid, tbl, tf); len(got) != 0 {
+	if got := tq.cachedSRanges(sid, tbl, tf); len(got) != 0 {
 		t.Fatalf("expected nil cache initially, got %v", got)
 	}
 
@@ -835,10 +836,10 @@ func TestSrangesCacheSetAndGet(t *testing.T) {
 		{StartMs: 200, StopMs: 300, HasData: false},
 		{StartMs: 300, StopMs: 400, HasData: true},
 	}
-	srangesCacheUpdate(sid, tbl, tf, spans)
+	srangesCacheUpdateOn(tq, sid, tbl, tf, spans)
 
 	// Only has_data=true spans returned
-	got := srangesCacheGet(sid, tbl, tf)
+	got := tq.cachedSRanges(sid, tbl, tf)
 	want := []MSRange{{Start: 100, Stop: 200}, {Start: 300, Stop: 400}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("cache get mismatch: want=%v got=%v", want, got)
@@ -846,17 +847,19 @@ func TestSrangesCacheSetAndGet(t *testing.T) {
 }
 
 func TestSrangesCacheDelClearsEntry(t *testing.T) {
+	tq := testQueries(t, nil, true)
 	sid := int32(99902)
 	tbl := "bar_crypto_1m"
 	tf := "1m"
-	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 0, StopMs: 100, HasData: true}})
-	srangesCacheDel(sid, tbl, tf)
-	if got := srangesCacheGet(sid, tbl, tf); len(got) != 0 {
+	srangesCacheUpdateOn(tq, sid, tbl, tf, []srangeSpan{{StartMs: 0, StopMs: 100, HasData: true}})
+	tq.deleteCachedSRanges(sid, tbl, tf)
+	if got := tq.cachedSRanges(sid, tbl, tf); len(got) != 0 {
 		t.Fatalf("expected nil after delete, got %v", got)
 	}
 }
 
 func TestSrangesCacheWindowFilter(t *testing.T) {
+	tq := testQueries(t, nil, true)
 	// Simulate getCoveredRanges window filter from cache
 	sid := int32(99903)
 	tbl := "bar_crypto_1m"
@@ -866,10 +869,10 @@ func TestSrangesCacheWindowFilter(t *testing.T) {
 		{StartMs: 100, StopMs: 200, HasData: true},
 		{StartMs: 200, StopMs: 300, HasData: true},
 	}
-	srangesCacheUpdate(sid, tbl, tf, spans)
+	srangesCacheUpdateOn(tq, sid, tbl, tf, spans)
 
 	// Simulate getCoveredRanges window [50, 250) filter logic from cache
-	cached := srangesCacheGet(sid, tbl, tf)
+	cached := tq.cachedSRanges(sid, tbl, tf)
 	startMs, stopMs := int64(50), int64(250)
 	var inWindow []MSRange
 	for _, r := range cached {
@@ -889,6 +892,7 @@ func TestSrangesCacheWindowFilter(t *testing.T) {
 }
 
 func TestSrangesCachePreventsFalseRedownload(t *testing.T) {
+	tq := testQueries(t, nil, true)
 	// Simulates the scenario that caused repeated backtest downloads:
 	// 1. First download: UpdateSRanges writes sranges + cache
 	// 2. QuestDB WAL not committed yet for sranges_q
@@ -899,10 +903,10 @@ func TestSrangesCachePreventsFalseRedownload(t *testing.T) {
 	startMS := int64(1_700_000_000_000)
 	stopMS := startMS + 100*60_000
 
-	srangesCacheDel(sid, tbl, tf)
+	tq.deleteCachedSRanges(sid, tbl, tf)
 
 	// Step 1: First download writes to cache (simulating UpdateSRanges)
-	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{
+	srangesCacheUpdateOn(tq, sid, tbl, tf, []srangeSpan{
 		{StartMs: startMS, StopMs: stopMS, HasData: true},
 	})
 
@@ -910,7 +914,7 @@ func TestSrangesCachePreventsFalseRedownload(t *testing.T) {
 	dbReturned := []MSRange{} // WAL not committed yet
 	var covered []MSRange
 	if len(dbReturned) == 0 {
-		cached := srangesCacheGet(sid, tbl, tf)
+		cached := tq.cachedSRanges(sid, tbl, tf)
 		if len(cached) > 0 {
 			for _, r := range cached {
 				if r.Stop <= startMS || r.Start >= stopMS {

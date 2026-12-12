@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -50,6 +52,9 @@ type explicitEntrySession struct {
 	// configuration and closed with the session.
 	marketsMu sync.Mutex
 	markets   map[string]*exg.Markets
+	// symbols caches the synced instrument catalog of back-test and data runtimes by symbolsKey, so the runtimes
+	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
+	symbols map[string]*orm.Catalog
 	// brackets records the venue sessions whose leverage brackets are installed (once per session).
 	brackets map[banexg.BanExchange]bool
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
@@ -332,7 +337,7 @@ func (s *explicitEntrySession) close() {
 	for _, markets := range s.markets {
 		markets.Close()
 	}
-	s.markets, s.brackets = nil, nil
+	s.markets, s.brackets, s.symbols = nil, nil, nil
 	s.marketsMu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
@@ -367,7 +372,12 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 	if err != nil {
 		return nil, err
 	}
-	rt, err := s.composeRuntime(ctx, snapshot, mode, startAt, markets)
+	key := symbolsKey(snapshot, mode, s.netDisable)
+	shared, cached := s.cachedSymbols(key)
+	rt, err := s.composeRuntime(ctx, snapshot, mode, startAt, markets, func(o *runtime.Options) {
+		o.SharedSymbols = shared
+		o.KeepSymbols = key != ""
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +385,43 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 		rt.Shutdown()
 		return nil, err
 	}
+	if key != "" && !cached {
+		s.storeSymbols(key, rt.Symbols)
+	}
 	return rt, nil
+}
+
+// symbolsKey fingerprints what decides the synced instrument catalog of a back-test or data runtime: the venue
+// sessions (marketsKey), the run mode, the data directory and the rule-history policy. "" = not cacheable (live
+// runtimes refresh the instrument master).
+func symbolsKey(snapshot *config.Snapshot, mode string, netDisable bool) string {
+	cfg := snapshot.View()
+	if cfg == nil || (mode != core.RunModeBackTest && mode != core.RunModeData) {
+		return ""
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%v|%v", marketsKey(cfg, realAccounts(cfg.Env, mode), netDisable), mode, snapshot.DataDir,
+		cfg.RulesBeforeFirst(), cfg.BTRulesFloorNotional, cfg.BTRulesFloorQty)
+}
+
+func (s *explicitEntrySession) cachedSymbols(key string) (*orm.Catalog, bool) {
+	if key == "" {
+		return nil, false
+	}
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	catalog := s.symbols[key]
+	return catalog, catalog != nil
+}
+
+func (s *explicitEntrySession) storeSymbols(key string, catalog *orm.Catalog) {
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	if s.symbols == nil {
+		s.symbols = make(map[string]*orm.Catalog)
+	}
+	if s.symbols[key] == nil {
+		s.symbols[key] = catalog
+	}
 }
 
 // newStorageRuntime composes a venue-free runtime (storage, catalog and configuration only) for commands that
@@ -391,7 +437,7 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
 }
 
-func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
 	}
@@ -428,7 +474,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 			legacy = &runtime.LegacyExecutionOptions{SenderLeaseDir: leaseDir}
 		}
 	}
-	rt, err := s.process.NewRuntime(runtime.Options{
+	options := runtime.Options{
 		Context:         ctx,
 		Logger:          s.logger,
 		Config:          cfg,
@@ -443,7 +489,11 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		Storage:         s.storage,
 		Catalog:         catalog,
 		LegacyExecution: legacy,
-	})
+	}
+	for _, fn := range adjust {
+		fn(&options)
+	}
+	rt, err := s.process.NewRuntime(options)
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
 	}
@@ -514,6 +564,10 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 	}()
 	if args.Separate && len(cfg.RunPolicy) > 1 {
 		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.RunPolicy)))
+		// the policies run one after another on forks of one base runtime: markets and venues are synced once
+		// and the bars of the shared pairs are read once
+		runner := session.trialRunner(1)
+		defer runner.Close()
 		for i, policy := range cfg.RunPolicy {
 			if policy == nil {
 				return errs.NewMsg(core.ErrBadConfig, "nil run policy")
@@ -523,7 +577,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 			policyCfg.RunPolicy = []*config.RunPolicyConfig{policy.Clone()}
 			policySnapshot := config.NewSnapshotWithDirs(policyCfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
-			policyOut, runErr := runExplicitBackTestOnce(session, policySnapshot, policyOut, "", orderLifecycle)
+			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle)
 			if runErr != nil {
 				return runErr
 			}
@@ -566,7 +620,7 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 			return logErr
 		}
 		rt.Core.SetLogger(logger)
-		b, err := opt.NewBackTest(rt.BizDeps(), false, outDir)
+		b, err := opt.NewBackTest(rt.BizDeps(), opt.BacktestOptions{Mode: opt.ModeFull, OutDir: outDir})
 		if err != nil {
 			return err
 		}
@@ -590,6 +644,17 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 		return runErr
 	})
 	return result, err
+}
+
+// runForkedBackTest runs one full back-test on a fork of the runner's base runtime.
+func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, snapshot *config.Snapshot, outDir string, orderLifecycle bool) (string, *errs.Error) {
+	b, cleanup, err := runner.Backtest(snapshot, opt.BacktestOptions{Mode: opt.ModeFull, OutDir: outDir})
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	b.OrderLifecycle = orderLifecycle
+	return executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
 }
 
 func runExplicitTrade(args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
@@ -711,9 +776,10 @@ func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *za
 	return nil
 }
 
-// backtestFactory keeps process resources shared while each trial owns all
-// mutable strategy, order, wallet and clock state.
-func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt bool, outDir string) (*opt.BackTest, func(), *errs.Error) {
+// openTrialBase opens the base runtime of a trial run: the markets of the snapshot are synced once, and every
+// trial forks it (opt.TrialRunner), so process resources stay shared while each trial owns its strategy, order,
+// wallet and clock state.
+func (s *explicitEntrySession) openTrialBase(snapshot *config.Snapshot) (*biz.RuntimeDeps, func(), *errs.Error) {
 	if snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "backtest time range is required")
 	}
@@ -721,19 +787,19 @@ func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt 
 	if err != nil {
 		return nil, nil, err
 	}
-	cleanup := rt.Shutdown
 	logger, err := s.configureRuntimeLogger(rt.Notifications)
 	if err != nil {
-		cleanup()
+		rt.Shutdown()
 		return nil, nil, err
 	}
 	rt.Core.SetLogger(logger)
-	bt, err := opt.NewBackTest(rt.BizDeps(), isOpt, outDir)
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	return bt, cleanup, nil
+	return rt.BizDeps(), rt.Shutdown, nil
+}
+
+// trialRunner is the runner of the session's back-test family: trials of optimize, bt-opt, sim-bt, separate
+// policy runs and research share one base runtime and one history cache.
+func (s *explicitEntrySession) trialRunner(parallel int) *opt.TrialRunner {
+	return opt.NewSharedTrialRunner(s.openTrialBase, opt.TrialRunnerOptions{Parallel: parallel})
 }
 
 func runExplicitSimulation(args *config.CmdArgs) *errs.Error {
@@ -745,7 +811,7 @@ func runExplicitSimulation(args *config.CmdArgs) *errs.Error {
 	return runExplicitOptimization(&input, opt.RunSimBT)
 }
 
-func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *config.Snapshot, opt.BacktestFactory) *errs.Error) *errs.Error {
+func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *config.Snapshot, *opt.TrialRunner) *errs.Error) *errs.Error {
 	session, snapshot, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err
@@ -758,7 +824,9 @@ func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *co
 	if err := session.commandLauncher(CommandOptimize).StartProfiles(); err != nil {
 		return err
 	}
-	return run(&input, snapshot, session.backtestFactory)
+	runner := session.trialRunner(input.Parallel)
+	defer runner.Close()
+	return run(&input, snapshot, runner)
 }
 
 func runExplicitReport(args *config.CmdArgs) *errs.Error {

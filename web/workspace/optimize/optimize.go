@@ -95,7 +95,7 @@ func PrepareLaunch(req Request, cfg *config.Config) (sched.OptimizeLaunch, error
 	if req.Concurrency == 0 {
 		req.Concurrency = 1
 	}
-	if !slices.Contains(Samplers(), req.Sampler) || opt.MapCalcOptBest[req.Picker] == nil {
+	if !slices.Contains(Samplers(), req.Sampler) || !opt.HasOptPicker(req.Picker) {
 		return launch, fmt.Errorf("unsupported sampler or selection objective")
 	}
 	if req.Rounds < 1 || req.Rounds > 500 || req.Concurrency < 1 || req.Concurrency > 4 {

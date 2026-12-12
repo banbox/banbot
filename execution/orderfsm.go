@@ -29,6 +29,9 @@ import (
 //	                 CancelPending                                     after an unconfirmed or interleaved ack)
 //	EventAbsent      Sending, Unknown, Acknowledged, CancelPending     Rejected (authoritative zero-fill absence);
 //	                 Rejected                                          unchanged
+//	EventReopen      Rejected                                          Unknown (an audited operator command, see
+//	                                                                   order_reopen.go: a fill contradicted the
+//	                                                                   rejection, the venue state is unproven)
 type OrderEvent uint8
 
 const (
@@ -41,11 +44,12 @@ const (
 	EventCanceled
 	EventRepending
 	EventAbsent
+	EventReopen
 	orderEventCount
 )
 
 func (e OrderEvent) String() string {
-	names := [...]string{"Send", "Uncertain", "Ack", "Fill", "CancelLocal", "CancelAsk", "Canceled", "Repending", "Absent"}
+	names := [...]string{"Send", "Uncertain", "Ack", "Fill", "CancelLocal", "CancelAsk", "Canceled", "Repending", "Absent", "Reopen"}
 	if int(e) < len(names) {
 		return names[e]
 	}
@@ -175,6 +179,11 @@ func orderStep(from RealOrderState, ev OrderEvent, f OrderFacts) (RealOrderState
 			return OrderRejected, OrderEffects{}, nil
 		}
 		return illegal("absence closes only a sent zero-fill order")
+	case EventReopen:
+		if from == OrderRejected {
+			return OrderUnknown, OrderEffects{}, nil
+		}
+		return illegal("only a rejected order can be reopened")
 	}
 	return illegal("unknown event")
 }

@@ -1,19 +1,29 @@
 // Package dnum is the exact decimal number of the execution ledger.
 //
 // Dec has the value semantics of github.com/shopspring/decimal (an integer coefficient times a power of
-// ten, arbitrary precision, the same exponent rules for Add/Sub/Mul, the same rounding modes) but keeps
-// the coefficient in an int64 whenever it fits, so the arithmetic of a ledger (money, prices and
-// quantities at a handful of decimals) never allocates. A coefficient that does not fit an int64, an
-// exponent gap above 18 digits or an operation without a fast path falls back to shopspring/decimal and
-// the result is converted back, so a result is always exactly what shopspring/decimal would give: the
-// fast paths are an optimisation, not an approximation. dnum_test.go cross-checks every operation against
+// ten, the same exponent rules for Add/Sub/Mul, the same rounding modes) but keeps the coefficient in an
+// int64 whenever it fits, so the arithmetic of a ledger (money, prices and quantities at a handful of
+// decimals) never allocates. A coefficient that does not fit an int64, an exponent gap above 18 digits
+// or an operation without a fast path is computed by shopspring/decimal and the result is converted
+// back, so a result is always exactly what shopspring/decimal would give: the fast paths are an
+// optimisation, not an approximation. dnum_test.go cross-checks every operation against
 // shopspring/decimal on random and adversarial inputs.
+//
+// Dec holds no pointer: a coefficient beyond int64 is stored as a 127-bit magnitude plus sign, so a
+// slice or struct of Dec is never scanned by the garbage collector.
+//
+// Overflow: the coefficient of a Dec is limited to the open interval (-2^127, 2^127), about 38 decimal
+// digits (ledger values never come close). A result whose coefficient is outside it is first stripped of
+// trailing zeros (the value is unchanged, only the exponent grows); when it still does not fit, the
+// operation panics with ErrOverflow. The parsers and decoders (NewFromString, UnmarshalJSON,
+// UnmarshalText, Scan, UnmarshalBinary) return an error wrapping ErrOverflow instead of panicking.
 //
 // shopspring/decimal stays at the boundaries that need it (Decimal/FromDecimal convert).
 package dnum
 
 import (
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -23,15 +33,29 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Dec is an immutable decimal number: value = coefficient × 10^exp. The zero value is 0.
+// Dec is an immutable decimal number: value = coefficient × 10^exp. The zero value is 0. Dec contains no
+// pointer and is comparable, but == compares the representation (coefficient and exponent), not the
+// value: use Equal.
 //
-// The coefficient is m, or b when it does not fit an int64 (then m is 0). b is never modified after
-// construction. math.MinInt64 is kept in b so that negation and absolute value cannot overflow m.
+// The coefficient is m when k is 0. Otherwise k is its sign (-1 or 1) and its magnitude is the 128-bit
+// number hi:m (m holds the low word as raw bits), always below 2^127. A coefficient is held in the
+// second form exactly when it does not fit an int64, or is math.MinInt64, so that negation and absolute
+// value of the first form cannot overflow m and equal values have the same form.
 type Dec struct {
-	m int64
-	e int32
-	b *big.Int
+	m  int64
+	hi uint64
+	e  int32
+	k  int8
 }
+
+// OverflowError is the type of ErrOverflow.
+type OverflowError struct{}
+
+func (OverflowError) Error() string { return "dnum: coefficient does not fit 127 bits" }
+
+// ErrOverflow is the value an operation panics with (and the parsers return) when the coefficient of the
+// result needs more than 127 bits (about 38 decimal digits) even after trailing zeros are stripped.
+var ErrOverflow error = OverflowError{}
 
 // Zero is 0.
 var Zero = Dec{}
@@ -65,19 +89,70 @@ func init() {
 
 func mk(m int64, e int32) Dec {
 	if m == math.MinInt64 {
-		return Dec{b: big.NewInt(m), e: e}
+		return Dec{m: m, k: -1, e: e} // magnitude 2^63
 	}
 	return Dec{m: m, e: e}
 }
 
-// fromBig takes ownership of b.
-func fromBig(b *big.Int, e int32) Dec {
+var big10 = big.NewInt(10)
+
+// tryFromBig converts b × 10^e; ok is false when the coefficient needs more than 127 bits even without
+// its trailing zeros. b is not modified.
+func tryFromBig(b *big.Int, e int32) (Dec, bool) {
 	if b.IsInt64() {
-		if v := b.Int64(); v != math.MinInt64 {
-			return Dec{m: v, e: e}
-		}
+		return mk(b.Int64(), e), true
 	}
-	return Dec{b: b, e: e}
+	if b.BitLen() > 127 {
+		// strip trailing zeros: the value is unchanged
+		x, q, r := new(big.Int).Set(b), new(big.Int), new(big.Int)
+		for x.BitLen() > 127 {
+			q.QuoRem(x, big10, r)
+			if r.Sign() != 0 || e == math.MaxInt32 {
+				return Dec{}, false
+			}
+			x, q = q, x
+			e++
+		}
+		b = x
+	}
+	var d Dec
+	words := b.Bits()
+	if bits.UintSize == 64 {
+		d.m = int64(words[0])
+		if len(words) > 1 {
+			d.hi = uint64(words[1])
+		}
+	} else {
+		var u [2]uint64
+		for i, x := range words {
+			u[i/2] |= uint64(x) << (32 * uint(i%2))
+		}
+		d.m, d.hi = int64(u[0]), u[1]
+	}
+	d.e = e
+	d.k = int8(b.Sign())
+	return d, true
+}
+
+func fromBig(b *big.Int, e int32) Dec {
+	d, ok := tryFromBig(b, e)
+	if !ok {
+		panic(ErrOverflow)
+	}
+	return d
+}
+
+// bigInt is the coefficient as a new big integer.
+func (d Dec) bigInt() *big.Int {
+	if d.k == 0 {
+		return big.NewInt(d.m)
+	}
+	b := new(big.Int).SetUint64(d.hi)
+	b.Lsh(b, 64).Or(b, new(big.Int).SetUint64(uint64(d.m)))
+	if d.k < 0 {
+		b.Neg(b)
+	}
+	return b
 }
 
 // New is value × 10^exp.
@@ -142,13 +217,16 @@ func NewFromString(s string) (Dec, error) {
 	if err != nil {
 		return Dec{}, err
 	}
-	return FromDecimal(x), nil
+	return fromDecimalErr(x)
 }
 
 // RequireFromString is NewFromString that panics on error.
 func RequireFromString(s string) Dec {
 	d, err := NewFromString(s)
 	if err != nil {
+		if errors.Is(err, ErrOverflow) {
+			panic(ErrOverflow)
+		}
 		panic(err)
 	}
 	return d
@@ -202,10 +280,22 @@ func FromDecimal(d decimal.Decimal) Dec {
 	return fromBig(d.Coefficient(), d.Exponent())
 }
 
+// fromDecimalErr is FromDecimal that reports an overflow as an error.
+func fromDecimalErr(d decimal.Decimal) (Dec, error) {
+	if d.NumDigits() <= 18 {
+		return Dec{m: d.CoefficientInt64(), e: d.Exponent()}, nil
+	}
+	v, ok := tryFromBig(d.Coefficient(), d.Exponent())
+	if !ok {
+		return Dec{}, fmt.Errorf("%w: %s", ErrOverflow, d.String())
+	}
+	return v, nil
+}
+
 // Decimal converts to a shopspring decimal exactly.
 func (d Dec) Decimal() decimal.Decimal {
-	if d.b != nil {
-		return decimal.NewFromBigInt(d.b, d.e)
+	if d.k != 0 {
+		return decimal.NewFromBigInt(d.bigInt(), d.e)
 	}
 	return decimal.New(d.m, d.e)
 }
@@ -227,8 +317,8 @@ func slow2(a, b Dec, f func(x, y decimal.Decimal) decimal.Decimal) Dec {
 
 // Sign is -1, 0 or 1.
 func (d Dec) Sign() int {
-	if d.b != nil {
-		return d.b.Sign()
+	if d.k != 0 {
+		return int(d.k)
 	}
 	switch {
 	case d.m > 0:
@@ -239,7 +329,7 @@ func (d Dec) Sign() int {
 	return 0
 }
 
-func (d Dec) IsZero() bool     { return d.b == nil && d.m == 0 }
+func (d Dec) IsZero() bool     { return d.k == 0 && d.m == 0 }
 func (d Dec) IsPositive() bool { return d.Sign() > 0 }
 func (d Dec) IsNegative() bool { return d.Sign() < 0 }
 
@@ -248,22 +338,19 @@ func (d Dec) Exponent() int32 { return d.e }
 
 // CoefficientInt64 is the coefficient, truncated to 64 bits when it is larger.
 func (d Dec) CoefficientInt64() int64 {
-	if d.b != nil {
-		return d.b.Int64()
+	if d.k != 0 {
+		return d.bigInt().Int64()
 	}
 	return d.m
 }
 
 // Coefficient is a copy of the coefficient.
 func (d Dec) Coefficient() *big.Int {
-	if d.b != nil {
-		return new(big.Int).Set(d.b)
-	}
-	return big.NewInt(d.m)
+	return d.bigInt()
 }
 
 // IsSmall reports whether the number is held without a big integer (its arithmetic does not allocate).
-func (d Dec) IsSmall() bool { return d.b == nil }
+func (d Dec) IsSmall() bool { return d.k == 0 }
 
 // ---- arithmetic ----
 
@@ -298,7 +385,7 @@ func absU(m int64) uint64 {
 
 // Add returns d + o; the exponent is the smaller of the two, like decimal.Add.
 func (d Dec) Add(o Dec) Dec {
-	if fast && d.b == nil && o.b == nil {
+	if fast && d.k == 0 && o.k == 0 {
 		switch {
 		case d.e == o.e:
 			if s, ok := addInt(d.m, o.m); ok {
@@ -323,7 +410,7 @@ func (d Dec) Add(o Dec) Dec {
 
 // Sub returns d - o.
 func (d Dec) Sub(o Dec) Dec {
-	if fast && d.b == nil && o.b == nil && o.m != math.MinInt64 {
+	if fast && d.k == 0 && o.k == 0 {
 		return d.Add(Dec{m: -o.m, e: o.e})
 	}
 	return slow2(d, o, decimal.Decimal.Sub)
@@ -331,26 +418,28 @@ func (d Dec) Sub(o Dec) Dec {
 
 // Neg returns -d.
 func (d Dec) Neg() Dec {
-	if d.b == nil {
+	if d.k == 0 {
 		return Dec{m: -d.m, e: d.e}
 	}
-	return fromBig(new(big.Int).Neg(d.b), d.e)
+	d.k = -d.k
+	return d
 }
 
 // Abs returns |d|.
 func (d Dec) Abs() Dec {
-	if d.b == nil {
+	if d.k == 0 {
 		if d.m < 0 {
 			return Dec{m: -d.m, e: d.e}
 		}
 		return d
 	}
-	return fromBig(new(big.Int).Abs(d.b), d.e)
+	d.k = 1
+	return d
 }
 
 // Mul returns d × o; the exponents add.
 func (d Dec) Mul(o Dec) Dec {
-	if fast && d.b == nil && o.b == nil {
+	if fast && d.k == 0 && o.k == 0 {
 		if e := int64(d.e) + int64(o.e); e >= math.MinInt32 && e <= math.MaxInt32 {
 			hi, lo := bits.Mul64(absU(d.m), absU(o.m))
 			if hi == 0 && lo <= math.MaxInt64 {
@@ -367,7 +456,7 @@ func (d Dec) Mul(o Dec) Dec {
 
 // Cmp compares two numbers: -1, 0 or 1.
 func (d Dec) Cmp(o Dec) int {
-	if fast && d.b == nil && o.b == nil {
+	if fast && d.k == 0 && o.k == 0 {
 		if d.e == o.e {
 			switch {
 			case d.m < o.m:
@@ -491,7 +580,7 @@ func (d Dec) Div(o Dec) Dec { return d.DivRound(o, 16) }
 
 // DivRound divides and rounds half away from zero to precision decimals.
 func (d Dec) DivRound(o Dec, precision int32) Dec {
-	if fast && d.b == nil && o.b == nil {
+	if fast && d.k == 0 && o.k == 0 {
 		k := int64(d.e) - int64(o.e) + int64(precision)
 		if q, r, div, ok := quoCore(absU(d.m), 1, k, absU(o.m)); ok {
 			if r >= div-r { // 2r >= div, without overflow
@@ -511,7 +600,7 @@ func (d Dec) DivRound(o Dec, precision int32) Dec {
 
 // QuoRem is decimal.QuoRem: the quotient truncated to precision decimals and the remainder.
 func (d Dec) QuoRem(o Dec, precision int32) (Dec, Dec) {
-	if fast && d.b == nil && o.b == nil {
+	if fast && d.k == 0 && o.k == 0 {
 		k := int64(d.e) - int64(o.e) + int64(precision)
 		if q, r, _, ok := quoCore(absU(d.m), 1, k, absU(o.m)); ok && q <= math.MaxInt64 {
 			qm, rm := int64(q), int64(r)
@@ -536,7 +625,7 @@ func (d Dec) QuoRem(o Dec, precision int32) (Dec, Dec) {
 // d.Mul(NewFromInt(n)).QuoRem(NewFromInt(den), scale)'s quotient, without a big integer when the
 // intermediate product fits 128 bits.
 func (d Dec) MulDivInt(n, den int64, scale int32) Dec {
-	if fast && d.b == nil && n != math.MinInt64 && den != math.MinInt64 {
+	if fast && d.k == 0 && n != math.MinInt64 && den != math.MinInt64 {
 		if q, _, _, ok := quoCore(absU(d.m), absU(n), int64(d.e)+int64(scale), absU(den)); ok && q <= math.MaxInt64 {
 			m := int64(q)
 			if (d.m < 0) != (n < 0) != (den < 0) {
@@ -545,8 +634,9 @@ func (d Dec) MulDivInt(n, den int64, scale int32) Dec {
 			return Dec{m: m, e: -scale}
 		}
 	}
-	q, _ := d.Mul(NewFromInt(n)).QuoRem(NewFromInt(den), scale)
-	return q
+	// the product is formed by shopspring/decimal: only the quotient has to fit
+	q, _ := d.Decimal().Mul(decimal.NewFromInt(n)).QuoRem(decimal.NewFromInt(den), scale)
+	return FromDecimal(q)
 }
 
 // pow10big is 10^n as a big integer.
@@ -557,7 +647,7 @@ func (d Dec) Round(places int32) Dec {
 	if d.e == -places {
 		return d
 	}
-	if fast && d.b == nil {
+	if fast && d.k == 0 {
 		t := int64(-places) - 1 // exponent of the working value
 		var v int64
 		ok := true
@@ -599,7 +689,7 @@ func (d Dec) RoundFloor(places int32) Dec {
 
 // roundDir implements RoundCeil (dir 1) and RoundFloor (dir -1) for small numbers.
 func (d Dec) roundDir(places int32, dir int, slow func(decimal.Decimal, int32) decimal.Decimal) Dec {
-	if fast && d.b == nil {
+	if fast && d.k == 0 {
 		t := int64(-places)
 		switch {
 		case int64(d.e) >= t: // exact: scale up to the target exponent
@@ -644,7 +734,7 @@ func (d Dec) Floor() Dec {
 	if d.e >= 0 {
 		return d
 	}
-	if fast && d.b == nil && d.e >= -18 {
+	if fast && d.k == 0 && d.e >= -18 {
 		p := pow10i[-d.e]
 		q := d.m / p
 		if d.m%p < 0 {
@@ -660,7 +750,7 @@ func (d Dec) Ceil() Dec {
 	if d.e >= 0 {
 		return d
 	}
-	if fast && d.b == nil && d.e >= -18 {
+	if fast && d.k == 0 && d.e >= -18 {
 		p := pow10i[-d.e]
 		q := d.m / p
 		if d.m%p > 0 {
@@ -688,7 +778,7 @@ func (d Dec) IsInteger() bool { return d.Decimal().IsInteger() }
 
 // NumDigits is the number of digits of the coefficient.
 func (d Dec) NumDigits() int {
-	if d.b == nil {
+	if d.k == 0 {
 		u := absU(d.m)
 		if u == 0 {
 			return 1
@@ -708,7 +798,7 @@ func (d Dec) Normalize() Dec { return FromDecimal(d.Decimal().Normalize()) }
 // Canonical is Normalize for small numbers without allocation; zero is {0, exp 0}. Two numbers of equal
 // value have equal canonical forms, so (CoefficientInt64, Exponent) of the result is a stable identity.
 func (d Dec) Canonical() Dec {
-	if d.b != nil {
+	if d.k != 0 {
 		return d.Normalize()
 	}
 	if d.m == 0 {
@@ -729,7 +819,7 @@ func (d Dec) Canonical() Dec {
 
 // InexactFloat64 is the nearest float64.
 func (d Dec) InexactFloat64() float64 {
-	if fast && d.b == nil {
+	if fast && d.k == 0 {
 		if d.m == 0 {
 			return 0
 		}
@@ -754,7 +844,7 @@ func (d Dec) Float64() (float64, bool) { return d.Decimal().Float64() }
 
 // String is the plain decimal text without trailing zeros (decimal.String).
 func (d Dec) String() string {
-	if !fast || d.b != nil || d.e > 40 || d.e < -40 {
+	if !fast || d.k != 0 || d.e > 40 || d.e < -40 {
 		return d.Decimal().String()
 	}
 	var buf [72]byte
@@ -764,7 +854,7 @@ func (d Dec) String() string {
 // AppendString appends String() to buf for a number held in an int64 within a modest exponent range;
 // others use the general path.
 func (d Dec) AppendString(buf []byte) []byte {
-	if !fast || d.b != nil || d.e > 40 || d.e < -40 {
+	if !fast || d.k != 0 || d.e > 40 || d.e < -40 {
 		return append(buf, d.Decimal().String()...)
 	}
 	if d.m == 0 {
@@ -860,7 +950,11 @@ func (d *Dec) Scan(value any) error {
 	if err := x.Scan(value); err != nil {
 		return err
 	}
-	*d = FromDecimal(x)
+	v, err := fromDecimalErr(x)
+	if err != nil {
+		return err
+	}
+	*d = v
 	return nil
 }
 
@@ -873,7 +967,11 @@ func (d *Dec) UnmarshalBinary(data []byte) error {
 	if err := x.UnmarshalBinary(data); err != nil {
 		return err
 	}
-	*d = FromDecimal(x)
+	v, err := fromDecimalErr(x)
+	if err != nil {
+		return err
+	}
+	*d = v
 	return nil
 }
 
