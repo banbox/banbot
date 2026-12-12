@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"time"
+
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
@@ -149,23 +150,10 @@ func (s *DevServer) artifactOps() []op.Op {
 				if err != nil {
 					return factorTimelineOut{}, err
 				}
-				events, err := store.OpenFactorEvents(task, in.Result)
+				tl, err := store.FactorTimeline(ctx, task, in.Result, int(offset), in.Line)
 				if err != nil {
 					return factorTimelineOut{}, err
 				}
-				defer events.Close()
-				if events.Events == nil {
-					return factorTimelineOut{FactorTimeline: report.FactorTimeline{Decisions: []report.FactorDecision{}, Partial: true}}, nil
-				}
-				tl, err := report.ReadFactorTimeline(ctx, events.Events, events.Result, int(offset), in.Line, events.SharedPanel)
-				if err != nil {
-					return factorTimelineOut{}, err
-				}
-				if in.Line > 0 && len(tl.Decision) == 0 {
-					return factorTimelineOut{}, &artifact.Error{Kind: artifact.NotFound, Stage: "artifact", Field: "line", Reason: "factor decision was not found"}
-				}
-				// Resolved configuration is covered by the separate sanitized snapshot.
-				tl.Partial = tl.Partial || events.Incomplete
 				return pageFactorTimeline(tl, int(offset), in.Limit), nil
 			}),
 	}

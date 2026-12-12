@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -172,8 +174,8 @@ func (s *DevServer) backtestManageOps() []op.Op {
 		bind(s, mcpMeta("create_strategy", "Create a new Go strategy file from the standard template in a project folder. Use it to start a new strategy; then edit it with save_strategy_source", op.Edit),
 			func(ctx context.Context, in mcpNewStrategyIn) (createdOut, error) {
 				return idempotent(s, "create_strategy", in.Key, in, func() (createdOut, error) {
-					if err := s.makeNewStrat(in.Folder, in.Name, false); err != nil {
-						return createdOut{}, mcpError("create", "name", boundedDiagnostic(err.Error()))
+					if err := s.project().NewStrategy(in.Folder, in.Name, false); err != nil {
+						return createdOut{}, mcpError("create", "name", fail.Bounded(err.Error()))
 					}
 					return createdOut{Created: filepath.ToSlash(filepath.Join(filepath.Clean(in.Folder), in.Name+".go"))}, nil
 				})
@@ -194,7 +196,7 @@ func (s *DevServer) mcpDeleteReports(ctx context.Context, in mcpDeleteReportsIn)
 			return deleteReportsOut{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
 				Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
 		}
-		targets = append(targets, deleteTarget{TaskID: id, Stage: stage, Note: boundedDiagnostic(task.Note)})
+		targets = append(targets, deleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)})
 	}
 	if prompt, ask := needConfirm(in.Confirm, "delete_bt_reports"); ask {
 		return deleteReportsOut{confirmOut: prompt, Targets: targets}, nil
@@ -228,11 +230,11 @@ func (s *DevServer) mcpStrategyFile(_ context.Context, in mcpStrategyFileIn) (st
 		if err != nil {
 			return strategyFileOut{}, err
 		}
-		req := fileOpArgs{Op: in.Op, Path: path}
+		req := editor.FileOp{Op: in.Op, Path: path}
 		if in.Op == "rename" {
 			req.Target = in.Target
 		}
-		if err := s.handleFileOpCore(req); err != nil {
+		if err := s.project().FileOp(req); err != nil {
 			err = fiberToolError(err)
 			var failure *mcp.ToolError
 			if errors.As(err, &failure) {

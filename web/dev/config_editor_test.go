@@ -60,7 +60,7 @@ func TestWebEditorVersionsAndAtomicSave(t *testing.T) {
 	raw := []byte("# 中文\r\nname: original\r\n")
 	app, _, path := editorTestApp(t, raw)
 	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape("$/config.yml"), nil)
-	if err != nil || status != http.StatusOK || read["data"] != string(raw) || read["digest"] != textDigest(raw) {
+	if err != nil || status != http.StatusOK || read["data"] != string(raw) || read["digest"] != editor.Digest(raw) {
 		t.Fatalf("read status=%d result=%v error=%v", status, read, err)
 	}
 	request := map[string]any{"path": "$/config.yml", "content": "name: edited\n"}
@@ -70,7 +70,7 @@ func TestWebEditorVersionsAndAtomicSave(t *testing.T) {
 	}
 	request["digest"] = read["digest"]
 	status, saved, err := editorRequest(app, http.MethodPost, "/save_text", request)
-	if err != nil || status != http.StatusOK || saved["digest"] != textDigest([]byte(request["content"].(string))) {
+	if err != nil || status != http.StatusOK || saved["digest"] != editor.Digest([]byte(request["content"].(string))) {
 		t.Fatalf("save status=%d result=%v error=%v", status, saved, err)
 	}
 	request["content"] = "name: stale\n"
@@ -107,7 +107,7 @@ func TestWebEditorConcurrentVersionedSavesKeepOneWinner(t *testing.T) {
 			defer wg.Done()
 			<-start
 			status, _, err := editorRequest(app, http.MethodPost, "/save_text", map[string]any{
-				"path": "$/config.yml", "content": "name: " + name + "\n", "digest": textDigest(raw),
+				"path": "$/config.yml", "content": "name: " + name + "\n", "digest": editor.Digest(raw),
 			})
 			outcomes <- outcome{status, err}
 		}(name)

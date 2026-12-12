@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/workspace/optimize"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
@@ -116,13 +118,13 @@ func TestMCPResearchOptimization(t *testing.T) {
 	}
 	args := map[string]any{"task_id": id, "limit": 1}
 	first := callMCP(t, r, mcp.Read, "get_optimize_trials", args)
-	firstPage, _ := resultData[optimizeTrialsOut](t, first)
+	firstPage, _ := resultData[optimize.Page](t, first)
 	if first.Error != nil || first.Source.NextCursor == nil || firstPage.NextCursor != first.Source.NextCursor || len(firstPage.Trials) != 1 {
 		t.Fatalf("first page: %+v", first)
 	}
 	args["cursor"] = first.Source.NextCursor
 	last := callMCP(t, r, mcp.Read, "get_optimize_trials", args)
-	lastPage, _ := resultData[optimizeTrialsOut](t, last)
+	lastPage, _ := resultData[optimize.Page](t, last)
 	if last.Error != nil || last.Source.NextCursor != nil || len(lastPage.Trials) != 1 || lastPage.Trials[0].Status != "failed" {
 		t.Fatalf("last page: %+v", last)
 	}
@@ -141,21 +143,6 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
 		func() int64 { out, _ := resultData[cancelOut](t, result); return out.Status }() != btStatusCancelled {
 		t.Fatalf("cancel optimization: %+v", result)
-	}
-}
-
-func TestOptimizeTrialCursorRoundTrip(t *testing.T) {
-	got, err := parseTrialCursor(trialCursor{Trials: 3, Windows: 7}.String())
-	if err != nil || got != (trialCursor{Trials: 3, Windows: 7}) {
-		t.Fatalf("cursor=%+v err=%v", got, err)
-	}
-	if zero, err := parseTrialCursor(""); err != nil || zero != (trialCursor{}) {
-		t.Fatalf("first page: %+v %v", zero, err)
-	}
-	for _, bad := range []string{"%%%", trialCursor{Trials: -1}.String()} {
-		if _, err := parseTrialCursor(bad); err == nil {
-			t.Errorf("cursor %q accepted", bad)
-		}
 	}
 }
 

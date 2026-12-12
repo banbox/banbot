@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"os"
 	"path/filepath"
 
@@ -76,7 +77,7 @@ func (s *DevServer) compareBacktestResults(ctx context.Context, args btDetermini
 	comparison, err := repro.Compare(ctx, left.FS(), right.FS())
 	if err != nil {
 		return repro.Comparison{}, fiber.NewError(fiber.StatusUnprocessableEntity,
-			"unable to compare reports: "+boundedDiagnostic(err.Error()))
+			"unable to compare reports: "+fail.Bounded(err.Error()))
 	}
 	return comparison, nil
 }

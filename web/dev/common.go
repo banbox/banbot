@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"net"
 	"os"
 	"path/filepath"
@@ -137,7 +138,7 @@ func (s *DevServer) MergeConfig(inText string, skips ...string) (string, error) 
 // statusToolError maps the HTTP status a REST handler would have set to the
 // tool error code MCP callers see; the message is bounded to one line.
 func statusToolError(status int, msg string) *mcp.ToolError {
-	te := &mcp.ToolError{Stage: "request", Reason: boundedDiagnostic(msg)}
+	te := &mcp.ToolError{Stage: "request", Reason: fail.Bounded(msg)}
 	if te.Reason == "" {
 		te.Reason = fmt.Sprintf("request failed (%d)", status)
 	}

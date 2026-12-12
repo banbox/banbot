@@ -9,13 +9,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/strategy"
+
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
 )
 
 type strategyTreeOut struct {
-	Items []FileNode `json:"items"`
+	Items []editor.FileNode `json:"items"`
 }
 
 type availableStratsOut struct {
@@ -86,86 +88,54 @@ func (in dataToolsIn) args() *DataToolsArgs {
 // editorOps are the strategy editor, build and data maintenance operations under /api/dev.
 func (s *DevServer) editorOps() []op.Op {
 	return []op.Op{
-		op.Operation[*DevServer, struct{}, strategyTreeOut]{
-			Meta: op.Meta{Name: "get_strategy_tree", Path: "/strat_tree", Level: op.Read, Idempotent: true,
-				Summary: "List the files of the strategy project"},
-			Handle: func(_ context.Context, s *DevServer, _ struct{}) (strategyTreeOut, error) {
-				nodes, err := s.strategyTree()
+		bind(s, routeMeta("get_strategy_tree", "/strat_tree", "List the files of the strategy project", op.Read),
+			func(context.Context, struct{}) (strategyTreeOut, error) {
+				nodes, err := s.project().Tree()
 				return strategyTreeOut{Items: nodes}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, struct{}, availableStratsOut]{
-			Meta: op.Meta{Name: "list_available_strategies", Path: "/available_strats", Level: op.Read, Idempotent: true,
-				Summary: "List the time-series strategy names the built binary offers"},
-			Handle: func(ctx context.Context, _ *DevServer, _ struct{}) (availableStratsOut, error) {
+			}),
+		bind(s, routeMeta("list_available_strategies", "/available_strats", "List the time-series strategy names the built binary offers", op.Read),
+			func(ctx context.Context, _ struct{}) (availableStratsOut, error) {
 				names, err := availableStrategies(ctx)
 				return availableStratsOut{Strategies: names}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editor.FileOp, op.Ack]{
-			Meta: op.Meta{Name: "edit_project_file", Method: "POST", Path: "/file_op", Level: op.Edit,
-				Summary: "Create, rename, move, copy or delete a file or folder of the strategy project"},
-			Handle: func(_ context.Context, s *DevServer, in editor.FileOp) (op.Ack, error) {
-				return op.Ack{OK: true}, s.handleFileOpCore(in)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, newStratIn, op.Ack]{
-			Meta: op.Meta{Name: "create_strategy", Method: "POST", Path: "/new_strat", Level: op.Edit,
-				Summary: "Create a strategy source file from the template"},
-			Handle: func(_ context.Context, s *DevServer, in newStratIn) (op.Ack, error) {
-				return op.Ack{OK: true}, s.makeNewStrat(in.Folder, in.Name, in.AgentScaffold)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editorTextIn, editorTextOut]{
-			Meta: op.Meta{Name: "get_editor_text", Path: "/text", Level: op.Read, Idempotent: true,
-				Summary: "Read a text file of the editor with its revision digest"},
-			Handle: func(_ context.Context, s *DevServer, in editorTextIn) (editorTextOut, error) {
+			}),
+		bind(s, routeMeta("edit_project_file", "/file_op", "Create, rename, move, copy or delete a file or folder of the strategy project", op.Edit),
+			func(_ context.Context, in editor.FileOp) (op.Ack, error) {
+				return op.Ack{OK: true}, s.project().FileOp(in)
+			}),
+		bind(s, routeMeta("create_strategy", "/new_strat", "Create a strategy source file from the template", op.Edit),
+			func(_ context.Context, in newStratIn) (op.Ack, error) {
+				return op.Ack{OK: true}, s.project().NewStrategy(in.Folder, in.Name, in.AgentScaffold)
+			}),
+		bind(s, routeMeta("get_editor_text", "/text", "Read a text file of the editor with its revision digest", op.Read),
+			func(_ context.Context, in editorTextIn) (editorTextOut, error) {
 				text, err := s.project().ReadText(in.Path)
 				return editorTextOut{Data: text.Data, Digest: text.Digest}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editorTextsIn, editorTextsOut]{
-			Meta: op.Meta{Name: "get_editor_texts", Path: "/texts", Level: op.Read, Idempotent: true,
-				Summary: "Read several text files; missing files are left out"},
-			Handle: func(_ context.Context, s *DevServer, in editorTextsIn) (editorTextsOut, error) {
+			}),
+		bind(s, routeMeta("get_editor_texts", "/texts", "Read several text files; missing files are left out", op.Read),
+			func(_ context.Context, in editorTextsIn) (editorTextsOut, error) {
 				files, err := s.project().ReadTexts(in.Paths)
-				if err != nil {
-					return editorTextsOut{}, err
-				}
-				return editorTextsOut{Files: files}, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editorSaveArgs, editorSaveOut]{
-			Meta: op.Meta{Name: "save_editor_text", Method: "POST", Path: "/save_text", Level: op.Edit,
-				Summary: "Save a text file using the digest it was read with"},
-			Handle: func(_ context.Context, s *DevServer, in editorSaveArgs) (editorSaveOut, error) {
+				return editorTextsOut{Files: files}, err
+			}),
+		bind(s, routeMeta("save_editor_text", "/save_text", "Save a text file using the digest it was read with", op.Edit),
+			func(_ context.Context, in editorSaveArgs) (editorSaveOut, error) {
 				digest, err := s.saveEditorText(in)
 				return editorSaveOut{Digest: digest}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, struct{}, buildEnvsOut]{
-			Meta: op.Meta{Name: "list_build_envs", Path: "/build_envs", Level: op.Read, Idempotent: true,
-				Summary: "List the GOOS/GOARCH pairs the Go toolchain can build for"},
-			Handle: func(ctx context.Context, _ *DevServer, _ struct{}) (buildEnvsOut, error) {
+			}),
+		bind(s, routeMeta("list_build_envs", "/build_envs", "List the GOOS/GOARCH pairs the Go toolchain can build for", op.Read),
+			func(ctx context.Context, _ struct{}) (buildEnvsOut, error) {
 				output, err := exec.CommandContext(ctx, "go", "tool", "dist", "list").Output()
 				if err != nil {
 					return buildEnvsOut{}, fmt.Errorf("execute command failed: %v", err)
 				}
 				return buildEnvsOut{Items: strings.Split(strings.TrimSpace(string(output)), "\n")}, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editorBuildArgs, buildOut]{
-			Meta: op.Meta{Name: "build_project", Method: "POST", Path: "/build", Level: op.Edit,
-				Summary: "Build the strategy project into a binary"},
-			Handle: func(ctx context.Context, s *DevServer, in editorBuildArgs) (buildOut, error) {
+			}),
+		bind(s, routeMeta("build_project", "/build", "Build the strategy project into a binary", op.Edit),
+			func(ctx context.Context, in editorBuildArgs) (buildOut, error) {
 				taskID, err := s.buildStrategy(ctx, &in)
 				return buildOut{TaskID: taskID}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, dataToolsIn, dataToolsOut]{
-			Meta: op.Meta{Name: "run_data_tool", Method: "POST", Path: "/data_tools", Level: op.Edit,
-				Summary: "Start a data download, export, import, purge or correction task"},
-			Handle: func(ctx context.Context, s *DevServer, in dataToolsIn) (dataToolsOut, error) {
+			}),
+		bind(s, routeMeta("run_data_tool", "/data_tools", "Start a data download, export, import, purge or correction task", op.Edit),
+			func(ctx context.Context, in dataToolsIn) (dataToolsOut, error) {
 				result, err := s.startDataTool(ctx, in.args(), nil)
 				if err != nil {
 					return dataToolsOut{}, err
@@ -182,26 +152,27 @@ func (s *DevServer) editorOps() []op.Op {
 					return dataToolsOut{TaskID: &result.task.ID}, nil
 				}
 				return dataToolsOut{}, nil
-			},
-		}.Bind(s),
+			}),
 	}
 }
 
 // strategyListOut is the strategy catalog with the time-series names and Go sources of the project.
 type strategyListOut struct {
 	strategyCatalogData
-	TimeSeries []string   `json:"time_series"`
-	Sources    []FileNode `json:"sources"`
+	TimeSeries []string          `json:"time_series"`
+	Sources    []editor.FileNode `json:"sources"`
 }
 
 // strategyToolOps are the strategy source tools of the research MCP server. They confine paths to the
 // strategy project, which the editor routes (any $ / @ data directory alias) do not, so they have no REST route.
 func (s *DevServer) strategyToolOps() []op.Op {
+	meta := func(name, summary string, level op.Level) op.Meta {
+		return op.Meta{Name: name, Summary: summary, Level: level, Idempotent: level == op.Read}
+	}
 	return []op.Op{
-		op.Operation[*DevServer, struct{}, strategyListOut]{
-			Meta: op.Meta{Name: "list_strategies", Level: op.Read, Idempotent: true, Summary: "List registered strategies and Go source paths"},
-			Handle: func(ctx context.Context, s *DevServer, _ struct{}) (strategyListOut, error) {
-				sources, err := s.strategyTree()
+		bind(s, meta("list_strategies", "List registered strategies and Go source paths", op.Read),
+			func(ctx context.Context, _ struct{}) (strategyListOut, error) {
+				sources, err := s.project().Tree()
 				if err != nil {
 					return strategyListOut{}, err
 				}
@@ -212,31 +183,26 @@ func (s *DevServer) strategyToolOps() []op.Op {
 				if len(names) == 1 && names[0] == "" {
 					names = []string{}
 				}
-				return strategyListOut{strategyCatalog(), names, slices.DeleteFunc(sources, func(node FileNode) bool {
+				return strategyListOut{strategyCatalog(), names, slices.DeleteFunc(sources, func(node editor.FileNode) bool {
 					return filepath.Ext(node.Path) != ".go"
 				})}, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, mcpPathArgs, editorTextOut]{
-			Meta: op.Meta{Name: "get_strategy_source", Level: op.Read, Idempotent: true, Summary: "Read Go strategy source and its current revision digest"},
-			Handle: func(_ context.Context, s *DevServer, in mcpPathArgs) (editorTextOut, error) {
+			}),
+		bind(s, meta("get_strategy_source", "Read Go strategy source and its current revision digest", op.Read),
+			func(_ context.Context, in mcpPathArgs) (editorTextOut, error) {
 				path, err := s.mcpProjectPath(in.Path, true)
 				if err != nil {
 					return editorTextOut{}, err
 				}
 				text, err := s.project().ReadText(path)
 				return editorTextOut{Data: text.Data, Digest: text.Digest}, err
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, mcpStrategyArgs, any]{
-			Meta: op.Meta{Name: "get_strategy_params", Level: op.Read, Idempotent: true, Summary: "Inspect declared strategy parameters and factor definition metadata"},
-			Handle: func(_ context.Context, _ *DevServer, in mcpStrategyArgs) (any, error) {
-				return strategyParams(in)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, mcpSaveArgs, any]{
-			Meta: op.Meta{Name: "save_strategy_source", Level: op.Edit, Summary: "Save an existing Go source file using its current digest"},
-			Handle: func(_ context.Context, s *DevServer, in mcpSaveArgs) (any, error) {
+			}),
+		bind(s, meta("get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", op.Read),
+			func(_ context.Context, in mcpStrategyArgs) (any, error) {
+				out, err := strategy.Describe(in.Name, in.Engine)
+				return out, workspaceError(err)
+			}),
+		bind(s, meta("save_strategy_source", "Save an existing Go source file using its current digest", op.Edit),
+			func(_ context.Context, in mcpSaveArgs) (map[string]any, error) {
 				path, err := s.mcpProjectPath(in.Path, true)
 				if err != nil {
 					return nil, err
@@ -249,15 +215,10 @@ func (s *DevServer) strategyToolOps() []op.Op {
 					}
 					return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.Message, Code: code}
 				}
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{"code": 200, "digest": digest}, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, editorBuildArgs, any]{
-			Meta: op.Meta{Name: "build", Level: op.Edit, Summary: "Build the strategy project using the Web build service"},
-			Handle: func(ctx context.Context, s *DevServer, in editorBuildArgs) (any, error) {
+				return map[string]any{"code": 200, "digest": digest}, err
+			}),
+		bind(s, meta("build", "Build the strategy project using the Web build service", op.Edit),
+			func(ctx context.Context, in editorBuildArgs) (map[string]any, error) {
 				for field, target := range map[string]string{"os": in.OS, "arch": in.Arch} {
 					if target != "" && !mcpBuildTarget.MatchString(target) {
 						return nil, mcpError("validation", field, "expected a Go build target name")
@@ -281,11 +242,7 @@ func (s *DevServer) strategyToolOps() []op.Op {
 				if failure, ok := err.(*editorError); ok && failure.Status == http.StatusBadRequest {
 					return nil, &mcp.ToolError{Stage: "build", Reason: failure.Message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
 				}
-				if err != nil {
-					return nil, err
-				}
-				return map[string]any{"code": 200, "task_id": taskID}, nil
-			},
-		}.Bind(s),
+				return map[string]any{"code": 200, "task_id": taskID}, err
+			}),
 	}
 }

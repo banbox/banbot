@@ -3,12 +3,13 @@ package dev
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
 
-	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/web/workspace/fail"
+	"github.com/banbox/banbot/web/workspace/optimize"
+
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -45,42 +46,9 @@ type optimizeTrialsIn struct {
 	op.PageIn
 }
 
-// optimizeTrialsOut is one page of an optimization: the trial and window lists advance together, each by
-// at most limit rows, behind one composite cursor.
-type optimizeTrialsOut struct {
-	Task       OptimizeTask          `json:"task"`
-	Trials     []opt.WorkbenchTrial  `json:"trials"`
-	Windows    []opt.WorkbenchWindow `json:"windows"`
-	NextCursor string                `json:"next_cursor,omitempty" jsonschema:"Opaque cursor for the next trials and windows; absent when both lists are complete"`
-}
-
-func (o optimizeTrialsOut) Next() string { return o.NextCursor }
-
 type optimizeTrialDetailIn struct {
 	TaskID int64  `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
 	Trial  string `json:"trial" query:"trial" validate:"required,len=12,alphanum" jsonschema:"12 character trial ID from get_optimize_trials"`
-}
-
-// trialCursor is the decoded position of an optimizeTrialsOut page.
-type trialCursor struct {
-	Trials  int `json:"t"`
-	Windows int `json:"w"`
-}
-
-func (c trialCursor) String() string {
-	raw, _ := json.Marshal(c)
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
-
-func parseTrialCursor(text string) (c trialCursor, err error) {
-	if text == "" {
-		return c, nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(text)
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Trials < 0 || c.Windows < 0 {
-		return trialCursor{}, op.Invalid("cursor", "cursor is not valid")
-	}
-	return c, nil
 }
 
 func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.researchTaskOps()...) }
@@ -165,30 +133,19 @@ func (s *DevServer) checkOptimizeTask(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *DevServer) optimizeTrialsPage(ctx context.Context, in optimizeTrialsIn) (optimizeTrialsOut, error) {
-	cursor, err := parseTrialCursor(in.Cursor)
-	if err != nil {
-		return optimizeTrialsOut{}, err
-	}
+func (s *DevServer) optimizeTrialsPage(ctx context.Context, in optimizeTrialsIn) (optimize.Page, error) {
 	if err := s.checkOptimizeTask(ctx, in.TaskID); err != nil {
-		return optimizeTrialsOut{}, err
+		return optimize.Page{}, err
 	}
 	result, err := s.GetOptimizeTrials(ctx, in.TaskID)
 	if err != nil {
-		return optimizeTrialsOut{}, mcpResearchTaskError(err, "results", "task_id")
+		return optimize.Page{}, mcpResearchTaskError(err, "results", "task_id")
 	}
 	if op.IsMCP(ctx) {
-		result.Task.Error = boundedDiagnostic(result.Task.Error)
+		result.Task.Error = fail.Bounded(result.Task.Error)
 	}
-	trials := min(cursor.Trials, len(result.Trials))
-	windows := min(cursor.Windows, len(result.Windows))
-	trialEnd := min(trials+in.Limit, len(result.Trials))
-	windowEnd := min(windows+in.Limit, len(result.Windows))
-	out := optimizeTrialsOut{Task: result.Task, Trials: result.Trials[trials:trialEnd], Windows: result.Windows[windows:windowEnd]}
-	if trialEnd < len(result.Trials) || windowEnd < len(result.Windows) {
-		out.NextCursor = trialCursor{Trials: trialEnd, Windows: windowEnd}.String()
-	}
-	return out, nil
+	page, err := result.Page(in.Cursor, in.Limit)
+	return page, workspaceError(err)
 }
 
 // mcpOptimizeTrialsResource is the first page of an optimization's trials for the resource template.
@@ -197,7 +154,7 @@ func (s *DevServer) mcpOptimizeTrialsResource(ctx context.Context, id int64, sou
 	if err != nil {
 		return nil, err
 	}
-	page.Task.Error = boundedDiagnostic(page.Task.Error)
+	page.Task.Error = fail.Bounded(page.Task.Error)
 	if page.NextCursor != "" {
 		source.NextCursor = page.NextCursor
 	}
@@ -229,12 +186,12 @@ func mcpResearchTaskError(err error, stage, field string) error {
 			code, stage = mcp.CodeConflict, "conflict"
 		case fiber.StatusTooManyRequests:
 			return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: field,
-				Reason: boundedDiagnostic(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
+				Reason: fail.Bounded(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
 		case fiber.StatusServiceUnavailable:
 			return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: stage, Field: field,
-				Reason: boundedDiagnostic(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
+				Reason: fail.Bounded(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
 		}
-		return &mcp.ToolError{Code: code, Stage: stage, Field: field, Reason: boundedDiagnostic(httpErr.Message)}
+		return &mcp.ToolError{Code: code, Stage: stage, Field: field, Reason: fail.Bounded(httpErr.Message)}
 	}
 	return &mcp.ToolError{Code: mcp.CodeInternal, Stage: stage, Field: field, Reason: "research task operation failed"}
 }

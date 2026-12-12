@@ -210,7 +210,7 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", "")},
 	}})
-	if err := server.makeNewStrat("scratch", "Demo", false); err != nil {
+	if err := server.project().NewStrategy("scratch", "Demo", false); err != nil {
 		t.Fatal(err)
 	}
 	generatedTest := `package scratch

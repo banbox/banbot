@@ -252,7 +252,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 			if err != nil {
 				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
 			}
-			if _, err := s.editorFileOpPath(s.DataDir(), file, false); err != nil {
+			if _, err := s.project().OpPath(s.DataDir(), file, false); err != nil {
 				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
 			}
 			info, err := os.Lstat(file)

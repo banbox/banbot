@@ -3,13 +3,10 @@ package dev
 import (
 	"context"
 	"fmt"
-	tasks "github.com/banbox/banbot/web/workspace/task"
-	"net"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"time"
+
+	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/pkg"
@@ -28,14 +25,8 @@ type editorBuildArgs struct {
 	Path string `json:"path,omitempty"`
 }
 
-// fileOpArgs is one editor file operation.
-type fileOpArgs = editor.FileOp
-
 // editorError is the editor package's failure; its status stays the HTTP status of the reply.
 type editorError = editor.Error
-
-// FileNode is one entry of the strategy project tree.
-type FileNode = editor.FileNode
 
 // project is this server's strategy project and data directory; it serializes the project's file operations.
 func (s *DevServer) project() *editor.Project {
@@ -50,23 +41,8 @@ func (s *DevServer) project() *editor.Project {
 	return s.lazy.project
 }
 
-func (s *DevServer) getRootDir() (string, error)             { return s.project().RootDir() }
-func (s *DevServer) parsePath(path string) (string, error)   { return s.project().ParsePath(path) }
-func (s *DevServer) strategyTree() ([]FileNode, error)       { return s.project().Tree() }
-func (s *DevServer) handleFileOpCore(in editor.FileOp) error { return s.project().FileOp(in) }
-func (s *DevServer) makeNewStrat(folder, name string, agentScaffold bool) error {
-	return s.project().NewStrategy(folder, name, agentScaffold)
-}
-func (s *DevServer) editorFileOpPath(root, path string, protectParent bool) (string, error) {
-	return s.project().OpPath(root, path, protectParent)
-}
-
-// deployPathConflict reports whether path touches the managed deployment directories of dataDir.
-func deployPathConflict(path, dataDir string, protectParent bool) bool {
-	return editor.PrivateConflict(path, dataDir, protectParent, "deploy", pkg.DirName)
-}
-
-func textDigest(content []byte) string { return editor.Digest(content) }
+func (s *DevServer) getRootDir() (string, error)           { return s.project().RootDir() }
+func (s *DevServer) parsePath(path string) (string, error) { return s.project().ParsePath(path) }
 
 // saveEditorText saves a text file and marks the built binary stale when Go source changed.
 func (s *DevServer) saveEditorText(args editorSaveArgs) (string, error) {
@@ -118,24 +94,7 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (i
 		return 0, err
 	}
 
-	// 检测是否为国内网络环境，如果是则设置国内Go代理加速
-	conn, err := net.DialTimeout("tcp", "google.com:443", 3*time.Second)
-	isChinaNet := err != nil
-	if conn != nil {
-		conn.Close()
-	}
-
-	// 准备编译命令
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", outputPath)
-	env := append(os.Environ(), fmt.Sprintf("GOARCH=%s", targetArch))
-	env = append(env, fmt.Sprintf("GOOS=%s", targetOS))
-	if isChinaNet && os.Getenv("GOPROXY") == "" {
-		env = append(env, "GO111MODULE=on", "GOPROXY=https://goproxy.cn,direct")
-	}
-	cmd.Env = env
-
-	// 捕获命令输出
-	output, err := cmd.CombinedOutput()
+	output, err := editor.GoBuild(ctx, outputPath, targetOS, targetArch)
 	s.finishBuildTask(task.ID, &info, output, outputPath, err)
 
 	if err != nil {

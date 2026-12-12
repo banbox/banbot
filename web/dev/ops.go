@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"context"
 	"github.com/banbox/banbot/rtenv"
 	"slices"
 
@@ -39,4 +40,39 @@ func OpMounts() []op.Mount {
 	return (&DevServer{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{},
 	}}).apiMounts()
+}
+
+// bind builds a dev operation from a handler that needs only the server's methods.
+func bind[In, Out any](s *DevServer, meta op.Meta, handle func(ctx context.Context, in In) (Out, error)) op.Op {
+	return op.Operation[*DevServer, In, Out]{Meta: meta, Handle: func(ctx context.Context, _ *DevServer, in In) (Out, error) {
+		return handle(ctx, in)
+	}}.Bind(s)
+}
+
+// readMeta describes a UI read route that is not an MCP tool.
+func readMeta(name, path, summary string) op.Meta {
+	return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, NoMCP: true}
+}
+
+// writeMeta describes a UI write route that is not an MCP tool.
+func writeMeta(name, path, summary string, level op.Level) op.Meta {
+	return op.Meta{Name: name, Method: "POST", Path: path, Summary: summary, Level: level, NoMCP: true}
+}
+
+// pure builds an operation that needs no server state.
+func pure[In, Out any](meta op.Meta, handle func(ctx context.Context, in In) (Out, error)) op.Op {
+	return op.Operation[struct{}, In, Out]{Meta: meta, Handle: func(ctx context.Context, _ struct{}, in In) (Out, error) {
+		return handle(ctx, in)
+	}}.Bind(struct{}{})
+}
+
+// routeMeta describes a REST route that is also an MCP tool: reads are idempotent GETs, writes POSTs.
+func routeMeta(name, path, summary string, level op.Level) op.Meta {
+	meta := op.Meta{Name: name, Path: path, Summary: summary, Level: level}
+	if level == op.Read {
+		meta.Idempotent = true
+	} else {
+		meta.Method = "POST"
+	}
+	return meta
 }

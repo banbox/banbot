@@ -16,23 +16,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// bind builds a dev operation from a handler that needs only the server's methods.
-func bind[In, Out any](s *DevServer, meta op.Meta, handle func(ctx context.Context, in In) (Out, error)) op.Op {
-	return op.Operation[*DevServer, In, Out]{Meta: meta, Handle: func(ctx context.Context, _ *DevServer, in In) (Out, error) {
-		return handle(ctx, in)
-	}}.Bind(s)
-}
-
-// readMeta describes a UI read route that is not an MCP tool.
-func readMeta(name, path, summary string) op.Meta {
-	return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, NoMCP: true}
-}
-
-// writeMeta describes a UI write route that is not an MCP tool.
-func writeMeta(name, path, summary string, level op.Level) op.Meta {
-	return op.Meta{Name: name, Method: "POST", Path: path, Summary: summary, Level: level, NoMCP: true}
-}
-
 // btTaskRow is one task of the backtest list: the stored columns merged with report metadata.
 type btTaskRow = map[string]any
 

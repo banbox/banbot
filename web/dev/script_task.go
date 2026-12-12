@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"strconv"
 	"sync"
 	"time"
@@ -210,7 +211,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 		if jerr != nil {
 			status, progress = ormu.BtStatusFail, 0
 			info.Stage = "failed"
-			info.Error = &script.ScriptError{Kind: "limit", Message: tasks.SafeText(boundedDiagnostic(jerr.Error())),
+			info.Error = &script.ScriptError{Kind: "limit", Message: tasks.SafeText(fail.Bounded(jerr.Error())),
 				Hint: "缩小结果（少返回行/列）后重跑"}
 			break
 		}
@@ -246,14 +247,14 @@ func scriptRunError(ctx context.Context, err error) *script.ScriptError {
 	switch {
 	case errors.As(err, &se):
 		cp := *se
-		cp.Message = tasks.SafeText(boundedDiagnostic(cp.Message))
+		cp.Message = tasks.SafeText(fail.Bounded(cp.Message))
 		return &cp
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return &script.ScriptError{Kind: "timeout", Message: "script task timed out", Hint: "缩小数据范围或拆分任务"}
 	case errors.Is(err, context.Canceled):
 		return &script.ScriptError{Kind: "runtime", Message: "script task was cancelled"}
 	}
-	return &script.ScriptError{Kind: "runtime", Message: tasks.SafeText(boundedDiagnostic(err.Error()))}
+	return &script.ScriptError{Kind: "runtime", Message: tasks.SafeText(fail.Bounded(err.Error()))}
 }
 
 func (s *DevServer) scriptRunTask(ctx context.Context, id int64) (*ormu.Task, error) {
@@ -354,7 +355,7 @@ func (s *DevServer) submitScriptTask(ctx context.Context, req scriptmcp.RunReque
 		}
 		v, err := env.Store.Get(ctx, name, req.Version)
 		if err != nil {
-			return "", fiber.NewError(fiber.StatusNotFound, "script not found: "+boundedDiagnostic(err.Error()))
+			return "", fiber.NewError(fiber.StatusNotFound, "script not found: "+fail.Bounded(err.Error()))
 		}
 		source = v.Source
 		if req.Hash != "" && req.Hash != v.Hash {

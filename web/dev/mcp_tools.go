@@ -4,20 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
-	"os"
-	"path/filepath"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"regexp"
-	"slices"
-	"strings"
 	"time"
+
+	"github.com/banbox/banbot/web/workspace/editor"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
@@ -69,103 +64,18 @@ func mcpError(stage, field, reason string) error {
 	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
 }
 
+// mcpProjectPath confines a tool's path to the strategy project; see editor.Project.SourcePath.
 func (s *DevServer) mcpProjectPath(path string, source bool) (string, error) {
-	fail := func() (string, error) {
-		return "", mcpError("validation", "path", "expected a path inside the strategy project")
+	rel, err := s.project().SourcePath(path, source)
+	var refused *editor.PathError
+	if errors.As(err, &refused) {
+		return "", mcpError("validation", "path", refused.Reason)
 	}
-	if path == "" || filepath.IsAbs(path) || strings.HasPrefix(path, "@") ||
-		strings.HasPrefix(path, "$") || hasParentPathComponent(path) {
-		return fail()
-	}
-	if source && filepath.Ext(path) != ".go" {
-		return "", mcpError("validation", "path", "expected a Go source file")
-	}
-	root, err := s.getRootDir()
-	if err != nil {
-		return fail()
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return fail()
-	}
-	resolved, err := s.parsePath(path)
-	if err != nil {
-		return fail()
-	}
-	realPath, err := filepath.EvalSymlinks(resolved)
-	if !source && os.IsNotExist(err) {
-		dir, dirErr := filepath.EvalSymlinks(filepath.Dir(resolved))
-		if dirErr == nil && !fsx.Exists(resolved) {
-			// An absent output may be created, but a dangling symlink may not.
-			if _, statErr := os.Lstat(resolved); os.IsNotExist(statErr) {
-				realPath, err = filepath.Join(dir, filepath.Base(resolved)), nil
-			}
-		}
-	}
-	if err != nil || !pathWithin(realPath, realRoot) {
-		return fail()
-	}
-	if source {
-		info, err := os.Stat(realPath)
-		if err != nil || !info.Mode().IsRegular() || filepath.Ext(realPath) != ".go" {
-			return fail()
-		}
-	}
-	relative, err := filepath.Rel(realRoot, realPath)
-	if err != nil {
-		return fail()
-	}
-	if strings.HasPrefix(relative, "@") || strings.HasPrefix(relative, "$") {
-		// The shared editor reads these prefixes as data-directory aliases.
-		relative = "." + string(filepath.Separator) + relative
-	}
-	return relative, nil
+	return rel, err
 }
 
 func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 	op.MCP(r, s.strategyToolOps()...)
-}
-
-func strategyParams(args mcpStrategyArgs) (result any, err error) {
-	name := args.Name
-	factory, ok := strat.GetStrategyFactory(name)
-	switch args.Engine {
-	case config.EngineFactor, "":
-		if args.Engine == config.EngineFactor || !ok || strings.HasPrefix(name, "factor:") {
-			factorName := strings.TrimPrefix(name, "factor:")
-			if name == "MomentumVol" {
-				factorName = "momentum-vol"
-			}
-			if metadata, found := runner.DescribeDefinition(factorName); found {
-				return metadata, nil
-			}
-			return nil, mcpError("lookup", "name", "strategy is not registered")
-		}
-	case config.EngineTimeSeries:
-	default:
-		return nil, mcpError("validation", "engine", "expected time_series or factor")
-	}
-	if !ok {
-		return nil, mcpError("lookup", "name", "time-series strategy is not registered")
-	}
-	defer func() {
-		if recover() != nil {
-			result, err = nil, mcpError("inspection", "name", "strategy could not declare parameters without a run configuration")
-		}
-	}()
-	policy := &config.RunPolicyConfig{Name: name}
-	factory(policy)
-	params := policy.HyperParams()
-	slices.SortFunc(params, func(a, b *core.Param) int { return strings.Compare(a.Name, b.Name) })
-	resultParams := make([]map[string]any, 0, len(params))
-	for _, param := range params {
-		kind, minValue, maxValue := "number", param.Min, param.Max
-		if param.IsInt {
-			kind, minValue, maxValue = "integer", math.Ceil(param.Min), math.Floor(param.Max)
-		}
-		resultParams = append(resultParams, map[string]any{"name": param.Name, "type": kind, "default": param.Mean, "minimum": minValue, "maximum": maxValue})
-	}
-	return map[string]any{"name": name, "parameters": resultParams}, nil
 }
 
 type mcpTaskArgs struct {
@@ -226,7 +136,7 @@ func (s *DevServer) backtestToolOps() []op.Op {
 					if param, ok := config.AsBadParamError(err); ok {
 						return nil, mcpError("preflight", "run_policy.params", param.Error())
 					}
-					return nil, mcpError("preflight", "configs", boundedDiagnostic(err.Error()))
+					return nil, mcpError("preflight", "configs", fail.Bounded(err.Error()))
 				}
 				report.EffectiveConfig = ""
 				return report, nil
@@ -360,18 +270,6 @@ func omitMCPTaskInternals(task map[string]any) {
 	for _, name := range []string{"args", "config", "info", "reportPaths"} {
 		delete(task, name)
 	}
-}
-
-func boundedDiagnostic(message string) string {
-	line, _, _ := strings.Cut(message, "\n")
-	return string([]rune(line)[:min(240, len([]rune(line)))])
-}
-
-func pageLimit(value, fallback, maximum int64) int64 {
-	if value <= 0 {
-		return fallback
-	}
-	return min(value, maximum)
 }
 
 func (s *DevServer) searchBacktestLogs(task *ormu.Task, query string, before, limit int64) ([]string, int64, error) {

@@ -27,10 +27,6 @@ func (s *DevServer) initDeployment(base *config.RunSpec, inspect func(context.Co
 	s.deployment.Research = s.deployResearchInput
 }
 
-func inPrivateDeployDir(path, dataDir string) bool {
-	return deployPathConflict(path, dataDir, false)
-}
-
 func (s *DevServer) guardDeploy(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	if !s.deployment.Ready() {

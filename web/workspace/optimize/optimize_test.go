@@ -59,3 +59,27 @@ func TestReadDetailValidatesTrialAndFile(t *testing.T) {
 		t.Fatalf("results = %+v, %v", res, err)
 	}
 }
+
+func TestPageCursorRoundTrip(t *testing.T) {
+	got, err := parseCursor(cursor{Trials: 3, Windows: 7}.String())
+	if err != nil || got != (cursor{Trials: 3, Windows: 7}) {
+		t.Fatalf("cursor=%+v err=%v", got, err)
+	}
+	if zero, err := parseCursor(""); err != nil || zero != (cursor{}) {
+		t.Fatalf("first page: %+v %v", zero, err)
+	}
+	for _, bad := range []string{"%%%", cursor{Trials: -1}.String()} {
+		if _, err := parseCursor(bad); err == nil {
+			t.Errorf("cursor %q accepted", bad)
+		}
+	}
+	r := &Results{Trials: make([]opt.WorkbenchTrial, 3), Windows: make([]opt.WorkbenchWindow, 1)}
+	first, err := r.Page("", 2)
+	if err != nil || len(first.Trials) != 2 || len(first.Windows) != 1 || first.NextCursor == "" {
+		t.Fatalf("first page: %+v %v", first, err)
+	}
+	last, err := r.Page(first.NextCursor, 2)
+	if err != nil || len(last.Trials) != 1 || len(last.Windows) != 0 || last.NextCursor != "" {
+		t.Fatalf("last page: %+v %v", last, err)
+	}
+}

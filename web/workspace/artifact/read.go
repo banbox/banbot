@@ -519,3 +519,26 @@ func (s *Store) OpenFactorEvents(task *ormu.Task, result int) (*FactorEvents, er
 	events.Events = io.NewSectionReader(file, 0, info.Size())
 	return events, nil
 }
+
+// FactorTimeline reads the factor decisions of one result from offset on; line selects one decision
+// whose evidence is attached. A result without recorded events is an empty partial timeline.
+func (s *Store) FactorTimeline(ctx context.Context, task *ormu.Task, result, offset, line int) (report.FactorTimeline, error) {
+	events, err := s.OpenFactorEvents(task, result)
+	if err != nil {
+		return report.FactorTimeline{}, err
+	}
+	defer events.Close()
+	if events.Events == nil {
+		return report.FactorTimeline{Decisions: []report.FactorDecision{}, Partial: true}, nil
+	}
+	tl, err := report.ReadFactorTimeline(ctx, events.Events, events.Result, offset, line, events.SharedPanel)
+	if err != nil {
+		return report.FactorTimeline{}, err
+	}
+	if line > 0 && len(tl.Decision) == 0 {
+		return report.FactorTimeline{}, fail(NotFound, "line", "factor decision was not found")
+	}
+	// Resolved configuration is covered by the separate sanitized snapshot.
+	tl.Partial = tl.Partial || events.Incomplete
+	return tl, nil
+}

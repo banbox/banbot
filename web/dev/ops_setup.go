@@ -191,7 +191,7 @@ func (s *DevServer) setupOps() []op.Op {
 				}
 				draft, err := svc.LoadDraft()
 				if err != nil {
-					return okOut{}, mcpError("lookup", "config", boundedDiagnostic(err.Error()))
+					return okOut{}, mcpError("lookup", "config", fail.Bounded(err.Error()))
 				}
 				err = svc.Test(ctx, setup.ChangeRequest{Digest: draft.Digest(), Changes: changes, Target: in.Target})
 				return okOut{OK: true}, workspaceError(err)
