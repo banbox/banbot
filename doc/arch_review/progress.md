@@ -25,6 +25,26 @@
 
 - 合并删除或新增包级全局的分支后，运行 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 刷新白名单并复核差异；消除反向依赖后删除 `layers_test.go` 对应豁免。
 
+## 第 1 波性能复测（串行交替 A/B，6 轮中位数，基线 18c8f67 → 合并后 bridge）
+
+`scripts/perf/compare.py` 的基线 fixture 依赖旧 banexg/core API，无法在当前代码编译，改用串行交替 A/B 脚本（同一机器、轮流先后顺序）。无任何基准回退超过 2%。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+| BenchmarkAligner | 134 | 121 | -10.0% | 2 | 3 |
+| BenchmarkArchitectureDualMA/consumers-10 | 10,207,034 | 10,087,479 | -1.2% | 0 | 0 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 8,266,917 | 7,246,177 | -12.3% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-32/consumers-1 | 15,949,688 | 15,010,260 | -5.9% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-32/consumers-10 | 25,255,062 | 24,050,406 | -4.8% | 0 | 0 |
+| BenchmarkBacktestBaseline | 130,797,230 | 120,308,667 | -8.0% | 0 | 0 |
+| BenchmarkBookTrade | 230 | 233 | +1.5% | 0 | 0 |
+| BenchmarkClosedBarOpenOrders/cached/256 | 1,272 | 1,278 | +0.5% | 1 | 1 |
+| BenchmarkCoreSignalsReplay | 122,298,138 | 116,336,930 | -4.9% | 0 | 0 |
+| BenchmarkFeedNoFactors | 79,506 | 74,214 | -6.7% | 1,148 | 962 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,016,083 | 1,599,688 | -20.7% | 0 | 0 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,104,600 | 1,683,058 | -20.0% | 0 | 0 |
+| BenchmarkSessionMarketDaily | 50,170,167 | 47,341,681 | -5.6% | 0 | 0 |
+| BenchmarkStoreFill/SQLite | 360,530 | 363,732 | +0.9% | 1,061 | 1,061 |
+
 ## 第 2 波（阶段 1 + 阶段 2 前半，按文件不相交并发）
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
