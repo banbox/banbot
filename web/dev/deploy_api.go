@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"mime"
 	"net"
 	"net/url"
@@ -114,7 +115,7 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Requ
 		if err != nil {
 			return nil, err
 		}
-		draft, err := makeTrialBacktestDraft(input, results.Trials[index])
+		draft, err := wresearch.TrialDraft(input, results.Trials[index])
 		if err != nil {
 			return nil, err
 		}

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -70,7 +71,7 @@ type DevServer struct {
 	reportSvc      *report.Service
 	dataTools      DataToolsManager
 	factorResearch factorResearchService
-	draftSecrets   backtestDraftSecrets
+	draftSecrets   wresearch.DraftSecrets
 
 	wsMu    sync.RWMutex
 	stopped atomic.Bool
