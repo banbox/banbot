@@ -142,11 +142,11 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	addExpressionCommands(root)
 	add("", newHubCommand())
 	add("", newRuntimeConfigCommand("optimize", "run hyperparameter optimization", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunOptimize) }, true,
-		bindOut, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs, bindConcur, bindBTStrict, bindOptInternal))
+		bindOut, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs, bindConcur, bindParallel, bindBTStrict, bindOptInternal))
 	add("", newRuntimeConfigCommand("init", "initialize config.yml/config.local.yml in the data directory", runInit, true))
 	add("", withAliases(newRuntimeConfigCommand("bt-opt", "run rolling backtests with hyperparameter optimization", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunBTOverOpt) }, true,
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs,
-		bindConcur, bindAlpha, bindPairPicker, bindBTStrict, bindOptInternal), "bt_opt"))
+		bindConcur, bindParallel, bindAlpha, bindPairPicker, bindBTStrict, bindOptInternal), "bt_opt"))
 	add("", web.NewDevCommandWithFactory(newDevWebServer))
 	add("", newMCPCommand(newDevMCPServer))
 	add("", newInspectCommand())
@@ -193,7 +193,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", withAliases(newRuntimeConfigCommand("sim-bt", "run a backtest simulation from a report", runExplicitSimulation, true,
 		bindIn, bindBTStrict), "sim_bt"))
 	add("tool", withAliases(newRuntimeConfigCommand("test-pickers", "test pickers in rolling backtests", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunRollBTPicker) }, true,
-		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindPicker, bindPairPicker,
+		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindParallel, bindPicker, bindPairPicker,
 		bindBTStrict, bindOptInternal), "test_pickers"))
 	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
 	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", data.CalcFilePerfs, true,
@@ -323,15 +323,13 @@ func bindSampler(args *config.CmdArgs, flags *pflag.FlagSet) {
 }
 
 func bindSamplerSeed(args *config.CmdArgs, flags *pflag.FlagSet) {
-	flags.Int64Var(&args.SamplerSeed, "sampler-seed", 0, "random seed of the goptuna samplers (random, cmaes, tpe)")
+	flags.Int64Var(&args.SamplerSeed, "sampler-seed", 0, "random seed of the samplers (bayes, random, cmaes, tpe); a run is reproducible for a given seed and --parallel")
 }
 
-// bindOptInternal registers the flags a parent optimize process passes to its children and the Web workbench
-// passes to its worker; they are not part of the user-facing surface.
+// bindOptInternal registers the flag the Web workbench passes to its worker; it is not part of the user-facing
+// surface.
 func bindOptInternal(args *config.CmdArgs, flags *pflag.FlagSet) {
-	flags.BoolVar(&args.OptDataPrepared, "data-prepared", false, "the parent process already prepared the kline data")
 	flags.StringVar(&args.WorkbenchSpec, "workbench-spec", "", "Web optimization workbench settings: JSON, or @file")
-	_ = flags.MarkHidden("data-prepared")
 	_ = flags.MarkHidden("workbench-spec")
 }
 
@@ -356,7 +354,11 @@ func bindEachPairs(args *config.CmdArgs, flags *pflag.FlagSet) {
 }
 
 func bindConcur(args *config.CmdArgs, flags *pflag.FlagSet) {
-	flags.IntVar(&args.Concur, "concur", 1, "number of concurrent jobs")
+	flags.IntVar(&args.Concur, "concur", 1, "number of policy groups optimized at the same time")
+}
+
+func bindParallel(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.IntVar(&args.Parallel, "parallel", 0, "number of trials evaluated at the same time in this process (0 = min(cpu cores, 8)); trials of all groups share these slots")
 }
 
 func bindReviewPeriod(args *config.CmdArgs, flags *pflag.FlagSet) {

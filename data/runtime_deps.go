@@ -58,6 +58,8 @@ type RuntimeDeps struct {
 	// limitGaps is the set of instruments whose traded bars lack their price band (MissingLimitSids); views
 	// and isolated copies share it. Created by EnableScopes.
 	limitGaps *limitGapSet
+	// barCache is the optional history window cache, shared by the views (see SetBarCache). Created by EnableScopes.
+	barCache *barCacheRef
 	// IdentityErr records a fail-closed adapter metadata error discovered while
 	// binding this dependency set. Keeping it on the typed view preserves the
 	// original failure instead of silently treating a panic as empty identity.
@@ -156,6 +158,9 @@ func (d *RuntimeDeps) EnableScopes() *RuntimeDeps {
 	}
 	if d != nil && d.limitGaps == nil {
 		d.limitGaps = &limitGapSet{}
+	}
+	if d != nil && d.barCache == nil {
+		d.barCache = &barCacheRef{}
 	}
 	return d
 }

@@ -2,12 +2,13 @@ package opt
 
 import (
 	"context"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -121,7 +122,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
 	}

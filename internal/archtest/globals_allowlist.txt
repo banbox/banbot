@@ -103,7 +103,6 @@ notify/mail: emailQueue  # mutated
 notify/mail: emailQueueOnce  # sync.Once,mutated
 notify/mail: mailSender  # mutated
 
-opt: MapCalcOptBest  # map
 opt: factorRegistry  # map,mutated
 opt: factorRegistryMu  # sync.RWMutex,mutated
 opt: pairPickerRegistry  # map,mutated

@@ -24,7 +24,8 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | `--sampler-seed` | Random seed of the goptuna samplers (`tpe`, `random`, `cmaes` family), default 0; `bayes` ignores it |
 | `--picker` | Result selection method, default `good3` |
 | `--each-pairs` | Search separately for each symbol |
-| `--concur` | Concurrent tasks, default 1; multiple policy groups can run in child processes of the compiled executable, rather than parallel trials inside one group |
+| `--concur` | Number of policy groups optimized at the same time, default 1 |
+| `--parallel` | Trials evaluated at the same time inside this process, default `min(CPU cores, 8)`; the trials of all groups share these slots. A run is reproducible for a given `--sampler-seed` and `--parallel` (each batch of trials is asked together and told in order) |
 | `--bt-strict` | Override strict backtest settings; see [backtesting](./backtest.md) for coverage requirements |
 
 Optimization does not bind `--timerange` / `--pairs`; set the training interval and symbols in YAML or `--config-data`. Empty `run_policy[].dirt` runs both directions together, while `long` / `short` restrict direction. `any` searches long, short, and combined cases separately and may produce multiple policy entries.

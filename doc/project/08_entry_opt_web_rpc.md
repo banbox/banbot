@@ -64,7 +64,12 @@
 | 文件 | 作用 |
 | --- | --- |
 | `backtest.go` | `BackTest` 与 `BackTestLite`：`Init`、`FeedDataSeries`、`RunContext`（主循环、清仓、结果收集）、第三方序列补齐、订单回调、清算。不属于任何运行时市场的品种行情只用于参考回调，市场内品种的行情推进交易计时和钱包刷新。上市日期逐市场从其数据场所初始化；构造时逐市场校验数据场所身份（`venueIdentityErr`）；`draw_balance_over` 提取余额按 `cfg.QuoteCurrencies()` 计。轮动接力的临时运行时（`newRelayRuntime`）沿用父运行时的 `Markets`，价格状态为新建的 `com.NewMarketState()`。多市场参考行情按收盘顺序交付，收盘恰好等于历史边界的 K 线归上一段。历史边界触发上一段的待执行批次，批次决策沿用实际收盘时刻。 |
-| `hyper_opt.go` | 超参优化：`RunOptimize`、`runOptimize`（进程内或子进程并行）、`optAndPrint`、`optForGroup`、`runBayes`、`runGOptuna`、滚动回测 `RunRollBTPicker`/`RunBTOverOpt`、日志收集 `CollectOptLog`。 |
+| `optimize.go` | 超参优化：`RunOptimize`、`runOptimize`、`optRun`（一次优化的试验槽位）及 `optAndPrint`/`optForGroup`/`optForPol`（批量 ask → 并行评估 → 按序写入 → tell）、`runBTOnce`。 |
+| `trial_runner.go` | `TrialRunner`：`Prepare(snapshot)` 一次性构造 `SharedBacktestContext`（可 Fork 的基础运行时 + 只读 `data.BarWindowCache`）并按运行时数据计划下载历史；`Backtest(snapshot, opts)` 每个试验 Fork 一个独立运行时。`NewTrialRunner(factory, parallel)` 是不共享的普通模式（测试）。 |
+| `backtest_prepare.go` | `BackTest.PrepareData`：数据计划预取。按 `Init` 的方式构造策略任务与预热窗口（允许下载），再沿对账 cron 走完动态品种刷新，不回放任何 K 线。 |
+| `rolling.go` | 滚动优化 `RunBTOverOpt` 与选择器测试 `RunRollBTPicker`。 |
+| `collect.go` | 优化日志收集 `CollectOptLog`（只读 `trials.jsonl`）。 |
+| `search/` | 采样器接口与注册表（`Sampler`：`Ask(n)`/`Tell`，内置 bayes/random/tpe/cmaes/ipop-cmaes/bipop-cmaes/grid）和泛型选择器注册表 `Pickers[T]`。 |
 | `web_trials.go` | 工作台试验空间校验、有限网格枚举、试验与滚动窗口的结构化输出。 |
 | `common.go` | `OptInfo`、`OptGroup`、`ValItem`、`rollBtOpt`，策略参数 `ToPol`，图表 `Chart`/`ChartDs`，`DescGroups`、`AvgGoodDesc`。 |
 | `reports.go` | `BTResult`、`ReportDeps`、`PairPicker` 注册表、报告/图表生成、订单统计；`BTResult` 的 `dumpDetail` 先写 `detail.json.tmp` 再改名并返回 `*errs.Error`（`MarshalFail`/`IOWriteFail`），`dumpBtFiles`/`printBtResult` 向上传递，最终回测写不出 detail.json 时命令以非 0 退出（NaN/Inf 指标由 sonic 序列化为 null，不报错）；`BTResult` 含 `DelistExits`/`GapExits`（退市/数据空洞强平单数）、`GapExitPnlShare`/`DelistExitPnlShare`（对应强平单 Σ|利润| 占全部订单 Σ|利润| 的比例）与 `dailyEquity`（`[UTC 日末 ms, 权益]`，逐日、不抽样；另有仅在发生缺资时出现的 `fundShortage`（见 05 文档钱包记账，指标表与日志同步提示）；回测中报告曲线的 K 线查询上界为 `TimeRange.EndMS`（`replayQueryEndMS`），曲线仍覆盖到订单末尾并沿用窗口内最后收盘价；随 Ulcer 日权益采集；`Collect` 的临时尾行在下一次 `recordUlcer` 前被撤掉，日键严格递增；5 分钟状态转储（`cronDumpBtStatus` 定时 goroutine）与喂入 goroutine 的 `logState`/`applyLiquidation`/`Collect` 由 `BTResult.stateMu` 串行）；**爆仓契约**（BtFeatureLevel 10）：`BackTestLite.onLiquidation`（`charge_on_bomb` 关闭）只记录 `liquidation`（时刻/品种/原 BOMB 文本）并终止数据循环，不取消运行时 context；`BackTest.RunContext` 照常清仓（`bot_stop` 平仓单改标 `liquidation`），再由 `BTResult.applyLiquidation` 把爆仓时刻到窗口末的权益记为 0（曲线按爆仓前采样密度补零样本、`dailyEquity` 逐日补 0、`minReal` 0、`maxDrawDownPct` 100），`Collect` 令 `totProfit=-totalInvest`、`totProfitPct=-100`、`finBalance=0`；Ulcer 累加器 `AllowZero` 使 0 权益按 −100% 回撤计、CAGR −1（UPI = −100/UI，有限）；`detail.json` 仅爆仓时出现 `liquidated:true`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason`；`out.log` 指标表多一行 `Liquidated`。优化试验与普通回测走同一条路径，同参同区间指标一致。组合引擎（factor/statarb）的 NAV≤0 见下方破产段与 07_factor_engine；`orders.csv` 末列 `funding` 为订单支付的资金费（正数为支付；真实 `funding_rate` 双向结算或 `bt_funding_apr` 近似值，取自 info `funding`），`exitFee` 是出场腿的手续费 `Exit.FeeQuote`，与资金费无关。 **破产（BtFeatureLevel 12，issue 162）**：`BackTestLite.checkEquityDepleted`（订单变动或新 bar 时间后，在 `FeedDataSeries` 末尾；`charge_on_bomb` 时不判）按钱包视图 `biz.VenueBalances.EquityWithOrders`（余额 + 未平仓订单当下浮盈）≤ 0 记 `liquidation{cause: equity_depleted}`，之后 `FeedDataSeries` 直接返回 false（不再开仓）；`checkFinalBalance` 在收尾平仓后余额仍 ≤ 0 同样记破产；强平路径的原因为 `margin_liquidation`；`BTResult.LiquidatedCause` 输出 `liquidated_cause`；`applyLiquidation` 在 Ulcer 累加器因爆仓前日收盘 ≤ 0 失效时按 `DailyEquity` 重建（≤0 记 0）；`BTResult.equityNow`（曲线、Ulcer）与破产判定共用 `biz.VenueBalances.EquityWithOrders`（默认；`bt_fresh_equity: false` 时曲线回到缓存浮盈口径，破产判定不变），该函数仅对合约市场叠加订单浮盈，现货 base 币已在钱包估值里。 |
@@ -72,7 +77,7 @@
 | `reports_day.go` | 报表的交易日与基础货币辅助：`AnnualFactor(endMS, cals...)`（唯一的年化因子入口，包装 `calendar.DaysPerYear`）、`factorPeriods`、`ReportDeps.instrumentOf/orderCalendars`（按订单 sid 取品种与日历）、`ReportDeps.baseConv`（→ `biz.RuntimeDeps.BaseConv`）、`orderBaseRate`、`reportDayCloses/fillDayCloses`（按交易日网格取各品种日收盘并前向填充）。规则见下方“报表的交易日与基础货币”。 |
 | `tools.go` | 订单对比（`CompareExgBTOrders`，在回测品种所属市场的交易场所上对比，市场无经纪场所时返回 `NotSupport`）、因子回测要求 `base_currency` 且按品种所属市场的数据场所分组下载 K 线、`FacArgs`/`FactorFunc` 因子注册、`BtFactors`（命令由 `NewBtFactorsCommandWithRun` 构造）、`CutOrdersInRange`、`BuildBtResult`、资产报告合并、结果压缩（`ZipBacktestResult` 超过 `maxFileSize` 的文件一律略过；`ZipBacktestResultStrict` 供回传站点：`detail.json` 必须在场、不受 `maxFileSize` 约束而受 `maxDetailSize` 约束，缺失/超限/读写失败返回错误且不清理目录）。 |
 | `sim_bt.go` | `sim-bt`：从报告回放一段时间的回测。日志中的品种按“计价币(n): 代码…”记录，符号按唯一市场的类型重建，配置含多个市场时报 `NotSupport`。 |
-| `runtime_factory.go` | `BacktestFactory` 类型：`(snapshot, isOpt, outDir) -> (*BackTest, cleanup, err)`。 |
+| `runtime_factory.go` | `BacktestFactory` 类型：`(snapshot, BacktestOptions) -> (*BackTest, cleanup, err)`；`BacktestOptions{Mode, OutDir}`，`ModeFull`（正式回测：进度条、状态转储、运行调度、订单与信号输出）与 `ModeTrial`（优化试验：全部关闭，不下载数据）。 |
 | `repro/` | 按需读取已完成的回测产物，生成带版本的确定性投影并定位首个差异。 |
 
 #### 确定性结果比对
@@ -185,7 +190,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `hubFeedHost` | `entry/hub_feed.go` | 管理待处理 feed 的准入、时钟观测、关闭与排空。 |
 | `BackTest` | `opt/backtest.go` | 回测主体：`Init`、`FeedDataSeries`、`RunContext`。`isOpt` 标识优化内部运行。 |
 | `BackTestLite` | `opt/backtest.go` | 轻量回测（优化/滚动场景复用的精简版本）。 |
-| `BacktestFactory` | `opt/runtime_factory.go` | 优化器每轮调用的工厂，返回 Runtime 清理函数。 |
+| `TrialRunner` / `BacktestFactory` | `opt/trial_runner.go`、`opt/runtime_factory.go` | 试验运行器（Fork 基础运行时 + 共享行情缓存）；工厂是不共享时的构造回调，返回 Runtime 清理函数。 |
 | `OptInfo` / `OptGroup` | `opt/common.go` | 一次优化试验的参数、得分、`BTResult`；一组（策略、方向、标的）的结果集。 |
 | `BTResult` | `opt/reports.go` | 回测结果汇总（收益、回撤、订单、图表数据）。 |
 | `ReportDeps` | `opt/reports.go` | 报告所需依赖（配置、钱包、数据库、时钟、`Markets`），由 `NewReportDeps(biz.RuntimeDeps)` 构造。品种按运行时市场解析（`symbol` → `Catalog.Resolve`），行情查询会话 `queries(ins)` 绑定品种所属市场的数据场所。 |
@@ -322,16 +327,16 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 4. `data.RunLiveSpider` 对外提供行情（默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept，运行时 context 取消（`entry/main.go:installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
 
 ### 4.5 超参优化 `optimize` / `bt-opt`
-1. `RunOptimize`（`hyper_opt.go`）先由 `newOptSettings` 把命令参数解析为 `optSettings{workbench, dataPrepared, seed}`（工作台设置来自 `--workbench-spec`，入口层在缺省时从 `BANBOT_OPT_WORKBENCH` 取一次），再 `runOptimize`：`prepareOptimizeData` 除非 `--data-prepared`。
-2. 策略组 ≤1 或 `concur ≤ 1`：进程内逐组 `optAndPrint`。否则 `colls.ParallelRun` 并发调用 `os.Executable()` 重入子进程，子进程配置写入 `os.CreateTemp`，子进程参数（`optimizeChildBaseArgs`）带 `--data-prepared`、`--sampler-seed` 与 `--workbench-spec @<临时文件>`，不经环境变量传递。
-3. `optAndPrint` → `optForGroup` → 采样：`bayes` 走 `runBayes`，其余走 `runGOptuna`（支持 random/cmaes/ipop-cmaes/bipop-cmaes/tpe）。每个 trial 通过工厂构造临时 `BackTest` 并计分。`--sampler-seed`（默认 0）作为 random/cmaes/ipop-cmaes/bipop-cmaes/tpe 的种子，bayes 使用全局随机源不受其控制；未知采样器返回参数错误。
+1. `RunOptimize`（`optimize.go`）先由 `newOptSettings` 把命令参数解析为 `optSettings{workbench, seed}`（工作台设置来自 `--workbench-spec`，入口层在缺省时从 `BANBOT_OPT_WORKBENCH` 取一次），再 `runOptimize`：`TrialRunner.Prepare` 开一个基础运行时（同步一次市场），建立 `BarWindowCache`，并以数据计划预取历史（`BackTest.PrepareData`，不回放）。
+2. 所有试验在同一进程内执行：每个试验 `Runtime.Fork` 出独立运行时（共享场所会话、市场、存储、已同步的品种目录、杠杆档位；独立 `core.State`、时钟、策略、订单、钱包），经 `BarWindowCache` 读历史窗口（缓存行只读，每个读者拿到逐行浅拷贝，`Values` 映射不修改）。`--parallel`（默认 `min(核数, 8)`）是同时评估的试验数，所有策略组共享这些槽位；`--concur` 是同时优化的策略组数，多组时每组写自己的 `<out>.N` 日志。
+3. `optAndPrint` → `optForGroup` → `optForPol`：采样器由 `opt/search` 注册表按 `--sampler` 名构造（未知名称返回参数错误）。每轮 `Ask(parallel)` 一批试验，在槽位上并行评估，再**按 ask 顺序**写日志与 `trials.jsonl`，最后按同一顺序 `Tell`；因此给定种子与 `--parallel` 的运行可复现，同参数的单个试验结果与并行度无关，也与同参数的普通回测一致。`--sampler-seed`（默认 0）种子化所有采样器（bayes 的随机阶段与模型探索也使用由它派生的随机源）；策略超参按名字排序后交给采样器。bayes 的模型阶段只在上一批全部 `Tell` 后才 `Ask`（一次一个）。
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
 
 **试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `WorkbenchTrial`：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
 
-`/optimize` 以开发端配置或请求中的 YAML 快照提交时序策略任务，返回 `ormu.Task` ID。任务类型为 `optimize`，相同 `Idempotency-Key` 返回同一任务。工作台以独立队列启动 `optimize` 或 `bt-opt`，两类队列共用回测进程名额。优化调度保留一个名额给回测调度。策略并发指子进程内并行评估策略组的数量。取消与回测共用任务状态校验、所有权检查及持久化状态转换。优化保留进程树终止，以覆盖策略评估子进程。
+`/optimize` 以开发端配置或请求中的 YAML 快照提交时序策略任务，返回 `ormu.Task` ID。任务类型为 `optimize`，相同 `Idempotency-Key` 返回同一任务。工作台以独立队列启动 `optimize` 或 `bt-opt`，两类队列共用回测进程名额。优化调度保留一个名额给回测调度。策略并发指同时优化的策略组数量，试验并行度由 `--parallel` 控制。取消与回测共用任务状态校验、所有权检查及持久化状态转换。优化保留进程树终止，以覆盖策略评估子进程。
 
-工作台设置（任务输出路径和参数约束，`WorkbenchOptions`）由开发 Web 经 `BANBOT_OPT_WORKBENCH` 交给 worker 进程，入口层解析成 `--workbench-spec` 后不再读取环境变量。采样区间须落在策略声明的范围内。网格对显式值做笛卡尔积，每组最多 256 个组合。工作台继续调用现有回测工厂和选参逻辑，子进程原有日志与试验详情仍保留。任务目录为 `<datadir>/optimize/<run>/`，其中 `results/*.trials.jsonl` 每次评估一行，记录参数、得分、指标和状态。试验失败记录原因，零成交标为样本不足。运行中进度按完整试验行数估算，终态由子进程退出或取消决定。
+工作台设置（任务输出路径和参数约束，`WorkbenchOptions`）由开发 Web 经 `BANBOT_OPT_WORKBENCH` 交给 worker 进程，入口层解析成 `--workbench-spec` 后不再读取环境变量。采样区间须落在策略声明的范围内。网格对显式值做笛卡尔积，每组最多 256 个组合。工作台 worker 进程内的试验并行执行，日志与试验详情保持原格式。任务目录为 `<datadir>/optimize/<run>/`，其中 `results/*.trials.jsonl` 每次评估一行，记录参数、得分、指标和状态。试验失败记录原因，零成交标为样本不足。运行中进度按完整试验行数估算，终态由子进程退出或取消决定。
 
 结果页可按策略组、窗口、状态过滤试验并按指标排序。双参数热力图固定其它参数，单元格打开对应试验。滚动结果从 `results/windows.jsonl` 读取训练和测试区间、实际入选参数、当窗新增成交数，以及截至该窗的累计测试指标。
 
@@ -706,7 +711,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 5.2 CLI 参数（节选）
 - 通用：`--datadir`、`--config`（可多次）、`--config-data`、`--no-default`、`--logfile`、`--level`、`--max-pool-size`、`--dlock`、`--cpu-profile`、`--mem-profile`（:6060）、`--net-off`。
-- `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go`）、`--opt-rounds`、`--concur`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
+- `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`common.go`）、`--opt-rounds`、`--concur`、`--parallel`、`--picker`、`--each-pairs`、`--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web` 使用 `--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。`localhost` 和回环地址可省略 `--password`。其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，且同样套用上述全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头，用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
 - `hub`：`--execution-socket`（绝对路径，受 Unix socket 路径长度限制，见 `06_execution.md`）。
 - `web --open`（默认开）：`runWebWithFactory` 经 Fiber `OnListen` 钩子在监听成功后调用 `cliui.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`webOpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
@@ -716,7 +721,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 5.3 环境变量
 - `BanDataDir`、`BanStratDir`：Web 回测子进程继承（`dev/common.go`）。
-- `BANBOT_OPT_WORKBENCH`、`BANBOT_BT_ORDER_LIFECYCLE`、`BANBOT_LIFECYCLE`：控制面开关，只由 `entry/process_env.go` 读取并转成 `CmdArgs` 字段；优化子进程之间用 `--data-prepared`/`--workbench-spec` 参数传递。
+- `BANBOT_OPT_WORKBENCH`、`BANBOT_BT_ORDER_LIFECYCLE`、`BANBOT_LIFECYCLE`：控制面开关，只由 `entry/process_env.go` 读取并转成 `CmdArgs` 字段；工作台 worker 经 `--workbench-spec` 参数取得设置。
 
 ### 5.4 外部服务
 - banbot 官网 token 接口 `https://www.banbot.site/api/banconn/token`（`rpc/telegram.go`），用于 Telegram 仪表盘模式。
@@ -743,7 +748,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Snapshot`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
 - 别名用 `withAliases`。注意 `cmp_orders`、`collect_opt` 等别名挂在 `tool` 组下，不会出现在根命令。
 - 若新增长参数，`normalizeLegacyFlags` 会自动识别；修改时注意不要引入与已有长参数同名的单横线输入。
-- 面向子进程或 worker 的内部开关用隐藏 flag（如 `bindOptInternal`），不要新增环境变量通道。
+- 面向 worker 的内部开关用隐藏 flag（如 `bindOptInternal`），不要新增环境变量通道。
 
 ### 7.2 新增或替换因子实盘 provider
 - 用 `RegisterFactorLiveBinding(name, factory)`（`factor_live.go`）注册，factory 必须返回完整的 `FactorLiveBinding`（账户、传输、Bridge、Absence、funding 校验）。
@@ -751,7 +756,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 时序账户复用同一绑定结构（`prepareMixedLiveBinding`），新增字段需同时考虑 `runTimeSeriesExecutionAccount` 的校验（`time_series_execution.go` 起）。
 
 ### 7.3 新增优化采样器
-- 在 `runGOptuna`（`hyper_opt.go`）增加分支；`bindSampler` 的帮助文本（`common.go`）和 `doc/usage.md` 同步更新。
+- 在 `opt/search` 用 `RegisterSampler(name, factory)` 注册（实现 `Sampler`：`Ask(n)`/`Tell`，结果按 ask 顺序告知）；`bindSampler` 的帮助文本（`common.go`）和 `doc/usage.md` 同步更新。
 - 不要用 `panic` 处理非法名称。
 
 ### 7.4 新增回测报告指标
@@ -883,7 +888,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 ### 7.10 易踩坑
 - 发布版本使用 `git tag`，先修改 `core/data.go` 的 `Version`。
-- 优化与回测子进程依赖 `os.Executable()` 重入。修改 `optimizeChildBaseArgs` 时要保留 `--out`、`--config`、`--data-prepared` 等必要参数。
+- 工作台与回测任务仍以子进程运行 `banbot optimize|backtest`；优化进程内部不再起子进程。
 - Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`dev/common.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `orm.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
 - 实盘路径不应绕过订单管理器与 `execution.SharedAccount`，否则会破坏账户归属与对账。

@@ -41,7 +41,7 @@ func TestOptimizeInternalFlagsAreHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"data-prepared", "workbench-spec"} {
+	for _, name := range []string{"workbench-spec"} {
 		flag := command.Flags().Lookup(name)
 		if flag == nil || !flag.Hidden {
 			t.Fatalf("flag %s must exist and be hidden: %+v", name, flag)

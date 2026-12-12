@@ -5,14 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,21 +26,6 @@ func TestDeriveBacktestSnapshotResetsTrialAccountState(t *testing.T) {
 	derived.View().Accounts[config.DefAcc].StakeRate = 2
 	if got := source.View().Accounts[config.DefAcc].StakeRate; got != 1.5 {
 		t.Fatalf("trial account configuration leaked into source snapshot: %v", got)
-	}
-}
-
-func TestRunBayesReturnsFirstTrialError(t *testing.T) {
-	runErr := errs.NewMsg(core.ErrRunTime, "trial backtest failed")
-	calls := 0
-	err := runBayes(4, []*core.Param{{Name: "period", Min: 1, Max: 10}}, func(map[string]float64) (float64, *errs.Error) {
-		calls++
-		return 0, runErr
-	})
-	if err != runErr {
-		t.Fatalf("runBayes error = %v, want original trial error", err)
-	}
-	if calls != 1 {
-		t.Fatalf("trial callback calls = %d, want 1", calls)
 	}
 }
 func TestSortOptLogs(t *testing.T) {
@@ -395,139 +376,6 @@ func TestOptInfoLineNonFinitePolicy(t *testing.T) {
 	}
 }
 
-func TestMarshalOptimizeChildConfigPreservesPolicyAndOverrides(t *testing.T) {
-	args := &config.CmdArgs{
-		StakeAmount: 123.456789,
-		StakePct:    0.123456789,
-		TimeFrames:  []string{"15m", "1h"},
-		Pairs:       []string{"BTC/USDT:USDT"},
-		MaxPoolSize: 17,
-	}
-	pol := &config.RunPolicyConfig{
-		Name:          "Demo",
-		RunTimeframes: []string{"1h"},
-		RefineTF:      "15m",
-		OrderBarMax:   500,
-		StakeRate:     1.75,
-		StopLoss:      "2%",
-		Params:        map[string]float64{"threshold": 0.003938123456789},
-		More:          map[string]interface{}{"custom_flag": true},
-	}
-	data, err := marshalOptimizeChildConfig(args, pol, "1700000000", "1701000000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got config.Config
-	if err = yaml.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.TimeStart != "1700000000" || got.TimeEnd != "1701000000" || got.StakeAmount != args.StakeAmount || got.StakePct != args.StakePct {
-		t.Fatalf("child root overrides lost:\n%s", data)
-	}
-	if !reflect.DeepEqual(got.RunTimeframes, args.TimeFrames) || !reflect.DeepEqual(got.Pairs, args.Pairs) {
-		t.Fatalf("child scope overrides lost:\n%s", data)
-	}
-	if got.Database == nil || got.Database.MaxPoolSize != 17 || len(got.RunPolicy) != 1 {
-		t.Fatalf("child database/policy lost:\n%s", data)
-	}
-	childPol := got.RunPolicy[0]
-	if childPol.RefineTF != "15m" || childPol.OrderBarMax != 500 || childPol.StakeRate != 1.75 || childPol.StopLoss != "2%" || childPol.Params["threshold"] != 0.003938123456789 {
-		t.Fatalf("child policy changed:\n%s", data)
-	}
-}
-
-func TestOptimizeChildBaseArgsForwardsConfigSourcesWithoutInlineSecrets(t *testing.T) {
-	args := &config.CmdArgs{
-		OptRounds:   12,
-		Sampler:     "bayes",
-		EachPairs:   true,
-		NoDefault:   true,
-		DataDir:     t.TempDir(),
-		Configs:     config.ArrString{"one.yml", "two.yml"},
-		ConfigData:  "stake_amount: 42\nsecret_probe: do-not-log-inline\n",
-		Picker:      "score",
-		BTStrict:    true,
-		BTStrictSet: true,
-	}
-	cmds, cleanup, err := optimizeChildBaseArgs(args, optSettings{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	joined := strings.Join(cmds, " ")
-	if !strings.Contains(joined, "--no-default") || !strings.Contains(joined, "--datadir "+args.DataDir) || !strings.Contains(joined, "--config one.yml --config two.yml") {
-		t.Fatalf("config source flags missing: %v", cmds)
-	}
-	if !strings.Contains(joined, "--bt-strict=true") {
-		t.Fatalf("strict backtest flag missing: %v", cmds)
-	}
-	if strings.Contains(joined, "do-not-log-inline") {
-		t.Fatalf("inline config leaked into child command: %v", cmds)
-	}
-	var inlinePath string
-	for i := 0; i+1 < len(cmds); i++ {
-		if cmds[i] == "--config" && strings.Contains(cmds[i+1], "ban_opt_parent_config") {
-			inlinePath = cmds[i+1]
-		}
-	}
-	data, readErr := os.ReadFile(inlinePath)
-	if readErr != nil || string(data) != args.ConfigData {
-		t.Fatalf("forwarded inline config = %q, err=%v", data, readErr)
-	}
-}
-
-func TestOptimizeChildBaseArgsForwardsExplicitStrictFalse(t *testing.T) {
-	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{
-		OptRounds: 1, Sampler: "random", BTStrictSet: true,
-	}, optSettings{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	if !slices.Contains(cmds, "--bt-strict=false") {
-		t.Fatalf("explicit false override missing: %v", cmds)
-	}
-}
-
-func TestOptimizeChildBaseArgsOmitsUnsetStrictFlag(t *testing.T) {
-	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{OptRounds: 1, Sampler: "random"}, optSettings{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	for _, arg := range cmds {
-		if strings.HasPrefix(arg, "--bt-strict") {
-			t.Fatalf("unset strict backtest flag forwarded: %v", cmds)
-		}
-	}
-}
-
-func TestOptimizeChildArgsAreIsolated(t *testing.T) {
-	base := make([]string, 1, 16)
-	base[0] = "optimize"
-	got := make([][]string, 3)
-	configPaths := []string{"config-a", "config-b", "config-c"}
-	outPaths := []string{"out-a", "out-b", "out-c"}
-	var wg sync.WaitGroup
-	for i := range got {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			got[i] = optimizeChildArgs(base, configPaths[i], outPaths[i])
-		}(i)
-	}
-	wg.Wait()
-	for i, args := range got {
-		want := []string{"optimize", "--config", configPaths[i], "--out", outPaths[i]}
-		if !reflect.DeepEqual(args, want) {
-			t.Fatalf("child %d args = %v, want %v", i, args, want)
-		}
-	}
-	if len(base) != 1 || base[0] != "optimize" {
-		t.Fatalf("base command changed: %v", base)
-	}
-}
-
 func TestCollectOptLogIncludesAllIndexedGroupOutputs(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "detail"), 0o755); err != nil {
@@ -573,61 +421,6 @@ func TestCollectOptLogIncludesAllIndexedGroupOutputs(t *testing.T) {
 		if got.RunPolicy[i].Name != want {
 			t.Fatalf("group %d = %s, want %s:\n%s", i, got.RunPolicy[i].Name, want, winnerYAML)
 		}
-	}
-}
-
-func TestOptimizeChildBaseArgsForwardsInternalSettingsWithoutEnvironment(t *testing.T) {
-	spec := &WorkbenchOptions{Dir: t.TempDir(), Parameters: map[string]TrialParameter{"fast": {Values: []float64{1, 2}}}}
-	cmds, cleanup, err := optimizeChildBaseArgs(&config.CmdArgs{OptRounds: 3, Sampler: "tpe"}, optSettings{workbench: spec, seed: 7})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	if !slices.Contains(cmds, "--data-prepared") {
-		t.Fatalf("children must skip data preparation: %v", cmds)
-	}
-	i := slices.Index(cmds, "--sampler-seed")
-	if i < 0 || cmds[i+1] != "7" {
-		t.Fatalf("sampler seed not forwarded: %v", cmds)
-	}
-	i = slices.Index(cmds, "--workbench-spec")
-	if i < 0 || !strings.HasPrefix(cmds[i+1], "@") {
-		t.Fatalf("workbench spec must be passed as a file: %v", cmds)
-	}
-	got, parseErr := ParseWorkbenchSpec(cmds[i+1])
-	if parseErr != nil || !reflect.DeepEqual(got, spec) {
-		t.Fatalf("workbench spec round trip = %+v, %v", got, parseErr)
-	}
-	cleanup()
-	if _, statErr := os.Stat(cmds[i+1][1:]); !os.IsNotExist(statErr) {
-		t.Fatalf("spec file survived cleanup: %v", statErr)
-	}
-}
-
-func TestRunGOptunaRejectsUnknownSampler(t *testing.T) {
-	err := runGOptuna("nope", 0, 1, []*core.Param{{Name: "p", Min: 1, Max: 2}}, func(map[string]float64) (float64, *errs.Error) { return 0, nil })
-	if err == nil || !strings.Contains(err.Error(), "invalid sampler") {
-		t.Fatalf("unknown sampler error = %v", err)
-	}
-}
-
-func TestRunGOptunaSeedIsDeterministic(t *testing.T) {
-	run := func(seed int64) []float64 {
-		var got []float64
-		err := runGOptuna("random", seed, 5, []*core.Param{{Name: "p", Min: 1, Max: 100}}, func(params map[string]float64) (float64, *errs.Error) {
-			got = append(got, params["p"])
-			return params["p"], nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	if a, b := run(3), run(3); !reflect.DeepEqual(a, b) {
-		t.Fatalf("same seed gave different trials: %v vs %v", a, b)
-	}
-	if a, b := run(3), run(4); reflect.DeepEqual(a, b) {
-		t.Fatalf("different seeds gave the same trials: %v", a)
 	}
 }
 

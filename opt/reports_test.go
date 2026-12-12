@@ -3,14 +3,15 @@ package opt
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"

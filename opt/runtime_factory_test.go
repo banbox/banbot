@@ -1,8 +1,9 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -75,16 +76,16 @@ func TestRunBTOnceUsesDistinctOwnedSnapshots(t *testing.T) {
 		RunPolicy: []*config.RunPolicyConfig{{Name: "source", Params: map[string]float64{"period": 10}}},
 	})
 	var received []*config.Snapshot
-	factory := func(snapshot *config.Snapshot, isOpt bool, outDir string) (*BackTest, func(), *errs.Error) {
-		if !isOpt || outDir != "" {
-			t.Fatalf("factory inputs = isOpt:%v outDir:%q", isOpt, outDir)
+	factory := func(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
+		if opts.Mode != ModeTrial || opts.OutDir != "" {
+			t.Fatalf("factory inputs = %+v", opts)
 		}
 		received = append(received, snapshot)
 		snapshot.View().RunPolicy[0].Params["period"] = 999
 		return nil, nil, errs.NewMsg(errs.CodeRunTime, "stop after factory capture")
 	}
 	for _, period := range []float64{20, 30} {
-		_, _, err := runBTOnce(source, factory, []*config.RunPolicyConfig{{Name: "trial", Params: map[string]float64{"period": period}}})
+		_, _, err := runBTOnce(NewTrialRunner(factory, 1), source, []*config.RunPolicyConfig{{Name: "trial", Params: map[string]float64{"period": period}}})
 		if err == nil || err.Message() != "stop after factory capture" {
 			t.Fatalf("trial error = %v", err)
 		}

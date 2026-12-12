@@ -23,11 +23,8 @@ func TestWorkbenchGridEnumeratesExactly(t *testing.T) {
 		t.Fatalf("count=%d err=%v", count, err)
 	}
 	var rows [][2]float64
-	if err := runWorkbenchGrid(overrides, count, func(params map[string]float64) (float64, *errs.Error) {
+	for _, params := range workbenchGridPoints(overrides) {
 		rows = append(rows, [2]float64{params["fast"], params["slow"]})
-		return 0, nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 	want := [][2]float64{{1, 10}, {1, 20}, {2, 10}, {2, 20}}
 	if !reflect.DeepEqual(rows, want) {
@@ -69,10 +66,12 @@ func TestWorkbenchFailedGridTrialsAreWrittenByRunner(t *testing.T) {
 	policy := &config.RunPolicyConfig{Name: name}
 	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
 	calls := 0
-	_, runErr := optForPol(policy, optSettings{workbench: workbench}, snapshot, func(*config.Snapshot, bool, string) (*BackTest, func(), *errs.Error) {
+	runner := NewTrialRunner(func(*config.Snapshot, BacktestOptions) (*BackTest, func(), *errs.Error) {
 		calls++
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "invalid combination")
-	}, "grid", DefCalcOptBest, 2, file)
+	}, 1)
+	run := newOptRun(&config.CmdArgs{Sampler: "grid", Picker: DefCalcOptBest, OptRounds: 2}, optSettings{workbench: workbench}, snapshot, runner)
+	_, runErr := run.optForPol(policy, snapshot, file)
 	if calls != 2 || runErr == nil {
 		t.Fatalf("calls=%d err=%v", calls, runErr)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
 )
@@ -155,22 +156,15 @@ func validTrialParam(def *core.Param, value float64) bool {
 	return value >= def.Min && value <= def.Max && (!def.IsInt || value == math.Round(value))
 }
 
-func runWorkbenchGrid(overrides map[string]TrialParameter, count int, run FuncOptTask) *errs.Error {
+// workbenchGridPoints expands the explicit values of the workbench parameters into the grid points (the last
+// parameter, in name order, varies fastest).
+func workbenchGridPoints(overrides map[string]TrialParameter) []map[string]float64 {
 	names := slices.Sorted(maps.Keys(overrides))
-	for i := range count {
-		index := i
-		params := make(map[string]float64, len(names))
-		for j := len(names) - 1; j >= 0; j-- {
-			name := names[j]
-			values := overrides[name].Values
-			params[name] = values[index%len(values)]
-			index /= len(values)
-		}
-		if _, err := run(params); err != nil {
-			return err
-		}
+	values := make(map[string][]float64, len(names))
+	for _, name := range names {
+		values[name] = overrides[name].Values
 	}
-	return nil
+	return search.GridPoints(names, values)
 }
 
 func finiteTrialMetric(value float64) *float64 {

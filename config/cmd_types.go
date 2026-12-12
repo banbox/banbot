@@ -46,12 +46,11 @@ type CmdArgs struct {
 	TimeZone      string
 	ExgReal       string
 	OptRounds     int    // Hyperparameter optimization single task execution round 超参数优化单任务执行轮次
-	Concur        int    // Hyperparameter optimization of multi-process concurrency 超参数优化多进程并发数量
+	Concur        int    // Number of policy groups optimized at the same time 超参数优化同时进行的策略组数量
+	Parallel      int    // Trials evaluated at the same time in-process (0 = min(cores, 8)) 进程内同时评估的试验数量
 	Sampler       string // Hyperparameter optimization methods 超参数优化的方法: tpe/bayes/random/cmaes/ipop-cmaes/bipop-cmaes
 	EachPairs     bool   // Execute target by target 逐个标的执行
 	SamplerSeed   int64  // random seed of the goptuna samplers
-	// OptDataPrepared marks a child of a parallel optimize whose parent already warmed the kline data.
-	OptDataPrepared bool
 	// WorkbenchSpec is the Web workbench task spec (opt.WorkbenchOptions as JSON, or @file); empty outside the workbench.
 	WorkbenchSpec string
 	// OrderLifecycle writes order-lifecycle.jsonl next to a time-series backtest report.

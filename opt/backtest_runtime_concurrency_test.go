@@ -1,12 +1,13 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/series"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -99,7 +100,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 	}
 	rt.Strategies.SetInfoJobMap("default", series.DataSubKey("macro", symbol.ID, "1m"), job)
 	var liteErr *errs.Error
-	runner.lite, liteErr = NewBackTestLite(deps, true, nil, nil, nil)
+	runner.lite, liteErr = NewBackTestLite(deps, ModeTrial, nil, nil, nil)
 	if liteErr != nil {
 		t.Fatal(liteErr)
 	}

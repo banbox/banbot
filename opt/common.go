@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -24,10 +24,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type FnCalcOptBest = func(items []*OptInfo) *OptInfo
+// DefCalcOptBest is the picker used when none (or an unknown one) is named.
+const DefCalcOptBest = "good3"
 
-var (
-	MapCalcOptBest = map[string]FnCalcOptBest{
+// optPickers chooses the best trial of a set by name (opt/search registry).
+var optPickers = newOptPickers()
+
+func newOptPickers() *search.Pickers[*OptInfo] {
+	pickers := search.NewPickers[*OptInfo]("opt.picker", DefCalcOptBest, getBestByScore)
+	for name, picker := range map[string]search.Picker[*OptInfo]{
 		"score":   getBestByScore,
 		"good3":   optGood3,
 		"good0t3": optGood0t3,
@@ -43,9 +48,20 @@ var (
 		"good3t7":  optGood3t7,
 		"good0t7":  optGood0t7,
 		"good3t10": optGood3t10,
+	} {
+		pickers.Register(name, picker)
 	}
-	DefCalcOptBest = "good3"
-)
+	return pickers
+}
+
+// OptPickerNames lists the registered picker names, sorted.
+func OptPickerNames() []string { return optPickers.Names() }
+
+// HasOptPicker reports whether name is a registered picker.
+func HasOptPicker(name string) bool {
+	_, ok := optPickers.Lookup(name)
+	return ok
+}
 
 type OptGroup struct {
 	Items  []*OptInfo
@@ -68,7 +84,7 @@ type OptInfo struct {
 type rollBtOpt struct {
 	args        *config.CmdArgs
 	snapshot    *config.Snapshot
-	factory     BacktestFactory
+	runner      *TrialRunner
 	curMs       int64
 	allEndMs    int64
 	dateRange   *config.TimeTuple
@@ -97,35 +113,18 @@ func clonePolicies(source []*config.RunPolicyConfig) []*config.RunPolicyConfig {
 }
 
 func calcBestBy(items []*OptInfo, name string) *OptInfo {
-	if len(items) == 0 {
-		return nil
+	best, known := optPickers.Best(items, name)
+	if !known && name != "" && len(items) > 0 {
+		log.Warn("picker not found, use default", zap.String("n", name))
 	}
-	method, _ := MapCalcOptBest[name]
-	defFn, _ := MapCalcOptBest[DefCalcOptBest]
-	if defFn == nil {
-		panic(fmt.Sprintf("`DefCalcOptBest` no associated function: %s", DefCalcOptBest))
-	}
-	if method == nil {
-		if name != "" {
-			log.Warn("picker for MapCalcOptBest not found, use default", zap.String("n", name))
-		}
-		method = defFn
-	}
-	res := method(items)
-	if res == nil {
-		res = defFn(items)
-		if res == nil {
-			res = getBestByScore(items)
-		}
-	}
-	return res
+	return best
 }
 
-func (o *OptInfo) runGetBtResult(snapshot *config.Snapshot, factory BacktestFactory, pol *config.RunPolicyConfig) *errs.Error {
+func (o *OptInfo) runGetBtResult(runner *TrialRunner, snapshot *config.Snapshot, pol *config.RunPolicyConfig) *errs.Error {
 	for k, v := range o.Params {
 		pol.Params[k] = v
 	}
-	bt, loss, err := runBTOnce(snapshot, factory, []*config.RunPolicyConfig{pol})
+	bt, loss, err := runBTOnce(runner, snapshot, []*config.RunPolicyConfig{pol})
 	if err != nil {
 		return err
 	}
@@ -159,9 +158,9 @@ func (o *OptInfo) ToPol(source *config.RunPolicyConfig, idx int, name, dirt, tfS
 	return res
 }
 
-func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) (*rollBtOpt, *errs.Error) {
-	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || factory == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and backtest factory")
+func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
+	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and trial runner")
 	}
 	cfg := snapshot.View()
 	dateRange := cfg.TimeRange.Clone()
@@ -187,7 +186,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	return &rollBtOpt{
 		args:        args,
 		snapshot:    snapshot,
-		factory:     factory,
+		runner:      runner,
 		curMs:       curMs,
 		allEndMs:    allEndMs,
 		dateRange:   dateRange,
@@ -222,7 +221,7 @@ func (t *rollBtOpt) next(pairPicker string) (string, *errs.Error) {
 	if polStr == "" {
 		reviewSnapshot := deriveBacktestSnapshot(t.snapshot, t.dateRange.StartMS, t.dateRange.EndMS,
 			t.snapshot.View().Pairs, t.initPols)
-		polStr, err = runOptimize(t.args, t.settings, reviewSnapshot, t.factory, 0)
+		polStr, err = runOptimize(t.args, t.settings, reviewSnapshot, t.runner, 0)
 		if err != nil {
 			return "", err
 		}
@@ -418,7 +417,7 @@ func optGood3t10(items []*OptInfo) *OptInfo {
 }
 
 func getTestPickers(text string) ([]string, *errs.Error) {
-	all := colls.KeysOfMap(MapCalcOptBest)
+	all := OptPickerNames()
 	if text == "" {
 		return all, nil
 	}
@@ -427,7 +426,7 @@ func getTestPickers(text string) ([]string, *errs.Error) {
 		return arr, nil
 	}
 	for _, key := range arr {
-		if _, ok := MapCalcOptBest[key]; !ok {
+		if !HasOptPicker(key) {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "unknown picker: %v", key)
 		}
 	}
