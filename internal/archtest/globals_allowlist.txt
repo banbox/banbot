@@ -123,9 +123,6 @@ goods: producerRegistry  # map,mutated
 goods: producerRegistryMu  # sync.RWMutex,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
-llm: modelCache  # map,mutated
-llm: modelCacheMu  # sync.RWMutex,mutated
-
 opt: MapCalcOptBest  # map
 opt: factorRegistry  # map,mutated
 opt: factorRegistryMu  # sync.RWMutex,mutated
@@ -218,7 +215,6 @@ rpc: rpcName  # mutated
 rpc: rpcReady  # mutated
 rpc: rpcStopDone  # mutated
 rpc: rpcWebhook  # map,mutated
-rpc: scriptProvider  # mutated
 rpc: telegramInstances  # map,mutated
 rpc: telegramMutex  # sync.RWMutex,mutated
 rpc: walletProvider  # mutated

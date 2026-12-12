@@ -65,7 +65,6 @@ var allowedViolations = map[edge]string{
 	{"script/hosts", "web/base"}: "QuerySeries lives in web/base; to move to data",
 	{"script/hosts", "opt"}:      "pairpicker uses opt; to be injected",
 	{"biz", "rpc"}:               "biz notifies via rpc package-level hooks; to become a notify.Notifier port",
-	{"config", "llm"}:            "config types reference llm; validation to go through an upper-layer port",
 }
 
 type listedPkg struct {
