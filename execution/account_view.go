@@ -217,11 +217,11 @@ func sideView(inst Instrument, sp *SidePosition) SideView {
 }
 
 // AccountView reads the account's cash per currency and positions per instrument from its Book, valued with
-// marks and the store's FX rates (SetFXRates).
+// marks and the account's FX rates (LedgerEnv.SetFX).
 func (s *Store) AccountView(ctx context.Context, marks Marks) (AccountView, error) {
 	var out AccountView
 	err := s.BookView(ctx, func(b *Book) error {
-		out = b.AccountView(marks, s.fxRates())
+		out = b.AccountView(marks, s.Env().FX())
 		return nil
 	})
 	return out, err

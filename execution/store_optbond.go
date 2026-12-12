@@ -368,33 +368,6 @@ func (s *Store) rejectBookClosed(tx *storeTxn, inst Instrument) error {
 
 // ---- short option admission ----
 
-// setMarkQuote registers the quote provider of an account instrument: the admission of a short option reads
-// the underlying's price from it (the margin model is applied to it).
-func (s *Store) setMarkQuote(id string, quote func(context.Context, string, int64) (VisibleQuote, error)) {
-	s.boundMu.Lock()
-	if s.quotes == nil {
-		s.quotes = map[string]func(context.Context, string, int64) (VisibleQuote, error){}
-	}
-	if _, ok := s.quotes[id]; !ok {
-		s.quotes[id] = quote
-	}
-	s.boundMu.Unlock()
-}
-
-func (s *Store) markOf(ctx context.Context, id string, nowMS int64) (dnum.Dec, bool) {
-	s.boundMu.RLock()
-	quote := s.quotes[id]
-	s.boundMu.RUnlock()
-	if quote == nil {
-		return dnum.Zero, false
-	}
-	q, err := quote(ctx, id, nowMS)
-	if err != nil || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) {
-		return dnum.Zero, false
-	}
-	return q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), true
-}
-
 // admitShortOption gates an order that writes an option: the margin is the venue's amount, else the rule
 // set's option margin model applied to the underlying's price (the Book's shortOptionMargin, so the account
 // and the in-memory ledger agree). Neither is RejectNoMarginModel, an unknown underlying price
@@ -427,7 +400,7 @@ func (s *Store) admitShortOption(ctx context.Context, tx *storeTxn, order OrderI
 	under := dnum.Zero
 	if !venueAmount {
 		var ok bool
-		if under, ok = s.markOf(ctx, inst.Option.UnderlyingID, nowMS); !ok {
+		if under, ok = s.Env().Mark(ctx, inst.Option.UnderlyingID, nowMS); !ok {
 			return reject(RejectUnderlyingUnavailable)
 		}
 	}

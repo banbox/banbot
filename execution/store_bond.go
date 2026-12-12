@@ -17,7 +17,7 @@ var ErrCalendarUnknown = errors.New("execution: the trading calendar of a bond s
 // CalendarSource resolves a trading calendar by the instrument's calendar id (false = unknown id).
 type CalendarSource func(id string) (*calendar.Calendar, bool)
 
-// calendars is the Store's (and the paper venue's) calendar lookup, set by the host.
+// calendars is the calendar lookup of the LedgerEnv (and the paper venue), set by the host.
 type calendars struct {
 	mu  sync.RWMutex
 	src CalendarSource
@@ -38,10 +38,6 @@ func (c *calendars) get(id string) (*calendar.Calendar, bool) {
 	}
 	return src(id)
 }
-
-// SetCalendars gives the account store the trading calendars it settles bond trades by: the accrued interest
-// of a bond trade is counted to its settlement date (N trading days after the trade).
-func (s *Store) SetCalendars(src CalendarSource) { s.cals.set(src) }
 
 // SettleTimeMS is the settlement time of a trade made at atMS on cal: N trading days later, else atMS.
 // ok is false when N > 0 and the calendar cannot say.
@@ -107,7 +103,7 @@ func (s *Store) fillAccrued(inst Instrument, report FillReport, steps int64, cos
 	accrued = report.Accrued
 	if !report.Cumulative && accrued.IsPositive() {
 		accrued = accrued.Round(inst.MoneyScale)
-	} else if accrued, err = bondTradeAccrued(inst, &s.cals, steps, report.AtMS); err != nil {
+	} else if accrued, err = bondTradeAccrued(inst, s.Env().Calendars(), steps, report.AtMS); err != nil {
 		return dnum.Zero, cost, err
 	}
 	if inst.Bond.QuoteMode == BondQuoteDirty {
@@ -117,38 +113,4 @@ func (s *Store) fillAccrued(inst Instrument, report FillReport, steps int64, cos
 		}
 	}
 	return accrued, clean, nil
-}
-
-// lotAccrued books the accrued interest of a fill part on a lot's one-sided position (the Book's
-// Trade accrued handling): the part of the fill that closes the lot's old quantity releases that share of the
-// interest carried with it and pays or receives the fill's interest for that part; the part that opens or
-// adds carries its interest. It returns the cash of the interest (negative for a buy, positive for a sell)
-// and the interest income it realises.
-func lotAccrued(lot *VirtualLot, side OrderSide, oldSteps, units int64, accrued dnum.Dec, scale int32) (cash, income dnum.Dec) {
-	closing := int64(0)
-	if oldSteps > 0 && side == Sell || oldSteps < 0 && side == Buy {
-		closing = min(absSteps(oldSteps), units)
-	}
-	closeAccrued := partOf(accrued, closing, units, scale)
-	openAccrued := accrued.Sub(closeAccrued)
-	if closing > 0 {
-		release := partOf(lot.Accrued, closing, absSteps(oldSteps), scale)
-		lot.Accrued = lot.Accrued.Sub(release)
-		if side == Sell {
-			income = closeAccrued.Sub(release)
-		} else {
-			income = release.Sub(closeAccrued)
-		}
-		lot.Income = lot.Income.Add(income)
-	}
-	if openAccrued.IsPositive() {
-		lot.Accrued = lot.Accrued.Add(openAccrued)
-	}
-	if lot.SignedSteps == 0 {
-		lot.Accrued = dnum.Zero
-	}
-	if side == Buy {
-		return accrued.Neg(), income
-	}
-	return accrued, income
 }

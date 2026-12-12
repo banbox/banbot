@@ -59,10 +59,10 @@ func (w *obWorld) open() {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	w.s.setMarkQuote("AAPL", func(_ context.Context, _ string, now int64) (VisibleQuote, error) {
+	w.s.Env().BindMark("AAPL", func(_ context.Context, _ string, now int64) (VisibleQuote, error) {
 		return VisibleQuote{Bid: bd("100"), Ask: bd("100"), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
 	})
-	w.s.SetCalendars(func(id string) (*calendar.Calendar, bool) { return w.cal, id == "XNYS" })
+	w.s.Env().SetCalendars(func(id string) (*calendar.Calendar, bool) { return w.cal, id == "XNYS" })
 	if err := w.s.BindInstruments(w.insts...); err != nil {
 		w.t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestStoreShortOptionAdmission(t *testing.T) {
 		}
 		// no underlying price
 		w.s.boundMu.Lock()
-		delete(w.s.quotes, "AAPL")
+		w.s.Env().UnbindMark("AAPL")
 		w.s.boundMu.Unlock()
 		if _, _, err := w.order(option, Sell, EntryIntent, "2024-06-10 10:03", "2", map[string]int64{"b": 1}); code(err) != RejectUnderlyingUnavailable {
 			t.Fatalf("underlying price unknown: %v", err)

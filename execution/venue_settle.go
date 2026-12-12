@@ -287,7 +287,7 @@ func (s *Store) explainPhysical(ctx context.Context, inst Instrument, held map[s
 	if moved != want || !remainder.Equal(cash) {
 		return none, false
 	}
-	fixing, ok := s.markOf(ctx, under.ID, nowMS)
+	fixing, ok := s.Env().Mark(ctx, under.ID, nowMS)
 	if !ok || !opt.Payoff(fixing).IsPositive() {
 		fixing = opt.Strike.Add(inst.PriceTick)
 		if opt.Right == "put" {

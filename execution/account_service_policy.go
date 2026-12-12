@@ -199,7 +199,7 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []Instrument, qu
 			if err := i.Validate(); err != nil {
 				return err
 			}
-			if i.SettlementCurrency != s.owner.Token().Key.SettlementDomain && s.store.fxRates() == nil {
+			if i.SettlementCurrency != s.owner.Token().Key.SettlementDomain && s.ledgerEnv().FX() == nil {
 				// another settlement currency is valued in the base currency: it needs the account's FX rates
 				return unsupported("instrument settled in "+i.SettlementCurrency+" on an account without FX rates (SharedExecutionOptions.FX)", i.ID)
 			}
@@ -214,7 +214,7 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []Instrument, qu
 			if _, ok := s.markets[i.ID]; !ok {
 				s.markets[i.ID] = accountMarket{instrument: i.Clone(), quote: quote, clock: clock}
 			}
-			s.store.setMarkQuote(i.ID, quote)
+			s.ledgerEnv().BindMark(i.ID, quote)
 		}
 		return nil
 	})
