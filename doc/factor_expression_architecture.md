@@ -32,7 +32,7 @@ flowchart TD
 | 层 | 当前职责 | 主要源码 |
 |---|---|---|
 | 表达式前端 | 受限语法、名称绑定、参数检查、转换为原生节点 | [parser.go](../factor/expr/parser.go)、[compile.go](../factor/expr/compile.go) |
-| 计划内核 | 节点契约、周期校验、拓扑顺序、内容哈希、预热与保留长度 | [dag.go](../factor/dag.go)、[pointwise.go](../factor/pointwise.go)、[opdef.go](../factor/opdef.go)（算子注册与编译期绑定） |
+| 计划内核 | 节点契约、周期校验、拓扑顺序、内容哈希、预热与保留长度 | [dag.go](../factor/dag.go)、[pointwise.go](../factor/pointwise.go)、[opdef.go](../factor/opdef.go)（`OpDef` 算子注册表与编译期绑定）、[ops_core.go](../factor/ops_core.go)、`indicators_*.go`（按族注册） |
 | 数据与执行 | 冻结版本快照、数值视图、增量状态、批量计算 | [snapshot.go](../factor/snapshot.go)、[value.go](../factor/value.go)、[session.go](../factor/session.go)、[batch.go](../factor/batch.go) |
 | 策略装配 | 定义选择、组合、计算共享、研究与回放/实盘驱动 | [decision.go](../factor/runner/decision.go)、[computation.go](../factor/runner/computation.go) |
 | 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
@@ -112,7 +112,7 @@ Session 为每个活跃 SID 保存 banta 环境及各节点 Series，通过锁�
 
 技术指标节点使用独立版本及完整有效输入元组：多输入的任意一项无效时不推进该节点，恢复有效后继续。每个节点保存自己的有界输入 Series，避免 banta 底层缓存省略辅助输入身份而串扰；候选 Session 复制时同时重映射这些 Series。MACD 与布林带按输出分别建标量节点，预热及单位详见 [指标指南](factor_indicators.md)。旧 lag/return/EMA/std 的节点身份与数值规则保持兼容。
 
-Batch 必须给出显式 `maxRows`，从已知起点计算一段完整历史，按 `Plan` 的拓扑阶段（`StageTS`/`StageCS`）交替求值：`StageTS` 按各标的连续活跃区间使用 `tav` 时序内核与共用逐点求值器，`StageCS` 在各时刻调用同一截面/分组实现（同时支持静态与动态 PIT Universe）。它按消费者计数释放不再需要的中间列，返回的历史 Frames 仍由调用者持有。跨块延续 EMA 等状态应复用 Session，不能对每块重新调用 Batch 并期待与整段结果一致。
+Batch 必须给出显式 `maxRows`，从已知起点计算一段完整历史，按 `Plan` 的拓扑阶段（`StageTS`/`StageCS`）交替求值：`StageTS` 按各标的连续活跃区间使用节点绑定的 `tav` 向量化核与共用逐点求值器（算子没有向量化覆盖时，默认以同一 `Step` 增量核逐步重放，因此与 Session 逐位一致），节点列是与 Session 同形的稠密 `[]Numeric` slab，`StageCS` 在各时刻调用同一截面/分组实现（同时支持静态与动态 PIT Universe）。它按消费者计数释放不再需要的中间列，返回的历史 Frames 仍由调用者持有。跨块延续 EMA 等状态应复用 Session，不能对每块重新调用 Batch 并期待与整段结果一致。
 
 实盘通过 [`RoundBarrier`](../factor/barrier.go) 处理 generation、冻结、取消及发布。候选计算 fork 有界 Session 状态，只有当前有效回合才能 commit；克隆失败、过期或取消不得推进 live owner。新增递归状态必须满足安全克隆契约。
 
@@ -151,8 +151,8 @@ Frame 保存时间、SnapshotID、PlanHash 及命名因子列。runner 在 Frame
 新增普通公式直接组合已有函数。新增原子算子时，应依次完成：
 
 1. 在 builder/NodeSpec 中定义名称、不可变版本、参数、周期、有效性、预热、保留长度及后端能力，并补编译校验。
-2. 增加 Session 与 Batch 实现；逐点逻辑优先放在共用 evaluator，状态逻辑同时验证初始化、缺样本、生命周期和安全克隆。
-3. 在表达式前端白名单、参数检查和转换中开放函数，补指南；目前没有自动算子目录注册机制。
+2. 注册 `OpDef`：逐点逻辑放 `Bind`（Session 与 Batch 共用），状态逻辑放 `Step`，需要时再给 `Batch` 向量化覆盖；`TestOperatorPropertyBatchEqualsIncremental` 自动验证 Session == Batch == Step 重放，状态逻辑仍需验证初始化、缺样本、生命周期和安全克隆。
+3. 在同一个 `OpDef` 里填 `Expr`（调用名、参数规格、`Build`）与 `Doc`，表达式前端的名称白名单、参数检查与降级由注册表驱动；`expr.Catalog()`/`HelpMarkdown()` 生成函数目录，`TestDocumentationCoversRegistry` 要求指南文档覆盖每个注册函数。
 4. 用独立手算样本验证数值和 validity，再验证 Go/表达式 hash 与结果、Session/Batch、回放/实盘一致性，并记录性能。
 
 可信 Go 代码还可以使用 `Custom(version, inputs, evaluate)`，但它是显式依赖的纯逐点函数。闭包不得暗中持有可变计算状态或读取外部数据；hash 不包含闭包代码，调用者必须为不同实现提供不同版本。同版本且相同依赖的不同闭包可能错误去重，编译器不会自动识别该冲突。

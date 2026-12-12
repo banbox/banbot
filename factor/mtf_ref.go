@@ -628,7 +628,9 @@ type subAssetScopeState struct {
 	cached         map[int]Numeric
 }
 
-func cloneAssetState(src *assetState) (*assetState, error) {
+// cloneAssetState deep-copies one asset's computation state. keep > 0 copies only the newest keep
+// observations of every series (the plan's retention bounds every lookback), keep == 0 copies everything.
+func cloneAssetState(src *assetState, keep int) (*assetState, error) {
 	for _, series := range src.env.Items {
 		if series.More != nil && series.DupMore == nil {
 			if _, immutable := series.More.(float64); !immutable {
@@ -645,7 +647,11 @@ func cloneAssetState(src *assetState) (*assetState, error) {
 	for id, series := range env.Items {
 		series.ID = id
 		series.Time = src.env.Items[id].Time
-		series.Data = slices.Clone(series.Data)
+		data := series.Data
+		if keep > 0 && len(data) > keep {
+			data = data[len(data)-keep:]
+		}
+		series.Data = slices.Clone(data)
 	}
 	nodes := make([]*ta.Series, len(src.nodes))
 	for i, series := range src.nodes {
@@ -708,7 +714,7 @@ func (s *Session) forkSubAssets() (map[int32][]*subAssetScopeState, error) {
 	for sid, states := range s.subAssets {
 		clonedStates := make([]*subAssetScopeState, len(states))
 		for i, st := range states {
-			clonedAsset, err := cloneAssetState(st.asset)
+			clonedAsset, err := cloneAssetState(st.asset, 0)
 			if err != nil {
 				return nil, err
 			}

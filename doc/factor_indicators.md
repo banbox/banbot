@@ -1,5 +1,7 @@
 # 因子图常见技术指标
 
+> 算子与表达式函数的声明集中在 `factor` 的 `OpDef` 注册表（`indicators_<族>.go`），`expr.Catalog()` / `expr.HelpMarkdown()` 由注册表生成函数目录；下表是面向用户的说明，`TestDocumentationCoversRegistry` 保证每个注册函数名都出现在本文或表达式指南中。
+
 `factor` 内置均线与自适应滤波、趋势/方向/通道、动量/成交量/K 线原生订单流、OHLC 极值波动率与滚动统计等全部高频技术算子，均支持 `Plan.Batch`、持续推进且可 `fork`/`commit` 隔离的 `Session` 与 `factor/expr` 表达式；它们可以消费任意字段、算术表达式或上游截面/分组输出（`StageCS -> StageTS`），再传给下游截面变换。节点版本为 `indicators-1/banta-0.4.1`，原有 `Lag`、`Return`、`EMA`、`StdDev` 的版本和行为保留。
 
 下表中 `x/y` 为任意数值标量节点，`o/h/l/c/v/bv` 是显式提供的 open/high/low/close/volume/buy_volume 节点（不要求来自固定 K 线结构；当表达式 `bindings` 中声明了 `kline` 时，多字段 OHLC/OHLCV/订单流函数还支持省略字段节点的简写形式，如 `ts.adx(14)`、`ts.parkinson_vol(20)`、`ts.volume_delta()`）。窗口参数为 `[1,10000]` 的整数（`HMA`/`CHOP`/`YangZhangVol` 要求 `>=2`，`TsSkew` 要求 `>=3`，`TsKurt` 要求 `>=4`，`Hurst` 要求 `>=8`）；`MACD`/`KAMABy`/`STC`/`ChaikinOsc` 要求 `fast < slow`。

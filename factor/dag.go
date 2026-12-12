@@ -277,6 +277,15 @@ type Plan struct {
 	subMeta     *subTFPlanMeta
 	nodeHistory []bool
 	side        *planSideMeta
+	// fields groups the Session-evaluated field nodes by (source, timeframe), so each round reads one
+	// snapshot row per asset and stream and fills all of its field columns in a single pass.
+	fields []fieldGroup
+}
+
+type fieldGroup struct {
+	source, timeFrame string
+	nodes             []int // node indices
+	names             []string
 }
 
 func (p *Plan) Hash() string        { return p.hash }
@@ -446,6 +455,7 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 	}
 	plan.side = side
 	plan.nodeHistory = make([]bool, len(plan.nodes))
+	plan.fields = buildFieldGroups(plan)
 	for i, node := range plan.nodes {
 		if plan.isSubTFNode(i) {
 			continue
@@ -601,4 +611,23 @@ func MomentumVolatility(source, field, timeframe string, window int) (*Plan, err
 	zMomentum := ZScore(Winsorize(momentum, 0.01))
 	zVolatility := ZScore(Winsorize(volatility, 0.01))
 	return New().Add("momentum", momentum).Add("volatility", volatility).Add("score", Linear([]*Node{zMomentum, zVolatility}, []float64{1, -1})).Compile()
+}
+
+func buildFieldGroups(p *Plan) []fieldGroup {
+	var groups []fieldGroup
+	for i, n := range p.nodes {
+		if n.kind != kindField || p.isSubTFNode(i) {
+			continue
+		}
+		at := slices.IndexFunc(groups, func(g fieldGroup) bool {
+			return g.source == n.spec.Source && g.timeFrame == n.spec.SourceTimeFrame
+		})
+		if at < 0 {
+			groups = append(groups, fieldGroup{source: n.spec.Source, timeFrame: n.spec.SourceTimeFrame})
+			at = len(groups) - 1
+		}
+		groups[at].nodes = append(groups[at].nodes, i)
+		groups[at].names = append(groups[at].names, n.spec.Field)
+	}
+	return groups
 }

@@ -1,6 +1,7 @@
 package factor
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
@@ -28,6 +29,7 @@ type RecordHasher struct {
 	// Another map with the same length whose every cached key is present has
 	// exactly the same key set, so the sorted order is reused without iterating.
 	keys []hashedKey
+	sub  bytes.Buffer // scratch for reflectively encoded nested values
 }
 
 type hashedKey struct {
@@ -225,11 +227,28 @@ func (h *RecordHasher) appendValues(b []byte, values map[string]any) ([]byte, bo
 		b = append(b, ':')
 		b = append(b, k.encoded...)
 		var ok bool
-		if b, ok = appendScalarAny(b, values[k.name]); !ok {
+		if b, ok = appendScalarAny(b, values[k.name]); ok {
+			continue
+		}
+		// A nested or exotic value only encodes this one value reflectively; the record envelope and the
+		// remaining scalar fields stay on the fast path.
+		var err error
+		if b, err = h.appendReflective(b, values[k.name]); err != nil {
 			return b, false
 		}
 	}
 	return b, true
+}
+
+// appendReflective appends the canonical encoding of an interface-typed map element through the reflective encoder.
+func (h *RecordHasher) appendReflective(b []byte, v any) ([]byte, error) {
+	h.sub.Reset()
+	var active map[visit]bool
+	holder := v
+	if err := canonical(&h.sub, reflect.ValueOf(&holder).Elem(), &active); err != nil {
+		return b, err
+	}
+	return append(b, h.sub.Bytes()...), nil
 }
 
 func (h *RecordHasher) sameKeys(values map[string]any) bool {
@@ -288,6 +307,17 @@ func (h *RecordHasher) Digest(r *VersionRecord) ([sha256.Size * 2]byte, error) {
 }
 
 var recordHasherPool = sync.Pool{New: func() any { return &RecordHasher{} }}
+
+// canonicalRecord appends the canonical encoding of r when it is inside the fast contract.
+func canonicalRecord(buffer *bytes.Buffer, r *VersionRecord) bool {
+	h := recordHasherPool.Get().(*RecordHasher)
+	defer recordHasherPool.Put(h)
+	if !h.fastEncode(r) {
+		return false
+	}
+	buffer.Write(h.buf)
+	return true
+}
 
 // contentHashRecord is contentHash for a VersionRecord value.
 func contentHashRecord(r VersionRecord) (string, bool) {
