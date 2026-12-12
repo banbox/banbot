@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/qdbx"
 )
 
 func TestCanonicalStorageIdentityPrefersExplicitIdentity(t *testing.T) {
@@ -34,15 +34,7 @@ func TestSymbolStateStorageIdentityUsesAllocatorNamespace(t *testing.T) {
 	}
 }
 
-func TestCompactProcessLockRootForIdentityIgnoresLegacyConfig(t *testing.T) {
-	oldDataDir, oldDatabase := config.DataDir, DefaultConfig().Database
-	t.Cleanup(func() {
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-	})
-
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://legacy:secret@quest.example:8812/legacy"}
+func TestCompactProcessLockRootForIdentityIsDerivedFromIdentityOnly(t *testing.T) {
 	identity := "explicit:runtime-a"
 	digest := sha256.Sum256([]byte(identity))
 	want := filepath.Join(os.TempDir(), "banbot", "compact", hex.EncodeToString(digest[:]))
@@ -50,11 +42,8 @@ func TestCompactProcessLockRootForIdentityIgnoresLegacyConfig(t *testing.T) {
 	if got := CompactProcessLockRootForIdentity(identity); got != want {
 		t.Fatalf("explicit lock root = %q, want %q", got, want)
 	}
-
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database.Url = "postgresql://changed:credentials@other.example:5432/other"
-	if got := CompactProcessLockRootForIdentity(identity); got != want {
-		t.Fatalf("legacy config changed explicit lock root to %q", got)
+	if got := NewStorage(nil, true, identity).ProcessLockRoot(); got != want {
+		t.Fatalf("storage lock root = %q, want %q", got, want)
 	}
 	if got := CompactProcessLockRootForIdentity("explicit:runtime-b"); got == want {
 		t.Fatal("different explicit storage identities reused a lock root")
@@ -68,18 +57,18 @@ func TestCompactProcessLockRootForIdentityPartitionsFileLeases(t *testing.T) {
 		t.Fatal("different explicit storage identities reused a file-lock root")
 	}
 
-	release, acquired, err := tryAcquireCompactProcessExclusiveLock(firstRoot, "rewrite_identity_test")
+	release, acquired, err := qdbx.TryLock(firstRoot, "rewrite_identity_test", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("first identity lease: acquired=%v err=%v", acquired, err)
 	}
 	defer func() { _ = release() }()
 
-	if _, acquired, err := tryAcquireCompactProcessExclusiveLock(
-		CompactProcessLockRootForIdentity("explicit:runtime-a"), "rewrite_identity_test"); err != nil || acquired {
+	if _, acquired, err := qdbx.TryLock(
+		CompactProcessLockRootForIdentity("explicit:runtime-a"), "rewrite_identity_test", qdbx.LockExclusive); err != nil || acquired {
 		t.Fatalf("same identity lease: acquired=%v err=%v, want blocked", acquired, err)
 	}
 
-	otherRelease, acquired, err := tryAcquireCompactProcessExclusiveLock(secondRoot, "rewrite_identity_test")
+	otherRelease, acquired, err := qdbx.TryLock(secondRoot, "rewrite_identity_test", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("different identity lease: acquired=%v err=%v", acquired, err)
 	}
@@ -89,23 +78,14 @@ func TestCompactProcessLockRootForIdentityPartitionsFileLeases(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := acquireCompactProcessSharedLock(ctx, firstRoot, "rewrite_identity_test"); err == nil {
+	if _, err := qdbx.Lock(ctx, firstRoot, "rewrite_identity_test", qdbx.LockShared); err == nil {
 		t.Fatal("cancelled lock acquisition unexpectedly succeeded")
 	}
 }
 
 func TestCompactProcessLockRootForAllocatorUsesExplicitIdentity(t *testing.T) {
-	oldRoot := compactProcessLockRootFn
-	legacyRoot := filepath.Join(t.TempDir(), "legacy")
-	compactProcessLockRootFn = func() string { return legacyRoot }
-	t.Cleanup(func() { compactProcessLockRootFn = oldRoot })
-
 	explicit := NewSIDAllocatorForStorage("explicit:runtime-lock", t.TempDir())
 	if got := compactProcessLockRootForAllocator(explicit); got != explicit.sharedReservationRoot() {
 		t.Fatalf("explicit allocator lock root = %q, want %q", got, explicit.sharedReservationRoot())
-	}
-	legacy := NewSIDAllocator()
-	if got := compactProcessLockRootForAllocator(legacy); got != legacyRoot {
-		t.Fatalf("legacy allocator lock root = %q, want %q", got, legacyRoot)
 	}
 }

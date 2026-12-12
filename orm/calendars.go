@@ -271,9 +271,6 @@ func (c *Calendars) Ensure(ctx context.Context, need CalendarNeed) *errs.Error {
 	if c == nil || need.EndMS <= need.StartMS {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	byID := make(map[string][]*Instrument)
 	for _, ins := range need.Instruments {
 		if ins == nil || is24x7ID(ins.CalendarID) {

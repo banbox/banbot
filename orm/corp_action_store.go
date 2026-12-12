@@ -7,7 +7,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -32,15 +31,11 @@ const (
 	corpActionBatch = 1000
 )
 
-// corpActionWriteLocks serializes the writers of one instrument's adjustment data (corporate actions and
-// factors) of one storage inside this process, so a writer never plans from rows another local writer has
-// inserted but QuestDB has not applied.
-var corpActionWriteLocks sync.Map // root + "\x00" + table + "\x00" + sid -> *sync.Mutex
-
-func lockAdjustWriter(root, table string, sid int32) func() {
-	lock, _ := corpActionWriteLocks.LoadOrStore(fmt.Sprintf("%s\x00%s\x00%d", root, table, sid), &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	return lock.(*sync.Mutex).Unlock
+// lockAdjustWriter serializes the writers of one instrument's adjustment data (corporate actions and factors)
+// of this storage inside the process, so a writer never plans from rows another local writer has inserted but
+// QuestDB has not applied.
+func (s *Storage) lockAdjustWriter(table string, sid int32) func() {
+	return s.adjustWriters.Lock(adjustWriterKey{table: table, sid: sid})
 }
 
 // CorpActionKey identifies a corporate action of an instrument.
@@ -94,9 +89,6 @@ type corpActionRow struct {
 // ListCorpActions returns the stored corporate actions of sid with startMS <= ExMS < endMS (endMS <= 0: no upper
 // bound), ascending by ex time and type. Removed actions are not returned.
 func (q *Queries) ListCorpActions(ctx context.Context, sid int32, startMS, endMS int64) ([]*CorpAction, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(corpActionTableQ)
 		defer unlock()
@@ -173,9 +165,6 @@ WHERE sid = $1 AND ex_ms >= $2` + bound + ` ORDER BY ex_ms, type`
 // read back. A visibility timeout is a retryable core.ErrDbReadFail: the versions stay written, and a retry finds
 // them and writes nothing.
 func (q *Queries) SaveCorpActions(ctx context.Context, items []*CorpAction) (int, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	bySid := make(map[int32]map[CorpActionKey]*CorpAction)
 	for _, item := range items {
 		if err := item.validate(); err != nil {
@@ -254,15 +243,12 @@ func (q *Queries) PurgeCorpActions(ctx context.Context, sid int32, startMS, endM
 // writeCorpActions runs one read-plan-write cycle for an instrument: plan receives the current row of every key
 // (tombstones included) and returns the rows to write.
 func (q *Queries) writeCorpActions(ctx context.Context, sid int32, plan func(map[CorpActionKey]corpActionRow) []corpActionRow) (int, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	questDB := q.isQuestDB()
 	table := corpActionTablePg
 	if questDB {
 		table = corpActionTableQ
 	}
-	defer lockAdjustWriter(q.processLockRoot(), table, sid)()
+	defer q.storage.lockAdjustWriter(table, sid)()
 	if questDB {
 		unlock := q.LockCompactTableRead(table)
 		defer unlock()
@@ -362,7 +348,7 @@ func (q *Queries) inPgTx(ctx context.Context, fn func(tx *Queries) error) error 
 // following read plans from all rows written before it. A suspended table or a timeout is an error: the caller
 // must not plan from a possibly stale read.
 func waitForQuestWalApplied(ctx context.Context, q *Queries, table, what string) error {
-	ok, err := questWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitRead(ctx, func() (bool, error) {
 		_, applied, suspended, err := queryCompactWalFallback(ctx, q.db, table)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

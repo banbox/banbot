@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -89,13 +90,14 @@ func TestPgSchemaLockNeverLeaksTheLock(t *testing.T) {
 }
 
 func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
+	storage := testStorage(t, true)
 	root := t.TempDir()
 	unlock, err := lockQuestSchemaSetup(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// a second setup on the same storage waits; here it gives up with its context
-	ctx, cancel := context.WithTimeout(context.Background(), 5*compactProcessLockPollInterval)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*qdbx.LockPollInterval)
 	_, err = lockQuestSchemaSetup(ctx, root)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -113,7 +115,7 @@ func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
 	select {
 	case err := <-got:
 		t.Fatalf("second setup did not wait for the first: %v", err)
-	case <-time.After(5 * compactProcessLockPollInterval):
+	case <-time.After(5 * qdbx.LockPollInterval):
 	}
 	unlock()
 	select {
@@ -130,7 +132,7 @@ func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	unlockTables, err := lockAllCompactTablesReadAtRoot(context.Background(), true, root)
+	unlockTables, err := storage.lockAllCompactTablesRead(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,22 +178,22 @@ func (db *schemaVersionDB) QueryRow(context.Context, string, ...any) pgx.Row {
 // process) only once they can be read; a timeout or a read failure is an error, never "nothing to wait for".
 func TestQuestSchemaVersionVisibilityWait(t *testing.T) {
 	v := func(n int64) *int64 { return &n }
-	installCompactWaitScript(t, 4)
+	storage := testStorage(t, true, compactWaitScript(4))
 
 	// empty table, then an older version, then the written one
 	db := &schemaVersionDB{reads: []*int64{nil, v(7), v(9)}}
-	if err := waitQuestSchemaVersionVisible(context.Background(), db, 9); err != nil || db.calls != 3 {
+	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err != nil || db.calls != 3 {
 		t.Fatalf("visible on the third read: err=%v reads=%d", err, db.calls)
 	}
 	// never visible within the timeout
 	db = &schemaVersionDB{reads: []*int64{v(7)}}
-	err := waitQuestSchemaVersionVisible(context.Background(), db, 9)
+	err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9)
 	if err == nil || !strings.Contains(err.Error(), "schema version 9 is not visible") || db.calls != 4 {
 		t.Fatalf("timeout: err=%v reads=%d", err, db.calls)
 	}
 	// a failing probe is reported, not treated as visible
 	db = &schemaVersionDB{reads: []*int64{nil}, err: errors.New("table is suspended")}
-	if err := waitQuestSchemaVersionVisible(context.Background(), db, 9); err == nil || !strings.Contains(err.Error(), "suspended") {
+	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err == nil || !strings.Contains(err.Error(), "suspended") {
 		t.Fatalf("probe failure: %v", err)
 	}
 }

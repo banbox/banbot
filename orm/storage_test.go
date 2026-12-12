@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -213,9 +215,10 @@ func TestExplicitSeriesQueryRequiresExchangeAdapter(t *testing.T) {
 }
 
 func TestExplicitQueryStateIsUsedByEnsureListDates(t *testing.T) {
-	q := NewWithStorage(nil, NewStorage(nil, false, "storage:ensure-list-dates"))
+	storage := testStorage(t, false)
+	q := storage.NewQueries(nil)
 	exchange := &listDateExchange{info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
-	if err := EnsureListDatesWithState(q, nil, exchange, nil, nil); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
+	if err := EnsureListDatesWithStateAndOptions(q, nil, exchange, nil, nil, testKlineOptions(storage)); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("EnsureListDates error = %v, want explicit symbol state error", err)
 	}
 
@@ -229,7 +232,7 @@ func TestExplicitQueryStateIsUsedByEnsureListDates(t *testing.T) {
 func TestExplicitSymbolStateConnDoesNotFallBackToLegacyStorage(t *testing.T) {
 	state := NewCatalogWithAllocator(NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()))
 	_, _, err := state.Conn(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
+	if err == nil || !strings.Contains(err.Error(), "not bound to storage") {
 		t.Fatalf("explicit symbol state connection error = %v, want fail-closed storage error", err)
 	}
 }
@@ -237,65 +240,61 @@ func TestExplicitSymbolStateConnDoesNotFallBackToLegacyStorage(t *testing.T) {
 func TestStorageBoundCompactStateAndRewriteIntentAreIsolated(t *testing.T) {
 	first := NewStorage(nil, true, t.Name()+":first")
 	second := NewStorage(nil, true, t.Name()+":second")
+	t.Cleanup(func() {
+		_ = os.RemoveAll(first.ProcessLockRoot())
+		_ = os.RemoveAll(second.ProcessLockRoot())
+	})
 	q := first.NewQueries(nil)
 	q.MarkTableForCompact("sranges_q", 3)
-	firstState := compactStateForRoot(first.ProcessLockRoot())
-	secondState := compactStateForRoot(second.ProcessLockRoot())
-	firstState.mu.Lock()
-	firstPending := firstState.tables["sranges_q"].pendingRows
-	firstState.mu.Unlock()
-	secondState.mu.Lock()
-	_, secondSeen := secondState.tables["sranges_q"]
-	secondState.mu.Unlock()
+	first.cpt.mu.Lock()
+	firstPending := first.cpt.tables["sranges_q"].pendingRows
+	first.cpt.mu.Unlock()
+	second.cpt.mu.Lock()
+	_, secondSeen := second.cpt.tables["sranges_q"]
+	second.cpt.mu.Unlock()
 	if firstPending != 3 || secondSeen {
 		t.Fatalf("compact state crossed storage owners: first=%d secondSeen=%t", firstPending, secondSeen)
 	}
-	compactStatesMu.Lock()
-	delete(compactStates, first.ProcessLockRoot())
-	delete(compactStates, second.ProcessLockRoot())
-	compactStatesMu.Unlock()
 
-	firstRoot := t.TempDir()
-	secondRoot := t.TempDir()
-	intent := &questRewriteSwapIntent{Source: "source", Temp: "temp", Backup: "backup"}
-	if err := saveQuestRewriteSwapIntentAtRoot(intent, firstRoot); err != nil {
+	intent := &qdbx.Intent{Version: 1, Source: "source", Temp: "temp", Backup: "backup"}
+	if err := first.swapper().Intents.Save(intent); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := questRewriteIntentStoreForRoot(secondRoot).Load("source"); err != nil || got != nil {
+	if got, err := second.swapper().Intents.Load("source"); err != nil || got != nil {
 		t.Fatalf("rewrite intent leaked to another storage: intent=%+v err=%v", got, err)
 	}
-	if got, err := questRewriteIntentStoreForRoot(firstRoot).Load("source"); err != nil || got == nil {
-		t.Fatalf("rewrite intent missing from owner root: intent=%+v err=%v", got, err)
+	if got, err := first.swapper().Intents.Load("source"); err != nil || got == nil {
+		t.Fatalf("rewrite intent missing from owner storage: intent=%+v err=%v", got, err)
 	}
-	if err := clearQuestRewriteSwapIntentAtRoot("source", firstRoot); err != nil {
+	if err := first.swapper().Intents.Remove("source"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
-	oldPg, oldQdb := runStoragePgMigrations, runStorageQdbMigrations
-	t.Cleanup(func() { runStoragePgMigrations, runStorageQdbMigrations = oldPg, oldQdb })
 	var pgCalls, qdbCalls int
 	var qdbRoot string
-	runStoragePgMigrations = func(context.Context, *pgxpool.Pool) *errs.Error {
-		pgCalls++
-		return nil
-	}
-	runStorageQdbMigrations = func(_ context.Context, _ *pgxpool.Pool, root string) *errs.Error {
-		qdbCalls++
-		qdbRoot = root
-		return nil
-	}
+	hooks := WithStorageOptions(func(o *StorageOptions) {
+		o.Hooks.RunPgMigrations = func(context.Context, *pgxpool.Pool) *errs.Error {
+			pgCalls++
+			return nil
+		}
+		o.Hooks.RunQdbMigrations = func(_ context.Context, s *Storage) *errs.Error {
+			qdbCalls++
+			qdbRoot = s.ProcessLockRoot()
+			return nil
+		}
+	})
 	autoCreate := &config.DatabaseConfig{AutoCreate: true}
 
-	if err := NewStorage(nil, false, "database:ensure-schema-off").EnsureSchema(context.Background(), &config.DatabaseConfig{}); err != nil {
+	if err := NewStorage(nil, false, "database:ensure-schema-off", hooks).EnsureSchema(context.Background(), &config.DatabaseConfig{}); err != nil {
 		t.Fatal(err)
 	}
 	if pgCalls != 0 {
 		t.Fatalf("auto_create=false ran %d migrations", pgCalls)
 	}
 
-	pg := NewStorage(nil, false, "database:ensure-schema-pg")
+	pg := NewStorage(nil, false, "database:ensure-schema-pg", hooks)
 	for range 2 {
 		if err := pg.EnsureSchema(context.Background(), autoCreate); err != nil {
 			t.Fatal(err)
@@ -305,7 +304,7 @@ func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
 		t.Fatalf("timescale schema calls pg=%d qdb=%d", pgCalls, qdbCalls)
 	}
 
-	quest := NewStorage(nil, true, "database:ensure-schema-qdb")
+	quest := NewStorage(nil, true, "database:ensure-schema-qdb", hooks)
 	if err := quest.EnsureSchema(context.Background(), autoCreate); err != nil {
 		t.Fatal(err)
 	}
@@ -315,17 +314,16 @@ func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
 }
 
 func TestStorageEnsureSchemaRetriesAfterFailure(t *testing.T) {
-	oldPg := runStoragePgMigrations
-	t.Cleanup(func() { runStoragePgMigrations = oldPg })
 	calls := 0
-	runStoragePgMigrations = func(context.Context, *pgxpool.Pool) *errs.Error {
-		calls++
-		if calls == 1 {
-			return errs.NewMsg(core.ErrDbExecFail, "migration failed")
+	storage := NewStorage(nil, false, "database:ensure-schema-retry", WithStorageOptions(func(o *StorageOptions) {
+		o.Hooks.RunPgMigrations = func(context.Context, *pgxpool.Pool) *errs.Error {
+			calls++
+			if calls == 1 {
+				return errs.NewMsg(core.ErrDbExecFail, "migration failed")
+			}
+			return nil
 		}
-		return nil
-	}
-	storage := NewStorage(nil, false, "database:ensure-schema-retry")
+	}))
 	autoCreate := &config.DatabaseConfig{AutoCreate: true}
 	if err := storage.EnsureSchema(context.Background(), autoCreate); err == nil {
 		t.Fatal("expected first migration failure")

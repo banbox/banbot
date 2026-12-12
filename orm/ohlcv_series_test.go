@@ -3,12 +3,14 @@ package orm
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm/qdbx"
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg"
@@ -482,7 +484,7 @@ func TestKlineSelectProjectionUsesDefaultsOrRequestedFields(t *testing.T) {
 }
 
 func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
-	columns := []questTableColumn{
+	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true},
 		{Name: "open", Type: "DOUBLE"},
@@ -507,7 +509,7 @@ func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
 			t.Fatalf("aggregate query %q missing %q", query, want)
 		}
 	}
-	if _, err := buildQuestKlineAddColumnSQL("kline_2m", questTableColumn{Name: "optional_note", Type: "STRING"}); err != nil {
+	if _, err := buildQuestKlineAddColumnSQL("kline_2m", qdbx.Column{Name: "optional_note", Type: "STRING"}); err != nil {
 		t.Fatalf("dynamic extension column must have valid DDL: %v", err)
 	}
 }
@@ -616,20 +618,17 @@ func TestUpdateSeriesValidatesRowsBeforeRangeUpdate(t *testing.T) {
 	exs := &Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	invalid := &DataSeries{Sid: 1, TimeMS: 60_000, Values: map[string]any{"open": 1.0}}
 
-	if err := (&Queries{}).UpdateSeries(exs, "1m", 60_000, 120_000, []*DataSeries{invalid}, false); err == nil {
+	if err := testQueries(t, nil, false).UpdateSeries(exs, "1m", 60_000, 120_000, []*DataSeries{invalid}, false); err == nil {
 		t.Fatal("expected invalid series error before database range update")
 	}
 }
 
 func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 	testutil.RequireIntegration(t)
-	initSeriesRepoTestApp(t, mustFindSeriesRepoConfig(t, "config.local.yml"))
-	if IsQuestDB {
-		t.Skip("postgres/timescale backend is not active")
-	}
+	openIntegrationPg(t)
 
 	ctx := context.Background()
-	q, conn, err := Conn(ctx)
+	q, conn, err := integrationConn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

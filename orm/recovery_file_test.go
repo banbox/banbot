@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/orm/qdbx"
 )
 
 func TestRecoveryFilePublishReplaceAndResync(t *testing.T) {
@@ -21,10 +23,10 @@ func TestRecoveryFilePublishReplaceAndResync(t *testing.T) {
 		if err := file.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := publishRecoveryFile(file.Name(), target); err != nil {
+		if err := qdbx.PublishRecoveryFile(file.Name(), target); err != nil {
 			t.Fatal(err)
 		}
-		if err := syncDirectory(root); err != nil {
+		if err := qdbx.SyncDirectory(root); err != nil {
 			t.Fatal(err)
 		}
 		if err := syncExistingExSymbolRecoveryFile(target); err != nil {
@@ -35,10 +37,10 @@ func TestRecoveryFilePublishReplaceAndResync(t *testing.T) {
 			t.Fatalf("published payload %q: %v", got, err)
 		}
 	}
-	if err := syncDirectory(target); err == nil {
+	if err := qdbx.SyncDirectory(target); err == nil {
 		t.Fatal("regular file accepted as recovery directory")
 	}
-	if err := syncDirectory(filepath.Join(root, "missing")); err == nil {
+	if err := qdbx.SyncDirectory(filepath.Join(root, "missing")); err == nil {
 		t.Fatal("missing recovery directory accepted")
 	}
 }

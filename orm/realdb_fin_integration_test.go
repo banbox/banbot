@@ -542,7 +542,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *Queries, catalog *Catal
 	venue.fail = nil
 
 	// the automatic hook: throttled, best effort
-	finSyncSeen.Delete(finSyncKey{storage: q.Storage(), sid: sid})
+	q.Storage().finSeen.Forget(sid)
 	venue.calls = nil
 	if SyncFundamentalsDue(ctx, q, venue, ins, FinSyncOptions{NowMS: now3 + 3600000, Statements: []string{FinIncome}}) || len(venue.calls) != 0 {
 		t.Fatalf("hook inside the stored interval fetched: %v", venue.calls)

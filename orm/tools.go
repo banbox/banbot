@@ -5,8 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/exg"
 
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"

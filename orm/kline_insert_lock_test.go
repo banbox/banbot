@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -139,17 +139,13 @@ func (s *insKlineExecStub) Exec(_ context.Context, sql string, _ ...interface{})
 }
 
 func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	IsQuestDB = false
-	defer func() { IsQuestDB = oldQuestDB }()
-
-	key := insKlineLockKey(7, "15m")
+	db := &insKlineExecStub{tag: pgconn.NewCommandTag("INSERT 0 0")}
+	q := testQueries(t, db, false)
+	key := q.insertLockKey(7, "15m")
 	insKlineLocksmu.Lock()
 	delete(insKlineLocks, key)
 	insKlineLocksmu.Unlock()
 
-	db := &insKlineExecStub{tag: pgconn.NewCommandTag("INSERT 0 0")}
-	q := New(db)
 	claimed, err := q.tryAddInsKlinePg(context.Background(), AddInsKlineParams{Sid: 7, Timeframe: "15m", StartMs: 10, StopMs: 20})
 	if err != nil {
 		t.Fatal(err)
@@ -169,30 +165,21 @@ func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
 }
 
 func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	oldDataDir := config.DataDir
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	defer func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-	}()
-
-	key := insKlineLockKey(8, "15m")
+	db := &repairDBStub{}
+	q := testQueries(t, db, true)
+	key := q.insertLockKey(8, "15m")
 	insKlineLocksmu.Lock()
 	delete(insKlineLocks, key)
 	insKlineLocksmu.Unlock()
 
-	ownerTS := normalizeQuestTimestamp(time.Now().Add(-time.Second))
-	root := klineInsertLockRoot()
+	ownerTS := qdbx.NormalizeTimestamp(time.Now().Add(-time.Second))
+	root := q.insertLockRoot()
 	claimed, err := acquireKlineInsertFileLock(root, 8, "15m", ownerTS)
 	if err != nil || !claimed {
 		t.Fatalf("owner claim failed: claimed=%v err=%v", claimed, err)
 	}
 	defer releaseKlineInsertFileLock(root, 8, "15m", ownerTS)
 
-	db := &repairDBStub{}
-	q := New(db)
 	ts, err := q.AddInsKline(context.Background(), AddInsKlineParams{Sid: 8, Timeframe: "15m", StartMs: 10, StopMs: 20})
 	if err != nil {
 		t.Fatal(err)
@@ -206,23 +193,14 @@ func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
 }
 
 func TestDelInsKlineFailureReleasesLeaseButKeepsMarker(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	oldDataDir := config.DataDir
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	defer func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-	}()
-
-	ts := normalizeQuestTimestamp(time.Now())
-	root := klineInsertLockRoot()
+	db := &repairDBStub{execErr: errors.New("delete marker failed")}
+	q := testQueries(t, db, true)
+	ts := qdbx.NormalizeTimestamp(time.Now())
+	root := q.insertLockRoot()
 	claimed, err := acquireKlineInsertFileLock(root, 9, "15m", ts)
 	if err != nil || !claimed {
 		t.Fatalf("claim failed: claimed=%v err=%v", claimed, err)
 	}
-	db := &repairDBStub{execErr: errors.New("delete marker failed")}
-	q := New(db)
 	if err := q.DelInsKline(context.Background(), 9, "15m", ts); err == nil {
 		t.Fatal("expected marker deletion error")
 	}

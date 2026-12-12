@@ -2,9 +2,10 @@ package orm
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/calendar"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
@@ -290,8 +291,7 @@ func ResolveSeriesExSymbol(evt *DataSeries, extras ...*Instrument) *Instrument {
 }
 
 // ResolveSeriesExSymbolWithSymbolState resolves SID-only series against the
-// supplied runtime catalog. A non-nil state never consults the legacy catalog;
-// the nil-state wrapper above preserves the old facade for legacy callers.
+// supplied runtime catalog; a nil state resolves only from extras.
 func ResolveSeriesExSymbolWithSymbolState(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
 	return resolveSeriesExSymbol(state, evt, extras...)
 }
@@ -695,7 +695,7 @@ func ResampleDataSeries(exs *Instrument, tf string, rows, prev []*DataSeries, to
 }
 
 // ResampleDataSeriesWithSymbolState keeps SID-only rows on the supplied
-// runtime symbol catalog while retaining the legacy wrapper above.
+// runtime symbol catalog.
 func ResampleDataSeriesWithSymbolState(state *Catalog, exs *Instrument, tf string,
 	rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool,
 ) ([]*DataSeries, bool, error) {

@@ -11,10 +11,6 @@ import (
 )
 
 func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	bar := &banexg.Kline{Time: 1704067200000, Open: 1, High: 3, Low: 1, Close: 2, Volume: 4}
 	writes := 0
 	db := &visibilityDBStub{exec: func(sql string, args ...any) (pgconn.CommandTag, error) {
@@ -34,7 +30,7 @@ func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
 		}
 		return pgconn.CommandTag{}, nil
 	}}
-	q := New(db).WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: bar.Time + 60000, ClockValid: true})
+	q := testQueries(t, db, true).WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: bar.Time + 60000, ClockValid: true})
 	if err := q.SetUnfinish(17, "1m", bar.Time+30000, bar); err != nil {
 		t.Fatal(err)
 	}
@@ -44,10 +40,6 @@ func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
 }
 
 func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *testing.T) {
-	installMetadataVersionTestRoot(t)
-	previous := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = previous })
 	eventMS := int64(1704067200000)
 	var lastVersion time.Time
 	var current *banexg.Kline
@@ -81,7 +73,7 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 			}}
 		},
 	}
-	q := New(db).WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: eventMS + 60000, ClockValid: true})
+	q := testQueries(t, db, true).WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: eventMS + 60000, ClockValid: true})
 	if err := q.SetUnfinish(17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +96,6 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 }
 
 func TestQuestUnfinishedBarReadsLegacyNullEventTimestamp(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
 	eventMS := int64(1704067200000)
 	db := &visibilityDBStub{queryRow: func(sql string, args ...any) pgx.Row {
 		if !strings.Contains(sql, "coalesce(bar_ts, ts)") {
@@ -123,7 +112,7 @@ func TestQuestUnfinishedBarReadsLegacyNullEventTimestamp(t *testing.T) {
 			return nil
 		}}
 	}}
-	bar, _, _, err := New(db).queryUnfinish(17, "1m", eventMS)
+	bar, _, _, err := testQueries(t, db, true).queryUnfinish(17, "1m", eventMS)
 	if err != nil || bar.Time != eventMS {
 		t.Fatalf("legacy unfinished bar=%+v error=%v", bar, err)
 	}

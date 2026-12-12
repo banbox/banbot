@@ -30,10 +30,6 @@ import (
 //
 // A sync that fails on the venue (network, banexg CodeNotSupport) leaves the stored data untouched.
 
-// AdjCheckTolerance is the relative difference above which the price step derived from corporate actions and
-// the step of the venue's factors on the same ex-date are reported as a mismatch.
-var AdjCheckTolerance = 1e-3
-
 // Sources of the price factors of a sync (AdjSyncResult.Source).
 const (
 	AdjSourceVendor  = "vendor"
@@ -179,9 +175,6 @@ func SyncAdjFactors(ctx context.Context, q *Queries, exchange banexg.BanExchange
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync adjustment factors: a stored instrument is required")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	untilMS = syncNowMS(q, untilMS)
 	stored, err_ := q.GetAdjFactors(ctx, ins.ID)
 	if err_ != nil {
@@ -246,9 +239,6 @@ func SyncAdjFactors(ctx context.Context, q *Queries, exchange banexg.BanExchange
 func SyncAdjustments(ctx context.Context, q *Queries, exchange banexg.BanExchange, ins *Instrument, untilMS int64) (*AdjustmentSyncResult, *errs.Error) {
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync adjustments: a stored instrument is required")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	stored, err_ := q.GetAdjFactors(ctx, ins.ID)
 	if err_ != nil {
@@ -380,8 +370,8 @@ func (p *adjSyncPlan) fromActions(res *AdjSyncResult) ([]AdjPoint, *errs.Error) 
 		}
 		want := AdjPoint{StartMS: p.last.StartMS, Factor: before.factor() * step,
 			Share: before.share() * shareStep(p.byDate[p.last.StartMS])}
-		if ok && (!sameFactorValue(want.Factor, p.last.factor(), AdjConflictTolerance) ||
-			!sameFactorValue(want.Share, p.last.share(), AdjConflictTolerance)) {
+		if ok && (!sameFactorValue(want.Factor, p.last.factor(), p.q.storage.adjConflictTolerance()) ||
+			!sameFactorValue(want.Share, p.last.share(), p.q.storage.adjConflictTolerance())) {
 			res.Conflicts = append(res.Conflicts, AdjConflict{StartMS: p.last.StartMS, Stored: p.last, Got: want})
 		}
 	}
@@ -468,7 +458,7 @@ func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncRe
 			continue
 		}
 		at := p.line.At(item.Time)
-		if !sameFactorValue(at.factor(), item.Factor/base, AdjConflictTolerance) {
+		if !sameFactorValue(at.factor(), item.Factor/base, p.q.storage.adjConflictTolerance()) {
 			res.Conflicts = append(res.Conflicts, AdjConflict{StartMS: item.Time, Stored: at,
 				Got: AdjPoint{StartMS: item.Time, Factor: item.Factor / base, Share: at.share()}})
 		}
@@ -515,7 +505,7 @@ func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncRe
 			if err != nil {
 				return nil, err
 			}
-			if vendorStep := next.Factor / state.factor(); ok && !sameFactorValue(vendorStep, derived, AdjCheckTolerance) {
+			if vendorStep := next.Factor / state.factor(); ok && !sameFactorValue(vendorStep, derived, p.q.storage.adjCheckTolerance()) {
 				res.Mismatches = append(res.Mismatches, AdjMismatch{StartMS: ms, Vendor: vendorStep, Derived: derived})
 			}
 		}

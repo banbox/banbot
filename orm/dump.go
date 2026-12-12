@@ -8,8 +8,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 type DumpRow struct {
@@ -118,45 +116,4 @@ func (s *DumpSink) Close() error {
 	s.encoder = nil
 	s.file = nil
 	return firstErr
-}
-
-var (
-	legacyDumpMu sync.Mutex
-	legacyDump   *DumpSink
-)
-
-func SetDump(file *os.File) {
-	legacyDumpMu.Lock()
-	old := legacyDump
-	legacyDump = NewDumpSink(file, btime.UTCStamp)
-	legacyDumpMu.Unlock()
-	if old != nil {
-		_ = old.Close()
-	}
-}
-
-func AddDumpRow(src, key string, val interface{}) {
-	legacyDumpMu.Lock()
-	sink := legacyDump
-	legacyDumpMu.Unlock()
-	sink.Add(src, key, val)
-}
-
-func FlushDumps() {
-	legacyDumpMu.Lock()
-	sink := legacyDump
-	legacyDumpMu.Unlock()
-	if err := sink.Flush(); err != nil {
-		log.Error("flush dump rows fail", zap.Error(err))
-	}
-}
-
-func CloseDump() {
-	legacyDumpMu.Lock()
-	sink := legacyDump
-	legacyDump = nil
-	legacyDumpMu.Unlock()
-	if err := sink.Close(); err != nil {
-		log.Error("close dump file fail", zap.Error(err))
-	}
 }

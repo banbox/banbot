@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
@@ -31,9 +30,12 @@ type RollSyncResult struct {
 	Switches  []RollSwitch  // the switches behind Added, with decision day, closes and reason
 }
 
-// rollReadBars reads the stored raw daily bars of a contract that start before endMS, ascending. It is a seam for
-// tests without bar tables.
-var rollReadBars = func(_ context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
+// rollReadBars reads the stored raw daily bars of a contract that start before endMS, ascending.
+// StorageHooks.RollReadBars replaces it in tests without bar tables.
+func rollReadBars(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
+	if hook := q.storage.hooks().RollReadBars; hook != nil {
+		return hook(ctx, q, ins, endMS)
+	}
 	fields := []string{klineClose, klineVolume}
 	if ins.BarFamily().Has(FieldOpenInterest) {
 		fields = append(fields, FieldOpenInterest)
@@ -115,9 +117,6 @@ func (q *Queries) SyncRollTable(ctx context.Context, cont *Instrument, rule Roll
 	if err := q.rollCheck(cont); err != nil {
 		return nil, err
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	rule, err_ := rule.normalized()
 	if err_ != nil {
 		return nil, errs.New(core.ErrBadConfig, err_)
@@ -152,11 +151,12 @@ func (q *Queries) SyncRollTable(ctx context.Context, cont *Instrument, rule Roll
 	if n := len(derived); n > 0 {
 		lastDerived = derived[n-1].StartMS
 	}
+	tol := q.storage.adjConflictTolerance()
 	cut := 0 // derived points before cut are at or before the newest stored point
 	if lastStored != nil {
 		cut = sort.Search(len(derived), func(i int) bool { return derived[i].StartMS > lastStored.StartMS })
 		for _, p := range derived[:cut] {
-			if !hasRollPoint(byStart[p.StartMS], p) {
+			if !hasRollPoint(byStart[p.StartMS], p, tol) {
 				stor := AdjPoint{StartMS: p.StartMS}
 				if got := byStart[p.StartMS]; len(got) > 0 {
 					stor = got[len(got)-1]
@@ -165,7 +165,7 @@ func (q *Queries) SyncRollTable(ctx context.Context, cont *Instrument, rule Roll
 			}
 		}
 		for _, p := range stored {
-			if p.StartMS <= lastDerived && !hasRollPoint(derivedAt(derived, p.StartMS), p) && !conflictAt(res.Conflicts, p.StartMS) {
+			if p.StartMS <= lastDerived && !hasRollPoint(derivedAt(derived, p.StartMS), p, tol) && !conflictAt(res.Conflicts, p.StartMS) {
 				res.Conflicts = append(res.Conflicts, AdjConflict{StartMS: p.StartMS, Stored: p, Got: AdjPoint{StartMS: p.StartMS}})
 			}
 		}
@@ -210,9 +210,9 @@ func conflictAt(list []AdjConflict, startMS int64) bool {
 }
 
 // hasRollPoint reports whether one of cands is the same period as p: the same contract and the same factor.
-func hasRollPoint(cands []AdjPoint, p AdjPoint) bool {
+func hasRollPoint(cands []AdjPoint, p AdjPoint, tol float64) bool {
 	for _, c := range cands {
-		if c.SubID == p.SubID && sameFactorValue(c.factor(), p.factor(), AdjConflictTolerance) {
+		if c.SubID == p.SubID && sameFactorValue(c.factor(), p.factor(), tol) {
 			return true
 		}
 	}
@@ -268,9 +268,6 @@ func (q *Queries) SyncRollTableFromVenue(ctx context.Context, cont *Instrument, 
 	}
 	if fetcher == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "roll table: a contract chain fetcher is required")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	in, err := q.rollLoad(ctx, cont)
 	if err != nil {
@@ -390,9 +387,6 @@ func (q *Queries) MappedContract(ctx context.Context, cont *Instrument, atMS int
 	if !cont.Combined {
 		return cont, true
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	line, err := q.GetFactorLine(ctx, cont.ID)
 	if err != nil || line.Empty() {
 		return nil, false
@@ -416,13 +410,6 @@ func (q *Queries) MappedContract(ctx context.Context, cont *Instrument, atMS int
 	return nil, false
 }
 
-type rollSyncKey struct {
-	storage *Storage
-	sid     int32
-}
-
-var rollSyncSeen sync.Map // rollSyncKey -> int64 (ms of the last attempt)
-
 // syncRollsAfterDownload keeps the roll tables of continuous futures instruments current: ins is either such an
 // instrument or a dated contract whose new bars can extend the tables of its product's continuous instruments.
 // Only an empty or continuous line is synced (a Combined instrument with a corporate-action line is left alone), with
@@ -444,8 +431,7 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 		conts = sess.symbols.continuousOf(ins)
 	}
 	for _, cont := range conts {
-		key := rollSyncKey{storage: sess.Storage(), sid: cont.ID}
-		if last, ok := rollSyncSeen.Load(key); ok && nowMS-last.(int64) < adjSyncEveryMS && nowMS >= last.(int64) {
+		if last, ok := sess.storage.rollSeen.Last(cont.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
 			continue
 		}
 		line, err := sess.GetFactorLine(ctx, cont.ID)
@@ -461,10 +447,10 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 			}
 			rule = RollRule{}
 		}
-		rollSyncSeen.Store(key, nowMS)
+		sess.storage.rollSeen.Mark(cont.ID, nowMS)
 		res, err := sess.SyncRollTable(ctx, cont, rule)
 		if err != nil {
-			rollSyncSeen.Delete(key)
+			sess.storage.rollSeen.Forget(cont.ID)
 			log.Warn("sync roll table fail", zap.String("symbol", cont.Symbol), zap.Int32("sid", cont.ID), zap.String("err", err.Short()))
 			continue
 		}

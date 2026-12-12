@@ -40,7 +40,6 @@ func newEntryRuntime(process *runtime.Process, mode string, startAt int64, id en
 		Env:     core.RunEnvTest,
 		StartAt: startAt,
 		Markets: exg.MarketsOf(id.exchange),
-		Storage: orm.CurrentStorage(),
 		Pairs:   id.pairs,
 	})
 	if err != nil {

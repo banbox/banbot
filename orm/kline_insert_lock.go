@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/qdbx"
 )
 
 const (
@@ -18,11 +19,6 @@ const (
 	klineInsertWaitPoll    = 100 * time.Millisecond
 	klineInsertMaxRetry    = 10
 )
-
-// QuestDB may take longer to publish sranges_q while many historical K-line
-// batches are being written concurrently. Keep the owner/recovery grace long
-// enough to absorb that WAL backlog; callers still validate the physical rows.
-var klineInsertQuestVisibilityGrace = 30 * time.Second
 
 type klineInsertLockOwner struct {
 	PID   int    `json:"pid"`
@@ -76,7 +72,7 @@ func acquireKlineInsertFileLock(root string, sid int32, timeframe string, ts tim
 		_ = f.Close()
 		return false, err
 	}
-	token := normalizeQuestTimestamp(ts).Format(time.RFC3339Nano)
+	token := qdbx.NormalizeTimestamp(ts).Format(time.RFC3339Nano)
 	owner := klineInsertLockOwner{PID: os.Getpid(), Token: token}
 	data, err := json.Marshal(owner)
 	if err == nil {
@@ -104,7 +100,7 @@ func releaseKlineInsertFileLock(root string, sid int32, timeframe string, ts tim
 		return nil
 	}
 	path := klineInsertLockPath(root, sid, timeframe)
-	token := normalizeQuestTimestamp(ts).Format(time.RFC3339Nano)
+	token := qdbx.NormalizeTimestamp(ts).Format(time.RFC3339Nano)
 	heldKlineInsertLocksMu.Lock()
 	held, ok := heldKlineInsertLocks[path]
 	if ok && held.token == token {

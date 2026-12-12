@@ -270,10 +270,6 @@ func (r *contextRecordingSeriesRepo) UpdateSeriesCoverage(ctx context.Context, i
 }
 
 func TestSeriesStorePassesContextThroughUnchanged(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuest })
-
 	repo := &contextRecordingSeriesRepo{stubStoreRepo: &stubStoreRepo{}}
 	store := NewSeriesStore(repo)
 	info := testSeriesInfo("context_passthrough")
@@ -325,10 +321,6 @@ func TestNormalizeDataRecordsRejectsSidMismatch(t *testing.T) {
 }
 
 func TestSeriesDynamicFieldsAreNullable(t *testing.T) {
-	oldQuest := IsQuestDB
-	IsQuestDB = false
-	t.Cleanup(func() { IsQuestDB = oldQuest })
-
 	fields := []SeriesField{
 		{Name: "float_value", Type: "float"},
 		{Name: "int_value", Type: "int"},
@@ -337,9 +329,9 @@ func TestSeriesDynamicFieldsAreNullable(t *testing.T) {
 		{Name: "json_value", Type: "json"},
 	}
 	info := NewSeriesInfo("nullable", "1m", fields)
-	ddl := buildSeriesTableDDL(info)
+	ddl := buildSeriesTableDDL(info, false)
 	for _, field := range fields {
-		if strings.Contains(ddl, quoteIdent(field.Name)+" "+seriesSQLType(field.Type)+" NOT NULL") {
+		if strings.Contains(ddl, quoteIdent(field.Name)+" "+seriesSQLType(field.Type, false)+" NOT NULL") {
 			t.Fatalf("dynamic field must be nullable: %s", ddl)
 		}
 	}
@@ -350,7 +342,7 @@ func TestSeriesDynamicFieldsAreNullable(t *testing.T) {
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}}
 	row := &DataRecord{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"float_value": nil}}
-	if err := (&dbSeriesRepo{}).insertSeriesBatch(context.Background(), New(db), info, []*DataRecord{row}); err != nil {
+	if err := (&dbSeriesRepo{}).insertSeriesBatch(context.Background(), testQueries(t, db, false), info, []*DataRecord{row}); err != nil {
 		t.Fatalf("insert nullable series row: %v", err)
 	}
 	for i, got := range args[3:] {

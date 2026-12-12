@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -33,31 +32,6 @@ type KlineRuntimeOptions struct {
 	// workers and reports accepted base rows, including partial batches.
 	DownloadContext context.Context
 	OnWriteRecords  func(int64)
-}
-
-// LegacyKlineRuntimeOptions snapshots the process-default storage path (SetDefaultConfig, SetDefaultRun) for
-// option-less helpers. Runners construct options from their own state (NewKlineRuntimeOptions).
-func LegacyKlineRuntimeOptions() KlineRuntimeOptions {
-	cfg := DefaultConfig()
-	run := currentDefaultRun()
-	backtest := run.Mode == core.RunModeBackTest
-	concurNum := run.ConcurNum
-	if concurNum <= 0 {
-		concurNum = 2
-	}
-	return KlineRuntimeOptions{
-		Backtest:           backtest,
-		Live:               run.Mode == core.RunModeLive,
-		StrictReplay:       backtest && cfg.BTStrict && cfg.BTNoKlineDownload,
-		NoDownload:         cfg.BTNoKlineDownload,
-		NetDisable:         run.NetDisable,
-		HistoricalCoverage: cfg.HistoricalCoverage,
-		TimeRangeEndMS:     timeRangeEnd(cfg.TimeRange),
-		ConcurNum:          concurNum,
-		NowMS:              btime.UTCStamp(),
-		ClockValid:         true,
-		Sleep:              core.Sleep,
-	}
 }
 
 // NewKlineRuntimeOptions binds K-line policy from explicit runtime fields.

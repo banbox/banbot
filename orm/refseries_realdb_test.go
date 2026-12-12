@@ -28,11 +28,6 @@ func TestRealDBTimescaleRefSeries(t *testing.T) {
 func realDBRefSeries(t *testing.T, storage *Storage) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	// the series repository follows the package backend switch for its SQL dialect
-	previous := IsQuestDB
-	IsQuestDB = storage.IsQuestDB()
-	t.Cleanup(func() { IsQuestDB = previous })
-
 	store := NewSeriesStore(NewSeriesRepo(storage))
 	catalog := NewCatalog()
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))

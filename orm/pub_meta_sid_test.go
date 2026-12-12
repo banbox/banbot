@@ -10,12 +10,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// withNeverVisiblePoll makes every QuestDB visibility wait check once and then time out, as if the WAL never
+// applied the rows.
+func withNeverVisiblePoll() StorageOption {
+	return withVisibilityPoll(func(_ context.Context, _ qdbx.Window, check func() (bool, error)) (bool, error) {
+		if _, err := check(); err != nil {
+			return false, err
+		}
+		return false, nil
+	})
+}
 
 func assertExSymbolVisibilityTimeout(t *testing.T, n int64, err error) {
 	t.Helper()
@@ -27,19 +38,7 @@ func assertExSymbolVisibilityTimeout(t *testing.T, n int64, err error) {
 }
 
 func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
-	oldQuestDB, oldDataDir, oldDatabase, oldWait := IsQuestDB, config.DataDir, DefaultConfig().Database, questWaitForCondition
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
-	questWaitForCondition = func(_ context.Context, _ time.Duration, _ time.Duration, check func() (bool, error)) (bool, error) {
-		return check()
-	}
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-		questWaitForCondition = oldWait
-	})
+	storage := testStorage(t, true, withInstantVisibility())
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -75,7 +74,7 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 		},
 	}
 
-	n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{row})
+	n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{row})
 	if err != nil || n != 1 {
 		t.Fatalf("initial AddSymbols = (%d, %v), want one inserted symbol", n, err)
 	}
@@ -85,24 +84,9 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 }
 
 func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcrossRoots(t *testing.T) {
-	oldQuestDB, oldDataDir, oldDatabase, oldRootFn, oldWait := IsQuestDB, config.DataDir, DefaultConfig().Database, compactProcessLockRootFn, questWaitForCondition
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
-	compactProcessLockRootFn = func() string { return t.TempDir() }
-	questWaitForCondition = func(_ context.Context, _ time.Duration, _ time.Duration, check func() (bool, error)) (bool, error) {
-		if _, err := check(); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-		compactProcessLockRootFn = oldRootFn
-		questWaitForCondition = oldWait
-	})
+	// each runtime has its own lease root, as two processes with different data dirs have
+	firstStorage := testStorage(t, true, withNeverVisiblePoll())
+	secondStorage := testStorage(t, true, withNeverVisiblePoll())
 
 	namespace := "shared-ledger-" + t.Name()
 	firstRoot, secondRoot := t.TempDir(), t.TempDir()
@@ -153,12 +137,12 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 		_ = removeSharedSIDReservations(firstAllocator, []exSymbolRecoveryRow{expected})
 	}()
 
-	n, err := New(db).WithCatalog(first).AddInstruments(context.Background(), []*Instrument{row})
+	n, err := firstStorage.NewQueries(db).WithCatalog(first).AddInstruments(context.Background(), []*Instrument{row})
 	assertExSymbolVisibilityTimeout(t, n, err)
 	if !reflect.DeepEqual(inserted, []int32{1}) {
 		t.Fatalf("initial AddSymbols INSERTs = %v, want exactly one INSERT for SID 1", inserted)
 	}
-	n, err = New(db).WithCatalog(second).AddInstruments(context.Background(), []*Instrument{row})
+	n, err = secondStorage.NewQueries(db).WithCatalog(second).AddInstruments(context.Background(), []*Instrument{row})
 	assertExSymbolVisibilityTimeout(t, n, err)
 	if len(inserted) != 1 || inserted[0] != 1 {
 		t.Fatalf("cross-root retry INSERTs = %v, want no INSERT beyond initial SID 1", inserted)
@@ -177,7 +161,11 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 
 	visible = true
 	for name, call := range map[string]*Catalog{"second": second, "first": first} {
-		n, err := New(db).WithCatalog(call).AddInstruments(context.Background(), []*Instrument{row})
+		callStorage := firstStorage
+		if call == second {
+			callStorage = secondStorage
+		}
+		n, err := callStorage.NewQueries(db).WithCatalog(call).AddInstruments(context.Background(), []*Instrument{row})
 		if err != nil || n != 1 {
 			t.Fatalf("%s visible retry = (%d, %v), want one reconciled symbol", name, n, err)
 		}
@@ -208,25 +196,10 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 }
 
 func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *testing.T) {
-	oldQuestDB, oldDataDir, oldDatabase, oldWait := IsQuestDB, config.DataDir, DefaultConfig().Database, questWaitForCondition
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
-	questWaitForCondition = func(_ context.Context, _ time.Duration, _ time.Duration, check func() (bool, error)) (bool, error) {
-		if _, err := check(); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-		questWaitForCondition = oldWait
-	})
-
-	firstAllocator := NewSIDAllocator()
-	secondAllocator := NewSIDAllocator()
+	storage := testStorage(t, true, withNeverVisiblePoll())
+	namespace := CanonicalDatabaseIdentityForType("postgresql://admin:quest@questdb:8812/banbot", t.TempDir(), "questdb")
+	firstAllocator := NewSIDAllocatorForNamespace(namespace)
+	secondAllocator := NewSIDAllocatorForNamespace(namespace)
 	if firstAllocator.Namespace() == "" || firstAllocator.Namespace() != secondAllocator.Namespace() {
 		t.Fatalf("default allocator namespaces = %q and %q", firstAllocator.Namespace(), secondAllocator.Namespace())
 	}
@@ -281,7 +254,7 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 		state  *Catalog
 		symbol string
 	}{{first, "BTC/USDT"}, {second, "ETH/USDT"}} {
-		n, err := New(db).WithCatalog(call.state).AddInstruments(context.Background(), []*Instrument{{
+		n, err := storage.NewQueries(db).WithCatalog(call.state).AddInstruments(context.Background(), []*Instrument{{
 			Scope: "test", Kind: KindSpot, Symbol: call.symbol,
 		}})
 		if n != 1 || err == nil {
@@ -303,21 +276,10 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 }
 
 func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testing.T) {
-	oldQuestDB, oldDataDir, oldDatabase, oldRootFn := IsQuestDB, config.DataDir, DefaultConfig().Database, compactProcessLockRootFn
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgresql://admin:quest@questdb:8812/banbot", DbType: "questdb"}
-	lockRoot := t.TempDir()
-	compactProcessLockRootFn = func() string { return lockRoot }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-		DefaultConfig().Database = oldDatabase
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
 
 	firstDir, secondDir := t.TempDir(), t.TempDir()
-	namespace := CanonicalDatabaseIdentityForType(DefaultConfig().Database.Url, firstDir, DefaultConfig().Database.DbType)
+	namespace := CanonicalDatabaseIdentityForType("postgresql://admin:quest@questdb:8812/banbot", firstDir, "questdb")
 	firstAllocator := NewSIDAllocatorForStorage(namespace, firstDir)
 	secondAllocator := NewSIDAllocatorForStorage(namespace, secondDir)
 	cleanupSharedSIDReservations(t, firstAllocator)
@@ -346,7 +308,7 @@ func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testin
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := New(db).WithCatalog(call.state).AddInstruments(context.Background(), []*Instrument{
+			_, err := storage.NewQueries(db).WithCatalog(call.state).AddInstruments(context.Background(), []*Instrument{
 				{Scope: "test", Kind: KindSpot, Symbol: call.symbol},
 			})
 			errs <- err
@@ -376,16 +338,7 @@ func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testin
 }
 
 func TestAddSymbolsQuestDBReusesCanonicalIdentityAcrossAllocators(t *testing.T) {
-	oldQuestDB, oldDataDir, oldRootFn := IsQuestDB, config.DataDir, compactProcessLockRootFn
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	lockRoot := t.TempDir()
-	compactProcessLockRootFn = func() string { return lockRoot }
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-		compactProcessLockRootFn = oldRootFn
-	})
+	storage := testStorage(t, true)
 
 	stored := Instrument{
 		ID: 17, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
@@ -402,14 +355,14 @@ func TestAddSymbolsQuestDBReusesCanonicalIdentityAcrossAllocators(t *testing.T) 
 	}}
 
 	states := []*Catalog{
-		NewCatalogWithAllocator(NewSIDAllocator()),
-		NewCatalogWithAllocator(NewSIDAllocator()),
+		NewCatalogWithAllocator(NewSIDAllocatorForNamespace("test:" + t.Name())),
+		NewCatalogWithAllocator(NewSIDAllocatorForNamespace("test:" + t.Name())),
 	}
 	for i, state := range states {
 		if err := BindExSymbolRecoveryDir(state, t.TempDir()); err != nil {
 			t.Fatal(err)
 		}
-		n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), arg)
+		n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), arg)
 		if err != nil || n != 1 {
 			t.Fatalf("runtime %d AddSymbols = (%d, %v), want one reused symbol", i, n, err)
 		}
@@ -453,14 +406,7 @@ func (s *sidAllocDBStub) lookupQuestCanonicalExSymbol(_ context.Context, scope, 
 }
 
 func TestAddSymbolsQuestDBRegistryUsesStableWriteTimestamp(t *testing.T) {
-	oldQuestDB, oldDataDir := IsQuestDB, config.DataDir
-	IsQuestDB = true
-	config.DataDir = t.TempDir()
-	installQuestWaitScript(t, 1)
-	t.Cleanup(func() {
-		IsQuestDB = oldQuestDB
-		config.DataDir = oldDataDir
-	})
+	storage := testStorage(t, true, withScriptedPoll(1))
 
 	registryDB := newSIDRegistryFakeDB()
 	registry := newSymbolSIDRegistryForDB(registryDB)
@@ -504,7 +450,7 @@ func TestAddSymbolsQuestDBRegistryUsesStableWriteTimestamp(t *testing.T) {
 	}
 
 	for i, state := range []*Catalog{newState(), newState()} {
-		n, err := New(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{row})
+		n, err := storage.NewQueries(db).WithCatalog(state).AddInstruments(context.Background(), []*Instrument{row})
 		if err != nil || n != 1 {
 			t.Fatalf("registry AddSymbols run %d = (%d, %v), want one symbol", i+1, n, err)
 		}
@@ -526,7 +472,7 @@ func TestQueryQuestDBCanonicalSymbolUsesLogicalLatestRows(t *testing.T) {
 		row: instrumentFakeRow(&stored),
 	}
 
-	got, err := queryQuestDBCanonicalSymbol(context.Background(), New(db), &Instrument{
+	got, err := queryQuestDBCanonicalSymbol(context.Background(), testQueries(t, db, true), &Instrument{
 		Scope: stored.Scope, Kind: stored.Kind, Symbol: stored.Symbol,
 	})
 	if err != nil || got == nil || !sameInstrument(got, &stored) {

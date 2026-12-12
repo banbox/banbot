@@ -16,24 +16,13 @@ type SeriesStore struct {
 type SeriesFetchFunc func(ctx context.Context, target *Instrument, startMS, endMS int64) ([]*DataRecord, error)
 
 func NewSeriesStore(repo SeriesRepo) *SeriesStore {
-	if repo == nil {
-		repo = DefaultSeriesRepo()
-	}
 	return &SeriesStore{repo: repo}
 }
 
-func DefaultSeriesStore() *SeriesStore {
-	return NewSeriesStore(nil)
-}
-
-// SeriesStoreOf is the series store of the runtime that owns the catalog: bound to the catalog's storage (the
-// explicit-storage runtimes of a back-test or a bot have no process-wide default pool), the default store for a
-// catalog without storage (legacy callers).
+// SeriesStoreOf is the series store of the runtime that owns the catalog, bound to the catalog's storage. A
+// catalog without storage yields a store whose operations fail with a configuration error.
 func SeriesStoreOf(symbols *Catalog) *SeriesStore {
-	if storage := symbols.Storage(); storage != nil {
-		return NewSeriesStore(NewSeriesRepo(storage))
-	}
-	return DefaultSeriesStore()
+	return NewSeriesStore(NewSeriesRepo(symbols.Storage()))
 }
 
 func (s *SeriesStore) Ensure(ctx context.Context, info *SeriesInfo) *errs.Error {
@@ -208,7 +197,7 @@ func (s *SeriesStore) repoOrDefault() SeriesRepo {
 	if s != nil && s.repo != nil {
 		return s.repo
 	}
-	return DefaultSeriesRepo()
+	return NewSeriesRepo(nil)
 }
 
 func NormalizeDataRecords(sid int32, rows []*DataRecord) ([]*DataRecord, *errs.Error) {

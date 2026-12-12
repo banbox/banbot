@@ -106,10 +106,6 @@ func TestWriteSeriesDefinitionsUsesStableJSONSchema(t *testing.T) {
 }
 
 func TestEnsureSeriesRangesClampsToLastClosedIntervalForEveryPair(t *testing.T) {
-	oldQuest := orm.IsQuestDB
-	orm.IsQuestDB = false
-	defer func() { orm.IsQuestDB = oldQuest }()
-
 	const hour = int64(3_600_000)
 	nowMS := int64(1_700_000_123_000)
 	closedEnd := nowMS / hour * hour

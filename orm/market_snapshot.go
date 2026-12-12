@@ -25,28 +25,10 @@ type historicalMarketSnapshot struct {
 	Markets    banexg.MarketMap `json:"markets"`
 }
 
-func hasConfiguredMarketSnapshot(exchange banexg.BanExchange) bool {
-	return hasConfiguredMarketSnapshotWithRuntime(nil, nil, exchange)
-}
-
-func applyConfiguredMarketSnapshot(exchange banexg.BanExchange, markets banexg.MarketMap) *errs.Error {
-	return applyConfiguredMarketSnapshotWithRuntime(nil, nil, exchange, markets)
-}
-
-// hasConfiguredMarketSnapshotWithRuntime reports whether an explicit runtime
-// configured a historical market snapshot. A nil snapshot/core pair is the
-// legacy facade and intentionally reads the process configuration.
-func hasConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtimeCore *core.State, exchange banexg.BanExchange) bool {
-	if snapshot == nil {
-		return hasConfiguredMarketSnapshotForConfig(DefaultConfig(), exg.VenueID(exchange), nil, false)
-	}
-	return hasConfiguredMarketSnapshotForConfig(snapshot.View(), exg.VenueID(exchange), runtimeCore, true)
-}
-
 // hasConfiguredMarketSnapshotForConfig reports whether `venues.<venue>.market_snapshot` is set for a run mode
 // that replays a historical market table.
-func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, venue string, runtimeCore *core.State, explicit bool) bool {
-	if !marketSnapshotModeFor(runtimeCore, explicit) {
+func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, venue string, runtimeCore *core.State) bool {
+	if !marketSnapshotModeFor(runtimeCore) {
 		return false
 	}
 	return venueOptions(cfg, venue)["market_snapshot"] != nil
@@ -55,25 +37,13 @@ func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, venue string, runt
 // HasMarketSnapshot reports whether `venues.<venue>.market_snapshot` is set for a run mode that replays a
 // historical market table (a back-test): the snapshot is then the run's explicit rule facts.
 func HasMarketSnapshot(cfg *config.Config, venue string, runtimeCore *core.State) bool {
-	return hasConfiguredMarketSnapshotForConfig(cfg, venue, runtimeCore, true)
-}
-
-// applyConfiguredMarketSnapshotWithRuntime applies the snapshot owned by an
-// explicit runtime. It keeps path resolution and validation tied to the same
-// configuration snapshot as the market request; legacy callers use nil args.
-func applyConfiguredMarketSnapshotWithRuntime(snapshot *config.Snapshot, runtimeCore *core.State,
-	exchange banexg.BanExchange, markets banexg.MarketMap,
-) *errs.Error {
-	if snapshot == nil {
-		return applyConfiguredMarketSnapshotForConfig(DefaultConfig(), config.GetDataDir(), nil, false, exchange, markets)
-	}
-	return applyConfiguredMarketSnapshotForConfig(snapshot.View(), snapshot.DataDir, runtimeCore, true, exchange, markets)
+	return hasConfiguredMarketSnapshotForConfig(cfg, venue, runtimeCore)
 }
 
 func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, runtimeCore *core.State,
-	explicit bool, exchange banexg.BanExchange, markets banexg.MarketMap,
+	exchange banexg.BanExchange, markets banexg.MarketMap,
 ) *errs.Error {
-	if !marketSnapshotModeFor(runtimeCore, explicit) || cfg == nil {
+	if !marketSnapshotModeFor(runtimeCore) || cfg == nil {
 		return nil
 	}
 	options := venueOptions(cfg, exg.VenueID(exchange))
@@ -91,12 +61,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	if !strings.HasPrefix(rawPath, "@") {
 		return errs.NewMsg(core.ErrBadConfig, "market_snapshot must use a BanDataDir-relative @ path")
 	}
-	path := rawPath
-	if explicit {
-		path = filepath.Join(dataDir, strings.TrimLeft(rawPath, "$@\\/"))
-	} else {
-		path = config.ParsePath(rawPath)
-	}
+	path := filepath.Join(dataDir, strings.TrimLeft(rawPath, "$@\\/"))
 	root, err := filepath.EvalSymlinks(filepath.Clean(dataDir))
 	if err != nil {
 		return errs.New(core.ErrIOReadFail, err)
@@ -130,16 +95,8 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	return nil
 }
 
-func marketSnapshotMode() bool {
-	return marketSnapshotModeFor(nil, false)
-}
-
-func marketSnapshotModeFor(runtimeCore *core.State, explicit bool) bool {
-	if explicit {
-		return runtimeCore != nil && (runtimeCore.BackTestMode || runtimeCore.RunMode == core.RunModeData)
-	}
-	mode := currentDefaultRun().Mode
-	return mode == core.RunModeBackTest || mode == core.RunModeData
+func marketSnapshotModeFor(runtimeCore *core.State) bool {
+	return runtimeCore != nil && (runtimeCore.BackTestMode || runtimeCore.RunMode == core.RunModeData)
 }
 
 func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketStore, markets banexg.MarketMap,

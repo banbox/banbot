@@ -12,16 +12,12 @@ import (
 )
 
 func TestExplicitSymbolStateAllocatorDoesNotReadLegacyConfig(t *testing.T) {
-	previousDataDir, previousDatabase := config.DataDir, DefaultConfig().Database
+	previousDataDir := config.DataDir
 	config.DataDir = t.TempDir()
-	DefaultConfig().Database = &config.DatabaseConfig{Url: "postgres://legacy.example/legacy", DbType: "postgres"}
-	t.Cleanup(func() { config.DataDir, DefaultConfig().Database = previousDataDir, previousDatabase })
+	t.Cleanup(func() { config.DataDir = previousDataDir })
 
 	state := NewCatalogForVenue("runtime")
 	allocator := state.sidAllocator()
-	if allocator.legacyConfig {
-		t.Fatal("explicit symbol state created a legacy-configured SID allocator")
-	}
 	if allocator.Namespace() != "" || allocator.sharedReservationRoot() != "" {
 		t.Fatalf("explicit symbol state inherited global storage identity: namespace=%q root=%q",
 			allocator.Namespace(), allocator.sharedReservationRoot())
@@ -91,8 +87,8 @@ func TestSymbolStateGetExSymbolCurRequiresIdentity(t *testing.T) {
 	if got, err := missing.Resolve("ETH/USDT"); err == nil || err.Code != core.ErrBadConfig || got != nil {
 		t.Fatalf("nil state lookup = %+v, err=%v, want ErrBadConfig", got, err)
 	}
-	if err := EnsureCurSymbolsWithSymbolState(nil, nil, []string{"ETH/USDT"}); err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("nil state ensure error = %v, want ErrBadConfig", err)
+	if err := EnsureCurSymbolsWithRuntimeConfig(nil, nil, []string{"ETH/USDT"}, &config.Config{}, "", &core.State{}); err == nil || err.Code != core.ErrRunTime {
+		t.Fatalf("nil state ensure error = %v, want ErrRunTime", err)
 	}
 
 	bound := NewCatalogForVenue("legacy")
@@ -336,9 +332,9 @@ func TestSymbolStateSetExSymbolsClearsReplaceOnlyState(t *testing.T) {
 
 func TestQueriesSymbolStatePropagation(t *testing.T) {
 	explicit := NewCatalog()
-	legacy := New(nil)
+	legacy := testQueries(t, nil, false)
 
-	if got := New(nil).WithCatalog(explicit).WithTx(nil).symbolState(); got != explicit {
+	if got := testQueries(t, nil, false).WithCatalog(explicit).WithTx(nil).symbolState(); got != explicit {
 		t.Fatal("WithTx did not preserve explicit symbol state")
 	}
 	if got := legacy.WithCatalog(explicit).symbolState(); got != explicit {

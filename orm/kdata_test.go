@@ -1,11 +1,14 @@
 package orm
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg/errs"
 )
@@ -39,7 +42,7 @@ func TestAutoFetchOhlcv(t *testing.T) {
 	}
 	exchange := testExchange
 	// 交易对初始化
-	if _, err = LoadMarketsWithSymbolState(integrationSymbols, exchange, false); err != nil {
+	if _, err = LoadMarkets(integrationSymbols, exchange, false, integrationMarketLoad()); err != nil {
 		skipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
@@ -56,13 +59,18 @@ func TestAutoFetchOhlcv(t *testing.T) {
 	}
 	stop := btime.UTCStamp()
 	start := int64(0)
-	_, klines, err := AutoFetchOHLCV(exchange, exs, "1m", start, stop, 1000, false, nil)
+	q, conn, err := integrationConn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	_, klines, err := q.AutoFetchSeries(exchange, exs, "1m", start, stop, 1000, false, nil)
 	if err != nil {
 		skipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
 	for _, k := range klines {
-		fmt.Printf("%v %f %f %f %f %f\n", k.Time, k.Open, k.High, k.Low, k.Close, k.Volume)
+		fmt.Printf("%v %v\n", k.TimeMS, k.Values)
 	}
 }
 
@@ -95,12 +103,12 @@ func TestBulkDownOHLCV(t *testing.T) {
 		t.Fatal(err)
 	}
 	exchange := testExchange
-	_, err = LoadMarkets(exchange, false)
+	_, err = LoadMarkets(integrationSymbols, exchange, false, integrationMarketLoad())
 	if err != nil {
 		skipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
-	ldSess, ldConn, err := Conn(nil)
+	ldSess, ldConn, err := integrationConn(context.Background())
 	if err != nil {
 		panic(err)
 	}
@@ -111,7 +119,8 @@ func TestBulkDownOHLCV(t *testing.T) {
 	}
 	exsMap := integrationSymbols.ListSession(exchange.Info().ID, exchange.Info().MarketType)
 	startMS := int64(1696982400000)
-	err = BulkDownOHLCV(exchange, exsMap, "1d", startMS, 0, 1, nil)
+	err = BulkDownOHLCVWithOptions(exchange, exsMap, "1d", startMS, 0, 1, nil,
+		NewKlineRuntimeOptions(&core.State{}, integrationConfig(), time.Now().UnixMilli(), integrationStorage))
 	if err != nil {
 		panic(err)
 	}

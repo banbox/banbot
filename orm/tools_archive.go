@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
 )
@@ -50,7 +51,7 @@ func transferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf string)
 	table := fam.Table(tf)
 	var fields []KlineSchemaField
 	if q.isQuestDB() {
-		columns, err := queryQuestTableColumns(ctx, q, table)
+		columns, err := qdbx.QueryColumns(ctx, q.db, table)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +126,7 @@ func transferColumnType(typ string, sourceQuest, targetQuest bool) (string, erro
 	if sourceQuest == targetQuest {
 		return typ, nil
 	}
-	return seriesSQLTypeForBackend(generic, targetQuest), nil
+	return seriesSQLType(generic, targetQuest), nil
 }
 
 func readTransferRows(ctx context.Context, q *Queries, job *ExportKlineJob, fields []KlineSchemaField, startMS int64, limit int) ([]*DataSeries, *errs.Error) {
@@ -274,7 +275,7 @@ func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf s
 			continue
 		}
 		sql := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quoteIdent(fam.Table(tf)), quoteIdent(f.Name), typ)
-		if _, err := q.db.Exec(ctx, sql); err != nil && !shouldIgnoreKLineSeriesAddColumnErrorForBackend(err, q.isQuestDB()) {
+		if _, err := q.db.Exec(ctx, sql); err != nil && !shouldIgnoreKLineSeriesAddColumnError(err, q.isQuestDB()) {
 			return err
 		}
 		known[f.Name] = KlineSchemaField{Name: f.Name, Type: typ, Nullability: "nullable"}

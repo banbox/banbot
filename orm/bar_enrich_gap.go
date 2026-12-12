@@ -47,9 +47,6 @@ import (
 
 const barEnrichGapPrefix = "bar_enrich:"
 
-// barEnrichRetryPage bounds the bars one retry step reads, updates, verifies and clears.
-var barEnrichRetryPage = 20000
-
 // barEnrichGapTable is the sranges table key of the gaps of one enrichment kind.
 func barEnrichGapTable(kind string) string {
 	return barEnrichGapPrefix + kind
@@ -73,9 +70,6 @@ func storedBarTimeFrame(timeFrame string) string {
 // without the columns of one enrichment kind (BarEnrich*) and are still waiting for a retry. timeFrame may be
 // an aggregated timeframe: the gaps of the stored timeframe it is read from are returned.
 func (q *Queries) BarEnrichGapsOf(ctx context.Context, sid int32, timeFrame, kind string) ([]MSRange, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	stored := storedBarTimeFrame(timeFrame)
 	if stored == "" || kind == "" {
 		return nil, nil
@@ -107,9 +101,6 @@ func (q *Queries) BarEnrichGaps(ctx context.Context, sid int32, timeFrame string
 func (q *Queries) HasBarEnrichGap(ctx context.Context, ins *Instrument, kind string) (bool, *errs.Error) {
 	if ins == nil {
 		return false, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	for _, k := range ins.BarFamily().EnrichKinds() {
 		if kind != "" && kind != k {
@@ -183,7 +174,7 @@ func confirmBarEnrichGap(ctx context.Context, q *Queries, sid int32, timeFrame, 
 	if !q.isQuestDB() || startMS >= stopMS {
 		return nil
 	}
-	ok, err := questWaitForCondition(ctx, klineInsertQuestVisibilityGrace, questReadAfterWritePollInterval, func() (bool, error) {
+	ok, err := q.waitGrace(ctx, func() (bool, error) {
 		isPending, isClear, err := questBarEnrichGapState(ctx, q, sid, timeFrame, kind, startMS, stopMS)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -207,8 +198,12 @@ func confirmBarEnrichGap(ctx context.Context, q *Queries, sid int32, timeFrame, 
 	return nil
 }
 
-// warnBarEnrich logs an enrichment problem (replaced by tests).
-var warnBarEnrich = func(msg string, fields ...zap.Field) {
+// warnBarEnrich logs an enrichment problem (StorageHooks.WarnBarEnrich replaces it in tests).
+func (s *Storage) warnBarEnrich(msg string, fields ...zap.Field) {
+	if hook := s.hooks().WarnBarEnrich; hook != nil {
+		hook(msg, fields...)
+		return
+	}
 	log.Warn(msg, fields...)
 }
 
@@ -216,6 +211,7 @@ var warnBarEnrich = func(msg string, fields ...zap.Field) {
 // fills the fed columns and, when a reference request fails, records the batch as an enrichment gap before the
 // caller stores the bars. The failure is logged once per download.
 type barBatchEnricher struct {
+	storage   *Storage
 	enricher  *BarEnricher
 	exs       *Instrument
 	timeFrame string
@@ -242,7 +238,7 @@ func (b *barBatchEnricher) rows(batch []*banexg.Kline) ([]*DataSeries, *errs.Err
 	kinds := b.enricher.FailedKinds()
 	if !b.warned {
 		b.warned = true
-		warnBarEnrich("bar enrichment fail, bars are stored without it and retried by the next download",
+		b.storage.warnBarEnrich("bar enrichment fail, bars are stored without it and retried by the next download",
 			zap.String("symbol", b.exs.Symbol), zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame),
 			zap.Strings("kinds", kinds), zap.String("err", enrichErr.Short()))
 	}
@@ -282,7 +278,7 @@ func (q *Queries) newBarBatchEnricher(exchange banexg.BanExchange, exs *Instrume
 	}
 	enricher.SetRange(startMS, endMS)
 	return &barBatchEnricher{
-		enricher: enricher, exs: exs, timeFrame: timeFrame, cal: cal, tfMS: int64(utils2.TFToSecs(timeFrame)) * 1000,
+		storage: q.storage, enricher: enricher, exs: exs, timeFrame: timeFrame, cal: cal, tfMS: int64(utils2.TFToSecs(timeFrame)) * 1000,
 		warned: warned, derived: derivedBarTimeframes(cal, timeFrame),
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
 			// Not the download context: the marker of bars about to be stored must not be lost to a cancel.
@@ -360,7 +356,7 @@ func (q *Queries) confirmBarEnrichGaps(ctx context.Context, b *barBatchEnricher)
 	for kind, hull := range b.recorded {
 		// Batches in between may have been enriched: only the first recorded bar is certain to be pending.
 		if err := confirmBarEnrichGap(ctx, q, b.exs.ID, b.timeFrame, kind, hull.Start, hull.Start+1, true); err != nil {
-			warnBarEnrich("bar enrichment gap is recorded but not visible yet", zap.String("symbol", b.exs.Symbol),
+			q.storage.warnBarEnrich("bar enrichment gap is recorded but not visible yet", zap.String("symbol", b.exs.Symbol),
 				zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame), zap.String("kind", kind), zap.String("err", err.Short()))
 		}
 	}
@@ -442,14 +438,11 @@ func RetryBarEnrichGaps(ctx context.Context, sess *Queries, exchange banexg.BanE
 	if sess == nil || exs == nil || exs.ID <= 0 || exchange == nil || !exs.BarFamily().NeedsEnrich() {
 		return 0, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	store := queriesBarEnrichStore{q: sess, exs: exs, timeFrame: timeFrame}
-	return retryBarEnrichGaps(ctx, store, exchange, exs, timeFrame, sess.calendarOf(exs))
+	return retryBarEnrichGaps(ctx, store, exchange, exs, timeFrame, sess.calendarOf(exs), sess.storage.barEnrichRetryPage())
 }
 
-func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange banexg.BanExchange, exs *Instrument, timeFrame string, cal *calendar.Calendar) (int, *errs.Error) {
+func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange banexg.BanExchange, exs *Instrument, timeFrame string, cal *calendar.Calendar, page int) (int, *errs.Error) {
 	filled := 0
 	for _, kind := range exs.BarFamily().EnrichKinds() {
 		if NewBarEnricher(exchange, exs, timeFrame, cal).only(kind) == nil {
@@ -478,7 +471,7 @@ func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange bane
 				}
 				// A fresh enricher per range: a failure must not be remembered beyond this call.
 				enricher := NewBarEnricher(exchange, exs, timeFrame, cal).only(kind)
-				num, err := retryBarEnrichSpan(ctx, store, enricher, exs, timeFrame, kind, start, stop)
+				num, err := retryBarEnrichSpan(ctx, store, enricher, exs, timeFrame, kind, start, stop, page)
 				filled += num
 				if err != nil {
 					return filled, err
@@ -490,7 +483,7 @@ func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange bane
 }
 
 // retryBarEnrichSpan fills one gap range that lies inside the bar coverage, page by page.
-func retryBarEnrichSpan(ctx context.Context, store barEnrichStore, enricher *BarEnricher, exs *Instrument, timeFrame, kind string, startMS, stopMS int64) (int, *errs.Error) {
+func retryBarEnrichSpan(ctx context.Context, store barEnrichStore, enricher *BarEnricher, exs *Instrument, timeFrame, kind string, startMS, stopMS int64, page int) (int, *errs.Error) {
 	enricher.SetRange(startMS, stopMS)
 	fields := exs.BarFamily().enrichFields(kind)
 	filled := 0
@@ -499,7 +492,7 @@ func retryBarEnrichSpan(ctx context.Context, store barEnrichStore, enricher *Bar
 		if err := ctx.Err(); err != nil {
 			return filled, errs.New(errs.CodeRunTime, err)
 		}
-		times, err := store.barTimes(ctx, cursor, stopMS, barEnrichRetryPage)
+		times, err := store.barTimes(ctx, cursor, stopMS, page)
 		if err != nil {
 			return filled, err
 		}
@@ -522,7 +515,7 @@ func retryBarEnrichSpan(ctx context.Context, store barEnrichStore, enricher *Bar
 			return filled, err
 		}
 		pageStop := stopMS
-		if len(times) >= barEnrichRetryPage {
+		if len(times) >= page {
 			pageStop = times[len(times)-1] + 1
 		}
 		if err = store.clearGap(ctx, kind, cursor, pageStop); err != nil {
@@ -646,7 +639,7 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 	}
 	quest := q.isQuestDB()
 	table := fam.Table(timeFrame)
-	timeColumn := KLineSeriesTimeColumnForBackend(quest)
+	timeColumn := KLineSeriesTimeColumn(quest)
 	unlock, lockErr := q.tableReadLock(ctx, table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
@@ -684,7 +677,7 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 		}
 		return nil
 	}
-	ok, err := questWaitForCondition(ctx, klineInsertQuestVisibilityGrace, questReadAfterWritePollInterval, check)
+	ok, err := q.waitGrace(ctx, check)
 	if err != nil {
 		return NewDbErr(core.ErrDbReadFail, err)
 	}

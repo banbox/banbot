@@ -65,20 +65,13 @@ func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
 }
 
 func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
-
 	now := btime.UTCStamp()
+	options := KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(72*60*60*1000)
 	endMS := now - int64(60*60*1000)
 	exchange := &archiveTestExchange{info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
-	if err := FetchApiOHLCV(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out); err != nil {
+	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out, options); err != nil {
 		t.Fatal(err)
 	}
 	if len(exchange.archiveCalls) != 1 {
@@ -97,20 +90,13 @@ func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
 }
 
 func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
-
 	now := btime.UTCStamp()
+	options := KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(60*60*1000)
 	endMS := now
 	exchange := &archiveTestExchange{info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
-	if err := FetchApiOHLCV(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out); err != nil {
+	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out, options); err != nil {
 		t.Fatal(err)
 	}
 	if len(exchange.archiveCalls) != 0 || len(exchange.apiCalls) == 0 {
@@ -119,20 +105,13 @@ func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
 }
 
 func TestFetchApiOHLCVCanDisableArchive(t *testing.T) {
-	oldNoDownload := DefaultConfig().BTNoKlineDownload
-	setDefaultBackTest(t, false)
-	DefaultConfig().BTNoKlineDownload = false
-	setDefaultNetDisable(t, false)
-	t.Cleanup(func() {
-		DefaultConfig().BTNoKlineDownload = oldNoDownload
-	})
-
 	now := btime.UTCStamp()
+	options := KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(72*60*60*1000)
 	endMS := now - int64(60*60*1000)
 	exchange := &archiveTestExchange{info: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
-	if err := fetchApiOHLCV(context.Background(), exchange, "TEST/USDT", "1h", startMS, endMS, out, false); err != nil {
+	if err := fetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1h", startMS, endMS, out, false, options); err != nil {
 		t.Fatal(err)
 	}
 	if len(exchange.archiveCalls) != 0 || len(exchange.apiCalls) == 0 {

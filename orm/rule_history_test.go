@@ -451,17 +451,10 @@ func TestImportRuleVersionsRejectsRowsNotBeforeTheCurrentVersion(t *testing.T) {
 // rows, and a retry after the WAL caught up writes nothing.
 func TestImportRuleVersionsQuestWaitsForVisibility(t *testing.T) {
 	t.Run("polls until visible", func(t *testing.T) {
-		_, db, cq := importFixture(t, true)
-		fastQuestWaits(t, 5*time.Second)
+		c, db, cq := importFixture(t, true)
+		fastQuestWaits(c, 5*time.Second)
 		polls := 0
-		oldWait := questWaitForCondition
-		questWaitForCondition = func(ctx context.Context, timeout, interval time.Duration, check func() (bool, error)) (bool, error) {
-			return oldWait(ctx, timeout, interval, func() (bool, error) {
-				polls++
-				return check()
-			})
-		}
-		t.Cleanup(func() { questWaitForCondition = oldWait })
+		countQuestPolls(c, &polls)
 		db.Lag = 4
 		report, err := cq.ImportRuleVersions(context.Background(), importSpecs(t), false)
 		if err != nil || report.Written != 3 {
@@ -477,8 +470,8 @@ func TestImportRuleVersionsQuestWaitsForVisibility(t *testing.T) {
 		}
 	})
 	t.Run("timeout keeps the rows", func(t *testing.T) {
-		_, db, cq := importFixture(t, true)
-		fastQuestWaits(t, 30*time.Millisecond)
+		c, db, cq := importFixture(t, true)
+		fastQuestWaits(c, 30*time.Millisecond)
 		db.Lag = -1
 		report, err := cq.ImportRuleVersions(context.Background(), importSpecs(t), false)
 		if err == nil || !strings.Contains(err.Error(), "not visible before timeout") || !strings.Contains(err.Error(), "instrument_q") {

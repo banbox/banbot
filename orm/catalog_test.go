@@ -13,7 +13,7 @@ import (
 
 func newTestCatalog(t *testing.T, venue string, items ...*Instrument) *Catalog {
 	t.Helper()
-	c := NewCatalogWithAllocatorForVenue(NewSIDAllocator(), venue)
+	c := NewCatalogWithAllocatorForVenue(NewSIDAllocatorForNamespace(""), venue)
 	for _, item := range items {
 		if err := c.CacheChecked(item); err != nil {
 			t.Fatal(err)

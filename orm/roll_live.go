@@ -63,8 +63,12 @@ func LastClosedRollDay(cal *calendar.Calendar, nowMS, delayMS int64) (RollDay, b
 	return RollDay{}, false
 }
 
-// rollHasBar tells whether a stored daily bar of ins starts at dayMS. It is a seam for tests without bar tables.
-var rollHasBar = func(_ context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
+// rollHasBar tells whether a stored daily bar of ins starts at dayMS. StorageHooks.RollHasBar replaces it in
+// tests without bar tables.
+func rollHasBar(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
+	if hook := q.storage.hooks().RollHasBar; hook != nil {
+		return hook(ctx, q, ins, dayMS)
+	}
 	rows, err := q.QuerySeriesFields(ins, "1d", []string{klineClose}, dayMS, dayMS+1, 1, false)
 	if err != nil {
 		return false, err
@@ -84,9 +88,6 @@ var rollHasBar = func(_ context.Context, q *Queries, ins *Instrument, dayMS int6
 func (q *Queries) RollInputGaps(ctx context.Context, cont *Instrument, dayMS int64) ([]*Instrument, *errs.Error) {
 	if err := q.rollCheck(cont); err != nil {
 		return nil, err
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	var gaps []*Instrument
 	for _, ins := range q.symbols.ContractsOf(cont) {

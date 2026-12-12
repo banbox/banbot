@@ -23,9 +23,6 @@ type CatalogQueries struct {
 // symbol state. The database handle is not wrapped, so regular query calls
 // retain their existing dispatch and cost.
 func NewCatalogQueries(q *Queries, symbols *Catalog) *CatalogQueries {
-	if q == nil {
-		q = New(nil)
-	}
 	return &CatalogQueries{Queries: q, symbols: symbols}
 }
 
@@ -63,8 +60,7 @@ func resolveQuerySymbolState(q *Queries, state *Catalog) (*Catalog, error) {
 }
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
-// adapter. The package-level EnsureListDates function remains the legacy
-// facade for callers that still use a generated *Queries directly.
+// adapter, with the K-line runtime options bound to the query handle.
 func (q *CatalogQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
@@ -73,14 +69,15 @@ func (q *CatalogQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit symbol state")
 	}
-	return EnsureListDatesWithState(q.Queries, state, exchange, exsMap, exsList)
+	options, err := q.requireKlineRuntimeOptions()
+	if err != nil {
+		return err
+	}
+	return EnsureListDatesWithStateAndOptions(q.Queries, state, exchange, exsMap, exsList, options)
 }
 
 // WithTx preserves the explicit symbol state across a transaction handle.
 func (q *CatalogQueries) WithTx(tx pgx.Tx) *CatalogQueries {
-	if q == nil {
-		return NewCatalogQueries(nil, nil).WithTx(tx)
-	}
 	return NewCatalogQueries(q.Queries.WithTx(tx), q.symbols)
 }
 

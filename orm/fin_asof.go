@@ -56,9 +56,6 @@ func (q *Queries) streamFinTimelines(ctx context.Context, opts FinLoadOptions, f
 	if err != nil {
 		return err
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	fields := opts.Fields
 	if fields == nil {
 		fields = FinStdFields(opts.Statement)
@@ -250,9 +247,6 @@ func (q *Queries) FinAsOf(ctx context.Context, query FinAsOfQuery) (*FinMatrix, 
 			mode = FinAsOfSQL
 		}
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	matrix := newFinMatrix(&query)
 	if len(query.Times) == 0 {
 		return matrix, nil
@@ -435,9 +429,6 @@ func (q *Queries) FinPublishedBetween(ctx context.Context, statement string, fro
 	if table == "" {
 		return nil, errs.NewMsg(core.ErrBadConfig, "unknown fundamentals statement %q", statement)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	rows, err := q.db.Query(ctx, "SELECT DISTINCT sid FROM "+table+" WHERE ts >= $1 AND ts < $2", q.finTS(fromMS), q.finTS(toMS))
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
@@ -471,9 +462,6 @@ func (q *Queries) GetFinFingerprint(ctx context.Context, statement string, fromM
 	table := FinTable(statement)
 	if table == "" {
 		return FinFingerprint{}, errs.NewMsg(core.ErrBadConfig, "unknown fundamentals statement %q", statement)
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	where, args := q.finWhere(FinListOptions{PubFrom: fromMS, PubTo: toMS})
 	var fp FinFingerprint

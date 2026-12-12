@@ -47,7 +47,7 @@ func TestBarSeriesStoreBindsTheTargetFamilyTable(t *testing.T) {
 			if want := "bar_" + name + "_1m"; binding.Table != want {
 				t.Fatalf("%s: extension series bound to %s, want %s", name, binding.Table, want)
 			}
-			if wantTime := KLineSeriesTimeColumnForBackend(quest); binding.TimeColumn != wantTime {
+			if wantTime := KLineSeriesTimeColumn(quest); binding.TimeColumn != wantTime {
 				t.Fatalf("%s: time column %s, want %s", name, binding.TimeColumn, wantTime)
 			}
 			if sql := buildKLineSeriesUpdateSQL(binding); !strings.HasPrefix(sql, `UPDATE "bar_`+name+`_1m" SET "metric_value" = $1`) {
@@ -119,10 +119,9 @@ func (d *barExecRecorder) Exec(_ context.Context, sql string, _ ...interface{}) 
 }
 
 func TestBarSeriesStoreEnsureAddsOnlyToFamiliesWithoutTheColumn(t *testing.T) {
-	withFreshCompactState(t)
 	for _, quest := range []bool{false, true} {
 		db := &barExecRecorder{}
-		q := NewWithStorage(db, &Storage{questDB: quest})
+		q := testStorage(t, quest).NewQueries(db)
 		store := &KLineSeriesStore{Info: NewKLineSeriesInfo("ext", "1h", []SeriesField{{Name: "amount", Type: "float"}, {Name: "my_factor", Type: "float"}})}
 		if err := store.ensureAll(context.Background(), q); err != nil {
 			t.Fatal(err)

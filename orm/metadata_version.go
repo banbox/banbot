@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -20,21 +21,14 @@ import (
 // Writers on different hosts require an external single-writer owner; this is
 // deliberately not a distributed clock. Existing replay timestamps stay intact.
 func (q *Queries) reserveMetadataVersions(ctx context.Context, table string, count int, floor time.Time) (time.Time, error) {
-	root := q.processLockRoot()
-	if q.storage == nil && q.symbols != nil {
-		root = compactProcessLockRootForAllocator(q.symbols.sidAllocator())
-	}
-	return q.reserveMetadataVersionsAtRoot(ctx, root, table, count, floor)
+	return q.reserveMetadataVersionsAtRoot(ctx, q.processLockRoot(), table, count, floor)
 }
 
 func (q *Queries) reserveMetadataVersionsAtRoot(ctx context.Context, root, table string, count int, floor time.Time) (time.Time, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return reserveQuestMetadataVersions(ctx, root, table, count, floor, func() (time.Time, error) {
 		// An upgrade must stop old writers first. Drain their pending WAL before
 		// treating max(ts) as the seed; new writers share the highwater lease.
-		ok, err := compactWaitForCondition(ctx, questReadAfterWriteTimeout, questReadAfterWritePollInterval, func() (bool, error) {
+		ok, err := q.waitRead(ctx, func() (bool, error) {
 			_, applied, suspended, err := queryCompactWalFallback(ctx, q.db, table)
 			if err != nil {
 				return false, err
@@ -62,9 +56,6 @@ func (q *Queries) reserveMetadataVersionsAtRoot(ctx context.Context, root, table
 }
 
 func reserveQuestMetadataVersions(ctx context.Context, root, table string, count int, floor time.Time, seed func() (time.Time, error)) (start time.Time, retErr error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, err
 	}
@@ -77,7 +68,7 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	if err := ensureExSymbolRecoveryDir(root); err != nil {
 		return time.Time{}, err
 	}
-	release, err := acquireCompactProcessExclusiveLock(ctx, root, "metadata_"+table)
+	release, err := qdbx.Lock(ctx, root, "metadata_"+table, qdbx.LockExclusive)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -103,7 +94,7 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	} else {
 		return time.Time{}, err
 	}
-	next := normalizeQuestTimestamp(time.Now().UTC()).UnixMicro()
+	next := qdbx.NormalizeTimestamp(time.Now().UTC()).UnixMicro()
 	if !floor.IsZero() && floor.UnixMicro() > highwater {
 		highwater = floor.UnixMicro()
 	}
@@ -126,7 +117,7 @@ func reserveQuestMetadataVersions(ctx context.Context, root, table string, count
 	if err = errors.Join(writeErr, file.Close()); err != nil {
 		return time.Time{}, err
 	}
-	if err := publishRecoveryFile(tmp, path); err != nil {
+	if err := qdbx.PublishRecoveryFile(tmp, path); err != nil {
 		return time.Time{}, err
 	}
 	if err := syncExSymbolRecoveryDir(root); err != nil {

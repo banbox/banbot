@@ -3,7 +3,6 @@ package orm
 import (
 	"context"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgconn"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/banbox/banbot/utils"
 	"github.com/jackc/pgx/v5"
@@ -278,7 +279,7 @@ func TestTransferZeroLengthFrameRejected(t *testing.T) {
 }
 
 func TestTransferPoolWrapperBeginsBeforeSavepoint(t *testing.T) {
-	q := New(&SubQueries{db: beginDelegatingDB{}})
+	q := testQueries(t, &SubQueries{db: beginDelegatingDB{}}, false)
 	_, err := q.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", nil)
 	if err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Fatalf("did not call underlying Begin: %v", err)
@@ -314,7 +315,7 @@ func (d *transferCommitTx) Rollback(context.Context) error { return nil }
 func TestTransferWrappedRootCommitsAndOuterTransactionRemainsOwned(t *testing.T) {
 	tx := &transferCommitTx{}
 	root := &transferRootDB{tx: tx}
-	q := New(&SubQueries{db: root})
+	q := testQueries(t, &SubQueries{db: root}, false)
 	rows := []*DataSeries{{Sid: 99, TimeMS: 1735689600000, EndMS: 1735776000000, Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0}}}
 	if _, err := q.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", rows); err != nil {
 		t.Fatal(err)
@@ -322,7 +323,7 @@ func TestTransferWrappedRootCommitsAndOuterTransactionRemainsOwned(t *testing.T)
 	if root.begins != 1 || tx.commits != 1 || len(tx.execs) < 2 || !strings.HasPrefix(tx.execs[0], "SAVEPOINT ") {
 		t.Fatalf("root transaction missing: begins=%d commits=%d execs=%v", root.begins, tx.commits, tx.execs)
 	}
-	outer := New(&SubQueries{db: tx})
+	outer := testQueries(t, &SubQueries{db: tx}, false)
 	if _, err := outer.insertOHLCVSeriesPg(BarFamilyByName(BarFamilyCrypto), "1d", rows); err != nil {
 		t.Fatal(err)
 	}

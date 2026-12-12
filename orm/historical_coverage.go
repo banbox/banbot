@@ -1,8 +1,9 @@
 package orm
 
 import (
-	"github.com/banbox/banbot/calendar"
 	"slices"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -35,25 +36,12 @@ type coverageQueryOptions struct {
 	strict         bool
 }
 
-func legacyCoverageQueryOptions() coverageQueryOptions {
-	options := LegacyKlineRuntimeOptions()
-	return coverageQueryOptions{
-		nowMS:          options.nowMS(),
-		timeRangeEndMS: options.TimeRangeEndMS,
-		strict:         options.StrictReplay,
-	}
-}
-
 func coverageQueryOptionsFromKline(options KlineRuntimeOptions) coverageQueryOptions {
 	return coverageQueryOptions{
 		nowMS:          options.nowMS(),
 		timeRangeEndMS: options.TimeRangeEndMS,
 		strict:         options.StrictReplay,
 	}
-}
-
-func historicalCoverageForQuery(symbol string) *config.HistoricalCoverageConfig {
-	return historicalCoverageForQueryWithOptions(symbol, LegacyKlineRuntimeOptions())
 }
 
 func historicalCoverageForQueryWithOptions(symbol string, options KlineRuntimeOptions) *config.HistoricalCoverageConfig {
@@ -98,13 +86,6 @@ func validateHistoricalCoverageFields(coverage *config.HistoricalCoverageConfig,
 		}
 	}
 	return nil
-}
-
-func historicalCoverageIntervals(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
-	startMS, endMS int64,
-) []historicalCoverageInterval {
-	return historicalCoverageIntervalsWithOptions(coverage, symbol, timeframe, startMS, endMS,
-		legacyCoverageQueryOptions())
 }
 
 func historicalCoverageIntervalsWithOptions(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
@@ -165,13 +146,6 @@ func historicalCoverageHasTimeframe(coverage *config.HistoricalCoverageConfig, s
 	timeframes := coverage.Bars[symbol]
 	_, exists := timeframes[timeframe]
 	return exists
-}
-
-func historicalPhysicalCoverageIntervals(coverage *config.HistoricalCoverageConfig, symbol, timeframe, consumerTimeframe string,
-	startMS, endMS int64,
-) []historicalCoverageInterval {
-	return historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, timeframe, consumerTimeframe,
-		startMS, endMS, legacyCoverageQueryOptions())
 }
 
 func historicalPhysicalCoverageIntervalsWithOptions(coverage *config.HistoricalCoverageConfig, symbol, timeframe, consumerTimeframe string,
@@ -244,20 +218,6 @@ func historicalPhysicalCoverageIntervalsWithOptions(coverage *config.HistoricalC
 	return intervals
 }
 
-func historicalPhysicalCoverageBounds(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
-	startMS, endMS int64,
-) (int64, int64, bool, *errs.Error) {
-	return historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, timeframe, startMS, endMS, false,
-		legacyCoverageQueryOptions())
-}
-
-func historicalPhysicalCoverageBoundsWithListingPrefix(coverage *config.HistoricalCoverageConfig,
-	symbol, timeframe string, startMS, endMS int64, hasListingPrefix bool,
-) (int64, int64, bool, *errs.Error) {
-	return historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, timeframe, startMS, endMS,
-		hasListingPrefix, legacyCoverageQueryOptions())
-}
-
 func historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage *config.HistoricalCoverageConfig,
 	symbol, timeframe string, startMS, endMS int64, hasListingPrefix bool, options coverageQueryOptions,
 ) (int64, int64, bool, *errs.Error) {
@@ -313,13 +273,6 @@ func historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage *conf
 			symbol, timeframe, startMS, endMS, storageTF)
 	}
 	return max(startMS, matches[0].StartMS), endMS, true, nil
-}
-
-func readHistoricalCoverageSeries(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
-	startMS, endMS int64, limit int, withUnFinish bool, read historicalSeriesFieldsReader,
-) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-	return readHistoricalCoverageSeriesWithOptions(coverage, exs, timeframe, startMS, endMS, limit,
-		withUnFinish, read, legacyCoverageQueryOptions())
 }
 
 func readHistoricalCoverageSeriesWithOptions(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
@@ -397,13 +350,6 @@ func readHistoricalCoverageIntervals(_ *config.HistoricalCoverageConfig, exs *In
 	return adjs, result, nil
 }
 
-func extendLegacyListingCoverage(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
-	requestedStartMS int64, intervals []historicalCoverageInterval,
-) []historicalCoverageInterval {
-	return extendLegacyListingCoverageWithOptions(coverage, exs, timeframe, requestedStartMS, intervals,
-		legacyCoverageQueryOptions())
-}
-
 func extendLegacyListingCoverageWithOptions(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
 	requestedStartMS int64, intervals []historicalCoverageInterval, options coverageQueryOptions,
 	exchange ...banexg.BanExchange,
@@ -415,13 +361,6 @@ func extendLegacyListingCoverageWithOptions(coverage *config.HistoricalCoverageC
 	result := slices.Clone(intervals)
 	result[0].StartMS = prefix.bucketStartMS
 	return result
-}
-
-func legacyListingPrefixProof(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
-	requestedStartMS int64, intervals []historicalCoverageInterval,
-) (historicalListingPrefix, bool) {
-	return legacyListingPrefixProofWithOptions(coverage, exs, timeframe, requestedStartMS, intervals,
-		legacyCoverageQueryOptions())
 }
 
 func legacyListingPrefixProofWithOptions(coverage *config.HistoricalCoverageConfig, exs *Instrument, timeframe string,
@@ -490,13 +429,6 @@ func legacyListingPrefixProofWithOptions(coverage *config.HistoricalCoverageConf
 	}, true
 }
 
-func historicalListingPrefixIntervals(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
-	startMS, endMS int64,
-) []historicalCoverageInterval {
-	return historicalListingPrefixIntervalsWithOptions(coverage, symbol, timeframe, startMS, endMS,
-		legacyCoverageQueryOptions())
-}
-
 func historicalListingPrefixIntervalsWithOptions(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
 	startMS, endMS int64, options coverageQueryOptions,
 ) []historicalCoverageInterval {
@@ -525,13 +457,6 @@ func historicalListingPrefixIntervalsWithOptions(coverage *config.HistoricalCove
 		}
 	}
 	return intervals
-}
-
-func historicalListingPrefixStartsBefore(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
-	startMS, endMS int64,
-) bool {
-	return historicalListingPrefixStartsBeforeWithOptions(coverage, symbol, timeframe, startMS, endMS,
-		legacyCoverageQueryOptions())
 }
 
 func historicalListingPrefixStartsBeforeWithOptions(coverage *config.HistoricalCoverageConfig, symbol, timeframe string,
@@ -593,14 +518,6 @@ func prependHistoricalListingPrefix(exs *Instrument, prefix historicalListingPre
 	}
 	result = append(result, storageRows...)
 	return result, nil
-}
-
-// HistoricalCoverageAllows preserves a physically proved partial listing
-// bucket that starts before the exchange listing timestamp.
-func HistoricalCoverageAllows(coverage *config.HistoricalCoverageConfig, exs *Instrument,
-	timeframe string, timeMS int64,
-) bool {
-	return HistoricalCoverageAllowsWithOptions(coverage, exs, timeframe, timeMS, LegacyKlineRuntimeOptions())
 }
 
 // HistoricalCoverageAllowsWithOptions evaluates one runtime's coverage proof

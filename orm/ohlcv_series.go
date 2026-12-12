@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/utils"
@@ -517,13 +519,8 @@ func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []
 	}
 	var rows []*DataSeries
 	var err *errs.Error
-	if q.usesExplicitExchange() {
-		_, rows, err = readHistoricalCoverageSeriesWithOptions(coverage, exs, timeframe, startMs, endMs, limit, withUnFinish,
-			read, coverageQueryOptionsFromKline(options), q.exchange)
-	} else {
-		_, rows, err = readHistoricalCoverageSeriesWithOptions(coverage, exs, timeframe, startMs, endMs, limit, withUnFinish,
-			read, coverageQueryOptionsFromKline(options))
-	}
+	_, rows, err = readHistoricalCoverageSeriesWithOptions(coverage, exs, timeframe, startMs, endMs, limit, withUnFinish,
+		read, coverageQueryOptionsFromKline(options), q.exchange)
 	return rows, err
 }
 
@@ -572,13 +569,8 @@ func (q *Queries) querySeriesFieldsRawCore(exs *Instrument, timeframe string, fi
 	consumerIntervals := historicalCoverageIntervalsWithOptions(coverage, exs.Symbol, timeframe, startMs, finishEndMS, coverageOptions)
 	var listingPrefix historicalListingPrefix
 	var hasListingPrefix bool
-	if q.usesExplicitExchange() {
-		listingPrefix, hasListingPrefix = legacyListingPrefixProofWithOptions(
-			coverage, exs, timeframe, startMs, consumerIntervals, coverageOptions, q.exchange)
-	} else {
-		listingPrefix, hasListingPrefix = legacyListingPrefixProofWithOptions(
-			coverage, exs, timeframe, startMs, consumerIntervals, coverageOptions)
-	}
+	listingPrefix, hasListingPrefix = legacyListingPrefixProofWithOptions(
+		coverage, exs, timeframe, startMs, consumerIntervals, coverageOptions, q.exchange)
 	physicalStart, physicalStop, physicalBound, coverageErr := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
 		coverage, exs.Symbol, timeframe, startMs, finishEndMS, hasListingPrefix, coverageOptions)
 	if coverageErr != nil {
@@ -618,11 +610,7 @@ func (q *Queries) querySeriesFieldsRawCore(exs *Instrument, timeframe string, fi
 			return nil, errs.NewMsg(core.ErrBadConfig,
 				"historical listing prefix for %s resolved 1m through %s", exs.Symbol, minuteSubTF)
 		}
-		if q.usesExplicitExchange() {
-			rows, listingErr = prependHistoricalListingPrefix(exs, listingPrefix, minuteRows, rows, q.exchange)
-		} else {
-			rows, listingErr = prependHistoricalListingPrefix(exs, listingPrefix, minuteRows, rows)
-		}
+		rows, listingErr = prependHistoricalListingPrefix(exs, listingPrefix, minuteRows, rows, q.exchange)
 		if listingErr != nil {
 			return nil, listingErr
 		}
@@ -795,26 +783,6 @@ func (q *Queries) UpdateSeries(exs *Instrument, timeFrame string, startMS, endMS
 	return q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig, skipHoles...)
 }
 
-func AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, timeFrame string, startMS, endMS int64,
-	limit int, withUnFinish bool, pBar *utils.PrgBar) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-	sess, conn, err := Conn(nil)
-	if err != nil {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
-		return nil, nil, err
-	}
-	defer conn.Release()
-	return autoFetchSeriesWithOptions(timeFrame, startMS, endMS, limit, withUnFinish, pBar,
-		func(downTF string, downStartMS, downEndMS int64) *errs.Error {
-			_, downErr := sess.DownOHLCV2DBForRequestedTF(exchange, exs, downTF, timeFrame,
-				downStartMS, downEndMS, pBar)
-			return downErr
-		}, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-			return sess.GetSeries(exs, timeFrame, readStartMS, readEndMS, readLimit, readWithUnFinish)
-		}, LegacyKlineRuntimeOptions(), exs)
-}
-
 // AutoFetchSeries runs the same read/download policy on an explicit query
 // owner. Callers must keep q valid for the duration of the operation.
 func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, timeFrame string,
@@ -855,13 +823,6 @@ func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *I
 		}, options, exs)
 }
 
-func autoFetchSeries(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
-	download func(string, int64, int64) *errs.Error, read seriesFieldsReader,
-) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-	return autoFetchSeriesWithOptions(timeFrame, startMS, endMS, limit, withUnFinish, pBar, download, read,
-		LegacyKlineRuntimeOptions())
-}
-
 func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
 	download func(string, int64, int64) *errs.Error, read seriesFieldsReader, options KlineRuntimeOptions,
 	instrument ...*Instrument,
@@ -889,25 +850,6 @@ func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit in
 		pBar.Add(core.StepTotal)
 	}
 	return read(startMS, endMS, limit, withUnFinish)
-}
-
-func GetSeries(exs *Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-	retry, maxRetry := 0, 3
-	for retry < maxRetry {
-		sess, conn, err := Conn(nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		adjs, rows, err := sess.GetSeries(exs, timeFrame, startMS, endMS, limit, withUnFinish)
-		conn.Release()
-		if err != nil && err.Code == core.ErrDbConnFail && retry < maxRetry+1 {
-			retry += 1
-			core.Sleep(time.Millisecond * 1000 * time.Duration(retry))
-			continue
-		}
-		return adjs, rows, err
-	}
-	return nil, nil, errs.NewMsg(core.ErrDbReadFail, "max retry exceed")
 }
 
 func (q *Queries) GetSeries(exs *Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
@@ -955,11 +897,7 @@ func (q *Queries) GetPhysicalSeriesFieldsForConsumer(exs *Instrument, timeFrame 
 	// the separately proved listing prefix, but never apply it to a direct
 	// physical-timeframe read.
 	if consumerTimeframe != "" && consumerTimeframe != timeFrame {
-		if q.usesExplicitExchange() {
-			intervals = extendLegacyListingCoverageWithOptions(coverage, exs, consumerTimeframe, startMS, intervals, coverageOptions, q.exchange)
-		} else {
-			intervals = extendLegacyListingCoverageWithOptions(coverage, exs, consumerTimeframe, startMS, intervals, coverageOptions)
-		}
+		intervals = extendLegacyListingCoverageWithOptions(coverage, exs, consumerTimeframe, startMS, intervals, coverageOptions, q.exchange)
 	}
 	return readHistoricalCoverageIntervals(coverage, exs, timeFrame, startMS, endMS, limit, withUnFinish,
 		intervals, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish, reverse bool) (
@@ -985,12 +923,8 @@ func (q *Queries) GetSeriesFields(exs *Instrument, timeFrame string, fields []st
 	read := func(startMS, endMS int64, limit int, withUnFinish, reverse bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 		return q.getSeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish, reverse)
 	}
-	if q.usesExplicitExchange() {
-		return readHistoricalCoverageSeriesWithOptions(coverage, exs, timeFrame, startMS, endMS, limit, withUnFinish,
-			read, coverageQueryOptionsFromKline(options), q.exchange)
-	}
 	return readHistoricalCoverageSeriesWithOptions(coverage, exs, timeFrame, startMS, endMS, limit, withUnFinish,
-		read, coverageQueryOptionsFromKline(options))
+		read, coverageQueryOptionsFromKline(options), q.exchange)
 }
 
 func (q *Queries) getSeriesFieldsRaw(exs *Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error) {
@@ -1491,9 +1425,6 @@ func (q *Queries) InsertOHLCVSeries(timeFrame string, sid int32, rows []*DataSer
 // InsertOHLCVSeriesContext carries cancellation through the table lock and
 // storage write. The caller retains ownership of any existing transaction.
 func (q *Queries) InsertOHLCVSeriesContext(ctx context.Context, timeFrame string, sid int32, rows []*DataSeries) (int64, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -1746,8 +1677,8 @@ func klineExtraFields(fam *BarFamily, rows []*DataSeries) []string {
 	return fields
 }
 
-func questKlineExtraColumns(fam *BarFamily, columns []questTableColumn) []questTableColumn {
-	result := make([]questTableColumn, 0, len(columns))
+func questKlineExtraColumns(fam *BarFamily, columns []qdbx.Column) []qdbx.Column {
+	result := make([]qdbx.Column, 0, len(columns))
 	for _, column := range columns {
 		if strings.TrimSpace(column.Name) == "" || fam.reserved(column.Name) {
 			continue
@@ -1757,7 +1688,7 @@ func questKlineExtraColumns(fam *BarFamily, columns []questTableColumn) []questT
 	return result
 }
 
-func buildQuestKlineAddColumnSQL(table string, column questTableColumn) (string, error) {
+func buildQuestKlineAddColumnSQL(table string, column qdbx.Column) (string, error) {
 	if strings.TrimSpace(column.Name) == "" {
 		return "", errors.New("questdb extension column has no name")
 	}
@@ -1777,16 +1708,16 @@ func buildQuestKlineAddColumnSQL(table string, column questTableColumn) (string,
 
 // ensureQuestKlineExtraColumns adds to table the extension columns of columns (the schema of another table of
 // the same family) it does not have yet.
-func ensureQuestKlineExtraColumns(ctx context.Context, q *Queries, fam *BarFamily, table string, columns []questTableColumn) error {
+func ensureQuestKlineExtraColumns(ctx context.Context, q *Queries, fam *BarFamily, table string, columns []qdbx.Column) error {
 	extraColumns := questKlineExtraColumns(fam, columns)
 	if len(extraColumns) == 0 {
 		return nil
 	}
-	existing, err := queryQuestTableColumns(ctx, q, table)
+	existing, err := qdbx.QueryColumns(ctx, q.db, table)
 	if err != nil {
 		return err
 	}
-	existingByName := make(map[string]questTableColumn, len(existing))
+	existingByName := make(map[string]qdbx.Column, len(existing))
 	for _, column := range existing {
 		existingByName[column.Name] = column
 	}
@@ -1809,11 +1740,11 @@ func ensureQuestKlineExtraColumns(ctx context.Context, q *Queries, fam *BarFamil
 	return nil
 }
 
-func questKlineDataFields(columns []questTableColumn) []string {
+func questKlineDataFields(columns []qdbx.Column) []string {
 	return questKlineDataFieldsForTime(columns, "ts")
 }
 
-func questKlineDataFieldsForTime(columns []questTableColumn, timeColumn string) []string {
+func questKlineDataFieldsForTime(columns []qdbx.Column, timeColumn string) []string {
 	fields := make([]string, 0, len(columns))
 	for _, column := range columns {
 		switch column.Name {
@@ -1829,12 +1760,12 @@ func questKlineDataFieldsForTime(columns []questTableColumn, timeColumn string) 
 	return fields
 }
 
-func buildQuestKlineAggregateQuery(table string, columns []questTableColumn) (string, []string, error) {
-	timeColumn, _, err := questRewriteSchema(columns)
+func buildQuestKlineAggregateQuery(table string, columns []qdbx.Column) (string, []string, error) {
+	timeColumn, _, err := qdbx.RewriteSchema(columns)
 	if err != nil {
 		return "", nil, err
 	}
-	if !questRewriteHasColumn(columns, "sid") {
+	if !qdbx.HasColumn(columns, "sid") {
 		return "", nil, fmt.Errorf("questdb kline table %q has no sid column", table)
 	}
 	fields := questKlineDataFieldsForTime(columns, timeColumn)

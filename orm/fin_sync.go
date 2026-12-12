@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"sync"
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
@@ -163,15 +162,6 @@ func SyncFinReports(ctx context.Context, q *Queries, exchange banexg.BanExchange
 	return res, nil
 }
 
-// finSyncSeen remembers, per storage and instrument, when this process last ran SyncFundamentalsDue, so the
-// watermark rows are not even read more than once per interval.
-var finSyncSeen sync.Map // finSyncKey -> int64 (ms)
-
-type finSyncKey struct {
-	storage *Storage
-	sid     int32
-}
-
 // SyncFundamentalsDue syncs the fundamentals of an instrument when its venue serves them (capability, never a
 // venue name) and they are due. It is the automatic hook: best effort, a failure is logged and retried by the
 // next call. It returns whether anything was written. Fundamentals follow their own schedule (at most once per
@@ -181,18 +171,18 @@ func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExc
 	if ins == nil || ins.ID <= 0 || ins.Combined || !exg.Supports[banexg.FundamentalsFetcher](exchange) {
 		return false
 	}
-	key := finSyncKey{storage: q.Storage(), sid: ins.ID}
+	seen := &q.storage.finSeen // when this process last ran SyncFundamentalsDue per instrument: the watermark rows are not even read more than once per interval
 	interval := opts.MinIntervalMS
 	if interval == 0 {
 		interval = FinSyncIntervalMS
 	}
-	if last, ok := finSyncSeen.Load(key); ok && interval > 0 && opts.NowMS >= last.(int64) && opts.NowMS-last.(int64) < interval {
+	if last, ok := seen.Last(ins.ID); ok && interval > 0 && opts.NowMS >= last && opts.NowMS-last < interval {
 		return false
 	}
-	finSyncSeen.Store(key, opts.NowMS)
+	seen.Mark(ins.ID, opts.NowMS)
 	res, err := SyncFinReports(ctx, q, exchange, ins, opts)
 	if err != nil {
-		finSyncSeen.Delete(key)
+		seen.Forget(ins.ID)
 		log.Warn("sync fundamentals fail", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID), zap.String("err", err.Short()))
 	}
 	if res != nil && res.Written > 0 {

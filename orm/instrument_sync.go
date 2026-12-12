@@ -31,7 +31,10 @@ type SyncOptions struct {
 	// Account, when set, also loads the venue's leverage brackets for that account (default brackets without
 	// credentials or with a configured market snapshot).
 	Account string
-	NowMS   int64 // delist time of instruments the venue stopped listing; 0 = now
+	// MarketSnapshot marks a venue whose markets come from a configured historical snapshot: its leverage
+	// brackets are the defaults, never fetched.
+	MarketSnapshot bool
+	NowMS          int64 // delist time of instruments the venue stopped listing; 0 = now
 }
 
 // SyncReport counts what a sync changed.
@@ -182,7 +185,7 @@ func (s *Catalog) ensureVenueInstruments(venue string, wants []*Instrument) *err
 
 // loadScopes reads the stored instruments and aliases of the given scopes (venues) into the catalog.
 func (s *Catalog) loadScopes(scopes ...string) *errs.Error {
-	q, conn, err := s.Conn(nil)
+	q, conn, err := s.Conn(context.Background())
 	if err != nil {
 		return err
 	}
@@ -206,7 +209,7 @@ func (s *Catalog) saveAliases(aliases []*SymbolAlias) *errs.Error {
 	if len(todo) == 0 {
 		return nil
 	}
-	q, conn, err := s.Conn(nil)
+	q, conn, err := s.Conn(context.Background())
 	if err != nil {
 		return err
 	}
@@ -354,7 +357,7 @@ func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts 
 		}
 	}
 	if opts.Account != "" {
-		initializeLeverageBrackets(venue, opts.Account)
+		initializeLeverageBrackets(venue, opts.Account, opts.MarketSnapshot)
 	}
 	return report, nil
 }

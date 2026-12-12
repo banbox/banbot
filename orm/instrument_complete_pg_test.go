@@ -76,9 +76,6 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 		}
 	}
 
-	oldQuest := IsQuestDB
-	IsQuestDB = false
-	defer func() { IsQuestDB = oldQuest }()
 	run := func(state *core.State, table ...*banexg.Market) (*Catalog, *exg.MarketCtx, *MarketSyncReport) {
 		t.Helper()
 		venue := newMarketVenue("binance", banexg.MarketLinear, table...)

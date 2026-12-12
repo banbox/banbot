@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/banbox/banbot/orm/qdbx"
+
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -65,7 +67,7 @@ func questBarTableDDL(fam *BarFamily, timeFrame string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	unit, err := validateQuestRewritePartitionBy(part.Quest)
+	unit, err := qdbx.ValidatePartitionBy(part.Quest)
 	if err != nil {
 		return "", fmt.Errorf("bar table %s: %w", fam.Table(timeFrame), err)
 	}
@@ -146,16 +148,29 @@ type pgSchemaDB interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// timescaleProber lets a schema handle answer the TimescaleDB questions itself (unit-test doubles of a server
+// without the extension); the pool and the migration transaction use the catalog queries below.
+type timescaleProber interface {
+	TimescaleInstalled(ctx context.Context) (bool, error)
+	TimescaleAvailable(ctx context.Context) (bool, error)
+}
+
 // pgTimescaleInstalled reports whether the timescaledb extension is installed in the database. Without it the
 // bar tables are plain PostgreSQL tables and no compression is configured.
-var pgTimescaleInstalled = func(ctx context.Context, db pgSchemaDB) (bool, error) {
+func pgTimescaleInstalled(ctx context.Context, db pgSchemaDB) (bool, error) {
+	if prober, ok := db.(timescaleProber); ok {
+		return prober.TimescaleInstalled(ctx)
+	}
 	var ok bool
 	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')`).Scan(&ok)
 	return ok, err
 }
 
 // pgTimescaleAvailable reports whether the server can install the timescaledb extension.
-var pgTimescaleAvailable = func(ctx context.Context, db pgSchemaDB) (bool, error) {
+func pgTimescaleAvailable(ctx context.Context, db pgSchemaDB) (bool, error) {
+	if prober, ok := db.(timescaleProber); ok {
+		return prober.TimescaleAvailable(ctx)
+	}
 	var ok bool
 	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb')`).Scan(&ok)
 	return ok, err
@@ -290,20 +305,20 @@ func migratePgKlineToBarTables(ctx context.Context, db pgSchemaDB) error {
 // questMigrationHooks are the Go steps of QuestDB migration versions. A hook runs after the SQL of its version
 // section and before the version marker is written, so a failed or timed-out hook is retried at the next start:
 // every hook must be idempotent.
-var questMigrationHooks = map[int64]func(ctx context.Context, db compactDB, root string) error{
+var questMigrationHooks = map[int64]func(ctx context.Context, s *Storage, db compactDB) error{
 	8: migrateQuestKlineToBarTables,
 }
 
 // migrateQuestKlineToBarTables turns the former kline_<tf> tables into the tables of the default bar family and
 // rewrites the table names recorded in sranges_q.
-func migrateQuestKlineToBarTables(ctx context.Context, db compactDB, root string) error {
+func migrateQuestKlineToBarTables(ctx context.Context, s *Storage, db compactDB) error {
 	fam := BarFamilyFor("", "")
 	for _, tf := range StoredKlineTimeframes() {
 		source, target := legacyBarTable(tf), fam.Table(tf)
-		if err := renameQuestBarTable(ctx, db, root, source, target); err != nil {
+		if err := s.renameQuestBarTable(ctx, db, source, target); err != nil {
 			return fmt.Errorf("migrate %s to %s: %w", source, target, err)
 		}
-		if err := rewriteQuestSRangesTable(ctx, db, source, target); err != nil {
+		if err := s.rewriteQuestSRangesTable(ctx, db, source, target); err != nil {
 			return fmt.Errorf("rewrite sranges_q of %s: %w", source, err)
 		}
 	}
@@ -312,12 +327,12 @@ func migrateQuestKlineToBarTables(ctx context.Context, db compactDB, root string
 
 // questStableSidCounts returns the per-sid row counts of a WAL table read between two observations of the same
 // fully applied WAL transaction, so the counts are not a view of a table that is still catching up.
-func questStableSidCounts(ctx context.Context, db compactDB, root, table string) (map[int32]int64, error) {
-	txn, err := waitForCompactWalAppliedAtRoot(ctx, db, table, root)
+func (s *Storage) questStableSidCounts(ctx context.Context, db compactDB, table string) (map[int32]int64, error) {
+	txn, err := s.waitForCompactWalApplied(ctx, db, table)
 	if err != nil {
 		return nil, err
 	}
-	counts, err := queryQuestRewriteCounts(ctx, New(questRewriteDBTX{db}), table, "sid", "")
+	counts, err := qdbx.QueryCounts(ctx, db, table, "sid", "")
 	if err != nil {
 		return nil, err
 	}
@@ -335,8 +350,8 @@ func questStableSidCounts(ctx context.Context, db compactDB, root, table string)
 // still hold: the source must be fully applied before it is counted, an existing target is dropped only after
 // it is verified empty on an applied WAL, and the renamed table must show the source's per-sid counts before
 // the step succeeds. On any failure or timeout nothing is dropped and the caller leaves the version unrecorded.
-func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target string) error {
-	exists, err := questRewriteTableExists(ctx, db, source)
+func (s *Storage) renameQuestBarTable(ctx context.Context, db compactDB, source, target string) error {
+	exists, err := qdbx.TableExists(ctx, db, source)
 	if err != nil {
 		return err
 	}
@@ -344,7 +359,7 @@ func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target
 		return nil
 	}
 	for _, table := range []string{source, target} {
-		unlock, acquired, err := acquireQuestTableWriteLockAtRoot(ctx, table, true, root)
+		unlock, acquired, err := s.tryLockTableWrite(table)
 		if err != nil {
 			return err
 		}
@@ -353,16 +368,16 @@ func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target
 		}
 		defer unlock()
 	}
-	want, err := questStableSidCounts(ctx, db, root, source)
+	want, err := s.questStableSidCounts(ctx, db, source)
 	if err != nil {
 		return err
 	}
-	targetExists, err := questRewriteTableExists(ctx, db, target)
+	targetExists, err := qdbx.TableExists(ctx, db, target)
 	if err != nil {
 		return err
 	}
 	if targetExists {
-		have, err := questStableSidCounts(ctx, db, root, target)
+		have, err := s.questStableSidCounts(ctx, db, target)
 		if err != nil {
 			return err
 		}
@@ -372,27 +387,27 @@ func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target
 		if _, err := db.Exec(ctx, fmt.Sprintf("DROP TABLE %s", quoteIdent(target))); err != nil {
 			return err
 		}
-		gone, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
-			still, err := questRewriteTableExists(ctx, db, target)
+		gone, err := s.waitVerify(ctx, func() (bool, error) {
+			still, err := qdbx.TableExists(ctx, db, target)
 			return !still, err
 		})
 		if err != nil {
 			return err
 		}
 		if !gone {
-			return fmt.Errorf("empty table %s is still listed after its drop (timeout %s)", target, compactVerifyTimeout)
+			return fmt.Errorf("empty table %s is still listed after its drop (timeout %s)", target, s.visibility().Verify().Timeout)
 		}
 	}
-	if err := renameQuestRewriteTable(ctx, db, source, target); err != nil {
+	if err := qdbx.RenameTable(ctx, db, source, target); err != nil {
 		return err
 	}
 	var got map[int32]int64
-	ok, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
-		renamed, err := questRewriteTableExists(ctx, db, target)
+	ok, err := s.waitVerify(ctx, func() (bool, error) {
+		renamed, err := qdbx.TableExists(ctx, db, target)
 		if err != nil || !renamed {
 			return false, err
 		}
-		got, err = queryQuestRewriteCounts(ctx, New(questRewriteDBTX{db}), target, "sid", "")
+		got, err = qdbx.QueryCounts(ctx, db, target, "sid", "")
 		if err != nil {
 			return false, err
 		}
@@ -403,7 +418,7 @@ func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target
 	}
 	if !ok {
 		return fmt.Errorf("renamed table %s does not show the rows of %s before timeout %s: instruments got=%d want=%d",
-			target, source, compactVerifyTimeout, len(got), len(want))
+			target, source, s.visibility().Verify().Timeout, len(got), len(want))
 	}
 	log.Info("bar table migrated", zap.String("from", source), zap.String("to", target), zap.Int("instruments", len(want)))
 	return nil
@@ -412,12 +427,12 @@ func renameQuestBarTable(ctx context.Context, db compactDB, root, source, target
 // rewriteQuestSRangesTable renames the table recorded in the coverage rows of sranges_q, every version included
 // (tombstones too, so LATEST BY keeps resolving the same row). The UPDATE is applied through the WAL: the step
 // succeeds only once no row of the old name is visible any more. It is idempotent.
-func rewriteQuestSRangesTable(ctx context.Context, db compactDB, source, target string) error {
+func (s *Storage) rewriteQuestSRangesTable(ctx context.Context, db compactDB, source, target string) error {
 	if _, err := db.Exec(ctx, `UPDATE sranges_q SET tbl = $1 WHERE tbl = $2`, target, source); err != nil {
 		return err
 	}
 	var left int64
-	ok, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
+	ok, err := s.waitVerify(ctx, func() (bool, error) {
 		_, applied, suspended, err := compactWalApplied(ctx, db, "sranges_q")
 		if err != nil {
 			return false, err
@@ -437,7 +452,7 @@ func rewriteQuestSRangesTable(ctx context.Context, db compactDB, source, target 
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("sranges_q still shows %d rows of %s after timeout %s", left, source, compactVerifyTimeout)
+		return fmt.Errorf("sranges_q still shows %d rows of %s after timeout %s", left, source, s.visibility().Verify().Timeout)
 	}
 	return nil
 }

@@ -175,25 +175,6 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 	}
 }
 
-func enableStrictHistoricalOrderMetricsTest(t *testing.T) {
-	t.Helper()
-	t.Cleanup(func() {
-		orm.SetDefaultConfig(nil)
-	})
-	// the only process-wide configuration left is the default storage path of orm
-	orm.SetDefaultConfig(&config.Config{
-		BTStrict:             true,
-		BTNoKlineDownload:    true,
-		BTLegacyOrderMetrics: true,
-		HistoricalCoverage: &config.HistoricalCoverageConfig{
-			BaselineEndMS: 2,
-			Bars: map[string]map[string][]config.HistoricalCoverageRange{
-				"BTC/USDT:USDT": {"1h": {{StartMS: 0, StopMS: 2}}},
-			},
-		},
-	})
-}
-
 // useTempTradeDB returns an order state bound to a per-test trade database.
 func useTempTradeDB(t *testing.T) *OrderState {
 	t.Helper()
@@ -391,9 +372,8 @@ func TestUpdateProfitsPreservesLegacyDrawdownRate(t *testing.T) {
 }
 
 // The legacy drawdown metric is selected only by the execution options bound
-// to the order's state; process-wide config flags never enable it.
-func TestUpdateProfitsIgnoresProcessWideLegacyMetricFlags(t *testing.T) {
-	enableStrictHistoricalOrderMetricsTest(t)
+// to the order's state.
+func TestUpdateProfitsUsesLegacyMetricsOnlyWhenBoundOptionsSelectThem(t *testing.T) {
 	strictOnly := NewOrderState()
 	strictOnly.BindExecutionOptions(ExecutionOptions{StrictBacktest: true})
 	for _, test := range []struct {

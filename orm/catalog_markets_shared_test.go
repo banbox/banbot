@@ -10,7 +10,7 @@ import (
 // Two storage-less runtimes of one process share a sid allocator: the second must reuse the sid the first
 // reserved for an instrument instead of failing to register it.
 func TestSyncMarketsSharesReservedSIDsAcrossCatalogs(t *testing.T) {
-	allocator := NewSIDAllocator()
+	allocator := NewSIDAllocatorForNamespace("")
 	sync := func() int32 {
 		venue := newMarketVenue("fxa", "", stockAt("AAA", "XNAS", 0.01, "America/New_York"))
 		markets := exg.MarketsOf(venue)

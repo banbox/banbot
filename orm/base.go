@@ -9,18 +9,15 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/exg"
-	utils2 "github.com/banbox/banbot/utils"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
@@ -42,10 +39,6 @@ type questExecer interface {
 }
 
 var (
-	pool           *pgxpool.Pool
-	defaultStorage *Storage
-	storageMu      sync.RWMutex
-	dbPathMap      = make(map[string]string)
 	dbPathInit     = make(map[string]bool)
 	dbPathLock     = deadlock.Mutex{}
 	trackedDBs     = make(map[*TrackedDB]bool)
@@ -53,9 +46,6 @@ var (
 	// SQLite 连接池缓存：每个数据库路径对应一个 sql.DB 实例
 	sqlitePools     = make(map[string]*sql.DB)
 	sqlitePoolsLock = deadlock.Mutex{}
-
-	// IsQuestDB QuestDB (PGWire, port 8812). TimescaleDB (standard PostgreSQL, port 5432).
-	IsQuestDB = true
 )
 
 var (
@@ -100,81 +90,6 @@ var (
 	DbPub = "banpub"
 )
 
-func Setup() *errs.Error {
-	return setup(false)
-}
-
-func SetupWithAutoCompact(autoCompact bool) *errs.Error {
-	return setup(autoCompact)
-}
-
-func setup(autoCompact bool) *errs.Error {
-	stopCompactWorker()
-	storageMu.Lock()
-	oldStorage := defaultStorage
-	defaultStorage = nil
-	storageMu.Unlock()
-	if oldStorage != nil {
-		oldStorage.closeFn = nil
-	}
-	if pool != nil {
-		pool.Close()
-		pool = nil
-	}
-	var err2 *errs.Error
-	pool, err2 = pgConnPool()
-	if err2 != nil {
-		return err2
-	}
-	storageMu.Lock()
-	defaultStorage = NewStorage(pool, IsQuestDB,
-		CanonicalStorageIdentityForType("", databaseURL(), config.GetDataDirSafe(), databaseType()))
-	defaultStorage.legacy = true
-	storageMu.Unlock()
-	initSQLitePaths()
-	{
-		// Ensure banpub.db exists and schema is initialized (task table only).
-		db, err := BanPubConn(true)
-		if err != nil {
-			return err
-		}
-		_ = db.Close()
-	}
-	dbCfg := defaultDatabase()
-	ctx := context.Background()
-	if dbCfg != nil && dbCfg.AutoCreate {
-		if IsQuestDB {
-			if err := runQdbMigrations(ctx, pool); err != nil {
-				return err
-			}
-		} else {
-			if err := runPgMigrations(ctx, pool); err != nil {
-				return err
-			}
-		}
-	}
-	log.Info("connect db ok", zap.String("url", utils2.MaskDBUrl(dbCfg.Url)), zap.Int("pool", dbCfg.MaxPoolSize),
-		zap.Bool("questdb", IsQuestDB))
-	sess, conn, err2 := Conn(ctx)
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Release()
-	if err2 = sess.UpdatePendingIns(); err2 != nil {
-		return err2
-	}
-	if autoCompact {
-		startCompactWorker()
-	}
-	return nil
-}
-
-func initSQLitePaths() {
-	dataDir := config.GetDataDir()
-	dbPath := filepath.Join(dataDir, "banpub.db")
-	SetDbPath(DbPub, dbPath)
-}
-
 func execMultiSQL(ctx context.Context, pool *pgxpool.Pool, sqlText string) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -216,14 +131,6 @@ func execMultiSQLTx(ctx context.Context, tx pgx.Tx, sqlText string) error {
 		}
 	}
 	return mrr.Close()
-}
-
-func pgConnPool() (*pgxpool.Pool, *errs.Error) {
-	dbPool, questDB, err := pgConnPoolForConfig(context.Background(), defaultDatabase())
-	if err == nil {
-		IsQuestDB = questDB
-	}
-	return dbPool, err
 }
 
 func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pgxpool.Pool, bool, *errs.Error) {
@@ -278,7 +185,7 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 	if err_ = dbPool.Ping(pingCtx); err_ != nil {
 		dbPool.Close()
 		if questDB {
-			if ensureErr := ensureQuestDB(port); ensureErr != nil {
+			if ensureErr := ensureQuestDB(dbCfg, port); ensureErr != nil {
 				return nil, false, ensureErr
 			}
 		} else {
@@ -354,35 +261,6 @@ func normalizeDatabaseURL(raw string) string {
 	return strings.ReplaceAll(raw, "@[127.0.0.1]", "@127.0.0.1")
 }
 
-func Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
-	storageMu.RLock()
-	current := defaultStorage
-	storageMu.RUnlock()
-	if current != nil {
-		return current.Conn(ctx)
-	}
-	if pool == nil {
-		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "database pool is not configured")
-	}
-	current = NewStorage(pool, IsQuestDB,
-		CanonicalStorageIdentityForType("", databaseURL(), config.GetDataDirSafe(), databaseType()))
-	current.legacy = true
-	storageMu.Lock()
-	if defaultStorage == nil {
-		defaultStorage = current
-	} else {
-		current = defaultStorage
-	}
-	storageMu.Unlock()
-	return current.Conn(ctx)
-}
-
-func SetDbPath(key, path string) {
-	dbPathLock.Lock()
-	dbPathMap[key] = path
-	dbPathLock.Unlock()
-}
-
 // TrackedDB wraps sql.DB to track connection hold time and detect timeouts
 type TrackedDB struct {
 	*sql.DB
@@ -420,12 +298,6 @@ func DbLite(src string, path string, write bool, timeoutMs int64) (*TrackedDB, *
 }
 
 func DbLiteContext(ctx context.Context, src string, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error) {
-	dbPathLock.Lock()
-	if target, ok := dbPathMap[path]; ok {
-		path = target
-	}
-	dbPathLock.Unlock()
-
 	// Include the schema source in the key. Trade and publication databases
 	// may intentionally point at the same file during tests or migrations, but
 	// they must not share a pool or a one-time schema initialization marker.
@@ -630,9 +502,6 @@ func (t *Tx) Close(ctx context.Context, commit bool) *errs.Error {
 	if t.closed {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var err error
 	if commit {
 		err = t.tx.Commit(ctx)
@@ -653,21 +522,12 @@ func (q *Queries) SetShow(allow bool) {
 }
 
 func (q *Queries) NewTx(ctx context.Context) (*Tx, *Queries, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var tx pgx.Tx
 	var err error
-	if q != nil && q.storage != nil {
-		if q.storage.pool == nil {
-			err = fmt.Errorf("storage pool is not configured")
-		} else {
-			tx, err = q.storage.pool.Begin(ctx)
-		}
-	} else if pool != nil {
-		tx, err = pool.Begin(ctx)
+	if q.storage.pool == nil {
+		err = fmt.Errorf("storage pool is not configured")
 	} else {
-		err = fmt.Errorf("database pool is not configured")
+		tx, err = q.storage.pool.Begin(ctx)
 	}
 	if err != nil {
 		return nil, nil, errs.New(core.ErrDbConnFail, err)
@@ -784,50 +644,31 @@ func (q *SubQueries) CopyFrom(ctx context.Context, tableName pgx.Identifier, col
 	return res, err
 }
 
-func LoadMarkets(exchange banexg.BanExchange, reload bool) (banexg.MarketMap, *errs.Error) {
-	return LoadMarketsWithSymbolState(nil, exchange, reload)
+// MarketLoad is the explicit input of LoadMarkets: the configuration and data directory the market snapshot
+// settings are read from, and the runtime core that selects between live and configured-snapshot behaviour.
+type MarketLoad struct {
+	Config  *config.Config
+	DataDir string
+	// Core is the runtime state of the loading run (nil outside a runtime, e.g. maintenance commands).
+	Core *core.State
 }
 
-// LoadMarketsWithSymbolState loads exchange markets without consulting the
-// process-wide symbol catalog. Runtime-owned callers pass their SymbolState so
-// contract-market capability reloads stay on the same task identity.
-func LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool) (banexg.MarketMap, *errs.Error) {
-	return loadMarketsWithRuntimeConfig(state, exchange, reload, DefaultConfig(), config.GetDataDirSafe(), nil, false)
+// MarketLoadOf is the MarketLoad of a runtime: the configuration snapshot it runs on and its core state.
+func MarketLoadOf(snapshot *config.Snapshot, runtimeCore *core.State) MarketLoad {
+	return MarketLoad{Config: snapshot.View(), DataDir: snapshot.DataDir, Core: runtimeCore}
 }
 
-// LoadMarketsWithRuntime loads markets using the runtime-owned configuration
-// and core mode. The legacy LoadMarkets/LoadMarketsWithSymbolState facades
-// pass nil and retain their process-wide behavior.
-func LoadMarketsWithRuntime(state *Catalog, exchange banexg.BanExchange, reload bool,
-	snapshot *config.Snapshot, runtimeCore *core.State,
-) (banexg.MarketMap, *errs.Error) {
-	if snapshot == nil {
-		return loadMarketsWithRuntimeConfig(state, exchange, reload, DefaultConfig(), config.GetDataDirSafe(), nil, false)
-	}
-	return loadMarketsWithRuntimeConfig(state, exchange, reload, snapshot.View(), snapshot.DataDir, runtimeCore, true)
-}
-
-// LoadMarketsWithRuntimeConfig is the config-level counterpart used by
-// domain helpers that already carry a cloned Config but not its Snapshot.
-// dataDir is the only filesystem root consulted for a configured snapshot.
-func LoadMarketsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, reload bool,
-	cfg *config.Config, dataDir string, runtimeCore *core.State,
-) (banexg.MarketMap, *errs.Error) {
-	return loadMarketsWithRuntimeConfig(state, exchange, reload, cfg, dataDir, runtimeCore, true)
-}
-
-func loadMarketsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, reload bool,
-	cfg *config.Config, dataDir string, runtimeCore *core.State, explicit bool,
-) (banexg.MarketMap, *errs.Error) {
+// LoadMarkets loads the markets of exchange: from the configured market snapshot when the venue has one, else
+// from the exchange. Contract venues that return no markets are reloaded for the symbols the catalog already
+// knows. state may be nil when no catalog is involved.
+func LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad) (banexg.MarketMap, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
-	if !explicit {
-		cfg = DefaultConfig()
-	}
-	if hasConfiguredMarketSnapshotForConfig(cfg, exg.VenueID(exchange), runtimeCore, explicit) {
+	cfg := load.Config
+	if hasConfiguredMarketSnapshotForConfig(cfg, exg.VenueID(exchange), load.Core) {
 		markets := make(banexg.MarketMap)
-		if err := applyConfiguredMarketSnapshotForConfig(cfg, dataDir, runtimeCore, explicit, exchange, markets); err != nil {
+		if err := applyConfiguredMarketSnapshotForConfig(cfg, load.DataDir, load.Core, exchange, markets); err != nil {
 			return nil, err
 		}
 		return markets, nil
@@ -869,8 +710,8 @@ func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMa
 	return loader
 }
 
-func initializeLeverageBrackets(exchange banexg.BanExchange, account string) {
-	if hasConfiguredMarketSnapshot(exchange) {
+func initializeLeverageBrackets(exchange banexg.BanExchange, account string, marketSnapshot bool) {
+	if marketSnapshot {
 		if err := exg.InitLeverageBrackets(exchange); err != nil {
 			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 		}
@@ -1007,41 +848,30 @@ func parseQuestDBMissingPartitionRepair(err error) *qdbPartitionRepair {
 	return repair
 }
 
-func tryRepairQuestDBMissingPartition(ctx context.Context, db DBTX, err error, reason string) (bool, error) {
-	if !IsQuestDB || db == nil {
+func (q *Queries) tryRepairQuestDBMissingPartition(ctx context.Context, err error, reason string) (bool, error) {
+	if !q.isQuestDB() {
 		return false, nil
 	}
 	repair := parseQuestDBMissingPartitionRepair(err)
 	if repair == nil {
 		return false, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	log.Warn("repairing questdb missing partition",
 		zap.String("table", repair.Table),
 		zap.String("partition", repair.Partition),
 		zap.String("reason", reason),
 		zap.Error(err))
-	_, execErr := db.Exec(ctx, repair.SQL())
+	_, execErr := q.db.Exec(ctx, repair.SQL())
 	if execErr != nil {
 		return false, execErr
 	}
 	return true, nil
 }
 
-// runQdbMigrations executes QuestDB schema migrations as ordered, non-transactional
-// steps. Every database, visibility, and migration error is returned to the caller.
-func runQdbMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
-	return runQdbMigrationsAtRoot(ctx, pool, compactProcessLockRootFn())
-}
-
-// runQdbMigrationsAtRoot is runQdbMigrations bound to an explicit compact
-// coordination root, so runtime-owned Storage does not consult package globals.
-func runQdbMigrationsAtRoot(ctx context.Context, pool *pgxpool.Pool, root string) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+// runQdbMigrations executes the QuestDB schema migrations of the storage as ordered, non-transactional steps
+// under its coordination root. Every database, visibility, and migration error is returned to the caller.
+func (s *Storage) runQdbMigrations(ctx context.Context) *errs.Error {
+	pool, root := s.pool, s.ProcessLockRoot()
 	// Detect QuestDB (PGWire-compatible) vs Postgres/Timescale to avoid executing QuestDB-only DDL on Postgres.
 	// QuestDB supports `count()` and `tables()`, while Postgres does not.
 	{
@@ -1056,7 +886,7 @@ func runQdbMigrationsAtRoot(ctx context.Context, pool *pgxpool.Pool, root string
 		return NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlockSetup()
-	unlockCompactTables, lockErr := lockAllCompactTablesReadAtRoot(ctx, true, root)
+	unlockCompactTables, lockErr := s.lockAllCompactTablesRead(ctx)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -1082,13 +912,13 @@ create table if not exists schema_migrations (
 	}
 	initVersion := currentVersion
 
-	currentVersion, err = applyQuestDBMigrationsAtRoot(ctx, pool, ddlQdbMigrations, currentVersion, root)
+	currentVersion, err = s.applyQuestDBMigrations(ctx, pool, ddlQdbMigrations, currentVersion)
 	if err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	if initVersion < currentVersion {
 		// The markers are WAL rows: the next process must be able to read them before it may start.
-		if err := waitQuestSchemaVersionVisible(ctx, pool, currentVersion); err != nil {
+		if err := s.waitQuestSchemaVersionVisible(ctx, pool, currentVersion); err != nil {
 			return NewDbErr(core.ErrDbReadFail, err)
 		}
 		log.Info("database migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
@@ -1151,9 +981,6 @@ func splitQuestDBStatements(ddl string) []string {
 // that start at the same time on one database run it one after another (withPgSchemaLock); on an up-to-date
 // database it only reads.
 func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var res *errs.Error
 	if err := withPgSchemaLock(ctx, pool, func() error {
 		res = runPgMigrationsLocked(ctx, pool)

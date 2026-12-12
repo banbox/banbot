@@ -5,40 +5,117 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/lock"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 )
 
-// Storage owns one database pool and the immutable backend/coordination
-// identity associated with that pool. Runtime-owned ORM objects must receive
-// the same Storage instance instead of consulting package configuration.
+// Storage owns one database pool, the immutable backend/coordination identity of that pool and every piece of
+// process-level coordination state that belongs to it: table leases, compaction state, writer and sync locks,
+// the schema-ready marker. Two Storages never share state; runtime-owned ORM objects receive the Storage they
+// were built for. The zero value is usable by unit tests that only need a backend flag.
 type Storage struct {
-	pool      *pgxpool.Pool
-	questDB   bool
-	identity  string
-	legacy    bool
-	testDB    DBTX // unit tests only: Conn hands out this double instead of a pooled connection
+	pool     *pgxpool.Pool
+	questDB  bool
+	identity string
+	testDB   DBTX // unit tests only: Conn hands out this double instead of a pooled connection
+	opts     StorageOptions
+
 	closeFn   func()
 	closeOnce sync.Once
+
+	locksOnce sync.Once
+	locks     *qdbx.TableLocks
+
+	cpt     compactState
+	workers compactWorker
+
+	adjustWriters   lock.KeyedMutex[adjustWriterKey]
+	calendarWrite   lock.KeyedMutex[string]
+	membershipWrite lock.KeyedMutex[string]
+	membershipSync  lock.KeyedMutex[string]
+	finSeen         lock.LastSeen[int32]
+	adjSeen         lock.LastSeen[int32]
+	rollSeen        lock.LastSeen[int32]
+
+	schemaMu    sync.Mutex
+	schemaReady bool
+}
+
+// adjustWriterKey identifies the writers of one instrument's adjustment data in one table.
+type adjustWriterKey struct {
+	table string
+	sid   int32
+}
+
+// AdjustConfig holds the tolerances and cache lifetime of corporate-action and adjustment-factor handling.
+type AdjustConfig struct {
+	// ConflictTolerance is the relative difference below which two stored factors count as the same value (1e-6).
+	ConflictTolerance float64
+	// CheckTolerance is the relative difference tolerated when a fetched factor is checked against the factor
+	// derived from corporate actions (1e-3).
+	CheckTolerance float64
+	// FactorLineTTL bounds how long a factor line read through a catalog stays cached (1m).
+	FactorLineTTL time.Duration
+}
+
+// StorageHooks are the test seams of a Storage. A nil hook selects the production behaviour.
+type StorageHooks struct {
+	WarnBarEnrich       func(msg string, fields ...zap.Field)
+	CatalogSymbolLookup func(state *Catalog, exchangeName, symbol string) (*Instrument, error)
+	KlineRangeLookup    func(state *Catalog, sid int32, timeFrame string) (int64, int64, error)
+	RollHasBar          func(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error)
+	RollReadBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error)
+	RunPgMigrations     func(ctx context.Context, pool *pgxpool.Pool) *errs.Error
+	RunQdbMigrations    func(ctx context.Context, s *Storage) *errs.Error
+	// Intents replaces the file-backed store of QuestDB table swap intents.
+	Intents qdbx.IntentStore
+}
+
+// StorageOptions are the per-storage tunables. Zero fields select the defaults.
+type StorageOptions struct {
+	Adjust AdjustConfig
+	// Visibility sets the write-then-read windows of QuestDB (see qdbx.Visibility).
+	Visibility qdbx.Visibility
+	// CompactWorkerTick is the maintenance period of the compact worker (15s).
+	CompactWorkerTick time.Duration
+	// BarEnrichRetryPage is the page size of bar-enrichment gap retries (20000).
+	BarEnrichRetryPage int
+	Hooks              StorageHooks
+}
+
+// StorageOption customizes a Storage at construction.
+type StorageOption func(*StorageOptions)
+
+// WithStorageOptions applies fn to the options of the Storage being built.
+func WithStorageOptions(fn func(*StorageOptions)) StorageOption { return fn }
+
+func newStorage(pool *pgxpool.Pool, questDB bool, identity string, opts []StorageOption) *Storage {
+	s := &Storage{pool: pool, questDB: questDB, identity: strings.TrimSpace(identity)}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&s.opts)
+		}
+	}
+	return s
 }
 
 // NewStorage binds an existing pool without taking ownership of its lifetime.
 // This is useful when a process owns a shared pool and several runtimes use
 // it. Call OpenStorage when Storage should own and close a newly opened pool.
-func NewStorage(pool *pgxpool.Pool, questDB bool, identity string) *Storage {
-	return &Storage{pool: pool, questDB: questDB, identity: strings.TrimSpace(identity)}
+func NewStorage(pool *pgxpool.Pool, questDB bool, identity string, opts ...StorageOption) *Storage {
+	return newStorage(pool, questDB, identity, opts)
 }
 
-// OpenStorage opens a runtime-owned pool from an immutable database config.
-// Schema migrations (EnsureSchema) and application setup remain explicit
-// lifecycle steps; opening a pool has no package-global side effects.
-func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir string) (*Storage, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+// OpenStorage opens a pool from an immutable database config; it is the only way to obtain a Storage that owns
+// its pool. Schema migrations (EnsureSchema) remain an explicit lifecycle step.
+func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir string, opts ...StorageOption) (*Storage, *errs.Error) {
 	if dbCfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "database config is missing")
 	}
@@ -47,23 +124,14 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 		return nil, err
 	}
 	identity := CanonicalStorageIdentityForType("", dbCfg.Url, dataDir, dbCfg.DbType)
-	storage := &Storage{pool: dbPool, questDB: questDB, identity: identity}
+	storage := newStorage(dbPool, questDB, identity, opts)
 	storage.closeFn = dbPool.Close
 	return storage, nil
 }
 
-var (
-	schemaReadyMu sync.Mutex
-	schemaReady   = map[string]bool{}
-
-	runStoragePgMigrations  = runPgMigrations
-	runStorageQdbMigrations = runQdbMigrationsAtRoot
-)
-
 // EnsureSchema initializes or upgrades the banbot schema when the database
 // config enables auto_create. It is the explicit lifecycle step that
-// OpenStorage leaves to callers; each storage identity is migrated at most
-// once per process.
+// OpenStorage leaves to callers; a Storage migrates at most once.
 func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
@@ -71,26 +139,29 @@ func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig
 	if dbCfg == nil || !dbCfg.AutoCreate {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	schemaReadyMu.Lock()
-	defer schemaReadyMu.Unlock()
-	if s.identity != "" && schemaReady[s.identity] {
+	s.schemaMu.Lock()
+	defer s.schemaMu.Unlock()
+	if s.schemaReady {
 		return nil
 	}
 	var err *errs.Error
 	if s.questDB {
-		err = runStorageQdbMigrations(ctx, s.pool, s.ProcessLockRoot())
+		if run := s.opts.Hooks.RunQdbMigrations; run != nil {
+			err = run(ctx, s)
+		} else {
+			err = s.runQdbMigrations(ctx)
+		}
 	} else {
-		err = runStoragePgMigrations(ctx, s.pool)
+		run := s.opts.Hooks.RunPgMigrations
+		if run == nil {
+			run = runPgMigrations
+		}
+		err = run(ctx, s.pool)
 	}
 	if err != nil {
 		return err
 	}
-	if s.identity != "" {
-		schemaReady[s.identity] = true
-	}
+	s.schemaReady = true
 	return nil
 }
 
@@ -148,12 +219,50 @@ func (s *Storage) ProcessLockRoot() string {
 	return CompactProcessLockRootForIdentity(s.identity)
 }
 
+// tableLocks are the cross-process leases and in-process read/write locks of this storage's QuestDB tables.
+func (s *Storage) tableLocks() *qdbx.TableLocks {
+	s.locksOnce.Do(func() { s.locks = qdbx.NewTableLocks(s.ProcessLockRoot()) })
+	return s.locks
+}
+
+// visibility is the write-then-read waiting of this storage (see qdbx.Visibility).
+func (s *Storage) visibility() *qdbx.Visibility {
+	return &s.opts.Visibility
+}
+
+// waitRead, waitSeries, waitGrace and waitVerify poll check inside the matching qdbx.Visibility window.
+func (s *Storage) waitRead(ctx context.Context, check func() (bool, error)) (bool, error) {
+	v := s.visibility()
+	return v.Wait(ctx, v.Read(), check)
+}
+
+func (s *Storage) waitSeries(ctx context.Context, check func() (bool, error)) (bool, error) {
+	v := s.visibility()
+	return v.Wait(ctx, v.Series(), check)
+}
+
+func (s *Storage) waitGrace(ctx context.Context, check func() (bool, error)) (bool, error) {
+	v := s.visibility()
+	return v.Wait(ctx, v.Grace(), check)
+}
+
+func (s *Storage) waitVerify(ctx context.Context, check func() (bool, error)) (bool, error) {
+	v := s.visibility()
+	return v.Wait(ctx, v.Verify(), check)
+}
+
+// swapper replaces QuestDB tables with intent recovery under this storage's coordination root.
+func (s *Storage) swapper() *qdbx.Swapper {
+	intents := s.opts.Hooks.Intents
+	if intents == nil {
+		intents = &qdbx.FileIntentStore{Root: s.ProcessLockRoot()}
+	}
+	return &qdbx.Swapper{Intents: intents, Vis: s.visibility()}
+}
+
 // Conn acquires a connection owned by this Storage and binds the resulting
 // Queries to the same backend and coordination identity.
 func (s *Storage) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if s != nil && s.testDB != nil {
 		return NewWithStorage(s.testDB, s), &pgxpool.Conn{}, nil
 	}
@@ -167,33 +276,6 @@ func (s *Storage) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Erro
 	return NewWithStorage(&SubQueries{db: conn, storage: s}, s), conn, nil
 }
 
-// CurrentStorage returns the shared storage installed by the legacy ORM
-// setup. It is an entrypoint-only bridge for callers that are migrating to
-// Runtime-owned dependencies; domain code should keep using an explicit
-// Storage or SymbolState instead.
-func CurrentStorage() *Storage {
-	storageMu.RLock()
-	current := defaultStorage
-	storageMu.RUnlock()
-	if current != nil {
-		return current
-	}
-	if pool == nil {
-		return nil
-	}
-	current = NewStorage(pool, IsQuestDB,
-		CanonicalStorageIdentityForType("", databaseURL(), config.GetDataDirSafe(), databaseType()))
-	current.legacy = true
-	storageMu.Lock()
-	if defaultStorage == nil {
-		defaultStorage = current
-	} else {
-		current = defaultStorage
-	}
-	storageMu.Unlock()
-	return current
-}
-
 // NewQueries binds an existing DBTX to this Storage. It is primarily useful
 // for test doubles and transaction wrappers; normal callers should use Conn.
 func (s *Storage) NewQueries(db DBTX) *Queries {
@@ -201,46 +283,34 @@ func (s *Storage) NewQueries(db DBTX) *Queries {
 }
 
 func (q *Queries) tableReadLock(ctx context.Context, table string) (func(), error) {
-	return acquireQuestTableReadLockAtRoot(ctx, table, q.isQuestDB(), q.processLockRoot())
+	return q.storage.lockTableRead(ctx, table)
 }
 
-func (q *Queries) tableWriteLock(ctx context.Context, table string) (func(), bool, error) {
-	return acquireQuestTableWriteLockAtRoot(ctx, table, q.isQuestDB(), q.processLockRoot())
+func (q *Queries) tableWriteLock(table string) (func(), bool, error) {
+	return q.storage.tryLockTableWrite(table)
 }
 
+// Conn acquires a connection from the storage the catalog is bound to.
 func (s *Catalog) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error) {
-	if s == nil {
-		return Conn(ctx)
+	storage := s.Storage()
+	if storage == nil {
+		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "instrument catalog is not bound to storage")
 	}
-	if storage := s.Storage(); storage != nil {
-		q, conn, err := storage.Conn(ctx)
-		if q != nil {
-			q = q.WithSeriesCatalog(s)
-		}
-		return q, conn, err
-	}
-	if s.venue != "" {
-		return nil, nil, errs.NewMsg(core.ErrDbConnFail,
-			"instrument catalog of venue %s is not bound to storage", s.venue)
-	}
-	if !s.allowLegacyConn {
-		return nil, nil, errs.NewMsg(core.ErrDbConnFail,
-			"explicit symbol state is not bound to storage")
-	}
-	q, conn, err := Conn(ctx)
+	q, conn, err := storage.Conn(ctx)
 	if q != nil {
 		q = q.WithSeriesCatalog(s)
 	}
 	return q, conn, err
 }
 
-// Close releases a pool opened by OpenStorage. Shared pools created through
+// Close releases a pool opened by OpenStorage and stops the compact worker. Shared pools created through
 // NewStorage are intentionally not closed here.
 func (s *Storage) Close() {
 	if s == nil {
 		return
 	}
 	s.closeOnce.Do(func() {
+		s.StopCompactWorker()
 		if s.closeFn != nil {
 			s.closeFn()
 		}
@@ -255,4 +325,49 @@ func (s *Storage) String() string {
 		return fmt.Sprintf("storage(questdb=%t)", s.questDB)
 	}
 	return fmt.Sprintf("storage(%s, questdb=%t)", s.identity, s.questDB)
+}
+
+// hooks are the test seams of the storage; a nil storage has none.
+func (s *Storage) hooks() *StorageHooks {
+	if s == nil {
+		return &StorageHooks{}
+	}
+	return &s.opts.Hooks
+}
+
+// Tunables with their defaults.
+
+func (s *Storage) adjConflictTolerance() float64 {
+	if s != nil && s.opts.Adjust.ConflictTolerance > 0 {
+		return s.opts.Adjust.ConflictTolerance
+	}
+	return 1e-6
+}
+
+func (s *Storage) adjCheckTolerance() float64 {
+	if s != nil && s.opts.Adjust.CheckTolerance > 0 {
+		return s.opts.Adjust.CheckTolerance
+	}
+	return 1e-3
+}
+
+func (s *Storage) factorLineTTL() time.Duration {
+	if s != nil && s.opts.Adjust.FactorLineTTL > 0 {
+		return s.opts.Adjust.FactorLineTTL
+	}
+	return time.Minute
+}
+
+func (s *Storage) barEnrichRetryPage() int {
+	if s != nil && s.opts.BarEnrichRetryPage > 0 {
+		return s.opts.BarEnrichRetryPage
+	}
+	return 20000
+}
+
+func (s *Storage) compactWorkerTick() time.Duration {
+	if s != nil && s.opts.CompactWorkerTick > 0 {
+		return s.opts.CompactWorkerTick
+	}
+	return 15 * time.Second
 }

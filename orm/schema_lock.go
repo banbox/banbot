@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -77,9 +78,6 @@ func withPgSchemaLock(ctx context.Context, pool *pgxpool.Pool, fn func() error) 
 }
 
 func withPgSchemaLockSession(ctx context.Context, open func(context.Context) (pgLockSession, error), fn func() error) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	session, err := open(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire schema lock connection: %w", err)
@@ -115,7 +113,7 @@ const questSchemaLockName = "schema_setup"
 // lockQuestSchemaSetup takes the exclusive cross-process lease of the QuestDB schema setup at root. An empty
 // root (no storage identity) has no lease.
 func lockQuestSchemaSetup(ctx context.Context, root string) (func(), error) {
-	release, err := acquireCompactProcessExclusiveLock(ctx, root, questSchemaLockName)
+	release, err := qdbx.Lock(ctx, root, questSchemaLockName, qdbx.LockExclusive)
 	if err != nil {
 		return nil, fmt.Errorf("acquire questdb schema setup lease: %w", err)
 	}
@@ -134,9 +132,9 @@ type questRowQuerier interface {
 // waitQuestSchemaVersionVisible waits until the version markers written by this setup can be read. They are
 // WAL rows: a process that starts right after this one would otherwise read an older max(version) and apply
 // the same migrations again. A timeout is an error and keeps the markers; the next start reads them.
-func waitQuestSchemaVersionVisible(ctx context.Context, db questRowQuerier, version int64) error {
+func (s *Storage) waitQuestSchemaVersionVisible(ctx context.Context, db questRowQuerier, version int64) error {
 	var seen int64
-	ok, err := compactWaitForCondition(ctx, compactVerifyTimeout, compactVerifyPollInterval, func() (bool, error) {
+	ok, err := s.waitVerify(ctx, func() (bool, error) {
 		var cur *int64
 		if err := db.QueryRow(ctx, `select max(version) from schema_migrations`).Scan(&cur); err != nil {
 			return false, err
@@ -151,7 +149,7 @@ func waitQuestSchemaVersionVisible(ctx context.Context, db questRowQuerier, vers
 	}
 	if !ok {
 		return fmt.Errorf("schema version %d is not visible after %s (visible: %d); the WAL of schema_migrations may be lagging or suspended",
-			version, compactVerifyTimeout, seen)
+			version, s.visibility().Verify().Timeout, seen)
 	}
 	return nil
 }

@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/exg"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/exg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -26,7 +27,7 @@ func TestKlineConsistencyRegistersDumpTypesOnlyOnce(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	deps := KlineConsistencyDeps{Queries: orm.New(nil), Symbols: orm.NewCatalog(), Logger: zap.NewNop()}
+	deps := KlineConsistencyDeps{Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: orm.NewCatalog(), Logger: zap.NewNop()}
 	for i := 0; i < 2; i++ {
 		if err := TestKLineConsistencyWithRuntimeDeps(path, deps); err != nil {
 			t.Fatalf("run %d: %v", i, err)
@@ -178,7 +179,7 @@ func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
 	}
 	var prompt []string
 	err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &KlineMaintenanceDeps{
-		Context: context.Background(), Queries: orm.New(nil), Symbols: symbols,
+		Context: context.Background(), Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols,
 		Config:  &config.Config{Markets: config.SingleMarket("crypto", "owned-exchange", banexg.MarketSpot)},
 		Markets: exg.MarketsOf(exchange), Logger: zap.NewNop(), Location: time.UTC,
 		Confirm: func(lines []string, _, _ string, _ bool) bool { prompt = append([]string(nil), lines...); return false },
@@ -223,7 +224,7 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	deps := func(market *exg.MarketCtx, prompt *[]string) *KlineMaintenanceDeps {
 		return &KlineMaintenanceDeps{
-			Context: context.Background(), Queries: orm.New(nil), Symbols: symbols, Config: &config.Config{},
+			Context: context.Background(), Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols, Config: &config.Config{},
 			Markets: markets, Market: market, Logger: zap.NewNop(), Location: time.UTC,
 			Confirm: func(lines []string, _, _ string, _ bool) bool {
 				*prompt = append([]string(nil), lines...)

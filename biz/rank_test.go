@@ -2,12 +2,13 @@ package biz
 
 import (
 	"context"
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/internal/testutil"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/testutil"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -37,9 +38,12 @@ func TestPairRankings(t *testing.T) {
 		t.Fatalf("setup markets failed: %v", err)
 	}
 	defer markets.Close()
-	orm.SetDefaultConfig(cfg)
-	defer orm.SetDefaultConfig(nil)
-	if err = orm.Setup(); err != nil {
+	storage, err := orm.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir)
+	if err != nil {
+		t.Fatalf("open storage failed: %v", err)
+	}
+	defer storage.Close()
+	if err = storage.EnsureSchema(context.Background(), cfg.Database); err != nil {
 		t.Fatalf("setup storage failed: %v", err)
 	}
 	state, err := core.NewState(nil)
@@ -48,7 +52,7 @@ func TestPairRankings(t *testing.T) {
 	}
 	state.SetRunMode(core.RunModeBackTest)
 	clock := btime.NewClockState(true, nil)
-	symbols := orm.NewCatalog()
+	symbols := orm.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)
 	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,19 +21,21 @@ type srangeSnapshot struct {
 
 func ensureQDBPool(t *testing.T) {
 	t.Helper()
-	if !IsQuestDB {
-		t.Skip("QuestDB backend is not active, skipping QuestDB integration test")
-	}
-	if pool == nil {
-		t.Skip("QuestDB pool not available, skipping QuestDB integration test")
-	}
+	openIntegrationQdb(t)
+}
+
+// srangesCacheUpdateOn replaces the cached segment list of a key in the cache scope of q's storage.
+func srangesCacheUpdateOn(q *Queries, sid int32, tbl, tf string, segs []srangeSpan) {
+	srangesCacheLock.Lock()
+	srangesCache[q.srangesKey(sid, tbl, tf)] = &srangesCacheEntry{spans: segs}
+	srangesCacheLock.Unlock()
 }
 
 func cleanSRanges(t *testing.T, sid int32, tbl, tf string) {
 	t.Helper()
 	srangesCacheDel(sid, tbl, tf)
 	ctx := context.Background()
-	rows, err := pool.Query(ctx, `SELECT start_ms, stop_ms, has_data
+	rows, err := integrationStorage.Pool().Query(ctx, `SELECT start_ms, stop_ms, has_data
 	FROM (
 	  SELECT start_ms, stop_ms, has_data, is_deleted
 	  FROM sranges_q
@@ -60,7 +63,7 @@ WHERE coalesce(is_deleted, false) = false`, sid, tbl, tf)
 	now := time.Now().UTC()
 	for i, it := range items {
 		ts := now.Add(time.Duration(i) * time.Microsecond)
-		_, _ = pool.Exec(ctx, `INSERT INTO sranges_q (sid, ts, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted)
+		_, _ = integrationStorage.Pool().Exec(ctx, `INSERT INTO sranges_q (sid, ts, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted)
 VALUES ($1, $2, $3, $4, $5, $6, $7, true)`, sid, ts, tbl, tf, it.startMs, it.stopMs, it.hasData)
 	}
 	if len(items) > 0 {
@@ -74,8 +77,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, true)`, sid, ts, tbl, tf, it.startMs, it.sto
 
 func waitSRangesEmpty(t *testing.T, sid int32, tbl, tf string) {
 	t.Helper()
-	ok, err := waitForQuestCondition(context.Background(), 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
-		rows, err := pool.Query(context.Background(), `SELECT start_ms
+	ok, err := integrationStorage.visibility().Wait(context.Background(), qdbx.Window{Timeout: 5 * time.Second, Interval: integrationStorage.visibility().Read().Interval}, func() (bool, error) {
+		rows, err := integrationStorage.Pool().Query(context.Background(), `SELECT start_ms
 FROM (
   SELECT start_ms, is_deleted
   FROM sranges_q
@@ -111,8 +114,8 @@ func waitSRangesEmptyStable(t *testing.T, sid int32, tbl, tf string, checks int)
 		return
 	}
 	consecutive := 0
-	ok, err := waitForQuestCondition(context.Background(), 5*time.Second, questReadAfterWritePollInterval, func() (bool, error) {
-		rows, err := pool.Query(context.Background(), `SELECT start_ms
+	ok, err := integrationStorage.visibility().Wait(context.Background(), qdbx.Window{Timeout: 5 * time.Second, Interval: integrationStorage.visibility().Read().Interval}, func() (bool, error) {
+		rows, err := integrationStorage.Pool().Query(context.Background(), `SELECT start_ms
 FROM (
   SELECT start_ms, is_deleted
   FROM sranges_q
@@ -152,7 +155,7 @@ WHERE coalesce(is_deleted, false) = false`, sid, tbl, tf)
 
 func mustUpdateRange(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, hasData bool) {
 	t.Helper()
-	sess, conn, err2 := Conn(nil)
+	sess, conn, err2 := integrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -165,7 +168,7 @@ func mustUpdateRange(t *testing.T, sid int32, tbl, tf string, startMs, stopMs in
 
 func listSnapshots(t *testing.T, sid int32, tbl, tf string) []srangeSnapshot {
 	t.Helper()
-	sess, conn, err2 := Conn(nil)
+	sess, conn, err2 := integrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -285,7 +288,7 @@ func TestGetCoveredRangesOnlyHasData(t *testing.T) {
 	mustUpdateRange(t, sid, tbl, tf, 200, 240, true)
 	mustUpdateRange(t, sid, tbl, tf, 240, 300, false)
 
-	covSess, covConn, err2 := Conn(nil)
+	covSess, covConn, err2 := integrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -301,18 +304,15 @@ func TestGetCoveredRangesOnlyHasData(t *testing.T) {
 }
 
 func TestGetCoveredRangesCacheFalseSpanMasksStaleDB(t *testing.T) {
-	if !IsQuestDB {
-		t.Skip("QuestDB backend is not active, skipping QuestDB cache semantics test")
-	}
 	const (
 		sid = int32(90040)
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
-	t.Cleanup(func() { srangesCacheDel(sid, tbl, tf) })
+	covSess := testQueries(t, staleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { covSess.deleteCachedSRanges(sid, tbl, tf) })
 
-	covSess := &Queries{db: staleCoveredRangeDB{}}
 	covered, err := covSess.getCoveredRanges(context.Background(), sid, tbl, tf, 100, 200)
 	if err != nil {
 		t.Fatalf("getCoveredRanges fail: %v", err)
@@ -323,18 +323,15 @@ func TestGetCoveredRangesCacheFalseSpanMasksStaleDB(t *testing.T) {
 }
 
 func TestGetCoveredRangesCacheTouchingBoundaryDoesNotMaskDB(t *testing.T) {
-	if !IsQuestDB {
-		t.Skip("QuestDB backend is not active, skipping QuestDB cache semantics test")
-	}
 	const (
 		sid = int32(90041)
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
-	t.Cleanup(func() { srangesCacheDel(sid, tbl, tf) })
+	covSess := testQueries(t, staleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { covSess.deleteCachedSRanges(sid, tbl, tf) })
 
-	covSess := &Queries{db: staleCoveredRangeDB{}}
 	covered, err := covSess.getCoveredRanges(context.Background(), sid, tbl, tf, 200, 300)
 	if err != nil {
 		t.Fatalf("getCoveredRanges fail: %v", err)
@@ -346,18 +343,15 @@ func TestGetCoveredRangesCacheTouchingBoundaryDoesNotMaskDB(t *testing.T) {
 }
 
 func TestGetCoveredRangesPartialCachePreservesDBCoverageOutsideWindow(t *testing.T) {
-	if !IsQuestDB {
-		t.Skip("QuestDB backend is not active, skipping QuestDB cache semantics test")
-	}
 	const (
 		sid = int32(90043)
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	srangesCacheUpdate(sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
-	t.Cleanup(func() { srangesCacheDel(sid, tbl, tf) })
+	covSess := testQueries(t, staleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { covSess.deleteCachedSRanges(sid, tbl, tf) })
 
-	covSess := &Queries{db: staleCoveredRangeDB{}}
 	covered, err := covSess.getCoveredRanges(context.Background(), sid, tbl, tf, 100, 300)
 	if err != nil {
 		t.Fatalf("getCoveredRanges fail: %v", err)
@@ -369,23 +363,20 @@ func TestGetCoveredRangesPartialCachePreservesDBCoverageOutsideWindow(t *testing
 }
 
 func TestLoadSRangesSpansFromDBDoesNotRollbackCache(t *testing.T) {
-	if !IsQuestDB {
-		t.Skip("QuestDB backend is not active, skipping QuestDB cache semantics test")
-	}
 	const (
 		sid = int32(90042)
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
 	wantCache := []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}}
-	srangesCacheUpdate(sid, tbl, tf, wantCache)
-	t.Cleanup(func() { srangesCacheDel(sid, tbl, tf) })
+	covSess := testQueries(t, staleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, wantCache)
+	t.Cleanup(func() { covSess.deleteCachedSRanges(sid, tbl, tf) })
 
-	covSess := &Queries{db: staleCoveredRangeDB{}}
 	if _, err := covSess.loadSRangesSpansFromDB(context.Background(), sid, tbl, tf, 200, 300); err != nil {
 		t.Fatalf("loadSRangesSpansFromDB fail: %v", err)
 	}
-	got, ok := srangesCacheGetSpans(sid, tbl, tf)
+	got, ok := covSess.cachedSRangeSpans(sid, tbl, tf)
 	if !ok || !reflect.DeepEqual(got, wantCache) {
 		t.Fatalf("expected DB-only load to leave cache intact\nwant=%+v\ngot =%+v ok=%v", wantCache, got, ok)
 	}
@@ -475,7 +466,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 				wantCovered = append(wantCovered, MSRange{Start: r.StartMs, Stop: r.StopMs})
 			}
 		}
-		covSess, covConn, err2 := Conn(nil)
+		covSess, covConn, err2 := integrationConn(context.Background())
 		if err2 != nil {
 			t.Fatalf("Conn fail: %v", err2)
 		}
@@ -493,7 +484,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 // mustUpdateWithHoles calls UpdateSRangesWithHoles and waits for WAL to commit.
 func mustUpdateWithHoles(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, holes []MSRange) {
 	t.Helper()
-	sess, conn, err2 := Conn(nil)
+	sess, conn, err2 := integrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}

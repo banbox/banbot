@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
@@ -62,19 +62,15 @@ func (s *finQuestStub) CopyFrom(context.Context, pgx.Identifier, []string, pgx.C
 
 func finStubQueries(t *testing.T, stub *finQuestStub) *Queries {
 	t.Helper()
-	oldQuest, oldWait := IsQuestDB, questWaitForCondition
-	IsQuestDB = true
 	// poll without sleeping: three probes, then the timeout
-	questWaitForCondition = func(_ context.Context, _ time.Duration, _ time.Duration, check func() (bool, error)) (bool, error) {
+	return testQueries(t, stub, true, withVisibilityPoll(func(_ context.Context, _ qdbx.Window, check func() (bool, error)) (bool, error) {
 		for i := 0; i < 3; i++ {
 			if ok, err := check(); err != nil || ok {
 				return ok, err
 			}
 		}
 		return false, nil
-	}
-	t.Cleanup(func() { IsQuestDB, questWaitForCondition = oldQuest, oldWait })
-	return New(stub)
+	}))
 }
 
 func finStubRows() []*FinRow {

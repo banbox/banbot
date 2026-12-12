@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -185,16 +184,6 @@ func ensureMembershipPg(ctx context.Context, db pgSchemaDB) error {
 	return nil
 }
 
-// membershipWriteLocks serializes the writers of one group of one storage inside this process, so a writer
-// never plans from rows another local writer has inserted but QuestDB has not applied.
-var membershipWriteLocks sync.Map // root + "\x00" + group -> *sync.Mutex
-
-func lockMembershipWriter(root, group string) func() {
-	lock, _ := membershipWriteLocks.LoadOrStore(root+"\x00"+group, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	return lock.(*sync.Mutex).Unlock
-}
-
 func (q *Queries) membershipTable() string {
 	if q.isQuestDB() {
 		return membershipTableQ
@@ -311,9 +300,6 @@ func (q *Queries) listMembershipRows(ctx context.Context, f membershipFilter) ([
 }
 
 func (q *Queries) readMemberships(ctx context.Context, f membershipFilter) ([]*Membership, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(membershipTableQ)
 		defer unlock()
@@ -343,9 +329,6 @@ func (q *Queries) ListMemberships(ctx context.Context, group string, sids []int3
 
 // ListMembershipGroups returns the names of the groups that have members and start with prefix, ascending.
 func (q *Queries) ListMembershipGroups(ctx context.Context, prefix string) ([]string, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(membershipTableQ)
 		defer unlock()
@@ -380,9 +363,6 @@ func (q *Queries) ListMembershipGroups(ctx context.Context, prefix string) ([]st
 
 // MembersAt returns the sids that are members of group at tMS, ascending. The as-of filter runs in SQL.
 func (q *Queries) MembersAt(ctx context.Context, group string, tMS int64) ([]int32, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if q.isQuestDB() {
 		unlock := q.LockCompactTableRead(membershipTableQ)
 		defer unlock()
@@ -500,15 +480,14 @@ func groupMemberships(rows []*Membership) (map[string]map[membershipKey]*Members
 // writeMemberships runs one read-plan-write cycle for a group: plan receives the current row of every key
 // (tombstones included) and returns the rows to write.
 func (q *Queries) writeMemberships(ctx context.Context, group string, plan func(map[membershipKey]membershipRow) []membershipRow) (int, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := validMembershipGroup(group); err != nil {
 		return 0, errs.New(core.ErrBadConfig, err)
 	}
 	questDB := q.isQuestDB()
 	table := q.membershipTable()
-	defer lockMembershipWriter(q.processLockRoot(), group)()
+	// One writer per group of this storage: a writer never plans from rows another local writer has inserted but
+	// QuestDB has not applied.
+	defer q.storage.membershipWrite.Lock(group)()
 	if questDB {
 		unlock := q.LockCompactTableRead(table)
 		defer unlock()

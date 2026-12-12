@@ -13,9 +13,6 @@ func (q *Queries) WithReadContext(ctx context.Context) *Queries {
 	if q == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	copyQuery := *q
 	copyQuery.db = &readerContextDB{DBTX: q.db, ctx: ctx}
 	return &copyQuery

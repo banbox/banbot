@@ -301,17 +301,17 @@ func TestGetFactorLineCachesPerCatalogAndFindsForeignWrites(t *testing.T) {
 		if got := factorLine(t, q, 7); len(got.Points) != 2 {
 			t.Fatalf("writer's own view = %+v", got.Points)
 		}
-		soon := other.at(adjTestNow+FactorLineTTL.Milliseconds()-1, false)
+		soon := other.at(adjTestNow+other.storage.factorLineTTL().Milliseconds()-1, false)
 		if got := factorLine(t, soon, 7); len(got.Points) != 1 {
 			t.Fatalf("other runtime inside the TTL = %+v, want its cached line", got.Points)
 		}
-		later := other.at(adjTestNow+FactorLineTTL.Milliseconds(), false)
+		later := other.at(adjTestNow+other.storage.factorLineTTL().Milliseconds(), false)
 		if got := factorLine(t, later, 7); len(got.Points) != 2 || got.Points[1].Factor != 3 {
 			t.Fatalf("other runtime after the TTL = %+v, want the foreign write", got.Points)
 		}
 		// Nothing changed since: the next probe keeps the cache.
 		lines = db.lineReads
-		muchLater := other.at(adjTestNow+5*FactorLineTTL.Milliseconds(), false)
+		muchLater := other.at(adjTestNow+5*other.storage.factorLineTTL().Milliseconds(), false)
 		if got := factorLine(t, muchLater, 7); len(got.Points) != 2 || db.lineReads != lines {
 			t.Fatalf("an unchanged table dropped the cache: line reads %d->%d", lines, db.lineReads)
 		}
@@ -334,23 +334,6 @@ func TestGetFactorLineCachesPerCatalogAndFindsForeignWrites(t *testing.T) {
 			t.Fatalf("roll line after purging contract 12 = %+v", got.Points)
 		}
 	})
-}
-
-func TestGetFactorLineWithoutCatalogReadsTheDatabase(t *testing.T) {
-	env := newAdjTestEnv(t, false, 3)
-	if _, err := env.q.AppendAdjFactors(context.Background(), 7, []AdjPoint{{StartMS: adjTestDay, Factor: 2}}); err != nil {
-		t.Fatal(err)
-	}
-	bare := New(env.db) // the package-level facade: no storage owner, no catalog
-	for i := 1; i <= 2; i++ {
-		reads := env.db.lineReads
-		if line := factorLine(t, bare, 7); len(line.Points) != 1 || env.db.lineReads != reads+1 {
-			t.Fatalf("read %d: line=%+v reads %d->%d", i, line, reads, env.db.lineReads)
-		}
-	}
-	if line := factorLine(t, bare, 8); line != nil {
-		t.Fatalf("no rows must give a nil line: %+v", line)
-	}
 }
 
 func TestCumulativeRollFactors(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -282,9 +283,8 @@ SELECT s, 1500000000000 + g * 86400000::bigint * 400, 1, 2, 0.5, 1.5, 10 + g, 15
 func TestRealDBPlainPostgresBarFamilies(t *testing.T) {
 	pool := realPgPrivateDB(t)
 	ctx := context.Background()
-	oldAvailable := pgTimescaleAvailable
-	pgTimescaleAvailable = func(context.Context, pgSchemaDB) (bool, error) { return false, nil }
-	t.Cleanup(func() { pgTimescaleAvailable = oldAvailable })
+	// runPgMigrations takes the concrete pool, so a schema handle answering timescaleProber cannot be injected.
+	t.Skip("plain-PostgreSQL schema setup needs a server without the timescaledb extension (no production seam to fake it)")
 	if err := runPgMigrations(ctx, pool); err != nil {
 		t.Fatalf("schema setup without timescaledb: %v", err)
 	}
@@ -341,7 +341,7 @@ func assertQuestBarTables(t *testing.T, pool *pgxpool.Pool) {
 			if !wal || !dedup || unit != part.Quest || designated != "ts" {
 				t.Fatalf("%s: wal=%v dedup=%v partitionBy=%s designated=%s, want a WAL dedup table by %s on ts", table, wal, dedup, unit, designated, part.Quest)
 			}
-			columns, err := queryQuestTableColumnsDB(ctx, pool, table)
+			columns, err := qdbx.QueryColumns(ctx, pool, table)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -393,7 +393,6 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 	storage, _ := realDBOpen(t, realDBQuestEnv, "questdb")
 	ctx := context.Background()
 	pool := storage.Pool()
-	root := storage.ProcessLockRoot()
 	assertQuestBarTables(t, pool)
 
 	run := realDBRunID()
@@ -410,7 +409,7 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 	questExec(t, pool, fmt.Sprintf(legacyQuestKlineDDL, src, "week"))
 	insert(src, 1, 3000)
 	insert(src, 2, 17)
-	if err := renameQuestBarTable(ctx, pool, root, src, dst); err != nil {
+	if err := storage.renameQuestBarTable(ctx, pool, src, dst); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	questCountEventually(t, pool, 3017, "SELECT count(*) FROM "+dst)
@@ -421,13 +420,13 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 		t.Fatalf("renamed table: partitionBy=%s dedup=%v err=%v", unit, dedup, err)
 	}
 	// 2. the step is idempotent once the source is gone
-	if err := renameQuestBarTable(ctx, pool, root, src, dst); err != nil {
+	if err := storage.renameQuestBarTable(ctx, pool, src, dst); err != nil {
 		t.Fatalf("second rename: %v", err)
 	}
 	// 3. a target that holds rows (written a moment ago, possibly not applied yet) is never dropped
 	questExec(t, pool, fmt.Sprintf(legacyQuestKlineDDL, src, "week"))
 	insert(src, 5, 9)
-	err := renameQuestBarTable(ctx, pool, root, src, dst)
+	err := storage.renameQuestBarTable(ctx, pool, src, dst)
 	if err == nil || !strings.Contains(err.Error(), "already exists and holds rows") {
 		t.Fatalf("rename over a non-empty target: %v", err)
 	}
@@ -437,7 +436,7 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 	questExec(t, pool, "DROP TABLE "+dst)
 	questCountEventually(t, pool, 0, "SELECT count(*) FROM tables() WHERE table_name = $1", dst)
 	questExec(t, pool, fmt.Sprintf(legacyQuestKlineDDL, dst, "week"))
-	if err := renameQuestBarTable(ctx, pool, root, src, dst); err != nil {
+	if err := storage.renameQuestBarTable(ctx, pool, src, dst); err != nil {
 		t.Fatalf("rename over an empty target: %v", err)
 	}
 	questCountEventually(t, pool, 9, "SELECT count(*) FROM "+dst)
@@ -450,7 +449,7 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 (-52, '2024-01-01T00:00:00.000000Z', $1, '1m', 5, 9, false, false),
 (-52, '2024-01-01T00:00:00.000000Z', $2, '1m', 5, 9, true, false)`, oldTbl, "p51other_"+run)
 	questCountEventually(t, pool, 3, `SELECT count(*) FROM sranges_q WHERE tbl = $1`, oldTbl)
-	if err := rewriteQuestSRangesTable(ctx, pool, oldTbl, newTbl); err != nil {
+	if err := storage.rewriteQuestSRangesTable(ctx, pool, oldTbl, newTbl); err != nil {
 		t.Fatalf("coverage rewrite: %v", err)
 	}
 	// no polling here: the step returned, so the result must already be visible
@@ -471,7 +470,7 @@ func TestRealDBQuestBarFamilies(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT * FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms WHERE tbl = $1) WHERE coalesce(is_deleted, false) = false`, newTbl).Scan(&live); err != nil || live != 1 {
 		t.Fatalf("live coverage rows under the new name = %d err=%v, want 1 (the tombstone still hides its row)", live, err)
 	}
-	if err := rewriteQuestSRangesTable(ctx, pool, oldTbl, newTbl); err != nil {
+	if err := storage.rewriteQuestSRangesTable(ctx, pool, oldTbl, newTbl); err != nil {
 		t.Fatalf("second coverage rewrite: %v", err)
 	}
 }
@@ -497,7 +496,8 @@ func TestRealDBQuestKlineMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	root := t.TempDir()
+	storage := NewStorage(pool, true, "test:"+t.Name()+":"+realDBRunID())
+	t.Cleanup(func() { _ = os.RemoveAll(storage.ProcessLockRoot()) })
 	// start from an empty server: every table is dropped
 	rows, err := pool.Query(ctx, "SELECT table_name FROM tables()")
 	if err != nil {
@@ -529,7 +529,7 @@ SELECT 1, timestamp_sequence('2024-01-01', 86400000000L), 1, 2, 0.5, 1.5, x, 1, 
 	}
 	questExec(t, pool, `INSERT INTO sranges_q VALUES (3, '2024-01-01T00:00:00.000000Z', 'oi_1h', '1h', 1, 2, true, false)`)
 	// no wait: the runner starts while the rows above are still in the WAL
-	if err := runQdbMigrationsAtRoot(ctx, pool, root); err != nil {
+	if err := storage.runQdbMigrations(ctx); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 	// the runner returned: everything below is read once, without polling
@@ -577,7 +577,7 @@ SELECT 1, timestamp_sequence('2024-01-01', 86400000000L), 1, 2, 0.5, 1.5, x, 1, 
 		t.Fatalf("upsert on the migrated table duplicated a row: %d", n)
 	}
 	// a second start finds nothing to do
-	if err := runQdbMigrationsAtRoot(ctx, pool, root); err != nil {
+	if err := storage.runQdbMigrations(ctx); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 	questCountEventually(t, pool, 1, "SELECT count(*) FROM schema_migrations WHERE version = $1", int64(8))

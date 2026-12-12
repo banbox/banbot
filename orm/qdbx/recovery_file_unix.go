@@ -1,6 +1,6 @@
 //go:build !windows
 
-package orm
+package qdbx
 
 import (
 	"errors"
@@ -8,9 +8,9 @@ import (
 	"os"
 )
 
-func publishRecoveryFile(source, target string) error { return os.Rename(source, target) }
+func PublishRecoveryFile(source, target string) error { return os.Rename(source, target) }
 
-func syncDirectory(path string) error {
+func SyncDirectory(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err

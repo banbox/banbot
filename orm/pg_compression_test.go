@@ -6,11 +6,8 @@ import (
 )
 
 func TestEnsureTimescaleCompressionSkipsQuestDB(t *testing.T) {
-	oldQuestDB := IsQuestDB
-	IsQuestDB = true
-	t.Cleanup(func() { IsQuestDB = oldQuestDB })
-
-	if err := EnsureTimescaleCompression(context.Background()); err != nil {
+	storage := testStorage(t, true)
+	if err := EnsureTimescaleCompressionWithStorage(context.Background(), storage); err != nil {
 		t.Fatalf("expected QuestDB compression check to be skipped: %v", err)
 	}
 }

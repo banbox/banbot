@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/orm/qdbx"
 )
 
 // KlineSchemaField retains physical type and nullability information. QuestDB
@@ -24,8 +26,8 @@ type KlineProjectionSchema struct {
 // family's table, whatever the tables of the other families carry.
 func (q *Queries) ReadBarProjectionSchema(ctx context.Context, ins *Instrument, timeframe string, fields []string) (KlineProjectionSchema, error) {
 	fam := ins.BarFamily()
-	if ctx == nil || q == nil || q.storage == nil || q.db == nil {
-		return KlineProjectionSchema{}, fmt.Errorf("kline schema requires context and explicit storage query")
+	if q == nil || q.storage == nil || q.db == nil {
+		return KlineProjectionSchema{}, fmt.Errorf("kline schema requires an explicit storage query")
 	}
 	if err := ctx.Err(); err != nil {
 		return KlineProjectionSchema{}, err
@@ -41,7 +43,7 @@ func (q *Queries) ReadBarProjectionSchema(ctx context.Context, ins *Instrument, 
 	timeColumn := "time"
 	if q.isQuestDB() {
 		timeColumn = "ts"
-		columns, err := queryQuestTableColumns(ctx, q, table)
+		columns, err := qdbx.QueryColumns(ctx, q.db, table)
 		if err != nil {
 			return KlineProjectionSchema{}, err
 		}

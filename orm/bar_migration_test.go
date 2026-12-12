@@ -184,20 +184,19 @@ func assertQuestBarMigrated(t *testing.T, db *memQuestBarDB) {
 	}
 }
 
-func barMigrationRoot(t *testing.T) string {
+// barMigrationStorage is a QuestDB storage whose visibility waits check four times and never sleep.
+func barMigrationStorage(t *testing.T) *Storage {
 	t.Helper()
-	root := t.TempDir()
-	installCompactWaitScript(t, 4)
-	return root
+	return testStorage(t, true, withVisibilityPoll(adjPollScript(4)))
 }
 
 const questBarMigrationDDL = "-- version 8\n-- bar table families\n"
 
 func TestQuestBarMigrationRenamesKlineTablesAndCoverage(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.lag["kline_1m"] = 2 // the source WAL is still applying: the hook must wait before counting
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err != nil || got != 8 || !slices.Equal(db.versions, []int64{8}) {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -217,22 +216,22 @@ func TestQuestBarMigrationRenamesKlineTablesAndCoverage(t *testing.T) {
 	assertQuestBarMigrated(t, db)
 	// replaying an applied version is a no-op
 	execs := len(db.execs)
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 8, root); err != nil || got != 8 || len(db.execs) != execs {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 8); err != nil || got != 8 || len(db.execs) != execs {
 		t.Fatalf("applied version replayed: version=%d err=%v", got, err)
 	}
 }
 
 func TestQuestBarMigrationFreshDatabaseHasNothingToRename(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := newMemQuestBarDB()
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err != nil || got != 8 || db.count("RENAME TABLE") != 0 || db.count("DROP TABLE") != 0 {
 		t.Fatalf("fresh database: version=%d err=%v execs=%v", got, err, db.execs)
 	}
 }
 
 func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	want := errors.New("rename interrupted")
 	db.execErr = func(sql string) error {
@@ -241,7 +240,7 @@ func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if !errors.Is(err, want) || got != 7 || len(db.versions) != 0 {
 		t.Fatalf("interrupted migration recorded: version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -249,7 +248,7 @@ func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 		t.Fatalf("partial state lost rows: %v", db.tables)
 	}
 	db.execErr = nil
-	got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err != nil || got != 8 || !slices.Equal(db.versions, []int64{8}) {
 		t.Fatalf("retry: version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -258,10 +257,10 @@ func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 
 // The source WAL never catches up: nothing is renamed, the version stays unrecorded and a later start succeeds.
 func TestQuestBarMigrationSourceWalTimeoutLeavesEverythingRetryable(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.lag["kline_1m"] = 1000
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "WAL not fully applied") || got != 7 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -272,7 +271,7 @@ func TestQuestBarMigrationSourceWalTimeoutLeavesEverythingRetryable(t *testing.T
 		t.Fatalf("source changed: %v %v", db.tables, db.sranges)
 	}
 	db.lag["kline_1m"] = 0
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
 	assertQuestBarMigrated(t, db)
@@ -281,7 +280,7 @@ func TestQuestBarMigrationSourceWalTimeoutLeavesEverythingRetryable(t *testing.T
 // The renamed table does not show the source's rows in time: the step fails without recording the version and
 // without dropping anything. The retry finds the source gone and completes.
 func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.execErr = func(sql string) error {
 		if strings.HasPrefix(sql, `RENAME TABLE "kline_1m"`) {
@@ -289,7 +288,7 @@ func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "does not show the rows") || got != 7 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -298,7 +297,7 @@ func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
 	}
 	db.execErr = nil
 	db.lag["bar_crypto_1m"] = 0
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
 	assertQuestBarMigrated(t, db)
@@ -306,10 +305,10 @@ func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
 
 // A target that already holds rows is never dropped: the migration stops with both tables intact.
 func TestQuestBarMigrationRefusesNonEmptyTarget(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.tables["bar_crypto_5m"] = map[int32]int64{9: 1}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "bar_crypto_5m already exists and holds rows") || got != 7 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -321,17 +320,17 @@ func TestQuestBarMigrationRefusesNonEmptyTarget(t *testing.T) {
 // An existing target that looks empty while its WAL is still applying is not dropped on that single read: the
 // hook waits for the WAL, then sees the rows and refuses.
 func TestQuestBarMigrationDoesNotTrustEmptyReadOfLaggingTarget(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.tables["bar_crypto_1m"] = map[int32]int64{9: 4}
 	db.lag["bar_crypto_1m"] = 2
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "already exists and holds rows") || got != 7 || db.count("DROP TABLE") != 0 {
 		t.Fatalf("version=%d err=%v execs=%v", got, err, db.execs)
 	}
 	// and when the target WAL never applies, the hook times out instead of dropping
 	db.lag["bar_crypto_1m"] = 1000
-	got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "WAL not fully applied") || got != 7 || db.count("DROP TABLE") != 0 ||
 		db.tables["bar_crypto_1m"][9] != 4 || db.tables["kline_1m"][1] != 100 {
 		t.Fatalf("version=%d err=%v execs=%v tables=%v", got, err, db.execs, db.tables)
@@ -341,12 +340,12 @@ func TestQuestBarMigrationDoesNotTrustEmptyReadOfLaggingTarget(t *testing.T) {
 // A verified-empty target (e.g. created by an earlier ensure pass) is dropped, the drop is awaited, then the
 // source takes its name.
 func TestQuestBarMigrationReplacesVerifiedEmptyTarget(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	db.tables["bar_crypto_1h"] = map[int32]int64{}
 	db.lag["bar_crypto_1h"] = 1
 	db.dropLag["bar_crypto_1h"] = 2
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err != nil || got != 8 || db.count(`DROP TABLE "bar_crypto_1h"`) != 1 || db.count("DROP TABLE") != 1 {
 		t.Fatalf("version=%d err=%v execs=%v", got, err, db.execs)
 	}
@@ -360,11 +359,11 @@ func TestQuestBarMigrationReplacesVerifiedEmptyTarget(t *testing.T) {
 // The coverage rewrite is an UPDATE applied through the WAL: until no row of the old name is visible the step
 // is not done, a timeout leaves the version unrecorded, and the retry re-issues the idempotent UPDATE.
 func TestQuestBarMigrationCoverageRewriteWaitsAndTimesOut(t *testing.T) {
-	root := barMigrationRoot(t)
+	storage := barMigrationStorage(t)
 	db := legacyQuestBarDB()
 	visible := false
 	stuck := &stuckSRangesDB{memQuestBarDB: db, stuck: func() bool { return !visible }}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), stuck, questBarMigrationDDL, 7, root)
+	got, err := storage.applyQuestDBMigrations(context.Background(), stuck, questBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "sranges_q still shows 3 rows of kline_1m") || got != 7 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -373,7 +372,7 @@ func TestQuestBarMigrationCoverageRewriteWaitsAndTimesOut(t *testing.T) {
 	}
 	visible = true
 	updates := db.count("UPDATE sranges_q")
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), stuck, questBarMigrationDDL, 7, root); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), stuck, questBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
 	if db.count("UPDATE sranges_q") != updates+len(StoredKlineTimeframes()) {
@@ -383,7 +382,7 @@ func TestQuestBarMigrationCoverageRewriteWaitsAndTimesOut(t *testing.T) {
 	// the coverage wait also requires the sranges_q WAL to be applied before it trusts a zero count
 	db2 := legacyQuestBarDB()
 	db2.lag["sranges_q"] = 2
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db2, questBarMigrationDDL, 7, root); err != nil || got != 8 || db2.lag["sranges_q"] != 0 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db2, questBarMigrationDDL, 7); err != nil || got != 8 || db2.lag["sranges_q"] != 0 {
 		t.Fatalf("lagging sranges_q: version=%d err=%v lag=%d", got, err, db2.lag["sranges_q"])
 	}
 }
@@ -403,10 +402,11 @@ func (db *stuckSRangesDB) Exec(ctx context.Context, sql string, args ...any) (pg
 }
 
 func TestQuestMigrationHookNeedsQueryableConnection(t *testing.T) {
+	storage := barMigrationStorage(t)
 	db := &rewriteExecStub{exec: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 		return pgconn.CommandTag{}, nil
 	}}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, questBarMigrationDDL, 7, t.TempDir())
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, questBarMigrationDDL, 7)
 	if err == nil || got != 7 {
 		t.Fatalf("hook ran without a queryable connection: version=%d err=%v", got, err)
 	}
@@ -495,7 +495,7 @@ func TestPgBarMigrationHookStatements(t *testing.T) {
 // A column added to a WAL table is not visible to the next statement until the WAL is applied: the runner
 // waits after every ALTER, and a timeout leaves the version unrecorded.
 func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
-	installCompactWaitScript(t, 4)
+	storage := barMigrationStorage(t)
 	const ddl = "-- version 20\nALTER TABLE probe_q ADD COLUMN extra INT;\nINSERT INTO probe_q (extra) VALUES (1);\n"
 	db := newMemQuestBarDB()
 	db.tables["probe_q"] = map[int32]int64{}
@@ -509,7 +509,7 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ddl, 19)
 	if err != nil || got != 20 || lagAtInsert != 0 {
 		t.Fatalf("version=%d err=%v WAL lag when the next statement ran=%d", got, err, lagAtInsert)
 	}
@@ -521,7 +521,7 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 		}
 		return nil
 	}
-	got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, ddl, 19)
 	if err == nil || !strings.Contains(err.Error(), "not applied before timeout") || got != 19 || len(db.versions) != 0 || db.count("INSERT INTO probe_q") != 0 {
 		t.Fatalf("version=%d versions=%v err=%v execs=%v", got, db.versions, err, db.execs)
 	}
@@ -531,7 +531,7 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 // before it records the version; when the WAL never catches up the version stays unrecorded, nothing else runs,
 // and the next start repeats the (idempotent) insert.
 func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
-	installCompactWaitScript(t, 4)
+	storage := barMigrationStorage(t)
 	const ddl = "-- version 20\nINSERT INTO probe_q (extra) VALUES (1);\nDROP TABLE IF EXISTS after_q;\n"
 	db := newMemQuestBarDB()
 	db.tables["probe_q"] = map[int32]int64{}
@@ -545,7 +545,7 @@ func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ddl, 19)
 	if err != nil || got != 20 || lagAtNext != 0 {
 		t.Fatalf("version=%d err=%v WAL lag when the next statement ran=%d", got, err, lagAtNext)
 	}
@@ -558,7 +558,7 @@ func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 		}
 		return nil
 	}
-	got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir())
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, ddl, 19)
 	if err == nil || !strings.Contains(err.Error(), "INSERT of probe_q not applied before timeout") || got != 19 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -568,7 +568,7 @@ func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 	// the WAL caught up: the retry repeats the insert and records the version
 	db.execErr = nil
 	db.lag["probe_q"] = 0
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, ddl, 19, t.TempDir()); err != nil || got != 20 || db.count("INSERT INTO probe_q") != 2 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, ddl, 19); err != nil || got != 20 || db.count("INSERT INTO probe_q") != 2 {
 		t.Fatalf("retry: version=%d err=%v inserts=%d", got, err, db.count("INSERT INTO probe_q"))
 	}
 }
@@ -576,7 +576,7 @@ func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 // The exsymbol carry-over of version 6 is such an insert: the start-up that follows reads instrument_q and
 // symbol_alias_q, and an instrument it could not see yet would be stored again under a new sid.
 func TestQuestInstrumentCarryOverWaitsForItsWal(t *testing.T) {
-	installCompactWaitScript(t, 4)
+	storage := barMigrationStorage(t)
 	_, tail, ok := strings.Cut(ddlQdbMigrations, "-- version 6\n")
 	if !ok {
 		t.Fatal("version 6 is missing from the QuestDB migrations")
@@ -590,7 +590,7 @@ func TestQuestInstrumentCarryOverWaitsForItsWal(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := applyQuestDBMigrationsAtRoot(context.Background(), db, "-- version 6\n"+body, 5, t.TempDir())
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, "-- version 6\n"+body, 5)
 	if err == nil || !strings.Contains(err.Error(), "INSERT of symbol_alias_q not applied before timeout") || got != 5 || len(db.versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.versions, err)
 	}
@@ -599,7 +599,7 @@ func TestQuestInstrumentCarryOverWaitsForItsWal(t *testing.T) {
 	}
 	db.execErr = nil
 	db.lag["symbol_alias_q"] = 0
-	if got, err = applyQuestDBMigrationsAtRoot(context.Background(), db, "-- version 6\n"+body, 5, t.TempDir()); err != nil || got != 6 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, "-- version 6\n"+body, 5); err != nil || got != 6 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
 }

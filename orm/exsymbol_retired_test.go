@@ -11,10 +11,8 @@ import (
 )
 
 func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
-	oldCatalog := catalogSymbolLookup
-	defer func() { catalogSymbolLookup = oldCatalog }()
-	catalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
-	state := NewCatalog()
+	state := NewCatalogWithStorage(testStorage(t, false), nil, "")
+	state.Storage().opts.Hooks.CatalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
 	if err := state.SetInstruments([]*Instrument{
 		{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "MATIC/USDT:USDT", Base: "MATIC", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 99},
 		{ID: 2, Scope: "binance", Kind: KindPerp, Symbol: "OLD/USDT:USDT", Base: "OLD", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136}, // synthetic marker
@@ -26,9 +24,7 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 		1: {"1h": {100, 5000}},
 		2: {"1d": {10, 900}, "1h": {10, 950}}, // ends before the window
 	}
-	old := klineRangeLookup
-	defer func() { klineRangeLookup = old }()
-	klineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
+	state.Storage().opts.Hooks.KlineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
 		r := ranges[sid][tf]
 		return r[0], r[1], nil
 	}
@@ -64,10 +60,8 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 // not a reason to fail the run; unknown symbols and an all-unavailable pool still fail; pools whose members all have
 // data resolve exactly as before.
 func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
-	oldCatalog := catalogSymbolLookup
-	defer func() { catalogSymbolLookup = oldCatalog }()
-	catalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
-	state := NewCatalog()
+	state := NewCatalogWithStorage(testStorage(t, false), nil, "")
+	state.Storage().opts.Hooks.CatalogSymbolLookup = func(*Catalog, string, string) (*Instrument, error) { return nil, nil } // the state is the whole catalog here
 	if err := state.SetInstruments([]*Instrument{
 		{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10},
 		{ID: 2, Scope: "binance", Kind: KindPerp, Symbol: "ALIVE/USDT:USDT", Base: "ALIVE", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136},
@@ -77,9 +71,7 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ranges := map[int32][2]int64{2: {10, 8000}, 3: {10, 500}, 4: {20000, 30000}} // sid -> [start, stop) of every timeframe
-	old := klineRangeLookup
-	defer func() { klineRangeLookup = old }()
-	klineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
+	state.Storage().opts.Hooks.KlineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
 		return ranges[sid][0], ranges[sid][1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
@@ -131,7 +123,7 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 // The runtime state holds only the symbols registered so far (BTC) while the stored catalog knows the retired ones: the
 // lookup must ask the catalog, not conclude "unknown" from a non-empty state.
 func TestRetiredLookupAsksCatalogWhenStateIsPartial(t *testing.T) {
-	state := NewCatalog()
+	state := NewCatalogWithStorage(testStorage(t, false), nil, "")
 	if err := state.SetInstruments([]*Instrument{{ID: 1, Scope: "binance", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10}}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,11 +131,9 @@ func TestRetiredLookupAsksCatalogWhenStateIsPartial(t *testing.T) {
 		"EOS/USDT:USDT":   {ID: 104, Scope: "binance", Kind: KindPerp, Symbol: "EOS/USDT:USDT", Base: "EOS", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 1784737902136},
 		"MATIC/USDT:USDT": {ID: 105, Scope: "binance", Kind: KindPerp, Symbol: "MATIC/USDT:USDT", Base: "MATIC", Quote: "USDT", Settle: "USDT", ListMs: 10},
 	}
-	oldCat, oldRange := catalogSymbolLookup, klineRangeLookup
-	defer func() { catalogSymbolLookup, klineRangeLookup = oldCat, oldRange }()
-	catalogSymbolLookup = func(_ *Catalog, _, symbol string) (*Instrument, error) { return catalog[symbol], nil }
+	state.Storage().opts.Hooks.CatalogSymbolLookup = func(_ *Catalog, _, symbol string) (*Instrument, error) { return catalog[symbol], nil }
 	ranges := map[int32][2]int64{104: {10, 5000}, 105: {10, 500}}
-	klineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
+	state.Storage().opts.Hooks.KlineRangeLookup = func(_ *Catalog, sid int32, _ string) (int64, int64, error) {
 		return ranges[sid][0], ranges[sid][1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}

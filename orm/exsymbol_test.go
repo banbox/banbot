@@ -16,7 +16,7 @@ func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
 		t.Error(err)
 		return nil
 	}
-	markets, err := LoadMarkets(exchange, false)
+	markets, err := LoadMarkets(integrationSymbols, exchange, false, integrationMarketLoad())
 	if err != nil {
 		// this test fetches the live exchange market list: an unreachable or geo-blocked venue is no code failure
 		t.Skipf("exchange %s/%s markets are not reachable from this host: %v", name, market, err)

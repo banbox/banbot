@@ -200,9 +200,6 @@ ORDER BY start_ms DESC`, keyWhereClause, whereClause)
 func (q *Queries) ListSRangesBySid(ctx context.Context, sid int32) ([]*SRange, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	rows, err := q.db.Query(ctx, listSRangesBySidQuery(q.isQuestDB()), sid)
 	if err != nil {
 		return nil, err

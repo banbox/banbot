@@ -20,9 +20,6 @@ func WithSeriesReadByteLimit(ctx context.Context, bytes int64) context.Context {
 }
 
 func SeriesReadByteLimit(ctx context.Context) int64 {
-	if ctx == nil {
-		return 0
-	}
 	limit, _ := ctx.Value(seriesReadByteLimitKey{}).(int64)
 	return max(0, limit)
 }
