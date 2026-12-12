@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/script"
@@ -268,7 +270,7 @@ func (s *DevServer) executeScriptRun(ctx context.Context, task *ormu.Task, info 
 		if jerr != nil {
 			status, progress = ormu.BtStatusFail, 0
 			info.Stage = "failed"
-			info.Error = &script.ScriptError{Kind: "limit", Message: safeTaskText(boundedDiagnostic(jerr.Error())),
+			info.Error = &script.ScriptError{Kind: "limit", Message: tasks.SafeText(boundedDiagnostic(jerr.Error())),
 				Hint: "缩小结果（少返回行/列）后重跑"}
 			break
 		}
@@ -304,14 +306,14 @@ func scriptRunError(ctx context.Context, err error) *script.ScriptError {
 	switch {
 	case errors.As(err, &se):
 		cp := *se
-		cp.Message = safeTaskText(boundedDiagnostic(cp.Message))
+		cp.Message = tasks.SafeText(boundedDiagnostic(cp.Message))
 		return &cp
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return &script.ScriptError{Kind: "timeout", Message: "script task timed out", Hint: "缩小数据范围或拆分任务"}
 	case errors.Is(err, context.Canceled):
 		return &script.ScriptError{Kind: "runtime", Message: "script task was cancelled"}
 	}
-	return &script.ScriptError{Kind: "runtime", Message: safeTaskText(boundedDiagnostic(err.Error()))}
+	return &script.ScriptError{Kind: "runtime", Message: tasks.SafeText(boundedDiagnostic(err.Error()))}
 }
 
 func scriptRunPath(id int64) string { return path.Join(scriptRunDir, strconv.FormatInt(id, 10)) }

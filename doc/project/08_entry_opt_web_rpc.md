@@ -102,7 +102,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `opgen/` | `go generate ./web/opgen` 生成 `web/ui/src/lib/api.gen.ts` 与 `ws.gen.ts`；`TestGeneratedTypesAreCurrent`、`TestGeneratedWsTypesAreCurrent` 在文件过期时失败。 |
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按市场标签解析 `data.RuntimeDeps` 的 `dataFor`（经 `Markets.Pick`：不带标签时运行时须只有一个市场，否则返回列出标签与“the market parameter”的 `CodeNotSupport` 类型错误；未知标签 `CodeParamInvalid`）与按 sid 解析的 `dataForSID`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
-| `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
+| `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，按字节向前翻页（`cursor`、`limit`，响应 `{data,status,next_cursor}`）。 |
 | `dev/script_task.go` | 任务中心 mode `script_run`：运行 research/ui 脚本（数据读取经 `script/hosts`，副作用只捕获不派发），任务行保存源码（config）、复现参数（args：哈希、asof、seed、params、input）与摘要（info）；结果落盘 `<data_dir>/script_run/<id>/result.json`，`ScriptRunResult` 按 `rows` 偏移游标分页（单页 ≤48KB，首页带 columns/series/markers 等其余字段）；最多 4 个并行，5 分钟超时，取消经 ctx 中断解释器；重启后未完成任务标记为 interrupted；任务档提交通过 `DevServer` 自己的 `scriptmcp.Env.TaskSubmitter` 提供（无包级注册点）。 |
 | `dev/task_center.go`、`dev/task_build.go`、`dev/download_task.go` | 工作区任务查询、取消能力、构建记录与二进制读取、维护任务的阶段和记录统计。 |
 | `dev/common.go` | 回测任务调度（`startBtTaskScheduler`）、子进程执行 `executeBtTask`、进度解析、结果收集 `collectBtResults`、报告目录与路径约束。 |
@@ -127,7 +127,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 回测：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`
 - 回测预检和 Web/MCP 提交前校验当前二进制是否注册配置中的时序策略。`js:` 策略由执行时的工作区脚本库解析。失败回测的任务详情和 `bt_logs` 原始视图优先展示脱敏后的子进程输出 `command-error.log`，缺失时读取 `out.log`。按回放时间筛选的 `bt_logs` 读取报告日志 `out.log`。
 - 回测任务操作（`dev/bt_ext.go`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
-- 统一任务中心：`GET tasks`（`mode`、`status`、`before`、`limit`）、`GET task?id=`、`GET task_artifact?id=`（构建二进制）、`POST cancel_task`（`id`）。同一任务由工作区 SQLite 的 ID 定位。
+- 统一任务中心（操作 `list_tasks`、`get_center_task`、`get_task_center_status`、`cancel_task`，`web/dev/ops_tasks.go`）：`GET tasks`（`mode`、`status`、`cursor`、`limit`，返回 `{items,next_cursor}`，`limit` ≤ 100、默认 30）、`GET task?id=`、`GET task_artifact?id=`（构建二进制，原始响应）、`POST cancel_task`（`task_id`，也是 MCP `cancel_task`）。同一任务由工作区 SQLite 的 ID 定位。
 - 开发 Web 和 MCP stdio 在接受请求前检查下载、导入、回测和优化的运行中记录。执行者在发布运行中状态前持有数据目录 `.dev-task-executions/` 下的任务锁。回测和优化子进程继承锁，启动时仍有执行者的记录继续保持原状态，并每五秒复查直至终止。无执行者的记录转为 `interrupted`（状态码 6），保留进度、配置和已有产物。任务中心可从保存的配置重跑回测，下载、导入和优化链接到原提交入口。工作区升级前应停止使用旧版本的开发 Web 与 MCP 实例。
 - 浏览器调用 `rerun_backtest` 时执行同源校验。
 - 列表上限：`getSymbolData`（`limit` ≤ 5000）、`symbol_gaps`（≤ 1000）、`bt_tasks`（≤ 500）、`symbols`（≤ 5000）、`logs`（字节，≤ 1 MiB）、实盘 `orders`/`incomes`（≤ 1000）、实盘 `log`（≤ 1 MiB）以结构体 `validate` 标签声明，超出或为负返回 400。其余分页接口（`series`、`tasks` 等）沿用各自文档中的夹取或 400 规则。
@@ -359,7 +359,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 
 资产图与采样回撤共享一个绝对时间窗，可传给订单重叠区间查询和订单分析 K 线。原资产图保留完整指标。回测详情与对比页支持以当地数据库的单品种完整日线收盘价计算持有收益，相对窗口内第一根有效收盘价归一化。基准省略交易费用、滑点、资金费和杠杆，可导出 UTC 时间戳和收益率 CSV。对比基准窗口取第一项回测。
 
-`GET /api/dev/bt_logs` 读取任务目录内的 `out.log`，可选 `start_ms`、`end_ms` 将资产选区应用为半开区间。筛选识别日志正文中明确的回放时刻（如选品刷新、钱包事件或迟到数据），行首保留进程时间。旧版无偏移的日志按 UTC 解读，新版正文没有时区偏移时使用任务配置保存的命名时区。清除选区后查看原始日志。接口保留向前翻阅的字节游标 `start`，每页读取最多 32 KiB，筛选时额外回查不超过 64 KiB 以对齐完整行。响应 `status` 区分 `missing`、`empty`、`unparseable`、`no_match` 和 `ok`，中间页无匹配时仍可继续翻阅。
+`GET /api/dev/bt_logs`（`cursor`、`limit`）读取任务目录内的 `out.log`，可选 `start_ms`、`end_ms` 将资产选区应用为半开区间。筛选识别日志正文中明确的回放时刻（如选品刷新、钱包事件或迟到数据），行首保留进程时间。旧版无偏移的日志按 UTC 解读，新版正文没有时区偏移时使用任务配置保存的命名时区。清除选区后查看原始日志。响应的 `next_cursor` 是向前翻阅的字节游标（到文件头时为空），每页读取最多 32 KiB，筛选时额外回查不超过 64 KiB 以对齐完整行。响应 `status` 区分 `missing`、`empty`、`unparseable`、`no_match` 和 `ok`，中间页无匹配时仍可继续翻阅。
 
 时序回测详情的分析页使用 `GET /api/dev/bt_signals` 读取可选的信号与模拟成交记录。事件表按品种和周期筛选，用原样游标翻页，并可筛选没有关联订单 ID 的信号。拒绝原因直接显示，接受信号按账户、品种、周期、进出场动作和订单 ID 关联后续模拟成交，出场还须匹配标签。仍有分页时，带订单 ID 但尚未关联成交的信号保留待确认状态。历史报告缺少记录时显示「无信号记录」。K 线图分别开关策略信号与模拟成交，成交开关也控制原有订单标记。信号按 `bar_ms` 定位，模拟成交按 `time_ms` 定位，图层请求使用半开毫秒区间。新建回测的完整配置参考提供 `bt_record_signals: true` 的 YAML 示例。
 
@@ -471,12 +471,16 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 `web/approval` 承载实盘审批领域，不导入 fiber 和 `web/live`，包内无可变全局：`Store`（`live-approvals.sqlite` 账本：`Create`/`Get`/`GetByKey`/`List`/`Transition`/`Reconcile`/`Verify`/`Unresolved`/`DailyUsage`/`WindowUsage`/`PausedApproval`，`List` 以账本行号为键集游标，`MaxListLimit=50`）、策略函数（`Violation`、`ActionLevel`、`Fingerprint`、`TargetWithin`、`PreviewWithin`、`ReasonCode`）、进程间派发守卫文件锁和 `Service`。`Service` 由 `approval.New(Options, Ports)` 创建，`Ports` 由宿主（`live.approvalPorts`）提供运行时服务：远程命令服务子集 `Remote`、用户表与 MCP 等级、未平仓订单及其锁、行情价、时钟、默认账户、`DryRun`/`CoreReady` 与熔断触发。`Service` 提供 `Request`（建立审批申请，幂等键去重）、`Decide`（批准并异步派发或拒绝；管理员密码经宿主传入的 `authenticate` 回调校验）、`Verify`、`Lookup`、`ReadPreview`、`CurrentCheck`、`ReconcileAll`/`StartReconciliation`、`View`/`Detail`/`Rules`（类型化视图 `View`、`RulesView`）。错误统一为 `mcp.ToolError`：未找到 `not_found`、状态冲突 `conflict`、额度 `rate_limited`、熔断与 `principal_paused` 为 `forbidden` 加状态 423。`web/live` 只保留适配：`approval_ops.go`（REST 与 MCP 操作）、`approval.go`（`initApprovals` 与 `approvalPorts`）、`approval_access.go`（熔断路由仍用的 Fiber 访问检查）。写工具（`set_trading_switch`、`close_order`、`close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled`）与 `get_operation`、`list_operations` 是 `writeOps()` 中的 MCP 专用操作，`Exposure` 声明 `ExposeGatewayWrite`；`list_operations` 使用 `{cursor, limit}` → `{items, next_cursor}`。仪表盘决定类路由等级为 `Read`，管理员身份、密码重验、申请人不得自批均在处理函数内判定。
 
-已迁移为操作的路由：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}` 与公开的 `/api/connect/exchange`。另有开发端 `strat_tree`、`available_strats`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`build_envs`、`build`、`data_tools`、`symbols`（品种页）、`deploy/{options,preview,start,runs,run,stop,live-preview}`、`data_audit_reports`、`data_audit_report`、`data_derived_diagnostics`、`factor_{draft,validate,params_draft}`、`factor_research{,/id,/artifact}` 已为操作；研究端 MCP 的 `list_strategies`、`get_strategy_source`、`get_strategy_params`、`save_strategy_source`、`build`（路径限定在策略项目内）、`start_deploy`/`stop_deploy`（带确认和幂等记录）是无 REST 路由的操作。响应为裸对象（写操作为 `{ok:true}`，列表为 `{items, next_cursor}`），不再包 `{data}`/`{code:200}` 信封；`texts` 返回 `{files}`，`strat_tree` 与 `build_envs` 返回 `{items}`，`available_strats` 返回 `{strategies}`。`data_tools` 需要确认时返回 409（`conflict`，字段 `force`，消息为执行计划），带 `force:true` 重试。
-其余路由（setup 配置页、onboarding、`package` 打包、`bt_*`、任务中心、优化、WebSocket、下载与 SSE 流）仍为手写 Fiber 处理器，逐步迁移。
 
 **统一游标分页**：所有列表操作声明 `Meta.Paging{Max, Default}`，输入内嵌 `op.PageIn{cursor, limit}`，输出为 `op.Page[T]{items, next_cursor}`（可再带 `total` 等字段）。游标是不透明字符串；位置游标由 `op.IntCursor`（十进制偏移或 ID 的 base64url）生成，`op.ParseIntCursor` 解码，`op.NewPage` 按 `limit+1` 探测下一页。MCP 适配器把 `next_cursor` 复制到结果的 `source.next_cursor`。已按此分页的开发端操作：`symbols`（≤ 5000）、`symbol_gaps`（≤ 1000）、`series_ranges`/`get_data_coverage`（≤ 500）、`data_audit_reports`（≤ 512）、`factor_research/artifact`（≤ 25）。
 
 **工作区包（`web/workspace/`）**：与 HTTP/MCP 无关、依赖显式传入的业务包。`workspace/deploy` 是托管模拟盘部署运行器（子进程、私有配置/资产/日志/租约、运行记录与恢复）；`workspace/setup` 是配置文件的 YAML 节点编辑（解析、密钥遮蔽与还原、原子保存）。`web/dev` 只做路由、鉴权与错误映射。
+已迁移为操作的路由：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`；实盘 `/api/bot` 的 `version`、`risk_summary`、`palette`、`script/{list,history,runs,get}`、`agent/order`、`kline/{data_sources,series}`、`connect/{code,tokens,revoke}` 与公开的 `/api/connect/exchange`。开发端回测域（`web/dev/ops_bt*.go`、`ops_optimize.go`、`ops_tasks.go`）已全部迁移为操作：`bt_tasks`、`bt_options`、`bt_detail`、`bt_orders`、`bt_config`、`bt_strat_tree`、`bt_strat_text`、`bt_order_lifecycle`、`bt_logs`、`bt_signals`、`logs`、`update_note`、`del_bt_reports`、`backtest_preflight`、`run_backtest`、`backtest_snapshot`、`cancel_backtest`、`rerun_backtest`、`run_backtest_grid`、`backtest_batch`、`compare_metrics`、`compare_backtest_results`、`bt_benchmark`、`bt_research_curve`、`bt_factor_timeline`、`bt_data_draft`、`bt_optimize_draft`、`opt_*`、`run_optimize`、`cancel_optimize`、`download_task` 与任务中心。仅界面使用的路由声明 `NoMCP`，同名 MCP 工具（`list_backtests`、`get_backtest_summary` 等）经 `op.RegisterTool`/`op.Tool` 注册为只含 MCP 的操作，沿用 `mcp.Source` 报告任务与游标。依赖 Fiber 的原始响应（`bt_html`、`compare_assets`、`task_artifact`、`download`、WebSocket）保留手写处理器。
+- **统一分页**：列表操作内嵌 `op.PageIn{cursor,limit}` 并在 `Meta.Paging` 声明上限与默认值，返回 `op.Page[T]{items,next_cursor}`；游标不透明（`op.IntCursor` 编码 ID 或字节偏移）。MCP 适配器把 `next_cursor` 同步到结果 `source.next_cursor`。`bt_orders`（`page`/`page_size`，需要总数与随机跳页）、`bt_factor_timeline`（`offset`/`line`）与 `get_optimize_trials`（双列表偏移）仍使用各自的表格式分页。
+- **响应约定**：操作返回裸输出对象，纯写入返回 `{ok:true}`（`op.Ack`）；前端经 `withData`（`web/ui/src/lib/netio.ts`）把裸对象读成 `data`。
+- **`op.Tool`/`op.RegisterTool`**：MCP 专用工具的过渡写法，保持 `mcp.Register` 签名，输入 schema、严格解码与权限由操作层提供，结果原样传递；新接口应写成带 `In`/`Out` 结构体的 `op.Operation`。
+- **`web/workspace`**：不依赖 Fiber 与 `web/dev` 的业务子包。`workspace/task` 含任务状态生命周期（`StatusCancelled`、`StatusInterrupted`、`Lifecycle`）、任务日志脱敏与读取（`SafeText`、`LogTail`、`ReadLog`）和失败摘要；`workspace/report` 含回测日志分页与回放时刻识别（`ReadLogPage`、`ReplayTime`）。回测子进程调度、任务表状态机与恢复、报告读取器、artifact 批处理仍在 `web/dev`，后续迁入。
+其余路由仍为手写 Fiber 处理器，逐步迁移。
 
 | 获取文档 | 鉴权 | 内容 |
 | --- | --- | --- |
@@ -628,7 +632,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 脚本管理页 REST（`web/dev/script_api.go`，研究端沿用开发鉴权）：`GET /api/dev/script/{list,history?name=,get?name=&version=}`，`POST /run`（`{name,version?|source,slot,params}`，用户可修复的失败以顶层 `error` 返回）、`/confirm_preview`（`{kind,name,version}` 返回 `ConfirmDecision`）、`/{activate,rollback,disable}`（`{name,version,confirmed}`，需要确认时 `confirmed` 为 false 返回 409，`Blocked` 返回 403，登录用户即确认人）。实盘端 `GET /api/bot/script/{list,history,get}`（`web/live/script_api.go`）只读，沿用账户状态鉴权；节点未安装脚本环境时 `list`/`runs` 返回空数组，其余返回 404。两端另有 `GET /script/runs?name=&limit=&before=`（`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的 `RunLog`，返回 `{data: RunRecord[]}`）。`list` 项含 `auto_rolled_back`（当前状态是否为最近一次自动回滚的结果，真时带 `auto_rolled_back_at_ms`、`auto_rolled_back_from`），`active.activated_ms` 与 `history` 项的 `activated_ms`（仅生效版本）取自 `index.json` 的 `activatedMS`；`history` 项含 `author`。自动回滚事件由 `script.Shared` 的 `RecordAutoRollbacks` 写入 `<name>/events.json`（最多 50 条，原子写）。`confirm_preview` 的 `ConfirmDecision` 另含与 `reasons`/`preview_hints` 平行的 `reason_codes`/`hint_codes` 及 `blocked_code`。`script_run` 的 Providers 与任务档一致：数据读取加一个对订单、持仓、余额报告不可用的 `Querier`；`ctx.orders` 尚未按 `asof` 过滤，research 槽的 `query` 能力因此不可用于回测式复现。
 
-`list_tasks` 按任务 ID 倒序读取任务中心，可按 `mode` 和数值 `status` 过滤，翻页将 `source.next_cursor` 传为 `before_id`。`get_task_center_status` 用 `task_id` 查询单条记录，`banbot://tasks/v1/{task_id}/status` 提供同一状态快照。覆盖回测、优化、构建、数据下载和导入，返回 ID、类型、状态、阶段、进度和创建时间。日志、参数、配置和文件路径不在该视图中。`--read-only` stdio 白名单包含这两个工具。
+`list_tasks` 按任务 ID 倒序读取任务中心，可按 `mode` 和数值 `status` 过滤，翻页将 `source.next_cursor` 传为 `cursor`。`get_task_center_status` 用 `task_id` 查询单条记录，`banbot://tasks/v1/{task_id}/status` 提供同一状态快照。覆盖回测、优化、构建、数据下载和导入，返回 ID、类型、状态、阶段、进度和创建时间。日志、参数、配置和文件路径不在该视图中。`--read-only` stdio 白名单包含这两个工具。
 
 `list_deployments` 和 `get_deployment` 读取托管模拟部署最近 50 条记录或指定 `id` 的状态，返回 ID、账户、状态和可用的退出码。仅当开发 Web 在回环地址启用密码保护及部署功能时，直接连接回环 MCP HTTP 的认证客户端可发现和调用。转发请求、stdio 和浏览器助手无此入口。
 
@@ -638,10 +642,10 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 取消仅作用于当前实例正在执行的任务，重复取消返回原取消状态。下载在请求、批次和所有权等待边界检查取消，导入在归档预检之后及数据块和范围处理边界检查取消。正在执行的交易所 REST 调用、写入或归档预检可能先完成。已写入的数据保留，运行槽位在后台退出后释放。数据库记录可在重启后查询，异常退出的运行中任务不会自动续跑。
 
-- `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测和优化。重复取消返回同一状态。
+- `cancel_task` 接收 `task_id`，通过 Web 取消服务处理排队或由当前实例运行的回测、优化、数据下载导入和脚本运行；与 REST `POST cancel_task` 是同一操作。重复取消返回同一状态。
 - `rerun_backtest` 从已保存的配置快照新建任务。`submit_backtest_batch` 接收内联配置列表，`submit_backtest_grid` 展开时序数值参数网格，单批最多 64 个任务。批次收据和任务原子写入，`get_backtest_batch` 按 `batch_id` 查任务 ID。
 - `get_backtest_config_snapshot` 和 `get_backtest_report_snapshot` 提供脱敏产物。`get_backtest_order_lifecycle` 和 `get_backtest_factor_timeline` 支持按结果索引查询和有界翻页，旧产物缺失可单独辨认。
-- `search_backtest_logs` 按 `before` 字节游标分页搜索日志。失败任务优先搜索脱敏的子进程输出 `command-error.log`，缺失时搜索报告日志 `out.log`。
+- `search_backtest_logs` 按 `cursor`（字节游标）分页搜索日志。失败任务优先搜索脱敏的子进程输出 `command-error.log`，缺失时搜索报告日志 `out.log`。
 - `compare_backtests` 接收 2 至 8 个互异的 `task_ids`，沿用 `compare_metrics` 的输入差异和指标，`metric_deltas` 按任务顺序给出相对首项的差值。缺失指标的差值为 `null`。
 - `compare_backtest_results` 是只读工具，接收 `left_task_id` 和 `right_task_id`，沿用开发 API 的任务状态和文件范围校验，返回规范化产物比较结果。
 - `submit_optimize` 复用工作台服务，要求 `idempotency_key`，可用实例配置或内联 YAML。重试同一键返回原任务 ID。`get_task` 可查询优化状态。`get_optimize_trials` 返回进度、试验和滚动窗口，按 `trial_offset`、`window_offset` 分页。运行中的结果会随子进程输出增长，终态结果可稳定分页。

@@ -136,6 +136,305 @@ export interface DevRunDataToolInput {
 
 export type DevRunDataToolOutput = { task_id?: null | number; };
 
+export interface DevListTasksInput {
+	mode?: string;
+	status?: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevListTasksOutput = { items: null | Array<{ createAt: number; id: number; mode: string; pairs?: string; periods?: string; progress: number; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; }>; next_cursor?: string; };
+
+export interface DevGetCenterTaskInput {
+	id: number;
+}
+
+export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
+
+export interface DevCancelTaskInput {
+	task_id: number;
+}
+
+export type DevCancelTaskOutput = { id: number; stage: string; status: number; terminal: boolean; };
+
+export interface DevListBtTasksInput {
+	mode?: string;
+	path?: string;
+	strat?: string;
+	period?: string;
+	range?: string;
+	min_start?: number;
+	max_start?: number;
+	assets?: boolean;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevListBtTasksOutput = { items: null | Array<Record<string, unknown>>; next_cursor?: string; };
+
+export interface DevGetBtOptionsInput {
+}
+
+export type DevGetBtOptionsOutput = { periods: null | Array<string>; ranges: null | Array<string>; strats: null | Array<{ str: string; val: number; }>; };
+
+export interface DevGetBtDetailInput {
+	task_id: number;
+	research?: boolean;
+}
+
+export type DevGetBtDetailOutput = Record<string, unknown>;
+
+export interface DevListBtOrdersInput {
+	task_id: number;
+	page?: number;
+	page_size?: number;
+	symbol?: string;
+	strategy?: string;
+	enter_tag?: string;
+	exit_tag?: string;
+	start_ms?: number;
+	end_ms?: number;
+	sort_field?: string;
+	sort_order?: string;
+	summary?: boolean;
+	include_result_index?: boolean;
+}
+
+export type DevListBtOrdersOutput = Record<string, unknown>;
+
+export interface DevGetBtConfigInput {
+	task_id: number;
+}
+
+export type DevGetBtConfigOutput = { data: string; };
+
+export interface DevGetBtStratTreeInput {
+	task_id: number;
+}
+
+export type DevGetBtStratTreeOutput = { files: null | Array<{ path: string; size?: number; stamp?: number; }>; };
+
+export interface DevGetBtStratTextInput {
+	task_id: number;
+	path: string;
+}
+
+export type DevGetBtStratTextOutput = { data: string; };
+
+export interface DevGetBtOrderLifecycleInput {
+	task_id?: number;
+	order_id?: number;
+	result?: number;
+}
+
+export type DevGetBtOrderLifecycleOutput = { events: unknown; truncated: boolean; };
+
+export interface DevGetBtLogsInput {
+	task_id: number;
+	start_ms?: number;
+	end_ms?: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetBtLogsOutput = { data: string; next_cursor?: string; status: string; };
+
+export interface DevGetProcessLogsInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetProcessLogsOutput = { data: string; next_cursor?: string; status: string; };
+
+export interface DevUpdateNoteInput {
+	task_id: number;
+	note?: string;
+}
+
+export type DevUpdateNoteOutput = { ok: boolean; };
+
+export interface DevDelBtReportsInput {
+	ids?: null | Array<number>;
+	hashes?: null | Array<string>;
+}
+
+export type DevDelBtReportsOutput = { fail: number; success: number; };
+
+export interface DevBacktestPreflightUiInput {
+	configs: Record<string, string>;
+	paths?: null | Array<string>;
+}
+
+export type DevBacktestPreflightUiOutput = null | { data_checked: boolean; data_coverage?: null | Array<{ end_ms: number; gaps?: null | Array<Array<number>>; market: string; pair: string; sid?: number; start_ms: number; timeframe: string; unchecked?: boolean; venue: string; }>; effective_config: string; engines: null | Array<string>; execution_mode: string; origins: Record<string, { Kind: string; Source: string; }>; strategies: null | Array<{ account: string; engine: string; id: string; name: string; resolved?: Record<string, { origin: { Kind: string; Source: string; }; value: unknown; }>; timeframe?: string; }>; version: number; warnings: null | Array<{ code: string; message: string; }>; };
+
+export interface DevRunBacktestInput {
+	separate?: boolean;
+	configs: Record<string, string>;
+	paths?: null | Array<string>;
+	dupMode?: string;
+}
+
+export type DevRunBacktestOutput = { id: number; path: string; };
+
+export interface DevGetDownloadTaskInput {
+	id: number;
+}
+
+export type DevGetDownloadTaskOutput = { createAt: number; id: number; maintenance: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; pairs: string; periods: string; progress: number; startAt: number; status: number; stopAt: number; };
+
+export interface DevGetBacktestSnapshotInput {
+	task_id: number;
+	config?: boolean;
+}
+
+export type DevGetBacktestSnapshotOutput = Record<string, unknown>;
+
+export interface DevCancelBacktestInput {
+	task_id?: number;
+}
+
+export type DevCancelBacktestOutput = { id: number; stage: string; status: number; terminal: boolean; };
+
+export interface DevRerunBacktestUiInput {
+	task_id?: number;
+}
+
+export type DevRerunBacktestUiOutput = { id: number; path: string; };
+
+export interface DevRunBacktestGridInput {
+	configs: Record<string, string>;
+	paths?: null | Array<string>;
+	separate?: boolean;
+	grid: Record<string, null | Array<null | number>>;
+}
+
+export type DevRunBacktestGridOutput = { batchId: string; ids: null | Array<number>; };
+
+export interface DevGetBacktestBatchUiInput {
+	batch_id: string;
+}
+
+export type DevGetBacktestBatchUiOutput = { ids: null | Array<number>; };
+
+export interface DevCompareMetricsInput {
+	ids: string;
+}
+
+export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; status: number; }>; };
+
+export interface DevGetBtOptimizeDraftInput {
+	task_id?: number;
+}
+
+export type DevGetBtOptimizeDraftOutput = { config: string; source: { config_fingerprint?: unknown; data_source?: unknown; end_ms: number; input_fingerprint?: unknown; pair?: string; sid?: number; start_ms: number; strategy_version?: unknown; task_id?: number; timeframe?: string; trial_id?: string; }; };
+
+export interface DevGetOptOptionsInput {
+}
+
+export type DevGetOptOptionsOutput = { pickers: null | Array<string>; samplers: null | Array<string>; };
+
+export interface DevRunOptimizeInput {
+	strategy?: string;
+	sampler?: string;
+	rounds?: number;
+	concurrency?: number;
+	picker?: string;
+	review_period?: string;
+	run_period?: string;
+	parameters?: Record<string, { max?: null | number; min?: null | number; values?: null | Array<number>; }>;
+	paths?: null | Array<string>;
+	configs?: Record<string, string>;
+	idempotency_key?: string;
+	source_task_id?: number;
+}
+
+export type DevRunOptimizeOutput = { task_id: number; };
+
+export interface DevListOptTasksInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevListOptTasksOutput = { items: null | Array<{ created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }>; next_cursor?: string; };
+
+export interface DevGetOptTrialsInput {
+	id: number;
+}
+
+export type DevGetOptTrialsOutput = null | { task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
+
+export interface DevGetOptTrialDetailUiInput {
+	id: number;
+	trial: string;
+}
+
+export type DevGetOptTrialDetailUiOutput = { data: null | Array<number>; };
+
+export interface DevGetOptTrialDraftInput {
+	id: number;
+	trial: string;
+}
+
+export type DevGetOptTrialDraftOutput = { config: string; legacy: boolean; source: { config_fingerprint?: unknown; data_source?: unknown; end_ms: number; input_fingerprint?: unknown; pair?: string; sid?: number; start_ms: number; strategy_version?: unknown; task_id?: number; timeframe?: string; trial_id?: string; }; };
+
+export interface DevCancelOptimizeInput {
+	id: number;
+}
+
+export type DevCancelOptimizeOutput = { task_id: number; };
+
+export interface DevGetBtFactorTimelineInput {
+	task_id: number;
+	result?: number;
+	offset?: number;
+	line?: number;
+}
+
+export type DevGetBtFactorTimelineOutput = { acceptance?: null | Array<number>; ambiguous?: boolean; decision?: null | Array<number>; decisions: null | Array<{ line: number; portfolioId: string; time: number; }>; more: boolean; panel?: null | Array<{ Column: string; SID: number; Validity: string; Value: null | Array<number>; }>; panelTruncated?: boolean; partial: boolean; resolved?: null | Array<number>; };
+
+export interface DevBtDataDraftInput {
+	configs?: Record<string, string>;
+	paths?: null | Array<string>;
+	sid?: number;
+	timeframe: string;
+	start_ms?: number;
+	end_ms?: number;
+}
+
+export type DevBtDataDraftOutput = { config: string; source: { config_fingerprint?: unknown; data_source?: unknown; end_ms: number; input_fingerprint?: unknown; pair?: string; sid?: number; start_ms: number; strategy_version?: unknown; task_id?: number; timeframe?: string; trial_id?: string; }; };
+
+export interface DevCompareBacktestResultsUiInput {
+	left_task_id?: number;
+	right_task_id?: number;
+}
+
+export type DevCompareBacktestResultsUiOutput = { difference?: null | { left: null | { json: string; truncated?: boolean; }; path: string; right: null | { json: string; truncated?: boolean; }; }; equal: boolean; version: number; };
+
+export interface DevGetBtBenchmarkInput {
+	task_id?: number;
+	symbol?: string;
+}
+
+export type DevGetBtBenchmarkOutput = Record<string, unknown>;
+
+export interface DevGetBtResearchCurveInput {
+	task_id?: number;
+}
+
+export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
+
+export interface DevGetBacktestSignalsInput {
+	task_id: number;
+	symbol?: string;
+	timeframe?: string;
+	start_ms?: number;
+	end_ms?: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetBacktestSignalsOutput = { available: boolean; items: null | Array<{ account: string; action: string; amount?: number; bar_ms?: number; direction: string; kind: string; order_ids?: null | Array<string>; price?: number; reason: string; rejection?: string; status?: string; strategy: string; symbol: string; time_ms: number; timeframe: string; }>; next_cursor?: string; version?: number; };
+
 export interface DevScriptApiListInput {
 }
 
@@ -377,10 +676,18 @@ export interface DevCalcIndicatorInput {
 export type DevCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const devOperations = {
+	backtest_preflight_ui: { method: 'POST', path: '/api/dev/backtest_preflight', level: 'read' },
+	bt_data_draft: { method: 'POST', path: '/api/dev/bt_data_draft', level: 'read' },
 	build_project: { method: 'POST', path: '/api/dev/build', level: 'trade' },
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
+	cancel_backtest: { method: 'POST', path: '/api/dev/cancel_backtest', level: 'operate' },
+	cancel_optimize: { method: 'POST', path: '/api/dev/cancel_optimize', level: 'operate' },
+	cancel_task: { method: 'POST', path: '/api/dev/cancel_task', level: 'operate' },
+	compare_backtest_results_ui: { method: 'GET', path: '/api/dev/compare_backtest_results', level: 'read' },
+	compare_metrics: { method: 'GET', path: '/api/dev/compare_metrics', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
 	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
+	del_bt_reports: { method: 'POST', path: '/api/dev/del_bt_reports', level: 'trade' },
 	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
 	factor_draft: { method: 'POST', path: '/api/dev/factor_draft', level: 'read' },
 	factor_params_draft: { method: 'POST', path: '/api/dev/factor_params_draft', level: 'read' },
@@ -388,6 +695,21 @@ export const devOperations = {
 	factor_research_status: { method: 'GET', path: '/api/dev/factor_research/id', level: 'read' },
 	factor_research_submit: { method: 'POST', path: '/api/dev/factor_research', level: 'operate' },
 	factor_validate: { method: 'POST', path: '/api/dev/factor_validate', level: 'read' },
+	get_backtest_batch_ui: { method: 'GET', path: '/api/dev/backtest_batch', level: 'read' },
+	get_backtest_signals: { method: 'GET', path: '/api/dev/bt_signals', level: 'read' },
+	get_backtest_snapshot: { method: 'GET', path: '/api/dev/backtest_snapshot', level: 'read' },
+	get_bt_benchmark: { method: 'GET', path: '/api/dev/bt_benchmark', level: 'read' },
+	get_bt_config: { method: 'GET', path: '/api/dev/bt_config', level: 'read' },
+	get_bt_detail: { method: 'GET', path: '/api/dev/bt_detail', level: 'read' },
+	get_bt_factor_timeline: { method: 'GET', path: '/api/dev/bt_factor_timeline', level: 'read' },
+	get_bt_logs: { method: 'GET', path: '/api/dev/bt_logs', level: 'read' },
+	get_bt_optimize_draft: { method: 'GET', path: '/api/dev/bt_optimize_draft', level: 'read' },
+	get_bt_options: { method: 'GET', path: '/api/dev/bt_options', level: 'read' },
+	get_bt_order_lifecycle: { method: 'GET', path: '/api/dev/bt_order_lifecycle', level: 'read' },
+	get_bt_research_curve: { method: 'GET', path: '/api/dev/bt_research_curve', level: 'read' },
+	get_bt_strat_text: { method: 'GET', path: '/api/dev/bt_strat_text', level: 'read' },
+	get_bt_strat_tree: { method: 'GET', path: '/api/dev/bt_strat_tree', level: 'read' },
+	get_center_task: { method: 'GET', path: '/api/dev/task', level: 'read' },
 	get_data_audit_report: { method: 'GET', path: '/api/dev/data_audit_report', level: 'read' },
 	get_data_coverage: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
 	get_data_derived_diagnostics: { method: 'GET', path: '/api/dev/data_derived_diagnostics', level: 'read' },
@@ -395,10 +717,16 @@ export const devOperations = {
 	get_data_source_capabilities: { method: 'GET', path: '/api/dev/data_source_capabilities', level: 'read' },
 	get_deploy_options: { method: 'GET', path: '/api/dev/deploy/options', level: 'read' },
 	get_deploy_run: { method: 'GET', path: '/api/dev/deploy/run', level: 'read' },
+	get_download_task: { method: 'GET', path: '/api/dev/download_task', level: 'read' },
 	get_editor_text: { method: 'GET', path: '/api/dev/text', level: 'read' },
 	get_editor_texts: { method: 'GET', path: '/api/dev/texts', level: 'read' },
 	get_factor_research_state: { method: 'GET', path: '/api/dev/factor_research', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_opt_options: { method: 'GET', path: '/api/dev/opt_options', level: 'read' },
+	get_opt_trial_detail_ui: { method: 'GET', path: '/api/dev/opt_trial_detail', level: 'read' },
+	get_opt_trial_draft: { method: 'GET', path: '/api/dev/opt_trial_draft', level: 'read' },
+	get_opt_trials: { method: 'GET', path: '/api/dev/opt_trials', level: 'read' },
+	get_process_logs: { method: 'GET', path: '/api/dev/logs', level: 'read' },
 	get_series: { method: 'GET', path: '/api/kline/series', level: 'read' },
 	get_strategy_catalog: { method: 'GET', path: '/api/dev/strategy_catalog', level: 'read' },
 	get_strategy_tree: { method: 'GET', path: '/api/dev/strat_tree', level: 'read' },
@@ -407,17 +735,25 @@ export const devOperations = {
 	get_symbol_info: { method: 'GET', path: '/api/dev/symbol_info', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
 	list_available_strategies: { method: 'GET', path: '/api/dev/available_strats', level: 'read' },
+	list_bt_orders: { method: 'GET', path: '/api/dev/bt_orders', level: 'read' },
+	list_bt_tasks: { method: 'GET', path: '/api/dev/bt_tasks', level: 'read' },
 	list_build_envs: { method: 'GET', path: '/api/dev/build_envs', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/dev/connect/tokens', level: 'read' },
 	list_data_audit_reports: { method: 'GET', path: '/api/dev/data_audit_reports', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/kline/data_sources', level: 'read' },
 	list_deploy_runs: { method: 'GET', path: '/api/dev/deploy/runs', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_opt_tasks: { method: 'GET', path: '/api/dev/opt_tasks', level: 'read' },
 	list_symbols: { method: 'GET', path: '/api/dev/symbols', level: 'read' },
+	list_tasks: { method: 'GET', path: '/api/dev/tasks', level: 'read' },
 	preview_deploy: { method: 'POST', path: '/api/dev/deploy/preview', level: 'operate' },
 	preview_live_deploy: { method: 'POST', path: '/api/dev/deploy/live-preview', level: 'operate' },
+	rerun_backtest_ui: { method: 'POST', path: '/api/dev/rerun_backtest', level: 'operate' },
 	revoke_connect_token: { method: 'POST', path: '/api/dev/connect/revoke', level: 'read' },
+	run_backtest: { method: 'POST', path: '/api/dev/run_backtest', level: 'operate' },
+	run_backtest_grid: { method: 'POST', path: '/api/dev/run_backtest_grid', level: 'operate' },
 	run_data_tool: { method: 'POST', path: '/api/dev/data_tools', level: 'trade' },
+	run_optimize: { method: 'POST', path: '/api/dev/run_optimize', level: 'operate' },
 	save_editor_text: { method: 'POST', path: '/api/dev/save_text', level: 'trade' },
 	script_api_get: { method: 'GET', path: '/api/dev/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/dev/script/history', level: 'read' },
@@ -426,13 +762,22 @@ export const devOperations = {
 	search_palette: { method: 'GET', path: '/api/dev/palette', level: 'read' },
 	start_deploy_run: { method: 'POST', path: '/api/dev/deploy/start', level: 'trade' },
 	stop_deploy_run: { method: 'POST', path: '/api/dev/deploy/stop', level: 'trade' },
+	update_note: { method: 'POST', path: '/api/dev/update_note', level: 'trade' },
 } as const;
 
 export interface DevOperationTypes {
+	backtest_preflight_ui: { input: DevBacktestPreflightUiInput; output: DevBacktestPreflightUiOutput };
+	bt_data_draft: { input: DevBtDataDraftInput; output: DevBtDataDraftOutput };
 	build_project: { input: DevBuildProjectInput; output: DevBuildProjectOutput };
 	calc_indicator: { input: DevCalcIndicatorInput; output: DevCalcIndicatorOutput };
+	cancel_backtest: { input: DevCancelBacktestInput; output: DevCancelBacktestOutput };
+	cancel_optimize: { input: DevCancelOptimizeInput; output: DevCancelOptimizeOutput };
+	cancel_task: { input: DevCancelTaskInput; output: DevCancelTaskOutput };
+	compare_backtest_results_ui: { input: DevCompareBacktestResultsUiInput; output: DevCompareBacktestResultsUiOutput };
+	compare_metrics: { input: DevCompareMetricsInput; output: DevCompareMetricsOutput };
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
 	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
+	del_bt_reports: { input: DevDelBtReportsInput; output: DevDelBtReportsOutput };
 	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
 	factor_draft: { input: DevFactorDraftInput; output: DevFactorDraftOutput };
 	factor_params_draft: { input: DevFactorParamsDraftInput; output: DevFactorParamsDraftOutput };
@@ -440,6 +785,21 @@ export interface DevOperationTypes {
 	factor_research_status: { input: DevFactorResearchStatusInput; output: DevFactorResearchStatusOutput };
 	factor_research_submit: { input: DevFactorResearchSubmitInput; output: DevFactorResearchSubmitOutput };
 	factor_validate: { input: DevFactorValidateInput; output: DevFactorValidateOutput };
+	get_backtest_batch_ui: { input: DevGetBacktestBatchUiInput; output: DevGetBacktestBatchUiOutput };
+	get_backtest_signals: { input: DevGetBacktestSignalsInput; output: DevGetBacktestSignalsOutput };
+	get_backtest_snapshot: { input: DevGetBacktestSnapshotInput; output: DevGetBacktestSnapshotOutput };
+	get_bt_benchmark: { input: DevGetBtBenchmarkInput; output: DevGetBtBenchmarkOutput };
+	get_bt_config: { input: DevGetBtConfigInput; output: DevGetBtConfigOutput };
+	get_bt_detail: { input: DevGetBtDetailInput; output: DevGetBtDetailOutput };
+	get_bt_factor_timeline: { input: DevGetBtFactorTimelineInput; output: DevGetBtFactorTimelineOutput };
+	get_bt_logs: { input: DevGetBtLogsInput; output: DevGetBtLogsOutput };
+	get_bt_optimize_draft: { input: DevGetBtOptimizeDraftInput; output: DevGetBtOptimizeDraftOutput };
+	get_bt_options: { input: DevGetBtOptionsInput; output: DevGetBtOptionsOutput };
+	get_bt_order_lifecycle: { input: DevGetBtOrderLifecycleInput; output: DevGetBtOrderLifecycleOutput };
+	get_bt_research_curve: { input: DevGetBtResearchCurveInput; output: DevGetBtResearchCurveOutput };
+	get_bt_strat_text: { input: DevGetBtStratTextInput; output: DevGetBtStratTextOutput };
+	get_bt_strat_tree: { input: DevGetBtStratTreeInput; output: DevGetBtStratTreeOutput };
+	get_center_task: { input: DevGetCenterTaskInput; output: DevGetCenterTaskOutput };
 	get_data_audit_report: { input: DevGetDataAuditReportInput; output: DevGetDataAuditReportOutput };
 	get_data_coverage: { input: DevGetDataCoverageInput; output: DevGetDataCoverageOutput };
 	get_data_derived_diagnostics: { input: DevGetDataDerivedDiagnosticsInput; output: DevGetDataDerivedDiagnosticsOutput };
@@ -447,10 +807,16 @@ export interface DevOperationTypes {
 	get_data_source_capabilities: { input: DevGetDataSourceCapabilitiesInput; output: DevGetDataSourceCapabilitiesOutput };
 	get_deploy_options: { input: DevGetDeployOptionsInput; output: DevGetDeployOptionsOutput };
 	get_deploy_run: { input: DevGetDeployRunInput; output: DevGetDeployRunOutput };
+	get_download_task: { input: DevGetDownloadTaskInput; output: DevGetDownloadTaskOutput };
 	get_editor_text: { input: DevGetEditorTextInput; output: DevGetEditorTextOutput };
 	get_editor_texts: { input: DevGetEditorTextsInput; output: DevGetEditorTextsOutput };
 	get_factor_research_state: { input: DevGetFactorResearchStateInput; output: DevGetFactorResearchStateOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
+	get_opt_options: { input: DevGetOptOptionsInput; output: DevGetOptOptionsOutput };
+	get_opt_trial_detail_ui: { input: DevGetOptTrialDetailUiInput; output: DevGetOptTrialDetailUiOutput };
+	get_opt_trial_draft: { input: DevGetOptTrialDraftInput; output: DevGetOptTrialDraftOutput };
+	get_opt_trials: { input: DevGetOptTrialsInput; output: DevGetOptTrialsOutput };
+	get_process_logs: { input: DevGetProcessLogsInput; output: DevGetProcessLogsOutput };
 	get_series: { input: DevGetSeriesInput; output: DevGetSeriesOutput };
 	get_strategy_catalog: { input: DevGetStrategyCatalogInput; output: DevGetStrategyCatalogOutput };
 	get_strategy_tree: { input: DevGetStrategyTreeInput; output: DevGetStrategyTreeOutput };
@@ -459,17 +825,25 @@ export interface DevOperationTypes {
 	get_symbol_info: { input: DevGetSymbolInfoInput; output: DevGetSymbolInfoOutput };
 	kline_hist: { input: DevKlineHistInput; output: DevKlineHistOutput };
 	list_available_strategies: { input: DevListAvailableStrategiesInput; output: DevListAvailableStrategiesOutput };
+	list_bt_orders: { input: DevListBtOrdersInput; output: DevListBtOrdersOutput };
+	list_bt_tasks: { input: DevListBtTasksInput; output: DevListBtTasksOutput };
 	list_build_envs: { input: DevListBuildEnvsInput; output: DevListBuildEnvsOutput };
 	list_connect_tokens: { input: DevListConnectTokensInput; output: DevListConnectTokensOutput };
 	list_data_audit_reports: { input: DevListDataAuditReportsInput; output: DevListDataAuditReportsOutput };
 	list_data_sources: { input: DevListDataSourcesInput; output: DevListDataSourcesOutput };
 	list_deploy_runs: { input: DevListDeployRunsInput; output: DevListDeployRunsOutput };
 	list_kline_symbols: { input: DevListKlineSymbolsInput; output: DevListKlineSymbolsOutput };
+	list_opt_tasks: { input: DevListOptTasksInput; output: DevListOptTasksOutput };
 	list_symbols: { input: DevListSymbolsInput; output: DevListSymbolsOutput };
+	list_tasks: { input: DevListTasksInput; output: DevListTasksOutput };
 	preview_deploy: { input: DevPreviewDeployInput; output: DevPreviewDeployOutput };
 	preview_live_deploy: { input: DevPreviewLiveDeployInput; output: DevPreviewLiveDeployOutput };
+	rerun_backtest_ui: { input: DevRerunBacktestUiInput; output: DevRerunBacktestUiOutput };
 	revoke_connect_token: { input: DevRevokeConnectTokenInput; output: DevRevokeConnectTokenOutput };
+	run_backtest: { input: DevRunBacktestInput; output: DevRunBacktestOutput };
+	run_backtest_grid: { input: DevRunBacktestGridInput; output: DevRunBacktestGridOutput };
 	run_data_tool: { input: DevRunDataToolInput; output: DevRunDataToolOutput };
+	run_optimize: { input: DevRunOptimizeInput; output: DevRunOptimizeOutput };
 	save_editor_text: { input: DevSaveEditorTextInput; output: DevSaveEditorTextOutput };
 	script_api_get: { input: DevScriptApiGetInput; output: DevScriptApiGetOutput };
 	script_api_history: { input: DevScriptApiHistoryInput; output: DevScriptApiHistoryOutput };
@@ -478,6 +852,7 @@ export interface DevOperationTypes {
 	search_palette: { input: DevSearchPaletteInput; output: DevSearchPaletteOutput };
 	start_deploy_run: { input: DevStartDeployRunInput; output: DevStartDeployRunOutput };
 	stop_deploy_run: { input: DevStopDeployRunInput; output: DevStopDeployRunOutput };
+	update_note: { input: DevUpdateNoteInput; output: DevUpdateNoteOutput };
 }
 
 export interface LiveExchangeConnectCodeInput {

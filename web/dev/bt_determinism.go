@@ -7,7 +7,6 @@ import (
 
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -16,16 +15,12 @@ type btDeterminismArgs struct {
 	RightTaskID int64 `json:"right_task_id" query:"right_task_id" validate:"gt=0" jsonschema:"Right completed backtest task ID"`
 }
 
-func (s *DevServer) getBacktestDeterminism(c *fiber.Ctx) error {
-	var args btDeterminismArgs
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	result, err := s.compareBacktestResults(c.UserContext(), args)
+func (s *DevServer) getBacktestDeterminism(ctx context.Context, args btDeterminismArgs) (repro.Comparison, error) {
+	result, err := s.compareBacktestResults(ctx, args)
 	if err != nil {
-		return err
+		return repro.Comparison{}, err
 	}
-	return c.JSON(fiber.Map{"data": result})
+	return result, nil
 }
 
 func (s *DevServer) compareBacktestResults(ctx context.Context, args btDeterminismArgs) (repro.Comparison, error) {

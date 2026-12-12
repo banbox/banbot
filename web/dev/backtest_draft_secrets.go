@@ -70,7 +70,7 @@ func (cache *backtestDraftSecrets) remember(prefix string, secrets map[string]op
 	cache.entries[prefix] = backtestDraftEntry{expires: now.Add(backtestDraftTTL), secrets: secrets}
 }
 
-func (cache *backtestDraftSecrets) resolve(c *fiber.Ctx, configs map[string]string, paths []string) (bool, error) {
+func (cache *backtestDraftSecrets) resolve(sameOrigin bool, configs map[string]string, paths []string) (bool, error) {
 	hasReference := false
 	for _, raw := range configs {
 		hasReference = hasReference || strings.Contains(raw, backtestDraftMarker)
@@ -78,7 +78,7 @@ func (cache *backtestDraftSecrets) resolve(c *fiber.Ctx, configs map[string]stri
 	if !hasReference {
 		return false, nil
 	}
-	if !sameOriginDevRequest(c) {
+	if !sameOrigin {
 		return false, fiber.ErrForbidden
 	}
 	const path = "@config.yml"

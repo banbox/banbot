@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"go.uber.org/zap"
 )
 
 const (
-	btStatusInterrupted  = btStatusCancelled + 1
+	btStatusInterrupted  = tasks.StatusInterrupted
 	recoverableTaskModes = "('data_download','data_import','backtest','optimize','script_run')"
 	taskExecutionDir     = ".dev-task-executions"
 )

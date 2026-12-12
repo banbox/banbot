@@ -25,6 +25,9 @@ type Principal struct {
 	TokenExpiry time.Time
 	// IP is the client address and Origin its scheme://host as the server sees it.
 	IP, Origin string
+	// SameOrigin marks a browser request that passed the same-origin check; handlers that accept
+	// browser-held secrets require it.
+	SameOrigin bool
 }
 
 // Can reports whether the principal may use level on account. An empty account
@@ -54,4 +57,10 @@ func RequireAccount(ctx context.Context) (Principal, error) {
 		return Principal{}, &APIError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "account", Reason: "an authenticated account is required"}
 	}
 	return p, nil
+}
+
+// PrincipalSameOrigin reports whether the request of ctx passed the same-origin check.
+func PrincipalSameOrigin(ctx context.Context) bool {
+	p, _ := PrincipalFrom(ctx)
+	return p.SameOrigin
 }

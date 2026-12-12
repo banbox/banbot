@@ -11,7 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/op"
 )
 
 func addCenterTask(t *testing.T, s *DevServer, params ormu.AddTaskParams) *ormu.Task {
@@ -35,34 +38,30 @@ func TestTaskCenterFiltersPaginationAndWorkspace(t *testing.T) {
 	last := addCenterTask(t, s, ormu.AddTaskParams{Mode: "backtest", Status: ormu.BtStatusInit})
 	internal := addCenterTask(t, s, ormu.AddTaskParams{Mode: "inner", Status: ormu.BtStatusInit})
 
-	var body struct {
-		Data struct {
-			Tasks []taskCenterRow
-			Next  int64
-		}
-	}
+	var body op.Page[taskCenterRow]
 	params := "tasks?mode=backtest&status=1&limit=1"
 	btExtRequest(t, s, "GET", params, nil, 200, &body)
-	if len(body.Data.Tasks) != 1 || body.Data.Tasks[0].ID != last.ID || body.Data.Next != last.ID {
-		t.Fatalf("first page: %+v", body.Data)
+	if len(body.Items) != 1 || body.Items[0].ID != last.ID || body.NextCursor != op.IntCursor(last.ID) {
+		t.Fatalf("first page: %+v", body)
 	}
-	btExtRequest(t, s, "GET", fmt.Sprintf("%s&before=%d", params, body.Data.Next), nil, 200, &body)
-	if len(body.Data.Tasks) != 1 || body.Data.Tasks[0].ID != first.ID || body.Data.Next != 0 {
-		t.Fatalf("second page: %+v", body.Data)
+	body = op.Page[taskCenterRow]{}
+	btExtRequest(t, s, "GET", fmt.Sprintf("%s&cursor=%s", params, op.IntCursor(last.ID)), nil, 200, &body)
+	if len(body.Items) != 1 || body.Items[0].ID != first.ID || body.NextCursor != "" {
+		t.Fatalf("second page: %+v", body)
 	}
 	btExtRequest(t, s, "GET", "tasks?mode=inner", nil, 400, nil)
 	btExtRequest(t, s, "GET", fmt.Sprintf("task?id=%d", internal.ID), nil, 404, nil)
 	btExtRequest(t, s, "GET", "task?id=..%2Fworkspace", nil, 400, nil)
 	url := fmt.Sprintf("task?id=%d", first.ID)
-	var detail struct{ Data taskCenterDetail }
+	var detail taskCenterDetail
 	btExtRequest(t, s, "GET", url, nil, 200, &detail)
-	if detail.Data.ID != first.ID || !detail.Data.CanCancel {
+	if detail.ID != first.ID || !detail.CanCancel {
 		t.Fatalf("direct task: %+v", detail)
 	}
 	btExtRequest(t, newTestDevServer(t.TempDir()), "GET", url, nil, 404, nil)
-	btExtRequest(t, s, "POST", "cancel_task", map[string]int64{"id": first.ID}, 200, nil)
+	btExtRequest(t, s, "POST", "cancel_task", map[string]int64{"task_id": first.ID}, 200, nil)
 	btExtRequest(t, s, "GET", url, nil, 200, &detail)
-	if detail.Data.CanCancel || detail.Data.Status != btStatusCancelled {
+	if detail.CanCancel || detail.Status != btStatusCancelled {
 		t.Fatalf("cancelled task: %+v", detail)
 	}
 }
@@ -102,12 +101,13 @@ func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	app := newWebApp()
 	s.regTaskCenterAPI(app.Group("/api/dev"))
-	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
 	s.regOptimizeAPI(app.Group("/api/dev"))
 	for _, tc := range []struct {
 		path, field, mode string
 	}{
-		{"cancel_task", "id", "backtest"},
+		{"cancel_task", "task_id", "backtest"},
 		{"cancel_backtest", "task_id", "backtest"},
 		{"cancel_optimize", "id", optimizeMode},
 	} {
@@ -153,17 +153,17 @@ func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	secretLog := strings.Repeat("line\n", taskLogLimit) + "database=postgres://user:db-credential@host/demo\napi_key: \"hidden value\"\n"
+	secretLog := strings.Repeat("line\n", tasks.LogLimit) + "database=postgres://user:db-credential@host/demo\napi_key: \"hidden value\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "out.log"), []byte(secretLog), 0600); err != nil {
 		t.Fatal(err)
 	}
 	task := &ormu.Task{Mode: "backtest", Path: "run", Status: ormu.BtStatusFail, Info: `{"batchId":"group","info":"authentication failed: token=private-value"}`}
 	log, partial := s.researchTaskLog(task)
-	if !partial || len(log) > taskLogLimit || strings.Contains(log, "db-credential") || strings.Contains(log, "hidden value") ||
+	if !partial || len(log) > tasks.LogLimit || strings.Contains(log, "db-credential") || strings.Contains(log, "hidden value") ||
 		!strings.Contains(log, "api_key: [redacted]") {
 		t.Fatalf("unexpected bounded log (%d bytes, partial=%t)", len(log), partial)
 	}
-	if got := taskFailure(task); got != "authentication failed: token=[redacted]" {
+	if got := tasks.Failure(task); got != "authentication failed: token=[redacted]" {
 		t.Fatalf("failure: %q", got)
 	}
 	if err := os.Remove(filepath.Join(dir, "out.log")); err != nil {
@@ -219,10 +219,10 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 	}
 	s.finishBuildTask(task.ID, &info, []byte("build log"), path, nil)
 	detailPath := fmt.Sprintf("task?id=%d", task.ID)
-	var detail struct{ Data taskCenterDetail }
+	var detail taskCenterDetail
 	btExtRequest(t, s, "GET", detailPath, nil, 200, &detail)
-	if detail.Data.Build == nil || !detail.Data.Build.Artifact || detail.Data.CanCancel || detail.Data.Log != "build log" {
-		t.Fatalf("build detail: %+v", detail.Data)
+	if detail.Build == nil || !detail.Build.Artifact || detail.CanCancel || detail.Log != "build log" {
+		t.Fatalf("build detail: %+v", detail)
 	}
 	app := newWebApp()
 	s.RegAPI(app.Group("/api/dev"))
@@ -240,8 +240,8 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	btExtRequest(t, s, "GET", strings.TrimPrefix(artifactPath, "/api/dev/"), nil, 404, nil)
-	btExtRequest(t, s, "POST", "cancel_task", map[string]int64{"id": task.ID}, 409, nil)
-	raw, err := json.Marshal(detail.Data)
+	btExtRequest(t, s, "POST", "cancel_task", map[string]int64{"task_id": task.ID}, 409, nil)
+	raw, err := json.Marshal(detail)
 	if err != nil || strings.Contains(string(raw), info.Target) {
 		t.Fatal("build details exposed its storage path")
 	}

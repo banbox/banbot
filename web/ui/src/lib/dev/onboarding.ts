@@ -85,7 +85,7 @@ function storedTask(storage: TaskStorage, workspace: string): Task | undefined {
 async function taskExists(request: Request, task: Task): Promise<boolean> {
 	const route = taskRoutes[task.kind];
 	const response = record(await request(route.api, { [route.query]: task.id }));
-	return response?.code === 200 && taskID(record(response.data)?.id) === task.id;
+	return response?.code === 200 && taskID(response?.id) === task.id;
 }
 
 export async function rememberOnboardingTask(

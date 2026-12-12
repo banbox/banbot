@@ -47,6 +47,7 @@ func optimizeTestServer(t *testing.T) (*DevServer, *fiber.App) {
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := newWebApp()
 	server.regOptimizeAPI(app.Group("/api/dev"))
+	server.regBtOps(app.Group("/api/dev"))
 	return server, app
 }
 
@@ -79,16 +80,12 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	input := OptimizeRequest{Sampler: "grid", IdempotencyKey: "sample", ReviewPeriod: "12h", RunPeriod: "6h",
 		Configs:    map[string]string{"@config.yml": optimizeTestConfig},
 		Parameters: map[string]opt.TrialParameter{"lookback": {Values: []float64{2, 4}}}}
-	var submit struct {
-		Data struct {
-			TaskID int64 `json:"task_id"`
-		} `json:"data"`
-	}
+	var submit optRunOut
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submit)
-	id := submit.Data.TaskID
+	id := submit.TaskID
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submit)
-	if id <= 0 || id != submit.Data.TaskID {
-		t.Fatalf("retry returned %d, initial id=%d", submit.Data.TaskID, id)
+	if id <= 0 || id != submit.TaskID {
+		t.Fatalf("retry returned %d, initial id=%d", submit.TaskID, id)
 	}
 	task, err := server.getOptimizeTask(context.Background(), id)
 	if err != nil {

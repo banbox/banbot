@@ -1,4 +1,4 @@
-import { getApi, postApi, type ApiResult } from '$lib/netio';
+import { getApi, postApi, withData, type ApiResult } from '$lib/netio';
 
 type Result<T> = ApiResult & { data?: T };
 
@@ -56,16 +56,17 @@ export type Request = {
 export type Results = { task: Task; trials: Trial[]; windows: RollingWindow[] };
 
 export const getOptions = (): Promise<Result<{ samplers: string[]; pickers: string[] }>> =>
-	getApi('/dev/opt_options');
+	withData(getApi('/dev/opt_options'));
 export const getStrategies = async (): Promise<Result<string[]>> => {
 	const rsp = await getApi('/dev/available_strats');
 	return { ...rsp, data: rsp.strategies ?? [] } as Result<string[]>;
 };
-export const listTasks = (): Promise<Result<Task[]>> => getApi('/dev/opt_tasks');
+export const listTasks = (): Promise<Result<Task[]>> =>
+	withData(getApi('/dev/opt_tasks', { limit: 100 }), (rsp) => rsp.items as Task[]);
 export const getTrials = (id: number): Promise<Result<Results>> =>
-	getApi('/dev/opt_trials', { id });
+	withData(getApi('/dev/opt_trials', { id }));
 export const submitRun = (input: Request): Promise<Result<{ task_id: number }>> =>
-	postApi('/dev/run_optimize', input);
+	withData(postApi('/dev/run_optimize', input));
 export const cancelRun = (id: number) => postApi('/dev/cancel_optimize', { id });
 export const getTrialDetail = (
 	id: number,

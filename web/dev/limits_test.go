@@ -1,10 +1,11 @@
 package dev
 
 import (
-	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/banbox/banbot/web/op"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -15,13 +16,12 @@ func TestDevListEndpointsRejectExcessiveLimit(t *testing.T) {
 	t.Cleanup(s.Stop)
 	app := newWebApp()
 	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
-	app.Get("/tasks", s.getBtTasks)
-	app.Get("/logs", s.getLogs)
+	op.Fiber(app, op.FiberOptions{}, s.btReportOps()...)
 	for _, tc := range []struct{ path string }{
 		{"/symbol_data?id=1&tf=1m&limit=5001"},
 		{"/symbol_data?id=1&tf=1m&limit=-1"},
 		{"/symbol_gaps?id=1&limit=1001"},
-		{"/tasks?limit=501"},
+		{"/bt_tasks?limit=501"},
 		{"/symbols?limit=5001"},
 		{"/logs?limit=1048577"},
 	} {

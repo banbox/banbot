@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 type mcpArtifactRun struct {
@@ -50,35 +51,35 @@ type mcpArtifactBatchLookup struct {
 }
 
 func (s *DevServer) registerArtifactTools(reg *mcp.Registry) {
-	mcp.Register(reg, "submit_backtest_batch", "Queue up to 64 backtests atomically from inline YAML", mcp.Run,
+	op.RegisterTool(reg, "submit_backtest_batch", "Queue up to 64 backtests atomically from inline YAML", mcp.Run,
 		func(ctx context.Context, args mcpArtifactBatchArgs, _ *mcp.Source) (any, error) {
 			return s.submitMCPArtifactBatch(ctx, "backtest_batch", args.Key, args.Runs, nil)
 		})
-	mcp.Register(reg, "submit_backtest_grid", "Queue a time-series parameter grid of up to 64 backtests", mcp.Run,
+	op.RegisterTool(reg, "submit_backtest_grid", "Queue a time-series parameter grid of up to 64 backtests", mcp.Run,
 		func(ctx context.Context, args mcpArtifactGridArgs, _ *mcp.Source) (any, error) {
 			return s.submitMCPArtifactBatch(ctx, "backtest_grid", args.Key, []mcpArtifactRun{args.mcpArtifactRun}, args.Grid)
 		})
-	mcp.Register(reg, "get_backtest_batch", "Find persistent task IDs in a backtest batch", mcp.Read,
+	op.RegisterTool(reg, "get_backtest_batch", "Find persistent task IDs in a backtest batch", mcp.Read,
 		func(ctx context.Context, args mcpArtifactBatchLookup, _ *mcp.Source) (any, error) {
 			return s.mcpArtifactBatch(ctx, args.BatchID)
 		})
-	mcp.Register(reg, "rerun_backtest", "Queue a new backtest from a saved configuration snapshot", mcp.Run,
+	op.RegisterTool(reg, "rerun_backtest", "Queue a new backtest from a saved configuration snapshot", mcp.Run,
 		func(ctx context.Context, args mcpArtifactRerunArgs, source *mcp.Source) (any, error) {
 			return s.rerunMCPArtifact(ctx, args, source)
 		})
-	mcp.Register(reg, "get_backtest_config_snapshot", "Read a sanitized backtest configuration snapshot", mcp.Read,
+	op.RegisterTool(reg, "get_backtest_config_snapshot", "Read a sanitized backtest configuration snapshot", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
 			return s.mcpBacktestConfigSnapshot(ctx, args.TaskID, source)
 		})
-	mcp.Register(reg, "get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report", mcp.Read,
+	op.RegisterTool(reg, "get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report", mcp.Read,
 		func(ctx context.Context, args mcpArtifactResultArgs, source *mcp.Source) (any, error) {
 			return s.mcpBacktestReportSnapshot(ctx, args.TaskID, args.Result, source)
 		})
-	mcp.Register(reg, "get_backtest_order_lifecycle", "Read a page of recorded backtest order events", mcp.Read,
+	op.RegisterTool(reg, "get_backtest_order_lifecycle", "Read a page of recorded backtest order events", mcp.Read,
 		func(ctx context.Context, args mcpArtifactOrderArgs, source *mcp.Source) (any, error) {
 			return s.mcpBacktestOrderLifecycle(ctx, args, source)
 		})
-	mcp.Register(reg, "get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence", mcp.Read,
+	op.RegisterTool(reg, "get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence", mcp.Read,
 		func(ctx context.Context, args mcpArtifactFactorArgs, source *mcp.Source) (any, error) {
 			return s.mcpBacktestFactorTimeline(ctx, args, source)
 		})

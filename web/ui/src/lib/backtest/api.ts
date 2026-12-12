@@ -1,4 +1,4 @@
-import { getApi, postApi } from '$lib/netio';
+import { getApi, postApi, withData as asData } from '$lib/netio';
 import type { BtTask } from '$lib/dev/types';
 import { readSignalPage, type SignalQuery } from './signals';
 
@@ -21,18 +21,18 @@ export interface ComparisonTask {
 }
 
 export const backtestSnapshot = (taskID: string, config = false) =>
-	getApi('/dev/backtest_snapshot', { task_id: taskID, config });
+	asData(getApi('/dev/backtest_snapshot', { task_id: taskID, config }));
 export const cancelBacktest = (taskID: number) =>
-	postApi('/dev/cancel_backtest', { task_id: taskID });
+	asData(postApi('/dev/cancel_backtest', { task_id: taskID }));
 export const rerunBacktest = (taskID: string) =>
-	postApi('/dev/rerun_backtest', { task_id: Number(taskID) });
+	asData(postApi('/dev/rerun_backtest', { task_id: Number(taskID) }));
 export const submitGrid = (body: {
 	configs: Record<string, string>;
 	paths: string[];
 	separate: boolean;
 	grid: unknown;
-}) => postApi('/dev/run_backtest_grid', body);
-export const compareMetrics = (ids: string) => getApi('/dev/compare_metrics', { ids });
+}) => asData(postApi('/dev/run_backtest_grid', body));
+export const compareMetrics = (ids: string) => asData(getApi('/dev/compare_metrics', { ids }));
 export type DeterminismResult = {
 	version: number;
 	equal: boolean;
@@ -43,9 +43,9 @@ export type DeterminismResult = {
 	};
 };
 export const compareBacktestResults = (left: number, right: number) =>
-	getApi('/dev/compare_backtest_results', { left_task_id: left, right_task_id: right });
+	asData(getApi('/dev/compare_backtest_results', { left_task_id: left, right_task_id: right }));
 export const backtestBatch = (batchID: string) =>
-	getApi('/dev/backtest_batch', { batch_id: batchID });
+	asData(getApi('/dev/backtest_batch', { batch_id: batchID }), (rsp) => rsp.ids);
 
 export async function backtestSignals(query: SignalQuery, cursor?: string, limit = 100) {
 	return readSignalPage(await getApi('/dev/bt_signals', { ...query, cursor, limit }), cursor);

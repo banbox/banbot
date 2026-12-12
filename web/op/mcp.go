@@ -15,6 +15,9 @@ import (
 func MCP(reg *mcp.Registry, ops ...Op) {
 	for _, o := range ops {
 		meta := o.Meta()
+		if meta.NoMCP {
+			continue
+		}
 		limit := meta.MaxBytes
 		if limit <= 0 {
 			limit = DefaultMaxBytes
@@ -23,6 +26,7 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			Name: meta.Name, Description: meta.Summary, InputSchema: o.InSchema(),
 			Level: meta.Level, Exposure: meta.Exposure, Idempotent: meta.Idempotent,
 		}, func(ctx context.Context, raw json.RawMessage, source *mcp.Source) (any, error) {
+			ctx = context.WithValue(ctx, sourceKey{}, source)
 			out, err := o.Call(ctx, func(dst any) error {
 				if len(raw) == 0 {
 					return nil
@@ -35,8 +39,15 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			if err != nil {
 				return nil, err
 			}
+			if pass, ok := o.(interface{ passthrough() bool }); ok && pass.passthrough() {
+				return out, nil
+			}
 			if c, ok := out.(Cursorer); ok && c.Next() != "" && source != nil {
 				source.NextCursor = c.Next()
+			}
+			if t, ok := out.(TaskRef); ok && t.RefTaskID() > 0 && source != nil {
+				id := t.RefTaskID()
+				source.TaskID = &id
 			}
 			body, err := utils2.Marshal(out)
 			if err != nil {
