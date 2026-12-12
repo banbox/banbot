@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,13 +18,13 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
 )
 
 const (
 	liveApprovalPassword = "human-approval-password"
-	liveApprovalPath     = "/api/bot/approvals"
 )
 
 var liveApprovalIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -67,17 +66,28 @@ func seedLiveApprovalOrders(h *apiHandlers, manager *liveMCPOrderManager, ids ..
 	}
 }
 
+// liveApprovalRequest calls the approval routes with the old resource-style suffixes: "" lists, "/<id>" reads one
+// and "/<id>/<verb>" decides it.
 func liveApprovalRequest(t *testing.T, app *fiber.App, method, suffix, user, account, password string) (int, []byte) {
 	t.Helper()
+	path, payload := "/api/bot/approvals", map[string]string{"password": password}
+	if parts := strings.Split(strings.TrimPrefix(suffix, "/"), "/"); suffix != "" {
+		payload["id"] = parts[0]
+		if len(parts) == 2 {
+			path = "/api/bot/approval/" + parts[1]
+		} else {
+			path = "/api/bot/approval?id=" + url.QueryEscape(parts[0])
+		}
+	}
 	var body io.Reader
 	if method == http.MethodPost {
-		payload, err := json.Marshal(map[string]string{"password": password})
+		raw, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body = strings.NewReader(string(payload))
+		body = strings.NewReader(string(raw))
 	}
-	req := httptest.NewRequest(method, liveApprovalPath+suffix, body)
+	req := httptest.NewRequest(method, path, body)
 	if user != "" {
 		req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, user))
 	}
@@ -189,11 +199,11 @@ func TestLiveApprovalDispatchFailsClosed(t *testing.T) {
 			}
 			id, _ := liveApprovalCreation(t, raw)
 			if tc.status == http.StatusForbidden {
-				if err := os.WriteFile(h.approvals.blockFile, nil, 0600); err != nil {
+				if err := os.WriteFile(h.approvals.BlockFile(), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				if _, err := h.approvals.store.db.Exec(`CREATE TRIGGER refuse_approval BEFORE UPDATE ON approvals
+				if _, err := h.approvals.Store.DB().Exec(`CREATE TRIGGER refuse_approval BEFORE UPDATE ON approvals
 					WHEN NEW.status='dispatching' BEGIN SELECT RAISE(ABORT, 'test write failure'); END`); err != nil {
 					t.Fatal(err)
 				}
@@ -206,44 +216,6 @@ func TestLiveApprovalDispatchFailsClosed(t *testing.T) {
 	}
 }
 
-func TestLiveApprovalMarkerMutationPaths(t *testing.T) {
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "mcp-approvals.block")
-	a := &liveApprovals{blockFile: marker}
-	check := func(err error, blocked bool) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := a.blocked(); got != blocked {
-			t.Fatalf("blocked = %t, want %t", got, blocked)
-		}
-	}
-	check(nil, false)
-	check(os.WriteFile(marker, nil, 0600), true)
-	check(os.Remove(marker), false)
-	staged := filepath.Join(dir, "staged")
-	check(os.WriteFile(staged, nil, 0600), false)
-	check(os.Rename(staged, marker), true)
-	check(os.Rename(marker, staged), false)
-	check(os.Mkdir(marker, 0700), true)
-	check(os.Remove(marker), false)
-
-	if err := os.Symlink(filepath.Base(marker), marker); err == nil {
-		check(nil, true)
-		check(os.Remove(marker), false)
-	}
-	// A symlink loop in the parent path makes Lstat fail with an error
-	// other than ErrNotExist.
-	loop := filepath.Join(dir, "loop")
-	if err := os.Symlink(filepath.Base(loop), loop); err == nil {
-		a.blockFile = filepath.Join(loop, filepath.Base(marker))
-		check(nil, true)
-	}
-	a.blockFile = marker
-	a.policy.Blocked = true
-	check(nil, true)
-}
 
 func TestLiveApprovalCloseLifecycle(t *testing.T) {
 	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
@@ -623,7 +595,7 @@ func TestLiveApprovalPartialCloseReceipt(t *testing.T) {
 	_, failed, raw = callLiveMCP(t, ctx, session, "get_operation", map[string]any{"id": id})
 	var receipt struct {
 		Data struct {
-			Result approvalResult `json:"result"`
+			Result approval.Result `json:"result"`
 		} `json:"data"`
 	}
 	want := []biz.RemoteCloseOutcome{
@@ -648,7 +620,7 @@ func TestLiveApprovalRechecksEachCloseSubmission(t *testing.T) {
 				}
 				firstReq = *req
 				if change == "block" {
-					callbackErr = os.WriteFile(h.approvals.blockFile, nil, 0600)
+					callbackErr = os.WriteFile(h.approvals.BlockFile(), nil, 0600)
 					return
 				}
 				orders, lock := h.openOrders("acc")

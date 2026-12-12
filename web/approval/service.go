@@ -4,6 +4,7 @@
 package approval
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -96,7 +97,12 @@ func New(opts Options, ports Ports) (*Service, error) {
 }
 
 // Slippage is the buffer added to estimated notionals.
-func (a *Service) Slippage() float64 { return a.Policy.Slippage(a.Real) }
+func (a *Service) Slippage() float64 {
+	if a == nil {
+		return 0
+	}
+	return a.Policy.Slippage(a.Real)
+}
 
 // EnvOK is the gate for the approval service: dry_run always, a real account only once it was accepted.
 func (a *Service) EnvOK() bool { return a.ports.DryRun() || a.Real && a.ports.CoreReady() }
@@ -159,3 +165,9 @@ func ToolError(err error) *mcp.ToolError {
 		return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "approval journal unavailable"}
 	}
 }
+
+// BlockFile is the marker file that blocks approvals while it exists.
+func (a *Service) BlockFile() string { return a.blockFile }
+
+// DB exposes the journal connection to tests that corrupt or inspect it.
+func (s *Store) DB() *sql.DB { return s.db }

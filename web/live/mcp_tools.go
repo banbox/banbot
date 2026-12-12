@@ -62,7 +62,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 		})
 	op.MCP(r, op.WithAccount(h.riskSummaryOp())...)
 	registerLiveRead(r, "query_series", "Read a page of raw time-series values, including custom fields and nulls", h.mcpQuerySeries)
-	h.registerMCPApprovalRules(r)
+	op.MCP(r, op.WithAccount(h.approvalRulesOp())...)
 	h.registerMCPDiagnostics(r)
 	h.registerMCPInspection(r)
 	mcp.RegisterPrompt(r, "readonly_inspection", "Inspect the selected live account using read-only tools",

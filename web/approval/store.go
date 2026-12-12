@@ -626,3 +626,8 @@ func (s *Store) PausedApproval(node, account, applicant, exceptID string, now ti
 	}
 	return id, err
 }
+
+// Put overwrites the stored payload of a record without any state check. Tests use it to plant journal states.
+func (s *Store) Put(record Record) error {
+	return s.write(func(tx *sql.Tx) error { return updateRecord(tx, record) })
+}

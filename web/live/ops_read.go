@@ -47,7 +47,7 @@ func (h *apiHandlers) riskSummaryOp() op.Op {
 
 // botAccountOps are the operations bound to the account of the request.
 func (h *apiHandlers) botAccountOps() []op.Op {
-	return []op.Op{h.riskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}
+	return append([]op.Op{h.riskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.approvalOps()...)
 }
 
 // mountBotOps registers the operation routes of the /api/bot group (and the series reads under kline).

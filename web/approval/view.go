@@ -14,7 +14,7 @@ type ResultView struct {
 	Submitted    bool                     `json:"submitted"`
 	CloseCount   int                      `json:"close_count"`
 	FailedCount  int                      `json:"failed_count"`
-	EntryUntilMS int64                    `json:"entry_until_ms,omitempty"`
+	EntryUntilMS *int64                   `json:"entry_until_ms,omitempty"`
 	Targets      []biz.RemoteCloseOutcome `json:"targets,omitempty"`
 }
 
@@ -93,7 +93,11 @@ func (a *Service) plainView(r Record) View {
 		CompletedAtMS: r.CompletedAtMS, Reconciliation: r.Reconciliation}
 	if r.Result != nil {
 		v.Result = &ResultView{Submitted: r.Result.Submitted, CloseCount: r.Result.CloseCount,
-			FailedCount: r.Result.FailedCount, EntryUntilMS: r.Result.EntryUntilMS, Targets: r.Result.Targets}
+			FailedCount: r.Result.FailedCount, Targets: r.Result.Targets}
+		// A resumed pause always reports when entries resume, even when that is "now" (0).
+		if r.Result.EntryUntilMS != 0 || status == "succeeded" && r.Action == "resume_entries" {
+			v.Result.EntryUntilMS = &r.Result.EntryUntilMS
+		}
 	}
 	return v
 }

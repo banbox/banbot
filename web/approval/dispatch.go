@@ -142,7 +142,7 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 	}
 	_ = guard.Close()
 	_ = os.Remove(guard.Name())
-	a.afterDispatch(record)
+	a.AfterDispatch(record)
 }
 
 func (a *Service) CurrentCheck(record Record, rule *config.LiveMCPApprovalRule) string {
@@ -190,7 +190,7 @@ func (a *Service) PrincipalPaused(r Record) string {
 	return id
 }
 
-func (a *Service) afterDispatch(r Record) {
+func (a *Service) AfterDispatch(r Record) {
 	if a == nil {
 		return
 	}
