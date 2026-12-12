@@ -9,49 +9,31 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
-	"github.com/gofiber/fiber/v2"
 )
 
 const (
 	paletteLimit       = 8
-	paletteQueryRunes  = 120
+	paletteQueryRunes  = base.PaletteQueryRunes
 	paletteWalkEntries = 4096
 	paletteWalkDepth   = 32
 )
 
-type paletteResult struct {
-	Kind   string `json:"kind"`
-	Label  string `json:"label"`
-	Path   string `json:"path,omitempty"`
-	ID     string `json:"id,omitempty"`
-	Venue  string `json:"venue,omitempty"`  // data venue the instrument is reached through
-	Market string `json:"market,omitempty"` // market label, "" outside every market
-}
+type paletteResult = base.PaletteItem
 
-type paletteResponse struct {
-	Data    []paletteResult `json:"data"`
-	Partial bool            `json:"partial"`
-}
+type paletteResponse = base.PaletteOut
 
-func (s *DevServer) getPalette(c *fiber.Ctx) error {
+func (s *DevServer) searchPalette(ctx context.Context, _ *DevServer, query string) (paletteResponse, error) {
 	out := paletteResponse{Data: make([]paletteResult, 0)}
-	raw := c.Query("q")
-	if len(raw) > utf8.UTFMax*paletteQueryRunes || utf8.RuneCountInString(raw) > paletteQueryRunes {
-		return fiber.NewError(fiber.StatusBadRequest, "search query is too long")
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	query := strings.ToLower(strings.TrimSpace(raw))
 	if query == "" {
-		return c.JSON(out)
+		return out, nil
 	}
-	s.findPaletteStrategies(c.UserContext(), query, &out)
-	s.findPaletteTasks(c.UserContext(), query, &out)
+	s.findPaletteStrategies(ctx, query, &out)
+	s.findPaletteTasks(ctx, query, &out)
 	s.findPaletteSymbols(query, &out)
-	return c.JSON(out)
+	return out, nil
 }
 
 func (s *DevServer) findPaletteStrategies(ctx context.Context, query string, out *paletteResponse) {

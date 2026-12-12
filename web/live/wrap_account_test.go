@@ -1,6 +1,7 @@
 package live
 
 import (
+	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,7 +49,7 @@ func TestWrapAccountDeniesWithoutGrants(t *testing.T) {
 
 func TestLiveListEndpointsRejectExcessiveLimit(t *testing.T) {
 	h := newAPIHandlers(testHandlerDeps(t))
-	app := fiber.New(fiber.Config{ErrorHandler: errHandler})
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	app.Use(func(c *fiber.Ctx) error {
 		c.Locals("accounts", map[string]string{"acc": "admin"})
 		return c.Next()

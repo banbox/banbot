@@ -201,7 +201,7 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 	if got.Error != nil {
 		t.Fatalf("get_setup_yaml: %+v", got)
 	}
-	data := got.Data.(map[string]any)
+	data := wireData(t, got)
 	digest, content := data["digest"].(string), data["data"].(string)
 	edited := strings.Replace(content, "binance", "okx", 1)
 	args := map[string]any{"file": "local", "content": edited, "digest": digest}

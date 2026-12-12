@@ -28,10 +28,29 @@ const (
 	Edit = Trade
 )
 
+// Exposure is a bit set of the entry points that may reach a tool.
+type Exposure uint8
+
+const (
+	// ExposeLocal reaches the tool from the local stdio and dev transports.
+	ExposeLocal Exposure = 1 << iota
+	// ExposeRemote reaches it from the authenticated HTTP transport.
+	ExposeRemote
+	// ExposeGateway lets the fleet gateway forward the tool as an account read.
+	ExposeGateway
+	// ExposeGatewayWrite lets the fleet gateway forward the tool as an approval request.
+	ExposeGatewayWrite
+
+	// ExposeDefault applies when an operation names no exposure.
+	ExposeDefault = ExposeLocal | ExposeRemote
+)
+
 type Tool struct {
 	Name, Description string
 	InputSchema       *jsonschema.Schema
 	Level             Level
+	Exposure          Exposure
+	Idempotent        bool
 }
 
 type Source struct {
@@ -107,7 +126,7 @@ func Register[Input any](r *Registry, name, description string, level Level, han
 		panic("duplicate MCP tool: " + name)
 	}
 	r.tools[name] = registeredTool{
-		Tool: Tool{Name: name, Description: description, InputSchema: schema, Level: level},
+		Tool: Tool{Name: name, Description: description, InputSchema: schema, Level: level, Exposure: ExposeDefault},
 		call: func(ctx context.Context, raw json.RawMessage, source *Source) (any, error) {
 			if len(raw) == 0 {
 				raw = json.RawMessage("{}")
@@ -126,6 +145,50 @@ func Register[Input any](r *Registry, name, description string, level Level, han
 			return handler(ctx, input, source)
 		},
 	}
+}
+
+// RegisterTool adds a tool whose arguments are decoded and validated by call
+// itself (see web/op). The tool keeps its schema, level and exposure metadata.
+func (r *Registry) RegisterTool(tool Tool, call func(context.Context, json.RawMessage, *Source) (any, error)) {
+	if _, exists := r.tools[tool.Name]; exists {
+		panic("duplicate MCP tool: " + tool.Name)
+	}
+	if tool.Exposure == 0 {
+		tool.Exposure = ExposeDefault
+	}
+	r.tools[tool.Name] = registeredTool{Tool: tool, call: call}
+}
+
+// Exposed lists the names of the tools reachable through exposure, sorted.
+func (r *Registry) Exposed(exposure Exposure) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(r.tools)) {
+		if r.tools[name].Exposure&exposure != 0 {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// IsExposed reports whether the named tool is reachable through exposure.
+func (r *Registry) IsExposed(name string, exposure Exposure) bool {
+	tool, ok := r.tools[name]
+	return ok && tool.Exposure&exposure != 0
+}
+
+// Expose adds exposure to already registered tools and returns the names that are not registered
+// (a tool a server leaves out by configuration), so the caller decides whether that is an error.
+func (r *Registry) Expose(exposure Exposure, names ...string) (missing []string) {
+	for _, name := range names {
+		tool, ok := r.tools[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		tool.Exposure |= exposure
+		r.tools[name] = tool
+	}
+	return missing
 }
 
 func (r *Registry) List(level Level) []Tool {
@@ -181,7 +244,7 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 		// ReadOnlyHint lets clients (and `bot mcp doctor`) tell read-level tools
 		// from tools that can change things without guessing from names.
 		server.AddTool(&protocol.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
-			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read}},
+			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read, IdempotentHint: tool.Idempotent}},
 			func(ctx context.Context, req *protocol.CallToolRequest) (*protocol.CallToolResult, error) {
 				result := r.Call(withProgress(ctx, req), level, tool.Name, req.Params.Arguments)
 				if stdio && result.Error == nil && result.Source.TaskID != nil {

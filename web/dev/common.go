@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/web/mcp"
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/orm/ormo"
@@ -892,4 +893,28 @@ func (s *DevServer) MergeConfig(inText string, skips ...string) (string, error) 
 		paths = append(paths, tmp.Name())
 	}
 	return config.MergeConfigPaths(paths, skips...)
+}
+
+// statusToolError maps the HTTP status a REST handler would have set to the
+// tool error code MCP callers see; the message is bounded to one line.
+func statusToolError(status int, msg string) *mcp.ToolError {
+	te := &mcp.ToolError{Stage: "request", Reason: boundedDiagnostic(msg)}
+	if te.Reason == "" {
+		te.Reason = fmt.Sprintf("request failed (%d)", status)
+	}
+	switch status {
+	case 400, 422:
+		te.Code, te.Stage = mcp.CodeInvalidArgument, "validation"
+	case 401, 403:
+		te.Code, te.Stage = mcp.CodeForbidden, "authorization"
+	case 404:
+		te.Code, te.Stage = mcp.CodeNotFound, "lookup"
+	case 409:
+		te.Code, te.Stage = mcp.CodeConflict, "conflict"
+	case 429:
+		te.Code, te.Stage, te.Retryable, te.RetryAfterMS = mcp.CodeRateLimited, "rate_limit", true, 1000
+	default:
+		te.Code = mcp.CodeUnavailable
+	}
+	return te
 }

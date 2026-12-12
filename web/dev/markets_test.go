@@ -121,7 +121,7 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 		started <- args
 		return nil
 	}
-	app := fiber.New(fiber.Config{ErrorHandler: errHandler})
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	app.Get("/symbols", s.getSymbolsHandler)
 	app.Post("/data_tools", s.handleDataTools)
 	app.Get("/need_one", func(c *fiber.Ctx) error {
@@ -179,7 +179,7 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 
 	// one venue is needed and no market is named: the typed several-markets error, as a client error
 	status, raw = call(http.MethodGet, "/need_one", "")
-	if status != 400 || !strings.Contains(string(raw), "NotSupport") || !strings.Contains(string(raw), "alpha_spot, beta_linear") {
+	if status != 400 || !strings.Contains(string(raw), `"invalid_argument"`) || !strings.Contains(string(raw), "alpha_spot, beta_linear") {
 		t.Fatalf("several-markets response = %d %s", status, raw)
 	}
 	if status, _ = call(http.MethodGet, "/need_one?market=alpha_spot", ""); status != fiber.StatusNoContent {

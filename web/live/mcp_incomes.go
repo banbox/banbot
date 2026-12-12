@@ -1,8 +1,7 @@
 package live
 
 import (
-	"net/url"
-	"strconv"
+	"context"
 
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -15,8 +14,8 @@ type liveMCPIncomeArgs struct {
 }
 
 func (h *apiHandlers) registerMCPIncomes(r *mcp.Registry) {
-	registerLiveREST(h, r, "get_incomes", "Read the exchange income history (realized profit, fees, funding and rebates) of the account, newest window first. Use it to reconcile profit or review commission rebates; it asks the exchange, so keep the limit small", h.getIncomes,
-		func(args liveMCPIncomeArgs) (url.Values, error) {
+	registerLiveRead(r, "get_incomes", "Read the exchange income history (realized profit, fees, funding and rebates) of the account, newest window first. Use it to reconcile profit or review commission rebates; it asks the exchange, so keep the limit small",
+		func(ctx context.Context, account string, args liveMCPIncomeArgs, _ *mcp.Source) (any, error) {
 			if !liveIncomeTyp.MatchString(args.Type) {
 				return nil, liveToolError("validation", "type", "expected an income type such as REALIZED_PNL")
 			}
@@ -30,11 +29,6 @@ func (h *apiHandlers) registerMCPIncomes(r *mcp.Registry) {
 			if limit == 0 {
 				limit = 30
 			}
-			query := url.Values{"intype": {args.Type}, "limit": {strconv.Itoa(limit)}}
-			liveSetQuery(query, "symbol", args.Symbol)
-			if args.StartMS > 0 {
-				query.Set("startTime", itoa64(args.StartMS))
-			}
-			return query, nil
+			return liveCore(h.incomesCore(ctx, account, incomesArgs{InType: args.Type, Symbol: args.Symbol, StartTime: args.StartMS, Limit: limit}))
 		})
 }

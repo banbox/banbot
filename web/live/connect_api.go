@@ -1,35 +1,34 @@
 package live
 
 import (
-	"encoding/json"
-	"path/filepath"
-	"strconv"
+	"context"
 	"strings"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 )
 
-func (h *apiHandlers) connectStore() (*pairing.Store, error) {
-	if h.deps.Config == nil || h.deps.Config.DataDir == "" {
-		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "token store is unavailable")
-	}
-	dir := h.deps.Config.DataDir
+// connectService opens (once) the token service of this robot's data directory.
+func (h *apiHandlers) connectService() *connect.Service {
 	h.lazyMu.Lock()
 	defer h.lazyMu.Unlock()
-	if h.connectStoreCache != nil {
-		return h.connectStoreCache, nil
+	if h.connectSvc == nil {
+		h.connectSvc = connect.New(func() string {
+			if h.deps.Config == nil {
+				return ""
+			}
+			return h.deps.Config.DataDir
+		})
 	}
-	store, err := pairing.OpenStore(filepath.Join(dir, "mcp", "tokens.json"), pairing.Policy{})
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
-	}
-	h.connectStoreCache = store
-	return store, nil
+	return h.connectSvc
 }
+
+func (h *apiHandlers) connectStore() (*pairing.Store, error) { return h.connectService().Store() }
 
 func (h *apiHandlers) apiUser(name string) *config.UserConfig {
 	for _, u := range h.apiUsers() {
@@ -124,158 +123,140 @@ func levelName(l mcp.Level) string {
 }
 
 func (h *apiHandlers) regConnectAPI(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig) {
-	// The pairing code is the credential here, so no login is required.
-	app.Post("/api/connect/exchange", h.postConnectExchange)
-	g := app.Group("/api/bot/connect", auth)
-	g.Post("/code", func(c *fiber.Ctx) error { return h.postConnectCode(c, cfg) })
-	g.Get("/tokens", h.getConnectTokens)
-	g.Post("/revoke", h.postConnectRevoke)
+	ops := h.connectOps(cfg)
+	// The pairing code is the credential of the exchange, so no login is required.
+	op.Fiber(app.Group("/api"), op.FiberOptions{Principal: h.requestPrincipal}, ops[0])
+	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.requestPrincipal}, ops[1:]...)
 }
 
-func (h *apiHandlers) postConnectExchange(c *fiber.Ctx) error {
-	store, err := h.connectStore()
-	if err != nil {
-		return err
-	}
-	var req pairing.ExchangeRequest
-	if json.Unmarshal(c.Body(), &req) != nil || len(c.Body()) > 4096 {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid request")
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	resp, err := store.Redeem(req, h.clientIP(c))
-	if err != nil {
-		if rl, ok := err.(*pairing.RateLimitError); ok {
-			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
-		}
-		return fiber.NewError(pairing.HTTPStatus(err), err.Error())
-	}
-	return c.JSON(resp)
-}
-
-func (h *apiHandlers) postConnectCode(c *fiber.Ctx, cfg config.LiveMCPConfig) error {
-	if _, ok := c.Locals(jwtVerifiedKey{}).(bool); !ok {
-		return fiber.ErrUnauthorized
-	}
+// requestPrincipal describes the caller of a dashboard request after authentication. Handlers that
+// need an account or role check them on the principal; it grants no account by itself.
+func (h *apiHandlers) requestPrincipal(c *fiber.Ctx) (op.Principal, error) {
 	user, _ := c.Locals("user").(string)
-	account := c.Get("X-Account")
+	level, _ := c.Locals("mcp_level").(string)
 	roles, _ := c.Locals("accounts").(map[string]string)
-	if account == "" || user == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "header `X-Account` missing")
+	verified, _ := c.Locals(jwtVerifiedKey{}).(bool)
+	return op.Principal{User: user, Actor: user, Account: c.Get("X-Account"), Roles: roles, Verified: verified,
+		Level: liveMCPLevel(level), IP: h.clientIP(c), Origin: c.Protocol() + "://" + c.Hostname()}, nil
+}
+
+// accountPrincipal is requestPrincipal for a request bound to an account this robot serves: the
+// account must be granted to the login and available on this robot, or the request fails.
+func (h *apiHandlers) accountPrincipal(c *fiber.Ctx) (op.Principal, error) {
+	var p op.Principal
+	err := h.withStatusAccount(c, func(account string) error {
+		p, _ = h.requestPrincipal(c)
+		p.Account = account
+		return nil
+	})
+	return p, err
+}
+
+type connectTokensOut struct {
+	Tokens  []pairing.View `json:"tokens"`
+	Clients []string       `json:"clients"`
+}
+
+type connectRevokeIn struct {
+	ID string `json:"id" validate:"required"`
+}
+
+type okOut struct {
+	OK bool `json:"ok"`
+}
+
+// connectOps are the pairing routes of the dashboard; the first, the code exchange, is public.
+func (h *apiHandlers) connectOps(cfg config.LiveMCPConfig) []op.Op {
+	return []op.Op{
+		op.Operation[*apiHandlers, pairing.ExchangeRequest, pairing.ExchangeResponse]{
+			Meta: op.Meta{Name: "exchange_connect_code", Summary: "Exchange a pairing code for an MCP API key", Method: "POST",
+				Path: "/connect/exchange", Level: op.Read, NoStore: true},
+			Handle: func(ctx context.Context, h *apiHandlers, req pairing.ExchangeRequest) (pairing.ExchangeResponse, error) {
+				p, _ := op.PrincipalFrom(ctx)
+				return h.connectService().Redeem(req, p.IP)
+			},
+		}.Bind(h),
+		op.Operation[*apiHandlers, pairing.CodeRequest, pairing.CodeResponse]{
+			Meta: op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
+				Path: "/connect/code", Level: op.Read, NoStore: true},
+			Handle: func(ctx context.Context, h *apiHandlers, req pairing.CodeRequest) (pairing.CodeResponse, error) {
+				return h.createConnectCode(ctx, cfg, req)
+			},
+		}.Bind(h),
+		op.Operation[*apiHandlers, struct{}, connectTokensOut]{
+			Meta: op.Meta{Name: "list_connect_tokens", Summary: "List the API keys created by the logged-in user", Path: "/connect/tokens",
+				Level: op.Read, NoStore: true, Idempotent: true},
+			Handle: func(ctx context.Context, h *apiHandlers, _ struct{}) (connectTokensOut, error) {
+				p, _ := op.PrincipalFrom(ctx)
+				tokens, err := h.connectService().Tokens(pairing.AudienceLive, p.User)
+				return connectTokensOut{Tokens: tokens, Clients: pairing.Clients}, err
+			},
+		}.Bind(h),
+		op.Operation[*apiHandlers, connectRevokeIn, okOut]{
+			Meta: op.Meta{Name: "revoke_connect_token", Summary: "Revoke an API key created by the logged-in user", Method: "POST",
+				Path: "/connect/revoke", Level: op.Read},
+			Handle: func(ctx context.Context, h *apiHandlers, in connectRevokeIn) (okOut, error) {
+				p, _ := op.PrincipalFrom(ctx)
+				if !p.Verified {
+					return okOut{}, &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authorization", Reason: "a fresh login is required"}
+				}
+				return okOut{OK: true}, h.connectService().Revoke(pairing.Creator{Name: p.User, Human: true}, pairing.AudienceLive, p.User, in.ID)
+			},
+		}.Bind(h),
 	}
-	if !strings.EqualFold(roles[account], "admin") {
-		return fiber.NewError(fiber.StatusForbidden, "admin account role required")
+}
+
+func (h *apiHandlers) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig, req pairing.CodeRequest) (pairing.CodeResponse, error) {
+	p, _ := op.PrincipalFrom(ctx)
+	if !p.Verified {
+		return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authorization", Reason: "a fresh login is required"}
 	}
-	var req pairing.CodeRequest
-	if json.Unmarshal(c.Body(), &req) != nil || len(c.Body()) > 8192 {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid request")
+	if p.Account == "" || p.User == "" {
+		return pairing.CodeResponse{}, connect.Invalid("X-Account", "header `X-Account` missing")
 	}
-	level, client, ttl, err := req.Resolve()
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, err.Error())
+	forbidden := func(reason string) error {
+		return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: reason}
+	}
+	if !strings.EqualFold(p.Roles[p.Account], "admin") {
+		return pairing.CodeResponse{}, forbidden("admin account role required")
 	}
 	// A person must re-enter the password; a stolen session cannot mint keys.
-	u := h.apiUser(user)
-	guard, guardCfg, ip := h.stratLimiter(), h.guardConfig(), h.clientIP(c)
-	key := "connect:" + user
-	if wait, _ := guard.allow(guardCfg, ip, key); wait > 0 {
-		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(wait))
-		return fiber.NewError(fiber.StatusTooManyRequests, "too many attempts")
+	u := h.apiUser(p.User)
+	guard, guardCfg := h.stratLimiter(), h.guardConfig()
+	key := "connect:" + p.User
+	if wait, _ := guard.allow(guardCfg, p.IP, key); wait > 0 {
+		return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Reason: "too many attempts",
+			Retryable: true, RetryAfterMS: int64(wait) * 1000}
 	}
 	if u == nil || !verifyAPIPassword(u, req.Password) {
-		guard.fail(guardCfg, ip, key)
-		return fiber.NewError(fiber.StatusUnauthorized, "password required")
+		guard.fail(guardCfg, p.IP, key)
+		return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authorization", Reason: "password required"}
 	}
-	guard.success(ip, key)
+	guard.success(p.IP, key)
 	if !cfg.Enable {
-		return fiber.NewError(fiber.StatusConflict, "MCP is not enabled on this robot (api_server.mcp.enable)")
+		return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Reason: "MCP is not enabled on this robot (api_server.mcp.enable)"}
 	}
-	creator := pairing.Creator{Name: user, Human: true,
-		MaxLevel: levelToPairing(min(liveMCPLevel(cfg.Level), liveMCPLevel(u.MCPLevel)))}
-	base := ""
+	base := p.Origin
 	if req.BaseURL != "" {
+		var err error
 		if base, err = pairing.ValidBaseURL(req.BaseURL); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+			return pairing.CodeResponse{}, connect.Invalid("base_url", err.Error())
 		}
-	} else {
-		base = c.Protocol() + "://" + c.Hostname()
 	}
 	scope := req.Scope
 	if len(scope) == 0 {
-		scope = []string{account}
+		scope = []string{p.Account}
 	}
 	for _, a := range scope {
-		if !strings.EqualFold(roles[a], "admin") {
-			return fiber.NewError(fiber.StatusForbidden, "scope contains an account you do not administer")
+		if !strings.EqualFold(p.Roles[a], "admin") {
+			return pairing.CodeResponse{}, forbidden("scope contains an account you do not administer")
 		}
-	}
-	store, err := h.connectStore()
-	if err != nil {
-		return err
-	}
-	name := pairing.EntryName(pairing.AudienceLive, account)
-	label := req.Label
-	if label == "" {
-		label = pairing.ClientTitle(client) + " " + account
 	}
 	mcpURL := base + mcp.HTTPPath
-	code, err := store.NewCode(creator,
-		pairing.Spec{Label: label, Level: level, Audience: pairing.AudienceLive, Scope: scope, TTL: ttl},
-		pairing.Connection{ServerName: name, URL: mcpURL, Account: account})
-	if err != nil {
-		return fiber.NewError(pairing.HTTPStatus(err), err.Error())
-	}
-	tokenTTL, _ := store.Policy().TTL(level, ttl)
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(pairing.CodeResponse{Code: code.Value, ExpiresAt: code.ExpiresAt, TokenTTLSeconds: int64(tokenTTL.Seconds()),
-		Level: level.String(), Role: pairing.AudienceLive, Client: client, ServerName: name, URL: mcpURL,
-		Prompt: pairing.BuildPrompt(pairing.PromptSpec{Lang: req.Lang, Role: pairing.AudienceLive, ServerName: name,
-			URL: mcpURL, Code: code.Value, Client: client, Level: level, ExpiresAt: code.ExpiresAt,
-			Account: account, ExchangeBase: base})})
-}
-
-func (h *apiHandlers) getConnectTokens(c *fiber.Ctx) error {
-	user, _ := c.Locals("user").(string)
-	store, err := h.connectStore()
-	if err != nil {
-		return err
-	}
-	views, err := store.List()
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "token store is unavailable")
-	}
-	out := views[:0:0]
-	for _, v := range views {
-		if v.Audience == pairing.AudienceLive && v.Owner == user {
-			out = append(out, v)
-		}
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"tokens": out, "clients": pairing.Clients})
-}
-
-func (h *apiHandlers) postConnectRevoke(c *fiber.Ctx) error {
-	if _, ok := c.Locals(jwtVerifiedKey{}).(bool); !ok {
-		return fiber.ErrUnauthorized
-	}
-	user, _ := c.Locals("user").(string)
-	var req struct {
-		ID string `json:"id"`
-	}
-	if json.Unmarshal(c.Body(), &req) != nil || req.ID == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "id is required")
-	}
-	store, err := h.connectStore()
-	if err != nil {
-		return err
-	}
-	views, _ := store.List()
-	for _, v := range views {
-		if v.ID == req.ID && v.Owner == user && v.Audience == pairing.AudienceLive {
-			if err := store.Revoke(pairing.Creator{Name: user, Human: true}, req.ID); err != nil {
-				return fiber.NewError(pairing.HTTPStatus(err), err.Error())
-			}
-			return c.JSON(fiber.Map{"ok": true})
-		}
-	}
-	return fiber.NewError(fiber.StatusNotFound, "token not found")
+	return h.connectService().Code(connect.Issue{
+		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: p.Account,
+		Creator:    pairing.Creator{Name: p.User, Human: true, MaxLevel: levelToPairing(min(liveMCPLevel(cfg.Level), liveMCPLevel(u.MCPLevel)))},
+		ServerName: pairing.EntryName(pairing.AudienceLive, p.Account), URL: mcpURL,
+		DefaultLabel: p.Account, ExchangeBase: base,
+	})
 }

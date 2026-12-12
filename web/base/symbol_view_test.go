@@ -2,6 +2,7 @@ package base
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/op"
 	"io"
 	"net/http/httptest"
 	"testing"
@@ -105,7 +106,7 @@ func TestSymbolsRouteListsEveryMarketByLabel(t *testing.T) {
 	deps := runtimeKlineDeps(t, 1)
 	deps.Symbols, deps.Exchange, deps.Markets = catalog, nil, markets
 	app := fiber.New()
-	RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps)
+	RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps, op.FiberOptions{})
 	list := func(path string, status int) []map[string]any {
 		t.Helper()
 		res, err := app.Test(httptest.NewRequest("GET", path, nil))
@@ -141,7 +142,7 @@ func TestSymbolsRouteListsEveryMarketByLabel(t *testing.T) {
 	if one := list("/api/kline/symbols?market=beta_linear", 200); len(one) != 1 || one[0]["sid"] != float64(2) {
 		t.Fatalf("beta symbols = %v", one)
 	}
-	list("/api/kline/symbols?market=linear", 500)
+	list("/api/kline/symbols?market=linear", 400)
 }
 
 // The data venue of a K-line request is the venue of the instrument's own market.

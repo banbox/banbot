@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,8 +77,8 @@ func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 
 func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 	app := fiber.New()
-	app.Get("/catalog", getStrategyCatalog)
-	status, result, err := editorRequest(app, http.MethodGet, "/catalog", nil)
+	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).dataOps()[:1]...)
+	status, result, err := editorRequest(app, http.MethodGet, "/strategy_catalog", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
 	}

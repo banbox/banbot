@@ -94,8 +94,7 @@ func (s *DevServer) registerMCPData(r *mcp.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			rows := result["data"].([]*seriesRangeRow)
-			if len(rows) > 0 && int64(args.Offset)+int64(len(rows)) < result["total"].(int64) {
+			if rows := result.Data; len(rows) > 0 && int64(args.Offset)+int64(len(rows)) < result.Total {
 				source.NextCursor = args.Offset + len(rows)
 			}
 			return result, nil

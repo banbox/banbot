@@ -46,7 +46,7 @@ func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
 			if err != nil {
 				return "", err
 			}
-			result, err := mcpReadInspectResult(identity.account)
+			result, err := mcpReadInspectResult(identity.Account)
 			if err != nil {
 				return "", err
 			}
@@ -59,7 +59,7 @@ func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			if identity.user == "" {
+			if identity.User == "" {
 				return nil, liveToolError("authorization", "user", "an authenticated user is required")
 			}
 			items := make([]mcpOperationStatus, 0)
@@ -67,7 +67,7 @@ func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
 			if a == nil {
 				return items, nil
 			}
-			records, _, err := a.store.list(a.policy.Node, identity.account, identity.user, time.Now().UnixMilli())
+			records, _, err := a.store.list(a.policy.Node, identity.Account, identity.User, time.Now().UnixMilli())
 			if err != nil {
 				return nil, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "approval journal unavailable"}
 			}

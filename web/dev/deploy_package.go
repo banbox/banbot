@@ -564,11 +564,19 @@ func (s *DevServer) cancelDeployPackage(c *fiber.Ctx) error {
 
 func (s *DevServer) getDeployPackageStatus(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	status, _, ok := s.packages.get(c.Query("id"))
-	if !ok {
-		return fiber.ErrNotFound
+	status, err := s.getDeployPackageStatusCore(c.Query("id"))
+	if err != nil {
+		return err
 	}
 	return c.JSON(fiber.Map{"data": status})
+}
+
+func (s *DevServer) getDeployPackageStatusCore(id string) (packageStatus, error) {
+	status, _, ok := s.packages.get(id)
+	if !ok {
+		return packageStatus{}, fiber.ErrNotFound
+	}
+	return status, nil
 }
 
 func (s *DevServer) getDeployPackageFile(c *fiber.Ctx) error {

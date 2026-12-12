@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"github.com/gorilla/websocket"
 	"go.uber.org/zap"
@@ -379,7 +380,7 @@ func (l *gatewayLink) deadline(f gateway.Frame, now time.Time, limit time.Durati
 }
 
 func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.Time) gateway.Frame {
-	if !gateway.IsAccountRead(f.Name) {
+	if !l.registry.IsExposed(f.Name, mcp.ExposeGateway) {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "tool is unavailable")
 	}
 	if f.AuthorizeOnly {
@@ -391,8 +392,8 @@ func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	identity := liveMCPIdentity{account: l.account, actor: f.Subject, user: f.Subject}
-	ctx = context.WithValue(ctx, liveMCPIdentityKey{}, identity)
+	identity := op.Principal{Account: l.account, Actor: f.Subject, User: f.Subject, Level: mcp.Read}
+	ctx = context.WithValue(ctx, op.PrincipalKey{}, identity)
 	var result mcp.Result
 	if ctx.Err() == nil {
 		result = l.registry.Call(ctx, mcp.Read, f.Name, f.Arguments)
@@ -425,7 +426,7 @@ func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.
 
 func (l *gatewayLink) handleWrite(ctx context.Context, f gateway.Frame, now time.Time) gateway.Frame {
 	allowed := slices.Contains(l.writes, f.Name) || len(l.writes) > 0 && (f.Name == "get_operation" || f.Name == "list_operations")
-	if !allowed || !gateway.IsWriteAction(f.Name) {
+	if !allowed || !l.registry.IsExposed(f.Name, mcp.ExposeGatewayWrite) {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "action is not accepted from the gateway")
 	}
 	var probe map[string]json.RawMessage
@@ -444,7 +445,7 @@ func (l *gatewayLink) handleWrite(ctx context.Context, f gateway.Frame, now time
 	// The applicant is a local principal derived from the gateway subject; local users and
 	// approvals.rules decide whether it may file the request. Nothing here approves it.
 	user := "gateway:" + f.Subject
-	ctx = context.WithValue(ctx, liveMCPIdentityKey{}, liveMCPIdentity{account: l.account, actor: user + "/" + l.cfg.NodeID, user: user})
+	ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: l.account, Actor: user + "/" + l.cfg.NodeID, User: user, Level: mcp.Trade})
 	result := l.registry.Call(ctx, mcp.Trade, f.Name, f.Arguments)
 	return l.reply(f.ID, http.StatusOK, result)
 }

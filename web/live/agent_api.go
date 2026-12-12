@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/web/agent"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -39,7 +40,7 @@ func (h *apiHandlers) regAgentAPI(api fiber.Router) {
 				})
 				access.Registry = registry
 				access.Level = min(liveMCPLevel(cfg.APIServer.MCP.Level), liveMCPLevel(userLevel))
-				access.Context = context.WithValue(parent, liveMCPIdentityKey{}, liveMCPIdentity{account: access.Account, actor: user + "/browser-agent", user: user})
+				access.Context = context.WithValue(parent, op.PrincipalKey{}, op.Principal{Account: access.Account, Actor: user + "/browser-agent", User: user, Level: mcp.Trade})
 				return handler(c, access)
 			})
 		}

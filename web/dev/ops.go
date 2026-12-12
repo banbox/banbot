@@ -1,0 +1,30 @@
+package dev
+
+import (
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
+)
+
+// readOps are the read operations mounted under /api/dev.
+func (s *DevServer) readOps() []op.Op {
+	return append(s.symbolOps(), s.dataOps()...)
+}
+
+// apiMounts lists every operation route of the dev server with its prefix; the OpenAPI document and the
+// generated TypeScript types are built from it.
+func (s *DevServer) apiMounts() []op.Mount {
+	mounts := []op.Mount{{Prefix: "/api/dev", Ops: append(s.readOps(), s.connectOps()...)}}
+	if s.Data != nil {
+		mounts = append(mounts, op.Mount{Prefix: "/api/kline", Ops: base.KlineOps(s.Data)})
+	}
+	return mounts
+}
+
+// openAPIDoc is the OpenAPI 3.1 document of the dev operation routes, built once per server.
+func (s *DevServer) openAPIDoc() []byte {
+	info := op.DocInfo{Title: "BanBot Developer API", Version: "2.0.0"}
+	if s.webBasic {
+		info.Schemes = map[string]map[string]string{"basicAuth": op.BasicAuth()}
+	}
+	return op.Marshal(op.OpenAPI(info, s.apiMounts()...))
+}

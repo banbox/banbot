@@ -115,6 +115,17 @@ test('address normalization rejects non http addresses and blanks', () => {
 	}
 });
 
+test('login errors read the shared JSON error envelope', () => {
+	const envelope = (code, message) => ({ error: { code, message } });
+	assert.deepEqual(
+		classifyLoginError(403, envelope('forbidden', 'captcha_required: complete the verification')),
+		{ kind: 'captcha_required' }
+	);
+	assert.deepEqual(classifyLoginError(401, envelope('unauthorized', 'invalid username or password')), {
+		kind: 'invalid_credentials'
+	});
+});
+
 test('login errors map status and plain text bodies to a kind', () => {
 	assert.deepEqual(classifyLoginError(403, 'captcha_required: complete the verification'), {
 		kind: 'captcha_required'

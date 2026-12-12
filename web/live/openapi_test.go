@@ -2,17 +2,18 @@ package live
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -63,7 +64,6 @@ func TestBotOpenAPI(t *testing.T) {
 	resp := request(discovery, valid, "acc", http.StatusOK)
 	var doc struct {
 		OpenAPI string
-		Info    struct{ Version string }
 		Paths   map[string]map[string]struct {
 			OperationID string
 			Parameters  []struct {
@@ -71,15 +71,7 @@ func TestBotOpenAPI(t *testing.T) {
 				Required bool
 				Schema   map[string]any
 			}
-			Responses map[string]struct {
-				Content map[string]struct {
-					Schema struct {
-						Type       string
-						Required   []string
-						Properties map[string]map[string]any
-					}
-				}
-			}
+			Responses map[string]json.RawMessage
 		}
 		Components struct{ SecuritySchemes map[string]map[string]string }
 		Security   []map[string][]string
@@ -87,7 +79,7 @@ func TestBotOpenAPI(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Header.Get("Content-Type") != fiber.MIMEApplicationJSON || doc.OpenAPI != "3.0.3" || doc.Info.Version != "1.0.0" {
+	if resp.Header.Get("Content-Type") != fiber.MIMEApplicationJSON || doc.OpenAPI != "3.1.0" {
 		t.Fatal("unexpected live discovery format or version")
 	}
 	scheme := doc.Components.SecuritySchemes["botJWT"]
@@ -95,57 +87,63 @@ func TestBotOpenAPI(t *testing.T) {
 		scheme["type"] != "apiKey" || scheme["in"] != "header" || scheme["name"] != "X-Authorization" {
 		t.Fatal("live document must use the custom JWT header")
 	}
-	if got := slices.Sorted(maps.Keys(doc.Paths)); !slices.Equal(got, []string{summary, version}) {
-		t.Fatalf("unexpected live allowlist %v", got)
+	// Every operation route of the robot is documented under its mounted path.
+	for _, mount := range h.apiMounts(config.LiveMCPConfig{}) {
+		for _, o := range mount.Ops {
+			meta := o.Meta()
+			entry, ok := doc.Paths[mount.Prefix+meta.Path][strings.ToLower(meta.Method)]
+			if !ok || entry.OperationID != meta.Name {
+				t.Errorf("%s %s%s is not documented", meta.Method, mount.Prefix, meta.Path)
+			}
+		}
+	}
+	for _, path := range []string{summary, version, "/api/bot/palette", "/api/bot/kline/series", "/api/kline/hist", "/api/connect/exchange"} {
+		if _, ok := doc.Paths[path]; !ok {
+			t.Errorf("%s missing from the live document", path)
+		}
 	}
 	for _, path := range []string{summary, version} {
-		methods := doc.Paths[path]
-		op, found := methods["get"]
-		if !found || len(methods) != 1 || op.OperationID == "" {
-			t.Fatalf("%s must document one GET operation", path)
-		}
-		account := ""
-		wantStatuses := []string{"200", "401"}
+		entry := doc.Paths[path]["get"]
+		var wantHeader []string
 		if path == summary {
-			account = "acc"
-			wantStatuses = []string{"200", "400", "401", "403"}
-			if len(op.Parameters) != 1 || op.Parameters[0].Name != "X-Account" ||
-				op.Parameters[0].In != "header" || !op.Parameters[0].Required || op.Parameters[0].Schema["type"] != "string" {
-				t.Fatalf("unexpected risk summary parameters %+v", op.Parameters)
-			}
-		} else if len(op.Parameters) != 0 {
-			t.Fatal("version requires no account header")
+			wantHeader = []string{"X-Account"}
 		}
-		if got := slices.Sorted(maps.Keys(op.Responses)); !slices.Equal(got, wantStatuses) {
-			t.Fatalf("%s documents statuses %v, want %v", path, got, wantStatuses)
-		}
-		var wire map[string]any
-		if err := json.NewDecoder(request(path, valid, account, http.StatusOK).Body).Decode(&wire); err != nil {
-			t.Fatal(err)
-		}
-		schema := op.Responses["200"].Content["application/json"].Schema
-		fields := slices.Sorted(maps.Keys(wire))
-		slices.Sort(schema.Required)
-		if schema.Type != "object" || !slices.Equal(schema.Required, fields) ||
-			!slices.Equal(slices.Sorted(maps.Keys(schema.Properties)), fields) {
-			t.Fatalf("%s schema disagrees with response fields %v", path, fields)
-		}
-		if path == version {
-			if wire["version"] != core.Version || schema.Properties["version"]["type"] != "string" {
-				t.Fatal("unexpected software version contract")
-			}
-			continue
-		}
-		for name, typ := range map[string]string{
-			"gross_exposure": "string", "positions": "array", "margin_used": "number",
-			"daily_drawdown": "number", "account_drawdown": "number", "entry_enabled": "boolean",
-		} {
-			if schema.Properties[name]["type"] != typ || schema.Properties[name]["nullable"] != true {
-				t.Errorf("risk field %s must be nullable %s", name, typ)
+		var gotHeader []string
+		for _, param := range entry.Parameters {
+			if param.In == "header" && param.Required {
+				gotHeader = append(gotHeader, param.Name)
 			}
 		}
-		if _, ok := wire["entry_until_ms"].(float64); !ok || schema.Properties["entry_until_ms"]["type"] != "integer" {
-			t.Fatal("risk entry deadline must be an integer")
+		if !slices.Equal(gotHeader, wantHeader) {
+			t.Fatalf("%s required headers %v, want %v", path, gotHeader, wantHeader)
 		}
+		for _, status := range []string{"200", "400", "401", "403"} {
+			if _, ok := entry.Responses[status]; !ok {
+				t.Errorf("%s does not document status %s", path, status)
+			}
+		}
+	}
+	// A real response obeys the generated output schema.
+	for _, o := range h.botInfoOps() {
+		check(t, o, request(version, valid, "", http.StatusOK))
+	}
+	check(t, h.riskSummaryOp(), request(summary, valid, "acc", http.StatusOK))
+}
+
+func check(t *testing.T, o op.Op, resp *http.Response) {
+	t.Helper()
+	var wire any
+	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := o.OutSchema().Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resolved.Validate(wire); err != nil {
+		t.Fatalf("%s response disagrees with its schema: %v", o.Meta().Name, err)
+	}
+	if o.Meta().Name == "get_bot_version" && wire.(map[string]any)["version"] != core.Version {
+		t.Fatal("unexpected software version contract")
 	}
 }

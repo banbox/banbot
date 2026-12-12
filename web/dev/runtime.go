@@ -18,7 +18,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -42,7 +42,7 @@ type DevServer struct {
 	lazy struct {
 		mu      sync.Mutex
 		script  *scriptmcp.Env
-		connect *pairing.Store
+		connect *connect.Service
 	}
 
 	maintenance       DataToolsRunner

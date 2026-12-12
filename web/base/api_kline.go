@@ -2,76 +2,31 @@ package base
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
 
-func RegApiSeriesWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps) {
-	h := klineHandlers{deps: &deps}
-	api.Get("/data_sources", h.getDataSources)
-	api.Get("/series", h.getSeries)
+// RegApiSeriesWithRuntimeDeps binds the series reads (data sources and series pages) to one runtime.
+func RegApiSeriesWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
+	op.Fiber(api, opts, KlineSeriesOps(&deps)...)
 }
 
 // RegApiKlineWithRuntimeDeps binds the read-only K-line routes to one runtime.
 // Indicator routes are pure and share the existing implementation.
-func RegApiKlineWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps) {
+func RegApiKlineWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
 	h := klineHandlers{deps: &deps}
-	api.Get("/symbols", h.getSymbols)
-	api.Get("/data_sources", h.getDataSources)
-	api.Get("/series", h.getSeries)
-	api.Get("/hist", h.getHist)
+	op.Fiber(api, opts, KlineOps(&deps)...)
 	api.Get("/order_excursion", h.getOrderExcursion)
-	api.Get("/all_inds", getTaInds)
-	api.Post("/calc_ind", postCalcInd)
 }
 
 type klineHandlers struct{ deps *data.RuntimeDeps }
-
-func (h klineHandlers) getDataSources(c *fiber.Ctx) error {
-	if h.deps.Catalog == nil {
-		return fmt.Errorf("runtime data-source catalog is required")
-	}
-	return c.JSON(fiber.Map{"data": h.deps.Catalog.ListDataSourceStatus()})
-}
-
-func (h klineHandlers) getSymbols(c *fiber.Ctx) error {
-	if h.deps.Symbols == nil || h.deps.Core == nil {
-		return fmt.Errorf("runtime symbols and core are required")
-	}
-	exsList, err := listInstruments(h.deps.Symbols, c.Query("market"))
-	if err != nil {
-		return err
-	}
-	res := make([]map[string]interface{}, 0, len(exsList))
-	for _, exs := range exsList {
-		res = append(res, map[string]interface{}{"sid": exs.ID, "symbol": exs.Symbol, "short_name": exs.ToShort(),
-			"scope": exs.Scope, "asset": exs.Asset, "kind": exs.Kind,
-			"market": MarketLabel(h.deps.Symbols, exs), "venue": h.deps.Symbols.VenueOf(exs)})
-	}
-	return c.JSON(fiber.Map{"data": res})
-}
-
-func (h klineHandlers) getSeries(c *fiber.Ctx) error {
-	if err := h.validate(); err != nil {
-		return err
-	}
-	args := new(SeriesArgs)
-	if err := VerifyArg(c, args, ArgQuery); err != nil {
-		return err
-	}
-	result, err := h.querySeries(h.context(), *args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
 
 func resolveSeriesQueryInfoWithCatalog(catalog *data.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
 	source = strings.TrimSpace(source)
@@ -144,84 +99,6 @@ func klineQueryFields(fields []string) []orm.SeriesField {
 	return items
 }
 
-func (h klineHandlers) getHist(c *fiber.Ctx) error {
-	if err := h.validate(); err != nil {
-		return err
-	}
-	type HistArgs struct {
-		InstrumentRef
-		TimeFrame string `query:"timeframe" validate:"required"`
-		FromMS    int64  `query:"from" validate:"required"`
-		ToMS      int64  `query:"to" validate:"required"`
-	}
-	var data = new(HistArgs)
-	if err := VerifyArg(c, data, ArgQuery); err != nil {
-		return err
-	}
-	if data.ToMS <= data.FromMS {
-		return errors.New("`from` must less than `to`")
-	}
-	exs, err2 := ResolveInstrument(h.deps.Symbols, data.InstrumentRef)
-	if err2 != nil {
-		return err2
-	}
-	exchange, err2 := h.exchange(exs)
-	if err2 != nil {
-		return err2
-	}
-	startMS, stopMS, tf := data.FromMS, data.ToMS, data.TimeFrame
-	var adjs []*orm.AdjInfo
-	var rows []*orm.DataSeries
-	query, release, err := h.queries(exs)
-	if err != nil {
-		return err
-	}
-	defer release()
-	adjs, rows, err2 = query.AutoFetchSeries(exchange, exs, tf, startMS, stopMS, 0, true, nil)
-	if err2 != nil {
-		return err2
-	}
-	dataRows, err2 := ArrSeriesRows(rows)
-	if err2 != nil {
-		return err2
-	}
-	return c.JSON(fiber.Map{
-		"adjs": adjs,
-		"data": dataRows,
-	})
-}
-
-/*
-getTaInds 获取云端指标列表
-*/
-func getTaInds(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{
-		"data": IndsCache,
-	})
-}
-
-/*
-postCalcInd 计算云端指标
-*/
-func postCalcInd(c *fiber.Ctx) error {
-	type CalcArgs struct {
-		Name   string      `json:"name" validate:"required"`
-		Kline  [][]float64 `json:"kline" validate:"required"`
-		Params []float64   `json:"params" validate:"required"`
-	}
-	var data = new(CalcArgs)
-	if err := VerifyArg(c, data, ArgBody); err != nil {
-		return err
-	}
-	res, err := CalcInd(data.Name, data.Kline, data.Params)
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{
-		"code": 200,
-		"data": res,
-	})
-}
 func (h klineHandlers) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
 	return h.queriesWithContext(h.context(), ins)
 }

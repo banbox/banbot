@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand"
@@ -27,8 +28,8 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -50,10 +51,10 @@ type apiHandlers struct {
 
 	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
 	proposals *scriptProposals
-	lazyMu    sync.Mutex // guards scriptEnvCache and connectStoreCache
-	// scriptEnvCache and connectStoreCache are built on first use.
-	scriptEnvCache    *scriptmcp.Env
-	connectStoreCache *pairing.Store
+	lazyMu    sync.Mutex // guards scriptEnvCache and connectSvc
+	// scriptEnvCache and connectSvc are built on first use.
+	scriptEnvCache *scriptmcp.Env
+	connectSvc     *connect.Service
 }
 
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
@@ -66,8 +67,7 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 }
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {
-	h.regApiSeries(api)
-	api.Get("/version", h.getVersion)
+	h.mountBotOps(api)
 	api.Get("/balance", h.getBalance)
 	api.Get("/account_snapshot", h.getAccountSnapshot)
 	api.Post("/refresh_wallet", h.requireLegacyWriteRole("operate"), h.postRefreshWallet)
@@ -85,7 +85,6 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	api.Post("/delay_entry", h.requireLegacyWriteRole("trade"), h.postDelayEntry)
 	api.Get("/config", h.getConfig)
 	api.Get("/stg_jobs", h.getStratJobs)
-	api.Get("/palette", h.getPalette)
 	api.Get("/performance", h.getPerformance)
 	api.Get("/equity_curve", h.getEquityCurve)
 	api.Post("/start_down_trade", h.requireLegacyWriteRole("operate"), h.postStartDownTrade)
@@ -322,12 +321,6 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 	return cb(account)
 }
 
-func (h *apiHandlers) getVersion(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{
-		"version": core.Version,
-	})
-}
-
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *apiHandlers) executionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
@@ -429,240 +422,261 @@ func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface
 
 func (h *apiHandlers) postRefreshWallet(c *fiber.Ctx) error {
 	return wrapAccount(c, func(account string) error {
-		if _, _, backed, _ := h.executionAccount(account); backed {
-			data, err := h.readBalance(c.UserContext(), account)
-			if err != nil {
-				return err
-			}
-			return c.JSON(data)
-		}
-		if h.unboundAccount(account) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		wallet := h.wallet(account)
-		if wallet == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
-		}
-		if err := h.syncWallet(wallet, true); err != nil {
+		data, err := h.refreshWalletCore(c.UserContext(), account)
+		if err != nil {
 			return err
 		}
-		return c.JSON(h.walletBalance(wallet))
+		return c.JSON(data)
 	})
+}
+
+// refreshWalletCore re-reads the balances of an account from the exchange.
+func (h *apiHandlers) refreshWalletCore(ctx context.Context, account string) (map[string]any, error) {
+	if _, _, backed, _ := h.executionAccount(account); backed {
+		return h.readBalance(ctx, account)
+	}
+	if h.unboundAccount(account) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	wallet := h.wallet(account)
+	if wallet == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
+	}
+	if err := h.syncWallet(wallet, true); err != nil {
+		return nil, err
+	}
+	return h.walletBalance(wallet), nil
 }
 
 func (h *apiHandlers) getTodayNum(c *fiber.Ctx) error {
 	return wrapAccount(c, func(acc string) error {
-		openOds, lock := h.openOrders(acc)
-		if lock == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		lock.Lock()
-		dayOpenNum := len(openOds)
-		openList := make([]*ormo.InOutOrder, 0, len(openOds))
-		for _, od := range openOds {
-			openList = append(openList, od)
-		}
-		lock.Unlock()
-		nowMS := h.nowMS()
-		conv := h.deps.BaseConv(acc, openList)
-		dayOpenPft, fxMissing := dayPnL(openList, conv, func(*ormo.InOutOrder) int64 { return nowMS })
-
-		// Orders finished on the current trading day of their instrument (not the UTC day)
-		taskId := h.taskID(acc)
-		dayDoneNum := 0
-		dayDonePft := float64(0)
-		if taskId > 0 {
-			sess, conn, err := h.orderConn(false)
-			if err != nil {
-				return err
-			}
-			defer conn.Close()
-			orders, err := sess.GetOrders(ormo.GetOrdersArgs{
-				TaskID:      taskId,
-				Status:      2, // 已完成状态
-				CloseAfter:  nowMS - tradingDayLookbackMS,
-				CloseBefore: nowMS,
-			})
-			if err != nil {
-				return err
-			}
-			var today []*ormo.InOutOrder
-			for _, od := range orders {
-				if onCurrentTradingDay(h.orderCalendar(od), od.RealExitMS(), nowMS) {
-					today = append(today, od)
-				}
-			}
-			var doneMissing []string
-			dayDonePft, doneMissing = dayPnL(today, h.deps.BaseConv(acc, today), func(od *ormo.InOutOrder) int64 { return od.RealExitMS() })
-			fxMissing = addMissingCurrencies(fxMissing, doneMissing...)
-			dayDoneNum = len(today)
-		}
-		res := fiber.Map{
-			"running":    taskId > 0,
-			"dayDoneNum": dayDoneNum,
-			"dayDonePft": dayDonePft,
-			"dayOpenNum": dayOpenNum,
-			"dayOpenPft": dayOpenPft,
-		}
-		if len(fxMissing) > 0 {
-			// profits are in the base currency; these currencies have no rate and are not in the sums
-			res["fxUnavailable"] = fxMissing
+		res, err := h.todayStatsCore(c.UserContext(), acc)
+		if err != nil {
+			return err
 		}
 		return c.JSON(res)
 	})
 }
 
-func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
-	return wrapAccount(c, func(acc string) error {
+func (h *apiHandlers) todayStatsCore(ctx context.Context, acc string) (map[string]any, error) {
+	openOds, lock := h.openOrders(acc)
+	if lock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+	}
+	lock.Lock()
+	dayOpenNum := len(openOds)
+	openList := make([]*ormo.InOutOrder, 0, len(openOds))
+	for _, od := range openOds {
+		openList = append(openList, od)
+	}
+	lock.Unlock()
+	nowMS := h.nowMS()
+	conv := h.deps.BaseConv(acc, openList)
+	dayOpenPft, fxMissing := dayPnL(openList, conv, func(*ormo.InOutOrder) int64 { return nowMS })
+
+	// Orders finished on the current trading day of their instrument (not the UTC day)
+	taskId := h.taskID(acc)
+	dayDoneNum := 0
+	dayDonePft := float64(0)
+	if taskId > 0 {
 		sess, conn, err := h.orderConn(false)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer conn.Close()
-		taskId := h.taskID(acc)
 		orders, err := sess.GetOrders(ormo.GetOrdersArgs{
-			TaskID: taskId,
+			TaskID:      taskId,
+			Status:      2, // 已完成状态
+			CloseAfter:  nowMS - tradingDayLookbackMS,
+			CloseBefore: nowMS,
 		})
+		if err != nil {
+			return nil, err
+		}
+		var today []*ormo.InOutOrder
+		for _, od := range orders {
+			if onCurrentTradingDay(h.orderCalendar(od), od.RealExitMS(), nowMS) {
+				today = append(today, od)
+			}
+		}
+		var doneMissing []string
+		dayDonePft, doneMissing = dayPnL(today, h.deps.BaseConv(acc, today), func(od *ormo.InOutOrder) int64 { return od.RealExitMS() })
+		fxMissing = addMissingCurrencies(fxMissing, doneMissing...)
+		dayDoneNum = len(today)
+	}
+	res := fiber.Map{
+		"running":    taskId > 0,
+		"dayDoneNum": dayDoneNum,
+		"dayDonePft": dayDonePft,
+		"dayOpenNum": dayOpenNum,
+		"dayOpenPft": dayOpenPft,
+	}
+	if len(fxMissing) > 0 {
+		// profits are in the base currency; these currencies have no rate and are not in the sums
+		res["fxUnavailable"] = fxMissing
+	}
+	return res, nil
+}
+
+func (h *apiHandlers) getStatistics(c *fiber.Ctx) error {
+	return wrapAccount(c, func(acc string) error {
+		res, err := h.statisticsCore(c.UserContext(), acc)
 		if err != nil {
 			return err
 		}
-		_, _, backed, _ := h.executionAccount(acc)
-		var wallets *biz.BanWallets
-		if !backed {
-			if h.unboundAccount(acc) {
-				return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-			}
-			if wallets = h.wallet(acc); wallets == nil {
-				return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
-			}
-		}
-		var totalDuration int64 // All order holding seconds 所有订单持仓秒数
-		var profitSum, profitRateSum, totalCost float64
-		var doneProfitSum, doneProfitRateSum, doneTotalCost float64
-		var curMS = h.nowMS()
-		var odNum, winNum, lossNum, doneNum int
-		var winValue, lossValue float64
-		var bestPair string
-		var bestRate float64
-		// profits are base currency amounts; a day is the trading day of the order's instrument
-		conv := h.deps.BaseConv(acc, orders)
-		var fxMissing []string
-		dayPft := make(map[int32]float64) // trading date (YYYYMMDD) -> profit, 每日利润
-		for _, od := range orders {
-			if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
-				continue
-			}
-			odNum += 1
-			durat := od.RealExitMS() - od.RealEnterMS()
-			if durat < 0 {
-				durat = curMS - od.RealEnterMS()
-			}
-			totalDuration += durat / 1000
-			rateAt := od.RealExitMS()
-			if rateAt <= 0 {
-				rateAt = curMS
-			}
-			pft, pftOK := conv.Convert(od.Profit, od.Currency(), rateAt)
-			if !pftOK {
-				fxMissing = append(fxMissing, od.Currency())
-				continue
-			}
-			profitSum += pft
-			profitRateSum += od.ProfitRate
-			totalCost += od.EnterCost()
-			if od.Status == ormo.InOutStatusFullExit {
-				doneNum += 1
-				if od.ProfitRate > bestRate {
-					bestRate = od.ProfitRate
-					bestPair = od.Symbol
-				}
-				if pft > 0 {
-					winNum += 1
-					winValue += pft
-				} else {
-					lossNum += 1
-					lossValue -= pft
-				}
-				doneProfitSum += pft
-				doneProfitRateSum += od.ProfitRate
-				doneTotalCost += od.EnterCost()
-				dayPft[ormo.TradingDate(h.orderCalendar(od), od.RealEnterMS(), false)] += pft
-			}
-		}
-		dayKeys := utils.KeysOfMap(dayPft)
-		slices.Sort(dayKeys)
-		dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
-		for _, key := range dayKeys {
-			dayProfits = append(dayProfits, dayPft[key])
-		}
-		doneProfitMean := doneProfitSum / float64(max(1, doneNum))
-		profitMean := profitSum / float64(max(1, odNum))
-		profitFactor := winValue / max(1e-6, math.Abs(lossValue))
-		winRate := float64(winNum) / float64(max(1, doneNum))
-
-		firstEntMs, lastEntMs := int64(0), int64(0)
-		if odNum > 0 {
-			firstEntMs = orders[0].RealEnterMS()
-			lastEntMs = orders[len(orders)-1].RealEnterMS()
-		}
-
-		expProfit, expRatio := utils.CalcExpectancy(dayProfits)
-		var totalLegal float64
-		if _, metrics, _, _ := h.executionAccount(acc); backed {
-			totalLegal = metrics.Equity
-		} else {
-			if err := h.syncWallet(wallets, false); err != nil {
-				log.Warn("refresh stale wallet fail", zap.String("acc", acc), zap.Error(err))
-			}
-			totalLegal = wallets.TotalLegal(nil, true)
-		}
-		initBalance := totalLegal - profitSum
-		ddPct, ddVal, _, _, _, _ := utils.CalcMaxDrawDown(dayProfits, initBalance)
-
-		jobs := h.jobs(acc)
-		pairs := make(map[string]bool)
-		tfMap := make(map[string]bool)
-		for key := range jobs {
-			arr := strings.Split(key, "_")
-			if len(arr) < 2 {
-				continue
-			}
-			pairs[arr[0]] = true
-			tfMap[arr[1]] = true
-		}
-		fxUnavailable := addMissingCurrencies(nil, fxMissing...)
-		return c.JSON(fiber.Map{
-			"fxUnavailable":     fxUnavailable,
-			"doneProfitMean":    doneProfitMean,
-			"doneProfitPctMean": doneProfitRateSum / float64(max(1, doneNum)) * 100,
-			"doneProfitSum":     doneProfitSum,
-			"doneProfitPctSum":  doneProfitSum / max(1e-6, doneTotalCost) * 100,
-			"allProfitMean":     profitMean,
-			"allProfitPctMean":  profitRateSum / float64(max(1, odNum)) * 100,
-			"allProfitSum":      profitSum,
-			"allProfitPctSum":   profitSum / max(1e-6, totalCost) * 100,
-			"orderNum":          odNum,
-			"doneOrderNum":      doneNum,
-			"firstOdTs":         firstEntMs / 1000,
-			"lastOdTs":          lastEntMs / 1000,
-			"avgDuration":       totalDuration / int64(max(1, odNum)),
-			"bestPair":          bestPair,
-			"bestProfitPct":     bestRate,
-			"winNum":            winNum,
-			"lossNum":           lossNum,
-			"profitFactor":      profitFactor,
-			"winRate":           winRate,
-			"expectancy":        expProfit,
-			"expectancyRatio":   expRatio,
-			"maxDrawdownPct":    ddPct * 100,
-			"maxDrawdownVal":    ddVal,
-			"totalCost":         totalCost,
-			"botStartMs":        h.startAt(),
-			"runTfs":            utils.KeysOfMap(tfMap),
-			"markets":           h.marketRefs(),
-			"pairs":             utils.KeysOfMap(pairs),
-		})
+		return c.JSON(res)
 	})
+}
+
+func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (map[string]any, error) {
+	sess, conn, err := h.orderConn(false)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	taskId := h.taskID(acc)
+	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+		TaskID: taskId,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, _, backed, _ := h.executionAccount(acc)
+	var wallets *biz.BanWallets
+	if !backed {
+		if h.unboundAccount(acc) {
+			return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+		}
+		if wallets = h.wallet(acc); wallets == nil {
+			return nil, errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
+		}
+	}
+	var totalDuration int64 // All order holding seconds 所有订单持仓秒数
+	var profitSum, profitRateSum, totalCost float64
+	var doneProfitSum, doneProfitRateSum, doneTotalCost float64
+	var curMS = h.nowMS()
+	var odNum, winNum, lossNum, doneNum int
+	var winValue, lossValue float64
+	var bestPair string
+	var bestRate float64
+	// profits are base currency amounts; a day is the trading day of the order's instrument
+	conv := h.deps.BaseConv(acc, orders)
+	var fxMissing []string
+	dayPft := make(map[int32]float64) // trading date (YYYYMMDD) -> profit, 每日利润
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		odNum += 1
+		durat := od.RealExitMS() - od.RealEnterMS()
+		if durat < 0 {
+			durat = curMS - od.RealEnterMS()
+		}
+		totalDuration += durat / 1000
+		rateAt := od.RealExitMS()
+		if rateAt <= 0 {
+			rateAt = curMS
+		}
+		pft, pftOK := conv.Convert(od.Profit, od.Currency(), rateAt)
+		if !pftOK {
+			fxMissing = append(fxMissing, od.Currency())
+			continue
+		}
+		profitSum += pft
+		profitRateSum += od.ProfitRate
+		totalCost += od.EnterCost()
+		if od.Status == ormo.InOutStatusFullExit {
+			doneNum += 1
+			if od.ProfitRate > bestRate {
+				bestRate = od.ProfitRate
+				bestPair = od.Symbol
+			}
+			if pft > 0 {
+				winNum += 1
+				winValue += pft
+			} else {
+				lossNum += 1
+				lossValue -= pft
+			}
+			doneProfitSum += pft
+			doneProfitRateSum += od.ProfitRate
+			doneTotalCost += od.EnterCost()
+			dayPft[ormo.TradingDate(h.orderCalendar(od), od.RealEnterMS(), false)] += pft
+		}
+	}
+	dayKeys := utils.KeysOfMap(dayPft)
+	slices.Sort(dayKeys)
+	dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
+	for _, key := range dayKeys {
+		dayProfits = append(dayProfits, dayPft[key])
+	}
+	doneProfitMean := doneProfitSum / float64(max(1, doneNum))
+	profitMean := profitSum / float64(max(1, odNum))
+	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
+	winRate := float64(winNum) / float64(max(1, doneNum))
+
+	firstEntMs, lastEntMs := int64(0), int64(0)
+	if odNum > 0 {
+		firstEntMs = orders[0].RealEnterMS()
+		lastEntMs = orders[len(orders)-1].RealEnterMS()
+	}
+
+	expProfit, expRatio := utils.CalcExpectancy(dayProfits)
+	var totalLegal float64
+	if _, metrics, _, _ := h.executionAccount(acc); backed {
+		totalLegal = metrics.Equity
+	} else {
+		if err := h.syncWallet(wallets, false); err != nil {
+			log.Warn("refresh stale wallet fail", zap.String("acc", acc), zap.Error(err))
+		}
+		totalLegal = wallets.TotalLegal(nil, true)
+	}
+	initBalance := totalLegal - profitSum
+	ddPct, ddVal, _, _, _, _ := utils.CalcMaxDrawDown(dayProfits, initBalance)
+
+	jobs := h.jobs(acc)
+	pairs := make(map[string]bool)
+	tfMap := make(map[string]bool)
+	for key := range jobs {
+		arr := strings.Split(key, "_")
+		if len(arr) < 2 {
+			continue
+		}
+		pairs[arr[0]] = true
+		tfMap[arr[1]] = true
+	}
+	fxUnavailable := addMissingCurrencies(nil, fxMissing...)
+	return map[string]any{
+		"fxUnavailable":     fxUnavailable,
+		"doneProfitMean":    doneProfitMean,
+		"doneProfitPctMean": doneProfitRateSum / float64(max(1, doneNum)) * 100,
+		"doneProfitSum":     doneProfitSum,
+		"doneProfitPctSum":  doneProfitSum / max(1e-6, doneTotalCost) * 100,
+		"allProfitMean":     profitMean,
+		"allProfitPctMean":  profitRateSum / float64(max(1, odNum)) * 100,
+		"allProfitSum":      profitSum,
+		"allProfitPctSum":   profitSum / max(1e-6, totalCost) * 100,
+		"orderNum":          odNum,
+		"doneOrderNum":      doneNum,
+		"firstOdTs":         firstEntMs / 1000,
+		"lastOdTs":          lastEntMs / 1000,
+		"avgDuration":       totalDuration / int64(max(1, odNum)),
+		"bestPair":          bestPair,
+		"bestProfitPct":     bestRate,
+		"winNum":            winNum,
+		"lossNum":           lossNum,
+		"profitFactor":      profitFactor,
+		"winRate":           winRate,
+		"expectancy":        expProfit,
+		"expectancyRatio":   expRatio,
+		"maxDrawdownPct":    ddPct * 100,
+		"maxDrawdownVal":    ddVal,
+		"totalCost":         totalCost,
+		"botStartMs":        h.startAt(),
+		"runTfs":            utils.KeysOfMap(tfMap),
+		"markets":           h.marketRefs(),
+		"pairs":             utils.KeysOfMap(pairs),
+	}, nil
 }
 
 func (h *apiHandlers) getOrders(c *fiber.Ctx) error {
@@ -670,89 +684,101 @@ func (h *apiHandlers) getOrders(c *fiber.Ctx) error {
 	if err := base.VerifyArg(c, data, base.ArgQuery); err != nil {
 		return err
 	}
-	getExgOrders := func(acc string) error {
-		if _, _, _, remote := h.executionAccount(acc); remote {
-			return errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		orders, err := exchange.FetchOrders(data.Symbols, data.StartMs, data.Limit, map[string]interface{}{
-			banexg.ParamAccount: acc,
-		})
-		if err != nil {
-			return err
-		}
-		algoOrders, err := exchange.FetchOrders(data.Symbols, data.StartMs, data.Limit, map[string]interface{}{
-			banexg.ParamAccount:   acc,
-			banexg.ParamAlgoOrder: true,
-		})
-		if err != nil {
-			log.Error("fetch algo orders fail", zap.Error(err))
-		} else {
-			orders = append(orders, algoOrders...)
-		}
-		if data.Dirt != "" {
-			filtered := make([]*banexg.Order, 0, len(orders))
-			for _, od := range orders {
-				if od.PositionSide != data.Dirt {
-					continue
-				}
-				filtered = append(filtered, od)
-			}
-			orders = filtered
-		}
-		sort.Slice(orders, func(i, j int) bool {
-			return orders[i].Timestamp > orders[j].Timestamp
-		})
-		return c.JSON(fiber.Map{
-			"data": orders,
-		})
-	}
-	getExgPositions := func(acc string) error {
-		var symbols []string
-		if data.Symbols != "" {
-			symbols = strings.Split(data.Symbols, ",")
-		}
-		if _, _, _, remote := h.executionAccount(acc); remote {
-			return errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		posList, err := exchange.FetchPositions(symbols, map[string]interface{}{
-			banexg.ParamAccount: acc,
-		})
-		if err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{
-			"data": posList,
-		})
-	}
 	return wrapAccount(c, func(acc string) error {
-		if data.Source == "bot" {
-			orders, err := h.readBotOrders(c.UserContext(), acc, *data, false)
-			if err != nil {
-				return err
-			}
-			return c.JSON(fiber.Map{"data": orders})
-		} else if data.Source == "exchange" {
-			return getExgOrders(acc)
-		} else if data.Source == "position" {
-			return getExgPositions(acc)
-		} else {
-			return fiber.NewError(fiber.StatusBadRequest, "invalid source")
+		res, err := h.ordersCore(c.UserContext(), acc, *data)
+		if err != nil {
+			return err
 		}
+		return c.JSON(res)
 	})
+}
+
+// dataOut is the {"data": ...} envelope of list reads.
+type dataOut struct {
+	Data any `json:"data"`
+}
+
+// ordersCore reads bot orders, exchange orders or exchange positions of an account.
+func (h *apiHandlers) ordersCore(ctx context.Context, acc string, data botOrderArgs) (*dataOut, error) {
+	switch data.Source {
+	case "bot":
+		orders, err := h.readBotOrders(ctx, acc, data, false)
+		if err != nil {
+			return nil, err
+		}
+		return &dataOut{Data: orders}, nil
+	case "exchange":
+		return h.exchangeOrdersCore(acc, data)
+	case "position":
+		return h.exchangePositionsCore(acc, data)
+	}
+	return nil, fiber.NewError(fiber.StatusBadRequest, "invalid source")
+}
+
+func (h *apiHandlers) exchangeOrdersCore(acc string, data botOrderArgs) (*dataOut, error) {
+	if _, _, _, remote := h.executionAccount(acc); remote {
+		return nil, errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
+	}
+	if h.unboundAccount(acc) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	exchange, exgErr := h.accountExchange(acc)
+	if exgErr != nil {
+		return nil, exgErr
+	}
+	orders, err := exchange.FetchOrders(data.Symbols, data.StartMs, data.Limit, map[string]interface{}{
+		banexg.ParamAccount: acc,
+	})
+	if err != nil {
+		return nil, err
+	}
+	algoOrders, err := exchange.FetchOrders(data.Symbols, data.StartMs, data.Limit, map[string]interface{}{
+		banexg.ParamAccount:   acc,
+		banexg.ParamAlgoOrder: true,
+	})
+	if err != nil {
+		log.Error("fetch algo orders fail", zap.Error(err))
+	} else {
+		orders = append(orders, algoOrders...)
+	}
+	if data.Dirt != "" {
+		filtered := make([]*banexg.Order, 0, len(orders))
+		for _, od := range orders {
+			if od.PositionSide != data.Dirt {
+				continue
+			}
+			filtered = append(filtered, od)
+		}
+		orders = filtered
+	}
+	sort.Slice(orders, func(i, j int) bool {
+		return orders[i].Timestamp > orders[j].Timestamp
+	})
+	return &dataOut{Data: orders}, nil
+}
+
+func (h *apiHandlers) exchangePositionsCore(acc string, data botOrderArgs) (*dataOut, error) {
+	var symbols []string
+	if data.Symbols != "" {
+		symbols = strings.Split(data.Symbols, ",")
+	}
+	if _, _, _, remote := h.executionAccount(acc); remote {
+		return nil, errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
+	}
+	if h.unboundAccount(acc) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	exchange, exgErr := h.accountExchange(acc)
+	if exgErr != nil {
+		return nil, exgErr
+	}
+	posList, err := exchange.FetchPositions(symbols, map[string]interface{}{
+		banexg.ParamAccount: acc,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dataOut{Data: posList}, nil
 }
 
 func (h *apiHandlers) postCalcProfits(c *fiber.Ctx) error {
@@ -962,36 +988,46 @@ func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
 	})
 }
 
+// incomesArgs are the arguments of the exchange income history read.
+type incomesArgs struct {
+	InType    string `json:"intype" query:"intype" validate:"required"`
+	Symbol    string `json:"symbol" query:"symbol"`
+	StartTime int64  `json:"startTime" query:"startTime"`
+	Limit     int    `json:"limit" query:"limit" validate:"gte=0,lte=1000"`
+}
+
 func (h *apiHandlers) getIncomes(c *fiber.Ctx) error {
-	type CloseArgs struct {
-		InType    string `query:"intype" validate:"required"`
-		Symbol    string `query:"symbol"`
-		StartTime int64  `query:"startTime"`
-		Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
-	}
-	var data = new(CloseArgs)
+	var data = new(incomesArgs)
 	if err := base.VerifyArg(c, data, base.ArgQuery); err != nil {
 		return err
 	}
 	return wrapAccount(c, func(acc string) error {
-		if _, _, _, remote := h.executionAccount(acc); remote {
-			return errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		items, err := exchange.FetchIncomeHistory(data.InType, data.Symbol, data.StartTime, data.Limit, map[string]interface{}{
-			banexg.ParamAccount: acc,
-		})
+		res, err := h.incomesCore(c.UserContext(), acc, *data)
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"data": items})
+		return c.JSON(res)
 	})
+}
+
+func (h *apiHandlers) incomesCore(_ context.Context, acc string, data incomesArgs) (*dataOut, error) {
+	if _, _, _, remote := h.executionAccount(acc); remote {
+		return nil, errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
+	}
+	if h.unboundAccount(acc) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	exchange, exgErr := h.accountExchange(acc)
+	if exgErr != nil {
+		return nil, exgErr
+	}
+	items, err := exchange.FetchIncomeHistory(data.InType, data.Symbol, data.StartTime, data.Limit, map[string]interface{}{
+		banexg.ParamAccount: acc,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &dataOut{Data: items}, nil
 }
 
 func (h *apiHandlers) postDelayEntry(c *fiber.Ctx) error {
@@ -1040,36 +1076,49 @@ func (h *apiHandlers) getStratJobs(c *fiber.Ctx) error {
 	})
 }
 
+// taskPairsArgs is a time range, in milliseconds, of pair statistics.
+type taskPairsArgs struct {
+	Start int64 `json:"start" query:"start"`
+	Stop  int64 `json:"stop" query:"stop"`
+}
+
+type taskPairsOut struct {
+	Pairs any `json:"pairs"`
+}
+
 func (h *apiHandlers) getTaskPairs(c *fiber.Ctx) error {
-	type PairArgs struct {
-		Start int64 `query:"start"`
-		Stop  int64 `query:"stop"`
-	}
-	var data = new(PairArgs)
+	var data = new(taskPairsArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
 	}
 	return wrapAccount(c, func(acc string) error {
-		sess, conn, err := h.orderConn(false)
+		res, err := h.taskPairsCore(c.UserContext(), acc, *data)
 		if err != nil {
 			return err
 		}
-		defer conn.Close()
-		ctx := context.Background()
-		taskId := h.taskID(acc)
-		if data.Stop == 0 {
-			data.Stop = math.MaxInt64
-		}
-		pairs, err_ := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
-			TaskID:    taskId,
-			EnterAt:   data.Start,
-			EnterAt_2: data.Stop,
-		})
-		if err_ != nil {
-			return err_
-		}
-		return c.JSON(fiber.Map{"pairs": pairs})
+		return c.JSON(res)
 	})
+}
+
+func (h *apiHandlers) taskPairsCore(ctx context.Context, acc string, data taskPairsArgs) (*taskPairsOut, error) {
+	sess, conn, err := h.orderConn(false)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	taskId := h.taskID(acc)
+	if data.Stop == 0 {
+		data.Stop = math.MaxInt64
+	}
+	pairs, pairsErr := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
+		TaskID:    taskId,
+		EnterAt:   data.Start,
+		EnterAt_2: data.Stop,
+	})
+	if pairsErr != nil {
+		return nil, pairsErr
+	}
+	return &taskPairsOut{Pairs: pairs}, nil
 }
 
 func (h *apiHandlers) getExsMap(c *fiber.Ctx) error {
@@ -1186,156 +1235,204 @@ type GroupSta struct {
 	MaxTime int64 `json:"maxTime"`
 }
 
+// groupStaArgs filters the closed orders of a grouped profit statistic.
+type groupStaArgs struct {
+	Symbol    string `json:"symbol" query:"symbol"`
+	Strategy  string `json:"strategy" query:"strategy"`
+	EnterTag  string `json:"enterTag" query:"enterTag"`
+	ExitTag   string `json:"exitTag" query:"exitTag"`
+	GroupBy   string `json:"groupBy" query:"groupBy"`
+	StartTime string `json:"startTime" query:"startTime"`
+	EndTime   string `json:"endTime" query:"endTime"`
+	Timezone  string `json:"timezone" query:"timezone"`
+}
+
 func (h *apiHandlers) getGroupSta(c *fiber.Ctx) error {
-	type GroupStaArgs struct {
-		Symbol    string `query:"symbol"`
-		Strategy  string `query:"strategy"`
-		EnterTag  string `query:"enterTag"`
-		ExitTag   string `query:"exitTag"`
-		GroupBy   string `query:"groupBy"`
-		StartTime string `query:"startTime"`
-		EndTime   string `query:"endTime"`
-		Timezone  string `query:"timezone"`
-	}
-	var data = new(GroupStaArgs)
+	var data = new(groupStaArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
 	}
+	// a malformed window is the caller's mistake whichever account asked
+	if _, _, err := h.groupStaWindow(*data); err != nil {
+		return err
+	}
+	return wrapAccount(c, func(acc string) error {
+		res, err := h.groupStaCore(c.UserContext(), acc, *data)
+		if err != nil {
+			return err
+		}
+		return c.JSON(res)
+	})
+}
+
+// groupStaWindow parses the time window of a group statistics request in its display timezone.
+func (h *apiHandlers) groupStaWindow(data groupStaArgs) (startMS, endMS int64, err error) {
 	location, locationErr := h.displayLocation(data.Timezone)
 	if locationErr != nil {
-		return errs.New(errs.CodeParamInvalid, locationErr)
+		return 0, 0, errs.New(errs.CodeParamInvalid, locationErr)
 	}
-	var err_ error
-	startMS, endMS := int64(0), int64(0)
 	if data.StartTime != "" {
-		startMS, err_ = btime.ParseTimeMSInLocation(data.StartTime, location)
-		if err_ != nil {
-			return errs.New(errs.CodeParamInvalid, err_)
+		if startMS, err = btime.ParseTimeMSInLocation(data.StartTime, location); err != nil {
+			return 0, 0, errs.New(errs.CodeParamInvalid, err)
 		}
 	}
 	if data.EndTime != "" {
-		endMS, err_ = btime.ParseTimeMSInLocation(data.EndTime, location)
-		if err_ != nil {
-			return errs.New(errs.CodeParamInvalid, err_)
+		if endMS, err = btime.ParseTimeMSInLocation(data.EndTime, location); err != nil {
+			return 0, 0, errs.New(errs.CodeParamInvalid, err)
 		}
 	}
-	return wrapAccount(c, func(acc string) error {
-		sess, conn, err := h.orderConn(false)
-		if err != nil {
-			return err
-		}
-		defer conn.Close()
-		taskId := h.taskID(acc)
-		var symbols []string
-		if data.Symbol != "" {
-			symbols = strings.Split(data.Symbol, ",")
-		}
-		orders, err := sess.GetOrders(ormo.GetOrdersArgs{
-			TaskID:      taskId,
-			Strategy:    data.Strategy,
-			Pairs:       symbols,
-			CloseAfter:  startMS,
-			CloseBefore: endMS,
-			EnterTag:    data.EnterTag,
-			ExitTag:     data.ExitTag,
-		})
-		if err != nil {
-			return err
-		}
-		groups := groupOrders(orders, func(od *ormo.InOutOrder) string {
-			if data.GroupBy == "strategy" {
-				return od.Strategy
-			} else if data.GroupBy == "enterTag" {
-				return fmt.Sprintf("%v:%v", od.Strategy, od.EnterTag)
-			} else if data.GroupBy == "exitTag" {
-				return fmt.Sprintf("%v:%v", od.Strategy, od.ExitTag)
-			}
-			return od.Symbol
-		})
-		staList := make([]*GroupSta, 0, len(groups))
-		for _, g := range groups {
-			odNums, minTime, maxTime := opt.SampleOdNums(g.Orders, 300)
-			staList = append(staList, &GroupSta{
-				GroupItem: g,
-				Nums:      odNums,
-				MinTime:   minTime,
-				MaxTime:   maxTime,
-			})
-		}
-		return c.JSON(fiber.Map{
-			"data": staList,
-		})
+	return startMS, endMS, nil
+}
+
+func (h *apiHandlers) groupStaCore(_ context.Context, acc string, data groupStaArgs) (*dataOut, error) {
+	startMS, endMS, windowErr := h.groupStaWindow(data)
+	if windowErr != nil {
+		return nil, windowErr
+	}
+	sess, conn, err := h.orderConn(false)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	taskId := h.taskID(acc)
+	var symbols []string
+	if data.Symbol != "" {
+		symbols = strings.Split(data.Symbol, ",")
+	}
+	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+		TaskID:      taskId,
+		Strategy:    data.Strategy,
+		Pairs:       symbols,
+		CloseAfter:  startMS,
+		CloseBefore: endMS,
+		EnterTag:    data.EnterTag,
+		ExitTag:     data.ExitTag,
 	})
+	if err != nil {
+		return nil, err
+	}
+	groups := groupOrders(orders, func(od *ormo.InOutOrder) string {
+		if data.GroupBy == "strategy" {
+			return od.Strategy
+		} else if data.GroupBy == "enterTag" {
+			return fmt.Sprintf("%v:%v", od.Strategy, od.EnterTag)
+		} else if data.GroupBy == "exitTag" {
+			return fmt.Sprintf("%v:%v", od.Strategy, od.ExitTag)
+		}
+		return od.Symbol
+	})
+	staList := make([]*GroupSta, 0, len(groups))
+	for _, g := range groups {
+		odNums, minTime, maxTime := opt.SampleOdNums(g.Orders, 300)
+		staList = append(staList, &GroupSta{
+			GroupItem: g,
+			Nums:      odNums,
+			MinTime:   minTime,
+			MaxTime:   maxTime,
+		})
+	}
+	return &dataOut{Data: staList}, nil
+}
+
+// downloadStartArgs request an exchange statement for a date range.
+type downloadStartArgs struct {
+	StartTime string `json:"startTime" validate:"required"`
+	EndTime   string `json:"endTime" validate:"required"`
+	Source    string `json:"source" validate:"required"`
+	Timezone  string `json:"timezone"`
+}
+
+// downloadReadArgs identify a statement requested earlier.
+type downloadReadArgs struct {
+	ID     string `json:"id" query:"id" validate:"required"`
+	Source string `json:"source" query:"source" validate:"required"`
 }
 
 func (h *apiHandlers) postStartDownTrade(c *fiber.Ctx) error {
-	type DownArgs struct {
-		StartTime string `json:"startTime" validate:"required"`
-		EndTime   string `json:"endTime" validate:"required"`
-		Source    string `json:"source" validate:"required"`
-		Timezone  string `json:"timezone"`
-	}
-	var data = new(DownArgs)
+	var data = new(downloadStartArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgBody); err_ != nil {
 		return err_
 	}
-	location, locationErr := h.displayLocation(data.Timezone)
-	if locationErr != nil {
-		return errs.New(errs.CodeParamInvalid, locationErr)
-	}
-	startMS, err_ := btime.ParseTimeMSInLocation(data.StartTime, location)
-	if err_ != nil {
-		return errs.New(errs.CodeParamInvalid, err_)
-	}
-	endMS, err_ := btime.ParseTimeMSInLocation(data.EndTime, location)
-	if err_ != nil {
-		return errs.New(errs.CodeParamInvalid, err_)
+	// a malformed range is the caller's mistake whichever account asked
+	if _, _, err := h.downloadWindow(*data); err != nil {
+		return err
 	}
 	return wrapAccount(c, func(acc string) error {
-		if _, _, _, remote := h.executionAccount(acc); remote {
-			return errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		rsp, err := exg.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.nowMS())
+		res, err := h.startDownTradeCore(c.UserContext(), acc, *data)
 		if err != nil {
 			return err
 		}
-		return c.Type("json").SendString(rsp.Content)
+		return c.Type("json").SendString(string(res))
 	})
 }
 
-func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
-	type DownArgs struct {
-		ID     string `query:"id" validate:"required"`
-		Source string `query:"source" validate:"required"`
+// downloadWindow parses the statement range of a download request in its display timezone.
+func (h *apiHandlers) downloadWindow(data downloadStartArgs) (startMS, endMS int64, err error) {
+	location, locationErr := h.displayLocation(data.Timezone)
+	if locationErr != nil {
+		return 0, 0, errs.New(errs.CodeParamInvalid, locationErr)
 	}
-	var data = new(DownArgs)
+	if startMS, err = btime.ParseTimeMSInLocation(data.StartTime, location); err != nil {
+		return 0, 0, errs.New(errs.CodeParamInvalid, err)
+	}
+	if endMS, err = btime.ParseTimeMSInLocation(data.EndTime, location); err != nil {
+		return 0, 0, errs.New(errs.CodeParamInvalid, err)
+	}
+	return startMS, endMS, nil
+}
+
+func (h *apiHandlers) startDownTradeCore(_ context.Context, acc string, data downloadStartArgs) (json.RawMessage, error) {
+	startMS, endMS, windowErr := h.downloadWindow(data)
+	if windowErr != nil {
+		return nil, windowErr
+	}
+	if _, _, _, remote := h.executionAccount(acc); remote {
+		return nil, errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
+	}
+	if h.unboundAccount(acc) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	exchange, exgErr := h.accountExchange(acc)
+	if exgErr != nil {
+		return nil, exgErr
+	}
+	rsp, err := exg.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.nowMS())
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(rsp.Content), nil
+}
+
+func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
+	var data = new(downloadReadArgs)
 	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
 		return err_
 	}
 	return wrapAccount(c, func(acc string) error {
-		if _, _, _, remote := h.executionAccount(acc); remote {
-			return errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		rsp, err := exg.GetAccountDownload(exchange, data.Source, acc, data.ID, h.nowMS())
+		res, err := h.downTradeCore(c.UserContext(), acc, *data)
 		if err != nil {
 			return err
 		}
-		return c.Type("json").SendString(rsp.Content)
+		return c.Type("json").SendString(string(res))
 	})
+}
+
+func (h *apiHandlers) downTradeCore(_ context.Context, acc string, data downloadReadArgs) (json.RawMessage, error) {
+	if _, _, _, remote := h.executionAccount(acc); remote {
+		return nil, errs.NewMsg(core.ErrBadConfig, errHubPrivateData)
+	}
+	if h.unboundAccount(acc) {
+		return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
+	}
+	exchange, exgErr := h.accountExchange(acc)
+	if exgErr != nil {
+		return nil, exgErr
+	}
+	rsp, err := exg.GetAccountDownload(exchange, data.Source, acc, data.ID, h.nowMS())
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(rsp.Content), nil
 }
 
 func (h *apiHandlers) getLog(c *fiber.Ctx) error {

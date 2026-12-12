@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net"
@@ -74,6 +75,16 @@ func deployBody(c *fiber.Ctx, dst any) error {
 		return fiber.ErrBadRequest
 	}
 	return nil
+}
+
+// fiberToolError maps the *fiber.Error a core function returns to the tool error of its status;
+// other errors pass through for the registry to classify.
+func fiberToolError(err error) error {
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		return statusToolError(fe.Code, fe.Message)
+	}
+	return err
 }
 
 func deployResponse(c *fiber.Ctx, data any) error {
@@ -152,35 +163,43 @@ func (s *DevServer) startDeploy(c *fiber.Ctx) error {
 	if err := deployBody(c, &request); err != nil {
 		return err
 	}
+	out, err := s.startDeployCore(c.UserContext(), request)
+	if err != nil {
+		return err
+	}
+	return deployResponse(c, out)
+}
+
+func (s *DevServer) startDeployCore(ctx context.Context, request deployIDBody) (any, error) {
 	service := &s.deployment
 	if run, err := service.runs.get(request.ID); err == nil {
-		return deployResponse(c, run)
+		return run, nil
 	}
 	draft := service.draft(request.ID)
 	if draft == nil || !draft.CanStart {
-		return fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
 	}
 	if !service.beginCheck() {
-		return fiber.ErrTooManyRequests
+		return nil, fiber.ErrTooManyRequests
 	}
 	defer service.endCheck()
 	revision, err := service.checkedRevision()
 	if err != nil || revision != draft.revision {
-		return fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 	}
-	ctx, cancel := context.WithTimeout(c.UserContext(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if deployFailed(service.inspect(ctx, draft.spec, draft.request.Account)) {
-		return fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
 	}
 	if deployPortCheck(draft.request.Port).Status != "pass" {
-		return fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
 	}
 	run, err := service.runs.start(draft.ID, draft.request.Account, draft.request.Port, draft.raw, s.DataDir(), s.StrategyDir())
 	if err != nil {
-		return fiber.NewError(fiber.StatusConflict, "deploy_start_unavailable")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_start_unavailable")
 	}
-	return deployResponse(c, run)
+	return run, nil
 }
 
 func (s *DevServer) stopDeploy(c *fiber.Ctx) error {
@@ -188,12 +207,20 @@ func (s *DevServer) stopDeploy(c *fiber.Ctx) error {
 	if err := deployBody(c, &request); err != nil {
 		return err
 	}
+	out, err := s.stopDeployCore(request)
+	if err != nil {
+		return err
+	}
+	return deployResponse(c, out)
+}
+
+func (s *DevServer) stopDeployCore(request deployIDBody) (any, error) {
 	if _, err := s.deployment.runs.get(request.ID); err != nil {
-		return fiber.ErrNotFound
+		return nil, fiber.ErrNotFound
 	}
 	run, err := s.deployment.runs.stop(request.ID)
 	if err != nil {
-		return fiber.NewError(fiber.StatusConflict, "deploy_stop_unavailable")
+		return nil, fiber.NewError(fiber.StatusConflict, "deploy_stop_unavailable")
 	}
-	return deployResponse(c, run)
+	return run, nil
 }

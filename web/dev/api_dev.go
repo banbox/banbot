@@ -23,7 +23,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
@@ -31,6 +30,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
@@ -43,21 +43,19 @@ type FileNode struct {
 }
 
 func (s *DevServer) RegAPI(api fiber.Router) {
+	doc := s.openAPIDoc()
+	api.Get("/openapi.json", func(c *fiber.Ctx) error { return c.Type("json").Send(doc) })
 	s.regOnboardingAPI(api)
 	s.regSetupConfigAPI(api)
 	s.regConnectAPI(api)
 	if s.setupOnly {
 		return
 	}
+	op.Fiber(api, op.FiberOptions{}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
 	api.Get("/strat_tree", s.getStratTree)
-	api.Get("/palette", s.getPalette)
 	api.Get("/bt_tasks", s.getBtTasks)
 	api.Get("/bt_options", s.getBtOptions)
-	api.Get("/symbol_info", s.getSymbolInfo)
-	api.Get("/symbol_gaps", s.getSymbolGaps)
-	api.Get("/symbol_data", s.getSymbolData)
-	api.Get("/series_ranges", s.getSeriesRanges)
 	api.Post("/file_op", s.handleFileOp)
 	api.Post("/new_strat", s.handleNewStrat)
 	api.Get("/text", s.getText)
@@ -67,7 +65,6 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Post("/build", s.handleBuild)
 	api.Get("/logs", s.getLogs)
 	api.Get("/available_strats", getAvailableStrats)
-	api.Get("/strategy_catalog", getStrategyCatalog)
 	api.Post("/factor_params_draft", handleFactorParamsDraft)
 	s.regFactorResearchAPI(api)
 	api.Post("/backtest_preflight", s.handleBacktestPreflight)
@@ -132,16 +129,26 @@ func (s *DevServer) getStratTree(c *fiber.Ctx) error {
 
 // handleFileOp 处理文件操作请求
 func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
-	type FileOp struct {
-		Op     string `json:"op"`
-		Path   string `json:"path"`
-		Target string `json:"target,omitempty"`
-	}
-	var op = new(FileOp)
+	var op = new(fileOpArgs)
 	if err := base.VerifyArg(c, op, base.ArgBody); err != nil {
 		return err
 	}
+	if err := s.handleFileOpCore(*op); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{
+		"code": 200,
+	})
+}
 
+// fileOpArgs is one editor file operation.
+type fileOpArgs struct {
+	Op     string `json:"op"`
+	Path   string `json:"path"`
+	Target string `json:"target,omitempty"`
+}
+
+func (s *DevServer) handleFileOpCore(op fileOpArgs) error {
 	s.fileOpMu.Lock()
 	defer s.fileOpMu.Unlock()
 	baseDir, err := s.getRootDir()
@@ -227,9 +234,7 @@ func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
 		return fmt.Errorf("unsupport operation: %s", op.Op)
 	}
 
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
+	return nil
 }
 
 func (s *DevServer) handleNewStrat(c *fiber.Ctx) error {
@@ -1156,211 +1161,6 @@ func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
 	return c.JSON(result)
 }
 
-// getSymbolInfo 获取品种详情
-func (s *DevServer) getSymbolInfo(c *fiber.Ctx) error {
-	type SymbolArgs struct {
-		ID int32 `query:"id" validate:"required"`
-	}
-	var args = new(SymbolArgs)
-	if err_ := base.VerifyArg(c, args, base.ArgQuery); err_ != nil {
-		return err_
-	}
-
-	// the sid names the instrument, the instrument its market: no venue is selected by the client
-	deps, err := s.dataForSID(args.ID)
-	if err != nil {
-		return err
-	}
-	// 获取品种信息
-	symbols := deps.Symbols
-	if symbols == nil {
-		return fmt.Errorf("dev server symbol state is required")
-	}
-	symbol := symbols.BySID(args.ID)
-	if symbol == nil {
-		return fmt.Errorf("symbol not found: %d", args.ID)
-	}
-
-	// 获取K线信息
-	sess, conn, err := dataConnFor(c.Context(), deps)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	sranges, err_ := sess.ListSRangesBySid(context.Background(), args.ID)
-	if err_ != nil {
-		return err_
-	}
-
-	// 获取复权因子
-	var adjFactors []*orm.AdjInfo
-	if symbol.Combined {
-		var err *errs.Error
-		adjFactors, err = sess.GetAdjs(args.ID)
-		if err != nil {
-			return err
-		}
-	}
-
-	return c.JSON(fiber.Map{
-		"symbol":     base.NewSymbolView(symbols, symbol),
-		"sranges":    sranges,
-		"adjFactors": adjFactors,
-	})
-}
-
-// getSymbolGaps 获取品种空洞数据
-func (s *DevServer) getSymbolGaps(c *fiber.Ctx) error {
-	type GapsArgs struct {
-		ID        int32  `query:"id" validate:"required"`
-		TimeFrame string `query:"tf"`
-		StartMS   int64  `query:"start"`
-		EndMS     int64  `query:"end"`
-		Offset    int    `query:"offset"`
-		Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
-	}
-	var args = new(GapsArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	if args.Limit <= 0 {
-		args.Limit = 20
-	}
-
-	// 查询范围数据（has_data=false表示空洞/无数据区间）
-	// the sid names the instrument, the instrument its market: no venue is selected by the client
-	deps, err := s.dataForSID(args.ID)
-	if err != nil {
-		return err
-	}
-	sess, conn, err := dataConnFor(c.Context(), deps)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	// bars are stored per instrument family and stored timeframe (bar_<family>_<tf>)
-	ins := deps.Symbols.BySID(args.ID)
-	if ins == nil {
-		return errs.NewMsg(errs.CodeParamInvalid, "unknown symbol id %d", args.ID)
-	}
-	storageTF, tfErr := orm.PhysicalKlineStorageTimeframe(args.TimeFrame)
-	if tfErr != nil {
-		return tfErr
-	}
-	hasData := false
-	ranges, total, err2 := sess.FindSRanges(orm.FindSRangesArgs{
-		Sid:       args.ID,
-		Table:     ins.BarTable(storageTF),
-		TimeFrame: storageTF,
-		Start:     args.StartMS,
-		Stop:      args.EndMS,
-		Offset:    args.Offset,
-		Limit:     args.Limit,
-		HasData:   &hasData,
-	})
-	if err2 != nil {
-		return err2
-	}
-
-	return c.JSON(fiber.Map{
-		"data":  ranges,
-		"total": total,
-	})
-}
-
-// getSymbolData 获取品种K线数据
-func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
-	type DataArgs struct {
-		ID        int32  `query:"id" validate:"required"`
-		TimeFrame string `query:"tf" validate:"required"`
-		StartMS   int64  `query:"start"`
-		EndMS     int64  `query:"end"`
-		Limit     int    `query:"limit" validate:"gte=0,lte=5000"`
-	}
-	var args = new(DataArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	if args.Limit <= 0 {
-		args.Limit = 100
-	}
-	if args.StartMS <= 0 && args.EndMS <= 0 {
-		args.StartMS = core.MSMinStamp
-	}
-
-	// the sid names the instrument, the instrument its market: no venue is selected by the client
-	deps, err := s.dataForSID(args.ID)
-	if err != nil {
-		return err
-	}
-	sess, conn, err := dataConnFor(c.Context(), deps)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-
-	// 查询K线数据
-	symbols := deps.Symbols
-	if symbols == nil {
-		return fmt.Errorf("dev server symbol state is required")
-	}
-	exs := symbols.BySID(args.ID)
-	data, err := sess.QuerySeries(exs, args.TimeFrame, args.StartMS, args.EndMS, args.Limit, false)
-	if err != nil {
-		return err
-	}
-
-	// 转换为float64数组
-	result := make([][]float64, len(data))
-	for i, row := range data {
-		if row == nil {
-			return errs.NewMsg(core.ErrInvalidBars, "series row is nil")
-		}
-		open, err_ := row.OpenValue()
-		if err_ != nil {
-			return errs.New(core.ErrInvalidBars, err_)
-		}
-		high, err_ := row.HighValue()
-		if err_ != nil {
-			return errs.New(core.ErrInvalidBars, err_)
-		}
-		low, err_ := row.LowValue()
-		if err_ != nil {
-			return errs.New(core.ErrInvalidBars, err_)
-		}
-		closeVal, err_ := row.CloseValue()
-		if err_ != nil {
-			return errs.New(core.ErrInvalidBars, err_)
-		}
-		volume, err_ := row.VolumeValue()
-		if err_ != nil {
-			return errs.New(core.ErrInvalidBars, err_)
-		}
-		result[i] = []float64{
-			float64(row.TimeMS), open, high, low, closeVal, volume,
-		}
-	}
-
-	return c.JSON(fiber.Map{
-		"data": result,
-	})
-}
-
-func (s *DevServer) getSeriesRanges(c *fiber.Ctx) error {
-	var args dataCoverageArgs
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.dataCoverage(c.UserContext(), &args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
 // getBuildEnvs 获取Go支持的所有构建环境
 func getBuildEnvs(c *fiber.Ctx) error {
 	// 执行 go tool dist list 命令
@@ -1485,18 +1285,26 @@ func (s *DevServer) getCompareAssets(c *fiber.Ctx) error {
 }
 
 func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
-	type DelArgs struct {
-		IDs    []int64  `json:"ids"`
-		Hashes []string `json:"hashes"`
-	}
-	var args = new(DelArgs)
+	var args = new(delBtReportsArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
+	out, err := s.delBacktestReportsCore(*args)
+	if err != nil {
+		return err
+	}
+	return c.JSON(out)
+}
 
+type delBtReportsArgs struct {
+	IDs    []int64  `json:"ids"`
+	Hashes []string `json:"hashes"`
+}
+
+func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (fiber.Map, error) {
 	qu, conn, err2 := s.Conn()
 	if err2 != nil {
-		return err2
+		return nil, err2
 	}
 	defer conn.Close()
 
@@ -1529,7 +1337,7 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 	for _, hash := range args.Hashes {
 		path, pathErr := s.taskBaseDir(&ormu.Task{Path: hash})
 		if pathErr != nil {
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
+			return nil, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
 		}
 		files[path] = utils.Exists(path)
 		rows, err := qu.FindTasks(context.Background(), ormu.FindTasksParams{
@@ -1562,23 +1370,32 @@ func (s *DevServer) delBacktestReports(c *fiber.Ctx) error {
 			s.logger().Error("delete records fail", zap.Error(err))
 		}
 	}
-	return c.JSON(fiber.Map{
+	return fiber.Map{
 		"success": len(files) - failNum,
 		"fail":    failNum,
-	})
+	}, nil
 }
 
 // handleUpdateNote 处理更新回测任务备注的请求
 func (s *DevServer) handleUpdateNote(c *fiber.Ctx) error {
-	type UpdateNoteArgs struct {
-		TaskID int64  `json:"taskId" validate:"required"`
-		Note   string `json:"note"`
-	}
-	var args = new(UpdateNoteArgs)
+	var args = new(updateNoteArgs)
 	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
 		return err
 	}
+	if err := s.handleUpdateNoteCore(*args); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{
+		"code": 200,
+	})
+}
 
+type updateNoteArgs struct {
+	TaskID int64  `json:"taskId" validate:"required"`
+	Note   string `json:"note"`
+}
+
+func (s *DevServer) handleUpdateNoteCore(args updateNoteArgs) error {
 	qu, conn, err := s.Conn()
 	if err != nil {
 		return err
@@ -1592,8 +1409,5 @@ func (s *DevServer) handleUpdateNote(c *fiber.Ctx) error {
 	if err_ != nil {
 		return fmt.Errorf("update task note failed: %v", err_)
 	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
+	return nil
 }

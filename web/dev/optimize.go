@@ -525,34 +525,41 @@ func (s *DevServer) getOptimizeDetail(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	trial := c.Query("trial")
-	if !optimizeTrialID.MatchString(trial) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
-	}
-	task, err := s.getOptimizeTask(c.UserContext(), id)
+	out, err := s.getOptimizeDetailCore(c.UserContext(), id, c.Query("trial"))
 	if err != nil {
 		return err
+	}
+	return c.JSON(out)
+}
+
+func (s *DevServer) getOptimizeDetailCore(ctx context.Context, id int64, trial string) (fiber.Map, error) {
+	if !optimizeTrialID.MatchString(trial) {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
+	}
+	task, err := s.getOptimizeTask(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 	dir, err := s.optimizeDir(task)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	path := filepath.Join(optimizeResultsDir, "detail", trial+".json")
 	info, err := root.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
-		return fiber.NewError(fiber.StatusNotFound, "trial detail is unavailable")
+		return nil, fiber.NewError(fiber.StatusNotFound, "trial detail is unavailable")
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := root.ReadFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.JSON(fiber.Map{"data": json.RawMessage(data)})
+	return fiber.Map{"data": json.RawMessage(data)}, nil
 }

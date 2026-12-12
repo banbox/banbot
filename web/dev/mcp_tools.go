@@ -133,15 +133,16 @@ func (s *DevServer) registerMCPStrategy(r *mcp.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			catalog := strategyCatalog()
-			catalog["time_series"] = names
-			catalog["sources"] = slices.DeleteFunc(sources, func(node FileNode) bool {
-				return filepath.Ext(node.Path) != ".go"
-			})
 			if len(names) == 1 && names[0] == "" {
-				catalog["time_series"] = []string{}
+				names = []string{}
 			}
-			return catalog, nil
+			return struct {
+				strategyCatalogData
+				TimeSeries []string   `json:"time_series"`
+				Sources    []FileNode `json:"sources"`
+			}{strategyCatalog(), names, slices.DeleteFunc(sources, func(node FileNode) bool {
+				return filepath.Ext(node.Path) != ".go"
+			})}, nil
 		})
 	mcp.Register(r, "get_strategy_source", "Read Go strategy source and its current revision digest", mcp.Read,
 		func(_ context.Context, args mcpPathArgs, _ *mcp.Source) (any, error) {

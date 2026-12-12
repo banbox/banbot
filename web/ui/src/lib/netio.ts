@@ -82,6 +82,9 @@ const requestApi = async function (
 		let msg = err.toString();
 		if (typeof err.data === 'string') {
 			msg = err.data;
+		} else if (typeof err.data?.error?.message === 'string') {
+			// the shared error envelope {"error": {"code", "field", "message"}}
+			msg = err.data.error.message;
 		} else if (err.data && err.data.detail) {
 			msg = `${err.status}: ${err.data.detail}`;
 		} else if (err.data && err.data.msg) {

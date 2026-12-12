@@ -43,7 +43,7 @@ func (h *apiHandlers) registerKillSwitchTools(r *mcp.Registry) {
 			if reason == "" {
 				return nil, liveToolError("validation", "reason", "provide a short reason")
 			}
-			h.tripKillSwitch(reason, identity.actor, identity.account)
+			h.tripKillSwitch(reason, identity.Actor, identity.Account)
 			return killStateView(), nil
 		})
 }

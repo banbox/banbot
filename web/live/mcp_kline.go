@@ -1,45 +1,13 @@
 package live
 
 import (
-	"context"
-	"net/url"
-	"strconv"
-
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
-	utils2 "github.com/banbox/banexg/utils"
+	"github.com/banbox/banbot/web/op"
 )
 
-const liveKlineMaxBars = 1500
-
-type liveMCPKlineArgs struct {
-	Symbol    string `json:"symbol" jsonschema:"Symbol such as BTC/USDT:USDT"`
-	Timeframe string `json:"timeframe" jsonschema:"Timeframe such as 1m, 1h, 1d"`
-	FromMS    int64  `json:"from_ms"`
-	ToMS      int64  `json:"to_ms"`
-}
-
+// registerMCPKline registers get_kline: the chart's history operation bounded to 1500 bars,
+// for an authenticated account.
 func (h *apiHandlers) registerMCPKline(r *mcp.Registry) {
-	registerLiveRead(r, "get_kline", "Read adjusted K-line candles of one symbol on this robot's exchange. Use it to see price context around an order or signal; keep the range within 1500 bars",
-		func(ctx context.Context, account string, args liveMCPKlineArgs, _ *mcp.Source) (any, error) {
-			if err := liveSymbolArg("symbol", args.Symbol, true); err != nil {
-				return nil, err
-			}
-			if !liveTimeframe.MatchString(args.Timeframe) {
-				return nil, liveToolError("validation", "timeframe", "expected a timeframe such as 1m, 1h or 1d")
-			}
-			if args.FromMS <= 0 || args.ToMS <= args.FromMS {
-				return nil, liveToolError("validation", "from_ms", "expected a positive from_ms before to_ms")
-			}
-			secs, err := utils2.TFToSecSafe(args.Timeframe)
-			if err != nil || secs <= 0 {
-				return nil, liveToolError("validation", "timeframe", "unsupported timeframe")
-			}
-			if (args.ToMS-args.FromMS)/(int64(secs)*1000) > liveKlineMaxBars {
-				return nil, liveToolError("validation", "to_ms", "range covers more than 1500 bars; split it into pages")
-			}
-			return h.callREST(ctx, account, base.HistHandler(h.deps.DataDeps()), mcp.FiberCall{Query: url.Values{
-				"symbol": {args.Symbol}, "timeframe": {args.Timeframe},
-				"from": {strconv.FormatInt(args.FromMS, 10)}, "to": {strconv.FormatInt(args.ToMS, 10)}}})
-		})
+	op.MCP(r, op.WithAccount(base.KlineToolOp(h.deps.DataDeps()))...)
 }

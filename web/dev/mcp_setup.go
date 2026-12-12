@@ -2,7 +2,6 @@ package dev
 
 import (
 	"context"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -46,25 +45,33 @@ func (s *DevServer) registerMCPSetup(r *mcp.Registry) {
 		})
 	mcp.Register(r, "get_setup_config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", mcp.Read,
 		func(ctx context.Context, _ struct{}, _ *mcp.Source) (any, error) {
-			return mcp.CallFiber(ctx, s.getSetupConfig, mcp.FiberCall{})
+			out, err := s.getSetupConfigCore("", "")
+			if err != nil {
+				return nil, setupToolFail(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "get_setup_yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it", mcp.Read,
 		func(ctx context.Context, args mcpSetupYAMLArgs, _ *mcp.Source) (any, error) {
 			if err := validSetupFile(args.File); err != nil {
 				return nil, err
 			}
-			return mcp.CallFiber(ctx, s.getSetupYAML, mcp.FiberCall{Query: url.Values{"file": {args.File}}})
+			out, err := s.getSetupYAMLCore(args.File)
+			if err != nil {
+				return nil, setupToolFail(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "preview_setup_config", "Validate an edited workspace YAML and show the line diff against the stored file without saving. Always run it and show the diff to the user before apply_setup_config", mcp.Read,
 		func(ctx context.Context, args mcpSetupEditArgs, _ *mcp.Source) (any, error) {
 			if err := validSetupFile(args.File); err != nil {
 				return nil, err
 			}
-			current, err := mcp.CallFiber(ctx, s.getSetupYAML, mcp.FiberCall{Query: url.Values{"file": {args.File}}})
+			current, err := s.getSetupYAMLCore(args.File)
 			if err != nil {
-				return nil, err
+				return nil, setupToolFail(err)
 			}
-			stored, _ := current.(map[string]any)["data"].(string)
+			stored := current.Data
 			if _, status, msg := s.prepareSetupYAML(args.File, args.Content, args.Digest); status != 0 {
 				return nil, setupToolError(status, msg)
 			}
@@ -84,8 +91,11 @@ func (s *DevServer) registerMCPSetup(r *mcp.Registry) {
 			keyed := args
 			keyed.Confirm = false
 			return s.mcpWrites.do("apply_setup_config", args.Key, keyed, func() (any, error) {
-				return mcp.CallFiber(ctx, s.postSetupYAML, mcp.FiberCall{Method: "POST",
-					Body: map[string]any{"file": args.File, "content": args.Content, "digest": args.Digest}})
+				out, err := s.postSetupYAMLCore(setupYAMLSaveIn{File: args.File, Content: args.Content, Digest: args.Digest})
+				if err != nil {
+					return nil, setupToolFail(err)
+				}
+				return out, nil
 			})
 		})
 	mcp.Register(r, "test_setup", "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work", mcp.Run,
@@ -101,8 +111,11 @@ func (s *DevServer) registerMCPSetup(r *mcp.Registry) {
 			if err != nil {
 				return nil, mcpError("lookup", "config", boundedDiagnostic(err.Error()))
 			}
-			return mcp.CallFiber(ctx, s.postSetupTest, mcp.FiberCall{Method: "POST",
-				Body: map[string]any{"digest": draft.digest, "changes": changes, "target": args.Target}})
+			err = s.postSetupTestCore(ctx, setupChangeRequest{Digest: draft.digest, Changes: changes, Target: args.Target})
+			if err != nil {
+				return nil, setupToolFail(err)
+			}
+			return map[string]any{"ok": true}, nil
 		})
 }
 

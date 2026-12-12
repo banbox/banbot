@@ -21,6 +21,20 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
+// wireData returns a tool result as a client reads it: its JSON form.
+func wireData(t *testing.T, result mcp.Result) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(result.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("result is not an object: %s", raw)
+	}
+	return out
+}
+
 func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args any) mcp.Result {
 	t.Helper()
 	raw, err := json.Marshal(args)

@@ -71,23 +71,37 @@ func (s *DevServer) submitFactorResearch(c *fiber.Ctx) error {
 			return factorWorkbenchError(c, 403, fmt.Errorf("research requests must come from the developer Web origin"))
 		}
 	}
-	var req struct {
-		Config string `json:"config"`
-	}
+	var req factorResearchSubmitIn
 	if err := c.BodyParser(&req); err != nil {
 		return factorWorkbenchError(c, 400, fmt.Errorf("invalid research request"))
 	}
+	status, err := s.submitFactorResearchCore(req)
+	if err != nil {
+		return workbenchReply(c, err)
+	}
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"data": status})
+}
+
+type factorResearchSubmitIn struct {
+	Config string `json:"config"`
+}
+
+// submitFactorResearchCore prepares and launches one research job.
+func (s *DevServer) submitFactorResearchCore(req factorResearchSubmitIn) (factorResearchStatus, error) {
+	if !s.factorResearch.enabled {
+		return factorResearchStatus{}, failWorkbench(403, "developer factor research is disabled")
+	}
 	if !s.factorResearch.mu.TryLock() {
-		return factorWorkbenchError(c, 409, fmt.Errorf("a factor research job is already being prepared"))
+		return factorResearchStatus{}, failWorkbench(409, "a factor research job is already being prepared")
 	}
 	defer s.factorResearch.mu.Unlock()
 	if s.factorResearch.active != "" {
-		return factorWorkbenchError(c, 409, fmt.Errorf("a factor research job is already running"))
+		return factorResearchStatus{}, failWorkbench(409, "a factor research job is already running")
 	}
 	s.wsMu.Lock()
 	if s.stopped.Load() {
 		s.wsMu.Unlock()
-		return factorWorkbenchError(c, 503, fmt.Errorf("developer server is stopping"))
+		return factorResearchStatus{}, failWorkbench(503, "developer server is stopping")
 	}
 	s.wg.Add(1)
 	s.wsMu.Unlock()
@@ -99,36 +113,36 @@ func (s *DevServer) submitFactorResearch(c *fiber.Ctx) error {
 	}()
 	base := filepath.Join(s.DataDir(), "factor-research")
 	if err := os.Mkdir(base, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return factorWorkbenchError(c, 500, fmt.Errorf("cannot initialize the research results directory"))
+		return factorResearchStatus{}, failWorkbench(500, "cannot initialize the research results directory")
 	}
 	if err := optimizeRealDir(base); err != nil {
-		return factorWorkbenchError(c, 500, fmt.Errorf("invalid research results directory"))
+		return factorResearchStatus{}, failWorkbench(500, "invalid research results directory")
 	}
 	baseDir, err := os.Open(base)
 	if err != nil {
-		return factorWorkbenchError(c, 500, fmt.Errorf("cannot inspect research results directory"))
+		return factorResearchStatus{}, failWorkbench(500, "cannot inspect research results directory")
 	}
 	jobs, readErr := baseDir.ReadDir(factorResearchJobLimit)
 	_ = baseDir.Close()
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		return factorWorkbenchError(c, 500, fmt.Errorf("cannot inspect research results directory"))
+		return factorResearchStatus{}, failWorkbench(500, "cannot inspect research results directory")
 	}
 	if len(jobs) >= factorResearchJobLimit {
-		return factorWorkbenchError(c, 409, fmt.Errorf("research job directory has reached its 32-job limit"))
+		return factorResearchStatus{}, failWorkbench(409, "research job directory has reached its 32-job limit")
 	}
 	id := rand.Text()
 	dir := filepath.Join(base, id)
 	if err := os.Mkdir(dir, 0700); err != nil {
-		return factorWorkbenchError(c, 500, fmt.Errorf("cannot create research job directory"))
+		return factorResearchStatus{}, failWorkbench(500, "cannot create research job directory")
 	}
 	if err := prepareFactorResearch(s.DataDir(), dir, req.Config); err != nil {
 		_ = os.RemoveAll(dir)
-		return factorWorkbenchError(c, 400, err)
+		return factorResearchStatus{}, &workbenchFail{status: 400, err: err}
 	}
 	s.factorResearch.active = id
 	launched = true
 	go s.runFactorResearch(id, dir)
-	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"data": factorResearchStatus{ID: id, Status: "running"}})
+	return factorResearchStatus{ID: id, Status: "running"}, nil
 }
 
 func prepareFactorResearch(dataDir, dir, raw string) error {
@@ -454,53 +468,75 @@ func (s *DevServer) factorResearchJob(id string) (*os.Root, factorResearchStatus
 }
 
 func (s *DevServer) getFactorResearch(c *fiber.Ctx) error {
-	if !s.factorResearch.enabled {
-		return factorWorkbenchError(c, 403, fmt.Errorf("developer factor research is disabled"))
-	}
-	root, status, err := s.factorResearchJob(c.Query("id"))
+	out, err := s.getFactorResearchCore(c.Query("id"))
 	if err != nil {
-		return factorWorkbenchError(c, 404, fmt.Errorf("research job not found"))
+		return workbenchReply(c, err)
+	}
+	return c.JSON(out)
+}
+
+func (s *DevServer) getFactorResearchCore(id string) (fiber.Map, error) {
+	if !s.factorResearch.enabled {
+		return nil, failWorkbench(403, "developer factor research is disabled")
+	}
+	root, status, err := s.factorResearchJob(id)
+	if err != nil {
+		return nil, failWorkbench(404, "research job not found")
 	}
 	defer root.Close()
-	return c.JSON(fiber.Map{"data": status})
+	return fiber.Map{"data": status}, nil
 }
 
 func (s *DevServer) getFactorArtifact(c *fiber.Ctx) error {
 	if !s.factorResearch.enabled {
 		return factorWorkbenchError(c, 403, fmt.Errorf("developer factor research is disabled"))
 	}
-	kind := c.Query("kind")
+	offset, err := strconv.Atoi(c.Query("offset", "0"))
+	if err != nil {
+		offset = -1
+	}
+	out, err := s.getFactorArtifactCore(c.Query("id"), c.Query("kind"), offset)
+	if err != nil {
+		return workbenchReply(c, err)
+	}
+	return c.JSON(out)
+}
+
+// getFactorArtifactCore reads one page of a finished job's output; a negative offset is invalid.
+func (s *DevServer) getFactorArtifactCore(id, kind string, offset int) (fiber.Map, error) {
+	if !s.factorResearch.enabled {
+		return nil, failWorkbench(403, "developer factor research is disabled")
+	}
 	switch kind {
 	case "summary", "evaluation", "portfolio", "panel":
 	default:
-		return factorWorkbenchError(c, 400, fmt.Errorf("unknown research artifact"))
+		return nil, failWorkbench(400, "unknown research artifact")
 	}
-	offset, err := strconv.Atoi(c.Query("offset", "0"))
-	if err != nil || offset < 0 || offset > factorOutputLimit {
-		return factorWorkbenchError(c, 400, fmt.Errorf("invalid artifact offset"))
+	if offset < 0 || offset > factorOutputLimit {
+		return nil, failWorkbench(400, "invalid artifact offset")
 	}
-	root, status, err := s.factorResearchJob(c.Query("id"))
+	root, status, err := s.factorResearchJob(id)
 	if err != nil {
-		return factorWorkbenchError(c, 404, fmt.Errorf("research job not found"))
+		return nil, failWorkbench(404, "research job not found")
 	}
 	defer root.Close()
 	if status.Status != "done" {
-		return factorWorkbenchError(c, 409, fmt.Errorf("research results are unavailable"))
+		return nil, failWorkbench(409, "research results are unavailable")
 	}
 	info, err := root.Lstat("output.jsonl")
 	if err != nil || !info.Mode().IsRegular() || info.Size() > factorOutputLimit {
-		return factorWorkbenchError(c, 404, fmt.Errorf("research output is unavailable"))
+		return nil, failWorkbench(404, "research output is unavailable")
 	}
 	file, err := root.Open("output.jsonl")
 	if err != nil {
-		return factorWorkbenchError(c, 404, fmt.Errorf("research output is unavailable"))
+		return nil, failWorkbench(404, "research output is unavailable")
 	}
 	defer file.Close()
 	result, err := readFactorArtifact(file, kind, offset)
 	if err != nil {
-		return factorWorkbenchError(c, 422, fmt.Errorf("research output contains an unreadable row"))
+		return nil, failWorkbench(422, "research output contains an unreadable row")
 	}
-	return c.JSON(fiber.Map{"data": result})
+	return fiber.Map{"data": result}, nil
 }
 
 type factorArtifactPage struct {

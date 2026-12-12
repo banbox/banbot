@@ -3,9 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
-	"net/url"
 	"regexp"
-	"strconv"
 
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -55,15 +53,22 @@ func (s *DevServer) registerMCPFactor(r *mcp.Registry) {
 			if len(args.Spec) == 0 || len(args.Spec) > mcpFactorTextLimit {
 				return nil, mcpError("validation", "spec", "provide a spec of at most 128 KiB")
 			}
-			return mcp.CallFiber(ctx, validateWorkbenchExpression, mcp.FiberCall{Method: "POST",
-				Body: map[string]any{"spec": args.Spec}})
+			out, err := validateWorkbenchExpressionCore(workbenchValidateIn{Spec: args.Spec})
+			if err != nil {
+				return nil, workbenchToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "factor_draft", "Edit fields of one policy in a factor research YAML and return the updated YAML and field values. It only returns text and never saves", mcp.Read,
 		func(ctx context.Context, args mcpFactorDraftArgs, _ *mcp.Source) (any, error) {
 			if len(args.Config) == 0 || len(args.Config) > mcpFactorTextLimit || len(args.Changes) > 16 {
 				return nil, mcpError("validation", "config", "provide a config of at most 128 KiB and at most 16 changes")
 			}
-			return mcp.CallFiber(ctx, handleWorkbenchDraft, mcp.FiberCall{Method: "POST", Body: args})
+			out, err := handleWorkbenchDraftCore(workbenchDraftRequest{Config: args.Config, Index: args.Index, Changes: args.Changes})
+			if err != nil {
+				return nil, workbenchToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "factor_params_draft", "Change parameters of a factor strategy in the inline backtest YAML and return the updated YAML. It only returns text and never saves", mcp.Read,
 		func(ctx context.Context, args mcpFactorParamsArgs, _ *mcp.Source) (any, error) {
@@ -73,7 +78,12 @@ func (s *DevServer) registerMCPFactor(r *mcp.Registry) {
 			if len(args.Changes) > 32 {
 				return nil, mcpError("validation", "changes", "provide at most 32 changes")
 			}
-			return mcp.CallFiber(ctx, handleFactorParamsDraft, mcp.FiberCall{Method: "POST", Body: args})
+			out, err := handleFactorParamsDraftCore(&factorDraftArgs{preflightArgs: args.preflightArgs,
+				Definition: args.Definition, Index: args.Index, Changes: args.Changes})
+			if err != nil {
+				return nil, workbenchToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "factor_research_submit", "Start a factor research job on archived data. Requires the research switch (--factor-research) on the Web server; one job runs at a time. Poll factor_research_status, then read results with factor_research_artifact", mcp.Run,
 		func(ctx context.Context, args mcpFactorSubmitArgs, _ *mcp.Source) (any, error) {
@@ -85,8 +95,11 @@ func (s *DevServer) registerMCPFactor(r *mcp.Registry) {
 			}
 			keyed := mcpFactorSubmitArgs{Config: args.Config}
 			return s.mcpWrites.do("factor_research_submit", args.Key, keyed, func() (any, error) {
-				return mcp.CallFiber(ctx, s.submitFactorResearch, mcp.FiberCall{Method: "POST",
-					Body: map[string]any{"config": args.Config}})
+				status, err := s.submitFactorResearchCore(factorResearchSubmitIn{Config: args.Config})
+				if err != nil {
+					return nil, workbenchToolError(err)
+				}
+				return map[string]any{"data": status}, nil
 			})
 		})
 	mcp.Register(r, "factor_research_status", "Read the state of a factor research job: running, done or failed. Use it to wait for factor_research_submit", mcp.Read,
@@ -94,7 +107,11 @@ func (s *DevServer) registerMCPFactor(r *mcp.Registry) {
 			if !mcpFactorJobID.MatchString(args.ID) {
 				return nil, mcpError("validation", "id", "expected a research job ID")
 			}
-			return mcp.CallFiber(ctx, s.getFactorResearch, mcp.FiberCall{Query: url.Values{"id": {args.ID}}})
+			out, err := s.getFactorResearchCore(args.ID)
+			if err != nil {
+				return nil, workbenchToolError(err)
+			}
+			return out, nil
 		})
 	mcp.Register(r, "factor_research_artifact", "Read one page of a finished factor research result (summary, evaluation, portfolio or panel). Continue with the returned next offset", mcp.Read,
 		func(ctx context.Context, args mcpFactorArtifactArgs, _ *mcp.Source) (any, error) {
@@ -109,6 +126,10 @@ func (s *DevServer) registerMCPFactor(r *mcp.Registry) {
 			if args.Offset < 0 {
 				return nil, mcpError("validation", "offset", "expected a nonnegative offset")
 			}
-			return mcp.CallFiber(ctx, s.getFactorArtifact, mcp.FiberCall{Query: url.Values{"id": {args.ID}, "kind": {args.Kind}, "offset": {strconv.Itoa(args.Offset)}}})
+			out, err := s.getFactorArtifactCore(args.ID, args.Kind, args.Offset)
+			if err != nil {
+				return nil, workbenchToolError(err)
+			}
+			return out, nil
 		})
 }

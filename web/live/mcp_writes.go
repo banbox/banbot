@@ -63,8 +63,8 @@ func (h *apiHandlers) registerMCPWrites(r *mcp.Registry) {
 			if a == nil || !validApprovalID(args.ID) {
 				return nil, liveToolError("not_found", "id", "operation not found")
 			}
-			record, err := a.store.get(a.policy.Node, identity.account, args.ID)
-			if errors.Is(err, errApprovalNotFound) || err == nil && record.Applicant != identity.user {
+			record, err := a.store.get(a.policy.Node, identity.Account, args.ID)
+			if errors.Is(err, errApprovalNotFound) || err == nil && record.Applicant != identity.User {
 				return nil, liveToolError("not_found", "id", "operation not found")
 			}
 			if err != nil {
@@ -149,8 +149,8 @@ func (h *apiHandlers) mcpWrite(ctx context.Context, confirmation liveMCPConfirma
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, liveToolError("execution", "action", "approval ID unavailable")
 	}
-	record := approvalRecord{ID: hex.EncodeToString(id[:]), Node: a.policy.Node, Account: identity.account,
-		Applicant: identity.user, Actor: identity.actor, IdempotencyKey: confirmation.IdempotencyKey, Status: "pending",
+	record := approvalRecord{ID: hex.EncodeToString(id[:]), Node: a.policy.Node, Account: identity.Account,
+		Applicant: identity.User, Actor: identity.Actor, IdempotencyKey: confirmation.IdempotencyKey, Status: "pending",
 		Action: cmd.Action, CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(approvalTTL).UnixMilli()}
 	switch cmd.Action {
 	case biz.RemoteActionCloseOrder:

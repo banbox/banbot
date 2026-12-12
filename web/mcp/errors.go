@@ -5,10 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"strings"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/errs"
 )
 
 const (
 	CodeInvalidArgument = "invalid_argument"
+	CodeUnauthorized    = "unauthorized"
 	CodeNotFound        = "not_found"
 	CodeForbidden       = "forbidden"
 	CodeConflict        = "conflict"
@@ -18,7 +24,11 @@ const (
 	CodeInternal        = "internal"
 )
 
+// ToolError is the one error shape of every Web entry (HTTP, MCP, OpenAPI).
+// Reason is the human message; HTTP bodies emit it as "message".
 type ToolError struct {
+	// Status overrides the HTTP status derived from Code; it never appears on the wire.
+	Status       int    `json:"-"`
 	Code         string `json:"code"`
 	Stage        string `json:"stage"`
 	Field        string `json:"field"`
@@ -29,6 +39,109 @@ type ToolError struct {
 }
 
 func (e *ToolError) Error() string { return fmt.Sprintf("%s (%s): %s", e.Stage, e.Field, e.Reason) }
+
+// Message returns the human readable reason.
+func (e *ToolError) Message() string { return e.Reason }
+
+// HTTPStatus returns the response status of the error: Status when set, else the status of its Code.
+func (e *ToolError) HTTPStatus() int {
+	if e.Status != 0 {
+		return e.Status
+	}
+	return StatusOfCode(e.Code)
+}
+
+// StatusOfCode is the single Code to HTTP status table.
+func StatusOfCode(code string) int {
+	switch code {
+	case CodeInvalidArgument:
+		return http.StatusBadRequest
+	case CodeUnauthorized:
+		return http.StatusUnauthorized
+	case CodeForbidden:
+		return http.StatusForbidden
+	case CodeNotFound:
+		return http.StatusNotFound
+	case CodeConflict, CodeInProgress:
+		return http.StatusConflict
+	case CodeRateLimited:
+		return http.StatusTooManyRequests
+	case CodeUnavailable:
+		return http.StatusServiceUnavailable
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// CodeOfStatus maps an HTTP status raised by transport middleware to a Code.
+func CodeOfStatus(status int) string {
+	switch {
+	case status == http.StatusUnauthorized:
+		return CodeUnauthorized
+	case status == http.StatusForbidden:
+		return CodeForbidden
+	case status == http.StatusNotFound:
+		return CodeNotFound
+	case status == http.StatusConflict:
+		return CodeConflict
+	case status == http.StatusTooManyRequests:
+		return CodeRateLimited
+	case status == http.StatusServiceUnavailable || status == http.StatusBadGateway || status == http.StatusGatewayTimeout:
+		return CodeUnavailable
+	case status >= 400 && status < 500:
+		return CodeInvalidArgument
+	default:
+		return CodeInternal
+	}
+}
+
+// CodeOfErrs is the single errs.Code to Code table. Business errors that blame
+// the request map to invalid_argument, so HTTP and MCP classify them alike.
+func CodeOfErrs(err *errs.Error) string {
+	switch err.Code {
+	case errs.CodeParamInvalid, errs.CodeParamRequired, errs.CodeNotSupport, core.ErrBadConfig:
+		return CodeInvalidArgument
+	case errs.CodeDataNotFound, errs.CodeOrderNotFound:
+		return CodeNotFound
+	case errs.CodeUnauthorized:
+		return CodeUnauthorized
+	case errs.CodeForbidden:
+		return CodeForbidden
+	case errs.CodeRateLimit:
+		return CodeRateLimited
+	case errs.CodeDuplicateRequest:
+		return CodeConflict
+	case errs.CodeTimeout, errs.CodeCancel, errs.CodeSystemBusy, errs.CodeShutdown:
+		return CodeUnavailable
+	}
+	if strings.HasPrefix(err.CodeName(), "Invalid") {
+		return CodeInvalidArgument
+	}
+	return CodeInternal
+}
+
+// Classify converts any error to a ToolError, keeping detail in the message.
+// MCP replies use normalizeError, which hides the detail of internal failures.
+func Classify(err error) *ToolError {
+	var failure *ToolError
+	if errors.As(err, &failure) {
+		return normalizeError(err)
+	}
+	var banErr *errs.Error
+	if errors.As(err, &banErr) && banErr != nil {
+		code := CodeOfErrs(banErr)
+		failure := &ToolError{Code: code, Stage: "execution", Reason: banErr.Message()}
+		if code == CodeUnavailable {
+			failure.Retryable, failure.RetryAfterMS = true, 1000
+		}
+		return failure
+	}
+	out := normalizeError(err)
+	if out.Code == CodeInternal && err != nil {
+		out.Reason = err.Error()
+	}
+	return out
+}
 
 func normalizeError(err error) *ToolError {
 	var failure *ToolError
@@ -51,6 +164,18 @@ func normalizeError(err error) *ToolError {
 			}
 		}
 		return &copy
+	}
+	var banErr *errs.Error
+	if errors.As(err, &banErr) && banErr != nil {
+		code := CodeOfErrs(banErr)
+		if code == CodeInternal {
+			return &ToolError{Code: code, Stage: "execution", Reason: "operation failed"}
+		}
+		failure := &ToolError{Code: code, Stage: "execution", Reason: banErr.Message()}
+		if code == CodeUnavailable {
+			failure.Retryable, failure.RetryAfterMS = true, 1000
+		}
+		return failure
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

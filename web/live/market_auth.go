@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
@@ -38,7 +39,7 @@ func (h *apiHandlers) regChartAPI(app *fiber.App, auth fiber.Handler, cfg *confi
 		ws = ws.Group("", chartWebSocketCredentials, auth, requireChartWebSocketExpiry)
 	}
 	dataDeps := h.deps.DataDeps()
-	base.RegApiKlineWithRuntimeDeps(kline, *dataDeps)
+	base.RegApiKlineWithRuntimeDeps(kline, *dataDeps, op.FiberOptions{})
 	base.RegApiCsvAt(kline, h.deps.Config.DataDir)
 	hub := base.NewWsHub(dataDeps)
 	base.RegApiWebsocketWithHub(ws, hub)

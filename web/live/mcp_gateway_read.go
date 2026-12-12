@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -96,7 +97,7 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 				len(request.Arguments) == 0 || request.Arguments[0] != '{' {
 				return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
 			}
-			if !gateway.IsAccountRead(request.Name) {
+			if !registry.IsExposed(request.Name, mcp.ExposeGateway) {
 				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
 			}
 			if values := headers.PeekAll(gateway.AuthorizeOnlyHeader); len(values) != 0 {
@@ -125,7 +126,7 @@ func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 			}
 			ctx, cancel := context.WithDeadline(c.UserContext(), deadline)
 			defer cancel()
-			ctx = context.WithValue(ctx, liveMCPIdentityKey{}, liveMCPIdentity{account: account, actor: subject, user: subject})
+			ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: account, Actor: subject, User: subject, Level: mcp.Read})
 			var result mcp.Result
 			if ctx.Err() == nil {
 				result = registry.Call(ctx, mcp.Read, request.Name, request.Arguments)

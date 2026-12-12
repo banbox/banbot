@@ -1,10 +1,8 @@
 package live
 
 import (
-	"context"
-	"net/url"
+	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -17,38 +15,36 @@ var (
 	liveSymbolTxt = regexp.MustCompile(`^[A-Za-z0-9:/_.\-]{1,100}$`)
 )
 
-// callREST runs the handler behind a dashboard route for the authenticated MCP
-// account. The route's own account checks still run: the account is passed in
-// the header it reads. Tools reuse it so the dashboard and the tools share one
-// implementation and one set of answers.
-func (h *apiHandlers) callREST(ctx context.Context, account string, handler fiber.Handler, call mcp.FiberCall) (any, error) {
-	call.Header = map[string]string{"X-Account": account}
-	// The MCP layer already authorized this account; grant it to the handler's own check.
-	locals := make(map[any]any, len(call.Locals)+1)
-	for k, v := range call.Locals {
-		locals[k] = v
-	}
-	locals["accounts"] = map[string]string{account: "mcp"}
-	call.Locals = locals
-	return mcp.CallFiber(ctx, handler, call)
-}
-
-// registerLiveREST registers a read tool backed by a dashboard handler.
-func registerLiveREST[Args any](h *apiHandlers, r *mcp.Registry, name, description string, handler fiber.Handler,
-	prepare func(Args) (url.Values, error)) {
-	registerLiveRead(r, name, description, func(ctx context.Context, account string, args Args, _ *mcp.Source) (any, error) {
-		query, err := prepare(args)
-		if err != nil {
-			return nil, err
+// liveCoreError maps transport errors of the shared cores onto tool errors; every
+// other error keeps its own mapping.
+func liveCoreError(err error) error {
+	var fe *fiber.Error
+	if errors.As(err, &fe) {
+		stage := "execution"
+		if fe.Code == fiber.StatusBadRequest {
+			stage = "validation"
 		}
-		return h.callREST(ctx, account, handler, mcp.FiberCall{Query: query})
-	})
+		return liveToolError(stage, "", fe.Message)
+	}
+	var failure *mcp.ToolError
+	if errors.As(err, &failure) {
+		return err
+	}
+	// A dashboard read that fails for a reason of its own (storage, exchange) is a temporary
+	// unavailability to the caller; failures that blame the request keep their classification.
+	if c := mcp.Classify(err); c.Code == mcp.CodeInternal {
+		line, _, _ := strings.Cut(c.Reason, "\n")
+		return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Reason: line}
+	}
+	return err
 }
 
-func liveSetQuery(query url.Values, key, value string) {
-	if value != "" {
-		query.Set(key, value)
+// liveCore runs a core of a dashboard read for the authenticated account.
+func liveCore[Out any](out Out, err error) (any, error) {
+	if err != nil {
+		return nil, liveCoreError(err)
 	}
+	return out, nil
 }
 
 func liveSymbolArg(field, symbol string, required bool) error {
@@ -67,8 +63,6 @@ func liveRange(startMS, endMS int64) error {
 	}
 	return nil
 }
-
-func itoa64(v int64) string { return strconv.FormatInt(v, 10) }
 
 func trimmedLen(s string, max int) bool { return len(strings.TrimSpace(s)) <= max }
 

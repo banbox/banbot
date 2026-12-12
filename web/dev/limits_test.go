@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,15 +14,14 @@ func TestDevListEndpointsRejectExcessiveLimit(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	app := newWebApp()
-	app.Get("/data", s.getSymbolData)
-	app.Get("/gaps", s.getSymbolGaps)
+	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
 	app.Get("/tasks", s.getBtTasks)
 	app.Get("/symbols", s.getSymbolsHandler)
 	app.Get("/logs", s.getLogs)
 	for _, tc := range []struct{ path string }{
-		{"/data?id=1&tf=1m&limit=5001"},
-		{"/data?id=1&tf=1m&limit=-1"},
-		{"/gaps?id=1&limit=1001"},
+		{"/symbol_data?id=1&tf=1m&limit=5001"},
+		{"/symbol_data?id=1&tf=1m&limit=-1"},
+		{"/symbol_gaps?id=1&limit=1001"},
 		{"/tasks?limit=501"},
 		{"/symbols?limit=5001"},
 		{"/logs?limit=1048577"},

@@ -99,6 +99,11 @@ function bodyText(body: unknown): string {
 	if (typeof body === 'string') return body;
 	if (body && typeof body === 'object') {
 		const rec = body as Record<string, unknown>;
+		// the shared error envelope: {"error": {"code", "field", "message"}}
+		const envelope = rec.error as { message?: unknown } | undefined;
+		if (envelope && typeof envelope === 'object' && typeof envelope.message === 'string') {
+			return envelope.message;
+		}
 		for (const key of ['msg', 'message', 'error']) {
 			if (typeof rec[key] === 'string') return rec[key] as string;
 		}
@@ -116,7 +121,7 @@ export function parseRetryAfter(header: string | null | undefined): number | und
 }
 
 /**
- * 把登录失败的状态码、响应正文（纯文本，也兼容 JSON 的 msg）和 Retry-After 响应头映射成错误类型。
+ * 把登录失败的状态码、响应正文（JSON 错误信封 {"error":{message}}，也兼容纯文本和 msg）和 Retry-After 响应头映射成错误类型。
  * status 为空或 0 表示没有收到响应（网络不通、被浏览器拦截）。
  */
 export function classifyLoginError(

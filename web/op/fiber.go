@@ -1,0 +1,103 @@
+package op
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/gofiber/fiber/v2"
+)
+
+// FiberOptions configures the routes Fiber registers.
+type FiberOptions struct {
+	// Principal resolves the caller of a request, after the route's own
+	// authentication middleware ran. Nil grants the highest level without an account.
+	Principal func(c *fiber.Ctx) (Principal, error)
+	// Before runs ahead of the adapter for every route (same-origin and similar guards).
+	Before []fiber.Handler
+}
+
+// Fiber mounts every operation that has a Path on router. Each request is
+// decoded (query for GET and DELETE, JSON body otherwise), validated, checked
+// against the principal's level and handed to the operation. Errors are returned
+// as the shared JSON envelope themselves, so routes mounted into an embedding app answer the same
+// way whatever ErrorHandler that app uses.
+func Fiber(router fiber.Router, opts FiberOptions, ops ...Op) {
+	for _, o := range ops {
+		meta := o.Meta()
+		if meta.Path == "" {
+			continue
+		}
+		handlers := append(append([]fiber.Handler(nil), opts.Before...), fiberHandler(o, opts))
+		router.Add(meta.Method, meta.Path, handlers...)
+	}
+}
+
+func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
+	meta := o.Meta()
+	return func(c *fiber.Ctx) error {
+		p := Principal{Level: mcp.Trade}
+		if opts.Principal != nil {
+			var err error
+			if p, err = opts.Principal(c); err != nil {
+				return ErrHandler(c, err)
+			}
+		}
+		if p.Level < meta.Level {
+			return ErrHandler(c, &APIError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "level", Reason: "operation needs a higher permission level"})
+		}
+		ctx := WithPrincipal(c.UserContext(), p)
+		out, err := o.Call(ctx, func(dst any) error { return decodeFiber(c, meta, dst) })
+		if err != nil {
+			return ErrHandler(c, err)
+		}
+		if meta.NoStore {
+			c.Set(fiber.HeaderCacheControl, "no-store")
+		}
+		return c.JSON(out)
+	}
+}
+
+func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
+	if len(c.Context().QueryArgs().QueryString()) > 0 {
+		if err := c.QueryParser(dst); err != nil {
+			return Invalid("query", err.Error())
+		}
+	}
+	if meta.Method == http.MethodGet || meta.Method == http.MethodDelete {
+		return nil
+	}
+	return decodeJSON(bytes.NewReader(c.Body()), dst)
+}
+
+// decodeJSON strictly decodes one JSON object; both the HTTP body and MCP
+// arguments take this path, so malformed input reads the same on every entry.
+func decodeJSON(r io.Reader, dst any) error {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return Invalid("arguments", "request body is unreadable")
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return Invalid("arguments", cleanJSONError(err))
+	}
+	if dec.More() {
+		return Invalid("arguments", "expected a single JSON object")
+	}
+	return nil
+}
+
+func cleanJSONError(err error) string {
+	text := err.Error()
+	if rest, ok := strings.CutPrefix(text, "json: "); ok {
+		text = rest
+	}
+	return text
+}
