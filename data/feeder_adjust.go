@@ -212,6 +212,27 @@ func (f *SeriesFeeder) adjustIncoming(barTfMSecs int64, rows []*orm.DataSeries) 
 	return nil, fed || more, true, err
 }
 
+// adjustCoarse is adjustIncoming for a bar of the coarse loader fed on its own (onCoarseData): it re-anchors
+// when a factor point is in effect by barMS, so the bar is adjusted with the anchor of its own time.
+func (f *SeriesFeeder) adjustCoarse(barMS int64) *errs.Error {
+	a := &f.adjust
+	if !a.active() {
+		return nil
+	}
+	f.refreshLine()
+	if a.line.Empty() {
+		return nil
+	}
+	if !a.started {
+		a.setAnchor(barMS - 1)
+	}
+	f.publishLine()
+	if _, ok := a.due(barMS); ok {
+		return f.reAnchor(barMS, barMS, false)
+	}
+	return nil
+}
+
 // reAnchor absorbs the factor points in effect at anchorMS: events, rescaling of open buckets and, under pre,
 // the replay of the warm-up window ending at warmMS.
 func (f *SeriesFeeder) reAnchor(anchorMS, warmMS int64, warmup bool) *errs.Error {

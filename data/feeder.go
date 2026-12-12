@@ -872,40 +872,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 				curRows = hourBars
 				srcMSecs = hourMSecs
 			}
-			subEndMS := f.Calendar().NextBar(srcMSecs, curRows[len(curRows)-1].TimeMS)
-			waitBefore := state.WaitBar
-			olds, err := state.fillLacksWithRuntimeDeps(f.deps, f.Instrument, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
-			if err != nil {
-				return false, err
-			}
-			if state.WaitBar != waitBefore {
-				// rebuilt from stored (raw) bars
-				state.WaitBar = f.adjust.applyOne(state.WaitBar)
-			}
-			olds = f.adjust.apply(olds)
-			if state.WaitBar != waitBefore {
-				// Gap recovery rebuilt the open bucket from stored bars, which already include the deferred rows.
-				state.pend = nil
-			}
-			bigTfMSecs := int64(state.TFSecs * 1000)
-			if len(olds) == 0 && f.deferOpenBucket(state, curRows, bigTfMSecs, srcMSecs) {
-				state.pend = append(state.pend, curRows[0])
-				continue
-			}
-			if len(state.pend) > 0 {
-				merged := make([]*orm.DataSeries, 0, len(state.pend)+len(curRows))
-				merged = append(append(merged, state.pend...), curRows...)
-				curRows, state.pend = merged, state.pend[:0]
-			}
-			if state.WaitBar != nil {
-				olds = append(olds, state.WaitBar)
-			}
-			curOhlcvs, lastDone, err := buildAggSeriesWithRuntimeDeps(f.deps, f.Instrument, state.TimeFrame,
-				curRows, bigTfMSecs, f.PreFire, olds, srcMSecs, false, f.isWarmUp)
-			if err != nil {
-				return false, err
-			}
-			if _, err := f.onStateOhlcvsWithErr(state, curOhlcvs, lastDone); err != nil {
+			if err := f.feedDerivedState(state, curRows, srcMSecs); err != nil {
 				return false, err
 			}
 		}
@@ -933,6 +900,80 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		f.isWarmUp = false
 	}
 	return len(doneBars) > 0, nil
+}
+
+// feedDerivedState aggregates source bars of srcMSecs (the finest state's bars, or the coarse loader's) into a
+// coarser state and fires its finished bars. A hole before the first row is recovered from the stored bars.
+func (f *SeriesFeeder) feedDerivedState(state *PairTFCache, curRows []*orm.DataSeries, srcMSecs int64) *errs.Error {
+	subEndMS := f.Calendar().NextBar(srcMSecs, curRows[len(curRows)-1].TimeMS)
+	waitBefore := state.WaitBar
+	olds, err := state.fillLacksWithRuntimeDeps(f.deps, f.Instrument, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
+	if err != nil {
+		return err
+	}
+	if state.WaitBar != waitBefore {
+		// rebuilt from stored (raw) bars
+		state.WaitBar = f.adjust.applyOne(state.WaitBar)
+	}
+	olds = f.adjust.apply(olds)
+	if state.WaitBar != waitBefore {
+		// Gap recovery rebuilt the open bucket from stored bars, which already include the deferred rows.
+		state.pend = nil
+	}
+	bigTfMSecs := int64(state.TFSecs * 1000)
+	if len(olds) == 0 && f.deferOpenBucket(state, curRows, bigTfMSecs, srcMSecs) {
+		state.pend = append(state.pend, curRows[0])
+		return nil
+	}
+	if len(state.pend) > 0 {
+		merged := make([]*orm.DataSeries, 0, len(state.pend)+len(curRows))
+		merged = append(append(merged, state.pend...), curRows...)
+		curRows, state.pend = merged, state.pend[:0]
+	}
+	if state.WaitBar != nil {
+		olds = append(olds, state.WaitBar)
+	}
+	curOhlcvs, lastDone, err := buildAggSeriesWithRuntimeDeps(f.deps, f.Instrument, state.TimeFrame,
+		curRows, bigTfMSecs, f.PreFire, olds, srcMSecs, false, f.isWarmUp)
+	if err != nil {
+		return err
+	}
+	_, err = f.onStateOhlcvsWithErr(state, curOhlcvs, lastDone)
+	return err
+}
+
+// onCoarseData feeds the states built from the coarse loader with its bars finished by endMS, without a bar of
+// the finest timeframe: the stored fine bars have a hole there (or start later, or end earlier) while the
+// coarse ones exist. The finest state and the states derived from it get nothing for that span.
+func (f *SeriesFeeder) onCoarseData(endMS int64) *errs.Error {
+	if f.hour == nil {
+		return nil
+	}
+	if next := f.hour.GetRow(); next != nil {
+		if err := f.adjustCoarse(next.TimeMS); err != nil {
+			return err
+		}
+	}
+	hourBars := f.hour.ReadTo(endMS, true)
+	if f.hour.loadErr != nil {
+		return f.hour.loadErr
+	}
+	if len(hourBars) == 0 {
+		return nil
+	}
+	hourBars = f.adjust.apply(hourBars)
+	hourMSecs := f.hour.TFMSecs
+	// coarsest first, as onNewData does
+	for i := len(f.States) - 1; i >= 1; i-- {
+		state := f.States[i]
+		if int64(state.TFSecs)*1000 < hourMSecs {
+			continue
+		}
+		if err := f.feedDerivedState(state, hourBars, hourMSecs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deferOpenBucket reports whether the source bar only extends the open bucket of a
@@ -1003,6 +1044,20 @@ type DBSeriesFeeder struct {
 	SeriesFeeder
 	*TfSeriesLoader
 	symbols *orm.Catalog
+	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
+	coarseTurn bool
+}
+
+// coarseBatch is a bar of the coarse loader that is due before the next bar of the finest timeframe.
+type coarseBatch struct {
+	*orm.DataSeries
+}
+
+func (b coarseBatch) TimeMS() int64 {
+	if b.DataSeries == nil {
+		return 0
+	}
+	return b.DataSeries.TimeMS
 }
 
 func (f *DBSeriesFeeder) syncSymbolState() {
@@ -1037,7 +1092,22 @@ func (f *DBSeriesFeeder) syncSymbolState() {
 get the end timestamp of next bar
 */
 func (f *DBSeriesFeeder) getNextMS() int64 {
+	if f.coarseLeads() {
+		return f.hour.nextMS
+	}
 	return f.nextMS
+}
+
+// coarseLeads reports whether the next bar of the coarse loader ends before the next bar of the finest
+// timeframe does, which only happens where the stored fine bars are missing (a hole, a later start or an
+// earlier end than the coarse bars). The replay is then driven by the coarse bar, so the timeframes built
+// from the coarse loader keep closing on time instead of arriving in one burst when the fine bars resume.
+func (f *DBSeriesFeeder) coarseLeads() bool {
+	h := f.hour
+	if h == nil || h.loadErr != nil || f.loadErr != nil || h.nextMS <= 0 || h.nextMS >= f.nextMS {
+		return false
+	}
+	return f.deps.isBacktest() && h.GetRow() != nil
 }
 
 func (f *DBSeriesFeeder) SetEndMS(ms int64) {
@@ -1089,6 +1159,10 @@ func (f *DBSeriesFeeder) SubTfs(timeFrames []string, delOther bool) []string {
 }
 
 func (f *DBSeriesFeeder) CallNext() {
+	if f.coarseTurn {
+		// the batch handed out is a coarse bar: the finest loader keeps its position
+		return
+	}
 	f.syncSymbolState()
 	f.TfSeriesLoader.SetNext()
 }
@@ -1096,6 +1170,10 @@ func (f *DBSeriesFeeder) CallNext() {
 func (f *DBSeriesFeeder) GetBatch() Batch {
 	if f.loadErr != nil {
 		return &seriesLoadErrorBatch{err: f.loadErr}
+	}
+	if f.coarseLeads() {
+		f.coarseTurn = true
+		return coarseBatch{DataSeries: f.hour.GetRow()}
 	}
 	row := f.GetRow()
 	if row != nil {
@@ -1109,6 +1187,10 @@ func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 		return failed.err
 	}
 	f.syncSymbolState()
+	if coarse, ok := batch.(coarseBatch); ok {
+		f.coarseTurn = false
+		return f.onCoarseData(coarse.EndMS)
+	}
 	if row, ok := batch.(SeriesBatch); ok {
 		evt := row.CloneWithExSymbol(f.Instrument)
 		if evt != nil {
