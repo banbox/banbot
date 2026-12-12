@@ -3,7 +3,6 @@ package orm
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -16,7 +15,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -148,12 +146,9 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 	}
 	sort.SliceStable(valid, func(i, j int) bool { return valid[i].PubMS < valid[j].PubMS })
 
-	questDB := q.isQuestDB()
 	defer q.storage.lockAdjustWriter(table, sid)()
-	if questDB {
-		if err := waitForQuestWalApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
-			return res, NewDbErr(core.ErrDbReadFail, err)
-		}
+	if err := q.backend().AwaitApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
+		return res, NewDbErr(core.ErrDbReadFail, err)
 	}
 	stored, err := q.ListFinRows(ctx, statement, FinListOptions{Sids: []int32{sid}, EndFrom: minEnd, EndTo: maxEnd + 1})
 	if err != nil {
@@ -211,39 +206,22 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 	for _, row := range writes {
 		res.LastPubMS = max(res.LastPubMS, row.PubMS)
 	}
-	if questDB {
-		// The rows are written and stay written. Returning before they are readable would let the caller plan
-		// the next save, or serve an as-of read, from the old state.
-		if err := waitForQuestFinRowVisible(ctx, q, table, writes[len(writes)-1]); err != nil {
-			return res, NewDbErr(core.ErrDbReadFail, err)
-		}
+	// The rows are written and stay written. Returning before they are readable would let the caller plan the
+	// next save, or serve an as-of read, from the old state. Rows of one save are committed in order, so the last
+	// one being readable means all of them are.
+	if err := q.awaitFinRow(ctx, table, writes[len(writes)-1]); err != nil {
+		return res, NewDbErr(core.ErrDbReadFail, err)
 	}
 	return res, nil
 }
 
-// waitForQuestFinRowVisible waits until a written row can be read back. Rows of one save are committed in
-// order, so the last one being readable means all of them are.
-func waitForQuestFinRowVisible(ctx context.Context, q *Queries, table string, row *FinRow) error {
-	ok, err := q.waitRead(ctx, func() (bool, error) {
-		var n int64
-		err := q.db.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE sid = $1 AND ts = $2 AND period_end = $3 AND period = $4",
-			row.Sid, time.UnixMilli(row.PubMS).UTC(), row.PeriodEnd, row.Period).Scan(&n)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return false, nil
-			}
-			return false, err
-		}
-		return n > 0, nil
-	})
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb fundamentals row not visible before timeout: table=%s sid=%d ts=%d period_end=%d",
-			table, row.Sid, row.PubMS, row.PeriodEnd)
-	}
-	return nil
+// awaitFinRow waits (QuestDB) until a written row can be read back.
+func (q *Queries) awaitFinRow(ctx context.Context, table string, row *FinRow) error {
+	return q.backend().AwaitRow(ctx, q, table, "sid = $1 AND ts = $2 AND period_end = $3 AND period = $4",
+		[]any{row.Sid, time.UnixMilli(row.PubMS).UTC(), row.PeriodEnd, row.Period}, func() error {
+			return errs.NewMsg(core.ErrDbReadFail, "questdb fundamentals row not visible before timeout: table=%s sid=%d ts=%d period_end=%d",
+				table, row.Sid, row.PubMS, row.PeriodEnd)
+		})
 }
 
 // finInsertBatch bounds one INSERT (at most 6+17 bound parameters per row).
@@ -255,7 +233,7 @@ func (q *Queries) insertFinRows(ctx context.Context, statement string, rows []*F
 	table := FinTable(statement)
 	std := finStdFields[statement]
 	stdSet := finStdFieldSets[statement]
-	questDB := q.isQuestDB()
+	be := q.backend()
 	cols := make([]string, 0, len(std)+7)
 	cols = append(cols, "sid", "ts", "end_ms", "period_end", "period", "currency")
 	for _, name := range std {
@@ -263,10 +241,7 @@ func (q *Queries) insertFinRows(ctx context.Context, statement string, rows []*F
 	}
 	cols = append(cols, "extra")
 	head := "INSERT INTO " + table + " (" + strings.Join(cols, ",") + ") VALUES "
-	tail := ""
-	if !questDB {
-		tail = " ON CONFLICT (sid, ts, period_end, period) DO NOTHING"
-	}
+	tail := be.InsertIgnoreTail("sid, ts, period_end, period")
 	n := len(cols)
 	insert := func(db DBTX, batch []*FinRow) error {
 		var sql strings.Builder
@@ -281,18 +256,15 @@ func (q *Queries) insertFinRows(ctx context.Context, statement string, rows []*F
 				if c > 0 {
 					sql.WriteByte(',')
 				}
-				sql.WriteByte('$')
-				sql.WriteString(strconv.Itoa(i*n + c + 1))
-				if c == n-1 && !questDB {
-					sql.WriteString("::jsonb")
+				if c == n-1 {
+					sql.WriteString(be.JSONParam(i*n + c + 1))
+				} else {
+					sql.WriteByte('$')
+					sql.WriteString(strconv.Itoa(i*n + c + 1))
 				}
 			}
 			sql.WriteByte(')')
-			if questDB {
-				args = append(args, row.Sid, time.UnixMilli(row.PubMS).UTC(), row.PubMS+1, row.PeriodEnd, row.Period, row.Currency)
-			} else {
-				args = append(args, row.Sid, row.PubMS, row.PubMS+1, row.PeriodEnd, row.Period, row.Currency)
-			}
+			args = append(args, row.Sid, be.TimeArg(row.PubMS), row.PubMS+1, row.PeriodEnd, row.Period, row.Currency)
 			var extra map[string]float64
 			base := len(args)
 			for range std {
@@ -333,10 +305,7 @@ func (q *Queries) insertFinRows(ctx context.Context, statement string, rows []*F
 		}
 		return nil
 	}
-	if questDB {
-		return run(q)
-	}
-	return q.inPgTx(ctx, run)
+	return be.InWriteTx(ctx, q, run)
 }
 
 // FinListOptions filters ListFinRows. Zero values do not filter.
@@ -394,7 +363,7 @@ func (q *Queries) scanFinRows(ctx context.Context, statement string, opts FinLis
 	if table == "" {
 		return fmt.Errorf("unknown fundamentals statement %q", statement)
 	}
-	sel := newFinSelection(statement, opts.Fields, q.isQuestDB(), true)
+	sel := newFinSelection(statement, opts.Fields, q.backend(), true)
 	where, args := q.finWhere(opts)
 	sql := "SELECT " + sel.columns() + " FROM " + table + where + " ORDER BY sid, ts, period_end, period"
 	return q.queryFin(ctx, sql, args, sel, func(sid int32, pubMS, periodEnd int64, period, currency string, vals []float64, extra []byte) error {
@@ -459,12 +428,7 @@ func (q *Queries) finWhere(opts FinListOptions) (string, []any) {
 }
 
 // finTS converts a unix-ms time to the backend's ts parameter (QuestDB timestamp, PostgreSQL bigint).
-func (q *Queries) finTS(ms int64) any {
-	if q.isQuestDB() {
-		return time.UnixMilli(ms).UTC()
-	}
-	return ms
-}
+func (q *Queries) finTS(ms int64) any { return q.backend().TimeArg(ms) }
 
 var finSafeField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -472,7 +436,7 @@ var finSafeField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // non-standard ones extracted from the extra object in SQL, or the whole extra object.
 type finSelection struct {
 	statement string
-	questDB   bool
+	ops       MetaOps
 	names     []string        // value names in scan order: standard columns, then SQL-extracted extra fields
 	exprs     []string        // SQL expression of each name
 	wantExtra bool            // the raw extra object is selected and decoded by the caller
@@ -482,8 +446,8 @@ type finSelection struct {
 // newFinSelection plans the projection for fields (nil = everything). decodeExtra makes non-standard fields come
 // from the decoded extra object (any field name works); otherwise they are extracted in SQL, which needs
 // identifier-like names.
-func newFinSelection(statement string, fields []string, questDB, decodeExtra bool) *finSelection {
-	sel := &finSelection{statement: statement, questDB: questDB}
+func newFinSelection(statement string, fields []string, ops MetaOps, decodeExtra bool) *finSelection {
+	sel := &finSelection{statement: statement, ops: ops}
 	if fields == nil {
 		for _, name := range finStdFields[statement] {
 			sel.names = append(sel.names, name)
@@ -516,11 +480,7 @@ func newFinSelection(statement string, fields []string, questDB, decodeExtra boo
 			continue
 		}
 		sel.names = append(sel.names, name)
-		if questDB {
-			sel.exprs = append(sel.exprs, "json_extract(extra, '$."+name+"')::double")
-		} else {
-			sel.exprs = append(sel.exprs, "(extra->>'"+name+"')::float8")
-		}
+		sel.exprs = append(sel.exprs, ops.JSONFloat("extra", name))
 	}
 	return sel
 }
@@ -532,11 +492,7 @@ func (s *finSelection) columns() string {
 		cols = append(cols, expr+" AS "+quoteIdent("v"+strconv.Itoa(i)))
 	}
 	if s.wantExtra {
-		if s.questDB {
-			cols = append(cols, "extra")
-		} else {
-			cols = append(cols, "extra::text")
-		}
+		cols = append(cols, s.ops.JSONSelect("extra"))
 	}
 	return strings.Join(cols, ", ")
 }
@@ -552,8 +508,6 @@ func (q *Queries) queryFin(ctx context.Context, sql string, args []any, sel *fin
 	defer rows.Close()
 	var (
 		sid       int32
-		tsPg      int64
-		tsQuest   time.Time
 		periodEnd int64
 		period    pgtype.DriverBytes // valid until the next row: interned below
 		currency  pgtype.DriverBytes
@@ -563,11 +517,8 @@ func (q *Queries) queryFin(ctx context.Context, sql string, args []any, sel *fin
 	vals := make([]float64, len(sel.names))
 	dest := make([]any, 0, len(cells)+6)
 	dest = append(dest, &sid)
-	if sel.questDB {
-		dest = append(dest, &tsQuest)
-	} else {
-		dest = append(dest, &tsPg)
-	}
+	tsDest, tsMS := sel.ops.TimeScan()
+	dest = append(dest, tsDest)
 	dest = append(dest, &periodEnd, &period, &currency)
 	for i := range cells {
 		dest = append(dest, &cells[i])
@@ -589,10 +540,7 @@ func (q *Queries) queryFin(ctx context.Context, sql string, args []any, sel *fin
 		if err := rows.Scan(dest...); err != nil {
 			return err
 		}
-		pubMS := tsPg
-		if sel.questDB {
-			pubMS = tsQuest.UnixMilli()
-		}
+		pubMS := tsMS()
 		for i := range cells {
 			if cells[i].Valid {
 				vals[i] = cells[i].Float64

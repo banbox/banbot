@@ -371,17 +371,12 @@ func (q *CatalogQueries) ImportRuleVersions(ctx context.Context, specs []RuleVer
 			return report, err
 		}
 	}
-	if q.isQuestDB() {
-		for _, w := range writes {
-			sid, want := w.ins.ID, time.UnixMicro(w.ins.Ver).UTC()
-			err := waitForQuestTimestampVisible(ctx, q.Queries, `SELECT max(ts) FROM instrument_q WHERE sid = $1 AND ts = $2`,
-				[]any{sid, want}, want, func() error {
-					return fmt.Errorf("questdb rule version not visible before timeout: table=instrument_q sid=%d ts=%s", sid, want.Format(time.RFC3339))
-				})
-			if err != nil {
-				return report, err
-			}
-		}
+	written := make([]*Instrument, len(writes))
+	for i, w := range writes {
+		written[i] = w.ins
+	}
+	if err := q.backend().AwaitRuleVersions(ctx, q.Queries, written); err != nil {
+		return report, err
 	}
 	return report, nil
 }
@@ -409,13 +404,5 @@ ON CONFLICT (sid, ts) DO UPDATE SET ` + strings.Join(set, ", ") + `, is_deleted 
 }()
 
 func (q *CatalogQueries) insertRuleVersion(ctx context.Context, ins *Instrument) error {
-	if q.isQuestDB() {
-		return insertInstrumentQuest(ctx, q.db, ins, time.UnixMicro(ins.Ver).UTC(), false)
-	}
-	args, err := instrumentArgs(ins, ins.Ver)
-	if err != nil {
-		return err
-	}
-	_, err = q.db.Exec(ctx, pgInsertRuleVersionSQL, args...)
-	return err
+	return q.backend().WriteRuleVersion(ctx, q.Queries, ins)
 }

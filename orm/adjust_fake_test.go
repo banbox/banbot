@@ -167,13 +167,8 @@ func (db *adjFakeDB) Exec(_ context.Context, sql string, args ...interface{}) (p
 		if db.quest {
 			return pgconn.CommandTag{}, errors.New("PostgreSQL statement on QuestDB: " + sql)
 		}
-		var row AdjFactor
 		upsert := strings.Contains(sql, "ON CONFLICT")
-		if upsert {
-			row = AdjFactor{Sid: args[0].(int32), SubID: args[1].(int32), StartMs: args[2].(int64), Factor: args[3].(float64), Share: args[4].(float64)}
-		} else {
-			row = AdjFactor{Sid: args[0].(int32), StartMs: args[1].(int64), Factor: args[2].(float64), Share: args[3].(float64)}
-		}
+		row := AdjFactor{Sid: args[0].(int32), SubID: args[1].(int32), StartMs: args[2].(int64), Factor: args[3].(float64), Share: args[4].(float64)}
 		for _, cur := range db.liveFactors() {
 			if cur.Sid == row.Sid && cur.SubID == row.SubID && cur.StartMs == row.StartMs && !upsert {
 				return pgconn.CommandTag{}, errors.New("duplicate key value violates unique constraint adj_factors_pkey")
@@ -223,8 +218,8 @@ func (db *adjFakeDB) Exec(_ context.Context, sql string, args ...interface{}) (p
 }
 
 var (
-	adjFakeLowerBound = regexp.MustCompile(`start_ms >= (\d+)`)
-	adjFakeUpperBound = regexp.MustCompile(`start_ms < (\d+)`)
+	adjFakeLowerBound = regexp.MustCompile(`start_ms >= \$(\d+)`)
+	adjFakeUpperBound = regexp.MustCompile(`start_ms < \$(\d+)`)
 )
 
 func (db *adjFakeDB) Query(_ context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
@@ -251,15 +246,21 @@ func (db *adjFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 		sid, related := args[0].(int32), strings.Contains(sql, "(sid = $1 OR sub_id = $1)")
 		startMS, endMS := int64(0), int64(0)
 		if m := adjFakeLowerBound.FindStringSubmatch(sql); m != nil {
-			startMS, _ = strconv.ParseInt(m[1], 10, 64)
+			n, _ := strconv.Atoi(m[1])
+			startMS = args[n-1].(int64)
 		}
 		if m := adjFakeUpperBound.FindStringSubmatch(sql); m != nil {
-			endMS, _ = strconv.ParseInt(m[1], 10, 64)
+			n, _ := strconv.Atoi(m[1])
+			endMS = args[n-1].(int64)
 		}
 		var rows [][]any
 		for _, cur := range db.liveFactors() {
 			if (cur.Sid == sid || (related && cur.SubID == sid)) && cur.StartMs >= startMS && (endMS == 0 || cur.StartMs < endMS) {
-				rows = append(rows, []any{cur.Sid, cur.SubID, cur.StartMs, cur.Factor, cur.Share})
+				row := []any{cur.Sid, cur.SubID, cur.StartMs, cur.Factor, cur.Share}
+				if db.quest {
+					row = append(row, false) // is_deleted: the fake returns live rows only
+				}
+				rows = append(rows, row)
 			}
 		}
 		return newFakeRows(rows), nil
