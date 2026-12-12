@@ -28,9 +28,10 @@ import (
 const DefCalcOptBest = "good3"
 
 // optPickers chooses the best trial of a set by name (opt/search registry).
-var optPickers = search.NewPickers[*OptInfo]("opt.picker", DefCalcOptBest, getBestByScore)
+var optPickers = newOptPickers()
 
-func init() {
+func newOptPickers() *search.Pickers[*OptInfo] {
+	pickers := search.NewPickers[*OptInfo]("opt.picker", DefCalcOptBest, getBestByScore)
 	for name, picker := range map[string]search.Picker[*OptInfo]{
 		"score":   getBestByScore,
 		"good3":   optGood3,
@@ -48,8 +49,9 @@ func init() {
 		"good0t7":  optGood0t7,
 		"good3t10": optGood3t10,
 	} {
-		optPickers.Register(name, picker)
+		pickers.Register(name, picker)
 	}
+	return pickers
 }
 
 // OptPickerNames lists the registered picker names, sorted.

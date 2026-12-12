@@ -107,6 +107,8 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		// a data-provider one (providers read corporate actions through Storage).
 		"CorpActions", "Scheduler", "Notifications", "ScriptCommands", "NotificationTester",
 		"Dump", "DefaultAccount",
+		// Forker derives runtimes (Runtime.Fork): an assembly capability, not a data dependency.
+		"Forker",
 	}
 	if got := structFieldNames(reflect.TypeOf(RuntimeDeps{})); !reflect.DeepEqual(got, wantRuntimeFields) {
 		t.Fatalf("RuntimeDeps fields = %v, want %v; classify every added dependency in each narrow projection", got, wantRuntimeFields)
@@ -118,7 +120,8 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		"Callbacks", "Exchange",
 		// scopes and limitGaps are the provider's own shared state: created by the data package for the root
 		// dependencies and shared by its market views, never supplied by the runtime projection.
-		"scopes", "limitGaps", "IdentityErr", "ExchangeName", "MarketType",
+		// barCache is the trial runner's optional history window cache (data.RuntimeDeps.SetBarCache).
+		"scopes", "limitGaps", "barCache", "IdentityErr", "ExchangeName", "MarketType",
 	}
 	if got := structFieldNames(reflect.TypeOf(data.RuntimeDeps{})); !reflect.DeepEqual(got, wantDataFields) {
 		t.Fatalf("data.RuntimeDeps fields = %v, want %v; update RuntimeDeps.DataDeps for every added field", got, wantDataFields)
