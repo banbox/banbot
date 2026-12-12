@@ -12,8 +12,12 @@ class TestSocket {
 	push() {
 		this.onmessage?.({
 			data: JSON.stringify({
-				a: 'subscribe',
-				series: [{ TimeMS: 1000, Values: { open: 1, high: 1, low: 1, close: 1 } }]
+				topic: 'series',
+				data: {
+					series: [{ TimeMS: 1000, Values: { open: 1, high: 1, low: 1, close: 1 } }],
+					secs: 60,
+					upd: 5
+				}
 			})
 		});
 	}

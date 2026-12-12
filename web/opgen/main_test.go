@@ -26,8 +26,24 @@ func TestGeneratedTypesAreCurrent(t *testing.T) {
 	}
 }
 
+func TestGeneratedWsTypesAreCurrent(t *testing.T) {
+	want := renderWs()
+	got, err := os.ReadFile("../ui/src/lib/ws.gen.ts")
+	if err != nil {
+		t.Fatalf("read generated ws types: %v (run go generate ./web/opgen)", err)
+	}
+	if string(got) != want {
+		t.Fatal("web/ui/src/lib/ws.gen.ts is stale: run `go generate ./web/opgen`")
+	}
+	for _, name := range []string{"DevFrame", "LiveFrame", "'series'", "'events'", "'btPrg'"} {
+		if !strings.Contains(want, name) {
+			t.Errorf("generated ws types miss %s", name)
+		}
+	}
+}
+
 func TestRenderIsDeterministic(t *testing.T) {
-	if render() != render() {
+	if render() != render() || renderWs() != renderWs() {
 		t.Fatal("generated output differs between runs")
 	}
 }

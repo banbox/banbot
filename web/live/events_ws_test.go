@@ -2,6 +2,8 @@ package live
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"testing"
@@ -88,11 +90,11 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 	}
 	var event dashboardEvent
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if err := conn.ReadJSON(&event); err != nil || !event.Snapshot || len(event.Topics) != 1 || event.Topics[0] != "orders" {
+	if err := readDashboardEvent(conn, &event); err != nil || !event.Snapshot || len(event.Topics) != 1 || event.Topics[0] != "orders" {
 		t.Fatalf("snapshot=%+v error=%v", event, err)
 	}
 	event = dashboardEvent{}
-	if err := conn.ReadJSON(&event); err != nil || event.Snapshot || event.Seq != 0 || len(event.Topics) != 1 || event.Topics[0] != "orders" {
+	if err := readDashboardEvent(conn, &event); err != nil || event.Snapshot || event.Seq != 0 || len(event.Topics) != 1 || event.Topics[0] != "orders" {
 		t.Fatalf("periodic event=%+v error=%v", event, err)
 	}
 
@@ -106,7 +108,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 		t.Helper()
 		var frame dashboardEvent
 		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		if err := c.ReadJSON(&frame); err != nil || frame.Seq != seq || frame.Snapshot != snapshot ||
+		if err := readDashboardEvent(c, &frame); err != nil || frame.Seq != seq || frame.Snapshot != snapshot ||
 			len(frame.Topics) != 1 || frame.Topics[0] != "balance" || frame.Change != nil {
 			t.Fatalf("balance frame=%+v error=%v, want seq %d snapshot %t", frame, err, seq, snapshot)
 		}
@@ -141,4 +143,19 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatalf("connection stayed open after shutdown: %v", err)
 	}
+}
+
+// readDashboardEvent reads one events-topic frame and decodes its payload.
+func readDashboardEvent(c *websocket.Conn, out *dashboardEvent) error {
+	var frame struct {
+		Topic string          `json:"topic"`
+		Data  json.RawMessage `json:"data"`
+	}
+	if err := c.ReadJSON(&frame); err != nil {
+		return err
+	}
+	if frame.Topic != topicEvents.Name {
+		return fmt.Errorf("unexpected topic %q", frame.Topic)
+	}
+	return json.Unmarshal(frame.Data, out)
 }

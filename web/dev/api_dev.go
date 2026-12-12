@@ -111,11 +111,7 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 	s.wg.Add(1)
 	s.wsMu.Unlock()
 	defer s.wg.Done()
-	client := s.NewWsClient(c)
-	if client.closed.Load() {
-		return
-	}
-	client.HandleForever()
+	s.serveWs(c)
 }
 
 func (s *DevServer) getStratTree(c *fiber.Ctx) error {

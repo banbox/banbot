@@ -31,6 +31,7 @@ import (
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -48,6 +49,7 @@ type apiHandlers struct {
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
 	approvals      *liveApprovals
+	events         *wshub.Hub[string]
 
 	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
 	proposals *scriptProposals
@@ -62,7 +64,7 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 		// An unbound handler owns an empty runtime: its routes fail closed.
 		deps = &biz.RuntimeDeps{}
 	}
-	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
+	return &apiHandlers{deps: deps, events: wshub.New[string](wshub.Options{}), remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
 		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
 }
 

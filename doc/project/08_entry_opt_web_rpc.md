@@ -93,11 +93,12 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | 目录/文件 | 作用 |
 | --- | --- |
 | `main.go` | 对外入口：`RunDev`、`NewCommand`、`NewDevCommandWithFactory`、`StartApiWithRuntimeDeps(lifecycle, deps)`（实盘 API 只能由 `biz.RuntimeDeps` 启动）。 |
-| `base/api_com.go`、`base/api_ws.go`、`base/websocket.go`、`base/ws_hub.go`、`base/biz_com.go` | 参数校验 `VerifyArg`、错误处理、WebSocket 客户端与 Hub（订阅、广播）。每个客户端有容量 64 的帧队列和独立写协程，`Publish` 只序列化一次、对订阅者非阻塞入队：队满丢弃该客户端最旧的帧（其余客户端不受影响），队列持续溢出超过 10 秒或单次写超过 5 秒的客户端被断开。`NewWsHub(deps)` 绑定一个 `data.RuntimeDeps`，路由经 `RegApiWebsocketWithHub`、`RegApiKlineWithRuntimeDeps`、`RegApiSeriesWithRuntimeDeps` 注册，品种目录与数据源取自 `deps`。 |
+| `base/api_com.go`、`base/api_ws.go`、`base/websocket.go`、`base/ws_hub.go`、`base/biz_com.go` | 参数校验 `VerifyArg`、错误处理、K 线 WebSocket。`WsHub` 是 `wshub.Hub[int32]`（按品种 sid 订阅）的薄封装，`Publish` 只序列化一次并以 `series` 主题帧入队；`NewWsHub(deps)` 绑定一个 `data.RuntimeDeps`，路由经 `RegApiWebsocketWithHub`、`RegApiKlineWithRuntimeDeps`、`RegApiSeriesWithRuntimeDeps` 注册，品种目录与数据源取自 `deps`。 |
+| `wshub/` | 三类 WebSocket（K 线、实盘仪表盘事件、开发端状态）共用的泛型 `Hub[K]`，见下文「WebSocket Hub」。 |
 | `base/ops_kline.go`、`base/ops_palette.go`、`base/api_kline.go`、`base/api_csv.go`、`base/indicators.go` | K 线与序列读取是 `op.Operation`：`kline_hist`、`list_kline_symbols`、`list_data_sources`、`get_series`（`KlineSeriesOps`/`KlineOps`）、`get_indicator_catalog`、`calc_indicator`（`IndicatorOps`），MCP 工具 `get_kline` 是同一读取加 1500 根上限（`KlineToolOp`，仅 MCP）；命令面板 `PaletteOp` 由开发端与实盘共用。`RegApiKlineWithRuntimeDeps`/`RegApiSeriesWithRuntimeDeps` 用 `op.Fiber` 挂载这些操作。另含 CSV 上传/列表/取数、指标计算（`DrawInd`、`AdvInd`）。 |
 | `op/` | Web 操作层，见下「Web Operation 层」。 |
 | `connect/` | 开发端与实盘共用的配对/API Key 服务 `Service`（懒开令牌库、`Code`/`Tokens`/`Revoke`/`Redeem`，错误统一为 `mcp.ToolError`）。 |
-| `opgen/` | `go generate ./web/opgen` 生成 `web/ui/src/lib/api.gen.ts`；`TestGeneratedTypesAreCurrent` 在文件过期时失败。 |
+| `opgen/` | `go generate ./web/opgen` 生成 `web/ui/src/lib/api.gen.ts` 与 `ws.gen.ts`；`TestGeneratedTypesAreCurrent`、`TestGeneratedWsTypesAreCurrent` 在文件过期时失败。 |
 | `dev/runtime.go` | `DevServer` 状态、`DevDeps`、按市场标签解析 `data.RuntimeDeps` 的 `dataFor`（经 `Markets.Pick`：不带标签时运行时须只有一个市场，否则返回列出标签与“the market parameter”的 `CodeNotSupport` 类型错误；未知标签 `CodeParamInvalid`）与按 sid 解析的 `dataForSID`。 |
 | `dev/main.go` | `web` 命令：host/port/password 参数、basic auth、静态资源、`listenWithContext`。 |
 | `dev/api_dev.go` | 开发 API 全部路由（`RegAPI`，见 2.3.1）、文件操作 `handleFileOp`、回测提交、构建 `handleBuild`、文本读写、下载。`GET /api/dev/logs` 读取当前 Web 实例通过 `--logfile` 配置的日志文件，支持按字节分页（`end`、`limit`）。 |
@@ -188,9 +189,10 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `ReportDeps` | `opt/reports.go` | 报告所需依赖（配置、钱包、数据库、时钟、`Markets`），由 `NewReportDeps(biz.RuntimeDeps)` 构造。品种按运行时市场解析（`symbol` → `Catalog.Resolve`），行情查询会话 `queries(ins)` 绑定品种所属市场的数据场所。 |
 | `PairPicker` | `opt/reports.go` | 交易对选择器函数类型；`RegisterPairPicker`/`GetPairPicker` 管理注册表。 |
 | `FactorFunc` / `FacArgs` | `opt/tools.go` | `bt-factor` 工具的因子注册。 |
-| `DevServer` | `web/dev/runtime.go` | 开发 Web 状态：任务表、运行中的 cmd、WebSocket 客户端、数据工具。 |
+| `DevServer` | `web/dev/runtime.go` | 开发 Web 状态：任务表、运行中的 cmd、WebSocket Hub（`wsHub`）、数据工具。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
-| `WsHub` / `WsClient` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*data.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{a,series,secs,upd}` JSON，每客户端独立有界队列与写协程；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
+| `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*data.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
+| `wshub.Hub[K]` / `Client[K]` / `Topic[M]` | `web/wshub` | 泛型 WebSocket 扇出，见「WebSocket Hub」。 |
 | `accountSnapshotPayload` | `web/live/account_snapshot.go` | `GET /account_snapshot` 与 MCP `get_account_snapshot` 的响应：按账本来源（模拟账本/内嵌 execution/Hub 快照/场所余额）给出每币种现金与每品种持仓，`instruments`（持仓品种在 catalog 中的 `base.SymbolView` 事实：asset、kind、market 标签、venue，按持仓的 `instrument` 键；`web/live/account_facts.go`，品种不在 catalog 时缺省），`balanceItems` 把现金行渲染为 `/balance` 的 `items`。 |
 | `apiHandlers` | `web/live/biz.go` | 实盘 API 处理器，绑定 `biz.RuntimeDeps`（钱包、订单、策略任务、配置）。 |
 | `apiServer` | `web/live/main.go` | 实盘 API 服务器，实现 `ServerLifecycle`的 Stop/Join。 |
@@ -409,7 +411,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 执行页另用 JWT 调用所选机器人的 `GET /api/bot/version`。旧节点或读取失败时版本显示未知，切换节点、账户或令牌后丢弃迟到响应。命令面板用「版本」或 `Version` 查找执行页。
 - `strategy_jobs` 按品种、周期与策略列出最近处理的 K 线收盘时间 `last_bar_ms` 及预计下一根收盘时间 `expected_bar_ms`。连续交易市场根据已观测到的收盘加一周期计算预计值。下一根收盘逾期达到 `max(15 秒, 一周期)` 才标记停滞，追上最近已结束的 K 线后恢复。无观测、非连续交易日历和非 K 线任务保留未知。总览在任一任务停滞时显示停滞，有任务且全部正常时显示正常，其余情况显示未知。
 - `GET /api/bot/risk_summary` 返回标记价可用时的仓位名义金额与总敞口、账本可推导的保证金占用、距运行时峰值的回撤，以及账户入场状态。内嵌模式可从熔断采样记录读取 UTC 当日峰值和暂停截止时间。缺少依据的字段返回 `null`，页面以空值或未知状态呈现。
-- `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution` 使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议。每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
+- `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution` 使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议，每帧为 `{topic:"events",data:{topics,snapshot?,seq?,change?}}`，下文字段位于 `data`。每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
 - 订单与执行主题每 2 秒发送无序号的兜底刷新提示，余额和任务每 6 秒发送，日志文件元数据变化时发送日志提示。订单页在当前筛选和分页游标上更新机器人订单，任务通知更新手动入场任务列表。总览以即时订单通知更新统计，以余额通知更新余额与统计，周期统计保留 6 秒刷新频率。交易所订单和仓位按页面操作查询。策略任务页刷新任务及操作权限时保留编辑草稿。日志页拉取最新尾部并在重叠时合并历史。
 - `POST /api/bot/exit_order` 的部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key` 重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
 - 订单页的开仓、平仓和盈亏更新，策略任务页的参数与启停操作，以及总览的延迟入场和余额刷新在对应控件附近显示双语回执。平仓显示处理与失败计数，交易所仓位平仓还显示已知成交数。重放标记来自现有接口的 `idempotent` 字段；开仓回执表示请求已提交。回执只保留在当前页面与登录会话中，切换节点、账户或 JWT 会清空回执并丢弃迟到结果。界面用本地化状态表示失败与权限不足，不展示这些操作的原始错误文本。
@@ -442,6 +444,15 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 - 两处订单页按需计算已平仓交易诊断。回测使用 `/api/dev/bt_orders?summary=true` 的当前筛选，实盘使用账户鉴权的 `/api/bot/trade_summary?source=bot`，最多处理 10,000 条。持仓时长取两条订单腿记录的成交时间差。回撤以累计已实现盈亏计量，同毫秒平仓先求和，按深度列出前十段及其恢复时刻。纳入盈亏计算的订单报价币种不同或未知时，金额回撤为空，持仓时长仍可读取。
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
 - `GET /api/bot/close_preview` 在 JWT 与账户鉴权下返回账户和影响项。机器人订单使用 `source=bot&orderId=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
+
+#### WebSocket Hub
+
+`web/wshub` 是三个 WebSocket 的唯一实现：K 线（`/api/ws/ohlcv`，`base.WsHub`）、实盘仪表盘事件（`/api/bot/ws`）和开发端状态（`/api/dev/ws`）。
+
+- **`Hub[K comparable]`**：持有客户端与按 `K` 键的订阅表（K 线用 `int32` sid，其余用 `string`）。`Admit`/`Serve` 接纳连接并启动该客户端独立的写协程；`Subscribe`/`Unsubscribe` 管理订阅；`Publish(key, frame)` 对订阅者、`Broadcast(frame)` 对全部客户端、`Client.Send(frame)` 对单个客户端入队。帧在发布方只序列化一次，所有接收者共享同一份字节。
+- **有界且不阻塞**：每个客户端有容量 64 的队列。入队从不阻塞发布方：队满丢弃该客户端最旧的帧，其余客户端不受影响；队列持续溢出超过 10 秒或单次写超过 5 秒的客户端被断开并移出 Hub。`Close` 先拒绝新连接再关闭套接字，`Join` 等待写协程与 `Serve` 的处理函数。核心不依赖 fiber，`FiberConn` 适配 `gofiber/contrib/websocket`。
+- **主题声明**：`wshub.Topic[M]{Name, Doc}` 一次声明主题名与负载类型，线上每帧为 `{"topic":<名>,"id"?:<请求 id>,"data":<M>}`。K 线 `series`（`base.SeriesTopic`，数据为 `{series,secs,upd}`）与 `error`；仪表盘 `events`（`dashboardEvent`）；开发端 `status`、`heavyPrg`、`btPrg`。`go generate ./web/opgen` 由 `base.WsTopics()`、`dev.WsTopics()`、`live.WsTopics()` 生成 `web/ui/src/lib/ws.gen.ts`（主题联合、负载类型、`DevFrame`/`LiveFrame` 判别联合），`opgen` 测试对比已提交文件。
+- **各端用法**：K 线客户端发 `{"action":"subscribe"|"unsubscribe","sid"|"symbol","market"}` 订阅 `series`；开发端所有客户端接收全部主题，发 `{"action":"status","id":…}` 得到带同一 `id` 的 `status` 帧；仪表盘事件按连接生成（订单/余额变动、周期快照），经该连接的 `Client.Send` 入队，Ping 仍直接写控制帧。
 
 #### Web Operation 层与 OpenAPI
 

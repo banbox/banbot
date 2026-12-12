@@ -80,7 +80,7 @@ func (s *DevServer) runDataTools(ctx context.Context, deps *data.RuntimeDeps, ar
 		if args.run != nil {
 			args.run.progress(progress)
 		}
-		s.BroadcastWS("", map[string]interface{}{"type": "heavyPrg", "name": task, "progress": progress})
+		s.publishHeavy(task, progress)
 	})
 	return s.maintenance(ctx, deps, args, pBar)
 }

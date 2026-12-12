@@ -11,6 +11,7 @@ import { site } from '$lib/stores/site';
 import { get } from 'svelte/store';
 import { acc } from '$lib/dash/store';
 import { chartToken, ohlcvSocketOptions } from './auth';
+import type { LiveFrame } from '$lib/ws.gen';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
 function seriesToBar(row: any): BarArr {
@@ -97,9 +98,12 @@ export default class MyDatafeed implements Datafeed {
 		};
 		let last_bar: BarArr | null = null;
 		socket.onmessage = (event) => {
-			const result = JSON.parse(event.data);
-			const action = result.a as string;
-			if (action == 'subscribe' && result.series && result.series.length) {
+			const frame = JSON.parse(event.data) as LiveFrame;
+			const action = frame.topic;
+			if (frame.topic == 'series') {
+				if (!frame.data.series?.length) return;
+				// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the callback receives the rows plus the converted bars
+				const result: any = { ...frame.data };
 				result.bars = result.series.map(seriesToBar);
 				const first = result.bars[0] as BarArr;
 				if (last_bar && first[0] == last_bar[0]) {
@@ -111,7 +115,7 @@ export default class MyDatafeed implements Datafeed {
 			} else {
 				const cb = this.listens[action];
 				if (cb) {
-					cb(result);
+					cb(frame.data);
 				} else {
 					console.error('unknown msg:', event);
 				}
