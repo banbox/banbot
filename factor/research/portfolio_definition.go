@@ -3,9 +3,8 @@ package research
 import (
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/utils"
-
 	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/stats"
 )
 
 // ClonePortfolioDefinition preserves legacy JSON identity when policy is absent.
@@ -110,16 +109,16 @@ func (d PortfolioDefinition) EffectiveDriftThreshold() float64 {
 }
 
 func (d PortfolioDefinition) ValidatePolicy() error {
-	if d.LongMinScore != nil && (!utils.IsFinite(*d.LongMinScore)) {
+	if d.LongMinScore != nil && (!stats.IsFinite(*d.LongMinScore)) {
 		return errors.New("research: non-finite portfolio long_min_score")
 	}
-	if d.ShortMaxScore != nil && (!utils.IsFinite(*d.ShortMaxScore)) {
+	if d.ShortMaxScore != nil && (!stats.IsFinite(*d.ShortMaxScore)) {
 		return errors.New("research: non-finite portfolio short_max_score")
 	}
 	if d.UnfilledSlotPolicy != "" && d.UnfilledSlotPolicy != "cash" && d.UnfilledSlotPolicy != "rescale" {
 		return errors.New("research: unknown portfolio unfilled_slot_policy")
 	}
-	if d.AssetCap < 0 || !utils.IsFinite(d.AssetCap) {
+	if d.AssetCap < 0 || !stats.IsFinite(d.AssetCap) {
 		return errors.New("research: invalid portfolio asset_cap")
 	}
 	if d.Universe != nil {
@@ -127,7 +126,7 @@ func (d PortfolioDefinition) ValidatePolicy() error {
 			return err
 		}
 	}
-	if d.DriftThreshold < 0 || d.DriftThreshold >= 1 || !utils.IsFinite(d.DriftThreshold) {
+	if d.DriftThreshold < 0 || d.DriftThreshold >= 1 || !stats.IsFinite(d.DriftThreshold) {
 		return errors.New("research: portfolio drift_threshold must be in [0,1)")
 	}
 	if d.EffectivePolicy() == "" {

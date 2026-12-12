@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -266,12 +266,12 @@ func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botNam
 	name := SignalPushName(botName)
 	var (
 		mu     sync.Mutex
-		client *utils2.ClientIO
+		client *banio.ClientIO
 		ready  atomic.Bool
 		p      *SignalPusher
 	)
 	ready.Store(false)
-	connect := func() (*utils2.ClientIO, error) {
+	connect := func() (*banio.ClientIO, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if client != nil {
@@ -286,11 +286,11 @@ func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botNam
 			return nil, fmt.Errorf("connect %s: %s", addr, err.Short())
 		}
 		sendInit := func() *errs.Error {
-			return cli.WriteMsg(&utils2.IOMsg{Action: "init", Data: name, NoEncrypt: true})
+			return cli.WriteMsg(&banio.IOMsg{Action: "init", Data: name, NoEncrypt: true})
 		}
 		// bansite answers init with getSecret once the key is set up; only then
 		// are signal messages decodable on its side.
-		cli.Listens["getSecret"] = func(msg *utils2.IOMsgRaw) {
+		cli.Listens["getSecret"] = func(msg *banio.IOMsgRaw) {
 			ready.Store(true)
 			if p != nil {
 				p.Replay()
@@ -336,7 +336,7 @@ func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botNam
 			case <-time.After(50 * time.Millisecond):
 			}
 		}
-		if err2 := cli.WriteMsg(&utils2.IOMsg{Action: SignalOrderAction, Data: msg}); err2 != nil {
+		if err2 := cli.WriteMsg(&banio.IOMsg{Action: SignalOrderAction, Data: msg}); err2 != nil {
 			return fmt.Errorf("write: %s", err2.Short())
 		}
 		return nil

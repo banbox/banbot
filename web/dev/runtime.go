@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -18,7 +19,6 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banbot/web/wshub"
@@ -78,7 +78,7 @@ type DevServer struct {
 }
 
 // DataToolsRunner owns maintenance execution outside the web package.
-type DataToolsRunner func(context.Context, *data.RuntimeDeps, *DataToolsArgs, *utils.StagedPrg) *errs.Error
+type DataToolsRunner func(context.Context, *data.RuntimeDeps, *DataToolsArgs, *cliui.StagedPrg) *errs.Error
 
 // DevDeps is the typed construction contract supplied by the entry layer.
 type DevDeps struct {

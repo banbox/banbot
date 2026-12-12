@@ -13,7 +13,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/notify/mail"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/log"
 )
 
@@ -72,13 +73,13 @@ func (s *Session) displayLocation() *time.Location {
 
 // mailer is the SMTP sender of the session's mail configuration.
 func (s *Session) mailer() Mailer {
-	mail := s.config.Mail
-	if mail == nil || !mail.Enable {
+	cfg := s.config.Mail
+	if cfg == nil || !cfg.Enable {
 		return func(string, string, string) error { return fmt.Errorf("runtime SMTP is not configured") }
 	}
-	sender := utils2.NewMailSender(mail.Host, mail.Port, mail.Username, mail.Password)
+	sender := mail.NewMailSender(cfg.Host, cfg.Port, cfg.Username, cfg.Password)
 	return func(subject, body, recipient string) error {
-		return sender.SendMail(mail.Username, []string{recipient}, subject, body, nil, false)
+		return sender.SendMail(cfg.Username, []string{recipient}, subject, body, nil, false)
 	}
 }
 
@@ -179,7 +180,7 @@ func (s *Session) render(msg notify.Message) (map[string]string, bool) {
 	}
 	payload := make(map[string]string, len(template))
 	for key, format := range template {
-		payload[key] = utils2.FormatWithMap(format, values)
+		payload[key] = textx.FormatWithMap(format, values)
 	}
 	return payload, true
 }

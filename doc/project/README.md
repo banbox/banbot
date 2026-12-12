@@ -33,7 +33,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层） rtenv（一个 Runtime 的共享句柄 `Env`，与 orm 同层）
 市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价） quant/risk（协方差、线代、组合分配）
-基础层     core btime com utils config audit notify internal（llm 依赖 config，位于 config 之上）
+基础层     core btime sched config notify internal 及工具包 banio stats fsx textx colls sysx cliui（llm 依赖 config，位于 config 之上）；marketstate（价格/进度状态，依赖 orm，与 orm 同层）；audit 位于交易业务层
 外部       banexg（交易所） banta（技术指标）
 ```
 
@@ -43,7 +43,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 | 目录 | 一句话职责 | 详细文档 |
 |------|-----------|----------|
-| `core/ config/ utils/ btime/ com/ audit/ cmd/ internal/ _testcom/ scripts/ docker/` | 常量、进程级运行标志与 `core.State`、配置分层合并与 RunSpec、市场/场所/账户/换月/品种池配置（`markets`、`venues`、`base_currency`、`markets.<label>.roll/universe`）的校验、时钟、按 sid 的价格缓存、工具库、审计、启动入口、生命周期日志、离线性能门禁、`internal/{archtest,registry,lock}`（架构护栏测试 `go test ./internal/archtest/`、泛型注册表、可切换死锁检测的锁） | [01_foundation.md](01_foundation.md) |
+| `core/ config/ btime/ sched/ marketstate/ banio/ stats/ fsx/ textx/ colls/ sysx/ cliui/ notify/mail/ audit/ cmd/ internal/ _testcom/ scripts/ docker/` | 常量、进程级运行标志与 `core.State`、配置分层合并与 RunSpec、市场/场所/账户/换月/品种池配置（`markets`、`venues`、`base_currency`、`markets.<label>.roll/universe`）的校验、时钟、按 sid 的价格缓存（`marketstate`）、cron 调度器（`sched`）、由原 `utils` 解散出的专职工具包（BanIO、统计指标、文件、文本、集合、系统、终端 UI、邮件）、审计（业务层）、启动入口、生命周期日志、离线性能门禁、`internal/{archtest,registry,lock,testenv}`（`testenv.Setup` 为测试进程的显式初始化；架构护栏测试 `go test ./internal/archtest/`、泛型注册表、可切换死锁检测的锁） | [01_foundation.md](01_foundation.md) |
 | `rtenv/` | 不可变共享句柄 `Env{Core, Clock, Config 快照, Symbols, Storage, Markets}`：Runtime 构造一次，`biz`/`data`/`goods` 的 `RuntimeDeps` 与 `strat.State` 内嵌同一个 `*Env`（再加本包独有句柄），不再各自复制这六项；`Env.MarketOf(ins)` 是品种→市场的唯一入口 | [01_foundation.md](01_foundation.md) |
 | `series/` | data 与策略运行时之间的契约层：`DataSub`（= `orm.Subscription`）、`DataSubKey`/`ParseDataSubKey`、基本面 `FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader`，以及 data 反向调用策略状态的端口 `StrategyState`、`WsJobs`/`WsJob`、`DataJob`/`FundamentalsLoader`（由 `strat` 实现，经 `data.RuntimeDeps.Strategies` 注入，data 不再 import strat） | [02_data_storage.md](02_data_storage.md)、[04_strategy_runtime.md](04_strategy_runtime.md) |
 | `orm/ orm/qdbx/ orm/sql/ derive/ data/ data/pipeline/` | `DataSeries` 模型；证券主表（`Instrument` 版本、别名、内存目录 `Catalog`、市场绑定）；按品种族分表的 K 线与复权/公司行为；换月表与连续合约；基本面、分组成员、参考序列与汇率、债券/期权数据；交易日历存储；QuestDB/PG 读写与表替换（`orm/qdbx`：QuestDB 可见性等待、经校验的表替换与恢复标记、表租约）；派生序列；历史补齐、回放 feeder 与回测/实盘共用的 bar 装配流水线（`data/pipeline`）、实盘采集、逐笔归档、Web 与 MCP 共用的时序读取和下载 | [02_data_storage.md](02_data_storage.md) |

@@ -2,6 +2,11 @@
 # Format: <package>: <var>  # kinds. New globals must not be added;
 # delete an entry when the state moves into an instance.
 
+banio: banClient  # mutated
+banio: banServer  # mutated
+banio: tipRetryTimes  # map,mutated
+banio: tipRetryTimesLock  # mutated
+
 biz: adjMap  # map
 biz: hubSystemInfoKeys  # map
 biz: notificationTestBatch  # sync.Mutex,mutated
@@ -14,10 +19,10 @@ calendar: kindBits  # map
 
 config: DataDir  # mutated
 config: configWriteLocks  # sync.Map,mutated
-config: embeddedProfileNames  # sync.OnceValue
 config: langMsgs  # map,mutated
 config: noExtends  # map
 config: removedRootKeys  # map
+config: ruleCatalog  # atomic.Pointer,mutated
 config: stratDir  # mutated
 config: systemProxyOnce  # sync.Once,mutated
 config: systemProxyURL  # mutated
@@ -94,6 +99,10 @@ goods: producerRegistry  # map,mutated
 goods: producerRegistryMu  # sync.RWMutex,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
+notify/mail: emailQueue  # mutated
+notify/mail: emailQueueOnce  # sync.Once,mutated
+notify/mail: mailSender  # mutated
+
 opt: MapCalcOptBest  # map
 opt: factorRegistry  # map,mutated
 opt: factorRegistryMu  # sync.RWMutex,mutated
@@ -160,18 +169,11 @@ strat: stratFactories  # map,mutated
 strat: stratMakeMu  # sync.RWMutex,mutated
 strat: stratResolvers  # map,mutated
 
-utils: banClient  # mutated
-utils: banServer  # mutated
-utils: dockerOnce  # sync.Once,mutated
-utils: dockerStatus  # mutated
-utils: emailQueue  # mutated
-utils: emailQueueOnce  # sync.Once,mutated
-utils: fgprofRouteOnce  # sync.Once,mutated
-utils: langCache  # mutated
-utils: langCacheMu  # sync.Mutex,mutated
-utils: mailSender  # mutated
-utils: tipRetryTimes  # map,mutated
-utils: tipRetryTimesLock  # mutated
+sysx: dockerOnce  # sync.Once,mutated
+sysx: dockerStatus  # mutated
+sysx: fgprofRouteOnce  # sync.Once,mutated
+sysx: langCache  # mutated
+sysx: langCacheMu  # sync.Mutex,mutated
 
 web/agent: uiLiveRoutes  # map
 web/agent: uiResearchRoutes  # map

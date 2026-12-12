@@ -1,12 +1,12 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -53,7 +53,7 @@ func TestRitaExitAndFillPaysSlippage(t *testing.T) {
 			sym := "RITA-SLIP/USDT:USDT"
 			mgr.clock.SetTimeMS(1_700_000_000_000)
 			mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, sym, 0), last)
-			mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
+			mgr.clock.SetTimeMS(mgr.clock.TimeMS() + marketstate.Day10MSecs + 1)
 			od := cleanupPendingExit(1, sym)
 			od.BindState(mgr.orderState())
 			od.ExitTag, od.Exit, od.Short = "", nil, tc.short

@@ -3,13 +3,13 @@ package biz
 import (
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -298,7 +298,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
@@ -566,7 +566,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		deps := &RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
-			Market: com.NewMarketState(),
+			Market: marketstate.NewMarketState(),
 			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
 			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
 			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
@@ -649,7 +649,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		deps := &RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
-			Market: com.NewMarketState(),
+			Market: marketstate.NewMarketState(),
 			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
 			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
 			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",

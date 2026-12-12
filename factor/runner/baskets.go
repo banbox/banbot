@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"strings"
@@ -231,13 +231,13 @@ func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
 	if err := spec.Band.Validate(); err != nil {
 		return spec, err
 	}
-	if !utils.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
+	if !stats.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
 		return spec, errors.New("runner: baskets min half-life must be finite and non-negative")
 	}
-	if !utils.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
+	if !stats.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
 		return spec, errors.New("runner: baskets max half-life must be finite, non-negative, and >= min half-life")
 	}
-	if !utils.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
+	if !stats.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
 		return spec, errors.New("runner: baskets drift band must be finite and non-negative")
 	}
 	switch spec.WeightMode {
@@ -250,13 +250,13 @@ func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
 	if spec.MaxGross == 0 {
 		spec.MaxGross = 1.0
 	}
-	if !utils.IsFinite(spec.MaxGross) || spec.MaxGross <= 0 || spec.MaxGross > 1+1e-9 {
+	if !stats.IsFinite(spec.MaxGross) || spec.MaxGross <= 0 || spec.MaxGross > 1+1e-9 {
 		return spec, errors.New("runner: baskets max gross must be in (0, 1]")
 	}
 	if spec.GrossPerBasket == 0 {
 		spec.GrossPerBasket = spec.MaxGross / float64(len(spec.Baskets))
 	}
-	if !utils.IsFinite(spec.GrossPerBasket) || spec.GrossPerBasket <= 0 || spec.GrossPerBasket > spec.MaxGross+1e-9 {
+	if !stats.IsFinite(spec.GrossPerBasket) || spec.GrossPerBasket <= 0 || spec.GrossPerBasket > spec.MaxGross+1e-9 {
 		return spec, errors.New("runner: baskets gross per basket must be in (0, MaxGross]")
 	}
 
@@ -288,13 +288,13 @@ func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
 			wCopy = make([]float64, len(b.Weights))
 			absSum := 0.0
 			for j, w := range b.Weights {
-				if !utils.IsFinite(w) {
+				if !stats.IsFinite(w) {
 					return spec, fmt.Errorf("runner: basket %d has nonfinite fixed weight", i)
 				}
 				absSum += math.Abs(w)
 				wCopy[j] = w
 			}
-			if absSum <= 0 || !utils.IsFinite(absSum) {
+			if absSum <= 0 || !stats.IsFinite(absSum) {
 				return spec, fmt.Errorf("runner: basket %d fixed weights must have positive L1 norm", i)
 			}
 			for j := range wCopy {
@@ -365,7 +365,7 @@ func (s *basketStats) accrue(curLP []float64, navPrev float64) {
 				}
 			}
 			pnl := ret * navPrev
-			if utils.IsFinite(pnl) {
+			if stats.IsFinite(pnl) {
 				s.core.pnl += pnl
 				if s.core.open != nil {
 					s.core.open.PnL += pnl
@@ -536,13 +536,13 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			allTradable := true
 			for j, sid := range st.sids {
 				v, ok := values[sid]
-				if !ok || v.Validity != factor.Valid || !utils.IsFinite(v.Value) {
+				if !ok || v.Validity != factor.Valid || !stats.IsFinite(v.Value) {
 					allValid = false
 					break
 				}
 				if spec.UseRawPrice {
 					px := math.Exp(v.Value)
-					if !utils.IsFinite(px) || px <= 0 {
+					if !stats.IsFinite(px) || px <= 0 {
 						allValid = false
 						break
 					}
@@ -686,7 +686,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 				okDrift := true
 				for j := range k {
 					r := math.Exp(st.curLP[j] - st.holdLP[j])
-					if !utils.IsFinite(r) {
+					if !stats.IsFinite(r) {
 						okDrift = false
 						break
 					}
@@ -821,7 +821,7 @@ func estimateBasketWindow(st *basketState, levels [][]float64, spec BasketsSpec)
 		if spec.UseRawPrice {
 			lastRow := levels[len(levels)-1]
 			for j := range k {
-				if lastRow[j] <= 0 || !utils.IsFinite(lastRow[j]) {
+				if lastRow[j] <= 0 || !stats.IsFinite(lastRow[j]) {
 					return basketEstimate{}, false
 				}
 				modelBeta[j] = st.def.Weights[j] / lastRow[j]
@@ -867,13 +867,13 @@ func estimateBasketWindow(st *basketState, levels [][]float64, spec BasketsSpec)
 		if spec.UseRawPrice {
 			v *= lastRow[j]
 		}
-		if !utils.IsFinite(v) {
+		if !stats.IsFinite(v) {
 			return basketEstimate{}, false
 		}
 		unitWeights[j] = v
 		notionalNorm += math.Abs(v)
 	}
-	if notionalNorm <= 1e-12 || !utils.IsFinite(notionalNorm) {
+	if notionalNorm <= 1e-12 || !stats.IsFinite(notionalNorm) {
 		return basketEstimate{}, false
 	}
 	for j := range k {
@@ -885,7 +885,7 @@ func estimateBasketWindow(st *basketState, levels [][]float64, spec BasketsSpec)
 		return basketEstimate{}, false
 	}
 	scaleStd := std / notionalNorm
-	if !utils.IsFinite(scaleStd) || scaleStd <= 0 {
+	if !stats.IsFinite(scaleStd) || scaleStd <= 0 {
 		return basketEstimate{}, false
 	}
 	return basketEstimate{
@@ -923,7 +923,7 @@ func fitMultivariateBasketOLS(levels [][]float64) ([]float64, bool) {
 	means := make([]float64, p+1)
 	for _, row := range levels {
 		for j, v := range row {
-			if !utils.IsFinite(v) {
+			if !stats.IsFinite(v) {
 				return nil, false
 			}
 			means[j] += v / float64(n)
@@ -965,7 +965,7 @@ func fitMultivariateBasketOLS(levels [][]float64) ([]float64, bool) {
 		return nil, false
 	}
 	for _, c := range coef {
-		if !utils.IsFinite(c) {
+		if !stats.IsFinite(c) {
 			return nil, false
 		}
 	}
@@ -991,18 +991,18 @@ func evalBasketCombinationZWithStd(levels [][]float64, beta []float64, dst *[]fl
 		for j, b := range beta {
 			s += b * row[j]
 		}
-		if !utils.IsFinite(s) {
+		if !stats.IsFinite(s) {
 			return 0, 0, false
 		}
 		series = append(series, s)
 	}
 	*dst = series
 	mean, sd, err := stat.MeanStd(series, 1)
-	if err != nil || sd <= 1e-12 || !utils.IsFinite(sd) {
+	if err != nil || sd <= 1e-12 || !stats.IsFinite(sd) {
 		return 0, 0, false
 	}
 	z = (series[n-1] - mean) / sd
-	if !utils.IsFinite(z) {
+	if !stats.IsFinite(z) {
 		return 0, 0, false
 	}
 	return z, sd, true
@@ -1013,7 +1013,7 @@ func basketHalfLifeAllowed(series []float64, minHL, maxHL float64) bool {
 		return true
 	}
 	ou, err := stat.FitOU(series)
-	if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
+	if err != nil || !stats.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
 		return false
 	}
 	if minHL > 0 && ou.DiscreteHalfLife < minHL {
@@ -1026,7 +1026,7 @@ func basketHalfLifeAllowed(series []float64, minHL, maxHL float64) bool {
 }
 
 func bandWouldAttemptEntry(cfg stat.BandConfig, z float64) bool {
-	if !utils.IsFinite(z) {
+	if !stats.IsFinite(z) {
 		return false
 	}
 	if cfg.Mode == stat.BandModeMomentum {
@@ -1074,7 +1074,7 @@ func computeBasketGrossBudgets(states []*basketState, spec BasketsSpec, availCou
 	active := make([]int, 0, len(states))
 	inv := make([]float64, len(states))
 	for i, st := range states {
-		if st.unavailable == "" && st.pos != 0 && st.lastScaleStd > 1e-12 && utils.IsFinite(st.lastScaleStd) {
+		if st.unavailable == "" && st.pos != 0 && st.lastScaleStd > 1e-12 && stats.IsFinite(st.lastScaleStd) {
 			inv[i] = 1 / st.lastScaleStd
 			active = append(active, i)
 		}

@@ -18,11 +18,13 @@ var (
 	LocShow      *time.Location // 用于显示的时区
 )
 
-func init() {
+// Setup makes UTC the process-local timezone (time.Local). The entry point calls it once at startup, before any
+// time is formatted or parsed; HostLocation still reports the host zone captured at package initialization.
+func Setup() {
 	time.Local = UTCLocale
 }
 
-// HostLocation returns the host timezone captured before the engine sets time.Local to UTC.
+// HostLocation returns the host timezone captured before Setup sets time.Local to UTC.
 func HostLocation() *time.Location {
 	return hostLocation
 }

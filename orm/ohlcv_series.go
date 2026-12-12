@@ -5,15 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm/qdbx"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -623,7 +624,7 @@ func (q *Queries) readStoredCore(req ReadRequest, revRead bool) ([]*DataSeries, 
 		return nil, err
 	}
 	if revRead {
-		utils.ReverseArr(rows)
+		slices.Reverse(rows)
 	}
 	if hasListingPrefix && listingPrefix.minuteStartMS < listingPrefix.storageStartMS &&
 		shouldRestoreHistoricalListingPrefix(timeframe, subTF, listingPrefix, rows) {
@@ -820,7 +821,7 @@ func (q *Queries) UpdateSeries(exs *Instrument, timeFrame string, startMS, endMS
 // AutoFetchSeries runs the same read/download policy on an explicit query
 // owner. Callers must keep q valid for the duration of the operation.
 func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, timeFrame string,
-	startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
+	startMS, endMS int64, limit int, withUnFinish bool, pBar *cliui.PrgBar,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	options, optionsErr := q.requireExplicitKlineRuntime()
 	if optionsErr != nil {
@@ -835,7 +836,7 @@ func (q *Queries) AutoFetchSeries(exchange banexg.BanExchange, exs *Instrument, 
 // reads remain on this query owner and therefore retain the DataSeries.Values
 // contract.
 func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *Instrument, timeFrame string,
-	startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar, options KlineRuntimeOptions,
+	startMS, endMS int64, limit int, withUnFinish bool, pBar *cliui.PrgBar, options KlineRuntimeOptions,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
 	if q == nil || q.db == nil {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
@@ -857,7 +858,7 @@ func (q *Queries) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *I
 		}, options, exs)
 }
 
-func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *utils.PrgBar,
+func autoFetchSeriesWithOptions(timeFrame string, startMS, endMS int64, limit int, withUnFinish bool, pBar *cliui.PrgBar,
 	download func(string, int64, int64) *errs.Error, read seriesFieldsReader, options KlineRuntimeOptions,
 	instrument ...*Instrument,
 ) ([]*AdjInfo, []*DataSeries, *errs.Error) {
@@ -1088,8 +1089,8 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 	}
 	var result []*DataSeries
 	if revRead {
-		utils.ReverseArr(adjs)
-		defer utils.ReverseArr(adjs)
+		slices.Reverse(adjs)
+		defer slices.Reverse(adjs)
 	}
 	for _, f := range adjs {
 		// A segment without a contract (a point of an ordinary instrument) has no rows of another series.

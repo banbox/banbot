@@ -2,12 +2,12 @@ package data
 
 import (
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"reflect"
@@ -20,7 +20,7 @@ type projectedLiveFeeder struct {
 	warm map[string]int
 }
 
-func (f *projectedLiveFeeder) WarmTfs(_ int64, counts map[string]int, _ *utils.PrgBar) (int64, map[string][2]int, *errs.Error) {
+func (f *projectedLiveFeeder) WarmTfs(_ int64, counts map[string]int, _ *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
 	f.warm = counts
 	var end int64
 	for _, tf := range sortedTimeframes(counts) {

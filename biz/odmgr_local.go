@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -31,7 +31,7 @@ type SimBroker struct {
 	callBack        func(order *ormo.InOutOrder, isEnter bool)
 	afterEnter      FuncHandleIOrder
 	afterExit       FuncHandleIOrder
-	prices          *com.PriceState
+	prices          *marketstate.PriceState
 	markets         *exg.Markets
 	dump            *orm.DumpSink
 	symbols         *orm.Catalog
@@ -481,7 +481,7 @@ func (o *SimBroker) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 			if o.isBacktest() {
 				price = o.lastBarPrice(int32(od.Sid))
 			} else {
-				price = o.priceSafeExp(int32(od.Sid), "", com.Day10MSecs)
+				price = o.priceSafeExp(int32(od.Sid), "", marketstate.Day10MSecs)
 			}
 			if price < 0 && !nonFiniteFillPrice(price) {
 				continue
@@ -1286,7 +1286,7 @@ func (o *SimBroker) fillExitNow(od *ormo.InOutOrder, req *strat.ExitReq) *errs.E
 		if o.isBacktest() {
 			price = o.lastBarPrice(int32(od.Sid))
 		} else {
-			price = o.priceExp(int32(od.Sid), "", com.Day10MSecs)
+			price = o.priceExp(int32(od.Sid), "", marketstate.Day10MSecs)
 		}
 		if price < 0 {
 			return errs.NewMsg(core.ErrRunTime, "no historical price for %s", od.Symbol)

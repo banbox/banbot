@@ -1,12 +1,12 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -27,7 +27,7 @@ type walletRuntimeExchangeStub struct {
 
 // runtimeLedgerWallet is a dry-run wallet (live mode, no venue account) bound to its own prices and catalog
 // and funded with amounts: its money is an account ledger.
-func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *BanWallets {
+func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *BanWallets {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -46,7 +46,7 @@ func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Confi
 	clock.SetTimeMS(10_000)
 	deps := &RuntimeDeps{
 		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols},
-		Market: &com.MarketState{Prices: prices}}
+		Market: &marketstate.MarketState{Prices: prices}}
 	if exchange != nil {
 		deps.Markets = exg.MarketsOf(exchange)
 	}
@@ -58,7 +58,7 @@ func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Confi
 
 func TestRuntimeWalletValuationUsesOwnPrices(t *testing.T) {
 	makeWallet := func(price float64) *BanWallets {
-		prices := com.NewPriceState()
+		prices := marketstate.NewPriceState()
 		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
 		prices.SetBarPriceAt(10_000, btc, price)
 		return runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT"}, nil, map[string]float64{"BTC": 3}, btc)
@@ -98,7 +98,7 @@ func (s *walletRuntimeExchangeStub) WatchBalance(params map[string]interface{}) 
 // wallet's runtime holds; the venue is not asked for it.
 func TestRuntimeWalletMarginUsesBoundPriceAndRuleSet(t *testing.T) {
 	const symbol = "RUNTIME/USDT:USDT"
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	exchange := &walletRuntimeExchangeStub{}
 	ins := ledgerInsForTest(1, symbol, orm.KindPerp)
 	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT", MarginAddRate: 0.5}, exchange,
@@ -209,7 +209,7 @@ func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
 // as it is: the wallet never resets itself.
 func TestRuntimeWalletLiquidationUsesBoundCoreAndConfig(t *testing.T) {
 	const symbol = "RUNTIME/USDT:USDT"
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	ins := ledgerInsForTest(1, symbol, orm.KindPerp)
 	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT", ChargeOnBomb: false}, nil,
 		map[string]float64{"USDT": 100}, ins)

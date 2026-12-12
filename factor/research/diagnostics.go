@@ -3,7 +3,7 @@ package research
 import (
 	"errors"
 	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
@@ -145,7 +145,7 @@ func topQuintile(sids []int32, values map[int32]factor.Numeric) map[int32]bool {
 // Evaluate ranks the frozen Evaluation universe before joining realized labels.
 // Missing future labels affect pair counts, never inference ranks or buckets.
 func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec EvaluationSpec) (Report, error) {
-	if spec.AsOf < frame.DecisionTime || spec.CostRate < 0 || !utils.IsFinite(spec.CostRate) {
+	if spec.AsOf < frame.DecisionTime || spec.CostRate < 0 || !stats.IsFinite(spec.CostRate) {
 		return Report{}, errors.New("research: invalid diagnostic as-of/cost")
 	}
 	sids := uniqueSIDs(universe.Evaluation)
@@ -271,7 +271,7 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 	// sorted keys: float sums over map order differ in the last digits between identical runs (issue 112)
 	for _, sid := range slices.Sorted(maps.Keys(weights)) {
 		w, old := spec.CurrentWeights[sid], spec.PreviousWeights[sid]
-		if !utils.IsFinite(w) || !utils.IsFinite(old) {
+		if !stats.IsFinite(w) || !stats.IsFinite(old) {
 			return Report{}, errors.New("research: nonfinite performance weight")
 		}
 		delta += math.Abs(w - old)

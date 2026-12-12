@@ -1,7 +1,7 @@
 package factor
 
 import (
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 )
 
@@ -26,14 +26,14 @@ func centeredDeviations(w []float64) ([]float64, float64, bool) {
 	shiftedOK := true
 	for i, v := range w {
 		u := v - base
-		if !utils.IsFinite(u) {
+		if !stats.IsFinite(u) {
 			shiftedOK = false
 			break
 		}
 		dx[i] = u
 		sumU += u
 	}
-	if shiftedOK && utils.IsFinite(sumU) {
+	if shiftedOK && stats.IsFinite(sumU) {
 		meanU := sumU / float64(d)
 		for i := range dx {
 			dx[i] -= meanU
@@ -43,13 +43,13 @@ func centeredDeviations(w []float64) ([]float64, float64, bool) {
 		for _, v := range w {
 			sum += v
 		}
-		if !utils.IsFinite(sum) {
+		if !stats.IsFinite(sum) {
 			return nil, 0, false
 		}
 		mean := sum / float64(d)
 		for i, v := range w {
 			diff := v - mean
-			if !utils.IsFinite(diff) {
+			if !stats.IsFinite(diff) {
 				return nil, 0, false
 			}
 			dx[i] = diff
@@ -59,7 +59,7 @@ func centeredDeviations(w []float64) ([]float64, float64, bool) {
 	for _, diff := range dx {
 		s2 += diff * diff
 	}
-	if !utils.IsFinite(s2) {
+	if !stats.IsFinite(s2) {
 		return nil, 0, false
 	}
 	return dx, s2, true
@@ -73,7 +73,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 		for _, v := range wx {
 			sum += v
 		}
-		if !utils.IsFinite(sum) {
+		if !stats.IsFinite(sum) {
 			return math.Inf(1)
 		}
 		if sum == 0 {
@@ -90,7 +90,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 		for _, v := range wx {
 			prod *= v
 		}
-		if !utils.IsFinite(prod) {
+		if !stats.IsFinite(prod) {
 			return math.Inf(1)
 		}
 		if prod == 0 {
@@ -124,7 +124,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 			return 0
 		}
 		z := dx[period-1] / std
-		if !utils.IsFinite(z) {
+		if !stats.IsFinite(z) {
 			return math.Inf(1)
 		}
 		if z == 0 {
@@ -141,7 +141,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 		}
 		n := float64(period)
 		sigma := math.Sqrt(s2 / (n - 1))
-		if !utils.IsFinite(sigma) {
+		if !stats.IsFinite(sigma) {
 			return math.Inf(1)
 		}
 		if sigma == 0 {
@@ -152,11 +152,11 @@ func evalRolling1(operator string, wx []float64) float64 {
 			z := d / sigma
 			sumZ3 += z * z * z
 		}
-		if !utils.IsFinite(sumZ3) {
+		if !stats.IsFinite(sumZ3) {
 			return math.Inf(1)
 		}
 		skew := (n / ((n - 1) * (n - 2))) * sumZ3
-		if !utils.IsFinite(skew) {
+		if !stats.IsFinite(skew) {
 			return math.Inf(1)
 		}
 		if skew == 0 {
@@ -173,7 +173,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 		}
 		n := float64(period)
 		sigma := math.Sqrt(s2 / (n - 1))
-		if !utils.IsFinite(sigma) {
+		if !stats.IsFinite(sigma) {
 			return math.Inf(1)
 		}
 		if sigma == 0 {
@@ -184,11 +184,11 @@ func evalRolling1(operator string, wx []float64) float64 {
 			z2 := (d / sigma) * (d / sigma)
 			sumZ4 += z2 * z2
 		}
-		if !utils.IsFinite(sumZ4) {
+		if !stats.IsFinite(sumZ4) {
 			return math.Inf(1)
 		}
 		kurt := (n*(n+1)/((n-1)*(n-2)*(n-3)))*sumZ4 - (3*(n-1)*(n-1))/((n-2)*(n-3))
-		if !utils.IsFinite(kurt) {
+		if !stats.IsFinite(kurt) {
 			return math.Inf(1)
 		}
 		if kurt == 0 {
@@ -215,7 +215,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 		}
 		if operator == "ts-slope" {
 			slope := sty / stt
-			if !utils.IsFinite(slope) {
+			if !stats.IsFinite(slope) {
 				return math.Inf(1)
 			}
 			if slope == 0 {
@@ -228,7 +228,7 @@ func evalRolling1(operator string, wx []float64) float64 {
 			return 0
 		}
 		r := sty / denom
-		if !utils.IsFinite(r) {
+		if !stats.IsFinite(r) {
 			return math.Inf(1)
 		}
 		r2 := r * r
@@ -252,13 +252,13 @@ func evalRolling2(operator string, first, second []float64) float64 {
 	for i := range df {
 		sfs += df[i] * ds[i]
 	}
-	if !utils.IsFinite(sfs) {
+	if !stats.IsFinite(sfs) {
 		return math.Inf(1)
 	}
 	switch operator {
 	case "ts-cov":
 		cov := sfs / float64(period)
-		if !utils.IsFinite(cov) {
+		if !stats.IsFinite(cov) {
 			return math.Inf(1)
 		}
 		if cov == 0 {
@@ -274,7 +274,7 @@ func evalRolling2(operator string, first, second []float64) float64 {
 			return 0
 		}
 		r := sfs / denom
-		if !utils.IsFinite(r) {
+		if !stats.IsFinite(r) {
 			return math.Inf(1)
 		}
 		if r == 0 {
@@ -287,7 +287,7 @@ func evalRolling2(operator string, first, second []float64) float64 {
 			return 0
 		}
 		beta := sfs / sss
-		if !utils.IsFinite(beta) {
+		if !stats.IsFinite(beta) {
 			return math.Inf(1)
 		}
 		if beta == 0 {

@@ -1,6 +1,22 @@
-# Utils Package
+# Utility packages
 
-This package provides a series of general utility functions, including file operations, mathematical calculations, string processing, and other functionalities.
+The former `utils` package no longer exists; its helpers live in focused packages. The sections below keep the original grouping.
+
+| Helpers | Package |
+| --- | --- |
+| File, directory, CSV, gob, font, YAML text merge (`CopyDir`, `Exists`, `ReadCSV`, `WriteCsvFile`, `MergeYamlStr`, ...) | `fsx` (XLSX reading is private to `data`) |
+| Sharpe/Sortino/Ulcer/drawdown/expectancy, `KMeansVals`, numeric helpers (`IsFinite`, `NanInfTo`, `EqualNearly`, `ToFloat64`), asset scores | `stats` |
+| Correlation matrix and its image (`CalcCorrMat`, `GenCorrImg`, `CalcEnvsCorr`) | `stats/corr` |
+| String and hash helpers (`SplitSolid`, `SnakeToCamel`, `RandomStr`, `MD5`, `FormatWithMap`) | `textx` |
+| Generic collections (`KeysOfMap`, `MapKeys`, `ValsOfMap`, `CutMap`, `UnionArr`, `ParallelRun`, ...); `ReverseArr` is `slices.Reverse` | `colls` |
+| System helpers (`IsDocker`, `GetSystemLanguage`, `StartCpuProfile`, `EncryptData`, `DoHttp`, `Setup`) | `sysx` |
+| Progress bars, prompts, `OpenBrowser` | `cliui` |
+| Timeframe helpers (`BuildOHLCV`, `RoundSecsTF`, `SecsToTfNum`, `FillOHLCVLacks`, `RegisterTimeframes`) | `calendar` |
+| BanIO (`NewBanServer`, `NewClientIOWithContext`, `GetNetLock`, ...) | `banio` |
+| SMTP mail | `notify/mail` |
+| Cron expression helpers (`NewCronScheduler`, `CronAlign`) | `sched` |
+
+Call sites use the new package qualifier, for example `fsx.Exists(path)` instead of `utils.Exists(path)`.
 
 ## File Operations
 

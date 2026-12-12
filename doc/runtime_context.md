@@ -31,12 +31,12 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 | 字段 | 当前职责 |
 | --- | --- |
 | `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Snapshot`：构造时深拷贝的配置与目录）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
-| `Market` | `com.MarketState`：价格和复制进度 |
+| `Market` | `marketstate.MarketState`：价格和复制进度 |
 | `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
-| `Cron` | 实例 scheduler（`com.Scheduler`），构造时绑定语言和时区 |
+| `Cron` | 实例 scheduler（`sched.Scheduler`），构造时绑定语言和时区 |
 | `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖；biz 经 `RuntimeDeps.Notifications`（`notify.Notifier`）、`ScriptCommands`、`NotificationTester` 使用，不导入 `rpc` |
 | `FactorState` | 可选因子组件，持有 replay 配置和输出/账户 sink 借用 |
 
@@ -66,7 +66,7 @@ live runner 当前建立了三层停机边界：
 
 [`core.SplitSymbol`](../core/utils.go) 不读任何交易所身份，也没有按交易所的特判；它只服务测试夹具，运行时代码不解析符号文本（币种是 `orm.Instrument` 字段）。
 
-交易所价格语义由 `banexg` 的 capability 和 `MapMarket` 提供。banbot 在构造边界绑定 adapter parser，不按交易所名称补写专属 quote/settle 或合约月份逻辑。价格表只存在于各 Runtime 的 `Market.Prices`（`*com.PriceState`），`com` 没有包级价格或进度函数。
+交易所价格语义由 `banexg` 的 capability 和 `MapMarket` 提供。banbot 在构造边界绑定 adapter parser，不按交易所名称补写专属 quote/settle 或合约月份逻辑。价格表只存在于各 Runtime 的 `Market.Prices`（`*marketstate.PriceState`），`marketstate` 没有包级价格或进度函数。
 
 parser 使用并发缓存和 hot/warm 原子指针；exchange adapter 只在 cache miss 调用。价格和 runner 热路径继续使用具体 receiver、字段和局部变量，不通过 Context 查找服务。
 
@@ -116,9 +116,10 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | --- | --- | --- | --- |
 | 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/biz.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `-datadir`（`CmdArgs.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm`（默认存储路径、锁目录、品种表快照）；`GetStratDir`：`strat` |
 | 语言消息表 | `config/biz.go`：`langMsgs`（`LoadLangMessages`、`SetLangMsgs`、`GetLangMsgBy`） | 静态的多语言消息文本 | `live`、`rpc` |
-| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`、`Ctx`：`utils`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
+| 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`：`sysx.Setup`（由 `entry.SetupProcess` 调用）；`Ctx`：`core`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
-| 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`utils`（BanIO）、`orm`、`rpc` |
+| 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`banio`、`orm`、`rpc` |
+| 进程启动设置 | `entry/process_setup.go`：`SetupProcess` | 基础包没有 `init()` 副作用；各 main 与测试（`internal/testenv.Setup`）显式调用：`btime.Setup`（`time.Local=UTC`）、`calendar.RegisterTimeframes`（banexg 的 `ws` 周期）、`config.RegisterRuleCatalog`（配置校验用的 rule 端口）、`sysx.Setup`（`core.SysLang`） | `entry`、`scripts/mcp-smoke`、测试 |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
 ## 10. 剩余风险

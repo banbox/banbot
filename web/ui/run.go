@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -30,10 +30,10 @@ func ServeStaticAt(app *fiber.App, dataDir, sysLang string) error {
 	uiDistDir := filepath.Join(dataDir, "uidist")
 	indexPath := filepath.Join(uiDistDir, "index.html")
 	verPath := filepath.Join(uiDistDir, "version.txt")
-	oldVer, err2 := utils.ReadTextFile(verPath)
+	oldVer, err2 := fsx.ReadTextFile(verPath)
 	reDown := 0
 	errMsg := ""
-	if !utils.Exists(indexPath) {
+	if !fsx.Exists(indexPath) {
 		reDown = 1
 		errMsg = "$uidist/index.html not exists"
 	} else if err2 != nil || oldVer != core.UIVersion {
@@ -43,7 +43,7 @@ func ServeStaticAt(app *fiber.App, dataDir, sysLang string) error {
 	if reDown > 0 {
 		err := downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang)
 		if err != nil {
-			if utils.Exists(indexPath) {
+			if fsx.Exists(indexPath) {
 				// 有旧的UI，继续使用不中断
 				log.Warn("update to new uidist fail", zap.Error(err))
 			} else {
@@ -65,7 +65,7 @@ func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
 
 	// 创建临时目录
 	tmpDir := filepath.Join(dataDir, "tmp")
-	if err := utils.EnsureDir(tmpDir, 0755); err != nil {
+	if err := fsx.EnsureDir(tmpDir, 0755); err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmpDir)
@@ -128,7 +128,7 @@ func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
 	if err != nil {
 		log.Warn("del old uidist fail", zap.Error(err))
 	}
-	if err = utils.EnsureDir(uiDistDir, 0755); err != nil {
+	if err = fsx.EnsureDir(uiDistDir, 0755); err != nil {
 		return err
 	}
 
@@ -150,7 +150,7 @@ func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
 		}
 
 		path := filepath.Join(uiDistDir, name)
-		if err := utils.EnsureDir(filepath.Dir(path), 0755); err != nil {
+		if err := fsx.EnsureDir(filepath.Dir(path), 0755); err != nil {
 			rc.Close()
 			return err
 		}

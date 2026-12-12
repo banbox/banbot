@@ -10,7 +10,7 @@ import (
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -148,7 +148,7 @@ func (i *InOutOrder) GetInfoFloat64(key string) float64 {
 	if !ok {
 		return 0
 	}
-	return utils.ConvertFloat64(val)
+	return stats.ConvertFloat64(val)
 }
 
 func (i *InOutOrder) GetInfoInt64(key string) int64 {
@@ -157,7 +157,7 @@ func (i *InOutOrder) GetInfoInt64(key string) int64 {
 	if !ok {
 		return 0
 	}
-	return utils.ConvertInt64(val)
+	return stats.ConvertInt64(val)
 }
 
 func (i *InOutOrder) GetInfoString(key string) string {
@@ -177,7 +177,7 @@ func (i *InOutOrder) EnterCost() float64 {
 	} else {
 		price = i.InitPrice
 	}
-	return utils.NanInfTo(i.Notional(price, i.Enter.Filled), 0)
+	return stats.NanInfTo(i.Notional(price, i.Enter.Filled), 0)
 }
 
 func (i *InOutOrder) HoldCost() float64 {

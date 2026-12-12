@@ -1,12 +1,13 @@
 package ormo
 
 import (
-	"github.com/banbox/banbot/utils"
+	"math"
+
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
-	"math"
 )
 
 // DumpOrdersGobItems serializes an explicit order snapshot. Runtime-owned
@@ -17,12 +18,12 @@ func DumpOrdersGobItems(path string, orders []*InOutOrder) *errs.Error {
 		_, _ = od.GetInfoText()
 		od.Info = nil
 	}
-	return utils.EncodeGob(path, orders)
+	return fsx.EncodeGob(path, orders)
 }
 
 func LoadOrdersGob(path string) ([]*InOutOrder, *errs.Error) {
 	var data []*InOutOrder
-	err := utils.DecodeGobFile(path, &data)
+	err := fsx.DecodeGobFile(path, &data)
 	for _, od := range data {
 		od.loadInfo()
 	}

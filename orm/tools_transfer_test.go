@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/cliui"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -34,7 +34,7 @@ func (d *transferReadDB) Query(_ context.Context, sql string, _ ...interface{}) 
 func TestTransferExportNeedsNoExchangeAdapter(t *testing.T) {
 	db := &transferReadDB{}
 	q := NewWithStorage(db, &Storage{})
-	p := utils.NewPrgBar(1, "test")
+	p := cliui.NewPrgBar(1, "test")
 	defer p.Close()
 	f, err := exportKlines(q, context.Background(), &ExportKlineJob{Instrument: &Instrument{ID: 1, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", StartMS: 1735689600000, StopMS: 1736294400000}, t.TempDir(), nil, p)
 	if f != nil {

@@ -3,10 +3,10 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -350,5 +350,5 @@ func allAllowTFsForStateChecked(strategyState *State, cfg *config.Config) ([]str
 			groups = append(groups, stagy.RunTimeFrames)
 		}
 	}
-	return utils.UnionArr(groups...), nil
+	return colls.UnionArr(groups...), nil
 }

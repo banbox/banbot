@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -42,10 +42,10 @@ func LoadRuntimeSnapshot(args *CmdArgs) (*Snapshot, *errs.Error) {
 	}
 	input.NoDefault, input.Inited = true, true
 	if input.RawPairs != "" {
-		input.Pairs = utils.SplitSolid(input.RawPairs, ",", true)
+		input.Pairs = textx.SplitSolid(input.RawPairs, ",", true)
 	}
 	if input.RawTimeFrames != "" {
-		input.TimeFrames = utils.SplitSolid(input.RawTimeFrames, ",", true)
+		input.TimeFrames = textx.SplitSolid(input.RawTimeFrames, ",", true)
 	}
 	cfg, err := GetConfig(&input, false)
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/qdbx"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1075,9 +1075,9 @@ func normalizeSeriesFieldValue(fieldType string, value any) (any, error) {
 	}
 	switch fieldType {
 	case "float":
-		return utils.ToFloat64(value)
+		return stats.ToFloat64(value)
 	case "int":
-		return utils.ToInt64(value)
+		return stats.ToInt64(value)
 	case "string":
 		return fmt.Sprint(value), nil
 	case "bool":

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/fsx"
 	"slices"
 	"sort"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
@@ -475,7 +475,7 @@ func (h *apiHandlers) readLog(limit, end int64) ([]byte, int64, error) {
 	if logFile == "" {
 		return nil, 0, errNoLogFile
 	}
-	return utils.ReadFileTail(logFile, limit, end)
+	return fsx.ReadFileTail(logFile, limit, end)
 }
 
 // botInfo is the process load and trading-entry state of the robot.

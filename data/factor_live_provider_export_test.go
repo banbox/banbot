@@ -3,12 +3,12 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data/pipeline"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -29,7 +29,7 @@ type generationWarmupFeeder struct {
 	index   int
 }
 
-func (f *generationWarmupFeeder) WarmTfs(_ int64, nums map[string]int, _ *utils.PrgBar) (int64, map[string][2]int, *errs.Error) {
+func (f *generationWarmupFeeder) WarmTfs(_ int64, nums map[string]int, _ *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
 	if f.harness.WarmStarted != nil {
 		f.harness.WarmStarted(f.index)
 	}
@@ -170,7 +170,7 @@ type factorWarmupFeeder struct {
 	rows []*orm.DataSeries
 }
 
-func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *utils.PrgBar) (int64, map[string][2]int, *errs.Error) {
+func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
 	var end int64
 	for tf := range tfNums {
 		var err *errs.Error

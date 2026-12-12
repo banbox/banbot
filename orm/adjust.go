@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 // Price adjustment at read time. Bars are stored raw; an instrument with corporate actions or contract rolls has a
@@ -362,7 +362,7 @@ func adjustRow(row *DataSeries, price, volume float64, info *AdjInfo, scales map
 		if ratio != 1 && val != nil {
 			if num, isFloat := val.(float64); isFloat {
 				val = num * ratio
-			} else if num, err := utils.ToFloat64(val); err == nil {
+			} else if num, err := stats.ToFloat64(val); err == nil {
 				val = num * ratio
 			}
 		}
@@ -441,7 +441,7 @@ func (a *AdjInfo) ScaleValue(field string, val any) any {
 	if ratio == 1 || ratio <= 0 {
 		return val
 	}
-	if num, err := utils.ToFloat64(val); err == nil {
+	if num, err := stats.ToFloat64(val); err == nil {
 		return num * ratio
 	}
 	return val

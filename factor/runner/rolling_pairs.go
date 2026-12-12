@@ -3,7 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"sort"
@@ -230,10 +230,10 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	if spec.MinCoverage == 0 {
 		spec.MinCoverage = 0.9
 	}
-	if !utils.IsFinite(spec.MinCoverage) || spec.MinCoverage <= 0 || spec.MinCoverage > 1 {
+	if !stats.IsFinite(spec.MinCoverage) || spec.MinCoverage <= 0 || spec.MinCoverage > 1 {
 		return spec, errors.New("runner: rolling pairs min coverage must be in (0, 1]")
 	}
-	if !utils.IsFinite(spec.MinCorr) || spec.MinCorr < 0 || spec.MinCorr > 1 {
+	if !stats.IsFinite(spec.MinCorr) || spec.MinCorr < 0 || spec.MinCorr > 1 {
 		return spec, errors.New("runner: rolling pairs min correlation must be in [0, 1]")
 	}
 	if spec.SelectionMethod == "cointegration" && spec.MinCorr == 0 {
@@ -245,16 +245,16 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	if spec.MaxADF == 0 {
 		spec.MaxADF = -2.86
 	}
-	if !utils.IsFinite(spec.MaxADF) || (spec.SelectionMethod == "cointegration" && spec.MaxADF >= 0) {
+	if !stats.IsFinite(spec.MaxADF) || (spec.SelectionMethod == "cointegration" && spec.MaxADF >= 0) {
 		return spec, errors.New("runner: rolling pairs max ADF must be finite and negative")
 	}
-	if !utils.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
+	if !stats.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
 		return spec, errors.New("runner: rolling pairs min half-life must be finite and non-negative")
 	}
 	if spec.MaxHalfLife == 0 {
 		spec.MaxHalfLife = float64(spec.FormationBars)
 	}
-	if !utils.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife <= 0 || spec.MaxHalfLife < spec.MinHalfLife {
+	if !stats.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife <= 0 || spec.MaxHalfLife < spec.MinHalfLife {
 		return spec, errors.New("runner: rolling pairs max half-life must be positive and >= min half-life")
 	}
 	if spec.Window == 0 {
@@ -272,13 +272,13 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	if spec.Gross == 0 {
 		spec.Gross = 1 / float64(spec.PairCount)
 	}
-	if !utils.IsFinite(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(spec.PairCount) > 1+1e-9 {
+	if !stats.IsFinite(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(spec.PairCount) > 1+1e-9 {
 		return spec, errors.New("runner: rolling pairs gross per pair must be positive and keep total gross within 1")
 	}
-	if !utils.IsFinite(spec.MinBeta) || spec.MinBeta < 0 {
+	if !stats.IsFinite(spec.MinBeta) || spec.MinBeta < 0 {
 		return spec, errors.New("runner: rolling pairs min beta must be finite and non-negative")
 	}
-	if !utils.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
+	if !stats.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
 		return spec, errors.New("runner: rolling pairs drift band must be finite and non-negative")
 	}
 	switch spec.WeightMode {
@@ -288,7 +288,7 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	default:
 		return spec, fmt.Errorf("runner: unknown rolling pairs weight mode %q", spec.WeightMode)
 	}
-	if !utils.IsFinite(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
+	if !stats.IsFinite(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
 		return spec, errors.New("runner: rolling pairs max pair gross must be in [0, 1]")
 	}
 	if spec.OnlineHalfLifeGate && spec.Window < 4 {
@@ -584,7 +584,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			for step := 1; step <= steps && len(buf) < need; step++ {
 				slot := (lastSlot - step + histCap) % histCap
 				ly, lx := hist[yIdx][slot], hist[xIdx][slot]
-				if utils.IsFinite(lx) && utils.IsFinite(ly) {
+				if stats.IsFinite(lx) && stats.IsFinite(ly) {
 					buf = append(buf, obs{lx: lx, ly: ly})
 				}
 			}
@@ -597,7 +597,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			for step := cSteps; step >= 1; step-- {
 				slot := (lastSlot - step + histCap) % histCap
 				ly, lx := hist[yIdx][slot], hist[xIdx][slot]
-				if utils.IsFinite(lx) && utils.IsFinite(ly) {
+				if stats.IsFinite(lx) && stats.IsFinite(ly) {
 					st.corr.ObserveLog(lx, ly)
 				} else {
 					st.corr.ResetPrev()
@@ -636,7 +636,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 		lastSlot := histHead
 		for idx, c := range candidates {
 			v, ok := values[c.sid]
-			if ok && v.Validity == factor.Valid && utils.IsFinite(v.Value) {
+			if ok && v.Validity == factor.Valid && stats.IsFinite(v.Value) {
 				hist[idx][lastSlot] = v.Value
 			} else {
 				hist[idx][lastSlot] = math.NaN()
@@ -663,7 +663,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 
 			ly, okY := values[st.y]
 			lx, okX := values[st.x]
-			if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !utils.IsFinite(ly.Value) || !utils.IsFinite(lx.Value) {
+			if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
 				if st.corr != nil {
 					st.corr.ResetPrev()
 				}
@@ -685,7 +685,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			if st.hasHold && prevDecisionNAV > 0 && navNow > 0 {
 				ry := math.Exp(st.curLY - st.holdLY)
 				rx := math.Exp(st.curLX - st.holdLX)
-				if utils.IsFinite(ry) && utils.IsFinite(rx) {
+				if stats.IsFinite(ry) && stats.IsFinite(rx) {
 					ap.preWY = st.holdWY * (prevDecisionNAV / navNow) * ry
 					ap.preWX = st.holdWX * (prevDecisionNAV / navNow) * rx
 				} else {
@@ -827,7 +827,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			if !st.curOK {
 				ly, okY := values[st.y]
 				lx, okX := values[st.x]
-				if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !utils.IsFinite(ly.Value) || !utils.IsFinite(lx.Value) {
+				if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
 					if st.corr != nil {
 						st.corr.ResetPrev()
 					}
@@ -998,7 +998,7 @@ func selectRollingPairs(
 	// Pre-filter candidate indices: must be tradable and have a valid observation at the current decision bar.
 	eligible := make([]int, 0, len(candidates))
 	for idx, c := range candidates {
-		if tradable[c.sid] && utils.IsFinite(hist[idx][lastSlot]) {
+		if tradable[c.sid] && stats.IsFinite(hist[idx][lastSlot]) {
 			eligible = append(eligible, idx)
 		}
 	}
@@ -1036,7 +1036,7 @@ func selectRollingPairs(
 			for k := 0; k < fBars; k++ {
 				slot := (startSlot + k) % histCap
 				la, lb := rowA[slot], rowB[slot]
-				if !utils.IsFinite(la) || !utils.IsFinite(lb) {
+				if !stats.IsFinite(la) || !stats.IsFinite(lb) {
 					prevBothValid = false
 					continue
 				}
@@ -1064,7 +1064,7 @@ func selectRollingPairs(
 						nb := math.Exp(lb - firstNormB)
 						diff := na - nb
 						term := diff * diff
-						if !utils.IsFinite(term) {
+						if !stats.IsFinite(term) {
 							ssdOverflow = true
 						} else {
 							ssdSum += term
@@ -1077,7 +1077,7 @@ func selectRollingPairs(
 				continue
 			}
 			corr := sab / math.Sqrt(saa*sbb)
-			if !utils.IsFinite(corr) {
+			if !stats.IsFinite(corr) {
 				continue
 			}
 			if spec.SelectionMethod == "cointegration" {
@@ -1089,7 +1089,7 @@ func selectRollingPairs(
 					scored = append(scored, cand)
 				}
 			} else {
-				if ssdOverflow || !utils.IsFinite(ssdSum) {
+				if ssdOverflow || !stats.IsFinite(ssdSum) {
 					continue
 				}
 				if spec.MinCorr > 0 {
@@ -1155,11 +1155,11 @@ func evaluateCointegrationPair(spec RollingPairsSpec, ca, cb candidateAsset, aVa
 		if !betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, fit.Beta[0]) {
 			return 0, false
 		}
-		if !utils.IsFinite(adf.TStatistic) || adf.TStatistic > spec.MaxADF {
+		if !stats.IsFinite(adf.TStatistic) || adf.TStatistic > spec.MaxADF {
 			return 0, false
 		}
 		ou, err := stat.FitOU(fit.Residuals)
-		if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) {
+		if err != nil || !stats.IsFinite(ou.DiscreteHalfLife) {
 			return 0, false
 		}
 		if ou.DiscreteHalfLife < spec.MinHalfLife || ou.DiscreteHalfLife > spec.MaxHalfLife {
@@ -1214,7 +1214,7 @@ func evaluateDistancePair(spec RollingPairsSpec, ca, cb candidateAsset, aVals, b
 			ssr = 0
 		}
 		std = math.Sqrt(ssr / (nf - 2))
-		if !utils.IsFinite(beta) || !utils.IsFinite(std) || std <= 1e-12 {
+		if !stats.IsFinite(beta) || !stats.IsFinite(std) || std <= 1e-12 {
 			return 0, 0, false
 		}
 		if !betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, beta) {
@@ -1229,7 +1229,7 @@ func evaluateDistancePair(spec RollingPairsSpec, ca, cb candidateAsset, aVals, b
 		return scoredCandidatePair{}, false
 	}
 	scaledSSD := ssdSum * (float64(fBars) / float64(len(aVals)))
-	if !utils.IsFinite(scaledSSD) {
+	if !stats.IsFinite(scaledSSD) {
 		return scoredCandidatePair{}, false
 	}
 	switch {

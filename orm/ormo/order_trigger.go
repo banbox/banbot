@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -41,7 +41,7 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 		if i.Status == InOutStatusInit && i.Enter != nil && strings.Contains(i.Enter.OrderType, "limit") {
 			price = i.Enter.Price
 		} else {
-			price = i.runtimePrice(side, com.Day10MSecs)
+			price = i.runtimePrice(side, marketstate.Day10MSecs)
 		}
 	}
 	if isStopLoss == (side == banexg.OdSideSell) {

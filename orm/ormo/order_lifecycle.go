@@ -3,9 +3,9 @@ package ormo
 import (
 	"math"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -197,7 +197,7 @@ When calling this function on a real drive, it will be saved to the database
 */
 func (i *InOutOrder) LocalExit(exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
-		newPrice := i.runtimePrice("", com.Day10MSecs)
+		newPrice := i.runtimePrice("", marketstate.Day10MSecs)
 		if newPrice > 0 {
 			price = newPrice
 		} else if i.Enter.Average > 0 {

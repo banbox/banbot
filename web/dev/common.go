@@ -12,13 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/mcp"
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/orm/ormo"
 
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 
 	"github.com/banbox/banbot/config"
@@ -214,7 +215,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 	// 处理标准输出
 	go func() {
 		defer wg.Done()
-		scanner := utils2.ReadScanner(stdOut)
+		scanner := sysx.ReadScanner(stdOut)
 		prefix := "uiPrg: "
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -237,7 +238,7 @@ func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
 	// 处理错误输出
 	go func() {
 		defer wg.Done()
-		scanner := utils2.ReadScanner(stdErr)
+		scanner := sysx.ReadScanner(stdErr)
 		for scanner.Scan() {
 			outputMu.Lock()
 			b.WriteString(scanner.Text())
@@ -418,7 +419,7 @@ func (s *DevServer) collectBtResults() error {
 
 	addNum, delNum := 0, 0
 	btRoot := s.BacktestDir()
-	err := utils2.EnsureDir(btRoot, 0755)
+	err := fsx.EnsureDir(btRoot, 0755)
 	if err != nil {
 		return err
 	}
@@ -546,10 +547,10 @@ func collectBtTask(rootDir, relPath string) (*ormu.Task, error) {
 	// Only the base currency and the configured pegged tokens have a price without a market runtime.
 	walletTot := float64(0)
 	// The price state holds no quotes here: it only knows which codes are par with the base currency.
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	prices.SetParityCurrencies(cfg.ParityCurrencies()...)
 	for code, amt := range cfg.WalletAmounts {
-		if price := prices.GetCcyPriceAt(0, code, "", com.PriceExpireMS); price > 0 {
+		if price := prices.GetCcyPriceAt(0, code, "", marketstate.PriceExpireMS); price > 0 {
 			walletTot += price * amt
 		}
 	}

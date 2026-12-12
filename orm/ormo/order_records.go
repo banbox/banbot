@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -72,10 +72,10 @@ func (i *IOrder) NanInfTo(v float64) {
 	if i == nil {
 		return
 	}
-	i.Profit = utils.NanInfTo(i.Profit, v)
-	i.ProfitRate = utils.NanInfTo(i.ProfitRate, v)
-	i.MaxPftRate = utils.NanInfTo(i.MaxPftRate, v)
-	i.MaxDrawDown = utils.NanInfTo(i.MaxDrawDown, v)
+	i.Profit = stats.NanInfTo(i.Profit, v)
+	i.ProfitRate = stats.NanInfTo(i.ProfitRate, v)
+	i.MaxPftRate = stats.NanInfTo(i.MaxPftRate, v)
+	i.MaxDrawDown = stats.NanInfTo(i.MaxDrawDown, v)
 }
 
 func (i *IOrder) Clone() *IOrder {
@@ -215,9 +215,9 @@ func (i *ExOrder) NanInfTo(v float64) {
 	if i == nil {
 		return
 	}
-	i.Price = utils.NanInfTo(i.Price, v)
-	i.Fee = utils.NanInfTo(i.Fee, v)
-	i.FeeQuote = utils.NanInfTo(i.FeeQuote, v)
+	i.Price = stats.NanInfTo(i.Price, v)
+	i.Fee = stats.NanInfTo(i.Fee, v)
+	i.FeeQuote = stats.NanInfTo(i.FeeQuote, v)
 }
 
 func (i *ExOrder) Clone() *ExOrder {

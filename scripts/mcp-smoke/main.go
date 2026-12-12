@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/entry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -328,6 +329,7 @@ func run(ctx context.Context, bin, path string, verbose bool) error {
 }
 
 func main() {
+	entry.SetupProcess()
 	if os.Getenv(stdioFixtureEnv) == "1" && len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "mcp":
