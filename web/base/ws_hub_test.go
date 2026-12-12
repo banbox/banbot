@@ -65,12 +65,15 @@ func TestWsHubSlowClientDoesNotAffectOthers(t *testing.T) {
 	addTestClient(h, func(raw []byte) error {
 		var f struct {
 			Series []struct {
-				TimeMS int64 `json:"time_ms"`
+				TimeMS int64 `json:"TimeMS"`
 			} `json:"series"`
 		}
 		_ = json.Unmarshal(raw, &f)
+		if len(f.Series) == 0 {
+			return nil
+		}
 		mu.Lock()
-		seen = append(seen, int64(len(f.Series)))
+		seen = append(seen, f.Series[0].TimeMS)
 		mu.Unlock()
 		return nil
 	}, sidKey(1))
@@ -82,16 +85,24 @@ func TestWsHubSlowClientDoesNotAffectOthers(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("Publish blocked on a slow client: %v", d)
 	}
+	// The healthy client has its own bounded queue, so a burst may drop its
+	// oldest frames; it must still drain to the latest frame and not starve.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		mu.Lock()
-		n := len(seen)
+		n, last := len(seen), int64(-1)
+		if n > 0 {
+			last = seen[n-1]
+		}
 		mu.Unlock()
-		if n >= total {
+		if last == int64(total-1) {
+			if n < wsClientQueue {
+				t.Fatalf("healthy client starved: got %d frames", n)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("healthy client got %d of %d frames", n, total)
+			t.Fatalf("healthy client did not reach the latest frame: got %d frames, last=%d", n, last)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

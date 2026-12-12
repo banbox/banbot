@@ -87,7 +87,7 @@ exg: calendarBarKinds  # map
 exg: calendarKinds  # map
 exg: contractTypes  # map
 exg: nameClientOrderCaps  # map,mutated
-exg: nameClientOrderLock  # mutated
+exg: nameClientOrderLock  # sync.Mutex,mutated
 exg: ruleCovers  # map
 exg: ruleDeliveries  # map
 exg: ruleExercises  # map
@@ -267,8 +267,6 @@ web/base: baseInds  # map
 web/base: val  # mutated
 
 web/dev: btInfoKeys  # map,mutated
-web/dev: connectStores  # sync.Map,mutated
-web/dev: devScriptEnvs  # sync.Map,mutated
 web/dev: scriptRuns  # sync.Map,mutated
 web/dev: validActions  # map
 
@@ -279,17 +277,11 @@ web/live: dummyHashes  # map,mutated
 web/live: guardMu  # sync.Mutex,mutated
 web/live: killStop  # mutated
 web/live: killStopMu  # sync.Mutex,mutated
-web/live: liveConnectStores  # sync.Map,mutated
-web/live: liveScriptEnvs  # sync.Map,mutated
-web/live: liveScriptProposals  # sync.Map,mutated
-web/live: liveWriteJournals  # sync.Map,mutated
 web/live: loginGuards  # map,mutated
 web/live: powMu  # sync.Mutex,mutated
 web/live: powStates  # map,mutated
 web/live: stratGuards  # map,mutated
 
 web/scriptmcp: capabilityDocs  # map
-web/scriptmcp: devEnv  # atomic.Pointer,mutated
 web/scriptmcp: liveEnv  # atomic.Pointer,mutated
 web/scriptmcp: modelKeys  # map
-web/scriptmcp: taskSubmitter  # atomic.Pointer,mutated
