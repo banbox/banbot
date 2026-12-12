@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -21,6 +22,9 @@ type VersionedSpec[K comparable, R any] struct {
 	// Scope is the key column that groups the rows one writer plans together (an instrument, a group, a
 	// calendar). Writers of one scope are serialized per Storage and its newest version is the visibility probe.
 	Scope string
+	// ScopeOf is the scope of a row, for writes whose rows span several scopes (WriteMany); nil when every write
+	// has one scope.
+	ScopeOf func(*R) any
 	// Key is the logical key of a row inside its scope.
 	Key func(*R) K
 	// Args are the column values of a row in Table.Cols order. Boolean columns must be bool.
@@ -125,9 +129,27 @@ func (t *VersionedTable[K, R]) current(ctx context.Context, q *Queries, f Curren
 	return out, rows.Err()
 }
 
+// AppendOpts tunes how rows are appended as versions.
+type AppendOpts struct {
+	// Floor makes QuestDB stamp the versions after this time (a removal must outrank what it removes).
+	Floor time.Time
+	// InsertOnly makes PG insert instead of upsert: a duplicate key is an error. QuestDB versions every write.
+	InsertOnly bool
+}
+
 // WriteVersions writes rows as new versions (tombstones where Deleted) and waits until the last of them can be read
 // back. All rows must share one scope. It neither locks nor plans: use Write for a read-plan-write cycle.
 func (t *VersionedTable[K, R]) WriteVersions(ctx context.Context, q *Queries, scope any, rows []R) (int, *errs.Error) {
+	return t.write(ctx, q, rows, AppendOpts{}, func(*R) any { return scope })
+}
+
+// WriteMany is WriteVersions for rows of several scopes (VersionedSpec.ScopeOf): the call returns when the
+// newest version of every scope can be read back.
+func (t *VersionedTable[K, R]) WriteMany(ctx context.Context, q *Queries, rows []R, opts AppendOpts) (int, *errs.Error) {
+	return t.write(ctx, q, rows, opts, t.spec.ScopeOf)
+}
+
+func (t *VersionedTable[K, R]) write(ctx context.Context, q *Queries, rows []R, opts AppendOpts, scopeOf func(*R) any) (int, *errs.Error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -141,14 +163,30 @@ func (t *VersionedTable[K, R]) WriteVersions(ctx context.Context, q *Queries, sc
 		vals[i] = t.spec.Args(&rows[i])
 		deleted[i] = t.spec.Deleted(&rows[i])
 	}
-	last, err := b.AppendVersions(ctx, q, t.spec.Table, vals, deleted)
+	stamps, err := b.AppendVersions(ctx, q, t.spec.Table, vals, deleted, opts)
 	if err != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, err)
 	}
+	// The newest version of every scope, in order of first appearance.
+	var order []any
+	last := make(map[any]time.Time, 1)
+	for i := range rows {
+		scope := scopeOf(&rows[i])
+		if _, ok := last[scope]; !ok {
+			order = append(order, scope)
+		}
+		if stamps != nil {
+			last[scope] = stamps[i]
+		} else {
+			last[scope] = time.Time{}
+		}
+	}
 	// The versions are written and stay written. Returning before they are readable would let the caller plan
 	// the next change from the old rows, so a timeout is an error the caller retries; the retry writes nothing.
-	if err := b.AwaitVersion(ctx, q, t.spec.Table, t.spec.Scope, scope, last); err != nil {
-		return len(rows), NewDbErr(core.ErrDbReadFail, err)
+	for _, scope := range order {
+		if err := b.AwaitVersion(ctx, q, t.spec.Table, t.spec.Scope, scope, last[scope]); err != nil {
+			return len(rows), NewDbErr(core.ErrDbReadFail, err)
+		}
 	}
 	return len(rows), nil
 }
@@ -162,6 +200,72 @@ func (t *VersionedTable[K, R]) Save(ctx context.Context, q *Queries, scope any, 
 	}
 	defer unlock()
 	return t.WriteVersions(ctx, q, scope, rows)
+}
+
+// SaveMany is WriteMany under the read lock of the table, for a write that plans nothing.
+func (t *VersionedTable[K, R]) SaveMany(ctx context.Context, q *Queries, rows []R, opts AppendOpts) (int, *errs.Error) {
+	b := q.backend()
+	unlock, err := b.ReadLock(ctx, b.Table(t.spec.Table))
+	if err != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, err)
+	}
+	defer unlock()
+	return t.WriteMany(ctx, q, rows, opts)
+}
+
+// Remove removes the current rows that pass the filter. A hard-delete backend deletes them in one statement
+// (Backend.DeleteWhere); otherwise the rows are read and written back as tombstone versions stamped after floor,
+// and the call returns when the tombstones can be read back. It returns how many rows were tombstoned: 0 when
+// the backend deleted them itself.
+func (t *VersionedTable[K, R]) Remove(ctx context.Context, q *Queries, f CurrentFilter, floor time.Time) (int, *errs.Error) {
+	b := q.backend()
+	unlock, err := b.ReadLock(ctx, b.Table(t.spec.Table))
+	if err != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, err)
+	}
+	defer unlock()
+	handled, err := b.DeleteWhere(ctx, q, t.spec.Table, f)
+	if err != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, err)
+	}
+	if handled {
+		return 0, nil
+	}
+	f.Tombstones = false
+	rows, err := t.current(ctx, q, f, "")
+	if err != nil {
+		return 0, NewDbErr(core.ErrDbReadFail, err)
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	for i := range rows {
+		t.spec.SetDeleted(&rows[i], true)
+	}
+	n, werr := t.WriteMany(ctx, q, rows, AppendOpts{Floor: floor})
+	if werr != nil {
+		return n, NewDbErr(core.ErrDbExecFail, werr)
+	}
+	return n, nil
+}
+
+// WriteCycle runs one read-plan-write cycle for a scope under the backend's cycle guard (Backend.WriteCycle).
+// plan receives the rows of the scope read with tail, tombstones included when asked, and returns the rows to
+// write; an empty plan writes nothing. A visibility timeout after the write returns the written count with the
+// error, so the caller knows the rows stay written.
+func (t *VersionedTable[K, R]) WriteCycle(ctx context.Context, q *Queries, scope any, what string, opts AppendOpts, tombstones bool, tail string,
+	plan func(stored []R) ([]R, error)) (int, *errs.Error) {
+	return q.backend().WriteCycle(ctx, q, t.spec.Table, scope, what, func(r *Queries) (func(w *Queries) (int, *errs.Error), error) {
+		stored, err := t.current(ctx, r, CurrentFilter{Keys: []CondFn{Eq(t.spec.Scope, scope)}, Tombstones: tombstones}, tail)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := plan(stored)
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return func(w *Queries) (int, *errs.Error) { return t.write(ctx, w, rows, opts, t.spec.ScopeOf) }, nil
+	})
 }
 
 // Write runs one read-plan-write cycle for a scope. plan receives the current row of every key of the scope

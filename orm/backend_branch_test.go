@@ -14,7 +14,6 @@ import (
 // Backend implementations (backend*.go); the budget only shrinks. Lower a number when a branch is removed, and
 // delete the entry at zero.
 var backendBranchAllowance = map[string]int{
-	"adj_factor_store.go":   6,
 	"bar_enrich_gap.go":     7,
 	"base.go":               1,
 	"db.go":                 1,

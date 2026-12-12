@@ -38,10 +38,14 @@ func TestQuestMetadataBatchVersionsSurviveClockRollback(t *testing.T) {
 	q := testQueries(t, db, true)
 	factors := []AdjFactor{{Sid: 1, StartMs: 1, Factor: 1}, {Sid: 1, StartMs: 2, Factor: 1}, {Sid: 1, StartMs: 3, Factor: 1}}
 	future := time.Now().UTC().Add(time.Hour)
-	if err := q.insertAdjFactorsQuest(context.Background(), factors, true, future); err != nil {
+	tombstones := make([]adjFactorRow, len(factors))
+	for i := range factors {
+		tombstones[i] = adjFactorRow{AdjFactor: factors[i], deleted: true}
+	}
+	if _, err := adjFactorTable.WriteMany(context.Background(), q, tombstones, AppendOpts{Floor: future}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.insertAdjFactorsQuest(context.Background(), factors, true, future.Add(-time.Hour)); err != nil {
+	if _, err := adjFactorTable.WriteMany(context.Background(), q, tombstones, AppendOpts{Floor: future.Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(versions) != 6 {

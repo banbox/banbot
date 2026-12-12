@@ -51,6 +51,7 @@ type Dialect interface {
 // table swap and ILP on QuestDB) live behind it.
 type Backend interface {
 	Dialect
+	MetaOps
 
 	// DDL renders the statements that create spec's table (idempotent: CREATE ... IF NOT EXISTS).
 	DDL(spec *TableSpec) []string
@@ -69,9 +70,9 @@ type Backend interface {
 	// can be read back. A timeout is a retryable error: the versions stay written. PG returns immediately.
 	AwaitVersion(ctx context.Context, q *Queries, spec *TableSpec, scopeCol string, scope any, want time.Time) error
 	// AppendVersions writes rows (values in spec column order; deleted marks tombstones). QuestDB appends one
-	// new version per row and returns the timestamp of the last; PG upserts or deletes inside a transaction and
-	// returns the zero time.
-	AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool) (time.Time, error)
+	// new version per row and returns the timestamp of each; PG upserts or deletes inside a transaction and
+	// returns nil.
+	AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool, opts AppendOpts) ([]time.Time, error)
 	// SelectCurrent builds the read of the current row of every key that passes the filter.
 	SelectCurrent(spec *TableSpec, cols []string, f CurrentFilter, tail string) (string, []any)
 

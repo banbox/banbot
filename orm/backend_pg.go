@@ -55,7 +55,10 @@ func (b *pgBackend) SelectCurrent(spec *TableSpec, cols []string, f CurrentFilte
 
 // upsertSQL is the statement that saves one row of spec; its arguments are the column values in spec order
 // (plus is_deleted on soft-delete tables).
-func (b *pgBackend) upsertSQL(spec *TableSpec) string {
+func (b *pgBackend) upsertSQL(spec *TableSpec) string { return b.insertSQL(spec, false) }
+
+// insertSQL is upsertSQL, or with insertOnly a plain INSERT: a duplicate key is an error.
+func (b *pgBackend) insertSQL(spec *TableSpec, insertOnly bool) string {
 	cols := spec.ColNames()
 	if spec.PgSoftDelete {
 		cols = append(cols, "is_deleted")
@@ -79,6 +82,9 @@ func (b *pgBackend) upsertSQL(spec *TableSpec) string {
 	} else {
 		conflict += "UPDATE SET " + strings.Join(sets, ", ")
 	}
+	if insertOnly {
+		return "INSERT INTO " + spec.Pg + " (" + strings.Join(cols, ", ") + ")\nVALUES (" + strings.Join(ph, ", ") + ")"
+	}
 	return "INSERT INTO " + spec.Pg + " (" + strings.Join(cols, ", ") + ")\nVALUES (" + strings.Join(ph, ", ") + ")\n" + conflict
 }
 
@@ -91,8 +97,8 @@ func (b *pgBackend) deleteSQL(spec *TableSpec) string {
 	return "DELETE FROM " + spec.Pg + " WHERE " + strings.Join(conds, " AND ")
 }
 
-func (b *pgBackend) AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool) (time.Time, error) {
-	upsert, del := b.upsertSQL(spec), b.deleteSQL(spec)
+func (b *pgBackend) AppendVersions(ctx context.Context, q *Queries, spec *TableSpec, rows [][]any, deleted []bool, opts AppendOpts) ([]time.Time, error) {
+	upsert, del := b.insertSQL(spec, opts.InsertOnly), b.deleteSQL(spec)
 	err := q.inPgTx(ctx, func(tx *Queries) error {
 		for i, row := range rows {
 			if deleted[i] && !spec.PgSoftDelete {
@@ -117,7 +123,7 @@ func (b *pgBackend) AppendVersions(ctx context.Context, q *Queries, spec *TableS
 		}
 		return nil
 	})
-	return time.Time{}, err
+	return nil, err
 }
 
 func (b *pgBackend) BulkInsert(ctx context.Context, q *Queries, req *BulkInsert) (int64, error) {
