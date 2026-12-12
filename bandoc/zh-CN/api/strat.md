@@ -77,7 +77,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `Option() (OptionFacts, bool)`、`OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error)`、`Bond() (*BondView, bool, error)`、`YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`：期权/债券的合约事实与分析（`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`、`BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`，底层为 `pricing` 包的纯函数），见[期权与债券策略](../guide/strat_custom.md)
 - `Fin(sub *DataSub) *FinView`、`RefFinSub(symbol, statement, period string, fields ...string) *DataSub`：时点基本面视图，包级`FinSub(statement, period string, fields ...string) *DataSub`声明（见[自定义数据](../guide/custom_data.md)）
 - `AccountEquity() float64`：账户权益（余额+浮动盈亏，账户基础货币），预热或账户读数未就绪时回退为初始资金/默认开单金额，不会为0或NaN
-- `AvailableBalance() float64`：可用余额/保证金（已扣除尚未成交的入场单占用的资金），不可用时为0
+- `AvailableBalance() float64`：可用余额/保证金，不可用时为0
 - `AccountDrawdown() float64`：相对运行以来权益峰值的回撤比例，`[0,1]`，预热期为0
 - `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub`：创建只读K线参考订阅（`symbol`为空或`_cur_`为当前品种；省略`warmupNum`取`TradeStrat.WarmupNum`）；包级`NewRefKlineSub(s, symbol, timeframe, warmupNum...)`等价
 - `RefEnv(symbol, timeframe string) *ta.BarEnv`：参考行情的同步K线环境，首根K线到达前为nil

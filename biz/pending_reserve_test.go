@@ -5,7 +5,6 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rule"
@@ -45,66 +44,43 @@ func (r *ledgerRig) enter(t testing.TB, ins *orm.Instrument, price float64, req 
 	return od
 }
 
-// Entries created but not yet filled hold their funds (initial margin + entry fee) in the available balance
-// the strategies read, in cross and isolated: a fill, a rejection and a cancellation each release the hold.
-func TestPendingEntriesReserveAvailableBalance(t *testing.T) {
+// Entries created but not yet filled do NOT reduce the strategy-visible available balance, in cross and
+// isolated, like v0.9.7 (funds are reserved at the fill, EnterOd in fillPendingEnter). Holding them out sized
+// every later pending trigger/limit entry from a shrunken balance (backtest jobs 29324/8274/22577 vs v0.9.7).
+func TestPendingEntriesDoNotReserveAvailableBalance(t *testing.T) {
 	for _, mode := range []string{config.MarginCross, config.MarginIsolated} {
 		t.Run(mode, func(t *testing.T) {
 			a := feeInsForTest(1, "PA/USDT:USDT")
 			b := feeInsForTest(2, "PB/USDT:USDT")
-			c := feeInsForTest(3, "PC/USDT:USDT")
-			rig := marginRig(t, mode, 1000, a, b, c)
-			// register the instruments at their marks
-			for _, ins := range []*orm.Instrument{a, b, c} {
+			rig := marginRig(t, mode, 1000, a, b)
+			for _, ins := range []*orm.Instrument{a, b} {
 				rig.at(rig.deps.Clock.TimeMS(), ins, 100)
 			}
-			if got := rig.availableOf(t); !near(got, 1000) {
-				t.Fatalf("empty account available = %v, want 1000", got)
-			}
-			// 5 units at 100, leverage 10: margin 50 + fee 0.5
 			odA := rig.enter(t, a, 100, &strat.EnterReq{Tag: "a", Amount: 5, Leverage: 10})
-			if got := rig.availableOf(t); !near(got, 1000-50.5) {
-				t.Fatalf("one pending entry: available = %v, want 949.5", got)
-			}
-			// 400 of notional (4 units): margin 40 + fee 0.4
 			odB := rig.enter(t, b, 100, &strat.EnterReq{Tag: "b", LegalCost: 400, Leverage: 10})
-			// an entry far beyond the funds: reserved as asked, released when the fill is refused
-			odC := rig.enter(t, c, 100, &strat.EnterReq{Tag: "c", Amount: 500, Leverage: 10}) // margin 5000 + fee 50
-			if got := rig.availableOf(t); got != 0 {                                          // 90.9 + 5050 held of 1000: the reading floors at 0
-				t.Fatalf("three pending entries: available = %v, want 0", got)
+			if got := rig.availableOf(t); !near(got, 1000) {
+				t.Fatalf("two pending entries: available = %v, want 1000", got)
 			}
-			// the refused fill (insufficient_funds, margin 5000 of ~909) releases C
 			now := rig.deps.Clock.TimeMS()
-			if err := rig.mgr.fillPendingEnter(odC, 100, now); err != nil {
-				t.Fatal(err)
-			}
-			if odC.Reject() != execution.RejectInsufficientFunds {
-				t.Fatalf("c reject = %q, want insufficient_funds", odC.Reject())
-			}
-			if got := rig.availableOf(t); !near(got, 1000-50.5-40.4) {
-				t.Fatalf("after the rejection: available = %v, want 909.1", got)
-			}
-			// A fills: its margin and fee move from the hold to the ledger, nothing is counted twice
 			if err := rig.mgr.fillPendingEnter(odA, 100, now); err != nil {
 				t.Fatal(err)
 			}
-			if got := rig.availableOf(t); !near(got, 1000-0.5-50-40.4) {
-				t.Fatalf("after A filled: available = %v, want 909.1", got)
+			// A's margin 50 and fee 0.5 leave the balance only when it fills; B is still pending
+			if got := rig.availableOf(t); !near(got, 1000-50.5) {
+				t.Fatalf("after A filled: available = %v, want 949.5", got)
 			}
-			// B is cancelled before its fill: the hold is released
 			if err := rig.mgr.localExit(odB, now, core.ExitTagCancel, odB.InitPrice, "cancel", ""); err != nil {
 				t.Fatal(err)
 			}
-			if got := rig.availableOf(t); !near(got, 1000-0.5-50) {
+			if got := rig.availableOf(t); !near(got, 1000-50.5) {
 				t.Fatalf("after B was cancelled: available = %v, want 949.5", got)
 			}
 		})
 	}
 }
 
-// The hold is on the strategy-visible balance only: the entry's own fill check still sees all the funds, so
-// the pending entries do not refuse one another.
-func TestPendingReserveDoesNotBlockFills(t *testing.T) {
+// The fill-time check sees all the funds, so pending entries do not refuse one another.
+func TestPendingEntriesDoNotBlockFills(t *testing.T) {
 	a := feeInsForTest(1, "PA/USDT:USDT")
 	b := feeInsForTest(2, "PB/USDT:USDT")
 	rig := marginRig(t, config.MarginCross, 100, a, b)

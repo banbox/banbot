@@ -578,52 +578,6 @@ func (l *AccountLedger) FreeFunds() (float64, bool) {
 	return free, ok
 }
 
-// pendingEntry reports whether od is an entry still waiting for its fill: created, not filled, not ended.
-func pendingEntry(od *ormo.InOutOrder) bool {
-	return od != nil && od.IOrder != nil && od.Enter != nil && od.Status == ormo.InOutStatusInit &&
-		od.ExitTag == "" && od.Enter.Filled == 0
-}
-
-// PendingEntryNeed is the funds the entries in orders still waiting for their fill commit, in the base
-// currency: each one's initial margin (full value of a fully paid instrument) plus its entry fee, sized and
-// priced as bookEntry will (explicit Amount, or LegalCost at the limit / creation price). The strategy-visible
-// available balance subtracts it, so entries signalled in the same bar do not all size from the same funds.
-// It is derived from the order list, so a fill, rejection or cancellation releases the reservation by itself.
-// An order the ledger cannot price or size reserves nothing.
-func (l *AccountLedger) PendingEntryNeed(orders []*ormo.InOutOrder) float64 {
-	var total float64
-	for _, od := range orders {
-		if !pendingEntry(od) {
-			continue
-		}
-		li, err := l.Instrument(int32(od.Sid))
-		if err != nil {
-			continue
-		}
-		price := od.Enter.Price
-		if !(price > 0) {
-			price = od.InitPrice
-		}
-		price = li.rawPrice(price)
-		if !(price > 0) {
-			continue
-		}
-		buy := !od.Short
-		qty := od.Enter.Amount
-		if qty == 0 {
-			var rej *execution.OrderRejection
-			if qty, rej = l.QtyFromCost(li, buy, od.GetInfoFloat64(ormo.OdInfoLegalCost), price, od.Leverage); rej != nil {
-				continue
-			}
-		}
-		need := l.entryNeed(li, buy, qty, price, od.Leverage, isMakerType(od.Enter.OrderType))
-		if rate, ok := l.Rate(li.settle, l.base); ok && need > 0 {
-			total += need * rate
-		}
-	}
-	return total
-}
-
 // Balances is the cash of every currency of the account.
 func (l *AccountLedger) Balances() map[string]LedgerBalance {
 	res := map[string]LedgerBalance{}
