@@ -32,7 +32,7 @@
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
 | `core/currency.go` | `IsFiat`：ISO 4217 代码精确匹配（大小写不敏感），稳定币/代币不是法币 |
-| `core/common.go` | `Cache`（ristretto）与 `Setup()`；`(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
+| `core/common.go` | `(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
 | `core/utils.go` | `SplitSymbol`（按 `/ : -` 切分）、`FormatPairGroups`（日志分组输出，不解析品种） |
 | `core/calc.go` | `Ema`、`NumSet`（时间桶聚合） |
 | `core/types.go` | `PerfSta/JobPerf`、`Param`、`TimeValueRange`、`ApiClient` 等数据结构 |
@@ -66,9 +66,9 @@
 | `btime/calendar_helpers.go` | UTC 日历分解、闰年/月末月初（TOM）、周内/月内第 N 个星期几、月度交割日、季节性月份窗口与跨周期定投触发原语（`UTCCalendarParts`、`IsLeapYearUTC`、`DaysInMonthUTC`、`DaysFromMonthStartUTC`、`DaysBeforeMonthEndUTC`、`IsTurnOfMonthUTC`、`DayOfWeekUTC`、`ISODayOfWeekUTC`、`NthWeekdayOfMonthUTC`、`LastWeekdayOfMonthUTC`、`IsNthWeekdayOfMonthUTC`、`IsMonthlyExpiryDayUTC`、`WeekOfMonthUTC`、`InMonthRangeUTC`、`IsFirstBarOfPeriodUTC`） |
 | `btime/common.go` | `RetryWaits`：按 key 的指数退避等待表 |
 | `com/price_state.go` | `PriceState`：按 sid 的 bid/ask/bar 价格表、按币种代码的价格表、过期判断、`RefreshLatestPriceAt`（实盘价格刷新，3 秒节流） |
-| `com/price.go` | 价格过期常量：`PriceExpireMS`（60 秒）、`PriceStrictExpireMS`（10 秒）、`Day10MSecs` |
+| `com/price.go` | 价格过期常量（`const`，不可变）：`PriceExpireMS`（60 秒）、`PriceStrictExpireMS`（10 秒）、`Day10MSecs` |
 | `com/market_state.go` | `PairCopiedState`（爬虫进度，键为 sid，原子 max）、`MarketState`（Prices + PairCopied，Runtime 所有）；构造 `NewMarketState` |
-| `com/cron.go` | `Scheduler` 接口与 `NewScheduler*`（隔离 cron 实例）；`Cron()` 为进程级单例 |
+| `com/cron.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例） |
 | `utils/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
 | `utils/misc.go` | `SplitSolid`、泛型集合工具（有序 `MapKeys` 一次构建并排序键切片）、`ParallelRun`（按序返回最小出错索引）、AES-GCM 加解密、语言检测、CPU profile（fgprof）、cron 对齐 |
 | `utils/email.go` | 邮件队列 worker、`MailSender`（SMTP、附件、multipart） |
@@ -104,7 +104,7 @@
   - 构造：`NewState(parent)` 派生私有 ctx。零值 State 需 `EnsureRuntimeMaps()`。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`NetDisable`、`ConcurNum`、`NumTaCache`、`StartAt` 等只存在于 `core.State`），以及 `core/common.go` 的 `Cache`。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`NetDisable`、`ConcurNum`、`NumTaCache`、`StartAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `exg.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`；`RunEnvProd/Test/DryRun`；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
@@ -295,7 +295,7 @@ run_policy:
 - banexg：场所注册表与能力查询（`bex.Find`/`bex.Supports`，用于市场配置校验）、价格符号语义（适配器能力 `PriceSymbolCapability`）、订单/K 线类型、`errs`、`log`（全局 logger）。
 - bntp：NTP 校正时间（`bntp.Now/UTCStamp`，`bntp.LangCode`）。
 - banbox/cron/v3：调度（NTP 时钟）。
-- ristretto：`core.Cache`（进程级缓存，需 `core.Setup()`）。
+- ristretto：`rpc/exc_notify.go` 自有的异常合并缓存（`excCacheOrNil`，首次使用时创建，`core` 不再持有缓存）。
 - go-deadlock：多处互斥量（检测死锁，`deadlock.Opts.Disable` 默认关闭，`--deadlock` 打开）。
 - zap、gopkg.in/yaml.v3、go-viper/mapstructure/v2、shopspring/decimal、felixge/fgprof、jackc/pgx（`pgconn` 错误判断）。
 - 系统：`/proc/1/cgroup` 与 `/.dockerenv` 用于 `IsDocker`；`xdg-open/open/cmd start` 用于 `OpenBrowser`。
@@ -369,7 +369,6 @@ run_policy:
 
 - 配置只经 `deps.Config` 快照读取；`config` 包没有保存配置的包级变量，不要新增。
 - `config.GetDataDir()` 在未设置时直接 panic；Runtime 路径应使用 `ResolveDataDir` 或 `RunSpec.ResolvePath`。
-- `core.Cache` 在 `core.Setup()` 之前为 nil，此时调用 `GetCacheVal` 会 panic。
 - `utils.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`com.PriceExpireMS`（60 秒）或 `com.PriceStrictExpireMS`（10 秒），请按调用场景选择。
 - 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不再产生价格。

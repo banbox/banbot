@@ -1109,10 +1109,10 @@ func (s *StratJob) SetAllTakeProfit(dirt float64, args *ormo.ExitTrigger) *errs.
 }
 
 func (s *StratJob) recordInspectEffect(name string) bool {
-	if s.inspectEffect == nil {
+	if s.inspect == nil {
 		return false
 	}
-	s.inspectEffect(name)
+	s.inspect(name)
 	return true
 }
 

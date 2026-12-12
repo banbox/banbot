@@ -26,6 +26,8 @@ type scriptShared struct {
 	store   script.Store
 	reg     *script.Registry
 	backend *scriptmcp.Backend
+	// host is the strategy-side wiring every Runtime of the process borrows (Process.SetScriptHost).
+	host *strat.ScriptHost
 }
 
 var (
@@ -61,10 +63,10 @@ func installScriptHost(dataDir string) (*scriptShared, error) {
 		zap.L().Warn("script registry: some scripts failed to load", zap.Error(loadErr))
 	}
 	backend := scriptmcp.NewBackend(store, reg)
-	sh := &scriptShared{dir: dir, store: store, reg: reg, backend: backend}
-
-	strat.SetScriptSource(strat.NewScriptRegistrySource(reg))
-	strat.SetScriptNotifier(scriptStratNotifier)
+	host := strat.NewScriptHost()
+	host.SetSource(strat.NewScriptRegistrySource(reg))
+	host.SetNotifier(scriptStratNotifier)
+	sh := &scriptShared{dir: dir, store: store, reg: reg, backend: backend, host: host}
 	goods.SetScriptFilterHost(scriptFilterHost{reg: reg})
 
 	scriptSharedV = sh
@@ -96,7 +98,7 @@ func startScriptHost(trader *live.CryptoTrader) error {
 	if err != nil || sh == nil {
 		return err
 	}
-	if err := installScriptPreAuth(deps); err != nil {
+	if err := installScriptPreAuth(deps, sh.host); err != nil {
 		return err
 	}
 	scriptmcp.SetLiveEnv(&scriptmcp.Env{
@@ -151,7 +153,7 @@ var scriptAllowRealAccount atomic.Pointer[func() bool]
 // (once per process), binds allow_real_account and injects the strategy-slot
 // authorizer. The signal-slot path reaches the same guard through the remote
 // command service.
-func installScriptPreAuth(deps *biz.RuntimeDeps) error {
+func installScriptPreAuth(deps *biz.RuntimeDeps, host *strat.ScriptHost) error {
 	cfg := deps.Config
 	allow := func() bool {
 		v := deps.ConfigView()
@@ -161,6 +163,7 @@ func installScriptPreAuth(deps *biz.RuntimeDeps) error {
 	scriptPreAuthMu.Lock()
 	defer scriptPreAuthMu.Unlock()
 	if biz.DefaultScriptPreAuth() != nil {
+		host.SetTradeAuthorizer(scriptTradeAuthorizer)
 		return nil
 	}
 	dir, err := filepath.Abs(filepath.Join(cfg.DataDir, "scripts"))
@@ -178,7 +181,7 @@ func installScriptPreAuth(deps *biz.RuntimeDeps) error {
 		return false
 	}
 	biz.InstallScriptPreAuth(g)
-	strat.SetScriptTradeAuthorizer(scriptTradeAuthorizer)
+	host.SetTradeAuthorizer(scriptTradeAuthorizer)
 	return nil
 }
 

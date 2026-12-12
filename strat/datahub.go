@@ -715,34 +715,49 @@ func newJobDataHub(job *StratJob) *DataHub {
 	return hub
 }
 
+// SetData feeds one event into the job's data hub and returns the updated field view. Everything that depends
+// on configuration (the hub's cache floor, the subscriptions, the fundamentals binding, the flags) is settled
+// once by bindData on the first event; the steady state is the hub update plus the fin advance.
 func (s *StratJob) SetData(evt *orm.DataSeries) *DataFields {
 	if s == nil || evt == nil {
 		return nil
 	}
-	minLimit := s.defaultDataHubLimit()
-	if s.DataHub == nil {
-		s.DataHub = NewDataHub()
-	}
-	s.DataHub.raiseMinCache(minLimit)
-	if !s.dataHubConfigured {
-		var fin []*DataSub
-		subs := collectDataSubs(s.symbols, s, &fin)
-		if s.fin == nil && s.inspectEffect == nil {
-			s.bindFinSubs(fin, dataEndMS(evt))
-		}
-		if s.Ins != nil && s.TimeFrame != "" {
-			subs = append(subs, &DataSub{
-				Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: s.TimeFrame,
-			})
-		}
-		s.DataHub.Configure(subs)
-		s.dataHubConfigured = true
+	if s.flags.Load()&jobFlagBound == 0 || s.DataHub == nil {
+		s.bindData(evt)
 	}
 	fields := s.DataHub.Set(evt)
 	if s.fin != finNone {
 		s.advanceFin(dataEndMS(evt), evt.IsWarmUp)
 	}
 	return fields
+}
+
+// bindData configures the job's data hub from its subscriptions and publishes the job flags. evt is the first
+// event, used as the time the fundamentals views are bound at.
+func (s *StratJob) bindData(evt *orm.DataSeries) {
+	if s.DataHub == nil {
+		s.DataHub = NewDataHub()
+	}
+	s.DataHub.raiseMinCache(s.defaultDataHubLimit())
+	if s.flags.Load()&jobFlagBound != 0 {
+		return // the hub was replaced after binding: it only needed its cache floor
+	}
+	var fin []*DataSub
+	subs := collectDataSubs(s.symbols, s, &fin)
+	if s.fin == nil && s.inspect == nil {
+		s.bindFinSubs(fin, dataEndMS(evt))
+	}
+	if s.Ins != nil && s.TimeFrame != "" {
+		subs = append(subs, &DataSub{
+			Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: s.TimeFrame,
+		})
+	}
+	s.DataHub.Configure(subs)
+	flags := jobFlagBound
+	if s.Strat != nil && s.Strat.OnEvent != nil {
+		flags |= jobFlagEvents
+	}
+	s.flags.Store(flags)
 }
 
 func dataEndMS(evt *orm.DataSeries) int64 {

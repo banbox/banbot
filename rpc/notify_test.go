@@ -3,7 +3,6 @@ package rpc
 import (
 	"fmt"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"testing"
 	"time"
 )
@@ -17,17 +16,17 @@ func TestTrySendExc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = core.Setup()
-	if err != nil {
-		t.Fatal(err)
+	cache := excCacheOrNil()
+	if cache == nil {
+		t.Fatal("exception cache unavailable")
 	}
 	for count := 1; count <= 3; count++ {
 		msg := fmt.Sprintf("this is tpl: %d", count)
 		TrySendExc("testMsg", msg)
-		core.Cache.Wait()
+		cache.Wait()
 	}
-	core.Cache.Wait()
-	if got := core.GetCacheVal("testMsg_text", ""); got != "this is tpl: 3" {
+	cache.Wait()
+	if got := excCacheVal(cache, "testMsg_text", ""); got != "this is tpl: 3" {
 		t.Fatalf("latest exception content = %q", got)
 	}
 }

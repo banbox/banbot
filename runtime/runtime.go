@@ -61,6 +61,8 @@ const (
 // Runtime data remains independent unless a shared service is requested.
 type Process struct {
 	nextID atomic.Uint64
+	// scripts is the script wiring every Runtime of the process hands to its strat.State.
+	scripts atomic.Pointer[strat.ScriptHost]
 
 	runtimeMu           sync.Mutex
 	runtimes            []*Runtime
@@ -149,6 +151,14 @@ func StopAndWaitProcesses() {
 	for _, process := range processes {
 		process.Stop()
 		process.Close()
+	}
+}
+
+// SetScriptHost sets the script wiring ("js:" strategies, ctx.notify, trade authorization) that Runtimes created
+// afterwards attach to their strategy state. A nil host leaves them without scripts.
+func (p *Process) SetScriptHost(h *strat.ScriptHost) {
+	if p != nil {
+		p.scripts.Store(h)
 	}
 }
 
@@ -900,6 +910,8 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
 	market := com.NewMarketState()
 	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
+	strategies := strat.NewState()
+	strategies.SetScriptHost(p.scripts.Load())
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
 		Process:           p,
@@ -911,7 +923,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Symbols:           symbols,
 		Storage:           opts.Storage,
 		Batch:             strat.NewBatchState(),
-		Strategies:        strat.NewState(),
+		Strategies:        strategies,
 		Accounts:          runtimeAccounts,
 		defaultAccount:    defaultAccount,
 		Orders:            ormo.NewOrderState(),

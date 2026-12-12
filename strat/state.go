@@ -100,9 +100,9 @@ type State struct {
 	// the bar path borrow these immutable maps instead of cloning them for
 	// every event. The underlying StratJob pointers remain state-owned; only
 	// registry membership is snapshotted here.
-	jobsSnapshot      *jobRegistrySnapshot
+	jobsSnapshot      atomic.Pointer[jobRegistrySnapshot]
 	jobsSnapshotDirty atomic.Bool
-	infoSnapshot      *infoJobRegistrySnapshot
+	infoSnapshot      atomic.Pointer[infoJobRegistrySnapshot]
 	infoSnapshotDirty atomic.Bool
 
 	klineFieldMu    sync.Mutex
@@ -122,6 +122,8 @@ type State struct {
 	rejects    rejectBook
 	eventIdxMu sync.Mutex
 	eventIdx   *jobIndex
+	// scriptHost is the script wiring of "js:" strategies (see ScriptHost).
+	scriptHost atomic.Pointer[ScriptHost]
 	// bridge is the account view the runtime binds (see AccountBridge).
 	bridge atomic.Pointer[bridgeBox]
 }
@@ -909,7 +911,7 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 	// invoke the factory once and share the cached instance.
 	state.strategyMakeMu.Lock()
 	defer state.strategyMakeMu.Unlock()
-	prepareStratPolicy(pol)
+	prepareStratPolicy(state, pol)
 	key := pol.ID() + "\n" + pol.ToYaml()
 	if stgy, ok := state.GetCachedStrategy(key); ok {
 		if stgy != nil {
@@ -924,7 +926,7 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 
 	localPol := pol.Clone()
 	state.ensureMaps()
-	makeFn, ok := lookupStratFactory(state.factories, localPol.Name)
+	makeFn, ok := lookupStratFactory(state, state.factories, localPol.Name)
 	if !ok {
 		return nil, config.NewBadParamError(localPol.ID(), "strategy not found: "+localPol.Name)
 	}

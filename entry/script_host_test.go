@@ -3,6 +3,7 @@ package entry
 import (
 	"testing"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/strat"
 )
@@ -22,7 +23,13 @@ func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 	if err != nil || again != sh {
 		t.Fatalf("installScriptHost must be idempotent per dir: %v %v", again, err)
 	}
-	if _, ok := strat.GetStrategyFactory("js:wire_t"); ok {
+	state := strat.NewState()
+	state.SetScriptHost(sh.host)
+	resolves := func() bool {
+		_, bad := state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:wire_t"})
+		return bad == nil
+	}
+	if resolves() {
 		t.Fatal("inactive script must not resolve")
 	}
 	n, _, err := sh.store.Put("wire_t", wiringStrategy, "test", "test")
@@ -32,7 +39,7 @@ func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 	if _, err = sh.reg.Activate("wire_t", n); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := strat.GetStrategyFactory("js:wire_t"); !ok {
+	if !resolves() {
 		t.Fatal("activated script must resolve as js: strategy")
 	}
 	if p := sh.reg.Get("wire_t"); p == nil || p.Meta.Slot != script.SlotStrategy {

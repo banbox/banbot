@@ -2,7 +2,6 @@ package com
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/banbox/bntp"
@@ -17,11 +16,6 @@ type Scheduler interface {
 	Start()
 	Stop() context.Context
 }
-
-var (
-	cronObj  *cron.Cron // Use cron to run tasks regularly 使用cron定时运行任务
-	cronOnce sync.Once
-)
 
 func newScheduler(location *time.Location, lang string) *cron.Cron {
 	if location == nil {
@@ -46,11 +40,4 @@ func NewScheduler(locations ...*time.Location) Scheduler {
 // reads or mutates the process-wide btime/bntp settings.
 func NewSchedulerWithConfig(location *time.Location, lang string) Scheduler {
 	return newScheduler(location, lang)
-}
-
-func Cron() *cron.Cron {
-	cronOnce.Do(func() {
-		cronObj = newScheduler(time.UTC, bntp.LangCode)
-	})
-	return cronObj
 }

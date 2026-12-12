@@ -153,14 +153,17 @@ type StratJob struct {
 	IsWarmUp      bool              // whether in a preheating state 当前是否处于预热状态
 	More          interface{}       // Additional information for policy customization 策略自定义的额外信息
 
-	symbols            *orm.Catalog
-	strategyState      *State
-	runtimeCore        *core.State
-	runtimePrices      *com.PriceState
-	runtimeClock       *btime.ClockState
-	runtimeExchange    banexg.BanExchange
-	inspectEffect      func(string)
-	dataHubConfigured  bool
+	symbols         *orm.Catalog
+	strategyState   *State
+	runtimeCore     *core.State
+	runtimePrices   *com.PriceState
+	runtimeClock    *btime.ClockState
+	runtimeExchange banexg.BanExchange
+	// flags is the per-job fast-path word computed once at bind time (see jobFlags); read on every event.
+	flags atomic.Uint32
+	// inspect records the side effects of a startup inspection job. It is set at construction by
+	// NewInspectionJob and is nil on every real job; no event-path code reads it.
+	inspect            func(string)
 	fin                *jobFin // point-in-time fundamentals views; nil until the first event, finNone when none
 	derivedSubs        atomic.Pointer[derivedJobSubs]
 	pairRemovalPending bool
@@ -168,6 +171,17 @@ type StratJob struct {
 	ev                 jobEvents // queued events and the session tracker of OnEvent
 	facts              jobFacts  // cached rule view (see Rules)
 }
+
+// jobFlags are the properties of a job that are fixed once its data hub is configured (the first SetData). They
+// let the per-event paths skip work that cannot apply to the job.
+type jobFlags = uint32
+
+const (
+	// jobFlagBound: the data hub is configured and the other flags are valid.
+	jobFlagBound jobFlags = 1 << iota
+	// jobFlagEvents: the strategy has an OnEvent callback.
+	jobFlagEvents
+)
 
 // BindRuntimeMarket attaches the runtime's price state and market clock to a
 // job. Strategy callbacks keep using direct receiver fields.
@@ -218,9 +232,14 @@ func NewInspectionJob(strategy *TradeStrat, env *ta.BarEnv, symbol *orm.Instrume
 	job := &StratJob{
 		Strat: strategy, Env: env, Ins: symbol, TimeFrame: tf, Account: account,
 		TPMaxs: make(map[int64]float64), CloseLong: true, CloseShort: true,
-		ExgStopLoss: true, ExgTakeProfit: true, inspectEffect: effect,
+		ExgStopLoss: true, ExgTakeProfit: true, inspect: effect,
 	}
 	job.DataHub = newJobDataHub(job)
+	if effect != nil {
+		// An inspection job has no data and no fundamentals: its hub is never configured by an event and its
+		// fin views are fixed to "none" here, so SetData and the fin binding never consult the inspection hook.
+		job.fin = finNone
+	}
 	return job
 }
 
