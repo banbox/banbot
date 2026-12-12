@@ -363,7 +363,7 @@ func TestStoreForeignCurrencyInstrument(t *testing.T) {
 		a.settled("999000")
 
 		// a missing rate: the value is unavailable, never zero, and no new risk is taken on it
-		a.store.SetFXRates(FXTable{})
+		a.store.Env().SetFX(FXTable{})
 		snapshot = a.snapshot()
 		if len(snapshot.MissingRates) == 0 {
 			t.Fatal("missing rate not reported")
@@ -374,7 +374,7 @@ func TestStoreForeignCurrencyInstrument(t *testing.T) {
 		if _, err := a.target("a", inst, 300, "300"); !errors.Is(err, ErrValueUnavailable) {
 			t.Fatalf("order without a rate: %v", err)
 		}
-		a.store.SetFXRates(rates)
+		a.store.Env().SetFX(rates)
 		if _, err := a.store.ApplyBookEvent(ctx, BookEvent{ID: "dep", Kind: EventDeposit, Currency: "USD", Amount: bd("1")}); !errors.Is(err, ErrUnsupported) {
 			t.Fatalf("base-currency deposit as a book event: %v", err)
 		}

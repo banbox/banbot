@@ -445,7 +445,9 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 	})
 	t.Run("exercise impossible without the underlying falls back to the close", func(t *testing.T) {
 		x, _, option := optionFixture(t, "call", "100", physical, exercise)
-		x.f.b.insts["AAPL"].Valuation = ValuationLinearPerpetual // the underlying is not a fully paid instrument
+		under := x.f.b.insts["AAPL"]
+		under.Valuation = ValuationLinearPerpetual // the underlying is not a fully paid instrument
+		under.cashSettled, under.spot, under.shortDefault = false, false, true
 		if _, err := x.f.b.ApplyTrade(Trade{ID: "b", Instrument: option.ID, Side: Buy, Steps: 1, Price: bd("3")}); err != nil {
 			t.Fatal(err)
 		}

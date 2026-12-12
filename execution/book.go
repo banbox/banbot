@@ -61,6 +61,36 @@ type bookInst struct {
 	// accrKey and accrPer cache the accrued interest per quantity unit of a bond (see accruedValue).
 	accrKey int64
 	accrPer dnum.Dec
+	// linear / spot fast path: the strategy choices of the trade loop, resolved once at registration
+	cashSettled, spot, inverse, option, dated, shortDefault, lifeChecked bool
+}
+
+func (bi *bookInst) IsCashSettled() bool { return bi.cashSettled }
+func (bi *bookInst) IsSpot() bool        { return bi.spot }
+func (bi *bookInst) IsInverse() bool     { return bi.inverse }
+func (bi *bookInst) IsOption() bool      { return bi.option }
+func (bi *bookInst) IsDated() bool       { return bi.dated }
+
+// pnl, ValidMark, ShortAllowed and CheckExecutionTime are the Valuation / Settlement / Lifecycle strategies
+// of the instrument, specialised on the cached flags for the Book's hot loops (same results as the model).
+func (bi *bookInst) pnl(long bool, basis, value dnum.Dec) dnum.Dec {
+	if long != bi.inverse {
+		return value.Sub(basis)
+	}
+	return basis.Sub(value)
+}
+func (bi *bookInst) ValidMark(p dnum.Dec) bool { return p.IsPositive() || bi.option && p.IsZero() }
+func (bi *bookInst) ShortAllowed() bool {
+	if bi.Rules != nil {
+		return bi.Rules.ShortAllowed()
+	}
+	return bi.shortDefault
+}
+func (bi *bookInst) CheckExecutionTime(atMS int64) error {
+	if !bi.lifeChecked {
+		return nil
+	}
+	return bi.Instrument.CheckExecutionTime(atMS)
 }
 
 // BookOptions configures NewBook.
@@ -114,7 +144,9 @@ func (b *Book) Register(instruments ...Instrument) error {
 			}
 		}
 		bi := &bookInst{Instrument: inst.Clone(), stepF: inst.QuantityStep.InexactFloat64(), usesOffset: inst.UsesOffsets(),
-			lockDays: inst.SellLockDays(), settle: inst.settlement(), coverKnown: inst.Rules == nil || inst.Rules.CoverKnown()}
+			lockDays: inst.SellLockDays(), settle: inst.settlement(), coverKnown: inst.Rules == nil || inst.Rules.CoverKnown(),
+			cashSettled: inst.IsCashSettled(), spot: inst.IsSpot(), inverse: inst.IsInverse(), option: inst.IsOption(), dated: inst.IsDated(),
+			shortDefault: inst.model().Settlement.DefaultShort(), lifeChecked: inst.IsOption() || inst.Bond != nil}
 		b.insts[inst.ID] = bi
 		b.touchValue(inst.ID)
 		if _, ok := b.scales[inst.SettlementCurrency]; !ok {

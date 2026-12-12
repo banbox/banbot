@@ -96,81 +96,114 @@ func (b *SharedAccountBorrow) StartReportsContext(callerCtx context.Context) err
 	return b.StartObservedReports(callerCtx, nil)
 }
 
+// StartObservedReports starts the private report worker once: check the state of a previous start, open the
+// stream under the owner, then hand it to the worker goroutine (account_report_worker.go).
 func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, journal *lifecycle.Journal) error {
 	return b.use(func(s *SharedAccount) error {
-		if s.reportDone != nil {
-			select {
-			case <-s.reportDone:
-				s.ready = false
-				return errors.New("execution: private account report worker stopped; recovery and a new account session are required")
-			default:
-				return nil
-			}
-		}
-		source, ok := s.opts.Adapter.(interface {
-			Reports(context.Context) (<-chan BanexgStreamReport, error)
-		})
-		if !ok {
-			s.ready = false
-			return errors.New("execution: shared adapter has no private report stream")
-		}
-		var ctx context.Context
-		var cancel context.CancelFunc
-		var stream <-chan BanexgStreamReport
-		err := s.owner.DoLocal(s.owner.Token(), func(ownerCtx context.Context) error {
-			ctx, cancel = context.WithCancel(ownerCtx)
-			stopService := context.AfterFunc(s.ctx, cancel)
-			streamCancel := cancel
-			cancel = func() { stopService(); streamCancel() }
-			setupCtx, setupDone := joinedOperationContext(ownerCtx, b.ctx)
-			defer setupDone()
-			setupCtx, callerDone := joinedOperationContext(setupCtx, callerCtx)
-			defer callerDone()
-			stopSetup := context.AfterFunc(setupCtx, streamCancel)
-			var err error
-			stream, err = source.Reports(ctx)
-			stopSetup()
-			if setupErr := setupCtx.Err(); err != nil || setupErr != nil {
-				streamCancel()
-				s.ready = false
-				var joinErr error
-				if stream != nil {
-					joinErr = drainReportSource(stream)
-					if joinErr != nil {
-						s.ready = false
-						freezeErr := s.freezeFailure(context.Background(), "private-stream-setup-shutdown", time.Now().UnixMilli())
-						s.reportShutdownErr = errors.Join(s.reportShutdownErr, joinErr, freezeErr)
-						joinErr = s.reportShutdownErr
-					}
-				}
-				return errors.Join(err, setupErr, joinErr)
-			}
+		if running, err := s.reportWorkerStarted(); running || err != nil {
 			return err
-		})
+		}
+		stream, err := s.openReportStream(b, callerCtx)
 		if err != nil {
-			if cancel != nil {
-				cancel()
-			}
 			return err
 		}
-		if stream == nil {
-			cancel()
-			s.ready = false
-			return errors.New("execution: nil account report stream")
-		}
-		s.reportCancel = cancel
-		s.reportDone = make(chan struct{})
-		s.reportErrors = make(chan error, 1)
-		service := s
-		done := s.reportDone
-		go func() {
-			defer close(done)
-			borrow := service.Borrow()
-			defer borrow.Release()
-			newReportWorker(ctx, cancel, service, borrow, stream, journal).run()
-		}()
+		s.launchReportWorker(stream, journal)
 		return nil
 	})
+}
+
+// reportWorkerStarted reports a worker that already runs; a worker that stopped leaves the account unready.
+func (s *SharedAccount) reportWorkerStarted() (bool, error) {
+	if s.reportDone == nil {
+		return false, nil
+	}
+	select {
+	case <-s.reportDone:
+		s.ready = false
+		return true, errors.New("execution: private account report worker stopped; recovery and a new account session are required")
+	default:
+		return true, nil
+	}
+}
+
+// openedReports is an accepted private stream with the context and cancel that own it.
+type openedReports struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	stream <-chan BanexgStreamReport
+}
+
+// openReportStream subscribes to the adapter's private reports under the owner. Startup cancellation (the
+// borrower's or the caller's context) applies only until the subscription completes; the accepted stream then
+// belongs to the account service. A failed or cancelled setup drains the stream it may have opened and freezes
+// the account when the drain fails.
+func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx context.Context) (openedReports, error) {
+	var opened openedReports
+	source, ok := s.opts.Adapter.(interface {
+		Reports(context.Context) (<-chan BanexgStreamReport, error)
+	})
+	if !ok {
+		s.ready = false
+		return opened, errors.New("execution: shared adapter has no private report stream")
+	}
+	var cancel context.CancelFunc
+	err := s.owner.DoLocal(s.owner.Token(), func(ownerCtx context.Context) error {
+		opened.ctx, cancel = context.WithCancel(ownerCtx)
+		stopService := context.AfterFunc(s.ctx, cancel)
+		streamCancel := cancel
+		cancel = func() { stopService(); streamCancel() }
+		setupCtx, setupDone := joinedOperationContext(ownerCtx, b.ctx)
+		defer setupDone()
+		setupCtx, callerDone := joinedOperationContext(setupCtx, callerCtx)
+		defer callerDone()
+		stopSetup := context.AfterFunc(setupCtx, streamCancel)
+		var err error
+		opened.stream, err = source.Reports(opened.ctx)
+		stopSetup()
+		if setupErr := setupCtx.Err(); err != nil || setupErr != nil {
+			streamCancel()
+			s.ready = false
+			var joinErr error
+			if opened.stream != nil {
+				joinErr = drainReportSource(opened.stream)
+				if joinErr != nil {
+					s.ready = false
+					freezeErr := s.freezeFailure(context.Background(), "private-stream-setup-shutdown", time.Now().UnixMilli())
+					s.reportShutdownErr = errors.Join(s.reportShutdownErr, joinErr, freezeErr)
+					joinErr = s.reportShutdownErr
+				}
+			}
+			return errors.Join(err, setupErr, joinErr)
+		}
+		return err
+	})
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		return opened, err
+	}
+	if opened.stream == nil {
+		cancel()
+		s.ready = false
+		return opened, errors.New("execution: nil account report stream")
+	}
+	opened.cancel = cancel
+	return opened, nil
+}
+
+// launchReportWorker records the worker's lifetime on the service and runs it on its own goroutine.
+func (s *SharedAccount) launchReportWorker(opened openedReports, journal *lifecycle.Journal) {
+	s.reportCancel = opened.cancel
+	s.reportDone = make(chan struct{})
+	s.reportErrors = make(chan error, 1)
+	done := s.reportDone
+	go func() {
+		defer close(done)
+		borrow := s.Borrow()
+		defer borrow.Release()
+		newReportWorker(opened.ctx, opened.cancel, s, borrow, opened.stream, journal).run()
+	}()
 }
 
 func (b *SharedAccountBorrow) ReportErrors() (<-chan error, error) {

@@ -20,21 +20,7 @@ import (
 //	Σ strategy cash + unassigned − reclassification == Book cash (available + unsettled)
 //
 // Nothing is converted when it is booked. Valuation to the base currency happens when a snapshot is read,
-// through the FXRates injected with SetFXRates; a rate that is not known makes the value unavailable.
-
-// SetFXRates injects the rates that value other currencies in the account's base currency (the settlement
-// domain). Without them an account holding another currency has no base-currency value.
-func (s *Store) SetFXRates(fx FXRates) {
-	s.boundMu.Lock()
-	s.fx = fx
-	s.boundMu.Unlock()
-}
-
-func (s *Store) fxRates() FXRates {
-	s.boundMu.RLock()
-	defer s.boundMu.RUnlock()
-	return s.fx
-}
+// through the FXRates injected with LedgerEnv.SetFX; a rate that is not known makes the value unavailable.
 
 // CurrencyCash is the account's cash in one currency other than the base, with its attribution.
 type CurrencyCash struct {
@@ -198,7 +184,7 @@ const (
 // snapshotCurrencies completes a snapshot with the other currencies, the unpaid receivables and the
 // valuation context (FX rates to the base currency) of every instrument it mentions.
 func (s *Store) snapshotCurrencies(tx *storeTxn, snapshot *AccountSnapshot) error {
-	snapshot.Base, snapshot.fx = s.key.SettlementDomain, s.fxRates()
+	snapshot.Base, snapshot.fx = s.key.SettlementDomain, s.Env().FX()
 	if s.extras.Load() != extrasAbsent {
 		k := &storeBookBackend{s: s, tx: tx}
 		found := false

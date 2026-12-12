@@ -260,10 +260,7 @@ func (i Instrument) StepsOf(qty float64) (int64, bool) {
 // pnl is the profit of closing a position on side whose basis is the open notional, against the notional
 // at the closing or marking price.
 func (i Instrument) pnl(long bool, basis, value dnum.Dec) dnum.Dec {
-	if long != i.IsInverse() {
-		return value.Sub(basis)
-	}
-	return basis.Sub(value)
+	return i.model().PnL(long, basis, value)
 }
 
 // MarginLiquidates reports whether positions of the instrument can be force-closed for margin: never when
@@ -272,7 +269,7 @@ func (i Instrument) MarginLiquidates() bool {
 	if i.Rules != nil {
 		return i.Rules.Margin().Mode != "cash"
 	}
-	return !i.IsSpot()
+	return i.model().Margin.Liquidates()
 }
 
 // Plain returns the same units as a plain descriptor: no rule set, and a version outside the rule-derived

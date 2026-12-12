@@ -50,6 +50,7 @@ func TestOrderStepTable(t *testing.T) {
 		set(EventAbsent, s, wantStep{next: R})
 	}
 	set(EventAbsent, R, wantStep{next: R, noop: true})
+	set(EventReopen, R, wantStep{next: U})
 
 	partial := OrderFacts{Filled: 4, Total: 10}
 	for ev := OrderEvent(0); ev < orderEventCount; ev++ {

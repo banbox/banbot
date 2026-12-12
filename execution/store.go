@@ -35,11 +35,9 @@ type Store struct {
 	releaseLease func() error
 
 	boundMu sync.RWMutex
-	bound   map[string]Instrument                                                 // rule-derived descriptors by identity (BindInstruments)
-	fx      FXRates                                                               // values other currencies in the settlement domain (SetFXRates)
-	extras  atomic.Int32                                                          // whether per-currency attribution / receivable records exist
-	quotes  map[string]func(context.Context, string, int64) (VisibleQuote, error) // underlying marks (setMarkQuote)
-	cals    calendars                                                             // trading calendars for the settlement date of bond trades (SetCalendars)
+	bound   map[string]Instrument // rule-derived descriptors by identity (BindInstruments)
+	extras  atomic.Int32          // whether per-currency attribution / receivable records exist
+	env     *LedgerEnv            // FX rates, calendars and marks injected by the account layer (UseEnv)
 }
 
 type storeTxContextKey struct{}

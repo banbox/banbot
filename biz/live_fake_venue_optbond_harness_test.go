@@ -471,7 +471,7 @@ func (w *fvWorld) fvUSDeclare() {
 }
 
 // calendarSource is the trading calendar lookup of the world (execution.CalendarSource) for the account store of
-// a bond that settles on T+N; the host wires it with Store.SetCalendars.
+// a bond that settles on T+N; the host wires it with LedgerEnv.SetCalendars.
 func (rt *fvRuntime) calendarSource() execution.CalendarSource {
 	return func(id string) (*calendar.Calendar, bool) {
 		return rt.symbols.Calendars().ByID(id)
