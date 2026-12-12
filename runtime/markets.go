@@ -26,6 +26,9 @@ import (
 //     canonical symbols through the markets' venue tables and the catalog (orm.Catalog.ResolveConfigSymbols).
 //     This is the one moment the runtime's configuration snapshot is completed; nothing reads pairs before it.
 //  3. The active pairs are re-published when they came from the configuration.
+//
+// A runtime on a catalog that is already synced (Runtime.Fork, the session sync cache) skips step 1 and the rule
+// history load: those are properties of the shared catalog, not of the run.
 func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *errs.Error) {
 	if r == nil || r.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime is required to sync markets")
@@ -34,17 +37,24 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 		return nil, nil
 	}
 	cfg := r.Config.View()
-	reports, err := r.Symbols.SyncMarkets(ctx, r.Markets, orm.MarketSyncOptions{
-		Config: cfg, DataDir: r.Config.DataDir, Core: r.Core, NowMS: r.Clock.TimeMS(),
-	})
-	if err != nil {
-		return reports, err
-	}
-	if cfg == nil {
+	var reports []*orm.MarketSyncReport
+	if !r.symbolsSynced {
+		var err *errs.Error
+		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, orm.MarketSyncOptions{
+			Config: cfg, DataDir: r.Config.DataDir, Core: r.Core, NowMS: r.Clock.TimeMS(),
+		})
+		if err != nil {
+			return reports, err
+		}
+		if cfg == nil {
+			return reports, nil
+		}
+		if err := r.loadRuleHistory(ctx, cfg); err != nil {
+			return reports, err
+		}
+		r.symbolsSynced = true
+	} else if cfg == nil {
 		return reports, nil
-	}
-	if err := r.loadRuleHistory(ctx, cfg); err != nil {
-		return reports, err
 	}
 	if err := r.Symbols.ResolveConfigSymbols(cfg); err != nil {
 		return reports, err

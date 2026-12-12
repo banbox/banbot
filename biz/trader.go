@@ -82,6 +82,8 @@ type RuntimeDeps struct {
 	NotificationTester NotificationTester
 	Dump               *orm.DumpSink
 	DefaultAccount     string
+	// Forker derives independent runtimes from this one (nil: the runtime cannot be forked).
+	Forker Forker
 }
 
 // ConfigView returns the immutable configuration owned by this runtime. A

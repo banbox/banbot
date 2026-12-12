@@ -50,6 +50,9 @@ type explicitEntrySession struct {
 	// configuration and closed with the session.
 	marketsMu sync.Mutex
 	markets   map[string]*exg.Markets
+	// symbols caches the synced instrument catalog of back-test and data runtimes by symbolsKey, so the runtimes
+	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
+	symbols map[string]*orm.Catalog
 	// brackets records the venue sessions whose leverage brackets are installed (once per session).
 	brackets map[banexg.BanExchange]bool
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
@@ -332,7 +335,7 @@ func (s *explicitEntrySession) close() {
 	for _, markets := range s.markets {
 		markets.Close()
 	}
-	s.markets, s.brackets = nil, nil
+	s.markets, s.brackets, s.symbols = nil, nil, nil
 	s.marketsMu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
@@ -367,7 +370,12 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 	if err != nil {
 		return nil, err
 	}
-	rt, err := s.composeRuntime(ctx, snapshot, mode, startAt, markets)
+	key := symbolsKey(snapshot, mode, s.netDisable)
+	shared, cached := s.cachedSymbols(key)
+	rt, err := s.composeRuntime(ctx, snapshot, mode, startAt, markets, func(o *runtime.Options) {
+		o.SharedSymbols = shared
+		o.KeepSymbols = key != ""
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +383,43 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 		rt.Shutdown()
 		return nil, err
 	}
+	if key != "" && !cached {
+		s.storeSymbols(key, rt.Symbols)
+	}
 	return rt, nil
+}
+
+// symbolsKey fingerprints what decides the synced instrument catalog of a back-test or data runtime: the venue
+// sessions (marketsKey), the run mode, the data directory and the rule-history policy. "" = not cacheable (live
+// runtimes refresh the instrument master).
+func symbolsKey(snapshot *config.Snapshot, mode string, netDisable bool) string {
+	cfg := snapshot.View()
+	if cfg == nil || (mode != core.RunModeBackTest && mode != core.RunModeData) {
+		return ""
+	}
+	return fmt.Sprintf("%s|%s|%s|%s|%v|%v", marketsKey(cfg, realAccounts(cfg.Env, mode), netDisable), mode, snapshot.DataDir,
+		cfg.RulesBeforeFirst(), cfg.BTRulesFloorNotional, cfg.BTRulesFloorQty)
+}
+
+func (s *explicitEntrySession) cachedSymbols(key string) (*orm.Catalog, bool) {
+	if key == "" {
+		return nil, false
+	}
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	catalog := s.symbols[key]
+	return catalog, catalog != nil
+}
+
+func (s *explicitEntrySession) storeSymbols(key string, catalog *orm.Catalog) {
+	s.marketsMu.Lock()
+	defer s.marketsMu.Unlock()
+	if s.symbols == nil {
+		s.symbols = make(map[string]*orm.Catalog)
+	}
+	if s.symbols[key] == nil {
+		s.symbols[key] = catalog
+	}
 }
 
 // newStorageRuntime composes a venue-free runtime (storage, catalog and configuration only) for commands that
@@ -391,7 +435,7 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
 }
 
-func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
 	}
@@ -428,7 +472,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 			legacy = &runtime.LegacyExecutionOptions{SenderLeaseDir: leaseDir}
 		}
 	}
-	rt, err := s.process.NewRuntime(runtime.Options{
+	options := runtime.Options{
 		Context:         ctx,
 		Logger:          s.logger,
 		Config:          cfg,
@@ -443,7 +487,11 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		Storage:         s.storage,
 		Catalog:         catalog,
 		LegacyExecution: legacy,
-	})
+	}
+	for _, fn := range adjust {
+		fn(&options)
+	}
+	rt, err := s.process.NewRuntime(options)
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
 	}

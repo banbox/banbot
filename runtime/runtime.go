@@ -577,6 +577,14 @@ type Options struct {
 	SchedulerBorrowed bool
 	Catalog           *data.DataSourceCatalog
 	Dump              *orm.DumpSink
+	// SharedSymbols derives the runtime from an instrument catalog that is already synced (Runtime.Fork, the
+	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
+	// sync, and closing the runtime leaves the catalog untouched. The catalog must be bound to the same Markets
+	// and Storage.
+	SharedSymbols *orm.Catalog
+	// KeepSymbols makes the runtime leave its catalog intact on close, for a catalog the caller reuses
+	// (SharedSymbols of later runtimes).
+	KeepSymbols bool
 }
 
 // Runtime is the typed composition root for the first migration slice. The
@@ -623,6 +631,12 @@ type Runtime struct {
 	factorLegacyTrader *biz.Trader
 	factorLegacySubs   []*series.DataSub
 	factorDashboard    atomic.Pointer[FactorLiveSubscription]
+	// symbolsShared: the catalog is owned beyond this runtime (a Fork source or derived runtime, a cached
+	// catalog); closing the runtime must not reset it. symbolsSynced: the instrument sync already ran for it.
+	symbolsShared atomic.Bool
+	symbolsSynced bool
+	// built are the options the runtime was constructed with; Fork derives from them.
+	built Options
 
 	closeMu           sync.Mutex
 	closeDone         chan struct{}
@@ -863,17 +877,20 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	if allocatorErr != nil {
 		return closeCoreOnError(allocatorErr)
 	}
-	symbols := orm.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
-	if hasMarkets {
-		// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
-		symbols.BindMarkets(opts.Markets)
-	}
-	if err := symbols.BindStorage(opts.Storage); err != nil {
-		return closeCoreOnError(fmt.Errorf("runtime: bind storage: %w", err))
-	}
-	if opts.DataDir != "" {
-		if err := orm.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
-			return closeCoreOnError(fmt.Errorf("runtime: bind symbol recovery directory: %w", err))
+	symbols := opts.SharedSymbols
+	if symbols == nil {
+		symbols = orm.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
+		if hasMarkets {
+			// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
+			symbols.BindMarkets(opts.Markets)
+		}
+		if err := symbols.BindStorage(opts.Storage); err != nil {
+			return closeCoreOnError(fmt.Errorf("runtime: bind storage: %w", err))
+		}
+		if opts.DataDir != "" {
+			if err := orm.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
+				return closeCoreOnError(fmt.Errorf("runtime: bind symbol recovery directory: %w", err))
+			}
 		}
 	}
 	if scheduler == nil {
@@ -924,7 +941,10 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		schedulerClaim:    schedulerClaim,
 		schedulerBorrowed: opts.SchedulerBorrowed,
 		closeDone:         make(chan struct{}),
+		symbolsSynced:     opts.SharedSymbols != nil,
+		built:             opts,
 	}
+	runtime.symbolsShared.Store(opts.SharedSymbols != nil || opts.KeepSymbols)
 	runtime.Orders.SetLive(coreState.IsLive())
 	runtime.publishInitialPairs()
 	if opts.LegacyExecution != nil {
@@ -1155,6 +1175,7 @@ func (r *Runtime) BizDeps() *biz.RuntimeDeps {
 		DefaultAccount:    r.defaultAccount,
 		Catalog:           r.Catalog,
 		Callbacks:         r,
+		Forker:            r,
 	}
 	// An interface holding a nil *rpc.Session would pass nil checks; bind only a real session.
 	if r.Notifications != nil {
@@ -1489,7 +1510,7 @@ func (r *Runtime) closeOwned() {
 	if r.Market != nil {
 		r.Market.Reset()
 	}
-	if r.Symbols != nil {
+	if r.Symbols != nil && !r.symbolsShared.Load() {
 		r.Symbols.Reset()
 	}
 	if r.Batch != nil {
