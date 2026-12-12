@@ -26,17 +26,12 @@ var (
 )
 
 // initKillSwitch binds the process-wide kill switch to this runtime: state file under the data directory,
-// notification routing, and restoration of a switch tripped before the last restart.
+// approval notifications through the runtime notifier, and restoration of a switch tripped before the last restart.
 func (h *apiHandlers) initKillSwitch() {
-	if h.deps.Notifications != nil {
-		biz.SetApprovalNotifier(h.deps.Notifications.SendMsg)
-	} else {
-		biz.SetApprovalNotifier(nil)
-	}
 	if h.deps.Config == nil || h.deps.Config.DataDir == "" {
 		return
 	}
-	stop, err := biz.EnableKillSwitchPersistence(h.deps.Config.DataDir)
+	stop, err := biz.EnableKillSwitchPersistence(h.deps.Config.DataDir, h.deps.Notifications)
 	if err != nil {
 		log.Warn("kill switch state file problem; the switch is tripped until an admin resets it", zap.Error(err))
 	}

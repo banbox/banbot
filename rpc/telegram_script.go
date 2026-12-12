@@ -7,55 +7,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/notify"
+
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 )
 
-// ScriptStatusItem is one enabled signal script as shown by /scripts.
-type ScriptStatusItem struct {
-	ID         string
-	Hash       string
-	Version    int
-	Pairs      []string
-	TimeFrames []string
-	Cron       string
-	HasTrade   bool // the script holds the trade capability
-	CanTrade   bool // intents would currently be executed
-	TradeNote  string
-	Runs       int64
-	Failures   int64
-	Notices    int64
-	Intents    int64
-	Blocked    int64
-	LastRunMS  int64
-	LastOK     bool
-	LastErr    string
-}
-
-// ScriptCommandProvider is injected by the live runtime (like the order
-// manager) so rpc does not import the script runner. Telegram has no approval
-// primitive, so it can only list and disable scripts; enabling a script with
-// trade capability must be confirmed in Web/MCP.
-type ScriptCommandProvider interface {
-	ListScripts(account string) []ScriptStatusItem
-	DisableScript(account, id, actor string) error
-}
-
-// SetScripts binds the provider of this runtime session.
-func (s *Session) SetScripts(p ScriptCommandProvider) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.scripts = p
-	s.mu.Unlock()
-}
+// ScriptStatusItem and ScriptCommandProvider are the script port of the bot command table
+// (defined in package notify; the live runtime binds the provider through Session.SetScripts).
+type (
+	ScriptStatusItem      = notify.ScriptStatusItem
+	ScriptCommandProvider = notify.ScriptCommandProvider
+)
 
 func (t *Telegram) scripts() ScriptCommandProvider {
 	if t.session != nil {
-		t.session.mu.RLock()
-		defer t.session.mu.RUnlock()
-		return t.session.scripts
+		return t.session.scriptProvider()
 	}
 	return nil
 }

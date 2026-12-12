@@ -1038,7 +1038,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	if runtime.Catalog != nil {
 		runtime.Catalog.BindRuntimeDeps(runtime.DataDeps())
 	}
-	runtime.Notifications = biz.NewRuntimeNotifications(runtime.BizDeps())
+	runtime.Notifications = newNotificationSession(runtime.BizDeps())
 	runtime.OnClose(runtime.Notifications.Stop)
 	runtime.OnCloseWait(runtime.Notifications.Join)
 
@@ -1150,7 +1150,7 @@ func (r *Runtime) BizDeps() biz.RuntimeDeps {
 	if r.hubOrderBridge != nil {
 		bridge = nil
 	}
-	return biz.RuntimeDeps{
+	deps := biz.RuntimeDeps{
 		HubOrderBridge:    r.hubOrderBridge,
 		SharedExecution:   r.sharedExecution,
 		SharedOrderBridge: bridge,
@@ -1169,11 +1169,17 @@ func (r *Runtime) BizDeps() biz.RuntimeDeps {
 		Markets:           r.Markets,
 		Dump:              r.Dump,
 		Scheduler:         r.Scheduler(),
-		Notifications:     r.Notifications,
 		DefaultAccount:    r.defaultAccount,
 		Catalog:           r.Catalog,
 		Callbacks:         r,
 	}
+	// An interface holding a nil *rpc.Session would pass nil checks; bind only a real session.
+	if r.Notifications != nil {
+		deps.Notifications = r.Notifications
+		deps.ScriptCommands = r.Notifications
+		deps.NotificationTester = rpc.TestNotifications
+	}
+	return deps
 }
 
 // DataDeps returns the narrow, typed dependency view consumed by data

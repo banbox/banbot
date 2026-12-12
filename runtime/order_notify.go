@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -159,14 +160,7 @@ func (r *Runtime) Notifier() *Notifier {
 	}
 	session := r.Notifications
 	send := session.SendMsg
-	// Start returns *errs.Error: returning it directly as error would turn a
-	// nil pointer into a non-nil error and disable notifications on success.
-	prepare := func() error {
-		if startErr := session.Start(); startErr != nil {
-			return startErr
-		}
-		return nil
-	}
+	prepare := func() error { return session.Start(context.Background()) }
 	if sink := notifierSink[r]; sink != nil {
 		send, prepare = sink, nil
 	}

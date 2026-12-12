@@ -42,6 +42,12 @@ var (
 	creds = make(map[string]*WeCred)
 )
 
+func init() {
+	RegisterChannel("wework", func(_ Deps, name string, item map[string]interface{}) (Channel, error) {
+		return NewWeWork(name, item), nil
+	})
+}
+
 func NewWeWork(name string, item map[string]interface{}) *WeWork {
 	hook := NewWebHook(name, item)
 	res := &WeWork{

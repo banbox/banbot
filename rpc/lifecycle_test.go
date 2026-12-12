@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/go-telegram/bot"
 )
 
@@ -71,7 +70,7 @@ func TestWebHookEnqueueCloseRaceDoesNotPanic(t *testing.T) {
 			defer senders.Done()
 			<-start
 			for j := 0; j < 128; j++ {
-				hook.SendMsg(MsgTypeStatus, "", map[string]string{"content": "test"})
+				hook.Send(MsgTypeStatus, "", map[string]string{"content": "test"})
 			}
 		}()
 	}
@@ -79,7 +78,7 @@ func TestWebHookEnqueueCloseRaceDoesNotPanic(t *testing.T) {
 
 	cleanupDone := make(chan struct{})
 	go func() {
-		hook.CleanUp()
+		hook.Close(context.Background())
 		close(cleanupDone)
 	}()
 	senders.Wait()
@@ -90,7 +89,7 @@ func TestWebHookEnqueueCloseRaceDoesNotPanic(t *testing.T) {
 		t.Fatal("CleanUp did not finish after enqueue admission closed")
 	}
 
-	hook.CleanUp()
+	hook.Close(context.Background())
 }
 
 func TestWebHookFailedSendCompletesEnqueue(t *testing.T) {
@@ -102,7 +101,7 @@ func TestWebHookFailedSendCompletesEnqueue(t *testing.T) {
 	}
 	go hook.ConsumeForever()
 
-	if !hook.SendMsg(MsgTypeStatus, "", map[string]string{"content": "test"}) {
+	if !hook.Send(MsgTypeStatus, "", map[string]string{"content": "test"}) {
 		t.Fatal("SendMsg rejected an open webhook")
 	}
 	select {
@@ -121,7 +120,7 @@ func TestWebHookFailedSendCompletesEnqueue(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("failed send left the enqueue wait group pending")
 	}
-	hook.CleanUp()
+	hook.Close(context.Background())
 }
 
 func TestWebHookStopIsNonBlockingAndJoinWaits(t *testing.T) {
@@ -143,7 +142,7 @@ func TestWebHookStopIsNonBlockingAndJoinWaits(t *testing.T) {
 		return msgs
 	}
 	go hook.ConsumeForever()
-	if !hook.SendMsg(MsgTypeStatus, "", map[string]string{"content": "test"}) {
+	if !hook.Send(MsgTypeStatus, "", map[string]string{"content": "test"}) {
 		t.Fatal("SendMsg rejected an open webhook")
 	}
 	select {
@@ -255,138 +254,4 @@ func TestTelegramCloseOwnsSenderAndListener(t *testing.T) {
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("Telegram Close did not cancel its context")
 	}
-}
-
-func TestRPCFacadeReinitializesAfterCleanUp(t *testing.T) {
-	oldDefault := defaultCfg.Load()
-	t.Cleanup(func() {
-		CleanUp()
-		defaultCfg.Store(oldDefault)
-	})
-
-	CleanUp()
-	cfg := &config.Config{
-		Name: "lifecycle",
-		RPCChannels: map[string]map[string]interface{}{
-			"lifecycle": {
-				"type":   "email",
-				"touser": "test@example.com",
-			},
-		},
-		Webhook: map[string]map[string]string{
-			MsgTypeStatus: {"content": "ok"},
-		},
-	}
-
-	if err := InitRPCWithConfig(cfg, nil); err != nil {
-		t.Fatal(err)
-	}
-	channelsMu.RLock()
-	firstGeneration := rpcGeneration
-	if len(channels) != 1 {
-		channelsMu.RUnlock()
-		t.Fatalf("first initialization created %d channels, want 1", len(channels))
-	}
-	first := channels[0]
-	channelsMu.RUnlock()
-
-	CleanUp()
-	if err := InitRPC(); err != nil {
-		t.Fatal(err)
-	}
-	channelsMu.RLock()
-	secondGeneration := rpcGeneration
-	if len(channels) != 1 {
-		channelsMu.RUnlock()
-		t.Fatalf("reinitialization created %d channels, want 1", len(channels))
-	}
-	second := channels[0]
-	channelsMu.RUnlock()
-	if secondGeneration <= firstGeneration {
-		t.Fatalf("RPC generation did not advance: first=%d second=%d", firstGeneration, secondGeneration)
-	}
-	if first == second {
-		t.Fatal("reinitialization reused the stopped channel")
-	}
-
-	email, ok := second.(*Email)
-	if !ok {
-		t.Fatalf("reinitialized channel has type %T, want *Email", second)
-	}
-	sent := make(chan struct{})
-	email.doSendMsgs = func(msgs []map[string]string) []map[string]string {
-		close(sent)
-		return nil
-	}
-	SendMsg(map[string]interface{}{"type": MsgTypeStatus})
-	select {
-	case <-sent:
-	case <-time.After(time.Second):
-		t.Fatal("reinitialized channel did not receive SendMsg")
-	}
-
-	Stop()
-	Join()
-}
-
-func TestRPCFacadeConcurrentSendStopJoin(t *testing.T) {
-	oldDefault := defaultCfg.Load()
-	t.Cleanup(func() {
-		CleanUp()
-		defaultCfg.Store(oldDefault)
-	})
-
-	CleanUp()
-	// the process-default session a racing SendMsg re-initializes has no channels
-	defaultCfg.Store(&config.Config{
-		Name:    "lifecycle",
-		Webhook: map[string]map[string]string{MsgTypeStatus: {"content": "ok"}},
-	})
-	hook := newLifecycleWebHook()
-	hook.doSendMsgs = func(msgs []map[string]string) []map[string]string {
-		return nil
-	}
-
-	rpcInitMu.Lock()
-	channelsMu.Lock()
-	rpcGeneration++
-	channels = []IWebHook{hook}
-	rpcName = "lifecycle"
-	rpcWebhook = map[string]map[string]string{MsgTypeStatus: {"content": "ok"}}
-	rpcReady = true
-	rpcClosed = false
-	rpcStopDone = closedRPCSignal()
-	rpcJoined = false
-	channelsMu.Unlock()
-	rpcInitMu.Unlock()
-	go hook.ConsumeForever()
-
-	start := make(chan struct{})
-	var callers sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		callers.Add(1)
-		go func() {
-			defer callers.Done()
-			<-start
-			for j := 0; j < 64; j++ {
-				SendMsg(map[string]interface{}{"type": MsgTypeStatus})
-			}
-		}()
-	}
-	callers.Add(2)
-	go func() {
-		defer callers.Done()
-		<-start
-		Stop()
-	}()
-	go func() {
-		defer callers.Done()
-		<-start
-		Join()
-	}()
-	close(start)
-	callers.Wait()
-
-	Stop()
-	Join()
 }

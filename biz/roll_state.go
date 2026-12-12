@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -606,10 +607,8 @@ func (b *rollBook) fail(leg rollLeg, job *strat.StratJob, od *ormo.InOutOrder, c
 func (b *rollBook) alert(leg *rollLeg, msg, cause string) {
 	b.logger().Error("roll close: "+msg, zap.String("from", leg.FromSymbol), zap.String("to", leg.ToSymbol), zap.Int64("order", leg.From),
 		zap.String("strategy", leg.Strategy), zap.String("cause", cause), zap.Int("tries", leg.Tries), zap.Float64("qty", leg.Qty-leg.ClosedQty))
-	if n := b.env.deps.Notifications; n != nil {
-		n.SendMsg(map[string]interface{}{"type": "exception", "status": "roll_close_failed",
-			"text": "roll " + leg.FromSymbol + " -> " + leg.ToSymbol + " (" + leg.Strategy + "): " + msg + " [" + cause + "]"})
-	}
+	notify.SendMap(b.env.deps.Notifications, map[string]interface{}{"type": notify.MsgTypeException, "status": "roll_close_failed",
+		"text": "roll " + leg.FromSymbol + " -> " + leg.ToSymbol + " (" + leg.Strategy + "): " + msg + " [" + cause + "]"})
 }
 
 func (b *rollBook) emitClose(job *strat.StratJob, od *ormo.InOutOrder, leg rollLeg, stage, reason string, retries int) {

@@ -65,7 +65,7 @@ func scriptPreAuthStatus(g *biz.ScriptPreAuthGuard) fiber.Map {
 
 func (h *apiHandlers) getScriptPreAuth(c *fiber.Ctx) error {
 	return h.withScriptAccess(c, func(account, user string, admin bool) error {
-		g := biz.DefaultScriptPreAuth()
+		g := h.deps.Trading.ScriptPreAuth()
 		if g == nil {
 			return c.JSON(fiber.Map{"enabled": false, "items": []any{}, "real_account": !h.approvalDryRun()})
 		}
@@ -129,7 +129,7 @@ func (h *apiHandlers) postScriptPreAuth(c *fiber.Ctx) error {
 		if req.Password == "" {
 			return fiber.ErrBadRequest
 		}
-		g := biz.DefaultScriptPreAuth()
+		g := h.deps.Trading.ScriptPreAuth()
 		if g == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "script pre-authorization is not available on this node")
 		}
@@ -165,7 +165,7 @@ func (h *apiHandlers) postScriptPreAuth(c *fiber.Ctx) error {
 
 func (h *apiHandlers) afterRuleCreated(account, user string, r biz.ScriptPreAuth) {
 	h.recordScriptControl(account, user, "script_preauth_created", r.ID)
-	biz.NotifyApproval("script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
+	biz.NotifyApproval(h.deps.Notifications, "script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
 		map[string]any{"script": r.Script, "approval_id": r.ID})
 }
 
@@ -175,7 +175,7 @@ func (h *apiHandlers) postScriptPreAuthRevoke(c *fiber.Ctx) error {
 		if !writeRole(roles[account]) {
 			return fiber.ErrForbidden
 		}
-		g := biz.DefaultScriptPreAuth()
+		g := h.deps.Trading.ScriptPreAuth()
 		if g == nil {
 			return fiber.ErrNotFound
 		}
@@ -188,7 +188,7 @@ func (h *apiHandlers) postScriptPreAuthRevoke(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusInternalServerError, "cannot revoke rule")
 		}
 		h.recordScriptControl(account, user, "script_preauth_revoked", out.ID)
-		biz.NotifyApproval("script_preauth_revoked", account, "script_preauth "+out.ID+" revoked by "+user, map[string]any{"script": out.Script})
+		biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", account, "script_preauth "+out.ID+" revoked by "+user, map[string]any{"script": out.Script})
 		return c.JSON(out)
 	})
 }
@@ -207,7 +207,7 @@ func (h *apiHandlers) postScriptPreAuthResume(c *fiber.Ctx) error {
 		if err := decodeStrictJSON(c, &req); err != nil || req.Password == "" {
 			return fiber.ErrBadRequest
 		}
-		g := biz.DefaultScriptPreAuth()
+		g := h.deps.Trading.ScriptPreAuth()
 		if g == nil {
 			return fiber.ErrNotFound
 		}
@@ -281,7 +281,7 @@ func (h *apiHandlers) decideScriptApproval(approve bool) fiber.Handler {
 			}
 			if !approve {
 				out := store.finish(id, "rejected", "rejected by "+user, nil)
-				biz.NotifyApproval("script_approval_rejected", account, "script approval "+id+" rejected by "+user, map[string]any{"approval_id": id})
+				biz.NotifyApproval(h.deps.Notifications, "script_approval_rejected", account, "script approval "+id+" rejected by "+user, map[string]any{"approval_id": id})
 				return c.JSON(out)
 			}
 			return h.executeScriptApproval(c, store, it, account, user)
@@ -292,7 +292,7 @@ func (h *apiHandlers) decideScriptApproval(approve bool) fiber.Handler {
 func (h *apiHandlers) executeScriptApproval(c *fiber.Ctx, store *scriptProposals, it *scriptPending, account, user string) error {
 	fail := func(status, reason string, code int) error {
 		out := store.finish(it.ID, status, reason, nil)
-		biz.NotifyApproval("script_approval_"+status, account, "script approval "+it.ID+" "+status+": "+reason, map[string]any{"approval_id": it.ID})
+		biz.NotifyApproval(h.deps.Notifications, "script_approval_"+status, account, "script approval "+it.ID+" "+status+": "+reason, map[string]any{"approval_id": it.ID})
 		_ = out
 		return fiber.NewError(code, reason)
 	}
@@ -300,7 +300,7 @@ func (h *apiHandlers) executeScriptApproval(c *fiber.Ctx, store *scriptProposals
 		return fail("stale", "the kill switch is tripped", fiber.StatusConflict)
 	}
 	if it.Kind == "preauth" {
-		g := biz.DefaultScriptPreAuth()
+		g := h.deps.Trading.ScriptPreAuth()
 		if g == nil || it.Rule == nil {
 			return fail("failed", "script pre-authorization is not available", fiber.StatusServiceUnavailable)
 		}
@@ -325,6 +325,6 @@ func (h *apiHandlers) executeScriptApproval(c *fiber.Ctx, store *scriptProposals
 		return fail("failed", "apply failed: "+err.Error(), fiber.StatusConflict)
 	}
 	h.recordScriptControl(account, user, "script_"+it.Kind, it.Script)
-	biz.NotifyApproval("script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
+	biz.NotifyApproval(h.deps.Notifications, "script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
 	return c.JSON(store.finish(it.ID, "approved", "", nil))
 }

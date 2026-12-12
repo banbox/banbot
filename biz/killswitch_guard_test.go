@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -18,10 +20,11 @@ type killCapture struct {
 	events []string
 }
 
-func (c *killCapture) add(msg map[string]any) {
+func (c *killCapture) Notify(_ context.Context, msg notify.Message) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.events = append(c.events, msg["event"].(string))
+	c.events = append(c.events, msg.Fields["event"].(string))
+	return nil
 }
 
 func (c *killCapture) wait(t *testing.T, event string) {
@@ -44,13 +47,8 @@ func (c *killCapture) wait(t *testing.T, event string) {
 func isolateKillSwitch(t *testing.T) *killCapture {
 	t.Helper()
 	capture := &killCapture{}
-	SetApprovalNotifier(capture.add)
 	core.ResetKillSwitch("test")
-	t.Cleanup(func() {
-		SetApprovalNotifier(func(map[string]any) {})
-		core.ResetKillSwitch("test")
-		SetApprovalNotifier(nil)
-	})
+	t.Cleanup(func() { core.ResetKillSwitch("test") })
 	return capture
 }
 
@@ -88,7 +86,7 @@ func TestKillSwitchBlocksAgentSourcesOnly(t *testing.T) {
 func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
 	capture := isolateKillSwitch(t)
 	dir := t.TempDir()
-	stop, err := EnableKillSwitchPersistence(dir)
+	stop, err := EnableKillSwitchPersistence(dir, capture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +102,7 @@ func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
 	if core.KillSwitchTripped() {
 		t.Fatal("setup")
 	}
-	stop, err = EnableKillSwitchPersistence(dir)
+	stop, err = EnableKillSwitchPersistence(dir, capture)
 	if err != nil || !core.KillSwitchTripped() || core.KillSwitch().Reason != "drawdown" || core.KillSwitch().By != "agent" {
 		t.Fatalf("restart did not restore the switch: %v %+v", err, core.KillSwitch())
 	}
@@ -112,7 +110,7 @@ func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
 	capture.wait(t, "kill_switch_reset")
 	stop()
 	core.ResetKillSwitch("fresh process")
-	stop, _ = EnableKillSwitchPersistence(dir)
+	stop, _ = EnableKillSwitchPersistence(dir, capture)
 	defer stop()
 	if core.KillSwitchTripped() {
 		t.Fatal("a reset switch must stay reset after restart")
@@ -120,12 +118,12 @@ func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
 }
 
 func TestKillSwitchCorruptStateFailsClosed(t *testing.T) {
-	isolateKillSwitch(t)
+	capture := isolateKillSwitch(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, KillSwitchFile), []byte("{not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	stop, err := EnableKillSwitchPersistence(dir)
+	stop, err := EnableKillSwitchPersistence(dir, capture)
 	defer stop()
 	if err == nil || !core.KillSwitchTripped() {
 		t.Fatalf("corrupt state must trip the switch: %v %+v", err, core.KillSwitch())

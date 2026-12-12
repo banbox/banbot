@@ -19,7 +19,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -213,11 +213,11 @@ func (s *RemoteCommandService) appendRemoteAudit(cmd RemoteCommand, status strin
 		item.FailNum = res.FailNum
 		for _, result := range res.Notifications {
 			switch result.Status {
-			case rpc.NotificationTestSent:
+			case notify.NotificationTestSent:
 				item.NotificationSent++
-			case rpc.NotificationTestFailed:
+			case notify.NotificationTestFailed:
 				item.NotificationFailed++
-			case rpc.NotificationTestSkipped:
+			case notify.NotificationTestSkipped:
 				item.NotificationSkipped++
 			}
 		}

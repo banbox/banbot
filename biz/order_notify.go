@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 )
 
 // NewOrderMessage builds the rpc entry/exit notification payload for a filled
@@ -18,14 +18,14 @@ func NewOrderMessage(od *ormo.InOutOrder, isEnter bool, account string) (msg map
 	if od == nil {
 		return nil, false
 	}
-	msgType := rpc.MsgTypeExit
+	msgType := notify.MsgTypeExit
 	subOd := od.Exit
 	action := "Close Long"
 	if od.Short {
 		action = "Close Short"
 	}
 	if isEnter {
-		msgType = rpc.MsgTypeEntry
+		msgType = notify.MsgTypeEntry
 		subOd = od.Enter
 		action = "Open Long"
 		if od.Short {
@@ -172,7 +172,7 @@ func SignalExitLocalID(od *ormo.InOutOrder) string {
 // NewSignalOrderMsg builds the bansite signalOrder payload for a filled order
 // leg. ok is false when the leg is missing, not closed or has no fill, or the
 // order is not a real-money live order (realLive false).
-func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDelaySecs int32, realLive bool) (msg *rpc.SignalOrderMsg, ok bool) {
+func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDelaySecs int32, realLive bool) (msg *notify.SignalOrderMsg, ok bool) {
 	if od == nil || od.IOrder == nil || !realLive {
 		return nil, false
 	}
@@ -198,7 +198,7 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 			tradedAt = od.ExitAt
 		}
 	}
-	return &rpc.SignalOrderMsg{
+	return &notify.SignalOrderMsg{
 		Secret:       secret,
 		LocalID:      localID,
 		OrderID:      leg.OrderID,

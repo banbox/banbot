@@ -151,7 +151,7 @@ func inspectNotifications(cfg *config.Config) (func(inspect.Alert), func(), erro
 		return nil, func() {}, nil
 	}
 	session := rpc.NewSession(config.NewSnapshot(cfg), nil)
-	if err := session.Start(); err != nil {
+	if err := session.Start(context.Background()); err != nil {
 		return nil, func() {}, errors.New("cannot start inspector notification channels")
 	}
 	return func(alert inspect.Alert) {

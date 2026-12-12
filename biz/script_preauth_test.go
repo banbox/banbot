@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/script"
 )
 
@@ -30,7 +31,6 @@ func newPreauthEnv(t *testing.T) *preauthEnv {
 	e.now.Store(time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC).UnixMilli())
 	e.open(t)
 	t.Cleanup(func() {
-		InstallScriptPreAuth(nil)
 		core.ResetKillSwitch("test")
 		e.g.Close()
 	})
@@ -39,20 +39,20 @@ func newPreauthEnv(t *testing.T) *preauthEnv {
 
 func (e *preauthEnv) open(t *testing.T) {
 	t.Helper()
+	core.ResetKillSwitch("test") // before opening: the guard reports kill switch changes
 	g, err := OpenScriptPreAuthGuard(e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = e.allow.Load
 	g.Now = func() time.Time { return time.UnixMilli(e.now.Load()) }
-	g.Notify = func(m map[string]interface{}) {
+	g.SetNotifier(notify.Func(func(_ context.Context, m notify.Message) error {
 		e.mu.Lock()
-		e.msgs = append(e.msgs, m)
+		e.msgs = append(e.msgs, m.Values())
 		e.mu.Unlock()
-	}
+		return nil
+	}))
 	e.g = g
-	core.ResetKillSwitch("test")
-	InstallScriptPreAuth(g)
 }
 
 func (e *preauthEnv) rule(t *testing.T, mod func(*ScriptPreAuth)) ScriptPreAuth {
@@ -74,7 +74,7 @@ func enter(sym string) script.Intent {
 }
 
 func (e *preauthEnv) check(in script.Intent, hash string, notional float64) (*ScriptReservation, error) {
-	return CheckScriptIntent(context.Background(), in, "acc", "s1", hash, notional, "js:s1")
+	return e.g.CheckIntent(in, "acc", "s1", hash, notional, "js:s1")
 }
 
 func wantCode(t *testing.T, err error, code string) {
@@ -100,8 +100,8 @@ func TestPreAuthDeniesWithoutRule(t *testing.T) {
 }
 
 func TestPreAuthNoGuardInstalled(t *testing.T) {
-	InstallScriptPreAuth(nil)
-	_, err := CheckScriptIntent(context.Background(), enter("BTC/USDT"), "acc", "s1", "h", 1, "")
+	var g *ScriptPreAuthGuard
+	_, err := g.CheckIntent(enter("BTC/USDT"), "acc", "s1", "h", 1, "")
 	wantCode(t, err, DenyNoGuard)
 }
 
@@ -147,9 +147,9 @@ func TestPreAuthHashSymbolCarrierExpiryReduceOnly(t *testing.T) {
 	wantCode(t, err, DenyHashMismatch)
 	_, err = e.check(enter("ETH/USDT"), "hash1", 10)
 	wantCode(t, err, DenySymbol)
-	_, err = CheckScriptIntent(context.Background(), enter("BTC/USDT"), "acc", "s1", "hash1", 10, "js:other")
+	_, err = e.g.CheckIntent(enter("BTC/USDT"), "acc", "s1", "hash1", 10, "js:other")
 	wantCode(t, err, DenyCarrier)
-	_, err = CheckScriptIntent(context.Background(), enter("BTC/USDT"), "other-acc", "s1", "hash1", 10, "js:s1")
+	_, err = e.g.CheckIntent(enter("BTC/USDT"), "other-acc", "s1", "hash1", 10, "js:s1")
 	wantCode(t, err, DenyNoRule)
 	_, err = e.check(script.Intent{Action: "close"}, "hash1", 10)
 	wantCode(t, err, DenyAction)
@@ -232,14 +232,14 @@ func TestPreAuthGates(t *testing.T) {
 	e.allow.Store(false)
 	_, err := e.check(enter("BTC/USDT"), "hash1", 10)
 	wantCode(t, err, DenyRealAccountOff)
-	if ScriptRealTradeBlock("acc", "s1", "hash1") == "" {
+	if e.g.RealTradeBlock("acc", "s1", "hash1") == "" {
 		t.Fatal("allow_real_account=false must block activation")
 	}
 	e.allow.Store(true)
-	if ScriptRealTradeBlock("acc", "s1", "hash1") != "" {
+	if e.g.RealTradeBlock("acc", "s1", "hash1") != "" {
 		t.Fatal("valid rule must unblock")
 	}
-	if ScriptRealTradeBlock("acc", "s1", "zzz") == "" {
+	if e.g.RealTradeBlock("acc", "s1", "zzz") == "" {
 		t.Fatal("other hash blocked")
 	}
 
@@ -317,7 +317,9 @@ func TestPreAuthRestartKeepsRulesAndUsage(t *testing.T) {
 func TestForgedRemoteScriptCommandsAreDenied(t *testing.T) {
 	e := newPreauthEnv(t)
 	mgr := &fakeMgr{}
-	svc := NewRemoteCommandServiceWithRuntimeDeps(scriptDeps(true, core.RunEnvProd, mgr))
+	deps := scriptDeps(true, core.RunEnvProd, mgr)
+	deps.Trading.SetScriptPreAuth(e.g)
+	svc := NewRemoteCommandServiceWithRuntimeDeps(deps)
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
 

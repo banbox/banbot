@@ -1,7 +1,6 @@
 package biz
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/script"
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
@@ -164,56 +163,49 @@ type ScriptPreAuthGuard struct {
 	store *scriptPreAuthStore
 	// AllowRealAccount mirrors api_server.mcp.allow_real_account. nil means false.
 	AllowRealAccount func() bool
-	// Notify delivers denial and kill-switch notices (default rpc.SendMsg).
-	Notify func(msg map[string]interface{})
-	Now    func() time.Time
+	Now              func() time.Time
+
+	// notifier delivers denial and kill-switch notices (see SetNotifier).
+	notifier atomic.Pointer[notify.Notifier]
 
 	latched atomic.Bool
+	closed  atomic.Bool
 	denyMu  sync.Mutex
 	denyAt  map[string]int64
 }
 
-var scriptPreAuthDefault atomic.Pointer[ScriptPreAuthGuard]
-
-// OpenScriptPreAuthGuard opens (creating when needed) the rule store under
-// dataDir. The kill-switch subscription is installed by InstallScriptPreAuth.
+// OpenScriptPreAuthGuard opens (creating when needed) the rule store under dataDir and subscribes the guard
+// to the kill switch (latching script trade until a human resumes it); a switch that is already tripped
+// latches immediately. The guard is bound to a runtime with TradingState.SetScriptPreAuth. core.OnKillSwitch
+// has no unsubscribe, so Close makes the subscription inert.
 func OpenScriptPreAuthGuard(dataDir string) (*ScriptPreAuthGuard, error) {
 	st, err := openScriptPreAuthStore(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &ScriptPreAuthGuard{store: st, Now: time.Now, Notify: rpc.SendMsg, denyAt: map[string]int64{}}, nil
-}
-
-var (
-	killSwitchSubOnce sync.Once
-)
-
-// InstallScriptPreAuth makes g the process default and subscribes it to the
-// kill switch (latching script trade until a human resumes it). A kill switch
-// that is already tripped latches immediately.
-func InstallScriptPreAuth(g *ScriptPreAuthGuard) {
-	scriptPreAuthDefault.Store(g)
-	if g == nil {
-		return
-	}
+	g := &ScriptPreAuthGuard{store: st, Now: time.Now, denyAt: map[string]int64{}}
 	if core.KillSwitchTripped() {
 		g.latched.Store(true)
 	}
-	killSwitchSubOnce.Do(func() {
-		core.OnKillSwitch(func(st core.KillSwitchState) {
-			if cur := scriptPreAuthDefault.Load(); cur != nil {
-				cur.onKillSwitch(st)
-			}
-		})
-	})
+	core.OnKillSwitch(g.onKillSwitch)
+	return g, nil
 }
 
-// DefaultScriptPreAuth returns the installed guard (nil before installation).
-func DefaultScriptPreAuth() *ScriptPreAuthGuard { return scriptPreAuthDefault.Load() }
+// SetNotifier sets where denial and kill-switch notices go (nil drops them). The guard is shared by the
+// runtimes of a process, so the entry points it at the notifier of the runtime that bound it last.
+func (g *ScriptPreAuthGuard) SetNotifier(n notify.Notifier) {
+	if n == nil {
+		g.notifier.Store(nil)
+		return
+	}
+	g.notifier.Store(&n)
+}
 
 // Close closes the store.
-func (g *ScriptPreAuthGuard) Close() error { return g.store.db.Close() }
+func (g *ScriptPreAuthGuard) Close() error {
+	g.closed.Store(true)
+	return g.store.db.Close()
+}
 
 func (g *ScriptPreAuthGuard) now() time.Time {
 	if g.Now != nil {
@@ -223,16 +215,20 @@ func (g *ScriptPreAuthGuard) now() time.Time {
 }
 
 func (g *ScriptPreAuthGuard) notify(level, account, name, hash, text string) {
-	if g.Notify == nil {
-		return
+	var n notify.Notifier
+	if p := g.notifier.Load(); p != nil {
+		n = *p
 	}
-	g.Notify(map[string]interface{}{
-		"type": rpc.MsgTypeScriptNotify, "account": account, "script": name, "version": "?", "hash": shortScriptHash(hash),
+	notify.Send(n, notify.Message{Type: notify.MsgTypeScriptNotify, Account: account, Fields: map[string]any{
+		"script": name, "version": "?", "hash": shortScriptHash(hash),
 		"symbol": "", "timeframe": "", "level": level, "text": text, "extra": "",
-	})
+	}})
 }
 
 func (g *ScriptPreAuthGuard) onKillSwitch(st core.KillSwitchState) {
+	if g.closed.Load() {
+		return
+	}
 	if st.On {
 		g.latched.Store(true)
 		g.notify("error", "", "", "", "kill switch tripped: every script trade intent is paused ("+st.Reason+")")
@@ -400,22 +396,18 @@ func (g *ScriptPreAuthGuard) Check(req ScriptIntentRequest) (*ScriptReservation,
 	}
 }
 
-// CheckScriptIntent is the process-wide entry point (see package comment).
-// It assumes a real-money account; callers skip it for dry_run/paper.
-func CheckScriptIntent(ctx context.Context, intent script.Intent, account, scriptName, hash string, notionalEstimate float64, carrier string) (*ScriptReservation, error) {
-	_ = ctx
-	req := ScriptIntentRequest{Intent: intent, Account: account, Script: scriptName, Hash: hash, Carrier: carrier, Notional: notionalEstimate}
-	g := DefaultScriptPreAuth()
+// CheckIntent is the entry point of every script trade intent. It assumes a real-money account; callers skip it
+// for dry_run/paper. A nil guard denies (the store is not installed).
+func (g *ScriptPreAuthGuard) CheckIntent(intent script.Intent, account, scriptName, hash string, notionalEstimate float64, carrier string) (*ScriptReservation, error) {
 	if g == nil {
 		return nil, &ScriptIntentDenied{Code: DenyNoGuard, Reason: "script pre-authorization store is not installed"}
 	}
-	return g.Check(req)
+	return g.Check(ScriptIntentRequest{Intent: intent, Account: account, Script: scriptName, Hash: hash, Carrier: carrier, Notional: notionalEstimate})
 }
 
-// ScriptRealTradeBlock reports why trade-capable scripts cannot be activated
-// or run on a real account right now ("" when a valid rule covers hash).
-func ScriptRealTradeBlock(account, scriptName, hash string) string {
-	g := DefaultScriptPreAuth()
+// RealTradeBlock reports why trade-capable scripts cannot be activated or run on a real account right now
+// ("" when a valid rule covers hash).
+func (g *ScriptPreAuthGuard) RealTradeBlock(account, scriptName, hash string) string {
 	if g == nil {
 		return "script pre-authorization store is not installed"
 	}

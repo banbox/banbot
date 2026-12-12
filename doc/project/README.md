@@ -32,7 +32,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive
 市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价）
-基础层     core btime com utils config audit rpc internal（llm 依赖 config，位于 config 之上）
+基础层     core btime com utils config audit notify internal（llm 依赖 config，位于 config 之上）
 外部       banexg（交易所） banta（技术指标）
 ```
 
@@ -55,7 +55,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `factor/ factor/expr/ factor/runner/ factor/backtest/ factor/research/ factor/statistics/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测 | [07_factor_engine.md](07_factor_engine.md) |
 | `kb/` | `GetKB` 读取时序、因子、统计套利与脚本知识库；`ListSkills`/`GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
 | `script/ script/hosts/` | 嵌入式 JS 脚本引擎（goja）：固定槽位（research/ui/filter/signal/strategy/entry_filter/portfolio）的输入输出契约、能力绑定与沙箱、版本库与热切换、确认策略；`script/hosts` 是只读数据面 | [../../script/README.md](../../script/README.md)、[04](04_strategy_runtime.md)、[08](08_entry_opt_web_rpc.md) |
-| `entry/ opt/ opt/repro/ rpc/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
+| `entry/ opt/ opt/repro/ rpc/ notify/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知渠道与 Telegram（`rpc`）、通知端口与消息类型（`notify`，biz 只依赖它）、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/ web/base/ web/dev/ web/live/ web/credential/ web/inspect/ web/ui/` | 共享 API、开发 Web API、实盘 API 与鉴权、凭据生成、独立巡检进程、前端静态资源与 SvelteKit 源码 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/mcp/ web/mcp/gateway/ web/mcp/pairing/ web/scriptmcp/ web/agent/` | MCP 工具、资源与提示注册，参数 schema、授权过滤、结构化错误、任务进度通知；独立只读网关与配对令牌；脚本 MCP 工具；浏览器助手 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」「独立只读 MCP 网关」「浏览器助手」 |
 | `web/openapi/` | 开发端与实盘 HTTP 只读操作的 OpenAPI 文档构件 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「只读 OpenAPI」 |
@@ -86,7 +86,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 - **DataSeries 兼容**：不引入 typed OHLCV 快速路径；聚合、复权、序列化、DataHub、feeder 必须保留自定义字段及其类型/NULL 语义。
 - **QuestDB WAL 写后读**：写入后不能凭一次即时读取做回退或破坏性操作；`DROP/RENAME` 表替换前必须验证替换表快照；可见性超时要保留恢复标记。相关改动必须带超时/轮询路径或删除前验证的回归测试（详见 [02](02_data_storage.md)、[../db.md](../db.md)）。
 - **运行状态只经显式依赖传递**：组合根 `entry` 构建 `runtime.Runtime`，再投影为 `biz.RuntimeDeps`（`Runtime.BizDeps()`）/ `data.RuntimeDeps`（`DataDeps()`）/ `goods.RuntimeDeps`，各模块只有 `*WithRuntimeDeps` / `*WithState` 入口与 typed state 方法。一个 Runtime 持有一组市场（配置 `markets`，`deps.Markets *exg.Markets`），没有“当前交易所”：品种所在市场 = `deps.Symbols.MarketOf(ins)`（行情场所 `DataExchange()`、下单场所 `TradeExchange()`），账户的场所 = `deps.Markets.AccountExchange(account)`，市场身份 = `deps.Core.Markets`，品种 = `deps.Symbols`，价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略与 Job = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。依赖缺失时返回错误或中性值，不回退到进程级状态。
-- **仍为进程级的内容**：`core` 的版本常量、`Ctx/StopAll` 与退出回调（没有运行模式/环境标志，运行模式只在 `core.State`）；`config.DataDir`（进程目录）与语言消息表；`btime` 没有包级模拟时钟（`btime.UTCStamp/UTCTime` 只读真实时间，任务时间只经 `ClockState`）；`orm` 无 Runtime 的默认存储与连接池（`orm.Setup`、`orm.Conn`）及其配置 `orm.DefaultConfig()` 与运行模式 `orm.DefaultRun`；策略、数据源、品种挑选器（`RegisterPairPicker`）的静态注册表；`rpc` 默认通知渠道与默认配置；熔断开关（`core.TripKillSwitch`）。清单见 [../runtime_context.md](../runtime_context.md)「进程级状态」。
+- **仍为进程级的内容**：`core` 的版本常量、`Ctx/StopAll` 与退出回调（没有运行模式/环境标志，运行模式只在 `core.State`）；`config.DataDir`（进程目录）与语言消息表；`btime` 没有包级模拟时钟（`btime.UTCStamp/UTCTime` 只读真实时间，任务时间只经 `ClockState`）；`orm` 无 Runtime 的默认存储与连接池（`orm.Setup`、`orm.Conn`）及其配置 `orm.DefaultConfig()` 与运行模式 `orm.DefaultRun`；策略、数据源、品种挑选器（`RegisterPairPicker`）的静态注册表；熔断开关（`core.TripKillSwitch`）。清单见 [../runtime_context.md](../runtime_context.md)「进程级状态」。
 - **规则与日历是数据**：`calendar`、`rule`、`pricing` 是只依赖标准库的纯包，没有交易所名或市场名分支；差异来自 banexg 提供的日历/规则事实（`exg.CalendarRefOf`、`exg.RuleSpec`）与内嵌 profile。
 - **sid 是品种身份**：运行期所有按品种登记的状态以 sid 为键，字符串名只出现在配置与线协议边界，经 `Catalog` 解析（同一代码在多个市场时须写 `label@symbol`）。
 - **执行层单写入者**：同一物理账户只有一个 `AccountOwner`，网络写入只能经 `OwnerExecutor`。Hub 通过 epoch 与序号校验策略写者，并以固定码回传写者顺序拒绝。

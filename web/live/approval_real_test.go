@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
@@ -39,6 +41,12 @@ func (n *approvalNoteLog) add(msg map[string]any) {
 			panic("notification leaked a credential")
 		}
 	}
+}
+
+// Notify implements notify.Notifier for the runtime under test.
+func (n *approvalNoteLog) Notify(_ context.Context, m notify.Message) error {
+	n.add(m.Values())
+	return nil
 }
 
 func (n *approvalNoteLog) has(event string) bool {
@@ -122,15 +130,13 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 			},
 		},
 	}, opts.dir, "")
-	h := newAPIHandlers(deps)
 	notes := &approvalNoteLog{}
+	deps.Notifications = notes
+	h := newAPIHandlers(deps)
 	h.initApprovals(cfg)
-	biz.SetApprovalNotifier(notes.add)
 	t.Cleanup(func() {
 		stopKillSwitchPersistence()
-		biz.SetApprovalNotifier(func(map[string]any) {})
 		core.ResetKillSwitch("test cleanup")
-		biz.SetApprovalNotifier(nil)
 	})
 	if h.approvals != nil && h.approvals.store != nil {
 		t.Cleanup(h.approvals.close)

@@ -205,7 +205,7 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 	}
 	snap := a.h.scriptProposals().snapshot(got.ID)
 	if got == it {
-		biz.NotifyApproval("script_"+req.Kind+"_requested", identity.account,
+		biz.NotifyApproval(a.h.deps.Notifications, "script_"+req.Kind+"_requested", identity.account,
 			fmt.Sprintf("%s script %s v%d by %s needs approval (id=%s)", req.Kind, req.Name, req.Version, identity.user, got.ID),
 			map[string]any{"approval_id": got.ID, "script": req.Name, "applicant": identity.user})
 	}
@@ -247,7 +247,7 @@ type preAuthRevokeArgs struct {
 }
 
 func (h *apiHandlers) scriptGuard() (*biz.ScriptPreAuthGuard, error) {
-	g := biz.DefaultScriptPreAuth()
+	g := h.deps.Trading.ScriptPreAuth()
 	if g == nil {
 		return nil, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "availability", Field: "script_preauth",
 			Reason: "script pre-authorization is not available on this node"}
@@ -329,7 +329,7 @@ func (h *apiHandlers) proposeScriptPreAuth(ctx context.Context, a proposePreAuth
 		return nil, liveToolError("confirmation", "approval", err.Error())
 	}
 	snap := h.scriptProposals().snapshot(it.ID)
-	biz.NotifyApproval("script_preauth_proposed", identity.account,
+	biz.NotifyApproval(h.deps.Notifications, "script_preauth_proposed", identity.account,
 		fmt.Sprintf("script_preauth proposal id=%s script=%s hash=%s symbols=%s max_cost=%g daily=%g/%d hours=%g by %s",
 			snap.ID, a.Script, shortHash(hash), strings.Join(rule.Symbols, ","), a.MaxCost, a.DailyMaxNotional, a.DailyMaxCount, a.ValidHours, identity.user),
 		map[string]any{"approval_id": snap.ID, "script": a.Script, "applicant": identity.user})
@@ -391,7 +391,7 @@ func (h *apiHandlers) revokeScriptPreAuth(ctx context.Context, a preAuthRevokeAr
 		return nil, liveToolError("storage", "script_preauth", "cannot revoke rule")
 	}
 	h.recordScriptControl(identity.account, identity.actor, "script_preauth_revoked", out.ID)
-	biz.NotifyApproval("script_preauth_revoked", identity.account, "script_preauth "+out.ID+" revoked by "+identity.actor,
+	biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", identity.account, "script_preauth "+out.ID+" revoked by "+identity.actor,
 		map[string]any{"script": out.Script})
 	return out, nil
 }

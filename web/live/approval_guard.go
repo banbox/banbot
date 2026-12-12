@@ -40,7 +40,7 @@ func (h *apiHandlers) notifyApproval(event string, r approvalRecord, detail stri
 	if detail != "" {
 		text += "\n" + detail
 	}
-	biz.NotifyApproval(event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
+	biz.NotifyApproval(h.deps.Notifications, event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
 		"applicant": r.Applicant, "status": r.Status})
 }
 

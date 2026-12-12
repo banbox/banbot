@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/live"
-	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
 	"github.com/banbox/banbot/strat"
@@ -28,6 +28,9 @@ type scriptShared struct {
 	backend *scriptmcp.Backend
 	// host is the strategy-side wiring every Runtime of the process borrows (Process.SetScriptHost).
 	host *strat.ScriptHost
+	// preauth is the pre-authorization store of the data dir, opened by the first live runtime and bound
+	// to every runtime's TradingState (nil until then). Guarded by scriptPreAuthMu.
+	preauth *biz.ScriptPreAuthGuard
 }
 
 var (
@@ -98,7 +101,7 @@ func startScriptHost(trader *live.CryptoTrader) error {
 	if err != nil || sh == nil {
 		return err
 	}
-	if err := installScriptPreAuth(deps, sh.host); err != nil {
+	if err := installScriptPreAuth(sh, deps, sh.host); err != nil {
 		return err
 	}
 	scriptmcp.SetLiveEnv(&scriptmcp.Env{
@@ -117,17 +120,23 @@ func startScriptHost(trader *live.CryptoTrader) error {
 // scriptStratNotifier delivers ctx.notify of strategy-slot scripts through the
 // runtime notification channels.
 func scriptStratNotifier(_ context.Context, name string, job *strat.StratJob, n script.Notice) error {
-	msg := map[string]interface{}{
-		"type": rpc.MsgTypeScriptNotify, "script": name, "level": n.Level, "text": n.Message,
+	scriptDeps.RLock()
+	deps := scriptDeps.deps
+	scriptDeps.RUnlock()
+	if deps == nil {
+		return nil // no live runtime: nothing to deliver through
 	}
+	msg := notify.Message{Type: notify.MsgTypeScriptNotify, Fields: map[string]any{
+		"script": name, "level": n.Level, "text": n.Message,
+	}}
 	if job != nil {
-		msg["account"] = job.Account
-		msg["timeframe"] = job.TimeFrame
+		msg.Account = job.Account
+		msg.Fields["timeframe"] = job.TimeFrame
 		if job.Ins != nil {
-			msg["symbol"] = job.Ins.Symbol
+			msg.Fields["symbol"] = job.Ins.Symbol
 		}
 	}
-	rpc.SendMsg(msg)
+	notify.Send(deps.Notifications, msg)
 	return nil
 }
 
@@ -150,10 +159,11 @@ var scriptPreAuthMu sync.Mutex
 var scriptAllowRealAccount atomic.Pointer[func() bool]
 
 // installScriptPreAuth opens the pre-authorization store under the data dir
-// (once per process), binds allow_real_account and injects the strategy-slot
+// (once per process), binds it to this runtime's TradingState and its
+// notifier, binds allow_real_account and injects the strategy-slot
 // authorizer. The signal-slot path reaches the same guard through the remote
 // command service.
-func installScriptPreAuth(deps *biz.RuntimeDeps, host *strat.ScriptHost) error {
+func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *strat.ScriptHost) error {
 	cfg := deps.Config
 	allow := func() bool {
 		v := deps.ConfigView()
@@ -162,47 +172,48 @@ func installScriptPreAuth(deps *biz.RuntimeDeps, host *strat.ScriptHost) error {
 	scriptAllowRealAccount.Store(&allow)
 	scriptPreAuthMu.Lock()
 	defer scriptPreAuthMu.Unlock()
-	if biz.DefaultScriptPreAuth() != nil {
-		host.SetTradeAuthorizer(scriptTradeAuthorizer)
-		return nil
-	}
-	dir, err := filepath.Abs(filepath.Join(cfg.DataDir, "scripts"))
-	if err != nil {
-		return err
-	}
-	g, err := biz.OpenScriptPreAuthGuard(dir)
-	if err != nil {
-		return err
-	}
-	g.AllowRealAccount = func() bool {
-		if fn := scriptAllowRealAccount.Load(); fn != nil {
-			return (*fn)()
+	g := sh.preauth
+	if g == nil {
+		dir, err := filepath.Abs(filepath.Join(cfg.DataDir, "scripts"))
+		if err != nil {
+			return err
 		}
-		return false
+		if g, err = biz.OpenScriptPreAuthGuard(dir); err != nil {
+			return err
+		}
+		g.AllowRealAccount = func() bool {
+			if fn := scriptAllowRealAccount.Load(); fn != nil {
+				return (*fn)()
+			}
+			return false
+		}
+		sh.preauth = g
 	}
-	biz.InstallScriptPreAuth(g)
-	host.SetTradeAuthorizer(scriptTradeAuthorizer)
+	g.SetNotifier(deps.Notifications)
+	deps.Trading.SetScriptPreAuth(g)
+	host.SetTradeAuthorizer(scriptTradeAuthorizer(g))
 	return nil
 }
 
-// scriptTradeAuthorizer is the strategy-slot entry of biz.CheckScriptIntent.
+// scriptTradeAuthorizer is the strategy-slot entry of the guard's intent check.
 // Paper and dry_run accounts only honor the kill-switch pause; a refusal is
 // an error the strategy adapter logs without counting a script failure.
-func scriptTradeAuthorizer(req strat.ScriptTradeRequest) (func(), error) {
-	g := biz.DefaultScriptPreAuth()
-	if !req.Real {
-		if why := g.KillSwitchPaused(); why != "" {
-			return nil, errors.New("script trade paused: " + why)
+func scriptTradeAuthorizer(g *biz.ScriptPreAuthGuard) func(strat.ScriptTradeRequest) (func(), error) {
+	return func(req strat.ScriptTradeRequest) (func(), error) {
+		if !req.Real {
+			if why := g.KillSwitchPaused(); why != "" {
+				return nil, errors.New("script trade paused: " + why)
+			}
+			return nil, nil
 		}
-		return nil, nil
+		in := req.Intent
+		if in.Symbol == "" {
+			in.Symbol = req.Symbol
+		}
+		resv, err := g.CheckIntent(in, req.Account, req.Script, req.Hash, req.Notional, req.Carrier)
+		if err != nil {
+			return nil, err
+		}
+		return resv.Release, nil
 	}
-	in := req.Intent
-	if in.Symbol == "" {
-		in.Symbol = req.Symbol
-	}
-	resv, err := biz.CheckScriptIntent(context.Background(), in, req.Account, req.Script, req.Hash, req.Notional, req.Carrier)
-	if err != nil {
-		return nil, err
-	}
-	return resv.Release, nil
 }

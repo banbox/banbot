@@ -57,15 +57,6 @@ func TestDashboardClientUsesSessionState(t *testing.T) {
 		t.Fatal("explicit dashboard client installed the legacy global client")
 	}
 
-	telegramMutex.Lock()
-	previousDashboard := dashBot
-	dashBot = nil
-	telegramMutex.Unlock()
-	t.Cleanup(func() {
-		telegramMutex.Lock()
-		dashBot = previousDashboard
-		telegramMutex.Unlock()
-	})
 	tg := &Telegram{session: session, dashboard: client, chatId: 42}
 	if remaining := makeDoSendMsgTelegram(tg)([]map[string]string{{"content": "runtime"}}); remaining != nil {
 		t.Fatalf("explicit dashboard message was not sent: %#v", remaining)
@@ -110,13 +101,6 @@ func TestTelegramSessionStateIsolation(t *testing.T) {
 }
 
 func TestTelegramSessionAccountsAreIsolated(t *testing.T) {
-	// the process-default session has its own accounts; a runtime session must never see them
-	previousDefault := defaultCfg.Load()
-	defaultCfg.Store(&config.Config{Accounts: map[string]*config.AccountConfig{
-		"legacy": {},
-	}})
-	t.Cleanup(func() { defaultCfg.Store(previousDefault) })
-
 	first := &Session{accounts: map[string]*config.AccountConfig{
 		"first": {}, "first-other": {},
 	}}
@@ -126,10 +110,10 @@ func TestTelegramSessionAccountsAreIsolated(t *testing.T) {
 	firstBot := &Telegram{session: first, activeAccount: "first"}
 	secondBot := &Telegram{session: second, activeAccount: "second"}
 
-	if firstBot.accountConfigs()["first"] == nil || secondBot.accountConfigs()["legacy"] != nil {
+	if firstBot.accountConfigs()["first"] == nil || secondBot.accountConfigs()["first"] != nil {
 		t.Fatal("telegram session account views crossed runtime boundaries")
 	}
-	if !strings.Contains(firstBot.getAccountList(), "first-other") || strings.Contains(firstBot.getAccountList(), "legacy") {
+	if !strings.Contains(firstBot.getAccountList(), "first-other") || strings.Contains(firstBot.getAccountList(), "second") {
 		t.Fatal("telegram account list used the legacy global accounts")
 	}
 	firstBot.switchAccount("first-other")

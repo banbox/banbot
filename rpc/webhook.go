@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -160,19 +162,16 @@ type webHookItem struct {
 	Proxy       string   `mapstructure:"proxy"`         // 代理地址
 }
 
+// Message types (defined in package notify, re-exported for template configuration and tests).
 const (
-	MsgTypeStatus    = "status"
-	MsgTypeException = "exception"
-	MsgTypeStartUp   = "startup"
-
-	MsgTypeEntry  = "entry"
-	MsgTypeExit   = "exit"
-	MsgTypeMarket = "market"
-
-	// MsgTypeScriptNotify is sent by signal-slot scripts (ctx.notify).
-	MsgTypeScriptNotify = "script_notify"
-	// MsgTypeApprovalNotify reports Agent approval requests, decisions, dispatch results and kill switch changes.
-	MsgTypeApprovalNotify = "approval_notify"
+	MsgTypeStatus         = notify.MsgTypeStatus
+	MsgTypeException      = notify.MsgTypeException
+	MsgTypeStartUp        = notify.MsgTypeStartUp
+	MsgTypeEntry          = notify.MsgTypeEntry
+	MsgTypeExit           = notify.MsgTypeExit
+	MsgTypeMarket         = notify.MsgTypeMarket
+	MsgTypeScriptNotify   = notify.MsgTypeScriptNotify
+	MsgTypeApprovalNotify = notify.MsgTypeApprovalNotify
 )
 
 // DefaultWebhook returns the built-in template of a message type that works
@@ -195,19 +194,6 @@ var (
 	clientMap   = make(map[string]*http.Client)
 	clientMutex sync.RWMutex
 )
-
-type IWebHook interface {
-	GetName() string
-	IsDisable() bool
-	SetDisable(val bool)
-	CleanUp()
-	/*
-		Send a message, payload is the data to be sent after msg rendering
-			发送消息，payload是msg渲染后的待发送数据
-	*/
-	SendMsg(msgType string, account string, payload map[string]string) bool
-	ConsumeForever()
-}
 
 func NewWebHook(name string, item map[string]interface{}) *WebHook {
 	var cfg webHookItem
@@ -254,7 +240,8 @@ func (h *WebHook) SetDisable(val bool) {
 	h.stateMu.Unlock()
 }
 
-func (h *WebHook) SendMsg(msgType string, account string, payload map[string]string) bool {
+// Send queues payload for delivery (Channel).
+func (h *WebHook) Send(msgType string, account string, payload map[string]string) bool {
 	if h.IsDisable() {
 		return false
 	}
@@ -291,14 +278,34 @@ func (h *WebHook) SendMsg(msgType string, account string, payload map[string]str
 	return ok
 }
 
-func (h *WebHook) CleanUp() {
-	h.Stop()
-	h.Join()
+// Start begins consuming the queue in the background (Channel).
+func (h *WebHook) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	go h.ConsumeForever()
+	return nil
 }
 
-func (h *WebHook) Close() {
+// Close stops admission and waits for the workers, bounded by ctx (Channel).
+func (h *WebHook) Close(ctx context.Context) error {
 	h.Stop()
-	h.Join()
+	return waitJoin(ctx, h.Join)
+}
+
+// waitJoin runs join and waits for it until ctx is done.
+func waitJoin(ctx context.Context, join func()) error {
+	done := make(chan struct{})
+	go func() {
+		join()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Stop closes message admission and signals all owned workers without waiting
