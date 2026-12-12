@@ -139,6 +139,9 @@ var (
 	routeAdmission = newHubRoute("admission", func(ctx context.Context, h *Hub, r hubAccountReq) (AdmissionStatus, error) {
 		return h.AdmissionStatus(ctx, r.Account)
 	})
+	routeOrderReopen = newHubRoute("order-reopen", func(ctx context.Context, h *Hub, r hubAccountCmd[OrderReopen]) (bool, error) {
+		return h.ReopenRejectedOrder(ctx, r.Account, r.Command)
+	})
 	routeAccountRisk = newHubRoute("account-risk", func(ctx context.Context, h *Hub, r hubAccountReq) (PortfolioRisk, error) {
 		return h.AccountRisk(ctx, r.Account)
 	})
@@ -218,7 +221,7 @@ func hubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeLossStop.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), routeSettleEvent.endpoint(),
 		routeSettleState.endpoint(), routeSettleStatus.endpoint(), routeRebalance.endpoint(), routeTargetResume.endpoint(),

@@ -63,6 +63,9 @@ func routeCases() []routeCase {
 		{"reset-order-halt", func(ctx context.Context, c *HubClient, k AccountKey) (any, error) {
 			return nil, c.ResetOrderHalt(ctx, k, "operator")
 		}},
+		{"order-reopen", func(ctx context.Context, c *HubClient, k AccountKey) (any, error) {
+			return c.ReopenRejectedOrder(ctx, k, OrderReopen{ID: "reopen-x", OrderID: "none", ClientID: "none", By: "op", Reason: "r", Evidence: "e"})
+		}},
 		{"account-risk", func(ctx context.Context, c *HubClient, k AccountKey) (any, error) { return c.AccountRisk(ctx, k) }},
 		{"strategy-totals", func(ctx context.Context, c *HubClient, k AccountKey) (any, error) {
 			return c.StrategyTotals(ctx, k, "a")
