@@ -740,7 +740,7 @@ func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
 		if d.Fill && m.callback != nil {
 			m.callback(d.Order, d.IsEnter)
 		}
-		strat.FireOdChangeWithState(m.deps.Strategies, m.deps.DefaultAccount, d.Order, d.Kind)
+		m.deps.Strategies.FireOdChange(m.deps.DefaultAccount, d.Order, d.Kind)
 		if job != nil {
 			m.refreshJobForCallback(job, d.Order)
 			applyHedgeOff(job, d.Order, d.Kind)

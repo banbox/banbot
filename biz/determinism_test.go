@@ -133,9 +133,9 @@ func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 		for offset := range keys {
 			key := keys[(shift+offset)%len(keys)]
 			job := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Ins: &orm.Instrument{ID: batchTestSid(symbols[key]), Symbol: symbols[key]}}
-			AddBatchJobWithRuntimeDeps(deps, state, "default", "1h", job, nil)
+			AddBatchJob(deps, state, "default", "1h", job, nil)
 		}
-		TryFireBatchesWithRuntimeDeps(deps, state, int64(^uint64(0)>>1), true)
+		TryFireBatches(deps, state, int64(^uint64(0)>>1), true)
 		if !slices.Equal(got, []string{"a", "m", "z"}) {
 			t.Fatalf("layout %d batch jobs = %v", shift, got)
 		}
@@ -156,9 +156,9 @@ func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
 		Ins:   &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}
 	latest := &strat.StratJob{Strat: strategy, Env: &ta.BarEnv{}, Ins: first.Ins}
-	AddBatchJobWithRuntimeDeps(deps, state, "default", "15m", first, nil)
-	AddBatchJobWithRuntimeDeps(deps, state, "default", "15m", latest, nil)
-	TryFireBatchesWithRuntimeDeps(deps, state, int64(^uint64(0)>>1), true)
+	AddBatchJob(deps, state, "default", "15m", first, nil)
+	AddBatchJob(deps, state, "default", "15m", latest, nil)
+	TryFireBatches(deps, state, int64(^uint64(0)>>1), true)
 	if len(got) != 1 || got[0] != latest {
 		t.Fatalf("batch jobs = %v, want only latest job", got)
 	}

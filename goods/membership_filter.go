@@ -129,7 +129,7 @@ func memberOfAny(idx *orm.MembershipIndex, groups []string, sid int32, tMS int64
 	return false
 }
 
-func (f *MembershipFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *MembershipFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}

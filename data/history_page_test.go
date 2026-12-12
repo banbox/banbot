@@ -145,7 +145,7 @@ func TestHistSeriesFeederByteBudgetReturnsReadError(t *testing.T) {
 	info := orm.NewSeriesInfo("budget_feeder", "event", []orm.SeriesField{{Name: "value", Type: "string"}})
 	repo := &stubSeriesRepo{queryRows: []*orm.DataRecord{{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": strings.Repeat("x", 10000)}}}}
 	called := false
-	feeder, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &Subscription{Ins: &orm.Instrument{ID: 7}}, func(*orm.DataSeries) { called = true }, 1)
+	feeder, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &Subscription{Ins: &orm.Instrument{ID: 7}}, func(*orm.DataSeries) { called = true }, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

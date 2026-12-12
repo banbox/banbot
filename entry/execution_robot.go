@@ -188,5 +188,5 @@ func (s *explicitEntrySession) verifyEmbeddedAccounts(deps *biz.RuntimeDeps) err
 	if s != nil && s.verifyAccounts != nil {
 		return s.verifyAccounts(deps)
 	}
-	return live.VerifyLiveAccountsWithRuntimeDeps(deps)
+	return live.VerifyLiveAccounts(deps)
 }

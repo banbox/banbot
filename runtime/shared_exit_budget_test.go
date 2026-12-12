@@ -84,7 +84,7 @@ func TestSharedGlobalExitBudgetRefreshesFinalCancelFillAndSurvivesRestart(t *tes
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager := biz.GetOdMgrWithState(rt.Trading, "default")
+	manager := biz.GetOdMgr(rt.Trading, "default")
 	before := len(adapter.trace)
 	// A repeated cancellation of already-consumed pending quantity cannot
 	// manufacture a reduction or consume another lot's request budget.

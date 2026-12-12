@@ -44,7 +44,7 @@ func (s *State) NewIsolated() series.StrategyState {
 
 // WsJobs creates the websocket subscription view of the jobs of s bound to symbols.
 func (s *State) WsJobs(symbols *orm.Catalog) series.WsJobs {
-	return wsJobsView{NewWsSubJobRegistryWithState(s, symbols)}
+	return wsJobsView{s.NewWsSubJobRegistry(symbols)}
 }
 
 // wsJobsView adapts a WsSubJobRegistry to series.WsJobs. ForEach walks the published snapshot directly, so

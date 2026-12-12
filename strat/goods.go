@@ -30,7 +30,7 @@ RelayPolicyGroups 获取需要接力开单的策略分组
 */
 
 /*
-RelayPolicyGroupsWithState 获取需要接力开单的策略分组
+RelayPolicyGroups 获取需要接力开单的策略分组
 
 将策略按最小周期划分为多个组。组内多个策略的最小周期最大差距不能超过5倍。
 用于对不同起止时间且不同周期的策略，划分不同组，提高整体效率
@@ -38,14 +38,11 @@ RelayPolicyGroupsWithState 获取需要接力开单的策略分组
 It groups policies from an explicit strategy state and clock; a nil state has
 no policies.
 */
-func RelayPolicyGroupsWithState(state *State, symbols *orm.Catalog) []*PolicyGroup {
+func (state *State) RelayPolicyGroups() []*PolicyGroup {
 	if state == nil {
 		return nil
 	}
-	if symbols == nil {
-		symbols = state.Symbols
-	}
-	return relayPolicyGroupsWithConfig(state, state.ConfigView(), symbols, runtimeTimeMSFor(state))
+	return relayPolicyGroupsWithConfig(state, state.ConfigView(), state.Symbols, runtimeTimeMSFor(state))
 }
 
 func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, currentMS int64) []*PolicyGroup {
@@ -137,24 +134,22 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 	return polGroups
 }
 
-// CalcPairTfScoresWithState calculates the K-line quality score of each
-// instrument/timeframe (计算交易对各维度K线质量分数) using the supplied runtime strategy
-// configuration, symbol state and exchange. The result is keyed by sid.
-func CalcPairTfScoresWithState(state *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+// CalcPairTfScores calculates the K-line quality score of each
+// instrument/timeframe (计算交易对各维度K线质量分数) using this state's strategy
+// configuration and symbol catalog; every instrument is scored on the venue of its
+// market. The result is keyed by sid.
+func (state *State) CalcPairTfScores(pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
 	if state == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "strategy state is required to score strategy pairs")
 	}
-	if symbols == nil {
-		symbols = state.Symbols
-	}
-	return calcPairTfScoresWithConfig(state, state.ConfigView(), symbols, exchange, runtimeTimeMSFor(state), pairs)
+	return calcPairTfScoresWithConfig(state, state.ConfigView(), state.Symbols, runtimeTimeMSFor(state), pairs)
 }
 
-// pairScoreVenue returns the venue an instrument is scored on: exchange when given, else the data venue of the
-// market of the instrument (the runtime's only market for an instrument no market lists).
-func pairScoreVenue(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
-	venue := exchange
-	if venue == nil && symbols != nil {
+// pairScoreVenue returns the venue an instrument is scored on: the data venue of the market of the instrument
+// (the runtime's only market for an instrument no market lists).
+func pairScoreVenue(strategyState *State, symbols *orm.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+	var venue banexg.BanExchange
+	if symbols != nil {
 		venue = symbols.SIDExchange(pair.ID)
 	}
 	if venue == nil && strategyState != nil && strategyState.Markets.Len() == 1 {
@@ -167,7 +162,7 @@ func pairScoreVenue(strategyState *State, symbols *orm.Catalog, exchange banexg.
 	return venue, nil
 }
 
-func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, exchange banexg.BanExchange, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
 	pairTfScores := make(map[int32]map[string]float64)
 	allowTfs, allowErr := allAllowTFsForStateChecked(strategyState, cfg)
 	if allowErr != nil {
@@ -190,7 +185,7 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		}
 		return pairTfScores, nil
 	}
-	// every instrument is scored on the venue of its market; exchange, when given, is the one venue of all of them.
+	// every instrument is scored on the venue of its market.
 	// A symbol is unique inside one venue, so the venue's symbol names the instrument back.
 	type venueGroup struct {
 		symbols  []string
@@ -199,7 +194,7 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 	groups := map[banexg.BanExchange]*venueGroup{}
 	var venues []banexg.BanExchange
 	for _, pair := range pairs {
-		venue, venueErr := pairScoreVenue(strategyState, symbols, exchange, pair)
+		venue, venueErr := pairScoreVenue(strategyState, symbols, pair)
 		if venueErr != nil {
 			return pairTfScores, venueErr
 		}

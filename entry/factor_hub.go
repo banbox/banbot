@@ -192,7 +192,7 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 	// The dashboard reads the Hub ledger and this runtime's projections. The
 	// trader constructor and StartWebAPI return *errs.Error: keep them in
 	// dedicated variables so a nil pointer never becomes a non-nil error.
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := live.NewCryptoTrader(rt.BizDeps())
 	if traderErr != nil {
 		return traderErr
 	}

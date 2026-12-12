@@ -39,7 +39,7 @@ func (h *apiHandlers) regChartAPI(app *fiber.App, auth fiber.Handler, cfg *confi
 		ws = ws.Group("", chartWebSocketCredentials, auth, requireChartWebSocketExpiry)
 	}
 	dataDeps := h.deps.DataDeps()
-	base.RegApiKlineWithRuntimeDeps(kline, *dataDeps, op.FiberOptions{})
+	base.RegApiKline(kline, *dataDeps, op.FiberOptions{})
 	base.RegApiCsvAt(kline, h.deps.Config.DataDir)
 	hub := base.NewWsHub(dataDeps)
 	base.RegApiWebsocketWithHub(ws, hub)

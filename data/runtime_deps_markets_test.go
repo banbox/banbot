@@ -204,7 +204,7 @@ func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 	}
 
 	// gap recovery asks the venue of the instrument, never the other one
-	if _, rows, err := autoFetchOhlcvWithRuntimeDeps(f.deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
+	if _, rows, err := autoFetchOhlcv(f.deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
 		t.Fatalf("recovery on a venue without K-lines = %v, %v", rows, err)
 	}
 	if f.beta.asked != 1 || f.alpha.asked != 0 {

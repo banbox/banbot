@@ -163,7 +163,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	input := []string{"BTC/USDT", "ETH/USDT", "ETH/USDC", "SOL/USDC", "SOL/USDT"}
 
 	// "ETH" means ETH/USDT here (the base currency is the quote preference); the full symbol is blocked as is
-	got, err := block.FilterWithRuntimeDeps(deps.forMarket(usdt), slices.Clone(input), 0)
+	got, err := block.FilterRuntime(deps.forMarket(usdt), slices.Clone(input), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	usdc := &exg.Markets{}
 	usdcMarket := usdc.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
 	catalog.BindMarkets(usdc)
-	got, err = block.FilterWithRuntimeDeps(deps.forMarket(usdcMarket), slices.Clone(input), 0)
+	got, err = block.FilterRuntime(deps.forMarket(usdcMarket), slices.Clone(input), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 		t.Fatalf("blocked in the USDC-first market = %v, want %v", got, want)
 	}
 	// the whole filter chain reaches the same answer per market
-	got, err = FilterPairsWithRuntimeDeps(filters, &RuntimeDeps{
+	got, err = FilterPairs(filters, &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: usdc, Config: config.WrapSnapshot(runtimeConfig, "")},
 	},
 		slices.Clone(input), 0)
@@ -193,7 +193,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 		t.Fatalf("filter chain = %v, want %v", got, want)
 	}
 	// without a market in scope only the names as written are blocked
-	got, err = block.FilterWithRuntimeDeps(&RuntimeDeps{
+	got, err = block.FilterRuntime(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: catalog},
 	}, slices.Clone(input), 0)
 	if err != nil {
@@ -205,7 +205,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 }
 
 func TestRefreshPairListWithRuntimeDepsRequiresSymbolState(t *testing.T) {
-	_, err := RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+	_, err := RefreshPairList(&RuntimeDeps{
 		Env: &rtenv.Env{},
 
 		Exchange: &runtimeDepsExchange{},
@@ -221,7 +221,7 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 	coreState.SetPairs([]int32{1}, []int32{2})
 	coreState.SetPairBanUntil(3, 1)
 
-	_, err := RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+	_, err := RefreshPairList(&RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Symbols: state},
 
 		Exchange: &runtimeDepsExchange{},
@@ -236,7 +236,7 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 		t.Fatalf("runtime ban state changed on rejected refresh: %v", banned)
 	}
 
-	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+	_, err = RefreshPairList(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(&config.Config{}, "")},
 
 		Exchange: &runtimeDepsExchange{},
@@ -244,14 +244,14 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 	if err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("core-less refresh error = %v, want ErrRunTime", err)
 	}
-	if _, err = RefreshPairListWithRuntimeDeps(nil, 100); err == nil || err.Code != core.ErrRunTime {
+	if _, err = RefreshPairList(nil, 100); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("nil deps refresh error = %v, want ErrRunTime", err)
 	}
 }
 
 func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 	filter := &AgeFilter{BaseFilter: BaseFilter{Name: "AgeFilter", AllowEmpty: true}, Min: 1}
-	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
+	_, err := filter.FilterRuntime(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
 
 		Exchange: &runtimeDepsExchange{},
@@ -259,7 +259,7 @@ func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 	if err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("missing runtime core error = %v, want ErrRunTime", err)
 	}
-	if _, err = filter.FilterWithRuntimeDeps(nil, []string{"BTC/USDT"}, 100); err == nil || err.Code != core.ErrRunTime {
+	if _, err = filter.FilterRuntime(nil, []string{"BTC/USDT"}, 100); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("nil runtime deps error = %v, want ErrRunTime", err)
 	}
 	if _, err = filter.Filter([]string{"BTC/USDT"}, 100); err == nil || err.Code != core.ErrRunTime {
@@ -269,7 +269,7 @@ func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 
 func TestExplicitVolumeFilterDoesNotFallBackToGlobalConfig(t *testing.T) {
 	filter := &VolumePairFilter{}
-	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
+	_, err := filter.FilterRuntime(&RuntimeDeps{
 		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
 
 		Exchange: &runtimeDepsExchange{},
@@ -469,7 +469,7 @@ func TestRuntimeDepsWithAllPairlistsDisabled(t *testing.T) {
 	}
 	// With every pair list disabled and no static pairs the refresh reports a
 	// config error instead of indexing an empty filter chain.
-	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+	_, err = RefreshPairList(&RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSnapshot(cfg, "")},
 
 		Exchange: &runtimeDepsExchange{},
@@ -503,17 +503,17 @@ func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
 			Exchange: &runtimeDepsExchange{},
 		}
 	}
-	if _, err := RefreshPairListWithRuntimeDeps(newDeps(&config.Config{}), 0); err == nil || err.Code != core.ErrBadConfig {
+	if _, err := RefreshPairList(newDeps(&config.Config{}), 0); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("refresh without PairMgr and producer error = %v, want ErrBadConfig", err)
 	}
-	if _, err := RefreshPairListWithRuntimeDeps(newDeps(&config.Config{PairMgr: &config.PairMgrConfig{}}), 0); err == nil || err.Code != core.ErrBadConfig {
+	if _, err := RefreshPairList(newDeps(&config.Config{PairMgr: &config.PairMgrConfig{}}), 0); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("refresh without producer error = %v, want ErrBadConfig", err)
 	}
 	notProducer := &config.Config{
 		PairMgr:     &config.PairMgrConfig{},
 		PairFilters: []*config.CommonPairFilter{{Name: "OffsetFilter"}},
 	}
-	if _, err := RefreshPairListWithRuntimeDeps(newDeps(notProducer), 0); err == nil || err.Code != core.ErrBadConfig {
+	if _, err := RefreshPairList(newDeps(notProducer), 0); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("refresh with a non-producer first filter error = %v, want ErrBadConfig", err)
 	}
 }
@@ -609,7 +609,7 @@ func TestPriceFilterMaxUnitValueUsesBuyUnit(t *testing.T) {
 		{"MISSING", 1, false},
 	}
 	for _, c := range cases {
-		if got := filter.validatePriceWithExchange(c.symbol, c.price, exchange); got != c.want {
+		if got := filter.validatePrice(c.symbol, c.price, exchange); got != c.want {
 			t.Errorf("%s @ %v = %v, want %v", c.symbol, c.price, got, c.want)
 		}
 	}

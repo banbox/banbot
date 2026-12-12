@@ -19,9 +19,9 @@ type TradeCloseRequest struct {
 
 type TradeCloseResult struct{ Closed, Failed int }
 
-// CloseOrdersWithRuntimeDeps uses only the supplied runtime. It never falls
+// CloseOrders uses only the supplied runtime. It never falls
 // back to process-global configuration, exchange, or order-manager state.
-func CloseOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, request TradeCloseRequest) (*TradeCloseResult, *errs.Error) {
+func CloseOrders(deps *biz.RuntimeDeps, request TradeCloseRequest) (*TradeCloseResult, *errs.Error) {
 	if deps.Core == nil || deps.Clock == nil || deps.ConfigView() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core, clock, and config are required")
 	}
@@ -46,14 +46,14 @@ func CloseOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, request TradeCloseRequest
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders and trading state are required")
 	}
 	pairs, strategies := closeFilter(request.Pairs), closeFilter(request.Strategies)
-	service, result := biz.NewRemoteCommandServiceWithRuntimeDeps(deps), &TradeCloseResult{}
+	service, result := biz.NewRemoteCommandService(deps), &TradeCloseResult{}
 	for _, account := range selected {
 		account := account
 		commandResult, commandErr := service.Run(biz.RemoteCommand{
 			Source: biz.RemoteSourceCLI, Actor: "cli", Account: account, Action: biz.RemoteActionCloseOrder,
 			All: true, Confirmed: request.Confirmed, ExitTag: core.ExitTagCli,
 			ExecClose: func() (int, int, *errs.Error) {
-				return closeLocalOrdersWithRuntimeDeps(deps, account, pairs, strategies)
+				return closeLocalOrders(deps, account, pairs, strategies)
 			},
 		})
 		if commandResult != nil {
@@ -94,7 +94,7 @@ func closeSelectedAccounts(accounts map[string]*config.AccountConfig, filter map
 	return result, nil
 }
 
-func closeLocalOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, account string, pairs, strategies map[string]bool) (int, int, *errs.Error) {
+func closeLocalOrders(deps *biz.RuntimeDeps, account string, pairs, strategies map[string]bool) (int, int, *errs.Error) {
 	// Closing goes only through the execution-backed manager's attributed
 	// orders (biz.IOrderMgr.ExitOrder); never through raw venue calls.
 	switch deps.Trading.OrderManager(account).(type) {
@@ -111,7 +111,7 @@ func closeLocalOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, account string, pair
 		}
 	}
 	lock.Unlock()
-	return biz.CloseAccOrdersWithState(deps.Trading, account, matched, &strat.ExitReq{Tag: core.ExitTagCli, Force: true})
+	return biz.CloseAccOrders(deps.Trading, account, matched, &strat.ExitReq{Tag: core.ExitTagCli, Force: true})
 }
 
 // closeExecutionManaged reports whether orders are owned by an execution

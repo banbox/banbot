@@ -12,14 +12,14 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// RegApiSeriesWithRuntimeDeps binds the series reads (data sources and series pages) to one runtime.
-func RegApiSeriesWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
+// RegApiSeries binds the series reads (data sources and series pages) to one runtime.
+func RegApiSeries(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
 	op.Fiber(api, opts, KlineSeriesOps(&deps)...)
 }
 
-// RegApiKlineWithRuntimeDeps binds the read-only K-line routes to one runtime.
+// RegApiKline binds the read-only K-line routes to one runtime.
 // Indicator routes are pure and share the existing implementation.
-func RegApiKlineWithRuntimeDeps(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
+func RegApiKline(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
 	h := klineHandlers{deps: &deps}
 	op.Fiber(api, opts, KlineOps(&deps)...)
 	api.Get("/order_excursion", h.getOrderExcursion)

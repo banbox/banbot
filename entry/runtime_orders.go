@@ -66,7 +66,7 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	if compareErr := opt.CompareExgBTOrdersWithRuntimeDeps(opt.CompareOrdersOptions{
+	if compareErr := opt.CompareExgBTOrders(opt.CompareOrdersOptions{
 		Backtest: snapshot.ParsePath(options.backtest), BotName: options.botName, Account: options.account,
 		AmountRate: options.amountRate, SkipUnhit: options.skipUnhit,
 	}, opt.CompareOrdersDeps{Runtime: rt.BizDeps(), Identity: identity, Logger: rt.Core.Log()}); compareErr != nil {
@@ -209,7 +209,7 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}
-	set, err := biz.NewExgOrderSetWithRuntimeDeps(deps, options.account, options.exchange, options.market)
+	set, err := biz.NewExgOrderSet(deps, options.account, options.exchange, options.market)
 	if err != nil {
 		return err
 	}
@@ -264,7 +264,7 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 			return initErr
 		}
 	}
-	_, err = live.CloseOrdersWithRuntimeDeps(deps, live.TradeCloseRequest{
+	_, err = live.CloseOrders(deps, live.TradeCloseRequest{
 		Accounts: []string{options.accounts}, Pairs: []string{options.pairs}, Strategies: []string{options.strategies},
 		Exchange: options.exchange, Confirmed: true,
 	})

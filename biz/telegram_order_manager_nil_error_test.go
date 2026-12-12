@@ -35,7 +35,7 @@ func TestTelegramOrderManagerSuccessReturnsNilError(t *testing.T) {
 	// The service rate-limits identical source/actor/action within 1s, so each
 	// call gets its own manager (own service) over the same runtime state.
 	newMgr := func() *TelegramOrderManager {
-		return NewTelegramOrderManagerWithRuntimeDeps(&RuntimeDeps{
+		return NewTelegramOrderManager(&RuntimeDeps{
 			Env: &rtenv.Env{Core: state, Clock: clock},
 
 			Orders: orders, Trading: trading,

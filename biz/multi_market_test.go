@@ -88,7 +88,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			}
 			instruments = append(instruments, ins)
 		}
-		if _, _, err := strat.LoadStratJobsWithState(state, coreState, symbols, instruments, scores, ormo.NewOrderState()); err != nil {
+		if _, _, err := state.LoadJobs(instruments, scores, ormo.NewOrderState()); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -158,7 +158,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	if refreshErr := wallets.RefreshIfStale(1); !exg.IsNotSupported(refreshErr) {
 		t.Fatalf("stale-balance refresh on a data-only market = %v, want not supported", refreshErr)
 	}
-	if _, setErr := NewExgOrderSetWithRuntimeDeps(deps, "acc-b", "", ""); !exg.IsNotSupported(setErr) {
+	if _, setErr := NewExgOrderSet(deps, "acc-b", "", ""); !exg.IsNotSupported(setErr) {
 		t.Fatalf("venue order download on a data-only market = %v, want not supported", setErr)
 	}
 
@@ -257,7 +257,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(accounts)
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
-	if _, _, err := strat.LoadStratJobsWithState(state, coreState, symbols, []*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {
+	if _, _, err := state.LoadJobs([]*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {
 		t.Fatal(err)
 	}
 	jobA, jobB := state.LookupJob("acc-a", strat.Key(insA, "1h"), stratKey), state.LookupJob("acc-b", strat.Key(insB, "1h"), stratKey)

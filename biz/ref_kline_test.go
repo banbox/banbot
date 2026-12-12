@@ -140,22 +140,17 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	InitFakeWalletsWithRuntimeDeps(deps)
+	InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false, coreState.Stop)
-	trader, tErr := NewTraderWithRuntimeDeps(deps)
+	trader, tErr := NewTrader(deps)
 	if tErr != nil {
 		t.Fatal(tErr)
 	}
 
 	// Only ETH is in pairs and tfScores!
-	warms, _, loadErr := strat.LoadStratJobsWithState(
-		deps.Strategies, coreState, symbols,
-		[]*orm.Instrument{ethExs},
-		map[int32]map[string]float64{ethExs.ID: {mainTF: 1.0}},
-		deps.Orders,
-	)
+	warms, _, loadErr := deps.Strategies.LoadJobs([]*orm.Instrument{ethExs}, map[int32]map[string]float64{ethExs.ID: {mainTF: 1.0}}, deps.Orders)
 	if loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState failed: %v", loadErr)
+		t.Fatalf("LoadStratJobs failed: %v", loadErr)
 	}
 
 	// Verify BTC was automatically ensured in SymbolState and added to warms for 1d,

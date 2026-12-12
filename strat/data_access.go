@@ -178,9 +178,6 @@ func (s *StratJob) effectiveExchange() banexg.BanExchange {
 		if exchange := s.jobState().exchangeOf(s.Ins); exchange != nil {
 			return exchange
 		}
-		if hooks := s.jobState().PairUpdateHooks(); hooks.Exchange != nil {
-			return hooks.Exchange
-		}
 		return nil
 	}
 	return nil

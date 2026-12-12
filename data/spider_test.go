@@ -60,7 +60,7 @@ func TestWatchOhlcv(t *testing.T) {
 
 		Market: com.NewMarketState(),
 	}
-	client, err := NewSeriesWatcherWithRuntimeDeps(deps, spiderAddr)
+	client, err := NewSeriesWatcher(deps, spiderAddr)
 	if err != nil {
 		panic(err)
 	}
@@ -251,23 +251,23 @@ func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
 	exs := &orm.Instrument{Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US"}
 	const startMS, endMS = int64(1_700_000_000_000), int64(1_700_000_060_000)
 
-	if _, _, err := autoFetchOhlcvWithRuntimeDeps(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+	if _, _, err := autoFetchOhlcv(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("nil runtime deps must be rejected, got %v", err)
 	}
-	if _, _, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{
+	if _, _, err := autoFetchOhlcv(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("deps without an exchange must be rejected, got %v", err)
 	}
 	// An adapter that cannot fetch OHLCV skips recovery without touching storage.
-	_, rows, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{
+	_, rows, err := autoFetchOhlcv(&RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("autoFetchOhlcv ignored the explicit exchange capability: rows=%v err=%v", rows, err)
 	}
 	// An adapter that can fetch proceeds to the explicit storage, which is absent here.
-	if _, _, err = autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{
+	if _, _, err = autoFetchOhlcv(&RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
 		t.Fatalf("fetch-capable explicit exchange must reach explicit storage, got %v", err)

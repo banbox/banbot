@@ -232,14 +232,14 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
 	}
-	entries, _, orderErr := biz.GetOdMgrWithState(rt.Trading, "default").ProcessOrders(job)
+	entries, _, orderErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)
 	if orderErr != nil || len(entries) != 1 || entries[0].Enter.Filled != 1 {
 		t.Fatalf("seed real TS entry: %v %v", entries, orderErr)
 	}
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "pending-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2}); err != nil {
 		t.Fatal(err)
 	}
-	pending, _, pendingErr := biz.GetOdMgrWithState(rt.Trading, "default").ProcessOrders(job)
+	pending, _, pendingErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)
 	if pendingErr != nil || len(pending) != 1 || pending[0].Enter.Filled != 0 {
 		t.Fatal("seed pending StopBars", pending, pendingErr)
 	}

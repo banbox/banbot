@@ -320,7 +320,7 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 	rtDeps := &RuntimeDeps{
 		Env:      &rtenv.Env{Core: coreState, Clock: clock},
 		Exchange: ex}
-	feeder, feedErr := NewHistSeriesFeederWithRuntimeDeps(
+	feeder, feedErr := NewHistSeriesFeeder(
 		rtDeps,
 		repo,
 		cat.GetDataSource(orm.SeriesSourceFundingRate).Info(),
@@ -331,7 +331,7 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 		baseMS,
 	)
 	if feedErr != nil {
-		t.Fatalf("NewHistSeriesFeederWithRuntimeDeps failed: %v", feedErr)
+		t.Fatalf("NewHistSeriesFeeder failed: %v", feedErr)
 	}
 	feeder.SetEndMS(baseMS + 2*stepMS)
 	feeder.SetSeek(baseMS)

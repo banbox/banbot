@@ -42,7 +42,7 @@ func TestRepositoryPagesRejectInvalidAdapterOutput(t *testing.T) {
 				t.Errorf("invalid adapter page published: rows=%v err=%v", rows, err)
 			}
 			called := false
-			feeder, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, source.info, &sub, func(*orm.DataSeries) { called = true }, 0)
+			feeder, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, source.info, &sub, func(*orm.DataSeries) { called = true }, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

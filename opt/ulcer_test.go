@@ -15,7 +15,7 @@ func TestReportUlcerDoesNotDoubleCountWithdrawals(t *testing.T) {
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 100}}
 	r := NewBTResult()
 	r.reportDeps = deps
@@ -168,7 +168,7 @@ func TestCollectRacesWithLogState(t *testing.T) {
 	deps := replayReportDepsForTest(nil)
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 100}}
 	r := NewBTResult()
 	r.reportDeps = deps

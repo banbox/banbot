@@ -415,7 +415,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	}); err != nil {
 		return err
 	}
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := live.NewCryptoTrader(rt.BizDeps())
 	if traderErr != nil {
 		return traderErr
 	}
@@ -462,7 +462,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 			return ctx.Err()
 		case <-runtimeDone:
 			err := hubRobotRuntimeError(rt, c.AccountID)
-			if manager, ok := biz.GetOdMgrWithState(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+			if manager, ok := biz.GetOdMgr(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
 				err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 			}
 			return err

@@ -58,7 +58,7 @@ func TestCloseOrdersWithRuntimeDepsRequiresConfirmationBeforeExchangeCalls(t *te
 		orders:    []*banexg.Order{{ID: "open", Symbol: "BTC/USDT", Status: "open"}},
 		positions: []*banexg.Position{{Symbol: "BTC/USDT", Side: banexg.PosSideLong, Contracts: 1}},
 	}
-	_, err := CloseOrdersWithRuntimeDeps(closeToolDeps(exchange), TradeCloseRequest{Exchange: true})
+	_, err := CloseOrders(closeToolDeps(exchange), TradeCloseRequest{Exchange: true})
 	if err == nil {
 		t.Fatal("unconfirmed close-all unexpectedly succeeded")
 	}
@@ -78,7 +78,7 @@ func TestCloseRequiresExecutionOwner(t *testing.T) {
 				deps.Core.SetMode(core.ModeLive)
 				deps.Core.SetEnv(core.EnvProd)
 			}
-			_, err := CloseOrdersWithRuntimeDeps(deps, TradeCloseRequest{Accounts: []string{"a"}, Exchange: raw, Confirmed: true})
+			_, err := CloseOrders(deps, TradeCloseRequest{Accounts: []string{"a"}, Exchange: raw, Confirmed: true})
 			if err == nil || !strings.Contains(err.Error(), "execution account") {
 				t.Fatalf("close without an execution owner = %v, want refusal", err)
 			}

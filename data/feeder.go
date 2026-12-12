@@ -573,7 +573,7 @@ func buildAggSeriesWithSymbolState(symbols *orm.Catalog, exs *orm.Instrument, tf
 	return aggRows, lastOk, nil
 }
 
-func buildAggSeriesWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, tf string,
+func buildAggSeries(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, toTFMSecs int64, preFire float64, prev []*orm.DataSeries, fromTFMS int64,
 	opts ...bool,
 ) ([]*orm.DataSeries, bool, *errs.Error) {
@@ -628,9 +628,9 @@ type SeriesFeeder struct {
 	showLog  bool
 }
 
-// NewSeriesFeederWithRuntimeDeps binds all runtime-owned data dependencies to
+// NewSeriesFeeder binds all runtime-owned data dependencies to
 // the feeder.
-func NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
+func NewSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit runtime dependencies")
 	}
@@ -870,7 +870,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		if state.WaitBar != nil {
 			olds = append(olds, state.WaitBar)
 		}
-		ohlcvs, lastOk, err = buildAggSeriesWithRuntimeDeps(f.deps, f.Instrument, state.TimeFrame, rows,
+		ohlcvs, lastOk, err = buildAggSeries(f.deps, f.Instrument, state.TimeFrame, rows,
 			staMSecs, f.PreFire, olds, barTfMSecs, false, f.isWarmUp)
 		if err != nil {
 			return false, err
@@ -910,7 +910,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 		if barTfMSecs < staMSecs {
 			// The last unfinished data should be kept here
 			// 这里应该保留最后未完成的数据
-			ohlcvs, _, err = buildAggSeriesWithRuntimeDeps(f.deps, f.Instrument, state.TimeFrame, rows,
+			ohlcvs, _, err = buildAggSeries(f.deps, f.Instrument, state.TimeFrame, rows,
 				staMSecs, f.PreFire, nil, barTfMSecs, false, f.isWarmUp)
 			if err != nil {
 				return false, err
@@ -965,7 +965,7 @@ func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool
 func (f *SeriesFeeder) feedDerivedState(state *PairTFCache, curRows []*orm.DataSeries, srcMSecs int64) *errs.Error {
 	subEndMS := f.Calendar().NextBar(srcMSecs, curRows[len(curRows)-1].TimeMS)
 	waitBefore := state.WaitBar
-	olds, err := state.fillLacksWithRuntimeDeps(f.deps, f.Instrument, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
+	olds, err := state.fillLacks(f.deps, f.Instrument, int(srcMSecs/1000), curRows[0].TimeMS, subEndMS)
 	if err != nil {
 		return err
 	}
@@ -991,7 +991,7 @@ func (f *SeriesFeeder) feedDerivedState(state *PairTFCache, curRows []*orm.DataS
 	if state.WaitBar != nil {
 		olds = append(olds, state.WaitBar)
 	}
-	curOhlcvs, lastDone, err := buildAggSeriesWithRuntimeDeps(f.deps, f.Instrument, state.TimeFrame,
+	curOhlcvs, lastDone, err := buildAggSeries(f.deps, f.Instrument, state.TimeFrame,
 		curRows, bigTfMSecs, f.PreFire, olds, srcMSecs, false, f.isWarmUp)
 	if err != nil {
 		return err
@@ -1269,9 +1269,9 @@ func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 	return nil
 }
 
-// NewDBSeriesFeederWithRuntimeDeps binds the historical feeder to one
+// NewDBSeriesFeeder binds the historical feeder to one
 // runtime's exchange, clock, configuration, and symbol state.
-func NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}

@@ -161,15 +161,15 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		{cfg.RunPolicy[1], []string{marketsJobsPairA, marketsJobsPairB}},
 		{&config.RunPolicyConfig{Name: onlyA, Markets: []string{"b"}}, []string{marketsJobsPairB}},
 	} {
-		got, err := getPolicyPairsWithStrategyState(state, f.core, f.symbols, nil, c.pol, cfgPairs)
+		got, err := getPolicyPairs(state, f.core, f.symbols, c.pol, cfgPairs)
 		if err != nil || !slices.Equal(symbolsOf(got), c.want) {
 			t.Fatalf("pairs of policy %s markets %v = %v (%v), want %v", c.pol.Name, c.pol.Markets, got, err, c.want)
 		}
 	}
 
 	tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
-	if _, _, err := LoadStratJobsWithState(state, f.core, f.symbols, cfgPairs, tfScores, orders); err != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", err)
+	if _, _, err := state.LoadJobs(cfgPairs, tfScores, orders); err != nil {
+		t.Fatalf("LoadStratJobs: %v", err)
 	}
 	got := marketsJobKeys(state, []string{"accA", "accB"}, cfgPairs)
 	want := []string{
@@ -216,8 +216,8 @@ func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 	}
 	limits, _ := newAccStratLimitsForState(state)
 	lockJobsWriteForState(state)
-	env := initBarEnvWithState(state, f.core, exsB, "1h")
-	ensureErr := ensureStratJobWithExchange(state, f.core, nil, stgy, "1h", exsB, env, core.OdDirtBoth, func(int32, string, int) {}, limits, f.symbols)
+	env := state.initBarEnv(exsB, "1h")
+	ensureErr := state.ensureJob(stgy, "1h", exsB, env, core.OdDirtBoth, func(int32, string, int) {}, limits)
 	unlockJobsWriteForState(state)
 	if ensureErr != nil {
 		t.Fatalf("ensure job: %v", ensureErr)
@@ -338,8 +338,8 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 	}
 	slices.SortFunc(pairs, func(x, y *orm.Instrument) int { return int(x.ID) - int(y.ID) })
 	tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
-	if _, _, loadErr := LoadStratJobsWithState(state, coreState, symbols, pairs, tfScores, orders); loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", loadErr)
+	if _, _, loadErr := state.LoadJobs(pairs, tfScores, orders); loadErr != nil {
+		t.Fatalf("LoadStratJobs: %v", loadErr)
 	}
 
 	keyA, keyB := EnvKey{Sid: 1, TF: "1h"}, EnvKey{Sid: 2, TF: "1h"}

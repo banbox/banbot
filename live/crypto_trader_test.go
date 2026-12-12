@@ -91,7 +91,7 @@ func newCryptoTraderForTest(deps *biz.RuntimeDeps) *CryptoTrader {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
-	traderState, err := biz.NewTraderWithRuntimeDeps(deps)
+	traderState, err := biz.NewTrader(deps)
 	if err != nil {
 		panic(err)
 	}
@@ -198,7 +198,7 @@ func TestCryptoTraderWithRuntimeDepsRejectsMissingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	if _, err := NewCryptoTraderWithRuntimeDeps(&biz.RuntimeDeps{
+	if _, err := NewCryptoTrader(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}); err == nil ||
 		!strings.Contains(err.Error(), "clock") {
@@ -214,7 +214,7 @@ func TestCryptoTraderWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T)
 	t.Cleanup(rt.Close)
 	deps := rt.BizDeps()
 	deps.Callbacks = runtimeDepsCallbackTracker{}
-	if _, runErr := NewCryptoTraderWithRuntimeDeps(deps); runErr == nil ||
+	if _, runErr := NewCryptoTrader(deps); runErr == nil ||
 		!strings.Contains(runErr.Error(), "callback owner") {
 		t.Fatalf("explicit live constructor error = %v, want callback owner lifecycle", runErr)
 	}
@@ -225,7 +225,7 @@ func TestCryptoTraderExplicitRuntimeRequiresMarketsInsteadOfGlobalFallback(t *te
 		Env: &rtenv.Env{},
 	})
 	deps.Markets = nil
-	if _, err := NewCryptoTraderWithRuntimeDeps(deps); err == nil || !strings.Contains(err.Error(), "markets") {
+	if _, err := NewCryptoTrader(deps); err == nil || !strings.Contains(err.Error(), "markets") {
 		t.Fatalf("explicit live constructor error = %v, want missing markets", err)
 	}
 }
@@ -235,7 +235,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
 	})
 	deps.Orders = nil
-	_, err := NewCryptoTraderWithRuntimeDeps(deps)
+	_, err := NewCryptoTrader(deps)
 	if err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("missing runtime order state error = %v", err)
 	}

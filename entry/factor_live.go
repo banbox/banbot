@@ -774,7 +774,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 		}
 	}
 	// See runFactorHubAccount: *errs.Error values stay in dedicated variables.
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := live.NewCryptoTrader(rt.BizDeps())
 	if traderErr != nil {
 		return traderErr
 	}
@@ -880,7 +880,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	case <-runtimeDone:
 		// A failed HubOrderMgr stops the runtime; the account is frozen.
 		result = hubRobotRuntimeError(rt, c.AccountID)
-		if manager, ok := biz.GetOdMgrWithState(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
 			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 	case <-ctx.Done():

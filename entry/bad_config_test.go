@@ -83,7 +83,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		state.BindRuntimeOrders(orders)
 		btc := symbols.BySID(1)
 		tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1}}
-		_, _, loadErr := strat.LoadStratJobsWithState(state, runtimeCore, symbols, []*orm.Instrument{btc}, tfScores, orders)
+		_, _, loadErr := state.LoadJobs([]*orm.Instrument{btc}, tfScores, orders)
 		if loadErr != nil {
 			return loadErr
 		}

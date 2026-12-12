@@ -6,7 +6,7 @@ goods 包为每个（策略, 市场）选出交易品种：品种池（universe�
 
 `RuntimeDeps` 把选品绑定到一个运行实例：`Core`、`Clock`、`Config`、`DataDir`、`Symbols *orm.Catalog`、`Storage`、`Markets *exg.Markets`、`ShowLog`，以及可选的 `Refs *RefData`（成员关系与基本面的按时点缓存）、`FX orm.FXRateFunc`（计价币到基准货币的汇率，nil 使用存储中的汇率）、`LoadBars BarLoader`（替换成交额排名的 bar 读取）。选品按市场进行：每个市场从自己的行情场所产出并过滤品种，结果按市场标签顺序合并；遍历市场时包内把 `Market *exg.MarketCtx` 与 `Exchange` 设为当前市场及其行情场所，调用方只在直接针对单个场所工作时自行设置 `Exchange`。goods 没有包级过滤器或品种状态，缺少依赖时返回错误。
 
-`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` 是选品入口，按（策略, 市场）返回 `Selection`。`RuntimeFilter.FilterWithRuntimeDeps` 是需要任务状态（配置、品种、历史数据、场所元数据）的过滤器实现的扩展；产出器实现 `Producer.Produce(deps, timeMS)`（deps 已限定到一个市场，`timeMS` 是刷新时刻，回测中为模拟时钟，产出器必须给出该时刻成立的结果）。
+`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` 是选品入口，按（策略, 市场）返回 `Selection`。`RuntimeFilter.FilterRuntime` 是需要任务状态（配置、品种、历史数据、场所元数据）的过滤器实现的扩展；产出器实现 `Producer.Produce(deps, timeMS)`（deps 已限定到一个市场，`timeMS` 是刷新时刻，回测中为模拟时钟，产出器必须给出该时刻成立的结果）。
 
 `Selection{AsOfMS, Entries, Skipped}` 的取法：`Instruments() []*orm.Instrument` 是全部条目的并集（同一 sid 只出现一次），`Pairs() []string` 是它们的代码（两个市场都有的同名代码只出现一次，区分时用 `Instruments`），`ForPolicy(policyID)`、`ForMarket(label)` 按策略或市场。每个 `SelectionEntry{Policy, Market, Source, Instruments, Contracts}` 是一个策略在一个市场上的品种，`Source` 为 `SourcePairs` / `SourceUniverse` / `SourcePairlists`。每个（策略, 市场）的来源优先级为策略 `pairs` > 策略 `universe` > 根 `pairs` > 市场 `universe` > 默认 `pairlists`；都没有时刷新报错 `market X has no pairs or universe`。期货 producer 另给展期元数据 `Production.Contracts` / `Selection.Contracts()`（`ContractSet`：产品、模式、主力与合约链），`DiffContracts(prev, cur)` 给出两次刷新之间主力合约的变化 `[]RollChange`；goods 只提供这些数据，不自动换月。
 
@@ -142,22 +142,22 @@ goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, 
 - `[]IFilter` - 过滤器接口列表
 - `*errs.Error` - 创建过程中的错误信息
 
-### RefreshPairListWithRuntimeDeps
+### RefreshPairList
 
-`RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
+`RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
 刷新所属任务的品种：`RefreshSelection` 为每个（策略, 市场）选出品种，它们的并集成为该运行实例的品种，并只更新传入的 `deps.Core`。
 
 返回：
 - `[]*orm.Instrument` - 选出的品种
 - `*errs.Error` - 刷新过程中的错误信息
 
-### FilterPairsWithRuntimeDeps
+### FilterPairs
 
-`FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` 对给定品种依次应用已构造的过滤器；`deps` 或其 Symbols/Config/Core 缺失时返回错误。`deps` 未限定到一个市场时，每个市场用自己的行情场所过滤属于它的品种。
+`FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` 对给定品种依次应用已构造的过滤器；`deps` 或其 Symbols/Config/Core 缺失时返回错误。`deps` 未限定到一个市场时，每个市场用自己的行情场所过滤属于它的品种。
 
-### GetSymbolVolsWithRuntimeDeps
+### GetSymbolVols
 
-`GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` 读取品种的平均成交额并排序；`SymbolVol{Symbol, Vol, Price, Rate}` 中 `Rate` 是计价币到账户基准货币的换算率（0 表示 1）。
+`GetSymbolVols(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` 读取品种的平均成交额并排序；`SymbolVol{Symbol, Vol, Price, Rate}` 中 `Rate` 是计价币到账户基准货币的换算率（0 表示 1）。
 
 ## 注册与显式调用
 
@@ -191,10 +191,10 @@ func init() {
 
 `RegisterFilter(name, factory)` 重名会覆盖；`GetFilterFactory(name string) (FilterFactory, bool)` 按名查询已注册的工厂；`CreateFilter(cfg, allowEmpty)` 返回 `(IFilter, *errs.Error)` 并将配置解码到实例。`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` 按给定配置构造过滤器。withInvalid 表示包含已禁用过滤器，不是容忍未知名称。
 
-可选扩展接口优先级：`FilterWithRuntimeDeps`（`RuntimeFilter`）> `Filter`；产出器统一为 `Produce`。
+可选扩展接口优先级：`FilterRuntime`（`RuntimeFilter`）> `Filter`；产出器统一为 `Produce`。
 
-`RuntimeDeps`另有`AllowRetiredPairs bool`和`SkippedPairs []orm.SkippedPair`：仅因子权重（Weights）回测使用，前者允许已退市但回测区间内有数据的固定品种留在池中，后者由`RefreshPairListWithRuntimeDeps`填充，记录回测区间内没有数据而被排除的固定品种。
+`RuntimeDeps`另有`AllowRetiredPairs bool`和`SkippedPairs []orm.SkippedPair`：仅因子权重（Weights）回测使用，前者允许已退市但回测区间内有数据的固定品种留在池中，后者由`RefreshPairList`填充，记录回测区间内没有数据而被排除的固定品种。
 
-嵌入程序用 `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`，返回 `([]*orm.Instrument, *errs.Error)`。必须提供同一任务的 Core/Clock/Config/Symbols/Storage/Markets 等依赖。自定义过滤器可实现 `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`；它优先于 Filter。
+嵌入程序用 `RefreshPairList(deps *RuntimeDeps, timeMS int64)`，返回 `([]*orm.Instrument, *errs.Error)`。必须提供同一任务的 Core/Clock/Config/Symbols/Storage/Markets 等依赖。自定义过滤器可实现 `FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`；它优先于 Filter。
 
 VolumePairFilter 与 RateOfChangeFilter 的 CacheSecs 当前不控制缓存。Sort 仅识别 asc/desc，CorrelationFilter 少于四个可用序列时跳过过滤。PriceFilter 固定使用最近1根1h K线收盘价；RateOfChangeFilter 与 VolatilityFilter 使用 1d K线（BackDays根）。详见[筛选指南](../guide/pair_filters.md)。

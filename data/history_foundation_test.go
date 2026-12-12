@@ -62,7 +62,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 			{TimeMS: 101, EndMS: 200, Values: map[string]any{"value": 2.0}},
 			{TimeMS: 250, EndMS: 350, Values: map[string]any{"value": 3.0}},
 		}}
-		f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
+		f, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 
 func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *testing.T) {
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}})
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
+	f, err := NewHistSeriesFeeder(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 		{TimeMS: 100, EndMS: 200, Values: values}, {TimeMS: 200, EndMS: 300, Values: values}, {TimeMS: 300, EndMS: 400, Values: values},
 	}}}
 	count := 0
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
+	f, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
 		count++
 		if !reflect.DeepEqual(row.Values, values) {
 			t.Fatalf("value types/null changed: %v", row.Values)
@@ -132,7 +132,7 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 	f.BatchRows = 2
 	f.SetEndMS(400)
 	f.SetSeek(100)
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	if err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestHistSeriesCancellationBeforeRead(t *testing.T) {
 	}
 	state.Stop()
 	repo := &pageTrackingRepo{}
-	f, createErr := NewHistSeriesFeederWithRuntimeDeps(&RuntimeDeps{
+	f, createErr := NewHistSeriesFeeder(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}, repo, orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}}), &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if createErr != nil {

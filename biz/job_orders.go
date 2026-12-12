@@ -33,7 +33,7 @@ func bindRuntimeOrderProcessor(deps *RuntimeDeps) *errs.Error {
 		if account == "" {
 			account = defaultAccount
 		}
-		mgr := GetOdMgrWithState(trading, account)
+		mgr := GetOdMgr(trading, account)
 		if mgr == nil {
 			return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime order manager is not available for account %s", account)
 		}

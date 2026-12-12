@@ -1219,14 +1219,14 @@ func (o *SimBroker) cleanUpAt(atMS int64) *errs.Error {
 	return o.CleanUp()
 }
 
-// CloseBacktestOrdersAtWithState closes typed-runtime positions at a
+// CloseBacktestOrdersAt closes typed-runtime positions at a
 // historical boundary without consulting the legacy order-manager registry.
-func CloseBacktestOrdersAtWithState(state *TradingState, account string, atMS int64) *errs.Error {
+func CloseBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
 	return closeBacktestOrdersAt(state, account, atMS)
 }
 
 func closeBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
-	mgr, ok := GetOdMgrWithState(state, account).(*SimBroker)
+	mgr, ok := GetOdMgr(state, account).(*SimBroker)
 	if !ok || mgr == nil {
 		return errs.NewMsg(core.ErrRunTime, "backtest order manager is not local")
 	}

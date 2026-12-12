@@ -369,12 +369,12 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 		if err != nil {
 			return nil, err
 		}
-		biz.InitFakeWalletsWithRuntimeDeps(rt.BizDeps())
+		biz.InitFakeWallets(rt.BizDeps())
 		biz.InitSharedOrderMgr(rt.BizDeps(), nil)
-		if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
+		if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 			return nil, err
 		}
-		manager, ok := biz.GetOdMgrWithState(rt.Trading, account).(*biz.SharedOrderMgr)
+		manager, ok := biz.GetOdMgr(rt.Trading, account).(*biz.SharedOrderMgr)
 		if !ok {
 			return nil, errors.New("mixed replay: shared TS order manager is required")
 		}
@@ -396,7 +396,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 				subscriptions = append(subscriptions, &copySub)
 			}
 		}
-		trader, traderErr := biz.NewTraderWithRuntimeDeps(rt.BizDeps())
+		trader, traderErr := biz.NewTrader(rt.BizDeps())
 		if traderErr != nil {
 			return nil, traderErr
 		}
@@ -505,7 +505,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 					}
 					series := row.Series
 					if !series.IsWarmUp && series.Source == consumer.base.Prices.Source && series.TimeFrame == consumer.base.Prices.TimeFrame {
-						if err := biz.GetOdMgrWithState(consumer.task.Trading, consumer.trader.RuntimeDependencies().DefaultAccount).UpdateByDataSeries(nil, &series); err != nil {
+						if err := biz.GetOdMgr(consumer.task.Trading, consumer.trader.RuntimeDependencies().DefaultAccount).UpdateByDataSeries(nil, &series); err != nil {
 							return err
 						}
 					}
@@ -516,7 +516,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 				if err := consumer.trader.FlushDerived(batch.AtMS, false); err != nil {
 					return err
 				}
-				biz.TryFireBatchesWithRuntimeDeps(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
+				biz.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
 			}
 			return nil
 		}
@@ -686,7 +686,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		return nil
 	}
 	if shared := task.SharedExecution(); shared != nil && shared.Service().Store().HasMemoryHistory() {
-		if manager, ok := biz.GetOdMgrWithState(task.Trading, account).(*biz.SharedOrderMgr); ok {
+		if manager, ok := biz.GetOdMgr(task.Trading, account).(*biz.SharedOrderMgr); ok {
 			if err := manager.VisitOrderViews(task.Context(), add); err != nil {
 				return err
 			}
@@ -703,7 +703,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		_ = add(order)
 	}
 	lock.Unlock()
-	if err := opt.DumpOrdersCSVWithRuntimeDeps(copies, filepath.Join(staging, "orders.csv"), task.BizDeps()); err != nil {
+	if err := opt.DumpOrdersCSV(copies, filepath.Join(staging, "orders.csv"), task.BizDeps()); err != nil {
 		return err
 	}
 	if err := ormo.DumpOrdersGobItems(filepath.Join(staging, "orders.gob"), copies); err != nil {

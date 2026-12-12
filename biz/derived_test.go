@@ -152,7 +152,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			order[2] != "derived:default" || order[3] != "derived:second" || len((*derivedHub)(trader.loadDerivedHub()).streams) != 1 {
 			t.Fatalf("delivery order and sharing: %v", order)
 		}
-		TryFireBatchesWithRuntimeDeps(deps, deps.Batch, 2*step+core.DelayBatchMS, false)
+		TryFireBatches(deps, deps.Batch, 2*step+core.DelayBatchMS, false)
 		if batchCalls != 2 {
 			t.Fatalf("derived batch calls = %d", batchCalls)
 		}

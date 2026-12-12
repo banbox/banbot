@@ -55,9 +55,9 @@ func (j *PairTFCache) getFinishes(rows []*orm.DataSeries, lastFinish bool) []*or
 	return rows
 }
 
-// NewSeriesWatcherWithRuntimeDeps binds websocket callbacks and mutable
+// NewSeriesWatcher binds websocket callbacks and mutable
 // market state to one runtime.
-func NewSeriesWatcherWithRuntimeDeps(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
+func NewSeriesWatcher(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series watcher requires explicit runtime dependencies")
 	}
@@ -633,7 +633,7 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 	timeFrame := utils2.SecsToTF(series.TFSecs)
 	w.addTfPairHits(timeFrame, sid, len(series.Rows))
 	// 检测并填充缺失的K线
-	olds, err := job.fillLacksWithRuntimeDeps(w.deps, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
+	olds, err := job.fillLacks(w.deps, job.exSymbol, series.TFSecs, series.Rows[0].TimeMS, nextBarMS)
 	if err != nil {
 		log.Error("fillLacks fail", zap.String("pair", pair), zap.Error(err))
 		return
@@ -649,7 +649,7 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 		jobMSecs := int64(job.TFSecs * 1000)
 		var aggRows []*orm.DataSeries
 		var lastDone bool
-		aggRows, lastDone, err = buildAggSeriesWithRuntimeDeps(w.deps, job.exSymbol, utils2.SecsToTF(job.TFSecs),
+		aggRows, lastDone, err = buildAggSeries(w.deps, job.exSymbol, utils2.SecsToTF(job.TFSecs),
 			curRows, jobMSecs, 0, olds, tfMSecs, false)
 		if err != nil {
 			log.Error("build series fail", zap.String("pair", pair), zap.Error(err))

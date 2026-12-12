@@ -667,10 +667,10 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)
 	rank := &VolumePairFilter{BaseFilter: BaseFilter{Name: "t", AllowEmpty: true}, TopBy: config.TopByAmount, BackPeriod: "3d", MinValue: 6_000}
-	got, err := rank.FilterWithRuntimeDeps(scoped, []string{"0700", "0005"}, 30*refDay)
+	got, err := rank.FilterRuntime(scoped, []string{"0700", "0005"}, 30*refDay)
 	wantPairs(t, "HK shares above 6000 USD", got, err, "0700")
 	rank.MinValue = 4_000
-	got, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay)
+	got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay)
 	wantPairs(t, "HK shares above 4000 USD, ranked", got, err, "0700", "0005")
 	// the lookback is 3 trading days = 3 daily bars
 	if last := bars.calls[len(bars.calls)-1]; last != "1dx3" {
@@ -678,17 +678,17 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}
 	// without a rate the ranking fails loudly
 	delete(rates, "HKD/USD")
-	if _, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
+	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
 		t.Fatalf("missing rate = %v, want fx_unavailable", err)
 	}
 	// a volume ranking counts units: no conversion, no rate needed
 	rank.TopBy, rank.MinValue = config.TopByVolume, 0
-	if got, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
+	if got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
 		t.Fatalf("volume ranking = %v, %v", got, err)
 	}
 	// the legacy ranking (no top_by) keeps comparing amounts as they are when the rate is unknown
 	rank.TopBy = ""
-	if _, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
+	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
 		t.Fatalf("legacy ranking without a rate = %v", err)
 	}
 }

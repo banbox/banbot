@@ -82,7 +82,7 @@ func tradedLastSession(pairs []string, bars map[string]lastBar) []string {
 	return res
 }
 
-func (f *TradedFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *TradedFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}

@@ -118,7 +118,7 @@ func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, clie
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
-	if manager, ok := biz.GetOdMgrWithState(rt.Trading, account).(*biz.HubOrderMgr); ok {
+	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*biz.HubOrderMgr); ok {
 		if err := manager.LastError(); err != nil {
 			return err
 		}
@@ -179,7 +179,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	} else if err := rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions); err != nil {
 		return err
 	}
-	trader, traderErr := live.NewCryptoTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := live.NewCryptoTrader(rt.BizDeps())
 	if traderErr != nil {
 		return traderErr
 	}

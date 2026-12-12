@@ -302,7 +302,7 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	}
 
 	// Verify zero-lookahead visibility via HistSeriesFeeder: [00:00, 00:05) row is scheduled at EndMS = 00:05.
-	feeder, fErr := NewHistSeriesFeederWithRuntimeDeps(rtDeps, repo, orm.NewOpenInterestSeriesInfo("5m"), sub5m, nil, baseMS)
+	feeder, fErr := NewHistSeriesFeeder(rtDeps, repo, orm.NewOpenInterestSeriesInfo("5m"), sub5m, nil, baseMS)
 	if fErr != nil {
 		t.Fatal(fErr)
 	}

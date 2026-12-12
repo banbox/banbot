@@ -19,20 +19,20 @@ func TestFireOdChangeWithStateIsolatesCallbacks(t *testing.T) {
 	second.AddOdSub("runtime", func(string, *ormo.InOutOrder, int) { secondCalls++ })
 	order := &ormo.InOutOrder{Enter: &ormo.ExOrder{}}
 
-	FireOdChangeWithState(first, "runtime", order, OdChgEnter)
+	first.FireOdChange("runtime", order, OdChgEnter)
 	if firstCalls != 1 || firstWildcardCalls != 1 || secondCalls != 0 || legacyCalls != 0 {
 		t.Fatalf("first runtime dispatch leaked: first=%d wildcard=%d second=%d legacy=%d",
 			firstCalls, firstWildcardCalls, secondCalls, legacyCalls)
 	}
 
-	FireOdChangeWithState(second, "runtime", order, OdChgEnter)
+	second.FireOdChange("runtime", order, OdChgEnter)
 	if firstCalls != 1 || firstWildcardCalls != 1 || secondCalls != 1 || legacyCalls != 0 {
 		t.Fatalf("second runtime dispatch leaked: first=%d wildcard=%d second=%d legacy=%d",
 			firstCalls, firstWildcardCalls, secondCalls, legacyCalls)
 	}
 
 	// A nil state has no subscribers and dispatches nothing.
-	FireOdChangeWithState(nil, "runtime", order, OdChgEnter)
+	(*State)(nil).FireOdChange("runtime", order, OdChgEnter)
 	if firstCalls != 1 || firstWildcardCalls != 1 || secondCalls != 1 || legacyCalls != 0 {
 		t.Fatalf("nil state dispatched callbacks: first=%d wildcard=%d second=%d", firstCalls, firstWildcardCalls, secondCalls)
 	}
@@ -48,8 +48,8 @@ func TestFireOdChangeKeepsRegisteredCallbackRanges(t *testing.T) {
 	})
 	state.AddOdSub("*", func(string, *ormo.InOutOrder, int) { seen = append(seen, "wildcard") })
 	order := &ormo.InOutOrder{}
-	FireOdChangeWithState(state, "account", order, OdChgEnter)
-	FireOdChangeWithState(state, "account", order, OdChgEnter)
+	state.FireOdChange("account", order, OdChgEnter)
+	state.FireOdChange("account", order, OdChgEnter)
 	want := []string{"account", "wildcard", "account", "next", "wildcard"}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("callbacks = %v, want %v", seen, want)
@@ -84,7 +84,7 @@ func TestFireOdChangeWithStateKeepsClockDuringConcurrentCallbacks(t *testing.T) 
 		<-allowSecondReturn
 	})
 	go func() {
-		FireOdChangeWithState(state, "first", first, OdChgEnter)
+		state.FireOdChange("first", first, OdChgEnter)
 		close(firstDone)
 	}()
 	<-firstEntered
@@ -92,7 +92,7 @@ func TestFireOdChangeWithStateKeepsClockDuringConcurrentCallbacks(t *testing.T) 
 		t.Fatalf("first callback changed main clock: got %d want %d", got, 1_000)
 	}
 	go func() {
-		FireOdChangeWithState(state, "second", second, OdChgEnter)
+		state.FireOdChange("second", second, OdChgEnter)
 		close(secondDone)
 	}()
 	<-secondEntered
@@ -116,7 +116,7 @@ func TestFireOdChangeWithStateKeepsClockDuringNestedCallback(t *testing.T) {
 		if got := state.Clock.TimeMS(); got != 1_000 {
 			t.Fatalf("outer callback changed main clock: got %d want %d", got, 1_000)
 		}
-		FireOdChangeWithState(state, "inner", inner, OdChgEnter)
+		state.FireOdChange("inner", inner, OdChgEnter)
 		if got := state.Clock.TimeMS(); got != 1_000 {
 			t.Fatalf("nested callback changed main clock: got %d want %d", got, 1_000)
 		}
@@ -127,7 +127,7 @@ func TestFireOdChangeWithStateKeepsClockDuringNestedCallback(t *testing.T) {
 		}
 	})
 
-	FireOdChangeWithState(state, "outer", outer, OdChgEnter)
+	state.FireOdChange("outer", outer, OdChgEnter)
 }
 
 func TestFireOdChangeWithStateKeepsClockAfterCallbackPanic(t *testing.T) {
@@ -141,7 +141,7 @@ func TestFireOdChangeWithStateKeepsClockAfterCallbackPanic(t *testing.T) {
 				t.Fatalf("panic = %v, want callback failure", got)
 			}
 		}()
-		FireOdChangeWithState(state, "runtime", order, OdChgEnter)
+		state.FireOdChange("runtime", order, OdChgEnter)
 	}()
 	if got := state.Clock.TimeMS(); got != 1_000 {
 		t.Fatalf("panic callback changed main clock: got %d want %d", got, 1_000)

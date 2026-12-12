@@ -232,7 +232,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		t.Fatal(bErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	return &ledgerRig{deps: deps, mgr: deps.Trading.OrderManager("default").(*SimBroker), wallets: wallets}
 }

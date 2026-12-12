@@ -15,7 +15,7 @@ func TestRemoteCommandRuntimeIsolation(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(123000)
 	makeService := func(state *core.State) *RemoteCommandService {
-		return NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+		return NewRemoteCommandService(&RuntimeDeps{
 			Env: &rtenv.Env{Core: state, Clock: clock},
 
 			Accounts: map[string]*config.AccountConfig{"owned": {}},

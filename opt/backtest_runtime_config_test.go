@@ -92,7 +92,7 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 		Env: &rtenv.Env{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	})
 	deps.Clock = nil
-	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
+	_, err := NewBackTestLite(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "clock") {
 		t.Fatalf("missing runtime clock error = %v", err)
 	}
@@ -103,7 +103,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
 	})
 	deps.Orders = nil
-	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
+	_, err := NewBackTestLite(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("missing runtime order state error = %v", err)
 	}

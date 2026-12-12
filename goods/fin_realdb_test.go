@@ -130,61 +130,61 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
 		Refs: refs}
 
-	got, err := member.FilterWithRuntimeDeps(deps, all, at(29))
+	got, err := member.FilterRuntime(deps, all, at(29))
 	wantPairs(t, "index members before the risk warning", got, err, "A.SH", "C.SH", "D.SH")
-	got, err = member.FilterWithRuntimeDeps(deps, all, at(50)-1)
+	got, err = member.FilterRuntime(deps, all, at(50)-1)
 	wantPairs(t, "index members before the change", got, err, "C.SH", "D.SH")
-	got, err = member.FilterWithRuntimeDeps(deps, all, at(50))
+	got, err = member.FilterRuntime(deps, all, at(50))
 	wantPairs(t, "index members at the change", got, err, "B.SH", "D.SH")
-	got, err = member.FilterWithRuntimeDeps(deps, all, at(60))
+	got, err = member.FilterRuntime(deps, all, at(60))
 	wantPairs(t, "risk warning lifted", got, err, "A.SH", "B.SH", "D.SH")
 	if len(refs.members) != 1 {
 		t.Fatalf("membership loads cached = %d, want one index for the four refreshes", len(refs.members))
 	}
 
-	got, err = bigCap.FilterWithRuntimeDeps(deps, all, at(45)-1)
+	got, err = bigCap.FilterRuntime(deps, all, at(45)-1)
 	wantPairs(t, "market cap before A's publication", got, err, "B.SH", "C.SH")
 	first := refs.fins[finKey(orm.FinValuation, "")]
 	if first == nil || first.toMS != at(45)-1+finLoadAheadMS {
 		t.Fatalf("valuation window = %+v", first)
 	}
-	got, err = bigCap.FilterWithRuntimeDeps(deps, all, at(45))
+	got, err = bigCap.FilterRuntime(deps, all, at(45))
 	wantPairs(t, "market cap at A's publication", got, err, "A.SH", "B.SH", "C.SH")
 	// with max_age 10d C's snapshot of day 20 is stale at day 45
-	got, err = freshCap.FilterWithRuntimeDeps(deps, all, at(45))
+	got, err = freshCap.FilterRuntime(deps, all, at(45))
 	wantPairs(t, "fresh market cap", got, err, "A.SH", "B.SH")
 	if refs.fins[finKey(orm.FinValuation, "")] != first {
 		t.Fatal("refreshes inside the loaded window must not read the store again")
 	}
 	// another field of the same view is one reload that carries both fields
-	got, err = pe.FilterWithRuntimeDeps(deps, all, at(51))
+	got, err = pe.FilterRuntime(deps, all, at(51))
 	wantPairs(t, "P/E range, unknown kept", got, err, "A.SH", "C.SH", "D.SH")
-	got, err = pe.FilterWithRuntimeDeps(deps, all, at(52))
+	got, err = pe.FilterRuntime(deps, all, at(52))
 	wantPairs(t, "P/E range after B's snapshot", got, err, "A.SH", "C.SH", "D.SH")
 	second := refs.fins[finKey(orm.FinValuation, "")]
 	if second == first || len(second.fields) != 2 || len(second.sids) != 4 {
 		t.Fatalf("reload for a new field = %+v", second)
 	}
-	got, err = bigCap.FilterWithRuntimeDeps(deps, all, at(52))
+	got, err = bigCap.FilterRuntime(deps, all, at(52))
 	wantPairs(t, "market cap from the joint load", got, err, "A.SH", "B.SH", "C.SH")
 	if refs.fins[finKey(orm.FinValuation, "")] != second {
 		t.Fatal("a field already loaded must not read the store again")
 	}
 
-	got, err = growth.FilterWithRuntimeDeps(deps, all, at(29))
+	got, err = growth.FilterRuntime(deps, all, at(29))
 	wantPairs(t, "growth before any current report", got, err)
-	got, err = growth.FilterWithRuntimeDeps(deps, all, at(30))
+	got, err = growth.FilterRuntime(deps, all, at(30))
 	wantPairs(t, "growth after A's report", got, err, "A.SH")
-	got, err = growth.FilterWithRuntimeDeps(deps, all, at(48))
+	got, err = growth.FilterRuntime(deps, all, at(48))
 	wantPairs(t, "growth after B's report", got, err, "B.SH")
 
 	// without a runtime cache every refresh reads the store itself and answers the same
 	bare := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
 	}
-	got, err = bigCap.FilterWithRuntimeDeps(bare, all, at(45)-1)
+	got, err = bigCap.FilterRuntime(bare, all, at(45)-1)
 	wantPairs(t, "market cap without a cache", got, err, "B.SH", "C.SH")
-	got, err = member.FilterWithRuntimeDeps(bare, all, at(50))
+	got, err = member.FilterRuntime(bare, all, at(50))
 	wantPairs(t, "members without a cache", got, err, "B.SH", "D.SH")
 
 	// ---- live: rows that arrive later are picked up once the recheck interval has passed ----
@@ -193,20 +193,20 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 		Env:  &rtenv.Env{Core: &core.State{}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
 		Refs: liveRefs}
 	t1 := at(70)
-	got, err = bigCap.FilterWithRuntimeDeps(live, all, t1)
+	got, err = bigCap.FilterRuntime(live, all, t1)
 	wantPairs(t, "live market cap", got, err, "A.SH", "B.SH") // C's snapshot of day 20 is past the default age
-	got, err = member.FilterWithRuntimeDeps(live, all, t1)
+	got, err = member.FilterRuntime(live, all, t1)
 	wantPairs(t, "live members", got, err, "A.SH", "B.SH", "D.SH")
 
 	save(orm.FinValuation, sidD, val(70, map[string]float64{"market_cap": 7e9, "pe_ttm": 11}))
 	if err := q.SaveMemberships(ctx, []*orm.Membership{{Group: risk, Sid: sidB, StartMS: at(69)}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = bigCap.FilterWithRuntimeDeps(live, all, t1+refRecheckMS)
+	got, err = bigCap.FilterRuntime(live, all, t1+refRecheckMS)
 	wantPairs(t, "live market cap after new rows", got, err, "A.SH", "B.SH", "D.SH")
-	got, err = member.FilterWithRuntimeDeps(live, all, t1+refRecheckMS)
+	got, err = member.FilterRuntime(live, all, t1+refRecheckMS)
 	wantPairs(t, "live members after new rows", got, err, "A.SH", "D.SH")
 	// the back-test cache keeps the snapshot of its run
-	got, err = bigCap.FilterWithRuntimeDeps(deps, all, at(70))
+	got, err = bigCap.FilterRuntime(deps, all, at(70))
 	wantPairs(t, "back-test snapshot", got, err, "A.SH", "B.SH")
 }

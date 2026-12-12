@@ -215,10 +215,10 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	trading.SetOrderManager("default", mgr)
 
 	tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1.0}}
-	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []*orm.Instrument{btc}, tfScores, orders); err != nil {
+	if _, _, err := strategies.LoadJobs([]*orm.Instrument{btc}, tfScores, orders); err != nil {
 		t.Fatal(err)
 	}
-	trader, err := NewTraderWithRuntimeDeps(deps)
+	trader, err := NewTrader(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,7 +69,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 	}
 	if len(manualProjection) == 0 || !manualProjection[0] {
 		biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
-		f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
+		f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	}
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
 	f.job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
@@ -207,7 +207,7 @@ func TestSharedTrailingRestoresActualAnchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
+	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	f.observe(t, 109, 4)
 	if f.steps(t) != 10 {
 		t.Fatal("restart changed the saved120 anchor")

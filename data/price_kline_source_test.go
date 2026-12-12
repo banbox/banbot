@@ -222,7 +222,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	}
 
 	// Verify HistSeriesFeeder schedules first 5m bar at EndMS = baseMS + 5m (zero lookahead).
-	feeder, fErr := NewHistSeriesFeederWithRuntimeDeps(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
+	feeder, fErr := NewHistSeriesFeeder(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
 	if fErr != nil {
 		t.Fatal(fErr)
 	}

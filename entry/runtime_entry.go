@@ -57,7 +57,7 @@ type explicitEntrySession struct {
 	live *exg.Markets
 	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
 	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
-	// verifyAccounts replaces the embedded-robot account check; nil = live.VerifyLiveAccountsWithRuntimeDeps.
+	// verifyAccounts replaces the embedded-robot account check; nil = live.VerifyLiveAccounts.
 	verifyAccounts func(*biz.RuntimeDeps) error
 	profileStarted bool
 	profileStop    func()
@@ -579,7 +579,7 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 		return "", logErr
 	}
 	rt.Core.SetLogger(logger)
-	b, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), false, outDir)
+	b, err := opt.NewBackTest(rt.BizDeps(), false, outDir)
 	if err != nil {
 		return "", err
 	}
@@ -699,7 +699,7 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 	}
 
 	cfg := snapshot.View()
-	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
 
 		ShowLog: true,
@@ -754,7 +754,7 @@ func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt 
 		return nil, nil, err
 	}
 	rt.Core.SetLogger(logger)
-	bt, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), isOpt, outDir)
+	bt, err := opt.NewBackTest(rt.BizDeps(), isOpt, outDir)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -802,7 +802,7 @@ func runExplicitReport(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	return opt.BuildBtResultWithRuntimeDeps(args, rt.BizDeps())
+	return opt.BuildBtResult(args, rt.BizDeps())
 }
 
 func runExplicitFactors(configs, raw []string) error {
@@ -821,5 +821,5 @@ func runExplicitFactors(configs, raw []string) error {
 		return err
 	}
 	defer func() { rt.Close(); rt.Join() }()
-	return opt.BtFactorsWithRuntimeDeps(raw, rt.BizDeps())
+	return opt.BtFactors(raw, rt.BizDeps())
 }

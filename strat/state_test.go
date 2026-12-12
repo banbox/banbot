@@ -364,7 +364,7 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 		firstIns.ID: {first.accJobs[config.DefAcc][Key(firstIns, "1m")][firstStgy.Name]: true},
 	}
 
-	ExitStratJobsWithState(first)
+	first.ExitJobs()
 	if firstUnwatch != 1 || secondUnwatch != 0 || legacyUnwatch != 0 {
 		t.Fatalf("first cleanup callbacks = first %d, second %d, third %d", firstUnwatch, secondUnwatch, legacyUnwatch)
 	}
@@ -375,7 +375,7 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 		t.Fatalf("first cleanup invoked %d strategy exit callbacks, want 1", exits)
 	}
 
-	ExitStratJobsWithState(second)
+	second.ExitJobs()
 	if secondUnwatch != 1 || legacyUnwatch != 0 || exits != 2 {
 		t.Fatalf("second cleanup callbacks = second %d, third %d, exits %d", secondUnwatch, legacyUnwatch, exits)
 	}

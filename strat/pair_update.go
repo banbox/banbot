@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -17,7 +16,6 @@ type PairUpdateReq struct {
 	Strat         *TradeStrat
 	StrategyState *State
 	Core          *core.State
-	Exchange      banexg.BanExchange
 	// Add and Remove name pairs: a symbol (read in every market of the policy), or `label@symbol` to name one
 	// market. A symbol listed by two markets of the policy adds or removes both instruments.
 	Add           []string
@@ -42,7 +40,6 @@ type PairUpdateHooks struct {
 	Core          *core.State
 	StrategyState *State
 	SymbolState   *orm.Catalog
-	Exchange      banexg.BanExchange
 }
 
 // pairRemoval keeps a disabled job routable while its outstanding orders are
@@ -68,19 +65,19 @@ func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Er
 
 // calcPairTfScoresForRuntime scores instruments added to a running runtime. Every instrument must have a venue,
 // whatever the timeframes are: one no market serves cannot be rotated in.
-func calcPairTfScoresForRuntime(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
-	if err := requirePairVenues(strategyState, symbols, exchange, pairs); err != nil {
+func calcPairTfScoresForRuntime(strategyState *State, symbols *orm.Catalog, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+	if err := requirePairVenues(strategyState, symbols, pairs); err != nil {
 		return nil, err
 	}
-	return CalcPairTfScoresWithState(strategyState, symbols, exchange, pairs)
+	return strategyState.CalcPairTfScores(pairs)
 }
 
-func requirePairVenues(strategyState *State, symbols *orm.Catalog, exchange banexg.BanExchange, pairs []*orm.Instrument) *errs.Error {
+func requirePairVenues(strategyState *State, symbols *orm.Catalog, pairs []*orm.Instrument) *errs.Error {
 	if symbols == nil && strategyState != nil {
 		symbols = strategyState.Symbols
 	}
 	for _, pair := range pairs {
-		if _, err := pairScoreVenue(strategyState, symbols, exchange, pair); err != nil {
+		if _, err := pairScoreVenue(strategyState, symbols, pair); err != nil {
 			return err
 		}
 	}
@@ -136,10 +133,6 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit strategy state requires PairUpdateHooks.SymbolState or a bound catalog")
 	}
 	strategyState.ensureMaps()
-	exchange := req.Exchange
-	if exchange == nil {
-		exchange = hooks.Exchange
-	}
 	var stgPairTfs map[string]map[int32]string
 	var tfSecs map[string]int
 	if admissionState != nil {
@@ -192,7 +185,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		}
 		pol := *req.Strat.Policy
 		pol.Pairs = nil
-		allowedPairs, err := getPolicyPairsWithStrategyState(strategyState, admissionState, hooks.SymbolState, exchange, &pol, candidates)
+		allowedPairs, err := getPolicyPairs(strategyState, admissionState, hooks.SymbolState, &pol, candidates)
 		if err != nil {
 			return nil, err
 		}
@@ -257,12 +250,12 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 			cfg := &config.Config{
 				RunTimeframes: req.Strat.Policy.RunTimeframes,
 			}
-			if err = requirePairVenues(strategyState, hooks.SymbolState, exchange, pairs); err != nil {
+			if err = requirePairVenues(strategyState, hooks.SymbolState, pairs); err != nil {
 				return nil, err
 			}
-			scores, err = calcPairTfScoresWithConfig(strategyState, cfg, hooks.SymbolState, exchange, runtimeTimeMSFor(strategyState), pairs)
+			scores, err = calcPairTfScoresWithConfig(strategyState, cfg, hooks.SymbolState, runtimeTimeMSFor(strategyState), pairs)
 		} else {
-			scores, err = calcPairTfScoresForRuntime(strategyState, hooks.SymbolState, exchange, pairs)
+			scores, err = calcPairTfScoresForRuntime(strategyState, hooks.SymbolState, pairs)
 		}
 		if err != nil {
 			return nil, err
@@ -312,7 +305,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		if !exists {
 			env = newBarEnvForState(strategyState, admissionState, exs, tf)
 		}
-		publish, cancel, err := prepareStratJobsWithExchange(strategyState, admissionState, exchange, req.Strat, tf, exs, env, dirt, logWarm, accLimits, hooks.SymbolState)
+		publish, cancel, err := strategyState.prepareJobs(admissionState, hooks.SymbolState, req.Strat, tf, exs, env, dirt, logWarm, accLimits)
 		if err != nil {
 			unlockJobsWriteForState(strategyState)
 			locked = false
@@ -347,7 +340,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 				jobsMap := strategyState.accJobs[acc]
 				if stgMap, ok := jobsMap[envKey]; ok {
 					if job := stgMap[req.Strat.Name]; job != nil {
-						if err := regWsJobLockedWithState(strategyState, job); err != nil {
+						if err := regWsJobLocked(strategyState, job); err != nil {
 							return nil, err
 						}
 					}
@@ -377,7 +370,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 						// this method returns.
 						job.SetPairRemovalPending(true)
 						shutdownJobs = append(shutdownJobs, job)
-						for msgType, pairs := range unRegWsJobLockedWithState(strategyState, job) {
+						for msgType, pairs := range unRegWsJobLocked(strategyState, job) {
 							pendingUnwatches[msgType] = append(pendingUnwatches[msgType], pairs...)
 						}
 						removals = append(removals, pairRemoval{
@@ -463,7 +456,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 			res.Removed = append(res.Removed, strategyState.pairName(removal.pair))
 		}
 	}
-	allWarms := collectAllWarmsLockedWithState(strategyState)
+	allWarms := collectAllWarmsLocked(strategyState)
 	if locked {
 		unlockJobsWriteForState(strategyState)
 		locked = false
@@ -474,7 +467,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 	return res, nil
 }
 
-func collectAllWarmsLockedWithState(strategyState *State) Warms {
+func collectAllWarmsLocked(strategyState *State) Warms {
 	all := make(Warms)
 	if strategyState == nil {
 		return all

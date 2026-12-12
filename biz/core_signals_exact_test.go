@@ -88,21 +88,21 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 		t.Fatal(err)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	if configure != nil {
-		manager, ok := GetOdMgrWithState(deps.Trading, "default").(*SimBroker)
+		manager, ok := GetOdMgr(deps.Trading, "default").(*SimBroker)
 		if !ok {
 			t.Fatal("fixture requires a local order manager")
 		}
 		configure(manager)
 	}
 	scores := map[int32]map[string]float64{exs.ID: {blTF: 1}}
-	if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, scores, deps.Orders); err != nil {
+	if _, _, err := deps.Strategies.LoadJobs([]*orm.Instrument{exs}, scores, deps.Orders); err != nil {
 		t.Fatal(err)
 	}
-	InitOdSubsWithRuntimeDeps(deps)
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	InitOdSubs(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}
@@ -142,7 +142,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 			fmt.Fprintf(&equity, "%d equity=%s open=%d\n", endMS, blNum(wallets.EquityWithOrders(open)), len(open))
 		}
 	}
-	if err := CleanUpOdMgrWithState(deps.Trading); err != nil {
+	if err := CleanUpOdMgr(deps.Trading); err != nil {
 		t.Fatal(err)
 	}
 	open := openOrders()

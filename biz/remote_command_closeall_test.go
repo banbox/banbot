@@ -38,7 +38,7 @@ func TestRemoteCloseAllPartialFailureReplaysOriginalOutcome(t *testing.T) {
 	trading := NewTradingState()
 	manager := &closeAllRecorder{failID: 2}
 	trading.SetOrderManager("acc", manager)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	svc := NewRemoteCommandService(&RuntimeDeps{
 		Env:    &rtenv.Env{},
 		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	now := time.Unix(1, 0)
@@ -77,7 +77,7 @@ func TestRemoteCloseSingleRetriesOnlyBeforeDispatch(t *testing.T) {
 	trading := NewTradingState()
 	manager := &closeAllRecorder{failID: 1}
 	trading.SetOrderManager("acc", manager)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	svc := NewRemoteCommandService(&RuntimeDeps{
 		Env:    &rtenv.Env{},
 		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	now := time.Unix(1, 0)
@@ -114,7 +114,7 @@ func TestRemoteCloseAllSkipsTerminalProjections(t *testing.T) {
 	trading := NewTradingState()
 	recorder := &closeAllRecorder{}
 	trading.SetOrderManager("acc", recorder)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	svc := NewRemoteCommandService(&RuntimeDeps{
 		Env:    &rtenv.Env{},
 		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	res, err := svc.CloseOrders(RemoteCommand{Source: RemoteSourceWeb, Actor: "u", Account: "acc", All: true, Confirmed: true})

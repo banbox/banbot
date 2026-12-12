@@ -40,13 +40,13 @@
 
 | 文件 | 作用 |
 |------|------|
-| `biz.go` | `GetPairFiltersWithConfig`、`RefreshPairListWithRuntimeDeps`（刷新入口：`RefreshSelection` 的并集写入 `core.State`）、`FilterPairsWithRuntimeDeps`、静态池辅助函数 |
+| `biz.go` | `GetPairFiltersWithConfig`、`RefreshPairList`（刷新入口：`RefreshSelection` 的并集写入 `core.State`）、`FilterPairs`、静态池辅助函数 |
 | `select.go` | `RefreshSelection`：按（策略, 市场）选品，结果 `Selection`/`SelectionEntry`；`selectExplicit`（显式品种的登记与最小下单额检查）、pairmgr 截断 |
 | `universe.go` | `Universe`：`config.UniverseConfig`（或 `pairlists`）编译后的 producer + 排名 + 过滤器；`lookback`/`priceTimeframe`/`fxRate`/`toBaseCurrency` 等按市场的辅助 |
 | `producers.go` | `Producer`/`IProducer`/`Production`、`RegisterProducer` 注册表、内置 producer（symbols、index、future、listed）、合约链元数据 `ContractSet` 与 `DiffContracts` |
-| `markets.go` | 按市场选品的辅助：`forMarket`（把依赖限定到一个市场，`Exchange` = 其行情场所）、`marketList`、`splitByMarket`（按品种所属市场分组，供 `FilterPairsWithRuntimeDeps`/`GetSymbolVolsWithRuntimeDeps` 在未限定作用域时逐市场执行）、`eachMarket` |
+| `markets.go` | 按市场选品的辅助：`forMarket`（把依赖限定到一个市场，`Exchange` = 其行情场所）、`marketList`、`splitByMarket`（按品种所属市场分组，供 `FilterPairs`/`GetSymbolVols` 在未限定作用域时逐市场执行）、`eachMarket` |
 | `types.go` | `IFilter` 及可选接口、`RuntimeDeps`、各过滤器配置结构体、注册表（`RegisterFilter` / `CreateFilter`）、`init()` 注册内置过滤器 |
-| `filters.go` | 所有过滤器的实现、`GetSymbolVolsWithRuntimeDeps`/`symbolVols`/`loadBars`（历史量计算）、`filterByMinCostWithRuntime`（最小下单额过滤）、`CorrelationFilter` 聚类排序 |
+| `filters.go` | 所有过滤器的实现、`GetSymbolVols`/`symbolVols`/`loadBars`（历史量计算）、`filterByMinCostWithRuntime`（最小下单额过滤）、`CorrelationFilter` 聚类排序 |
 | `fin_refdata.go` | `RefData`：一个 Runtime 的参考数据缓存（成分/标记关系索引、基本面时间线）及其装载；`RuntimeDeps` 的时点辅助（`evalTime`、`pairSids`、`withQueries`） |
 | `fin_filter.go` | `FundamentalFilter`：按基本面字段做区间过滤与排名（时点语义） |
 | `producers_option.go` | `option_chain` producer：标的的时点期权链（到期区间、行权价、moneyness 窗口、call/put；标的价取刷新时点前最后一根已收盘 K 线），见 `04_strategy_runtime.md` §6c |
@@ -91,8 +91,8 @@
 - **`IFilter`**（types.go）：`GetName()`、`IsDisable()`、`Filter(pairs, timeMS)`。
 - **`Producer`**（producers.go）：`GetName()`、`Produce(deps, timeMS) (*Production, *errs.Error)`。`deps` 已限定到一个市场（`deps.Market`，`deps.Exchange` = 该市场的行情场所），`timeMS` 是刷新时刻；producer 必须按 `timeMS` 作答（回测是模拟时钟，指数成分、合约链读取当时的事实而非当前的）。`Production{Symbols, Contracts}`：候选品种（所限定市场行情场所的规范代码）及期货合约链元数据。
 - **`IProducer`**：`IFilter` + `Producer`，可作 `pairlists` 首项（`VolumePairFilter`、`MembershipFilter`）。
-- **可选接口**：`RuntimeFilter`（`FilterWithRuntimeDeps`，带 `*RuntimeDeps`），实现者带依赖过滤，否则调用 `IFilter.Filter`。`ConfigValidator`（`Validate()`）：`CreateFilter` 解码后调用，配置错误在构造过滤器时即报 `ErrBadConfig`。需要品种、历史数据或交易所元数据的内置过滤器（Age、Volume、Price、RateOfChange、Correlation、Volatility、Membership、Fundamental、Traded）的无依赖 `Filter` 直接返回 `requires runtime dependencies` 错误。
-- **`RuntimeDeps`**（types.go）：内嵌共享的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`、`Markets`；配置对象用 `ConfigView()`，数据目录用 `DataDir()`），加 `Market`、`Exchange`、`ShowLog`、`AllowRetiredPairs`、`Refs`、`FX`、`LoadBars`、`SkippedPairs`。`FX`（`orm.FXRateFunc`）把品种计价币换成账户基准币，为 nil 时用 `Storage` 中的 `fx_rate` 序列；`LoadBars`（`BarLoader`）替换榜单读取存量 K 线的实现（研究与测试），为 nil 时读库（允许时先下载）。`Refs`（`*RefData`）是时点过滤器跨刷新复用的参考数据缓存，为 nil 时每次刷新各自从 `Storage` 读取（结果相同，只是不复用）。`Env.Markets` 是 Runtime 的市场集合，选品逐市场进行并按标签顺序拼接；`Market`/`Exchange` 是“一个市场”的作用域（其行情场所），由本包在遍历市场时设置，调用方只在直接针对单个场所工作时设置 `Exchange`。goods 只用这些字段，不读包级状态；`RefreshPairListWithRuntimeDeps` / `FilterPairsWithRuntimeDeps` 在 `deps` 或其 `Symbols`/`Config`/`Core` 为空时返回错误，未限定作用域且没有市场时返回 `runtime markets are required for pair selection`。
+- **可选接口**：`RuntimeFilter`（`FilterRuntime`，带 `*RuntimeDeps`），实现者带依赖过滤，否则调用 `IFilter.Filter`。`ConfigValidator`（`Validate()`）：`CreateFilter` 解码后调用，配置错误在构造过滤器时即报 `ErrBadConfig`。需要品种、历史数据或交易所元数据的内置过滤器（Age、Volume、Price、RateOfChange、Correlation、Volatility、Membership、Fundamental、Traded）的无依赖 `Filter` 直接返回 `requires runtime dependencies` 错误。
+- **`RuntimeDeps`**（types.go）：内嵌共享的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`、`Markets`；配置对象用 `ConfigView()`，数据目录用 `DataDir()`），加 `Market`、`Exchange`、`ShowLog`、`AllowRetiredPairs`、`Refs`、`FX`、`LoadBars`、`SkippedPairs`。`FX`（`orm.FXRateFunc`）把品种计价币换成账户基准币，为 nil 时用 `Storage` 中的 `fx_rate` 序列；`LoadBars`（`BarLoader`）替换榜单读取存量 K 线的实现（研究与测试），为 nil 时读库（允许时先下载）。`Refs`（`*RefData`）是时点过滤器跨刷新复用的参考数据缓存，为 nil 时每次刷新各自从 `Storage` 读取（结果相同，只是不复用）。`Env.Markets` 是 Runtime 的市场集合，选品逐市场进行并按标签顺序拼接；`Market`/`Exchange` 是“一个市场”的作用域（其行情场所），由本包在遍历市场时设置，调用方只在直接针对单个场所工作时设置 `Exchange`。goods 只用这些字段，不读包级状态；`RefreshPairList` / `FilterPairs` 在 `deps` 或其 `Symbols`/`Config`/`Core` 为空时返回错误，未限定作用域且没有市场时返回 `runtime markets are required for pair selection`。
 - **`BaseFilter`**：`Name`、`Disable`、`AllowEmpty`。`AllowEmpty` 由 `GetPairFiltersWithConfig` 按 `PairMgr.Cron == ""` 计算后经 `CreateFilter` 传入（goods/biz.go:46-60）。
 - **注册表**：`RegisterFilter(name, factory)` / `GetFilterFactory` / `CreateFilter`（types.go:181-220）。`RegisterFilter` 重名直接覆盖，无告警。
 - **内置过滤器**（types.go `init()` 注册，实现见 filters.go）：
@@ -239,7 +239,7 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 
 ### 7. 品种刷新入口
 
-`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairListWithRuntimeDeps(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `biz.RefreshPairsWithRuntimeDeps`（回测启动与 `pairmgr.cron` 轮换经它进入）、`biz/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.RuntimeDeps`。
+`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `biz.RefreshPairs`（回测启动与 `pairmgr.cron` 轮换经它进入）、`biz/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.RuntimeDeps`。
 
 ### 8. 品种刷新顺序
 
@@ -274,17 +274,17 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 按时点排名的边界：`bt_strict` + `bt_no_kline_download` 且无 `historical_coverage` 时榜单直接读库，`pairmgr.cron` 每次刷新按刷新时刻重排。候选来自当前交易所市场表或 `market_snapshot`，不在其中的已下架品种不会入选。
 
-`RefreshPairListWithRuntimeDeps` 最后 `deps.Core.SetPairs(sids, additional)`，并对已被禁用的 banned 标的清除 ban 时间；任何一步失败都不改变 `core.State`。
+`RefreshPairList` 最后 `deps.Core.SetPairs(sids, additional)`，并对已被禁用的 banned 标的清除 ban 时间；任何一步失败都不改变 `core.State`。
 
 ### 9. 历史量与 OHLCV 过滤的公共管线
 
-- `GetSymbolVolsWithRuntimeDeps` / `RuntimeDeps.symbolVols`（filters.go）→ `RuntimeDeps.loadBars`：`RuntimeDeps.LoadBars` 非 nil 时用它，否则 `orm.FastBulkOHLCVWithSymbolStateAndOptions`（首参为 `*orm.Catalog`）；回调中对每个标的取最近 `num` 根，按 `top_by` 取值（`barValue`，默认 `close*volume`）求均值，并以最新收盘价作为 `Price`。`bt_no_kline_download` 下（非 strict）不下载、直接读库；strict 且无 `historical_coverage` 时返回 download-disabled 错误。
-- `filterByOHLCVWithRuntimeDeps`（filters.go）→ 同一批量读取，`orm.ApplyAdj(adjs, arr, core.AdjFront, endMS, 0)` 后交给各过滤器回调，结果按原顺序保留。
+- `GetSymbolVols` / `RuntimeDeps.symbolVols`（filters.go）→ `RuntimeDeps.loadBars`：`RuntimeDeps.LoadBars` 非 nil 时用它，否则 `orm.FastBulkOHLCVWithSymbolStateAndOptions`（首参为 `*orm.Catalog`）；回调中对每个标的取最近 `num` 根，按 `top_by` 取值（`barValue`，默认 `close*volume`）求均值，并以最新收盘价作为 `Price`。`bt_no_kline_download` 下（非 strict）不下载、直接读库；strict 且无 `historical_coverage` 时返回 download-disabled 错误。
+- `filterByOHLCV`（filters.go）→ 同一批量读取，`orm.ApplyAdj(adjs, arr, core.AdjFront, endMS, 0)` 后交给各过滤器回调，结果按原顺序保留。
 - `RuntimeDeps.querySeries`（filters.go）用于 `CorrelationFilter` 的单标的序列读取，会附带 `WithSeriesCatalog` / `WithExchange` / `WithKlineRuntimeOptions`。
 
 ### 9a. 参考数据过滤器（时点语义）
 
-**求值时刻**：过滤器的 `timeMS` 参数就是求值时刻 T。回测由 `opt/backtest.go` 以回测当前时间调用 `biz.RefreshPairsWithRuntimeDeps`（启动与每次 `pairmgr.cron` 轮换），实盘传入当前时间；策略级 `run_policy[].filters` 传入 Runtime 时钟。`RuntimeDeps.evalTime` 在 `timeMS <= 0` 时改用 `deps.Clock`（回测为回测时钟），两者都没有则报错，过滤器自身从不读取墙上时钟。
+**求值时刻**：过滤器的 `timeMS` 参数就是求值时刻 T。回测由 `opt/backtest.go` 以回测当前时间调用 `biz.RefreshPairs`（启动与每次 `pairmgr.cron` 轮换），实盘传入当前时间；策略级 `run_policy[].filters` 传入 Runtime 时钟。`RuntimeDeps.evalTime` 在 `timeMS <= 0` 时改用 `deps.Clock`（回测为回测时钟），两者都没有则报错，过滤器自身从不读取墙上时钟。
 
 **参考数据缓存（`RefData`，fin_refdata.go）**：`NewRefData()` 创建，属于一个 Runtime（`RuntimeDeps.Refs`），并发安全，返回的索引与时间线不可变。品种经 `RuntimeDeps.pairSids` 解析为 sid（限定市场时 `Catalog.ResolveIn`，否则 `ResolveExchange` / `Resolve`；解析不到即报错）。数据库连接取自 `deps.Storage`（为空时用 `deps.Symbols.Storage()`），都没有则报 `needs the runtime storage`。
 
@@ -327,7 +327,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - **config**：exg 只读规范化后的 `config.Config`（`Markets`、`Venues`、`Accounts`、`Env`）；goods 从 `RuntimeDeps.Config` 读取 `PairFilters`、`PairMgr`、`RunPolicy`、`QuoteCurrencies()` 等。
 - **orm**：goods 通过 `Catalog` / `Instrument` 读取品种与上市日期，经 `EnsureCurSymbolsWithRuntimeConfig` 等登记品种；`exg` 的日历转换（`CalendarRefOf` 等）与 `RuleSpec` 由 `orm.NewInstrument` 调用，日历装载由 `orm.Calendars` 驱动。
 - **core**：goods 写入 `core.State` 的 pairs 与 ban 状态；`com/price_state.go` 使用 exg 的符号解析策略。
-- **biz / live / entry / runtime / strat**：只通过各自 `RuntimeDeps.Markets`（`entry` 用 `NewMarkets` 创建后注入）与证券目录的市场路由使用本模块；品种刷新由各 entry 调用 `RefreshPairListWithRuntimeDeps`。
+- **biz / live / entry / runtime / strat**：只通过各自 `RuntimeDeps.Markets`（`entry` 用 `NewMarkets` 创建后注入）与证券目录的市场路由使用本模块；品种刷新由各 entry 调用 `RefreshPairList`。
 - **data**：`data/ws_loader.go` 通过 `exg.BuildArchiveURLForExchange(deps.Exchange, ...)` 构造归档 URL；`web/live/biz.go` 调用账户导出。
 
 ## 扩展与修改指南
@@ -345,7 +345,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 ### 新增品种过滤器
 
 1. 在 `goods/types.go` 增加结构体（嵌入 `BaseFilter`，字段加 `yaml` 与 `mapstructure` tag）。
-2. 实现 `Filter`。只处理入参切片的过滤器（如 Block、Offset、Shuffle）到此为止；需要品种、历史数据或交易所的过滤器实现 `RuntimeFilter.FilterWithRuntimeDeps`（复用 `filterByOHLCVWithRuntimeDeps` 或 `deps.querySeries`），其 `Filter` 返回 `errNeedRuntime`。
+2. 实现 `Filter`。只处理入参切片的过滤器（如 Block、Offset、Shuffle）到此为止；需要品种、历史数据或交易所的过滤器实现 `RuntimeFilter.FilterRuntime`（复用 `filterByOHLCV` 或 `deps.querySeries`），其 `Filter` 返回 `errNeedRuntime`。
 3. 在 `types.go` 的 `init()` 中 `RegisterFilter`（或在外部包 `init` 中注册，见 types.go 注释示例）。
 4. 如需作为 producer，实现 `Produce(deps, timeMS)`（成为 `IProducer`，可作 `pairlists` 首项或 `universe.producer`）。只做 producer 不做过滤器时，改用 `RegisterProducer(name, factory)` 注册（工厂拿到 `universe.args`），在 `universe: {producer: <name>}` 中使用。配置需要校验时实现 `ConfigValidator`。读取随时间变化的数据时以 `deps.evalTime` 得到的求值时刻为准，跨刷新复用的数据放进 `RefData`。
 5. 更新 `doc/config.yml` 的 `pairlists` 段（以及 `run_policy.filters` 的示例，如适用）。

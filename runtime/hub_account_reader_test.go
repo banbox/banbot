@@ -50,7 +50,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 		t.Fatalf("strategy-facing metrics: equity=%v available=%v", eq, av)
 	}
 	// No time-series order manager, writer or journal was created.
-	if biz.GetOdMgrWithState(rt.Trading, "default") != nil {
+	if biz.GetOdMgr(rt.Trading, "default") != nil {
 		t.Fatal("factor-only runtime built an order manager")
 	}
 

@@ -243,6 +243,6 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 ## 相关职责
 
-价格读写属于 com：使用 Runtime.Market.Prices 的 PriceState 方法（GetPriceSafeExpAt/SetPriceAt/SetPricesAt，明确 nowMS，按 sid 或 `*orm.Instrument` 寻址），爬虫K线推送进度使用 Runtime.Market.PairCopied。策略分组打印使用 strat.PrintStratGroupsWithState。CountDigit(text string) int 在 core，统计字符串中的 Unicode 数字字符。
+价格读写属于 com：使用 Runtime.Market.Prices 的 PriceState 方法（GetPriceSafeExpAt/SetPriceAt/SetPricesAt，明确 nowMS，按 sid 或 `*orm.Instrument` 寻址），爬虫K线推送进度使用 Runtime.Market.PairCopied。策略分组打印使用 strat.PrintStratGroups。CountDigit(text string) int 在 core，统计字符串中的 Unicode 数字字符。
 
 State 管理 admission/performance/cancel（见 [State 的市场与品种状态](#state)）；Runtime 注入具体 state。见[com](com.md)、[runtime](runtime.md)。嵌入式宿主可用 `NewState(parent context.Context) (*State, *errs.Error)` 创建独立状态，`State` 提供 `Context()`、`Done()`、`Sleep(d)`、`Stop()`、`Close()`。

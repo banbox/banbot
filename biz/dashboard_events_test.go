@@ -86,7 +86,7 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 
 func TestDashboardWalletPublishesOnlyChangedBalances(t *testing.T) {
 	trading := NewTradingState()
-	wallet := InitFakeWalletsWithRuntimeDeps(&RuntimeDeps{
+	wallet := InitFakeWallets(&RuntimeDeps{
 		Env:     &rtenv.Env{Core: &core.State{}},
 		Trading: trading, DefaultAccount: "acc"})
 	events, stop := trading.SubscribeDashboardChanges("acc", false, true)

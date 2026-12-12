@@ -99,7 +99,7 @@ func TestPairRankings(t *testing.T) {
 		cronTimeMS := cronTime.UnixMilli()
 
 		clock.SetTimeMS(cronTimeMS)
-		dynamicPairs, err := goods.RefreshPairListWithRuntimeDeps(deps, cronTimeMS)
+		dynamicPairs, err := goods.RefreshPairList(deps, cronTimeMS)
 		if err != nil {
 			t.Errorf("refresh pair list failed (%s): %v", cronTime.Format("2006-01-02"), err)
 			currentTime = cronTime.Add(time.Hour)

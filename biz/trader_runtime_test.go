@@ -84,7 +84,7 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 
 func newCompleteTraderForTest(t testing.TB, overrides *RuntimeDeps) Trader {
 	t.Helper()
-	trader, err := NewTraderWithRuntimeDeps(completeTraderDepsForTest(overrides))
+	trader, err := NewTrader(completeTraderDepsForTest(overrides))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,12 +290,12 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 			Env: &rtenv.Env{Core: state, Symbols: symbols},
 		},
 	} {
-		_, _, err := RefreshPairsWithRuntimeDeps(deps, false, 100, nil)
+		_, _, err := RefreshPairs(deps, false, 100, nil)
 		if err == nil || err.Code != core.ErrBadConfig {
 			t.Fatalf("%s pair refresh error = %v, want ErrBadConfig", name, err)
 		}
 	}
-	if _, err := RefreshJobsWithRuntimeDeps(nil, symbols, nil, nil, false, nil); err == nil {
+	if _, err := RefreshJobs(nil, symbols, nil, nil, false, nil); err == nil {
 		t.Fatal("job refresh without runtime dependencies was accepted")
 	}
 	if len(state.AdmissionPairs()) != 1 || state.AdmissionPairs()[0] != 77 || !state.PairEnabled(77) {
@@ -324,7 +324,7 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 	}
 	// The runtime is identified by its market set, never by comparing adapters: a non-comparable adapter value
 	// neither panics nor breaks the binding check.
-	if _, err := NewTraderWithRuntimeDeps(deps); err != nil {
+	if _, err := NewTrader(deps); err != nil {
 		t.Fatalf("non-comparable exchange bind error = %v", err)
 	}
 }

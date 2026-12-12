@@ -616,7 +616,7 @@ func (o *SimBroker) fireOdChange(od *ormo.InOutOrder, evt int) {
 	}
 	o.walletDeps.Trading.dashboardStreamFor(o.Account).order(od, evt, "", true)
 	if o.walletDeps.Strategies != nil {
-		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
+		o.walletDeps.Strategies.FireOdChange(o.Account, od, evt)
 	}
 }
 
@@ -753,24 +753,24 @@ func (o *SimBroker) legacyIntrabarEnabled() bool {
 	return o != nil && o.isBacktest() && o.runtimeCfg.legacyIntrabar
 }
 
-// GetOdMgrWithState resolves an account manager from an explicit runtime
+// GetOdMgr resolves an account manager from an explicit runtime
 // registry.
-func GetOdMgrWithState(state *TradingState, account string) IOrderMgr {
+func GetOdMgr(state *TradingState, account string) IOrderMgr {
 	if state == nil {
 		return nil
 	}
 	return state.OrderManager(account)
 }
 
-func GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr {
+func GetAllOdMgr(state *TradingState) map[string]IOrderMgr {
 	if state == nil {
 		return nil
 	}
 	return state.OrderManagersSnapshot()
 }
 
-// CleanUpOdMgrWithState closes only managers owned by an explicit runtime.
-func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
+// CleanUpOdMgr closes only managers owned by an explicit runtime.
+func CleanUpOdMgr(state *TradingState) *errs.Error {
 	if state == nil {
 		return nil
 	}
@@ -1617,8 +1617,7 @@ func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
 		}
 		if o.walletDeps.Strategies != nil && o.runtimeCore != nil && o.orderState() != nil && o.Account == account {
 			if cfg := o.walletDeps.Strategies.GetStratPerf(int32(od.Sid), od.Strategy); cfg != nil && cfg.Enable {
-				if err2 := strat.CalcJobScoresWithState(o.walletDeps.Strategies, o.runtimeCore, o.orderState(), account,
-					int32(od.Sid), od.Timeframe, od.Strategy); err2 != nil {
+				if err2 := o.walletDeps.Strategies.CalcJobScores(o.orderState(), account, int32(od.Sid), od.Timeframe, od.Strategy); err2 != nil {
 					o.Logger().Error("calc job performance fail", zap.Error(err2),
 						zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 				}

@@ -85,8 +85,8 @@ func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
 		Trading: NewTradingState(),
 	}
 	t.Cleanup(deps.Core.Stop)
-	service := NewRemoteCommandServiceWithRuntimeDeps(deps)
-	other := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	service := NewRemoteCommandService(deps)
+	other := NewRemoteCommandService(deps)
 	if other.audit != service.audit {
 		t.Fatal("services on the same runtime do not share an audit writer")
 	}
@@ -119,7 +119,7 @@ func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
 
 	deps.Core = &core.State{}
 	t.Cleanup(deps.Core.Stop)
-	restarted := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	restarted := NewRemoteCommandService(deps)
 	rows, err := restarted.RemoteAudit(RemoteAuditFilter{Account: "acc", Limit: 200})
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 				Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSnapshotWithDirs(&config.Config{Name: "audit-tail"}, dir, "")},
 			}
 			t.Cleanup(deps.Core.Stop)
-			service := NewRemoteCommandServiceWithRuntimeDeps(deps)
+			service := NewRemoteCommandService(deps)
 			path := service.audit.path
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
@@ -224,7 +224,7 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 
 			deps.Core = &core.State{}
 			t.Cleanup(deps.Core.Stop)
-			reopened := NewRemoteCommandServiceWithRuntimeDeps(deps)
+			reopened := NewRemoteCommandService(deps)
 			rows, err := reopened.RemoteAudit(RemoteAuditFilter{Account: "acc"})
 			if err != nil || len(rows) != len(tc.want) {
 				t.Fatalf("rows = %+v, want order IDs %v, error = %v", rows, tc.want, err)
@@ -288,7 +288,7 @@ func BenchmarkRemoteConfiguredAccepted(b *testing.B) {
 	b.Cleanup(state.Close)
 	accounts := map[string]*config.AccountConfig{account: {}}
 	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
-	service := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	service := NewRemoteCommandService(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot},
 
 		Accounts: accounts,

@@ -33,9 +33,9 @@ func histSeriesTestDeps() *RuntimeDeps {
 
 func newHistTestProvider(t testing.TB, deps *RuntimeDeps, callBack FnDataSeries) *HistProvider {
 	t.Helper()
-	provider, err := NewHistProviderWithRuntimeDeps(deps, callBack, nil, nil, false, nil)
+	provider, err := NewHistProvider(deps, callBack, nil, nil, false, nil)
 	if err != nil {
-		t.Fatalf("NewHistProviderWithRuntimeDeps failed: %v", err)
+		t.Fatalf("NewHistProvider failed: %v", err)
 	}
 	return provider
 }

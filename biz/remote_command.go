@@ -117,10 +117,10 @@ func (s *RemoteCommandService) approvalEnvOK() bool {
 	return tradable == 1
 }
 
-// NewRemoteCommandServiceWithRuntimeDeps is the only constructor: a service
+// NewRemoteCommandService is the only constructor: a service
 // always owns the dependencies of exactly one runtime and never reads
 // process-wide accounts, order managers, strategy registries or clocks.
-func NewRemoteCommandServiceWithRuntimeDeps(deps *RuntimeDeps) *RemoteCommandService {
+func NewRemoteCommandService(deps *RuntimeDeps) *RemoteCommandService {
 	service := &RemoteCommandService{
 		deps:    deps,
 		seen:    make(map[remoteCommandKey]remoteCommandOutcome),
@@ -447,6 +447,6 @@ func (s *RemoteCommandService) prepareBotClose(cmd RemoteCommand) (func() (int, 
 		return nil, errs.NewMsg(core.ErrRunTime, "order manager is not initialized: %s", cmd.Account)
 	}
 	return func() (int, int, *errs.Error) {
-		return CloseAccOrdersWithState(s.deps.Trading, cmd.Account, orders, req)
+		return CloseAccOrders(s.deps.Trading, cmd.Account, orders, req)
 	}, nil
 }

@@ -366,7 +366,7 @@ func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *e
 		if len(filters) > 0 {
 			filters = filters[1:]
 		}
-		if pairs, err = FilterPairsWithRuntimeDeps(filters, scope, pairs, r.timeMS); err != nil {
+		if pairs, err = FilterPairs(filters, scope, pairs, r.timeMS); err != nil {
 			return nil, err
 		}
 	}

@@ -1382,9 +1382,9 @@ func printGroups(groups []*RowItem, title string, measure bool, extHeads []strin
 	return renderTable(heads, rows, tw.AlignCenter)
 }
 
-// CalcMeasureByOrdersWithRuntimeDeps calculates order metrics using only the
+// CalcMeasureByOrders calculates order metrics using only the
 // supplied runtime's wallet prices, symbol catalog, and storage owner.
-func CalcMeasureByOrdersWithRuntimeDeps(ods []*ormo.InOutOrder, deps *biz.RuntimeDeps) (float64, float64, *errs.Error) {
+func CalcMeasureByOrders(ods []*ormo.InOutOrder, deps *biz.RuntimeDeps) (float64, float64, *errs.Error) {
 	return calcMeasureByOrders(ods, NewReportDeps(deps))
 }
 
@@ -1544,9 +1544,9 @@ func kMeansDurations(durations []int, num int) string {
 	return b.String()
 }
 
-// DumpOrdersCSVWithRuntimeDeps uses the run's timezone and configuration, so
+// DumpOrdersCSV uses the run's timezone and configuration, so
 // reports from sibling runtimes do not borrow process-global settings.
-func DumpOrdersCSVWithRuntimeDeps(orders []*ormo.InOutOrder, outPath string, deps *biz.RuntimeDeps) error {
+func DumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *biz.RuntimeDeps) error {
 	return dumpOrdersCSV(orders, outPath, NewReportDeps(deps))
 }
 
@@ -2242,9 +2242,9 @@ export line chart of cumulative profit based on entry tag statistics
 按入场信号统计累计利润导出折线图
 */
 
-// DumpEnterTagCumProfitsWithRuntimeDeps exports an entry-tag cumulative-profit
+// DumpEnterTagCumProfits exports an entry-tag cumulative-profit
 // chart with the supplied runtime's display configuration.
-func DumpEnterTagCumProfitsWithRuntimeDeps(path string, odList []*ormo.InOutOrder, xNum int, deps *biz.RuntimeDeps) *errs.Error {
+func DumpEnterTagCumProfits(path string, odList []*ormo.InOutOrder, xNum int, deps *biz.RuntimeDeps) *errs.Error {
 	return dumpEnterTagCumProfitsWithDeps(path, odList, xNum, NewReportDeps(deps))
 }
 
@@ -2268,9 +2268,9 @@ calculate cumulative profit curve data for orders (directly using profit accumul
 生成订单累计利润曲线数据（直接使用平仓时利润累加）
 */
 
-// CalcGroupEndProfitsWithRuntimeDeps calculates closed-order profit curves
+// CalcGroupEndProfits calculates closed-order profit curves
 // with the supplied runtime's display configuration.
-func CalcGroupEndProfitsWithRuntimeDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs) {
+func CalcGroupEndProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs) {
 	return calcGroupEndProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
@@ -2354,9 +2354,9 @@ calculate cumulative profit curve data for orders (obtain K-line and calculate r
 生成订单累计利润曲线数据（获取K线，计算实时持仓累计利润）
 */
 
-// CalcGroupCumProfitsWithRuntimeDeps calculates cumulative profit curves from
+// CalcGroupCumProfits calculates cumulative profit curves from
 // one runtime's symbol catalog, storage owner, and display configuration.
-func CalcGroupCumProfitsWithRuntimeDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs, *errs.Error) {
+func CalcGroupCumProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs, *errs.Error) {
 	return calcGroupCumProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
@@ -2545,7 +2545,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		return btRes, nil
 	}
 	var err *errs.Error
-	wallets := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallets := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	if wallets == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "report wallet is required")
 	}
@@ -2775,9 +2775,9 @@ type PairStat struct {
 	Idx     int
 }
 
-// CalcPairStatsWithRuntimeDeps resolves symbols and series through one
+// CalcPairStats resolves symbols and series through one
 // explicit runtime. It never consults the package-level ORM catalog.
-func CalcPairStatsWithRuntimeDeps(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps *biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
+func CalcPairStats(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps *biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
 	return calcPairStats(pairOrders, startMS, endMS, tf, NewReportDeps(deps))
 }
 

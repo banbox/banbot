@@ -34,7 +34,7 @@ func verifyHubProductionAccount(exchange banexg.BanExchange, request execution.H
 		return errors.New("hub: account check requires an exchange session")
 	}
 	account := request.Account.Account
-	report := live.CheckAccountWithExchange(exchange, account, nil, []string{request.Account.SettlementDomain}, false)
+	report := live.CheckAccount(exchange, account, nil, []string{request.Account.SettlementDomain}, false)
 	secrets := hubSecretStrings(credential, exchangeName)
 	errorsOut := make([]string, 0, len(report.Errors)+1)
 	for _, msg := range report.Errors {

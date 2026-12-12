@@ -90,7 +90,7 @@ func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, sid 
 			od.ID, od.TaskID = int64(j+1), 1
 			state.AddHistoricalOrder(od)
 		}
-		if e := strat.CalcJobScoresWithState(rt.Strategies, cs, state, "default", sid, tf, stgy); e != nil {
+		if e := rt.Strategies.CalcJobScores(state, "default", sid, tf, stgy); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -295,7 +295,7 @@ func sharedPerfFixture(t *testing.T, enable bool) (*sharedTriggerFixture, *close
 	f := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	rec.rt = f.rt
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), rec.callback)
-	f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
+	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	if enable {
 		enablePerf(t, f.rt, perfTestConfig(true))
 	}

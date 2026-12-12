@@ -83,7 +83,7 @@ func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvid
 					delete(endMap, sid)
 				}
 			}
-			data.DownEmitHourKlinesWithRuntimeDeps(runtimeDataDeps(deps, catalog), dp, endMap)
+			data.DownEmitHourKlines(runtimeDataDeps(deps, catalog), dp, endMap)
 		})
 	})
 	if err != nil {
@@ -177,7 +177,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 						if len(list) == 0 {
 							continue
 						}
-						closed, failed, closeErr := biz.CloseAccOrdersWithState(deps.Trading, account, list, &strat.ExitReq{Tag: core.ExitTagDataStuck, Force: true})
+						closed, failed, closeErr := biz.CloseAccOrders(deps.Trading, account, list, &strat.ExitReq{Tag: core.ExitTagDataStuck, Force: true})
 						if closeErr != nil {
 							deps.Logger().Error("close runtime orders on stuck fail", zap.String("account", account), zap.Int("success", closed), zap.Int("fail", failed), zap.Error(closeErr))
 						}

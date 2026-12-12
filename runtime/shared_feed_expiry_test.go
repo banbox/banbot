@@ -66,7 +66,7 @@ func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
+	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	adapter.cancelFillSteps = 2
 	emit("1m", 102)
 	if got := f.steps(t); got != 7 {

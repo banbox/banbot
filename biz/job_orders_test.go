@@ -93,7 +93,7 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 	changedDeps := *deps
 	changed := &changedDeps
 	changed.Trading = NewTradingState()
-	if _, err := NewTraderWithRuntimeDeps(changed); err == nil {
+	if _, err := NewTrader(changed); err == nil {
 		t.Fatal("constructing a trader with another account registry succeeded")
 	}
 	if err := BindRuntimeDeps(changed); err == nil {
@@ -102,7 +102,7 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 	changedDeps = *deps
 	changed = &changedDeps
 	changed.DefaultAccount = "different"
-	if _, err := NewTraderWithRuntimeDeps(changed); err == nil {
+	if _, err := NewTrader(changed); err == nil {
 		t.Fatal("constructing a trader with another default account succeeded")
 	}
 	if err := BindRuntimeDeps(changed); err == nil {

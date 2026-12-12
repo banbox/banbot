@@ -300,18 +300,18 @@ func TestSeriesFeederWarmupStateUsesLastAllowedRow(t *testing.T) {
 
 func TestExplicitSeriesFeederRequiresRuntimeState(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
-	if feeder, err := NewSeriesFeederWithRuntimeDeps(nil, exs, nil, false); err == nil || feeder != nil {
+	if feeder, err := NewSeriesFeeder(nil, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("nil runtime dependencies returned feeder=%v err=%v", feeder, err)
 	}
-	if feeder, err := NewSeriesFeederWithRuntimeDeps(&RuntimeDeps{
+	if feeder, err := NewSeriesFeeder(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("missing strategy state returned feeder=%v err=%v", feeder, err)
 	}
-	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(nil, exs, nil, false); err == nil || feeder != nil {
+	if feeder, err := NewDBSeriesFeeder(nil, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("nil historical runtime dependencies returned feeder=%v err=%v", feeder, err)
 	}
-	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(&RuntimeDeps{
+	if feeder, err := NewDBSeriesFeeder(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("missing historical strategy state returned feeder=%v err=%v", feeder, err)
@@ -328,10 +328,10 @@ func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T)
 		MarketType:   banexg.MarketSpot,
 	}
 	exs := &orm.Instrument{Scope: "foreign", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	if feeder, err := NewSeriesFeederWithRuntimeDeps(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
+	if feeder, err := NewSeriesFeeder(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("series feeder = %#v, error = %v, want identity mismatch", feeder, err)
 	}
-	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
+	if feeder, err := NewDBSeriesFeeder(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("DB feeder = %#v, error = %v, want identity mismatch", feeder, err)
 	}
 }

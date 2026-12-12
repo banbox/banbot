@@ -32,7 +32,7 @@ func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 
 	for wantID, symbols := range map[int32]*orm.Catalog{2: explicit, 7: other} {
 		stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
-		got, callErr := callStratSymbolsWithExchange(nil, nil, symbols, nil, stgy, nil, map[int32]map[string]float64{wantID: {}})
+		got, callErr := callSymbols(nil, nil, symbols, stgy, nil, map[int32]map[string]float64{wantID: {}})
 		if callErr != nil {
 			t.Fatalf("explicit lookup failed: %v", callErr)
 		}
@@ -43,7 +43,7 @@ func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 
 	// Without a symbol state there is nothing to resolve against: the process-local catalog (sid 1) is not consulted.
 	stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
-	missing, missingErr := callStratSymbolsWithExchange(nil, nil, nil, nil, stgy, nil, map[int32]map[string]float64{})
+	missing, missingErr := callSymbols(nil, nil, nil, stgy, nil, map[int32]map[string]float64{})
 	if missingErr == nil || len(missing) != 0 {
 		t.Fatalf("lookup without a symbol state returned %+v, %v; want an error", missing, missingErr)
 	}

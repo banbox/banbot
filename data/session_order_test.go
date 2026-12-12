@@ -98,7 +98,7 @@ func TestReplayOrdersEventsByEndMSAcrossMarkets(t *testing.T) {
 		}
 		feeders = append(feeders, &stubHistFeeder{name: name, symbol: symbols[name], times: times, runs: &runs})
 	}
-	if err := RunHistFeedersWithRuntimeDeps(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
+	if err := RunHistFeeders(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(runs) != 8+2+96 {

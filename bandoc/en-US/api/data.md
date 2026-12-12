@@ -46,7 +46,7 @@ Package-level `RegisterDataSourceFactory` / `RegisterFuncDataSource` only fill a
 
 ### SeriesRuntime / SeriesPlan
 
-Traditional TS tasks use `NewSeriesRuntimeWithRuntimeDeps(deps, sink)` and `Plan/Ensure/Apply/ActivateNew` to collect non-primary K-line subscriptions, fill coverage, and activate new sources. `HistSeriesFeeder` replays independent series with K-lines in visibility order. `ThirdPartySeriesBootstrap` is a compatibility alias of `SeriesPlan`.
+Traditional TS tasks use `NewSeriesRuntime(deps, sink)` and `Plan/Ensure/Apply/ActivateNew` to collect non-primary K-line subscriptions, fill coverage, and activate new sources. `HistSeriesFeeder` replays independent series with K-lines in visibility order. `ThirdPartySeriesBootstrap` is a compatibility alias of `SeriesPlan`.
 
 ### SubscriptionPlan
 
@@ -84,11 +84,11 @@ Startup buffering preserves Values fields, types, and NULL/absent-key distinctio
 Interfaces are `IDataFeeder`, `IHistFeeder`, and `IHistDataFeeder`. Main constructors:
 
 ```go
-NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
-NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
-NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
+NewSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
+NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
+NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
     getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error)
-NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
+NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
 Providers, feeders and watchers have only `...WithRuntimeDeps` constructors taking `*data.RuntimeDeps`; callers must handle the initialization errors they return. Provider subscriptions are keyed by sid: `SubWarmPairs(items map[int32]map[string]int, delOther bool)` (sid → timeframe → warmup bars) and `UnSubPairs(sids ...int32)`, plus `LoopMain`; live resources support `Stop/Join`. `Feeder.CallBack` and `Feeder.OnEnvEnd` both receive DataSeries; the pending value is kept in the `Feeder.WaitData` field (`*orm.DataSeries`).
@@ -103,7 +103,7 @@ Built-in K-lines read the smallest physical period and aggregate derived periods
 
 `LiveSpider` manages one `Miner` per (data venue, venue market type), collecting, storing, and broadcasting data. The current message is `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`; `SeriesMsg` embeds it and adds `ExgName/Market/Pair/Sid`: `ExgName` and `Market` are the data venue id and the venue market type, and `Sid` is the instrument's sid (0 = not resolved yet). The storage task is `SaveSeries`.
 
-`NewSeriesWatcherWithRuntimeDeps(deps, addr)` creates the task's TCP client, with `OnDataMsg func(*SeriesMsg)` receiving series. `WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` subscribes; `WatchJob{Ins, Symbol, TimeFrame, Since}` names the instrument with `Ins`: every job is subscribed with the data venue and venue market type of the market that serves its instrument, so one task can watch several markets. Leave `exgName`/`marketType` empty to decide per job; when given, a job of another identity is rejected. `UnWatchJobs(exgName, marketType, jobType string, sids []int32)` cancels them. Spider/Watcher send complete Rows through BanIO. Network payloads use JSON, which does not guarantee integer widths or arbitrary Go types inside maps survive automatically. Strictly typed sources need a schema and decode validation.
+`NewSeriesWatcher(deps, addr)` creates the task's TCP client, with `OnDataMsg func(*SeriesMsg)` receiving series. `WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` subscribes; `WatchJob{Ins, Symbol, TimeFrame, Since}` names the instrument with `Ins`: every job is subscribed with the data venue and venue market type of the market that serves its instrument, so one task can watch several markets. Leave `exgName`/`marketType` empty to decide per job; when given, a job of another identity is rejected. `UnWatchJobs(exgName, marketType, jobType string, sids []int32)` cancels them. Spider/Watcher send complete Rows through BanIO. Network payloads use JSON, which does not guarantee integer widths or arbitrary Go types inside maps survive automatically. Strictly typed sources need a schema and decode validation.
 
 ## Calendars, Fundamentals, and Reference Data
 

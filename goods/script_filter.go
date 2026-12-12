@@ -86,19 +86,19 @@ func (f *ScriptFilter) LastError() string {
 }
 
 func (f *ScriptFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
+	return f.FilterRuntime(nil, pairs, timeMS)
 }
 
 func (f *ScriptFilter) FilterWithSymbolState(state *orm.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
-		return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
+		return f.FilterRuntime(nil, pairs, timeMS)
 	}
-	return f.FilterWithRuntimeDeps(&RuntimeDeps{
+	return f.FilterRuntime(&RuntimeDeps{
 		Env:      &rtenv.Env{Symbols: state},
 		Exchange: exchange}, pairs, timeMS)
 }
 
-func (f *ScriptFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	out, err := f.run(deps, pairs, timeMS)
 	if err == nil {
 		f.lastErr.Store(nil)

@@ -317,13 +317,13 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 
 	tfScores := map[int32]map[string]float64{exs.ID: {"1h": 1.0}}
-	warms, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, tfScores, deps.Orders)
+	warms, _, loadErr := deps.Strategies.LoadJobs([]*orm.Instrument{exs}, tfScores, deps.Orders)
 	if loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", loadErr)
+		t.Fatalf("LoadStratJobs: %v", loadErr)
 	}
 	if _, has5m := warms[exs.ID]["5m"]; !has5m {
 		t.Fatalf("expected TradeStrat.RefineTF='5m' to register 5m sub-bar subscription in warms, got %+v", warms)
@@ -332,8 +332,8 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatalf("expected 5m enabled in OrderMatchTfsSnapshot, got %+v", coreState.OrderMatchTfsSnapshot())
 	}
 
-	InitOdSubsWithRuntimeDeps(deps)
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	InitOdSubs(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}
@@ -530,7 +530,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		stState := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
 		stState.BindRuntimeAccounts(map[string]*config.AccountConfig{"default": {}})
-		warms, _, err := strat.LoadStratJobsWithState(stState, coreState, symbols, []*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
+		warms, _, err := stState.LoadJobs([]*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -575,12 +575,12 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			t.Fatal(err)
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-		InitFakeWalletsWithRuntimeDeps(deps)
+		InitFakeWallets(deps)
 		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
-		if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
+		if _, _, err := deps.Strategies.LoadJobs([]*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
 			t.Fatal(err)
 		}
-		trader, err := NewTraderWithRuntimeDeps(deps)
+		trader, err := NewTrader(deps)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -658,7 +658,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			t.Fatal(bindErr)
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-		wallets := InitFakeWalletsWithRuntimeDeps(deps)
+		wallets := InitFakeWallets(deps)
 		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 		deps.Market.Prices.SetBarPriceAt(baseMS, exs, 100.0)
 		mgr := deps.Trading.OrderManager("default").(*SimBroker)

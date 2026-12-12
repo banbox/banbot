@@ -200,7 +200,7 @@ func hubTSAccountReader(deps *RuntimeDeps) *HubAccountReader {
 // command or applies a polled change (a fill by another writer). While a
 // manager is busy with a command it reports ok=false.
 func hubOrderStamp(state *TradingState) (v [2]int64, ok bool) {
-	for _, mgr := range GetAllOdMgrWithState(state) {
+	for _, mgr := range GetAllOdMgr(state) {
 		m, isHub := mgr.(*HubOrderMgr)
 		if !isHub {
 			continue

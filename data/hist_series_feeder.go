@@ -35,9 +35,9 @@ type seriesLoadErrorBatch struct {
 
 func (b *seriesLoadErrorBatch) TimeMS() int64 { return 0 }
 
-// NewHistSeriesFeederWithRuntimeDeps binds reads and callback time to one
+// NewHistSeriesFeeder binds reads and callback time to one
 // runtime.
-func NewHistSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo,
+func NewHistSeriesFeeder(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo,
 	sub *series.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical series feeder requires explicit runtime dependencies")

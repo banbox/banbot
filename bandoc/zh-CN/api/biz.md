@@ -4,7 +4,7 @@ biz 包提供了业务逻辑层的功能实现。
 
 ## 任务依赖
 
-当前交易器通过 `biz.RuntimeDeps` 接收一个 Runtime 的核心状态、时钟、市场、策略、订单、钱包、配置、存储与交易所依赖；`NewTraderWithRuntimeDeps` 不会回退查找缺失状态。订单处理和钱包等可变业务状态因此归属创建它们的任务。
+当前交易器通过 `biz.RuntimeDeps` 接收一个 Runtime 的核心状态、时钟、市场、策略、订单、钱包、配置、存储与交易所依赖；`NewTrader` 不会回退查找缺失状态。订单处理和钱包等可变业务状态因此归属创建它们的任务。
 
 订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*orm.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
 
@@ -68,7 +68,7 @@ biz 包提供了业务逻辑层的功能实现。
 
 ### Trader
 
-`NewTraderWithRuntimeDeps(deps RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
+`NewTrader(deps RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
 连续合约换月时的持仓处理（`biz.rollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
 
@@ -77,8 +77,8 @@ biz 包提供了业务逻辑层的功能实现。
 
 以下入口都显式接收所属任务的 `RuntimeDeps` 或 `*TradingState`；依赖缺失时返回错误或空值，不查找任何进程级状态。命令行装配（配置、存储、交易所、Runtime）由 `entry` 完成。
 
-### InitOdSubsWithRuntimeDeps
-`InitOdSubsWithRuntimeDeps(deps *RuntimeDeps)` 初始化订单订阅。
+### InitOdSubs
+`InitOdSubs(deps *RuntimeDeps)` 初始化订单订阅。
 
 实现细节：
 - 收集需要监听订单变化的策略
@@ -86,8 +86,8 @@ biz 包提供了业务逻辑层的功能实现。
 - 在订单状态变化时通知相关策略
 - 用于实时监控订单状态变化
 
-### AddBatchJobWithRuntimeDeps
-`AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
+### AddBatchJob
+`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
 
 参数：
 - `deps`: *RuntimeDeps - 所属任务依赖
@@ -97,9 +97,9 @@ biz 包提供了业务逻辑层的功能实现。
 - `job`: *strat.StratJob - 策略任务
 - `infoEnv`: *ta.BarEnv - 辅助周期环境；主周期传 nil
 
-### TryFireBatchesWithRuntimeDeps
+### TryFireBatches
 
-`TryFireBatchesWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
 尝试触发批量任务。
 
 参数：
@@ -112,14 +112,14 @@ biz 包提供了业务逻辑层的功能实现。
 ### InitDataDirAt
 `InitDataDirAt(dataDir string) *errs.Error` 在指定目录初始化数据目录结构；`dataDir` 为空字符串时返回错误。
 
-### GetOdMgrWithState
-`GetOdMgrWithState(state *TradingState, account string) IOrderMgr` 获取所属任务中指定账户的订单管理器；`state` 为 nil 或账户没有管理器时返回 nil。
+### GetOdMgr
+`GetOdMgr(state *TradingState, account string) IOrderMgr` 获取所属任务中指定账户的订单管理器；`state` 为 nil 或账户没有管理器时返回 nil。
 
-### GetAllOdMgrWithState
-`GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr` 返回账户名到订单管理器映射的快照。
+### GetAllOdMgr
+`GetAllOdMgr(state *TradingState) map[string]IOrderMgr` 返回账户名到订单管理器映射的快照。
 
-### CleanUpOdMgrWithState
-关闭指定任务状态下的订单管理器：`CleanUpOdMgrWithState(state *TradingState) *errs.Error`。
+### CleanUpOdMgr
+关闭指定任务状态下的订单管理器：`CleanUpOdMgr(state *TradingState) *errs.Error`。
 
 ### InitLocalOrderMgrWithRuntimeDeps
 `InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
@@ -129,8 +129,8 @@ biz 包提供了业务逻辑层的功能实现。
 - `showLog`: bool - 是否显示日志
 - `stops`: ...func() - 可选的停止回调
 
-### InitFakeWalletsWithRuntimeDeps
-`InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
+### InitFakeWallets
+`InitFakeWallets(deps RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
 
 ### TradingState.Wallet
 `(s *TradingState) Wallet(account string) *BanWallets` 获取所属任务中指定账户的钱包，不存在时创建空钱包；`LookupWallet(account)` 只读取已注册的钱包，不存在返回 nil。
@@ -160,7 +160,7 @@ OnEnvEnd(evt *orm.DataSeries) *errs.Error
 CleanUp() *errs.Error
 ```
 
-嵌入程序用 `GetOdMgrWithState(rt.Trading, account)`、`GetAllOdMgrWithState(rt.Trading)` 和 `rt.Trading.Wallet(account)` 获取所属任务状态。`ExitOpenOrders` 的 `pairs` 是逗号分隔的品种代码；订单与持仓状态按 sid 归属，`EnterOrder` 接收 `*orm.Instrument`。检查 nil；禁用的账户不保证有 manager。
+嵌入程序用 `GetOdMgr(rt.Trading, account)`、`GetAllOdMgr(rt.Trading)` 和 `rt.Trading.Wallet(account)` 获取所属任务状态。`ExitOpenOrders` 的 `pairs` 是逗号分隔的品种代码；订单与持仓状态按 sid 归属，`EnterOrder` 接收 `*orm.Instrument`。检查 nil；禁用的账户不保证有 manager。
 
 Runtime.Accounts/AccountsMu 是 manager、wallet、job 共用的可变执行配置，Config 快照只读。
 

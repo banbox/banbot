@@ -211,7 +211,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 			}
 			replay := 0
 			biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { replay++ })
-			f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
+			f.manager = biz.GetOdMgr(rt.Trading, "default")
 			adapter.cancelLoss = false
 			adapter.partialEntry = false
 			if _, err := f.manager.ExitOpenOrders("BTC", req); err != nil {
@@ -332,7 +332,7 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	rt.Clock.SetTimeMS(103)
 	callbacks := 0
 	biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
-	manager := biz.GetOdMgrWithState(rt.Trading, "default")
+	manager := biz.GetOdMgr(rt.Trading, "default")
 	if err := manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, Closed: true, EndMS: 103}); err != nil {
 		t.Fatal(err)
 	}

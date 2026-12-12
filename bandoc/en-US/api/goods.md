@@ -6,7 +6,7 @@ The goods package chooses the instruments of every (policy, market): universes, 
 
 `RuntimeDeps` binds selection to one runtime: `Core`, `Clock`, `Config`, `DataDir`, `Symbols *orm.Catalog`, `Storage`, `Markets *exg.Markets`, `ShowLog`, plus the optional `Refs *RefData` (point-in-time cache of memberships and fundamentals), `FX orm.FXRateFunc` (quote currency to base currency rate, nil uses the rates in the storage) and `LoadBars BarLoader` (replaces the bar reader of turnover rankings). Selection runs per market: each market produces and filters its own instruments from its data venue, and the results are joined in label order. While it walks the markets the package sets `Market *exg.MarketCtx` and `Exchange` to the current market and its data venue; a caller sets `Exchange` itself only to work on one venue directly. goods has no package-level filter or pair state and returns an error when a dependency is missing.
 
-`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` is the selection entry and returns a `Selection` per (policy, market). `RuntimeFilter.FilterWithRuntimeDeps` is the extension implemented by filters that need task state (configuration, symbols, history, venue metadata); producers implement `Producer.Produce(deps, timeMS)` (deps is already scoped to one market; `timeMS` is the refresh time, the simulated clock in a back-test, and a producer must answer with what was true at that time).
+`RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)` is the selection entry and returns a `Selection` per (policy, market). `RuntimeFilter.FilterRuntime` is the extension implemented by filters that need task state (configuration, symbols, history, venue metadata); producers implement `Producer.Produce(deps, timeMS)` (deps is already scoped to one market; `timeMS` is the refresh time, the simulated clock in a back-test, and a producer must answer with what was true at that time).
 
 Reading a `Selection{AsOfMS, Entries, Skipped}`: `Instruments() []*orm.Instrument` is the union of every entry (a sid once), `Pairs() []string` their symbols (a symbol listed by two markets appears once; use `Instruments` to tell them apart), `ForPolicy(policyID)` and `ForMarket(label)` a policy's or market's part. Each `SelectionEntry{Policy, Market, Source, Instruments, Contracts}` is the instruments one policy trades on one market, with `Source` being `SourcePairs` / `SourceUniverse` / `SourcePairlists`. The source of each (policy, market) has the precedence policy `pairs` > policy `universe` > root `pairs` > market `universe` > default `pairlists`; with none of them the refresh fails with `market X has no pairs or universe`. A futures producer also supplies roll metadata, `Production.Contracts` / `Selection.Contracts()` (`ContractSet`: product, mode, the main contract and the chain), and `DiffContracts(prev, cur)` returns the main-contract changes between two refreshes as `[]RollChange`; goods only supplies the data and does not roll automatically.
 
@@ -142,22 +142,22 @@ Returns:
 - `[]IFilter` - List of filter interfaces
 - `*errs.Error` - Error information during creation
 
-### RefreshPairListWithRuntimeDeps
+### RefreshPairList
 
-`RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
+`RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error)`
 Refresh the owning task's instruments: `RefreshSelection` chooses the instruments of every (policy, market), their union becomes the runtime's instruments, and only the supplied `deps.Core` is updated.
 
 Returns:
 - `[]*orm.Instrument` - The selected instruments
 - `*errs.Error` - Error information during refresh
 
-### FilterPairsWithRuntimeDeps
+### FilterPairs
 
-`FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` applies already-built filters to the given pairs in order; it returns an error when `deps` or its Symbols/Config/Core is missing. When `deps` is not scoped to one market, every market filters the pairs that belong to it against its own data venue.
+`FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)` applies already-built filters to the given pairs in order; it returns an error when `deps` or its Symbols/Config/Core is missing. When `deps` is not scoped to one market, every market filters the pairs that belong to it against its own data venue.
 
-### GetSymbolVolsWithRuntimeDeps
+### GetSymbolVols
 
-`GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` reads and sorts the average quote volume of symbols; in `SymbolVol{Symbol, Vol, Price, Rate}`, `Rate` converts the quote currency into the account base currency (0 means 1).
+`GetSymbolVols(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error)` reads and sorts the average quote volume of symbols; in `SymbolVol{Symbol, Vol, Price, Rate}`, `Rate` converts the quote currency into the account base currency (0 means 1).
 
 ## Registration and explicit calls
 
@@ -191,10 +191,10 @@ func init() {
 
 `RegisterFilter(name, factory)` replaces an existing registration of the same name; `GetFilterFactory(name string) (FilterFactory, bool)` looks up a registered factory by name. `CreateFilter(cfg, allowEmpty)` returns `(IFilter, *errs.Error)` and decodes configuration into the instance. `GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error)` uses the given configuration. withInvalid includes disabled filters; it does not tolerate unknown names.
 
-Precedence of the optional extension interfaces: `FilterWithRuntimeDeps` (`RuntimeFilter`) > `Filter`; producers all use `Produce`.
+Precedence of the optional extension interfaces: `FilterRuntime` (`RuntimeFilter`) > `Filter`; producers all use `Produce`.
 
-`RuntimeDeps` also has `AllowRetiredPairs bool` and `SkippedPairs []orm.SkippedPair`, used only by factor Weights backtests: the first keeps static pairs the exchange no longer lists in the pool when the catalog has their data inside the backtest window; the second is filled by `RefreshPairListWithRuntimeDeps` with the static pairs left out because they have no data inside the window.
+`RuntimeDeps` also has `AllowRetiredPairs bool` and `SkippedPairs []orm.SkippedPair`, used only by factor Weights backtests: the first keeps static pairs the exchange no longer lists in the pool when the catalog has their data inside the backtest window; the second is filled by `RefreshPairList` with the static pairs left out because they have no data inside the window.
 
-Embedded applications use `RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64)`, returning `([]*orm.Instrument, *errs.Error)`. Supply Core/Clock/Config/Symbols/Storage/Markets and other dependencies from one task. Custom filters can implement `FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`, which takes priority over Filter.
+Embedded applications use `RefreshPairList(deps *RuntimeDeps, timeMS int64)`, returning `([]*orm.Instrument, *errs.Error)`. Supply Core/Clock/Config/Symbols/Storage/Markets and other dependencies from one task. Custom filters can implement `FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)`, which takes priority over Filter.
 
 CacheSecs of VolumePairFilter and RateOfChangeFilter currently does not control caching. Sort recognizes asc/desc only, and CorrelationFilter is skipped with fewer than four usable series. PriceFilter always uses the latest single 1h K-line close; RateOfChangeFilter and VolatilityFilter use 1d K-lines (BackDays bars). See the [filter guide](../guide/pair_filters.md).

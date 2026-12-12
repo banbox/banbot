@@ -394,9 +394,9 @@ func (p *HistProvider) DataSourceCatalog() *DataSourceCatalog {
 	return p.catalog
 }
 
-// NewHistProviderWithRuntimeDeps binds all runtime-owned data dependencies to
+// NewHistProvider binds all runtime-owned data dependencies to
 // the provider and every feeder it creates.
-func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error) {
+func NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical provider requires explicit runtime dependencies")
 	}
@@ -415,7 +415,7 @@ func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 				if subs := p.genericKlineSubs[exs.ID]; len(subs) > 0 {
 					exs = subs[0].Ins
 				}
-				feeder, err := NewDBSeriesFeederWithRuntimeDeps(deps, exs, callBack, showLog)
+				feeder, err := NewDBSeriesFeeder(deps, exs, callBack, showLog)
 				if err != nil {
 					return nil, err
 				}
@@ -504,7 +504,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*series.DataSub) *errs.Error {
 		}
 		key := series.DataSubKey(info.Name, sub.Ins.ID, info.TimeFrame)
 		var feeder *HistSeriesFeeder
-		feeder, err = NewHistSeriesFeederWithRuntimeDeps(p.deps, p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
+		feeder, err = NewHistSeriesFeeder(p.deps, p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
 		if err != nil {
 			return errs.New(core.ErrBadConfig, err)
 		}
@@ -660,7 +660,7 @@ func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 	pairJobs := registry.Pairs(core.WsSubTrade)
 	if len(pairJobs) > 0 {
 		if p.wsLoader == nil {
-			p.wsLoader, err = NewWsDataLoaderWithRuntimeDeps(p.deps)
+			p.wsLoader, err = NewWsDataLoader(p.deps)
 			if err != nil {
 				return err
 			}
@@ -782,14 +782,14 @@ func (p *HistProvider) Terminate() {
 }
 
 /*
-RunHistFeedersWithRuntimeDeps replays historical feeders using one explicit
+RunHistFeeders replays historical feeders using one explicit
 runtime's clock and cancellation state.
 
 versions: When an integer greater than the previous value is received, makeFeeders will be called to re-acquire and continue running; when a negative number is received, exit immediately
 
 pBar: optional, used to display a progress bar
 */
-func RunHistFeedersWithRuntimeDeps(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
+func RunHistFeeders(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
 	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
 }
 
@@ -1046,9 +1046,9 @@ func (p *LiveProvider) DataSourceCatalog() *DataSourceCatalog {
 	return p.catalog
 }
 
-// NewLiveProviderWithRuntimeDeps binds the provider, watcher, and all live
+// NewLiveProvider binds the provider, watcher, and all live
 // feeders to one runtime.
-func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
+func NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "live provider requires explicit runtime dependencies")
 	}
@@ -1058,7 +1058,7 @@ func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 	symbols, catalog := deps.Symbols, deps.Catalog
 	InstallFundamentals(deps)
 	wsSubs := deps.wsJobs(symbols)
-	watcher, err := NewSeriesWatcherWithRuntimeDeps(deps, deps.spiderAddr())
+	watcher, err := NewSeriesWatcher(deps, deps.spiderAddr())
 	if err != nil {
 		return nil, err
 	}
@@ -1074,7 +1074,7 @@ func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 					// a continuous instrument starts from a roll table that is current for the closed days
 					catchUpRollTable(deps, exs)
 				}
-				feeder, err := NewSeriesFeederWithRuntimeDeps(deps, exs, callBack, true)
+				feeder, err := NewSeriesFeeder(deps, exs, callBack, true)
 				if err != nil {
 					return nil, err
 				}
@@ -1099,7 +1099,7 @@ func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 		if err != nil {
 			return nil, err
 		}
-		next, createErr := NewLiveProviderWithRuntimeDeps(isolated, func(*orm.DataSeries) {}, func(*orm.DataSeries) {})
+		next, createErr := NewLiveProvider(isolated, func(*orm.DataSeries) {}, func(*orm.DataSeries) {})
 		if createErr != nil {
 			return nil, createErr
 		}
@@ -1512,7 +1512,7 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 			return sess.QuerySeriesFields(exs, tf, fields, startMS, endMS, 0, false)
 		}
 	}
-	return enrichStoredKlineFieldsWithState(strategies, symbols, exs, tf, rows, reader, extraFields...)
+	return enrichStoredKlineFields(strategies, symbols, exs, tf, rows, reader, extraFields...)
 }
 
 // klineFieldsNeedEnrich reports whether the fields requested for the stream (strategy subscriptions plus the
@@ -1555,7 +1555,7 @@ func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, e
 	return fields
 }
 
-func enrichStoredKlineFieldsWithState(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func enrichStoredKlineFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if exs == nil || len(rows) == 0 {

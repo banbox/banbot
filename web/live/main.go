@@ -124,9 +124,9 @@ func isShutdownError(err error) bool {
 	return errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), "use of closed network connection")
 }
 
-// StartApiWithRuntimeDeps starts an API server whose routes use one explicit
+// StartApi starts an API server whose routes use one explicit
 // runtime.
-func StartApiWithRuntimeDeps(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*apiServer, *errs.Error) {
+func StartApi(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*apiServer, *errs.Error) {
 	return startApiWithDeps(lifecycle, deps)
 }
 
@@ -247,7 +247,7 @@ func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 }
 
 // RegisterBotAPI mounts the account dashboard routes of one runtime on router
-// without authentication. The caller owns access control; StartApiWithRuntimeDeps
+// without authentication. The caller owns access control; StartApi
 // is the authenticated server used by robots.
 func RegisterBotAPI(router fiber.Router, deps *biz.RuntimeDeps) {
 	newAPIHandlers(deps).regApiBiz(router.Group("", func(c *fiber.Ctx) error {

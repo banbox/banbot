@@ -114,7 +114,7 @@ func TestWsDataLoaderRuntimeContextIgnoresLegacyContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeState.Close)
-	loader, loaderErr := NewWsDataLoaderWithRuntimeDeps(&RuntimeDeps{
+	loader, loaderErr := NewWsDataLoader(&RuntimeDeps{
 		Env: &rtenv.Env{Core: runtimeState},
 	})
 	if loaderErr != nil {

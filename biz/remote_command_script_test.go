@@ -231,7 +231,7 @@ func TestScriptActivateTradeMatrix(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			svc := NewRemoteCommandServiceWithRuntimeDeps(scriptDeps(c.real, c.env, c.mgr))
+			svc := NewRemoteCommandService(scriptDeps(c.real, c.env, c.mgr))
 			ctl := newFakeScriptCtl()
 			svc.SetScriptController(ctl)
 			_, err := svc.Run(c.cmd)
@@ -252,7 +252,7 @@ func TestScriptActivateTradeMatrix(t *testing.T) {
 }
 
 func TestScriptDisableAllowedOnRealAccount(t *testing.T) {
-	svc := NewRemoteCommandServiceWithRuntimeDeps(scriptDeps(true, core.RunEnvProd, &fakeMgr{}))
+	svc := NewRemoteCommandService(scriptDeps(true, core.RunEnvProd, &fakeMgr{}))
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
 	if _, err := svc.Run(RemoteCommand{Source: RemoteSourceTelegram, Actor: "u", Account: "acc",
@@ -288,7 +288,7 @@ func TestScriptIntentGuards(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			svc := NewRemoteCommandServiceWithRuntimeDeps(scriptDeps(c.real, c.env, c.mgr))
+			svc := NewRemoteCommandService(scriptDeps(c.real, c.env, c.mgr))
 			svc.Run(RemoteCommand{}) // exercise audit-free zero command rejection path
 			cmd := intentCmd(RemoteActionScriptEnter, "BTC/USDT", "long", true)
 			if c.mod != nil {
@@ -305,7 +305,7 @@ func TestScriptIntentGuards(t *testing.T) {
 func TestScriptExitClosesOnlyCarrierOrdersOfTheSymbol(t *testing.T) {
 	mgr := &fakeMgr{}
 	deps := scriptDeps(false, core.RunEnvDryRun, mgr)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	svc := NewRemoteCommandService(deps)
 	open, lock := deps.Orders.GetOpenODs("acc")
 	lock.Lock()
 	mk := func(id int64, sym, strategy string, short bool) {
@@ -336,7 +336,7 @@ func TestScriptExitClosesOnlyCarrierOrdersOfTheSymbol(t *testing.T) {
 
 func TestScriptIntentsAreNotRateLimited(t *testing.T) {
 	deps := scriptDeps(false, core.RunEnvDryRun, &fakeMgr{})
-	svc := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	svc := NewRemoteCommandService(deps)
 	for i := 0; i < 5; i++ {
 		cmd := intentCmd(RemoteActionScriptExit, "BTC/USDT", "long", true)
 		cmd.Script.CommandID = "script/t/h/" + string(rune('a'+i)) + "/0/BTC/USDT"
@@ -351,10 +351,10 @@ func TestBindScriptControllerIsPerRuntime(t *testing.T) {
 	ctlA := newFakeScriptCtl()
 	unbind := BindScriptController(a, ctlA)
 	defer unbind()
-	svcA := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	svcA := NewRemoteCommandService(&RuntimeDeps{
 		Env:     &rtenv.Env{},
 		Trading: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
-	svcB := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+	svcB := NewRemoteCommandService(&RuntimeDeps{
 		Env:     &rtenv.Env{},
 		Trading: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	if svcA.scriptController() == nil || svcB.scriptController() != nil {

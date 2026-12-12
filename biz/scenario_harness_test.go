@@ -281,7 +281,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		env.deps.Strategies.SetFinLoader(setup.FinLoader)
 	}
 	env.deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	env.wallets = InitFakeWalletsWithRuntimeDeps(env.deps)
+	env.wallets = InitFakeWallets(env.deps)
 	InitSimOrderMgr(env.deps, func(*ormo.InOutOrder, bool) {}, false)
 	env.mgr = env.deps.Trading.OrderManager("default").(*SimBroker)
 
@@ -298,11 +298,11 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 			scnCur = nil
 		}
 	})
-	if _, _, loadErr := strat.LoadStratJobsWithState(env.deps.Strategies, coreState, symbols, tradedIns, tfScores, env.deps.Orders); loadErr != nil {
+	if _, _, loadErr := env.deps.Strategies.LoadJobs(tradedIns, tfScores, env.deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(env.deps)
-	trader, trErr := NewTraderWithRuntimeDeps(env.deps)
+	InitOdSubs(env.deps)
+	trader, trErr := NewTrader(env.deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}

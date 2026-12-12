@@ -243,6 +243,6 @@ Process-wide master switch for Agent writes. `TripKillSwitch(reason, by string) 
 
 ## Related responsibilities
 
-Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroupsWithState. core.CountDigit(text string) int counts Unicode digit characters.
+Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroups. core.CountDigit(text string) int counts Unicode digit characters.
 
 State owns admission/performance/cancellation (see [Market and instrument state of State](#state)); Runtime injects concrete state. See [com](com.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.

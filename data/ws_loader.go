@@ -144,9 +144,9 @@ func (info *WsSymbol) archiveURLForDeps(deps *RuntimeDeps) (string, *errs.Error)
 	return exg.BuildArchiveURLForExchange(deps.ForSymbol(info.Symbol).exchange(), info.Market, info.dataType, info.RawSymbol, info.Date)
 }
 
-// NewWsDataLoaderWithRuntimeDeps binds cache resolution, worker lifetime, and
+// NewWsDataLoader binds cache resolution, worker lifetime, and
 // HTTP requests to one runtime.
-func NewWsDataLoaderWithRuntimeDeps(deps *RuntimeDeps) (*WsDataLoader, *errs.Error) {
+func NewWsDataLoader(deps *RuntimeDeps) (*WsDataLoader, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "ws data loader requires explicit runtime dependencies")
 	}

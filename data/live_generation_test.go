@@ -323,7 +323,7 @@ func TestLiveKlineGenerationCanceledDialUsesSubscriptionContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	watcher, dialErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
+	watcher, dialErr := NewSeriesWatcher(&RuntimeDeps{
 		Env:                 &rtenv.Env{Core: state},
 		SubscriptionContext: ctx, IsolatedSubscriptions: true}, listener.Addr().String())
 	if watcher != nil {

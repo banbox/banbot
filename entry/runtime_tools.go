@@ -57,7 +57,7 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	}
 	defer conn.Release()
 	deps := rt.BizDeps()
-	return biz.CalcCorrelationWithRuntimeDeps(args, &biz.CorrelationRuntimeDeps{
+	return biz.CalcCorrelation(args, &biz.CorrelationRuntimeDeps{
 		Queries: q, Runtime: deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
@@ -106,7 +106,7 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	defer conn.Release()
-	return biz.TestKLineConsistencyWithRuntimeDeps(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
+	return biz.TestKLineConsistency(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
 		Queries: q, Symbols: rt.Symbols, Market: market, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})
 }

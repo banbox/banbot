@@ -134,7 +134,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	InitFakeWalletsWithRuntimeDeps(deps)
+	InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	deps.Market.Prices.SetBarPriceAt(startMS, exs, initPrice)
 

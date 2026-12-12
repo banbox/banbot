@@ -126,7 +126,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	// Fill notifications (rpc_channels) for execution-backed robots; the callback
 	// only enqueues, see Runtime.OrderNotifyCallback.
 	biz.InitBridgeOrderMgr(r.BizDeps(), r.OrderNotifyCallback())
-	manager, ok := biz.GetOdMgrWithState(r.Trading, r.defaultAccount).(interface{ BindJobs([]*strat.StratJob) error })
+	manager, ok := biz.GetOdMgr(r.Trading, r.defaultAccount).(interface{ BindJobs([]*strat.StratJob) error })
 	if !ok {
 		return errors.New("runtime: legacy shared facade unavailable")
 	}
@@ -136,7 +136,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	if err := manager.BindJobs(jobs); err != nil {
 		return err
 	}
-	trader, err := biz.NewTraderWithRuntimeDeps(r.BizDeps())
+	trader, err := biz.NewTrader(r.BizDeps())
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (r *Runtime) feedFactorLegacy(row *orm.DataSeries) error {
 	r.publishSeries(matched, row)
 	r.batchFeed(matched, row)
 	if !row.IsWarmUp {
-		manager := biz.GetOdMgrWithState(r.Trading, r.defaultAccount)
+		manager := biz.GetOdMgr(r.Trading, r.defaultAccount)
 		if err := manager.UpdateByDataSeries(nil, row); err != nil {
 			return err
 		}

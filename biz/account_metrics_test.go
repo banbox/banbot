@@ -226,7 +226,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		t.Fatalf("BindRuntimeDeps fail: %v", bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 
 	envA, _ := ta.NewBarEnv("binance", banexg.MarketLinear, symA, tf)
@@ -251,7 +251,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	deps.Strategies.SetJobMap("default", strat.Key(exsB, tf), map[string]*strat.StratJob{stgy.Name: jobB})
 	coreState.SetOrderMatchEnabled(tf, true)
 
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}

@@ -16,8 +16,8 @@ type TelegramOrderManager struct {
 	commands *RemoteCommandService
 }
 
-func NewTelegramOrderManagerWithRuntimeDeps(deps *RuntimeDeps) *TelegramOrderManager {
-	return &TelegramOrderManager{deps: deps, commands: NewRemoteCommandServiceWithRuntimeDeps(deps)}
+func NewTelegramOrderManager(deps *RuntimeDeps) *TelegramOrderManager {
+	return &TelegramOrderManager{deps: deps, commands: NewRemoteCommandService(deps)}
 }
 
 // GetActiveOrders 获取活跃订单列表

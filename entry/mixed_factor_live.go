@@ -264,7 +264,7 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 		return err
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), rt.OrderNotifyCallback())
-	if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
+	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
 	binding.Legacy.Jobs = rt.Strategies.CollectJobs()

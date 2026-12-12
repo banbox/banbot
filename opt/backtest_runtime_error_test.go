@@ -190,7 +190,7 @@ func newHistProviderForTest(t *testing.T) *data.HistProvider {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	})
-	provider, err := data.NewHistProviderWithRuntimeDeps(deps.DataDeps(), nil, nil, nil, false, nil)
+	provider, err := data.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("build historical provider: %v", err)
 	}
@@ -204,7 +204,7 @@ func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, isOpt bool, onB
 }
 
 func TestBackTestLiteConstructorRejectsMissingDependencies(t *testing.T) {
-	lite, err := NewBackTestLiteWithRuntimeDeps(&biz.RuntimeDeps{
+	lite, err := NewBackTestLite(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, true, nil, nil, nil)
 	if lite != nil || err == nil {

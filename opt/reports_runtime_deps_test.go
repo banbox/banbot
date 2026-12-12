@@ -85,7 +85,7 @@ func TestReplayReportDepsOwnStateWithoutPackageRegistries(t *testing.T) {
 	if _, err := calcBtResultWithDeps(nil, nil, "", &ReportDeps{}); err == nil {
 		t.Fatal("report without explicit dependencies passed validation")
 	}
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	if wallet == nil || wallet != deps.Trading.Wallet(deps.account()) {
 		t.Fatal("report replay wallet is not owned by report dependencies")
 	}
@@ -121,7 +121,7 @@ func TestReplayStakeUpdateWritesTheRuntimeAccount(t *testing.T) {
 		Accounts:      map[string]*config.AccountConfig{"default": {StakePctAmt: 50}},
 	}
 	deps := replayReportDepsForTest(source)
-	biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	biz.InitFakeWallets(deps.bizRuntimeDeps())
 	if got := deps.Accounts[deps.DefaultAccount].StakePctAmt; got != 1_000 {
 		t.Fatalf("replay stake amount = %v, want 1000", got)
 	}
@@ -136,7 +136,7 @@ func TestReplayReportWalletUsesItsOwnDefaultAccount(t *testing.T) {
 	if deps.DefaultAccount != "default" || deps.Accounts[deps.DefaultAccount] == nil {
 		t.Fatalf("replay default account = %q, accounts = %#v", deps.DefaultAccount, deps.Accounts)
 	}
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	if got := deps.wallet(); got != wallet {
 		t.Fatal("replay report wallet did not use its own default account")
 	}
@@ -220,14 +220,14 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 	if projected.Accounts["report"] != accounts["report"] || projected.AccountsMu != accountsMu {
 		t.Fatal("report projection lost runtime account ownership")
 	}
-	biz.InitFakeWalletsWithRuntimeDeps(projected)
+	biz.InitFakeWallets(projected)
 	if got := accounts["report"].StakePctAmt; got != 1_000 {
 		t.Fatalf("report stake amount = %v, want 1000", got)
 	}
 }
 
 func TestBtFactorsWithRuntimeDepsRejectsMissingOwnedDependencies(t *testing.T) {
-	if err := BtFactorsWithRuntimeDeps(nil, &biz.RuntimeDeps{
+	if err := BtFactors(nil, &biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	}); err == nil || !strings.Contains(err.Error(), "config") {
 		t.Fatalf("missing factor runtime dependency error = %v, want config", err)

@@ -107,7 +107,7 @@ func TestSymbolsRouteListsEveryMarketByLabel(t *testing.T) {
 	deps := runtimeKlineDeps(t, 1)
 	deps.Symbols, deps.Exchange, deps.Markets = catalog, nil, markets
 	app := fiber.New()
-	RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps, op.FiberOptions{})
+	RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})
 	list := func(path string, status int) []map[string]any {
 		t.Helper()
 		res, err := app.Test(httptest.NewRequest("GET", path, nil))

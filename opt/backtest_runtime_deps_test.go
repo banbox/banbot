@@ -80,7 +80,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 
 func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) biz.Trader {
 	t.Helper()
-	trader, err := biz.NewTraderWithRuntimeDeps(completeBacktestDepsForTest(deps))
+	trader, err := biz.NewTrader(completeBacktestDepsForTest(deps))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,11 +42,11 @@ func (f *AgeFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Erro
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *AgeFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.filterWithRuntimeDeps(deps, symbols, timeMS)
+func (f *AgeFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return f.filter(deps, symbols, timeMS)
 }
 
-func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+func (f *AgeFilter) filter(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if f.Min == 0 && f.Max == 0 {
 		return symbols, nil
 	}
@@ -146,11 +146,11 @@ func (f *VolumePairFilter) Filter(symbols []string, timeMS int64) ([]string, *er
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *VolumePairFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return f.filterWithRuntimeDeps(deps, symbols, timeMS)
+func (f *VolumePairFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return f.filter(deps, symbols, timeMS)
 }
 
-func (f *VolumePairFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+func (f *VolumePairFilter) filter(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
@@ -214,7 +214,7 @@ func (f *VolumePairFilter) Produce(deps *RuntimeDeps, timeMS int64) (*Production
 	if err := orm.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
-	ranked, err := f.filterWithRuntimeDeps(deps, pairs, timeMS)
+	ranked, err := f.filter(deps, pairs, timeMS)
 	if err != nil {
 		return nil, err
 	}
@@ -257,10 +257,10 @@ func compareSymbolVol(a, b *SymbolVol) int {
 	return cmp.Compare(a.Symbol, b.Symbol)
 }
 
-// GetSymbolVolsWithRuntimeDeps loads historical volume using the supplied
+// GetSymbolVols loads historical volume using the supplied
 // runtime policy. The explicit path never snapshots package-level backtest,
 // download, clock, or storage settings.
-func GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
+func GetSymbolVols(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, withEmpty bool) ([]*SymbolVol, *errs.Error) {
 	if deps == nil || deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume data")
 	}
@@ -275,7 +275,7 @@ func GetSymbolVolsWithRuntimeDeps(deps *RuntimeDeps, symbols []string, tf string
 			if len(group.pairs) == 0 {
 				continue
 			}
-			part, partErr := GetSymbolVolsWithRuntimeDeps(group.deps, group.pairs, tf, num, endMS, withEmpty)
+			part, partErr := GetSymbolVols(group.deps, group.pairs, tf, num, endMS, withEmpty)
 			if partErr != nil {
 				return nil, partErr
 			}
@@ -491,20 +491,20 @@ func (f *PriceFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Er
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *PriceFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+func (f *PriceFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
-	return filterByOHLCVWithRuntimeDeps(deps, symbols, "1h", timeMS, 1, core.AdjFront,
+	return filterByOHLCV(deps, symbols, "1h", timeMS, 1, core.AdjFront,
 		func(s string, klines []*banexg.Kline) bool {
 			if len(klines) == 0 {
 				return f.AllowEmpty
 			}
-			return f.validatePriceWithExchange(s, klines[len(klines)-1].Close, deps.Exchange)
+			return f.validatePrice(s, klines[len(klines)-1].Close, deps.Exchange)
 		})
 }
 
-func (f *PriceFilter) validatePriceWithExchange(symbol string, price float64, exchange banexg.BanExchange) bool {
+func (f *PriceFilter) validatePrice(symbol string, price float64, exchange banexg.BanExchange) bool {
 	if exchange == nil {
 		return false
 	}
@@ -572,8 +572,8 @@ func (f *RateOfChangeFilter) Filter(symbols []string, timeMS int64) ([]string, *
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *RateOfChangeFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return filterByOHLCVWithRuntimeDeps(deps, symbols, "1d", timeMS, f.BackDays, core.AdjFront, f.validate)
+func (f *RateOfChangeFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return filterByOHLCV(deps, symbols, "1d", timeMS, f.BackDays, core.AdjFront, f.validate)
 }
 
 func (f *RateOfChangeFilter) validate(pair string, arr []*banexg.Kline) bool {
@@ -601,7 +601,7 @@ func (f *RateOfChangeFilter) validate(pair string, arr []*banexg.Kline) bool {
 	return true
 }
 
-func filterByOHLCVWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeFrame string, endMS int64, limit int,
+func filterByOHLCV(deps *RuntimeDeps, symbols []string, timeFrame string, endMS int64, limit int,
 	adj int, cb func(string, []*banexg.Kline) bool,
 ) ([]string, *errs.Error) {
 	if deps == nil || deps.Exchange == nil {
@@ -635,14 +635,14 @@ func (f *CorrelationFilter) Filter(symbols []string, timeMS int64) ([]string, *e
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *CorrelationFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+func (f *CorrelationFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
-	return f.filterWithRuntimeDeps(deps, deps.Symbols, deps.Exchange, symbols, timeMS)
+	return f.filter(deps, deps.Symbols, deps.Exchange, symbols, timeMS)
 }
 
-func (f *CorrelationFilter) filterWithRuntimeDeps(deps *RuntimeDeps, state *orm.Catalog,
+func (f *CorrelationFilter) filter(deps *RuntimeDeps, state *orm.Catalog,
 	exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for correlation filter")
@@ -803,8 +803,8 @@ func (f *VolatilityFilter) Filter(symbols []string, timeMS int64) ([]string, *er
 	return nil, errNeedRuntime(f.Name)
 }
 
-func (f *VolatilityFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
-	return filterByOHLCVWithRuntimeDeps(deps, symbols, "1d", timeMS, f.BackDays, core.AdjFront,
+func (f *VolatilityFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	return filterByOHLCV(deps, symbols, "1d", timeMS, f.BackDays, core.AdjFront,
 		func(s string, klines []*banexg.Kline) bool {
 			if len(klines) == 0 {
 				return f.AllowEmpty
@@ -845,10 +845,10 @@ func (f *BlockFilter) Filter(symbols []string, timeMS int64) ([]string, *errs.Er
 	return res, nil
 }
 
-// FilterWithRuntimeDeps drops the blocked instruments of the scoped market. The configured names resolve like
+// FilterRuntime drops the blocked instruments of the scoped market. The configured names resolve like
 // every configured name (orm.Catalog.MarketSymbol): a full symbol or a short name of the market; a name the
 // market does not know blocks nothing there.
-func (f *BlockFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
+func (f *BlockFilter) FilterRuntime(deps *RuntimeDeps, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if len(f.Pairs) == 0 || deps == nil || deps.Market == nil || deps.Symbols == nil {
 		return f.Filter(symbols, timeMS)
 	}

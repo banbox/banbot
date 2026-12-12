@@ -98,7 +98,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	if len(sources) == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "no custom series sources are registered")
 	}
-	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
 	}, rt.Clock.TimeMS())
 	if err != nil {

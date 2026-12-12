@@ -874,17 +874,17 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		traded = append(traded, rt.byIns[sym])
 		tfScores[rt.byIns[sym].ID] = map[string]float64{fvTF: 1}
 	}
-	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, traded, tfScores, deps.Orders); loadErr != nil {
+	if _, _, loadErr := deps.Strategies.LoadJobs(traded, tfScores, deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(env.deps)
+	InitOdSubs(env.deps)
 	for _, o := range opts {
 		o(rt)
 	}
 	for _, s := range w.specs {
 		rt.accounts[s.Name] = rt.startAccount(s, deps)
 	}
-	trader, trErr := NewTraderWithRuntimeDeps(env.deps)
+	trader, trErr := NewTrader(env.deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}

@@ -99,7 +99,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 	}
 	rt.Strategies.SetInfoJobMap("default", series.DataSubKey("macro", symbol.ID, "1m"), job)
 	var liteErr *errs.Error
-	runner.lite, liteErr = NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
+	runner.lite, liteErr = NewBackTestLite(deps, true, nil, nil, nil)
 	if liteErr != nil {
 		t.Fatal(liteErr)
 	}

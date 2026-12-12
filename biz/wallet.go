@@ -91,9 +91,9 @@ type BanWallets struct {
 // 余额距上次主动拉取超过此时长时，下单或展示前会自动重新拉取
 const WalletStaleMS = int64(60 * 60 * 1000)
 
-// InitFakeWalletsWithRuntimeDeps initializes the simulated account owned by an explicit runtime from its
+// InitFakeWallets initializes the simulated account owned by an explicit runtime from its
 // configured wallet amounts (config wallet_amounts): the account ledger is emptied and the amounts deposited.
-func InitFakeWalletsWithRuntimeDeps(deps *RuntimeDeps, symbols ...string) *BanWallets {
+func InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets {
 	if deps.Trading == nil {
 		// This constructor returns no error, and allocating into this value copy
 		// would make the new wallet unreachable by the runtime owner.

@@ -42,9 +42,9 @@ func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	if err := manager.afterExit(order); err != nil {
 		t.Fatal(err)
 	}
-	strat.FireOdChangeWithState(deps.Strategies, "test", order, strat.OdChgExitFill)
+	deps.Strategies.FireOdChange("test", order, strat.OdChgExitFill)
 	stop()
-	strat.FireOdChangeWithState(deps.Strategies, "test", order, strat.OdChgExitFill)
+	deps.Strategies.FireOdChange("test", order, strat.OdChgExitFill)
 	if manager.afterExit != nil {
 		t.Fatal("exit callback was not restored")
 	}

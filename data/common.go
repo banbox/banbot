@@ -71,7 +71,7 @@ func (p *periodSta) reset(sid int32, timeMS int64) {
 	p.lock.Unlock()
 }
 
-func trySaveSeriesWithRuntimeDeps(deps *RuntimeDeps, job *SaveSeries, tfSecs int,
+func trySaveSeries(deps *RuntimeDeps, job *SaveSeries, tfSecs int,
 	mntSta *periodSta, hourSta *periodSta) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series save requires explicit runtime dependencies")
@@ -127,7 +127,7 @@ func trySaveSeriesWithRuntimeDeps(deps *RuntimeDeps, job *SaveSeries, tfSecs int
 			return nil
 		}
 		var newEndMS int64
-		newEndMS, _, err = ensureSeriesToWithRuntimeDeps(deps, sess, sid, "1m", prevMS, mntAlign)
+		newEndMS, _, err = ensureSeriesTo(deps, sess, sid, "1m", prevMS, mntAlign)
 		if err != nil {
 			mntSta.reset(sid, newEndMS)
 			log.Error("down kline 1m fail", zap.Int32("sid", sid), zap.Error(err))
@@ -144,7 +144,7 @@ func trySaveSeriesWithRuntimeDeps(deps *RuntimeDeps, job *SaveSeries, tfSecs int
 		mntAlign, prevMS := mntSta.alignAndLast(sess, sid, "1m", expEndMS, cal)
 		if mntAlign > prevMS {
 			// 有缺口，需要先下载缺失部分
-			nextMS, _, err = ensureSeriesToWithRuntimeDeps(deps, sess, sid, job.TimeFrame, prevMS, expEndMS)
+			nextMS, _, err = ensureSeriesTo(deps, sess, sid, job.TimeFrame, prevMS, expEndMS)
 			if nextMS < expEndMS {
 				log.Warn("fetch lack 1m bad", zap.Int32("sid", sid), zap.Int64("end", endMS),
 					zap.Int64("expEnd", expEndMS))
@@ -185,7 +185,7 @@ func trySaveSeriesWithRuntimeDeps(deps *RuntimeDeps, job *SaveSeries, tfSecs int
 		coarseTF, _ := coarseStoredTimeframe(cal)
 		hourAlign, lastMS := hourSta.alignAndLast(sess, sid, coarseTF, endMS, cal)
 		if hourAlign > lastMS {
-			_, _, err = ensureSeriesToWithRuntimeDeps(deps, sess, sid, coarseTF, lastMS, hourAlign)
+			_, _, err = ensureSeriesTo(deps, sess, sid, coarseTF, lastMS, hourAlign)
 		}
 	}
 	if err != nil {
@@ -205,7 +205,7 @@ func resolveSaveSeriesSymbolWithDeps(deps *RuntimeDeps, sid int32) *orm.Instrume
 	return deps.Symbols.BySID(sid)
 }
 
-func ensureSeriesToWithRuntimeDeps(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
+func ensureSeriesTo(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
 	oldEndMS, toEndMS int64) (int64, *orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return oldEndMS, nil, errs.NewMsg(core.ErrBadConfig, "series repair requires explicit runtime dependencies")
@@ -281,9 +281,9 @@ func ensureSeriesToWithRuntimeDeps(deps *RuntimeDeps, sess *orm.Queries, sid int
 	return newEndMS, last, nil
 }
 
-// DownEmitHourKlinesWithRuntimeDeps keeps the periodic live repair on one
+// DownEmitHourKlines keeps the periodic live repair on one
 // runtime's clock, symbols, exchange, and identity.
-func DownEmitHourKlinesWithRuntimeDeps(deps *RuntimeDeps, dp *LiveProvider, endsMap map[int32]int64) {
+func DownEmitHourKlines(deps *RuntimeDeps, dp *LiveProvider, endsMap map[int32]int64) {
 	if deps == nil {
 		log.Error("down emit hour klines requires explicit runtime dependencies")
 		return
@@ -316,7 +316,7 @@ func DownEmitHourKlinesWithRuntimeDeps(deps *RuntimeDeps, dp *LiveProvider, ends
 		// The coarse stored timeframe of the instrument, up to the first bar that is not complete now.
 		coarseTF, coarseMS := coarseStoredTimeframe(exs.Calendar())
 		curEndMS := exs.Calendar().Align(coarseMS, nowMS)
-		newEnd, last, err := ensureSeriesToWithRuntimeDeps(deps, sess, exs.ID, coarseTF, lastEnd, curEndMS)
+		newEnd, last, err := ensureSeriesTo(deps, sess, exs.ID, coarseTF, lastEnd, curEndMS)
 		if err != nil {
 			log.Error("ensureSeriesTo "+coarseTF+" fail", zap.Int32("sid", exs.ID), zap.Error(err))
 			continue
@@ -351,7 +351,7 @@ func gapRecoverySymbol(symbols *orm.Catalog, exs *orm.Instrument) (*orm.Instrume
 	return resolved, nil
 }
 
-func (j *PairTFCache) fillLacksWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, subTfSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
+func (j *PairTFCache) fillLacks(deps *RuntimeDeps, exs *orm.Instrument, subTfSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "gap recovery requires explicit runtime dependencies")
 	}
@@ -377,7 +377,7 @@ func (j *PairTFCache) fillLacksWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instr
 	cal := deps.Symbols.Calendar(exs)
 	bigStartMS := cal.BarOpen(tfMSecs, cal.Align(tfMSecs, j.SubNextMS))
 	var preRows []*orm.DataSeries
-	_, preRows, err = autoFetchOhlcvWithRuntimeDeps(deps, exs, fetchTF, bigStartMS, startMS)
+	_, preRows, err = autoFetchOhlcv(deps, exs, fetchTF, bigStartMS, startMS)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +386,7 @@ func (j *PairTFCache) fillLacksWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instr
 	if len(preRows) > 0 {
 		fromTFMS := int64(subTfSecs * 1000)
 		var oldBars []*orm.DataSeries
-		oldBars, _, err = buildAggSeriesWithRuntimeDeps(deps, exs, j.TimeFrame, preRows,
+		oldBars, _, err = buildAggSeries(deps, exs, j.TimeFrame, preRows,
 			tfMSecs, 0, nil, fromTFMS, false)
 		if err != nil {
 			return nil, err
@@ -400,7 +400,7 @@ func (j *PairTFCache) fillLacksWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instr
 	return doneBars, nil
 }
 
-func autoFetchOhlcvWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, endMS int64) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
+func autoFetchOhlcv(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, endMS int64) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime data dependencies are required")
 	}

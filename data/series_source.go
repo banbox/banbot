@@ -152,7 +152,7 @@ func NewSeriesRuntimeWithCatalog(catalog *DataSourceCatalog, sink DataSink) *Ser
 	return &SeriesRuntime{Catalog: catalog, Sink: sink}
 }
 
-func NewSeriesRuntimeWithRuntimeDeps(deps *RuntimeDeps, sink DataSink) *SeriesRuntime {
+func NewSeriesRuntime(deps *RuntimeDeps, sink DataSink) *SeriesRuntime {
 	if deps == nil {
 		return NewSeriesRuntimeWithCatalog(nil, sink)
 	}

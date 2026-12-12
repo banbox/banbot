@@ -104,13 +104,13 @@ func (u *Universe) Select(deps *RuntimeDeps, timeMS int64) (*Production, *errs.E
 		return nil, err
 	}
 	if u.rank != nil {
-		if symbols, err = u.rank.FilterWithRuntimeDeps(deps, symbols, timeMS); err != nil {
+		if symbols, err = u.rank.FilterRuntime(deps, symbols, timeMS); err != nil {
 			return nil, err
 		}
 	} else if u.max > 0 && u.max < len(symbols) {
 		symbols = symbols[:u.max]
 	}
-	if symbols, err = FilterPairsWithRuntimeDeps(u.filters, deps, symbols, timeMS); err != nil {
+	if symbols, err = FilterPairs(u.filters, deps, symbols, timeMS); err != nil {
 		return nil, err
 	}
 	// a ranking or filter may drop the contracts the metadata describes: keep the chain, the symbols are the selection

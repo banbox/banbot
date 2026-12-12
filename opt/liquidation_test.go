@@ -49,7 +49,7 @@ func TestApplyLiquidationZeroEquityMetrics(t *testing.T) {
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()
 	r.reportDeps = deps
@@ -116,7 +116,7 @@ func TestApplyLiquidationClampsNonPositiveDailyCloses(t *testing.T) {
 	start := int64(1700006400000)
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()
 	r.reportDeps = deps

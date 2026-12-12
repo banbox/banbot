@@ -146,9 +146,9 @@ func selectParallelError(errCh <-chan parallelError) *errs.Error {
 	return selected.err
 }
 
-// NewTraderWithRuntimeDeps binds a complete runtime to a Trader. Runtime
+// NewTrader binds a complete runtime to a Trader. Runtime
 // roots own construction; this function never supplies missing state.
-func NewTraderWithRuntimeDeps(deps *RuntimeDeps) (Trader, *errs.Error) {
+func NewTrader(deps *RuntimeDeps) (Trader, *errs.Error) {
 	if err := validateTraderRuntimeDeps(deps); err != nil {
 		return Trader{}, err
 	}
@@ -1175,7 +1175,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 			strat.CheckJobInOutNum(job, "OnInfoBar", num1, num2)
 		}
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
+			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
 		}
 	}
 	if env.VNum > 1000 && !isWarmup {
@@ -1294,7 +1294,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 			strat.CheckJobInOutNum(job, "OnInfoBar", num1, num2)
 		}
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
+			AddBatchJob(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
 		}
 	}
 	if env.VNum > 1000 && !isWarmup {
@@ -1339,7 +1339,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
 	if !barExpired {
 		if isBatch {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
+			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
 		}
 	} else {
 		entryNum := job.PendingEntryCount()

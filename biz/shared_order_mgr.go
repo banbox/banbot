@@ -1951,7 +1951,7 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 	job := m.jobs[sharedJobIdentity{od.Strategy, od.Symbol, od.Timeframe}]
 	m.mu.Unlock()
 	dispatch := func() {
-		strat.FireOdChangeWithState(m.deps.Strategies, m.deps.DefaultAccount, od, kind)
+		m.deps.Strategies.FireOdChange(m.deps.DefaultAccount, od, kind)
 		if job != nil {
 			applyHedgeOff(job, od, kind)
 			if job.Strat.OnOrderChange != nil {

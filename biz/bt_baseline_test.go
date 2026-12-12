@@ -481,7 +481,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		tb.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	for _, configure := range setup {
 		configure(deps.Trading.OrderManager("default").(*SimBroker))
@@ -491,11 +491,11 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	for _, ins := range exsList {
 		tfScores[ins.ID] = map[string]float64{blTF: 1}
 	}
-	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, exsList, tfScores, deps.Orders); loadErr != nil {
+	if _, _, loadErr := deps.Strategies.LoadJobs(exsList, tfScores, deps.Orders); loadErr != nil {
 		tb.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(deps)
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	InitOdSubs(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		tb.Fatal(trErr)
 	}
@@ -541,7 +541,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 			tb.Fatalf("feed %s@%d: %v", blSymbols[bar.sym], bar.ms, feedErr)
 		}
 	}
-	if cleanErr := CleanUpOdMgrWithState(deps.Trading); cleanErr != nil {
+	if cleanErr := CleanUpOdMgr(deps.Trading); cleanErr != nil {
 		tb.Fatalf("cleanup: %v", cleanErr)
 	}
 	if !dump {

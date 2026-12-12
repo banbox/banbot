@@ -33,12 +33,12 @@ type providerBlockingConn struct {
 }
 
 func TestRuntimeProvidersRequireExplicitStrategyState(t *testing.T) {
-	if provider, err := NewHistProviderWithRuntimeDeps(&RuntimeDeps{
+	if provider, err := NewHistProvider(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, nil, nil, nil, false, nil); err == nil || provider != nil {
 		t.Fatalf("historical provider = %#v, error = %v", provider, err)
 	}
-	if provider, err := NewLiveProviderWithRuntimeDeps(&RuntimeDeps{
+	if provider, err := NewLiveProvider(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, nil, nil); err == nil || provider != nil {
 		t.Fatalf("live provider = %#v, error = %v", provider, err)
@@ -1108,11 +1108,11 @@ func TestRunHistFeedersRotatesExactTies(t *testing.T) {
 		&stubHistFeeder{name: "second", symbol: "same", times: []int64{100, 100}, runs: &runs},
 	}
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1133,11 +1133,11 @@ func TestRunHistFeedersOrdersByTimeAndSymbol(t *testing.T) {
 		&stubHistFeeder{symbol: "a", times: []int64{100, 200}, runs: &runs},
 	}
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1162,7 +1162,7 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 	}
 	makeCalls := 0
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder {
 		makeCalls++
@@ -1172,7 +1172,7 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 		return []IHistFeeder{base, added}
 	}, versions, nil)
 	if err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 
 	want := []histFeederBatch{
@@ -1186,16 +1186,16 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 }
 
 func TestRunHistFeedersHandlesEmptyFeeders(t *testing.T) {
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 }
 
 func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
-	err := RunHistFeedersWithRuntimeDeps(nil, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
+	err := RunHistFeeders(nil, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err == nil || !strings.Contains(err.Error(), "runtime dependencies") {
 		t.Fatalf("nil runtime dependencies error = %v, want explicit dependency error", err)
 	}
@@ -1215,8 +1215,8 @@ func replaySymbolOrder(t *testing.T, deps *RuntimeDeps, symbols []string, times 
 	for _, sym := range symbols {
 		feeders = append(feeders, &stubHistFeeder{symbol: sym, times: times, runs: &runs})
 	}
-	if err := RunHistFeedersWithRuntimeDeps(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+	if err := RunHistFeeders(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 	return runs
 }

@@ -61,7 +61,7 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 		Env:   &ta.BarEnv{}, Ins: btc, TimeFrame: "1m", OrderNum: 6,
 	}
 	strategies.SetJobMap("default", Key(btc, "1m"), map[string]*StratJob{"rotation": job})
-	resetJobsWithState(strategies, state, orders)
+	strategies.resetJobs(state, orders)
 
 	longIDs := make([]int64, len(job.LongOrders))
 	for i, od := range job.LongOrders {

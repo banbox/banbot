@@ -102,7 +102,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 	if deps.Accounts["live"] != rt.Accounts["live"] || deps.AccountsMu != &rt.accountsMu {
 		t.Fatal("Runtime.BizDeps did not expose its owned account execution state")
 	}
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(deps)
+	trader, traderErr := biz.NewTrader(deps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -917,7 +917,7 @@ func TestRuntimeBatchCanBackTrader(t *testing.T) {
 	}
 	t.Cleanup(rt.Close)
 
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := biz.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -951,11 +951,11 @@ func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 
-	firstTrader, firstTraderErr := biz.NewTraderWithRuntimeDeps(first.BizDeps())
+	firstTrader, firstTraderErr := biz.NewTrader(first.BizDeps())
 	if firstTraderErr != nil {
 		t.Fatal(firstTraderErr)
 	}
-	secondTrader, secondTraderErr := biz.NewTraderWithRuntimeDeps(second.BizDeps())
+	secondTrader, secondTraderErr := biz.NewTrader(second.BizDeps())
 	if secondTraderErr != nil {
 		t.Fatal(secondTraderErr)
 	}
@@ -997,7 +997,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 
 	strategyDeps := second.BizDeps()
 	strategyDeps.Strategies = first.Strategies
-	if _, err := biz.NewTraderWithRuntimeDeps(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
+	if _, err := biz.NewTrader(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
 		t.Fatalf("cross-runtime strategy state error = %v", err)
 	}
 	if first.Strategies.Core != first.Core {
@@ -1009,7 +1009,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 	// ownership verification.
 	orderDeps.Strategies = second.Strategies
 	orderDeps.Orders = first.Orders
-	if _, err := biz.NewTraderWithRuntimeDeps(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
+	if _, err := biz.NewTrader(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("cross-runtime order state error = %v", err)
 	}
 }

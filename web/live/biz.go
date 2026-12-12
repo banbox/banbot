@@ -65,7 +65,7 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 			Env: &rtenv.Env{},
 		}
 	}
-	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(deps),
+	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandService(deps),
 		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
 }
 

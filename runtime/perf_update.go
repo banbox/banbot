@@ -10,14 +10,13 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
 )
 
 // Strategy performance (strat_perf) on execution-backed runtimes.
 //
 // The legacy OrderMgr.finishOrder recomputes a job's score with
-// strat.CalcJobScoresWithState after every finished order, reading the job's
+// strat.CalcJobScores after every finished order, reading the job's
 // last max_od_num closed orders from OrderState.HistoricalOrders(). The
 // execution-backed managers never populate that history, so closed orders are
 // kept here: a bounded per-job ring fed from the manager order callback. The
@@ -224,8 +223,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	for _, e := range job.ring {
 		state.AddHistoricalOrder(e.od)
 	}
-	if err := strat.CalcJobScoresWithState(deps.Strategies, deps.Core, state, deps.DefaultAccount,
-		int32(od.Sid), od.Timeframe, od.Strategy); err != nil {
+	if err := deps.Strategies.CalcJobScores(state, deps.DefaultAccount, int32(od.Sid), od.Timeframe, od.Strategy); err != nil {
 		deps.Logger().Error("calc job performance fail", zap.Error(err),
 			zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 		return

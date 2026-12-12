@@ -62,14 +62,14 @@ func waitWatcherConn(t *testing.T, accepted chan net.Conn, acceptErr chan error,
 	return nil
 }
 
-func TestSeriesWatcherRuntimePingStopsWithRuntimeState(t *testing.T) {
+func TestSeriesWatcherRuntimePingStops(t *testing.T) {
 	listener, accepted, acceptErr := newWatcherListener(t)
 	state, err := core.NewState(context.Background())
 	if err != nil {
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
+	watcher, watchErr := NewSeriesWatcher(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}, listener.Addr().String())
 	if watchErr != nil {
@@ -118,7 +118,7 @@ func TestSeriesWatcherRunForeverJoinsPingAfterClientStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.SetMode(core.ModeLive)
-	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
+	watcher, watchErr := NewSeriesWatcher(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
 	}, listener.Addr().String())
 	if watchErr != nil {

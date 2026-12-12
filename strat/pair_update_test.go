@@ -204,7 +204,6 @@ func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
 	res, updateErr := stg.UpdatePairs(PairUpdateReq{
 		StrategyState: firstStrategies,
 		Core:          first,
-		Exchange:      &pairUpdateTestExchange{},
 		Add:           []string{"FIRST-ADDED/USDT"},
 		Strat:         stg,
 	})
@@ -217,7 +216,6 @@ func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
 	secondRes, secondUpdateErr := stg.UpdatePairs(PairUpdateReq{
 		StrategyState: secondStrategies,
 		Core:          second,
-		Exchange:      &pairUpdateTestExchange{},
 		Add:           []string{"SECOND-ADDED/USDT"},
 		Strat:         stg,
 	})
@@ -257,8 +255,8 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	})
 	firstCore.EnsureRuntimeMaps()
 	secondCore.EnsureRuntimeMaps()
-	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Symbols: newPairUpdateCatalog()})
-	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Symbols: newPairUpdateCatalog()})
+	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
+	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
 	first.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	second.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	// The hooks name another runtime; the request's own state and core win.
@@ -276,7 +274,6 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 		Strat:         stg,
 		StrategyState: first,
 		Core:          firstCore,
-		Exchange:      &pairUpdateTestExchange{},
 		ForceAdd:      true,
 		Add:           []string{"FIRST/USDT"},
 	})
@@ -308,7 +305,6 @@ func TestUpdatePairsStrategyStateRequiresItsOwnHooks(t *testing.T) {
 	_, updateErr := stg.UpdatePairs(PairUpdateReq{
 		Strat:         stg,
 		StrategyState: state,
-		Exchange:      &pairUpdateTestExchange{},
 		ForceAdd:      true,
 		Add:           []string{"BTC/USDT"},
 	})
@@ -370,20 +366,19 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 
 	// New symbols must be scored, which needs a venue: neither a market nor the given exchange serves them, and there
 	// is no process-wide exchange to fall back to.
-	_, missingErr := calcPairTfScoresForRuntime(strategyState, symbols, nil, []*orm.Instrument{symbols.BySID(2)})
+	_, missingErr := calcPairTfScoresForRuntime(strategyState, symbols, []*orm.Instrument{symbols.BySID(2)})
 	if missingErr == nil || missingErr.Code != core.ErrExgNotInit {
 		t.Fatalf("symbol rotation without an exchange: error = %v, want ErrExgNotInit", missingErr)
 	}
 
 	// OnSymbols names are resolved through the markets of the catalog.
-	given := &pairUpdateTestExchange{}
 	venue := marketsJobsVenue("runtime", banexg.MarketSpot, "BASE/USDT", "ADDED/USDT")
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{config.DefAcc}}, venue, venue)
 	symbols.BindMarkets(markets)
 
 	tfScores := map[int32]map[string]float64{}
-	got, callErr := callStratSymbolsWithExchange(strategyState, runtimeState, symbols, given, stg, []*orm.Instrument{symbols.BySID(1)}, tfScores)
+	got, callErr := callSymbols(strategyState, runtimeState, symbols, stg, []*orm.Instrument{symbols.BySID(1)}, tfScores)
 	if callErr != nil {
 		t.Fatalf("explicit exchange lookup failed: %v", callErr)
 	}
@@ -418,12 +413,12 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 	}
 	strategies := NewState()
 	strategies.Symbols = symbols
+	strategies.Markets = exg.MarketsOf(&pairUpdateTestExchange{})
 	strategies.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	warmed := false
 	var started, stopped []string
 	strategies.SetPairUpdateHooks(PairUpdateHooks{
 		Core: state, SymbolState: symbols, StrategyState: strategies,
-		Exchange: &pairUpdateTestExchange{},
 		SubWarmPairs: func(map[int32]map[string]int, bool) *errs.Error {
 			warmed = true
 			return nil
@@ -459,9 +454,7 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 }
 
 func TestInitBarEnvUsesSymbolIdentity(t *testing.T) {
-	coreState := &core.State{}
-
-	env := initBarEnvWithState(nil, coreState, &orm.Instrument{
+	env := (*State)(nil).initBarEnv(&orm.Instrument{
 		Scope:  "runtime",
 		Kind:   orm.KindPerp,
 		Symbol: "RUNTIME/USDT:USDT", Base: "RUNTIME", Quote: "USDT", Settle: "USDT",
@@ -683,7 +676,7 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 		OnBatchInfos: func(string, map[int32]*JobEnv) {},
 	}
 
-	ensureStratJobWithRuntimeState(state, nil, stgy, "15m", exs, env, core.OdDirtBoth, func(int32, string, int) {}, accStratLimits{}, nil)
+	state.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth, func(int32, string, int) {}, accStratLimits{})
 
 	job := state.accJobs[config.DefAcc][Key(exs, "15m")][stgy.Name]
 	if job == nil {
@@ -717,8 +710,8 @@ func TestEnsureStratJobWithRuntimeStateUsesBoundCore(t *testing.T) {
 		t.Fatal(envErr)
 	}
 	stgy := &TradeStrat{Name: "runtime-match", Policy: &config.RunPolicyConfig{}}
-	ensureStratJobWithRuntimeState(strategyState, nil, stgy, "15m", exs, env, core.OdDirtBoth,
-		func(int32, string, int) {}, accStratLimits{}, nil)
+	strategyState.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth,
+		func(int32, string, int) {}, accStratLimits{})
 
 	if !runtimeCore.OrderMatchTfsSnapshot()["15m"] {
 		t.Fatalf("bound runtime core was not updated: %v", runtimeCore.OrderMatchTfsSnapshot())
@@ -745,8 +738,8 @@ func TestEnsureStratJobWithRuntimeStateWithoutCoreTouchesNoCoreState(t *testing.
 		t.Fatal(err)
 	}
 	stgy := &TradeStrat{Name: "runtime-without-core", Policy: &config.RunPolicyConfig{}}
-	ensureStratJobWithRuntimeState(strategyState, nil, stgy, "15m", exs, env, core.OdDirtBoth,
-		func(int32, string, int) {}, accStratLimits{}, nil)
+	strategyState.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth,
+		func(int32, string, int) {}, accStratLimits{})
 
 	job := strategyState.accJobs[config.DefAcc][ek("BTC/USDT", "15m")][stgy.Name]
 	if job == nil || job.rtCore() != nil {

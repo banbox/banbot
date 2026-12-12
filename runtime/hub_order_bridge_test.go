@@ -80,7 +80,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 		t.Fatal("remote robot acquired local execution state")
 	}
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
-	if got := biz.GetOdMgrWithState(f.rt.Trading, "default"); got != f.manager {
+	if got := biz.GetOdMgr(f.rt.Trading, "default"); got != f.manager {
 		t.Fatalf("job loader replaced remote facade with %T", got)
 	}
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}

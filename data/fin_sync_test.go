@@ -526,7 +526,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			job.BindRuntimeState(state, state.Core, nil)
 		}
 		// the batch path of a run start: plan + ensure, as the back-test does before its first bar
-		runtime := NewSeriesRuntimeWithRuntimeDeps(deps, nil)
+		runtime := NewSeriesRuntime(deps, nil)
 		plan, planErr := runtime.Plan(strat.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
 		if planErr != nil {
 			t.Fatal(planErr)

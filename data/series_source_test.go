@@ -563,7 +563,7 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	clockA := btime.NewClockState(true, nil)
 	clockA.SetTimeMS(100)
 	configSnapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
-	providerA, providerErr := NewHistProviderWithRuntimeDeps(&RuntimeDeps{
+	providerA, providerErr := NewHistProvider(&RuntimeDeps{
 		Env: &rtenv.Env{Clock: clockA, Config: configSnapshot},
 
 		Catalog: catalogA, Strategies: strat.NewState(),

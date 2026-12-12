@@ -42,7 +42,7 @@ type RuntimeDeps struct {
 	// LoadBars replaces the stored-bar reader of turnover rankings (research and tests). nil = the stored bars,
 	// downloaded first when the runtime allows it.
 	LoadBars BarLoader
-	// SkippedPairs is set by RefreshPairListWithRuntimeDeps (AllowRetiredPairs only): static pairs with no stored data inside
+	// SkippedPairs is set by RefreshPairList (AllowRetiredPairs only): static pairs with no stored data inside
 	// the backtest window (retired before it / listed after it) that were left out of the pool (BtFeatureLevel 9).
 	SkippedPairs []orm.SkippedPair
 }
@@ -55,7 +55,7 @@ type BarLoader func(deps *RuntimeDeps, symbols []string, tf string, num int, end
 // configuration, symbols, history or exchange metadata. Filters that only
 // transform the pair list implement IFilter alone.
 type RuntimeFilter interface {
-	FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)
+	FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)
 }
 
 // ConfigValidator is implemented by filters that check their configuration: CreateFilter calls it after

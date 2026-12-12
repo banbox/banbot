@@ -12,7 +12,7 @@ Hub account lifetime is independent of robots. Robot Stop/Join closes its own bo
 
 ## CryptoTrader
 
-`NewCryptoTraderWithRuntimeDeps(deps biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `CryptoTraderStartupFunc` (`func(context.Context, *CryptoTrader) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(args, startup)`.
+`NewCryptoTrader(deps biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `CryptoTraderStartupFunc` (`func(context.Context, *CryptoTrader) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(args, startup)`.
 
 | API | Purpose |
 | --- | --- |
@@ -20,9 +20,9 @@ Hub account lifetime is independent of robots. Robot Stop/Join closes its own bo
 | `(*CryptoTrader).PublishSeries(msg *data.SeriesMsg)` | Push one live row to Dashboard subscribers |
 | `(*CryptoTrader).SetDashboardLifecycle(account, journal, owner)` | Bind the read-only account timeline before `StartWebAPI` |
 | `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | Register the maintenance jobs and start the task's scheduler |
-| `VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
-| `CheckAccountWithExchange(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |
-| `CloseOrdersWithRuntimeDeps(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | Close orders by account, instrument and strategy; `TradeCloseResult{Closed, Failed}` |
+| `VerifyLiveAccounts(deps biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
+| `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |
+| `CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | Close orders by account, instrument and strategy; `TradeCloseResult{Closed, Failed}` |
 | `StartScriptSignal(trader, ScriptSignalOptions) (*ScriptSignal, *errs.Error)` | Start the script signal runner; it stops with the trader |
 
 Trader uses Runtime.Accounts and its lock without mutating Config Snapshot.

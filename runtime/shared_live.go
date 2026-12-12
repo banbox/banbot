@@ -46,7 +46,7 @@ func (r *Runtime) NewFactorLiveProvider(consume data.FnDataSeries, end data.Func
 	if r == nil || !(r.hubMarketData || r.sharedMarketData && r.sharedExecution != nil) || r.Markets.Len() == 0 || consume == nil || r.Core.IsBacktest() {
 		return nil, errs.NewMsg(core.ErrBadConfig, "factor live provider requires explicit shared realtime market-data composition")
 	}
-	return data.NewLiveProviderWithRuntimeDeps(r.DataDeps(), consume, end)
+	return data.NewLiveProvider(r.DataDeps(), consume, end)
 }
 
 // BindFactorLive connects provider callbacks to the bounded Live engine. The

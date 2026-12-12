@@ -51,13 +51,13 @@ type KlineLoadRuntimeDeps struct {
 	Market *exg.MarketCtx
 }
 
-func LoadZipSeriesWithRuntimeDeps(deps *KlineLoadRuntimeDeps) data.FuncReadZipItem {
+func LoadZipSeries(deps *KlineLoadRuntimeDeps) data.FuncReadZipItem {
 	return func(inPath string, fid int, file *zip.File, _ interface{}) *errs.Error {
-		return loadZipSeriesWithRuntimeDeps(inPath, fid, file, deps)
+		return loadZipSeries(inPath, fid, file, deps)
 	}
 }
 
-func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDeps) *errs.Error {
+func loadZipSeries(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDeps) *errs.Error {
 	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline import runtime dependencies are required")
 	}
@@ -367,7 +367,7 @@ func resolveInMarkets(symbols *orm.Catalog, markets []*exg.MarketCtx, symbol str
 	return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "%s is not an instrument of market %s", symbol, strings.Join(labels, ", "))
 }
 
-func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
+func AggBigKlines(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
 	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline aggregate runtime dependencies are required")
 	}
@@ -454,7 +454,7 @@ type KlineMaintenanceDeps struct {
 	Confirm  func([]string, string, string, bool) bool
 }
 
-func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.PrgCB) *errs.Error {
+func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.PrgCB) *errs.Error {
 	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline export runtime dependencies are required")
 	}
@@ -544,7 +544,7 @@ func ExportKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDep
 	return nil
 }
 
-func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
+func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline purge runtime dependencies are required")
 	}
@@ -618,7 +618,7 @@ func PurgeKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps
 	return nil
 }
 
-func ExportAdjFactorsWithRuntimeDeps(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
+func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	if args == nil || deps == nil || deps.Context == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "adjustment export runtime dependencies are required")
 	}
@@ -689,7 +689,7 @@ type CorrelationRuntimeDeps struct {
 	Logger *zap.Logger
 }
 
-func CalcCorrelationWithRuntimeDeps(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.Error {
+func CalcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.Error {
 	if deps == nil || deps.Queries == nil || deps.Runtime == nil || deps.Runtime.ConfigView() == nil ||
 		deps.Runtime.Symbols == nil || deps.Runtime.Clock == nil {
 		return errs.NewMsg(core.ErrBadConfig, "correlation runtime dependencies are required")
@@ -718,7 +718,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	}
 	var pairs []*orm.Instrument
 	var err *errs.Error
-	pairs, err = goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
+	pairs, err = goods.RefreshPairList(&goods.RuntimeDeps{
 		Env: &rtenv.Env{Core: deps.Runtime.Core, Clock: deps.Runtime.Clock, Storage: deps.Runtime.Storage, Symbols: deps.Runtime.Symbols, Markets: deps.Runtime.Markets, Config: config.WrapSnapshot(deps.Runtime.ConfigView(), deps.Runtime.Config.DataDir)},
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {
@@ -885,19 +885,11 @@ type tfFuts struct {
 	Futs  []*orm.DataSeries
 }
 
-/*
-RunHistSeries
-Replay OHLCV-shaped DataSeries within a specified time range for multiple symbols, supporting multiple timeFrames and returning n future min-timeframe events.
-对多个品种回放指定时间范围的 DataSeries，支持多周期，支持返回未来 n 个最小周期事件。
-*/
-func RunHistSeries(args *RunHistSeriesArgs) *errs.Error {
-	return runHistSeries(args, nil)
-}
-
-// RunHistSeriesWithRuntimeDeps replays series using runtime-owned storage,
-// exchange, clock, symbols, strategy state, and cancellation. RunHistSeries is
-// retained as the compatibility tool entrypoint for existing integrations.
-func RunHistSeriesWithRuntimeDeps(args *RunHistSeriesArgs, deps *RuntimeDeps) *errs.Error {
+// RunHistSeries replays OHLCV-shaped DataSeries within a specified time range for multiple symbols, supporting
+// multiple timeFrames and returning n future min-timeframe events, using runtime-owned storage, exchange, clock,
+// symbols, strategy state, and cancellation.
+// 对多个品种回放指定时间范围的 DataSeries，支持多周期，支持返回未来 n 个最小周期事件。
+func RunHistSeries(args *RunHistSeriesArgs, deps *RuntimeDeps) *errs.Error {
 	missing := make([]string, 0, 8)
 	if deps.Core == nil {
 		missing = append(missing, "core")
@@ -1005,7 +997,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 			})
 		}
 		futures[exs.Symbol] = tfList
-		feeder, err := data.NewDBSeriesFeederWithRuntimeDeps(dataDeps, exs, onItemBar, true)
+		feeder, err := data.NewDBSeriesFeeder(dataDeps, exs, onItemBar, true)
 		if err != nil {
 			return err
 		}
@@ -1051,7 +1043,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 		}
 		return feeders
 	}
-	err := data.RunHistFeedersWithRuntimeDeps(dataDeps, makeFeeders, args.VerCh, nil)
+	err := data.RunHistFeeders(dataDeps, makeFeeders, args.VerCh, nil)
 	if args.OnEnvEnd != nil {
 		args.OnEnvEnd(nil)
 	}
@@ -1076,11 +1068,11 @@ type ExgOrderSet struct {
 	location *time.Location
 }
 
-// NewExgOrderSetWithRuntimeDeps opens the persisted order cache owned by one
+// NewExgOrderSet opens the persisted order cache owned by one
 // runtime. The orders are those of the account's trading venue (an account
 // without a broker yields the typed not-supported error); exgName and market
 // default to that venue's identity and must match it when given.
-func NewExgOrderSetWithRuntimeDeps(deps *RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
+func NewExgOrderSet(deps *RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
 	if deps.Config == nil || deps.Config.DataDir == "" || deps.Markets.Len() == 0 || deps.Core == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config, markets, and core are required")
 	}
@@ -1344,7 +1336,7 @@ func (s *ExgOrderSet) Get(startMS, endMS int64, pairs []string, botName string) 
 	return result, nil
 }
 
-// KlineConsistencyDeps carries the dependencies of TestKLineConsistencyWithRuntimeDeps,
+// KlineConsistencyDeps carries the dependencies of TestKLineConsistency,
 // which checks the consistency of K-line data in dump files.
 // It verifies:
 // 1. Each K-line's time is within 1 minute of its row time
@@ -1362,10 +1354,10 @@ type KlineConsistencyDeps struct {
 
 var registerConsistencyGobTypes sync.Once
 
-// TestKLineConsistencyWithRuntimeDeps compares a dump against local stored
+// TestKLineConsistency compares a dump against local stored
 // bars. It never downloads missing data: the dump check must not mutate the
 // database or reach an exchange while inspecting a prior live run.
-func TestKLineConsistencyWithRuntimeDeps(path string, deps KlineConsistencyDeps) error {
+func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 	if path == "" {
 		return errors.New("dump path is required")
 	}

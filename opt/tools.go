@@ -71,9 +71,9 @@ func ReadBacktestOrderSID(path string) (int32, *errs.Error) {
 	return int32(orders[0].Sid), nil
 }
 
-// CompareExgBTOrdersWithRuntimeDeps compares downloaded exchange orders with
+// CompareExgBTOrders compares downloaded exchange orders with
 // a backtest using only one explicit runtime and its resolved identity.
-func CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error {
+func CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error {
 	return compareExgBTOrders(options, deps)
 }
 
@@ -110,7 +110,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 		return errors.New("no batcktest orders found")
 	}
 	outDir := filepath.Join(deps.Runtime.Config.DataDir, "exgOrders")
-	exgOrders, err := loadExgOrdersWithRuntimeDeps(deps.Runtime, options.Account, exgName, exg.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
+	exgOrders, err := loadExgOrders(deps.Runtime, options.Account, exgName, exg.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
 	if err != nil {
 		return err
 	}
@@ -297,8 +297,8 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	return dumpOrdersCSV(exgOdList, outPath, reportDeps)
 }
 
-func loadExgOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
-	save, err := biz.NewExgOrderSetWithRuntimeDeps(deps, account, exgName, market)
+func loadExgOrders(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
+	save, err := biz.NewExgOrderSet(deps, account, exgName, market)
 	if err != nil {
 		return nil, err
 	}
@@ -806,9 +806,9 @@ func SnapshotFactors() map[string]FactorFunc {
 	return result
 }
 
-// BtFactorsWithRuntimeDeps evaluates rolling factors with state owned by one
+// BtFactors evaluates rolling factors with state owned by one
 // runtime. It does not initialize, reset, or restore process-wide state.
-func BtFactorsWithRuntimeDeps(args []string, deps *biz.RuntimeDeps) error {
+func BtFactors(args []string, deps *biz.RuntimeDeps) error {
 	command, options := newBtFactorsCommand()
 	command.SetArgs(args)
 	if err := command.ParseFlags(args); err != nil {
@@ -840,7 +840,7 @@ type btFactorsOptions struct {
 
 // NewBtFactorsCommandWithRun builds the command for an explicit composition
 // root that owns runtime construction. run receives the parsed --config paths
-// and the normalized flag list for BtFactorsWithRuntimeDeps.
+// and the normalized flag list for BtFactors.
 func NewBtFactorsCommandWithRun(run func(configs, args []string) error) *cobra.Command {
 	command, options := newBtFactorsCommand()
 	command.RunE = func(_ *cobra.Command, _ []string) error {
@@ -1078,9 +1078,9 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	return nil
 }
 
-// CutOrdersInRangeWithRuntimeDeps performs the same replay-window clipping
+// CutOrdersInRange performs the same replay-window clipping
 // with an explicit symbol catalog and storage owner.
-func CutOrdersInRangeWithRuntimeDeps(orders []*ormo.InOutOrder, startMS, endMS int64, deps *biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
+func CutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
 	return cutOrdersInRange(orders, startMS, endMS, NewReportDeps(deps))
 }
 
@@ -1199,10 +1199,10 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 	return pairOrders, nil
 }
 
-// BuildBtResultWithRuntimeDeps builds a report from an explicit runtime. The
+// BuildBtResult builds a report from an explicit runtime. The
 // path does not install or restore process-wide config, wallet, order, price,
 // or core state.
-func BuildBtResultWithRuntimeDeps(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
+func BuildBtResult(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "build backtest result args are required")
 	}

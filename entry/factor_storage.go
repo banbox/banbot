@@ -239,7 +239,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	pairDeps := &goods.RuntimeDeps{
 		Env:               &rtenv.Env{Core: task.Core, Clock: task.Clock, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, Config: snapshot},
 		AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
-	pairs, pairErr := goods.RefreshPairListWithRuntimeDeps(pairDeps, task.Clock.TimeMS())
+	pairs, pairErr := goods.RefreshPairList(pairDeps, task.Clock.TimeMS())
 	skippedOut = pairDeps.SkippedPairs
 	if pairErr != nil {
 		return nil, nil, nil, errors.Join(pairErr, cleanup())
@@ -249,7 +249,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	}
 	repo := orm.NewSeriesRepo(task.Storage)
 	query := func(readCtx context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
-		return task.Catalog.ReadSubscriptionPageWithRuntimeDeps(readCtx, repo, task.DataDeps(), sub, start, end, limit)
+		return task.Catalog.ReadRuntimePage(readCtx, repo, task.DataDeps(), sub, start, end, limit)
 	}
 	prepared, assembleErr := assembleFactorStorageInputs(ctx, spec, task, configs, pairs, query)
 	if assembleErr != nil {

@@ -66,7 +66,7 @@ func (e *sigEnv) start() {
 		e.t.Fatal(err)
 	}
 	e.sig = sig
-	e.svc = biz.NewRemoteCommandServiceWithRuntimeDeps(e.deps)
+	e.svc = biz.NewRemoteCommandService(e.deps)
 }
 
 // put stores a version and returns its compiled program hash (what the

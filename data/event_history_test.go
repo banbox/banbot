@@ -51,7 +51,7 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 	if len(p.series) != 1 {
 		t.Fatal("event stream did not create one reader")
 	}
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+	if err := RunHistFeeders(&RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
