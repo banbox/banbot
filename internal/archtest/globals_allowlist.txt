@@ -57,6 +57,7 @@ data: refSeriesSynced  # sync.Map,mutated
 data: sourceDefinitions  # mutated
 
 derive: functions  # map
+derive: opcodeByName  # map
 derive: precedence  # map
 
 entry: commandOwnsProcessDisplay  # atomic.Bool,mutated
