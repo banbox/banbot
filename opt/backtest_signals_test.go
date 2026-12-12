@@ -1,10 +1,11 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

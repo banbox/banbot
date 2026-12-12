@@ -16,8 +16,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -287,7 +289,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 			price, average, amount, filled, cost, reduceOnly, feeStr,
 		})
 	}
-	err = utils.WriteCsvFile(outPath, rows, false)
+	err = fsx.WriteCsvFile(outPath, rows, false)
 	if err != nil {
 		return err
 	}
@@ -302,7 +304,7 @@ func loadExgOrders(deps *biz.RuntimeDeps, account, exgName, market string, start
 	if err != nil {
 		return nil, err
 	}
-	pairs := utils.KeysOfMap(pairNums)
+	pairs := colls.KeysOfMap(pairNums)
 	err = save.Download(startMS, endMS, pairs, true)
 	if err != nil {
 		return nil, err
@@ -820,7 +822,7 @@ func BtFactors(args []string, deps *biz.RuntimeDeps) error {
 	}
 	if options.output != "" {
 		options.output = reportDeps.Config.ParsePath(options.output)
-		if err := utils.EnsureDir(options.output, 0755); err != nil {
+		if err := fsx.EnsureDir(options.output, 0755); err != nil {
 			return err
 		}
 	}
@@ -987,7 +989,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	// 下载K线
 	if options.download {
 		prgTotal := 10000
-		pBar := utils.NewPrgBar(prgTotal, "BulkDown")
+		pBar := cliui.NewPrgBar(prgTotal, "BulkDown")
 		progress := func(done int, total int) {
 			newProgress := int64(prgTotal) * int64(done) / int64(total)
 			add := newProgress - pBar.Last
@@ -1217,7 +1219,7 @@ func BuildBtResult(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
 	}
 	outDir := parsePath(args.OutPath)
 	if outDir != "" {
-		if err := utils.EnsureDir(outDir, 0755); err != nil {
+		if err := fsx.EnsureDir(outDir, 0755); err != nil {
 			return errs.New(errs.CodeIOWriteFail, err)
 		}
 		args.Logfile = filepath.Join(outDir, "out.log")
@@ -1260,7 +1262,7 @@ func ZipBacktestResultStrict(resultPath string, cleanIfSuccess, withOrders bool,
 }
 
 func zipBacktestResult(resultPath string, cleanIfSuccess, withOrders bool, maxFileSize int64, strictDetail bool, maxDetailSize int64) ([]byte, error) {
-	if !utils.Exists(resultPath) {
+	if !fsx.Exists(resultPath) {
 		return nil, fmt.Errorf("backtest result not exist: %s", resultPath)
 	}
 
@@ -1295,7 +1297,7 @@ func zipBacktestResult(resultPath string, cleanIfSuccess, withOrders bool, maxFi
 
 		isDetail := strictDetail && fileName == "detail.json"
 		// 跳过不存在的文件
-		if !utils.Exists(filePath) {
+		if !fsx.Exists(filePath) {
 			if isDetail {
 				return nil, fmt.Errorf("backtest result file detail.json is missing in %s", resultPath)
 			}

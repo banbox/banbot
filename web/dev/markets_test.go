@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
@@ -118,7 +118,7 @@ func TestDevServerDataForRejectsUnknownAndAmbiguousMarket(t *testing.T) {
 func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 	s, _, _ := twoMarketServer(t)
 	started := make(chan *DataToolsArgs, 1)
-	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, _ *utils.StagedPrg) *errs.Error {
+	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, _ *cliui.StagedPrg) *errs.Error {
 		started <- args
 		return nil
 	}

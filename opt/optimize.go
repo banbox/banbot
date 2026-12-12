@@ -15,11 +15,13 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -119,7 +121,7 @@ func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Snapsho
 		log.Warn("running optimize", zap.Int("num", len(groups)), zap.Int("rounds", args.OptRounds))
 		logOuts = optimizeLogPaths(args.OutPath, len(groups))
 		sourceHints = mapLogSources(logOuts, groups)
-		err = utils.ParallelRun(groups, inFlight, func(i int, pol *config.RunPolicyConfig) *errs.Error {
+		err = colls.ParallelRun(groups, inFlight, func(i int, pol *config.RunPolicyConfig) *errs.Error {
 			tl, err_ := createOptLog(logOuts[i])
 			if err_ != nil {
 				return errs.New(errs.CodeIOWriteFail, err_)
@@ -198,7 +200,7 @@ func sortOptLogs(path string) {
 		return
 	}
 	reg := regexp.MustCompile(`^loss:\s*(-?\d+\.\d+)`)
-	lines := utils.SplitLines(string(content))
+	lines := textx.SplitLines(string(content))
 	lines = append(lines, "") // 确保末尾是loss行也能触发排序
 	var lossLines []*core.StrFloat
 	inLossArea := false
@@ -352,7 +354,7 @@ func (o *optRun) optForGroup(pol *config.RunPolicyConfig, flog *optLog) (*GroupS
 		log.Warn(line)
 		flog.seq++
 		flog.section = ""
-		unionID := utils.RandomStr(6)
+		unionID := textx.RandomStr(6)
 		detailErr := bt.dumpDetail(filepath.Join(flog.detail, unionID+".json"))
 		if err := recordUnionTrial(flog, o.snapshot.View(), unionID, bt.BTResult, detailErr == nil); err != nil {
 			return nil, err
@@ -452,7 +454,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapsho
 		return 0, nil
 	}
 	detailDir := flog.detail
-	err_ := utils.EnsureDir(detailDir, 0755)
+	err_ := fsx.EnsureDir(detailDir, 0755)
 	if err_ != nil {
 		log.Warn("create detail dir fail", zap.String("path", detailDir), zap.Error(err_))
 		return 0, errs.New(core.ErrIOWriteFail, err_)
@@ -496,7 +498,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapsho
 			}
 			maps.Copy(trialPol.Params, data)
 			trial.Params = data
-			jobs[i] = trialJob{trial: trial, id: utils.RandomStr(idLength), pol: trialPol}
+			jobs[i] = trialJob{trial: trial, id: textx.RandomStr(idLength), pol: trialPol}
 		}
 		outcomes := o.evaluate(jobs, snapshot, detailDir)
 		results := make([]search.Result, 0, len(jobs))
@@ -540,7 +542,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapsho
 	}
 	best := calcBestBy(resList, picker)
 	if best.BTResult == nil {
-		best.ID = utils.RandomStr(6)
+		best.ID = textx.RandomStr(6)
 		if err := best.runGetBtResult(o.runner, snapshot, pol); err != nil {
 			return 0, err
 		}

@@ -17,13 +17,13 @@
 | [config](config.md) | YAML、RunSpec、配置快照与路径解析 |
 | [runtime](runtime.md) | Process/Runtime 生命周期与依赖注入 |
 | [core](core.md) | 运行状态、常量和超参数类型 |
-| [com](com.md) | 按 sid 的市场价格、采集进度与调度器 |
+| [marketstate](marketstate.md) | 按 sid 的市场价格、采集进度与调度器 |
 | [opt](opt.md) | 回测、优化、滚动回放与报告 |
 | [live](live.md) | 实盘生命周期和远程控制边界 |
 | [rpc](rpc.md) | 任务通知会话、渠道与消息模板 |
 | [web](web.md) | 开发服务、实时监控与认证 |
 | [entry](entry.md) | 命令扩展、引擎分派和资源装配 |
-| [utils](utils.md) | 文件、集合、周期与指标工具 |
+| [utils](utils.md) | 原 `utils` 拆出的工具包：文件、集合、文本、系统、指标、周期与 BanIO |
 
 ## 嵌入与兼容接口
 

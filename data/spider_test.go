@@ -3,7 +3,10 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/banio"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/textx"
 	"os"
 	"sync"
 	"testing"
@@ -12,13 +15,11 @@ import (
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -58,7 +59,7 @@ func TestWatchOhlcv(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: snapshot, Symbols: symbols, Markets: markets},
 
-		Market: com.NewMarketState(),
+		Market: marketstate.NewMarketState(),
 	}
 	client, err := NewSeriesWatcher(deps, spiderAddr)
 	if err != nil {
@@ -112,7 +113,7 @@ func TestWatchOhlcv(t *testing.T) {
 func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
-	errs.PrintErr = utils.PrintErr
+	errs.PrintErr = textx.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
@@ -174,7 +175,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 	var got *SeriesMsg
 	w.OnDataMsg = func(msg *SeriesMsg) { got = msg }
 
-	w.onSpiderSeries(&utils.IOMsgRaw{Action: "ohlcv_custom_macro_CPI_US", Data: raw})
+	w.onSpiderSeries(&banio.IOMsgRaw{Action: "ohlcv_custom_macro_CPI_US", Data: raw})
 
 	if got == nil || len(got.Rows) != 1 {
 		t.Fatalf("expected one data series row, got %+v", got)
@@ -384,8 +385,8 @@ func TestSaveKlines(t *testing.T) {
 }
 
 func TestLiveSpidersKeepQueuesAndShutdownIndependent(t *testing.T) {
-	newServer := func() *utils.ServerIO {
-		return utils.NewServerIO("", "")
+	newServer := func() *banio.ServerIO {
+		return banio.NewServerIO("", "")
 	}
 	first := NewLiveSpider(newServer(), nil, nil)
 	second := NewLiveSpider(newServer(), nil, nil)
@@ -430,7 +431,7 @@ func TestPrepareLiveSpiderSkipsActivationWithoutStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	storage := &fakeSpiderStorage{}
-	spider, err := prepareLiveSpider(context.Background(), &utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
+	spider, err := prepareLiveSpider(context.Background(), &banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
 		testSpiderDeps(), nil, nil, storage)
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +453,7 @@ func TestPrepareLiveSpiderActivatesSelectedSourcesOnce(t *testing.T) {
 		}
 	}
 	storage := &fakeSpiderStorage{}
-	spider, err := prepareLiveSpider(context.Background(), &utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
+	spider, err := prepareLiveSpider(context.Background(), &banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}},
 		testSpiderDeps(), nil, func(ctx context.Context, _ *LiveSpider) error {
 			_, err := catalog.ActivateDataSources(ctx, []*series.DataSub{
 				{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 101}, TimeFrame: alpha.info.TimeFrame},
@@ -474,7 +475,7 @@ func TestPrepareLiveSpiderActivatesSelectedSourcesOnce(t *testing.T) {
 }
 
 func TestLiveSpiderQueuePreservesCompleteDataSeries(t *testing.T) {
-	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil,
+	spider := NewLiveSpider(&banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil,
 		nil)
 	row := &orm.DataSeries{Source: "macro", Sid: 7, TimeMS: 100, EndMS: 200, TimeFrame: "1d", Closed: true,
 		Values: map[string]any{"value": 3.14}, Ins: &orm.Instrument{ID: 7, Symbol: "CPI_US"}}
@@ -487,7 +488,7 @@ func TestLiveSpiderQueuePreservesCompleteDataSeries(t *testing.T) {
 }
 
 func TestLiveSpiderStopJoinsActualWatchAndPersistenceWorkers(t *testing.T) {
-	server := &utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}
+	server := &banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}
 	spider := NewLiveSpider(server, nil, nil)
 	spider.workers.Add(1)
 	go spider.consumeSeriesWriteQ(1)
@@ -513,7 +514,7 @@ func TestLiveSpiderStopJoinsActualWatchAndPersistenceWorkers(t *testing.T) {
 func TestLiveSpiderJoinDefersMinerCleanupUntilWorkersExit(t *testing.T) {
 	release := make(chan struct{})
 	cleaned := make(chan struct{}, 2)
-	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil, nil)
+	spider := NewLiveSpider(&banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil, nil)
 	spider.miners["test:spot"] = &Miner{cleanup: func() { cleaned <- struct{}{} }}
 	spider.workers.Add(1)
 	go func() {
@@ -562,7 +563,7 @@ func TestLiveSpiderStopRejectsRacingMinerCreation(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	cleaned := make(chan struct{}, 1)
-	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil,
+	spider := NewLiveSpider(&banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, nil,
 		func(context.Context, string, string) (*RuntimeDeps, func(), *errs.Error) {
 			close(started)
 			<-release
@@ -620,7 +621,7 @@ func TestPairSubsConcurrentSubscribeClaimsPairsOnce(t *testing.T) {
 
 func TestNewMinerRejectsMismatchedRuntimeIdentityAndCleansUp(t *testing.T) {
 	cleaned := false
-	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, testSpiderDeps(),
+	spider := NewLiveSpider(&banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, testSpiderDeps(),
 		func(context.Context, string, string) (*RuntimeDeps, func(), *errs.Error) {
 			deps := testSpiderDeps()
 			deps.Exchange = &spiderIdentityExchange{name: "other", market: banexg.MarketSpot}
@@ -636,7 +637,7 @@ func TestNewMinerRejectsMismatchedRuntimeIdentityAndCleansUp(t *testing.T) {
 }
 
 func TestNewMinerKeepsRetryBackoffPerMiner(t *testing.T) {
-	spider := NewLiveSpider(&utils.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, testSpiderDeps(),
+	spider := NewLiveSpider(&banio.ServerIO{Data: map[string]string{}, DataExp: map[string]int64{}}, testSpiderDeps(),
 		func(_ context.Context, name, market string) (*RuntimeDeps, func(), *errs.Error) {
 			deps := testSpiderDeps()
 			deps.Exchange = &spiderIdentityExchange{name: name, market: market}

@@ -1,9 +1,11 @@
 package opt
 
 import (
+	"testing"
+
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
@@ -197,7 +198,7 @@ func newHistProviderForTest(t *testing.T) *data.HistProvider {
 	return provider
 }
 
-func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
+func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *cliui.StagedPrg) *BackTestLite {
 	deps = completeBacktestDepsForTest(deps)
 	trader := newBacktestTraderForTest(t, deps)
 	return newBackTestLite(trader, deps.Symbols, mode, onBar, getEnd, pbar, deps.DataDeps())

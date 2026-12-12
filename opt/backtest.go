@@ -12,16 +12,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/sched"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	banutils "github.com/banbox/banexg/utils"
 	"github.com/banbox/cron/v3"
@@ -55,7 +57,7 @@ type BackTestLite struct {
 type BackTest struct {
 	*BackTestLite
 	lastDumpMs    int64 // The last time the backtest status was saved 上一次保存回测状态的时间
-	PBar          *utils.StagedPrg
+	PBar          *cliui.StagedPrg
 	afterBacktest func(*BackTest)
 	// OrderLifecycle writes order-lifecycle.jsonl next to the report of a full (non-optimization) run.
 	OrderLifecycle       bool
@@ -68,7 +70,7 @@ type BackTest struct {
 	hasMarketReferences  bool
 	outputOwned          bool
 	schedulerMu          sync.Mutex
-	runScheduler         com.Scheduler
+	runScheduler         sched.Scheduler
 	runSchedulerOwned    bool
 }
 
@@ -174,7 +176,7 @@ Create a temporary internal backtest, solely for the purpose of finding backtest
 // NewBackTestLite constructs an isolated backtest runner. All
 // runtime-owned state, including the symbol catalog and data-provider
 // projection, comes from deps.
-func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
+func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg) (*BackTestLite, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
@@ -194,7 +196,7 @@ func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnData
 	return lite, nil
 }
 
-func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
+func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
 	b := &BackTestLite{
 		Trader:   trader,
 		BTResult: NewBTResult(),
@@ -581,7 +583,7 @@ func newBackTest(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, out
 	stages := []string{"init", "listMs", "loadPairs", "tfScores", "loadJobs", "warmJobs", "downKline", "runBT"}
 	stgWeis := []float64{1, 1, 2, 2, 1, 2, 10, 10}
 	b := &BackTest{
-		PBar: utils.NewStagedPrg(stages, stgWeis),
+		PBar: cliui.NewStagedPrg(stages, stgWeis),
 	}
 	getEnd := func() int64 {
 		if b.nextRefresh > 0 {
@@ -808,7 +810,7 @@ func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]m
 		}
 		return "_" + key.TF
 	}
-	envKeys := utils.KeysOfMap(jobsByEnv)
+	envKeys := colls.KeysOfMap(jobsByEnv)
 	slices.SortFunc(envKeys, func(a, b strat.EnvKey) int {
 		if c := cmp.Compare(label(a), label(b)); c != 0 {
 			return c
@@ -1167,9 +1169,9 @@ func (b *BackTest) cronDumpBtStatus() {
 	}
 }
 
-func (b *BackTest) schedulerForRun() com.Scheduler {
+func (b *BackTest) schedulerForRun() sched.Scheduler {
 	if b == nil {
-		return com.NewScheduler()
+		return sched.NewScheduler()
 	}
 	b.schedulerMu.Lock()
 	defer b.schedulerMu.Unlock()
@@ -1194,11 +1196,11 @@ func (b *BackTest) schedulerForRun() com.Scheduler {
 		}
 		// Keep the fallback private to this BackTest. Run, status-dump, and
 		// cleanup must all address the same scheduler instance.
-		b.runScheduler = com.NewSchedulerWithConfig(time.UTC, lang)
+		b.runScheduler = sched.NewSchedulerWithConfig(time.UTC, lang)
 		b.runSchedulerOwned = true
 		return b.runScheduler
 	}
-	b.runScheduler = com.NewSchedulerWithConfig(time.UTC, "")
+	b.runScheduler = sched.NewSchedulerWithConfig(time.UTC, "")
 	b.runSchedulerOwned = true
 	return b.runScheduler
 }
@@ -1253,7 +1255,7 @@ func (b *BackTest) initRefreshCron() *errs.Error {
 }
 
 // refreshPairJobs refreshes jobs and relay state for one owner.
-func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *utils.StagedPrg) *errs.Error {
+func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *cliui.StagedPrg) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for pair refresh")
 	}
@@ -1276,7 +1278,7 @@ func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeD
 			if err_ != nil {
 				return errs.New(errs.CodeRunTime, err_)
 			}
-			curTime = utils.CronAlign(schedule, btime.ToTime(curTime)).UnixMilli()
+			curTime = sched.CronAlign(schedule, btime.ToTime(curTime)).UnixMilli()
 		} else if !envReal && cfg != nil && cfg.PairMgr != nil && cfg.PairMgr.UseLatest && runRange != nil {
 			// 回测时配置use_latest=true，且cron为空，则使用最新时间刷新交易品种
 			curTime = min(curTime, runRange.EndMS)

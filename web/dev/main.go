@@ -15,7 +15,8 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/sysx"
 
 	"github.com/banbox/banbot/web/ui"
 	"github.com/gofiber/fiber/v2/middleware/basicauth"
@@ -66,7 +67,7 @@ func firstServerFactory(factories []ServerFactory) ServerFactory {
 }
 
 func newCommand(factory ServerFactory) *cobra.Command {
-	isDocker := utils.IsDocker()
+	isDocker := sysx.IsDocker()
 	ag := &CmdArgs{}
 	defHost := "127.0.0.1"
 	if isDocker {
@@ -175,7 +176,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			defer stopMCP()
 		}
 	}
-	if openURL := webOpenURL(ag, utils.IsDocker(), hasDesktopSession(), utils.GetSystemLanguage()); openURL != "" {
+	if openURL := webOpenURL(ag, sysx.IsDocker(), hasDesktopSession(), sysx.GetSystemLanguage()); openURL != "" {
 		// Only after the listener is up: a failed bind must not leave a dead tab behind.
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			go func() {
@@ -189,7 +190,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }
 
-var openBrowser = utils.OpenBrowser
+var openBrowser = cliui.OpenBrowser
 
 // webOpenURL returns the address to open in the local browser, or "" when the
 // Web UI must not open one: disabled by flag, running in a container, bound to a
@@ -285,7 +286,7 @@ func newWebApp() *fiber.App {
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""
 	if server.Data.Core != nil {
-		sysLang = utils.GetSystemLanguage()
+		sysLang = sysx.GetSystemLanguage()
 	}
 	return ui.ServeStaticAt(app, server.DataDir(), sysLang)
 }

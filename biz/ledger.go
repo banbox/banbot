@@ -7,9 +7,9 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rule"
@@ -33,7 +33,7 @@ type AccountLedger struct {
 	base    string
 	book    *execution.Book
 	symbols *orm.Catalog
-	prices  *com.PriceState
+	prices  *marketstate.PriceState
 	insts   map[int32]*ledgerInst
 	byID    map[string]*ledgerInst
 	order   []*ledgerInst // registration order
@@ -158,7 +158,7 @@ func newAccountLedger(account, base string) (*AccountLedger, error) {
 
 // bind attaches the runtime the ledger reads: the instrument catalog, the prices its FX provider uses and
 // the logger of its warnings.
-func (l *AccountLedger) bind(symbols *orm.Catalog, prices *com.PriceState, fx *ledgerFX, logf func(string, ...any)) {
+func (l *AccountLedger) bind(symbols *orm.Catalog, prices *marketstate.PriceState, fx *ledgerFX, logf func(string, ...any)) {
 	l.symbols, l.prices, l.logf = symbols, prices, logf
 	if fx != nil {
 		l.fx = fx
@@ -609,7 +609,7 @@ func (l *AccountLedger) Balances() map[string]LedgerBalance {
 // currency.
 type ledgerFX struct {
 	symbols *orm.Catalog
-	prices  *com.PriceState
+	prices  *marketstate.PriceState
 	fixed   map[string]float64
 	// pairs caches the instrument that prices a currency pair ("" = none found yet).
 	pairs map[string]fxSource
@@ -626,7 +626,7 @@ type fxSource struct {
 	inverse bool
 }
 
-func (f *ledgerFX) bind(symbols *orm.Catalog, prices *com.PriceState, fixed map[string]float64) {
+func (f *ledgerFX) bind(symbols *orm.Catalog, prices *marketstate.PriceState, fixed map[string]float64) {
 	f.symbols, f.prices, f.fixed, f.pairs = symbols, prices, fixed, nil
 }
 

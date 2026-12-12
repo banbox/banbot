@@ -8,7 +8,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -19,7 +18,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/textx"
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -35,7 +39,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -103,7 +106,7 @@ type BTResult struct {
 	RejectCounts map[string]int       `json:"rejectCounts,omitempty"`
 	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	DailyEquity  [][2]float64         `json:"dailyEquity,omitempty"` // 052: [UTC day end ms, equity], every day, never decimated
-	ulcerDaily   utils.UlcerAccumulator
+	ulcerDaily   stats.UlcerAccumulator
 	ulcerDay     int64
 	ulcerPending float64
 	ulcerLastMS  int64
@@ -135,7 +138,7 @@ type ReportDeps struct {
 	Config         *config.Snapshot
 	Core           *core.State
 	Clock          *btime.ClockState
-	Market         *com.MarketState
+	Market         *marketstate.MarketState
 	Symbols        *orm.Catalog
 	Storage        *orm.Storage
 	Strategies     *strat.State
@@ -396,7 +399,7 @@ func (d *ReportDeps) pairInstrument(sid int32, orders []*ormo.InOutOrder) (*orm.
 // sortedPairSids orders the aggregation keys of per-instrument orders by symbol, then sid: the legacy symbol
 // order, with the id as the tie-break between markets listing one symbol.
 func sortedPairSids(pairOrders map[int32][]*ormo.InOutOrder) []int32 {
-	sids := utils.KeysOfMap(pairOrders)
+	sids := colls.KeysOfMap(pairOrders)
 	symbolOf := func(sid int32) string {
 		if orders := pairOrders[sid]; len(orders) > 0 {
 			return orders[0].Symbol
@@ -714,7 +717,7 @@ func (r *BTResult) doneProfits(off int) float64 {
 		if deps.Clock != nil {
 			nowMS = deps.Clock.TimeMS()
 		}
-		price := deps.Market.Prices.GetCcyPriceAt(nowMS, quote, "", com.PriceExpireMS)
+		price := deps.Market.Prices.GetCcyPriceAt(nowMS, quote, "", marketstate.PriceExpireMS)
 		if price >= 0 {
 			total += price * order.Profit
 		}
@@ -771,7 +774,7 @@ func (r *BTResult) cmdReports(orders []*ormo.InOutOrder) string {
 			tblText = item.Handle(r)
 			if tblText != "" {
 				width := strings.Index(tblText, "\n")
-				head := utils.PadCenter(item.Title, width, "=")
+				head := textx.PadCenter(item.Title, width, "=")
 				b.WriteString(head)
 				b.WriteString("\n")
 				b.WriteString(tblText)
@@ -886,7 +889,7 @@ func (r *BTResult) collect() *errs.Error {
 	r.AnnualDays = AnnualFactor(r.EndMS, r.obsCals...)
 	r.RejectCounts = r.rejectCounts(orders)
 	r.TotProfit = sumProfit
-	r.TotCost = utils.NanInfTo(sumCost, 0)
+	r.TotCost = stats.NanInfTo(sumCost, 0)
 	r.TotFee = sumFee
 	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
 	if r.Liquidated {
@@ -905,7 +908,7 @@ func (r *BTResult) collect() *errs.Error {
 	}
 	// Calculate the maximum drawdown on the chart
 	// 计算图表上的最大回撤
-	ddRate, ddVal := utils.CalcDrawDown(r.Plots.Real, 0)
+	ddRate, ddVal := stats.CalcDrawDown(r.Plots.Real, 0)
 	r.ShowDrawDownPct = ddRate * 100
 	r.ShowDrawDownVal = ddVal
 	if len(orders) > 0 {
@@ -944,7 +947,7 @@ func (r *BTResult) collect() *errs.Error {
 	}
 	r.collectUlcer()
 	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
-	r.Stability = utils.CalcAssetStabilityScore(r.Plots.Real, 0)
+	r.Stability = stats.CalcAssetStabilityScore(r.Plots.Real, 0)
 	return nil
 }
 
@@ -1006,7 +1009,7 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		rows2 = append(rows2, []string{"FX Unavailable (excluded)", strings.Join(r.FXUnavailable, ",")})
 	}
 	if len(r.RejectCounts) > 0 {
-		codes := utils.KeysOfMap(r.RejectCounts)
+		codes := colls.KeysOfMap(r.RejectCounts)
 		slices.Sort(codes)
 		parts := make([]string, 0, len(codes))
 		for _, code := range codes {
@@ -1146,7 +1149,7 @@ func (r *BTResult) groupByProfits(orders []*ormo.InOutOrder) {
 	} else {
 		clsNum = int(math.Round(math.Pow(float64(odNum), 0.6)))
 	}
-	res := utils.KMeansVals(rates, clsNum)
+	res := stats.KMeansVals(rates, clsNum)
 	var grpTitles = make([]string, 0, len(res.Clusters))
 	for _, gp := range res.Clusters {
 		if len(gp.Items) == 0 {
@@ -1186,8 +1189,8 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 		tfSecs := utils2.TFToSecs(tf)
 		grpNum := float64(endMS-startMS) / 1000 / float64(tfSecs)
 		numPerGp := float64(len(orders)) / grpNum
-		score1 := utils.NearScore(grpNum, 18, 2)
-		score2 := utils.NearScore(min(numPerGp, 60), 40, 1)
+		score1 := stats.NearScore(grpNum, 18, 2)
+		score2 := stats.NearScore(min(numPerGp, 60), 40, 1)
 		curScore := score2 * score1
 		if curScore > bestScore {
 			bestTF = tf
@@ -1341,12 +1344,12 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 				gp.Sortino = sortino
 			}
 			if curveErr == nil && len(curve) > 0 {
-				gp.UlcerIndex, gp.UlcerPerformanceIndex, _ = utils.CalcUlcerPerformance(append([]float64{stake}, curve...), years, 0)
+				gp.UlcerIndex, gp.UlcerPerformanceIndex, _ = stats.CalcUlcerPerformance(append([]float64{stake}, curve...), years, 0)
 				gp.UlcerSource = "daily_order_equity"
 			}
 		}
 	}
-	return utils.ValsOfMap(groups), nil
+	return colls.ValsOfMap(groups), nil
 }
 
 func printGroups(groups []*RowItem, title string, measure bool, extHeads []string, prcGrp func([]*ormo.InOutOrder) []string) string {
@@ -1438,7 +1441,7 @@ func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) (*orderCurve, *e
 	var conv *ormo.BaseConv
 	var convStart int64
 	for key, val := range cfg.WalletAmounts {
-		price := deps.Market.Prices.GetCcyPriceAt(nowMS, key, "", com.PriceExpireMS)
+		price := deps.Market.Prices.GetCcyPriceAt(nowMS, key, "", marketstate.PriceExpireMS)
 		if price < 0 {
 			// no live price (only the base currency and pegged currencies are worth 1): the same rates the report
 			// converts the orders with, i.e. the configured fx_rates, then the stored FX series at the first order
@@ -1473,19 +1476,19 @@ func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) (*orderCurve, *e
 		return nil, err
 	}
 	return &orderCurve{
-		Curve: cumRets, Stake: initStake, Years: float64(endMS-startMS) / (utils.UlcerYearDays * 86400000),
+		Curve: cumRets, Stake: initStake, Years: float64(endMS-startMS) / (stats.UlcerYearDays * 86400000),
 		Factor: AnnualFactor(endMS, deps.orderCalendars(ods)...), FXMissing: fxMissing,
 	}, nil
 }
 
 func calcMeasures(returns []float64, periods int, riskFree float64) (float64, float64, *errs.Error) {
-	sharpeFlt, err := utils.SharpeRatioBy(returns, riskFree, periods, true)
+	sharpeFlt, err := stats.SharpeRatioBy(returns, riskFree, periods, true)
 	if err != nil {
 		return 0, 0, errs.New(errs.CodeRunTime, err)
 	}
-	sortineFlt, err := utils.SortinoRatioBy(returns, riskFree, periods, true)
+	sortineFlt, err := stats.SortinoRatioBy(returns, riskFree, periods, true)
 	if err != nil {
-		if !errors.Is(err, utils.ErrNoNegativeResults) {
+		if !errors.Is(err, stats.ErrNoNegativeResults) {
 			return sharpeFlt, 0, errs.New(errs.CodeRunTime, err)
 		}
 		sortineFlt = math.Inf(1)
@@ -1511,7 +1514,7 @@ func kMeansDurations(durations []int, num int) string {
 	for _, dura := range durations {
 		d = append(d, float64(dura))
 	}
-	var res = utils.KMeansVals(d, num)
+	var res = stats.KMeansVals(d, num)
 	if res == nil {
 		return ""
 	}
@@ -1667,13 +1670,13 @@ func (r *BTResult) dumpStrategy() {
 	}
 	for name := range pairTfs {
 		dname := strings.Split(name, ":")[0]
-		curDir, err_ := utils.FindSubPath(stratDir, dname, 3)
+		curDir, err_ := fsx.FindSubPath(stratDir, dname, 3)
 		if err_ != nil {
 			r.logger().Warn("skip backup strat", zap.String("name", name), zap.Error(err_))
 			continue
 		}
 		tgtDir := fmt.Sprintf("%s/strat_%s", r.OutDir, dname)
-		err_ = utils.CopyDirExcluding(curDir, tgtDir, r.OutDir)
+		err_ = fsx.CopyDirExcluding(curDir, tgtDir, r.OutDir)
 		if err_ != nil {
 			r.logger().Warn("backup strat fail", zap.String("name", name), zap.Error(err_))
 		}
@@ -1849,8 +1852,8 @@ func (r *BTResult) recordUlcer(timeMS int64, equity float64) {
 // DailyEquity (and the open day's pending equity) kept only where the UTC date is a trading day of at least one
 // traded market (calendar.UnionTradingDay). The starting equity is always the first observation. A UTC date on
 // which no market trades (weekend, holiday) repeats the previous close, so counting it would dilute the index.
-func (r *BTResult) calendarUlcer() utils.UlcerAccumulator {
-	var a utils.UlcerAccumulator
+func (r *BTResult) calendarUlcer() stats.UlcerAccumulator {
+	var a stats.UlcerAccumulator
 	if r.Liquidated {
 		a.AllowZero()
 	}
@@ -1891,7 +1894,7 @@ func (r *BTResult) applyLiquidation(wallets *biz.BanWallets, atMS int64, symbol,
 	if r.ulcerDaily.Invalid() || r.ulcerPending < 0 {
 		// a daily close <= 0 before the liquidation (the bankruptcy bar itself, or a stale cached unrealized profit) made
 		// the Ulcer metrics undefined (UPI stored as 0). The account is at 0 from here on: count such closes as 0.
-		var a utils.UlcerAccumulator
+		var a stats.UlcerAccumulator
 		a.AllowZero()
 		for i := range r.DailyEquity {
 			r.DailyEquity[i][1] = max(r.DailyEquity[i][1], 0)
@@ -1942,7 +1945,7 @@ func (r *BTResult) applyLiquidation(wallets *biz.BanWallets, atMS int64, symbol,
 }
 
 func (r *BTResult) collectUlcer() {
-	years := float64(r.EndMS-r.StartMS) / (utils.UlcerYearDays * 86400000)
+	years := float64(r.EndMS-r.StartMS) / (stats.UlcerYearDays * 86400000)
 	if r.ulcerDaily.Count() > 0 {
 		a := r.ulcerDaily
 		a.Add(r.ulcerPending)
@@ -2196,8 +2199,8 @@ func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, 
 	if err != nil {
 		return 0, 0, err
 	}
-	sharpe = utils.NanInfTo(sharpe, 0)
-	sortino = utils.NanInfTo(sortino, 0)
+	sharpe = stats.NanInfTo(sharpe, 0)
+	sortino = stats.NanInfTo(sortino, 0)
 	return sharpe, sortino, nil
 }
 
@@ -2231,7 +2234,7 @@ func CalcBtScore(profitPct, drawDownPct float64) float64 {
 		// 盈利时返回无回撤收益率
 		score = profitPct * math.Pow(1-drawDownPct/100, 1.5)
 	}
-	return utils.NanInfTo(score, 0)
+	return stats.NanInfTo(score, 0)
 }
 
 /*
@@ -2384,7 +2387,7 @@ func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 		maxTimeMS = max(maxTimeMS, od.RealExitMS())
 	}
 	unitSecs := int((maxTimeMS-minTimeMS)/1000) / xNum
-	tf := utils.RoundSecsTF(max(unitSecs, 60))
+	tf := calendar.RoundSecsTF(max(unitSecs, 60))
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	startMS := utils2.AlignTfMSecs(minTimeMS, tfMSecs)
 	endMS := utils2.AlignTfMSecs(maxTimeMS, tfMSecs) + tfMSecs
@@ -2526,7 +2529,7 @@ func fillReportOHLCVLacks(bars []*banexg.Kline, err *errs.Error, startMS, endMS,
 	}
 	var closes []float64
 	if len(bars) > 0 {
-		bars, _ = utils.FillOHLCVLacks(bars, startMS, endMS, tfMSecs)
+		bars, _ = calendar.FillOHLCVLacks(bars, startMS, endMS, tfMSecs)
 		closes = make([]float64, len(bars))
 		for i, b := range bars {
 			closes[i] = b.Close
@@ -2632,7 +2635,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		curMS := curAlignMS + offsetMS
 		// 更新所有品种价格
 		prices := make(map[int32]float64)
-		var pricePoints []com.PricePoint
+		var pricePoints []marketstate.PricePoint
 		for _, sta := range pairStats {
 			for sta.Idx < len(sta.KLines) {
 				bar := sta.KLines[sta.Idx]
@@ -2643,7 +2646,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 				if bar.Time == barStartMs {
 					sta.Idx++
 					prices[sta.ID] = bar.Close
-					pricePoints = append(pricePoints, com.PricePoint{Ins: sta.Instrument, Price: bar.Close})
+					pricePoints = append(pricePoints, marketstate.PricePoint{Ins: sta.Instrument, Price: bar.Close})
 				}
 				break
 			}

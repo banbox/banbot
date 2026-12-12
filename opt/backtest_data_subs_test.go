@@ -3,11 +3,12 @@ package opt
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -63,7 +63,7 @@ func (h csvHandlers) postCsvUpload(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := utils.EnsureDir(csvDir, 0755); err != nil {
+	if err := fsx.EnsureDir(csvDir, 0755); err != nil {
 		return err
 	}
 
@@ -84,7 +84,7 @@ getCsvList 获取CSV云端指标列表
 */
 func (h csvHandlers) getCsvList(c *fiber.Ctx) error {
 	csvDir := h.csvDir()
-	if err := utils.EnsureDir(csvDir, 0755); err != nil {
+	if err := fsx.EnsureDir(csvDir, 0755); err != nil {
 		return err
 	}
 

@@ -9,7 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap/zapcore"
 )
@@ -18,9 +18,9 @@ func (a *CmdArgs) Init() {
 	if a.Inited {
 		return
 	}
-	a.TimeFrames = utils.SplitSolid(a.RawTimeFrames, ",", true)
-	a.Pairs = utils.SplitSolid(a.RawPairs, ",", true)
-	a.Tables = utils.SplitSolid(a.RawTables, ",", true)
+	a.TimeFrames = textx.SplitSolid(a.RawTimeFrames, ",", true)
+	a.Pairs = textx.SplitSolid(a.RawPairs, ",", true)
+	a.Tables = textx.SplitSolid(a.RawTables, ",", true)
 	if a.DataDir != "" {
 		DataDir = a.DataDir
 	}

@@ -1,13 +1,13 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"reflect"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -236,7 +236,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		t.Fatal(setErr)
 	}
 
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	prices.SetBarPriceAt(clock.TimeMS(), exs, closePrice)
 
 	env, envErr := ta.NewBarEnv("binance", market, symbolName, "1h")

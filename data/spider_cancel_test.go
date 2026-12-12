@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/banio"
 )
 
 // RunLiveSpider needs real storage (timescale), so this test
@@ -24,7 +24,7 @@ func TestLiveSpiderRunForeverReturnsOnContextCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	spider := NewLiveSpider(utils.NewServerIO(addr, ""), nil, nil)
+	spider := NewLiveSpider(banio.NewServerIO(addr, ""), nil, nil)
 	stopOnCancel := context.AfterFunc(ctx, spider.Stop)
 	defer stopOnCancel()
 

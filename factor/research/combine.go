@@ -2,7 +2,7 @@ package research
 
 import (
 	"errors"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
@@ -157,7 +157,7 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 	if asof < h.lastAsOf {
 		return nil, false, errors.New("research: IC history time moved backwards")
 	}
-	if spec.MinSamples < 0 || spec.MinPairs < 0 || spec.MinConfidence < 0 || !utils.IsFinite(spec.MinConfidence) || spec.Decay < 0 || spec.Decay > 1 || math.IsNaN(spec.Decay) || (spec.Direction != "" && spec.Direction != "signed" && spec.Direction != "positive") {
+	if spec.MinSamples < 0 || spec.MinPairs < 0 || spec.MinConfidence < 0 || !stats.IsFinite(spec.MinConfidence) || spec.Decay < 0 || spec.Decay > 1 || math.IsNaN(spec.Decay) || (spec.Direction != "" && spec.Direction != "signed" && spec.Direction != "positive") {
 		return nil, false, errors.New("research: invalid IC quality rules")
 	}
 	h.lastAsOf = asof
@@ -169,7 +169,7 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 		alpha = .2
 	}
 	for _, name := range spec.Columns {
-		var stats running
+		var acc running
 		var ewma float64
 		for _, sample := range h.samples[name] {
 			if sample.DecisionTime >= asof || sample.MatureAt > asof || sample.AvailableAt > asof || sample.Samples < max(2, spec.MinPairs) {
@@ -182,31 +182,31 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 			if !valid(v) {
 				continue
 			}
-			if stats.Count == 0 {
+			if acc.Count == 0 {
 				ewma = v.Value
 			} else {
 				ewma = alpha*v.Value + (1-alpha)*ewma
 			}
-			stats.add(v.Value)
+			acc.add(v.Value)
 		}
-		if stats.Count < minimum {
+		if acc.Count < minimum {
 			continue
 		}
 		if spec.MinConfidence > 0 {
-			if stats.Count < 2 {
+			if acc.Count < 2 {
 				continue
 			}
-			se := math.Sqrt(stats.M2 / float64(stats.Count-1) / float64(stats.Count))
-			if stats.Mean == 0 || (se > 0 && math.Abs(stats.Mean)/se < spec.MinConfidence) {
+			se := math.Sqrt(acc.M2 / float64(acc.Count-1) / float64(acc.Count))
+			if acc.Mean == 0 || (se > 0 && math.Abs(acc.Mean)/se < spec.MinConfidence) {
 				continue
 			}
 		}
-		weight := stats.Mean
+		weight := acc.Mean
 		if spec.Method == HistoryEWMA {
 			weight = ewma
 		}
 		if spec.Method == HistoryICIR || spec.Method == HistoryRankICIR {
-			ir := stats.ir()
+			ir := acc.ir()
 			if !valid(ir) {
 				continue
 			}
@@ -215,7 +215,7 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 		if spec.Direction == "positive" {
 			weight = max(0, weight)
 		}
-		if !utils.IsFinite(weight) {
+		if !stats.IsFinite(weight) {
 			continue
 		}
 		weights[name] = weight
@@ -266,7 +266,7 @@ func (h *ICHistory) Weights(asof int64, columns []string) (map[string]float64, b
 	return weights, true, nil
 }
 func valid(n factor.Numeric) bool {
-	return n.Validity == factor.Valid && utils.IsFinite(n.Value)
+	return n.Validity == factor.Valid && stats.IsFinite(n.Value)
 }
 
 // Combine uses inference columns only. Labels never select its pool. Missing
@@ -291,7 +291,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 	case Fixed:
 		for _, name := range columns {
 			w, ok := spec.Weights[name]
-			if !ok || !utils.IsFinite(w) {
+			if !ok || !stats.IsFinite(w) {
 				return nil, nil, errors.New("research: fixed weight missing/nonfinite")
 			}
 			weights[name] = w
@@ -319,7 +319,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 				weights[name] = 1 / float64(len(columns))
 				if spec.Fallback == "fixed" {
 					w, exists := spec.Weights[name]
-					if !exists || !utils.IsFinite(w) {
+					if !exists || !stats.IsFinite(w) {
 						return nil, nil, errors.New("research: fixed fallback weight missing/nonfinite")
 					}
 					weights[name] = w
@@ -353,7 +353,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 			}
 			sum += w * value.Value
 		}
-		if status == factor.Valid && (!utils.IsFinite(sum)) {
+		if status == factor.Valid && (!stats.IsFinite(sum)) {
 			status = factor.NonFinite
 		}
 		if status != factor.Valid {

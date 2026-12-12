@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -741,7 +741,7 @@ func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string
 		if len(got) != len(fields)+1 {
 			return false, fmt.Errorf("bar column read returned %d columns, want %d", len(got), len(fields)+1)
 		}
-		ts, tsErr := utils.ToInt64(got[0])
+		ts, tsErr := stats.ToInt64(got[0])
 		if tsErr != nil {
 			return false, fmt.Errorf("bar column read returned time %T", got[0])
 		}
@@ -757,8 +757,8 @@ func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string
 			if got[i+1] == nil {
 				return false, nil
 			}
-			wantNum, wantErr := utils.ToFloat64(val)
-			gotNum, gotErr := utils.ToFloat64(got[i+1])
+			wantNum, wantErr := stats.ToFloat64(val)
+			gotNum, gotErr := stats.ToFloat64(got[i+1])
 			if wantErr != nil || gotErr != nil || wantNum != gotNum {
 				return false, nil
 			}

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
 )
@@ -319,10 +319,10 @@ func LoadRunSpec(args *CmdArgs, showLog bool) (*RunSpec, *errs.Error) {
 	input.Configs = slices.Clone(args.Configs)
 	input.Pairs, input.TimeFrames = slices.Clone(args.Pairs), slices.Clone(args.TimeFrames)
 	if input.RawPairs != "" || input.ExplicitFlags["pairs"] {
-		input.Pairs = utils.SplitSolid(input.RawPairs, ",", true)
+		input.Pairs = textx.SplitSolid(input.RawPairs, ",", true)
 	}
 	if input.RawTimeFrames != "" || input.ExplicitFlags["timeframes"] {
-		input.TimeFrames = utils.SplitSolid(input.RawTimeFrames, ",", true)
+		input.TimeFrames = textx.SplitSolid(input.RawTimeFrames, ",", true)
 	}
 	dir := ResolveDataDir(input.DataDir)
 	if dir == "" && input.Inited {

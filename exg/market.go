@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
@@ -291,7 +291,8 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 		if ctx.Profile == "" {
 			ctx.Profile = label
 		}
-		classRule, symbolRules, ruleErr := market.Rules.Patches("markets." + label + ".rules")
+		rawClass, rawSymbols := market.Rules.Raw()
+		classRule, symbolRules, ruleErr := rule.ParseMarketPatches("markets."+label+".rules", rawClass, rawSymbols)
 		if ruleErr != nil {
 			set.Close()
 			return nil, errs.NewMsg(core.ErrBadConfig, "%s", ruleErr.Error())
@@ -354,7 +355,7 @@ func venueOptions(cfg *config.Config, id string, market *config.MarketConfig, en
 	raw := cfg.VenueOptions(id, market)
 	options := make(map[string]interface{}, len(raw)+6)
 	for key, val := range raw {
-		key = utils.SnakeToCamel(key)
+		key = textx.SnakeToCamel(key)
 		if key == banexg.OptFees {
 			var target = make(map[string]map[string]float64)
 			if err := mapstructure.Decode(val, &target); err != nil {

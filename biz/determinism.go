@@ -6,14 +6,14 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 )
 
 func executionMapKeys[M ~map[K]V, K cmp.Ordered, V any](items M, deps *RuntimeDeps) iter.Seq[K] {
-	return utils.MapKeys(items, orderedBacktestFor(deps))
+	return colls.MapKeys(items, orderedBacktestFor(deps))
 }
 
 // orderedBacktestFor: stable iteration order for all backtests (not only bt_strict).
@@ -71,7 +71,7 @@ func executionStratJobs(jobs map[string]*strat.StratJob, deps *RuntimeDeps) iter
 func executionInfoJobs(jobs map[strat.JobKey]*strat.StratJob, deps *RuntimeDeps) iter.Seq[*strat.StratJob] {
 	return func(yield func(*strat.StratJob) bool) {
 		if orderedBacktestFor(deps) {
-			keys := utils.KeysOfMap(jobs)
+			keys := colls.KeysOfMap(jobs)
 			label := func(key strat.JobKey) string { return key.Strat + "_" + deps.sidSymbol(key.Sid) }
 			slices.SortFunc(keys, func(a, b strat.JobKey) int {
 				if c := cmp.Compare(label(a), label(b)); c != 0 {
@@ -97,7 +97,7 @@ func executionInfoJobs(jobs map[strat.JobKey]*strat.StratJob, deps *RuntimeDeps)
 func executionJobEnvs(jobs map[int32]*strat.JobEnv, deps *RuntimeDeps) iter.Seq[*strat.JobEnv] {
 	return func(yield func(*strat.JobEnv) bool) {
 		if orderedBacktestFor(deps) {
-			keys := utils.KeysOfMap(jobs)
+			keys := colls.KeysOfMap(jobs)
 			label := func(sid int32) string {
 				if env := jobs[sid]; env != nil && env.Symbol != "" {
 					return env.Symbol
@@ -132,7 +132,7 @@ func executionJobEnvs(jobs map[int32]*strat.JobEnv, deps *RuntimeDeps) iter.Seq[
 func executionOpenOrders(orders map[int64]*ormo.InOutOrder, deps *RuntimeDeps) []*ormo.InOutOrder {
 	// Maps have no supplied order to preserve, including during frozen replays.
 	if !orderedBacktestFor(deps) || len(orders) < 2 {
-		return utils.ValsOfMap(orders)
+		return colls.ValsOfMap(orders)
 	}
 	type keyed struct {
 		ms, id int64

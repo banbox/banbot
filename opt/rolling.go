@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -34,7 +36,7 @@ func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *Trial
 	var lastRes *BTResult
 	var lastOrders []*ormo.InOutOrder
 	lastPols := clonePolicies(t.initPols)
-	pbar := utils.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "BtOpt")
+	pbar := cliui.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "BtOpt")
 	defer pbar.Close()
 	for t.curMs < t.allEndMs {
 		window := WorkbenchWindow{TrainStartMS: t.curMs - t.reviewMSecs, TrainEndMS: t.curMs,
@@ -150,7 +152,7 @@ func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, runner *Tr
 	if err != nil || t == nil {
 		return err
 	}
-	pbar := utils.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "RollPicker")
+	pbar := cliui.NewPrgBar(int((t.allEndMs-t.curMs)/1000), "RollPicker")
 	defer pbar.Close()
 	pickers, err := getTestPickers(args.Picker)
 	if err != nil {
@@ -222,12 +224,12 @@ func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, runner *Tr
 		return err
 	}
 	csvPath := filepath.Join(t.outDir, "pickerScores.csv")
-	err = utils.WriteCsvFile(csvPath, rows, false)
+	err = fsx.WriteCsvFile(csvPath, rows, false)
 	if err != nil {
 		return err
 	}
 	csvPath = filepath.Join(t.outDir, "pickerRanks.csv")
-	err = utils.WriteCsvFile(csvPath, rows2, false)
+	err = fsx.WriteCsvFile(csvPath, rows2, false)
 	if err != nil {
 		return err
 	}
@@ -271,12 +273,12 @@ func btOptHash(args *config.CmdArgs, snapshot *config.Snapshot) string {
 			raws = append(raws, p.Key())
 		}
 	}
-	res := utils.MD5([]byte(strings.Join(raws, "")))
+	res := textx.MD5([]byte(strings.Join(raws, "")))
 	return res[:10]
 }
 
 func pickFromExists(path string, picker, pairPicker string, sources []*config.RunPolicyConfig) (string, *errs.Error) {
-	found, err_ := utils.GetFilesWithPrefix(path)
+	found, err_ := fsx.GetFilesWithPrefix(path)
 	if err_ != nil {
 		return "", errs.New(errs.CodeIOReadFail, err_)
 	}

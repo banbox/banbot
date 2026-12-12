@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"regexp"
@@ -172,7 +172,7 @@ func (o ScriptHookOptions) validate() error {
 		return errors.New("runner: script timeout must not be negative")
 	}
 	for _, v := range []float64{o.MaxGross, o.MaxWeight} {
-		if v < 0 || !utils.IsFinite(v) {
+		if v < 0 || !stats.IsFinite(v) {
 			return errors.New("runner: script max_gross/max_weight must be finite and non-negative")
 		}
 	}
@@ -260,7 +260,7 @@ func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64
 }
 
 func finiteOrNil(v float64) any {
-	if !utils.IsFinite(v) {
+	if !stats.IsFinite(v) {
 		return nil
 	}
 	return v
@@ -541,7 +541,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 		w := out.Weights[s]
 		sid, ok := bySymbol[s]
 		switch {
-		case w == nil || !utils.IsFinite(*w):
+		case w == nil || !stats.IsFinite(*w):
 			return nil, fmt.Errorf("weight for %q must be a finite number", s)
 		case !ok:
 			return nil, fmt.Errorf("weight for unknown symbol %q (use symbols from ctx.universe.investable)", s)

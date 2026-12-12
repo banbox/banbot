@@ -11,7 +11,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -82,7 +83,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 		}
 		if detailDir == "" {
 			detailDir = filepath.Join(filepath.Dir(path), "detail")
-			_ = utils.EnsureDir(detailDir, 0755)
+			_ = fsx.EnsureDir(detailDir, 0755)
 		}
 		saveGroup := func() {
 			if name == "" {
@@ -219,7 +220,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 				}
 			}
 			if needRun && (best.BTResult == nil || len(best.PairGrps) == 0) {
-				best.ID = utils.RandomStr(6)
+				best.ID = textx.RandomStr(6)
 				if len(runPolicies) == 0 {
 					return errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
 				}
@@ -399,7 +400,7 @@ func sourcePolicyMatchesSection(pol *config.RunPolicyConfig, name, dirt, tfStr, 
 }
 
 func policySourceKey(pol *config.RunPolicyConfig) string {
-	return utils.MD5([]byte(pol.ToYaml()))
+	return textx.MD5([]byte(pol.ToYaml()))
 }
 
 func findSourcePolicyByKey(sources []*config.RunPolicyConfig, key string) (*config.RunPolicyConfig, bool) {

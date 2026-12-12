@@ -2,7 +2,7 @@ package rpc
 
 import (
 	"fmt"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/notify/mail"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -43,7 +43,7 @@ func init() {
 func NewEmail(name string, item map[string]interface{}, mailer Mailer) *Email {
 	hook := NewWebHook(name, item)
 	if mailer == nil {
-		mailer = func(subject, body, recipient string) error { return utils2.SendEmailTo(subject, body, recipient) }
+		mailer = func(subject, body, recipient string) error { return mail.SendEmailTo(subject, body, recipient) }
 	}
 	res := &Email{
 		WebHook: hook,

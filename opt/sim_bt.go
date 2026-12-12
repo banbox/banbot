@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -35,7 +36,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunn
 		log.Warn("-in is required")
 		return nil
 	}
-	if !utils.Exists(filepath.Join(args.InPath, "config.yml")) {
+	if !fsx.Exists(filepath.Join(args.InPath, "config.yml")) {
 		return errs.NewMsg(errs.CodeIOReadFail, "not a valid backtest report dir, `config.yml` not exist!")
 	}
 	if snapshot == nil || snapshot.View() == nil || runner == nil {
@@ -126,7 +127,7 @@ func deriveSimulationSnapshot(source *config.Snapshot, startMS, endMS int64, pai
 }
 
 func sectionPairs(pairMap map[string]bool, strict bool) []string {
-	return slices.Collect(utils.MapKeys(pairMap, strict))
+	return slices.Collect(colls.MapKeys(pairMap, strict))
 }
 
 // parseLogFile 解析日志文件，提取每个回测区间的信息

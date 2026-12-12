@@ -15,8 +15,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -63,7 +64,7 @@ func ResolveDataDir(explicit string) string {
 
 func GetLogsDir() string {
 	logDir := filepath.Join(GetDataDir(), "logs")
-	err := utils2.EnsureDir(logDir, 0755)
+	err := fsx.EnsureDir(logDir, 0755)
 	if err != nil {
 		panic(err)
 	}
@@ -275,7 +276,7 @@ func MergeConfigPaths(paths []string, skips ...string) (string, error) {
 	var content string
 	var err error
 	if len(paths) > 1 {
-		content, err = utils2.MergeYamlStr(paths, skips...)
+		content, err = fsx.MergeYamlStr(paths, skips...)
 		if err != nil {
 			return "", err
 		}
@@ -395,7 +396,7 @@ func (c *Config) StaticPairs() ([]string, bool) {
 	if len(res) == 0 {
 		return nil, false
 	}
-	res, _ = utils2.UniqueItems(res)
+	res, _ = colls.UniqueItems(res)
 	return res, dynamic
 }
 
@@ -1341,9 +1342,9 @@ func ReadLangFile(lang, name string) (string, error) {
 
 func ReadLangFileFrom(resDir, lang, name string) (string, error) {
 	path := filepath.Join(resDir, lang, name)
-	if !utils2.Exists(path) {
+	if !fsx.Exists(path) {
 		path2 := filepath.Join(resDir, "en-US", name)
-		if !utils2.Exists(path2) {
+		if !fsx.Exists(path2) {
 			return "", fmt.Errorf("lang file not found: %s", path)
 		}
 		path = path2

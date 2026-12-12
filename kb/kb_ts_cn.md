@@ -23,13 +23,13 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `BarEnv.TFMSecs` 周期毫秒数；`s.Env.BarCount(ms)`：ms 到当前 bar 结束的 bar 数（float64）。
 - **UTC 虚拟交易时段原语（`github.com/banbox/banbot/btime`）**：
   - 锚点常量（距 `00:00 UTC` 分钟数）：`UTC0Minutes=0`、`AsiaOpenMinutes=0`、`AsiaCloseMinutes=480`(`08:00`)、`LondonOpenMinutes=420`(`07:00`)、`LondonCashOpenMinutes=480`(`08:00`)、`LondonCloseMinutes=960`(`16:00`)、`NYKillzoneOpenMinutes=720`(`12:00`)、`NewYorkOpenMinutes=810`(`13:30`)、`USCashCloseMinutes=1200`(`20:00`)、`NewYorkCloseMinutes=1260`(`21:00`)、`CMEOpenMinutes=1380`(`23:00`)、`CMECloseMinutes=1320`(`22:00`)。
-  - 预定义窗口（`btime.UTCSessionWindow{Name, StartMin, EndMin}`，方法 `.Contains(ms)`/`.DurationMinutes()`）：`SessionUTC0`、`SessionAsia`(`00:00–08:00`)、`SessionLondon`(`07:00–16:00`)、`SessionNewYork`(`13:30–21:00`)、`SessionUSCash`(`13:30–20:00`)、`SessionCME`(`23:00–22:00` 跨午夜)、`KillzoneAsia`(`00:00–04:00`)、`KillzoneLondon`(`07:00–10:00`)、`KillzoneNewYork`(`12:00–15:00`)、`KillzoneLondonExit`(`15:00–17:00`)。
-  - 入场时段/交易窗口过滤：`btime.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) bool`（本根 bar 与窗口有重叠即为 true；bar 不短于窗口间隔时恒为 true，粗周期不会因时段过滤零交易）；星期过滤：`btime.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday, ...) bool`（bar 覆盖任一指定 UTC 星期即为 true，1d/3d bar 不再依赖开盘那天）。
-  - 函数：`btime.InUTCWindow(ms, startMin, endMin) bool`（只判断单个时间戳；半开区间 `[startMin, endMin)`，`startMin > endMin` 自动按跨午夜窗口判定）；`btime.SessionDayIndex(ms, anchorMinutesUTC) int64`（欧几里得向下整除切分任意锚点交易日）；`btime.SessionStartMS(ms, anchorMinutesUTC) int64`；`btime.MinutesIntoSession(ms, anchorMinutesUTC) int`（`[0, 1439]`）；`btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, closeMinutesUTC) bool`（自适应任意 `<1d` 周期判定本根 bar 到达或跨过日终清仓时刻，支持负偏移如 `-15`=`23:45 UTC`；`>=1d` 安全返回 `false`）。
+  - 预定义窗口是数据表：`calendar.NamedSession(name) (calendar.UTCSessionWindow{Name, StartMin, EndMin}, ok)`（方法 `.Contains(ms)`/`.DurationMinutes()`；`calendar.SessionNames()` 列出全部）：`UTC0`、`Asia`(`00:00–08:00`)、`London`(`07:00–16:00`)、`NewYork`(`13:30–21:00`)、`USCash`(`13:30–20:00`)、`CME`(`23:00–22:00` 跨午夜)、`KillzoneAsia`(`00:00–04:00`)、`KillzoneLondon`(`07:00–10:00`)、`KillzoneNewYork`(`12:00–15:00`)、`KillzoneLondonExit`(`15:00–17:00`)。
+  - 入场时段/交易窗口过滤：`calendar.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) bool`（本根 bar 与窗口有重叠即为 true；bar 不短于窗口间隔时恒为 true，粗周期不会因时段过滤零交易）；星期过滤：`calendar.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday, ...) bool`（bar 覆盖任一指定 UTC 星期即为 true，1d/3d bar 不再依赖开盘那天）。
+  - 函数：`calendar.InUTCWindow(ms, startMin, endMin) bool`（只判断单个时间戳；半开区间 `[startMin, endMin)`，`startMin > endMin` 自动按跨午夜窗口判定）；`calendar.SessionDayIndex(ms, anchorMinutesUTC) int64`（欧几里得向下整除切分任意锚点交易日）；`calendar.SessionStartMS(ms, anchorMinutesUTC) int64`；`calendar.MinutesIntoSession(ms, anchorMinutesUTC) int`（`[0, 1439]`）；`calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, closeMinutesUTC) bool`（自适应任意 `<1d` 周期判定本根 bar 到达或跨过日终清仓时刻，支持负偏移如 `-15`=`23:45 UTC`；`>=1d` 安全返回 `false`）。
 - **UTC 日历、季节性、月末月初、交割日与跨周期定投原语（`github.com/banbox/banbot/btime`）**：
-  - 日历分解与月末月初（零分配，自动兼容平/闰年与大小月）：`btime.UTCCalendarParts(ms) (year int, month time.Month, day int, weekday time.Weekday, hour, minute int)`、`btime.IsLeapYearUTC(year) bool`、`btime.DaysInMonthUTC(year, month) int`、`btime.DaysFromMonthStartUTC(ms) int`（当月 1 日为 `0`）、`btime.DaysBeforeMonthEndUTC(ms) int`（当月最后一天如 2 月 28/29 日或 3 月 31 日为 `0`）、`btime.IsTurnOfMonthUTC(ms, lastNDays, firstMDays) bool`（判断处于月末最后 `lastNDays` 天或月初前 `firstMDays` 天的 Turn-of-Month 窗口）。
-  - 星期、月内周次与月度交割日：`btime.DayOfWeekUTC(ms) int`（`0=Sunday..6=Saturday`）、`btime.ISODayOfWeekUTC(ms) int`（ISO `1=Monday..7=Sunday`）、`btime.WeekOfMonthUTC(ms) int`（`1..5`，按 `(day-1)/7+1`）、`btime.NthWeekdayOfMonthUTC(year, month, weekday, n) int` 与 `btime.IsNthWeekdayOfMonthUTC(ms, weekday, n) bool`（如 `n=3, time.Friday` 美股/CME 月度期权交割日；不存在返 `0`/`false`）、`btime.LastWeekdayOfMonthUTC(year, month, weekday) int` 与 `btime.IsMonthlyExpiryDayUTC(ms, weekday) bool`（如 `btime.IsMonthlyExpiryDayUTC(ms, time.Friday)` 判定加密市场每月最后一个周五期权/季度交割日）。
-  - 季节性月份窗口与跨周期定投触发：`btime.InMonthRangeUTC(ms, startMonth, endMonth) bool`（`1..12` 闭区间，`startMonth > endMonth` 自动跨年如 `InMonthRangeUTC(ms, 11, 4)` 表示 11 月至次年 4 月 Halloween 效应）；`btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period) bool`（`period` 支持 `"day"`/`"week"`[UTC 周一]/`"month"`/`"quarter"`/`"year"`；在 `s.More` 中无条件维护上一根 `e.TimeStart` 传入，首根 `prevBarMS <= 0` 或乱序安全返回 `false`，在 `5m/15m/1h/4h/1d/3d` 任意周期上均保证每期精确触发一次，避免写死 `day == 1 && hour == 0` 在粗周期或非零点偏移时漏触发）。
+  - 日历分解与月末月初（零分配，自动兼容平/闰年与大小月）：`calendar.UTCCalendarParts(ms) (year int, month time.Month, day int, weekday time.Weekday, hour, minute int)`、`calendar.IsLeapYearUTC(year) bool`、`calendar.DaysInMonthUTC(year, month) int`、`calendar.DaysFromMonthStartUTC(ms) int`（当月 1 日为 `0`）、`calendar.DaysBeforeMonthEndUTC(ms) int`（当月最后一天如 2 月 28/29 日或 3 月 31 日为 `0`）、`calendar.IsTurnOfMonthUTC(ms, lastNDays, firstMDays) bool`（判断处于月末最后 `lastNDays` 天或月初前 `firstMDays` 天的 Turn-of-Month 窗口）。
+  - 星期、月内周次与月度交割日：`calendar.DayOfWeekUTC(ms) int`（`0=Sunday..6=Saturday`）、`calendar.ISODayOfWeekUTC(ms) int`（ISO `1=Monday..7=Sunday`）、`calendar.WeekOfMonthUTC(ms) int`（`1..5`，按 `(day-1)/7+1`）、`calendar.NthWeekdayOfMonthUTC(year, month, weekday, n) int` 与 `calendar.IsNthWeekdayOfMonthUTC(ms, weekday, n) bool`（如 `n=3, time.Friday` 美股/CME 月度期权交割日；不存在返 `0`/`false`）、`calendar.LastWeekdayOfMonthUTC(year, month, weekday) int` 与 `calendar.IsMonthlyExpiryDayUTC(ms, weekday) bool`（如 `calendar.IsMonthlyExpiryDayUTC(ms, time.Friday)` 判定加密市场每月最后一个周五期权/季度交割日）。
+  - 季节性月份窗口与跨周期定投触发：`calendar.InMonthRangeUTC(ms, startMonth, endMonth) bool`（`1..12` 闭区间，`startMonth > endMonth` 自动跨年如 `InMonthRangeUTC(ms, 11, 4)` 表示 11 月至次年 4 月 Halloween 效应）；`calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period) bool`（`period` 支持 `"day"`/`"week"`[UTC 周一]/`"month"`/`"quarter"`/`"year"`；在 `s.More` 中无条件维护上一根 `e.TimeStart` 传入，首根 `prevBarMS <= 0` 或乱序安全返回 `false`，在 `5m/15m/1h/4h/1d/3d` 任意周期上均保证每期精确触发一次，避免写死 `day == 1 && hour == 0` 在粗周期或非零点偏移时漏触发）。
 
 ### 1.2 品种与市场
 - 品种：现货 `BASE/QUOTE`，合约 `BASE/QUOTE:SETTLE`（交割另带标识段）。`core.SplitSymbol(pair) (base, quote, settle, id)`。配置与订阅中可写简写（`BTC` 按所属市场 `quote` 展开）或 `市场标签@品种`（如 `spot@BTC/USDT`）。
@@ -747,12 +747,13 @@ run_policy:
 
 ```go
 // 1) ORB 美股开盘区间突破（13:30 UTC 前 30m 锁定区间，20:00 UTC 日终平仓）
-orb := s.OpeningRange(btime.NewYorkOpenMinutes, 30)
-if btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, btime.USCashCloseMinutes) {
+orb := s.OpeningRange(13*60+30, 30)
+if calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, 20*60) {
 	s.CloseOrders(&strat.ExitReq{Tag: "ny_eod"})
 	return
 }
-if orb.Ready && orb.InPostRange && btime.SessionUSCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
+usCash, _ := calendar.NamedSession("USCash")
+if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
 	if c := e.Close.Get(0); c > orb.High {
 		s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, RiskRate: 0.01})
 	} else if c < orb.Low {
@@ -761,15 +762,15 @@ if orb.Ready && orb.InPostRange && btime.SessionUSCash.Contains(e.TimeStart) && 
 }
 
 // 2) Asian Range（00:00–08:00 UTC）伦敦 Killzone（08:00–10:00 UTC）突破
-asia := s.SessionRange(btime.AsiaOpenMinutes, btime.AsiaCloseMinutes)
-if asia.Completed && btime.InUTCWindow(e.TimeStart, btime.LondonCashOpenMinutes, 10*60) && s.GetOrderNum(0) == 0 {
+asia := s.SessionRange(0, 8*60)
+if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.GetOrderNum(0) == 0 {
 	if e.Close.Get(0) > asia.High {
 		s.OpenOrder(&strat.EnterReq{Tag: "ldn_brk_long", StopLoss: asia.Low})
 	}
 }
 
 // 3) Dual Thrust（00:00 UTC 日切，过去 4 个完整日计算 Range）
-if upper, lower, _, ok := s.DualThrustBands(btime.UTC0Minutes, 4, 0.5, 0.5); ok {
+if upper, lower, _, ok := s.DualThrustBands(0, 4, 0.5, 0.5); ok {
 	if c := e.Close.Get(0); c > upper && s.GetOrderNum(1) == 0 {
 		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_short", Dirt: core.OdDirtShort})
 		s.OpenOrder(&strat.EnterReq{Tag: "dt_long", StopLoss: lower})
@@ -780,7 +781,7 @@ if upper, lower, _, ok := s.DualThrustBands(btime.UTC0Minutes, 4, 0.5, 0.5); ok 
 }
 
 // 4) R-Breaker 六档趋势突破 + 日内观察位反转
-if rb, ok := s.RBreakerLevels(btime.UTC0Minutes); ok {
+if rb, ok := s.RBreakerLevels(0); ok {
 	c := e.Close.Get(0)
 	if s.GetOrderNum(0) == 0 {
 		if c > rb.BBreak {
@@ -800,7 +801,7 @@ if rb, ok := s.RBreakerLevels(btime.UTC0Minutes); ok {
 // 5) 跨周期安全每月定投 + 月末月初(TOM) + 季节性窗口（st := s.More.(*jobState) 无条件维护 prevMS）
 prevMS := st.prevMS
 st.prevMS = e.TimeStart
-if !s.IsWarmUp && btime.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && btime.InMonthRangeUTC(e.TimeStart, 11, 4) {
+if !s.IsWarmUp && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
 	s.OpenOrder(&strat.EnterReq{Tag: "monthly_dca_halloween"})
 }
 ```

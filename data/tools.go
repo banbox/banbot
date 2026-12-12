@@ -5,9 +5,12 @@ import (
 	"encoding/csv"
 	"fmt"
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -58,14 +61,14 @@ type FuncReadZipItem func(inPath string, fid int, file *zip.File, arg interface{
 
 type FuncTickBar func(inPath string, row []string) (string, int64, [5]float64)
 
-func zipConvert(inPath, outPath, suffix string, convert FuncConvert, pBar *utils.PrgBar) *errs.Error {
+func zipConvert(inPath, outPath, suffix string, convert FuncConvert, pBar *cliui.PrgBar) *errs.Error {
 	r, err := zip.OpenReader(inPath)
 	if err != nil {
 		pBar.Add(core.StepTotal)
 		return errs.New(errs.CodeIOReadFail, err)
 	}
 	defer r.Close()
-	if err = utils.EnsureDir(filepath.Dir(outPath), 0755); err != nil {
+	if err = fsx.EnsureDir(filepath.Dir(outPath), 0755); err != nil {
 		pBar.Add(core.StepTotal)
 		return errs.New(errs.CodeIOWriteFail, err)
 	}
@@ -144,9 +147,9 @@ func convertFiles(inPath, outPath, srcSuffix string, concurNum int, makeOutPath 
 	}
 	var dirPath = names[0]
 	names = names[1:]
-	pBar := utils.NewPrgBar(len(names)*core.StepTotal, "")
+	pBar := cliui.NewPrgBar(len(names)*core.StepTotal, "")
 	defer pBar.Close()
-	return utils.ParallelRun(names, concurNum, func(_ int, name string) *errs.Error {
+	return colls.ParallelRun(names, concurNum, func(_ int, name string) *errs.Error {
 		fileOutPath := makeOutPath(outPath, name)
 		_, err_ := os.Stat(fileOutPath)
 		if err_ == nil {
@@ -302,7 +305,7 @@ func Build1mWithTicksWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.
 	if err != nil {
 		return err
 	}
-	if err_ := utils.EnsureDir(args.OutPath, 0755); err_ != nil {
+	if err_ := fsx.EnsureDir(args.OutPath, 0755); err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 	if len(names) == 0 {
@@ -404,8 +407,8 @@ func Build1mWithTicksWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.
 		}
 		log.Info("calc 1m kline from ticks", zap.String("year", year))
 		totalNum := len(names) * core.StepTotal
-		pBar := utils.NewPrgBar(totalNum, "tickTo1m")
-		err = utils.ParallelRun(names, worker.ConcurNum, func(_ int, name string) *errs.Error {
+		pBar := cliui.NewPrgBar(totalNum, "tickTo1m")
+		err = colls.ParallelRun(names, worker.ConcurNum, func(_ int, name string) *errs.Error {
 			if worker.TimeMSMin > 0 || worker.TimeMSMax > 0 {
 				// 过滤范围之外的数据
 				cleanName := strings.Split(filepath.Base(name), ".")[0]
@@ -557,7 +560,7 @@ func saveYear1m(outDir, year string, symKLines map[string][]*banexg.Kline) {
 }
 
 // ReadZipCSVs arg is for handle
-func ReadZipCSVs(inPath string, pBar *utils.PrgBar, handle FuncReadZipItem, arg interface{}) *errs.Error {
+func ReadZipCSVs(inPath string, pBar *cliui.PrgBar, handle FuncReadZipItem, arg interface{}) *errs.Error {
 	r, err := zip.OpenReader(inPath)
 	if err != nil {
 		if pBar != nil {
@@ -566,7 +569,7 @@ func ReadZipCSVs(inPath string, pBar *utils.PrgBar, handle FuncReadZipItem, arg 
 		return errs.New(errs.CodeIOReadFail, err)
 	}
 	defer r.Close()
-	var bar *utils.PrgBarJob
+	var bar *cliui.PrgBarJob
 	if pBar != nil {
 		bar = pBar.NewJob(len(r.File))
 		defer bar.Done()
@@ -750,9 +753,9 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	var rows [][]string
 	var err *errs.Error
 	if ext == ".csv" {
-		rows, err = utils.ReadCSV(path)
+		rows, err = fsx.ReadCSV(path)
 	} else if ext == ".xlsx" {
-		rows, err = utils.ReadXlsx(path, "")
+		rows, err = readXlsx(path, "")
 	} else {
 		return errs.NewMsg(errs.CodeRunTime, "invalid file type: %s, expect csv/xlsx", ext)
 	}
@@ -824,11 +827,11 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	}
 	for i, col := range colData {
 		periods := filePerfPeriods(len(col), filePerfYears(rows, args, !isPrice))
-		sharpe, err_ := utils.DecSharpeRatioAdv(col, val0, periods, annual, false)
+		sharpe, err_ := stats.DecSharpeRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
 		}
-		sortino, err_ := utils.DecSortinoRatioAdv(col, val0, periods, annual, false)
+		sortino, err_ := stats.DecSortinoRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			sortino = decimal.NewFromFloat(0)
 		}
@@ -841,9 +844,9 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 			nav = append(nav, value)
 		}
 		years := filePerfYears(rows, args, !isPrice)
-		ui, upi, _ := utils.CalcUlcerPerformance(nav, years, 0)
+		ui, upi, _ := stats.CalcUlcerPerformance(nav, years, 0)
 		if !isPrice {
-			ui, upi, _ = utils.CalcUlcerPerformanceByReturns(nav, years, 0)
+			ui, upi, _ = stats.CalcUlcerPerformanceByReturns(nav, years, 0)
 		}
 		items = append(items, &Col{
 			name:       names[startCol+i],
@@ -905,7 +908,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 			break
 		}
 	}
-	return utils.WriteCsvFile(args.OutPath, outRows, false)
+	return fsx.WriteCsvFile(args.OutPath, outRows, false)
 }
 
 // filePerfPeriods is the number of observations per year of a series of n returns spanning years (0 = unknown,
@@ -938,7 +941,7 @@ func filePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 
 			}
 			span += step
 		}
-		return float64(span) / (utils.UlcerYearDays * 86400000)
+		return float64(span) / (stats.UlcerYearDays * 86400000)
 	}
 	if len(args.TimeFrames) == 1 {
 		seconds, err := utils2.ParseTimeFrame(args.TimeFrames[0])
@@ -947,7 +950,7 @@ func filePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 
 			if returns {
 				intervals++
 			}
-			return float64(intervals) * float64(seconds) / (utils.UlcerYearDays * 86400)
+			return float64(intervals) * float64(seconds) / (stats.UlcerYearDays * 86400)
 		}
 	}
 	return 0

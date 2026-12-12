@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -41,7 +41,7 @@ type Options struct {
 	State    StateStore
 	// Scheduler runs cron triggers. Its callbacks only enqueue a job; the
 	// script itself runs on the entry worker, never inside the cron goroutine.
-	Scheduler com.Scheduler
+	Scheduler sched.Scheduler
 	// Confirm is script.Confirm in live wiring. Nil means "confirmation required".
 	Confirm func(script.Operation) script.ConfirmDecision
 	// PreAuth reports whether a valid, human-created pre-authorization rule

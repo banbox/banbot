@@ -13,8 +13,9 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt/search"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -172,7 +173,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *Trial
 		return nil, setErr
 	}
 	outDir := settings.workbench.rollingDir(filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot)))
-	err_ := utils.EnsureDir(outDir, 0755)
+	err_ := fsx.EnsureDir(outDir, 0755)
 	if err_ != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -273,7 +274,7 @@ func (o *OptInfo) ToLine() string {
 			}
 			params[k] = v
 		}
-		text = utils.MapToStr(params, true, -1)
+		text = textx.MapToStr(params, true, -1)
 		text += "\t"
 	}
 	return fmt.Sprintf("loss: %7.2f \t%s \t%s, id: %v", -o.Score, text, o.BriefLine(), o.ID)

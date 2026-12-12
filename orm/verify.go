@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -108,7 +108,7 @@ func VerifyDataRangesWithQueries(sess *Queries, symbols *Catalog, args *VerifyAr
 	sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
 
 	totalJobs := len(sids) * len(tables)
-	pBar := utils.NewPrgBar(totalJobs, "verify")
+	pBar := cliui.NewPrgBar(totalJobs, "verify")
 	defer pBar.Close()
 
 	var results []*VerifyTFResult

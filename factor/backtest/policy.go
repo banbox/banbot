@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 	"strconv"
@@ -35,13 +35,13 @@ func (b *Book) recordFirstFill(sid int32, qty float64, at int64, fillPrices ...f
 		delete(b.entryPrices, sid)
 	} else if old == 0 || old > 0 && qty < 0 || old < 0 && qty > 0 {
 		b.firstFill[sid] = at
-		if fillPrice > 0 && utils.IsFinite(fillPrice) {
+		if fillPrice > 0 && stats.IsFinite(fillPrice) {
 			if b.entryPrices == nil {
 				b.entryPrices = map[int32]float64{}
 			}
 			b.entryPrices[sid] = fillPrice
 		}
-	} else if fillPrice > 0 && utils.IsFinite(fillPrice) && math.Abs(qty) > math.Abs(old) {
+	} else if fillPrice > 0 && stats.IsFinite(fillPrice) && math.Abs(qty) > math.Abs(old) {
 		if b.entryPrices == nil {
 			b.entryPrices = map[int32]float64{}
 		}
@@ -59,7 +59,7 @@ func (b *Book) recordFirstFill(sid int32, qty float64, at int64, fillPrices ...f
 // prices. Omitted Patch assets retain their actual absolute quantities.
 func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.settleFunding()
-	if p == nil || fee < 0 || slip < 0 || slip >= 1 || !utils.IsFinite(fee) || !utils.IsFinite(slip) {
+	if p == nil || fee < 0 || slip < 0 || slip >= 1 || !stats.IsFinite(fee) || !stats.IsFinite(slip) {
 		return errors.New("backtest: invalid allocation target/costs")
 	}
 	spec := p.Spec()
@@ -91,11 +91,11 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 			continue
 		}
 		q, ok := quotes[sid]
-		if !ok || q.AtMS <= spec.DecisionTime || q.AtMS < spec.ExecutableAt || q.AtMS > now || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.Price <= 0 || !utils.IsFinite(q.Price) {
+		if !ok || q.AtMS <= spec.DecisionTime || q.AtMS < spec.ExecutableAt || q.AtMS > now || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.Price <= 0 || !stats.IsFinite(q.Price) {
 			return errors.New("backtest: allocation requires a strictly later observable price")
 		}
 		value, err := strconv.ParseFloat(a.Value, 64)
-		if err != nil || !utils.IsFinite(value) {
+		if err != nil || !stats.IsFinite(value) {
 			return errors.New("backtest: unrepresentable allocation quantity")
 		}
 		qty := value
@@ -109,7 +109,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		default:
 			return errors.New("backtest: unsupported allocation basis")
 		}
-		if !utils.IsFinite(qty) {
+		if !stats.IsFinite(qty) {
 			return errors.New("backtest: unrepresentable executable quantity")
 		}
 		if b.IsSpot(sid) && qty < 0 {

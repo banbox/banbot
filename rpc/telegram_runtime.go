@@ -3,8 +3,8 @@ package rpc
 import (
 	"time"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
-	utils2 "github.com/banbox/banbot/utils"
 )
 
 // Runtime views of one Telegram channel: everything comes from the owning
@@ -78,7 +78,7 @@ func (t *Telegram) noEnterUntilFor(account string) (int64, bool) {
 }
 
 // currentDashboard is the official-bot connection owned by this channel (nil for custom bots).
-func (t *Telegram) currentDashboard() *utils2.ClientIO {
+func (t *Telegram) currentDashboard() *banio.ClientIO {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.dashboard

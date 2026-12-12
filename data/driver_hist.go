@@ -5,8 +5,8 @@ import (
 	"encoding/binary"
 	"math"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -16,7 +16,7 @@ type heapDriver struct {
 	deps        *RuntimeDeps
 	makeFeeders func() []IHistFeeder
 	versions    chan int
-	pBar        *utils.PrgBar
+	pBar        *cliui.PrgBar
 	observer    HistDrainObserver
 }
 
@@ -32,7 +32,7 @@ versions: When an integer greater than the previous value is received, makeFeede
 
 pBar: optional, used to display a progress bar
 */
-func RunHistFeeders(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
+func RunHistFeeders(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar) *errs.Error {
 	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
 }
 
@@ -42,14 +42,14 @@ type HistDrainObserver func(visibleMS int64) *errs.Error
 
 func (p *HistProvider) SetDrainObserver(observer HistDrainObserver) { p.onTimeDrained = observer }
 
-func RunHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar, observer HistDrainObserver) *errs.Error {
+func RunHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "historical feeder replay requires explicit runtime dependencies")
 	}
 	return runHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, observer)
 }
 
-func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar, observer HistDrainObserver) *errs.Error {
+func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
 	var lastBarMs int64
 	var oldVer int
 	var holds histFeederHeap
@@ -124,7 +124,7 @@ func initHistFeederHeap(makeFeeders func() []IHistFeeder, nextOrder uint64, barO
 	return holds, nextOrder
 }
 
-func updateHistReplayProgress(pBar *utils.PrgBar, lastBarMs, batchTime int64, deps *RuntimeDeps) int64 {
+func updateHistReplayProgress(pBar *cliui.PrgBar, lastBarMs, batchTime int64, deps *RuntimeDeps) int64 {
 	if batchTime <= lastBarMs {
 		return lastBarMs
 	}

@@ -1,12 +1,13 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/series"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
