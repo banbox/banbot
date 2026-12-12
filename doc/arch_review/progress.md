@@ -92,4 +92,39 @@
 | W3-WEB | 剩余 MCP 工具与 REST 路由迁入 Operation、gateway 名单由 Exposure 派生、统一游标分页、合并三套 WS | WEB-1(续), WEB-7(续), WEB-9(续), WEB-11 | 已合并 | refactor/w3-web 3641afa0..；gateway 名单由注册 Exposure 派生；`wshub.Hub[K]`；`web/approval`、`web/workspace/*`；遗留约 25 个 MCP 工具与部分路由、web/dev 仍约 31k 行 |
 | W3-FACTOR | expr 读算子注册表、fork/commit 写时复制、Batch 稠密列、组合管线 Selector/Allocator/Constraints、显式 Registry | FAC-2(续), FAC-3(续), FAC-8, FAC-6 | 已合并 | refactor/w3-factor 7f30c67a..cc3296ba；81 个算子 Batch==增量性质测试；policy.go 1138→148 行；COW 改为保留窗口复制（逐资产 COW 无收益且有并发风险）；FAC-12 留作计划 |
 
-第 4 波（依赖第 3 波）：`runtime.Exec` 类型化与 `Account` 抽象（FND-4、BIZ-3）、TSOrderMgr 统一（BIZ-1）、超参 TrialRunner（ENT-1）、引擎注册（ENT-4）、配置 2 层化（FND-8）、剩余反向边与 utils 解散（XC-2、FND-9）、策略 SDK（FND-2、FND-10）、包拆分（ORM-3、EXE-1、DATA-4、BIZ-5）。
+## 第 1–3 波累计性能（串行交替 A/B，6 轮中位数，18c8f67 → 第 3 波合并后）
+
+最大回退 +3.1%（BookTrade）、+2.7%（TS 32 列热路径），均在 5% 预算内。另做第 2 波→第 3 波 10 轮 A/B：BacktestBaseline 样本跨度 120–176ms（机器负载噪声，最小值 121.2 vs 120.0ms），BookTrade −0.2%，SessionMarketDaily 0.0%，判定第 3 波无回退。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-1 | 7,146,208 | 5,773,729 | -19.2% | 0 | 0 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 8,425,792 | 6,732,750 | -20.1% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-32/consumers-1 | 2,826,135 | 2,903,104 | +2.7% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-32/consumers-10 | 11,527,177 | 11,568,386 | +0.4% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-1 | 7,508,166 | 6,074,510 | -19.1% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-10 | 10,334,052 | 8,876,552 | -14.1% | 0 | 0 |
+| BenchmarkBacktestBaseline | 125,941,979 | 122,209,875 | -3.0% | 0 | 0 |
+| BenchmarkBookTrade | 226 | 233 | +3.1% | 0 | 0 |
+| BenchmarkCoreSignalsReplay | 122,784,570 | 117,078,806 | -4.6% | 0 | 0 |
+| BenchmarkFeedNoFactors | 80,820 | 75,852 | -6.1% | 1,148 | 977 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,017,492 | 1,297,025 | -35.7% | 0 | 0 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,105,762 | 1,370,716 | -34.9% | 0 | 0 |
+| BenchmarkSessionMarket1m | 151,308,594 | 139,622,500 | -7.7% | 0 | 0 |
+| BenchmarkSessionMarketDaily | 50,012,736 | 47,088,375 | -5.8% | 0 | 0 |
+| BenchmarkStorageReplay1m | 60,405,542 | 60,717,698 | +0.5% | 0 | 0 |
+| BenchmarkStoreFill/MemoryStore | 31,637 | 29,282 | -7.4% | 550 | 324 |
+| BenchmarkStoreFill/SQLite | 363,146 | 345,344 | -4.9% | 1,061 | 1,180 |
+
+## 第 4 波（文件不相交并发）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W4-EXEC | `runtime.Exec`（local/shared/hub）替代互斥指针、生命周期状态抽出、删 legacy 文件；`Account` 抽象与统一估值 | FND-4, BIZ-3, BIZ-9 | 待启动 | |
+| W4-TRIAL | 超参 `TrialRunner`+`Runtime.Fork`+只读行情缓存+进程内并行 trial；采样器注册表；opt 拆包；research 默认进程内 | ENT-1, ENT-7(续), ENT-9, ENT-10(research) | 待启动 | |
+| W4-EDGES | 剩余反向边（audit、com→orm、config→rule、utils→calendar）、utils 解散为 banio/fsx/perf/cliui/tf、init 副作用显式化、btime 会话原语并入 calendar | XC-2, FND-9, FND-13 | 待启动 | |
+| W4-EXECORE | execution 长函数 validate→plan→commit、Book 多资产策略接口、dnum 去指针、Store 移出行情/日历/FX、被拒后迟到成交的人工重开命令 | EXE-7(续), EXE-10, EXE-9, EXE-3(续) | 待启动 | |
+| W4-ORM | 剩余 store 迁 Backend/VersionedTable（adj/fin/instrument/kline/srange）、srangesCache/insKlineLocks/SQLite 池入 Storage、SQLite 基础设施独立 | ORM-2(续), ORM-13(续), ORM-9(续), ORM-11 | 待启动 | |
+| W4-WEB | 剩余 MCP 工具与路由迁 Operation、web/dev 业务迁 workspace（调度/任务表/报告/打包/引导）、`normalizeLegacyFlags` 删除 | WEB-1/3(续), ENT-11(续) | 待启动 | |
+
+第 5 波：配置 2 层化（FND-8）、策略 SDK 与引擎拆分（FND-2、FND-10、FND-11）、TSOrderMgr 统一（BIZ-1）、引擎注册（ENT-4）。第 6 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
