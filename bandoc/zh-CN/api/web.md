@@ -40,12 +40,14 @@ HTTP、WebSocket 与 MCP 载荷用同一组字段标识品种（`web/base.Symbol
 
 K 线路由组 `/api/kline`（开发端与实盘相同）：`GET /symbols`（可选 `market` 标签，结果按市场标签和代码排序）、`GET /hist` 与 `GET /order_excursion`（`sid`，或 `symbol` 加可选的 `market`）、`GET /series`、`GET /data_sources`、`GET /all_inds`、`POST /calc_ind`。`/api/ws` 的 subscribe/unsubscribe 消息同样使用 `sid`，或 `symbol` 加可选的 `market`。实盘登录响应和统计信息用 `markets` 数组描述任务的市场，元素为 `core.MarketRef`：`label`、`profile`、`data_venue`、`trade_venue`、`type`。只针对一个市场的请求在多市场任务上未指明市场时返回 400。
 
-## 只读 OpenAPI
+## OpenAPI 与错误格式
 
-- `GET /api/dev/openapi.json` 描述策略目录和时序覆盖查询。开发端配置 `--password` 时，使用用户名 `banbot` 的 Basic Auth。无密码访问要求回环监听，并使用 `localhost` 或 `127.0.0.1` 等回环地址访问。
-- `GET /api/bot/openapi.json` 描述版本和账户风险摘要。获取文档需提供 `X-Authorization: Bearer <JWT>` 和获授权的 `X-Account`，并满足用户 IP 规则和机器人的账户绑定。风险摘要同样校验账户，版本只校验 JWT 和 IP。
+- `GET /api/dev/openapi.json` 描述开发端已发布的接口（品种与数据读取、策略目录、时序覆盖、命令面板、脚本只读、连接令牌等）。开发端配置 `--password` 时，使用用户名 `banbot` 的 Basic Auth。无密码访问要求回环监听，并使用 `localhost` 或 `127.0.0.1` 等回环地址访问。
+- `GET /api/bot/openapi.json` 描述实盘已发布的接口（版本、账户风险摘要、命令面板、脚本只读、K 线与序列读取、连接令牌等）。获取文档需提供 `X-Authorization: Bearer <JWT>` 和获授权的 `X-Account`，并满足用户 IP 规则和机器人的账户绑定。账户相关接口在文档中声明必填的 `X-Account` 请求头，版本只校验 JWT 和 IP。
 
-两个文档均为 OpenAPI 3.0.3。`info.version` 从 `1.0.0` 起独立演进，破坏性变更更新主版本，兼容增加更新次版本，描述更正更新补丁版本。
+两个文档均为 OpenAPI 3.1.0，由服务实际挂载的接口生成，`info.version` 独立于 BanBot 版本。
+
+所有 HTTP 接口的错误响应均为 JSON：`{"error":{"code":"invalid_argument","field":"timeframe","message":"..."}}`。`code` 取值 `invalid_argument`（400）、`unauthorized`（401）、`forbidden`（403）、`not_found`（404）、`conflict`（409）、`rate_limited`（429，带 `Retry-After`）、`unavailable`（503）、`internal`（500）；`field` 在能定位到具体入参时给出。MCP 工具返回同一组 `code`，并带 `stage` 与 `reason` 字段。
 
 ## 访问与认证
 
@@ -63,7 +65,7 @@ K 线路由组 `/api/kline`（开发端与实盘相同）：`GET /symbols`（可
 - `GET /api/captcha_challenge`（公开、`Cache-Control: no-store`）返回 `{"algorithm":"SHA-256","challenge":"<hex sha256(salt+number)>","maxnumber":300000,"salt":"<32位hex>?expires=<unix秒>&","signature":"<hex hmac-sha256(secretKey, challenge)>"}`。服务端随机取 `number∈[0,maxnumber]`，不返回；服务端不保存已颁发的题目。按 IP 每分钟限 `challenge_per_minute` 次，超过返回 429 与 `Retry-After`，并计入全站登录限速。
 - 客户端从 0 到 `maxnumber` 找到使 `hex(sha256(salt + 十进制字符串(n))) == challenge` 的 `n`，登录体附带 `pow_token` = 标准 base64（含填充）(JSON `{"algorithm":"SHA-256","challenge":...,"number":n,"salt":...,"signature":...}`)，长度不超过 2048 字节。
 - 校验（先于密码比对）：算法必须为 `SHA-256`；用 `secretKey = HMAC-SHA256(jwt_secret_key, "banbot-pow-captcha")` 重算 `signature` 并常量时间比较；`salt` 中的 `expires` 缺失或已过期则拒绝；重算哈希与 `challenge` 常量时间比较；`number` 须在 `[0, 5000000]`；同一 `signature` 只能使用一次（进程内上限 20000 项的防重放集合，满时先清过期项，再淘汰最旧项）。
-- 错误：未带 `pow_token` 返回 403 `captcha_required: pow_token is required`；校验失败（签名错、过期、number 不对、重放）403 `captcha_failed: captcha verification failed`。验证码失败不计入密码失败次数，但计入全站限速。
+- 错误：未带 `pow_token` 返回 403，错误信封的 `message` 为 `captcha_required: pow_token is required`；校验失败（签名错、过期、number 不对、重放）403，`message` 为 `captcha_failed: captcha verification failed`。验证码失败不计入密码失败次数，但计入全站限速。
 - 自适应加难：颁发题目时，对近期（`login_guard.window_seconds` 内）有失败记录的 IP，`maxnumber` 乘以 `2^n`（上限 8 倍，不超过 5000000），其中 `n = min(3, 该 IP 已触发的锁定次数 + 窗口内失败数 // ceil(max_failures/2))`；默认配置下 3 次失败 2 倍，锁定一次后 2 倍，之后逐级到 4、8 倍；窗口内无新失败或登录成功后恢复。正常用户不受影响。
 
 普通用户通过[快速开始](../guide/quick_local.md)和[实时交易](../guide/live_trading.md)配置服务。开发 API 的回测任务启动子进程，当前任务参数按空格拆分，相关输入/输出路径应避免空格。
