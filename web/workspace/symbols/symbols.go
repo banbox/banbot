@@ -53,10 +53,11 @@ func ReadDetail(ctx context.Context, deps *data.RuntimeDeps, sid int32) (Detail,
 	}
 	detail := Detail{Symbol: symbol, SRanges: sranges}
 	if symbol.Combined {
-		var adjErr error
-		if detail.AdjFactors, adjErr = sess.GetAdjs(sid); adjErr != nil {
+		adjs, adjErr := sess.GetAdjs(sid)
+		if adjErr != nil {
 			return Detail{}, adjErr
 		}
+		detail.AdjFactors = adjs
 	}
 	return detail, nil
 }
@@ -86,10 +87,14 @@ func ReadGaps(ctx context.Context, deps *data.RuntimeDeps, q GapQuery) ([]*orm.S
 		return nil, 0, err2
 	}
 	hasData := false
-	return sess.FindSRanges(orm.FindSRangesArgs{
+	ranges, total, findErr := sess.FindSRanges(orm.FindSRangesArgs{
 		Sid: q.Sid, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
 		Start: q.StartMS, Stop: q.EndMS, Offset: q.Offset, Limit: q.Limit, HasData: &hasData,
 	})
+	if findErr != nil {
+		return nil, 0, findErr
+	}
+	return ranges, total, nil
 }
 
 // BarQuery selects stored rows of one symbol and timeframe. An open range reads from the earliest stamp.

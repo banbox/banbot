@@ -56,9 +56,9 @@ func (p *Project) ReadTexts(names []string) (map[string]string, error) {
 		if !utils.Exists(real) {
 			continue
 		}
-		content, err := utils.ReadTextFile(real)
-		if err != nil {
-			return nil, err
+		content, readErr := utils.ReadTextFile(real)
+		if readErr != nil {
+			return nil, readErr
 		}
 		files[name] = content
 	}
