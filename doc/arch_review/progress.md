@@ -1,0 +1,22 @@
+# 重构执行进度
+
+按 [../architecture_refactor_plan.md](../architecture_refactor_plan.md) 分波次执行。每个任务在独立 worktree 分支完成并自测，经主控 review 后合并到 `bridge`。中断后从本表恢复。
+
+## 撮合统一决策
+
+- 状态：调研中（任务 W1-MATCH）
+- 约束：回测效率优先；模拟实盘用本地撮合；若统一会损害回测性能，保持回测专用撮合与订单管理分离。
+
+## 第 1 波（阶段 0 + 独立热路径）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W1-MATCH | biz 本地撮合 vs execution Paper/OHLCProfile（调研+基准，必要时共享纯撮合内核） | BIZ-2, EXE-4 | 进行中 | |
+| W1-INFRA | internal/archtest, internal/lint, internal/registry | XC-1/2/3 护栏, ENT-12 | 进行中 | |
+| W1-DATA | data/（feeder/provider/spider 热路径、go-deadlock→internal/lock） | DATA-2, DATA-7 | 进行中 | |
+| W1-ORM | derive/、orm 读取热路径 | ORM-7, ORM-6 | 进行中 | |
+| W1-FACTOR | factor/ 顶层 Session 热路径与 helper 合并 | FAC-3(内部部分), FAC-13 | 进行中 | |
+| W1-BIZ | biz/ Trader 账户预解析、死代码、全局注册表 | BIZ-4, BIZ-13, BIZ-11, BIZ-6 | 进行中 | |
+| W1-STRAT | strat/、core/、com/ 热路径与残留全局 | FND-5, FND-7(部分), FND-6(Mode 枚举) | 进行中 | |
+| W1-WEB | web/ 全局状态、分页上限、bt_tasks 卡片、WS 扇出、同源 | WEB-8, WEB-7, WEB-9, WEB-5 | 进行中 | |
+| W1-ENTRY | entry/、opt/、llm/、rpc/ 死代码与 env 侧信道 | ENT-11, ENT-10(llm), ENT-8 | 进行中 | |
