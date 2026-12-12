@@ -43,7 +43,7 @@ v0.3.8 的固定 K 线模型已扩展为任意时序读写。`DataRecord.Values 
 
 运行时 map 保留具体 Go 类型、显式 NULL 和缺键；数据库只存 schema 列，int/float 会规范化，JSON 按后端编码，固定列往返不能恢复原始缺键或所有 Go 类型。不能宣称数据库/JSON 网络往返等于 map 深复制。
 
-K 线按资产模式分表，表名 `bar_<family>_<tf>`，`<family>` 为 crypto/stock/future/fx，价格全部存原始值（不复权）；各族列定义见 [project/02_data_storage.md](project/02_data_storage.md)「行情表族」。TimescaleDB 用 `time` 毫秒列，QuestDB 用 `ts TIMESTAMP`。`NewKLineSeriesInfo` 配合 `KLineSeriesStore` 为已有行写扩展列，缺少对应 K 线时失败；独立 SeriesStore 写完整独立序列。`Queries.GetSeriesFields/QuerySeriesFields` 读取字段投影，`GetOHLCV` 只提供兼容 K 线视图。
+K 线按资产模式分表，表名 `bar_<family>_<tf>`，`<family>` 为 crypto/stock/future/fx，价格全部存原始值（不复权）；各族列定义见 [project/02_data_storage.md](project/02_data_storage.md)「行情表族」。TimescaleDB 用 `time` 毫秒列，QuestDB 用 `ts TIMESTAMP`。`NewKLineSeriesInfo` 配合 `KLineSeriesStore` 为已有行写扩展列，缺少对应 K 线时失败；独立 SeriesStore 写完整独立序列。`Queries.GetSeriesFields` 与 `Queries.Read(ctx, ReadRequest)` 读取字段投影，`GetOHLCV` 只提供兼容 K 线视图。
 
 ## 4. 覆盖范围和补齐
 

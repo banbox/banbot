@@ -116,7 +116,7 @@ func realDBAdjustments(t *testing.T, storage *Storage) {
 			TimeFrame: "1d", Closed: true, Ins: ins, Values: map[string]any{
 				"open": closes[i], "high": closes[i] + 0.2, "low": closes[i] - 0.2, "close": closes[i], "volume": 1000.0}})
 	}
-	if n, err := q.InsertSeries("1d", ins, rows, true); err != nil || n != int64(len(rows)) {
+	if n, err := q.Insert(context.Background(), InsertRequest{TimeFrame: "1d", Ins: ins, Rows: rows, AggBig: true}); err != nil || n != int64(len(rows)) {
 		t.Fatalf("insert 1d bars: n=%d err=%v", n, err)
 	}
 	venue := &adjActionVenue{adjVenueCalls: &adjVenueCalls{}}

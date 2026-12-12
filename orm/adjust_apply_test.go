@@ -318,7 +318,8 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		closes := map[int32][]float64{11: {498, 499, 500, 501, 502, 503, 504, 505}, 12: {508, 509, 510, 512, 515, 520, 521, 522},
 			13: {480, 481, 482, 483, 488, 494, 495, 496}}
 		var reads []int32
-		read := func(ins *Instrument, tf string, _ []string, startMS, endMS int64, _ int, _, _ bool) ([]*DataSeries, *errs.Error) {
+		read := func(req ReadRequest, _ bool) ([]*DataSeries, *errs.Error) {
+			ins, tf, startMS, endMS := req.Ins, req.TimeFrame, req.StartMS, req.EndMS
 			reads = append(reads, ins.ID)
 			var bars []*banexg.Kline
 			for _, bar := range adjTestBars(10, closes[ins.ID]...) {
@@ -375,10 +376,10 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		// a newest-first read with a limit takes the newest contracts first
 		reads = nil
 		rows, err = q.getAdjSeriesFieldsMode(adjs, "1d", nil, 0, 18*adjTestDay, 3, false, true,
-			func(ins *Instrument, tf string, fields []string, startMS, endMS int64, limit int, a, b bool) ([]*DataSeries, *errs.Error) {
-				got, err := read(ins, tf, fields, startMS, endMS, limit, a, b)
-				if len(got) > limit {
-					got = got[len(got)-limit:]
+			func(req ReadRequest, b bool) ([]*DataSeries, *errs.Error) {
+				got, err := read(req, b)
+				if len(got) > req.Limit {
+					got = got[len(got)-req.Limit:]
 				}
 				return got, err
 			})

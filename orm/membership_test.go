@@ -119,7 +119,7 @@ func TestSaveMembershipsQuestVisibilityTimeoutKeepsRowsAndRetryWritesNothing(t *
 	ctx := context.Background()
 	db.applyAfter = -1 // the WAL never applies inside the wait
 	n, err := q.saveMemberships(ctx, memTestRows("index:a"))
-	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_q group=index:a")
+	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_q grp=index:a")
 	if n != 3 || db.rowProbes != 3 {
 		t.Fatalf("written=%d polls=%d, want 3 rows and the whole wait budget of 3", n, db.rowProbes)
 	}
@@ -136,7 +136,7 @@ func TestSaveMembershipsQuestVisibilityTimeoutKeepsRowsAndRetryWritesNothing(t *
 	// save nor a removal may reach the table.
 	db.walLag[membershipTableQ] = -1
 	_, err = q.saveMemberships(ctx, memTestRows("index:a"))
-	requireAdjErr(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=membership_q group=index:a")
+	requireAdjErr(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=membership_q grp=index:a")
 	if err := q.DelMemberships(ctx, memTestRows("index:a")[:1]); err == nil {
 		t.Fatal("a removal planned from an unapplied WAL")
 	}
@@ -188,8 +188,8 @@ func TestMembershipTablesAreRegisteredForBothBackends(t *testing.T) {
 	if !found {
 		t.Fatal("the membership schema step must exist for both backends")
 	}
-	if !strings.Contains(membershipQuestDDL[0], "DEDUP UPSERT KEYS(grp, sid, start_ms, ts)") ||
-		!strings.Contains(membershipPgDDL[0], "PRIMARY KEY (grp, sid, start_ms)") {
+	if !strings.Contains((&questBackend{}).DDL(membershipSpec)[0], "DEDUP UPSERT KEYS(grp, sid, start_ms, ts)") ||
+		!strings.Contains((&pgBackend{}).DDL(membershipSpec)[0], "PRIMARY KEY (grp, sid, start_ms)") {
 		t.Fatal("membership key definition changed")
 	}
 }
@@ -354,7 +354,7 @@ func TestSyncMembershipQuestTimeoutKeepsRowsAndTheOldWatermark(t *testing.T) {
 	// 1. the membership versions do not become visible: the rows stay, no watermark is written
 	db.applyAfter = -1
 	res, err := syncMembership(ctx, q, src, "fake", resolve, "index:a", 140*memDay)
-	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_q group=index:a")
+	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_q grp=index:a")
 	if res == nil || res.Written != 3 || len(db.pendingRows) != 3 || db.execs(membershipSyncTableQ) != 0 {
 		t.Fatalf("res=%+v pending=%d log=%v", res, len(db.pendingRows), db.log)
 	}
@@ -374,7 +374,7 @@ func TestSyncMembershipQuestTimeoutKeepsRowsAndTheOldWatermark(t *testing.T) {
 	db.holdMarks = true
 	origMarks := len(db.marks)
 	res, err = syncMembership(ctx, q, src, "fake", resolve, "index:a", 170*memDay)
-	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_sync_q group=index:a")
+	requireAdjErr(t, err, core.ErrDbReadFail, "table=membership_sync_q grp=index:a")
 	if res == nil || res.Written != 2 || len(db.pendingMarks) != 1 || len(db.marks) != origMarks || db.pendingMarks[0].deleted {
 		t.Fatalf("the watermark version must stay written and pending: pending=%+v", db.pendingMarks)
 	}

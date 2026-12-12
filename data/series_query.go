@@ -102,7 +102,7 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 			return nil, err
 		}
 		defer release()
-		rows, err = sess.WithReadContext(ctx).QuerySeriesFields(target, info.TimeFrame, queryFields, args.StartMS, args.EndMS, args.Limit, false)
+		rows, err = sess.WithReadContext(ctx).Read(ctx, orm.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: queryFields, StartMS: args.StartMS, EndMS: args.EndMS, Limit: args.Limit, WithUnfinished: false})
 		if err != nil {
 			return nil, err
 		}

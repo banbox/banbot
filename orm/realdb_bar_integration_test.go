@@ -230,7 +230,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			options.Live = true
 			sess := q.WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).WithExchange(exchange)
 
-			n, err := sess.InsertSeries("1m", ins, rows, true)
+			n, err := sess.Insert(context.Background(), InsertRequest{TimeFrame: "1m", Ins: ins, Rows: rows, AggBig: true})
 			if err != nil || n != int64(len(rows)) {
 				t.Fatalf("insert 1m: n=%d err=%v", n, err)
 			}
@@ -246,7 +246,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			if ext {
 				fields = append(fields, realDBBarExt)
 			}
-			got, err := sess.QuerySeriesFields(ins, "1m", fields, times[0], lastMS+testMinMS, 0, false)
+			got, err := sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: fields, StartMS: times[0], EndMS: lastMS + testMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -269,7 +269,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 				}
 			}
 			// The default projection is the family's columns; legacy default names resolve through the family.
-			def, err := sess.QuerySeriesFields(ins, "1m", DefaultKlineFields(), times[0], times[0]+testMinMS, 0, false)
+			def, err := sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: DefaultKlineFields(), StartMS: times[0], EndMS: times[0] + testMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil || len(def) != 1 {
 				t.Fatalf("legacy default projection: %d rows, %v", len(def), err)
 			}
@@ -306,7 +306,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			}
 			for _, tf := range chain {
 				tfMS := int64(tfSecsForTest(tf)) * 1000
-				bars, qErr := sess.QuerySeries(ins, tf, times[0], stopMS, 0, false)
+				bars, qErr := sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: tf, StartMS: times[0], EndMS: stopMS, Limit: 0, WithUnfinished: false})
 				if qErr != nil {
 					t.Fatal(qErr)
 				}
@@ -340,7 +340,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			}
 			if !c.session {
 				// Round the clock 1h is downloaded, never built from 15m; 1h -> 1d is the second chain.
-				if bars, qErr := sess.QuerySeries(ins, "1h", times[0], stopMS, 0, false); qErr != nil || len(bars) != 0 {
+				if bars, qErr := sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1h", StartMS: times[0], EndMS: stopMS, Limit: 0, WithUnfinished: false}); qErr != nil || len(bars) != 0 {
 					t.Fatalf("round-the-clock 1h bars were aggregated: %d %v", len(bars), qErr)
 				}
 				dayStart := int64(1_711_929_600_000) // 2024-04-01 00:00 UTC
@@ -352,10 +352,10 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 				hourOpts := options
 				hourOpts.NowMS = dayStart + 2*24*testHourMS
 				hourSess := sess.WithKlineRuntimeOptions(hourOpts)
-				if _, err := hourSess.InsertSeries("1h", ins, hourRows, true); err != nil {
+				if _, err := hourSess.Insert(context.Background(), InsertRequest{TimeFrame: "1h", Ins: ins, Rows: hourRows, AggBig: true}); err != nil {
 					t.Fatalf("insert 1h: %v", err)
 				}
-				days, qErr := hourSess.QuerySeries(ins, "1d", dayStart, dayStart+2*24*testHourMS, 0, false)
+				days, qErr := hourSess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: dayStart, EndMS: dayStart + 2*24*testHourMS, Limit: 0, WithUnfinished: false})
 				if qErr != nil || len(days) != 2 {
 					t.Fatalf("1d bars = %d, %v; want 2", len(days), qErr)
 				}
@@ -400,7 +400,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 				t.Fatalf("unfinished bar values = %v (quote %v), want %v", unRow.Values, unRow.QuoteValue(), wantUn)
 			}
 			if !c.session {
-				withUn, qErr := sess.QuerySeries(ins, "1m", lastMS, unStart+testMinMS, 0, true)
+				withUn, qErr := sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: lastMS, EndMS: unStart + testMinMS, Limit: 0, WithUnfinished: true})
 				if qErr != nil || len(withUn) != 2 || withUn[1].Closed || !reflect.DeepEqual(withUn[1].Values, wantUn) {
 					t.Fatalf("query with the unfinished bar = %d rows, %v: %+v", len(withUn), qErr, withUn)
 				}
@@ -447,7 +447,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 					t.Fatalf("legacy bar %d = %+v, want %+v", i, bar, want)
 				}
 			}
-			series, err := legacySess.QuerySeries(ins, "1m", legacyStart, legacyStart+testMinMS, 0, false)
+			series, err := legacySess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: legacyStart, EndMS: legacyStart + testMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil || len(series) != 1 {
 				t.Fatalf("series of a legacy bar: %d, %v", len(series), err)
 			}
@@ -511,7 +511,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			enrichOpts := options
 			enrichOpts.NowMS = enrichStart + 6*testMinMS
 			enrichSess := sess.WithKlineRuntimeOptions(enrichOpts)
-			if n, err := enrichSess.InsertOHLCVSeries("1m", ins.ID, fed); err != nil || n != 5 {
+			if n, err := enrichSess.Insert(context.Background(), InsertRequest{TimeFrame: "1m", Sid: ins.ID, Rows: fed}); err != nil || n != 5 {
 				t.Fatalf("insert enriched bars: n=%d err=%v", n, err)
 			}
 			wantFed := map[string]any{"amount": 70.0}
@@ -524,7 +524,7 @@ func realDBBarFamilies(t *testing.T, storage *Storage) {
 			var stored []*DataSeries
 			realDBEventually(t, "enriched bars of "+fam.Name, func() bool {
 				var qErr *errs.Error
-				stored, qErr = enrichSess.QuerySeries(ins, "1m", enrichStart, enrichStart+5*testMinMS, 0, false)
+				stored, qErr = enrichSess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: enrichStart, EndMS: enrichStart + 5*testMinMS, Limit: 0, WithUnfinished: false})
 				return qErr == nil && len(stored) == 5
 			})
 			for _, row := range stored {

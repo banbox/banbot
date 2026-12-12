@@ -149,10 +149,7 @@ func (q *Queries) insertAdjFactorsQuest(ctx context.Context, rows []AdjFactor, d
 
 // GetAdjFactors returns the stored factor points of sid ascending by start_ms.
 func (q *Queries) GetAdjFactors(ctx context.Context, sid int32) ([]*AdjFactor, error) {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(adjFactorTableQ)
-		defer unlock()
-	}
+	defer q.LockCompactTableRead(adjFactorTableQ)()
 	return q.queryAdjFactors(ctx, sid, false, 0, 0)
 }
 
@@ -629,10 +626,7 @@ func (q *Queries) GetFactorLine(ctx context.Context, sid int32) (*FactorLine, *e
 // points and drops the cached lines. The fingerprint is read before the set, so a write between the two reads
 // shows up as a changed fingerprint at the next probe.
 func (q *Queries) refreshFactorCache(ctx context.Context, cache *factorCache, nowMS int64) error {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(adjFactorTableQ)
-		defer unlock()
-	}
+	defer q.LockCompactTableRead(adjFactorTableQ)()
 	cache.mu.Lock()
 	gen := cache.gen
 	cache.mu.Unlock()

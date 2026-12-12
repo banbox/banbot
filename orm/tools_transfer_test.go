@@ -485,7 +485,7 @@ func TestTransferAlreadyCanceledDoesNotBegin(t *testing.T) {
 	cancel()
 	root := &transferContextRoot{tx: &transferContextTx{}}
 	q := NewWithStorage(root, &Storage{}).WithKlineRuntimeOptions(KlineRuntimeOptions{ClockValid: true, NowMS: 1736294400000})
-	if _, err := q.InsertOHLCVSeriesContext(ctx, "1d", 99, nil); err == nil {
+	if _, err := q.Insert(ctx, InsertRequest{TimeFrame: "1d", Sid: 99, Rows: nil}); err == nil {
 		t.Fatal("canceled write succeeded")
 	}
 	if root.beginCtx != nil {

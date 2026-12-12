@@ -47,7 +47,7 @@ func init() {
 //
 // Deprecated: use QuerySeries, which returns DataSeries values, instead.
 func (q *Queries) QueryOHLCV(exs *Instrument, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
-	rows, err := q.QuerySeries(exs, timeframe, startMs, endMs, limit, withUnFinish)
+	rows, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: timeframe, StartMS: startMs, EndMS: endMs, Limit: limit, WithUnfinished: withUnFinish})
 	if err != nil {
 		return nil, err
 	}

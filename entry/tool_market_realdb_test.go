@@ -105,7 +105,7 @@ func (te *toolMarketEnv) waitCount(ins *orm.Instrument, tf string, want int) {
 	deadline := time.Now().Add(60 * time.Second)
 	got := -1
 	for {
-		rows, err := q.QuerySeries(ins, tf, te.fromMS-3_600_000, te.fromMS+24*3_600_000, 0, false)
+		rows, err := q.Read(context.Background(), orm.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: te.fromMS - 3_600_000, EndMS: te.fromMS + 24*3_600_000, Limit: 0, WithUnfinished: false})
 		if err == nil {
 			got = len(rows)
 			if got == want {

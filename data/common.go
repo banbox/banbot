@@ -1,9 +1,11 @@
 package data
 
 import (
-	"github.com/banbox/banbot/calendar"
+	"context"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -163,7 +165,7 @@ func trySaveSeriesWithRuntimeDeps(deps *RuntimeDeps, job *SaveSeries, tfSecs int
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
-			_, err = sess.InsertSeries(job.TimeFrame, exs, addRows, true)
+			_, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
 				storedEnd := endMS
@@ -251,7 +253,7 @@ func ensureSeriesToWithRuntimeDeps(deps *RuntimeDeps, sess *orm.Queries, sid int
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
-		saveRows, err := sess.QuerySeries(exs, tf, 0, 0, 1, false)
+		saveRows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err

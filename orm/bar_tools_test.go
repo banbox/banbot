@@ -389,7 +389,7 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *Storage, dataDir string) {
 			bars = append(bars, &DataSeries{Source: SeriesSourceKline, Sid: src.ID, TimeFrame: tf, TimeMS: ts, EndMS: ts + day, Closed: true, Values: bar, Ins: src})
 			extRows = append(extRows, &DataRecord{Sid: src.ID, TimeMS: ts, Values: map[string]any{extCol: values[extCol]}})
 		}
-		if n, insErr := q.InsertOHLCVSeriesContext(ctx, tf, src.ID, bars); insErr != nil || n != 3 {
+		if n, insErr := q.Insert(ctx, InsertRequest{TimeFrame: tf, Sid: src.ID, Rows: bars}); insErr != nil || n != 3 {
 			t.Fatalf("%s: insert bars: n=%d err=%v", fam.Name, n, insErr)
 		}
 		if _, got := readAll(src); len(got) != 3 {

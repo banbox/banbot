@@ -999,7 +999,7 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 			if symbols != nil {
 				sess = sess.WithSeriesCatalog(symbols)
 			}
-			return sess.QuerySeriesFields(exs, tf, fields, startMS, endMS, 0, false)
+			return sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		}
 	}
 	return enrichStoredKlineFieldsWithState(strategies, symbols, exs, tf, rows, reader, extraFields...)

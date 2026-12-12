@@ -776,7 +776,7 @@ func TestWaitForQuestCalendarVersionVisibleNormalizesToMicroseconds(t *testing.T
 		},
 	}
 
-	if err := waitForQuestCalendarVersionVisible(context.Background(), testQueries(t, db, true, poll), "calendar_day_q", "XSHG", want); err != nil {
+	if err := awaitCalendarVersion(t, testQueries(t, db, true, poll), want); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -792,10 +792,10 @@ func TestWaitForQuestCalendarVersionVisibleTimeoutIsRetryable(t *testing.T) {
 		},
 	}
 
-	err := waitForQuestCalendarVersionVisible(context.Background(), testQueries(t, db, true, poll), "calendar_day_q", "XSHG", time.Unix(0, 0))
+	err := awaitCalendarVersion(t, testQueries(t, db, true, poll), time.Unix(0, 0))
 	var typedErr *errs.Error
 	if !errors.As(err, &typedErr) || typedErr.Code != core.ErrDbReadFail ||
-		!strings.Contains(typedErr.Short(), "calendar_day_q calendar=XSHG") {
+		!strings.Contains(typedErr.Short(), "calendar_day_q calendar_id=XSHG") {
 		t.Fatalf("calendar visibility timeout = %v, want retryable timeout with table identity", err)
 	}
 }
@@ -1049,4 +1049,9 @@ func (r *interfaceRows) Scan(dest ...any) error {
 		}
 	}
 	return nil
+}
+
+func awaitCalendarVersion(t *testing.T, q *Queries, want time.Time) error {
+	t.Helper()
+	return q.backend().AwaitVersion(context.Background(), q, calendarDaySpec, "calendar_id", "XSHG", want)
 }

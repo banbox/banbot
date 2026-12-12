@@ -60,7 +60,11 @@
 |---|---|
 | db.go | `Queries` 句柄、`DBTX` 抽象、`WithXxx` 绑定（文件头标注 sqlc 生成，实为手写） |
 | base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口、分区修复、错误分类、`LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core）、SQLite 池 |
-| storage.go / storage_identity.go | `Storage`：唯一的存储入口（`OpenStorage(ctx, dbCfg, dataDir, opts...)` 持有连接池，`NewStorage` 借用连接池），并拥有进程级协调状态：表租约（`qdbx.TableLocks`）、压缩状态与 worker、按键互斥（`lock.KeyedMutex`：复权写入、成员写入/同步、日历写入）、同步“最近尝试”表（`lock.LastSeen`）、建库完成标记、`qdbx.Visibility`、`qdbx.Swapper`；调参与测试钩子在 `StorageOptions`/`StorageHooks`。`Queries` 一律由 Storage 创建（`Storage.Conn`/`NewQueries`），`Queries.storage` 恒非空；identity 规范化 |
+| storage.go / storage_identity.go | `Storage`：唯一的存储入口（`OpenStorage(ctx, dbCfg, dataDir, opts...)` 持有连接池，`NewStorage` 借用连接池），并拥有进程级协调状态：表租约（`qdbx.TableLocks`）、压缩状态与 worker、按键互斥（`lock.KeyedMutex`：复权写入、成员同步、`versionedWrite`（所有 `VersionedTable` 的按范围写锁））、同步“最近尝试”表（`lock.LastSeen`）、建库完成标记、`qdbx.Visibility`、`qdbx.Swapper`；调参与测试钩子在 `StorageOptions`/`StorageHooks`。`Queries` 一律由 Storage 创建（`Storage.Conn`/`NewQueries`），`Queries.storage` 恒非空；identity 规范化 |
+| backend.go / backend_pg.go / backend_quest.go | `Backend` 方言接口（`Dialect` 拼写片段 + 表 DDL、当前版本读取 `SelectCurrent`、版本追加 `AppendVersions`、读锁 `ReadLock`、写前等待 `BeginWrite`、写后可见 `AwaitVersion`、批量写入 `BulkInsert`），由 `Storage.Backend()` 一次解析；`pgBackend`（普通表、事务 upsert、COPY、`DISTINCT ON`）与 `questBackend`（只追加 WAL 表、`LATEST BY`、布尔字面量、经 `qdbx.Visibility` 的可见性等待、ILP） |
+| table_spec.go | `TableSpec`/`ColSpec`：单一声明生成两端 DDL（QuestDB：`ts` + 列 + `is_deleted`、`PARTITION BY`、`DEDUP UPSERT KEYS(键列, ts)`；PG：`NOT NULL`、零值默认、主键、索引）。membership、membership_sync 的 DDL 由它生成并与旧手写字符串逐字节一致；corp_action、calendar_day/cov、symbol_alias 的生成结果与迁移脚本等价（`table_spec_test.go` 校验） |
+| versioned_table.go | `VersionedTable[K,R]`：版本化元数据表（corp_action、membership、membership_sync、calendar_day/cov）的通用实现：`Current`（当前版本读取，可含墓碑）、`Write`（按范围加锁 → `BeginWrite` 等待 WAL 应用 → 读当前行 → 计划 → 写入 → 等最后一个版本可见）、`WriteVersions`/`Save`（无计划写入）、`MarkCompact`。可见性超时返回可重试的 `ErrDbReadFail`，版本保持已写入 |
+| bulk_insert.go / ilp.go | 批量写入：`RowSource`（`Next/Fill/Err`，复用行缓冲，不物化 `[]any`）与 `BulkInsert`。PG 走 `CopyFrom`；QuestDB 优先走 ILP（官方 `go-questdb-client` HTTP 发送器，`database.ilp_addr`，默认取 url 主机 + 9000；`BarFamily` 声明列类型，数值按列类型转换，NULL 省略列，每 5 万行一次请求），遇到 ILP 无法表示的值，或请求失败且 `Idempotent`（K 线表按 `(sid, ts)` 去重）时回落为参数化多行 INSERT（占位符串按 `(列数, 行数)` 缓存于 `Storage`）。ILP 失败后 30 秒内跳过 ILP。写入异步，依赖读取前由调用方经 qdbx 等待可见 |
 | metadata_migration.go / metadata_version.go | QuestDB 增量迁移；微秒级元数据版本预留（进程锁 + highwater 文件） |
 | questdb_bool.go | QuestDB 连接的布尔参数编码（`questBoolCodec`，由连接池 `AfterConnect` 安装） |
 | sid_registry.go | PG 侧 SID 权威注册表（QuestDB 无序列与唯一约束，故需要它） |
@@ -90,6 +94,8 @@
 | market_snapshot.go | 回测/数据模式下加载并校验历史市场快照（sha256 校验）；路径取自 `venues.<场所 id>.market_snapshot` |
 | subscription.go | `orm.Subscription` 规范化、`StreamKey`、warmup 起点 |
 | tools.go | protobuf 导出导入、KlineBlock 批处理、查询构造辅助 |
+
+**后端差异的归属**：纯拼写差异（占位符、标识符、布尔字面量、列类型、`LATEST BY` 与 `DISTINCT ON`）在 `Dialect`；版本化元数据表（corp_action、membership、membership_sync、calendar_day/cov）的 DDL、读取、写入、读锁、WAL 应用等待与写后可见等待全部经 `Backend`/`VersionedTable`，store 文件只描述 `TableSpec` 与行编解码，不含 `isQuestDB` 分支；`symbol_alias` 的读取与 DDL 经 Backend。仍保留 `isQuestDB()` 分支的是确属两端实现形态不同的代码：K 线读取与分区/压缩（`kline*.go`、`series_repo.go`、`kline_series_store.go`、`ohlcv_series.go` 的 hypertable 与 SAMPLE BY/分区路径）、sranges/srange 查询、`instrument_store.go` 的实例主表（PG 当前行 + `instrument_ver` 历史，QuestDB 单表版本 + 共享 SID 协调根）与别名写入、`adj_factor_store.go`（PG 硬删除与关联线过滤、`floor` 版本时间戳、因子缓存失效）、`fin_*`（时点读取 + hypertable）、归档导入导出（`tools*.go`）、`bar_enrich_gap.go` 与校验工具；这些要么依赖引擎专有对象，要么写入语义与通用版本化表不同。
 
 ### data/ 数据接入与流转
 
@@ -237,8 +243,8 @@ K 线按资产模式分表，全部存原始价（不复权）。表名 `bar_<fa
 - 旧库迁移：`kline_<tf>` 成为 `bar_crypto_<tf>`，`sranges`/`sranges_q` 的 `tbl` 值同步改写。TimescaleDB（version 13）在迁移事务内 `ALTER TABLE … RENAME`（含索引与约束名）并 `UPDATE sranges`，全有或全无；目标表已存在且有数据时报错。QuestDB（version 8，Go 钩子，在版本标记写入之前执行，失败或超时不记录版本、下次启动重试）：等待源表 WAL 应用完毕并取按 sid 的行数快照 → 目标表若已存在，只有轮询确认为空才删除，有数据则报错且不删除任何东西 → `RENAME TABLE` → 轮询校验目标表与快照一致 → 改写 `sranges_q` 的 `tbl` 并轮询确认不再有旧表名的行。`ins_kline`/`ins_kline_q` 恢复标记按 `(sid, timeframe)` 记录，不含表名，无需迁移。
 - 未完成 bar：`kline_un`（TimescaleDB）/`kline_un_q`（QuestDB）仍是一张表，保持 `banexg.Kline` 形状（open…trade_num），所有族共用、未改名；读回后经 `NewDataSeriesFromKline` 变成该族形状的 `Values`（quote 成员 → 该族的 quote 供给列）。缓存/过期与 `kline_un_q` 的压缩不变。
 
-- 新 DataSeries 写入：`InsertOHLCVSeriesAuto`（orm/ohlcv_series.go:1119）→ `normalizeOHLCVSeries`（:1488）→ `AddInsKline`（orm/pub_meta_queries.go:328）→ `insertOHLCVRowsLocked`（:1211）→ `finalizeKlineInsert`（orm/kline.go:822）→ `UpdateKRange`（kline.go:858）→ `updateKLineRange` / `updateKHoles`（kline.go:146）→ `UpdateSRanges`（orm/srange.go:551）→ `DelInsKline`。旧接口 `InsertKLinesAuto`（kline.go:769）流程相同。
-- K 线读取：`Queries.QuerySeriesFields`（ohlcv_series.go:339）；非存储周期（4h/8h/3d 等，`IsStoredKlineTimeframe` 为假）由 `queryHyper`/`getSubTf` 取最近的整除子周期并在读取时重采样。重采样需要完整 OHLCV，因此 `querySeriesFieldsRawMode`/`querySeriesBatchFieldsRaw` 在聚合周期上把投影补全为 open/high/low/close/volume，结束后去掉未请求的列（`aggregationQueryFields`/`projectSeriesFields`）；`ValidateKlineTimeframe` 校验周期能否由已存周期读取；带覆盖的入口为 `GetSeriesFields`（:742）。旧接口 `QueryOHLCV`（kline.go:50）经 `SeriesToKLines`（ohlcv_series.go:32）转换。
+- 新 DataSeries 写入：`Queries.Insert(ctx, InsertRequest)`（带 `Ins` 时登记写入区间：`insertRegistered`；否则 `insertPlain`，只写行）→ `normalizeOHLCVSeries` → `AddInsKline`（orm/pub_meta_queries.go）→ `insertOHLCVRowsLockedContext`（`klineBulkInsert` + `Backend.BulkInsert`）→ `finalizeKlineInsert`（orm/kline.go:822）→ `UpdateKRange`（kline.go:858）→ `updateKLineRange` / `updateKHoles`（kline.go:146）→ `UpdateSRanges`（orm/srange.go:551）→ `DelInsKline`。旧接口 `InsertKLinesAuto`（kline.go:769）流程相同。
+- K 线读取：`Queries.Read(ctx, ReadRequest)`（ohlcv_series.go；`Raw` 跳过覆盖策略，`Order` 选方向）；非存储周期（4h/8h/3d 等，`IsStoredKlineTimeframe` 为假）由 `queryHyper`/`getSubTf` 取最近的整除子周期并在读取时重采样。重采样需要完整 OHLCV，因此 `readStored`/`querySeriesBatchFieldsRaw` 在聚合周期上把投影补全为 open/high/low/close/volume，结束后去掉未请求的列（`aggregationQueryFields`/`projectSeriesFields`）；`ValidateKlineTimeframe` 校验周期能否由已存周期读取；带覆盖的入口为 `GetSeriesFields`（:742）。旧接口 `QueryOHLCV`（kline.go:50）经 `SeriesToKLines`（ohlcv_series.go:32）转换。
 - 写入 NULL 语义见上文“行情表族”（`BarFamily.writeValue`）。
 
 ### 3. 复权与聚合
@@ -644,6 +650,6 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 输出目录必须是新的归档目录。`exInfo1.dat` 包含品种 Combined/AggRules；`complete` 包含元数据及全部 K 线文件的 SHA256。导入在品种写入前校验文件集合、校验和、帧、行和 SID；空归档及不完整归档返回错误。旧版固定 OHLCV/Info 归档可读，但无法恢复原归档未保存的列；新版归档需要新版导入器。
 
-`ImportDataWithDeps` 把归档里的品种块转换为 `(scope, symbol)` 身份（`instrumentFromBlock`：scope 取块的 `Exchange`，旧归档带 `ExgReal` 时取它；`Market` 映射为 `Kind/Inverse`）映射目标 SID，拒绝已有品种的 Combined/AggRules 冲突。`importKlines` 检查已有字段类型及可空约束，补建缺少的列，以连续时间段、每批最多 1000 行调用通用 `InsertOHLCVSeriesContext`，复用 PostgreSQL 事务 SAVEPOINT/COPY 重试，避免间隙中的目标数据被范围删除。仅成功写入的真实行参与覆盖元数据更新；整体导入并非跨文件原子事务。取消后生产者关闭通道，失败先于覆盖元数据更新返回；导入的 Context 经 `InsertOHLCVSeriesContext` 传递到表锁、Begin、COPY、DELETE 重试、savepoint 和 Commit；取消后不再发起 DELETE 重试。失败的 savepoint 使用脱离调用方取消的 Context 回滚并释放，拥有事务的 writer 回滚整个事务；每个清理阶段最多 5 秒（根事务最坏合计 10 秒），不提交或回滚调用方拥有的外层事务。旧 `InsertOHLCVSeries` 入口继续使用 Background。
+`ImportDataWithDeps` 把归档里的品种块转换为 `(scope, symbol)` 身份（`instrumentFromBlock`：scope 取块的 `Exchange`，旧归档带 `ExgReal` 时取它；`Market` 映射为 `Kind/Inverse`）映射目标 SID，拒绝已有品种的 Combined/AggRules 冲突。`importKlines` 检查已有字段类型及可空约束，补建缺少的列，以连续时间段、每批最多 1000 行调用通用 `Queries.Insert`，复用 PostgreSQL 事务 SAVEPOINT/COPY 重试，避免间隙中的目标数据被范围删除。仅成功写入的真实行参与覆盖元数据更新；整体导入并非跨文件原子事务。取消后生产者关闭通道，失败先于覆盖元数据更新返回；导入的 Context 经 `Queries.Insert` 传递到表锁、Begin、COPY、DELETE 重试、savepoint 和 Commit；取消后不再发起 DELETE 重试。失败的 savepoint 使用脱离调用方取消的 Context 回滚并释放，拥有事务的 writer 回滚整个事务；每个清理阶段最多 5 秒（根事务最坏合计 10 秒），不提交或回滚调用方拥有的外层事务。
 
 `ohlcv_series.go:isOHLCVTransaction` 展开 `SubQueries` 包装并将连接池、池连接及原始连接识别为事务根；通用 PostgreSQL writer 对事务根先 Begin，再执行 SAVEPOINT。已有事务直接复用，不以包装器的 `pgx.Tx` 方法集合推断当前已在事务中。

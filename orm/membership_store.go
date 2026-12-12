@@ -1,17 +1,18 @@
 package orm
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"github.com/jackc/pgx/v5"
 )
 
 // Membership says which instruments belong to a named group over time: the constituents of an index, the
@@ -26,9 +27,6 @@ import (
 const (
 	membershipTableQ  = "membership_q"
 	membershipTablePg = "membership"
-
-	// membershipBatch bounds one QuestDB INSERT: 6 bound parameters per row.
-	membershipBatch = 1000
 )
 
 // Kinds of groups and the flags banbot reads. Group names are data ("<kind>:<id>", see banexg.GroupID): the
@@ -120,75 +118,85 @@ func (m *Membership) validate() error {
 func init() {
 	versionedMetaTables[membershipTableQ] = true
 	versionedMetaTables[membershipSyncTableQ] = true
-	registerRefSchema("membership", ensureMembershipQuest, ensureMembershipPg)
+	registerRefSchema("membership",
+		func(ctx context.Context, db questExecer) error {
+			return ensureSpecs(ctx, &questBackend{}, db, membershipSpec, membershipSyncSpec)
+		},
+		func(ctx context.Context, db pgSchemaDB) error {
+			return ensureSpecs(ctx, &pgBackend{}, db, membershipSpec, membershipSyncSpec)
+		})
 }
 
-var membershipQuestDDL = []string{
-	`CREATE TABLE IF NOT EXISTS ` + membershipTableQ + ` (
-  ts         TIMESTAMP,
-  grp        SYMBOL CAPACITY 4096,
-  sid        INT,
-  start_ms   LONG,
-  end_ms     LONG,
-  weight     DOUBLE,
-  is_deleted BOOLEAN
-) TIMESTAMP(ts) PARTITION BY YEAR WAL
-DEDUP UPSERT KEYS(grp, sid, start_ms, ts)`,
-	`CREATE TABLE IF NOT EXISTS ` + membershipSyncTableQ + ` (
-  ts          TIMESTAMP,
-  grp         SYMBOL CAPACITY 4096,
-  source      SYMBOL,
-  through_ms  LONG,
-  snapshot_ms LONG,
-  updated_ms  LONG,
-  is_deleted  BOOLEAN
-) TIMESTAMP(ts) PARTITION BY YEAR WAL
-DEDUP UPSERT KEYS(grp, source, ts)`,
-}
+// membershipSpec and membershipSyncSpec declare the two tables; both backends generate their DDL from them.
+var (
+	membershipSpec = &TableSpec{
+		Quest: membershipTableQ, Pg: membershipTablePg, PgIndexes: []string{"sid"},
+		Cols: []ColSpec{
+			{Name: "grp", Type: ColSymbol, Key: true, QuestCapacity: 4096},
+			{Name: "sid", Type: ColInt32, Key: true},
+			{Name: "start_ms", Type: ColInt64, Key: true},
+			{Name: "end_ms", Type: ColInt64},
+			{Name: "weight", Type: ColFloat64},
+		},
+	}
+	membershipSyncSpec = &TableSpec{
+		Quest: membershipSyncTableQ, Pg: membershipSyncTablePg,
+		Cols: []ColSpec{
+			{Name: "grp", Type: ColSymbol, Key: true, QuestCapacity: 4096},
+			{Name: "source", Type: ColSymbol, Key: true},
+			{Name: "through_ms", Type: ColInt64},
+			{Name: "snapshot_ms", Type: ColInt64},
+			{Name: "updated_ms", Type: ColInt64},
+		},
+	}
+)
 
-var membershipPgDDL = []string{
-	`CREATE TABLE IF NOT EXISTS public.` + membershipTablePg + ` (
-    grp      text   NOT NULL,
-    sid      int4   NOT NULL,
-    start_ms int8   NOT NULL,
-    end_ms   int8   NOT NULL DEFAULT 0,
-    weight   float8 NOT NULL DEFAULT 0,
-    PRIMARY KEY (grp, sid, start_ms)
-)`,
-	`CREATE INDEX IF NOT EXISTS ` + membershipTablePg + `_sid_idx ON public.` + membershipTablePg + ` (sid)`,
-	`CREATE TABLE IF NOT EXISTS public.` + membershipSyncTablePg + ` (
-    grp         text NOT NULL,
-    source      text NOT NULL,
-    through_ms  int8 NOT NULL DEFAULT 0,
-    snapshot_ms int8 NOT NULL DEFAULT 0,
-    updated_ms  int8 NOT NULL DEFAULT 0,
-    PRIMARY KEY (grp, source)
-)`,
-}
-
-func ensureMembershipQuest(ctx context.Context, db questExecer) error {
-	for _, ddl := range membershipQuestDDL {
-		if _, err := db.Exec(ctx, ddl); err != nil {
+// membershipTable is the versioned table of group memberships, scoped by group. A removal deletes the row on
+// TimescaleDB and is a tombstone version on QuestDB.
+var membershipTable = NewVersionedTable(VersionedSpec[membershipKey, membershipRow]{
+	Table:  membershipSpec,
+	Scope:  "grp",
+	Select: []string{"grp", "sid", "start_ms", "end_ms", "weight"},
+	Key:    func(r *membershipRow) membershipKey { return r.key() },
+	Args: func(r *membershipRow) []any {
+		return []any{r.Group, r.Sid, r.StartMS, r.EndMS, r.Weight}
+	},
+	Scan: func(scan func(dest ...any) error, row *membershipRow) error {
+		var group *string
+		var endMS *int64
+		var weight *float64
+		if err := scan(&group, &row.Sid, &row.StartMS, &endMS, &weight); err != nil {
 			return err
+		}
+		row.Group = strOrEmpty(group)
+		if endMS != nil {
+			row.EndMS = *endMS
+		}
+		if weight != nil {
+			row.Weight = *weight
+		}
+		return nil
+	},
+	Deleted:    func(r *membershipRow) bool { return r.deleted },
+	SetDeleted: func(r *membershipRow, v bool) { r.deleted = v },
+	Less: func(a, b *membershipRow) int {
+		if a.Sid != b.Sid {
+			return cmp.Compare(a.Sid, b.Sid)
+		}
+		return cmp.Compare(a.StartMS, b.StartMS)
+	},
+})
+
+// ensureSpecs creates the tables of specs on a backend.
+func ensureSpecs(ctx context.Context, b Backend, db questExecer, specs ...*TableSpec) error {
+	for _, spec := range specs {
+		for _, ddl := range b.DDL(spec) {
+			if _, err := db.Exec(ctx, ddl); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
-}
-
-func ensureMembershipPg(ctx context.Context, db pgSchemaDB) error {
-	for _, ddl := range membershipPgDDL {
-		if _, err := db.Exec(ctx, ddl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (q *Queries) membershipTable() string {
-	if q.isQuestDB() {
-		return membershipTableQ
-	}
-	return membershipTablePg
 }
 
 func sqlIntList(sids []int32) string {
@@ -211,99 +219,66 @@ type membershipFilter struct {
 	deleted bool // include tombstones (QuestDB)
 }
 
-// membershipSelect builds the read of the current row of every key that passes the filter. Only key columns are
-// filtered inside the LATEST BY query (they commute with it); facts are filtered on its result.
-func (q *Queries) membershipSelect(cols string, f membershipFilter, tail string) (string, []any, error) {
-	var keyConds, factConds []string
-	var args []any
-	arg := func(v any) string {
-		args = append(args, v)
-		return "$" + strconv.Itoa(len(args))
-	}
+// currentFilter turns the filter into the key and fact conditions of a current-version read. Only key columns
+// are filtered before the per-key reduction (they commute with it); facts are filtered on its result.
+func (f membershipFilter) currentFilter() (CurrentFilter, error) {
+	cf := CurrentFilter{Tombstones: f.deleted}
 	switch len(f.groups) {
 	case 0:
 	case 1:
-		keyConds = append(keyConds, "grp = "+arg(f.groups[0]))
+		cf.Keys = append(cf.Keys, Eq("grp", f.groups[0]))
 	default:
 		quoted := make([]string, len(f.groups))
 		for i, group := range f.groups {
 			if err := validMembershipGroup(group); err != nil {
-				return "", nil, err
+				return cf, err
 			}
 			quoted[i] = "'" + group + "'"
 		}
-		keyConds = append(keyConds, "grp IN ("+strings.Join(quoted, ",")+")")
+		cf.Keys = append(cf.Keys, Raw("grp IN ("+strings.Join(quoted, ",")+")"))
 	}
 	if len(f.sids) > 0 {
-		keyConds = append(keyConds, "sid IN ("+sqlIntList(f.sids)+")")
+		cf.Keys = append(cf.Keys, InInts("sid", f.sids))
 	}
 	if f.asOf {
-		at := arg(f.atMS)
-		factConds = append(factConds, "start_ms <= "+at, "(end_ms = 0 OR end_ms > "+at+")")
+		at := f.atMS
+		cf.Facts = append(cf.Facts, func(arg func(any) string) string {
+			p := arg(at)
+			return "start_ms <= " + p + " AND (end_ms = 0 OR end_ms > " + p + ")"
+		})
 	}
-	where := func(conds []string) string {
-		if len(conds) == 0 {
-			return ""
-		}
-		return " WHERE " + strings.Join(conds, " AND ")
-	}
-	if !q.isQuestDB() {
-		return "SELECT " + cols + " FROM " + membershipTablePg + where(append(keyConds, factConds...)) + tail, args, nil
-	}
-	if !f.deleted {
-		factConds = append([]string{"coalesce(is_deleted, false) = false"}, factConds...)
-	}
-	inner := "SELECT * FROM " + membershipTableQ + " LATEST BY grp, sid, start_ms" + where(keyConds)
-	return "SELECT " + cols + " FROM (" + inner + ")" + where(factConds) + tail, args, nil
+	return cf, nil
 }
 
 func (q *Queries) listMembershipRows(ctx context.Context, f membershipFilter) ([]membershipRow, error) {
-	cols := "grp, sid, start_ms, end_ms, weight"
-	if q.isQuestDB() {
-		cols += ", is_deleted"
-	}
-	sqlText, args, err := q.membershipSelect(cols, f, " ORDER BY grp, sid, start_ms")
+	cf, err := f.currentFilter()
 	if err != nil {
 		return nil, err
 	}
+	return membershipTable.Current(ctx, q, cf, " ORDER BY grp, sid, start_ms")
+}
+
+// selectMembership reads one projection of the current memberships with the table read-locked.
+func (q *Queries) selectMembership(ctx context.Context, cols string, f membershipFilter, tail string) (pgx.Rows, func(), error) {
+	cf, err := f.currentFilter()
+	if err != nil {
+		return nil, nil, err
+	}
+	b := q.backend()
+	unlock, err := b.ReadLock(ctx, b.Table(membershipSpec))
+	if err != nil {
+		return nil, nil, err
+	}
+	sqlText, args := b.SelectCurrent(membershipSpec, []string{cols}, cf, tail)
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
-		return nil, err
+		unlock()
+		return nil, nil, err
 	}
-	defer rows.Close()
-	quest := q.isQuestDB()
-	var out []membershipRow
-	for rows.Next() {
-		var row membershipRow
-		var group *string
-		var endMS *int64
-		var weight *float64
-		var deleted *bool
-		dest := []any{&group, &row.Sid, &row.StartMS, &endMS, &weight}
-		if quest {
-			dest = append(dest, &deleted)
-		}
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		row.Group = strOrEmpty(group)
-		if endMS != nil {
-			row.EndMS = *endMS
-		}
-		if weight != nil {
-			row.Weight = *weight
-		}
-		row.deleted = deleted != nil && *deleted
-		out = append(out, row)
-	}
-	return out, rows.Err()
+	return rows, func() { rows.Close(); unlock() }, nil
 }
 
 func (q *Queries) readMemberships(ctx context.Context, f membershipFilter) ([]*Membership, *errs.Error) {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(membershipTableQ)
-		defer unlock()
-	}
 	rows, err := q.listMembershipRows(ctx, f)
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
@@ -329,19 +304,11 @@ func (q *Queries) ListMemberships(ctx context.Context, group string, sids []int3
 
 // ListMembershipGroups returns the names of the groups that have members and start with prefix, ascending.
 func (q *Queries) ListMembershipGroups(ctx context.Context, prefix string) ([]string, *errs.Error) {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(membershipTableQ)
-		defer unlock()
-	}
-	sqlText, args, err := q.membershipSelect("DISTINCT grp", membershipFilter{}, " ORDER BY grp")
-	if err != nil {
-		return nil, errs.New(core.ErrBadConfig, err)
-	}
-	rows, err := q.db.Query(ctx, sqlText, args...)
+	rows, done, err := q.selectMembership(ctx, "DISTINCT grp", membershipFilter{}, " ORDER BY grp")
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
 	}
-	defer rows.Close()
+	defer done()
 	var out []string
 	for rows.Next() {
 		var group *string
@@ -363,19 +330,11 @@ func (q *Queries) ListMembershipGroups(ctx context.Context, prefix string) ([]st
 
 // MembersAt returns the sids that are members of group at tMS, ascending. The as-of filter runs in SQL.
 func (q *Queries) MembersAt(ctx context.Context, group string, tMS int64) ([]int32, *errs.Error) {
-	if q.isQuestDB() {
-		unlock := q.LockCompactTableRead(membershipTableQ)
-		defer unlock()
-	}
-	sqlText, args, err := q.membershipSelect("DISTINCT sid", membershipFilter{groups: []string{group}, atMS: tMS, asOf: true}, " ORDER BY sid")
-	if err != nil {
-		return nil, errs.New(core.ErrBadConfig, err)
-	}
-	rows, err := q.db.Query(ctx, sqlText, args...)
+	rows, done, err := q.selectMembership(ctx, "DISTINCT sid", membershipFilter{groups: []string{group}, atMS: tMS, asOf: true}, " ORDER BY sid")
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
 	}
-	defer rows.Close()
+	defer done()
 	var out []int32
 	for rows.Next() {
 		var sid int32
@@ -483,100 +442,5 @@ func (q *Queries) writeMemberships(ctx context.Context, group string, plan func(
 	if err := validMembershipGroup(group); err != nil {
 		return 0, errs.New(core.ErrBadConfig, err)
 	}
-	questDB := q.isQuestDB()
-	table := q.membershipTable()
-	// One writer per group of this storage: a writer never plans from rows another local writer has inserted but
-	// QuestDB has not applied.
-	defer q.storage.membershipWrite.Lock(group)()
-	if questDB {
-		unlock := q.LockCompactTableRead(table)
-		defer unlock()
-		if err := waitForQuestWalApplied(ctx, q, table, "group="+group); err != nil {
-			return 0, NewDbErr(core.ErrDbReadFail, err)
-		}
-	}
-	rows, err := q.listMembershipRows(ctx, membershipFilter{groups: []string{group}, deleted: true})
-	if err != nil {
-		return 0, NewDbErr(core.ErrDbReadFail, err)
-	}
-	stored := make(map[membershipKey]membershipRow, len(rows))
-	for _, row := range rows {
-		stored[row.key()] = row
-	}
-	writes := plan(stored)
-	if len(writes) == 0 {
-		return 0, nil
-	}
-	sort.Slice(writes, func(i, j int) bool {
-		if writes[i].Sid != writes[j].Sid {
-			return writes[i].Sid < writes[j].Sid
-		}
-		return writes[i].StartMS < writes[j].StartMS
-	})
-	if !questDB {
-		if err := q.saveMembershipsPg(ctx, group, writes); err != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, err)
-		}
-		return len(writes), nil
-	}
-	first, err := q.reserveMetadataVersions(ctx, table, len(writes), time.Time{})
-	if err != nil {
-		return 0, NewDbErr(core.ErrDbExecFail, err)
-	}
-	var last time.Time
-	for off := 0; off < len(writes); off += membershipBatch {
-		batch := writes[off:min(off+membershipBatch, len(writes))]
-		var values strings.Builder
-		args := make([]any, 0, len(batch)*6)
-		for i, row := range batch {
-			last = first.Add(time.Duration(off+i) * time.Microsecond)
-			if i > 0 {
-				values.WriteByte(',')
-			}
-			p := i*6 + 1
-			// Booleans are written as literals, like the other metadata tables do.
-			fmt.Fprintf(&values, "($%d,$%d,$%d,$%d,$%d,$%d,%s)", p, p+1, p+2, p+3, p+4, p+5, boolLit(row.deleted))
-			args = append(args, last, group, row.Sid, row.StartMS, row.EndMS, row.Weight)
-		}
-		if _, err := q.db.Exec(ctx, "INSERT INTO "+table+
-			" (ts,grp,sid,start_ms,end_ms,weight,is_deleted) VALUES "+values.String(), args...); err != nil {
-			return 0, NewDbErr(core.ErrDbExecFail, err)
-		}
-	}
-	// The versions are written and stay written. Returning before they are readable would let the caller plan
-	// the next change from the old intervals, so a timeout is an error the caller retries; the retry writes
-	// nothing.
-	if err := waitForQuestGroupVersionVisible(ctx, q, table, group, last); err != nil {
-		return len(writes), NewDbErr(core.ErrDbReadFail, err)
-	}
-	return len(writes), nil
-}
-
-func (q *Queries) saveMembershipsPg(ctx context.Context, group string, rows []membershipRow) error {
-	return q.inPgTx(ctx, func(tx *Queries) error {
-		for _, row := range rows {
-			if row.deleted {
-				if _, err := tx.db.Exec(ctx, `DELETE FROM `+membershipTablePg+` WHERE grp = $1 AND sid = $2 AND start_ms = $3`,
-					group, row.Sid, row.StartMS); err != nil {
-					return err
-				}
-				continue
-			}
-			if _, err := tx.db.Exec(ctx, `INSERT INTO `+membershipTablePg+` (grp, sid, start_ms, end_ms, weight)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (grp, sid, start_ms) DO UPDATE SET end_ms = EXCLUDED.end_ms, weight = EXCLUDED.weight`,
-				group, row.Sid, row.StartMS, row.EndMS, row.Weight); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// waitForQuestGroupVersionVisible waits until the version written last for a group can be read back.
-func waitForQuestGroupVersionVisible(ctx context.Context, q *Queries, table, group string, want time.Time) error {
-	return waitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+table+" WHERE grp = $1", []any{group}, want,
-		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=%s group=%s", table, group)
-		})
+	return membershipTable.Write(ctx, q, group, plan)
 }
