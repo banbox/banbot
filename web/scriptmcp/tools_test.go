@@ -71,7 +71,7 @@ func TestLevelsAndRegistration(t *testing.T) {
 	te := newTestEnv(t, nil)
 	wantLevel := map[string]mcp.Level{"script_run": mcp.Run, "put_script": mcp.Edit, "activate_script": mcp.Edit,
 		"rollback_script": mcp.Edit, "disable_script": mcp.Edit}
-	for _, tool := range ToolNames {
+	for _, tool := range ToolNames() {
 		want, ok := wantLevel[tool]
 		if !ok {
 			want = mcp.Read

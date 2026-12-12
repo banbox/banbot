@@ -2,13 +2,11 @@ package dev
 
 import (
 	"context"
-	"fmt"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
-	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banbot/web/workspace/symbols"
 )
 
 // symbolInfoIn names one stored symbol by its sid.
@@ -60,31 +58,11 @@ func (s *DevServer) getSymbolInfoOp(ctx context.Context, in symbolInfoIn) (symbo
 	if err != nil {
 		return symbolInfoOut{}, err
 	}
-	symbols := deps.Symbols
-	if symbols == nil {
-		return symbolInfoOut{}, fmt.Errorf("dev server symbol state is required")
+	detail, readErr := symbols.ReadDetail(ctx, deps, in.ID)
+	if readErr != nil {
+		return symbolInfoOut{}, readErr
 	}
-	symbol := symbols.BySID(in.ID)
-	if symbol == nil {
-		return symbolInfoOut{}, errs.NewMsg(errs.CodeDataNotFound, "symbol not found: %d", in.ID)
-	}
-	sess, conn, err := dataConnFor(ctx, deps)
-	if err != nil {
-		return symbolInfoOut{}, err
-	}
-	defer conn.Release()
-	sranges, err2 := sess.ListSRangesBySid(ctx, in.ID)
-	if err2 != nil {
-		return symbolInfoOut{}, err2
-	}
-	var adjFactors []*orm.AdjInfo
-	if symbol.Combined {
-		adjFactors, err = sess.GetAdjs(in.ID)
-		if err != nil {
-			return symbolInfoOut{}, err
-		}
-	}
-	return symbolInfoOut{Symbol: base.NewSymbolView(symbols, symbol), SRanges: sranges, AdjFactors: adjFactors}, nil
+	return symbolInfoOut{Symbol: base.NewSymbolView(deps.Symbols, detail.Symbol), SRanges: detail.SRanges, AdjFactors: detail.AdjFactors}, nil
 }
 
 func (s *DevServer) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbolGapsOut, error) {
@@ -92,31 +70,14 @@ func (s *DevServer) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbo
 	if err != nil {
 		return symbolGapsOut{}, err
 	}
-	sess, conn, err := dataConnFor(ctx, deps)
-	if err != nil {
-		return symbolGapsOut{}, err
-	}
-	defer conn.Release()
-	// bars are stored per instrument family and stored timeframe (bar_<family>_<tf>)
-	ins := deps.Symbols.BySID(in.ID)
-	if ins == nil {
-		return symbolGapsOut{}, errs.NewMsg(errs.CodeParamInvalid, "unknown symbol id %d", in.ID)
-	}
-	storageTF, tfErr := orm.PhysicalKlineStorageTimeframe(in.TimeFrame)
-	if tfErr != nil {
-		return symbolGapsOut{}, tfErr
-	}
 	offset, cursorErr := op.ParseIntCursor(in.Cursor)
 	if cursorErr != nil {
 		return symbolGapsOut{}, cursorErr
 	}
-	hasData := false
-	ranges, total, err2 := sess.FindSRanges(orm.FindSRangesArgs{
-		Sid: in.ID, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
-		Start: in.StartMS, Stop: in.EndMS, Offset: int(offset), Limit: in.Limit, HasData: &hasData,
-	})
-	if err2 != nil {
-		return symbolGapsOut{}, err2
+	ranges, total, readErr := symbols.ReadGaps(ctx, deps, symbols.GapQuery{Sid: in.ID, TimeFrame: in.TimeFrame,
+		StartMS: in.StartMS, EndMS: in.EndMS, Offset: int(offset), Limit: in.Limit})
+	if readErr != nil {
+		return symbolGapsOut{}, readErr
 	}
 	out := symbolGapsOut{Page: op.Page[*orm.SRange]{Items: ranges}, Total: total}
 	if out.Items == nil {
@@ -129,48 +90,12 @@ func (s *DevServer) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbo
 }
 
 func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	start := in.StartMS
-	if start <= 0 && in.EndMS <= 0 {
-		start = core.MSMinStamp
-	}
 	deps, err := s.dataForSID(in.ID)
 	if err != nil {
 		return symbolDataOut{}, err
 	}
-	sess, conn, err := dataConnFor(ctx, deps)
-	if err != nil {
-		return symbolDataOut{}, err
-	}
-	defer conn.Release()
-	if deps.Symbols == nil {
-		return symbolDataOut{}, fmt.Errorf("dev server symbol state is required")
-	}
-	exs := deps.Symbols.BySID(in.ID)
-	rows, err := sess.Read(ctx, orm.ReadRequest{Ins: exs, TimeFrame: in.TimeFrame, StartMS: start, EndMS: in.EndMS, Limit: limit, WithUnfinished: false})
-	if err != nil {
-		return symbolDataOut{}, err
-	}
-	result := make([][]float64, len(rows))
-	for i, row := range rows {
-		if row == nil {
-			return symbolDataOut{}, errs.NewMsg(core.ErrInvalidBars, "series row is nil")
-		}
-		vals := make([]float64, 0, 6)
-		vals = append(vals, float64(row.TimeMS))
-		for _, read := range []func() (float64, error){row.OpenValue, row.HighValue, row.LowValue, row.CloseValue, row.VolumeValue} {
-			v, err_ := read()
-			if err_ != nil {
-				return symbolDataOut{}, errs.New(core.ErrInvalidBars, err_)
-			}
-			vals = append(vals, v)
-		}
-		result[i] = vals
-	}
-	return symbolDataOut{Data: result}, nil
+	rows, readErr := symbols.ReadBars(ctx, deps, symbols.BarQuery{Sid: in.ID, TimeFrame: in.TimeFrame, StartMS: in.StartMS, EndMS: in.EndMS, Limit: in.Limit})
+	return symbolDataOut{Data: rows}, readErr
 }
 
 // symbolOps are the stored-symbol reads of the dev server.

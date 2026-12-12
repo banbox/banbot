@@ -34,6 +34,7 @@
 		decideApproval,
 		getApproval,
 		refreshApprovals,
+		loadMoreApprovals,
 		type Approval,
 		type ApprovalDecision
 	} from '$lib/dash/approvals';
@@ -425,6 +426,16 @@
 							</li>
 						{/each}
 					</ul>
+					{#if list.next_cursor}
+						<div class="border-t border-base-300 p-2 text-center">
+							<button
+								type="button"
+								class="btn btn-xs btn-ghost"
+								onclick={loadMoreApprovals}
+								disabled={!ready || busy || refreshing}>{m.load_more()}</button
+							>
+						</div>
+					{/if}
 				{:else if list.enabled}
 					<EmptyState title={m.no_data()} description={m.dash_approvals_empty_desc()} />
 				{/if}

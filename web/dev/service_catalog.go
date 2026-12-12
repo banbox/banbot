@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -27,62 +26,6 @@ func availableStrategies(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("list strategies: %w", err)
 	}
 	return strings.Split(strings.TrimSpace(string(output)), "\n"), nil
-}
-
-func (s *DevServer) strategyTree() ([]FileNode, error) {
-	baseDir, err := s.getRootDir()
-	if err != nil {
-		return nil, err
-	}
-
-	var files []FileNode
-	// 遍历目录
-	err = filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if (info.IsDir() || info.Mode()&os.ModeSymlink != 0) && inPrivateDeployDir(path, s.DataDir()) {
-			if info.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(info.Name(), ".") {
-			return nil
-		}
-
-		// 计算相对路径
-		relPath, err := filepath.Rel(baseDir, path)
-		if err != nil {
-			return err
-		}
-
-		if relPath == "." {
-			return nil
-		}
-		relPath = strings.ReplaceAll(relPath, "\\", "/")
-
-		if info.IsDir() {
-			// 对于目录，添加末尾斜杠
-			files = append(files, FileNode{
-				Path: relPath + "/",
-			})
-		} else {
-			files = append(files, FileNode{
-				Path:  relPath,
-				Size:  info.Size(),
-				Stamp: info.ModTime().UnixMilli(),
-			})
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return files, nil
 }
 
 // symbolListIn filters and pages the instruments of the runtime in SID order.

@@ -11,3 +11,12 @@ func (r *Registry) WithAllowedTools(allow func(string) bool) *Registry {
 	}
 	return filtered
 }
+
+// ReadOnly returns the registry restricted to the tools that cannot change state: level Read and reachable from
+// the local transports. The set follows the tool declarations, so a new read tool needs no list.
+func (r *Registry) ReadOnly() *Registry {
+	return r.WithAllowedTools(func(name string) bool {
+		tool := r.tools[name]
+		return tool.Level == Read && tool.Exposure&ExposeLocal != 0
+	})
+}

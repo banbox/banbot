@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/spf13/cobra"
 )
 
@@ -165,7 +165,7 @@ func newMCPScaffoldCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := dev.WriteAgentScaffold(project); err != nil {
+			if err := editor.WriteAgentScaffold(project); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Agent scaffold ready. See AGENTS.md and .mcp.json.example.")

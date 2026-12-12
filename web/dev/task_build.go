@@ -33,7 +33,7 @@ func (s *DevServer) buildOutputPath(raw, targetOS string) (string, error) {
 	}
 	path, err := s.parsePath(raw)
 	if err != nil {
-		return "", &editorError{http.StatusBadRequest, "Invalid build output path"}
+		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output path"}
 	}
 	dir := s.DataDir()
 	if !strings.HasPrefix(raw, "$") && !strings.HasPrefix(raw, "@") {
@@ -48,11 +48,11 @@ func (s *DevServer) buildOutputPath(raw, targetOS string) (string, error) {
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil || !pathWithin(parent, root) {
-		return "", &editorError{http.StatusBadRequest, "Invalid build output directory"}
+		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output directory"}
 	}
 	path = filepath.Join(parent, filepath.Base(path))
 	if info, err := os.Lstat(path); (err == nil && !info.Mode().IsRegular()) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
-		return "", &editorError{http.StatusBadRequest, "Invalid build output file"}
+		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output file"}
 	}
 	return path, nil
 }

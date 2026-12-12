@@ -190,7 +190,7 @@ func TestDeployConfigCannotBeReadThroughEditor(t *testing.T) {
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)},
 	}})
 	for _, path := range []string{"$/deploy/runs/test/config.yml", "$/alias"} {
-		if _, err := s.readEditorText(path); err == nil {
+		if _, err := s.project().ReadText(path); err == nil {
 			t.Errorf("editor allowed private path %s", path)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/editor"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -132,11 +133,11 @@ func TestWebEditorConcurrentVersionedSavesKeepOneWinner(t *testing.T) {
 func TestWebEditorCreatesOptionalLocalConfigOnlyFromMissingVersion(t *testing.T) {
 	app, _, basePath := editorTestApp(t, []byte("name: base\n"))
 	path := filepath.Join(filepath.Dir(basePath), "config.local.yml")
-	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape(localEditorConfig), nil)
-	if err != nil || status != http.StatusOK || read["data"] != "" || read["digest"] != missingConfigDigest {
+	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape(editor.LocalConfig), nil)
+	if err != nil || status != http.StatusOK || read["data"] != "" || read["digest"] != editor.MissingDigest {
 		t.Fatalf("optional file read status=%d result=%v error=%v", status, read, err)
 	}
-	save := map[string]any{"path": localEditorConfig, "content": "name: local\n", "digest": read["digest"]}
+	save := map[string]any{"path": editor.LocalConfig, "content": "name: local\n", "digest": read["digest"]}
 	status, _, err = editorRequest(app, http.MethodPost, "/save_text", save)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("create status=%d error=%v", status, err)

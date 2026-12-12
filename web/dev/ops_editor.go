@@ -9,27 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/editor"
 )
-
-// apiError converts an editor failure to the shared API error; its HTTP status stays the editor's.
-func (e *editorError) apiError() *op.APIError {
-	code := mcp.CodeOfStatus(e.status)
-	if e.status == http.StatusPreconditionRequired {
-		code = mcp.CodeInvalidArgument
-	}
-	return &op.APIError{Code: code, Stage: "editor", Reason: e.message, Status: e.status}
-}
-
-// editorFail turns an editorError into an APIError and leaves other errors alone.
-func editorFail(err error) error {
-	if failure, ok := err.(*editorError); ok {
-		return failure.apiError()
-	}
-	return err
-}
 
 type strategyTreeOut struct {
 	Items []FileNode `json:"items"`
@@ -119,10 +102,10 @@ func (s *DevServer) editorOps() []op.Op {
 				return availableStratsOut{Strategies: names}, err
 			},
 		}.Bind(s),
-		op.Operation[*DevServer, fileOpArgs, op.Ack]{
+		op.Operation[*DevServer, editor.FileOp, op.Ack]{
 			Meta: op.Meta{Name: "edit_project_file", Method: "POST", Path: "/file_op", Level: op.Edit,
 				Summary: "Create, rename, move, copy or delete a file or folder of the strategy project"},
-			Handle: func(_ context.Context, s *DevServer, in fileOpArgs) (op.Ack, error) {
+			Handle: func(_ context.Context, s *DevServer, in editor.FileOp) (op.Ack, error) {
 				return op.Ack{OK: true}, s.handleFileOpCore(in)
 			},
 		}.Bind(s),
@@ -137,31 +120,17 @@ func (s *DevServer) editorOps() []op.Op {
 			Meta: op.Meta{Name: "get_editor_text", Path: "/text", Level: op.Read, Idempotent: true,
 				Summary: "Read a text file of the editor with its revision digest"},
 			Handle: func(_ context.Context, s *DevServer, in editorTextIn) (editorTextOut, error) {
-				res, err := s.readEditorText(in.Path)
-				if err != nil {
-					return editorTextOut{}, err
-				}
-				return editorTextOut{Data: res["data"].(string), Digest: res["digest"].(string)}, nil
+				text, err := s.project().ReadText(in.Path)
+				return editorTextOut{Data: text.Data, Digest: text.Digest}, err
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, editorTextsIn, editorTextsOut]{
 			Meta: op.Meta{Name: "get_editor_texts", Path: "/texts", Level: op.Read, Idempotent: true,
 				Summary: "Read several text files; missing files are left out"},
 			Handle: func(_ context.Context, s *DevServer, in editorTextsIn) (editorTextsOut, error) {
-				files := make(map[string]string, len(in.Paths))
-				for _, path := range in.Paths {
-					real, err := s.parsePath(path)
-					if err != nil {
-						return editorTextsOut{}, err
-					}
-					if !utils.Exists(real) {
-						continue
-					}
-					content, readErr := utils.ReadTextFile(real)
-					if readErr != nil {
-						return editorTextsOut{}, readErr
-					}
-					files[path] = content
+				files, err := s.project().ReadTexts(in.Paths)
+				if err != nil {
+					return editorTextsOut{}, err
 				}
 				return editorTextsOut{Files: files}, nil
 			},
@@ -170,11 +139,8 @@ func (s *DevServer) editorOps() []op.Op {
 			Meta: op.Meta{Name: "save_editor_text", Method: "POST", Path: "/save_text", Level: op.Edit,
 				Summary: "Save a text file using the digest it was read with"},
 			Handle: func(_ context.Context, s *DevServer, in editorSaveArgs) (editorSaveOut, error) {
-				res, err := s.writeEditorText(&in)
-				if err != nil {
-					return editorSaveOut{}, editorFail(err)
-				}
-				return editorSaveOut{Digest: res["digest"].(string)}, nil
+				digest, err := s.saveEditorText(in)
+				return editorSaveOut{Digest: digest}, err
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, struct{}, buildEnvsOut]{
@@ -192,12 +158,8 @@ func (s *DevServer) editorOps() []op.Op {
 			Meta: op.Meta{Name: "build_project", Method: "POST", Path: "/build", Level: op.Edit,
 				Summary: "Build the strategy project into a binary"},
 			Handle: func(ctx context.Context, s *DevServer, in editorBuildArgs) (buildOut, error) {
-				res, err := s.buildStrategy(ctx, &in)
-				if err != nil {
-					return buildOut{}, editorFail(err)
-				}
-				id, _ := res["task_id"].(int64)
-				return buildOut{TaskID: id}, nil
+				taskID, err := s.buildStrategy(ctx, &in)
+				return buildOut{TaskID: taskID}, err
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, dataToolsIn, dataToolsOut]{
@@ -262,11 +224,8 @@ func (s *DevServer) strategyToolOps() []op.Op {
 				if err != nil {
 					return editorTextOut{}, err
 				}
-				res, err := s.readEditorText(path)
-				if err != nil {
-					return editorTextOut{}, err
-				}
-				return editorTextOut{Data: res["data"].(string), Digest: res["digest"].(string)}, nil
+				text, err := s.project().ReadText(path)
+				return editorTextOut{Data: text.Data, Digest: text.Digest}, err
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, mcpStrategyArgs, any]{
@@ -282,15 +241,18 @@ func (s *DevServer) strategyToolOps() []op.Op {
 				if err != nil {
 					return nil, err
 				}
-				result, err := s.writeEditorText(&editorSaveArgs{Path: path, Content: in.Content, Digest: in.Digest})
+				digest, err := s.saveEditorText(editorSaveArgs{Path: path, Content: in.Content, Digest: in.Digest})
 				if failure, ok := err.(*editorError); ok {
 					code := mcp.CodeInvalidArgument
-					if failure.status == http.StatusConflict {
+					if failure.Status == http.StatusConflict {
 						code = mcp.CodeConflict
 					}
-					return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.message, Code: code}
+					return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.Message, Code: code}
 				}
-				return result, err
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"code": 200, "digest": digest}, nil
 			},
 		}.Bind(s),
 		op.Operation[*DevServer, editorBuildArgs, any]{
@@ -315,11 +277,14 @@ func (s *DevServer) strategyToolOps() []op.Op {
 					}
 					in.Path = path
 				}
-				result, err := s.buildStrategy(ctx, &in)
-				if failure, ok := err.(*editorError); ok && failure.status == http.StatusBadRequest {
-					return nil, &mcp.ToolError{Stage: "build", Reason: failure.message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
+				taskID, err := s.buildStrategy(ctx, &in)
+				if failure, ok := err.(*editorError); ok && failure.Status == http.StatusBadRequest {
+					return nil, &mcp.ToolError{Stage: "build", Reason: failure.Message, Code: mcp.CodeInProgress, Retryable: true, RetryAfterMS: 1000}
 				}
-				return result, err
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"code": 200, "task_id": taskID}, nil
 			},
 		}.Bind(s),
 	}

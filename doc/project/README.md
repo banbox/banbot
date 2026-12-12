@@ -68,6 +68,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `web/workspace/task/ web/workspace/report/ web/workspace/artifact/` | 开发端工作区业务（不依赖 Fiber 与 `web/dev`）：任务状态生命周期与参数规则（`--flag` 形式，含旧单横线参数迁移与重跑参数）、任务日志脱敏与读取、失败摘要、报告收集与路径约束、任务中心列表与幂等提交、构建/维护任务记录；回测报告读取（目录布局、列表/详情/订单分页、统一报告与因子时间线、订单生命周期、信号、日志分页与回放时刻识别、对比、网格）；回测 artifact 批量/网格提交、重跑与受限读取器 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `web/workspace/task/sched/ web/workspace/optimize/ web/workspace/scriptrun/` | 开发端任务执行（不依赖 Fiber、`web/op` 与 `web/dev`）：回测调度器、优化派发、执行租约与启动恢复；优化请求校验与结果读取；脚本运行结果分页 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `web/workspace/data/ web/workspace/research/` | 开发端存储数据与研究服务（不依赖 Fiber 与 `web/dev`）：数据审计报告、序列诊断与下载规则、命令面板、数据工具校验；因子草稿与研究任务、研究 run 目录、回测草稿与覆盖、基准 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
+| `web/workspace/editor/ web/workspace/symbols/` | 开发端工作区业务：策略工程的文本读写、文件操作与路径守卫、文件树、策略模板与 Agent 脚手架；已存储品种的覆盖、缺口与 OHLCV 视图 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「Web Operation 层与 OpenAPI」 |
 | `research/ packaging/mcp/ scripts/mcp-smoke/` | 外部时序策略的 schema 3 Go 工作流、离线验收、技能与可选 Python 分析工具；Claude Code 插件与技能打包；MCP 冒烟测试程序 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md#外部策略研究支持包) |
 
 既有的专题文档（保持独立）：

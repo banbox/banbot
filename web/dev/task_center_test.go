@@ -193,7 +193,7 @@ func TestBuildTaskRejectsInvalidCommandInputs(t *testing.T) {
 		{OS: "linux", Path: "$/../outside"},
 	} {
 		_, err := s.buildStrategy(t.Context(), &args)
-		if failure, ok := err.(*editorError); !ok || failure.status != 400 {
+		if failure, ok := err.(*editorError); !ok || failure.Status != 400 {
 			t.Fatalf("unexpected result for %+v: %v", args, err)
 		}
 	}

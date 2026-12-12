@@ -31,9 +31,6 @@ type Layout struct {
 	DataDir     string
 }
 
-// PathWithin reports whether path is parent or lies below it.
-func PathWithin(path, parent string) bool { return workspacetask.PathWithin(path, parent) }
-
 // ResolveRoot resolves a persisted report path below rootDir, rejecting traversal.
 func ResolveRoot(rootDir, relPath string) (string, error) {
 	return workspacetask.ResolveReportRoot(rootDir, relPath)

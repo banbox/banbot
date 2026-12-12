@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/kb"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
@@ -41,7 +40,6 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	s.registerArtifactTools(r)
 	registerMCPKnowledge(r)
 	s.registerMCPResources(r)
-	registerMCPSkills(r)
 	registerMCPStrategyResearch(r)
 	s.registerResearchWorkflow(r)
 	s.registerMCPScript(r)
@@ -374,29 +372,6 @@ func pageLimit(value, fallback, maximum int64) int64 {
 		return fallback
 	}
 	return min(value, maximum)
-}
-
-func registerMCPKnowledge(r *mcp.Registry) {
-	type kbArgs struct {
-		Lang  string   `json:"lang,omitempty"`
-		Names []string `json:"names,omitempty"`
-	}
-	mcp.Register(r, "get_kb", "Read embedded strategy knowledge for ts, factor, statarb, or script", mcp.Read,
-		func(_ context.Context, args kbArgs, _ *mcp.Source) (any, error) {
-			if args.Lang == "" {
-				args.Lang = "en"
-			}
-			if len(args.Names) == 0 {
-				return kb.Names(), nil
-			}
-			text, err := kb.GetKB(args.Lang, args.Names...)
-			if err != nil {
-				return nil, mcpError("lookup", "names", boundedDiagnostic(err.Error()))
-			}
-			return text, nil
-		})
-	mcp.Register(r, "get_config_schema", "Describe inline backtest YAML fields using the current configuration types", mcp.Read,
-		func(_ context.Context, _ struct{}, _ *mcp.Source) (any, error) { return mcpConfigSchema(), nil })
 }
 
 func (s *DevServer) searchBacktestLogs(task *ormu.Task, query string, before, limit int64) ([]string, int64, error) {

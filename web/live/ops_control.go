@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/biz"
@@ -20,10 +21,10 @@ func principalIsAdmin(p op.Principal) bool {
 	return p.User == ""
 }
 
-// controlOps are the dashboard's operator controls that are not MCP tools: the job controls state,
-// the order-rate halt and the runtime configuration dump.
+// controlOps are the dashboard's operator controls that are not MCP tools: the remote controls, the job
+// controls state, the order-rate halt and the runtime configuration dump.
 func (h *apiHandlers) controlOps() []op.Op {
-	return []op.Op{
+	return slices.Concat(h.remoteControlOps(), []op.Op{
 		accountOp(h, op.Meta{Name: "get_job_controls", Path: "/ops", Level: op.Read, Idempotent: true,
 			Summary: "Read which strategy jobs the dashboard may control and whether the caller may"},
 			func(ctx context.Context, account string, _ struct{}) (*jobControls, error) {
@@ -89,7 +90,7 @@ func (h *apiHandlers) controlOps() []op.Op {
 				}
 				return &configYAML{YAML: string(data)}, nil
 			}),
-	}
+	})
 }
 
 type jobControls struct {

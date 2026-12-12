@@ -17,24 +17,60 @@ import (
 
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
 
-// ToolNames lists every script tool in registration order.
-var ToolNames = []string{
-	"script_api_ref", "script_validate", "script_run", "put_script", "get_script", "list_scripts",
-	"get_script_history", "activate_script", "rollback_script", "disable_script", "get_script_runs",
+// toolDef declares one script tool: the single source of the tool names, levels and read-only set.
+type toolDef struct {
+	Name, Summary string
+	Level         mcp.Level
 }
 
-// ReadTools are the tools that never change state and are safe in read-only mode.
-var ReadTools = []string{"script_api_ref", "script_validate", "get_script", "list_scripts", "get_script_history", "get_script_runs"}
+// toolDefs lists every script tool in registration order. Level mapping: reads Read, script_run Run,
+// state changes Edit.
+func toolDefs() []toolDef {
+	return []toolDef{
+		{"script_api_ref", "Read the script API reference: slot contracts (entry, input, output, capability ceiling), ctx modules, limits and runnable examples. Call once before writing a script", mcp.Read},
+		{"script_validate", "Statically validate script source (syntax, meta, capabilities) without running it. Returns meta, hash and structured errors with hints", mcp.Read},
+		{"script_run", "Validate AND trial-run a script in one call (dry run: notifications, trade intents and UI commands are captured, never sent). Use source or a stored name. Synchronous up to about 8s and 1MB; larger runs return a structured limit and a task_id", mcp.Run},
+		{"put_script", "Save a validated script as a new append-only version; returns version and hash. Does not activate it", mcp.Edit},
+		{"get_script", "Read one stored script version with source and meta (latest when version is omitted)", mcp.Read},
+		{"list_scripts", "List stored scripts with latest version and active state", mcp.Read},
+		{"get_script_history", "List versions of a script newest first", mcp.Read},
+		{"activate_script", "Activate a stored script version. May return confirmation_required (or be forbidden) depending on slot, capabilities and environment", mcp.Edit},
+		{"rollback_script", "Re-activate an older version of an active script", mcp.Edit},
+		{"disable_script", "Deactivate a script", mcp.Edit},
+		{"get_script_runs", "Read recent script runs, logs and output previews, newest first with cursor paging", mcp.Read},
+	}
+}
+
+// ToolNames lists every script tool in registration order.
+func ToolNames() []string {
+	var names []string
+	for _, d := range toolDefs() {
+		names = append(names, d.Name)
+	}
+	return names
+}
+
+// ReadTools are the tools that never change state and are safe in read-only mode (level Read).
+func ReadTools() []string {
+	var names []string
+	for _, d := range toolDefs() {
+		if d.Level == mcp.Read {
+			names = append(names, d.Name)
+		}
+	}
+	return names
+}
 
 // IsTool reports whether name is a script tool.
-func IsTool(name string) bool { return slices.Contains(ToolNames, name) }
+func IsTool(name string) bool { return slices.Contains(ToolNames(), name) }
 
 // IsReadTool reports whether name is a read-only script tool.
-func IsReadTool(name string) bool { return slices.Contains(ReadTools, name) }
+func IsReadTool(name string) bool { return slices.Contains(ReadTools(), name) }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
@@ -76,22 +112,33 @@ func (e *Env) audit(ctx context.Context, ev AuditEvent) {
 		zap.Int("version", ev.Version), zap.String("hash", ev.Hash), zap.String("outcome", ev.Outcome), zap.String("detail", ev.Detail))
 }
 
+// register adds the tool declared as name in toolDefs; the level, summary and idempotency come from
+// the declaration, the arguments are decoded and checked by the operation layer.
+func register[In any](r *mcp.Registry, name string, paging *op.Paging, handle func(context.Context, In, *mcp.Source) (any, error)) {
+	for _, d := range toolDefs() {
+		if d.Name == name {
+			op.MCP(r, op.Tool(op.Meta{Name: d.Name, Summary: d.Summary, Level: d.Level, Idempotent: d.Level == mcp.Read, Paging: paging}, handle))
+			return
+		}
+	}
+	panic("undeclared script tool " + name)
+}
+
 // Register adds the script tools to r. get is evaluated per call so the host
-// wiring may be installed after registration. Level mapping: reads Read,
-// script_run Run, state changes Edit.
+// wiring may be installed after registration.
 func Register(r *mcp.Registry, get func() *Env) {
 	t := toolset{get}
-	mcp.Register(r, "script_api_ref", "Read the script API reference: slot contracts (entry, input, output, capability ceiling), ctx modules, limits and runnable examples. Call once before writing a script", mcp.Read, t.apiRef)
-	mcp.Register(r, "script_validate", "Statically validate script source (syntax, meta, capabilities) without running it. Returns meta, hash and structured errors with hints", mcp.Read, t.validate)
-	mcp.Register(r, "script_run", "Validate AND trial-run a script in one call (dry run: notifications, trade intents and UI commands are captured, never sent). Use source or a stored name. Synchronous up to about 8s and 1MB; larger runs return a structured limit and a task_id", mcp.Run, t.run)
-	mcp.Register(r, "put_script", "Save a validated script as a new append-only version; returns version and hash. Does not activate it", mcp.Edit, t.put)
-	mcp.Register(r, "get_script", "Read one stored script version with source and meta (latest when version is omitted)", mcp.Read, t.getScript)
-	mcp.Register(r, "list_scripts", "List stored scripts with latest version and active state", mcp.Read, t.list)
-	mcp.Register(r, "get_script_history", "List versions of a script newest first", mcp.Read, t.history)
-	mcp.Register(r, "activate_script", "Activate a stored script version. May return confirmation_required (or be forbidden) depending on slot, capabilities and environment", mcp.Edit, t.activate)
-	mcp.Register(r, "rollback_script", "Re-activate an older version of an active script", mcp.Edit, t.rollback)
-	mcp.Register(r, "disable_script", "Deactivate a script", mcp.Edit, t.disable)
-	mcp.Register(r, "get_script_runs", "Read recent script runs, logs and output previews, newest first with cursor paging", mcp.Read, t.runs)
+	register(r, "script_api_ref", nil, t.apiRef)
+	register(r, "script_validate", nil, t.validate)
+	register(r, "script_run", nil, t.run)
+	register(r, "put_script", nil, t.put)
+	register(r, "get_script", nil, t.getScript)
+	register(r, "list_scripts", &op.Paging{Max: 200, Default: 50}, t.list)
+	register(r, "get_script_history", &op.Paging{Max: 100, Default: 20}, t.history)
+	register(r, "activate_script", nil, t.activate)
+	register(r, "rollback_script", nil, t.rollback)
+	register(r, "disable_script", nil, t.disable)
+	register(r, "get_script_runs", &op.Paging{Max: 100, Default: 20}, t.runs)
 }
 
 func toMap(v any) map[string]any {
@@ -210,7 +257,7 @@ func boundedMsg(s string) string {
 // ---- script_validate ----
 
 type validateArgs struct {
-	Source string `json:"source"`
+	Source string `json:"source" validate:"required"`
 	Slot   string `json:"slot,omitempty" jsonschema:"Optional slot hint; must match meta.slot"`
 	Name   string `json:"name,omitempty"`
 }

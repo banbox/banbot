@@ -26,7 +26,7 @@ Use `./bot mcp config --client codex --datadir /path/to/research-data` to print 
 
 `doctor` launches the specified executable, checks the project and data directories, negotiates MCP, and verifies tool permissions and strategy registration. Add `--strategy ma:demo` to require a particular registration. Use the same launch options as for installation.
 
-The generated stdio entries default to `--read-only`. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
+The generated stdio entries default to `--read-only`. `--read-only` exposes exactly the research tools declared at level `read` (including the read-only backtest artifact queries); there is no separate allow list. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
 
 The repository includes a [Claude Code plugin and standalone skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
 

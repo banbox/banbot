@@ -40,6 +40,10 @@ func Fiber(router fiber.Router, opts FiberOptions, ops ...Op) {
 func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 	meta := o.Meta()
 	return func(c *fiber.Ctx) error {
+		if meta.NoStore {
+			// replies that carry secrets must not be cached, failures included
+			c.Set(fiber.HeaderCacheControl, "no-store")
+		}
 		p := Principal{Level: mcp.Trade}
 		if opts.Principal != nil {
 			var err error
@@ -57,9 +61,6 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 		out, err := o.Call(ctx, func(dst any) error { return decodeFiber(c, meta, dst) })
 		if err != nil {
 			return ErrHandler(c, err)
-		}
-		if meta.NoStore {
-			c.Set(fiber.HeaderCacheControl, "no-store")
 		}
 		return c.JSON(out)
 	}

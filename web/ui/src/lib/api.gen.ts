@@ -475,6 +475,53 @@ export interface DevScriptApiGetInput {
 
 export type DevScriptApiGetOutput = { data: unknown; };
 
+export interface DevScriptApiRunInput {
+	slot?: string;
+	source?: string;
+	name?: string;
+	version?: number;
+	hash?: string;
+	params?: Record<string, unknown>;
+	input?: Record<string, unknown>;
+	asof_ms?: number;
+	async?: boolean;
+	idempotency_key?: string;
+}
+
+export type DevScriptApiRunOutput = { data?: unknown; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; };
+
+export interface DevScriptApiConfirmPreviewInput {
+	kind: "activate" | "rollback" | "disable";
+	name: string;
+	version?: number;
+}
+
+export type DevScriptApiConfirmPreviewOutput = { data: unknown; };
+
+export interface DevScriptApiActivateInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiActivateOutput = { data: unknown; };
+
+export interface DevScriptApiRollbackInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiRollbackOutput = { data: unknown; };
+
+export interface DevScriptApiDisableInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiDisableOutput = { data: unknown; };
+
 export interface DevGetDataSourceCapabilitiesInput {
 }
 
@@ -835,9 +882,14 @@ export const devOperations = {
 	save_editor_text: { method: 'POST', path: '/api/dev/save_text', level: 'trade' },
 	save_setup_config: { method: 'POST', path: '/api/dev/setup/config', level: 'trade' },
 	save_setup_yaml: { method: 'POST', path: '/api/dev/setup/yaml', level: 'trade' },
+	script_api_activate: { method: 'POST', path: '/api/dev/script/activate', level: 'trade' },
+	script_api_confirm_preview: { method: 'POST', path: '/api/dev/script/confirm_preview', level: 'read' },
+	script_api_disable: { method: 'POST', path: '/api/dev/script/disable', level: 'trade' },
 	script_api_get: { method: 'GET', path: '/api/dev/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/dev/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/dev/script/list', level: 'read' },
+	script_api_rollback: { method: 'POST', path: '/api/dev/script/rollback', level: 'trade' },
+	script_api_run: { method: 'POST', path: '/api/dev/script/run', level: 'operate' },
 	script_api_runs: { method: 'GET', path: '/api/dev/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/dev/palette', level: 'read' },
 	start_data_series_download: { method: 'POST', path: '/api/dev/data_series_download', level: 'trade' },
@@ -934,9 +986,14 @@ export interface DevOperationTypes {
 	save_editor_text: { input: DevSaveEditorTextInput; output: DevSaveEditorTextOutput };
 	save_setup_config: { input: DevSaveSetupConfigInput; output: DevSaveSetupConfigOutput };
 	save_setup_yaml: { input: DevSaveSetupYamlInput; output: DevSaveSetupYamlOutput };
+	script_api_activate: { input: DevScriptApiActivateInput; output: DevScriptApiActivateOutput };
+	script_api_confirm_preview: { input: DevScriptApiConfirmPreviewInput; output: DevScriptApiConfirmPreviewOutput };
+	script_api_disable: { input: DevScriptApiDisableInput; output: DevScriptApiDisableOutput };
 	script_api_get: { input: DevScriptApiGetInput; output: DevScriptApiGetOutput };
 	script_api_history: { input: DevScriptApiHistoryInput; output: DevScriptApiHistoryOutput };
 	script_api_list: { input: DevScriptApiListInput; output: DevScriptApiListOutput };
+	script_api_rollback: { input: DevScriptApiRollbackInput; output: DevScriptApiRollbackOutput };
+	script_api_run: { input: DevScriptApiRunInput; output: DevScriptApiRunOutput };
 	script_api_runs: { input: DevScriptApiRunsInput; output: DevScriptApiRunsOutput };
 	search_palette: { input: DevSearchPaletteInput; output: DevSearchPaletteOutput };
 	start_data_series_download: { input: DevStartDataSeriesDownloadInput; output: DevStartDataSeriesDownloadOutput };
@@ -951,6 +1008,36 @@ export interface LiveExchangeConnectCodeInput {
 }
 
 export type LiveExchangeConnectCodeOutput = { account?: string; auth: { token: string; type: string; }; expires_at: string; level: string; node?: string; role: string; server_name: string; url: string; };
+
+export interface LivePingInput {
+}
+
+export type LivePingOutput = { status: string; };
+
+export interface LiveGetAuthOptionsInput {
+}
+
+export type LiveGetAuthOptionsOutput = { captcha: string; pow: { enabled: boolean; max_number: number; }; turnstile: { enabled: boolean; site_key: string; }; };
+
+export interface LiveGetCaptchaChallengeInput {
+}
+
+export type LiveGetCaptchaChallengeOutput = { algorithm: string; challenge: string; maxnumber: number; salt: string; signature: string; };
+
+export interface LiveLoginInput {
+	username: string;
+	password: string;
+	turnstile_token?: string;
+	pow_token?: string;
+}
+
+export type LiveLoginOutput = { accounts: Record<string, string>; env: string; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; name: string; token: string; };
+
+export interface LiveGetInspectReportInput {
+	account: string;
+}
+
+export type LiveGetInspectReportOutput = { available: boolean; report?: null | { account: string; findings: null | Array<{ code: string; count: number; path: string; }>; node: string; snapshot_at: string; summary?: string; unavailable: null | Array<{ code: string; count: number; path: string; }>; }; };
 
 export interface LiveGetBotVersionInput {
 }
@@ -1006,6 +1093,19 @@ export interface LiveListApprovalRulesInput {
 }
 
 export type LiveListApprovalRulesOutput = { account: string; approvals_enabled: boolean; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; real_account: boolean; rules: null | Array<{ account: string; actions: null | Array<string>; allow_params: Record<string, { Max: number; Min: number; }>; allow_symbols: null | Array<string>; daily_max_calls: null | number; daily_max_notional: Record<string, number>; id: string; index: number; max_calls: number; max_cumulative: Record<string, number>; max_in_flight: number; max_order: Record<string, number>; pairs: null | Array<string>; principal: string; reduce_only: boolean; status: string; strategies: null | Array<string>; used_today: { calls: number; notional: Record<string, number>; }; used_window: { calls: number; notional: Record<string, number>; }; valid_from_ms: null | number; valid_until_ms: null | number; }>; slippage_buffer: number; ttl_seconds: number; window_seconds: number; };
+
+export interface LiveGetKillSwitchStatusInput {
+}
+
+export type LiveGetKillSwitchStatusOutput = { approvals_enabled: boolean; at_ms: number; block_marker: boolean; by: string; can_reset: boolean; can_trip: boolean; on: boolean; real_account: boolean; reason: string; };
+
+export interface LiveUpdateKillSwitchInput {
+	action: "trip" | "reset";
+	reason?: string;
+	password?: string;
+}
+
+export type LiveUpdateKillSwitchOutput = { approvals_enabled: boolean; at_ms: number; block_marker: boolean; by: string; can_reset: boolean; can_trip: boolean; on: boolean; real_account: boolean; reason: string; };
 
 export interface LiveGetBotInfoInput {
 }
@@ -1263,6 +1363,54 @@ export interface LiveDelayEntryInput {
 
 export type LiveDelayEntryOutput = { allowTradeAt: number; idempotent: boolean; };
 
+export interface LiveRemoteForceEnterInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	side?: string;
+	cost?: number;
+	limit?: number;
+	stop_loss?: number;
+}
+
+export type LiveRemoteForceEnterOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetJobParamsInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	params?: Record<string, null | number>;
+}
+
+export type LiveRemoteSetJobParamsOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetJobEnabledInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	enabled: null | boolean;
+}
+
+export type LiveRemoteSetJobEnabledOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetEntryPauseInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	enabled: null | boolean;
+	disable_hours?: number;
+}
+
+export type LiveRemoteSetEntryPauseOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
 export interface LiveGetJobControlsInput {
 }
 
@@ -1484,9 +1632,11 @@ export const liveOperations = {
 	get_account_snapshot: { method: 'GET', path: '/api/bot/account_snapshot', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
 	get_approval: { method: 'GET', path: '/api/bot/approval', level: 'read' },
+	get_auth_options: { method: 'GET', path: '/api/auth_options', level: 'read' },
 	get_balance: { method: 'GET', path: '/api/bot/balance', level: 'read' },
 	get_bot_info: { method: 'GET', path: '/api/bot/bot_info', level: 'read' },
 	get_bot_version: { method: 'GET', path: '/api/bot/version', level: 'read' },
+	get_captcha_challenge: { method: 'GET', path: '/api/captcha_challenge', level: 'read' },
 	get_close_preview: { method: 'GET', path: '/api/bot/close_preview', level: 'read' },
 	get_config_edit: { method: 'GET', path: '/api/bot/config_edit', level: 'read' },
 	get_config_yaml: { method: 'GET', path: '/api/bot/config', level: 'read' },
@@ -1498,7 +1648,9 @@ export const liveOperations = {
 	get_group_stats: { method: 'GET', path: '/api/bot/group_sta', level: 'read' },
 	get_hub_diagnostics: { method: 'GET', path: '/api/bot/hub_diagnostics', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_inspect_report: { method: 'GET', path: '/api/inspect_result', level: 'read' },
 	get_job_controls: { method: 'GET', path: '/api/bot/ops', level: 'read' },
+	get_kill_switch_status: { method: 'GET', path: '/api/bot/kill_switch', level: 'read' },
 	get_notification_status: { method: 'GET', path: '/api/bot/settings_notifications', level: 'read' },
 	get_order_detail: { method: 'GET', path: '/api/bot/order_detail', level: 'read' },
 	get_order_halt: { method: 'GET', path: '/api/bot/order_halt', level: 'read' },
@@ -1525,11 +1677,17 @@ export const liveOperations = {
 	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
 	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
 	list_strat_jobs: { method: 'GET', path: '/api/bot/stg_jobs', level: 'read' },
+	login: { method: 'POST', path: '/api/login', level: 'read' },
+	ping: { method: 'GET', path: '/api/ping', level: 'read' },
 	preview_config_edit: { method: 'POST', path: '/api/bot/config_edit_preview', level: 'trade' },
 	query_audit: { method: 'GET', path: '/api/bot/remote_audit', level: 'read' },
 	refresh_wallet: { method: 'POST', path: '/api/bot/refresh_wallet', level: 'operate' },
 	reject_approval: { method: 'POST', path: '/api/bot/approval/reject', level: 'read' },
 	reject_script_approval: { method: 'POST', path: '/api/bot/script_approvals/reject', level: 'read' },
+	remote_force_enter: { method: 'POST', path: '/api/bot/force_enter', level: 'trade' },
+	remote_set_entry_pause: { method: 'POST', path: '/api/bot/set_entry_pause', level: 'operate' },
+	remote_set_job_enabled: { method: 'POST', path: '/api/bot/set_job_enabled', level: 'operate' },
+	remote_set_job_params: { method: 'POST', path: '/api/bot/set_job_params', level: 'trade' },
 	reset_order_halt: { method: 'POST', path: '/api/bot/order_halt', level: 'trade' },
 	resume_script_trading: { method: 'POST', path: '/api/bot/script_preauth/resume', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
@@ -1542,6 +1700,7 @@ export const liveOperations = {
 	start_trade_download: { method: 'POST', path: '/api/bot/start_trade_download', level: 'operate' },
 	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
 	test_notifications: { method: 'POST', path: '/api/bot/settings_notifications_test', level: 'trade' },
+	update_kill_switch: { method: 'POST', path: '/api/bot/kill_switch', level: 'read' },
 	verify_approval: { method: 'POST', path: '/api/bot/approval/verify', level: 'read' },
 } as const;
 
@@ -1560,9 +1719,11 @@ export interface LiveOperationTypes {
 	get_account_snapshot: { input: LiveGetAccountSnapshotInput; output: LiveGetAccountSnapshotOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
 	get_approval: { input: LiveGetApprovalInput; output: LiveGetApprovalOutput };
+	get_auth_options: { input: LiveGetAuthOptionsInput; output: LiveGetAuthOptionsOutput };
 	get_balance: { input: LiveGetBalanceInput; output: LiveGetBalanceOutput };
 	get_bot_info: { input: LiveGetBotInfoInput; output: LiveGetBotInfoOutput };
 	get_bot_version: { input: LiveGetBotVersionInput; output: LiveGetBotVersionOutput };
+	get_captcha_challenge: { input: LiveGetCaptchaChallengeInput; output: LiveGetCaptchaChallengeOutput };
 	get_close_preview: { input: LiveGetClosePreviewInput; output: LiveGetClosePreviewOutput };
 	get_config_edit: { input: LiveGetConfigEditInput; output: LiveGetConfigEditOutput };
 	get_config_yaml: { input: LiveGetConfigYamlInput; output: LiveGetConfigYamlOutput };
@@ -1574,7 +1735,9 @@ export interface LiveOperationTypes {
 	get_group_stats: { input: LiveGetGroupStatsInput; output: LiveGetGroupStatsOutput };
 	get_hub_diagnostics: { input: LiveGetHubDiagnosticsInput; output: LiveGetHubDiagnosticsOutput };
 	get_indicator_catalog: { input: LiveGetIndicatorCatalogInput; output: LiveGetIndicatorCatalogOutput };
+	get_inspect_report: { input: LiveGetInspectReportInput; output: LiveGetInspectReportOutput };
 	get_job_controls: { input: LiveGetJobControlsInput; output: LiveGetJobControlsOutput };
+	get_kill_switch_status: { input: LiveGetKillSwitchStatusInput; output: LiveGetKillSwitchStatusOutput };
 	get_notification_status: { input: LiveGetNotificationStatusInput; output: LiveGetNotificationStatusOutput };
 	get_order_detail: { input: LiveGetOrderDetailInput; output: LiveGetOrderDetailOutput };
 	get_order_halt: { input: LiveGetOrderHaltInput; output: LiveGetOrderHaltOutput };
@@ -1601,11 +1764,17 @@ export interface LiveOperationTypes {
 	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
 	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };
 	list_strat_jobs: { input: LiveListStratJobsInput; output: LiveListStratJobsOutput };
+	login: { input: LiveLoginInput; output: LiveLoginOutput };
+	ping: { input: LivePingInput; output: LivePingOutput };
 	preview_config_edit: { input: LivePreviewConfigEditInput; output: LivePreviewConfigEditOutput };
 	query_audit: { input: LiveQueryAuditInput; output: LiveQueryAuditOutput };
 	refresh_wallet: { input: LiveRefreshWalletInput; output: LiveRefreshWalletOutput };
 	reject_approval: { input: LiveRejectApprovalInput; output: LiveRejectApprovalOutput };
 	reject_script_approval: { input: LiveRejectScriptApprovalInput; output: LiveRejectScriptApprovalOutput };
+	remote_force_enter: { input: LiveRemoteForceEnterInput; output: LiveRemoteForceEnterOutput };
+	remote_set_entry_pause: { input: LiveRemoteSetEntryPauseInput; output: LiveRemoteSetEntryPauseOutput };
+	remote_set_job_enabled: { input: LiveRemoteSetJobEnabledInput; output: LiveRemoteSetJobEnabledOutput };
+	remote_set_job_params: { input: LiveRemoteSetJobParamsInput; output: LiveRemoteSetJobParamsOutput };
 	reset_order_halt: { input: LiveResetOrderHaltInput; output: LiveResetOrderHaltOutput };
 	resume_script_trading: { input: LiveResumeScriptTradingInput; output: LiveResumeScriptTradingOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
@@ -1618,6 +1787,7 @@ export interface LiveOperationTypes {
 	start_trade_download: { input: LiveStartTradeDownloadInput; output: LiveStartTradeDownloadOutput };
 	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
 	test_notifications: { input: LiveTestNotificationsInput; output: LiveTestNotificationsOutput };
+	update_kill_switch: { input: LiveUpdateKillSwitchInput; output: LiveUpdateKillSwitchOutput };
 	verify_approval: { input: LiveVerifyApprovalInput; output: LiveVerifyApprovalOutput };
 }
 
