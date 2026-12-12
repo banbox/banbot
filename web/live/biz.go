@@ -967,7 +967,7 @@ func (h *apiHandlers) getIncomes(c *fiber.Ctx) error {
 		InType    string `query:"intype" validate:"required"`
 		Symbol    string `query:"symbol"`
 		StartTime int64  `query:"startTime"`
-		Limit     int    `query:"limit"`
+		Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
 	}
 	var data = new(CloseArgs)
 	if err := base.VerifyArg(c, data, base.ArgQuery); err != nil {
@@ -1341,7 +1341,7 @@ func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
 func (h *apiHandlers) getLog(c *fiber.Ctx) error {
 	type LogArgs struct {
 		End   int64 `query:"end"`   // 结束位置坐标，0表示末尾
-		Limit int64 `query:"limit"` // 读取字节数大小
+		Limit int64 `query:"limit" validate:"gte=0,lte=1048576"` // 读取字节数大小，最大1MiB
 	}
 	var args = new(LogArgs)
 	if err_ := base.VerifyArg(c, args, base.ArgQuery); err_ != nil {

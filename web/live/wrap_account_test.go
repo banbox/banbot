@@ -45,3 +45,27 @@ func TestWrapAccountDeniesWithoutGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveListEndpointsRejectExcessiveLimit(t *testing.T) {
+	h := newAPIHandlers(testHandlerDeps(t))
+	app := fiber.New(fiber.Config{ErrorHandler: errHandler})
+	app.Use(func(c *fiber.Ctx) error {
+		c.Locals("accounts", map[string]string{"acc": "admin"})
+		return c.Next()
+	})
+	app.Get("/orders", h.getOrders)
+	app.Get("/incomes", h.getIncomes)
+	app.Get("/log", h.getLog)
+	for _, path := range []string{"/orders?source=bot&limit=1001", "/incomes?intype=x&limit=1001", "/log?limit=1048577"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Account", "acc")
+		rsp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rsp.Body.Close()
+		if rsp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", path, rsp.StatusCode)
+		}
+	}
+}

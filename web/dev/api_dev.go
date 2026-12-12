@@ -631,7 +631,7 @@ func (s *DevServer) handleBuild(c *fiber.Ctx) error {
 func (s *DevServer) getLogs(c *fiber.Ctx) error {
 	type LogArgs struct {
 		End   int64 `query:"end"`
-		Limit int64 `query:"limit"`
+		Limit int64 `query:"limit" validate:"gte=0,lte=1048576"` // bytes
 	}
 
 	var args = new(LogArgs)
@@ -668,8 +668,6 @@ func (s *DevServer) getBtTasks(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": result})
 }
 
-const btCardAssetPoints = 160
-
 type assetChartDataset struct {
 	Label string    `json:"label"`
 	Data  []float64 `json:"data"`
@@ -680,6 +678,9 @@ type assetChartData struct {
 	Datasets []assetChartDataset `json:"datasets"`
 }
 
+// appendTaskAssets adds the card curves of a finished task. The list reads the compact
+// card.json written with the report; tasks from before it existed are parsed from
+// assets.html once and the result is cached as card.json.
 func (s *DevServer) appendTaskAssets(task *ormu.Task, taskMap map[string]interface{}) {
 	if task == nil || task.Path == "" || task.Status < int64(ormu.BtStatusDone) {
 		return
@@ -688,19 +689,33 @@ func (s *DevServer) appendTaskAssets(task *ormu.Task, taskMap map[string]interfa
 	if err != nil {
 		return
 	}
-	reportDir := firstReportDir(reportDirs, "assets.html")
-	assetPath := filepath.Join(reportDir, "assets.html")
-	if !utils.Exists(assetPath) {
-		return
-	}
-	reals, used, err := readAssetLines(assetPath, btCardAssetPoints)
-	if err != nil || len(reals) == 0 {
+	reals, used := loadTaskCard(reportDirs)
+	if len(reals) == 0 {
 		return
 	}
 	taskMap["reals"] = reals
 	if len(used) > 0 {
 		taskMap["used"] = used
 	}
+}
+
+func loadTaskCard(reportDirs []string) (reals, used []float64) {
+	for _, dir := range reportDirs {
+		if card, err := opt.ReadCard(dir); err == nil && len(card.Reals) > 0 {
+			return card.Reals, card.Used
+		}
+	}
+	reportDir := firstReportDir(reportDirs, "assets.html")
+	assetPath := filepath.Join(reportDir, "assets.html")
+	if reportDir == "" || !utils.Exists(assetPath) {
+		return nil, nil
+	}
+	reals, used, err := readAssetLines(assetPath, opt.CardPoints)
+	if err != nil || len(reals) == 0 {
+		return nil, nil
+	}
+	_ = opt.WriteCard(reportDir, opt.Card{Reals: reals, Used: used})
+	return reals, used
 }
 
 func readAssetLines(file string, maxPoints int) ([]float64, []float64, error) {
@@ -750,28 +765,9 @@ func readAssetLines(file string, maxPoints int) ([]float64, []float64, error) {
 		reals = data.Datasets[0].Data
 	}
 
-	reals = downsampleSeries(reals, maxPoints)
-	used = downsampleSeries(used, maxPoints)
+	reals = opt.DownsampleSeries(reals, maxPoints)
+	used = opt.DownsampleSeries(used, maxPoints)
 	return reals, used, nil
-}
-
-func downsampleSeries(values []float64, maxPoints int) []float64 {
-	if maxPoints <= 0 || len(values) <= maxPoints {
-		return values
-	}
-	if maxPoints == 1 {
-		return []float64{values[len(values)-1]}
-	}
-	step := float64(len(values)-1) / float64(maxPoints-1)
-	result := make([]float64, 0, maxPoints)
-	for i := 0; i < maxPoints; i++ {
-		idx := int(step*float64(i) + 0.5)
-		if idx >= len(values) {
-			idx = len(values) - 1
-		}
-		result = append(result, values[idx])
-	}
-	return result
 }
 
 // getBtOptions 获取回测选项列表
@@ -1221,7 +1217,7 @@ func (s *DevServer) getSymbolGaps(c *fiber.Ctx) error {
 		StartMS   int64  `query:"start"`
 		EndMS     int64  `query:"end"`
 		Offset    int    `query:"offset"`
-		Limit     int    `query:"limit"`
+		Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
 	}
 	var args = new(GapsArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
@@ -1280,7 +1276,7 @@ func (s *DevServer) getSymbolData(c *fiber.Ctx) error {
 		TimeFrame string `query:"tf" validate:"required"`
 		StartMS   int64  `query:"start"`
 		EndMS     int64  `query:"end"`
-		Limit     int    `query:"limit"`
+		Limit     int    `query:"limit" validate:"gte=0,lte=5000"`
 	}
 	var args = new(DataArgs)
 	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {

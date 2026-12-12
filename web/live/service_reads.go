@@ -36,7 +36,7 @@ func (h *apiHandlers) requireDashboardOrderManager(account string) *errs.Error {
 type botOrderArgs struct {
 	StartMs   int64  `query:"startMs"`
 	StopMs    int64  `query:"stopMs"`
-	Limit     int    `query:"limit"`
+	Limit     int    `query:"limit" validate:"gte=0,lte=1000"`
 	AfterID   int    `query:"afterId"`
 	Symbols   string `query:"symbols"`
 	Status    string `query:"status"`

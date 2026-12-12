@@ -24,7 +24,7 @@ type backtestListArgs struct {
 	MinStart int64  `query:"minStart"`
 	MaxStart int64  `query:"maxStart"`
 	MaxID    int64  `query:"maxId"`
-	Limit    int64  `query:"limit"`
+	Limit    int64  `query:"limit" validate:"gte=0,lte=500"`
 	Assets   bool   `query:"assets"`
 }
 
