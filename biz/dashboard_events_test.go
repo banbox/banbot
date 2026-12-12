@@ -10,33 +10,33 @@ import (
 )
 
 func TestDashboardChangesWithoutSubscribers(t *testing.T) {
-	runtime := &core.State{}
-	_, unsubscribe := SubscribeDashboardChanges(runtime, "acc", true, true)
+	runtime := NewTradingState()
+	_, unsubscribe := runtime.SubscribeDashboardChanges("acc", true, true)
 	unsubscribe()
 	unsubscribe()
-	if got := dashboardStreamCount.Load(); got != 0 {
+	if got := runtime.dashboard.count.Load(); got != 0 {
 		t.Fatalf("dashboard streams after unsubscribe = %d", got)
 	}
 	order := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9}}
 	if allocs := testing.AllocsPerRun(100, func() {
-		dashboardStreamFor(runtime, "acc").order(order, strat.OdChgEnter, "", false)
+		runtime.dashboardStreamFor("acc").order(order, strat.OdChgEnter, "", false)
 	}); allocs != 0 {
 		t.Fatalf("allocations per inactive notification = %v", allocs)
 	}
 }
 
 func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
-	runtime, otherRuntime := &core.State{}, &core.State{}
-	orders, stop := SubscribeDashboardChanges(runtime, "acc", true, false)
+	runtime, otherRuntime := NewTradingState(), NewTradingState()
+	orders, stop := runtime.SubscribeDashboardChanges("acc", true, false)
 	defer stop()
-	balance, stopBalance := SubscribeDashboardChanges(runtime, "acc", false, true)
+	balance, stopBalance := runtime.SubscribeDashboardChanges("acc", false, true)
 	defer stopBalance()
-	otherAccount, stopOther := SubscribeDashboardChanges(runtime, "other", true, true)
+	otherAccount, stopOther := runtime.SubscribeDashboardChanges("other", true, true)
 	defer stopOther()
-	other, stopOtherRuntime := SubscribeDashboardChanges(otherRuntime, "acc", true, true)
+	other, stopOtherRuntime := otherRuntime.SubscribeDashboardChanges("acc", true, true)
 	defer stopOtherRuntime()
 
-	stream := dashboardStreamFor(runtime, "acc")
+	stream := runtime.dashboardStreamFor("acc")
 	order := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9}}
 	stream.order(order, strat.OdChgEnter, "accepted", false)
 	stream.order(order, strat.OdChgEnter, "accepted", false)
@@ -84,9 +84,9 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 }
 
 func TestDashboardWalletPublishesOnlyChangedBalances(t *testing.T) {
-	runtime := &core.State{}
-	wallet := InitFakeWalletsWithRuntimeDeps(RuntimeDeps{Core: runtime, Trading: NewTradingState(), DefaultAccount: "acc"})
-	events, stop := SubscribeDashboardChanges(runtime, "acc", false, true)
+	trading := NewTradingState()
+	wallet := InitFakeWalletsWithRuntimeDeps(RuntimeDeps{Core: &core.State{}, Trading: trading, DefaultAccount: "acc"})
+	events, stop := trading.SubscribeDashboardChanges("acc", false, true)
 	defer stop()
 	for _, asset := range []banexg.Asset{
 		{Total: 100, Free: 100},

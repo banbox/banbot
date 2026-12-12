@@ -492,7 +492,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
-			t.Fatalf("SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)
+			t.Fatalf("execution.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)
 		}
 
 		// Apply a fee/funding debit of -2000 to verify real-time equity & HWM drawdown on SharedAccount.
@@ -506,7 +506,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 		if eq, dd := job.AccountEquity(), job.AccountDrawdown(); math.Abs(eq-18000) > 1e-9 || math.Abs(dd-0.10) > 1e-9 {
-			t.Fatalf("SharedAccount post-debit metrics = (%v, %v), want (18000, 0.10)", eq, dd)
+			t.Fatalf("execution.SharedAccount post-debit metrics = (%v, %v), want (18000, 0.10)", eq, dd)
 		}
 	})
 }

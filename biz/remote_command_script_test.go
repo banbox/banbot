@@ -344,12 +344,12 @@ func TestScriptIntentsAreNotRateLimited(t *testing.T) {
 }
 
 func TestBindScriptControllerIsPerRuntime(t *testing.T) {
-	a, b := &core.State{}, &core.State{}
+	a, b := NewTradingState(), NewTradingState()
 	ctlA := newFakeScriptCtl()
 	unbind := BindScriptController(a, ctlA)
 	defer unbind()
-	svcA := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Core: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
-	svcB := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Core: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svcA := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Trading: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svcB := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Trading: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	if svcA.scriptController() == nil || svcB.scriptController() != nil {
 		t.Fatal("controller must be scoped to its runtime")
 	}

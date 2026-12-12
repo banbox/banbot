@@ -13,8 +13,18 @@ type TradingState struct {
 	wallets       map[string]*BanWallets
 	registryMu    sync.RWMutex
 	triggerMu     sync.Mutex
-	// acctNames caches the sorted account names of the runtime (see executionAccountNames).
-	acctNames atomic.Pointer[accountNamesCache]
+	// ver advances whenever the set of account managers or wallets changes; the account-run snapshot is rebuilt
+	// when it no longer matches (see accountRunSet).
+	ver  atomic.Uint64
+	runs atomic.Pointer[accountRunSet]
+
+	// Runtime-scoped services. They live exactly as long as this state: Reset releases them.
+	hubReader atomic.Pointer[HubAccountReader]
+	hubTS     atomic.Pointer[hubTSReaderEntry]
+	hubSettle atomic.Pointer[HubOrderMgr]
+	dashboard dashboardHub
+	scripts   scriptBinding
+	audit     auditWriters
 }
 
 func NewTradingState() *TradingState {
@@ -62,6 +72,7 @@ func (s *TradingState) Wallet(account string) *BanWallets {
 	if wallet == nil {
 		wallet = &BanWallets{Items: make(map[string]*ItemWallet), Account: account}
 		s.wallets[account] = wallet
+		s.ver.Add(1)
 	}
 	s.registryMu.Unlock()
 	return wallet
@@ -92,6 +103,7 @@ func (s *TradingState) SetOrderManager(account string, manager IOrderMgr) {
 	} else {
 		s.orderManagers[account] = manager
 	}
+	s.ver.Add(1)
 	s.registryMu.Unlock()
 }
 
@@ -134,5 +146,12 @@ func (s *TradingState) Reset() {
 	s.registryMu.Lock()
 	s.orderManagers = make(map[string]IOrderMgr)
 	s.wallets = make(map[string]*BanWallets)
+	s.ver.Add(1)
+	s.runs.Store(nil)
 	s.registryMu.Unlock()
+	s.hubReader.Store(nil)
+	s.hubTS.Store(nil)
+	s.hubSettle.Store(nil)
+	s.scripts.set(nil)
+	s.ver.Add(1)
 }

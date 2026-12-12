@@ -309,7 +309,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	if err != nil {
 		return err
 	}
-	options := biz.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
 	options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &bridge)
 	if err != nil {
 		return err

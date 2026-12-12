@@ -42,7 +42,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	}
 	capture := &sharedCaptureAdapter{ExecutionAdapter: adapter}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: capture, AuthoritativeSnapshot: true}
+	opts := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: capture, AuthoritativeSnapshot: true}
 	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{instrument.ID: instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
 	rt, err := p.NewRuntime(Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &opts, SharedOrderBridge: bridge})
 	if err != nil {

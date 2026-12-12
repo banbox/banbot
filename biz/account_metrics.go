@@ -479,7 +479,7 @@ func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 	if deps.Clock != nil {
 		nowMS = deps.Clock.TimeMS()
 	}
-	err := deps.SharedExecution.WithState(func(sa *SharedAccount) error {
+	err := deps.SharedExecution.WithState(func(sa *execution.SharedAccount) error {
 		var snapErr error
 		snapshot, snapErr = sa.Store().Snapshot(context.Background())
 		if snapErr != nil {
@@ -661,46 +661,40 @@ func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapsh
 	}
 }
 
-func (t *Trader) observeAccountsEquity(odMatch bool, accOrders accountOrders) {
+func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrders accountOrders) {
 	if t == nil || t.runtime == nil {
 		return
 	}
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
+	state := t.strategyState()
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() {
 			continue
 		}
-		if t.runtime.SharedExecution != nil || t.runtime.HubOrderBridge != nil || lookupHubAccountReader(*t.runtime) != nil {
-			if state := t.strategyState(); state != nil {
-				accName := t.accountName(account)
-				if m := readRuntimeAccountMetrics(*t.runtime, accName); m.Valid && m.Equity > 0 {
-					state.ObserveAccountEquity(accName, m.Equity)
+		if runs.hubBacked {
+			if state != nil {
+				if m := readRuntimeAccountMetrics(*t.runtime, run.name); m.Valid && m.Equity > 0 {
+					state.ObserveAccountEquity(run.name, m.Equity)
 				}
 			}
 			continue
 		}
-		if t.runtime.Trading == nil {
-			continue
-		}
-		accName := t.accountName(account)
-		wallet := t.runtime.Trading.LookupWallet(accName)
+		wallet := run.wallet
 		if wallet == nil || len(wallet.Items) == 0 {
 			continue
 		}
 		var open []*ormo.InOutOrder
 		var snapBuf *[]*ormo.InOutOrder
 		if odMatch {
-			open = accOrders.get(account)
+			open = accOrders[i]
 		} else {
-			openOds, lock := t.openOrders(account)
-			lock.Lock()
+			run.openLock.Lock()
 			snapBuf = openSnapshotPool.Get().(*[]*ormo.InOutOrder)
-			open = appendOpenOrders((*snapBuf)[:0], openOds)
-			lock.Unlock()
+			open = appendOpenOrders((*snapBuf)[:0], run.openOds)
+			run.openLock.Unlock()
 		}
 		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
-			(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(accName) > 0)
+			(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(run.name) > 0)
 		m := wallet.accountMetrics(open, ordersSynced, false) // only the equity is observed
 		if snapBuf != nil {
 			// AccountMetrics does not retain the slice.
@@ -708,10 +702,8 @@ func (t *Trader) observeAccountsEquity(odMatch bool, accOrders accountOrders) {
 			*snapBuf = open[:0]
 			openSnapshotPool.Put(snapBuf)
 		}
-		if m.Valid && m.Equity > 0 {
-			if state := t.strategyState(); state != nil {
-				state.ObserveAccountEquity(accName, m.Equity)
-			}
+		if m.Valid && m.Equity > 0 && state != nil {
+			state.ObserveAccountEquity(run.name, m.Equity)
 		}
 	}
 }

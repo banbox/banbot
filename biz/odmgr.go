@@ -32,7 +32,6 @@ const ExitTagOCOCancel = "oco_cancel"
 
 type IOrderMgr interface {
 	ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)
-	EditOrder(od *ormo.InOutOrder, action string)
 	RelayOrders(orders []*ormo.InOutOrder) *errs.Error
 	EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error)
 	ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
@@ -680,7 +679,7 @@ func (o *OrderMgr) fireOdChange(od *ormo.InOutOrder, evt int) {
 	if o.signalLog != nil {
 		o.signalLog.fill(o.Account, od, evt)
 	}
-	dashboardStreamFor(o.runtimeCore, o.Account).order(od, evt, "", true)
+	o.walletDeps.Trading.dashboardStreamFor(o.Account).order(od, evt, "", true)
 	if o.walletDeps.Strategies != nil {
 		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
 	}
@@ -1169,10 +1168,6 @@ func (o *OrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*or
 	return entOrders, extOrders, nil
 }
 
-func (o *LocalOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
-
-}
-
 func (o *OrderMgr) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 	taskId := o.taskID()
 	for _, odr := range orders {
@@ -1436,7 +1431,7 @@ func (o *OrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterRe
 	if err != nil {
 		return od, err
 	}
-	dashboardStreamFor(o.runtimeCore, o.Account).order(od, strat.OdChgEnter, "", false)
+	o.walletDeps.Trading.dashboardStreamFor(o.Account).order(od, strat.OdChgEnter, "", false)
 	if o.afterEnter != nil {
 		err = o.afterEnter(od)
 	}
@@ -1762,7 +1757,7 @@ func (o *OrderMgr) postOrderExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *errs.E
 	if err != nil {
 		return od, err
 	}
-	dashboardStreamFor(o.runtimeCore, o.Account).order(od, strat.OdChgExit, "", false)
+	o.walletDeps.Trading.dashboardStreamFor(o.Account).order(od, strat.OdChgExit, "", false)
 	if o.afterExit != nil {
 		err = o.afterExit(od)
 	}

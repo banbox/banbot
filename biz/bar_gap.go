@@ -82,26 +82,26 @@ func (t *Trader) guardBarGap(cal *calendar.Calendar, timeMS int64, tf, symbol st
 		return nil
 	}
 	closed := 0
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		if ac := accounts[account]; ac == nil || ac.NoTrade {
+	runs := t.accountRuns().runs
+	for i := range runs {
+		run := &runs[i]
+		if !run.trades() {
 			continue
 		}
-		openOds, lock := t.openOrders(account)
-		lock.Lock()
+		run.openLock.Lock()
 		var hold []*ormo.InOutOrder
-		for _, od := range executionOpenOrders(openOds, t.runtime) {
+		for _, od := range executionOpenOrders(run.openOds, t.runtime) {
 			if od.Symbol == symbol && od.Status < ormo.InOutStatusFullExit {
 				hold = append(hold, od)
 			}
 		}
-		lock.Unlock()
+		run.openLock.Unlock()
 		if len(hold) == 0 {
 			continue
 		}
-		odMgr := t.orderManager(account)
+		odMgr := run.mgr
 		if odMgr == nil {
-			return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
+			return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", run.key)
 		}
 		req := &strat.ExitReq{Tag: ExitTagDataGap, Dirt: core.OdDirtBoth, Force: true, GapNextOpen: nextOpen, GapRecoverMS: timeMS}
 		if err := odMgr.ExitAndFill(hold, req); err != nil {
@@ -199,13 +199,10 @@ func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
 	if cfg == nil || cfg.BTGapBars <= 0 || t.liveMode() {
 		return nil
 	}
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		if ac := accounts[account]; ac == nil || ac.NoTrade {
-			continue
-		}
-		if mgr, ok := t.orderManager(account).(*LocalOrderMgr); ok && mgr != nil {
-			if err := mgr.sweepDelisted(timeMS); err != nil {
+	runs := t.accountRuns().runs
+	for i := range runs {
+		if run := &runs[i]; run.trades() && run.local != nil {
+			if err := run.local.sweepDelisted(timeMS); err != nil {
 				return err
 			}
 		}

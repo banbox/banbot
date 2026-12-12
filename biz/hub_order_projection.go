@@ -238,7 +238,7 @@ func (m *HubOrderMgr) poll(restore bool) error {
 		if err != nil {
 			return err
 		}
-		dashboard = dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount)
+		dashboard = m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
 		m.mu.Lock()
 		if page.Cursor > m.journal.Cursor {
 			m.mu.Unlock()
@@ -987,4 +987,36 @@ func (m *HubOrderMgr) restoreViewsLocked() error {
 	}
 	m.publishJobsLocked()
 	return nil
+}
+
+// timeSeriesEventLots lists the lots a committed event touches.
+func timeSeriesEventLots(event execution.CommittedEvent) (map[execution.TimeSeriesLotKey]bool, error) {
+	keys := map[execution.TimeSeriesLotKey]bool{}
+	add := func(strategy execution.StrategyID, lot execution.VirtualLotID) {
+		// Capital and account cash postings can name a strategy without a lot.
+		// They change the account snapshot, not an individual order callback.
+		if strategy != "" && lot != "" {
+			keys[execution.TimeSeriesLotKey{Strategy: strategy, Lot: lot}] = true
+		}
+	}
+	for _, entry := range event.Ledger {
+		add(entry.Strategy, entry.Lot)
+	}
+	switch event.Kind {
+	case "StrategyAccepted":
+		var accepted execution.StrategyAcceptedEvent
+		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
+			return nil, err
+		}
+		add(accepted.Strategy, accepted.Lot)
+	case "OrderState":
+		var changed execution.OrderStateEvent
+		if err := json.Unmarshal(event.Payload, &changed); err != nil {
+			return nil, err
+		}
+		for _, allocation := range changed.Allocations {
+			add(allocation.Strategy, allocation.Lot)
+		}
+	}
+	return keys, nil
 }

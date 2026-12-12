@@ -206,7 +206,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := seed.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &biz.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: paper, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	rt, err := seed.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: paper, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}

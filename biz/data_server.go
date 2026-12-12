@@ -18,34 +18,33 @@ import (
 
 type FnFeaStream = func(exsList []*orm.Instrument, req *SubReq, rsp FeaFeeder_SubFeaturesServer) error
 
-var featureGenerators = map[string]FnFeaStream{}
-var featureGeneratorsMu sync.RWMutex
-
-// RegisterFeaGenerator registers or replaces the process-wide implementation
-// for a feature task. Task registration is process-level; each invocation still
-// receives symbols and dependencies owned by its request runtime.
-func RegisterFeaGenerator(task string, generator FnFeaStream) {
-	featureGeneratorsMu.Lock()
-	featureGenerators[task] = generator
-	featureGeneratorsMu.Unlock()
+// RegisterFeaGenerator registers or replaces the implementation of a feature task on this server. Each invocation
+// still receives symbols and dependencies owned by its request runtime.
+func (s *DataServer) RegisterFeaGenerator(task string, generator FnFeaStream) {
+	s.genMu.Lock()
+	if s.generators == nil {
+		s.generators = make(map[string]FnFeaStream)
+	}
+	s.generators[task] = generator
+	s.genMu.Unlock()
 }
 
-// GetFeaGenerator returns the registered process-wide task implementation.
-func GetFeaGenerator(task string) (FnFeaStream, bool) {
-	featureGeneratorsMu.RLock()
-	generator, ok := featureGenerators[task]
-	featureGeneratorsMu.RUnlock()
+// GetFeaGenerator returns the task implementation registered on this server.
+func (s *DataServer) GetFeaGenerator(task string) (FnFeaStream, bool) {
+	s.genMu.RLock()
+	generator, ok := s.generators[task]
+	s.genMu.RUnlock()
 	return generator, ok
 }
 
 // SnapshotFeaGenerators returns a detached registry view for diagnostics.
-func SnapshotFeaGenerators() map[string]FnFeaStream {
-	featureGeneratorsMu.RLock()
-	result := make(map[string]FnFeaStream, len(featureGenerators))
-	for task, generator := range featureGenerators {
+func (s *DataServer) SnapshotFeaGenerators() map[string]FnFeaStream {
+	s.genMu.RLock()
+	result := make(map[string]FnFeaStream, len(s.generators))
+	for task, generator := range s.generators {
 		result[task] = generator
 	}
-	featureGeneratorsMu.RUnlock()
+	s.genMu.RUnlock()
 	return result
 }
 
@@ -69,6 +68,8 @@ type DataServer struct {
 	shutdownOnce sync.Once
 	started      bool
 	stopped      bool
+	genMu        sync.RWMutex
+	generators   map[string]FnFeaStream
 }
 
 func NewDataServer(runtimeFor DataServerRuntimeFactory, logger *zap.Logger) (*DataServer, *errs.Error) {
@@ -261,7 +262,7 @@ func (s *DataServer) resolveFeatures(ctx context.Context, req *SubReq) ([]*orm.I
 		}
 		exsList = append(exsList, exs)
 	}
-	gen, ok := GetFeaGenerator(req.Task)
+	gen, ok := s.GetFeaGenerator(req.Task)
 	if !ok || gen == nil {
 		cleanup()
 		return nil, nil, nil, fmt.Errorf("unsupported data task: %s", req.Task)

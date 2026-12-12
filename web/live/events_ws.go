@@ -159,8 +159,8 @@ func (h *apiHandlers) serveDashboardEvents(conn *websocket.Conn) {
 	}
 	var changes <-chan biz.DashboardChange
 	account := conn.Locals("dashboardEventAccount").(string)
-	if h.deps.Core != nil && (topics["orders"] || topics["balance"]) {
-		updates, unsubscribe := biz.SubscribeDashboardChanges(h.deps.Core, account, topics["orders"], topics["balance"])
+	if h.deps.Trading != nil && (topics["orders"] || topics["balance"]) {
+		updates, unsubscribe := h.deps.Trading.SubscribeDashboardChanges(account, topics["orders"], topics["balance"])
 		defer unsubscribe()
 		changes = updates
 	}

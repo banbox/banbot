@@ -98,7 +98,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	// Live composition of a mixed account: the TS part trades through
 	// biz.HubOrderMgr over an in-process Hub port onto the borrowed account.
-	options := biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
+	options := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
 	borrow, borrowErr := p.BorrowAccount(key, options)
 	if borrowErr != nil {
 		t.Fatal(borrowErr)
@@ -514,7 +514,7 @@ func TestMixedLiveRejectsSharedOrderBridge(t *testing.T) {
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	p := runtimepkg.NewProcess()
 	t.Cleanup(p.Close)
-	_, err = p.NewRuntime(runtimepkg.Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, SharedExecution: &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	_, err = p.NewRuntime(runtimepkg.Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, SharedExecution: &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err == nil || !strings.Contains(err.Error(), "backtest-only") {
 		t.Fatalf("live SharedOrderBridge accepted: %v", err)
 	}

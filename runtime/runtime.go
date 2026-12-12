@@ -75,7 +75,7 @@ type Process struct {
 	accountOwners       execution.AccountRegistry
 	hasAccountOwners    bool
 	sharedAccountMu     sync.Mutex
-	sharedAccounts      map[execution.AccountKey]*biz.SharedAccount
+	sharedAccounts      map[execution.AccountKey]*execution.SharedAccount
 	legacySenders       map[string]*legacySenderBinding
 
 	symbolAllocatorMu sync.Mutex
@@ -536,7 +536,7 @@ type Options struct {
 	// SharedExecution installs one process-owned ledger/executor/adapter for
 	// AccountOwnerKey. The legacy trading paths remain fenced until their bridge
 	// has completed its capability and migration checks.
-	SharedExecution *biz.SharedExecutionOptions
+	SharedExecution *execution.SharedExecutionOptions
 	// SharedMarketData explicitly permits an exchange for realtime market-data
 	// ingestion in Other mode. It does not install legacy trading managers.
 	SharedMarketData  bool
@@ -621,7 +621,7 @@ type Runtime struct {
 	schedulerClaim     *schedulerClaim
 	schedulerBorrowed  bool
 	accountOwner       *execution.AccountHandle
-	sharedExecution    *biz.SharedAccountBorrow
+	sharedExecution    *execution.SharedAccountBorrow
 	sharedMarketData   bool
 	hubMarketData      bool
 	sharedOrderBridge  *biz.SharedOrderBridgeConfig

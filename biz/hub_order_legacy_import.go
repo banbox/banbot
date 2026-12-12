@@ -58,7 +58,7 @@ func (m *HubOrderMgr) importLegacyCheckpoint(ctx context.Context) error {
 	}
 	var state sharedTSCheckpoint
 	var records []sharedCommandRecord
-	if err := borrow.WithState(func(s *SharedAccount) error {
+	if err := borrow.WithState(func(s *execution.SharedAccount) error {
 		var err error
 		if state, err = loadSharedCheckpoint(s.Store(), ctx, m.config.Bridge.Version); err != nil {
 			return err

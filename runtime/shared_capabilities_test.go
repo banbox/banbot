@@ -134,7 +134,7 @@ func TestSharedLimitExitEditReevaluatesOwnRemainingQuantity(t *testing.T) {
 		t.Fatal("pending limit exit projection missing")
 	}
 	od.Exit.Price = 90
-	f.manager.EditOrder(od, ormo.OdActionLimitExit)
+	f.manager.(*biz.SharedOrderMgr).EditOrder(od, ormo.OdActionLimitExit)
 	if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
 		t.Fatal(err)
 	}

@@ -39,8 +39,6 @@ type HubAccountReader struct {
 	nowFunc func() time.Time
 }
 
-var hubAccountReaders sync.Map // *TradingState -> *HubAccountReader
-
 // BindHubAccountReader registers a read-only Hub account binding for a runtime
 // (keyed by its trading state, the same owner used for strategy account
 // metrics). The returned release function removes it. It changes nothing about
@@ -71,20 +69,22 @@ func bindHubAccountReader(deps RuntimeDeps, client execution.HubPort, account ex
 		return nil, nil, errors.New("biz: runtime already has an execution account binding")
 	}
 	reader := &HubAccountReader{client: client, account: account, bridge: &SharedOrderBridgeConfig{Risk: risk}, nowFunc: time.Now}
-	if _, loaded := hubAccountReaders.LoadOrStore(deps.Trading, reader); loaded {
+	if !deps.Trading.hubReader.CompareAndSwap(nil, reader) {
 		return nil, nil, errors.New("biz: hub account reader already bound")
 	}
-	return func() { hubAccountReaders.CompareAndDelete(deps.Trading, reader) }, reader, nil
+	deps.Trading.ver.Add(1) // the account-run snapshot reads equity from the reader from now on
+	return func() {
+		if deps.Trading.hubReader.CompareAndSwap(reader, nil) {
+			deps.Trading.ver.Add(1)
+		}
+	}, reader, nil
 }
 
 func lookupHubAccountReader(deps RuntimeDeps) *HubAccountReader {
 	if deps.Trading == nil {
 		return nil
 	}
-	if v, ok := hubAccountReaders.Load(deps.Trading); ok {
-		return v.(*HubAccountReader)
-	}
-	return nil
+	return deps.Trading.hubReader.Load()
 }
 
 // RPCRounds reports how many Hub refreshes (Snapshot rounds) were performed.
@@ -156,11 +156,8 @@ func (r *HubAccountReader) fetch(deps RuntimeDeps) strat.AccountMetrics {
 	return snapshotToAccountMetrics(deps, snapshot, marks, r.bridge)
 }
 
-// hubTSReaders caches one reader per time-series Hub runtime (keyed by its
-// trading state, like hubAccountReaders). The reader is rebuilt if the
-// runtime's bridge config pointer changes.
-var hubTSReaders sync.Map // *TradingState -> *hubTSReaderEntry
-
+// TradingState.hubTS caches one reader per time-series Hub runtime. The reader
+// is rebuilt if the runtime's bridge config pointer changes.
 type hubTSReaderEntry struct {
 	cfg    *HubOrderBridgeConfig
 	reader *HubAccountReader
@@ -183,18 +180,19 @@ func hubTSAccountReader(deps RuntimeDeps) *HubAccountReader {
 	if deps.Trading == nil {
 		return build() // no stable owner to key on: single uncached fetch
 	}
-	if v, ok := hubTSReaders.Load(deps.Trading); ok {
-		if e := v.(*hubTSReaderEntry); e.cfg == cfg {
+	if e := deps.Trading.hubTS.Load(); e != nil && e.cfg == cfg {
+		return e.reader
+	}
+	e := &hubTSReaderEntry{cfg: cfg, reader: build()}
+	for {
+		cur := deps.Trading.hubTS.Load()
+		if cur != nil && cur.cfg == cfg {
+			return cur.reader
+		}
+		if deps.Trading.hubTS.CompareAndSwap(cur, e) {
 			return e.reader
 		}
 	}
-	e := &hubTSReaderEntry{cfg: cfg, reader: build()}
-	actual, _ := hubTSReaders.LoadOrStore(deps.Trading, e)
-	if a := actual.(*hubTSReaderEntry); a.cfg == cfg {
-		return a.reader
-	}
-	hubTSReaders.Store(deps.Trading, e)
-	return e.reader
 }
 
 // hubOrderStamp sums the command serial and ledger cursor of the runtime's Hub

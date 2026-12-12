@@ -266,7 +266,7 @@ func sharedProtectionSpecs(req strat.EnterReq) []execution.PositionProtection {
 type SharedOrderMgr struct {
 	mu                sync.Mutex
 	deps              RuntimeDeps
-	account           *SharedAccountBorrow
+	account           *execution.SharedAccountBorrow
 	config            *SharedOrderBridgeConfig
 	callback          FnOdCb
 	jobs              map[sharedJobIdentity]*strat.StratJob
@@ -279,7 +279,7 @@ type SharedOrderMgr struct {
 	rollOnce          sync.Once
 }
 
-func NewSharedOrderMgr(deps RuntimeDeps, account *SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
+func NewSharedOrderMgr(deps RuntimeDeps, account *execution.SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
 	if account == nil || deps.Orders == nil || deps.Clock == nil {
 		return nil, errors.New("biz: shared manager requires bound account, order projection and clock")
 	}
@@ -294,7 +294,7 @@ func NewSharedOrderMgr(deps RuntimeDeps, account *SharedAccountBorrow, config *S
 			return nil, err
 		}
 	}
-	if err := account.WithState(func(s *SharedAccount) error {
+	if err := account.WithState(func(s *execution.SharedAccount) error {
 		state, err := loadSharedCheckpoint(s.Store(), account.Context(), config.Version)
 		if err != nil {
 			return err
@@ -407,8 +407,8 @@ func sharedOrderKey(strategy execution.StrategyID, id int64) string {
 	return fmt.Sprintf("%s/%d", strategy, id)
 }
 
-func (m *SharedOrderMgr) mutate(change func(*SharedAccount, *sharedTSCheckpoint, execution.AccountSnapshot, int64, int64) error) error {
-	return m.account.WithState(func(s *SharedAccount) error {
+func (m *SharedOrderMgr) mutate(change func(*execution.SharedAccount, *sharedTSCheckpoint, execution.AccountSnapshot, int64, int64) error) error {
+	return m.account.WithState(func(s *execution.SharedAccount) error {
 		now := m.deps.Clock.TimeMS()
 		state, err := loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version)
 		if err != nil {
@@ -483,7 +483,7 @@ func (m *SharedOrderMgr) mutate(change func(*SharedAccount, *sharedTSCheckpoint,
 	})
 }
 
-func (m *SharedOrderMgr) quote(s *SharedAccount, id string, now int64) (execution.VisibleQuote, error) {
+func (m *SharedOrderMgr) quote(s *execution.SharedAccount, id string, now int64) (execution.VisibleQuote, error) {
 	quote, err := s.ReadQuote(m.account.Context(), id, now)
 	if err == nil {
 		now = s.SendTime(now)
@@ -493,7 +493,7 @@ func (m *SharedOrderMgr) quote(s *SharedAccount, id string, now int64) (executio
 	}
 	return quote, err
 }
-func (m *SharedOrderMgr) contextFor(s *SharedAccount, snapshot execution.AccountSnapshot, name string, instrument execution.Instrument, lot execution.VirtualLotID, intent execution.VirtualIntentID, now, bar int64) (IntentBridgeContext, error) {
+func (m *SharedOrderMgr) contextFor(s *execution.SharedAccount, snapshot execution.AccountSnapshot, name string, instrument execution.Instrument, lot execution.VirtualLotID, intent execution.VirtualIntentID, now, bar int64) (IntentBridgeContext, error) {
 	b, ok := m.config.Strategies[name]
 	if !ok {
 		return IntentBridgeContext{}, errors.New("biz: strategy is not declared for shared account")
@@ -554,7 +554,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 		}
 	}
 	var id int64
-	err := m.mutate(func(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
 		name := req.StratName
 		if name == "" && len(m.config.Strategies) == 1 {
 			for n := range m.config.Strategies {
@@ -742,7 +742,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 		}
 	}
 	var ids []int64
-	err := m.mutate(func(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
 		commandKey := ""
 		if req.CommandID != "" {
 			commandKey = req.StratName + "/exit/" + req.CommandID
@@ -1025,7 +1025,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 	return result, nil
 }
 
-func (m *SharedOrderMgr) cancelPending(s *SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder) error {
+func (m *SharedOrderMgr) cancelPending(s *execution.SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder) error {
 	return m.cancelKind(s, snapshot, od, execution.EntryIntent)
 }
 
@@ -1041,7 +1041,7 @@ func sharedLotEntryTime(store *execution.Store, od *sharedTSOrder) (int64, error
 	return at, err
 }
 
-func (m *SharedOrderMgr) cancelKind(s *SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder, kind execution.IntentKind) error {
+func (m *SharedOrderMgr) cancelKind(s *execution.SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder, kind execution.IntentKind) error {
 	for _, order := range snapshot.Orders {
 		matched := false
 		for _, a := range order.Intent.Allocations {
@@ -1142,7 +1142,7 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	if od == nil {
 		return
 	}
-	err := m.mutate(func(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, _ int64, serial int64) error {
+	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, _ int64, serial int64) error {
 		binding, ok := m.config.Strategies[od.Strategy]
 		if !ok {
 			return errors.New("biz: shared edit strategy is undeclared")
@@ -1264,7 +1264,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 	}); err != nil {
 		return sharedBridgeError(err)
 	}
-	if err := m.account.WithState(func(s *SharedAccount) error {
+	if err := m.account.WithState(func(s *execution.SharedAccount) error {
 		now := m.deps.Clock.TimeMS()
 		for _, instrument := range m.config.Instruments {
 			quote, err := m.quote(s, instrument.ID, now)
@@ -1279,7 +1279,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 	}); err != nil {
 		return sharedBridgeError(err)
 	}
-	err := m.mutate(func(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
 		if err := m.cancelFilledOCOSiblings(s, state, snapshot); err != nil {
 			return err
 		}
@@ -1520,7 +1520,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 		}
 		lock.Unlock()
 	}
-	err := m.account.WithState(func(s *SharedAccount) error {
+	err := m.account.WithState(func(s *execution.SharedAccount) error {
 		reconciled = s.Reconciled()
 		var err error
 		state, err = loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version)
@@ -1786,12 +1786,12 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 		}
 	}
 	// Replay bounded pages outside account admission so callbacks can commit.
-	dashboard := dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount)
+	dashboard := m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
 	cursor := startCursor
 	for !restore && cursor < snapshot.Checkpoint {
 		var page []execution.CommittedEvent
 		var corrections map[int64]sharedProjectionFeeAllocation
-		err := m.account.WithState(func(s *SharedAccount) error {
+		err := m.account.WithState(func(s *execution.SharedAccount) error {
 			var err error
 			page, err = s.Store().EventsAfter(context.Background(), cursor, 512)
 			if err != nil {
@@ -1946,7 +1946,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 }
 
 func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, eventID string) {
-	dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount).order(od, kind, eventID, false)
+	m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount).order(od, kind, eventID, false)
 	m.mu.Lock()
 	job := m.jobs[sharedJobIdentity{od.Strategy, od.Symbol, od.Timeframe}]
 	m.mu.Unlock()
@@ -2022,7 +2022,7 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 	return entries, exits, nil
 }
 
-func (m *SharedOrderMgr) coordinate(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now int64) (execution.CombinedRebalance, error) {
+func (m *SharedOrderMgr) coordinate(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now int64) (execution.CombinedRebalance, error) {
 	var result execution.CombinedRebalance
 	requests := map[string]*execution.InstrumentRebalance{}
 	marks := map[string]dnum.Dec{}
@@ -2138,7 +2138,7 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execut
 	return definitions, nil
 }
 
-func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot) error {
+func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot) error {
 	if state == nil || len(state.Orders) == 0 {
 		return nil
 	}
@@ -2199,7 +2199,7 @@ func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *SharedAccount, state *shared
 	return nil
 }
 
-func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, quotes map[string]execution.VisibleQuote, now int64) error {
+func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, quotes map[string]execution.VisibleQuote, now int64) error {
 	if state == nil || len(state.Orders) == 0 {
 		return nil
 	}
@@ -2302,7 +2302,7 @@ func (m *SharedOrderMgr) ensureSettleHost() {
 			cal, ok := cals[id]
 			return cal, ok
 		}, nil, func(event execution.BookEvent) error {
-			return m.account.WithState(func(s *SharedAccount) error {
+			return m.account.WithState(func(s *execution.SharedAccount) error {
 				_, err := s.Store().ApplyBookEvent(m.account.Context(), event)
 				return err
 			})
@@ -2311,7 +2311,7 @@ func (m *SharedOrderMgr) ensureSettleHost() {
 			host.SetDelist(symbol, at)
 		}
 		host.SetSource(execution.StoreSettleSource(m.account.Context(), func(fn func(*execution.Store) error) error {
-			return m.account.WithState(func(s *SharedAccount) error { return fn(s.Store()) })
+			return m.account.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
 		}))
 		if host.Tracked() > 0 {
 			m.settle = host

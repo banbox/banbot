@@ -53,7 +53,7 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	}, IntentTTLMS: 600000}
 	process := runtimectx.NewProcess()
 	t.Cleanup(process.Close)
-	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Markets: config.SingleMarket("fixture", "fixture", "linear")}, Markets: exg.MarketsOf(&generationRuntimeExchange{}), AccountOwnerKey: &key, SharedExecution: &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Markets: config.SingleMarket("fixture", "fixture", "linear")}, Markets: exg.MarketsOf(&generationRuntimeExchange{}), AccountOwnerKey: &key, SharedExecution: &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package biz
 
 import (
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
@@ -55,13 +54,13 @@ func (m *HubOrderMgr) settleHost() *execution.SettleHost {
 		} else {
 			ctx = m.deps.SharedExecution.Context()
 			apply = func(event execution.BookEvent) error {
-				return m.deps.SharedExecution.WithState(func(s *SharedAccount) error {
+				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error {
 					_, err := s.Store().ApplyBookEvent(ctx, event)
 					return err
 				})
 			}
 			source = execution.StoreSettleSource(ctx, func(fn func(*execution.Store) error) error {
-				return m.deps.SharedExecution.WithState(func(s *SharedAccount) error { return fn(s.Store()) })
+				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
 			})
 		}
 		units := make([]execution.BanexgInstrument, 0, len(m.config.Bridge.Instruments))
@@ -179,23 +178,21 @@ func (m *HubOrderMgr) SettleHealth() execution.SettleHealth {
 	return execution.SettleHealth{}
 }
 
-var hubSettleManagers sync.Map // *TradingState -> *HubOrderMgr
-
 // BoundSettleHealth returns the settlement delivery state of the runtime's Hub account manager, if it has one.
 func BoundSettleHealth(deps RuntimeDeps) (execution.SettleHealth, bool) {
 	if deps.Trading == nil {
 		return execution.SettleHealth{}, false
 	}
-	v, ok := hubSettleManagers.Load(deps.Trading)
-	if !ok {
+	m := deps.Trading.hubSettle.Load()
+	if m == nil {
 		return execution.SettleHealth{}, false
 	}
-	return v.(*HubOrderMgr).SettleHealth(), true
+	return m.SettleHealth(), true
 }
 
 func bindSettleManager(m *HubOrderMgr) {
 	if m.deps.Trading != nil {
-		hubSettleManagers.Store(m.deps.Trading, m)
+		m.deps.Trading.hubSettle.Store(m)
 	}
 }
 
@@ -206,6 +203,6 @@ func (m *HubOrderMgr) stopSettle() {
 		<-m.settleDone
 	}
 	if m.deps.Trading != nil {
-		hubSettleManagers.CompareAndDelete(m.deps.Trading, m)
+		m.deps.Trading.hubSettle.CompareAndSwap(m, nil)
 	}
 }

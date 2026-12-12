@@ -77,8 +77,9 @@ func TestMCPApprovalAudit(t *testing.T) {
 
 func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
 	deps := RuntimeDeps{
-		Core:   &core.State{},
-		Config: config.NewSnapshotWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), ""),
+		Core:    &core.State{},
+		Trading: NewTradingState(),
+		Config:  config.NewSnapshotWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), ""),
 	}
 	t.Cleanup(deps.Core.Stop)
 	service := NewRemoteCommandServiceWithRuntimeDeps(deps)
@@ -239,11 +240,11 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 
 func TestRemoteAuditLegacyExitFlush(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	writer := getRemoteAuditWriter(nil, path)
+	writer := getRemoteAuditWriter(nil, nil, path)
 	t.Cleanup(core.RunExitCalls)
 	writer.enqueue(RemoteAuditRecord{Account: "acc", OrderID: 42})
 	core.RunExitCalls()
-	reopened := &RemoteCommandService{deps: &RuntimeDeps{}, audit: getRemoteAuditWriter(nil, path)}
+	reopened := &RemoteCommandService{deps: &RuntimeDeps{}, audit: getRemoteAuditWriter(nil, nil, path)}
 	rows, err := reopened.RemoteAudit(RemoteAuditFilter{Account: "acc"})
 	if err != nil || len(rows) != 1 || rows[0].OrderID != 42 {
 		t.Fatalf("records after exit = %+v, error = %v", rows, err)

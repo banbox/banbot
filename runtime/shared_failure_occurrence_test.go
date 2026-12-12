@@ -44,7 +44,7 @@ func (a *closedOccurrenceReportAdapter) Reports(context.Context) (<-chan executi
 }
 func (a *closedOccurrenceReportAdapter) Close() error { return nil }
 
-func requireOccurrenceFrozen(t *testing.T, account *biz.SharedAccountBorrow, err error) {
+func requireOccurrenceFrozen(t *testing.T, account *execution.SharedAccountBorrow, err error) {
 	t.Helper()
 	if err == nil || strings.Contains(err.Error(), "different content") {
 		t.Fatal("failure evidence missing or immutable event conflict", err)

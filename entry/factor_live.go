@@ -612,7 +612,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 		cfg = mixedLiveAccountConfig(root, c.AccountID, mixedLivePolicies(s.runSpec, c.AccountID))
 		cfg.APIServer = accountDashboardConfig(root, c.AccountID)
 	}
-	opts := biz.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	opts := execution.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(units), SubmitGuard: biz.SubmitGuardOf(cfg)}
 	var bridge *biz.SharedOrderBridgeConfig
 	if binding.Legacy != nil {
 		if binding.Legacy.Bridge == nil || !autoLegacy && len(binding.Legacy.Jobs) == 0 {

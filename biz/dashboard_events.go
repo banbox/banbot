@@ -4,7 +4,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -14,11 +13,6 @@ type DashboardChange struct {
 	OrderID int64 `json:"order_id,omitempty,string"`
 	Kind    int   `json:"order_kind,omitempty"`
 	Balance bool  `json:"-"`
-}
-
-type dashboardScope struct {
-	runtime *core.State
-	account string
 }
 
 type dashboardChangeKey struct {
@@ -43,35 +37,39 @@ type dashboardStream struct {
 	next        int
 }
 
-var (
-	dashboardSubscriptionsMu sync.Mutex
-	dashboardSubscriptions   sync.Map // dashboardScope -> *dashboardStream
-	dashboardStreamCount     atomic.Int64
-)
+// dashboardHub holds the live invalidation streams of one runtime, one per account. It belongs to a TradingState,
+// so its lifetime is the runtime's and streams of different runtimes never meet.
+type dashboardHub struct {
+	mu      sync.Mutex
+	streams map[string]*dashboardStream
+	count   atomic.Int64
+}
 
-// SubscribeDashboardChanges scopes live invalidations to one runtime and
-// account. A closed channel signals that the consumer must refresh a snapshot.
-func SubscribeDashboardChanges(runtime *core.State, account string, orders, balance bool) (<-chan DashboardChange, func()) {
-	scope := dashboardScope{runtime, account}
+// SubscribeDashboardChanges scopes live invalidations to one account of this runtime. A closed channel signals
+// that the consumer must refresh a snapshot.
+func (s *TradingState) SubscribeDashboardChanges(account string, orders, balance bool) (<-chan DashboardChange, func()) {
+	hub := &s.dashboard
 	sub := &dashboardSubscriber{events: make(chan DashboardChange, 256), orders: orders, balance: balance}
-	dashboardSubscriptionsMu.Lock()
-	value, _ := dashboardSubscriptions.Load(scope)
-	stream, _ := value.(*dashboardStream)
+	hub.mu.Lock()
+	stream := hub.streams[account]
 	if stream == nil {
 		stream = &dashboardStream{
 			subscribers: make(map[*dashboardSubscriber]struct{}),
 			seen:        make(map[dashboardChangeKey]struct{}),
 		}
-		dashboardSubscriptions.Store(scope, stream)
-		dashboardStreamCount.Add(1)
+		if hub.streams == nil {
+			hub.streams = make(map[string]*dashboardStream)
+		}
+		hub.streams[account] = stream
+		hub.count.Add(1)
 	}
 	stream.mu.Lock()
 	stream.subscribers[sub] = struct{}{}
 	stream.mu.Unlock()
-	dashboardSubscriptionsMu.Unlock()
+	hub.mu.Unlock()
 	return sub.events, func() {
-		dashboardSubscriptionsMu.Lock()
-		defer dashboardSubscriptionsMu.Unlock()
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
 		stream.mu.Lock()
 		defer stream.mu.Unlock()
 		if _, ok := stream.subscribers[sub]; !ok {
@@ -81,19 +79,21 @@ func SubscribeDashboardChanges(runtime *core.State, account string, orders, bala
 		if !sub.closed {
 			close(sub.events)
 		}
-		if len(stream.subscribers) == 0 {
-			dashboardSubscriptions.Delete(scope)
-			dashboardStreamCount.Add(-1)
+		if len(stream.subscribers) == 0 && hub.streams[account] == stream {
+			delete(hub.streams, account)
+			hub.count.Add(-1)
 		}
 	}
 }
 
-func dashboardStreamFor(runtime *core.State, account string) *dashboardStream {
-	if dashboardStreamCount.Load() == 0 {
+// dashboardStreamFor returns the stream of an account, or nil when nobody subscribed (a nil stream ignores events).
+func (s *TradingState) dashboardStreamFor(account string) *dashboardStream {
+	if s == nil || s.dashboard.count.Load() == 0 {
 		return nil
 	}
-	value, _ := dashboardSubscriptions.Load(dashboardScope{runtime, account})
-	stream, _ := value.(*dashboardStream)
+	s.dashboard.mu.Lock()
+	stream := s.dashboard.streams[account]
+	s.dashboard.mu.Unlock()
 	return stream
 }
 

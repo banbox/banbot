@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -123,7 +122,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	open := func() {
 		adapter = newAdapter()
 		process = runtime.NewProcess()
-		borrow, err := process.BorrowAccount(key, biz.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
+		borrow, err := process.BorrowAccount(key, execution.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
 		if err != nil {
 			process.Close()
 			t.Fatal(err)
@@ -151,7 +150,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 			}
 			process.Close()
 			process = runtime.NewProcess()
-			borrow, err := process.BorrowAccount(key, biz.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: fresh, AuthoritativeSnapshot: true})
+			borrow, err := process.BorrowAccount(key, execution.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: fresh, AuthoritativeSnapshot: true})
 			if err != nil {
 				t.Errorf("LIVE CLEANUP ledger reopen failed: %v", err)
 				return

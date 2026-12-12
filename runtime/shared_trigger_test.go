@@ -18,7 +18,7 @@ import (
 type sharedTriggerFixture struct {
 	process    *Process
 	key        execution.AccountKey
-	opts       *biz.SharedExecutionOptions
+	opts       *execution.SharedExecutionOptions
 	bridge     *biz.SharedOrderBridgeConfig
 	rt         *Runtime
 	manager    biz.IOrderMgr
@@ -46,7 +46,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := &biz.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	if wrap != nil {
 		opts.Adapter = wrap(f.adapter)
 	}

@@ -131,7 +131,7 @@ func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandServ
 	}
 	if deps.Config != nil {
 		path := remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
-		service.audit = getRemoteAuditWriter(deps.Core, path)
+		service.audit = getRemoteAuditWriter(deps.Trading, deps.Core, path)
 	}
 	return service
 }

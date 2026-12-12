@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
 )
 
 // SetBondInfo sets the source of bond terms. The default reads the bond_info series of the default series
@@ -118,6 +117,3 @@ func (l *AccountLedger) underlyingPrice(li *ledgerInst) float64 {
 	}
 	return l.markOf(li.under)
 }
-
-// compile-time check that the catalog asset constant is the one the orm uses.
-var _ = banexg.AssetBond

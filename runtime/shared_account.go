@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution"
 )
 
@@ -34,7 +33,7 @@ func (p *Process) BorrowAccount(key execution.AccountKey, opts execution.SharedE
 	return borrow, err
 }
 
-func (p *Process) acquireSharedAccount(key execution.AccountKey, opts biz.SharedExecutionOptions) (*biz.SharedAccountBorrow, error) {
+func (p *Process) acquireSharedAccount(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
 	p.sharedAccountMu.Lock()
 	defer p.sharedAccountMu.Unlock()
 	if p.legacySenders[execution.SenderIdentity(key)] != nil {
@@ -55,13 +54,13 @@ func (p *Process) acquireSharedAccount(key execution.AccountKey, opts biz.Shared
 	if err != nil {
 		return nil, err
 	}
-	service, err := biz.NewSharedAccount(keeper, opts)
+	service, err := execution.NewSharedAccount(keeper, opts)
 	if err != nil {
 		keeper.Release()
 		return nil, err
 	}
 	if p.sharedAccounts == nil {
-		p.sharedAccounts = make(map[execution.AccountKey]*biz.SharedAccount)
+		p.sharedAccounts = make(map[execution.AccountKey]*execution.SharedAccount)
 	}
 	p.sharedAccounts[key] = service
 	return service.Borrow(), nil
@@ -97,4 +96,4 @@ func (p *Process) CloseError() error {
 
 // SharedExecution returns this runtime's borrowed facade. Service identity is
 // shared by AccountKey; releasing one Runtime does not close that service.
-func (r *Runtime) SharedExecution() *biz.SharedAccountBorrow { return r.sharedExecution }
+func (r *Runtime) SharedExecution() *execution.SharedAccountBorrow { return r.sharedExecution }
