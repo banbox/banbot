@@ -216,7 +216,6 @@ func TestLiveApprovalDispatchFailsClosed(t *testing.T) {
 	}
 }
 
-
 func TestLiveApprovalCloseLifecycle(t *testing.T) {
 	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
 	manager := &liveMCPOrderManager{}

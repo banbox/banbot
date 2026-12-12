@@ -303,6 +303,63 @@ export interface LiveScriptApiGetInput {
 
 export type LiveScriptApiGetOutput = { data: unknown; };
 
+export interface LiveListScriptPreauthRulesInput {
+	script?: string;
+	include_inactive?: boolean;
+}
+
+export type LiveListScriptPreauthRulesOutput = { can_create: boolean; enabled: boolean; items: null | Array<{ account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }>; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; latched: boolean; max_valid_hours: number; paused: string; real_account: boolean; };
+
+export interface LiveCreateScriptPreauthInput {
+	script?: string;
+	hash?: string;
+	carrier?: string;
+	symbols?: null | Array<string>;
+	max_cost?: number;
+	daily_max_notional?: number;
+	daily_max_count?: number;
+	reduce_only?: boolean;
+	valid_from_ms?: number;
+	valid_until_ms?: number;
+	valid_hours?: number;
+	password: string;
+}
+
+export type LiveCreateScriptPreauthOutput = { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; };
+
+export interface LiveRevokePreauthRuleInput {
+	id: string;
+}
+
+export type LiveRevokePreauthRuleOutput = { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; };
+
+export interface LiveResumeScriptTradingInput {
+	password: string;
+}
+
+export type LiveResumeScriptTradingOutput = { kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; latched: boolean; paused: string; };
+
+export interface LiveListScriptApprovalsInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type LiveListScriptApprovalsOutput = { can_approve: boolean; items: null | Array<{ account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; }>; next_cursor?: string; pending_count: number; ttl_seconds: number; };
+
+export interface LiveApproveScriptApprovalInput {
+	id: string;
+	password?: string;
+}
+
+export type LiveApproveScriptApprovalOutput = { account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; };
+
+export interface LiveRejectScriptApprovalInput {
+	id: string;
+	password?: string;
+}
+
+export type LiveRejectScriptApprovalOutput = { account: string; actor: string; applicant: string; created?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; created_at_ms: number; decided_at_ms?: number; decided_by?: string; expires_at_ms: number; fingerprint?: string; hash?: string; hints?: null | Array<string>; id: string; kind: string; note?: string; reason?: string; reasons?: null | Array<string>; rule?: null | { account: string; carrier?: string; created_at_ms: number; created_by: string; daily_max_count: number; daily_max_notional: number; hash: string; id: string; max_cost: number; proposed_by?: string; reduce_only: boolean; revoked_at_ms?: number; revoked_by?: string; script: string; status: string; symbols: null | Array<string>; used_count_today: number; used_notional_today: number; valid_from_ms: number; valid_until_ms: number; }; script: string; status: string; valid_hours?: number; version?: number; };
+
 export interface LiveGetAgentOrderInput {
 	id: number;
 }
@@ -383,8 +440,10 @@ export type LiveCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const liveOperations = {
 	approve_approval: { method: 'POST', path: '/api/bot/approval/approve', level: 'read' },
+	approve_script_approval: { method: 'POST', path: '/api/bot/script_approvals/approve', level: 'read' },
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/bot/connect/code', level: 'read' },
+	create_script_preauth: { method: 'POST', path: '/api/bot/script_preauth', level: 'read' },
 	exchange_connect_code: { method: 'POST', path: '/api/connect/exchange', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
 	get_approval: { method: 'GET', path: '/api/bot/approval', level: 'read' },
@@ -398,8 +457,13 @@ export const liveOperations = {
 	list_connect_tokens: { method: 'GET', path: '/api/bot/connect/tokens', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/bot/kline/data_sources', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
+	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
 	reject_approval: { method: 'POST', path: '/api/bot/approval/reject', level: 'read' },
+	reject_script_approval: { method: 'POST', path: '/api/bot/script_approvals/reject', level: 'read' },
+	resume_script_trading: { method: 'POST', path: '/api/bot/script_preauth/resume', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
+	revoke_preauth_rule: { method: 'POST', path: '/api/bot/script_preauth/revoke', level: 'read' },
 	script_api_get: { method: 'GET', path: '/api/bot/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/bot/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/bot/script/list', level: 'read' },
@@ -410,8 +474,10 @@ export const liveOperations = {
 
 export interface LiveOperationTypes {
 	approve_approval: { input: LiveApproveApprovalInput; output: LiveApproveApprovalOutput };
+	approve_script_approval: { input: LiveApproveScriptApprovalInput; output: LiveApproveScriptApprovalOutput };
 	calc_indicator: { input: LiveCalcIndicatorInput; output: LiveCalcIndicatorOutput };
 	create_connect_code: { input: LiveCreateConnectCodeInput; output: LiveCreateConnectCodeOutput };
+	create_script_preauth: { input: LiveCreateScriptPreauthInput; output: LiveCreateScriptPreauthOutput };
 	exchange_connect_code: { input: LiveExchangeConnectCodeInput; output: LiveExchangeConnectCodeOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
 	get_approval: { input: LiveGetApprovalInput; output: LiveGetApprovalOutput };
@@ -425,8 +491,13 @@ export interface LiveOperationTypes {
 	list_connect_tokens: { input: LiveListConnectTokensInput; output: LiveListConnectTokensOutput };
 	list_data_sources: { input: LiveListDataSourcesInput; output: LiveListDataSourcesOutput };
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
+	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
+	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };
 	reject_approval: { input: LiveRejectApprovalInput; output: LiveRejectApprovalOutput };
+	reject_script_approval: { input: LiveRejectScriptApprovalInput; output: LiveRejectScriptApprovalOutput };
+	resume_script_trading: { input: LiveResumeScriptTradingInput; output: LiveResumeScriptTradingOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
+	revoke_preauth_rule: { input: LiveRevokePreauthRuleInput; output: LiveRevokePreauthRuleOutput };
 	script_api_get: { input: LiveScriptApiGetInput; output: LiveScriptApiGetOutput };
 	script_api_history: { input: LiveScriptApiHistoryInput; output: LiveScriptApiHistoryOutput };
 	script_api_list: { input: LiveScriptApiListInput; output: LiveScriptApiListOutput };

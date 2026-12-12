@@ -68,7 +68,7 @@ func (h *apiHandlers) apiMounts(cfg config.LiveMCPConfig) []op.Mount {
 	return []op.Mount{
 		{Prefix: "/api", Ops: connectOps[:1]},
 		{Prefix: "/api/bot", Ops: h.botInfoOps()},
-		{Prefix: "/api/bot", Ops: append(append(h.botAccountOps(), h.scriptReadOps()...), h.agentOrderOp()), Headers: []op.Header{accountHeader}},
+		{Prefix: "/api/bot", Ops: append(append(append(h.botAccountOps(), h.scriptReadOps()...), h.scriptPreAuthOps()...), h.agentOrderOp()), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/bot", Ops: connectOps[1:], Headers: []op.Header{{Name: "X-Account", Description: accountHeader.Description}}},
 		{Prefix: "/api/bot/kline", Ops: base.KlineSeriesOps(h.deps.DataDeps()), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/kline", Ops: base.KlineOps(h.deps.DataDeps())},
