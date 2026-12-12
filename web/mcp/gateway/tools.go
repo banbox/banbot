@@ -36,7 +36,7 @@ type orderFilters struct {
 	Status   string `json:"status,omitempty" jsonschema:"all, active, or closed"`
 	Symbol   string `json:"symbol,omitempty"`
 	Strategy string `json:"strategy,omitempty"`
-	BeforeID int    `json:"before_id,omitempty" jsonschema:"Exclusive cursor from the previous page"`
+	Cursor   string `json:"cursor,omitempty" jsonschema:"Opaque cursor from the previous page's source.next_cursor"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum rows, bounded by the node's max_page_size"`
 }
 
@@ -101,7 +101,7 @@ func (g *Gateway) orders(ctx context.Context, args orderArgs, source *mcp.Source
 	if err != nil {
 		return nil, err
 	}
-	if args.BeforeID < 0 || args.Limit < 0 || args.Limit > n.pageSize {
+	if len(args.Cursor) > 256 || args.Limit < 0 || args.Limit > n.pageSize {
 		return nil, toolError("validation", "pagination", "invalid order cursor or limit exceeds node page size")
 	}
 	if args.Limit == 0 {
@@ -115,8 +115,8 @@ func (g *Gateway) orders(ctx context.Context, args orderArgs, source *mcp.Source
 	if err != nil {
 		return nil, err
 	}
-	if result.nextOrderID != nil {
-		source.NextCursor = *result.nextOrderID
+	if result.nextCursor != nil {
+		source.NextCursor = *result.nextCursor
 	}
 	return result, nil
 }

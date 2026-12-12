@@ -48,7 +48,7 @@ type grantReads struct {
 type snapshot struct {
 	result      nodeResult
 	updatedAt   time.Time
-	nextOrderID *int
+	nextCursor *string
 }
 
 type nodeResult struct {
@@ -66,7 +66,7 @@ type response struct {
 	Cached      bool            `json:"cached"`
 	Source      json.RawMessage `json:"source"`
 	Data        json.RawMessage `json:"data"`
-	nextOrderID *int
+	nextCursor *string
 }
 
 func nodeClient(concurrency int) *http.Client {
@@ -146,12 +146,12 @@ func (n *node) read(ctx context.Context, token tokenRecord, account, tool string
 	snap := snapshot{result: result, updatedAt: time.Now().UTC()}
 	if tool == listOrders {
 		var page struct {
-			NextCursor *int `json:"next_cursor"`
+			NextCursor *string `json:"next_cursor"`
 		}
-		if err := json.Unmarshal(result.Source, &page); err != nil || page.NextCursor != nil && *page.NextCursor <= 0 {
+		if err := json.Unmarshal(result.Source, &page); err != nil || page.NextCursor != nil && (*page.NextCursor == "" || len(*page.NextCursor) > 256) {
 			return response{}, unavailable()
 		}
-		snap.nextOrderID = page.NextCursor
+		snap.nextCursor = page.NextCursor
 	}
 	if n.ttl > 0 {
 		n.store(key, snap)
@@ -263,7 +263,7 @@ func (n *node) request(ctx context.Context, grant grantKey, body []byte, probe b
 func jsonObject(raw json.RawMessage) bool { return len(raw) != 0 && raw[0] == '{' }
 
 func (n *node) response(account string, snap snapshot, cached bool) response {
-	return response{n.id, account, snap.updatedAt, snap.result.DataAt, cached, snap.result.Source, snap.result.Data, snap.nextOrderID}
+	return response{n.id, account, snap.updatedAt, snap.result.DataAt, cached, snap.result.Source, snap.result.Data, snap.nextCursor}
 }
 
 // store is called with n.mu held.
