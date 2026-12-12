@@ -280,7 +280,7 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 	provider := &LiveProvider{
 		symbols:  testSymbols(),
 		deps:     liveProviderTestDeps(),
-		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
+		FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
@@ -332,7 +332,7 @@ func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
 	release := make(chan struct{})
 	provider := &LiveProvider{
 		symbols: testSymbols(),
-		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{
+		FeederSet: FeederSet{holders: map[int32]IDataFeeder{
 			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		deps: &RuntimeDeps{
@@ -405,7 +405,7 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 			provider := &LiveProvider{
 				symbols:  testSymbols(),
 				deps:     liveProviderTestDeps(),
-				Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
+				FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 				SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 					Data:    map[string]interface{}{},
 					Listens: map[string]utils.ConnCB{},
@@ -445,7 +445,7 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 	provider := &LiveProvider{
 		symbols:  testSymbols(),
 		deps:     liveProviderTestDeps(),
-		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{1: feeder}},
+		FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]utils.ConnCB{},
@@ -509,7 +509,7 @@ func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
 	provider := &LiveProvider{
 		symbols: testSymbols(),
 		deps:    liveProviderTestDeps(),
-		Provider: Provider[IDataFeeder]{holders: map[int32]IDataFeeder{
+		FeederSet: FeederSet{holders: map[int32]IDataFeeder{
 			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		OnDataSeries: func(*SeriesMsg, []*orm.DataSeries) *errs.Error {
@@ -581,7 +581,7 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 					msgType: {1: {job: true}},
 				})
-				provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: strategies.WsJobs(nil)}}
+				provider := &LiveProvider{FeederSet: FeederSet{wsSubs: strategies.WsJobs(nil)}}
 				invoke := func() {
 					if msgType == core.WsSubTrade {
 						makeOnTrade(provider)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
@@ -636,7 +636,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 	provider := &LiveProvider{
 		symbols: testSymbols(),
 		deps:    liveProviderTestDeps(),
-		Provider: Provider[IDataFeeder]{
+		FeederSet: FeederSet{
 			deps: &RuntimeDeps{Symbols: testSymbols()},
 			holders: map[int32]IDataFeeder{1: &stubDataFeeder{
 				symbol: "BTC/USDT",
@@ -689,9 +689,9 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 		items := map[int32]map[string]int{1: {"1m": 1}}
 		for i := 0; i < iterations; i++ {
 			if i%2 == 0 {
-				provider.Provider.UnSubPairs(1)
+				provider.FeederSet.UnSubPairs(1)
 			} else {
-				_, _, _, err := provider.Provider.SubWarmPairs(items, false, nil)
+				_, _, _, err := provider.FeederSet.SubWarmPairs(items, false, nil)
 				if err != nil {
 					select {
 					case errsCh <- err:
@@ -739,7 +739,7 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 		registry.Refresh()
 	}
 	setJobs(1)
-	provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registry}}
+	provider := &LiveProvider{FeederSet: FeederSet{wsSubs: registry}}
 	onTrade := makeOnTrade(provider)
 	onDepth := makeOnDepth(provider)
 
@@ -792,8 +792,8 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 	registryA := newRegistry(jobA)
 	registryB := newRegistry(jobB)
 
-	providerA := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registryA}}
-	providerB := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: registryB}}
+	providerA := &LiveProvider{FeederSet: FeederSet{wsSubs: registryA}}
+	providerB := &LiveProvider{FeederSet: FeederSet{wsSubs: registryB}}
 	makeOnTrade(providerA)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
 	makeOnTrade(providerB)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
 	if err := (&TradeFeeder{Instrument: testBTC(), wsSubs: registryA}).RunBatch(TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
@@ -829,11 +829,11 @@ func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
 		t.Fatalf("owning runtime pairs = %v, want one", got)
 	}
 
-	provider := &Provider[IDataFeeder]{deps: &RuntimeDeps{}}
+	provider := &FeederSet{deps: &RuntimeDeps{}}
 	if got := wsPairs(provider.wsRegistry(), core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
 	}
-	bound := &Provider[IDataFeeder]{wsSubs: strat.NewState().WsJobs(nil)}
+	bound := &FeederSet{wsSubs: strat.NewState().WsJobs(nil)}
 	if got := bound.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider inherited another runtime's websocket pairs: %v", got)
 	}
@@ -843,7 +843,7 @@ func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 	var created, warmed []string
 	// the sids are not in symbol order: the warmup order follows the symbols
 	catalog, pairs := testPairs("SOL/USDT", "BTC/USDT", "ETH/USDT")
-	p := &Provider[IDataFeeder]{
+	p := &FeederSet{
 		deps:    &RuntimeDeps{Symbols: catalog},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
@@ -872,7 +872,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	release := make(chan struct{})
 	secondCreated := make(chan struct{})
 	catalog, _ := testPairs("BTC/USDT", "ETH/USDT")
-	provider := &Provider[IDataFeeder]{
+	provider := &FeederSet{
 		deps:    &RuntimeDeps{Symbols: catalog},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
@@ -992,7 +992,7 @@ func TestHistProviderMakeFeedersUsesStableCategoryAndKeyOrder(t *testing.T) {
 	seriesA := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	seriesZ := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	provider := &HistProvider{
-		Provider: Provider[IHistDataFeeder]{holders: map[int32]IHistDataFeeder{2: holderZ, 1: holderA}},
+		FeederSet: FeederSet{holders: map[int32]IDataFeeder{2: holderZ, 1: holderA}},
 		trades:   map[int32]*TradeFeeder{2: tradeZ, 1: tradeA},
 		series:   map[string]*HistSeriesFeeder{"z": seriesZ, "a": seriesA},
 	}

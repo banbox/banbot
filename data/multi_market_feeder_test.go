@@ -77,7 +77,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	var created, warmed []string
-	p := &Provider[IDataFeeder]{
+	p := &FeederSet{
 		deps:    &RuntimeDeps{Symbols: symbols},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
@@ -122,7 +122,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	// one linear market: the spot instrument is outside the runtime's markets = reference data
 	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: clock,
 		Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))}
-	provider := &Provider[IHistDataFeeder]{deps: deps}
+	provider := &FeederSet{deps: deps}
 	var closed []int64
 	makeFeeder := func(kind string) *DBSeriesFeeder {
 		return &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{

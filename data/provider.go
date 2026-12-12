@@ -2,13 +2,9 @@ package data
 
 import (
 	"cmp"
-	"container/heap"
 	"context"
-	"encoding/binary"
 	"errors"
-	"fmt"
 	"maps"
-	"math"
 	"net"
 	"slices"
 	"sync"
@@ -81,288 +77,8 @@ func sortedSids[V any](state *orm.Catalog, items map[int32]V) []int32 {
 	return sids
 }
 
-type Provider[T IDataFeeder] struct {
-	holders     map[int32]T
-	holdersMu   sync.RWMutex
-	opMu        sync.Mutex
-	newFeeder   func(ins *orm.Instrument, tfs []string) (T, *errs.Error)
-	dirtyVers   chan int
-	dirtyLast   int
-	showLog     bool
-	deps        *RuntimeDeps
-	wsSubs      series.WsJobs
-	alignWarmup bool
-}
-
-func (p *Provider[T]) wsRegistry() series.WsJobs {
-	if p == nil {
-		return nil
-	}
-	return p.wsSubs
-}
-
-func (p *Provider[T]) getHolder(pair int32) (T, bool) {
-	p.holdersMu.RLock()
-	hold, ok := p.holders[pair]
-	p.holdersMu.RUnlock()
-	return hold, ok
-}
-
-func (p *Provider[T]) holderSnapshot() map[int32]T {
-	p.holdersMu.RLock()
-	holders := maps.Clone(p.holders)
-	p.holdersMu.RUnlock()
-	return holders
-}
-
-func (p *Provider[T]) setHolder(pair int32, hold T) {
-	p.holdersMu.Lock()
-	p.holders[pair] = hold
-	p.holdersMu.Unlock()
-}
-
-func (p *Provider[T]) deleteHolder(pair int32) {
-	p.holdersMu.Lock()
-	delete(p.holders, pair)
-	p.holdersMu.Unlock()
-}
-
-func (p *Provider[T]) replaceHolders(holders map[int32]T) {
-	p.holdersMu.Lock()
-	p.holders = holders
-	p.holdersMu.Unlock()
-}
-
-func (p *Provider[IDataFeeder]) UnSubPairs(pairs ...int32) []int32 {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	return p.unSubPairs(pairs...)
-}
-
-func (p *Provider[IDataFeeder]) unSubPairs(pairs ...int32) []int32 {
-	var removed []int32
-	for _, pair := range pairs {
-		if _, ok := p.getHolder(pair); ok {
-			p.deleteHolder(pair)
-			removed = append(removed, pair)
-		}
-	}
-	return removed
-}
-
-func (p *Provider[IDataFeeder]) SetDirty() {
-	p.dirtyLast += 1
-	p.dirtyVers <- p.dirtyLast
-}
-
-type WarmJob struct {
-	hold    IDataFeeder
-	timeMS  int64
-	tfWarms map[string]int
-}
-
-/*
-SubWarmPairs
-Add new trading pair subscription from data provider.
-
-items: sid[timeFrame]warmNum
-Return the trading pairs with the smallest period change (new/old pairs new period), warm-up tasks
-从数据提供者添加新的交易对订阅。
-
-	items: sid[timeFrame]warmNum
-	返回最小周期变化的交易对(新增/旧对新周期)、预热任务
-*/
-func (p *Provider[IDataFeeder]) SubWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	return p.subWarmPairs(items, delOther, pBar)
-}
-
-func (p *Provider[IDataFeeder]) subWarmPairs(items map[int32]map[string]int, delOther bool, pBar *utils.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
-	registry := p.wsRegistry()
-	if registry == nil {
-		return nil, nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit data provider websocket registry is required")
-	}
-	registry.Refresh()
-	var newHolds []IDataFeeder
-	var warmJobs []*WarmJob
-	var oldSince = make(map[int32]int64)
-	var err *errs.Error
-	var symbols *orm.Catalog
-	if p.deps != nil {
-		symbols = p.deps.Symbols
-	}
-	for _, pair := range sortedSids(symbols, items) {
-		tfWarms := items[pair]
-		hold, ok := p.getHolder(pair)
-		if !ok {
-			var ins *orm.Instrument
-			if symbols != nil {
-				ins = symbols.BySID(pair)
-			}
-			if ins == nil {
-				return nil, nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in runtime symbol state", pair)
-			}
-			hold, err = p.newFeeder(ins, sortedTimeframes(tfWarms))
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			p.setHolder(pair, hold)
-			newHolds = append(newHolds, hold)
-			warmJobs = append(warmJobs, &WarmJob{hold: hold, tfWarms: tfWarms})
-		} else {
-			oldMinTf := hold.getStates()[0].TimeFrame
-			newTfs := hold.SubTfs(sortedTimeframes(tfWarms), delOther)
-			curMinTf := hold.getStates()[0].TimeFrame
-			if oldMinTf != curMinTf {
-				newHolds = append(newHolds, hold)
-			} else {
-				since, _ := oldSince[pair]
-				oldSince[pair] = max(since, hold.getStates()[0].SubNextMS)
-			}
-			if len(newTfs) > 0 {
-				warmJobs = append(warmJobs, &WarmJob{
-					hold:    hold,
-					tfWarms: utils.CutMap(tfWarms, newTfs...),
-				})
-			}
-		}
-	}
-	var delPairs []int32
-	if delOther {
-		for _, pair := range sortedSids(symbols, p.holderSnapshot()) {
-			if _, ok := items[pair]; !ok {
-				p.deleteHolder(pair)
-				delPairs = append(delPairs, pair)
-			}
-		}
-	}
-	// 加载数据预热
-	sinceMap, err := p.warmJobs(warmJobs, pBar)
-	for key, since := range oldSince {
-		sinceMap[key] = since
-	}
-	return newHolds, sinceMap, delPairs, err
-}
-
-func sortedTimeframes(items map[string]int) []string {
-	timeframes := slices.Sorted(maps.Keys(items))
-	slices.SortFunc(timeframes, func(a, b string) int {
-		if order := cmp.Compare(utils2.TFToSecs(a), utils2.TFToSecs(b)); order != 0 {
-			return order
-		}
-		return cmp.Compare(a, b)
-	})
-	return timeframes
-}
-
-func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[int32]int64, *errs.Error) {
-	sinceMap := make(map[int32]int64)
-	lockMap := sync.Mutex{}
-	jobNum := 0
-	// 预热所需的必要数据
-	for _, job := range warmJobs {
-		jobNum += len(job.tfWarms)
-	}
-	var pBar *utils.PrgBar
-	if p.showLog {
-		p.deps.logger().Info(fmt.Sprintf("warmup for %d pairs, %v jobs", len(warmJobs), jobNum))
-		pBar = utils.NewPrgBar(jobNum*core.StepTotal, "warmup")
-		defer pBar.Close()
-		if pb != nil {
-			pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
-				pb.SetProgress("warmJobs", float64(done)/float64(total))
-			})
-		}
-	}
-	skipWarms := make(map[string][2]int)
-	startTime := p.deps.timeMS()
-	replay := p.collectMarketWarmupCallbacks(warmJobs, startTime)
-	// 这里不可使用并行预热，因预热过程会读写btime等全局变量，可能导致指标计算时repeat append on Series panic
-	for _, job := range warmJobs {
-		hold := job.hold
-		if job.timeMS == 0 {
-			job.timeMS = startTime
-		}
-		since, skips, err := hold.WarmTfs(job.timeMS, job.tfWarms, pBar)
-		lockMap.Lock()
-		sinceMap[hold.getSid()] = since
-		for k, v := range skips {
-			skipWarms[k] = v
-		}
-		lockMap.Unlock()
-		if err != nil {
-			replay(false)
-			return sinceMap, err
-		}
-	}
-	replay(true)
-	if len(skipWarms) > 0 {
-		p.deps.logger().Warn("warm lacks", zap.String("items", StrWarmLacks(skipWarms)))
-	}
-	return sinceMap, nil
-}
-
-// Replay separately fetched histories in close order for derived series
-// and historical mixed-market references.
-func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
-	deps := p.deps
-	align := p.alignWarmup || (deps != nil && deps.hasDerivedSubscriptions())
-	if !align && (deps == nil || !deps.isBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
-		return func(bool) {}
-	}
-	hasReference := align || slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
-		hold, ok := job.hold.(*DBSeriesFeeder)
-		return ok && hold.Feeder.Instrument != nil && hold.Feeder.Kind != "" && deps.IsReference(hold.Feeder.Instrument)
-	})
-	if !hasReference {
-		return func(bool) {}
-	}
-	type callbackEvent struct {
-		evt  *orm.DataSeries
-		call FnDataSeries
-	}
-	var events []callbackEvent
-	callbacks := make(map[*SeriesFeeder]FnDataSeries)
-	for _, job := range warmJobs {
-		var hold *SeriesFeeder
-		switch feeder := job.hold.(type) {
-		case *DBSeriesFeeder:
-			hold = &feeder.SeriesFeeder
-		case *SeriesFeeder:
-			hold = feeder
-		}
-		if hold == nil || hold.CallBack == nil {
-			continue
-		}
-		if _, exists := callbacks[hold]; exists {
-			continue
-		}
-		call := hold.CallBack
-		callbacks[hold] = call
-		hold.CallBack = func(evt *orm.DataSeries) {
-			events = append(events, callbackEvent{evt: evt, call: call})
-		}
-	}
-	return func(deliver bool) {
-		for hold, call := range callbacks {
-			hold.CallBack = call
-		}
-		deps.setTimeMS(startTime)
-		if !deliver {
-			return
-		}
-		slices.SortStableFunc(events, func(a, b callbackEvent) int {
-			return cmp.Compare(a.evt.EndMS, b.evt.EndMS)
-		})
-		for _, event := range events {
-			event.call(event.evt)
-		}
-	}
-}
-
 type HistProvider struct {
-	Provider[IHistDataFeeder]
+	FeederSet
 	deps                      *RuntimeDeps
 	catalog                   *DataSourceCatalog
 	symbols                   *orm.Catalog
@@ -388,6 +104,27 @@ type HistProvider struct {
 	trades   map[int32]*TradeFeeder
 }
 
+// histHolders is the set of holders as replay feeders. Every feeder a historical provider creates is one.
+func (p *HistProvider) histHolders() map[int32]IHistDataFeeder {
+	holders := p.holderSnapshot()
+	out := make(map[int32]IHistDataFeeder, len(holders))
+	for sid, hold := range holders {
+		if h, ok := hold.(IHistDataFeeder); ok {
+			out[sid] = h
+		}
+	}
+	return out
+}
+
+func (p *HistProvider) histHolder(sid int32) (IHistDataFeeder, bool) {
+	hold, ok := p.getHolder(sid)
+	if !ok {
+		return nil, false
+	}
+	h, ok := hold.(IHistDataFeeder)
+	return h, ok
+}
+
 func (p *HistProvider) DataSourceCatalog() *DataSourceCatalog {
 	if p == nil {
 		return nil
@@ -410,9 +147,9 @@ func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 	seriesRepo := orm.NewSeriesRepo(deps.storage())
 	var p *HistProvider
 	p = &HistProvider{
-		Provider: Provider[IHistDataFeeder]{
-			holders: make(map[int32]IHistDataFeeder),
-			newFeeder: func(exs *orm.Instrument, tfs []string) (IHistDataFeeder, *errs.Error) {
+		FeederSet: FeederSet{
+			holders: make(map[int32]IDataFeeder),
+			newFeeder: func(exs *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 				if subs := p.genericKlineSubs[exs.ID]; len(subs) > 0 {
 					exs = subs[0].Ins
 				}
@@ -573,7 +310,7 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 		return nil
 	}
 	// every feeder downloads from the data venue of its instrument's market
-	holders := p.holderSnapshot()
+	holders := p.histHolders()
 	venues, canDown, venueErr := feederDownloadVenues(p.deps, holders)
 	if venueErr != nil {
 		return venueErr
@@ -622,11 +359,11 @@ func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 	}
 	registry := p.wsRegistry()
 	maxSince := int64(0)
-	holders := make(map[int32]IHistDataFeeder)
+	holders := make(map[int32]IDataFeeder)
 	defSince := p.deps.timeMS()
 	needSeek := make(map[int32]int64)
 	for pair, since := range sinceMap {
-		hold, ok := p.getHolder(pair)
+		hold, ok := p.histHolder(pair)
 		if !ok {
 			continue
 		}
@@ -698,7 +435,7 @@ func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 			return errs.NewMsg(core.ErrBadConfig, "time range is required for historical provider")
 		}
 		endMs = min(endMs, timeRange.EndMS)
-		for _, h := range holders {
+		for _, h := range p.histHolders() {
 			h.SetEndMS(endMs)
 		}
 		for _, h := range p.trades {
@@ -713,7 +450,7 @@ func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 	}
 	// After data is ensured in DB, initialize/refresh loaders.
 	for pair, since := range needSeek {
-		hold, ok := p.getHolder(pair)
+		hold, ok := p.histHolder(pair)
 		if !ok {
 			continue
 		}
@@ -756,7 +493,8 @@ func (p *HistProvider) LoopMain() *errs.Error {
 	if p.showLog {
 		p.deps.logger().Info("run data loop for backtest..")
 	}
-	err := runHistFeedersWithDrainObserver(p.deps, p.makeFeeders, p.dirtyVers, pBar, p.onTimeDrained)
+	driver := &heapDriver{deps: p.deps, makeFeeders: p.makeFeeders, versions: p.dirtyVers, pBar: pBar, observer: p.onTimeDrained}
+	err := driver.Drive()
 	if p.pBar != nil {
 		p.pBar.SetProgress("runBT", 1)
 	}
@@ -764,7 +502,7 @@ func (p *HistProvider) LoopMain() *errs.Error {
 }
 
 func (p *HistProvider) makeFeeders() []IHistFeeder {
-	holders := p.holderSnapshot()
+	holders := p.histHolders()
 	feeders := make([]IHistFeeder, 0, len(holders)+len(p.trades)+len(p.series))
 	for _, key := range sortedSids(p.symbols, holders) {
 		feeders = append(feeders, holders[key])
@@ -782,242 +520,8 @@ func (p *HistProvider) Terminate() {
 	p.dirtyVers <- -1
 }
 
-/*
-RunHistFeedersWithRuntimeDeps replays historical feeders using one explicit
-runtime's clock and cancellation state.
-
-versions: When an integer greater than the previous value is received, makeFeeders will be called to re-acquire and continue running; when a negative number is received, exit immediately
-
-pBar: optional, used to display a progress bar
-*/
-func RunHistFeedersWithRuntimeDeps(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
-	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
-}
-
-// HistDrainObserver runs after all scheduled events at visibleMS have succeeded,
-// including the final timestamp. It is a replay boundary, not a universe barrier.
-type HistDrainObserver func(visibleMS int64) *errs.Error
-
-func (p *HistProvider) SetDrainObserver(observer HistDrainObserver) { p.onTimeDrained = observer }
-
-func RunHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar, observer HistDrainObserver) *errs.Error {
-	if deps == nil {
-		return errs.NewMsg(core.ErrBadConfig, "historical feeder replay requires explicit runtime dependencies")
-	}
-	return runHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, observer)
-}
-
-func runHistFeedersWithDrainObserver(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar, observer HistDrainObserver) *errs.Error {
-	var lastBarMs int64
-	var oldVer int
-	var holds histFeederHeap
-	var nextOrder uint64
-	var firstInit = true
-	barOrder := histBarOrderFor(deps)
-	for {
-		if deps.Core != nil {
-			select {
-			case <-deps.Core.Done():
-				return nil
-			default:
-			}
-		}
-		var ver = 0
-		select {
-		case ver = <-versions:
-			if ver < 0 {
-				return nil
-			}
-		default:
-			ver = 0
-		}
-		if ver > oldVer || firstInit {
-			holds, nextOrder = initHistFeederHeap(makeFeeders, nextOrder, barOrder)
-			oldVer = max(oldVer, ver)
-			firstInit = false
-		}
-		if holds.Len() == 0 {
-			break
-		}
-		item := heap.Pop(&holds).(*histFeederHeapItem)
-		hold := item.feeder
-		visibleMS := item.ms
-		batch := hold.GetBatch()
-		if batch == nil {
-			break
-		}
-		hold.CallNext()
-		batchTime := batch.TimeMS()
-		lastBarMs = updateHistReplayProgress(pBar, lastBarMs, batchTime, deps)
-		// 这里不要使用多个goroutine加速，反而更慢，且导致多次回测结果略微差异
-		err := hold.RunBatch(batch)
-		if err != nil {
-			return err
-		}
-		item.order = nextOrder
-		nextOrder++
-		item.refresh()
-		heap.Push(&holds, item)
-		if observer != nil && holds[0].ms > visibleMS {
-			if deps.context().Err() != nil {
-				return nil
-			}
-			if err := observer(visibleMS); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func initHistFeederHeap(makeFeeders func() []IHistFeeder, nextOrder uint64, barOrder histBarOrder) (histFeederHeap, uint64) {
-	feeders := makeFeeders()
-	holds := make(histFeederHeap, len(feeders))
-	for i, feeder := range feeders {
-		holds[i] = &histFeederHeapItem{feeder: feeder, order: nextOrder, barOrder: barOrder}
-		holds[i].refresh()
-		nextOrder++
-	}
-	heap.Init(&holds)
-	return holds, nextOrder
-}
-
-func updateHistReplayProgress(pBar *utils.PrgBar, lastBarMs, batchTime int64, deps *RuntimeDeps) int64 {
-	if batchTime <= lastBarMs {
-		return lastBarMs
-	}
-	if pBar != nil {
-		curMS := deps.timeMS()
-		if pBar.Last == 0 {
-			pBar.Last = curMS
-		} else if curMS > pBar.Last {
-			pBarAdd := (curMS - pBar.Last) / 1000
-			if pBarAdd > 0 {
-				pBar.Add(int(pBarAdd))
-				pBar.Last = curMS
-			}
-		}
-	}
-	return batchTime
-}
-
-type histFeederHeapItem struct {
-	feeder   IHistFeeder
-	order    uint64
-	barOrder histBarOrder
-	// ms and symbol cache feeder.getNextMS()/getSymbol(). Only the feeder that was just popped and
-	// advanced changes, so refresh re-reads them before the item is pushed back; Less never calls the feeder.
-	ms     int64
-	symbol string
-	prio   uint64 // memoized BarPriority for prioMS
-	prioMS int64
-	prioOK bool
-}
-
-// histBarOrder selects how feeders due at the same bar time are ordered. Backtests (issue 112) use a neutral
-// pseudo-random priority hash(bar time, symbol, seed) so that no symbol systematically wins limited capital;
-// everything else keeps the symbol-ascending order.
-type histBarOrder struct {
-	hashed bool
-	seed   uint64
-}
-
-func histBarOrderFor(deps *RuntimeDeps) histBarOrder {
-	if !deps.isBacktest() {
-		return histBarOrder{}
-	}
-	order := histBarOrder{hashed: true}
-	if cfg := deps.configView(); cfg != nil {
-		order.seed = cfg.BTBarOrderSeed
-	}
-	return order
-}
-
-// BarPriority is the neutral, reproducible priority of a symbol within one bar time: 64-bit FNV-1a over
-// (seed, barMS, symbol). Lower value is processed first.
-func BarPriority(barMS int64, symbol string, seed uint64) uint64 {
-	const offset, prime = 14695981039346656037, 1099511628211
-	h := uint64(offset)
-	var buf [16]byte
-	binary.LittleEndian.PutUint64(buf[:8], seed)
-	binary.LittleEndian.PutUint64(buf[8:], uint64(barMS))
-	for _, c := range buf {
-		h ^= uint64(c)
-		h *= prime
-	}
-	for i := 0; i < len(symbol); i++ {
-		h ^= uint64(symbol[i])
-		h *= prime
-	}
-	// final avalanche (FNV low bits of similar inputs are correlated)
-	h ^= h >> 33
-	h *= 0xff51afd7ed558ccd
-	h ^= h >> 33
-	return h
-}
-
-type histFeederHeap []*histFeederHeapItem
-
-func (h histFeederHeap) Len() int {
-	return len(h)
-}
-
-func (h histFeederHeap) Less(i, j int) bool {
-	a, b := h[i], h[j]
-	aMS, bMS := a.ms, b.ms
-	if aMS != bMS {
-		return aMS < bMS
-	}
-	if aMS != math.MaxInt64 {
-		aSymbol, bSymbol := a.symbol, b.symbol
-		if aSymbol != bSymbol {
-			if a.barOrder.hashed {
-				ha, hb := a.priority(aMS, aSymbol), b.priority(bMS, bSymbol)
-				if ha != hb {
-					return ha < hb
-				}
-			}
-			return aSymbol < bSymbol
-		}
-	}
-	return a.order < b.order
-}
-
-// refresh re-reads the feeder's next bar time and symbol into the cached comparison keys.
-func (it *histFeederHeapItem) refresh() {
-	it.ms = it.feeder.getNextMS()
-	it.symbol = it.feeder.getSymbol()
-}
-
-// priority returns BarPriority(ms, symbol, seed), memoized per bar time: feeders
-// due at the same time are compared many times while the heap is rebalanced.
-func (it *histFeederHeapItem) priority(ms int64, symbol string) uint64 {
-	if !it.prioOK || it.prioMS != ms {
-		it.prio = BarPriority(ms, symbol, it.barOrder.seed)
-		it.prioMS, it.prioOK = ms, true
-	}
-	return it.prio
-}
-
-func (h histFeederHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-}
-
-func (h *histFeederHeap) Push(value any) {
-	*h = append(*h, value.(*histFeederHeapItem))
-}
-
-func (h *histFeederHeap) Pop() any {
-	old := *h
-	last := len(old) - 1
-	item := old[last]
-	old[last] = nil
-	*h = old[:last]
-	return item
-}
-
 type LiveProvider struct {
-	Provider[IDataFeeder]
+	FeederSet
 	deps    *RuntimeDeps
 	catalog *DataSourceCatalog
 	symbols *orm.Catalog
@@ -1064,7 +568,7 @@ func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 		return nil, err
 	}
 	provider := &LiveProvider{
-		Provider: Provider[IDataFeeder]{
+		FeederSet: FeederSet{
 			holders: make(map[int32]IDataFeeder),
 			newFeeder: func(exs *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 				// the instrument belongs to one of the runtime's markets: its feeder reads that market's venue
@@ -1244,18 +748,9 @@ func (p *LiveProvider) UnSubPairs(pairs ...int32) *errs.Error {
 	return p.UnWatchJobs("", "", "ohlcv", p.unwatchPairs(pairs))
 }
 
+// LoopMain runs the live driver until the socket ends.
 func (p *LiveProvider) LoopMain() *errs.Error {
-	p.loopOnce.Do(func() {
-		p.loopDone = make(chan struct{})
-		go func() {
-			defer close(p.loopDone)
-			p.loopErr = p.liveLoopError(p.RunForever())
-			_ = p.Close()
-			p.Join()
-		}()
-	})
-	<-p.loopDone
-	return p.loopErr
+	return (&socketDriver{p: p}).Drive()
 }
 
 func (p *LiveProvider) liveLoopError(err *errs.Error) *errs.Error {

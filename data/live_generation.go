@@ -131,7 +131,7 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 		if err != nil {
 			return err
 		}
-		p.deps, p.Provider.deps, p.symbols = isolated, isolated, isolated.Symbols
+		p.deps, p.FeederSet.deps, p.symbols = isolated, isolated, isolated.Symbols
 		p.wsSubs = isolated.wsJobs(isolated.Symbols)
 		if p.SeriesWatcher != nil {
 			p.SeriesWatcher.deps, p.SeriesWatcher.symbols = isolated, isolated.Symbols

@@ -232,7 +232,7 @@ func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kline *subscriptionKlineStub
-	p.newFeeder = func(ins *orm.Instrument, tfs []string) (IHistDataFeeder, *errs.Error) {
+	p.newFeeder = func(ins *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error) {
 		kline = &subscriptionKlineStub{DBSeriesFeeder: &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{Instrument: ins}}, TfSeriesLoader: &TfSeriesLoader{}}}
 		configureKlineSubscriptions(kline.DBSeriesFeeder, p.genericKlineSubs[ins.ID], p.genericPageRows)
 		kline.SubTfs(tfs, false)
