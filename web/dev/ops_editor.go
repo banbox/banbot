@@ -157,9 +157,9 @@ func (s *DevServer) editorOps() []op.Op {
 					if !utils.Exists(real) {
 						continue
 					}
-					content, err := utils.ReadTextFile(real)
-					if err != nil {
-						return editorTextsOut{}, err
+					content, readErr := utils.ReadTextFile(real)
+					if readErr != nil {
+						return editorTextsOut{}, readErr
 					}
 					files[path] = content
 				}

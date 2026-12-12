@@ -117,13 +117,6 @@ func (s *DevServer) factorAuthOps() []op.Op {
 				return out, workbenchFailure(err)
 			},
 		}.Bind(s),
-		op.Operation[*DevServer, struct{}, factorEnabledOut]{
-			Meta: op.Meta{Name: "get_factor_research_state", Path: "/factor_research", Level: op.Read, Idempotent: true,
-				Summary: "Tell whether factor research jobs may be submitted on this server"},
-			Handle: func(_ context.Context, s *DevServer, _ struct{}) (factorEnabledOut, error) {
-				return factorEnabledOut{Enabled: s.factorResearch.enabled}, nil
-			},
-		}.Bind(s),
 		op.Operation[*DevServer, factorJobIn, factorResearchStatus]{
 			Meta: op.Meta{Name: "factor_research_status", Path: "/factor_research/id", Level: op.Read, Idempotent: true,
 				Summary: "Read the state of a factor research job: running, done or failed"},
@@ -153,6 +146,17 @@ func (s *DevServer) factorAuthOps() []op.Op {
 			},
 		}.Bind(s),
 	}
+}
+
+// factorStateOp tells the page whether research may be submitted; it is not an MCP tool.
+func (s *DevServer) factorStateOp() op.Op {
+	return op.Operation[*DevServer, struct{}, factorEnabledOut]{
+		Meta: op.Meta{Name: "get_factor_research_state", Path: "/factor_research", Level: op.Read, Idempotent: true,
+			Summary: "Tell whether factor research jobs may be submitted on this server"},
+		Handle: func(_ context.Context, s *DevServer, _ struct{}) (factorEnabledOut, error) {
+			return factorEnabledOut{Enabled: s.factorResearch.enabled}, nil
+		},
+	}.Bind(s)
 }
 
 // factorSubmitOp starts a research job; REST adds the same-origin check on top.
@@ -198,10 +202,15 @@ func (s *DevServer) factorOps() []op.Op {
 	return append(s.factorAuthOps(), s.factorSubmitOp(), s.factorParamsOp())
 }
 
+// factorRESTOps lists the factor operations with a route, for the OpenAPI document and generated types.
+func (s *DevServer) factorRESTOps() []op.Op {
+	return append(s.factorOps(), s.factorStateOp())
+}
+
 // regFactorResearchAPI mounts the factor workbench behind the developer session check; the research
 // submission also checks the request origin.
 func (s *DevServer) regFactorResearchAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{requireFactorWorkbenchAuth}}, s.factorAuthOps()...)
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{requireFactorWorkbenchAuth}}, append(s.factorAuthOps(), s.factorStateOp())...)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{requireFactorWorkbenchAuth, s.requireResearchEnabled, requireResearchOrigin}}, s.factorSubmitOp())
 	op.Fiber(api, op.FiberOptions{}, s.factorParamsOp())
 }

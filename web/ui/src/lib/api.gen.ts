@@ -277,6 +277,57 @@ export interface DevPreviewLiveDeployInput {
 
 export type DevPreviewLiveDeployOutput = { checks: null | Array<{ area: string; code: string; status: string; }>; diff: string; };
 
+export interface DevFactorValidateInput {
+	spec: string;
+}
+
+export type DevFactorValidateOutput = Record<string, unknown>;
+
+export interface DevFactorDraftInput {
+	config: string;
+	index?: null | number;
+	changes?: Record<string, null | string>;
+}
+
+export type DevFactorDraftOutput = null | { config?: string; policies: null | Array<{ fields: Record<string, string>; index: number; name: string; }>; };
+
+export interface DevFactorResearchStatusInput {
+	id: string;
+}
+
+export type DevFactorResearchStatusOutput = { error?: string; id: string; status: string; };
+
+export interface DevFactorResearchArtifactInput {
+	cursor?: string;
+	limit?: number;
+	id: string;
+	kind: "summary" | "evaluation" | "portfolio" | "panel";
+}
+
+export type DevFactorResearchArtifactOutput = { items: null | Array<null | Array<number>>; next_cursor?: string; };
+
+export interface DevFactorResearchSubmitInput {
+	config: string;
+	idempotency_key?: string;
+}
+
+export type DevFactorResearchSubmitOutput = { error?: string; id: string; status: string; };
+
+export interface DevFactorParamsDraftInput {
+	configs: Record<string, string>;
+	paths?: null | Array<string>;
+	definition?: string;
+	index?: null | number;
+	changes?: Record<string, null | Array<number>>;
+}
+
+export type DevFactorParamsDraftOutput = null | { config?: string; path: string; policies: null | Array<{ definition: { data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; minimum?: null | number; name: string; path: string; type: string; }>; version?: string; }; index: number; name: string; values: Record<string, unknown>; }>; };
+
+export interface DevGetFactorResearchStateInput {
+}
+
+export type DevGetFactorResearchStateOutput = { enabled: boolean; };
+
 export interface DevKlineHistInput {
 	sid?: number;
 	market?: string;
@@ -331,6 +382,12 @@ export const devOperations = {
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
 	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
 	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
+	factor_draft: { method: 'POST', path: '/api/dev/factor_draft', level: 'read' },
+	factor_params_draft: { method: 'POST', path: '/api/dev/factor_params_draft', level: 'read' },
+	factor_research_artifact: { method: 'GET', path: '/api/dev/factor_research/artifact', level: 'read' },
+	factor_research_status: { method: 'GET', path: '/api/dev/factor_research/id', level: 'read' },
+	factor_research_submit: { method: 'POST', path: '/api/dev/factor_research', level: 'operate' },
+	factor_validate: { method: 'POST', path: '/api/dev/factor_validate', level: 'read' },
 	get_data_audit_report: { method: 'GET', path: '/api/dev/data_audit_report', level: 'read' },
 	get_data_coverage: { method: 'GET', path: '/api/dev/series_ranges', level: 'read' },
 	get_data_derived_diagnostics: { method: 'GET', path: '/api/dev/data_derived_diagnostics', level: 'read' },
@@ -340,6 +397,7 @@ export const devOperations = {
 	get_deploy_run: { method: 'GET', path: '/api/dev/deploy/run', level: 'read' },
 	get_editor_text: { method: 'GET', path: '/api/dev/text', level: 'read' },
 	get_editor_texts: { method: 'GET', path: '/api/dev/texts', level: 'read' },
+	get_factor_research_state: { method: 'GET', path: '/api/dev/factor_research', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
 	get_series: { method: 'GET', path: '/api/kline/series', level: 'read' },
 	get_strategy_catalog: { method: 'GET', path: '/api/dev/strategy_catalog', level: 'read' },
@@ -376,6 +434,12 @@ export interface DevOperationTypes {
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
 	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
 	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
+	factor_draft: { input: DevFactorDraftInput; output: DevFactorDraftOutput };
+	factor_params_draft: { input: DevFactorParamsDraftInput; output: DevFactorParamsDraftOutput };
+	factor_research_artifact: { input: DevFactorResearchArtifactInput; output: DevFactorResearchArtifactOutput };
+	factor_research_status: { input: DevFactorResearchStatusInput; output: DevFactorResearchStatusOutput };
+	factor_research_submit: { input: DevFactorResearchSubmitInput; output: DevFactorResearchSubmitOutput };
+	factor_validate: { input: DevFactorValidateInput; output: DevFactorValidateOutput };
 	get_data_audit_report: { input: DevGetDataAuditReportInput; output: DevGetDataAuditReportOutput };
 	get_data_coverage: { input: DevGetDataCoverageInput; output: DevGetDataCoverageOutput };
 	get_data_derived_diagnostics: { input: DevGetDataDerivedDiagnosticsInput; output: DevGetDataDerivedDiagnosticsOutput };
@@ -385,6 +449,7 @@ export interface DevOperationTypes {
 	get_deploy_run: { input: DevGetDeployRunInput; output: DevGetDeployRunOutput };
 	get_editor_text: { input: DevGetEditorTextInput; output: DevGetEditorTextOutput };
 	get_editor_texts: { input: DevGetEditorTextsInput; output: DevGetEditorTextsOutput };
+	get_factor_research_state: { input: DevGetFactorResearchStateInput; output: DevGetFactorResearchStateOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
 	get_series: { input: DevGetSeriesInput; output: DevGetSeriesOutput };
 	get_strategy_catalog: { input: DevGetStrategyCatalogInput; output: DevGetStrategyCatalogOutput };
