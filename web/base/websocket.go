@@ -19,6 +19,62 @@ type WsClient struct {
 	writeMu   sync.Mutex
 	closeOnce sync.Once
 	closed    atomic.Bool
+
+	queue      chan []byte        // frames waiting for the writer goroutine
+	stop       chan struct{}      // closed by Close; stops the writer
+	sink       func([]byte) error // network write; c.write unless replaced in tests
+	overflowAt atomic.Int64       // unix nano when the queue started overflowing; 0 when healthy
+}
+
+func newWsClient(h *WsHub, conn *websocket.Conn) *WsClient {
+	c := &WsClient{Conn: conn, Subs: make(map[string]bool), hub: h,
+		queue: make(chan []byte, wsClientQueue), stop: make(chan struct{})}
+	if conn != nil {
+		c.remote = conn.RemoteAddr().String()
+	}
+	c.sink = c.write
+	return c
+}
+
+// offer queues one frame without blocking. A full queue drops that client's
+// oldest frame. It returns false once the queue has overflowed for longer than
+// wsSlowDisconnect, when the caller must disconnect the client.
+func (c *WsClient) offer(raw []byte, now time.Time) bool {
+	select {
+	case c.queue <- raw:
+		c.overflowAt.Store(0)
+		return true
+	default:
+	}
+	select {
+	case <-c.queue:
+	default:
+	}
+	select {
+	case c.queue <- raw:
+	default:
+	}
+	first := c.overflowAt.Load()
+	if first == 0 {
+		c.overflowAt.CompareAndSwap(0, now.UnixNano())
+		return true
+	}
+	return now.UnixNano()-first < int64(wsSlowDisconnect)
+}
+
+// writeLoop is the only sender of queued frames of this client.
+func (c *WsClient) writeLoop() {
+	for {
+		select {
+		case <-c.stop:
+			return
+		case raw := <-c.queue:
+			if err := c.sink(raw); err != nil {
+				c.Close(true)
+				return
+			}
+		}
+	}
 }
 
 func (c *WsClient) HandleForever() {
@@ -118,6 +174,9 @@ func (c *WsClient) UnSubscribe(msg map[string]interface{}) {
 func (c *WsClient) Close(_ bool) {
 	c.closeOnce.Do(func() {
 		c.closed.Store(true)
+		if c.stop != nil {
+			close(c.stop)
+		}
 		c.hub.remove(c)
 		// fasthttp/websocket permits Close concurrently with all methods.
 		// Do not take writeMu: Close must interrupt a stalled network write.

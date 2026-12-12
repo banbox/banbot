@@ -1340,7 +1340,7 @@ func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
 
 func (h *apiHandlers) getLog(c *fiber.Ctx) error {
 	type LogArgs struct {
-		End   int64 `query:"end"`   // 结束位置坐标，0表示末尾
+		End   int64 `query:"end"`                                // 结束位置坐标，0表示末尾
 		Limit int64 `query:"limit" validate:"gte=0,lte=1048576"` // 读取字节数大小，最大1MiB
 	}
 	var args = new(LogArgs)
