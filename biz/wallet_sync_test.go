@@ -35,7 +35,7 @@ func newSyncTestWallet(exchange banexg.BanExchange) *BanWallets {
 		Items:          make(map[string]*ItemWallet),
 		Account:        "acc",
 		runtimeMarkets: marketsTyped(exchange, banexg.MarketLinear, "acc"),
-		runtimeCore:    &core.State{EnvReal: true},
+		runtimeCore:    core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)),
 	}
 }
 

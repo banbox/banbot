@@ -11,7 +11,7 @@ import (
 // account (SettleHost.SetCorpSource) asks it for the corporate actions whose ex time passed while the process was
 // stopped. ledgerSymbols maps the ledger instrument id to the venue symbol the catalog resolves. nil when the
 // runtime has no corp_action store.
-func (d RuntimeDeps) corpCatchupSource(ctx context.Context, ledgerSymbols map[string]string) execution.CorpEventSource {
+func (d *RuntimeDeps) corpCatchupSource(ctx context.Context, ledgerSymbols map[string]string) execution.CorpEventSource {
 	if d.CorpActions == nil && d.Storage == nil {
 		return nil
 	}
@@ -19,7 +19,7 @@ func (d RuntimeDeps) corpCatchupSource(ctx context.Context, ledgerSymbols map[st
 }
 
 type corpCatchup struct {
-	deps    RuntimeDeps
+	deps    *RuntimeDeps
 	ctx     context.Context
 	symbols map[string]string
 }

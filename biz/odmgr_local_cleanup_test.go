@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"strings"
 	"testing"
@@ -34,12 +35,17 @@ func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *SimBroker {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode, state.EnvReal = backtest, envReal
+	state.SetMode(core.ModeBy(backtest, envReal))
+	if envReal {
+		state.SetEnv(core.EnvProd)
+	}
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15,
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
+		DefaultAccount: "cleanup-test"})
 	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
-	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.bindRuntimeDeps(trader.RuntimeDependencies())
 	if !envReal {
 		mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
 	}
@@ -189,7 +195,7 @@ func TestNonBacktestCleanupStillRejectsStalePrice(t *testing.T) {
 	mgr.clock.SetTimeMS(1_700_000_000_000)
 	mgr.prices.SetBarPriceAt(mgr.clock.TimeMS(), insForTest(t, mgr.symbols, symbol, 0), 12)
 	mgr.clock.SetTimeMS(mgr.clock.TimeMS() + com.Day10MSecs + 1)
-	mgr.runtimeCore.BackTestMode = false
+	mgr.runtimeCore.SetMode(core.ModeLive)
 	od := cleanupPendingExit(1, symbol)
 
 	affected, err := mgr.fillPendingOrders([]*ormo.InOutOrder{od}, nil)
@@ -248,9 +254,9 @@ func TestRuntimeCleanupFiltersOnlyOwnedHistory(t *testing.T) {
 	secondUnfilled := cleanupPendingExit(1003, "USDT")
 	secondUnfilled.Enter.Filled = 0
 	second.AddHistoricalOrder(secondUnfilled)
-	manager.bindRuntimeDeps(RuntimeDeps{
-		Core:           &core.State{BackTestMode: true},
-		Config:         config.NewSnapshot(&config.Config{}),
+	manager.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(&config.Config{})},
+
 		Orders:         first,
 		Trading:        NewTradingState(),
 		DefaultAccount: manager.Account,

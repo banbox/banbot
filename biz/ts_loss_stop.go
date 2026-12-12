@@ -16,8 +16,8 @@ import (
 // loss circuit breaker owned by execution. active is false for backtests, which
 // never applied fatal_stop. An empty fatal_stop yields an empty policy, which
 // disables the breaker.
-func timeSeriesLossStop(deps RuntimeDeps) (policy execution.LossStopPolicy, active bool, err error) {
-	if deps.Core == nil || deps.Core.BackTestMode || deps.Config == nil || deps.Config.View() == nil {
+func timeSeriesLossStop(deps *RuntimeDeps) (policy execution.LossStopPolicy, active bool, err error) {
+	if deps.Core == nil || deps.Core.IsBacktest() || deps.Config == nil || deps.Config.View() == nil {
 		return policy, false, nil
 	}
 	cfg := deps.Config.View()
@@ -45,7 +45,7 @@ func timeSeriesLossStop(deps RuntimeDeps) (policy execution.LossStopPolicy, acti
 // applyLossStopPause mirrors the owner's durable pause into this runtime's
 // entry switch, so admission rejects new entries without sending a command the
 // owner would have to refuse. It never shortens an existing switch.
-func applyLossStopPause(deps RuntimeDeps, status execution.LossStopStatus) error {
+func applyLossStopPause(deps *RuntimeDeps, status execution.LossStopStatus) error {
 	if status.PausedUntilMS == 0 {
 		return nil
 	}

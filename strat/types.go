@@ -155,12 +155,8 @@ type StratJob struct {
 	IsWarmUp      bool              // whether in a preheating state 当前是否处于预热状态
 	More          interface{}       // Additional information for policy customization 策略自定义的额外信息
 
-	symbols         *orm.Catalog
-	strategyState   *State
-	runtimeCore     *core.State
-	runtimePrices   *com.PriceState
-	runtimeClock    *btime.ClockState
-	runtimeExchange banexg.BanExchange
+	// rt is the runtime context the job is bound to: one pointer shared by the jobs bound in one pass (see jobRuntime).
+	rt *jobRuntime
 	// flags is the per-job fast-path word computed once at bind time (see jobFlags); read on every event.
 	flags atomic.Uint32
 	// inspect records the side effects of a startup inspection job. It is set at construction by
@@ -185,14 +181,69 @@ const (
 	jobFlagEvents
 )
 
+// jobRuntime is the runtime context of the jobs bound in one pass: the strategy state and the handles callbacks
+// read on every event. It is immutable once published; a rebind publishes a new value.
+type jobRuntime struct {
+	state    *State
+	core     *core.State
+	clock    *btime.ClockState
+	prices   *com.PriceState
+	symbols  *orm.Catalog
+	exchange banexg.BanExchange
+}
+
+func (s *StratJob) jobState() *State {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.state
+}
+
+func (s *StratJob) rtCore() *core.State {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.core
+}
+
+func (s *StratJob) rtClock() *btime.ClockState {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.clock
+}
+
+func (s *StratJob) rtPrices() *com.PriceState {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.prices
+}
+
+func (s *StratJob) rtSymbols() *orm.Catalog {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	return s.rt.symbols
+}
+
 // BindRuntimeMarket attaches the runtime's price state and market clock to a
 // job. Strategy callbacks keep using direct receiver fields.
 func (s *StratJob) BindRuntimeMarket(prices *com.PriceState, clock *btime.ClockState) {
 	if s == nil {
 		return
 	}
-	s.runtimePrices = prices
-	s.runtimeClock = clock
+	if s.rt != nil && s.rt.prices == prices && s.rt.clock == clock {
+		// the trader rebinds on every bar: an unchanged context allocates nothing
+		return
+	}
+	next := jobRuntime{}
+	if s.rt != nil {
+		next = *s.rt
+	}
+	next.prices = prices
+	next.clock = clock
+	s.rt = &next
 }
 
 // BindRuntimeState attaches the explicit state used by strategy callbacks.
@@ -200,13 +251,17 @@ func (s *StratJob) BindRuntimeState(state *State, coreState *core.State, clock *
 	if s == nil {
 		return
 	}
-	s.strategyState = state
+	next := jobRuntime{}
+	if s.rt != nil {
+		next = *s.rt
+	}
+	next.state, next.core, next.clock = state, coreState, clock
 	if state != nil {
-		if s.symbols == nil {
-			s.symbols = state.Symbols
+		if next.symbols == nil {
+			next.symbols = state.Symbols
 		}
-		if s.runtimeExchange == nil {
-			s.runtimeExchange = state.exchangeOf(s.Ins)
+		if next.exchange == nil {
+			next.exchange = state.exchangeOf(s.Ins)
 		}
 		if s.Strat != nil && s.Strat.Name != "" {
 			if s.Strat.Policy != nil && s.Strat.Policy.RefineTF != nil {
@@ -216,16 +271,15 @@ func (s *StratJob) BindRuntimeState(state *State, coreState *core.State, clock *
 			}
 		}
 	}
-	s.runtimeCore = coreState
-	s.runtimeClock = clock
+	s.rt = &next
 }
 
 // OpenOrdersSnapshot returns this job account's runtime-owned order view.
 func (s *StratJob) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
-	if s == nil || s.strategyState == nil {
+	if s == nil || s.jobState() == nil {
 		return nil, false
 	}
-	return s.strategyState.OpenOrdersSnapshot(s.Account)
+	return s.jobState().OpenOrdersSnapshot(s.Account)
 }
 
 // NewInspectionJob creates the inert job state passed to startup-time

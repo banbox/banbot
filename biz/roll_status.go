@@ -15,7 +15,7 @@ type RollFailure struct {
 
 // RollFailures lists the failed roll legs of an account's order manager, oldest order first. A manager without a
 // roll state machine (or without records) gives nil.
-func RollFailures(deps RuntimeDeps, account string) []RollFailure {
+func RollFailures(deps *RuntimeDeps, account string) []RollFailure {
 	if deps.Trading == nil {
 		return nil
 	}

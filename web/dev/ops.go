@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 
 	"github.com/banbox/banbot/data"
@@ -35,5 +36,7 @@ func (s *DevServer) openAPIDoc() []byte {
 // OpMounts lists the operation routes the dev server can serve, with a runtime that holds no data yet.
 // The OpenAPI document and the generated TypeScript types describe exactly these routes.
 func OpMounts() []op.Mount {
-	return (&DevServer{Data: &data.RuntimeDeps{}}).apiMounts()
+	return (&DevServer{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}}).apiMounts()
 }

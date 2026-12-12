@@ -48,7 +48,7 @@ func (e *barEnv) Calendar() *calendar.Calendar { return e.exs.Calendar() }
 
 func (e *barEnv) Resample(tf string, rows []*orm.DataSeries, toMS int64, preFire float64, prev []*orm.DataSeries,
 	fromMS int64, warm bool) ([]*orm.DataSeries, bool, *errs.Error) {
-	return buildAggSeriesWithRuntimeDeps(e.deps, e.exs, tf, rows, toMS, preFire, prev, fromMS, false, warm)
+	return buildAggSeries(e.deps, e.exs, tf, rows, toMS, preFire, prev, fromMS, false, warm)
 }
 
 // ReadGap reads the stored bars of fetchTF in [openMS, endMS) of the symbol as the runtime catalog knows it, and
@@ -62,13 +62,13 @@ func (e *barEnv) ReadGap(fetchTF, tf string, tfMS, openMS, endMS int64) ([]*orm.
 	if e.readGap != nil {
 		preRows, err = e.readGap(fetchTF, openMS, endMS)
 	} else {
-		_, preRows, err = autoFetchOhlcvWithRuntimeDeps(e.deps, exs, fetchTF, openMS, endMS)
+		_, preRows, err = autoFetchOhlcv(e.deps, exs, fetchTF, openMS, endMS)
 	}
 	if err != nil || len(preRows) == 0 {
 		return nil, err
 	}
 	fromMS := int64(utils2.TFToSecs(fetchTF) * 1000)
-	oldBars, _, err := buildAggSeriesWithRuntimeDeps(e.deps, exs, tf, preRows, tfMS, 0, nil, fromMS, false)
+	oldBars, _, err := buildAggSeries(e.deps, exs, tf, preRows, tfMS, 0, nil, fromMS, false)
 	return oldBars, err
 }
 

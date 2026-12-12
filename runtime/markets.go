@@ -74,7 +74,7 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 // runs and tools keep the current rules. A venue with a configured market snapshot keeps the snapshot's facts: it
 // is the run's explicit rule table.
 func (r *Runtime) loadRuleHistory(ctx context.Context, cfg *config.Config) *errs.Error {
-	if r.Core == nil || !r.Core.BackTestMode || r.Storage == nil || r.Symbols.Storage() == nil {
+	if r.Core == nil || !r.Core.IsBacktest() || r.Storage == nil || r.Symbols.Storage() == nil {
 		return nil
 	}
 	for _, market := range r.Markets.List() {

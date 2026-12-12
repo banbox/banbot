@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 	"strings"
 	"sync"
@@ -34,12 +35,12 @@ type runtimeDepsCallbackTracker struct{}
 func (runtimeDepsCallbackTracker) EnterCallback() bool { return true }
 func (runtimeDepsCallbackTracker) LeaveCallback()      {}
 
-func completeLiveShellDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
+func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	if deps.Core == nil {
 		deps.Core = &core.State{}
 	}
 	if deps.Clock == nil {
-		deps.Clock = btime.NewClockState(deps.Core.BackTestMode, nil)
+		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
 	}
 	if deps.Market == nil {
 		deps.Market = com.NewMarketState()
@@ -77,18 +78,21 @@ func completeLiveShellDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
 	}
+	if deps.Data == nil {
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+	}
 	return deps
 }
 
 // newLiveShellForTest constructs intentionally incomplete fixtures for
 // lower-level lifecycle tests. Production callers use the fail-fast exported
 // constructor.
-func newLiveShellForTest(deps biz.RuntimeDeps) *LiveShell {
+func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 	deps = completeLiveShellDepsForTest(deps)
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
-	traderState, err := biz.NewTraderWithRuntimeDeps(deps)
+	traderState, err := biz.NewTrader(deps)
 	if err != nil {
 		panic(err)
 	}
@@ -181,10 +185,12 @@ func TestLiveShellExplicitRuntimeRejectsIncompleteWebAPIDeps(t *testing.T) {
 		APIServer:    &config.APIServerConfig{Enable: true},
 	}
 	snapshot := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
-	trader := newLiveShellForTest(biz.RuntimeDeps{Core: state, Config: snapshot})
+	trader := newLiveShellForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: snapshot},
+	})
 	// The starter receives the shell's runtime dependencies and its refusal is returned unchanged.
 	var got *config.Snapshot
-	err = trader.StartWebAPI(func(_ ShellLifecycle, deps biz.RuntimeDeps) (SeriesPublisher, *errs.Error) {
+	err = trader.StartWebAPI(func(_ ShellLifecycle, deps *biz.RuntimeDeps) (SeriesPublisher, *errs.Error) {
 		got = deps.Config
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime api requires core")
 	})
@@ -199,7 +205,9 @@ func TestLiveShellWithRuntimeDepsRejectsMissingState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	if _, err := NewShellWithRuntimeDeps(biz.RuntimeDeps{Core: state}); err == nil ||
+	if _, err := NewShell(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}); err == nil ||
 		!strings.Contains(err.Error(), "clock") {
 		t.Fatalf("explicit live constructor error = %v, want missing-state error", err)
 	}
@@ -213,24 +221,28 @@ func TestLiveShellWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T) {
 	t.Cleanup(rt.Close)
 	deps := rt.BizDeps()
 	deps.Callbacks = runtimeDepsCallbackTracker{}
-	if _, runErr := NewShellWithRuntimeDeps(deps); runErr == nil ||
+	if _, runErr := NewShell(deps); runErr == nil ||
 		!strings.Contains(runErr.Error(), "callback owner") {
 		t.Fatalf("explicit live constructor error = %v, want callback owner lifecycle", runErr)
 	}
 }
 
 func TestLiveShellExplicitRuntimeRequiresMarketsInsteadOfGlobalFallback(t *testing.T) {
-	deps := completeLiveShellDepsForTest(biz.RuntimeDeps{})
+	deps := completeLiveShellDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	deps.Markets = nil
-	if _, err := NewShellWithRuntimeDeps(deps); err == nil || !strings.Contains(err.Error(), "markets") {
+	if _, err := NewShell(deps); err == nil || !strings.Contains(err.Error(), "markets") {
 		t.Fatalf("explicit live constructor error = %v, want missing markets", err)
 	}
 }
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
-	deps := completeLiveShellDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))})
+	deps := completeLiveShellDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
+	})
 	deps.Orders = nil
-	_, err := NewShellWithRuntimeDeps(deps)
+	_, err := NewShell(deps)
 	if err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("missing runtime order state error = %v", err)
 	}
@@ -240,8 +252,10 @@ func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
 	symbols := orm.NewCatalog()
 	catalog := data.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
-	trader := newLiveShellForTest(biz.RuntimeDeps{
-		Symbols: symbols, Catalog: catalog, Callbacks: callbacks,
+	trader := newLiveShellForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
+
+		Catalog: catalog, Callbacks: callbacks,
 	})
 	if trader.RuntimeDependencies() == nil || trader.RuntimeDependencies().Symbols != symbols {
 		t.Fatal("crypto trader did not retain the supplied symbol state")
@@ -260,5 +274,7 @@ func TestLiveShellRuntimeDepsValidationRejectsNilDeps(t *testing.T) {
 func TestSendRuntimeMessageWithoutBoundNotifierIsNoOp(t *testing.T) {
 	message := map[string]interface{}{"type": "exception", "status": "unbound"}
 	sendRuntimeMessage(nil, message)
-	sendRuntimeMessage(&biz.RuntimeDeps{}, message)
+	sendRuntimeMessage(&biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, message)
 }

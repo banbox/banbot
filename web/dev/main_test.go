@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -204,7 +205,9 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	})
 	t.Setenv("BanStratDir", "")
 
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, "", "")}})
+	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", "")},
+	}})
 	if err := server.makeNewStrat("scratch", "Demo", false); err != nil {
 		t.Fatal(err)
 	}

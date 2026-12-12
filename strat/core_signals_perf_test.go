@@ -10,7 +10,7 @@ import (
 func BenchmarkCoreSignalsLiveRequests(b *testing.B) {
 	state := NewState()
 	job := &StratJob{}
-	job.BindRuntimeState(state, &core.State{LiveMode: true}, nil)
+	job.BindRuntimeState(state, core.NewStateWith(core.WithMode(core.ModeLive)), nil)
 	entry := &EnterReq{Tag: "benchmark"}
 	exit := &ExitReq{Tag: "benchmark"}
 	job.Entrys = make([]*EnterReq, 0, 1)

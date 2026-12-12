@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,8 +27,8 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 	first, second := testHandlerDeps(t), testHandlerDeps(t)
 	for index, deps := range []*biz.RuntimeDeps{first, second} {
 		content := fmt.Sprintf("runtime-log-%d", index)
-		deps.Core.LogFile = filepath.Join(t.TempDir(), "owned.log")
-		if err := os.WriteFile(deps.Core.LogFile, []byte(content), 0600); err != nil {
+		deps.Core.SetLogFile(filepath.Join(t.TempDir(), "owned.log"))
+		if err := os.WriteFile(deps.Core.LogFile(), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
@@ -51,7 +53,7 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 		if err != nil || response.StatusCode != http.StatusOK || result.Data != content {
 			t.Fatalf("runtime log response = %+v, status %d, error %v", result, response.StatusCode, err)
 		}
-		deps.Core.LogFile = ""
+		deps.Core.SetLogFile("")
 		response, err = app.Test(request("/log"))
 		if err != nil {
 			t.Fatal(err)
@@ -259,12 +261,14 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	// before the temp root (registered above) is removed.
 	t.Cleanup(state.Stop)
 	accounts := map[string]*config.AccountConfig{"acc": {}}
-	return &biz.RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(true, nil),
-		Orders:   ormo.NewOrderState(),
-		Trading:  biz.NewTradingState(),
-		Config:   config.NewSnapshot(&config.Config{Accounts: accounts}),
+	deps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{Accounts: accounts})},
+
+		Orders:  ormo.NewOrderState(),
+		Trading: biz.NewTradingState(),
+
 		Accounts: accounts,
 	}
+	deps.Data = data.NewRuntimeDeps(deps.Env, nil, nil, nil, nil, nil)
+	return deps
 }

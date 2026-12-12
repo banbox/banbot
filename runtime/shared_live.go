@@ -43,10 +43,10 @@ func (r *Runtime) failFactorLive(provider *data.LiveProvider, cancel context.Can
 // The consumer must stamp actual publication/reception times and use a real
 // visible bid/ask quote for live internal matching.
 func (r *Runtime) NewFactorLiveProvider(consume data.FnDataSeries, end data.FuncEnvEnd) (*data.LiveProvider, *errs.Error) {
-	if r == nil || !(r.hubMarketData || r.sharedMarketData && r.sharedExecution != nil) || r.Markets.Len() == 0 || consume == nil || r.Core.BackTestMode {
+	if r == nil || !(r.hubMarketData || r.sharedMarketData && r.sharedExecution != nil) || r.Markets.Len() == 0 || consume == nil || r.Core.IsBacktest() {
 		return nil, errs.NewMsg(core.ErrBadConfig, "factor live provider requires explicit shared realtime market-data composition")
 	}
-	return data.NewLiveProviderWithRuntimeDeps(r.DataDeps(), consume, end)
+	return data.NewLiveProvider(r.DataDeps(), consume, end)
 }
 
 // BindFactorLive connects provider callbacks to the bounded Live engine. The

@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -34,7 +35,9 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 	cleaned := 0
 	server, err := NewDataServer(func(_ context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		gotName, gotMarket = name, market
-		return &data.RuntimeDeps{Symbols: state, Exchange: exchange}, func() { cleaned++ }, nil
+		return &data.RuntimeDeps{
+			Env:      &rtenv.Env{Symbols: state},
+			Exchange: exchange}, func() { cleaned++ }, nil
 	}, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +64,9 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 	cleaned := 0
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
-		return &data.RuntimeDeps{Symbols: orm.NewCatalog(), Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
+		return &data.RuntimeDeps{
+			Env:      &rtenv.Env{Symbols: orm.NewCatalog()},
+			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
 	}, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +102,8 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 	cleaned := false
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{
-			Symbols:  orm.NewCatalogForVenue("other"),
+			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("other")},
+
 			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
 		}, func() { cleaned = true }, nil
 	}, zap.NewNop())
@@ -125,7 +131,9 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"ETH/USDT": {Symbol: "ETH/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	cleaned := make(chan struct{}, 1)
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
-		return &data.RuntimeDeps{Symbols: state, Exchange: exchange}, func() { cleaned <- struct{}{} }, nil
+		return &data.RuntimeDeps{
+			Env:      &rtenv.Env{Symbols: state},
+			Exchange: exchange}, func() { cleaned <- struct{}{} }, nil
 	}, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +187,9 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 		ID: "stop-exchange", MarketType: banexg.MarketSpot,
 	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"SOL/USDT": {Symbol: "SOL/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
-		return &data.RuntimeDeps{Symbols: state, Exchange: exchange}, func() {}, nil
+		return &data.RuntimeDeps{
+			Env:      &rtenv.Env{Symbols: state},
+			Exchange: exchange}, func() {}, nil
 	}, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)

@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/utils"
 )
 
 func TestRuntimeRetainsDisplayLocationAndSystemLanguage(t *testing.T) {
@@ -27,9 +26,6 @@ func TestRuntimeRetainsDisplayLocationAndSystemLanguage(t *testing.T) {
 		}
 		if got := rt.Config.Clone().Location(); got != location {
 			t.Errorf("%s cloned snapshot location = %v, want %v", mode, got, location)
-		}
-		if got := rt.Core.SysLang; got != utils.GetSystemLanguage() {
-			t.Errorf("%s system language = %q", mode, got)
 		}
 	}
 	if core.SysLang != "legacy-language" {

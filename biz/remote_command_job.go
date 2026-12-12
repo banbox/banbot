@@ -51,7 +51,7 @@ type remoteJobState struct {
 }
 
 func (s *RemoteCommandService) remoteOrderManager(account string) (IOrderMgr, *errs.Error) {
-	mgr := GetOdMgrWithState(s.deps.Trading, account)
+	mgr := GetOdMgr(s.deps.Trading, account)
 	if mgr == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "robot is read-only: no order manager for account %s", account)
 	}

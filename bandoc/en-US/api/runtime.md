@@ -6,13 +6,13 @@ runtime assembles task state and resource borrowing. Context carries cancellatio
 
 Process owns account registries/shared services, construction/shutdown coordination, scheduler claims and storage-identity SID allocators/registries. One Process can create several Runtimes; an account owner controls physical send authority. This does not authorize arbitrary concurrent sharing of mutable external services.
 
-Runtime owns Core, Clock, Market, Symbols, Batch, Strategies, Orders, Trading, Catalog, Notifications and optional FactorState. Config is a read-only Snapshot; Accounts is separately mutable execution configuration coordinated by one lock (`BizDeps().AccountsMu`). Storage and Markets (the venue sessions) are dependencies, not ownership claims.
+Runtime embeds one read-only `*rtenv.Env` built at construction (Core, Clock, the read-only Config Snapshot, Symbols, Storage, Markets) and owns Market, Batch, Strategies, Orders, Trading, Catalog, Notifications and optional FactorState. Accounts is separately mutable execution configuration coordinated by one lock (`BizDeps().AccountsMu`). Storage and Markets (the venue sessions) are dependencies, not ownership claims.
 
 ## Construction and typed dependencies
 
 - NewProcess() *Process constructs the coordination owner.
 - (*Process).NewRuntime(opts Options) (*Runtime, error) creates a task and releases newly acquired resources/claims on construction failure.
-- Runtime.BizDeps() returns biz.RuntimeDeps; Runtime.DataDeps() returns *data.RuntimeDeps. Use dependencies from the same task for traders, providers and wallets. goods.RuntimeDeps is a separate explicit structure; BizDeps cannot be passed directly to a filter.
+- Runtime.BizDeps() returns *biz.RuntimeDeps; Runtime.DataDeps() returns *data.RuntimeDeps; both embed the same `*rtenv.Env` and neither is projected from the other. Use dependencies from the same task for traders, providers and wallets. goods.RuntimeDeps is a separate explicit structure; BizDeps cannot be passed directly to a filter.
 - Factor installation uses runner.CloneConfig: configuration containers are copied while Plan/ComputationGroup and callbacks remain borrowed.
 
 `Options.Markets *exg.Markets` holds the task's markets (created from root `markets` by `exg.NewMarkets`, or wrapping existing venue sessions with `exg.MarketsOf(exchanges...)`; nil = a venue-free task) and `Runtime.Markets` keeps them. Venue sessions are created by the caller, may be shared between the markets that use them and stay owned by the caller. `Runtime.SyncMarkets(ctx) ([]*orm.MarketSyncReport, *errs.Error)` syncs the instrument master of every market and resolves the instrument names in the configuration; `Runtime.MarketOf(ins) *exg.MarketCtx` returns the market an instrument belongs to. `Runtime` also provides `Context()`, `Done() <-chan struct{}` and `Scheduler() com.Scheduler` (equivalent to `Runtime.Cron`). `(*Process).BorrowAccount(key execution.AccountKey, opts execution.SharedExecutionOptions)` borrows a shared account; releasing the borrower does not close the physical account.

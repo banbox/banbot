@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -68,9 +69,9 @@ func newMarketsJobsFixture(t *testing.T) *marketsJobsFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeLive)
 	// every configured account is a job owner
-	state.EnvReal = true
+	state.SetEnv(core.EnvProd)
 	f.core = state
 	f.clock = btime.NewClockState(true, nil)
 	f.clock.SetTimeMS(1_700_000_000_000)
@@ -146,7 +147,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		&config.RunPolicyConfig{Name: onlyA, Markets: []string{"a"}},
 		&config.RunPolicyConfig{Name: everywhere},
 	)
-	state := NewStateWithRuntime(f.core, f.clock, cfg, f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(cfg, ""), Symbols: f.symbols, Markets: f.markets})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 
@@ -160,15 +161,15 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		{cfg.RunPolicy[1], []string{marketsJobsPairA, marketsJobsPairB}},
 		{&config.RunPolicyConfig{Name: onlyA, Markets: []string{"b"}}, []string{marketsJobsPairB}},
 	} {
-		got, err := getPolicyPairsWithStrategyState(state, f.core, f.symbols, nil, c.pol, cfgPairs)
+		got, err := getPolicyPairs(state, f.core, f.symbols, c.pol, cfgPairs)
 		if err != nil || !slices.Equal(symbolsOf(got), c.want) {
 			t.Fatalf("pairs of policy %s markets %v = %v (%v), want %v", c.pol.Name, c.pol.Markets, got, err, c.want)
 		}
 	}
 
 	tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
-	if _, _, err := LoadStratJobsWithState(state, f.core, f.symbols, cfgPairs, tfScores, orders); err != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", err)
+	if _, _, err := state.LoadJobs(cfgPairs, tfScores, orders); err != nil {
+		t.Fatalf("LoadStratJobs: %v", err)
 	}
 	got := marketsJobKeys(state, []string{"accA", "accB"}, cfgPairs)
 	want := []string{
@@ -202,7 +203,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 // created.
 func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 	f := newMarketsJobsFixture(t)
-	state := NewStateWithRuntime(f.core, f.clock, f.config(), f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: f.symbols, Markets: f.markets})
 	state.BindRuntimeOrders(ormo.NewOrderState())
 	state.ensureMaps()
 	for _, account := range []string{"accA", "accB"} {
@@ -215,8 +216,8 @@ func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 	}
 	limits, _ := newAccStratLimitsForState(state)
 	lockJobsWriteForState(state)
-	env := initBarEnvWithState(state, f.core, exsB, "1h")
-	ensureErr := ensureStratJobWithExchange(state, f.core, nil, stgy, "1h", exsB, env, core.OdDirtBoth, func(int32, string, int) {}, limits, f.symbols)
+	env := state.initBarEnv(exsB, "1h")
+	ensureErr := state.ensureJob(stgy, "1h", exsB, env, core.OdDirtBoth, func(int32, string, int) {}, limits)
 	unlockJobsWriteForState(state)
 	if ensureErr != nil {
 		t.Fatalf("ensure job: %v", ensureErr)
@@ -231,7 +232,7 @@ func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 
 func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 	f := newMarketsJobsFixture(t)
-	state := NewStateWithRuntime(f.core, f.clock, f.config(), f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: f.symbols, Markets: f.markets})
 	// a short name expands to the instrument of the market that has it, with the configured quote preference
 	// (a short name and the full symbol of one instrument name it once)
 	got, err := resolvePairNames(state, &config.RunPolicyConfig{}, "AAA", "BBB", marketsJobsPairB)
@@ -251,7 +252,7 @@ func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 		t.Fatalf("unknown name: %v, want invalid symbol", err)
 	}
 	// a state without markets resolves through the default venue of its catalog
-	bare := NewStateWithRuntime(f.core, f.clock, f.config(), orm.NewCatalogForVenue("alpha"), nil)
+	bare := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: orm.NewCatalogForVenue("alpha")})
 	if err := bare.Symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: marketsJobsPairA, Base: "AAA", Quote: "USDT"},
 	}); err != nil {
@@ -304,8 +305,8 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.EnvReal = true
+	coreState.SetMode(core.ModeLive)
+	coreState.SetEnv(core.EnvProd)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	cfg := &config.Config{
@@ -322,7 +323,7 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 		},
 		RunPolicy: []*config.RunPolicyConfig{{Name: name}},
 	}
-	state := NewStateWithRuntime(coreState, clock, cfg, symbols, markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols, Markets: markets})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 
@@ -337,8 +338,8 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 	}
 	slices.SortFunc(pairs, func(x, y *orm.Instrument) int { return int(x.ID) - int(y.ID) })
 	tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
-	if _, _, loadErr := LoadStratJobsWithState(state, coreState, symbols, pairs, tfScores, orders); loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", loadErr)
+	if _, _, loadErr := state.LoadJobs(pairs, tfScores, orders); loadErr != nil {
+		t.Fatalf("LoadStratJobs: %v", loadErr)
 	}
 
 	keyA, keyB := EnvKey{Sid: 1, TF: "1h"}, EnvKey{Sid: 2, TF: "1h"}

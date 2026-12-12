@@ -3,6 +3,7 @@ package base
 import (
 	"bytes"
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"net"
 	"testing"
 	"time"
@@ -41,7 +42,9 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	hub := NewWsHub(&data.RuntimeDeps{Symbols: symbols})
+	hub := NewWsHub(&data.RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
+	})
 	app := fiber.New()
 	RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

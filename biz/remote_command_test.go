@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 	"time"
 
@@ -84,9 +85,9 @@ func TestRemoteCommandServiceRateLimit(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	now := time.Unix(1, 0)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(false, nil),
+	svc := NewRemoteCommandService(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
+
 		Accounts: map[string]*config.AccountConfig{"acc": {}},
 	})
 	svc.now = func() time.Time { return now }
@@ -122,13 +123,13 @@ func TestRemoteCommandServiceTradingSwitch(t *testing.T) {
 	if stateErr != nil {
 		t.Fatal(stateErr)
 	}
-	deps := RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(false, nil),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
+
 		Accounts: map[string]*config.AccountConfig{"acc": {}},
 	}
 
-	res, err := NewRemoteCommandServiceWithRuntimeDeps(deps).Run(RemoteCommand{
+	res, err := NewRemoteCommandService(deps).Run(RemoteCommand{
 		Source:  RemoteSourceWeb,
 		Actor:   "user",
 		Account: "acc",
@@ -138,7 +139,7 @@ func TestRemoteCommandServiceTradingSwitch(t *testing.T) {
 	if until, _ := state.NoEnterUntilFor("acc"); err != nil || res.UntilMS != 1234 || until != 1234 {
 		t.Fatalf("disable res=%+v err=%v map=%v", res, err, state.NoEnterUntilSnapshot())
 	}
-	_, err = NewRemoteCommandServiceWithRuntimeDeps(deps).Run(RemoteCommand{
+	_, err = NewRemoteCommandService(deps).Run(RemoteCommand{
 		Source:  RemoteSourceWeb,
 		Actor:   "user",
 		Account: "acc",
@@ -212,9 +213,9 @@ func remoteServiceForTest(t testing.TB, accounts map[string]*config.AccountConfi
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Stop)
-	return NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(false, nil),
+	return NewRemoteCommandService(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
+
 		Accounts: accounts,
 	})
 }

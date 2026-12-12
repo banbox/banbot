@@ -37,11 +37,11 @@ const (
 // LaunchHooks replace the stage implementations; nil keeps the default. They are the test doubles of a launch:
 // no package-level variable is overwritten.
 type LaunchHooks struct {
-	// Verify is the startup account check of an embedded robot (default live.VerifyLiveAccountsWithRuntimeDeps).
-	Verify func(biz.RuntimeDeps) error
+	// Verify is the startup account check of an embedded robot (default live.VerifyLiveAccounts).
+	Verify func(*biz.RuntimeDeps) error
 	// Sync is the runtime market sync (default explicitEntrySession.syncRuntime).
 	Sync func(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
-	// StartWeb starts the dashboard API (default web.StartApiWithRuntimeDeps).
+	// StartWeb starts the dashboard API (default web.StartApi).
 	StartWeb live.WebAPIStarter
 	// Trace receives every stage when it begins.
 	Trace func(Stage)
@@ -152,7 +152,7 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 	if l.Plan.Services.Notifier {
 		h.push(attachRuntimeNotifications(rt))
 	}
-	rt.Core.LogFile = s.logArgs.Logfile
+	rt.Core.SetLogFile(s.logArgs.Logfile)
 	warnIgnoredExecutionConfig(robot.Snapshot.View())
 	l.trace(StageVerify)
 	if l.Plan.Services.VerifyAccounts {
@@ -191,11 +191,11 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 	return h, nil
 }
 
-func (l *Launcher) verify(deps biz.RuntimeDeps) error {
+func (l *Launcher) verify(deps *biz.RuntimeDeps) error {
 	if l.Hooks.Verify != nil {
 		return l.Hooks.Verify(deps)
 	}
-	return live.VerifyLiveAccountsWithRuntimeDeps(deps)
+	return live.VerifyLiveAccounts(deps)
 }
 
 func (l *Launcher) sync(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error {
@@ -210,7 +210,7 @@ func (l *Launcher) sync(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
 // built there. *errs.Error values stay in dedicated variables so a nil pointer never becomes a non-nil error.
 func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobot) error {
 	rt := h.Runtime
-	shell, shellErr := live.NewShellWithRuntimeDeps(rt.BizDeps())
+	shell, shellErr := live.NewShell(rt.BizDeps())
 	if shellErr != nil {
 		return shellErr
 	}
@@ -242,8 +242,8 @@ func (l *Launcher) webStarter() live.WebAPIStarter {
 }
 
 // startDashboardAPI is the entry-owned web server start of a live shell.
-func startDashboardAPI(lifecycle live.ShellLifecycle, deps biz.RuntimeDeps) (live.SeriesPublisher, *errs.Error) {
-	server, err := web.StartApiWithRuntimeDeps(lifecycle, deps)
+func startDashboardAPI(lifecycle live.ShellLifecycle, deps *biz.RuntimeDeps) (live.SeriesPublisher, *errs.Error) {
+	server, err := web.StartApi(lifecycle, deps)
 	if err != nil || server == nil {
 		return nil, err
 	}

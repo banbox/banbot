@@ -404,12 +404,12 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		for i, q := range enters {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
-			s.runtimeCore.Log().Warn("ignore unhandle Entry", fields...)
+			s.rtCore().Log().Warn("ignore unhandle Entry", fields...)
 		}
 		for i, q := range exits {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
-			s.runtimeCore.Log().Warn("ignore unhandle Exit", fields...)
+			s.rtCore().Log().Warn("ignore unhandle Exit", fields...)
 		}
 	} else {
 		_, _ = s.DrainOrderRequests()
@@ -433,9 +433,9 @@ func CheckCustomExits(job *StratJob) *errs.Error {
 GetJobs 返回：pair_tf: [stratID]StratJob
 */
 
-// GetHistOrdersWithState filters the in-memory history owned by an explicit
+// GetHistOrders filters the in-memory history owned by an explicit
 // runtime.
-func GetHistOrdersWithState(state *ormo.OrderState, args ormo.GetHistOrdersArgs) ([]*ormo.InOutOrder, *errs.Error) {
+func GetHistOrders(state *ormo.OrderState, args ormo.GetHistOrdersArgs) ([]*ormo.InOutOrder, *errs.Error) {
 	if state == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "order state is required")
 	}
@@ -502,19 +502,19 @@ func GetHistOrdersWithState(state *ormo.OrderState, args ormo.GetHistOrdersArgs)
 	return orders, nil
 }
 
-// CalcJobScoresWithState updates strategy and performance counters owned by
+// CalcJobScores updates strategy and performance counters owned by
 // one runtime, keeping all hot-path state in the supplied concrete receivers.
-func CalcJobScoresWithState(strategyState *State, coreState *core.State, orderState *ormo.OrderState,
+func (strategyState *State) CalcJobScores(orderState *ormo.OrderState,
 	account string, sid int32, tf, stgy string,
 ) *errs.Error {
-	if strategyState == nil || coreState == nil || orderState == nil {
+	if strategyState == nil || strategyState.Core == nil || orderState == nil {
 		return errs.NewMsg(core.ErrRunTime, "job scores require strategy, core and order state")
 	}
 	cfg := strategyState.GetStratPerf(sid, stgy)
 	if cfg == nil {
 		return nil
 	}
-	orders, err := GetHistOrdersWithState(orderState, ormo.GetHistOrdersArgs{
+	orders, err := GetHistOrders(orderState, ormo.GetHistOrdersArgs{
 		TaskID: orderState.GetTaskID(account), Strategy: stgy, TimeFrame: tf,
 		Sids: []int32{sid}, Limit: cfg.MaxOdNum,
 	})
@@ -526,7 +526,7 @@ func CalcJobScoresWithState(strategyState *State, coreState *core.State, orderSt
 		totalPft += od.ProfitRate
 	}
 	prefKey := core.KeyStratSidTf(stgy, sid, tf)
-	coreState.WithPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
+	strategyState.Core.WithPerformance(func(jobPerfs map[string]*core.JobPerf, stratPerfSta map[string]*core.PerfSta) {
 		sta := stratPerfSta[stgy]
 		if sta == nil {
 			sta = &core.PerfSta{}
@@ -656,9 +656,9 @@ func CalcJobPerfs(cfg *config.StratPerfConfig, p *core.PerfSta, perfs []*core.Jo
 	}
 }
 
-// FireOdChangeWithState dispatches an order event through one runtime's
+// FireOdChange dispatches an order event through one runtime's
 // strategy callbacks. A nil state has no subscribers.
-func FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt int) {
+func (state *State) FireOdChange(acc string, od *ormo.InOutOrder, evt int) {
 	if state == nil {
 		return
 	}
@@ -872,18 +872,8 @@ GetJobKeys 获取已订阅的所有策略任务记录
 return map[pair_tf][stratID]bool
 */
 
-// AddAccFailOpensWithState records a failed-entry reason in one runtime's
-// strategy state. A nil state is ignored.
-func AddAccFailOpensWithState(state *State, acc, tag string, num int) {
-	state.AddAccFailOpens(acc, tag, num)
-}
-
-// DumpAccFailOpensWithState returns failed-entry counters owned by a runtime.
-func DumpAccFailOpensWithState(state *State) string {
-	return dumpAccFailOpens(state)
-}
-
-func dumpAccFailOpens(state *State) string {
+// DumpAccFailOpens returns failed-entry counters owned by a runtime.
+func (state *State) DumpAccFailOpens() string {
 	if state == nil {
 		return ""
 	}
@@ -961,16 +951,13 @@ print strategy+timeframe from `core.StgPairTfs`
 从core.StgPairTfs输出策略+时间周期的币种信息到控制台
 */
 
-// PrintStratGroupsWithState logs strategy+timeframe groups of the supplied
-// strategy/core registries.
-func PrintStratGroupsWithState(strategyState *State, coreState *core.State) {
+// PrintStratGroups logs the strategy+timeframe groups of this state and its core admission.
+func (strategyState *State) PrintStratGroups() {
 	if strategyState == nil {
 		return
 	}
 	strategyState.ensureMaps()
-	if coreState == nil {
-		coreState = strategyState.Core
-	}
+	coreState := strategyState.Core
 	pairs := make([]string, 0)
 	for _, sid := range coreState.AdmissionPairs() {
 		pairs = append(pairs, strategyState.pairNameOf(sid))

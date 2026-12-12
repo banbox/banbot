@@ -8,7 +8,8 @@
 
 基础层是所有业务包的地基，包括：
 
-- **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、进程级运行模式/环境标志。市场身份（`State.Markets []MarketRef`）、品种、周期、ban/no_enter、绩效与订单簿状态只存在于 `core.State`。
+- **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、`Mode`/`EnvKind` 枚举。运行模式与环境只存在于 `core.State`，没有进程级标志；市场身份（`State.Markets()`）、品种、周期、ban/no_enter、绩效与订单簿状态也只存在于 `core.State`。
+- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Snapshot`、`Symbols *orm.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`strat.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
 - **config**：配置体系。把 YAML 分层合并为 `UnifiedConfig`，产出只读的 `RunSpec`，再投影为 `Config`（旧 TS 视图）或 `Snapshot`（运行时视图）。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、语言包、原子写回。配置只存在于 `Config`/`Snapshot` 值中，包内没有保存配置的包级变量。
 - **btime**：时间语义。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。
 - **com**：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、cron 调度器工厂（`Scheduler`）。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
@@ -27,7 +28,8 @@
 | 路径 | 作用 |
 | --- | --- |
 | `main.go` | 进程入口，调用 `entry.RunCmd()` |
-| `core/core.go` | `Sleep`（基于进程级 `Ctx`）；运行模式与环境只由 `State.SetRunMode/SetRunEnv` 设置 |
+| `core/core.go` | `Sleep`（基于进程级 `Ctx`） |
+| `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
 | `core/killswitch.go` | 进程级熔断开关：`KillSwitchTripped`、`KillSwitch`、`TripKillSwitch`、`ResetKillSwitch`、`OnKillSwitch`；只阻止新的代理式真实账户写入，不平仓 |
 | `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx/StopAll`、`ExitCalls`、`SysLang`；不含交易所、市场、品种或策略状态 |
@@ -103,16 +105,16 @@
 
 ### core
 
-- **`core.State`**（`core/runtime_state.go`）：一个 Runtime 的可变状态。字段分两类：
-  - 公开字段（可直接访问，但并发读写需走访问器）：`Logger`、`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`、`Markets`（`[]MarketRef`，按标签排序，构造时写入一次，只读）、`Pairs`、`StopAll`、`BotRunning`、`ConcurNum`、`NumTaCache`、`ParallelOnBar`、`SysLang` 等。
-  - 私有字段（必须走访问器，锁分别为 `flagsMu`、`admissionMu`(atomic 快照)、`lockOdMatch`、`tfPairHitsLock`）：`tFSecs`、`stgPairTfs`、`banPairsUntil`、`noEnterUntil`、`jobPerfs`、`stratPerfSta`、`odBooks`、`orderMatchTfs`、`ctx/cancel`、`exitCalls`。
-  - 访问器族：`PairEnabled/SetPairs/SetAdmissionPair/SetAdmissionSnapshot`（准入快照）、`IsPairBanned/SetPairBanUntil`、`NoEnterUntilFor/SetNoEnterUntil`、`StrategyTimeFrame/SetStrategyTimeFrame/ReplaceTimeFrameState`、`JobPerf/JobPerfValue/SetJobPerf/PerfSta/SetPerfSta/PerformanceSnapshot/WithPerformance`、`GetOdBook/SetOdBook`、`OrderMatchEnabled/SetOrderMatchEnabled/ReplaceOrderMatchTfs`、`AddTfPairHits/DrainTfPairHits`、`OnExit`、`Stop`（幂等，取消 ctx、置 BotRunning=false、调用 StopAll 与 exitCalls）、`Close`（等价于 Stop）、`Context/Done/Sleep`、`BeginSimOrderMatch/EndSimOrderMatch`（回测撮合计数）。
-  - 构造：`NewState(parent)` 派生私有 ctx。零值 State 需 `EnsureRuntimeMaps()`。
+- **`core.State`**（`core/runtime_state.go`）：一个 Runtime 的可变状态。
+  - 构造期固定的字段全部私有，经 `core.NewState(parent, opts...)` 的 Option 写入（`WithMode/WithEnv/WithStartAt/WithMarkets/WithLogger/WithNetDisable/WithParallelOnBar/WithNumTaCache/WithConcurNum`），读取不加锁：`Mode()`、`EnvKind()`、`IsLive()`、`IsBacktest()`、`IsReal()`（live 且环境不是 dry_run）、`StartAt()`、`Markets()`、`NetDisabled()`、`ParallelOnBar()`、`NumTaCache()`、`ConcurNum()`、`Log()`。`NewStateWith(opts...)` 用后台 ctx 建派生/测试状态。`SetMode/SetEnv/SetNetDisable/SetMarkets/SetLogger/SetLogFile/SetStopAll` 只用于装配期和测试，不得与运行中的读取并发。
+  - 其余私有字段必须走访问器，锁分别为 `flagsMu`、`admissionMu`(atomic 快照)、`lockOdMatch`、`tfPairHitsLock`：`tFSecs`、`stgPairTfs`、`banPairsUntil`、`noEnterUntil`、`jobPerfs`、`stratPerfSta`、`odBooks`、`orderMatchTfs`、`ctx/cancel`、`exitCalls`、`pairs`、`botRunning`、`checkWallets`。
+  - 访问器族：`PairEnabled/SetPairs/SetAdmissionPair/SetAdmissionSnapshot/AdmissionPairs`（准入快照）、`IsPairBanned/SetPairBanUntil`、`NoEnterUntilFor/SetNoEnterUntil`、`StrategyTimeFrame/SetStrategyTimeFrame/ReplaceTimeFrameState`、`JobPerf/JobPerfValue/SetJobPerf/PerfSta/SetPerfSta/PerformanceSnapshot/WithPerformance`、`GetOdBook/SetOdBook`、`OrderMatchEnabled/SetOrderMatchEnabled/ReplaceOrderMatchTfs`、`AddTfPairHits/DrainTfPairHits`、`IsBotRunning/SetBotRunning`、`ShouldCheckWallets/SetCheckWallets`、`OnExit`、`Stop`（幂等，取消 ctx、置 botRunning=false、调用 `SetStopAll` 注册的回调与 exitCalls）、`Close`（等价于 Stop）、`Context/Done/Sleep`、`BeginSimOrderMatch/EndSimOrderMatch`（回测撮合计数）。
+  - 零值 State 需 `EnsureRuntimeMaps()`；profiling 开关与 UI 语言不在 `State` 中（来自命令行参数与 `utils.GetSystemLanguage()`）。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`NetDisable`、`ConcurNum`、`NumTaCache`、`StartAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `exg.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
-- **常量**：`RunModeLive/BackTest/Data/Other`；`RunEnvProd/Test/DryRun`；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
+- **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
 
 ### config
@@ -313,7 +315,7 @@ run_policy:
 ## 与其他模块的交互边界
 
 - **entry**：唯一的命令入口。`entry/runtime_entry.go` 使用 `config.LoadRunSpec`，`entry/common.go` 注册命令，`entry/audit.go` 调用 `audit`。`main.go` 仅转发给 `entry.RunCmd()`。
-- **biz**：`biz.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 汇集一个 Runtime 的 `Core`/`Clock`/`Config`/`Market` 等状态。
+- **biz**：`biz.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 内嵌共享的 `*rtenv.Env`（`Core`/`Clock`/`Config`/`Symbols`/`Storage`/`Markets`），再加 `Market`/`Strategies`/`Orders`/`Trading` 等 biz 独有句柄。
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`com.MarketState`、`config.Snapshot` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
 - **web**：`web/live/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadRunSpec`/`GetConfig`（只解析，不安装）。
 - **banexg / banta / banstrats**：通过 `exg`（`exg.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
@@ -347,7 +349,7 @@ run_policy:
 
 ### 新增 Runtime 状态
 
-- 在 `core.State` 中加私有字段，并配套访问器，锁与其他字段分开、粒度尽量细。
+- 在 `core.State` 中加私有字段，并配套访问器，锁与其他字段分开、粒度尽量细；构造期固定的设置加 `Option`，不加公开可写字段。
 - 只读快照用 `maps.Clone` 返回副本，不要返回内部 map。
 - 零值 State 的初始化放进 `EnsureRuntimeMaps()`。
 - 不要新增包级可变状态或包级访问函数；状态只挂在 `State` 上并经依赖显式传递。
@@ -384,6 +386,6 @@ run_policy:
 
 - 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
 - 进程级状态清单见 [runtime_context.md](../runtime_context.md)「进程级状态」：`config.DataDir` 与语言包、`orm.DefaultConfig()`/`orm.DefaultRun`（由 `orm.SetDefaultConfig`/`orm.SetDefaultRun` 安装）、`rpc` 默认配置、熔断开关。
-- `State.LiveMode/EnvReal` 是供热路径直接读取的导出字段，读取不加锁，setter 仅在启动阶段调用。
+- `State.Mode()/IsLive()/IsBacktest()/IsReal()` 与 `ParallelOnBar()/ConcurNum()/NumTaCache()` 是供热路径直接读取的私有字段，读取不加锁，只在构造期（Option）或装配期 setter 写入。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。
 - `cmd/orderinspect` 为一次性排查工具，不属于正式功能。

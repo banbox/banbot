@@ -67,7 +67,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 			callbackExits = append(callbackExits, od.Exit.Filled)
 		}
 	})
-	manager := biz.GetOdMgrWithState(rt.Trading, "default")
+	manager := biz.GetOdMgr(rt.Trading, "default")
 	if _, ok := manager.(*biz.SharedOrderMgr); !ok {
 		t.Fatal("legacy callback installed independent local manager")
 	}

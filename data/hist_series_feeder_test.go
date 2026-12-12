@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -37,18 +38,20 @@ func TestHistSeriesFeederJoinsUnifiedTimeline(t *testing.T) {
 	}}
 	var got []*orm.DataSeries
 	deps := histSeriesTestDeps()
-	feeder, err := NewHistSeriesFeederWithRuntimeDeps(deps, repo, info, &series.DataSub{
+	feeder, err := NewHistSeriesFeeder(deps, repo, info, &series.DataSub{
 		Source: "macro", Ins: &orm.Instrument{ID: 7, Symbol: "CPI_US"}, TimeFrame: "1d", Fields: []string{"value"},
 	}, func(evt *orm.DataSeries) {
 		got = append(got, evt)
 	}, 150)
 	if err != nil {
-		t.Fatalf("NewHistSeriesFeederWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("NewHistSeriesFeeder returned error: %v", err)
 	}
 	feeder.SetEndMS(251)
 	feeder.SetSeek(100)
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
-		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
+	if err := RunHistFeeders(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
+		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 	if len(got) != 2 || !got[0].IsWarmUp || got[1].IsWarmUp {
 		t.Fatalf("unexpected replay events: %+v", got)
@@ -61,11 +64,11 @@ func TestHistSeriesFeederJoinsUnifiedTimeline(t *testing.T) {
 func TestHistSeriesFeederSurfacesReadErrors(t *testing.T) {
 	info := orm.NewSeriesInfo("macro", "1d", []orm.SeriesField{{Name: "value", Type: "float"}})
 	repo := &stubSeriesRepo{queryErr: testErr("read failed")}
-	feeder, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{
+	feeder, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &series.DataSub{
 		Source: "macro", Ins: &orm.Instrument{ID: 7}, TimeFrame: "1d",
 	}, nil, 0)
 	if err != nil {
-		t.Fatalf("NewHistSeriesFeederWithRuntimeDeps returned error: %v", err)
+		t.Fatalf("NewHistSeriesFeeder returned error: %v", err)
 	}
 	feeder.SetEndMS(200)
 	feeder.SetSeek(100)
@@ -101,7 +104,9 @@ func TestHistProviderAddsCustomSeriesToReplay(t *testing.T) {
 	if len(provider.series) != 1 {
 		t.Fatalf("expected one custom replay feeder, got %d", len(provider.series))
 	}
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder {
+	if err := RunHistFeeders(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder {
 		return []IHistFeeder{provider.series[series.DataSubKey(src.info.Name, 7, "1d")]}
 	}, make(chan int, 1), nil); err != nil {
 		t.Fatalf("custom replay failed: %v", err)

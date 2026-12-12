@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -33,8 +34,8 @@ func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Confi
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeLive)
-	state.SetRunEnv(core.RunEnvDryRun)
+	state.SetMode(core.ModeLive)
+	state.SetEnv(core.EnvDryRun)
 	symbols := orm.NewCatalogForVenue("binance")
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
@@ -43,7 +44,9 @@ func runtimeLedgerWallet(t *testing.T, prices *com.PriceState, cfg *config.Confi
 	}
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(10_000)
-	deps := RuntimeDeps{Core: state, Clock: clock, Market: &com.MarketState{Prices: prices}, Config: config.NewSnapshot(cfg), Symbols: symbols}
+	deps := &RuntimeDeps{
+		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols},
+		Market: &com.MarketState{Prices: prices}}
 	if exchange != nil {
 		deps.Markets = exg.MarketsOf(exchange)
 	}
@@ -141,10 +144,12 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeLive)
-	state.SetRunEnv(core.RunEnvDryRun)
+	state.SetMode(core.ModeLive)
+	state.SetEnv(core.EnvDryRun)
 	noBase := newBanWallets("default")
-	noBase.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{})})
+	noBase.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
+	})
 	noBase.SetWallets(map[string]float64{"USDT": 1000, "BTC": 1})
 	if _, lErr := noBase.ensureLedger(); lErr == nil || noBase.Ledger() != nil {
 		t.Fatalf("a multi-currency wallet without base_currency got a ledger: %v", lErr)
@@ -154,7 +159,9 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	}
 
 	noCatalog := newBanWallets("default")
-	noCatalog.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	noCatalog.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+	})
 	noCatalog.SetWallets(map[string]float64{"USDT": 1000})
 	if noCatalog.Ledger() == nil {
 		t.Fatal("a funded simulated wallet has no ledger")
@@ -164,9 +171,11 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	}
 
 	// a real account's money is the venue's: it never gets a simulated ledger
-	state.SetRunEnv(core.RunEnvProd)
+	state.SetEnv(core.EnvProd)
 	realAcc := newBanWallets("default")
-	realAcc.bindRuntimeDeps(RuntimeDeps{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	realAcc.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+	})
 	realAcc.SetWallets(map[string]float64{"USDT": 1000})
 	if _, lErr := realAcc.ensureLedger(); lErr == nil || realAcc.Ledger() != nil {
 		t.Fatalf("a real account got a simulated ledger: %v", lErr)
@@ -185,7 +194,9 @@ func TestRuntimeOrderMgrKeepsExplicitWalletAccount(t *testing.T) {
 	})
 
 	mgr := &SimBroker{entryGate: entryGate{Account: account}}
-	mgr.bindRuntimeDeps(RuntimeDeps{Core: &core.State{}})
+	mgr.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}},
+	})
 	if mgr.wallet == nil {
 		t.Fatal("runtime manager did not bind a wallet")
 	}

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,7 +98,9 @@ func TestWriteAgentScaffoldRootAndSymlink(t *testing.T) {
 
 func TestNewStratAgentScaffold(t *testing.T) {
 	root := scaffoldTestProject(t, t.TempDir())
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, "", root)}})
+	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", root)},
+	}})
 	app := newWebApp()
 	app.Use(webBasicAuth("test-password"))
 	s.RegAPI(app.Group("/api/dev"))
@@ -139,7 +142,9 @@ func TestNewStratAgentScaffold(t *testing.T) {
 
 func TestNewStratRejectsUnsafeInputs(t *testing.T) {
 	root := scaffoldTestProject(t, t.TempDir())
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, "", root)}})
+	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", root)},
+	}})
 	outside := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "bad-name"), 0755); err != nil {
 		t.Fatal(err)

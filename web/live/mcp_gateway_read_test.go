@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/core"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func gatewayTestRequest(path, token, subject, account, body string) *http.Reques
 func TestGatewayReadUsesUpstreamDeadline(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{})
 	h.deps.DefaultAccount = "acc"
-	if err := RegisterGatewayReadAPI(app, *h.deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, h.deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	// get_bot_info samples CPU over a full second without a deadline.
@@ -74,7 +75,7 @@ func TestGatewayReadUsesUpstreamDeadline(t *testing.T) {
 func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
 	h.deps.DefaultAccount = "acc"
-	if err := RegisterGatewayReadAPI(app, *h.deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, h.deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	legacy := liveMCPToken(t, "trader")
@@ -154,7 +155,9 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 
 func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.DefaultAccount, deps.Core.EnvReal = "acc", true
+	deps.DefaultAccount = "acc"
+	deps.Core.SetMode(core.ModeLive)
+	deps.Core.SetEnv(core.EnvProd)
 	bindTestMarket(deps, &apiExchangeStub{}, "acc") // FetchBalance would fail via the embedded nil exchange.
 	deps.Trading.Wallet("acc").Items["USDT"] = &biz.ItemWallet{Coin: "USDT", Available: 17}
 	deps.Strategies = strat.NewState()
@@ -174,7 +177,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	open[4] = &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC", Timeframe: "1m", Strategy: "other-account-strategy"}}
 	lock.Unlock()
 	app := fiber.New()
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	for tool, want := range map[string]string{"get_balance": `"free":17`, "list_strat_jobs": `"strats":{"account-strategy":1}`} {
@@ -241,7 +244,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 	addOrders(1, gateway.MaxPerformanceRows, "BTC")
 	addOrders(2, 1, "BTC")
 	app := fiber.New()
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,7 +309,7 @@ func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
 		c.SetUserContext(ctx)
 		return c.Next()
 	})
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_bot_info","arguments":{}}`)
@@ -340,7 +343,7 @@ func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
 		Client:  &gatewayTestHub{},
 	}
 	app := fiber.New()
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest)
@@ -377,7 +380,7 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 		VenueSessionIdentity: "venue", Account: "acc", SettlementDomain: "USDT",
 	}}
 	app := fiber.New()
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	for tool, want := range map[string]string{
@@ -409,7 +412,7 @@ func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 		VenueSessionIdentity: "venue", Account: "acc", SettlementDomain: "USDT",
 	}}
 	app := fiber.New()
-	if err := RegisterGatewayReadAPI(app, *deps, gatewayTestConfig(t)); err != nil {
+	if err := RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
 		t.Fatal(err)
 	}
 	read := func(token string) (int, string) {

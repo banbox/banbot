@@ -530,7 +530,7 @@ func buildAggSeriesWithSymbolState(symbols *orm.Catalog, exs *orm.Instrument, tf
 	return aggRows, lastOk, nil
 }
 
-func buildAggSeriesWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, tf string,
+func buildAggSeries(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, toTFMSecs int64, preFire float64, prev []*orm.DataSeries, fromTFMS int64,
 	opts ...bool,
 ) ([]*orm.DataSeries, bool, *errs.Error) {
@@ -585,9 +585,9 @@ type SeriesFeeder struct {
 	showLog  bool
 }
 
-// NewSeriesFeederWithRuntimeDeps binds all runtime-owned data dependencies to
+// NewSeriesFeeder binds all runtime-owned data dependencies to
 // the feeder.
-func NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
+func NewSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit runtime dependencies")
 	}
@@ -1181,9 +1181,9 @@ func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 	return nil
 }
 
-// NewDBSeriesFeederWithRuntimeDeps binds the historical feeder to one
+// NewDBSeriesFeeder binds the historical feeder to one
 // runtime's exchange, clock, configuration, and symbol state.
-func NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}

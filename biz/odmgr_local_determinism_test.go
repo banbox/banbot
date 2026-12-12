@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
@@ -113,7 +114,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 		for _, id := range permutation {
 			orders = append(orders, &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id}})
 		}
-		(&SimBroker{entryGate: entryGate{runtimeCore: processDepsForTest(t).Core}, backtest: processDepsForTest(t).Core.BackTestMode}).sortMapOrdersForBacktest(orders)
+		(&SimBroker{entryGate: entryGate{runtimeCore: processDepsForTest(t).Core}, backtest: processDepsForTest(t).Core.IsBacktest()}).sortMapOrdersForBacktest(orders)
 		if got := orderIDs(orders); !slices.Equal(got, []int64{1, 2, 3}) {
 			t.Fatalf("permutation %v map rescan order = %v, want [1 2 3]", permutation, got)
 		}
@@ -270,7 +271,9 @@ func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(i
 		t.Fatal(err)
 	}
 	wallets := newBanWallets("admission")
-	wallets.bindRuntimeDeps(RuntimeDeps{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	wallets.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()
 	li, err := ledger.Instrument(exs.ID)
@@ -314,7 +317,7 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *co
 		t.Fatal(err)
 	}
 	mgr := &SimBroker{entryGate: entryGate{Account: config.DefAcc}}
-	mgr.bindRuntimeDeps(*deps)
+	mgr.bindRuntimeDeps(deps)
 	return mgr
 }
 

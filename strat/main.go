@@ -3,6 +3,7 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
 	"sort"
@@ -15,7 +16,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -24,34 +24,29 @@ import (
 	"go.uber.org/zap"
 )
 
-// LoadStratJobsWithState loads strategy registries into the runtime's
-// strategy state. Both the strategy state and its order state are required.
-func LoadStratJobsWithState(strategyState *State, runtimeState *core.State, symbols *orm.Catalog,
-	pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error) {
+// LoadJobs loads strategy registries into the runtime's strategy state, which
+// supplies the core state and the symbol catalog. The state and its order state
+// are required.
+func (strategyState *State) LoadJobs(pairs []*orm.Instrument, tfScores map[int32]map[string]float64,
+	orderState *ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error) {
 	if strategyState == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "loading strategy jobs requires the strategy state")
 	}
-	if len(orderStates) == 0 || orderStates[0] == nil {
+	if orderState == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "explicit strategy state requires order state")
 	}
-	if runtimeState == nil {
-		runtimeState = strategyState.Core
-	}
-	if symbols == nil {
-		symbols = strategyState.Symbols
-	}
-	exchange := strategyState.PairUpdateHooks().Exchange
-	return loadStratJobsWithExchange(strategyState, runtimeState, symbols, exchange, pairs, tfScores, orderStates...)
+	return strategyState.loadJobs(pairs, tfScores, orderState)
 }
 
-func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols *orm.Catalog, exchange banexg.BanExchange,
-	pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error) {
+func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32]map[string]float64,
+	orderState *ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error) {
 	if len(pairs) == 0 || len(tfScores) == 0 {
-		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "`pairs` and `tfScores` are required for LoadStratJobs")
+		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "`pairs` and `tfScores` are required for LoadJobs")
 	}
 	if strategyState == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "loading strategy jobs requires the strategy state")
 	}
+	state, symbols := strategyState.Core, strategyState.Symbols
 	strategyState.ensureMaps()
 	// The job registry is published through immutable snapshots. Keep the
 	// mutable construction phase under the same write lock used by snapshot
@@ -100,7 +95,7 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "loading strategy jobs requires the runtime core state")
 	}
 	strategyState.clearRefineCache()
-	resetJobsWithStateLocked(strategyState, state, orderStates...)
+	strategyState.resetJobsLocked(state, orderState)
 	versions := strategyState.versions
 	pairTfWarms := make(Warms)
 	// 记录每个账户下，每个策略的任务数量，防止超过账户要求数量
@@ -122,11 +117,11 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 		}
 		holdNum := 0
 		failTfScores := make(map[int32]map[string]float64)
-		curPairs, err := getPolicyPairsWithStrategyState(strategyState, state, symbols, exchange, pol, pairs)
+		curPairs, err := getPolicyPairs(strategyState, state, symbols, pol, pairs)
 		if err != nil {
 			return nil, nil, err
 		}
-		exsList, err := callStratSymbolsWithExchange(strategyState, state, symbols, exchange, stgy, curPairs, tfScores)
+		exsList, err := callSymbols(strategyState, state, symbols, stgy, curPairs, tfScores)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -198,7 +193,7 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 			if _, ok = items[polID]; ok {
 				// 当前pair+stratID已有任务，跳过
 				newAdd := 0
-				newAdd, err = markStratJobWithState(strategyState, tf, polID, exs, dirt, accLimits)
+				newAdd, err = markStratJob(strategyState, tf, polID, exs, dirt, accLimits)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -221,8 +216,8 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 			items[polID] = curStgy
 			holdNum += 1
 			// 初始化BarEnv
-			env := initBarEnvWithState(strategyState, state, exs, tf)
-			if err := ensureStratJobWithExchange(strategyState, state, exchange, curStgy, tf, exs, env, dirt, pairTfWarms.Update, accLimits, symbols); err != nil {
+			env := strategyState.initBarEnv(exs, tf)
+			if err := strategyState.ensureJob(curStgy, tf, exs, env, dirt, pairTfWarms.Update, accLimits); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -256,7 +251,7 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 					} else {
 						// 立刻平仓
 						pendingShutdown = append(pendingShutdown, job)
-						for msgType, pairs := range unRegWsJobLockedWithState(strategyState, job) {
+						for msgType, pairs := range unRegWsJobLocked(strategyState, job) {
 							pendingUnwatches[msgType] = append(pendingUnwatches[msgType], pairs...)
 						}
 						exitJobs[job] = true
@@ -294,7 +289,7 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 					}
 					subMap[pair] = tf
 					if len(j.Strat.WsSubs) > 0 {
-						if err := regWsJobLockedWithState(strategyState, j); err != nil {
+						if err := regWsJobLocked(strategyState, j); err != nil {
 							return nil, nil, err
 						}
 					}
@@ -376,9 +371,10 @@ func loadStratJobsWithExchange(strategyState *State, state *core.State, symbols 
 	return pairTfs, accExitOds, nil
 }
 
-// ExitStratJobsWithState shuts down strategy callbacks owned by one runtime.
+// ExitStratJobs shuts down strategy callbacks owned by one runtime.
 // A nil state owns no jobs.
-func ExitStratJobsWithState(strategyState *State) {
+// ExitJobs runs the shutdown hooks of every job of this state.
+func (strategyState *State) ExitJobs() {
 	if strategyState == nil {
 		return
 	}
@@ -389,7 +385,7 @@ func ExitStratJobsWithState(strategyState *State) {
 		if job.Strat.OnShutDown != nil {
 			job.Strat.OnShutDown(job)
 		}
-		unRegWsJobWithState(strategyState, job)
+		unRegWsJob(strategyState, job)
 	}
 	strategyState.cacheMu.Lock()
 	strats := make([]*TradeStrat, 0, len(strategyState.cacheStrats))
@@ -404,7 +400,7 @@ func ExitStratJobsWithState(strategyState *State) {
 	}
 }
 
-func callStratSymbolsWithExchange(strategyState *State, state *core.State, symbols *orm.Catalog, exchange banexg.BanExchange,
+func callSymbols(strategyState *State, state *core.State, symbols *orm.Catalog,
 	stgy *TradeStrat, curPairs []*orm.Instrument, tfScores map[int32]map[string]float64) ([]*orm.Instrument, *errs.Error) {
 	if stgy.OnSymbols == nil {
 		return curPairs, nil
@@ -424,8 +420,8 @@ func callStratSymbolsWithExchange(strategyState *State, state *core.State, symbo
 			zap.Int("add", len(adds)), zap.Int("remove", len(removes)))
 		if len(adds) > 0 {
 			var labels []string
-			if stgy.Policy != nil && strategyState.Config != nil {
-				labels = strategyState.Config.PolicyMarkets(stgy.Policy)
+			if stgy.Policy != nil && strategyState.ConfigView() != nil {
+				labels = strategyState.ConfigView().PolicyMarkets(stgy.Policy)
 			}
 			newPairs := make([]*orm.Instrument, 0, len(adds))
 			for _, name := range adds {
@@ -449,7 +445,7 @@ func callStratSymbolsWithExchange(strategyState *State, state *core.State, symbo
 				}
 			}
 			if len(newPairs) > 0 {
-				pairTfScores, err := calcPairTfScoresForRuntime(strategyState, symbols, exchange, newPairs)
+				pairTfScores, err := calcPairTfScoresForRuntime(strategyState, symbols, newPairs)
 				if err != nil {
 					return nil, err
 				}
@@ -508,14 +504,14 @@ func printFailTfScores(state *State, stratName string, pairTfScores map[int32]ma
 }
 
 func initBarEnv(exs *orm.Instrument, tf string) *ta.BarEnv {
-	return initBarEnvWithState(nil, nil, exs, tf)
+	return (*State)(nil).initBarEnv(exs, tf)
 }
 
 // Historical K-line feeds use an unqualified symbol name as their key, so a K-line reference must be the instrument
 // its symbol names on the runtime's venue: the same symbol of another scope would be merged into that feed. A
 // reference of another market type must also be known to the catalog.
 func checkHistoricalReferenceSubscriptions(state *core.State, symbols *orm.Catalog, subs []*DataSub) *errs.Error {
-	if state == nil || !state.BackTestMode || symbols == nil {
+	if state == nil || !state.IsBacktest() || symbols == nil {
 		return nil
 	}
 	for _, sub := range subs {
@@ -558,7 +554,7 @@ func marketsAccept(symbols *orm.Catalog, exs *orm.Instrument) bool {
 // checkBacktestTradingMarket rejects a trading instrument that no market of the runtime lists: it can only be
 // read as an auxiliary data subscription.
 func checkBacktestTradingMarket(state *core.State, symbols *orm.Catalog, exs *orm.Instrument) *errs.Error {
-	if state == nil || !state.BackTestMode || symbols == nil || exs == nil || exs.Kind == "" ||
+	if state == nil || !state.IsBacktest() || symbols == nil || exs == nil || exs.Kind == "" ||
 		marketsAccept(symbols, exs) {
 		return nil
 	}
@@ -566,7 +562,11 @@ func checkBacktestTradingMarket(state *core.State, symbols *orm.Catalog, exs *or
 		exs.Symbol, exs.Kind, strings.Join(symbols.Markets().Labels(), ", "))
 }
 
-func initBarEnvWithState(strategyState *State, state *core.State, exs *orm.Instrument, tf string) *ta.BarEnv {
+func (strategyState *State) initBarEnv(exs *orm.Instrument, tf string) *ta.BarEnv {
+	var state *core.State
+	if strategyState != nil {
+		state = strategyState.Core
+	}
 	if strategyState == nil {
 		// No registry to publish into: the caller gets a private environment.
 		return newBarEnvForState(nil, state, exs, tf)
@@ -592,16 +592,16 @@ func newBarEnvForState(strategyState *State, state *core.State, exs *orm.Instrum
 		panic(err)
 	}
 	env.MaxCache = 1500
-	if strategyState != nil && strategyState.Core != nil && strategyState.Core.NumTaCache > 0 {
-		env.MaxCache = strategyState.Core.NumTaCache
-	} else if state != nil && state.NumTaCache > 0 {
-		env.MaxCache = state.NumTaCache
+	if strategyState != nil && strategyState.Core != nil && strategyState.Core.NumTaCache() > 0 {
+		env.MaxCache = strategyState.Core.NumTaCache()
+	} else if state != nil && state.NumTaCache() > 0 {
+		env.MaxCache = state.NumTaCache()
 	}
 	env.Data.Store("sid", int64(exs.ID))
 	return env
 }
 
-func markStratJobWithState(strategyState *State, tf, polID string, exs *orm.Instrument, dirt int, accLimits accStratLimits) (int, *errs.Error) {
+func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, dirt int, accLimits accStratLimits) (int, *errs.Error) {
 	if strategyState == nil {
 		return 0, errs.NewMsg(core.ErrRunTime, "strategy state is required")
 	}
@@ -641,14 +641,11 @@ func markStratJobWithState(strategyState *State, tf, polID string, exs *orm.Inst
 	return newAdd, nil
 }
 
-func ensureStratJobWithRuntimeState(strategyState *State, state *core.State, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
-	logWarm func(sid int32, tf string, num int), accLimits accStratLimits, symbols *orm.Catalog) {
-	ensureStratJobWithExchange(strategyState, state, nil, stgy, tf, exs, env, dirt, logWarm, accLimits, symbols)
-}
-
-func ensureStratJobWithExchange(strategyState *State, state *core.State, exchange banexg.BanExchange, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
-	logWarm func(sid int32, tf string, num int), accLimits accStratLimits, symbols *orm.Catalog) *errs.Error {
-	publish, cancel, err := prepareStratJobsWithExchange(strategyState, state, exchange, stgy, tf, exs, env, dirt, logWarm, accLimits, symbols)
+// ensureJob creates or rebinds the jobs of one strategy on one instrument and timeframe, bound to this state's
+// core state and catalog.
+func (strategyState *State) ensureJob(stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
+	logWarm func(sid int32, tf string, num int), accLimits accStratLimits) *errs.Error {
+	publish, cancel, err := strategyState.prepareJobs(strategyState.Core, strategyState.Symbols, stgy, tf, exs, env, dirt, logWarm, accLimits)
 	if err != nil {
 		cancel()
 		return err
@@ -657,17 +654,16 @@ func ensureStratJobWithExchange(strategyState *State, state *core.State, exchang
 	return nil
 }
 
-func prepareStratJobsWithExchange(strategyState *State, state *core.State, exchange banexg.BanExchange, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
-	logWarm func(sid int32, tf string, num int), accLimits accStratLimits, symbols *orm.Catalog) (publish, cancel func(), err *errs.Error) {
+func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
+	logWarm func(sid int32, tf string, num int), accLimits accStratLimits) (publish, cancel func(), err *errs.Error) {
 	if strategyState == nil {
 		return nil, func() {}, errs.NewMsg(core.ErrRunTime, "strategy state is required")
 	}
-	runtimeCore := runtimeCoreFor(strategyState, state)
-	runtimeClock := strategyState.Clock
-	if exchange == nil {
-		// the venue of the instrument's market
-		exchange = strategyState.exchangeOf(exs)
-	}
+	// the venue of the instrument's market
+	exchange := strategyState.exchangeOf(exs)
+	// the jobs of one pass share one runtime context (prices are attached when the trader binds them)
+	jobRT := &jobRuntime{state: strategyState, core: runtimeCoreFor(strategyState, state), clock: strategyState.Clock,
+		symbols: symbols, exchange: exchange}
 	market := strategyState.marketOf(exs)
 	strategyState.ensureMaps()
 	envKey := Key(exs, tf)
@@ -704,21 +700,17 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				continue
 			}
 			job = &StratJob{
-				Strat:           stgy,
-				Env:             env,
-				Ins:             exs,
-				TimeFrame:       tf,
-				Account:         account,
-				TPMaxs:          make(map[int64]float64),
-				CloseLong:       true,
-				CloseShort:      true,
-				ExgStopLoss:     true,
-				ExgTakeProfit:   true,
-				symbols:         symbols,
-				strategyState:   strategyState,
-				runtimeCore:     runtimeCore,
-				runtimeClock:    runtimeClock,
-				runtimeExchange: exchange,
+				Strat:         stgy,
+				Env:           env,
+				Ins:           exs,
+				TimeFrame:     tf,
+				Account:       account,
+				TPMaxs:        make(map[int64]float64),
+				CloseLong:     true,
+				CloseShort:    true,
+				ExgStopLoss:   true,
+				ExgTakeProfit: true,
+				rt:            jobRT,
 			}
 			job.DataHub = newJobDataHub(job)
 			if stgy.OnStartUp != nil {
@@ -726,11 +718,14 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				started = append(started, job)
 			}
 		} else {
-			job.symbols = symbols
-			job.strategyState = strategyState
-			job.runtimeCore = runtimeCore
-			job.runtimeClock = runtimeClock
-			job.runtimeExchange = exchange
+			// an existing job keeps its prices; the rest of its context follows this pass
+			if job.rt == nil || job.rt.prices == nil {
+				job.rt = jobRT
+			} else {
+				rebound := *jobRT
+				rebound.prices = job.rt.prices
+				job.rt = &rebound
+			}
 			if job.DataHub != nil {
 				job.DataHub.raiseMinCache(job.defaultDataHubLimit())
 			}
@@ -746,7 +741,7 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 				job.SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
 			}
 		}
-		if err := checkHistoricalReferenceSubscriptions(runtimeCore, symbols, subs); err != nil {
+		if err := checkHistoricalReferenceSubscriptions(jobRT.core, symbols, subs); err != nil {
 			return nil, cancel, err
 		}
 		for _, sub := range subs {
@@ -772,9 +767,9 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 		if matchTf != tf {
 			logWarm(exs.ID, matchTf, 0)
 		}
-		if runtimeCore != nil {
-			runtimeCore.EnsureRuntimeMaps()
-			runtimeCore.SetOrderMatchEnabled(matchTf, true)
+		if jobRT.core != nil {
+			jobRT.core.EnsureRuntimeMaps()
+			jobRT.core.SetOrderMatchEnabled(matchTf, true)
 		}
 		for _, item := range prepared {
 			account, job, subs := item.account, item.job, item.subs
@@ -848,7 +843,7 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 						}
 						hasInfoSubs = true
 						if orm.NormalizeSeriesSource(s.Source) == orm.SeriesSourceKline {
-							initBarEnvWithState(strategyState, state, s.Ins, s.TimeFrame)
+							strategyState.initBarEnv(s.Ins, s.TimeFrame)
 							logWarm(s.Ins.ID, s.TimeFrame, s.WarmupNum)
 						}
 						subKey := s.Key().String()
@@ -871,27 +866,23 @@ func prepareStratJobsWithExchange(strategyState *State, state *core.State, excha
 将jobs的MaxOpenLong,MacOpenShort都置为-1，禁止开单，并更新附加订单
 */
 
-func resetJobsWithState(strategyState *State, state *core.State, orderStates ...*ormo.OrderState) {
+func (strategyState *State) resetJobs(state *core.State, orderState *ormo.OrderState) {
 	if strategyState == nil {
 		return
 	}
 	strategyState.ensureMaps()
 	lockJobsWriteForState(strategyState)
 	defer unlockJobsWriteForState(strategyState)
-	resetJobsWithStateLocked(strategyState, state, orderStates...)
+	strategyState.resetJobsLocked(state, orderState)
 }
 
 // resetJobsWithStateLocked is the construction-phase variant used by a
 // registry reload that already owns jobsMu.
-func resetJobsWithStateLocked(strategyState *State, state *core.State, orderStates ...*ormo.OrderState) {
+func (strategyState *State) resetJobsLocked(state *core.State, orderState *ormo.OrderState) {
 	if strategyState == nil {
 		return
 	}
 	strategyState.ensureMaps()
-	var orderState *ormo.OrderState
-	if len(orderStates) > 0 {
-		orderState = orderStates[0]
-	}
 	accounts := runtimeAccountsFor(strategyState)
 	strict := strictBacktestFor(strategyState, state)
 	for account := range utils.MapKeys(accounts, strict) {
@@ -1073,20 +1064,20 @@ func rotationOpenOrderViewWithStrict(orders map[int64]*ormo.InOutOrder, strict b
 // It is the public registration boundary for runtime-owned fixtures and
 // integrations that already have a fully constructed StratJob.
 func RegisterWsJob(strategyState *State, job *StratJob) *errs.Error {
-	return regWsJobWithState(strategyState, job)
+	return regWsJob(strategyState, job)
 }
 
-func regWsJobWithState(strategyState *State, j *StratJob) *errs.Error {
+func regWsJob(strategyState *State, j *StratJob) *errs.Error {
 	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "strategy state is required to register websocket jobs")
 	}
 	strategyState.ensureMaps()
 	lockJobsWriteForState(strategyState)
 	defer unlockJobsWriteForState(strategyState)
-	return regWsJobLockedWithState(strategyState, j)
+	return regWsJobLocked(strategyState, j)
 }
 
-func regWsJobLockedWithState(strategyState *State, j *StratJob) *errs.Error {
+func regWsJobLocked(strategyState *State, j *StratJob) *errs.Error {
 	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "strategy state is required to register websocket jobs")
 	}
@@ -1146,13 +1137,13 @@ func (s *State) wsSubSids(j *StratJob, subPairs string) ([]int32, *errs.Error) {
 	return sids, nil
 }
 
-func unRegWsJobWithState(strategyState *State, j *StratJob) {
+func unRegWsJob(strategyState *State, j *StratJob) {
 	if strategyState == nil {
 		return
 	}
 	strategyState.ensureMaps()
 	lockJobsWriteForState(strategyState)
-	unwatches := unRegWsJobLockedWithState(strategyState, j)
+	unwatches := unRegWsJobLocked(strategyState, j)
 	callback := strategyState.WsSubUnWatchFunc()
 	unlockJobsWriteForState(strategyState)
 	if callback != nil && len(unwatches) > 0 {
@@ -1160,7 +1151,7 @@ func unRegWsJobWithState(strategyState *State, j *StratJob) {
 	}
 }
 
-func unRegWsJobLockedWithState(strategyState *State, j *StratJob) map[string][]int32 {
+func unRegWsJobLocked(strategyState *State, j *StratJob) map[string][]int32 {
 	if strategyState == nil {
 		return nil
 	}
@@ -1198,11 +1189,11 @@ func strategyStorage(symbols *orm.Catalog) *orm.Storage {
 	return symbols.Storage()
 }
 
-// getPolicyPairsWithStrategyState applies policy filters using the strategy
+// getPolicyPairs applies policy filters using the strategy
 // state's immutable configuration and clock. pairs are the instruments of the runtime; `run_policy[].pairs`
 // replaces them with the instruments those names mean in the policy's markets.
-func getPolicyPairsWithStrategyState(strategyState *State, state *core.State, symbols *orm.Catalog,
-	exchange banexg.BanExchange, pol *config.RunPolicyConfig, pairs []*orm.Instrument) ([]*orm.Instrument, *errs.Error) {
+func getPolicyPairs(strategyState *State, state *core.State, symbols *orm.Catalog,
+	pol *config.RunPolicyConfig, pairs []*orm.Instrument) ([]*orm.Instrument, *errs.Error) {
 	if strategyState == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "policy pair filters require an explicit strategy state")
 	}
@@ -1248,8 +1239,7 @@ func getPolicyPairsWithStrategyState(strategyState *State, state *core.State, sy
 	strategyState.policyMu.Unlock()
 	curMS := runtimeTimeMSFor(strategyState)
 	filterDeps := &goods.RuntimeDeps{
-		Core: state, Clock: strategyState.Clock, Config: cfg,
-		Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Exchange: exchange,
+		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSnapshot(cfg, "")},
 	}
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.
@@ -1304,7 +1294,7 @@ func getPolicyPairsWithStrategyState(strategyState *State, state *core.State, sy
 			names = append(names, ins.Symbol)
 			bySymbol[ins.Symbol] = ins
 		}
-		out, err := goods.FilterPairsWithRuntimeDeps(filters, &scoped, names, curMS)
+		out, err := goods.FilterPairs(filters, &scoped, names, curMS)
 		if err != nil {
 			return nil, err
 		}
@@ -1321,13 +1311,13 @@ func cfgOf(strategyState *State) *config.Config {
 	if strategyState == nil {
 		return nil
 	}
-	return strategyState.Config
+	return strategyState.ConfigView()
 }
 
 // policyMarketPairs keeps the instruments of the markets a policy runs on (`run_policy[].markets`, default all).
 // An instrument no market lists stays: it is served by the runtime's only market.
 func policyMarketPairs(state *State, symbols *orm.Catalog, pol *config.RunPolicyConfig, pairs []*orm.Instrument) []*orm.Instrument {
-	if state == nil || state.Config == nil || symbols == nil || pol == nil || len(pol.Markets) == 0 || symbols.Markets().Len() == 0 {
+	if state == nil || state.ConfigView() == nil || symbols == nil || pol == nil || len(pol.Markets) == 0 || symbols.Markets().Len() == 0 {
 		return pairs
 	}
 	res := make([]*orm.Instrument, 0, len(pairs))
@@ -1422,7 +1412,7 @@ func pruneAccInfoJobs(strategyState *State, state *core.State, symbols *orm.Cata
 						if exs != nil {
 							pairTfs.Update(exs.ID, tf, 0)
 							envKeys[Key(exs, tf)] = true
-							initBarEnvWithState(strategyState, state, exs, tf)
+							strategyState.initBarEnv(exs, tf)
 						}
 					}
 				}

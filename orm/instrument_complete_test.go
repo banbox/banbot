@@ -38,7 +38,7 @@ type perpRun struct {
 func syncPerpRun(t *testing.T, db *memInstrumentDB, state *core.State, table ...*banexg.Market) (*perpRun, error) {
 	t.Helper()
 	r := &perpRun{venue: newMarketVenue("binance", banexg.MarketLinear, table...)}
-	r.venue.offline = state.NetDisable
+	r.venue.offline = state.NetDisabled()
 	markets := &exg.Markets{}
 	r.market = markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, r.venue, r.venue)
 	r.catalog = newMemCatalogOn(t, db, "")
@@ -52,11 +52,11 @@ func syncPerpRun(t *testing.T, db *memInstrumentDB, state *core.State, table ...
 }
 
 func backtestCore() *core.State {
-	return &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}
+	return core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest))
 }
 
 func offlineCore() *core.State {
-	return &core.State{RunMode: core.RunModeBackTest, BackTestMode: true, NetDisable: true}
+	return core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest), core.WithNetDisable(true))
 }
 
 func TestInstrumentFactless(t *testing.T) {
@@ -121,7 +121,7 @@ func TestSymbolCurrencies(t *testing.T) {
 func TestSyncMarketsRegistersUnknownInstrumentsOnANewDatabase(t *testing.T) {
 	eachBackend(t, func(t *testing.T, quest bool) {
 		db := newMemInstrumentDB(quest)
-		for name, state := range map[string]*core.State{"backtest": backtestCore(), "data": {RunMode: core.RunModeData}} {
+		for name, state := range map[string]*core.State{"backtest": backtestCore(), "data": core.NewStateWith(core.WithMode(core.ModeData))} {
 			t.Run(name, func(t *testing.T) {
 				db := db
 				if name == "data" {
@@ -353,7 +353,7 @@ func TestLiveSyncCompletesDelistedCarriedOverInstruments(t *testing.T) {
 	eachBackend(t, func(t *testing.T, quest bool) {
 		db := newMemInstrumentDB(quest)
 		seedLegacyMaster(db, legacyRow(3, "BTC/USDT:USDT", KindPerp, 100, 0), legacyRow(8, "LUNA/USDT:USDT", KindPerp, 100, 77))
-		run, err := syncPerpRun(t, db, &core.State{RunMode: core.RunModeLive, LiveMode: true}, cryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+		run, err := syncPerpRun(t, db, core.NewStateWith(core.WithMode(core.ModeLive), core.WithMode(core.ModeLive)), cryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		if err != nil {
 			t.Fatal(err)
 		}

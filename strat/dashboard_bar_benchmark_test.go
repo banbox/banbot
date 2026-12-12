@@ -9,10 +9,9 @@ import (
 )
 
 func BenchmarkLiveStrategyInitBar(b *testing.B) {
-	job := &StratJob{
-		Env:         &ta.BarEnv{},
-		Ins:         &orm.Instrument{Symbol: "fixture"},
-		runtimeCore: &core.State{LiveMode: true},
+	job := &StratJob{rt: &jobRuntime{core: core.NewStateWith(core.WithMode(core.ModeLive))},
+		Env: &ta.BarEnv{},
+		Ins: &orm.Instrument{Symbol: "fixture"},
 	}
 	job.InitBar(nil)
 	b.ReportAllocs()

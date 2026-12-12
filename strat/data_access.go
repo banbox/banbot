@@ -158,11 +158,11 @@ func (s *StratJob) effectiveSymbols() *orm.Catalog {
 	if s == nil {
 		return nil
 	}
-	if s.symbols != nil {
-		return s.symbols
+	if s.rtSymbols() != nil {
+		return s.rtSymbols()
 	}
-	if s.strategyState != nil {
-		return s.strategyState.Symbols
+	if s.jobState() != nil {
+		return s.jobState().Symbols
 	}
 	return nil
 }
@@ -171,15 +171,12 @@ func (s *StratJob) effectiveExchange() banexg.BanExchange {
 	if s == nil {
 		return nil
 	}
-	if s.runtimeExchange != nil {
-		return s.runtimeExchange
+	if s.rt != nil && s.rt.exchange != nil {
+		return s.rt.exchange
 	}
-	if s.strategyState != nil {
-		if exchange := s.strategyState.exchangeOf(s.Ins); exchange != nil {
+	if s.jobState() != nil {
+		if exchange := s.jobState().exchangeOf(s.Ins); exchange != nil {
 			return exchange
-		}
-		if hooks := s.strategyState.PairUpdateHooks(); hooks.Exchange != nil {
-			return hooks.Exchange
 		}
 		return nil
 	}
@@ -190,8 +187,8 @@ func (s *StratJob) effectiveConfig() *config.Config {
 	if s == nil {
 		return nil
 	}
-	if s.strategyState != nil {
-		return s.strategyState.Config
+	if s.jobState() != nil {
+		return s.jobState().ConfigView()
 	}
 	return nil
 }
@@ -200,11 +197,11 @@ func (s *StratJob) effectiveCore() *core.State {
 	if s == nil {
 		return nil
 	}
-	if s.runtimeCore != nil {
-		return s.runtimeCore
+	if s.rtCore() != nil {
+		return s.rtCore()
 	}
-	if s.strategyState != nil {
-		return s.strategyState.Core
+	if s.jobState() != nil {
+		return s.jobState().Core
 	}
 	return nil
 }

@@ -44,7 +44,7 @@ func (s *State) NewIsolated() series.StrategyState {
 
 // WsJobs creates the websocket subscription view of the jobs of s bound to symbols.
 func (s *State) WsJobs(symbols *orm.Catalog) series.WsJobs {
-	return wsJobsView{NewWsSubJobRegistryWithState(s, symbols)}
+	return wsJobsView{s.NewWsSubJobRegistry(symbols)}
 }
 
 // wsJobsView adapts a WsSubJobRegistry to series.WsJobs. ForEach walks the published snapshot directly, so
@@ -72,10 +72,10 @@ func (j *StratJob) DataSubs() []*DataSub {
 
 // Fundamentals is the loader bound to the job's state; nil for a job without fundamentals subscriptions.
 func (j *StratJob) Fundamentals() series.FundamentalsLoader {
-	if j == nil || j.strategyState == nil || j.Strat == nil || j.Strat.OnDataSubs == nil {
+	if j == nil || j.jobState() == nil || j.Strat == nil || j.Strat.OnDataSubs == nil {
 		return nil
 	}
-	return stateFundamentals{j.strategyState}
+	return stateFundamentals{j.jobState()}
 }
 
 // stateFundamentals is the series.FundamentalsLoader of one State (a comparable key per state).

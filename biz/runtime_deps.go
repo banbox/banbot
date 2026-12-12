@@ -7,24 +7,12 @@ import (
 	"github.com/banbox/banexg"
 )
 
-// DataDeps projects the runtime-owned dependencies needed by data providers.
-// The returned value is a copy, so a provider cannot replace the owner's
-// catalog or callback tracker.
-func (d RuntimeDeps) DataDeps() *data.RuntimeDeps {
-	deps := &data.RuntimeDeps{
-		Core:       d.Core,
-		Clock:      d.Clock,
-		Config:     d.Config,
-		Market:     d.Market,
-		Symbols:    d.Symbols,
-		Storage:    d.Storage,
-		Strategies: d.Strategies,
-		Catalog:    d.Catalog,
-		Dump:       d.Dump,
-		Callbacks:  d.Callbacks,
-		Markets:    d.Markets,
+// DataDeps returns the data-side dependency set bound by the composition root; nil when none was bound.
+func (d *RuntimeDeps) DataDeps() *data.RuntimeDeps {
+	if d == nil {
+		return nil
 	}
-	return deps.EnableScopes()
+	return d.Data
 }
 
 // symbolMarket returns the market that serves a canonical symbol: the market of its instrument, else the

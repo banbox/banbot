@@ -244,7 +244,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 策略管理相关方法
 
-策略实例、任务、订单订阅和评分都属于任务的 `*strat.State`（`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`NewState()` 在创建时对已注册工厂取快照。`NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config, symbols *orm.Catalog, markets *exg.Markets)` 创建并绑定任务依赖。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
+策略实例、任务、订单订阅和评分都属于任务的 `*strat.State`（`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`NewState()` 在创建时对已注册工厂取快照。`NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
 
 ### State.NewStrategy
 `(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。`CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。
@@ -309,8 +309,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `acc string` - 账户名称
 - `cb FnOdChange` - 订单变更回调函数
 
-### FireOdChangeWithState
-`FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt int)` 触发订单变更事件。
+### FireOdChange
+`FireOdChange(state *State, acc string, od *ormo.InOutOrder, evt int)` 触发订单变更事件。
 
 参数：
 - `state *State` - 所属任务的策略状态
@@ -320,8 +320,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 性能计算相关方法
 
-### CalcJobScoresWithState
-`CalcJobScoresWithState(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` 计算策略任务得分；三个状态任一为 nil 时返回错误。
+### CalcJobScores
+`CalcJobScores(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` 计算策略任务得分；三个状态任一为 nil 时返回错误。
 
 参数：
 - `account string` - 账户名称
@@ -351,20 +351,20 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 系统管理相关方法
 
-### LoadStratJobsWithState
-`LoadStratJobsWithState(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
+### LoadStratJobs
+`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
 
 参数：
 - `pairs []*orm.Instrument` - 品种列表
-- `tfScores map[int32]map[string]float64` - 按 sid 的时间周期得分映射，可由 `CalcPairTfScoresWithState(state, symbols, exchange, pairs)` 得到
+- `tfScores map[int32]map[string]float64` - 按 sid 的时间周期得分映射，可由 `CalcPairTfScores(state, symbols, exchange, pairs)` 得到
 
 返回：
 - `Warms` - 即 `map[int32]map[string]int`：每个 sid 各周期所需的预热K线数
 - `map[string][]*ormo.InOutOrder` - 按账户的订单映射
 - `*errs.Error` - 错误信息
 
-### ExitStratJobsWithState
-`ExitStratJobsWithState(strategyState *State)` 退出该状态下的所有策略任务。
+### ExitStratJobs
+`ExitStratJobs(strategyState *State)` 退出该状态下的所有策略任务。
 
 ## 因子引擎集成
 

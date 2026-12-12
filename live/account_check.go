@@ -31,12 +31,12 @@ type accCheckResult struct {
 
 const marginModeMixed = "mixed"
 
-// VerifyLiveAccountsWithRuntimeDeps runs the same startup account checks but
+// VerifyLiveAccounts runs the same startup account checks but
 // reports failures instead of setting NoTrade. The execution-backed order
 // managers do not honour AccountConfig.NoTrade, so a failed check there must
 // stop startup (fail closed) rather than be recorded in an ignored flag.
-func VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error {
-	failed := checkLiveAccountsWithRuntimeDeps(deps)
+func VerifyLiveAccounts(deps *biz.RuntimeDeps) error {
+	failed := checkLiveAccounts(deps)
 	if len(failed) == 0 {
 		return nil
 	}
@@ -52,12 +52,12 @@ func VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error {
 	return fmt.Errorf("live account check failed: %s", strings.Join(parts, " | "))
 }
 
-// checkLiveAccountsWithRuntimeDeps returns the failing accounts with their
+// checkLiveAccounts returns the failing accounts with their
 // error text.
-func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
+func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 	failed := make(map[string]string)
 	state := deps.Core
-	if state == nil || !state.EnvReal || deps.Markets.Len() == 0 {
+	if state == nil || !state.IsReal() || deps.Markets.Len() == 0 {
 		return failed
 	}
 	logger := deps.Logger()
@@ -91,7 +91,7 @@ func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
 		if len(res.errors) > 0 {
 			errMsg := "ERROR: " + strings.Join(res.errors, "; ")
 			logger.Error("account disabled", zap.String("acc", account), zap.String("error", errMsg))
-			sendRuntimeMessage(&deps, map[string]interface{}{
+			sendRuntimeMessage(deps, map[string]interface{}{
 				"type":    rpc.MsgTypeException,
 				"account": account,
 				"status":  errMsg,
@@ -122,11 +122,11 @@ type AccountCheckReport struct {
 	Summary string
 }
 
-// CheckAccountWithExchange runs the legacy startup checks (trade permission,
+// CheckAccount runs the legacy startup checks (trade permission,
 // withdraw/IP warnings, balance against expected wallet amounts, account
 // access capability) for one account on an explicit exchange and reports the
 // result without side effects such as notifications or NoTrade flags.
-func CheckAccountWithExchange(exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
+func CheckAccount(exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
 	// texts in the default language: the caller has no runtime configuration
 	const lang = ""
 	res := runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware)
@@ -135,7 +135,7 @@ func CheckAccountWithExchange(exchange banexg.BanExchange, account string, expec
 
 func runAccountCheck(lang string, exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
 	res := &accCheckResult{balanceSummary: balanceUnknownSummary(lang)}
-	balances := fetchAccountBalanceWithExchange(lang, exchange, account, res)
+	balances := fetchAccountBalance(lang, exchange, account, res)
 	if balances != nil {
 		balances.Init()
 		res.balanceSummary, res.errors = buildBalanceSummary(lang, balances, expected)
@@ -149,7 +149,7 @@ func runAccountCheck(lang string, exchange banexg.BanExchange, account string, e
 	}
 	applyAccountAccess(res, access)
 	if res.marginMode == "" && marginAware {
-		res.marginMode = fetchMarginModeFromPositionsWithExchange(exchange, account, settleCoins)
+		res.marginMode = fetchMarginModeFromPositions(exchange, account, settleCoins)
 	}
 	if res.tradeKnown && !res.tradeAllowed {
 		res.errors = append(res.errors, accMsg(lang, "no_trade_permission", "No trading permission"))
@@ -163,7 +163,7 @@ func runAccountCheck(lang string, exchange banexg.BanExchange, account string, e
 	return res
 }
 
-func fetchAccountBalanceWithExchange(lang string, exchange banexg.BanExchange, account string, res *accCheckResult) *banexg.Balances {
+func fetchAccountBalance(lang string, exchange banexg.BanExchange, account string, res *accCheckResult) *banexg.Balances {
 	if exchange == nil {
 		res.errors = append(res.errors, "exchange is not configured")
 		return nil
@@ -325,7 +325,7 @@ func boolSummary(lang string, val bool, known bool, yes string, no string) strin
 	return no
 }
 
-func fetchMarginModeFromPositionsWithExchange(exchange banexg.BanExchange, account string, settleCoins []string) string {
+func fetchMarginModeFromPositions(exchange banexg.BanExchange, account string, settleCoins []string) string {
 	if exchange == nil {
 		return ""
 	}

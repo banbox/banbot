@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,8 +34,8 @@ func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instru
 		t.Fatal(err)
 	}
 	// One linear market on the venue: its spot instrument is outside the markets, i.e. reference data.
-	s := &DevServer{Data: &data.RuntimeDeps{Symbols: symbols,
-		Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), ""),
+	s := &DevServer{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
 	}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * maxDerivedDiagnosticQuery})
@@ -72,7 +73,7 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	raw := `{"timeframe":"1h","fill":"skip","max_wait_ms":50,"legs":{"spot":{"symbol":"BTC/USDT","field":"custom"}},"outputs":[{"name":"spread","expr":"zscore(ma(_cur_.close-spot,4),8)"},{"name":"smoothed","expr":"ma(spread,3)"}]}`
 	query := url.Values{"spec": {raw}, "job_symbol": {symbol.Symbol}, "warmup_bars": {"10"}}
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
-	state := strat.NewStateWithRuntime(nil, nil, s.Data.Config.View(), s.Data.Symbols, nil)
+	state := strat.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
 	job := strat.NewInspectionJob(nil, nil, symbol, spec.TimeFrame, "", func(string) {})
 	job.BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)

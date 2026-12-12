@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"net"
 	"reflect"
 	"strings"
@@ -146,7 +147,9 @@ func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGener
 	if err := symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
-	deps := &RuntimeDeps{Core: state, Clock: btime.NewClockState(true, time.UTC), ExchangeName: "fixture", MarketType: "linear", Symbols: symbols, Strategies: strat.NewState(), Market: com.NewMarketState(), Catalog: NewDataSourceCatalog()}
+	deps := &RuntimeDeps{
+		Env:          &rtenv.Env{Core: state, Clock: btime.NewClockState(true, time.UTC), Symbols: symbols},
+		ExchangeName: "fixture", MarketType: "linear", Strategies: strat.NewState(), Market: com.NewMarketState(), Catalog: NewDataSourceCatalog()}
 	deps.Clock.SetTimeMS(1_000_000)
 	var requests []SubscriptionRequest
 	for _, timeframe := range timeframes {
@@ -320,7 +323,9 @@ func TestLiveKlineGenerationCanceledDialUsesSubscriptionContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	watcher, dialErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{Core: state, SubscriptionContext: ctx, IsolatedSubscriptions: true}, listener.Addr().String())
+	watcher, dialErr := NewSeriesWatcher(&RuntimeDeps{
+		Env:                 &rtenv.Env{Core: state},
+		SubscriptionContext: ctx, IsolatedSubscriptions: true}, listener.Addr().String())
 	if watcher != nil {
 		watcher.ClientIO.Stop()
 		watcher.ClientIO.Join()

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
@@ -42,7 +43,9 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	if err := symbols.SetInstruments([]*orm.Instrument{ins}); err != nil {
 		t.Fatal(err)
 	}
-	m := &SharedOrderMgr{deps: RuntimeDeps{Symbols: symbols, Strategies: strat.NewState()}}
+	m := &SharedOrderMgr{deps: &RuntimeDeps{
+		Env:        &rtenv.Env{Symbols: symbols},
+		Strategies: strat.NewState()}}
 	m.settleOnce.Do(func() {})
 	m.settle = host
 	m.deps.Strategies.AddAdjEventSub(m.observeAdjEvent)

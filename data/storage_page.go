@@ -14,7 +14,7 @@ import (
 )
 
 // ReadSubscriptionPage retains arbitrary series repository projections.
-// Kline pages require ReadSubscriptionPageWithRuntimeDeps so their exchange,
+// Kline pages require ReadRuntimePage so their exchange,
 // adjustment and symbol ownership are explicit.
 func (c *DataSourceCatalog) ReadSubscriptionPage(ctx context.Context, repo orm.SeriesRepo, storage *orm.Storage, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 	if ctx == nil || c == nil || limit <= 0 {
@@ -167,9 +167,9 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 	return out
 }
 
-// ReadSubscriptionPageWithRuntimeDeps also retains the runtime's historical
+// ReadRuntimePage also retains the runtime's historical
 // coverage, adjustment/symbol scope and exchange adapter on kline reads.
-func (c *DataSourceCatalog) ReadSubscriptionPageWithRuntimeDeps(ctx context.Context, repo orm.SeriesRepo, deps *RuntimeDeps, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
+func (c *DataSourceCatalog) ReadRuntimePage(ctx context.Context, repo orm.SeriesRepo, deps *RuntimeDeps, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 	if deps == nil {
 		return nil, fmt.Errorf("runtime page dependencies are required")
 	}

@@ -35,9 +35,9 @@ type TradeFeeder struct {
 	num       int
 }
 
-// NewTradeFeederWithRuntimeDeps binds trade replay timing and loading to one
+// NewTradeFeeder binds trade replay timing and loading to one
 // runtime.
-func NewTradeFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, l *WsDataLoader) (*TradeFeeder, *errs.Error) {
+func NewTradeFeeder(deps *RuntimeDeps, exs *orm.Instrument, l *WsDataLoader) (*TradeFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "trade feeder requires explicit runtime dependencies")
 	}

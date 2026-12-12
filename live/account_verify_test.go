@@ -1,6 +1,7 @@
 package live
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -30,16 +31,15 @@ func (e accessExchange) FetchAccountPositions([]string, map[string]interface{}) 
 	return nil, nil
 }
 
-func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) biz.RuntimeDeps {
+func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.RuntimeDeps {
 	// one linear market whose broker is the stub, traded by the account under test
 	exchange := accessExchange{access: access}
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
-	return biz.RuntimeDeps{
-		Core:     &core.State{EnvReal: true},
-		Markets:  markets,
+	return &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSnapshot(&config.Config{})},
+
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
-		Config:   config.NewSnapshot(&config.Config{}),
 	}
 }
 
@@ -47,7 +47,7 @@ func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) biz.Run
 // ignore NoTrade, so the verifier reports instead of flagging the account.
 func TestVerifyLiveAccountsFailsClosedWithoutTouchingNoTrade(t *testing.T) {
 	cfg := &config.AccountConfig{}
-	err := VerifyLiveAccountsWithRuntimeDeps(verifyDeps(&banexg.AccountAccess{TradeKnown: true, TradeAllowed: false}, cfg))
+	err := VerifyLiveAccounts(verifyDeps(&banexg.AccountAccess{TradeKnown: true, TradeAllowed: false}, cfg))
 	if err == nil || !strings.Contains(err.Error(), "acc") {
 		t.Fatalf("expected a failure naming the account, got %v", err)
 	}
@@ -58,7 +58,7 @@ func TestVerifyLiveAccountsFailsClosedWithoutTouchingNoTrade(t *testing.T) {
 
 func TestVerifyLiveAccountsPassesAllowedAccount(t *testing.T) {
 	cfg := &config.AccountConfig{}
-	if err := VerifyLiveAccountsWithRuntimeDeps(verifyDeps(&banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}, cfg)); err != nil {
+	if err := VerifyLiveAccounts(verifyDeps(&banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}, cfg)); err != nil {
 		t.Fatalf("unexpected failure: %v", err)
 	}
 }
@@ -66,7 +66,7 @@ func TestVerifyLiveAccountsPassesAllowedAccount(t *testing.T) {
 func TestVerifyLiveAccountsSkipsNonRealEnv(t *testing.T) {
 	deps := verifyDeps(&banexg.AccountAccess{TradeKnown: true}, &config.AccountConfig{})
 	deps.Core = &core.State{}
-	if err := VerifyLiveAccountsWithRuntimeDeps(deps); err != nil {
+	if err := VerifyLiveAccounts(deps); err != nil {
 		t.Fatalf("non-real env must not be checked: %v", err)
 	}
 }
@@ -90,13 +90,13 @@ func TestVerifyLiveAccountsDegradesWithoutPositionCapability(t *testing.T) {
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	deps := verifyDeps(nil, &config.AccountConfig{})
 	deps.Markets = markets
-	if err := VerifyLiveAccountsWithRuntimeDeps(deps); err != nil {
+	if err := VerifyLiveAccounts(deps); err != nil {
 		t.Fatalf("a venue without positions must not fail the account: %v", err)
 	}
 	if exchange.posCalls != 1 {
 		t.Fatalf("positions asked %d times, want 1 (margin-aware market)", exchange.posCalls)
 	}
-	if mode := fetchMarginModeFromPositionsWithExchange(exchange, "acc", nil); mode != "" {
+	if mode := fetchMarginModeFromPositions(exchange, "acc", nil); mode != "" {
 		t.Fatalf("margin mode = %q, want unknown", mode)
 	}
 }
@@ -112,7 +112,7 @@ func TestVerifyLiveAccountsSkipsAccountWithoutTradingVenue(t *testing.T) {
 	if _, err := markets.AccountExchange("acc"); !exg.IsNotSupported(err) {
 		t.Fatalf("account venue = %v, want not supported", err)
 	}
-	if err := VerifyLiveAccountsWithRuntimeDeps(deps); err != nil {
+	if err := VerifyLiveAccounts(deps); err != nil {
 		t.Fatalf("an account without a trading venue must be skipped: %v", err)
 	}
 }

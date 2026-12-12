@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/goods"
@@ -193,7 +194,9 @@ func TestRankDefaultReadsDailyBarsWithPIT(t *testing.T) {
 }
 
 func TestGoodsVolsRefusesDownloadCapableRuntime(t *testing.T) {
-	if _, err := GoodsVols(&goods.RuntimeDeps{})(t.Context(), nil, "1d", 1, 1); err == nil {
+	if _, err := GoodsVols(&goods.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})(t.Context(), nil, "1d", 1, 1); err == nil {
 		t.Fatal("must refuse a runtime that may download")
 	}
 }

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -43,11 +44,11 @@ func (e *closeToolExchange) CreateOrder(symbol, _ string, _ string, _ float64, _
 	return &banexg.Order{Status: "filled"}, nil
 }
 
-func closeToolDeps(exchange banexg.BanExchange) biz.RuntimeDeps {
+func closeToolDeps(exchange banexg.BanExchange) *biz.RuntimeDeps {
 	state := &core.State{}
-	return biz.RuntimeDeps{
-		Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange),
-		Config:   config.NewSnapshot(&config.Config{BaseCurrency: "USDT"}),
+	return &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange), Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+
 		Accounts: map[string]*config.AccountConfig{"a": {}, "b": {}},
 	}
 }
@@ -57,7 +58,7 @@ func TestCloseOrdersWithRuntimeDepsRequiresConfirmationBeforeExchangeCalls(t *te
 		orders:    []*banexg.Order{{ID: "open", Symbol: "BTC/USDT", Status: "open"}},
 		positions: []*banexg.Position{{Symbol: "BTC/USDT", Side: banexg.PosSideLong, Contracts: 1}},
 	}
-	_, err := CloseOrdersWithRuntimeDeps(closeToolDeps(exchange), TradeCloseRequest{Exchange: true})
+	_, err := CloseOrders(closeToolDeps(exchange), TradeCloseRequest{Exchange: true})
 	if err == nil {
 		t.Fatal("unconfirmed close-all unexpectedly succeeded")
 	}
@@ -73,8 +74,11 @@ func TestCloseRequiresExecutionOwner(t *testing.T) {
 		for _, raw := range []bool{false, true} {
 			exchange := &closeToolExchange{}
 			deps := closeToolDeps(exchange)
-			deps.Core.EnvReal = envReal
-			_, err := CloseOrdersWithRuntimeDeps(deps, TradeCloseRequest{Accounts: []string{"a"}, Exchange: raw, Confirmed: true})
+			if envReal {
+				deps.Core.SetMode(core.ModeLive)
+				deps.Core.SetEnv(core.EnvProd)
+			}
+			_, err := CloseOrders(deps, TradeCloseRequest{Accounts: []string{"a"}, Exchange: raw, Confirmed: true})
 			if err == nil || !strings.Contains(err.Error(), "execution account") {
 				t.Fatalf("close without an execution owner = %v, want refusal", err)
 			}

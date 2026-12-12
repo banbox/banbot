@@ -18,7 +18,7 @@ func TestPrivateExchangeDataCapability(t *testing.T) {
 			deps.HubOrderBridge = &biz.HubOrderBridgeConfig{}
 		}
 		app := fiber.New()
-		RegisterBotAPI(app, *deps)
+		RegisterBotAPI(app, deps)
 		code, body := doReq(t, app, http.MethodGet, "/private_exchange_data", "")
 		if code != 200 || strings.Contains(body, `"hub_credentials_required":true`) != hub {
 			t.Fatalf("hub=%v: status %d, body %s", hub, code, body)

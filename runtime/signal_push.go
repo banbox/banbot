@@ -21,7 +21,7 @@ var (
 // signalPushConfig returns the active signal_push config, or nil when the
 // runtime is not a real-money live runtime or the push is disabled/incomplete.
 func (r *Runtime) signalPushConfig() *config.SignalPushConfig {
-	if r == nil || r.Config == nil || r.Core == nil || !r.Core.EnvReal {
+	if r == nil || r.Config == nil || r.Core == nil || !r.Core.IsReal() {
 		return nil
 	}
 	view := r.Config.View()

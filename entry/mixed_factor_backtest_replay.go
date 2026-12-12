@@ -371,7 +371,7 @@ func (rp *mixedReplay) assembleAccount(account string) (*mixedConsumer, error) {
 	if err := rp.loadTSJobs(rt, ac); err != nil {
 		return nil, err
 	}
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := biz.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		return nil, traderErr
 	}
@@ -440,12 +440,12 @@ func (rp *mixedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssemb
 	if err != nil {
 		return err
 	}
-	biz.InitFakeWalletsWithRuntimeDeps(rt.BizDeps())
+	biz.InitFakeWallets(rt.BizDeps())
 	biz.InitSharedOrderMgr(rt.BizDeps(), nil)
-	if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
+	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
-	manager, ok := biz.GetOdMgrWithState(rt.Trading, ac.account).(*biz.SharedOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*biz.SharedOrderMgr)
 	if !ok {
 		return errors.New("mixed replay: shared TS order manager is required")
 	}
@@ -575,7 +575,7 @@ func (rp *mixedReplay) observeConsumers(selected []mixedConsumer) func(context.C
 			if err := consumer.trader.FlushDerived(batch.AtMS, false); err != nil {
 				return err
 			}
-			biz.TryFireBatchesWithRuntimeDeps(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
+			biz.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
 		}
 		return nil
 	}
@@ -642,7 +642,7 @@ func feedConsumer(ctx context.Context, consumer mixedConsumer, batch runner.Hist
 		}
 		series := row.Series
 		if !series.IsWarmUp && series.Source == consumer.base.Prices.Source && series.TimeFrame == consumer.base.Prices.TimeFrame {
-			if err := biz.GetOdMgrWithState(consumer.task.Trading, consumer.trader.RuntimeDependencies().DefaultAccount).UpdateByDataSeries(nil, &series); err != nil {
+			if err := biz.GetOdMgr(consumer.task.Trading, consumer.trader.RuntimeDependencies().DefaultAccount).UpdateByDataSeries(nil, &series); err != nil {
 				return err
 			}
 		}

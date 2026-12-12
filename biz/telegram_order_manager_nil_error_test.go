@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -34,8 +35,10 @@ func TestTelegramOrderManagerSuccessReturnsNilError(t *testing.T) {
 	// The service rate-limits identical source/actor/action within 1s, so each
 	// call gets its own manager (own service) over the same runtime state.
 	newMgr := func() *TelegramOrderManager {
-		return NewTelegramOrderManagerWithRuntimeDeps(RuntimeDeps{
-			Core: state, Clock: clock, Orders: orders, Trading: trading,
+		return NewTelegramOrderManager(&RuntimeDeps{
+			Env: &rtenv.Env{Core: state, Clock: clock},
+
+			Orders: orders, Trading: trading,
 			Accounts: map[string]*config.AccountConfig{"acc": {}},
 		})
 	}

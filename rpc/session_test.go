@@ -32,7 +32,7 @@ func TestDashboardClientUsesSessionState(t *testing.T) {
 	if stateErr != nil {
 		t.Fatal(stateErr)
 	}
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	session := &Session{Core: state}
 	legacyClientPresent := utils2.HasBanConn()
 	defer func() {

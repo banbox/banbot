@@ -88,7 +88,7 @@ func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, optio
 			// no account of this runtime trades on the venue: its session carries no credentials to write with
 			continue
 		}
-		identity, err := options.sessionIdentity(session, runtime.Core.RunEnv, len(sessions))
+		identity, err := options.sessionIdentity(session, runtime.Core.EnvKind().String(), len(sessions))
 		if err != nil {
 			finish(false)
 			return nil, nil, nil, err
@@ -126,7 +126,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 	if options.VenueSessionIdentity == "" {
 		return nil, nil, errors.New("runtime: legacy sender requires stable session identity and absolute shared lease directory")
 	}
-	if runtime.Core.RunEnv != core.RunEnvProd || runtime.Config.View() == nil {
+	if runtime.Core.EnvKind() != core.EnvProd || runtime.Config.View() == nil {
 		return nil, nil, errors.New("runtime: legacy sender requires explicit production account configuration")
 	}
 	domains := map[string]bool{}

@@ -18,7 +18,7 @@ import (
 
 func TestMCPApprovalOutcome(t *testing.T) {
 	service, _, _, cmd := remoteOpsFixture(t)
-	service.deps.Core.SetRunEnv(core.RunEnvDryRun)
+	service.deps.Core.SetEnv(core.EnvDryRun)
 	cmd.Action, cmd.Source, cmd.Principal, cmd.Idempotency = RemoteActionSetEntryPause, RemoteSourceMCP, "requester", "pause"
 	cmd.Enable, cmd.DisableHours = true, 0
 	if _, ok := service.MCPApprovalOutcome(cmd); ok {
@@ -88,7 +88,7 @@ func TestApprovedMCPRejectsExpiredJobMutation(t *testing.T) {
 	for _, action := range []string{RemoteActionForceEnter, RemoteActionSetJobParams, RemoteActionSetJobEnabled} {
 		t.Run(action, func(t *testing.T) {
 			service, job, manager, cmd := remoteOpsFixture(t)
-			service.deps.Core.SetRunEnv(core.RunEnvDryRun)
+			service.deps.Core.SetEnv(core.EnvDryRun)
 			cmd.Action, cmd.Source, cmd.Principal, cmd.Idempotency = action, RemoteSourceMCP, "requester", "job"
 			cmd.Entry = RemoteEntry{Side: "long", Cost: 50}
 			cmd.Params = map[string]float64{"period": 6}
@@ -116,7 +116,7 @@ func TestApprovedMCPRejectsExpiredJobMutation(t *testing.T) {
 
 func TestApprovedMCPResumeChecksPauseAtMutation(t *testing.T) {
 	service, _, _, cmd := remoteOpsFixture(t)
-	service.deps.Core.SetRunEnv(core.RunEnvDryRun)
+	service.deps.Core.SetEnv(core.EnvDryRun)
 	cmd.Action, cmd.Source, cmd.Principal, cmd.Idempotency = RemoteActionSetEntryPause, RemoteSourceMCP, "requester", "resume"
 	cmd.Enable, cmd.DisableHours = true, 0
 	stale := errs.NewMsg(errs.CodeParamInvalid, "pause changed")
@@ -139,7 +139,7 @@ func TestApprovedMCPMarkerReadAllowsTradingLock(t *testing.T) {
 		RemoteActionSetJobEnabled, RemoteActionSetEntryPause} {
 		t.Run(action, func(t *testing.T) {
 			service, job, manager, cmd := remoteOpsFixture(t)
-			service.deps.Core.SetRunEnv(core.RunEnvDryRun)
+			service.deps.Core.SetEnv(core.EnvDryRun)
 			cmd.Action, cmd.Source, cmd.Principal = action, RemoteSourceMCP, "requester"
 			var closeIDs []int64
 			hold := func(write func()) {

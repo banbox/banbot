@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,9 @@ run_policy:
 `
 
 func newTestDevServer(dataDir string) *DevServer {
-	return newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, dataDir, "")}})
+	return newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "")},
+	}})
 }
 
 func writeSeparateReport(t *testing.T, dir string, orderNum int) {

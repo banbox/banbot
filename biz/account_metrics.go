@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func bindRuntimeAccountMetrics(deps RuntimeDeps) *errs.Error {
+func bindRuntimeAccountMetrics(deps *RuntimeDeps) *errs.Error {
 	if deps.Trading == nil || deps.DefaultAccount == "" {
 		return nil
 	}
@@ -24,7 +24,7 @@ func bindRuntimeAccountMetrics(deps RuntimeDeps) *errs.Error {
 	})
 }
 
-func readRuntimeAccountMetrics(deps RuntimeDeps, account string) strat.AccountMetrics {
+func readRuntimeAccountMetrics(deps *RuntimeDeps, account string) strat.AccountMetrics {
 	if deps.SharedExecution != nil {
 		return readSharedAccountMetrics(deps)
 	}
@@ -38,7 +38,7 @@ func readRuntimeAccountMetrics(deps RuntimeDeps, account string) strat.AccountMe
 		return strat.AccountMetrics{}
 	}
 	acc := account
-	if (deps.Core == nil || !deps.Core.EnvReal) && deps.DefaultAccount != "" {
+	if (deps.Core == nil || !deps.Core.IsReal()) && deps.DefaultAccount != "" {
 		acc = deps.DefaultAccount
 	} else if acc == "" {
 		acc = deps.DefaultAccount
@@ -48,7 +48,7 @@ func readRuntimeAccountMetrics(deps RuntimeDeps, account string) strat.AccountMe
 		return strat.AccountMetrics{}
 	}
 	var open []*ormo.InOutOrder
-	ordersSynced := deps.Core == nil || !deps.Core.EnvReal
+	ordersSynced := deps.Core == nil || !deps.Core.IsReal()
 	if deps.Orders != nil {
 		if deps.Orders.GetSyncStamp(acc) > 0 {
 			ordersSynced = true
@@ -469,7 +469,7 @@ func (w *BanWallets) accountMetrics(open []*ormo.InOutOrder, ordersSynced, wantA
 	return strat.AccountMetrics{Equity: equity, Available: available, Peak: peak, Valid: true}
 }
 
-func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
+func readSharedAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
 	if deps.SharedExecution == nil {
 		return strat.AccountMetrics{}
 	}
@@ -513,7 +513,7 @@ func readSharedAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 	return snapshotToAccountMetrics(deps, snapshot, marks, bridge)
 }
 
-func readHubAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
+func readHubAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
 	reader := hubTSAccountReader(deps)
 	if reader == nil {
 		return strat.AccountMetrics{}
@@ -521,7 +521,7 @@ func readHubAccountMetrics(deps RuntimeDeps) strat.AccountMetrics {
 	return reader.read(deps)
 }
 
-func snapshotToAccountMetrics(deps RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
+func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
 	hasActivity := !snapshot.AccountSettledCash.IsZero() ||
 		len(snapshot.ActualPositions) > 0 ||
 		len(snapshot.Lots) > 0 ||
@@ -673,7 +673,7 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 		}
 		if runs.hubBacked {
 			if state != nil {
-				if m := readRuntimeAccountMetrics(*t.runtime, run.name); m.Valid && m.Equity > 0 {
+				if m := readRuntimeAccountMetrics(t.runtime, run.name); m.Valid && m.Equity > 0 {
 					state.ObserveAccountEquity(run.name, m.Equity)
 				}
 			}
@@ -693,7 +693,7 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 			open = appendOpenOrders((*snapBuf)[:0], run.openOds)
 			run.openLock.Unlock()
 		}
-		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.EnvReal ||
+		ordersSynced := t.runtime.Core == nil || !t.runtime.Core.IsReal() ||
 			(t.runtime.Orders != nil && t.runtime.Orders.GetSyncStamp(run.name) > 0)
 		m := wallet.accountMetrics(open, ordersSynced, false) // only the equity is observed
 		if snapBuf != nil {
@@ -714,7 +714,7 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 // account credentials, so private exchange queries are not available to it.
 // The balance is the ledger's settled cash plus marked positions (Equity) and
 // what remains after margin (Available), in the account settlement currency.
-func ExecutionAccountBalance(deps RuntimeDeps, account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
+func ExecutionAccountBalance(deps *RuntimeDeps, account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
 	switch {
 	case deps.SharedExecution != nil:
 		currency = deps.SharedExecution.AccountKey().SettlementDomain

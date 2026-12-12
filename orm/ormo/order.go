@@ -1143,7 +1143,7 @@ func fireOdEdit(od *InOutOrder, action string) {
 	var envReal bool
 	if od != nil && od.state != nil {
 		listener = od.state.GetEditListener()
-		envReal = od.state.softwareEditEnabled() || od.state.runtimeCore != nil && od.state.runtimeCore.EnvReal
+		envReal = od.state.softwareEditEnabled() || od.state.runtimeCore != nil && od.state.runtimeCore.IsReal()
 	}
 	if listener == nil || !envReal || od == nil || od.ID <= 0 {
 		return

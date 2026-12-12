@@ -64,7 +64,7 @@ func TestBacktestRuntimesAreIsolated(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer live.Close()
-		live.SetRunMode(core.RunModeLive)
+		live.SetMode(core.ModeLive)
 		liveClock := btime.NewClockState(false, nil)
 		stop := make(chan struct{})
 		var liveDone sync.WaitGroup
@@ -103,8 +103,8 @@ func TestBacktestRuntimesAreIsolated(t *testing.T) {
 				}
 			}
 		})
-		if !live.LiveMode || live.BackTestMode {
-			t.Fatalf("live instance mode changed: live=%v backtest=%v", live.LiveMode, live.BackTestMode)
+		if !live.IsLive() || live.IsBacktest() {
+			t.Fatalf("live instance mode changed: live=%v backtest=%v", live.IsLive(), live.IsBacktest())
 		}
 	})
 }

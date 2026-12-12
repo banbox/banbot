@@ -2,6 +2,7 @@ package base
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/op"
 	"io"
 	"net/http/httptest"
@@ -106,7 +107,7 @@ func TestSymbolsRouteListsEveryMarketByLabel(t *testing.T) {
 	deps := runtimeKlineDeps(t, 1)
 	deps.Symbols, deps.Exchange, deps.Markets = catalog, nil, markets
 	app := fiber.New()
-	RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), deps, op.FiberOptions{})
+	RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})
 	list := func(path string, status int) []map[string]any {
 		t.Helper()
 		res, err := app.Test(httptest.NewRequest("GET", path, nil))
@@ -163,7 +164,9 @@ func TestKlineHandlersUseTheVenueOfTheInstrumentMarket(t *testing.T) {
 	if exchange, err := h.exchange(catalog.BySID(3)); err == nil || exchange != nil {
 		t.Fatalf("instrument outside the markets got venue %v", exchange)
 	}
-	noMarkets := data.RuntimeDeps{Core: deps.Core, Clock: deps.Clock, Symbols: orm.NewCatalog(), Storage: deps.Storage, Catalog: deps.Catalog, Config: deps.Config}
+	noMarkets := data.RuntimeDeps{
+		Env:     &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Symbols: orm.NewCatalog(), Storage: deps.Storage, Config: deps.Config},
+		Catalog: deps.Catalog}
 	if err := (klineHandlers{deps: &noMarkets}).validate(); err == nil {
 		t.Fatal("handlers without a venue or market were accepted")
 	}

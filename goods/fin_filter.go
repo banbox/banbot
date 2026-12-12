@@ -148,7 +148,7 @@ func finValue(line *orm.FinTimeline, ref orm.FinFieldRef, tMS, maxAgeMS int64) f
 	return val
 }
 
-func (f *FundamentalFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *FundamentalFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}

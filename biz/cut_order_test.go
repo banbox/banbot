@@ -34,7 +34,7 @@ func TestCutOrderSkipsWalletSplitWhenSymbolPartsFail(t *testing.T) {
 func TestCloseAccOrdersMissingManagerReturnsError(t *testing.T) {
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 1}}
 	for name, state := range map[string]*TradingState{"no manager": NewTradingState(), "no runtime": nil} {
-		ok, fail, err := CloseAccOrdersWithState(state, "none", []*ormo.InOutOrder{od}, nil)
+		ok, fail, err := CloseAccOrders(state, "none", []*ormo.InOutOrder{od}, nil)
 		if err == nil || ok != 0 || fail != 1 {
 			t.Fatalf("%s: got %d %d %v", name, ok, fail, err)
 		}

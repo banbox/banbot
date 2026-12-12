@@ -3,6 +3,7 @@ package dev
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"net/url"
 	"strconv"
 	"strings"
@@ -176,7 +177,7 @@ func (s *DevServer) bindDerivedDiagnostic(result *derivedDiagnosticResult, spec 
 		}
 		jobSymbol = &orm.Instrument{Scope: market.DataVenueID()}
 	}
-	state := strat.NewStateWithRuntime(nil, nil, s.Data.Config.View(), s.symbols(), s.markets())
+	state := strat.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.symbols(), Markets: s.markets()})
 	// A non-nil inspection effect hook disables symbol creation and loading on cache misses.
 	job := strat.NewInspectionJob(nil, nil, jobSymbol, spec.TimeFrame, "", func(string) {})
 	job.BindRuntimeState(state, nil, nil)

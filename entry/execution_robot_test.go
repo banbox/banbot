@@ -108,21 +108,6 @@ func funcCalls(fd *ast.FuncDecl, name string) bool {
 	return found
 }
 
-func funcAssignsField(fd *ast.FuncDecl, field string) bool {
-	found := false
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		if as, ok := n.(*ast.AssignStmt); ok {
-			for _, lhs := range as.Lhs {
-				if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == field {
-					found = true
-				}
-			}
-		}
-		return true
-	})
-	return found
-}
-
 // Every execution-backed runtime must start its maintenance jobs, expose the
 // log file to the dashboard and warn about ignored legacy keys: the launcher owns
 // the log file and the warning, the engine loops start the crons through it.
@@ -140,8 +125,8 @@ func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 		t.Error("Launcher.StartCrons does not start the execution robot crons")
 	}
 	open := funcDecl(t, "launcher.go", "Open")
-	if !funcAssignsField(open, "LogFile") {
-		t.Error("Launcher.Open does not set rt.Core.LogFile")
+	if !funcCalls(open, "SetLogFile") {
+		t.Error("Launcher.Open does not call rt.Core.SetLogFile")
 	}
 	if !funcCalls(open, "warnIgnoredExecutionConfig") {
 		t.Error("Launcher.Open does not warn about ignored config keys")

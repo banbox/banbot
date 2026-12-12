@@ -5,12 +5,12 @@
 ## 回测实例
 
 ```go
-func NewBackTestWithRuntimeDeps(
-    deps biz.RuntimeDeps, isOpt bool, outDir string,
+func NewBackTest(
+    deps *biz.RuntimeDeps, isOpt bool, outDir string,
 ) (*BackTest, *errs.Error)
 
-func NewBackTestLiteWithRuntimeDeps(
-    deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
+func NewBackTestLite(
+    deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
     getEnd data.FnGetInt64, pBar *utils.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
@@ -41,7 +41,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 
 ## 报告与结果字段
 
-`NewBTResult() *BTResult` 创建结果结构；报告依赖通过 `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` 绑定同一任务的配置、订单、钱包、时钟、存储和市场（`Markets`，品种经其所在市场的行情场所读取），不能靠安装全局配置补齐。
+`NewBTResult() *BTResult` 创建结果结构；报告依赖通过 `NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps` 绑定同一任务的配置、订单、钱包、时钟、存储和市场（`Markets`，品种经其所在市场的行情场所读取），不能靠安装全局配置补齐。
 
 | Go 字段 / JSON 字段 | 含义 |
 | --- | --- |
@@ -66,6 +66,6 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 
 ## 工具接口边界
 
-订单对比使用 CLI `tool cmp-orders` 或 `CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error`；`CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` 中的 `Identity` 由入口用 `ReadBacktestOrderSID(path)` 读出的 sid 解析。报告与工具函数只有接收 `biz.RuntimeDeps` 的形式：`BuildBtResultWithRuntimeDeps(args, deps)`、`CutOrdersInRangeWithRuntimeDeps(orders, startMS, endMS, deps)`（返回 `map[int32][]*ormo.InOutOrder`，按 sid 分组）、`CalcPairStatsWithRuntimeDeps(pairOrders, startMS, endMS, tf, deps)`、`CalcMeasureByOrdersWithRuntimeDeps(ods, deps)`、`DumpOrdersCSVWithRuntimeDeps(orders, outPath, deps)`、`BtFactorsWithRuntimeDeps(args, deps)`；品种挑选器用 `RegisterPairPicker(name, picker)` 注册。`RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` 管理 `tool bt-factor` 的滚动筛选函数，与原生 factor runner 不同。
+订单对比使用 CLI `tool cmp-orders` 或 `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`；`CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` 中的 `Identity` 由入口用 `ReadBacktestOrderSID(path)` 读出的 sid 解析。报告与工具函数只有接收 `biz.RuntimeDeps` 的形式：`BuildBtResult(args, deps)`、`CutOrdersInRange(orders, startMS, endMS, deps)`（返回 `map[int32][]*ormo.InOutOrder`，按 sid 分组）、`CalcPairStats(pairOrders, startMS, endMS, tf, deps)`、`CalcMeasureByOrders(ods, deps)`、`DumpOrdersCSV(orders, outPath, deps)`、`BtFactors(args, deps)`；品种挑选器用 `RegisterPairPicker(name, picker)` 注册。`RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` 管理 `tool bt-factor` 的滚动筛选函数，与原生 factor runner 不同。
 
 因子回测的 `events.jsonl`、`resolved.json`、`run.json` 和账户审计文件不是时序 `orders.gob`，不能据后者是否存在判断因子任务成败。见[因子 API](./factor.md)与 [Runtime API](./runtime.md)。

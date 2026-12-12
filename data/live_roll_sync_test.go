@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -33,14 +34,18 @@ func TestSyncRollTableDispatchesVenueRule(t *testing.T) {
 	venueRule := orm.RollRule{Kind: orm.RollKindVenue}
 
 	// a data venue without a contract chain is an error, not a silent skip
-	plain := &RuntimeDeps{Exchange: base}
+	plain := &RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: base}
 	if _, err := syncRollTable(context.Background(), plain, &orm.Queries{}, cont, venueRule); err == nil || !strings.Contains(err.Message(), "roll rule venue") {
 		t.Fatalf("a venue without a contract chain: err=%v", err)
 	}
 
 	// with the capability the venue sync is reached (the empty Queries has no catalog: rollCheck rejects it there),
 	// not the local derivation that refuses kind venue with "is synced with SyncRollTableFromVenue"
-	deps := &RuntimeDeps{Exchange: &chainExchange{BanExchange: base, main: "ag2404"}}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: &chainExchange{BanExchange: base, main: "ag2404"}}
 	_, err := syncRollTable(context.Background(), deps, &orm.Queries{}, cont, venueRule)
 	if err == nil || !strings.Contains(err.Message(), "a catalog is required") {
 		t.Fatalf("the venue sync was not reached: err=%v", err)

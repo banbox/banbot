@@ -171,13 +171,13 @@ func RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)
 	if deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for pair refresh")
 	}
-	if deps.Config == nil {
+	if deps.ConfigView() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config is required for pair refresh")
 	}
 	if deps.Core == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime core state is required for pair refresh")
 	}
-	cfg := deps.Config
+	cfg := deps.ConfigView()
 	var scopes []*RuntimeDeps
 	if deps.scoped() {
 		scopes = []*RuntimeDeps{deps}
@@ -220,7 +220,7 @@ type selectionRun struct {
 }
 
 func (r *selectionRun) policy(policy *config.RunPolicyConfig) *errs.Error {
-	cfg := r.deps.Config
+	cfg := r.deps.ConfigView()
 	var labels []string
 	policyName := ""
 	if policy != nil {
@@ -328,7 +328,7 @@ func (r *selectionRun) groupNames(names, labels []string, scopes []*RuntimeDeps)
 		res[marketLabelOf(r.deps)] = slices.Clone(names)
 		return res, nil
 	}
-	prefer := r.deps.Config.QuoteCurrencies()
+	prefer := r.deps.ConfigView().QuoteCurrencies()
 	for _, name := range names {
 		refs, err := r.deps.Symbols.FindMarkets(name, labels, prefer...)
 		if err != nil {
@@ -351,7 +351,7 @@ func (r *selectionRun) groupNames(names, labels []string, scopes []*RuntimeDeps)
 
 // explicit selects the named instruments of a market.
 func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *errs.Error) {
-	cfg := r.deps.Config
+	cfg := r.deps.ConfigView()
 	scope = scopeCopy(scope)
 	pairs, _, err := selectExplicit(scope, symbols, r.timeMS)
 	if err != nil {
@@ -366,7 +366,7 @@ func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *e
 		if len(filters) > 0 {
 			filters = filters[1:]
 		}
-		if pairs, err = FilterPairsWithRuntimeDeps(filters, scope, pairs, r.timeMS); err != nil {
+		if pairs, err = FilterPairs(filters, scope, pairs, r.timeMS); err != nil {
 			return nil, err
 		}
 	}
@@ -375,7 +375,7 @@ func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *e
 
 // universe produces the instruments of a configured universe.
 func (r *selectionRun) universe(scope *RuntimeDeps, cfg *config.UniverseConfig) (*part, *errs.Error) {
-	uni, err := NewUniverse(cfg, r.deps.Config)
+	uni, err := NewUniverse(cfg, r.deps.ConfigView())
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +389,7 @@ func (r *selectionRun) universe(scope *RuntimeDeps, cfg *config.UniverseConfig) 
 
 // pairlists produces the instruments of the default universe, the top-level `pairlists`.
 func (r *selectionRun) pairlists(scope *RuntimeDeps) (*part, *errs.Error) {
-	uni, err := pairlistsUniverse(r.deps.Config)
+	uni, err := pairlistsUniverse(r.deps.ConfigView())
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +398,7 @@ func (r *selectionRun) pairlists(scope *RuntimeDeps) (*part, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
-	return &part{pairs: applyPairMgr(r.deps.Config, prod.Symbols), contracts: prod.Contracts, skipped: scope.SkippedPairs}, nil
+	return &part{pairs: applyPairMgr(r.deps.ConfigView(), prod.Symbols), contracts: prod.Contracts, skipped: scope.SkippedPairs}, nil
 }
 
 func scopeCopy(d *RuntimeDeps) *RuntimeDeps {
@@ -430,7 +430,7 @@ func applyPairMgr(cfg *config.Config, pairs []string) []string {
 // minimum order cost exceeds the stake. skipped lists the pool members left out for lack of stored data
 // (AllowRetiredPairs); deps.SkippedPairs carries the same list.
 func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, []orm.SkippedPair, *errs.Error) {
-	cfg := deps.Config
+	cfg := deps.ConfigView()
 	if len(pairs) == 0 {
 		return nil, nil, nil
 	}
@@ -439,7 +439,7 @@ func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, 
 	if deps.AllowRetiredPairs {
 		// factor Weights backtest (PIT rule): a pool member without any stored data in this window is unavailable for it,
 		// not a reason to fail the run; the rest of the pool goes on
-		skipped, skipErr := orm.EnsureCurSymbolsSkippingUnavailable(deps.Symbols, deps.Exchange, pairs, deps.Config, deps.DataDir, deps.Core)
+		skipped, skipErr := orm.EnsureCurSymbolsSkippingUnavailable(deps.Symbols, deps.Exchange, pairs, deps.ConfigView(), deps.DataDir(), deps.Core)
 		if skipErr != nil {
 			return nil, nil, skipErr
 		}
@@ -459,7 +459,7 @@ func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, 
 			log.Warn(fmt.Sprintf("pool members without stored data inside the backtest window skipped: %s", strings.Join(names, ",")))
 		}
 	} else if err := orm.EnsureCurSymbolsWithRuntimeConfigRetired(deps.Symbols, deps.Exchange, pairs,
-		deps.Config, deps.DataDir, deps.Core, false); err != nil {
+		deps.ConfigView(), deps.DataDir(), deps.Core, false); err != nil {
 		return nil, nil, err
 	}
 	if len(pairs) > 0 && !useFrozenStaticPairsWithRuntime(cfg, deps.Core, pairs) {

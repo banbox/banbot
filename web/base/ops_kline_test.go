@@ -3,6 +3,7 @@ package base
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +16,9 @@ import (
 )
 
 func klineTestApp() (*fiber.App, *mcp.Registry) {
-	deps := &data.RuntimeDeps{}
+	deps := &data.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}
 	app := fiber.New(fiber.Config{ErrorHandler: ErrHandler})
 	op.Fiber(app.Group("/api/kline"), op.FiberOptions{}, KlineOps(deps)...)
 	reg := mcp.NewRegistry("test", "UTC")

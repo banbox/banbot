@@ -177,7 +177,7 @@ func runBacktestRoll(t *testing.T, sc rollScenario) (seq []string, a, b float64)
 func runLiveRoll(t *testing.T, sc rollScenario) (seq []string, a, b float64) {
 	_, rt, r := fvRollWorld(t)
 	if sc.retries != 0 {
-		cfg := rt.env.deps.Strategies.Config
+		cfg := rt.env.deps.Strategies.ConfigView()
 		if cfg.Markets == nil {
 			cfg.Markets = map[string]*config.MarketConfig{}
 		}

@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -24,10 +25,12 @@ type deferBucketEvent struct {
 func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled bool, bars int, skip func(i int) bool) ([]deferBucketEvent, int) {
 	t.Helper()
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	state := &core.State{BackTestMode: true}
+	state := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	symbols := orm.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
-	deps := &RuntimeDeps{Core: state, Symbols: symbols}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols},
+	}
 	var got []deferBucketEvent
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,

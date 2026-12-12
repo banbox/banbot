@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"slices"
@@ -210,7 +211,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 	if s.brackets == nil {
 		s.brackets = make(map[banexg.BanExchange]bool)
 	}
-	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.RunMode, s.netDisable, s.logger, s.brackets)
+	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.Mode().String(), s.netDisable, s.logger, s.brackets)
 }
 
 // initLeverageBrackets prepares the contract margin rules of every market's rule venue (its trading venue, else
@@ -446,7 +447,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
 	}
-	rt.Core.LogFile = s.logArgs.Logfile
+	rt.Core.SetLogFile(s.logArgs.Logfile)
 	return rt, nil
 }
 
@@ -564,8 +565,8 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 		if logErr != nil {
 			return logErr
 		}
-		rt.Core.Logger = logger
-		b, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), false, outDir)
+		rt.Core.SetLogger(logger)
+		b, err := opt.NewBackTest(rt.BizDeps(), false, outDir)
 		if err != nil {
 			return err
 		}
@@ -661,7 +662,7 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 		if logErr != nil {
 			return logErr
 		}
-		rt.Core.Logger = logger
+		rt.Core.SetLogger(logger)
 		if profileErr := session.commandLauncher(CommandData).StartProfiles(); profileErr != nil {
 			return profileErr
 		}
@@ -672,9 +673,10 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 // downloadRunPairs downloads the klines of the run's pairs and timeframes from the data venue of each pair.
 func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *zap.Logger) *errs.Error {
 	cfg := snapshot.View()
-	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: rt.Core, Clock: rt.Clock, Config: cfg, DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, ShowLog: true,
+	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
+
+		ShowLog: true,
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err
@@ -725,8 +727,8 @@ func (s *explicitEntrySession) backtestFactory(snapshot *config.Snapshot, isOpt 
 		cleanup()
 		return nil, nil, err
 	}
-	rt.Core.Logger = logger
-	bt, err := opt.NewBackTestWithRuntimeDeps(rt.BizDeps(), isOpt, outDir)
+	rt.Core.SetLogger(logger)
+	bt, err := opt.NewBackTest(rt.BizDeps(), isOpt, outDir)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -766,7 +768,7 @@ func runExplicitReport(args *config.CmdArgs) *errs.Error {
 	}
 	defer session.close()
 	return session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
-		return opt.BuildBtResultWithRuntimeDeps(args, rt.BizDeps())
+		return opt.BuildBtResult(args, rt.BizDeps())
 	})
 }
 
@@ -779,7 +781,7 @@ func runExplicitFactors(configs, raw []string) error {
 	defer session.close()
 	var runErr error
 	if err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
-		runErr = opt.BtFactorsWithRuntimeDeps(raw, rt.BizDeps())
+		runErr = opt.BtFactors(raw, rt.BizDeps())
 		return nil
 	}); err != nil {
 		return err

@@ -65,7 +65,7 @@ func (s *timeSeriesLiveSink) EnvironmentEnded(row *orm.DataSeries) error {
 	if row == nil || row.IsWarmUp {
 		return nil
 	}
-	manager := biz.GetOdMgrWithState(r.Trading, r.defaultAccount)
+	manager := biz.GetOdMgr(r.Trading, r.defaultAccount)
 	if manager == nil {
 		return errors.New("runtime: time-series environment-end manager unavailable")
 	}

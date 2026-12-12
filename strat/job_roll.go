@@ -71,7 +71,7 @@ func (s *StratJob) Mapped() *orm.Instrument {
 	if !s.Ins.Combined {
 		return s.Ins
 	}
-	return s.strategyState.MappedOf(s.Ins.ID)
+	return s.jobState().MappedOf(s.Ins.ID)
 }
 
 // RollPolicy is the policy of the job's strategy at a contract roll: config.RollPolicyAuto (default),

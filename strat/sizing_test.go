@@ -74,7 +74,7 @@ func TestOpenOrderSizingChecksAndTypedRejections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			job, events := sizingJob(t, tc.market)
-			job.strategyState.BindAccountBridge(&fakeBridge{probe: tc.bridge})
+			job.jobState().BindAccountBridge(&fakeBridge{probe: tc.bridge})
 			req := tc.req
 			if err := job.OpenOrder(&req); err != nil {
 				t.Fatalf("OpenOrder must not return an error for a typed refusal: %v", err.Short())
@@ -96,7 +96,7 @@ func TestOpenOrderSizingChecksAndTypedRejections(t *testing.T) {
 				!(*events)[0].Reject.Enter || (*events)[0].Reject.Tag != "t" || (*events)[0].Reject.Short != tc.req.Short {
 				t.Fatalf("events %+v", *events)
 			}
-			if got := job.strategyState.RejectCounts(); !reflect.DeepEqual(got, map[string]int{tc.wantReason: 1}) {
+			if got := job.jobState().RejectCounts(); !reflect.DeepEqual(got, map[string]int{tc.wantReason: 1}) {
 				t.Fatalf("RejectCounts %v", got)
 			}
 		})
@@ -112,8 +112,8 @@ func TestOpenOrderStillErrorsOnMalformedRequests(t *testing.T) {
 		t.Fatal("RiskRate > 1 is malformed")
 	}
 	job.flushEvents()
-	if len(*events) != 0 || len(job.strategyState.RejectCounts()) != 0 {
-		t.Fatalf("malformed requests are not rejections: %v %v", *events, job.strategyState.RejectCounts())
+	if len(*events) != 0 || len(job.jobState().RejectCounts()) != 0 {
+		t.Fatalf("malformed requests are not rejections: %v %v", *events, job.jobState().RejectCounts())
 	}
 }
 
@@ -153,7 +153,7 @@ func TestUnitValueCapsTheStakeByVolumeInBaseCurrency(t *testing.T) {
 	cfg := &config.Config{StakeAmount: 100, Leverage: 5, OpenVolRate: 1, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}}}
 	job, _ := newRiskSizingTestJob(t, banexg.MarketLinear, cfg, 10000, 2000, 0.4)
 	fb := &fakeBridge{unit: 3000}
-	job.strategyState.BindAccountBridge(fb)
+	job.jobState().BindAccountBridge(fb)
 	// the stake is the auto-sized one: stake_amount 100 x cost rate 50
 	req := &EnterReq{Tag: "t", CostRate: 50}
 	if err := job.OpenOrder(req); err != nil {
@@ -189,8 +189,8 @@ func TestZeroStakeRoundsToZero(t *testing.T) {
 	if len(got) != 1 || got[0].Reject.Reason != RejectRoundsToZero || job.PendingEntryCount() != 0 {
 		t.Fatalf("events %+v pending %d", got, job.PendingEntryCount())
 	}
-	if n := job.strategyState.RejectCounts()[RejectRoundsToZero]; n != 1 {
-		t.Fatalf("counts %v", job.strategyState.RejectCounts())
+	if n := job.jobState().RejectCounts()[RejectRoundsToZero]; n != 1 {
+		t.Fatalf("counts %v", job.jobState().RejectCounts())
 	}
 }
 

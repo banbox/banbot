@@ -5,12 +5,12 @@
 ## Backtest instances
 
 ```go
-func NewBackTestWithRuntimeDeps(
-    deps biz.RuntimeDeps, isOpt bool, outDir string,
+func NewBackTest(
+    deps *biz.RuntimeDeps, isOpt bool, outDir string,
 ) (*BackTest, *errs.Error)
 
-func NewBackTestLiteWithRuntimeDeps(
-    deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
+func NewBackTestLite(
+    deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
     getEnd data.FnGetInt64, pBar *utils.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
@@ -41,7 +41,7 @@ These entries require a Snapshot and isolated factory. Each factory call creates
 
 ## Reports and result fields
 
-`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` binds the task's configuration, orders, wallet, clock, storage and markets (`Markets`: an instrument is read through the data venue of its market); installing globals is not a substitute.
+`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps` binds the task's configuration, orders, wallet, clock, storage and markets (`Markets`: an instrument is read through the data venue of its market); installing globals is not a substitute.
 
 | Go field / JSON field | Meaning |
 | --- | --- |
@@ -66,6 +66,6 @@ These entries require a Snapshot and isolated factory. Each factory call creates
 
 ## Tool boundaries
 
-Use CLI `tool cmp-orders` or `CompareExgBTOrdersWithRuntimeDeps(options CompareOrdersOptions, deps CompareOrdersDeps) error`; in `CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` the entry resolves `Identity` from the sid read by `ReadBacktestOrderSID(path)`. Report and tool functions exist only in the form taking `biz.RuntimeDeps`: `BuildBtResultWithRuntimeDeps(args, deps)`, `CutOrdersInRangeWithRuntimeDeps(orders, startMS, endMS, deps)` (returns `map[int32][]*ormo.InOutOrder`, grouped by sid), `CalcPairStatsWithRuntimeDeps(pairOrders, startMS, endMS, tf, deps)`, `CalcMeasureByOrdersWithRuntimeDeps(ods, deps)`, `DumpOrdersCSVWithRuntimeDeps(orders, outPath, deps)` and `BtFactorsWithRuntimeDeps(args, deps)`; pair pickers are registered with `RegisterPairPicker(name, picker)`. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
+Use CLI `tool cmp-orders` or `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`; in `CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` the entry resolves `Identity` from the sid read by `ReadBacktestOrderSID(path)`. Report and tool functions exist only in the form taking `biz.RuntimeDeps`: `BuildBtResult(args, deps)`, `CutOrdersInRange(orders, startMS, endMS, deps)` (returns `map[int32][]*ormo.InOutOrder`, grouped by sid), `CalcPairStats(pairOrders, startMS, endMS, tf, deps)`, `CalcMeasureByOrders(ods, deps)`, `DumpOrdersCSV(orders, outPath, deps)` and `BtFactors(args, deps)`; pair pickers are registered with `RegisterPairPicker(name, picker)`. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
 
 Factor `events.jsonl`, `resolved.json`, `run.json`, and account audit artifacts are distinct from time-series `orders.gob`; its presence or absence cannot establish factor-task success. See [factor API](./factor.md) and [Runtime API](./runtime.md).

@@ -141,5 +141,5 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		}
 		return feeds.start(ctx, spider, private)
 	}
-	return data.RunLiveSpiderWithRuntimeDeps(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
+	return data.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
 }

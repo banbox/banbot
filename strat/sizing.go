@@ -70,8 +70,8 @@ func (s *State) accountBridge() AccountBridge {
 // unitBase is the base-currency value of one quantity unit at price: the notional per unit when the runtime
 // can convert it, else the price itself (a framework without account ledger values one unit at its price).
 func (s *StratJob) unitBase(price float64) float64 {
-	if s != nil && s.strategyState != nil && s.Ins != nil {
-		if b := s.strategyState.accountBridge(); b != nil {
+	if s != nil && s.jobState() != nil && s.Ins != nil {
+		if b := s.jobState().accountBridge(); b != nil {
 			if v, ok := b.UnitValue(s.effectiveAccountKey(), s.Ins.ID, price, s.ev.factor); ok && v > 0 {
 				return v
 			}
@@ -83,10 +83,10 @@ func (s *StratJob) unitBase(price float64) float64 {
 // probeEntry runs the account pre-check of an entry; it returns the typed reason, "" when the entry passes or
 // when nothing can be checked.
 func (s *StratJob) probeEntry(req *EnterReq, price float64) (reason string, qty float64) {
-	if s == nil || s.strategyState == nil || s.Ins == nil || s.IsWarmUpState() {
+	if s == nil || s.jobState() == nil || s.Ins == nil || s.IsWarmUpState() {
 		return "", 0
 	}
-	b := s.strategyState.accountBridge()
+	b := s.jobState().accountBridge()
 	if b == nil {
 		return "", 0
 	}

@@ -104,7 +104,7 @@ func newFinHarness(t *testing.T, coreState *core.State, store *finFakeStore, ins
 			yoyG: view.YoYGrowth("revenue"), dataRevenue: fields.Raw("revenue"), dataPub: fields.Int64(orm.FinColPubMS),
 			ready: s.DataHub.AllReady()}
 	}
-	h.job = &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", strategyState: h.state, runtimeCore: coreState}
+	h.job = &StratJob{rt: &jobRuntime{state: h.state, core: coreState}, Strat: stgy, Ins: ins, TimeFrame: "1d"}
 	h.job.DataHub = newJobDataHub(h.job)
 	return h
 }
@@ -158,7 +158,7 @@ func TestFinViewNoLookAhead(t *testing.T) {
 	ins := &orm.Instrument{ID: 101, Scope: "XT", Symbol: "AAA"}
 	store := &finFakeStore{}
 	finStory(store, ins.ID)
-	h := newFinHarness(t, &core.State{BackTestMode: true}, store, ins)
+	h := newFinHarness(t, core.NewStateWith(core.WithMode(core.ModeBacktest)), store, ins)
 	h.feed(finDate(2022, 4, 1), finDate(2022, 4, 30), true)
 	h.feed(finDate(2022, 5, 1), finDate(2023, 5, 25), false)
 
@@ -219,7 +219,7 @@ func TestFinViewTimeStepsBack(t *testing.T) {
 	ins := &orm.Instrument{ID: 102, Scope: "XT", Symbol: "AAB"}
 	store := &finFakeStore{}
 	finStory(store, ins.ID)
-	h := newFinHarness(t, &core.State{BackTestMode: true}, store, ins)
+	h := newFinHarness(t, core.NewStateWith(core.WithMode(core.ModeBacktest)), store, ins)
 	h.feed(finDate(2022, 4, 1), finDate(2023, 5, 25), false)
 	if obs := h.at(t, finDate(2023, 5, 25)); obs.revenue != 160 || obs.yoy != 80 {
 		t.Fatalf("end of the first pass: %+v", obs)
@@ -261,8 +261,8 @@ func TestFinViewBacktestAndLiveSamePath(t *testing.T) {
 		h.feed(finDate(2022, 4, 1), finDate(2023, 4, 25), false)
 		return h, h.obs
 	}
-	_, bt := run(&core.State{BackTestMode: true})
-	live, lv := run(&core.State{LiveMode: true})
+	_, bt := run(core.NewStateWith(core.WithMode(core.ModeBacktest)))
+	live, lv := run(core.NewStateWith(core.WithMode(core.ModeLive)))
 	if len(bt) == 0 || len(bt) != len(lv) {
 		t.Fatalf("bars: back-test %d live %d", len(bt), len(lv))
 	}
@@ -343,7 +343,7 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	stgy := &TradeStrat{Name: "fin_multi", OnDataSubs: func(*StratJob) []*DataSub {
 		return []*DataSub{subTTM, subPeer, subVal, subRep}
 	}}
-	job := &StratJob{Strat: stgy, Ins: own, TimeFrame: "1d", strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: own, TimeFrame: "1d"}
 	job.DataHub = newJobDataHub(job)
 	step := func(day int64) { job.SetData(finBar(own, day, false)) }
 
@@ -409,7 +409,7 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 	state.SetFinLoader(store.load)
 	sub := FinSub(orm.FinIncome, "", "revenue")
 	stgy := &TradeStrat{Name: "fin_onbar", OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }, OnBar: func(*StratJob) {}}
-	job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", strategyState: state, Env: &ta.BarEnv{}}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Env: &ta.BarEnv{}}
 	job.DataHub = newJobDataHub(job)
 	bar := func(day int64, warm bool) float64 {
 		job.Env.TimeStop = day + finTestDay
@@ -483,7 +483,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	finStory(store, a.ID)
 	finStory(store, b.ID)
 	state := NewState()
-	state.Core = &core.State{BackTestMode: true}
+	state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 	state.SetFinLoader(store.load)
 	var synced [][]series.FinDemand
 	var loadsAtSync []int
@@ -497,7 +497,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	newJob := func(ins *orm.Instrument, account string, fields ...string) (*StratJob, *DataSub) {
 		sub := FinSub(orm.FinIncome, "", fields...)
 		stgy := &TradeStrat{Name: "fin_share", WarmupNum: 10, OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }}
-		job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d", Account: account, strategyState: state}
+		job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Account: account}
 		job.DataHub = newJobDataHub(job)
 		return job, sub
 	}
@@ -573,7 +573,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		t.Fatalf("a failed refresh keeps the loaded timelines")
 	}
 	// live retries on the next event instead
-	state.Core = &core.State{LiveMode: true}
+	state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 3), false))
 	store.err = nil
 	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 4), false))
@@ -599,7 +599,7 @@ func finBenchJob(tb testing.TB, withFin bool) (*StratJob, int64) {
 		subs := []*DataSub{FinSub(orm.FinIncome, "", "revenue"), FinSub(orm.FinValuation, "", "pe")}
 		stgy.OnDataSubs = func(*StratJob) []*DataSub { return subs }
 	}
-	job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1m", strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1m"}
 	job.DataHub = newJobDataHub(job)
 	start := finDate(2023, 6, 1)
 	job.advanceFin(start, false)

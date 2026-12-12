@@ -79,7 +79,7 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 	run := func(state *core.State, table ...*banexg.Market) (*Catalog, *exg.MarketCtx, *MarketSyncReport) {
 		t.Helper()
 		venue := newMarketVenue("binance", banexg.MarketLinear, table...)
-		venue.offline = state.NetDisable
+		venue.offline = state.NetDisabled()
 		markets := &exg.Markets{}
 		market := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, venue, venue)
 		identity := fmt.Sprintf("test:%s:%d", t.Name(), time.Now().UnixNano())

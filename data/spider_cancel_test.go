@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/utils"
 )
 
-// RunLiveSpiderWithRuntimeDeps needs real storage (timescale), so this test
+// RunLiveSpider needs real storage (timescale), so this test
 // reproduces its shutdown wiring on the smallest unit: a LiveSpider whose
 // RunForever blocks in Accept, plus context.AfterFunc(ctx, spider.Stop).
 // Without that AfterFunc, cancelling ctx never closes the listener and

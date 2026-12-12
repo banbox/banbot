@@ -152,7 +152,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 
 	app := newDevHTTPApp(ag.Password)
 	if !server.setupOnly {
-		base.RegApiKlineWithRuntimeDeps(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
+		base.RegApiKline(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
 		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
 		hub := base.NewWsHub(server.Data)
 		defer func() { hub.Close(); hub.Join() }()
@@ -285,7 +285,7 @@ func newWebApp() *fiber.App {
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""
 	if server.Data.Core != nil {
-		sysLang = server.Data.Core.SysLang
+		sysLang = utils.GetSystemLanguage()
 	}
 	return ui.ServeStaticAt(app, server.DataDir(), sysLang)
 }

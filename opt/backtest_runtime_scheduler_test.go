@@ -2,6 +2,7 @@ package opt
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,9 +38,8 @@ func TestBackTestExplicitRuntimeUsesOneSchedulerWhenMissingDependency(t *testing
 	}
 	defer state.Close()
 
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{
-		Core:   state,
-		Config: config.NewSnapshot(&config.Config{}),
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
 	})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
 
@@ -67,9 +67,9 @@ func TestBackTestDoesNotOwnSuppliedRuntimeScheduler(t *testing.T) {
 	defer state.Close()
 
 	scheduler := &backtestSchedulerProbe{}
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{
-		Core:      state,
-		Config:    config.NewSnapshot(&config.Config{}),
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
+
 		Scheduler: scheduler,
 	})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
@@ -90,11 +90,11 @@ func TestBackTestDoesNotOwnSuppliedRuntimeScheduler(t *testing.T) {
 func TestBacktestPairRefreshUsesUTCSchedule(t *testing.T) {
 	loc := time.FixedZone("display", -8*60*60)
 	start := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{
-		Config: config.NewSnapshotWithDirs(&config.Config{
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: start.UnixMilli(), EndMS: start.Add(48 * time.Hour).UnixMilli()},
 			PairMgr:   &config.PairMgrConfig{Cron: "0 0 6 * * *"},
-		}, t.TempDir(), "", loc),
+		}, t.TempDir(), "", loc)},
 	})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
 	if err := backtest.initRefreshCron(); err != nil {

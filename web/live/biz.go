@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
@@ -62,9 +63,11 @@ type apiHandlers struct {
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 	if deps == nil {
 		// An unbound handler owns an empty runtime: its routes fail closed.
-		deps = &biz.RuntimeDeps{}
+		deps = &biz.RuntimeDeps{
+			Env: &rtenv.Env{},
+		}
 	}
-	return &apiHandlers{deps: deps, events: wshub.New[string](wshub.Options{}), remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
+	return &apiHandlers{deps: deps, events: wshub.New[string](wshub.Options{}), remote: biz.NewRemoteCommandService(deps),
 		proposals:    &scriptProposals{items: map[string]*scriptPending{}, now: time.Now},
 		configEditor: &configEditor{previews: make(map[string]configEditPreview), write: config.WriteConfigAtomic}}
 }
@@ -151,7 +154,7 @@ func (h *apiHandlers) marketRefs() []core.MarketRef {
 
 func (h *apiHandlers) startAt() int64 {
 	if h.deps.Core != nil {
-		return h.deps.Core.StartAt
+		return h.deps.Core.StartAt()
 	}
 	return 0
 }
@@ -166,7 +169,7 @@ func (h *apiHandlers) noEnterUntil(account string) int64 {
 
 func (h *apiHandlers) runEnv() string {
 	if h.deps.Core != nil {
-		return h.deps.Core.RunEnv
+		return h.deps.Core.EnvKind().String()
 	}
 	return ""
 }
@@ -298,7 +301,7 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *apiHandlers) executionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
-	return biz.ExecutionAccountBalance(*h.deps, account)
+	return biz.ExecutionAccountBalance(h.deps, account)
 }
 
 const errExecutionOwnedPosition = "positions belong to the execution account; close the strategy orders instead of sending a raw exchange order"
@@ -317,7 +320,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 	}
 	// Only data-mode runtimes (no legacy trading composition at all) are refused;
 	// a legacy runtime always builds its order manager before the API starts.
-	if h.deps.Core == nil || h.deps.Core.RunMode != core.RunModeData {
+	if h.deps.Core == nil || h.deps.Core.Mode() != core.ModeData {
 		return false
 	}
 	return h.deps.Trading == nil || h.deps.Trading.OrderManager(account) == nil
@@ -325,7 +328,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 
 func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 	if h.gatewayRead {
-		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(*h.deps) != nil
+		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(h.deps) != nil
 	}
 	_, _, backed, _ := h.executionAccount(account)
 	return backed
@@ -337,7 +340,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
 	if h.deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
-	if !h.deps.Core.EnvReal {
+	if !h.deps.Core.IsReal() {
 		return nil
 	}
 	exchange, exgErr := h.accountExchange(wallet.Account)

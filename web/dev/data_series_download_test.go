@@ -120,7 +120,7 @@ func TestSeriesDownloadRejectsUntrustedInput(t *testing.T) {
 			callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, tc.body, tc.status)
 		})
 	}
-	s.Data.Core.NetDisable = true
+	s.Data.Core.SetNetDisable(true)
 	if seriesDownloadAvailable(s.Data, orm.SeriesSourceKline) {
 		t.Fatal("network-disabled runtime advertises K-line downloads")
 	}

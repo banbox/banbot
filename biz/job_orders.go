@@ -19,7 +19,7 @@ func ProcessJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrd
 	return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job of account %s is not bound to a runtime order processor", job.Account)
 }
 
-func bindRuntimeOrderProcessor(deps RuntimeDeps) *errs.Error {
+func bindRuntimeOrderProcessor(deps *RuntimeDeps) *errs.Error {
 	if deps.Trading == nil || deps.DefaultAccount == "" {
 		return nil
 	}
@@ -27,12 +27,13 @@ func bindRuntimeOrderProcessor(deps RuntimeDeps) *errs.Error {
 		return err
 	}
 	bindStrategyBridge(deps)
-	return deps.Strategies.BindOrderProcessor(deps.Trading, deps.DefaultAccount, func(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
+	trading, defaultAccount := deps.Trading, deps.DefaultAccount
+	return deps.Strategies.BindOrderProcessor(trading, defaultAccount, func(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 		account := job.Account
 		if account == "" {
-			account = deps.DefaultAccount
+			account = defaultAccount
 		}
-		mgr := GetOdMgrWithState(deps.Trading, account)
+		mgr := GetOdMgr(trading, account)
 		if mgr == nil {
 			return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime order manager is not available for account %s", account)
 		}

@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"os"
@@ -101,20 +102,30 @@ func TestFundamentalsDownloadSwitchesAndTargets(t *testing.T) {
 	if FundamentalsDownloadAllowed(nil) {
 		t.Fatalf("nil deps")
 	}
-	if !FundamentalsDownloadAllowed(&RuntimeDeps{Core: &core.State{LiveMode: true}}) {
+	if !FundamentalsDownloadAllowed(&RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
+	}) {
 		t.Fatalf("a plain live runtime may download")
 	}
-	if FundamentalsDownloadAllowed(&RuntimeDeps{Core: &core.State{NetDisable: true}}) {
+	if FundamentalsDownloadAllowed(&RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
+	}) {
 		t.Fatalf("NetDisable must switch the download off")
 	}
 	noDown := config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
-	if FundamentalsDownloadAllowed(&RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: noDown}) {
+	if FundamentalsDownloadAllowed(&RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: noDown},
+	}) {
 		t.Fatalf("bt_no_kline_download must switch the download off in a back-test")
 	}
-	if !FundamentalsDownloadAllowed(&RuntimeDeps{Core: &core.State{LiveMode: true}, Config: noDown}) {
+	if !FundamentalsDownloadAllowed(&RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Config: noDown},
+	}) {
 		t.Fatalf("bt_no_kline_download is a back-test switch")
 	}
-	deps := &RuntimeDeps{Core: &core.State{LiveMode: true}, Exchange: fake}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
+		Exchange: fake}
 	if got := finSyncTargets(deps, []*orm.Instrument{ins, ins, nil, {ID: 0, Symbol: "X"}, {ID: 12, Symbol: "C", Combined: true}}); len(got) != 1 || got[0].ins != ins {
 		t.Fatalf("targets = %+v", got)
 	}
@@ -123,13 +134,19 @@ func TestFundamentalsDownloadSwitchesAndTargets(t *testing.T) {
 		t.Fatalf("an offline venue is not a target")
 	}
 	fake.offline = false
-	if got := finSyncTargets(&RuntimeDeps{Exchange: &finBareVenue{}}, []*orm.Instrument{ins}); len(got) != 0 {
+	if got := finSyncTargets(&RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: &finBareVenue{}}, []*orm.Instrument{ins}); len(got) != 0 {
 		t.Fatalf("a venue without the capability is not a target")
 	}
 	// no storage, a venue without the capability or a disabled network: nothing is requested
 	for name, d := range map[string]*RuntimeDeps{
-		"net disabled": {Core: &core.State{NetDisable: true}, Exchange: fake},
-		"no storage":   {Core: &core.State{LiveMode: true}, Exchange: fake},
+		"net disabled": {
+			Env:      &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
+			Exchange: fake},
+		"no storage": {
+			Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive))},
+			Exchange: fake},
 	} {
 		if n := EnsureFundamentals(context.Background(), d, []*orm.Instrument{ins}, nil, 1); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("%s: extended=%d calls=%d", name, n, fake.callCount())
@@ -141,7 +158,9 @@ func TestDownFundamentalsSummary(t *testing.T) {
 	fake := &finFakeVenue{reports: finFakeReports()}
 	a := &orm.Instrument{ID: 21, Scope: "XF", Symbol: "FBA"}
 	b := &orm.Instrument{ID: 22, Scope: "XF", Symbol: "FBB"}
-	deps := &RuntimeDeps{Core: &core.State{}, Exchange: fake}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{Core: &core.State{}},
+		Exchange: fake}
 	var mu sync.Mutex
 	var seen []orm.FinSyncOptions
 	opts := FinDownOptions{Statements: []string{orm.FinIncome, orm.FinValuation}, SinceMS: 5, Force: true, NowMS: 1000,
@@ -200,11 +219,15 @@ func TestDownFundamentalsSummary(t *testing.T) {
 	}
 	// a venue without the capability is counted, not requested
 	calls := fake.callCount()
-	bare, err := DownFundamentals(context.Background(), &RuntimeDeps{Core: &core.State{}, Exchange: &finBareVenue{}}, []*orm.Instrument{a, b}, opts)
+	bare, err := DownFundamentals(context.Background(), &RuntimeDeps{
+		Env:      &rtenv.Env{Core: &core.State{}},
+		Exchange: &finBareVenue{}}, []*orm.Instrument{a, b}, opts)
 	if err != nil || bare.Instruments != 0 || bare.NoCapability != 2 || fake.callCount() != calls {
 		t.Fatalf("bare venue: %+v %v", bare, err)
 	}
-	if _, err := DownFundamentals(context.Background(), &RuntimeDeps{Core: &core.State{NetDisable: true}, Exchange: fake}, []*orm.Instrument{a}, opts); err == nil {
+	if _, err := DownFundamentals(context.Background(), &RuntimeDeps{
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithNetDisable(true))},
+		Exchange: fake}, []*orm.Instrument{a}, opts); err == nil {
 		t.Fatalf("a disabled network is an error for the tool")
 	}
 	bad := opts
@@ -342,13 +365,19 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 
 func TestInstallFundamentalsOncePerState(t *testing.T) {
 	state := strat.NewState()
-	InstallFundamentals(&RuntimeDeps{Strategies: state, IsolatedSubscriptions: true})
+	InstallFundamentals(&RuntimeDeps{
+		Env:        &rtenv.Env{},
+		Strategies: state, IsolatedSubscriptions: true})
 	if state.HasFinSync() {
 		t.Fatalf("an isolated subscription generation must not install the hook")
 	}
 	InstallFundamentals(nil)
-	InstallFundamentals(&RuntimeDeps{})
-	InstallFundamentals(&RuntimeDeps{Strategies: state, Core: &core.State{BackTestMode: true}})
+	InstallFundamentals(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
+	InstallFundamentals(&RuntimeDeps{
+		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
+		Strategies: state})
 	if !state.HasFinSync() {
 		t.Fatalf("the hook must be installed")
 	}
@@ -467,8 +496,10 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		conn.Release()
 
 		state := strat.NewState()
-		state.Core = &core.State{BackTestMode: true}
-		deps := &RuntimeDeps{Core: state.Core, Storage: storage, Strategies: state, Exchange: &finBareVenue{}}
+		state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
+		deps := &RuntimeDeps{
+			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
+			Strategies: state, Exchange: &finBareVenue{}}
 		InstallFundamentals(deps)
 		income := strat.FinSub(orm.FinIncome, "", "revenue", "vendor_gross_margin")
 		valuation := strat.FinSub(orm.FinValuation, "", "pe")
@@ -495,7 +526,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			job.BindRuntimeState(state, state.Core, nil)
 		}
 		// the batch path of a run start: plan + ensure, as the back-test does before its first bar
-		runtime := NewSeriesRuntimeWithRuntimeDeps(deps, nil)
+		runtime := NewSeriesRuntime(deps, nil)
 		plan, planErr := runtime.Plan(strat.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
 		if planErr != nil {
 			t.Fatal(planErr)
@@ -557,17 +588,19 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		ins := &orm.Instrument{ID: sid, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid)}
 		fake := &finFakeVenue{reports: finFakeReports()}
 		state := strat.NewState()
-		state.Core = &core.State{LiveMode: true}
-		deps := &RuntimeDeps{Core: state.Core, Storage: storage, Strategies: state, Exchange: fake}
+		state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
+		deps := &RuntimeDeps{
+			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
+			Strategies: state, Exchange: fake}
 		now := time.Now().UnixMilli()
 
 		// switched off: nothing is requested
 		off := *deps
-		off.Core = &core.State{NetDisable: true}
+		off.Core = core.NewStateWith(core.WithNetDisable(true))
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("NetDisable: extended=%d calls=%d", n, fake.callCount())
 		}
-		off.Core = &core.State{BackTestMode: true}
+		off.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 		off.Config = config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("bt_no_kline_download: extended=%d calls=%d", n, fake.callCount())

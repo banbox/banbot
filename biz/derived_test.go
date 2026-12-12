@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"maps"
 	"math"
@@ -45,8 +46,10 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		clock := btime.NewClockState(true, nil)
-		state := &core.State{BackTestMode: !live, EnvReal: true}
-		trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
+		state := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)), core.WithEnv(core.EnvProd))
+		trader := newCompleteTraderForTest(t, &RuntimeDeps{
+			Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
+
 			Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 		deps := trader.RuntimeDependencies()
 		envs := make(map[int32]*ta.BarEnv)
@@ -149,7 +152,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			order[2] != "derived:default" || order[3] != "derived:second" || len((*derivedHub)(trader.loadDerivedHub()).streams) != 1 {
 			t.Fatalf("delivery order and sharing: %v", order)
 		}
-		TryFireBatchesWithRuntimeDeps(deps, deps.Batch, 2*step+core.DelayBatchMS, false)
+		TryFireBatches(deps, deps.Batch, 2*step+core.DelayBatchMS, false)
 		if batchCalls != 2 {
 			t.Fatalf("derived batch calls = %d", batchCalls)
 		}
@@ -203,8 +206,11 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrume
 		t.Fatal(err)
 	}
 	clock := btime.NewClockState(true, nil)
-	state := &core.State{BackTestMode: !live, EnvReal: true}
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
+	// two accounts only run side by side on a real live runtime; `live` only selects how the derived hub flushes
+	state := core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
+
 		Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 	deps := trader.RuntimeDependencies()
 	for _, account := range []string{"default", "second"} {

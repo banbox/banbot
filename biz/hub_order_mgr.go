@@ -134,7 +134,7 @@ type hubOrderJournal struct {
 }
 
 type HubOrderMgr struct {
-	deps     RuntimeDeps
+	deps     *RuntimeDeps
 	config   HubOrderBridgeConfig
 	callback FnOdCb
 	mu       sync.Mutex
@@ -188,14 +188,14 @@ func hubRandomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func NewHubOrderMgr(deps RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
+func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	// A local-account bridge reads the same account the runtime borrows; any
 	// other SharedExecution/SharedOrderBridge would mean a second facade.
 	localOwner := cfg.LocalAccount && deps.SharedExecution != nil && deps.SharedExecution.AccountKey() == cfg.Account
-	if (deps.SharedExecution != nil && !localOwner) || deps.SharedOrderBridge != nil || deps.Core == nil || deps.Core.BackTestMode || deps.Orders == nil || deps.Trading == nil || deps.Clock == nil {
+	if (deps.SharedExecution != nil && !localOwner) || deps.SharedOrderBridge != nil || deps.Core == nil || deps.Core.IsBacktest() || deps.Orders == nil || deps.Trading == nil || deps.Clock == nil {
 		return nil, errors.New("biz: Hub bridge requires isolated live/dry-run runtime dependencies")
 	}
 	c := *cfg

@@ -79,7 +79,7 @@ func (s *RefSeriesSource) runtimeDeps() *RuntimeDeps {
 // forbids downloads in back-tests.
 func (s *RefSeriesSource) AllowHistoryDownload() bool {
 	deps := s.runtimeDeps()
-	if deps == nil || (deps.Core != nil && deps.Core.NetDisable) {
+	if deps == nil || (deps.Core != nil && deps.Core.NetDisabled()) {
 		return false
 	}
 	if deps.Config != nil {

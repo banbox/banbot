@@ -49,8 +49,8 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	}
 	var pref core.JobPerf
 	var hasPref bool
-	if j != nil && j.runtimeCore != nil {
-		pref, hasPref = j.runtimeCore.JobPerfValue(key)
+	if j != nil && j.rtCore() != nil {
+		pref, hasPref = j.rtCore().JobPerfValue(key)
 	}
 	if hasPref {
 		amount = pref.GetAmount(amount)
@@ -59,8 +59,8 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 }
 
 func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
-	if j != nil && j.strategyState != nil && j.strategyState.Config != nil {
-		return j.strategyState.Config
+	if j != nil && j.jobState() != nil && j.jobState().ConfigView() != nil {
+		return j.jobState().ConfigView()
 	}
 	if s != nil && s.runtimeConfig != nil {
 		return s.runtimeConfig
@@ -69,9 +69,9 @@ func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
 }
 
 func (s *TradeStrat) runtimeAccountsFor(j *StratJob) (map[string]*config.AccountConfig, *sync.RWMutex) {
-	if j != nil && j.strategyState != nil {
-		if j.strategyState.runtimeAccounts != nil {
-			return j.strategyState.runtimeAccounts, j.strategyState.runtimeAccountsMu
+	if j != nil && j.jobState() != nil {
+		if j.jobState().runtimeAccounts != nil {
+			return j.jobState().runtimeAccounts, j.jobState().runtimeAccountsMu
 		}
 	}
 	if s != nil {
@@ -109,30 +109,30 @@ func runtimeStakeAmount(cfg *config.Config, accounts map[string]*config.AccountC
 }
 
 func (s *StratJob) runtimeLive() bool {
-	return s != nil && s.runtimeCore != nil && s.runtimeCore.LiveMode
+	return s != nil && s.rtCore() != nil && s.rtCore().IsLive()
 }
 
 func (s *StratJob) runtimeBacktest() bool {
-	return s != nil && s.runtimeCore != nil && s.runtimeCore.BackTestMode
+	return s != nil && s.rtCore() != nil && s.rtCore().IsBacktest()
 }
 
 func (s *StratJob) runtimeTimeMS() int64 {
-	if s != nil && s.runtimeClock != nil {
-		return s.runtimeClock.TimeMS()
+	if s != nil && s.rtClock() != nil {
+		return s.rtClock().TimeMS()
 	}
 	// A job without a bound clock has no runtime time.
 	return 0
 }
 
 func (s *StratJob) addFailOpen(tag string) {
-	if s != nil && s.strategyState != nil {
-		s.strategyState.AddAccFailOpen(s.Account, tag)
+	if s != nil && s.jobState() != nil {
+		s.jobState().AddAccFailOpen(s.Account, tag)
 	}
 }
 
 func (s *StratJob) currentPrice(side string) float64 {
-	if s != nil && s.runtimePrices != nil {
-		price := s.runtimePrices.GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, com.PriceExpireMS)
+	if s != nil && s.rtPrices() != nil {
+		price := s.rtPrices().GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, com.PriceExpireMS)
 		if price >= 0 {
 			return price
 		}
@@ -257,12 +257,12 @@ func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.openOrder(req)
-	if err != nil && req != nil && s.strategyState != nil && s.strategyState.orderRequestObserver != nil {
+	if err != nil && req != nil && s.jobState() != nil && s.jobState().orderRequestObserver != nil {
 		s.observeOrderRequest(req, nil, nil, err.Short())
 	}
 	if err != nil && q != nil {
 		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
-		s.runtimeCore.Log().Warn("OpenOrder fail", fields...)
+		s.rtCore().Log().Warn("OpenOrder fail", fields...)
 	}
 	return err
 }
@@ -289,7 +289,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	}
 	if !s.CanOpen(req.Short) {
 		if isLiveMode {
-			s.runtimeCore.Log().Warn("open order disabled",
+			s.rtCore().Log().Warn("open order disabled",
 				zap.String("strategy", s.Strat.Name),
 				zap.String("pair", symbol),
 				zap.String("tag", req.Tag),
@@ -421,7 +421,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		if avgVol > 0 && reqAmt/avgVol > openVolRate {
 			req.LegalCost = avgVol * openVolRate * unit
 			if isLiveMode {
-				s.runtimeCore.Log().Info(fmt.Sprintf("%v open amt rate: %.1f > open_vol_rate(%.1f), cut to cost: %.1f",
+				s.rtCore().Log().Info(fmt.Sprintf("%v open amt rate: %.1f > open_vol_rate(%.1f), cut to cost: %.1f",
 					symbol, reqAmt/avgVol, openVolRate, req.LegalCost))
 			}
 		}
@@ -551,7 +551,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	}
 	if s.enqueueEntry(req) {
 		if isLiveMode {
-			s.runtimeCore.Log().Info("OpenOrder", req.GetZapFields(s)...)
+			s.rtCore().Log().Info("OpenOrder", req.GetZapFields(s)...)
 		}
 	}
 	return nil
@@ -629,12 +629,12 @@ func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.closeOrders(req)
-	if err != nil && req != nil && s.strategyState != nil && s.strategyState.orderRequestObserver != nil {
+	if err != nil && req != nil && s.jobState() != nil && s.jobState().orderRequestObserver != nil {
 		s.observeOrderRequest(nil, req, nil, err.Short())
 	}
 	if err != nil && q != nil {
 		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
-		s.runtimeCore.Log().Warn("CloseOrders fail", fields...)
+		s.rtCore().Log().Warn("CloseOrders fail", fields...)
 	}
 	return err
 }
@@ -655,7 +655,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	}
 	dirtBoth := req.Dirt == core.OdDirtBoth
 	if !s.CloseShort && (dirtBoth || req.Dirt == core.OdDirtShort) || !s.CloseLong && (dirtBoth || req.Dirt == core.OdDirtLong) {
-		s.runtimeCore.Log().Warn("close order disabled",
+		s.rtCore().Log().Warn("close order disabled",
 			zap.String("strategy", s.Strat.Name),
 			zap.String("pair", s.Ins.Symbol),
 			zap.String("tag", req.Tag),
@@ -731,7 +731,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	}
 	if s.enqueueExit(req) {
 		if s.runtimeLive() {
-			s.runtimeCore.Log().Info("CloseOrders", req.GetZapFields(s)...)
+			s.rtCore().Log().Info("CloseOrders", req.GetZapFields(s)...)
 		}
 	}
 	return nil
@@ -968,7 +968,7 @@ func (s *StratJob) GetAvgCostPrice(odList ...*ormo.InOutOrder) float64 {
 func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {
 	envKey := Key(s.Ins, s.TimeFrame)
 	var e *ta.BarEnv
-	if state := s.strategyState; state != nil {
+	if state := s.jobState(); state != nil {
 		state.ensureMaps()
 		state.tmpEnvLock.Lock()
 		e = state.tmpEnvs[envKey]
@@ -988,7 +988,7 @@ func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float6
 		if barMs > e.TimeStart && barMs == s.Env.TimeStop {
 			// enter new kline
 			e = s.Env.Clone()
-			if state := s.strategyState; state != nil {
+			if state := s.jobState(); state != nil {
 				state.tmpEnvLock.Lock()
 				state.tmpEnvs[envKey] = e
 				state.tmpEnvLock.Unlock()

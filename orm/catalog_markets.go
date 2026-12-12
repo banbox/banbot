@@ -443,7 +443,7 @@ func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all b
 	if exchange == nil || exchange.Info() == nil || len(all) == 0 {
 		return SyncOptions{}, false
 	}
-	if runtimeCore != nil && (runtimeCore.BackTestMode || runtimeCore.RunMode == core.RunModeData || runtimeCore.NetDisable) {
+	if runtimeCore != nil && (runtimeCore.IsBacktest() || runtimeCore.Mode() == core.ModeData || runtimeCore.NetDisabled()) {
 		return SyncOptions{}, false
 	}
 	if exchange.GetNetDisable() {

@@ -91,9 +91,9 @@ type BanWallets struct {
 // 余额距上次主动拉取超过此时长时，下单或展示前会自动重新拉取
 const WalletStaleMS = int64(60 * 60 * 1000)
 
-// InitFakeWalletsWithRuntimeDeps initializes the simulated account owned by an explicit runtime from its
+// InitFakeWallets initializes the simulated account owned by an explicit runtime from its
 // configured wallet amounts (config wallet_amounts): the account ledger is emptied and the amounts deposited.
-func InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets {
+func InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets {
 	if deps.Trading == nil {
 		// This constructor returns no error, and allocating into this value copy
 		// would make the new wallet unreachable by the runtime owner.
@@ -146,7 +146,7 @@ func (w *BanWallets) nowMS() int64 {
 
 // bindRuntimeDeps binds the typed state the view reads. A simulated account gets its ledger here; a real
 // account has none and shows the venue's balances.
-func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
+func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
 	if w == nil {
 		return
 	}
@@ -163,7 +163,7 @@ func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
 	w.runtimeConfig = deps.Config
 	w.runtimeAccounts = deps.AccountConfigs()
 	w.runtimeAccountsMu = deps.AccountsMu
-	w.runtimeBacktest = deps.Core != nil && deps.Core.BackTestMode
+	w.runtimeBacktest = deps.Core != nil && deps.Core.IsBacktest()
 	var fixed map[string]float64
 	if deps.Config != nil {
 		if cfg := deps.Config.View(); cfg != nil {
@@ -218,7 +218,7 @@ func (w *BanWallets) logLedger(msg string, fields ...any) {
 }
 
 func (w *BanWallets) envReal() bool {
-	return w != nil && w.runtimeCore != nil && w.runtimeCore.EnvReal
+	return w != nil && w.runtimeCore != nil && w.runtimeCore.IsReal()
 }
 
 // Base is the account's base currency: config base_currency, else the only currency the wallet was funded

@@ -165,7 +165,7 @@ func TestEquityWithOrdersIgnoresStaleUnrealizedCache(t *testing.T) {
 	}
 }
 
-func bindContractMarketForTest(t *testing.T, wallets *BanWallets, contract bool) RuntimeDeps {
+func bindContractMarketForTest(t *testing.T, wallets *BanWallets, contract bool) *RuntimeDeps {
 	t.Helper()
 	market := banexg.MarketSpot
 	if contract {

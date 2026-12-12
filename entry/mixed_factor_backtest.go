@@ -81,8 +81,7 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []
 	defer markets.Close()
 	// the replay derives its bridge instruments from the venue's market table (the configured market snapshot
 	// in a back-test) before any runtime exists; every runtime then runs the common start-up sync
-	replayCore := &core.State{}
-	replayCore.SetRunMode(core.RunModeBackTest)
+	replayCore := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	for _, venue := range markets.Venues() {
 		if _, loadErr := orm.LoadMarkets(nil, venue.Exchange(), false, orm.MarketLoadOf(snapshot, replayCore)); loadErr != nil {
 			return nil, loadErr
@@ -167,7 +166,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		return nil
 	}
 	if shared := task.SharedExecution(); shared != nil && shared.Service().Store().HasMemoryHistory() {
-		if manager, ok := biz.GetOdMgrWithState(task.Trading, account).(*biz.SharedOrderMgr); ok {
+		if manager, ok := biz.GetOdMgr(task.Trading, account).(*biz.SharedOrderMgr); ok {
 			if err := manager.VisitOrderViews(task.Context(), add); err != nil {
 				return err
 			}
@@ -184,7 +183,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		_ = add(order)
 	}
 	lock.Unlock()
-	if err := opt.DumpOrdersCSVWithRuntimeDeps(copies, filepath.Join(staging, "orders.csv"), task.BizDeps()); err != nil {
+	if err := opt.DumpOrdersCSV(copies, filepath.Join(staging, "orders.csv"), task.BizDeps()); err != nil {
 		return err
 	}
 	if err := ormo.DumpOrdersGobItems(filepath.Join(staging, "orders.gob"), copies); err != nil {

@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"reflect"
 	"slices"
@@ -10,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -28,14 +28,16 @@ import (
 // intentionally concrete fields so hot-path callers do not pay for a lookup
 // layer or an allocation. Callers own lifecycle synchronization for those
 // registries; callback and cache helpers protect their own mutations.
+// runtimeEnv aliases the shared Env under the name State embeds it by.
+type runtimeEnv = rtenv.Env
+
 type State struct {
 	runtimeBindMu sync.Mutex
-	// Runtime-owned dependencies are bound once at construction. They are
-	// concrete pointers so strategy/data hot paths do not perform dynamic
-	// lookups or use process-wide configuration.
-	Core   *core.State
-	Clock  *btime.ClockState
-	Config *config.Config
+	// The runtime's shared handles (Core, Clock, Config, Symbols, Markets, ...), bound once by BindEnv and promoted
+	// onto the state (the embedded name is runtimeEnv because State.Env is the bar-environment lookup). Never nil:
+	// an unbound state holds an empty Env, so hot paths read plain concrete pointers and never use process-wide
+	// configuration.
+	*runtimeEnv
 	// runtimeAccounts is the mutable execution account state owned by a Runtime.
 	// It is separate from Config because StakePctAmt changes while a run is live.
 	runtimeAccounts   map[string]*config.AccountConfig
@@ -60,10 +62,7 @@ type State struct {
 	accountMetricsAccount string
 	accountMetricsMu      sync.Mutex
 	accountPeakEquities   map[string]float64
-	Symbols               *orm.Catalog
-	// Markets are the runtime's markets. A job reaches its venue from its instrument (exchangeOf).
-	Markets   *exg.Markets
-	factories map[string]FuncMakeStrat
+	factories             map[string]FuncMakeStrat
 
 	versions map[string]int
 	// Every per-instrument registry is keyed by sid (EnvKey = sid + timeframe): one symbol listed by two markets
@@ -135,6 +134,7 @@ type State struct {
 // use.
 func NewState() *State {
 	return &State{
+		runtimeEnv:          &rtenv.Env{},
 		factories:           snapshotStratFactories(),
 		versions:            make(map[string]int),
 		envs:                make(map[EnvKey]*ta.BarEnv),
@@ -154,21 +154,18 @@ func NewState() *State {
 	}
 }
 
-// BindRuntime attaches the concrete runtime dependencies consumed by strategy
-// loading, pair filters, and event callbacks. The binding is intentionally
-// explicit and should be performed before loading any jobs.
-func (s *State) BindRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.Catalog, markets *exg.Markets) {
+// BindEnv attaches the runtime's shared handles consumed by strategy loading, pair filters, and event callbacks.
+// The binding is explicit and should be performed before loading any jobs.
+func (s *State) BindEnv(env *rtenv.Env) {
 	if s == nil {
 		return
 	}
-	s.Core = coreState
-	s.Clock = clock
-	s.Config = cfg
-	s.Symbols = symbols
-	s.Markets = markets
-	if symbols != nil && cfg != nil {
-		symbols.SetRollRules(func(ins *orm.Instrument) orm.RollRule {
+	if env == nil {
+		env = &rtenv.Env{}
+	}
+	s.runtimeEnv = env
+	if env.Symbols != nil && env.ConfigView() != nil {
+		env.Symbols.SetRollRules(func(ins *orm.Instrument) orm.RollRule {
 			rc := s.RollConfigOf(ins)
 			if rc == nil {
 				return orm.RollRule{}
@@ -180,11 +177,11 @@ func (s *State) BindRuntime(coreState *core.State, clock *btime.ClockState, cfg 
 
 // RollConfigOf returns `markets.<label>.roll` of the market an instrument belongs to, nil when not configured.
 func (s *State) RollConfigOf(ins *orm.Instrument) *config.RollConfig {
-	if s == nil || s.Symbols == nil || s.Config == nil || ins == nil {
+	if s == nil || s.Symbols == nil || s.ConfigView() == nil || ins == nil {
 		return nil
 	}
 	if mc := s.Symbols.MarketFor(ins); mc != nil {
-		if item := s.Config.Markets[mc.Label]; item != nil {
+		if item := s.ConfigView().Markets[mc.Label]; item != nil {
 			return item.Roll
 		}
 	}
@@ -218,21 +215,33 @@ func (s *State) BindRuntimeOrders(orders *ormo.OrderState) {
 	}
 }
 
+// sameEnv reports whether two Envs hold the same handles (the Env pointers themselves may differ: a runtime
+// derives an Env when it swaps its markets before binding).
+func sameEnv(a, b *rtenv.Env) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Core == b.Core && a.Clock == b.Clock && a.Config == b.Config && a.Symbols == b.Symbols && a.Markets == b.Markets
+}
+
+// envUnbound reports whether no handle of the Env is set.
+func envUnbound(e *rtenv.Env) bool {
+	return e == nil || (e.Core == nil && e.Clock == nil && e.Config == nil && e.Symbols == nil && e.Markets == nil)
+}
+
 // CanBindRuntime reports whether this state is unbound or already belongs to
 // the supplied runtime. It is used only during construction to prevent a
 // state from being silently rebound across concurrent runtimes.
-func (s *State) CanBindRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.Catalog, markets *exg.Markets, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+func (s *State) CanBindRuntime(env *rtenv.Env, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	return (s.Core == nil || s.Core == coreState) &&
-		(s.Clock == nil || s.Clock == clock) &&
-		(s.Config == nil || s.Config == cfg) &&
-		(s.Symbols == nil || s.Symbols == symbols) &&
-		(s.Markets == nil || s.Markets == markets) &&
+	return (envUnbound(s.runtimeEnv) || sameEnv(s.runtimeEnv, env)) &&
 		(s.runtimeAccountsMu == nil || s.runtimeAccountsMu == accountsMu) &&
 		(s.runtimeOrders == nil || s.runtimeOrders == orders)
 }
@@ -241,40 +250,33 @@ func (s *State) CanBindRuntime(coreState *core.State, clock *btime.ClockState, c
 // the composition root to exactly these runtime services. It intentionally
 // does not mutate state: consumers such as biz.Trader must not race the root
 // by attempting a second bind.
-func (s *State) RuntimeBindingsMatch(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.Catalog, markets *exg.Markets, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
+func (s *State) RuntimeBindingsMatch(env *rtenv.Env, accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	return s.Core == coreState && s.Clock == clock && s.Config == cfg &&
-		s.Symbols == symbols && s.Markets == markets &&
-		s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
+	return sameEnv(s.runtimeEnv, env) && s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
 }
 
 // BindRuntimeOnce claims an unbound strategy state for one runtime. The
 // composition root calls it before publishing the state; another root cannot
 // overwrite the claim during that construction window.
-func (s *State) BindRuntimeOnce(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.Catalog, markets *exg.Markets, accounts map[string]*config.AccountConfig,
+func (s *State) BindRuntimeOnce(env *rtenv.Env, accounts map[string]*config.AccountConfig,
 	accountsMu *sync.RWMutex, orders *ormo.OrderState) bool {
 	if s == nil {
 		return false
 	}
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
-	if s.Core != nil || s.Clock != nil || s.Config != nil || s.Symbols != nil || s.Markets != nil ||
-		s.runtimeAccounts != nil || s.runtimeAccountsMu != nil || s.runtimeOrders != nil {
-		return s.Core == coreState && s.Clock == clock && s.Config == cfg && s.Symbols == symbols &&
-			s.Markets == markets && sameRuntimeAccounts(s.runtimeAccounts, accounts) &&
+	if !envUnbound(s.runtimeEnv) || s.runtimeAccounts != nil || s.runtimeAccountsMu != nil || s.runtimeOrders != nil {
+		return sameEnv(s.runtimeEnv, env) && sameRuntimeAccounts(s.runtimeAccounts, accounts) &&
 			s.runtimeAccountsMu == accountsMu && s.runtimeOrders == orders
 	}
-	s.Core = coreState
-	s.Clock = clock
-	s.Config = cfg
-	s.Symbols = symbols
-	s.Markets = markets
+	if env == nil {
+		env = &rtenv.Env{}
+	}
+	s.runtimeEnv = env
 	s.runtimeAccounts = accounts
 	s.runtimeAccountsMu = accountsMu
 	s.runtimeOrders = orders
@@ -295,7 +297,7 @@ func (s *State) OpenOrdersSnapshot(account string) ([]*ormo.InOutOrder, bool) {
 	if s == nil || s.runtimeOrders == nil || s.Core == nil || account == "" {
 		return nil, false
 	}
-	if !s.Core.BackTestMode && s.runtimeOrders.GetSyncStamp(account) <= 0 {
+	if !s.Core.IsBacktest() && s.runtimeOrders.GetSyncStamp(account) <= 0 {
 		return nil, false
 	}
 	orders, lock := s.runtimeOrders.GetOpenODs(account)
@@ -356,7 +358,7 @@ func (s *State) SetForbidJobs(forbidJobs map[EnvKey]map[string]bool) {
 
 func runtimeConfigFor(state *State) *config.Config {
 	if state != nil {
-		return state.Config
+		return state.ConfigView()
 	}
 	return nil
 }
@@ -375,7 +377,7 @@ func runtimeCoreFor(state *State, coreState *core.State) *core.State {
 // longer depends on `bt_strict`.
 func strictBacktestFor(state *State, coreState *core.State) bool {
 	runtimeCore := runtimeCoreFor(state, coreState)
-	return runtimeCore != nil && runtimeCore.BackTestMode
+	return runtimeCore != nil && runtimeCore.IsBacktest()
 }
 
 func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
@@ -383,11 +385,11 @@ func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
 		if state.runtimeAccounts != nil {
 			return state.runtimeAccounts
 		}
-		if state.Config == nil {
+		if state.ConfigView() == nil {
 			return nil
 		}
-		accounts := state.Config.Accounts
-		if state.Core == nil || !state.Core.EnvReal {
+		accounts := state.ConfigView().Accounts
+		if state.Core == nil || !state.Core.IsReal() {
 			account := runtimeDefaultAccountFor(state)
 			if account == "" {
 				account = "default"
@@ -409,11 +411,11 @@ func runtimeAccountsFor(state *State) map[string]*config.AccountConfig {
 }
 
 func runtimeDefaultAccountFor(state *State) string {
-	if state == nil || state.Config == nil {
+	if state == nil || state.ConfigView() == nil {
 		return ""
 	}
-	accounts := state.Config.Accounts
-	if state.Core == nil || !state.Core.EnvReal {
+	accounts := state.ConfigView().Accounts
+	if state.Core == nil || !state.Core.IsReal() {
 		return "default"
 	}
 	names := slices.Sorted(maps.Keys(accounts))
@@ -598,11 +600,18 @@ func runtimeRefineTimeFrame(refine any, timeframe string) string {
 	return refined
 }
 
-// NewStateWithRuntime creates strategy state and binds it to one runtime.
-func NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config,
-	symbols *orm.Catalog, markets *exg.Markets) *State {
+// RuntimeEnv returns the shared handles this state is bound to.
+func (s *State) RuntimeEnv() *rtenv.Env {
+	if s == nil {
+		return nil
+	}
+	return s.runtimeEnv
+}
+
+// NewStateWithEnv creates strategy state and binds it to one runtime's Env.
+func NewStateWithEnv(env *rtenv.Env) *State {
 	state := NewState()
-	state.BindRuntime(coreState, clock, cfg, symbols, markets)
+	state.BindEnv(env)
 	return state
 }
 
@@ -789,8 +798,8 @@ func (s *State) GetStratPerf(sid int32, stratID string) *config.StratPerfConfig 
 	if stgy := s.Get(sid, stratID); stgy != nil && stgy.Policy != nil && stgy.Policy.StratPerf != nil {
 		return stgy.Policy.StratPerf
 	}
-	if s.Config != nil {
-		return s.Config.StratPerf
+	if s.ConfigView() != nil {
+		return s.ConfigView().StratPerf
 	}
 	return nil
 }

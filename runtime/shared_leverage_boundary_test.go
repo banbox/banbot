@@ -17,8 +17,8 @@ func TestSharedLiveRejectsStrategyLeverageBeforeAllocation(t *testing.T) {
 		capture = &sharedCaptureAdapter{ExecutionAdapter: paper}
 		return capture
 	})
-	f.rt.Core.LiveMode = true
-	f.rt.Core.SetRunEnv(core.RunEnvProd)
+	f.rt.Core.SetMode(core.ModeLive)
+	f.rt.Core.SetEnv(core.EnvProd)
 	before, err := f.rt.SharedExecution().Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

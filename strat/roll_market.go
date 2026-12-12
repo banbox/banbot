@@ -41,7 +41,7 @@ func (s *StratJob) NotifyRollClose(roll *RollClose) {
 		return
 	}
 	c := *roll
-	s.queueEvent(&Event{Kind: EvtRollClose, TimeMS: s.strategyState.nowMS(), Roll: &c})
+	s.queueEvent(&Event{Kind: EvtRollClose, TimeMS: s.jobState().nowMS(), Roll: &c})
 }
 
 // FnRejectObserver sees every refusal reported through NotifyOrderRejected (enter=false: an exit).

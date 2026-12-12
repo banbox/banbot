@@ -28,7 +28,7 @@ func dispatchBenchState(b testing.TB, sids int, withEvents bool) (*State, []*Str
 		if withEvents {
 			strat.OnEvent = func(*StratJob, *Event) {}
 		}
-		job := &StratJob{Ins: ins, Env: env, TimeFrame: "1h", Strat: strat, strategyState: state, Account: "default",
+		job := &StratJob{rt: &jobRuntime{state: state}, Ins: ins, Env: env, TimeFrame: "1h", Strat: strat, Account: "default",
 			TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
 		byEnv[EnvKey{Sid: sid, TF: "1h"}] = map[string]*StratJob{"bench": job}
 		jobs = append(jobs, job)

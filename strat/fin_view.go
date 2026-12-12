@@ -98,7 +98,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		return finNone
 	}
 	st := &jobFin{lastMS: math.MaxInt64}
-	if state := s.strategyState; state != nil {
+	if state := s.jobState(); state != nil {
 		st.store = &state.fin
 		fromMS := tMS
 		if fromMS <= 0 {
@@ -109,7 +109,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 			ctx = state.Core.Context()
 		}
 		if err := st.store.ensure(ctx, state, subs, fromMS, state.finRunEndMS(), false); err != nil {
-			if state.Core != nil && state.Core.BackTestMode {
+			if state.Core != nil && state.Core.IsBacktest() {
 				// a back-test that declared fundamentals must not run without them
 				panic(err)
 			}
@@ -151,10 +151,10 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 
 // finRunEndMS is the last time a back-test asks about (0 = unknown or live: no upper bound).
 func (s *State) finRunEndMS() int64 {
-	if s == nil || s.Core == nil || !s.Core.BackTestMode || s.Config == nil || s.Config.TimeRange == nil {
+	if s == nil || s.Core == nil || !s.Core.IsBacktest() || s.ConfigView() == nil || s.ConfigView().TimeRange == nil {
 		return 0
 	}
-	return s.Config.TimeRange.EndMS
+	return s.ConfigView().TimeRange.EndMS
 }
 
 func (st *jobFin) lookup(v *FinView) *orm.FinTimeline {

@@ -1,13 +1,14 @@
 package runtimeplan
 
 import (
-	"github.com/banbox/banbot/series"
 	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
 	"slices"
@@ -62,18 +63,17 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	snapshot := config.NewSnapshotWithDirs(cfg, dataDir, "")
 	cfg = snapshot.View()
 
-	runtimeCore, coreErr := core.NewState(nil)
+	var marketRefs []core.MarketRef
+	for _, label := range cfg.MarketLabels() {
+		market := cfg.Markets[label]
+		marketRefs = append(marketRefs, core.MarketRef{Label: label, Profile: market.Profile,
+			DataVenue: market.DataVenue(), TradeVenue: market.TradeVenue(), Type: market.Type})
+	}
+	runtimeCore, coreErr := core.NewState(nil, core.WithMode(core.ModeBacktest), core.WithMarkets(marketRefs), core.WithNetDisable(true))
 	if coreErr != nil {
 		return nil, fmt.Errorf("initialize runtime data plan core state: %s", coreErr.Short())
 	}
 	defer runtimeCore.Close()
-	runtimeCore.SetRunMode(core.RunModeBackTest)
-	for _, label := range cfg.MarketLabels() {
-		market := cfg.Markets[label]
-		runtimeCore.Markets = append(runtimeCore.Markets, core.MarketRef{Label: label, Profile: market.Profile,
-			DataVenue: market.DataVenue(), TradeVenue: market.TradeVenue(), Type: market.Type})
-	}
-	runtimeCore.NetDisable = true
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(req.TimeStartMS)
 
@@ -96,7 +96,7 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
 
-	strategyState := strat.NewStateWithRuntime(runtimeCore, clock, cfg, symbolState, nil)
+	strategyState := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbolState})
 	semantic := collectSemanticPlan(req, cfg, symbolState, strategyState, runtimeCore, snapshot.DefaultAccount())
 	output := &OutputV1{
 		Version: Version, RequestSHA256: requestHash, SelectionMode: semantic.SelectionMode,
@@ -581,7 +581,7 @@ func inspectionBarEnv(envs map[string]*ta.BarEnv, market string, symbol *orm.Ins
 	if err != nil {
 		return nil, err
 	}
-	env.MaxCache = runtimeCore.NumTaCache
+	env.MaxCache = runtimeCore.NumTaCache()
 	env.Data.Store("sid", int64(symbol.ID))
 	envs[key] = env
 	return env, nil

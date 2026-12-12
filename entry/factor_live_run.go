@@ -459,7 +459,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	case <-runtimeDone:
 		// A failed HubOrderMgr stops the runtime; the account is frozen.
 		result = hubRobotRuntimeError(rt, plan.c.AccountID)
-		if manager, ok := biz.GetOdMgrWithState(rt.Trading, plan.c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
 			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 	case <-ctx.Done():

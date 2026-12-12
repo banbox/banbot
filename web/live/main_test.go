@@ -109,6 +109,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()
 	deps.Market = com.NewMarketState()
+	deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	return deps
 }
 

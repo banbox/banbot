@@ -3,10 +3,10 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -42,19 +42,14 @@ type RuntimeDeps struct {
 	// from active strategy jobs and the runtime's reception clock.
 	SubscriptionContext   context.Context
 	IsolatedSubscriptions bool
-	Core                  *core.State
-	Clock                 *btime.ClockState
-	Config                *config.Snapshot
-	Market                *com.MarketState
-	Symbols               *orm.Catalog
-	Storage               *orm.Storage
-	Strategies            series.StrategyState
-	Catalog               *DataSourceCatalog
-	Dump                  *orm.DumpSink
-	Callbacks             CallbackTracker
-	// Markets are the runtime's markets. Data is read per instrument from the data venue of its market: For
-	// returns the dependency view scoped to that market.
-	Markets *exg.Markets
+	// Env is the runtime's shared handles. Data is read per instrument from the data venue of its market
+	// (Env.Markets): For returns the dependency view scoped to that market.
+	*rtenv.Env
+	Market     *com.MarketState
+	Strategies series.StrategyState
+	Catalog    *DataSourceCatalog
+	Dump       *orm.DumpSink
+	Callbacks  CallbackTracker
 	// Exchange, ExchangeName and MarketType scope the dependencies to ONE market (its data venue). For sets
 	// them on the scoped view; a caller sets Exchange only to work on one venue directly.
 	Exchange banexg.BanExchange
@@ -140,6 +135,17 @@ func (d *RuntimeDeps) scopedTo(market *exg.MarketCtx) *RuntimeDeps {
 	scoped.Exchange = market.DataExchange()
 	scoped.ExchangeName, scoped.MarketType = "", ""
 	return &scoped
+}
+
+// NewRuntimeDeps assembles the data-side dependencies of one runtime from its shared Env and the subsystem
+// handles the data package consumes. The composition root calls it once per runtime (or relay).
+func NewRuntimeDeps(env *rtenv.Env, market *com.MarketState, strategies series.StrategyState, catalog *DataSourceCatalog,
+	dump *orm.DumpSink, callbacks CallbackTracker) *RuntimeDeps {
+	if env == nil {
+		env = &rtenv.Env{}
+	}
+	deps := &RuntimeDeps{Env: env, Market: market, Strategies: strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks}
+	return deps.EnableScopes()
 }
 
 // EnableScopes lets For/ForMarket cache the per-market views. The composition root calls it once on the
@@ -360,19 +366,19 @@ func (d *RuntimeDeps) exchange() banexg.BanExchange {
 }
 
 func (d *RuntimeDeps) isBacktest() bool {
-	return d != nil && d.Core != nil && d.Core.BackTestMode
+	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
 func (d *RuntimeDeps) isLive() bool {
-	return d != nil && d.Core != nil && d.Core.LiveMode
+	return d != nil && d.Core != nil && d.Core.IsLive()
 }
 
 // defaultNumTACache is used when the runtime core does not set NumTaCache.
 const defaultNumTACache = 1500
 
 func (d *RuntimeDeps) numTACache() int {
-	if d != nil && d.Core != nil && d.Core.NumTaCache > 0 {
-		return d.Core.NumTaCache
+	if d != nil && d.Core != nil && d.Core.NumTaCache() > 0 {
+		return d.Core.NumTaCache()
 	}
 	return defaultNumTACache
 }

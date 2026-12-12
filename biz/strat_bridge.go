@@ -12,11 +12,11 @@ import (
 // pre-check of an entry (the same sizing rule as the order manager, sizeFromCost) and the position facts of
 // job.Exposure. An account without a ledger (a real account) is not checked and has no Exposure.
 type stratBridge struct {
-	deps RuntimeDeps
+	deps *RuntimeDeps
 }
 
 // bindStrategyBridge binds the account view of the runtime to its strategy state.
-func bindStrategyBridge(deps RuntimeDeps) {
+func bindStrategyBridge(deps *RuntimeDeps) {
 	if deps.Strategies == nil || deps.Trading == nil {
 		return
 	}
@@ -29,7 +29,7 @@ func (b *stratBridge) ledgerOf(account string) *AccountLedger {
 		return nil
 	}
 	acc := account
-	if (b.deps.Core == nil || !b.deps.Core.EnvReal) && b.deps.DefaultAccount != "" {
+	if (b.deps.Core == nil || !b.deps.Core.IsReal()) && b.deps.DefaultAccount != "" {
 		acc = b.deps.DefaultAccount
 	} else if acc == "" {
 		acc = b.deps.DefaultAccount

@@ -19,7 +19,7 @@ func TestJobBondViewCarryAndYield(t *testing.T) {
 	facts := BondFacts{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: utc(2023, 7, 15), MaturityMS: utc(2028, 1, 15), DayCount: "30/360", QtyUnit: banexg.BondQtyFace}
 	state := &State{}
 	state.SetBondLoader(func(*orm.Instrument) (BondFacts, bool, error) { return facts, true, nil })
-	job := &StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "N", Asset: banexg.AssetBond, Kind: orm.KindSpot}, strategyState: state}
+	job := &StratJob{rt: &jobRuntime{state: state}, Ins: &orm.Instrument{ID: 1, Symbol: "N", Asset: banexg.AssetBond, Kind: orm.KindSpot}}
 	view, ok, err := job.Bond()
 	if err != nil || !ok {
 		t.Fatalf("bond: %v %v", ok, err)

@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -47,7 +48,9 @@ type benchBatch int64
 func (b benchBatch) TimeMS() int64 { return int64(b) }
 
 func benchmarkHistHeap(b *testing.B, symbols, bars int) {
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
+	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		feeders := make([]IHistFeeder, symbols)
@@ -71,7 +74,9 @@ func BenchmarkDBFeederRunBatch(b *testing.B) {
 	raw := adjRawBars(7, 1, 1, 1)
 	symbols := orm.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Symbols: symbols}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},
+	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		feeder := &DBSeriesFeeder{

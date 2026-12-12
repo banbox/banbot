@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"runtime"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestUnknownStrategyReturnsBadConfigDuringPairScoring(t *testing.T) {
 	const name = "ma:demo"
 	cfg := &config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: name, RunTimeframes: []string{"1h"}}}}
 	state := NewState()
-	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, nil, 0, []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT:USDT"}}); err == nil ||
+	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, 0, []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT:USDT"}}); err == nil ||
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "strategy not found: "+name) {
 		t.Fatalf("pair scoring error = %v, want BadConfig for %s", err, name)
 	}
@@ -173,7 +174,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		t.Fatal(coreErr)
 	}
 	defer runtimeCore.Close()
-	runtimeCore.SetRunMode(core.RunModeBackTest)
+	runtimeCore.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 
@@ -197,19 +198,19 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 				Params: map[string]float64{"fast": 40, "slow": 20},
 			}},
 		}
-		strategyState := NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
-		if _, err := CalcPairTfScoresWithState(strategyState, symbols, nil, pairsOf(symbols, cfg.Pairs)); err == nil ||
+		if _, err := strategyState.CalcPairTfScores(pairsOf(symbols, cfg.Pairs)); err == nil ||
 			err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow") {
-			t.Fatalf("CalcPairTfScoresWithState error = %v, want BadConfig", err)
+			t.Fatalf("CalcPairTfScores error = %v, want BadConfig", err)
 		}
 
 		tfScores := map[int32]map[string]float64{1: {"1h": 1}}
-		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, pairsOf(symbols, cfg.Pairs), tfScores, orders)
+		_, _, err := strategyState.LoadJobs(pairsOf(symbols, cfg.Pairs), tfScores, orders)
 		if err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow (got 40 >= 20)") {
-			t.Fatalf("LoadStratJobsWithState error = %v, want BadConfig", err)
+			t.Fatalf("LoadStratJobs error = %v, want BadConfig", err)
 		}
 
 		done := make(chan struct{})
@@ -220,7 +221,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):
-			t.Fatal("LoadStratJobsWithState left jobs lock held after BadConfig")
+			t.Fatal("LoadStratJobs left jobs lock held after BadConfig")
 		}
 	})
 
@@ -239,14 +240,14 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 				},
 			}},
 		}
-		strategyState := NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
 		tfScores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
-		_, _, err := LoadStratJobsWithState(strategyState, runtimeCore, symbols, pairsOf(symbols, cfg.Pairs), tfScores, orders)
+		_, _, err := strategyState.LoadJobs(pairsOf(symbols, cfg.Pairs), tfScores, orders)
 		if err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "[BadConfig] require fast < slow (got 50 >= 25)") {
-			t.Fatalf("pair_params LoadStratJobsWithState error = %v, want BadConfig", err)
+			t.Fatalf("pair_params LoadStratJobs error = %v, want BadConfig", err)
 		}
 	})
 }

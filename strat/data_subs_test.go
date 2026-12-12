@@ -97,7 +97,7 @@ func TestCollectDataSubsNilStateKeepsLegacySymbols(t *testing.T) {
 
 func TestWsSubJobViewsSerializeWithRotation(t *testing.T) {
 	state := NewState()
-	registry := NewWsSubJobRegistryWithState(state, nil)
+	registry := state.NewWsSubJobRegistry(nil)
 	job := &StratJob{Strat: &TradeStrat{}}
 	lockJobsWriteForState(state)
 	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
@@ -158,8 +158,8 @@ func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 
 	stateA := orm.NewCatalog()
 	stateB := orm.NewCatalog()
-	jobA := &StratJob{symbols: stateA}
-	jobB := &StratJob{symbols: stateB}
+	jobA := &StratJob{rt: &jobRuntime{symbols: stateA}}
+	jobB := &StratJob{rt: &jobRuntime{symbols: stateB}}
 	legacyJob := &StratJob{}
 	lockJobsWriteForState(state)
 	state.wsSubJobs = map[string]map[int32]map[*StratJob]bool{
@@ -167,10 +167,10 @@ func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 	}
 	unlockJobsWriteForState(state)
 
-	registryA := NewWsSubJobRegistryWithState(state, stateA)
-	registryB := NewWsSubJobRegistryWithState(state, stateB)
-	legacy := NewWsSubJobRegistryWithState(state, nil)
-	other := NewWsSubJobRegistryWithState(NewState(), nil)
+	registryA := state.NewWsSubJobRegistry(stateA)
+	registryB := state.NewWsSubJobRegistry(stateB)
+	legacy := state.NewWsSubJobRegistry(nil)
+	other := NewState().NewWsSubJobRegistry(nil)
 	assertRegistryJob := func(name string, registry *WsSubJobRegistry, want *StratJob) {
 		t.Helper()
 		var got []*StratJob
@@ -222,7 +222,7 @@ func TestRegisterWsJobPublishesRuntimeRegistry(t *testing.T) {
 	if err := RegisterWsJob(state, job); err != nil {
 		t.Fatal(err)
 	}
-	registry := NewWsSubJobRegistryWithState(state, nil)
+	registry := state.NewWsSubJobRegistry(nil)
 	var got []*StratJob
 	registry.ForEach(core.WsSubTrade, 1, func(item *StratJob) { got = append(got, item) })
 	if len(got) != 1 || got[0] != job {

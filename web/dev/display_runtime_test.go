@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -48,11 +49,9 @@ func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 		if stateErr != nil {
 			t.Fatal(stateErr)
 		}
-		state.SysLang = "en-US"
 		t.Cleanup(state.Close)
 		server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-			Config: config.NewSnapshotWithDirs(nil, directory, ""),
-			Core:   state,
+			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, directory, ""), Core: state},
 		}})
 		t.Cleanup(server.Stop)
 		app := newWebApp()

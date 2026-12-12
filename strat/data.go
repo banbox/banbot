@@ -52,10 +52,10 @@ func unlockJobsWriteForState(state *State) {
 	state.jobsMu.Unlock()
 }
 
-// NewWsSubJobRegistryWithState creates a websocket subscription view backed by
+// NewWsSubJobRegistry creates a websocket subscription view backed by
 // one strategy state. The state pointer is captured once at construction, so
 // event dispatch remains a typed atomic snapshot load with no dynamic lookup.
-func NewWsSubJobRegistryWithState(state *State, symbols *orm.Catalog) *WsSubJobRegistry {
+func (state *State) NewWsSubJobRegistry(symbols *orm.Catalog) *WsSubJobRegistry {
 	registry := &WsSubJobRegistry{state: state, symbols: symbols}
 	registry.Refresh()
 	return registry
@@ -80,7 +80,7 @@ func (r *WsSubJobRegistry) Refresh() {
 		for pair, jobMap := range pairMap {
 			jobs := make([]*StratJob, 0, len(jobMap))
 			for job := range jobMap {
-				if job == nil || r.symbols != nil && job.symbols != r.symbols {
+				if job == nil || r.symbols != nil && job.rtSymbols() != r.symbols {
 					continue
 				}
 				jobs = append(jobs, job)

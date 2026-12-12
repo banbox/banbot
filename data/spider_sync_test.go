@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -69,7 +70,9 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	}
 	var got []call
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
-		deps: &RuntimeDeps{Symbols: orm.NewCatalogForVenue("venue"), Core: state},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: state},
+		},
 		syncMarkets: func(ctx context.Context, markets *exg.Markets, opts orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
 			if ctx == nil {
 				t.Fatal("sync called without a context")
@@ -93,7 +96,9 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	}
 	// a failing sync is logged, the miner keeps working
 	failing := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
-		deps: &RuntimeDeps{Symbols: orm.NewCatalogForVenue("venue"), Core: &core.State{}},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: &core.State{}},
+		},
 		syncMarkets: func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbExecFail, "storage down")
 		}}
@@ -108,7 +113,9 @@ func TestMinerSyncInstrumentsRegistersTheMarketTypeOfTheVenue(t *testing.T) {
 	exchange := newSyncTestExchange()
 	symbols := orm.NewCatalogForVenue("venue")
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
-		deps: &RuntimeDeps{Symbols: symbols, Core: &core.State{}}}
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: symbols, Core: &core.State{}},
+		}}
 	miner.syncInstruments()
 	if symbols.ResolveVenue("venue", "BTC/USDT:USDT") == nil {
 		t.Fatal("the linear market of the venue was not registered")
@@ -161,13 +168,13 @@ func TestLiveSyncOptionsSkipNonAuthoritativeTables(t *testing.T) {
 	if !live(exchange, &core.State{}, exchange.all) {
 		t.Fatal("live table: no sync")
 	}
-	if live(exchange, &core.State{BackTestMode: true}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithMode(core.ModeBacktest)), exchange.all) {
 		t.Error("back-test (a configured market snapshot may be loaded): synced")
 	}
-	if live(exchange, &core.State{RunMode: core.RunModeData}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithMode(core.ModeData)), exchange.all) {
 		t.Error("data run: synced")
 	}
-	if live(exchange, &core.State{NetDisable: true}, exchange.all) {
+	if live(exchange, core.NewStateWith(core.WithNetDisable(true)), exchange.all) {
 		t.Error("offline run: synced")
 	}
 	if live(exchange, &core.State{}, nil) {

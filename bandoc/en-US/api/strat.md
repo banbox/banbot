@@ -244,7 +244,7 @@ Public fields:
 
 ## Strategy Management Methods
 
-Strategy instances, jobs, order subscriptions and scores belong to the task's `*strat.State` (`Runtime.Strategies`; `deps.Strategies` in dependencies). The package level holds only the strategy registry (`RegisterStrategy`/`AddStratGroup`); `NewState()` snapshots the registered factories when it is created. `NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config, symbols *orm.Catalog, markets *exg.Markets)` creates a state bound to task dependencies. Jobs and indicator environments are keyed by `EnvKey{Sid int32, TF string}` (built with `Key(ins, tf)`), side-input jobs by `JobKey{Strat, Sid, TF}`; one symbol in two markets is two sids.
+Strategy instances, jobs, order subscriptions and scores belong to the task's `*strat.State` (`Runtime.Strategies`; `deps.Strategies` in dependencies). The package level holds only the strategy registry (`RegisterStrategy`/`AddStratGroup`); `NewState()` snapshots the registered factories when it is created. `NewStateWithEnv(env *rtenv.Env)` creates a state bound to the shared Env of a task; `LoadJobs`, `ExitJobs`, `FireOdChange`, `CalcPairTfScores` and the other entry points are methods of `*State` that take the core state and the symbol catalog from that Env, and an instrument is served by the venue of its market. Jobs and indicator environments are keyed by `EnvKey{Sid int32, TF string}` (built with `Key(ins, tf)`), side-input jobs by `JobKey{Strat, Sid, TF}`; one symbol in two markets is two sids.
 
 ### State.NewStrategy
 `(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` creates a trading strategy instance in this state's cache; it panics on a nil state or rejected policy parameters. `NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` returns a BadConfig error instead. `CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` only validates the configuration.
@@ -309,8 +309,8 @@ Parameters:
 - `acc string` - Account name
 - `cb FnOdChange` - Order change callback function
 
-### FireOdChangeWithState
-`FireOdChangeWithState(state *State, acc string, od *ormo.InOutOrder, evt int)` triggers an order change event.
+### FireOdChange
+`FireOdChange(state *State, acc string, od *ormo.InOutOrder, evt int)` triggers an order change event.
 
 Parameters:
 - `state *State` - Strategy state of the owning task
@@ -320,8 +320,8 @@ Parameters:
 
 ## Performance Calculation Methods
 
-### CalcJobScoresWithState
-`CalcJobScoresWithState(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` calculates strategy job scores; it returns an error when any of the three states is nil.
+### CalcJobScores
+`CalcJobScores(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` calculates strategy job scores; it returns an error when any of the three states is nil.
 
 Parameters:
 - `account string` - Account name
@@ -351,20 +351,20 @@ Returns:
 
 ## System Management Methods
 
-### LoadStratJobsWithState
-`LoadStratJobsWithState(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
+### LoadStratJobs
+`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
 
 Parameters:
 - `pairs []*orm.Instrument` - Instrument list
-- `tfScores map[int32]map[string]float64` - Time frame score mapping by sid, obtainable from `CalcPairTfScoresWithState(state, symbols, exchange, pairs)`
+- `tfScores map[int32]map[string]float64` - Time frame score mapping by sid, obtainable from `CalcPairTfScores(state, symbols, exchange, pairs)`
 
 Returns:
 - `Warms` - i.e. `map[int32]map[string]int`: warmup bar count needed per sid and timeframe
 - `map[string][]*ormo.InOutOrder` - Order mapping by account
 - `*errs.Error` - Error information
 
-### ExitStratJobsWithState
-`ExitStratJobsWithState(strategyState *State)` exits all strategy jobs of that state.
+### ExitStratJobs
+`ExitStratJobs(strategyState *State)` exits all strategy jobs of that state.
 
 ## Factor-engine integration
 

@@ -285,7 +285,7 @@ type dashboardLogState struct {
 func (h *apiHandlers) dashboardLogState() dashboardLogState {
 	path := ""
 	if h.deps.Core != nil {
-		path = h.deps.Core.LogFile
+		path = h.deps.Core.LogFile()
 	}
 	if path != "" {
 		if info, err := os.Stat(path); err == nil {

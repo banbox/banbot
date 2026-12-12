@@ -32,7 +32,7 @@ func TestClientIORunForeverUsesRuntimeState(t *testing.T) {
 		_ = listener.Close()
 		t.Fatal(stateErr)
 	}
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	client, clientErr := NewClientIOWithState(state, listener.Addr().String(), "")
 	if clientErr != nil {
 		state.Close()

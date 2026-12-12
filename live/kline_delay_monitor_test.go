@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
@@ -105,14 +106,13 @@ func newDelayMonitorFixture(t *testing.T, received *com.PairCopiedState, closeOn
 	trading := biz.NewTradingState()
 	trading.SetOrderManager("acc", f.mgr)
 	f.deps = &biz.RuntimeDeps{
-		Core:     &core.State{Logger: zap.New(obsCore)},
-		Clock:    btime.NewClockState(false, nil),
-		Config:   config.NewSnapshotWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir),
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore))), Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir)},
+
 		Orders:   orders,
 		Trading:  trading,
 		Accounts: map[string]*config.AccountConfig{"acc": {}},
 	}
-	cronKlineDelaysWithRuntime(f.sched, providerWithOHLCVJobs(t), received, func() int64 { return f.nowMS }, *f.deps)
+	cronKlineDelaysWithRuntime(f.sched, providerWithOHLCVJobs(t), received, func() int64 { return f.nowMS }, f.deps)
 	if job := f.sched.jobs[delayMonitorSpec]; job != nil {
 		f.run, f.hasJob = job, true
 	}

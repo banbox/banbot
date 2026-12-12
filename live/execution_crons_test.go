@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
@@ -45,12 +46,9 @@ type fakeCronExchange struct{ banexg.BanExchange }
 
 func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
-		Core:       &core.State{},
-		Clock:      btime.NewClockState(false, nil),
-		Config:     config.NewSnapshotWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir),
-		Symbols:    orm.NewCatalog(),
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(fakeCronExchange{})},
+
 		Strategies: strat.NewState(),
-		Markets:    exg.MarketsOf(fakeCronExchange{}),
 	}
 }
 
@@ -128,7 +126,7 @@ func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
 func TestExecutionRobotCronsRegisterEquityCurveOnlyWithRecorder(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
-	opts := ExecutionRobotCronOptions{equity: biz.NewEquityRecorder(*deps, deps.Clock.TimeMS)}
+	opts := ExecutionRobotCronOptions{equity: biz.NewEquityRecorder(deps, deps.Clock.TimeMS)}
 	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, com.NewPairCopiedState(), deps.Clock.TimeMS, opts)
 	found := 0
 	for _, spec := range scheduler.specs {

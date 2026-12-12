@@ -38,15 +38,15 @@ RefreshPairList
 更新core.Pairs和core.PairsMap
 */
 
-// RefreshPairListWithRuntimeDeps refreshes one runtime's pair universe: RefreshSelection chooses the instruments
+// RefreshPairList refreshes one runtime's pair universe: RefreshSelection chooses the instruments
 // of every (policy, market), their union becomes the runtime's pairs. It only updates the supplied core state;
 // explicit runners never overwrite the process-wide pair and ban registries.
-func RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error) {
+func RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error) {
 	sel, err := RefreshSelection(deps, timeMS)
 	if err != nil {
 		return nil, err
 	}
-	cfg := deps.Config
+	cfg := deps.ConfigView()
 	deps.SkippedPairs = sel.Skipped
 	pairs := sel.Instruments()
 	// Names configured by policies (`run_policy[].pairs`) stay eligible for order admission.
@@ -101,16 +101,16 @@ func (d *RuntimeDeps) instruments(symbols []string) ([]*orm.Instrument, *errs.Er
 	return res, nil
 }
 
-// FilterPairsWithRuntimeDeps applies an already-instantiated filter chain to
+// FilterPairs applies an already-instantiated filter chain to
 // one runtime's symbols and state.
-func FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required for pair filtering")
 	}
 	if deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for pair filtering")
 	}
-	if deps.Config == nil {
+	if deps.ConfigView() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config is required for pair filtering")
 	}
 	if deps.Core == nil {
@@ -119,7 +119,7 @@ func FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []st
 	if !deps.scoped() {
 		// every market filters its own pairs against its own data venue
 		return deps.eachMarket(pairs, func(scoped *RuntimeDeps, part []string) ([]string, *errs.Error) {
-			return FilterPairsWithRuntimeDeps(filters, scoped, part, timeMS)
+			return FilterPairs(filters, scoped, part, timeMS)
 		})
 	}
 	var err *errs.Error
@@ -128,7 +128,7 @@ func FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []st
 			continue
 		}
 		if runtimeFilter, ok := flt.(RuntimeFilter); ok {
-			pairs, err = runtimeFilter.FilterWithRuntimeDeps(deps, pairs, timeMS)
+			pairs, err = runtimeFilter.FilterRuntime(deps, pairs, timeMS)
 		} else {
 			pairs, err = flt.Filter(pairs, timeMS)
 		}
@@ -167,7 +167,7 @@ func runtimeShowLog(deps *RuntimeDeps) bool {
 // quantities are unrounded floats, costs come from the manifest) and only for symbols whose stored data overlaps the
 // backtest window (orm.RetiredSymbolReplayable); the order is that of vols.
 func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string) []string {
-	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.Config == nil {
+	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.ConfigView() == nil {
 		return kept
 	}
 	info := deps.Exchange.Info()
@@ -187,7 +187,7 @@ func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string)
 		if _, err := orm.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
 			continue // listed, dropped by the cost filter
 		}
-		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.Config) {
+		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
 			out = append(out, item.Symbol)
 		}
 	}
@@ -198,10 +198,10 @@ func useFrozenStaticPairsWithRuntime(cfg *config.Config, state *core.State, pair
 	if cfg == nil {
 		return false
 	}
-	if state != nil && state.RunMode == core.RunModeData && len(pairs) > 0 {
+	if state != nil && state.Mode() == core.ModeData && len(pairs) > 0 {
 		return true
 	}
-	backtest := state != nil && state.BackTestMode
+	backtest := state != nil && state.IsBacktest()
 	return len(pairs) > 0 && len(cfg.PairFilters) == 0 &&
 		(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters) && backtest && cfg.BTStrict && cfg.BTNoKlineDownload
 }

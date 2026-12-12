@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -173,14 +174,14 @@ NewBackTestLite 创建一个临时内部回测，仅用于寻找回测未平仓�
 Create a temporary internal backtest, solely for the purpose of finding backtest open orders to relay.
 */
 
-// NewBackTestLiteWithRuntimeDeps constructs an isolated backtest runner. All
+// NewBackTestLite constructs an isolated backtest runner. All
 // runtime-owned state, including the symbol catalog and data-provider
 // projection, comes from deps.
-func NewBackTestLiteWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
+func NewBackTestLite(deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
-	trader, err := biz.NewTraderWithRuntimeDeps(deps)
+	trader, err := biz.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}
@@ -221,14 +222,14 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 		b.runErr = errs.New(core.ErrRunTime, identityErr)
 		return b
 	}
-	wallets := biz.InitFakeWalletsWithRuntimeDeps(*deps)
+	wallets := biz.InitFakeWallets(deps)
 	b.TotalInvest = wallets.TotalLegal(nil, false)
 	if onBar == nil {
 		onBar = func(evt *orm.DataSeries) {
 			b.FeedDataSeries(evt)
 		}
 	}
-	provider, providerErr := data.NewHistProviderWithRuntimeDeps(dataDeps, onBar, b.OnEnvEnd, getEnd, !isOpt, pBar)
+	provider, providerErr := data.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, !isOpt, pBar)
 	if providerErr != nil {
 		b.runErr = providerErr
 		return b
@@ -251,7 +252,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 		Core:          deps.Core,
 		StrategyState: deps.Strategies,
 		ExitOrders: func(acc string, orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
-			return biz.GetOdMgrWithState(deps.Trading, acc).ExitAndFill(orders, req)
+			return biz.GetOdMgr(deps.Trading, acc).ExitAndFill(orders, req)
 		},
 	}
 	deps.Strategies.SetPairUpdateHooks(pairHooks)
@@ -259,7 +260,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 	if isOpt {
 		stopBacktest = b.dp.Terminate
 	}
-	biz.InitSimOrderMgr(*deps, b.orderCB, !isOpt, stopBacktest)
+	biz.InitSimOrderMgr(deps, b.orderCB, !isOpt, stopBacktest)
 	return b
 }
 
@@ -348,7 +349,7 @@ func (b *BackTestLite) fireReadyBatchesAt(readyMS, decisionMS int64, warmup bool
 	current := b.TimeMS()
 	b.SetTimeMS(decisionMS)
 	defer b.SetTimeMS(current)
-	waitNum := biz.TryFireBatchesWithRuntimeDeps(b.RuntimeDependencies(), b.batchStateForRun(), readyMS, warmup)
+	waitNum := biz.TryFireBatches(b.RuntimeDependencies(), b.batchStateForRun(), readyMS, warmup)
 	if waitNum > 0 {
 		b.Logger().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
 	}
@@ -436,7 +437,7 @@ func (b *BackTestLite) onLiquidation(symbol string) {
 			b.setRunError(errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for liquidation"))
 			return
 		}
-		wallets := biz.InitFakeWalletsWithRuntimeDeps(*deps, symbol)
+		wallets := biz.InitFakeWallets(deps, symbol)
 		oldVal := wallets.TotalLegal(nil, false)
 		newVal := wallets.TotalLegal(nil, false)
 		b.TotalInvest += newVal - oldVal
@@ -554,13 +555,13 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 	}
 }
 
-// NewBackTestWithRuntimeDeps constructs a backtest over one explicit runtime.
+// NewBackTest constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
-func NewBackTestWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *errs.Error) {
+func NewBackTest(deps *biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
-	trader, err := biz.NewTraderWithRuntimeDeps(deps)
+	trader, err := biz.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}
@@ -698,9 +699,9 @@ func (b *BackTest) Init() *errs.Error {
 		}
 	}
 	if startAt == 0 {
-		startAt = deps.Core.StartAt
+		startAt = deps.Core.StartAt()
 	}
-	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.RunMode, startAt, endAt, !b.isOpt)
+	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.Mode().String(), startAt, endAt, !b.isOpt)
 	if err != nil {
 		return err
 	}
@@ -720,7 +721,7 @@ func (b *BackTest) Init() *errs.Error {
 	}
 	b.PBar.SetProgress("listMs", 1)
 	// 交易对初始化
-	err = refreshPairJobsWithRuntimeDeps(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, true, b.PBar)
+	err = refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, true, b.PBar)
 	if err != nil {
 		return err
 	}
@@ -888,7 +889,7 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		refreshMs := evt.TimeMS // 这里bar.Time 可能远大于b.nextRefresh，所以应当用bar.Time
 		b.nextRefresh = b.schedule.Next(time.UnixMilli(evt.TimeMS)).UnixMilli()
 		b.SetTimeMS(refreshMs)
-		err := refreshPairJobsWithRuntimeDeps(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, false, nil)
+		err := refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, false, nil)
 		b.SetTimeMS(curTime)
 		dateStr := b.dateStr(refreshMs, "")
 		if err != nil {
@@ -947,7 +948,7 @@ func (b *BackTest) closeHistoricalBoundaries(eventMS int64) *errs.Error {
 			// preceding segment before closing its orders.
 			b.fireReadyBatchesAt(cutoff+core.DelayBatchMS, lastClose, false)
 		}
-		if err := biz.CloseBacktestOrdersAtWithState(deps.Trading, account, cutoff); err != nil {
+		if err := biz.CloseBacktestOrdersAt(deps.Trading, account, cutoff); err != nil {
 			return err
 		}
 		b.historicalCloseIndex++
@@ -1025,14 +1026,14 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if deps.DefaultAccount != "" {
 		account = deps.DefaultAccount
 	}
-	odMgr := biz.GetOdMgrWithState(deps.Trading, account)
+	odMgr := biz.GetOdMgr(deps.Trading, account)
 	wallets := deps.Trading.Wallet(account)
 	if odMgr == nil {
 		return errs.NewMsg(core.ErrRunTime, "backtest order manager is not initialized")
 	}
 	err = odMgr.CleanUp()
 	if deps.Strategies != nil {
-		strat.ExitStratJobsWithState(deps.Strategies)
+		deps.Strategies.ExitJobs()
 	}
 	if err != nil {
 		b.Logger().Error("backtest clean orders fail", zap.Error(err))
@@ -1074,7 +1075,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		b.Logger().Info(fmt.Sprintf("Complete! cost: %.1fs, avg: %.1f bar/s", btCost, float64(b.BarNum)/btCost))
 		var failOpens string
 		if deps.Strategies != nil {
-			failOpens = strat.DumpAccFailOpensWithState(deps.Strategies)
+			failOpens = deps.Strategies.DumpAccFailOpens()
 		}
 		if failOpens != "" {
 			b.Logger().Info("fail open tag nums:\n" + failOpens)
@@ -1267,8 +1268,8 @@ func (b *BackTest) initRefreshCron() *errs.Error {
 	return nil
 }
 
-// refreshPairJobsWithRuntimeDeps refreshes jobs and relay state for one owner.
-func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *utils.StagedPrg) *errs.Error {
+// refreshPairJobs refreshes jobs and relay state for one owner.
+func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *utils.StagedPrg) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for pair refresh")
 	}
@@ -1284,7 +1285,7 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, dep
 	cfg := runtimeConfigForDeps(deps)
 	runRange := runtimeTimeRangeForDeps(deps)
 	curTime := deps.Clock.TimeMS()
-	envReal := deps.Core.EnvReal
+	envReal := deps.Core.IsReal()
 	if isFirst {
 		if cfg != nil && cfg.PairMgr != nil && cfg.PairMgr.Cron != "" {
 			schedule, err_ := runtimeCronSchedule(cfg.PairMgr.Cron)
@@ -1300,7 +1301,7 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, dep
 	var pairs []*orm.Instrument
 	var pairTfScores map[int32]map[string]float64
 	var err *errs.Error
-	pairs, pairTfScores, err = biz.RefreshPairsWithRuntimeDeps(deps, showLog, curTime, pBar)
+	pairs, pairTfScores, err = biz.RefreshPairs(deps, showLog, curTime, pBar)
 	if err != nil {
 		return err
 	}
@@ -1311,13 +1312,13 @@ func refreshPairJobsWithRuntimeDeps(dp data.IProvider, symbols *orm.Catalog, dep
 	// 获取旧的已运行一段时间的任务（在刷新任务前运行），标记为禁止运行
 	forbidJobs := deps.Strategies.JobKeysAll()
 	// 刷新交易任务
-	warms, err := biz.RefreshJobsWithRuntimeDeps(deps, symbols, pairs, pairTfScores, showLog, pBar)
+	warms, err := biz.RefreshJobs(deps, symbols, pairs, pairTfScores, showLog, pBar)
 	if err != nil {
 		return err
 	}
 	if isFirst {
 		// 监听订单状态变化，触发策略的OnOrderChange
-		biz.InitOdSubsWithRuntimeDeps(deps)
+		biz.InitOdSubs(deps)
 	}
 	// relay the simulate open position orders for new symbols at this time
 	// 接力入场新品种的截止此时模拟持仓订单
@@ -1407,11 +1408,11 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 	simEndMS := deps.Clock.TimeMS()
 	relayOpens := make(map[string]*ormo.InOutOrder)
 	relayDones := make(map[string]*ormo.InOutOrder)
-	for _, group := range strat.RelayPolicyGroupsWithState(deps.Strategies, symbols) {
+	for _, group := range deps.Strategies.RelayPolicyGroups() {
 		if group == nil || len(group.Policies) == 0 || group.StartMS >= simEndMS {
 			continue
 		}
-		tempDeps, lite, cleanup, err := newRelayRuntime(*deps, symbols, group, simEndMS, forbidJobs, pairTfScores)
+		tempDeps, lite, cleanup, err := newRelayRuntime(deps, symbols, group, simEndMS, forbidJobs, pairTfScores)
 		if err != nil {
 			return err
 		}
@@ -1421,8 +1422,7 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 				admitted = append(admitted, ins)
 			}
 		}
-		warms, _, loadErr := strat.LoadStratJobsWithState(tempDeps.Strategies, tempDeps.Core, symbols,
-			admitted, pairTfScores, tempDeps.Orders)
+		warms, _, loadErr := tempDeps.Strategies.LoadJobs(admitted, pairTfScores, tempDeps.Orders)
 		if loadErr != nil {
 			cleanup()
 			return loadErr
@@ -1443,21 +1443,17 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 	return syncSimOrdersWithDeps(deps, isFirst, relayOpens, relayDones)
 }
 
-func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
+func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
-) (biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
-	state, err := core.NewState(parent.Core.Context())
+) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
+	state, err := core.NewState(parent.Core.Context(),
+		core.WithLogger(parent.Core.Log()), core.WithMode(core.ModeBacktest), core.WithEnv(parent.Core.EnvKind()),
+		core.WithStartAt(group.StartMS), core.WithMarkets(parent.Markets.Refs()), core.WithNetDisable(parent.Core.NetDisabled()),
+		core.WithParallelOnBar(parent.Core.ParallelOnBar()), core.WithNumTaCache(parent.Core.NumTaCache()),
+		core.WithConcurNum(parent.Core.ConcurNum()))
 	if err != nil {
-		return biz.RuntimeDeps{}, nil, func() {}, errs.New(core.ErrRunTime, err)
+		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
 	}
-	state.Logger = parent.Core.Log()
-	state.SetRunMode(core.RunModeBackTest)
-	state.SetRunEnv(parent.Core.RunEnv)
-	state.StartAt = group.StartMS
-	state.Markets = parent.Markets.Refs()
-	state.NetDisable = parent.Core.NetDisable
-	state.ParallelOnBar = parent.Core.ParallelOnBar
-	state.NumTaCache, state.ConcurNum = parent.Core.NumTaCache, parent.Core.ConcurNum
 	state.SetPairs(parent.Core.AdmissionPairs(), nil)
 	clock := btime.NewClockState(true, parent.Config.Location())
 	clock.SetTimeMS(group.StartMS)
@@ -1486,27 +1482,31 @@ func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.Catalog, group *strat.
 	if defaultAccount == "" {
 		defaultAccount = configSnapshot.DefaultAccount()
 	}
-	tempDeps := biz.RuntimeDeps{
-		Core: state, Clock: clock, Market: market, Batch: strat.NewBatchState(),
+	relayEnv := &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets}
+	tempDeps := &biz.RuntimeDeps{
+		Env:  relayEnv,
+		Data: data.NewRuntimeDeps(relayEnv, market, strategyState, parent.Catalog, nil, parent.Callbacks),
+
+		Market: market, Batch: strat.NewBatchState(),
 		Strategies: strategyState, Orders: orderState, Trading: tradingState,
-		Config: configSnapshot, Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
-		Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets,
+		Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
+
 		Scheduler: parent.Scheduler, Catalog: parent.Catalog, Callbacks: parent.Callbacks,
 	}
 	if bindErr := biz.BindRuntimeDeps(tempDeps); bindErr != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, bindErr
+		return nil, nil, func() {}, bindErr
 	}
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(tempDeps)
+	trader, traderErr := biz.NewTrader(tempDeps)
 	if traderErr != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, traderErr
+		return nil, nil, func() {}, traderErr
 	}
-	tempDeps = *trader.RuntimeDependencies()
+	tempDeps = trader.RuntimeDependencies()
 	if err := ormo.InitTasksWithState(tempDeps.Orders, runtimeAccountNames(tempDeps.AccountConfigs()),
 		core.RunModeBackTest, group.StartMS, simEndMS, false); err != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	strategyState.SetForbidJobs(forbidJobs)
 
@@ -1566,7 +1566,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			if cfg == nil || cfg.NoTrade {
 				continue
 			}
-			manager := biz.GetOdMgrWithState(deps.Trading, account)
+			manager := biz.GetOdMgr(deps.Trading, account)
 			if manager == nil {
 				continue
 			}
@@ -1599,7 +1599,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 		if cfg == nil || cfg.NoTrade {
 			continue
 		}
-		manager := biz.GetOdMgrWithState(deps.Trading, account)
+		manager := biz.GetOdMgr(deps.Trading, account)
 		if manager == nil {
 			continue
 		}

@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strconv"
 	"strings"
@@ -269,7 +270,7 @@ func TestKlineSchemaHashDescribesInstrumentBarFamily(t *testing.T) {
 	if stock.BarFamily() == crypto.BarFamily() || stock.BarTable("1h") != "bar_stock_1h" {
 		t.Fatalf("fixture families: %s / %s", crypto.BarFamily().Name, stock.BarFamily().Name)
 	}
-	assembly := &factorStorageAssembly{runtime: &runtimectx.Runtime{}}
+	assembly := &factorStorageAssembly{runtime: &runtimectx.Runtime{Env: &rtenv.Env{}}}
 	hash := func(instruments ...*orm.Instrument) string {
 		t.Helper()
 		requests := make([]data.SubscriptionRequest, 0, len(instruments))

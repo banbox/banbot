@@ -357,10 +357,10 @@ func (s *DevServer) processLogPage(_ context.Context, in processLogIn) (btLogOut
 	if err != nil {
 		return btLogOut{}, err
 	}
-	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile == "" {
+	if s.Data == nil || s.Data.Core == nil || s.Data.Core.LogFile() == "" {
 		return btLogOut{}, op.Invalid("log", "no log file")
 	}
-	data, pos, tailErr := utils.ReadFileTail(s.Data.Core.LogFile, int64(in.Limit), end)
+	data, pos, tailErr := utils.ReadFileTail(s.Data.Core.LogFile(), int64(in.Limit), end)
 	if tailErr != nil {
 		return btLogOut{}, tailErr
 	}

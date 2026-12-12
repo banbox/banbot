@@ -60,7 +60,7 @@ type SimBroker struct {
 	showLog      bool
 	zeroAmts     map[string]int
 	stopBacktest func()
-	// simParallel is chosen when the manager is bound to its runtime: only with Core.ParallelOnBar can ProcessOrders
+	// simParallel is chosen when the manager is bound to its runtime: only with Core.ParallelOnBar() can ProcessOrders
 	// run concurrently with itself, so only then it takes simMu; serial on-bar processing pays no lock.
 	simParallel bool
 	simMu       sync.Mutex
@@ -79,16 +79,16 @@ type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)
 // InitSimOrderMgr installs a SimBroker for every tradable account of the runtime: order matching and wallet
 // symbol accounting bound to one explicit Runtime. Backtest and optimisation use it; accounts served by an
 // account owner (Hub / Shared) use InitHubOrderMgr / InitSharedOrderMgr instead.
-func InitSimOrderMgr(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
+func InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
 	requireRuntimeDeps(deps)
 	var stopBacktest func()
 	if deps.Core != nil {
-		stopBacktest = deps.Core.StopAll
+		stopBacktest = deps.Core.StopAllFunc()
 	}
 	if len(stops) > 0 {
 		stopBacktest = stops[0]
 	}
-	for account, cfg := range executionAccountConfigs(&deps) {
+	for account, cfg := range executionAccountConfigs(deps) {
 		if cfg == nil || cfg.NoTrade {
 			continue
 		}
@@ -102,7 +102,7 @@ func InitSimOrderMgr(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...f
 				stopBacktest: stopBacktest,
 			}
 			odMgr.bindRuntimeDeps(deps)
-			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar()
 			odMgr.subscribeAdjEvents(deps)
 			odMgr.afterEnter = makeLocalAfterEnter(odMgr)
 			deps.Trading.SetOrderManager(account, odMgr)
@@ -110,7 +110,7 @@ func InitSimOrderMgr(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...f
 		}
 		if odMgr, ok := manager.(*SimBroker); ok {
 			odMgr.bindRuntimeDeps(deps)
-			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar()
 			odMgr.callBack = callBack
 			odMgr.stopBacktest = stopBacktest
 			odMgr.subscribeAdjEvents(deps)
@@ -119,7 +119,7 @@ func InitSimOrderMgr(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...f
 }
 
 // InitHubOrderMgr installs the HubOrderMgr of a runtime whose account is served by a Hub (deps.HubOrderBridge).
-func InitHubOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+func InitHubOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
 	if deps.HubOrderBridge == nil {
 		panic("biz: InitHubOrderMgr requires a Hub order bridge")
 	}
@@ -127,7 +127,7 @@ func InitHubOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
 }
 
 // InitSharedOrderMgr installs the SharedOrderMgr of a runtime that borrows a shared account (deps.SharedExecution).
-func InitSharedOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+func InitSharedOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
 	if deps.SharedExecution == nil {
 		panic("biz: InitSharedOrderMgr requires a shared execution account")
 	}
@@ -137,7 +137,7 @@ func InitSharedOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
 // InitBridgeOrderMgr installs the order manager of an account owned by an execution account owner: the Hub
 // bridge when the runtime has one, else the shared account it borrows. A runtime with neither has no such
 // account and must use InitSimOrderMgr.
-func InitBridgeOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+func InitBridgeOrderMgr(deps *RuntimeDeps, callBack FnOdCb) {
 	if deps.HubOrderBridge != nil {
 		InitHubOrderMgr(deps, callBack)
 		return
@@ -148,7 +148,7 @@ func InitBridgeOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
 // subscribeAdjEvents makes the manager observe the data layer's ex-date events (orm.AdjEvent): they become
 // the dividend and split events of the account ledger. The strategy state has already rescaled the price
 // levels of the orders when the observer runs.
-func (o *SimBroker) subscribeAdjEvents(deps RuntimeDeps) {
+func (o *SimBroker) subscribeAdjEvents(deps *RuntimeDeps) {
 	if o.adjSubscribed || deps.Strategies == nil {
 		return
 	}
@@ -1219,14 +1219,14 @@ func (o *SimBroker) cleanUpAt(atMS int64) *errs.Error {
 	return o.CleanUp()
 }
 
-// CloseBacktestOrdersAtWithState closes typed-runtime positions at a
+// CloseBacktestOrdersAt closes typed-runtime positions at a
 // historical boundary without consulting the legacy order-manager registry.
-func CloseBacktestOrdersAtWithState(state *TradingState, account string, atMS int64) *errs.Error {
+func CloseBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
 	return closeBacktestOrdersAt(state, account, atMS)
 }
 
 func closeBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
-	mgr, ok := GetOdMgrWithState(state, account).(*SimBroker)
+	mgr, ok := GetOdMgr(state, account).(*SimBroker)
 	if !ok || mgr == nil {
 		return errs.NewMsg(core.ErrRunTime, "backtest order manager is not local")
 	}

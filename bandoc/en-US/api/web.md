@@ -14,11 +14,11 @@ Start a backtest draft from a data range or from an optimization trial with its 
 
 ## Live monitoring
 
-`web.StartApiWithRuntimeDeps(lifecycle live.ServerLifecycle, deps biz.RuntimeDeps) (*ApiServer, *errs.Error)` and the function of the same name in web/live bind the current task. HTTP/auth/WebSocket/order/wallet operations use instance state. The lifecycle owner stops admission then joins handlers/writers.
+`web.StartApi(lifecycle live.ServerLifecycle, deps *biz.RuntimeDeps) (*ApiServer, *errs.Error)` and the function of the same name in web/live bind the current task. HTTP/auth/WebSocket/order/wallet operations use instance state. The lifecycle owner stops admission then joins handlers/writers.
 
 Slow-client WebSocket monitoring is bounded and does not block trading callbacks. Shutdown rejects new handlers and waits for admitted work. `live.RegisterBotAPI(router, deps)` mounts one task's account routes on a router without authentication; the caller owns access control.
 
-The request/response structures of the live API are defined inside the web/live handlers and are not exported Go types. web/live exports `StartApiWithRuntimeDeps`, `RegisterBotAPI`, `RegisterGatewayReadAPI`, `RegisterGatewayLink` and `CreateAuthToken`; routes and validation follow the actual server registration.
+The request/response structures of the live API are defined inside the web/live handlers and are not exported Go types. web/live exports `StartApi`, `RegisterBotAPI`, `RegisterGatewayReadAPI`, `RegisterGatewayLink` and `CreateAuthToken`; routes and validation follow the actual server registration.
 
 See [entry](entry.md), [runtime](runtime.md) and [live trading](../guide/live_trading.md).
 

@@ -31,7 +31,8 @@ func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 	t.Helper()
 	installLiveScriptEnv(t)
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
-	h.deps.Core.RunEnv, h.deps.Core.EnvReal = core.RunEnvProd, true
+	h.deps.Core.SetMode(core.ModeLive)
+	h.deps.Core.SetEnv(core.EnvProd)
 	g, err := biz.OpenScriptPreAuthGuard(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +276,7 @@ func TestScriptPreAuthRealAccountSwitchAndKillSwitch(t *testing.T) {
 
 func TestScriptPreAuthPaperAccountNeedsNoRule(t *testing.T) {
 	e := newPreAuthEnv(t, true)
-	e.h.deps.Core.RunEnv, e.h.deps.Core.EnvReal = core.RunEnvDryRun, false
+	e.h.deps.Core.SetEnv(core.EnvDryRun)
 	session, ctx := liveMCPSession(t, e.app, "trader", "acc")
 	_, failed, raw := callLiveMCP(t, ctx, session, "propose_script_preauth", proposeArgs("x", "h"))
 	if !failed || !strings.Contains(raw, "dry_run") {

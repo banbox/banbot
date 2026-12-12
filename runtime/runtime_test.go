@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"reflect"
 	"slices"
@@ -101,7 +102,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 	if deps.Accounts["live"] != rt.Accounts["live"] || deps.AccountsMu != &rt.accountsMu {
 		t.Fatal("Runtime.BizDeps did not expose its owned account execution state")
 	}
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(deps)
+	trader, traderErr := biz.NewTrader(deps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -117,8 +118,8 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 
 func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	wantExportedRuntimeFields := []string{
-		"FactorState", "Process", "ID", "Core", "Config", "Clock", "Market", "Symbols", "Storage", "Batch", "Strategies",
-		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Markets", "Dump",
+		"FactorState", "Process", "ID", "Env", "Market", "Batch", "Strategies",
+		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Dump",
 	}
 	runtimeType := reflect.TypeOf(Runtime{})
 	gotExportedRuntimeFields := make([]string, 0, len(wantExportedRuntimeFields))
@@ -240,15 +241,15 @@ func TestRuntimeStatesAreIndependent(t *testing.T) {
 	t.Cleanup(a.Close)
 	t.Cleanup(b.Close)
 
-	if a.Core.ConcurNum != 7 || b.Core.ConcurNum != 5 {
-		t.Fatalf("concur num precedence = %d/%d, want 7/5", a.Core.ConcurNum, b.Core.ConcurNum)
+	if a.Core.ConcurNum() != 7 || b.Core.ConcurNum() != 5 {
+		t.Fatalf("concur num precedence = %d/%d, want 7/5", a.Core.ConcurNum(), b.Core.ConcurNum())
 	}
 	if a.Config.View().Pairs[0] != "BTC/USDT" || b.Config.View().Pairs[0] != "BTC/USDT" {
 		t.Fatalf("snapshot configured pairs = %v/%v", a.Config.View().Pairs, b.Config.View().Pairs)
 	}
 	// the catalog is empty at construction: the pair names are published once it can resolve them
-	if len(a.Core.Pairs) != 0 || len(b.Core.Pairs) != 0 {
-		t.Fatalf("pairs published before the catalog knew them: %v/%v", a.Core.Pairs, b.Core.Pairs)
+	if len(a.Core.AdmissionPairs()) != 0 || len(b.Core.AdmissionPairs()) != 0 {
+		t.Fatalf("pairs published before the catalog knew them: %v/%v", a.Core.AdmissionPairs(), b.Core.AdmissionPairs())
 	}
 	insA := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "A/USDT", Base: "A", Quote: "USDT"}
 	insB := &orm.Instrument{ID: 2, Scope: "binance", Kind: orm.KindSpot, Symbol: "B/USDT", Base: "B", Quote: "USDT"}
@@ -259,8 +260,8 @@ func TestRuntimeStatesAreIndependent(t *testing.T) {
 	}
 	a.publishInitialPairs()
 	b.publishInitialPairs()
-	if a.Core.Pairs[0] != 1 || b.Core.Pairs[0] != 2 {
-		t.Fatalf("runtime active pairs = %v/%v", a.Core.Pairs, b.Core.Pairs)
+	if a.Core.AdmissionPairs()[0] != 1 || b.Core.AdmissionPairs()[0] != 2 {
+		t.Fatalf("runtime active pairs = %v/%v", a.Core.AdmissionPairs(), b.Core.AdmissionPairs())
 	}
 	if !a.Core.PairEnabled(1) || a.Core.PairEnabled(2) ||
 		!b.Core.PairEnabled(2) || b.Core.PairEnabled(1) {
@@ -588,18 +589,18 @@ func TestRuntimeUsesConfigAndDefaultConcurNum(t *testing.T) {
 	t.Cleanup(withDefault.Close)
 	t.Cleanup(withExplicitEmptyPairs.Close)
 
-	if fromConfig.Core.ConcurNum != 6 || withDefault.Core.ConcurNum != 2 {
-		t.Fatalf("concur num config/default = %d/%d, want 6/2", fromConfig.Core.ConcurNum, withDefault.Core.ConcurNum)
+	if fromConfig.Core.ConcurNum() != 6 || withDefault.Core.ConcurNum() != 2 {
+		t.Fatalf("concur num config/default = %d/%d, want 6/2", fromConfig.Core.ConcurNum(), withDefault.Core.ConcurNum())
 	}
 	fromConfig.Symbols.Cache(&orm.Instrument{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "CFG/USDT", Base: "CFG", Quote: "USDT"})
 	fromConfig.publishInitialPairs()
-	if len(fromConfig.Core.Pairs) != 1 || fromConfig.Core.Pairs[0] != 9 ||
+	if len(fromConfig.Core.AdmissionPairs()) != 1 || fromConfig.Core.AdmissionPairs()[0] != 9 ||
 		!fromConfig.Core.PairEnabled(9) || fromConfig.Config.View().Pairs[0] != "CFG/USDT" {
-		t.Fatalf("config pairs were not installed as active pairs: %#v/%v", fromConfig.Core.Pairs, fromConfig.Core.AdmissionPairs())
+		t.Fatalf("config pairs were not installed as active pairs: %#v/%v", fromConfig.Core.AdmissionPairs(), fromConfig.Core.AdmissionPairs())
 	}
-	if len(withExplicitEmptyPairs.Core.Pairs) != 0 || len(withExplicitEmptyPairs.Core.AdmissionPairs()) != 0 ||
+	if len(withExplicitEmptyPairs.Core.AdmissionPairs()) != 0 || len(withExplicitEmptyPairs.Core.AdmissionPairs()) != 0 ||
 		withExplicitEmptyPairs.Config.View().Pairs[0] != "CFG/USDT" {
-		t.Fatalf("explicit empty pairs did not override active config pairs: %#v/%v", withExplicitEmptyPairs.Core.Pairs, withExplicitEmptyPairs.Core.AdmissionPairs())
+		t.Fatalf("explicit empty pairs did not override active config pairs: %#v/%v", withExplicitEmptyPairs.Core.AdmissionPairs(), withExplicitEmptyPairs.Core.AdmissionPairs())
 	}
 }
 
@@ -916,7 +917,7 @@ func TestRuntimeBatchCanBackTrader(t *testing.T) {
 	}
 	t.Cleanup(rt.Close)
 
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := biz.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -950,11 +951,11 @@ func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 
-	firstTrader, firstTraderErr := biz.NewTraderWithRuntimeDeps(first.BizDeps())
+	firstTrader, firstTraderErr := biz.NewTrader(first.BizDeps())
 	if firstTraderErr != nil {
 		t.Fatal(firstTraderErr)
 	}
-	secondTrader, secondTraderErr := biz.NewTraderWithRuntimeDeps(second.BizDeps())
+	secondTrader, secondTraderErr := biz.NewTrader(second.BizDeps())
 	if secondTraderErr != nil {
 		t.Fatal(secondTraderErr)
 	}
@@ -996,7 +997,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 
 	strategyDeps := second.BizDeps()
 	strategyDeps.Strategies = first.Strategies
-	if _, err := biz.NewTraderWithRuntimeDeps(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
+	if _, err := biz.NewTrader(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
 		t.Fatalf("cross-runtime strategy state error = %v", err)
 	}
 	if first.Strategies.Core != first.Core {
@@ -1008,7 +1009,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 	// ownership verification.
 	orderDeps.Strategies = second.Strategies
 	orderDeps.Orders = first.Orders
-	if _, err := biz.NewTraderWithRuntimeDeps(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
+	if _, err := biz.NewTrader(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("cross-runtime order state error = %v", err)
 	}
 }
@@ -1129,6 +1130,7 @@ func TestRuntimeCloseConcurrentCallersJoinReset(t *testing.T) {
 
 func TestRuntimeCloseAndJoinWaitDuringStoppingPhase(t *testing.T) {
 	rt := &Runtime{
+		Env:        &rtenv.Env{},
 		closeDone:  make(chan struct{}),
 		closePhase: closeStopping,
 	}

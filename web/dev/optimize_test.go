@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,9 @@ func optimizeTestServer(t *testing.T) (*DevServer, *fiber.App) {
 		pol.DefInt("lookback", 3, core.PUniform(1, 8))
 		return &strat.TradeStrat{}
 	})
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")}})
+	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")},
+	}})
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := newWebApp()
 	server.regOptimizeAPI(app.Group("/api/dev"))

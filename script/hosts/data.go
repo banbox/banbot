@@ -398,7 +398,7 @@ func (r *DataReader) RankByVolume(ctx context.Context, req script.RankReq) ([]sc
 
 // readVols is the default no-download volume ranking: mean(close*volume) over
 // the last num finished bars, skipping symbols with fewer than num bars (same
-// rule as goods.GetSymbolVolsWithRuntimeDeps).
+// rule as goods.GetSymbolVols).
 func (r *DataReader) readVols(ctx context.Context, exchange, market string, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
 	var res []*goods.SymbolVol
 	for _, sym := range symbols {
@@ -456,16 +456,16 @@ func toFloat(v any) (float64, bool) {
 	return 0, false
 }
 
-// GoodsVols adapts goods.GetSymbolVolsWithRuntimeDeps for hosts whose runtime
+// GoodsVols adapts goods.GetSymbolVols for hosts whose runtime
 // is a no-download backtest (the only policy under which that function is
 // guaranteed not to download). Any other runtime gets an error, so callers
 // fall back to the default read-only ranking.
 func GoodsVols(deps *goods.RuntimeDeps) VolsFunc {
 	return func(ctx context.Context, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
-		if deps == nil || deps.Core == nil || deps.Config == nil || !deps.Core.BackTestMode || !deps.Config.BTNoKlineDownload {
+		if deps == nil || deps.Core == nil || deps.ConfigView() == nil || !deps.Core.IsBacktest() || !deps.ConfigView().BTNoKlineDownload {
 			return nil, errors.New("goods volume ranking may download; only allowed in no-download backtest runtimes")
 		}
-		res, e := goods.GetSymbolVolsWithRuntimeDeps(deps, symbols, tf, num, endMS, false)
+		res, e := goods.GetSymbolVols(deps, symbols, tf, num, endMS, false)
 		if e != nil {
 			return nil, e
 		}

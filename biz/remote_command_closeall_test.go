@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 	"time"
 
@@ -37,7 +38,9 @@ func TestRemoteCloseAllPartialFailureReplaysOriginalOutcome(t *testing.T) {
 	trading := NewTradingState()
 	manager := &closeAllRecorder{failID: 2}
 	trading.SetOrderManager("acc", manager)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svc := NewRemoteCommandService(&RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	now := time.Unix(1, 0)
 	svc.now = func() time.Time { return now }
 	cmd := RemoteCommand{Source: RemoteSourceWeb, Actor: "user", Account: "acc", All: true, Confirmed: true, Idempotency: "close"}
@@ -74,7 +77,9 @@ func TestRemoteCloseSingleRetriesOnlyBeforeDispatch(t *testing.T) {
 	trading := NewTradingState()
 	manager := &closeAllRecorder{failID: 1}
 	trading.SetOrderManager("acc", manager)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svc := NewRemoteCommandService(&RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	now := time.Unix(1, 0)
 	svc.now = func() time.Time { return now }
 	cmd := RemoteCommand{Source: RemoteSourceWeb, Account: "acc", OrderID: 1, Confirmed: true}
@@ -109,7 +114,9 @@ func TestRemoteCloseAllSkipsTerminalProjections(t *testing.T) {
 	trading := NewTradingState()
 	recorder := &closeAllRecorder{}
 	trading.SetOrderManager("acc", recorder)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svc := NewRemoteCommandService(&RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: orders, Trading: trading, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	res, err := svc.CloseOrders(RemoteCommand{Source: RemoteSourceWeb, Actor: "u", Account: "acc", All: true, Confirmed: true})
 	if err != nil || res == nil {
 		t.Fatal(res, err)

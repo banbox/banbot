@@ -2,6 +2,8 @@ package opt
 
 import (
 	"context"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +21,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
+func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	if deps.Core == nil {
 		deps.Core = &core.State{}
 	}
@@ -32,7 +34,7 @@ func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 		deps.Markets = exg.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
 	}
 	if deps.Clock == nil {
-		deps.Clock = btime.NewClockState(deps.Core.BackTestMode, nil)
+		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
 	}
 	if deps.Market == nil {
 		deps.Market = com.NewMarketState()
@@ -67,15 +69,18 @@ func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
 	}
+	if deps.Data == nil {
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+	}
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
 	return deps
 }
 
-func newBacktestTraderForTest(t *testing.T, deps biz.RuntimeDeps) biz.Trader {
+func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) biz.Trader {
 	t.Helper()
-	trader, err := biz.NewTraderWithRuntimeDeps(completeBacktestDepsForTest(deps))
+	trader, err := biz.NewTrader(completeBacktestDepsForTest(deps))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +115,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100)
 	configSnapshot := config.NewSnapshotWithDirs(&config.Config{
@@ -118,9 +123,8 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
-	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{
-		Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols,
-		Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{}),
+	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, true, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
@@ -149,7 +153,9 @@ func TestBacktestSeriesContextUsesRuntimeCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state})
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
 	got := backtest.backtestSeriesContext()
 	select {
@@ -182,9 +188,9 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(state.Pairs, []int32{nextIns.ID}) || !state.PairEnabled(nextIns.ID) ||
+	if !slices.Equal(state.AdmissionPairs(), []int32{nextIns.ID}) || !state.PairEnabled(nextIns.ID) ||
 		!state.PairEnabled(policyIns.ID) || state.PairEnabled(oldIns.ID) {
-		t.Fatalf("runtime pair state = %#v/%v", state.Pairs, state.AdmissionPairs())
+		t.Fatalf("runtime pair state = %#v/%v", state.AdmissionPairs(), state.AdmissionPairs())
 	}
 	if slices.Contains(state.BannedPairs(), oldIns.ID) {
 		t.Fatal("removed pair retained its runtime ban state")

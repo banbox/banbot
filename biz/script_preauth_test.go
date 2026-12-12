@@ -319,7 +319,7 @@ func TestForgedRemoteScriptCommandsAreDenied(t *testing.T) {
 	mgr := &fakeMgr{}
 	deps := scriptDeps(true, core.RunEnvProd, mgr)
 	deps.Trading.SetScriptPreAuth(e.g)
-	svc := NewRemoteCommandServiceWithRuntimeDeps(deps)
+	svc := NewRemoteCommandService(deps)
 	ctl := newFakeScriptCtl()
 	svc.SetScriptController(ctl)
 

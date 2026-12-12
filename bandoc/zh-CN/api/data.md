@@ -46,7 +46,7 @@ type PagedHistorySource interface {
 
 ### SeriesRuntime / SeriesPlan
 
-传统 TS 任务使用 `NewSeriesRuntimeWithRuntimeDeps(deps, sink)`、`Plan/Ensure/Apply/ActivateNew`，从 job 收集非主 K 线订阅，补齐覆盖范围并激活新增 source。`HistSeriesFeeder` 将独立历史序列与 K 线按可见时间一起回放。`ThirdPartySeriesBootstrap` 是 `SeriesPlan` 的兼容 alias。
+传统 TS 任务使用 `NewSeriesRuntime(deps, sink)`、`Plan/Ensure/Apply/ActivateNew`，从 job 收集非主 K 线订阅，补齐覆盖范围并激活新增 source。`HistSeriesFeeder` 将独立历史序列与 K 线按可见时间一起回放。`ThirdPartySeriesBootstrap` 是 `SeriesPlan` 的兼容 alias。
 
 ### SubscriptionPlan
 
@@ -84,16 +84,16 @@ type SubscriptionPlanOptions struct {
 接口为 `IDataFeeder`、`IHistFeeder` 和 `IHistDataFeeder`。主要构造器：
 
 ```go
-NewSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
-NewDBSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
-NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
+NewSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error)
+NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error)
+NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
     getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error)
-NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
+NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-Provider、Feeder 和 Watcher 只有接收 `*data.RuntimeDeps` 的 `...WithRuntimeDeps` 构造器，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
+Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
 
-`RuntimeDeps` 持有一个任务的 `Core`、`Clock`、`Config`、`Market`、`Symbols`、`Storage`、`Strategies`、`Catalog` 和 `Markets`。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
+`RuntimeDeps` 内嵌任务共享的 `*rtenv.Env`（`Core`、`Clock`、`Config`、`Symbols`、`Storage`、`Markets`），再持有 `Market`、`Strategies`、`Catalog` 等；Runtime 用 `data.NewRuntimeDeps(env, ...)` 构造。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
 
 策略作者通常只需声明 `OnDataSubs` 和 `OnData`，无需手动创建 Provider。`DataHub` 位于 `strat` 包，由 job 持有，`data` 包没有 `DataHub` 类型。
 
@@ -103,7 +103,7 @@ Provider、Feeder 和 Watcher 只有接收 `*data.RuntimeDeps` 的 `...WithRunti
 
 `LiveSpider` 为每个（行情场所，场所市场类型）管理一个 `Miner`，负责采集、存储与广播。当前消息为 `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`；`SeriesMsg` 嵌入它并增加 `ExgName/Market/Pair/Sid`：`ExgName`、`Market` 是行情场所 id 与场所市场类型，`Sid` 是该品种的 sid（0 表示尚未解析）。存储任务是 `SaveSeries`。
 
-`NewSeriesWatcherWithRuntimeDeps(deps, addr)` 创建所属任务的 TCP 客户端，`OnDataMsg func(*SeriesMsg)` 接收序列。`WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` 订阅，`WatchJob{Ins, Symbol, TimeFrame, Since}` 以 `Ins` 指明品种：每个 job 按其品种所在市场的行情场所和场所市场类型订阅，一个任务可同时订阅多个市场；`exgName`/`marketType` 留空即按 job 确定，给出时与之不符的 job 被拒绝。`UnWatchJobs(exgName, marketType, jobType string, sids []int32)` 取消。Spider/Watcher 通过 BanIO 发送完整 Rows；网络 payload 使用 JSON，不能据此保证 map 内整数宽度或自定义 Go 类型自动往返，严格类型源必须有 schema 和解码校验。
+`NewSeriesWatcher(deps, addr)` 创建所属任务的 TCP 客户端，`OnDataMsg func(*SeriesMsg)` 接收序列。`WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` 订阅，`WatchJob{Ins, Symbol, TimeFrame, Since}` 以 `Ins` 指明品种：每个 job 按其品种所在市场的行情场所和场所市场类型订阅，一个任务可同时订阅多个市场；`exgName`/`marketType` 留空即按 job 确定，给出时与之不符的 job 被拒绝。`UnWatchJobs(exgName, marketType, jobType string, sids []int32)` 取消。Spider/Watcher 通过 BanIO 发送完整 Rows；网络 payload 使用 JSON，不能据此保证 map 内整数宽度或自定义 Go 类型自动往返，严格类型源必须有 schema 和解码校验。
 
 ## 日历、基本面与参考数据
 

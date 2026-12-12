@@ -120,7 +120,7 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 			if deps == nil {
 				deps = s.deps
 			}
-			if err := trySaveSeriesWithRuntimeDeps(deps, job, tfSecs, mntSta, hourSta); err != nil {
+			if err := trySaveSeries(deps, job, tfSecs, mntSta, hourSta); err != nil {
 				log.Error("save series fail", zap.Int32("sid", job.Sid), zap.Error(err))
 				return
 			}
@@ -1221,10 +1221,10 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix strin
 	return true
 }
 
-// RunLiveSpiderWithRuntimeDeps is the explicit composition-root entry point.
+// RunLiveSpider is the explicit composition-root entry point.
 // The caller supplies all runtime state and a typed per-market exchange
 // factory; no package-global spider state is used.
-func RunLiveSpiderWithRuntimeDeps(ctx context.Context, addr string, deps *RuntimeDeps,
+func RunLiveSpider(ctx context.Context, addr string, deps *RuntimeDeps,
 	factory SpiderRuntimeFactory, startup SpiderStartupFunc) *errs.Error {
 	if deps == nil || deps.Core == nil || deps.Clock == nil || deps.Config == nil || deps.Symbols == nil || deps.Storage == nil || factory == nil {
 		return errs.NewMsg(core.ErrBadConfig, "live spider requires core, clock, config, symbols, storage, and exchange factory")

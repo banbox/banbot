@@ -24,9 +24,9 @@ func attachRuntimeNotifications(rt *runtimepkg.Runtime) func() {
 		return func() {}
 	}
 	if core := rt.ExcNotifyCore(); core != nil {
-		rt.Core.Logger = rt.Core.Log().WithOptions(zap.WrapCore(func(base zapcore.Core) zapcore.Core {
+		rt.Core.SetLogger(rt.Core.Log().WithOptions(zap.WrapCore(func(base zapcore.Core) zapcore.Core {
 			return zapcore.NewTee(base, core)
-		}))
+		})))
 	}
 	return func() { rt.NotifyShutdown(shutdownNotifyWait) }
 }

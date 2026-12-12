@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -130,7 +131,9 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	env.catalog = syncedCatalog(t, markets)
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
-	env.deps = &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: env.cfg, Symbols: env.catalog, Markets: markets,
+	env.deps = &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
+
 		Refs: env.refs, LoadBars: env.bars.load}
 	for _, symbol := range []string{"AAPL", "MSFT", "NVDA", "TSLA"} {
 		env.bars.bars[symbol] = dailyBars(30, 10, 1_000, 10, 100)
@@ -171,7 +174,7 @@ func wantSet(t *testing.T, what string, got []string, want ...string) {
 // market B produces from its universe.
 func TestSelectionStaticPairsInOneMarketDoNotDisableUniversesInOthers(t *testing.T) {
 	env := newUniEnv(t)
-	env.deps.Core.BackTestMode = false // live: the futures venue names the dominant contract
+	env.deps.Core.SetMode(core.ModeLive) // live: the futures venue names the dominant contract
 	env.cfg.Pairs = []string{"ETH/USDT:USDT"}
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Symbols: []string{"MSFT", "AAPL"}}
 	env.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: "main"}}
@@ -389,7 +392,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSet(t, "ranked at day 60", entryPairs(sel, "p", "us_stock"), "TSLA", "NVDA")
-	env.deps.Config.PairMgr = &config.PairMgrConfig{} // no cron: instruments without turnover stay candidates
+	env.deps.ConfigView().PairMgr = &config.PairMgrConfig{} // no cron: instruments without turnover stay candidates
 	sel, err = env.refresh(30)
 	if err != nil {
 		t.Fatal(err)
@@ -408,7 +411,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 // the production carries the roll metadata.
 func TestUniverseFutureMainAndChain(t *testing.T) {
 	env := newUniEnv(t)
-	env.deps.Core.BackTestMode = false
+	env.deps.Core.SetMode(core.ModeLive)
 	env.cfg.RunPolicy = []*config.RunPolicyConfig{
 		{Name: "main", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeMain}}},
 		{Name: "chain", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeChain, Depth: 2}}},
@@ -658,14 +661,16 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, PairMgr: &config.PairMgrConfig{}}
 	rates := map[string]float64{"HKD/USD": 0.125}
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: cfg, Symbols: catalog, Markets: markets, LoadBars: bars.load,
-		FX: func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+		LoadBars: bars.load,
+		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)
 	rank := &VolumePairFilter{BaseFilter: BaseFilter{Name: "t", AllowEmpty: true}, TopBy: config.TopByAmount, BackPeriod: "3d", MinValue: 6_000}
-	got, err := rank.FilterWithRuntimeDeps(scoped, []string{"0700", "0005"}, 30*refDay)
+	got, err := rank.FilterRuntime(scoped, []string{"0700", "0005"}, 30*refDay)
 	wantPairs(t, "HK shares above 6000 USD", got, err, "0700")
 	rank.MinValue = 4_000
-	got, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay)
+	got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay)
 	wantPairs(t, "HK shares above 4000 USD, ranked", got, err, "0700", "0005")
 	// the lookback is 3 trading days = 3 daily bars
 	if last := bars.calls[len(bars.calls)-1]; last != "1dx3" {
@@ -673,17 +678,17 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}
 	// without a rate the ranking fails loudly
 	delete(rates, "HKD/USD")
-	if _, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
+	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
 		t.Fatalf("missing rate = %v, want fx_unavailable", err)
 	}
 	// a volume ranking counts units: no conversion, no rate needed
 	rank.TopBy, rank.MinValue = config.TopByVolume, 0
-	if got, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
+	if got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
 		t.Fatalf("volume ranking = %v, %v", got, err)
 	}
 	// the legacy ranking (no top_by) keeps comparing amounts as they are when the rate is unknown
 	rank.TopBy = ""
-	if _, err = rank.FilterWithRuntimeDeps(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
+	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
 		t.Fatalf("legacy ranking without a rate = %v", err)
 	}
 }

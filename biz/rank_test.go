@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"sort"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestPairRankings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	symbols := orm.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)
@@ -69,8 +70,9 @@ func TestPairRankings(t *testing.T) {
 	runCfg := snapshot.View()
 	runCfg.Pairs = nil
 	deps := &goods.RuntimeDeps{
-		Core: state, Clock: clock, Config: runCfg, DataDir: snapshot.DataDir,
-		Symbols: symbols, Markets: markets, ShowLog: false,
+		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSnapshot(runCfg, snapshot.DataDir)},
+
+		ShowLog: false,
 	}
 
 	if cfg.PairMgr == nil || cfg.PairMgr.Cron == "" {
@@ -97,7 +99,7 @@ func TestPairRankings(t *testing.T) {
 		cronTimeMS := cronTime.UnixMilli()
 
 		clock.SetTimeMS(cronTimeMS)
-		dynamicPairs, err := goods.RefreshPairListWithRuntimeDeps(deps, cronTimeMS)
+		dynamicPairs, err := goods.RefreshPairList(deps, cronTimeMS)
 		if err != nil {
 			t.Errorf("refresh pair list failed (%s): %v", cronTime.Format("2006-01-02"), err)
 			currentTime = cronTime.Add(time.Hour)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sort"
 	"testing"
@@ -271,7 +272,9 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	clock := btime.NewClockState(true, nil)
-	rtDeps := &RuntimeDeps{Core: coreState, Clock: clock, Catalog: cat, Exchange: ex}
+	rtDeps := &RuntimeDeps{
+		Env:     &rtenv.Env{Core: coreState, Clock: clock},
+		Catalog: cat, Exchange: ex}
 	cat.BindRuntimeDeps(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
@@ -299,7 +302,7 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	}
 
 	// Verify zero-lookahead visibility via HistSeriesFeeder: [00:00, 00:05) row is scheduled at EndMS = 00:05.
-	feeder, fErr := NewHistSeriesFeederWithRuntimeDeps(rtDeps, repo, orm.NewOpenInterestSeriesInfo("5m"), sub5m, nil, baseMS)
+	feeder, fErr := NewHistSeriesFeeder(rtDeps, repo, orm.NewOpenInterestSeriesInfo("5m"), sub5m, nil, baseMS)
 	if fErr != nil {
 		t.Fatal(fErr)
 	}
@@ -368,13 +371,13 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 					t.Fatal(loadErr)
 				}
 			} else {
-				coreState.NetDisable = true
+				coreState.SetNetDisable(true)
 			}
 			cat.BindRuntimeDeps(&RuntimeDeps{
-				Core:     coreState,
-				Clock:    btime.NewClockState(true, nil),
-				Catalog:  cat,
-				Config:   snap,
+				Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: snap},
+
+				Catalog: cat,
+
 				Exchange: ex,
 			})
 

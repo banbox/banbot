@@ -225,7 +225,7 @@ func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
 		// Without a runtime core the most restrictive (real account) rules apply.
 		return true, false
 	}
-	return s.deps.Core.EnvReal, s.deps.Core.RunEnv == core.RunEnvDryRun
+	return s.deps.Core.IsReal(), s.deps.Core.EnvKind() == core.EnvDryRun
 }
 
 // scriptTradeBlock reports why script trading is not allowed on account for

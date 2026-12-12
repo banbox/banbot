@@ -2,6 +2,7 @@ package data
 
 import (
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
@@ -227,7 +228,9 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 	check := func(name string, state *strat.State, field string, value any) {
 		t.Helper()
 		var requested []string
-		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{Strategies: state},
+		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{
+			Env:        &rtenv.Env{},
+			Strategies: state},
 			&orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, tf,
 			[]*orm.DataSeries{{TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0}}},
 			func(_ *orm.Instrument, _ string, fields []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {

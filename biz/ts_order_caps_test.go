@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -87,9 +88,9 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 
 	clock := btime.NewClockState(true, nil)
 	startMS := int64(1_700_000_040_000)
@@ -115,26 +116,25 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSCapsMockExchange(symbol)
 	market := com.NewMarketState()
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	InitFakeWalletsWithRuntimeDeps(deps)
+	InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	deps.Market.Prices.SetBarPriceAt(startMS, exs, initPrice)
 
@@ -552,15 +552,16 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(curNow)
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol}
 	symbols := orm.NewCatalog()
 	_ = symbols.SetInstruments([]*orm.Instrument{exs})
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
-	deps := RuntimeDeps{
-		Core: coreState, Clock: clock, Config: cfg, Symbols: symbols,
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
+
 		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: strat.NewState(),
 		DefaultAccount: "default", SharedExecution: borrow,
 	}

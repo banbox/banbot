@@ -63,7 +63,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager := biz.GetOdMgrWithState(rt.Trading, "default")
+	manager := biz.GetOdMgr(rt.Trading, "default")
 	// The Hub order manager polls and journals into dir/robot until it is cleaned up; stop it before the
 	// deferred hub and account shutdown and long before t.TempDir is removed.
 	defer manager.CleanUp()

@@ -19,7 +19,7 @@ import (
 func factorOnlyHubDeps(t *testing.T) *apiHandlers {
 	t.Helper()
 	deps := testHandlerDeps(t)
-	deps.Core.SetRunMode(core.RunModeData)
+	deps.Core.SetMode(core.ModeData)
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	// Create the trades database the way a started runtime has it.
 	if _, conn, err := deps.Orders.Conn(true); err != nil {
@@ -49,7 +49,7 @@ func doReq(t *testing.T, app *fiber.App, method, url, body string) (int, string)
 func TestFactorOnlyRuntimeRoutesNeverPanicOrFail5xx(t *testing.T) {
 	h := factorOnlyHubDeps(t)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	RegisterBotAPI(app, *h.deps)
+	RegisterBotAPI(app, h.deps)
 
 	getURLs := []string{
 		"/version", "/balance", "/today_num", "/statistics", "/incomes?type=X",
@@ -113,7 +113,7 @@ func TestFactorOnlyRuntimeRoutesNeverPanicOrFail5xx(t *testing.T) {
 func TestFactorOnlyRuntimeAllRegisteredGetRoutesSurvive(t *testing.T) {
 	h := factorOnlyHubDeps(t)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	RegisterBotAPI(app, *h.deps)
+	RegisterBotAPI(app, h.deps)
 	seen := 0
 	for _, route := range app.Stack()[0] {
 		if route.Method != http.MethodGet || strings.Contains(route.Path, ":") || route.Path == "/bot_info" || strings.HasPrefix(route.Path, "/kline/") || route.Path == "/" {

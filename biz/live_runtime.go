@@ -9,9 +9,9 @@ import (
 	"go.uber.org/zap"
 )
 
-// CloseAccOrdersWithState closes orders through one runtime's manager map.
+// CloseAccOrders closes orders through one runtime's manager map.
 // There is no process-wide manager registry: a nil state is an error.
-func CloseAccOrdersWithState(state *TradingState, account string, orders []*ormo.InOutOrder, req *strat.ExitReq) (int, int, *errs.Error) {
+func CloseAccOrders(state *TradingState, account string, orders []*ormo.InOutOrder, req *strat.ExitReq) (int, int, *errs.Error) {
 	if state == nil {
 		return 0, len(orders), errs.NewMsg(core.ErrRunTime, "runtime trading state is required")
 	}

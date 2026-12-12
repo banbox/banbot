@@ -3,6 +3,7 @@ package biz
 import (
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -263,9 +264,9 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(baseHour - 2*hourMS)
 
@@ -298,32 +299,31 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 	market := com.NewMarketState()
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 
 	tfScores := map[int32]map[string]float64{exs.ID: {"1h": 1.0}}
-	warms, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, tfScores, deps.Orders)
+	warms, _, loadErr := deps.Strategies.LoadJobs([]*orm.Instrument{exs}, tfScores, deps.Orders)
 	if loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState: %v", loadErr)
+		t.Fatalf("LoadStratJobs: %v", loadErr)
 	}
 	if _, has5m := warms[exs.ID]["5m"]; !has5m {
 		t.Fatalf("expected TradeStrat.RefineTF='5m' to register 5m sub-bar subscription in warms, got %+v", warms)
@@ -332,8 +332,8 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatalf("expected 5m enabled in OrderMatchTfsSnapshot, got %+v", coreState.OrderMatchTfsSnapshot())
 	}
 
-	InitOdSubsWithRuntimeDeps(&deps)
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	InitOdSubs(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		t.Fatal(trErr)
 	}
@@ -528,9 +528,9 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			t.Fatal(cErr)
 		}
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		stState := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, marketsTyped(exgMock, banexg.MarketLinear))
+		stState := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
 		stState.BindRuntimeAccounts(map[string]*config.AccountConfig{"default": {}})
-		warms, _, err := strat.LoadStratJobsWithState(stState, coreState, symbols, []*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
+		warms, _, err := stState.LoadJobs([]*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -545,8 +545,8 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 	t.Run("coarse-only synthetic test gracefully degrades to main timeframe", func(t *testing.T) {
 		coreState, _ := core.NewState(nil)
 		t.Cleanup(coreState.Close)
-		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.BackTestMode = true
+		coreState.SetMode(core.ModeBacktest)
+		coreState.SetMode(core.ModeBacktest)
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
 		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
@@ -563,22 +563,24 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketState(),
-			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
+		deps := &RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+			Market: com.NewMarketState(),
+			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
+			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
 		}
 		if err := BindRuntimeDeps(deps); err != nil {
 			t.Fatal(err)
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-		InitFakeWalletsWithRuntimeDeps(deps)
+		InitFakeWallets(deps)
 		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
-		if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
+		if _, _, err := deps.Strategies.LoadJobs([]*orm.Instrument{exs}, map[int32]map[string]float64{exs.ID: {"1h": 1}}, deps.Orders); err != nil {
 			t.Fatal(err)
 		}
-		trader, err := NewTraderWithRuntimeDeps(deps)
+		trader, err := NewTrader(deps)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -620,8 +622,8 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(coreState.Close)
-		coreState.SetRunMode(core.RunModeBackTest)
-		coreState.BackTestMode = true
+		coreState.SetMode(core.ModeBacktest)
+		coreState.SetMode(core.ModeBacktest)
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
@@ -644,17 +646,19 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			Accounts:              map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketState(),
-			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
+		deps := &RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+			Market: com.NewMarketState(),
+			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
+			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
 		}
 		if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 			t.Fatal(bindErr)
 		}
 		deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-		wallets := InitFakeWalletsWithRuntimeDeps(deps)
+		wallets := InitFakeWallets(deps)
 		InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 		deps.Market.Prices.SetBarPriceAt(baseMS, exs, 100.0)
 		mgr := deps.Trading.OrderManager("default").(*SimBroker)

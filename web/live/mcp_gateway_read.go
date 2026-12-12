@@ -26,8 +26,8 @@ import (
 const gatewayReadTimeout = 3 * time.Second
 
 // RegisterGatewayReadAPI mounts the dedicated gateway transport for one robot.
-func RegisterGatewayReadAPI(router fiber.Router, deps biz.RuntimeDeps, cfg config.GatewayReadConfig) error {
-	return registerGatewayReadAPI(router, &deps, cfg, nil)
+func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig) error {
+	return registerGatewayReadAPI(router, deps, cfg, nil)
 }
 
 func registerGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *dashboardMarket) error {

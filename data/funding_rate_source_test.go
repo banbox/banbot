@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sort"
 	"testing"
@@ -270,8 +271,8 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 	t.Cleanup(coreState.Close)
 	clock := btime.NewClockState(true, nil)
 	cat.BindRuntimeDeps(&RuntimeDeps{
-		Core:     coreState,
-		Clock:    clock,
+		Env: &rtenv.Env{Core: coreState, Clock: clock},
+
 		Exchange: ex,
 	})
 
@@ -316,8 +317,10 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 	// Verify zero-lookahead visibility: row covering [00:00, 08:00) has EndMS = 08:00,
 	// so HistSeriesFeeder schedules it at 08:00 (never visible at 07:59:59.999).
 	var emitted []*orm.DataSeries
-	rtDeps := &RuntimeDeps{Core: coreState, Clock: clock, Exchange: ex}
-	feeder, feedErr := NewHistSeriesFeederWithRuntimeDeps(
+	rtDeps := &RuntimeDeps{
+		Env:      &rtenv.Env{Core: coreState, Clock: clock},
+		Exchange: ex}
+	feeder, feedErr := NewHistSeriesFeeder(
 		rtDeps,
 		repo,
 		cat.GetDataSource(orm.SeriesSourceFundingRate).Info(),
@@ -328,7 +331,7 @@ func TestFundingRateSourceBackfillGapFillAndZeroLookaheadVisibility(t *testing.T
 		baseMS,
 	)
 	if feedErr != nil {
-		t.Fatalf("NewHistSeriesFeederWithRuntimeDeps failed: %v", feedErr)
+		t.Fatalf("NewHistSeriesFeeder failed: %v", feedErr)
 	}
 	feeder.SetEndMS(baseMS + 2*stepMS)
 	feeder.SetSeek(baseMS)
@@ -376,12 +379,11 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 					t.Fatal(loadErr)
 				}
 			} else {
-				coreState.NetDisable = true
+				coreState.SetNetDisable(true)
 			}
 			cat.BindRuntimeDeps(&RuntimeDeps{
-				Core:     coreState,
-				Clock:    btime.NewClockState(true, nil),
-				Config:   snap,
+				Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: snap},
+
 				Exchange: ex,
 			})
 			repo := newMemFundingRepo()

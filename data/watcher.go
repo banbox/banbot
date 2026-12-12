@@ -43,9 +43,9 @@ type WatchJob struct {
 	Since     int64
 }
 
-// NewSeriesWatcherWithRuntimeDeps binds websocket callbacks and mutable
+// NewSeriesWatcher binds websocket callbacks and mutable
 // market state to one runtime.
-func NewSeriesWatcherWithRuntimeDeps(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
+func NewSeriesWatcher(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series watcher requires explicit runtime dependencies")
 	}

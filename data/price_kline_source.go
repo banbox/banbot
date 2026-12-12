@@ -135,7 +135,7 @@ func (s *PriceKlineDataSource) runtimeDeps() *RuntimeDeps {
 func (s *PriceKlineDataSource) AllowHistoryDownload() bool {
 	deps := s.runtimeDeps()
 	if deps != nil {
-		if deps.Core != nil && deps.Core.NetDisable {
+		if deps.Core != nil && deps.Core.NetDisabled() {
 			return false
 		}
 		// the venue of a single-market runtime; with several markets the venue is per instrument (FetchHistory)

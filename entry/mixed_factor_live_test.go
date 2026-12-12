@@ -1,12 +1,12 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/series"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -143,12 +143,12 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if len(binding.Legacy.Jobs) != 1 || len(rt.FactorLegacySubscriptions()) == 0 {
 		t.Fatal("real TS jobs not bound")
 	}
-	manager, ok := biz.GetOdMgrWithState(rt.Trading, "default").(*biz.HubOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.HubOrderMgr)
 	if !ok {
-		t.Fatalf("a mixed live account must build HubOrderMgr for its TS part, got %T", biz.GetOdMgrWithState(rt.Trading, "default"))
+		t.Fatalf("a mixed live account must build HubOrderMgr for its TS part, got %T", biz.GetOdMgr(rt.Trading, "default"))
 	}
 	t.Cleanup(func() { manager.CleanUp() })
-	trader, traderErr := biz.NewTraderWithRuntimeDeps(rt.BizDeps())
+	trader, traderErr := biz.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -423,8 +423,8 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		if len(trader.RuntimeDependencies().Strategies.CollectJobs()) != 1 {
 			return fmt.Errorf("startup lacks actual TS job")
 		}
-		if _, ok := biz.GetOdMgrWithState(trader.RuntimeDependencies().Trading, "default").(*biz.HubOrderMgr); !ok {
-			return fmt.Errorf("the TS part of a mixed live account must use HubOrderMgr, got %T", biz.GetOdMgrWithState(trader.RuntimeDependencies().Trading, "default"))
+		if _, ok := biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default").(*biz.HubOrderMgr); !ok {
+			return fmt.Errorf("the TS part of a mixed live account must use HubOrderMgr, got %T", biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default"))
 		}
 		return nil
 	})

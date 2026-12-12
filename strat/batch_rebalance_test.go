@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"testing"
@@ -154,7 +155,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 
 	barStopMS := int64(1_700_003_600_000)
 	clock := btime.NewClockState(true, nil)
@@ -183,7 +184,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 
 	prices := com.NewPriceState()
-	stratState := NewStateWithRuntime(coreState, clock, cfg, symState, nil)
+	stratState := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symState})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
 	if bindErr := stratState.BindAccountMetrics(owner, "default", func(string) AccountMetrics {
@@ -222,7 +223,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			}
 		}
 		prices.SetBarPriceAt(barStopMS, exSymbols[i], sp.price)
-		job := &StratJob{
+		job := &StratJob{rt: &jobRuntime{symbols: symState},
 			Strat:         stgy,
 			Env:           env,
 			DataHub:       NewDataHub(),
@@ -234,7 +235,6 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			ExgStopLoss:   true,
 			ExgTakeProfit: true,
 			LastBarMS:     barStopMS,
-			symbols:       symState,
 		}
 		job.BindRuntimeState(stratState, coreState, clock)
 		job.BindRuntimeMarket(prices, clock)

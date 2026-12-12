@@ -2,6 +2,7 @@ package live
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,9 +50,10 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 		return nil
 	}
 	return &data.RuntimeDeps{
-		Core: deps.Core, Clock: deps.Clock, Config: deps.Config,
-		Market: deps.Market, Symbols: deps.Symbols, Strategies: deps.Strategies,
-		Storage: deps.Storage, Catalog: catalog, Markets: deps.Markets, Callbacks: nil,
+		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Config: deps.Config, Symbols: deps.Symbols, Storage: deps.Storage, Markets: deps.Markets},
+
+		Market: deps.Market, Strategies: deps.Strategies,
+		Catalog: catalog, Callbacks: nil,
 	}
 }
 
@@ -82,7 +84,7 @@ func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvid
 					delete(endMap, sid)
 				}
 			}
-			data.DownEmitHourKlinesWithRuntimeDeps(runtimeDataDeps(deps, catalog), dp, endMap)
+			data.DownEmitHourKlines(runtimeDataDeps(deps, catalog), dp, endMap)
 		})
 	})
 	if err != nil {
@@ -114,7 +116,7 @@ func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, s
 }
 
 func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, copied *com.PairCopiedState,
-	clock func() int64, deps biz.RuntimeDeps) {
+	clock func() int64, deps *biz.RuntimeDeps) {
 	if scheduler == nil || dp == nil || copied == nil {
 		return
 	}
@@ -124,7 +126,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 		}
 		clock = deps.Clock.TimeMS
 	}
-	cfg := runtimeConfig(&deps)
+	cfg := runtimeConfig(deps)
 	closeOnStuck := 20
 	if cfg != nil && cfg.CloseOnStuck > 0 {
 		closeOnStuck = cfg.CloseOnStuck
@@ -137,7 +139,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 		deps.Logger().Warn(message)
 		if now-lastNotifyDelay > 600000 {
 			lastNotifyDelay = now
-			sendRuntimeMessage(&deps, map[string]interface{}{"type": rpc.MsgTypeException, "status": message})
+			sendRuntimeMessage(deps, map[string]interface{}{"type": rpc.MsgTypeException, "status": message})
 		}
 	}
 	_, err := scheduler.AddFunc("30 * * * * *", func() {
@@ -176,7 +178,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 						if len(list) == 0 {
 							continue
 						}
-						closed, failed, closeErr := biz.CloseAccOrdersWithState(deps.Trading, account, list, &strat.ExitReq{Tag: core.ExitTagDataStuck, Force: true})
+						closed, failed, closeErr := biz.CloseAccOrders(deps.Trading, account, list, &strat.ExitReq{Tag: core.ExitTagDataStuck, Force: true})
 						if closeErr != nil {
 							deps.Logger().Error("close runtime orders on stuck fail", zap.String("account", account), zap.Int("success", closed), zap.Int("fail", failed), zap.Error(closeErr))
 						}
@@ -367,7 +369,7 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts Exe
 		catalog = trader.dataDeps.Catalog
 	}
 	if deps.Orders != nil {
-		opts.equity = biz.NewEquityRecorder(*deps, trader.currentTimeMS)
+		opts.equity = biz.NewEquityRecorder(deps, trader.currentTimeMS)
 	}
 	runExecutionRobotCrons(scheduler, deps, dp, catalog, opts.Received, trader.currentTimeMS, opts)
 	if rec := opts.equity; rec != nil {
@@ -393,7 +395,7 @@ func registerExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps,
 	}
 	fetchHourKlinesFromWithRuntime(scheduler, dp, deps, catalog, hourOnly)
 	cronLoadMarketsWithRuntime(scheduler, deps.Markets, deps.Symbols, deps.Config, deps.Core)
-	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, *deps)
+	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, deps)
 	cronKlineSummaryWithRuntime(scheduler, deps.Core, deps.Symbols)
 	cronEquityCurve(scheduler, opts.equity, deps)
 	if cfg := runtimeConfig(deps); cfg != nil {

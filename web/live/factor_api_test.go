@@ -39,7 +39,7 @@ func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
 	source := &dashboardPairSource{}
 	deps.Callbacks = source
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
 	var state factorDashboardState
 	if err := json.Unmarshal([]byte(body), &state); status != http.StatusOK || err != nil ||
@@ -53,7 +53,7 @@ func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
 	}
 	deps.DefaultAccount = "different"
 	app = fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	status, body = doReq(t, app, http.MethodGet, "/factor_state", "")
 	if status != http.StatusForbidden || source.reads != 1 {
 		t.Fatalf("foreign account could read pairs: %d %s", status, body)
@@ -64,7 +64,7 @@ func TestFactorStateTimeSeriesAndAccountScope(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
 	var result factorDashboardState
 	if err := json.Unmarshal([]byte(body), &result); status != http.StatusOK || err != nil || result.Enabled || result.Positions == nil || len(result.Positions) != 0 {
@@ -72,7 +72,7 @@ func TestFactorStateTimeSeriesAndAccountScope(t *testing.T) {
 	}
 	deps.DefaultAccount = "different"
 	app = fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	status, body = doReq(t, app, http.MethodGet, "/factor_state", "")
 	if status != http.StatusForbidden {
 		t.Fatalf("unexpected account mismatch response %d %s", status, body)
@@ -157,7 +157,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	read := func() factorDashboardState {
 		t.Helper()
 		app := fiber.New()
-		RegisterBotAPI(app, *deps)
+		RegisterBotAPI(app, deps)
 		status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
 		var result factorDashboardState
 		if err := json.Unmarshal([]byte(body), &result); status != http.StatusOK || err != nil {
@@ -184,7 +184,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 
 	deps.HubOrderBridge = nil
-	release, err := biz.BindHubAccountReader(*deps, client, key, execution.PortfolioRisk{})
+	release, err := biz.BindHubAccountReader(deps, client, key, execution.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/exec_status?factor_targets=1", "")
 	var detail executionStatus
 	if err := json.Unmarshal([]byte(body), &detail); status != http.StatusOK || err != nil ||
@@ -216,7 +216,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 	release()
 	legacyClient := struct{ execution.HubPort }{client}
-	releaseOld, err := biz.BindHubAccountReader(*deps, legacyClient, key, execution.PortfolioRisk{})
+	releaseOld, err := biz.BindHubAccountReader(deps, legacyClient, key, execution.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}

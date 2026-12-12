@@ -466,7 +466,7 @@ func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgrWithState(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

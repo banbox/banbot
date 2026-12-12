@@ -131,9 +131,9 @@ func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := rt.Core.MarketRefs()
-	if rt.Core.RunMode != core.RunModeLive || rt.Core.RunEnv != core.RunEnvTest || len(refs) != 1 ||
+	if rt.Core.Mode() != core.ModeLive || rt.Core.EnvKind() != core.EnvTest || len(refs) != 1 ||
 		refs[0].DataVenue != "explicitvenue" || refs[0].TradeVenue != "explicitvenue" ||
-		refs[0].Type != banexg.MarketLinear || len(rt.Core.Pairs) != 0 {
+		refs[0].Type != banexg.MarketLinear || len(rt.Core.AdmissionPairs()) != 0 {
 		t.Fatalf("runtime options were not explicit: %#v", rt.Core)
 	}
 	if rt.Config.DataDir != dataDir || rt.Config.View().Pairs[0] != "configured-pair" {
@@ -194,12 +194,12 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 	t.Cleanup(liveRuntime.Close)
 
 	backtestRunnerDeps := backtestRuntime.BizDeps()
-	backtest, backtestErr := opt.NewBackTestLiteWithRuntimeDeps(backtestRunnerDeps, true, nil, nil, nil)
+	backtest, backtestErr := opt.NewBackTestLite(backtestRunnerDeps, true, nil, nil, nil)
 	if backtestErr != nil {
 		t.Fatal(backtestErr)
 	}
 	liveRunnerDeps := liveRuntime.BizDeps()
-	liveTrader, traderErr := live.NewShellWithRuntimeDeps(liveRunnerDeps)
+	liveTrader, traderErr := live.NewShell(liveRunnerDeps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -233,10 +233,10 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 		t.Fatal("backtest runner did not consume its typed clock, market, and batch state")
 	}
 	backtestRuntime.Clock.SetTimeMS(111)
-	backtestRuntime.Core.BotRunning = false
-	backtestRuntime.Core.CheckWallets = true
+	backtestRuntime.Core.SetBotRunning(false)
+	backtestRuntime.Core.SetCheckWallets(true)
 	backtestRuntime.Batch.SetLastBatchMS(333)
-	if liveRuntime.Clock.TimeMS() == 111 || !liveRuntime.Core.BotRunning || liveRuntime.Core.CheckWallets ||
+	if liveRuntime.Clock.TimeMS() == 111 || !liveRuntime.Core.IsBotRunning() || liveRuntime.Core.ShouldCheckWallets() ||
 		liveRuntime.Market.Prices.GetLastBarPriceAt(1) != -1 || liveRuntime.Batch.LastBatchMS() != 0 {
 		t.Fatal("backtest runtime state leaked into the live runner")
 	}

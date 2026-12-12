@@ -70,13 +70,13 @@ func sumOpenProfit(open map[int64]*ormo.InOutOrder, lock *deadlock.Mutex) (float
 // CollectEquityInputs reads the bot pnl and the account equity of one account
 // of a runtime. refresh allows a stale exchange wallet to be re-synced; a sync
 // failure is logged and leaves the (possibly stale) wallet value in place.
-func CollectEquityInputs(ctx context.Context, deps RuntimeDeps, account string, refresh bool) (EquityInputs, *errs.Error) {
+func CollectEquityInputs(ctx context.Context, deps *RuntimeDeps, account string, refresh bool) (EquityInputs, *errs.Error) {
 	in := EquityInputs{Account: account, TaskID: -1}
 	if deps.Orders == nil {
 		return in, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	in.TaskID = deps.Orders.GetTaskID(account)
-	in.Real = deps.Core != nil && deps.Core.EnvReal
+	in.Real = deps.Core != nil && deps.Core.IsReal()
 	if in.TaskID <= 0 {
 		return in, nil
 	}
@@ -116,7 +116,7 @@ func CollectEquityInputs(ctx context.Context, deps RuntimeDeps, account string, 
 // EquityRecorder writes the live equity snapshots of every account of a
 // runtime. Failures are logged, never returned to the trading path.
 type EquityRecorder struct {
-	deps      RuntimeDeps
+	deps      *RuntimeDeps
 	clock     func() int64
 	collect   func(ctx context.Context, account string, refresh bool) (EquityInputs, *errs.Error)
 	mu        sync.Mutex
@@ -124,7 +124,7 @@ type EquityRecorder struct {
 }
 
 // NewEquityRecorder builds a recorder; clock defaults to the runtime clock.
-func NewEquityRecorder(deps RuntimeDeps, clock func() int64) *EquityRecorder {
+func NewEquityRecorder(deps *RuntimeDeps, clock func() int64) *EquityRecorder {
 	if clock == nil {
 		if deps.Clock != nil {
 			clock = deps.Clock.TimeMS

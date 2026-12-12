@@ -1,6 +1,7 @@
 package base
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"net/http/httptest"
 	"testing"
@@ -59,7 +60,7 @@ func TestOrderExcursionRejectsInvalidEpoch(t *testing.T) {
 func TestKlineHandlersRejectMissingRuntime(t *testing.T) {
 	deps := runtimeKlineDeps(t, 1)
 	incomplete := deps
-	incomplete.Storage = nil
+	incomplete.Env = deps.Env.With(func(e *rtenv.Env) { e.Storage = nil })
 	for name, h := range map[string]klineHandlers{"nil": {}, "incomplete": {deps: &incomplete}} {
 		if err := h.validate(); err == nil {
 			t.Fatalf("%s runtime was accepted", name)

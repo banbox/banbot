@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"testing"
 
@@ -11,15 +12,17 @@ import (
 )
 
 func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
-	deps := RuntimeDeps{Trading: NewTradingState(), Strategies: &strat.State{}}
-	manager := &SimBroker{entryGate: entryGate{runtimeCore: &core.State{BackTestMode: true}}, backtest: true}
+	deps := &RuntimeDeps{
+		Env:     &rtenv.Env{},
+		Trading: NewTradingState(), Strategies: &strat.State{}}
+	manager := &SimBroker{entryGate: entryGate{runtimeCore: core.NewStateWith(core.WithMode(core.ModeBacktest))}, backtest: true}
 	deps.Trading.SetOrderManager("test", manager)
 	var observed []int
 	manager.afterEnter = func(*ormo.InOutOrder) *errs.Error {
 		observed = append(observed, -1)
 		return nil
 	}
-	stop, err := ObserveLocalBacktestOrders(&deps, func(account string, _ *ormo.InOutOrder, event int) {
+	stop, err := ObserveLocalBacktestOrders(deps, func(account string, _ *ormo.InOutOrder, event int) {
 		if account != "test" {
 			t.Errorf("account = %q", account)
 		}
@@ -39,9 +42,9 @@ func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	if err := manager.afterExit(order); err != nil {
 		t.Fatal(err)
 	}
-	strat.FireOdChangeWithState(deps.Strategies, "test", order, strat.OdChgExitFill)
+	deps.Strategies.FireOdChange("test", order, strat.OdChgExitFill)
 	stop()
-	strat.FireOdChangeWithState(deps.Strategies, "test", order, strat.OdChgExitFill)
+	deps.Strategies.FireOdChange("test", order, strat.OdChgExitFill)
 	if manager.afterExit != nil {
 		t.Fatal("exit callback was not restored")
 	}

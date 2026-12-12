@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 // exchange fakes have no account-access endpoint; they exercise ledger and
 // quote wiring, not the account check, which is covered by this file and by the
 // live package tests.
-func skipAccountVerify(biz.RuntimeDeps) error { return nil }
+func skipAccountVerify(*biz.RuntimeDeps) error { return nil }
 
 type deniedAccessExchange struct{ banexg.BanExchange }
 
@@ -29,11 +30,10 @@ func (deniedAccessExchange) FetchAccountAccess(map[string]interface{}) (*banexg.
 
 func TestProductionVerifierFailsClosedAndIsLiveVerifier(t *testing.T) {
 	cfg := &config.AccountConfig{}
-	err := (&Launcher{}).verify(biz.RuntimeDeps{
-		Core:     &core.State{EnvReal: true},
-		Markets:  fakeAccountMarkets(deniedAccessExchange{}, "", "acc"),
+	err := (&Launcher{}).verify(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: fakeAccountMarkets(deniedAccessExchange{}, "", "acc"), Config: config.NewSnapshot(&config.Config{})},
+
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
-		Config:   config.NewSnapshot(&config.Config{}),
 	})
 	if err == nil || !strings.Contains(err.Error(), "acc") {
 		t.Fatalf("a failed account check must be a startup error, got %v", err)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -85,17 +86,19 @@ func (f *ScriptFilter) LastError() string {
 }
 
 func (f *ScriptFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
+	return f.FilterRuntime(nil, pairs, timeMS)
 }
 
 func (f *ScriptFilter) FilterWithSymbolState(state *orm.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
-		return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
+		return f.FilterRuntime(nil, pairs, timeMS)
 	}
-	return f.FilterWithRuntimeDeps(&RuntimeDeps{Symbols: state, Exchange: exchange}, pairs, timeMS)
+	return f.FilterRuntime(&RuntimeDeps{
+		Env:      &rtenv.Env{Symbols: state},
+		Exchange: exchange}, pairs, timeMS)
 }
 
-func (f *ScriptFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	out, err := f.run(deps, pairs, timeMS)
 	if err == nil {
 		f.lastErr.Store(nil)
@@ -146,7 +149,7 @@ func (f *ScriptFilter) run(deps *RuntimeDeps, pairs []string, timeMS int64) ([]s
 		Seed:      timeMS, // deterministic Math.random per timeMS
 		Providers: host.Providers(deps, timeMS),
 		Granted:   []script.Capability{script.CapDataRead},
-		Backtest:  deps != nil && deps.Core != nil && deps.Core.BackTestMode,
+		Backtest:  deps != nil && deps.Core != nil && deps.Core.IsBacktest(),
 	}, false)
 	if err != nil {
 		return nil, err

@@ -6,7 +6,7 @@ The core package provides system core data structures, constants, and error defi
 
 Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
 
-The package level keeps process-wide items only: `Ctx`/`StopAll`, `Cache`, `ExitCalls`, `SysLang`, the version constants, and the functions operating on them (`Setup`, `Sleep`). They apply to the whole process and provide no isolation between tasks. The run mode/environment (`RunMode`, `RunEnv`, `EnvReal`, `LiveMode`, `BackTestMode`, `NetDisable`, `ConcurNum`, `NumTaCache`) has no package-level variable: it lives on `core.State` only and is set by `State.SetRunMode`/`State.SetRunEnv`.
+The package level keeps process-wide items only: `Ctx`/`StopAll`, `Cache`, `ExitCalls`, `SysLang`, the version constants, and the functions operating on them (`Setup`, `Sleep`). They apply to the whole process and provide no isolation between tasks. The run mode and environment (`core.Mode`, `core.EnvKind`, read through `State.Mode()`, `IsLive()`, `IsBacktest()`, `IsReal()`) and `NetDisabled()`, `ConcurNum()`, `NumTaCache()`, `ParallelOnBar()` have no package-level variable: they live on `core.State` only and are fixed at construction by the options of `core.NewState(parent, opts...)` (`WithMode`, `WithEnv`, `WithNetDisable`, ...), read without a lock.
 
 ## Core Structures
 
@@ -243,6 +243,6 @@ Process-wide master switch for Agent writes. `TripKillSwitch(reason, by string) 
 
 ## Related responsibilities
 
-Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroupsWithState. core.CountDigit(text string) int counts Unicode digit characters.
+Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroups. core.CountDigit(text string) int counts Unicode digit characters.
 
 State owns admission/performance/cancellation (see [Market and instrument state of State](#state)); Runtime injects concrete state. See [com](com.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.

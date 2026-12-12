@@ -39,7 +39,7 @@ func (s *rollRawStore) add(ins *orm.Instrument, bars ...scnBar) {
 }
 
 func rollRetries(env *scnEnv, n int) {
-	cfg := env.deps.Strategies.Config
+	cfg := env.deps.Strategies.ConfigView()
 	cfg.Markets["sim"].Roll = &config.RollConfig{CloseRetryBars: n}
 }
 

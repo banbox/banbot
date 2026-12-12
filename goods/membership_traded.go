@@ -82,7 +82,7 @@ func tradedLastSession(pairs []string, bars map[string]lastBar) []string {
 	return res
 }
 
-func (f *TradedFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *TradedFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
@@ -124,7 +124,7 @@ func (f *TradedFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, 
 		last := arr[len(arr)-1]
 		bars[pair] = lastBar{timeMS: last.Time, volume: last.Volume, calID: calOf[pair]}
 	}
-	options := orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, tMS), deps.Storage)
+	options := orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, tMS), deps.Storage)
 	if err = orm.FastBulkOHLCVWithSymbolStateAndOptions(deps.Symbols, deps.Exchange, pairs, timeframe, 0, tMS, 1,
 		handle, options); err != nil {
 		return nil, err

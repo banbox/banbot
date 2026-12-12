@@ -83,7 +83,7 @@ type rollRig struct {
 
 func newRollRig(t *testing.T, retries int, onFail string) *rollRig {
 	env, _, inss, od := rollSetup(t, "auto")
-	env.deps.Strategies.Config.Markets["sim"].Roll = &config.RollConfig{CloseRetryBars: retries, OnCloseFail: onFail}
+	env.deps.Strategies.ConfigView().Markets["sim"].Roll = &config.RollConfig{CloseRetryBars: retries, OnCloseFail: onFail}
 	r := &rollRig{env: env, inss: inss, od: od, job: rollJob(env), mgr: &recMgr{}, store: &memRollStore{},
 		t0: env.ms("2024-03-06 21:00")}
 	r.evt = &orm.AdjEvent{Sid: inss[0].ID, Kind: orm.AdjEventRoll, PriceRatio: 1.02, PrevSubIns: inss[1], SubIns: inss[2], TimeMS: r.t0}
@@ -92,7 +92,7 @@ func newRollRig(t *testing.T, retries int, onFail string) *rollRig {
 }
 
 func (r *rollRig) book(x rollExec) *rollBook {
-	return newRollBook(rollEnv{deps: &r.env.deps, account: r.env.mgr.Account, mgr: func() IOrderMgr { return r.mgr },
+	return newRollBook(rollEnv{deps: r.env.deps, account: r.env.mgr.Account, mgr: func() IOrderMgr { return r.mgr },
 		owns: func(*strat.StratJob) bool { return true }, clock: func() int64 { return r.t0 }}, r.store, x)
 }
 

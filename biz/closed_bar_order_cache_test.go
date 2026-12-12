@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
@@ -57,7 +58,9 @@ func BenchmarkClosedBarOpenOrders(b *testing.B) {
 			open[id+1] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: id + 1, EnterAt: id * 7 % int64(size)}}
 		}
 		mgr := &SimBroker{}
-		trader := &Trader{runtime: &RuntimeDeps{Core: &core.State{BackTestMode: true}}}
+		trader := &Trader{runtime: &RuntimeDeps{
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest))},
+		}}
 		b.Run("sort/"+strconv.Itoa(size), func(b *testing.B) {
 			for b.Loop() {
 				executionOpenOrders(open, trader.runtime)

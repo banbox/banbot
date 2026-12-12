@@ -118,7 +118,7 @@ func TestClientIDDelegatesFormatToExchangeBoundary(t *testing.T) {
 
 	// The format belongs to the venue the order is bound to: without one there is no venue to ask, whatever
 	// markets the bound core state lists, and the generic layout applies.
-	unbound := &core.State{Markets: []core.MarketRef{{Label: "crypto", DataVenue: "okx", TradeVenue: "okx"}}}
+	unbound := core.NewStateWith(core.WithMarkets([]core.MarketRef{{Label: "crypto", DataVenue: "okx", TradeVenue: "okx"}}))
 	if got = newOrder(unbound, nil).ClientId(false); got != "bot_42_" {
 		t.Fatalf("client ID without a bound exchange = %q, want the generic bot_42_", got)
 	}
@@ -131,7 +131,7 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer coreState.Close()
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 	coreState.BeginSimOrderMatch()
 	defer coreState.EndSimOrderMatch()
 	clock := btime.NewClockState(true, nil)

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/orm/ormo"
@@ -24,7 +25,9 @@ func TestRollFailuresListFailedLegsOnly(t *testing.T) {
 	if len(got) != 1 || got[0].OrderID != r.od.ID || got[0].From != r.leg().FromSymbol || got[0].Reason == "" || got[0].Qty <= 0 {
 		t.Fatalf("failures = %+v (leg %+v)", got, r.leg())
 	}
-	if failuresOf(nil) != nil || RollFailures(RuntimeDeps{}, "acc") != nil {
+	if failuresOf(nil) != nil || RollFailures(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, "acc") != nil {
 		t.Fatal("no roll book means no failures")
 	}
 }

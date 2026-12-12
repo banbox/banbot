@@ -96,10 +96,10 @@ func (l *runtimeShutdownLifecycle) OnCloseWait(call func()) {
 	l.owner.registerShutdownJoin(call)
 }
 
-// NewShellWithRuntimeDeps binds the trader shell to one explicit
+// NewShell binds the trader shell to one explicit
 // runtime. The lifecycle must come from the same dependency owner.
-func NewShellWithRuntimeDeps(deps biz.RuntimeDeps) (*LiveShell, *errs.Error) {
-	boundTrader, err := biz.NewTraderWithRuntimeDeps(deps)
+func NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error) {
+	boundTrader, err := biz.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ type ShellLifecycle interface {
 // WebAPIStarter starts the dashboard API server of one runtime. The entry owns
 // the web server: live never imports it. A disabled api_server returns a nil
 // publisher and no error.
-type WebAPIStarter func(lifecycle ShellLifecycle, deps biz.RuntimeDeps) (SeriesPublisher, *errs.Error)
+type WebAPIStarter func(lifecycle ShellLifecycle, deps *biz.RuntimeDeps) (SeriesPublisher, *errs.Error)
 
 // StartWebAPI starts the dashboard API of an execution-backed robot through
 // start: it drives its own provider and order manager and only borrows the
@@ -174,7 +174,7 @@ func (t *LiveShell) StartWebAPI(start WebAPIStarter) *errs.Error {
 	if start == nil {
 		return nil
 	}
-	server, err := start(&runtimeShutdownLifecycle{owner: t}, *deps)
+	server, err := start(&runtimeShutdownLifecycle{owner: t}, deps)
 	if err != nil {
 		return err
 	}

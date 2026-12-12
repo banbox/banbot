@@ -186,3 +186,10 @@ func cloneWebhook(src map[string]map[string]string) map[string]map[string]string
 	}
 	return res
 }
+
+// WrapSnapshot adopts cfg as the snapshot's configuration without cloning it,
+// for callers that already own an immutable configuration (pair-selection
+// tools and tests). A nil cfg yields a snapshot with no configuration.
+func WrapSnapshot(cfg *Config, dataDir string) *Snapshot {
+	return &Snapshot{value: cfg, DataDir: dataDir}
+}

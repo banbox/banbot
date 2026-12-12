@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -75,15 +76,17 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 		b.Fatal(err)
 	}
 	b.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	policy := &config.RunPolicyConfig{Name: strategyName, MaxOpen: 16, MaxSimulOpen: 4}
 	cfg := &config.Config{
 		MaxOpenOrders: 64, MaxSimulOpen: 8,
 		Accounts:  map[string]*config.AccountConfig{accountName: {MaxOpenOrders: 32}},
 		RunPolicy: []*config.RunPolicyConfig{policy},
 	}
-	manager := &SharedOrderMgr{deps: RuntimeDeps{
-		Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, "", ""), DefaultAccount: accountName,
+	manager := &SharedOrderMgr{deps: &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, "", "")},
+
+		DefaultAccount: accountName,
 	}}
 	checkpoint := &sharedTSCheckpoint{
 		Version: "admission-benchmark-v1", Serial: int64(ended + 4),

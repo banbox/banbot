@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"os/exec"
 	"runtime"
@@ -56,7 +57,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			return err
 		}
 		defer runtimeCore.Close()
-		runtimeCore.SetRunMode(core.RunModeBackTest)
+		runtimeCore.SetMode(core.ModeBacktest)
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
 		symbols := orm.NewCatalogForVenue("binance")
@@ -73,7 +74,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			RunPolicy:     []*config.RunPolicyConfig{pol},
 		}
-		state := strat.NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		state := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		if directNew {
 			_ = state.NewStrategy(pol)
 			return nil
@@ -82,7 +83,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		state.BindRuntimeOrders(orders)
 		btc := symbols.BySID(1)
 		tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1}}
-		_, _, loadErr := strat.LoadStratJobsWithState(state, runtimeCore, symbols, []*orm.Instrument{btc}, tfScores, orders)
+		_, _, loadErr := state.LoadJobs([]*orm.Instrument{btc}, tfScores, orders)
 		if loadErr != nil {
 			return loadErr
 		}

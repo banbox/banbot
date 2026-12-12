@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sort"
 	"testing"
@@ -194,8 +195,8 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	rtDeps := &RuntimeDeps{
-		Core:     coreState,
-		Clock:    btime.NewClockState(true, nil),
+		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil)},
+
 		Catalog:  cat,
 		Exchange: ex,
 	}
@@ -221,7 +222,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	}
 
 	// Verify HistSeriesFeeder schedules first 5m bar at EndMS = baseMS + 5m (zero lookahead).
-	feeder, fErr := NewHistSeriesFeederWithRuntimeDeps(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
+	feeder, fErr := NewHistSeriesFeeder(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
 	if fErr != nil {
 		t.Fatal(fErr)
 	}
@@ -357,8 +358,8 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	cat.BindRuntimeDeps(&RuntimeDeps{
-		Core:     coreState,
-		Clock:    btime.NewClockState(true, nil),
+		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil)},
+
 		Catalog:  cat,
 		Exchange: ex,
 	})
@@ -403,10 +404,12 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 					t.Fatal(lErr)
 				}
 			} else {
-				cState.NetDisable = true
+				cState.SetNetDisable(true)
 			}
 			catOff.BindRuntimeDeps(&RuntimeDeps{
-				Core: cState, Clock: btime.NewClockState(true, nil), Catalog: catOff, Config: snap, Exchange: exOff,
+				Env: &rtenv.Env{Core: cState, Clock: btime.NewClockState(true, nil), Config: snap},
+
+				Catalog: catOff, Exchange: exOff,
 			})
 			memRepo := newMemMultiTableSeriesRepo()
 			subMark := &orm.Subscription{Source: orm.SeriesSourceMarkKline, Ins: exs, TimeFrame: "1h"}

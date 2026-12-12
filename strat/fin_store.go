@@ -288,13 +288,13 @@ func LoadJobFundamentals(ctx context.Context, jobs []*StratJob, startMS, endMS i
 	byState := make(map[*State][]*StratJob)
 	var states []*State
 	for _, job := range jobs {
-		if job == nil || job.strategyState == nil || job.Strat == nil || job.Strat.OnDataSubs == nil {
+		if job == nil || job.jobState() == nil || job.Strat == nil || job.Strat.OnDataSubs == nil {
 			continue
 		}
-		if byState[job.strategyState] == nil {
-			states = append(states, job.strategyState)
+		if byState[job.jobState()] == nil {
+			states = append(states, job.jobState())
 		}
-		byState[job.strategyState] = append(byState[job.strategyState], job)
+		byState[job.jobState()] = append(byState[job.jobState()], job)
 	}
 	for _, state := range states {
 		if err := loadStateFundamentals(ctx, state, byState[state], startMS, endMS); err != nil {
@@ -307,7 +307,7 @@ func LoadJobFundamentals(ctx context.Context, jobs []*StratJob, startMS, endMS i
 // loadStateFundamentals loads the fundamentals of the jobs of one state for the window that starts at their warm-up.
 func loadStateFundamentals(ctx context.Context, state *State, jobs []*StratJob, startMS, endMS int64) *errs.Error {
 	fromMS, toMS := startMS, endMS
-	if state.Core == nil || !state.Core.BackTestMode {
+	if state.Core == nil || !state.Core.IsBacktest() {
 		toMS = 0
 	}
 	for _, job := range jobs {

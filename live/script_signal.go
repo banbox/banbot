@@ -109,7 +109,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s := &ScriptSignal{
 		deps: deps, reg: opts.Registry, store: opts.Store, acts: acts, gen: map[string]int64{},
-		svc: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps), account: deps.DefaultAccount,
+		svc: biz.NewRemoteCommandService(deps), account: deps.DefaultAccount,
 	}
 	s.send = opts.Send
 	if s.send == nil && deps.Notifications != nil {

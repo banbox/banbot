@@ -179,7 +179,7 @@ func (m *HubOrderMgr) SettleHealth() execution.SettleHealth {
 }
 
 // BoundSettleHealth returns the settlement delivery state of the runtime's Hub account manager, if it has one.
-func BoundSettleHealth(deps RuntimeDeps) (execution.SettleHealth, bool) {
+func BoundSettleHealth(deps *RuntimeDeps) (execution.SettleHealth, bool) {
 	if deps.Trading == nil {
 		return execution.SettleHealth{}, false
 	}

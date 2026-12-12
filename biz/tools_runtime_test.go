@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"os"
 	"path/filepath"
@@ -29,14 +30,14 @@ func TestKlineConsistencyRegistersDumpTypesOnlyOnce(t *testing.T) {
 	}
 	deps := KlineConsistencyDeps{Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: orm.NewCatalog(), Logger: zap.NewNop()}
 	for i := 0; i < 2; i++ {
-		if err := TestKLineConsistencyWithRuntimeDeps(path, deps); err != nil {
+		if err := TestKLineConsistency(path, deps); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 	}
 	if err := os.WriteFile(path, []byte("not a gob stream"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := TestKLineConsistencyWithRuntimeDeps(path, deps); err == nil {
+	if err := TestKLineConsistency(path, deps); err == nil {
 		t.Fatal("invalid dump unexpectedly succeeded")
 	}
 }
@@ -49,19 +50,19 @@ func TestKlineMaintenanceRuntimeDepsAreRequired(t *testing.T) {
 		{
 			name: "export",
 			run: func() *errs.Error {
-				return ExportKlinesWithRuntimeDeps(&config.CmdArgs{OutPath: t.TempDir()}, nil, nil)
+				return ExportKlines(&config.CmdArgs{OutPath: t.TempDir()}, nil, nil)
 			},
 		},
 		{
 			name: "purge",
 			run: func() *errs.Error {
-				return PurgeKlinesWithRuntimeDeps(&config.CmdArgs{}, nil)
+				return PurgeKlines(&config.CmdArgs{}, nil)
 			},
 		},
 		{
 			name: "adj-export",
 			run: func() *errs.Error {
-				return ExportAdjFactorsWithRuntimeDeps(&config.CmdArgs{OutPath: t.TempDir(), Pairs: []string{"BTC/USDT"}}, &KlineMaintenanceDeps{Context: context.Background()})
+				return ExportAdjFactors(&config.CmdArgs{OutPath: t.TempDir(), Pairs: []string{"BTC/USDT"}}, &KlineMaintenanceDeps{Context: context.Background()})
 			},
 		},
 	} {
@@ -74,8 +75,10 @@ func TestKlineMaintenanceRuntimeDepsAreRequired(t *testing.T) {
 	}
 }
 
-func TestRunHistSeriesWithRuntimeDepsRequiresOwnedDependencies(t *testing.T) {
-	err := RunHistSeriesWithRuntimeDeps(&RunHistSeriesArgs{OnData: func(*orm.DataSeries, []*orm.DataSeries) {}}, RuntimeDeps{})
+func TestRunHistSeriesRequiresOwnedDependencies(t *testing.T) {
+	err := RunHistSeries(&RunHistSeriesArgs{OnData: func(*orm.DataSeries, []*orm.DataSeries) {}}, &RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	if err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("error = %v, want ErrBadConfig", err)
 	}
@@ -86,22 +89,14 @@ func TestRunHistSeriesWithRuntimeDepsRequiresOwnedDependencies(t *testing.T) {
 	}
 }
 
-func TestRunHistSeriesRejectsMissingCallback(t *testing.T) {
-	err := RunHistSeries(&RunHistSeriesArgs{})
-	if err == nil || err.Code != errs.CodeParamRequired {
-		t.Fatalf("error = %v, want parameter error", err)
-	}
-}
-
 func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	dir := t.TempDir()
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, dir, ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
-	set, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "", "")
+	set, err := NewExgOrderSet(deps, "owned", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,19 +108,18 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	}
 }
 
-func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) RuntimeDeps {
+func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) *RuntimeDeps {
 	t.Helper()
-	return RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
+
 		Accounts: accounts,
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...),
 	}
 }
 
 func TestNewExgOrderSetWithRuntimeDepsRejectsMissingAccount(t *testing.T) {
 	deps := exgOrderSetDepsForTest(t, map[string]*config.AccountConfig{})
-	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "missing", "binance", banexg.MarketSpot); err == nil {
+	if _, err := NewExgOrderSet(deps, "missing", "binance", banexg.MarketSpot); err == nil {
 		t.Fatal("missing runtime account was accepted")
 	}
 }
@@ -134,19 +128,18 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsUnsafeCacheIdentity(t *testing.T) {
 	deps := exgOrderSetDepsForTest(t, map[string]*config.AccountConfig{"../escape": {
 		Venue: "binance", Prod: &config.ApiSecretConfig{APIKey: "abcdef"},
 	}})
-	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "../escape", "binance", banexg.MarketSpot); err == nil {
+	if _, err := NewExgOrderSet(deps, "../escape", "binance", banexg.MarketSpot); err == nil {
 		t.Fatal("unsafe order-cache account was accepted")
 	}
 }
 
 func TestNewExgOrderSetWithRuntimeDepsRejectsWrongExchangeIdentity(t *testing.T) {
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
-	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "other", banexg.MarketSpot); err == nil || err.Code != core.ErrBadConfig {
+	if _, err := NewExgOrderSet(deps, "owned", "other", banexg.MarketSpot); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("wrong exchange identity error = %v, want bad config", err)
 	}
 }
@@ -160,13 +153,12 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, "owned_spot_owned_abcde.gob"), []byte("not a gob"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, dir, ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
-	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "", ""); err == nil || err.Code != errs.CodeIOReadFail {
+	if _, err := NewExgOrderSet(deps, "owned", "", ""); err == nil || err.Code != errs.CodeIOReadFail {
 		t.Fatalf("corrupt cache error = %v, want read failure", err)
 	}
 }
@@ -178,7 +170,7 @@ func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prompt []string
-	err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &KlineMaintenanceDeps{
+	err := PurgeKlines(&config.CmdArgs{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &KlineMaintenanceDeps{
 		Context: context.Background(), Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols,
 		Config:  &config.Config{Markets: config.SingleMarket("crypto", "owned-exchange", banexg.MarketSpot)},
 		Markets: exg.MarketsOf(exchange), Logger: zap.NewNop(), Location: time.UTC,
@@ -203,7 +195,7 @@ func TestLoadZipSeriesNeedsOneMarketWhenSeveralAreConfigured(t *testing.T) {
 		Queries: &orm.Queries{}, Symbols: orm.NewCatalog(),
 		Markets: exg.MarketsOf(venue("alpha", banexg.MarketSpot), venue("beta", banexg.MarketLinear)),
 	}
-	err := loadZipSeriesWithRuntimeDeps("2024.zip", 0, &zip.File{}, deps)
+	err := loadZipSeries("2024.zip", 0, &zip.File{}, deps)
 	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Short(), "alpha_spot, beta_linear") || !strings.Contains(err.Short(), "--market") {
 		t.Fatalf("several markets without a selected market = %v", err)
 	}
@@ -234,14 +226,14 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	var prompt []string
 	// several markets and none selected: the typed error, nothing asked
-	err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(nil, &prompt))
+	err := PurgeKlines(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(nil, &prompt))
 	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Short(), "alpha_spot, beta_spot") || len(prompt) > 0 {
 		t.Fatalf("purge without a market = %v (prompt %v)", err, prompt)
 	}
 	// the selected market lists its own instruments: beta has two, alpha one, the shared symbol is not mixed
 	for label, want := range map[string][]string{"beta_spot": {"BTC/USDT", "ETH/USDT"}, "alpha_spot": {"BTC/USDT"}} {
 		prompt = nil
-		if err := PurgeKlinesWithRuntimeDeps(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(markets.Get(label), &prompt)); err != nil {
+		if err := PurgeKlines(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(markets.Get(label), &prompt)); err != nil {
 			t.Fatal(err)
 		}
 		got := strings.Join(prompt, "\n")
@@ -251,7 +243,7 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	// a symbol of the other market only is refused, not found through it
 	prompt = nil
-	err = PurgeKlinesWithRuntimeDeps(&config.CmdArgs{Pairs: []string{"ETH/USDT"}, TimeFrames: []string{"1m"}}, deps(markets.Get("alpha_spot"), &prompt))
+	err = PurgeKlines(&config.CmdArgs{Pairs: []string{"ETH/USDT"}, TimeFrames: []string{"1m"}}, deps(markets.Get("alpha_spot"), &prompt))
 	if err == nil || err.Code != core.ErrInvalidSymbol {
 		t.Fatalf("symbol of another market = %v, want an invalid-symbol error", err)
 	}

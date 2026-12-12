@@ -8,6 +8,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -146,7 +147,7 @@ type ReportDeps struct {
 	DefaultAccount string
 }
 
-func NewReportDeps(deps biz.RuntimeDeps) *ReportDeps {
+func NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps {
 	return &ReportDeps{
 		Config:         deps.Config,
 		Core:           deps.Core,
@@ -184,7 +185,7 @@ func reportDepsFromRuntime(deps *biz.RuntimeDeps) *ReportDeps {
 	if deps == nil {
 		return nil
 	}
-	return NewReportDeps(*deps)
+	return NewReportDeps(deps)
 }
 
 func (d *ReportDeps) validateSeries() *errs.Error {
@@ -292,12 +293,12 @@ func (d *ReportDeps) strictBacktest() bool {
 		return false
 	}
 	cfg := d.configView()
-	return d.Core.BackTestMode && cfg != nil && cfg.BTStrict
+	return d.Core.IsBacktest() && cfg != nil && cfg.BTStrict
 }
 
 // orderedBacktest: every backtest walks maps / open orders in a stable order (config.OrderedBacktest).
 func (d *ReportDeps) orderedBacktest() bool {
-	return d != nil && d.Core != nil && d.Core.BackTestMode
+	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
 func (d *ReportDeps) wallet() *biz.BanWallets {
@@ -474,21 +475,19 @@ func (d *ReportDeps) reportNowMS() int64 {
 	return 0
 }
 
-func (d *ReportDeps) bizRuntimeDeps() biz.RuntimeDeps {
+func (d *ReportDeps) bizRuntimeDeps() *biz.RuntimeDeps {
 	if d == nil {
-		return biz.RuntimeDeps{}
+		return &biz.RuntimeDeps{Env: &rtenv.Env{}}
 	}
-	return biz.RuntimeDeps{
-		Core:           d.Core,
-		Clock:          d.Clock,
-		Market:         d.Market,
-		Config:         d.Config,
-		Symbols:        d.Symbols,
-		Storage:        d.Storage,
-		Strategies:     d.Strategies,
-		Orders:         d.Orders,
-		Trading:        d.Trading,
-		Markets:        d.Markets,
+	return &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: d.Core, Clock: d.Clock, Config: d.Config, Symbols: d.Symbols, Storage: d.Storage, Markets: d.Markets},
+
+		Market: d.Market,
+
+		Strategies: d.Strategies,
+		Orders:     d.Orders,
+		Trading:    d.Trading,
+
 		Accounts:       d.Accounts,
 		AccountsMu:     d.AccountsMu,
 		DefaultAccount: d.DefaultAccount,
@@ -1383,9 +1382,9 @@ func printGroups(groups []*RowItem, title string, measure bool, extHeads []strin
 	return renderTable(heads, rows, tw.AlignCenter)
 }
 
-// CalcMeasureByOrdersWithRuntimeDeps calculates order metrics using only the
+// CalcMeasureByOrders calculates order metrics using only the
 // supplied runtime's wallet prices, symbol catalog, and storage owner.
-func CalcMeasureByOrdersWithRuntimeDeps(ods []*ormo.InOutOrder, deps biz.RuntimeDeps) (float64, float64, *errs.Error) {
+func CalcMeasureByOrders(ods []*ormo.InOutOrder, deps *biz.RuntimeDeps) (float64, float64, *errs.Error) {
 	return calcMeasureByOrders(ods, NewReportDeps(deps))
 }
 
@@ -1545,9 +1544,9 @@ func kMeansDurations(durations []int, num int) string {
 	return b.String()
 }
 
-// DumpOrdersCSVWithRuntimeDeps uses the run's timezone and configuration, so
+// DumpOrdersCSV uses the run's timezone and configuration, so
 // reports from sibling runtimes do not borrow process-global settings.
-func DumpOrdersCSVWithRuntimeDeps(orders []*ormo.InOutOrder, outPath string, deps biz.RuntimeDeps) error {
+func DumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *biz.RuntimeDeps) error {
 	return dumpOrdersCSV(orders, outPath, NewReportDeps(deps))
 }
 
@@ -2243,9 +2242,9 @@ export line chart of cumulative profit based on entry tag statistics
 按入场信号统计累计利润导出折线图
 */
 
-// DumpEnterTagCumProfitsWithRuntimeDeps exports an entry-tag cumulative-profit
+// DumpEnterTagCumProfits exports an entry-tag cumulative-profit
 // chart with the supplied runtime's display configuration.
-func DumpEnterTagCumProfitsWithRuntimeDeps(path string, odList []*ormo.InOutOrder, xNum int, deps biz.RuntimeDeps) *errs.Error {
+func DumpEnterTagCumProfits(path string, odList []*ormo.InOutOrder, xNum int, deps *biz.RuntimeDeps) *errs.Error {
 	return dumpEnterTagCumProfitsWithDeps(path, odList, xNum, NewReportDeps(deps))
 }
 
@@ -2269,9 +2268,9 @@ calculate cumulative profit curve data for orders (directly using profit accumul
 生成订单累计利润曲线数据（直接使用平仓时利润累加）
 */
 
-// CalcGroupEndProfitsWithRuntimeDeps calculates closed-order profit curves
+// CalcGroupEndProfits calculates closed-order profit curves
 // with the supplied runtime's display configuration.
-func CalcGroupEndProfitsWithRuntimeDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps biz.RuntimeDeps) ([]string, []*ChartDs) {
+func CalcGroupEndProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs) {
 	return calcGroupEndProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
@@ -2355,9 +2354,9 @@ calculate cumulative profit curve data for orders (obtain K-line and calculate r
 生成订单累计利润曲线数据（获取K线，计算实时持仓累计利润）
 */
 
-// CalcGroupCumProfitsWithRuntimeDeps calculates cumulative profit curves from
+// CalcGroupCumProfits calculates cumulative profit curves from
 // one runtime's symbol catalog, storage owner, and display configuration.
-func CalcGroupCumProfitsWithRuntimeDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps biz.RuntimeDeps) ([]string, []*ChartDs, *errs.Error) {
+func CalcGroupCumProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs, *errs.Error) {
 	return calcGroupCumProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
@@ -2494,7 +2493,7 @@ func calcCumCurveFX(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int6
 // endMS, carrying the last close inside the window forward.
 func (d *ReportDeps) replayQueryEndMS(endMS int64) int64 {
 	var timeRange *config.TimeTuple
-	backtest := d.Core != nil && d.Core.BackTestMode
+	backtest := d.Core != nil && d.Core.IsBacktest()
 	if cfg := d.configView(); cfg != nil {
 		timeRange = cfg.TimeRange
 	}
@@ -2546,7 +2545,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		return btRes, nil
 	}
 	var err *errs.Error
-	wallets := biz.InitFakeWalletsWithRuntimeDeps(deps.bizRuntimeDeps())
+	wallets := biz.InitFakeWallets(deps.bizRuntimeDeps())
 	if wallets == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "report wallet is required")
 	}
@@ -2776,9 +2775,9 @@ type PairStat struct {
 	Idx     int
 }
 
-// CalcPairStatsWithRuntimeDeps resolves symbols and series through one
+// CalcPairStats resolves symbols and series through one
 // explicit runtime. It never consults the package-level ORM catalog.
-func CalcPairStatsWithRuntimeDeps(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
+func CalcPairStats(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64, tf string, deps *biz.RuntimeDeps) ([]*PairStat, *errs.Error) {
 	return calcPairStats(pairOrders, startMS, endMS, tf, NewReportDeps(deps))
 }
 

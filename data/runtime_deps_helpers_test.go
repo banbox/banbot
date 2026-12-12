@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -15,9 +16,8 @@ func histTestDeps(catalog *DataSourceCatalog, timeRange *config.TimeTuple, nowMS
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(nowMS)
 	return &RuntimeDeps{
-		Core:       &core.State{BackTestMode: true},
-		Clock:      clock,
-		Config:     config.NewSnapshotWithDirs(&config.Config{TimeRange: timeRange}, "", ""),
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSnapshotWithDirs(&config.Config{TimeRange: timeRange}, "", "")},
+
 		Strategies: strat.NewState(),
 		Catalog:    catalog,
 	}
@@ -26,14 +26,16 @@ func histTestDeps(catalog *DataSourceCatalog, timeRange *config.TimeTuple, nowMS
 // histSeriesTestDeps returns the minimal dependencies of a generic historical
 // series feeder: only a simulated clock.
 func histSeriesTestDeps() *RuntimeDeps {
-	return &RuntimeDeps{Clock: btime.NewClockState(true, nil)}
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Clock: btime.NewClockState(true, nil)},
+	}
 }
 
 func newHistTestProvider(t testing.TB, deps *RuntimeDeps, callBack FnDataSeries) *HistProvider {
 	t.Helper()
-	provider, err := NewHistProviderWithRuntimeDeps(deps, callBack, nil, nil, false, nil)
+	provider, err := NewHistProvider(deps, callBack, nil, nil, false, nil)
 	if err != nil {
-		t.Fatalf("NewHistProviderWithRuntimeDeps failed: %v", err)
+		t.Fatalf("NewHistProvider failed: %v", err)
 	}
 	return provider
 }

@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
@@ -15,7 +16,9 @@ func TestLiveIngressRestartsAssemblyWithTheRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	exs := symbols.Get("china", "RATE_US")
-	deps := &RuntimeDeps{Symbols: symbols, Exchange: noFetchExchange{}, ExchangeName: "china", MarketType: "spot"}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{Symbols: symbols},
+		Exchange: noFetchExchange{}, ExchangeName: "china", MarketType: "spot"}
 	watcher := &SeriesWatcher{deps: deps, symbols: symbols, jobs: make(map[string]map[int32]*WatchJob)}
 	p := &LiveProvider{deps: deps, symbols: symbols, SeriesWatcher: watcher}
 	watcher.setJob("ohlcv", exs.ID, &WatchJob{Ins: exs, TimeFrame: "2m", Since: startMS})

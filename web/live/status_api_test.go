@@ -3,6 +3,8 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +25,9 @@ func TestDashboardMarketSteadyPublication(t *testing.T) {
 	msg := &data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
 		TFSecs: 60, Rows: []*orm.DataSeries{{IsWarmUp: true}},
 	}}
-	h := &apiHandlers{deps: &biz.RuntimeDeps{}}
+	h := &apiHandlers{deps: &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}}
 	market.observe(msg)
 	if got := h.dashboardRuntimeHealth(now, market).Market.State; got != "unknown" {
 		t.Fatalf("status after warmup = %s", got)
@@ -70,7 +74,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			ctx := context.Background()
 			deps := testHandlerDeps(t)
 			deps.DefaultAccount = "acc"
-			deps.Core.RunEnv = tc.env
+			deps.Core.SetEnv(core.ParseEnv(tc.env))
 			deps.Core.SetBotRunning(true)
 			now := time.Now().UnixMilli()
 			deps.Clock.SetTimeMS(now)
@@ -127,7 +131,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			server.PublishSeries(&data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
 				TFSecs: 5, Rows: []*orm.DataSeries{{EndMS: now}},
 			}})
-			RegisterBotAPI(app.Group("/api/bot"), *deps)
+			RegisterBotAPI(app.Group("/api/bot"), deps)
 			getStatus := func() executionStatus {
 				t.Helper()
 				code, body := doReq(t, app, http.MethodGet, "/api/bot/exec_status", "")
@@ -174,7 +178,7 @@ func TestDashboardRiskMissingFieldsRemainNull(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Accounts["acc"].NoTrade = true
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 	code, body := doReq(t, app, http.MethodGet, "/risk_summary", "")
 	result := make(map[string]any)
 	if code != 200 || json.Unmarshal([]byte(body), &result) != nil {

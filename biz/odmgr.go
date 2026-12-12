@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -232,7 +234,7 @@ func (o *SimBroker) stopAll() func() {
 	if o == nil || o.runtimeCore == nil {
 		return nil
 	}
-	return o.runtimeCore.StopAll
+	return o.runtimeCore.StopAllFunc()
 }
 
 func (o *SimBroker) setBotRunning(running bool) {
@@ -517,7 +519,7 @@ func (o *SimBroker) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pri
 	return od.Save()
 }
 
-func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
+func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 	o.runtimeCore = deps.Core
 	if o.runtimeCore == nil {
 		o.runtimeCore, _ = core.NewState(nil)
@@ -530,24 +532,33 @@ func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 		o.prices = deps.Market.Prices
 	}
 	if o.clock == nil {
-		o.clock = btime.NewClockState(o.runtimeCore.BackTestMode, nil)
+		o.clock = btime.NewClockState(o.runtimeCore.IsBacktest(), nil)
 	}
 	if o.prices == nil {
 		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
 		o.prices = com.NewPriceState()
 	}
-	deps.Core = o.runtimeCore
-	deps.Clock = o.clock
+	// The manager keeps its own view of the runtime: defaults it filled in (core, clock, market) must not leak
+	// into the caller's deps, so it owns a private copy built on a derived Env.
+	own := *deps
+	own.Env = deps.Env.With(func(e *rtenv.Env) {
+		e.Core = o.runtimeCore
+		e.Clock = o.clock
+	})
+	deps = &own
 	if deps.Orders != nil {
-		deps.Orders.SetLive(o.runtimeCore.LiveMode)
+		deps.Orders.SetLive(o.runtimeCore.IsLive())
 	}
 	if deps.Market == nil {
 		deps.Market = &com.MarketState{Prices: o.prices}
 	} else if deps.Market.Prices == nil {
 		deps.Market.Prices = o.prices
 	}
+	if deps.Data == nil {
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+	}
 	o.walletDeps = deps
-	o.backtest = o.runtimeCore.BackTestMode
+	o.backtest = o.runtimeCore.IsBacktest()
 	o.live = false // a SimBroker never serves a live account
 	o.runtimeCfg = makeRuntimeOrderConfig(deps, o.Account)
 	if deps.Trading != nil {
@@ -559,7 +570,7 @@ func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 	o.wallet.bindRuntimeDeps(deps)
 }
 
-func makeRuntimeOrderConfig(deps RuntimeDeps, account string) runtimeOrderConfig {
+func makeRuntimeOrderConfig(deps *RuntimeDeps, account string) runtimeOrderConfig {
 	result := runtimeOrderConfig{}
 	if deps.Config == nil {
 		return result
@@ -605,7 +616,7 @@ func (o *SimBroker) fireOdChange(od *ormo.InOutOrder, evt int) {
 	}
 	o.walletDeps.Trading.dashboardStreamFor(o.Account).order(od, evt, "", true)
 	if o.walletDeps.Strategies != nil {
-		strat.FireOdChangeWithState(o.walletDeps.Strategies, o.Account, od, evt)
+		o.walletDeps.Strategies.FireOdChange(o.Account, od, evt)
 	}
 }
 
@@ -646,7 +657,7 @@ func (o *SimBroker) walletsForOrder() *BanWallets {
 }
 
 func (o *SimBroker) executionDeps() *RuntimeDeps {
-	return &o.walletDeps
+	return o.walletDeps
 }
 
 func (o *SimBroker) refineTimeFrame(strategy, timeframe string) string {
@@ -742,24 +753,24 @@ func (o *SimBroker) legacyIntrabarEnabled() bool {
 	return o != nil && o.isBacktest() && o.runtimeCfg.legacyIntrabar
 }
 
-// GetOdMgrWithState resolves an account manager from an explicit runtime
+// GetOdMgr resolves an account manager from an explicit runtime
 // registry.
-func GetOdMgrWithState(state *TradingState, account string) IOrderMgr {
+func GetOdMgr(state *TradingState, account string) IOrderMgr {
 	if state == nil {
 		return nil
 	}
 	return state.OrderManager(account)
 }
 
-func GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr {
+func GetAllOdMgr(state *TradingState) map[string]IOrderMgr {
 	if state == nil {
 		return nil
 	}
 	return state.OrderManagersSnapshot()
 }
 
-// CleanUpOdMgrWithState closes only managers owned by an explicit runtime.
-func CleanUpOdMgrWithState(state *TradingState) *errs.Error {
+// CleanUpOdMgr closes only managers owned by an explicit runtime.
+func CleanUpOdMgr(state *TradingState) *errs.Error {
 	if state == nil {
 		return nil
 	}
@@ -1606,8 +1617,7 @@ func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
 		}
 		if o.walletDeps.Strategies != nil && o.runtimeCore != nil && o.orderState() != nil && o.Account == account {
 			if cfg := o.walletDeps.Strategies.GetStratPerf(int32(od.Sid), od.Strategy); cfg != nil && cfg.Enable {
-				if err2 := strat.CalcJobScoresWithState(o.walletDeps.Strategies, o.runtimeCore, o.orderState(), account,
-					int32(od.Sid), od.Timeframe, od.Strategy); err2 != nil {
+				if err2 := o.walletDeps.Strategies.CalcJobScores(o.orderState(), account, int32(od.Sid), od.Timeframe, od.Strategy); err2 != nil {
 					o.Logger().Error("calc job performance fail", zap.Error(err2),
 						zap.Strings("job", []string{od.Symbol, od.Timeframe, od.Strategy}))
 				}

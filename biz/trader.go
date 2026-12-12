@@ -1,9 +1,10 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"math"
 	"path/filepath"
 	"sort"
@@ -19,7 +20,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -46,19 +46,20 @@ var runtimeDepsBindMu sync.Mutex
 
 // RuntimeDeps is the mutable runtime state consumed directly by Trader.
 // Each explicit trader owns its strategy, order, trading, market, and clock
-// state. A trader without RuntimeDeps has no state: its entry points fail.
+// state. A trader without *RuntimeDeps has no state: its entry points fail.
 type RuntimeDeps struct {
 	HubOrderBridge    *HubOrderBridgeConfig
 	SharedExecution   *execution.SharedAccountBorrow
 	SharedOrderBridge *SharedOrderBridgeConfig
-	Core              *core.State
-	Clock             *btime.ClockState
-	Market            *com.MarketState
-	Batch             *strat.BatchState
-	Strategies        *strat.State
-	Orders            *ormo.OrderState
-	Trading           *TradingState
-	Config            *config.Snapshot
+	// Env is the runtime's shared handles (Core, Clock, Config, Symbols, Storage, Markets).
+	*rtenv.Env
+	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).
+	Data       *data.RuntimeDeps
+	Market     *com.MarketState
+	Batch      *strat.BatchState
+	Strategies *strat.State
+	Orders     *ormo.OrderState
+	Trading    *TradingState
 	// Accounts is the execution-facing account map owned by the runtime root.
 	// Config remains immutable input; wallet and strategy state share this map.
 	Accounts map[string]*config.AccountConfig
@@ -66,17 +67,12 @@ type RuntimeDeps struct {
 	// Accounts. The composition root owns the lock and passes the same pointer
 	// to Trader, Wallet, and Strategy.
 	AccountsMu *sync.RWMutex
-	Symbols    *orm.Catalog
 	Catalog    *data.DataSourceCatalog
 	Callbacks  data.CallbackTracker
-	Storage    *orm.Storage
 	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
 	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.
 	CorpActions func(ctx context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error)
-	// Markets are the runtime's markets. A venue is reached from an instrument through Symbols.MarketFor (data
-	// venue, trading venue, paper rules) or from an account through Markets.AccountExchange.
-	Markets   *exg.Markets
-	Scheduler com.Scheduler
+	Scheduler   com.Scheduler
 	// Notifications delivers runtime notifications (nil drops them). The runtime assembly injects the
 	// rpc session; biz never imports rpc.
 	Notifications notify.Notifier
@@ -105,7 +101,7 @@ func (d *RuntimeDeps) StrictBacktest() bool {
 		return false
 	}
 	cfg := d.ConfigView()
-	return d.Core != nil && d.Core.BackTestMode && cfg != nil && cfg.BTStrict
+	return d.Core != nil && d.Core.IsBacktest() && cfg != nil && cfg.BTStrict
 }
 
 // OrderedBacktest reports whether this runtime is a backtest, in which every fill-relevant iteration uses a stable
@@ -114,7 +110,7 @@ func (d *RuntimeDeps) OrderedBacktest() bool {
 	if d == nil {
 		return false
 	}
-	return d.Core != nil && d.Core.BackTestMode
+	return d.Core != nil && d.Core.IsBacktest()
 }
 
 // StrictHistoricalReplay reports the legacy order-metric compatibility mode
@@ -150,45 +146,45 @@ func selectParallelError(errCh <-chan parallelError) *errs.Error {
 	return selected.err
 }
 
-// NewTraderWithRuntimeDeps binds a complete runtime to a Trader. Runtime
+// NewTrader binds a complete runtime to a Trader. Runtime
 // roots own construction; this function never supplies missing state.
-func NewTraderWithRuntimeDeps(deps RuntimeDeps) (Trader, *errs.Error) {
+func NewTrader(deps *RuntimeDeps) (Trader, *errs.Error) {
 	if err := validateTraderRuntimeDeps(deps); err != nil {
 		return Trader{}, err
 	}
 	if !deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "order state is not bound to this runtime")
 	}
-	if !deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.AccountsMu, deps.Orders) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "strategy state is not bound to this runtime")
 	}
 	if !deps.Strategies.OrderProcessorBindingsMatch(deps.Trading, deps.DefaultAccount) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "strategy order processor is not bound to this runtime")
 	}
-	return Trader{batchState: unsafe.Pointer(deps.Batch), runtime: &deps}, nil
+	return Trader{batchState: unsafe.Pointer(deps.Batch), runtime: deps}, nil
 }
 
 // BindRuntimeDeps is the one-time composition-root binding step for the
 // strategy and order states. Trader deliberately only verifies this binding;
 // moving the mutation here keeps a partially assembled dependency value from
 // being completed invisibly by a downstream consumer.
-func BindRuntimeDeps(deps RuntimeDeps) *errs.Error {
+func BindRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 	if err := validateRuntimeStateBindings(deps); err != nil {
 		return err
 	}
 	runtimeDepsBindMu.Lock()
 	defer runtimeDepsBindMu.Unlock()
-	if deps.Strategies.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) &&
+	if deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.AccountsMu, deps.Orders) &&
 		deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return bindRuntimeOrderProcessor(deps)
 	}
-	if !deps.Strategies.CanBindRuntime(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.CanBindRuntime(deps.Env, deps.AccountsMu, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state is already bound to another runtime")
 	}
 	if !deps.Orders.CanBindRuntime(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return errs.NewMsg(core.ErrBadConfig, "order state is already bound to another runtime")
 	}
-	if !deps.Strategies.BindRuntimeOnce(deps.Core, deps.Clock, deps.ConfigView(), deps.Symbols, deps.Markets, deps.Accounts, deps.AccountsMu, deps.Orders) {
+	if !deps.Strategies.BindRuntimeOnce(deps.Env, deps.Accounts, deps.AccountsMu, deps.Orders) {
 		return errs.NewMsg(core.ErrBadConfig, "strategy state changed while binding runtime")
 	}
 	if !deps.Orders.BindRuntimeOnce(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
@@ -218,7 +214,7 @@ func BindRuntimeDeps(deps RuntimeDeps) *errs.Error {
 	return nil
 }
 
-func validateTraderRuntimeDeps(deps RuntimeDeps) *errs.Error {
+func validateTraderRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 	if err := validateRuntimeStateBindings(deps); err != nil {
 		return err
 	}
@@ -253,13 +249,13 @@ func validateTraderRuntimeDeps(deps RuntimeDeps) *errs.Error {
 // requireRuntimeDeps is for explicit constructors that cannot return an
 // error. A missing dependency is a composition error, so continuing would
 // otherwise create a manager backed by an incomplete copy of RuntimeDeps.
-func requireRuntimeDeps(deps RuntimeDeps) {
+func requireRuntimeDeps(deps *RuntimeDeps) {
 	if err := validateTraderRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
 }
 
-func validateRuntimeStateBindings(deps RuntimeDeps) *errs.Error {
+func validateRuntimeStateBindings(deps *RuntimeDeps) *errs.Error {
 	missing := make([]string, 0, 6)
 	if deps.Core == nil {
 		missing = append(missing, "core")
@@ -393,14 +389,14 @@ func (t *Trader) SetTimeMS(timeMS int64) {
 
 func (t *Trader) liveMode() bool {
 	if state := t.coreState(); state != nil {
-		return state.LiveMode
+		return state.IsLive()
 	}
 	return false
 }
 
 func (t *Trader) parallelOnBar() bool {
 	if state := t.coreState(); state != nil {
-		return state.ParallelOnBar
+		return state.ParallelOnBar()
 	}
 	return false
 }
@@ -462,7 +458,7 @@ func (t *Trader) ResolveDataSeriesSymbol(evt *orm.DataSeries) (*orm.Instrument, 
 		// The market part: an instrument outside every market is only a back-test kline reference.
 		// (scope, symbol) is unique in the catalog, so such a reference cannot shadow a market's symbol.
 		if exs.Scope != "" && deps.outsideMarkets(exs) {
-			if !state.BackTestMode ||
+			if !state.IsBacktest() ||
 				orm.NormalizeSeriesSource(evt.Source) != orm.SeriesSourceKline || !evt.HasOHLCV() {
 				return nil, invalidRuntimeSeriesSymbol(evt)
 			}
@@ -1023,7 +1019,7 @@ func (t *Trader) feedClosedSeriesSerial(runs *accountRunSet, evt *orm.DataSeries
 
 func (t *Trader) backtestMode() bool {
 	if state := t.coreState(); state != nil {
-		return state.BackTestMode
+		return state.IsBacktest()
 	}
 	return false
 }
@@ -1179,7 +1175,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 			strat.CheckJobInOutNum(job, "OnInfoBar", num1, num2)
 		}
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
+			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
 		}
 	}
 	if env.VNum > 1000 && !isWarmup {
@@ -1298,7 +1294,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 			strat.CheckJobInOutNum(job, "OnInfoBar", num1, num2)
 		}
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
+			AddBatchJob(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
 		}
 	}
 	if env.VNum > 1000 && !isWarmup {
@@ -1343,7 +1339,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
 	if !barExpired {
 		if isBatch {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
+			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
 		}
 	} else {
 		entryNum := job.PendingEntryCount()

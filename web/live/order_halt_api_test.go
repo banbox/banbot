@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/core"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -23,7 +24,7 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			ctx := context.Background()
 			deps := testHandlerDeps(t)
 			deps.DefaultAccount = "acc"
-			deps.Core.RunEnv = "prod"
+			deps.Core.SetEnv(core.EnvProd)
 			dir := t.TempDir()
 			key := execution.AccountKey{VenueSessionIdentity: "dashboard", Account: "acc", SettlementDomain: "USDT"}
 			open := func() (*execution.SharedAccount, func()) {
@@ -72,7 +73,7 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 				deps.SharedExecution = borrow
 			}
 			app := fiber.New()
-			RegisterBotAPI(app.Group("/api/bot"), *deps)
+			RegisterBotAPI(app.Group("/api/bot"), deps)
 			read := func() (halt orderHaltStatus, canReset bool) {
 				t.Helper()
 				code, body := doReq(t, app, http.MethodGet, "/api/bot/order_halt", "")

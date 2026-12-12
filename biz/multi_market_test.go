@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			Accounts:      accounts(),
 			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
-		state := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, markets)
+		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 		state.BindRuntimeAccounts(accounts())
 		var instruments []*orm.Instrument
 		for _, pair := range pairs {
@@ -87,7 +88,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			}
 			instruments = append(instruments, ins)
 		}
-		if _, _, err := strat.LoadStratJobsWithState(state, coreState, symbols, instruments, scores, ormo.NewOrderState()); err != nil {
+		if _, _, err := state.LoadJobs(instruments, scores, ormo.NewOrderState()); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -137,15 +138,13 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 		t.Fatal("a data-only market must still serve data and simulated fills")
 	}
 
-	state := &core.State{EnvReal: true, LiveMode: true, RunEnv: core.RunEnvProd}
-	deps := RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(false, nil),
-		Market:   com.NewMarketState(),
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	state := core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
+
+		Market: com.NewMarketState(),
+
 		Accounts: map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Symbols:  symbols,
-		Markets:  markets,
 	}
 	// the account of the data-only market has no trading venue
 	if _, exgErr := markets.AccountExchange("acc-b"); !exg.IsNotSupported(exgErr) {
@@ -159,7 +158,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	if refreshErr := wallets.RefreshIfStale(1); !exg.IsNotSupported(refreshErr) {
 		t.Fatalf("stale-balance refresh on a data-only market = %v, want not supported", refreshErr)
 	}
-	if _, setErr := NewExgOrderSetWithRuntimeDeps(deps, "acc-b", "", ""); !exg.IsNotSupported(setErr) {
+	if _, setErr := NewExgOrderSet(deps, "acc-b", "", ""); !exg.IsNotSupported(setErr) {
 		t.Fatalf("venue order download on a data-only market = %v, want not supported", setErr)
 	}
 
@@ -209,7 +208,9 @@ func TestWalletContractModelFollowsAccountMarkets(t *testing.T) {
 	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"acc-spot"}}, spot, spot)
 	for account, want := range map[string]bool{"acc-perp": true, "acc-spot": false, "unbound": true} {
 		wallets := newBanWallets(account)
-		wallets.bindRuntimeDeps(RuntimeDeps{Markets: markets})
+		wallets.bindRuntimeDeps(&RuntimeDeps{
+			Env: &rtenv.Env{Markets: markets},
+		})
 		if got := wallets.contractMarket(); got != want {
 			t.Fatalf("contract model of %s = %v, want %v", account, got, want)
 		}
@@ -253,10 +254,10 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 		RunTimeframes: []string{"1h"}, Pairs: []string{"a@" + symbol, "b@" + symbol}, Accounts: accounts,
 		RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
-	state := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, markets)
+	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(accounts)
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
-	if _, _, err := strat.LoadStratJobsWithState(state, coreState, symbols, []*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {
+	if _, _, err := state.LoadJobs([]*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {
 		t.Fatal(err)
 	}
 	jobA, jobB := state.LookupJob("acc-a", strat.Key(insA, "1h"), stratKey), state.LookupJob("acc-b", strat.Key(insB, "1h"), stratKey)
@@ -284,7 +285,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	}
 
 	// bans: banning one market's instrument leaves the other tradable
-	mgr := &SimBroker{entryGate: entryGate{Account: "acc-a", runtimeCore: coreState}, backtest: coreState.BackTestMode}
+	mgr := &SimBroker{entryGate: entryGate{Account: "acc-a", runtimeCore: coreState}, backtest: coreState.IsBacktest()}
 	coreState.SetPairBanUntil(insA.ID, 20_000)
 	if !mgr.pairIsBanned(insA.ID, 10_000) || mgr.pairIsBanned(insB.ID, 10_000) {
 		t.Fatal("a pair ban must apply to its own instrument only")

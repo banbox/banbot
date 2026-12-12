@@ -54,7 +54,7 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 
 func runExportData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.ExportKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
+		return biz.ExportKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		}, nil)
@@ -63,7 +63,7 @@ func runExportData(args *config.CmdArgs) *errs.Error {
 
 func runPurgeData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.PurgeKlinesWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
+		return biz.PurgeKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
@@ -72,7 +72,7 @@ func runPurgeData(args *config.CmdArgs) *errs.Error {
 
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.ExportAdjFactorsWithRuntimeDeps(args, &biz.KlineMaintenanceDeps{
+		return biz.ExportAdjFactors(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
@@ -243,7 +243,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
-		err = data.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeriesWithRuntimeDeps(deps), nil)
+		err = data.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
 		if err != nil {
 			return err
 		}
@@ -281,7 +281,7 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return biz.AggBigKlinesWithRuntimeDeps(args, &biz.KlineAggRuntimeDeps{
+	return biz.AggBigKlines(args, &biz.KlineAggRuntimeDeps{
 		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market, StartMS: startMS, EndMS: endMS,
 	})
 }

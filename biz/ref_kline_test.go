@@ -1,8 +1,9 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -32,8 +33,8 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.CheckWallets = true
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetCheckWallets(true)
 
 	clock := btime.NewClockState(true, nil)
 	dayMS := int64(86400_000)
@@ -121,41 +122,35 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		RunPolicy:     []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
 	}
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         config.NewSnapshot(cfg),
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(ex, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 		t.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	InitFakeWalletsWithRuntimeDeps(deps)
+	InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false, coreState.Stop)
-	trader, tErr := NewTraderWithRuntimeDeps(deps)
+	trader, tErr := NewTrader(deps)
 	if tErr != nil {
 		t.Fatal(tErr)
 	}
 
 	// Only ETH is in pairs and tfScores!
-	warms, _, loadErr := strat.LoadStratJobsWithState(
-		deps.Strategies, coreState, symbols,
-		[]*orm.Instrument{ethExs},
-		map[int32]map[string]float64{ethExs.ID: {mainTF: 1.0}},
-		deps.Orders,
-	)
+	warms, _, loadErr := deps.Strategies.LoadJobs([]*orm.Instrument{ethExs}, map[int32]map[string]float64{ethExs.ID: {mainTF: 1.0}}, deps.Orders)
 	if loadErr != nil {
-		t.Fatalf("LoadStratJobsWithState failed: %v", loadErr)
+		t.Fatalf("LoadStratJobs failed: %v", loadErr)
 	}
 
 	// Verify BTC was automatically ensured in SymbolState and added to warms for 1d,

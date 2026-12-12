@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -397,9 +398,9 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		tb.Fatal(err)
 	}
 	defer coreState.Close()
-	coreState.SetRunMode(core.RunModeBackTest)
-	coreState.BackTestMode = true
-	coreState.EnvReal = false
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetMode(core.ModeBacktest)
+	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(bars[0].ms)
 
@@ -462,26 +463,25 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, tb.TempDir(), "")
 	exchange := newBLExchangeFor(blSymbols, blMarketType())
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         com.NewMarketState(),
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": account},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exchange, blMarketType()),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, blMarketType())},
+
+		Market:     com.NewMarketState(),
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": account},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 		tb.Fatal(bindErr)
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
-	wallets := InitFakeWalletsWithRuntimeDeps(deps)
+	wallets := InitFakeWallets(deps)
 	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	for _, configure := range setup {
 		configure(deps.Trading.OrderManager("default").(*SimBroker))
@@ -491,11 +491,11 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	for _, ins := range exsList {
 		tfScores[ins.ID] = map[string]float64{blTF: 1}
 	}
-	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, exsList, tfScores, deps.Orders); loadErr != nil {
+	if _, _, loadErr := deps.Strategies.LoadJobs(exsList, tfScores, deps.Orders); loadErr != nil {
 		tb.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(&deps)
-	trader, trErr := NewTraderWithRuntimeDeps(deps)
+	InitOdSubs(deps)
+	trader, trErr := NewTrader(deps)
 	if trErr != nil {
 		tb.Fatal(trErr)
 	}
@@ -541,7 +541,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 			tb.Fatalf("feed %s@%d: %v", blSymbols[bar.sym], bar.ms, feedErr)
 		}
 	}
-	if cleanErr := CleanUpOdMgrWithState(deps.Trading); cleanErr != nil {
+	if cleanErr := CleanUpOdMgr(deps.Trading); cleanErr != nil {
 		tb.Fatalf("cleanup: %v", cleanErr)
 	}
 	if !dump {
@@ -719,7 +719,7 @@ func blCompareGolden(t *testing.T, name, got string) {
 
 // blFeedFunding hands a settled funding_rate point to the account's order manager, as the trader does for a
 // subscribed funding series.
-func blFeedFunding(deps RuntimeDeps, symbol string, evt *orm.DataSeries) {
+func blFeedFunding(deps *RuntimeDeps, symbol string, evt *orm.DataSeries) {
 	if mgr, ok := deps.Trading.OrderManager("default").(*SimBroker); ok {
 		if ins, _ := deps.Symbols.Resolve(symbol); ins != nil {
 			mgr.RecordFundingSeries(ins.ID, evt)

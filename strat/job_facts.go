@@ -149,10 +149,10 @@ func (e Exposure) Net() float64 { return e.Long.Qty - e.Short.Qty }
 // Exposure returns the position of the job's account in the job's instrument. ok is false when the runtime
 // has no account ledger for it (real accounts: use job.Position and the order list).
 func (s *StratJob) Exposure() (Exposure, bool) {
-	if s == nil || s.Ins == nil || s.strategyState == nil {
+	if s == nil || s.Ins == nil || s.jobState() == nil {
 		return Exposure{}, false
 	}
-	b := s.strategyState.accountBridge()
+	b := s.jobState().accountBridge()
 	if b == nil {
 		return Exposure{}, false
 	}

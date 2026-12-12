@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -10,17 +11,19 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-func lossStopDeps(t *testing.T, backtest bool, cfg *config.Config) RuntimeDeps {
+func lossStopDeps(t *testing.T, backtest bool, cfg *config.Config) *RuntimeDeps {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.BackTestMode = backtest
+	state.SetMode(core.ModeBy(backtest, false))
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
-	return RuntimeDeps{Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""), DefaultAccount: "default"}
+	return &RuntimeDeps{
+		Env:            &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), "")},
+		DefaultAccount: "default"}
 }
 
 func TestTimeSeriesLossStopFromFatalStopConfig(t *testing.T) {

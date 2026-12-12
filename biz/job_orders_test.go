@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -23,7 +24,9 @@ func (s *jobOrderProcessorStub) ProcessOrders(job *strat.StratJob) ([]*ormo.InOu
 
 func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 	for i := 0; i < 2; i++ {
-		deps := completeTraderDepsForTest(RuntimeDeps{})
+		deps := completeTraderDepsForTest(&RuntimeDeps{
+			Env: &rtenv.Env{},
+		})
 		manager := &jobOrderProcessorStub{err: errs.NewMsg(core.ErrBadConfig, "sentinel")}
 		deps.Trading.SetOrderManager("same", manager)
 		job := &strat.StratJob{Account: "same", LongOrders: []*ormo.InOutOrder{{}}}
@@ -41,7 +44,9 @@ func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 }
 
 func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
-	deps := completeTraderDepsForTest(RuntimeDeps{})
+	deps := completeTraderDepsForTest(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	for _, state := range []*strat.State{deps.Strategies, strat.NewState()} {
 		job := &strat.StratJob{Account: "same"}
 		job.BindRuntimeState(state, deps.Core, deps.Clock)
@@ -67,7 +72,9 @@ func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
 }
 
 func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
-	deps := completeTraderDepsForTest(RuntimeDeps{})
+	deps := completeTraderDepsForTest(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	deps.Strategies, deps.Orders, deps.Trading = strat.NewState(), ormo.NewOrderState(), nil
 	if err := BindRuntimeDeps(deps); err != nil {
 		t.Fatal(err)
@@ -83,17 +90,19 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 	if _, _, err := ProcessJobOrders(job); err != nil || len(manager.jobs) != 1 {
 		t.Fatalf("completed runtime did not process the job: %v", err)
 	}
-	changed := deps
+	changedDeps := *deps
+	changed := &changedDeps
 	changed.Trading = NewTradingState()
-	if _, err := NewTraderWithRuntimeDeps(changed); err == nil {
+	if _, err := NewTrader(changed); err == nil {
 		t.Fatal("constructing a trader with another account registry succeeded")
 	}
 	if err := BindRuntimeDeps(changed); err == nil {
 		t.Fatal("replacing the bound account registry succeeded")
 	}
-	changed = deps
+	changedDeps = *deps
+	changed = &changedDeps
 	changed.DefaultAccount = "different"
-	if _, err := NewTraderWithRuntimeDeps(changed); err == nil {
+	if _, err := NewTrader(changed); err == nil {
 		t.Fatal("constructing a trader with another default account succeeded")
 	}
 	if err := BindRuntimeDeps(changed); err == nil {

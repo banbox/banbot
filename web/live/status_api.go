@@ -177,7 +177,7 @@ func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLe
 		bridge := h.deps.HubOrderBridge
 		ledger.Mode, ledger.Account, ledger.Hub = "hub", bridge.Account, bridge.Client
 	default:
-		reader := biz.BoundHubAccountReader(*h.deps)
+		reader := biz.BoundHubAccountReader(h.deps)
 		if reader == nil {
 			return ledger
 		}
@@ -299,11 +299,11 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 	if ledger.Mode == "" {
 		return result
 	}
-	if robot, ok := biz.BoundSettleHealth(*h.deps); ok {
+	if robot, ok := biz.BoundSettleHealth(h.deps); ok {
 		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot, Warnings: robot.Warnings}
 	}
 	result.OrderHalt = h.readOrderHalt(ctx, ledger)
-	result.RollFailures = biz.RollFailures(*h.deps, account)
+	result.RollFailures = biz.RollFailures(h.deps, account)
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {

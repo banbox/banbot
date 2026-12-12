@@ -42,8 +42,8 @@ const (
 // RegisterGatewayLink starts the outbound fleet-gateway link of one robot and stops it when ctx ends.
 // Writes forwarded by the gateway only file approval requests: the local approval rules and the
 // dashboard administrator still decide.
-func RegisterGatewayLink(ctx context.Context, deps biz.RuntimeDeps, cfg config.GatewayLinkConfig) error {
-	h := newAPIHandlers(&deps)
+func RegisterGatewayLink(ctx context.Context, deps *biz.RuntimeDeps, cfg config.GatewayLinkConfig) error {
+	h := newAPIHandlers(deps)
 	return h.startGatewayLink(ctx, cfg, nil)
 }
 

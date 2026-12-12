@@ -1,9 +1,10 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -169,7 +170,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
-	coreState.SetRunMode(core.RunModeBackTest)
+	coreState.SetMode(core.ModeBacktest)
 	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
 	btc := &orm.Instrument{ID: 201, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
 	if err := symbols.CacheChecked(btc); err != nil {
@@ -192,19 +193,18 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	})
 	market := com.NewMarketState()
 	accountsMu := sync.RWMutex{}
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strategies,
-		Orders:         orders,
-		Trading:        trading,
-		Config:         snap,
-		Accounts:       map[string]*config.AccountConfig{"default": {}},
-		AccountsMu:     &accountsMu,
-		Symbols:        symbols,
-		Markets:        marketsTyped(mockExg, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strategies,
+		Orders:     orders,
+		Trading:    trading,
+
+		Accounts:   map[string]*config.AccountConfig{"default": {}},
+		AccountsMu: &accountsMu,
+
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -215,10 +215,10 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	trading.SetOrderManager("default", mgr)
 
 	tfScores := map[int32]map[string]float64{btc.ID: {"1h": 1.0}}
-	if _, _, err := strat.LoadStratJobsWithState(strategies, coreState, symbols, []*orm.Instrument{btc}, tfScores, orders); err != nil {
+	if _, _, err := strategies.LoadJobs([]*orm.Instrument{btc}, tfScores, orders); err != nil {
 		t.Fatal(err)
 	}
-	trader, err := NewTraderWithRuntimeDeps(deps)
+	trader, err := NewTrader(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

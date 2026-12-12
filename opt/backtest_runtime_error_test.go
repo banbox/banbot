@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"testing"
 
@@ -51,7 +52,9 @@ func TestBackTestAfterCallbackIsRuntimeOwned(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	runtimeBacktest := &BackTest{BackTestLite: &BackTestLite{
-		Trader: newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state}),
+		Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
+			Env: &rtenv.Env{Core: state},
+		}),
 	}}
 	ownedCalls := 0
 	runtimeBacktest.SetAfterBacktest(func(*BackTest) { ownedCalls++ })
@@ -64,8 +67,12 @@ func TestBackTestAfterCallbackIsRuntimeOwned(t *testing.T) {
 }
 
 func TestNewBackTestLiteOwnsBatchState(t *testing.T) {
-	first := newBackTestLiteForTest(t, biz.RuntimeDeps{}, true, nil, nil, nil)
-	second := newBackTestLiteForTest(t, biz.RuntimeDeps{}, true, nil, nil, nil)
+	first := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, true, nil, nil, nil)
+	second := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, true, nil, nil, nil)
 	first.dp.Terminate()
 	second.dp.Terminate()
 	firstState := first.Trader.BatchState()
@@ -82,7 +89,9 @@ func TestNewBackTestLiteOwnsBatchState(t *testing.T) {
 
 func TestBackTestLiteCanUseCompositionRootBatchState(t *testing.T) {
 	state := strat.NewBatchState()
-	bt := newBackTestLiteForTest(t, biz.RuntimeDeps{Batch: state}, true, nil, nil, nil)
+	bt := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env:   &rtenv.Env{},
+		Batch: state}, true, nil, nil, nil)
 	if bt.dp != nil {
 		bt.dp.Terminate()
 	}
@@ -100,8 +109,10 @@ func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
-	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{Core: state}, true, nil, nil, nil)
+	state.SetMode(core.ModeBacktest)
+	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, true, nil, nil, nil)
 	t.Cleanup(lite.dp.Terminate)
 	bt := &BackTest{BackTestLite: lite, hasMarketReferences: true, historicalCloseMS: []int64{cutoff}}
 	deps := bt.RuntimeDependencies()
@@ -176,22 +187,26 @@ func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T)
 
 func newHistProviderForTest(t *testing.T) *data.HistProvider {
 	t.Helper()
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{})
-	provider, err := data.NewHistProviderWithRuntimeDeps(deps.DataDeps(), nil, nil, nil, false, nil)
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
+	provider, err := data.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("build historical provider: %v", err)
 	}
 	return provider
 }
 
-func newBackTestLiteForTest(t *testing.T, deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
+func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
 	deps = completeBacktestDepsForTest(deps)
 	trader := newBacktestTraderForTest(t, deps)
 	return newBackTestLite(trader, deps.Symbols, isOpt, onBar, getEnd, pbar, deps.DataDeps())
 }
 
 func TestBackTestLiteConstructorRejectsMissingDependencies(t *testing.T) {
-	lite, err := NewBackTestLiteWithRuntimeDeps(biz.RuntimeDeps{}, true, nil, nil, nil)
+	lite, err := NewBackTestLite(&biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, true, nil, nil, nil)
 	if lite != nil || err == nil {
 		t.Fatalf("incomplete constructor returned %v, %v", lite, err)
 	}
@@ -213,7 +228,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	state.SetRunMode(core.RunModeBackTest)
+	state.SetMode(core.ModeBacktest)
 	// one linear market: the spot instrument of the same venue is outside it, a reference instrument
 	symbols := orm.NewCatalogForVenue("test")
 	spot := &orm.Instrument{ID: 71, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
@@ -223,9 +238,9 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	const initialTime = 60_000
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
-			Trader: newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols,
-				Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)),
-				Config:  config.NewSnapshot(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})}),
+			Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
+				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSnapshot(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
+			}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},
 		nextRefresh: 120_000,

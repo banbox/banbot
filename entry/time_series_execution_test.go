@@ -1,15 +1,15 @@
 package entry
 
 import (
-	"slices"
-	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -305,7 +305,7 @@ func TestTimeSeriesExecutionAccountInjectsQuoteAndCreatesLedgerParents(t *testin
 	var stages []Stage
 	verified := 0
 	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
-	session.hooks.Verify = func(biz.RuntimeDeps) error { verified++; return nil }
+	session.hooks.Verify = func(*biz.RuntimeDeps) error { verified++; return nil }
 	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.LiveShell) error { return want })
 	if !errors.Is(err, want) {
 		t.Fatalf("account did not finish bootstrap/recovery and reach startup: %v", err)
@@ -450,7 +450,7 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	}
 	var stages []Stage
 	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
-	session.hooks.Verify = func(biz.RuntimeDeps) error {
+	session.hooks.Verify = func(*biz.RuntimeDeps) error {
 		t.Error("a Hub robot holds no credentials and must not run the account check")
 		return nil
 	}

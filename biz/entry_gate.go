@@ -23,15 +23,15 @@ type entryGate struct {
 	simulOpenSt map[string]int
 	clock       *btime.ClockState
 	runtimeCore *core.State
-	walletDeps  RuntimeDeps
+	walletDeps  *RuntimeDeps
 	runtimeCfg  runtimeOrderConfig
 	live        bool
 }
 
 // newEntryGate builds the gate of one account from the runtime it serves.
-func newEntryGate(deps RuntimeDeps, account string) entryGate {
+func newEntryGate(deps *RuntimeDeps, account string) entryGate {
 	return entryGate{Account: account, clock: deps.Clock, runtimeCore: deps.Core, walletDeps: deps,
-		runtimeCfg: makeRuntimeOrderConfig(deps, account), live: deps.Core != nil && deps.Core.LiveMode}
+		runtimeCfg: makeRuntimeOrderConfig(deps, account), live: deps.Core != nil && deps.Core.IsLive()}
 }
 
 func (o *entryGate) Logger() *zap.Logger {
@@ -73,11 +73,12 @@ func (o *entryGate) priceNow() int64 {
 	return 0
 }
 
-func (o *entryGate) runMode() string {
+// runMode is the run mode of the bound core state; ok is false without one.
+func (o *entryGate) runMode() (mode core.Mode, ok bool) {
 	if o == nil || o.runtimeCore == nil {
-		return ""
+		return core.ModeOther, false
 	}
-	return o.runtimeCore.RunMode
+	return o.runtimeCore.Mode(), true
 }
 
 func (o *entryGate) pairIsBanned(pair int32, nowMS int64) bool {
@@ -143,7 +144,7 @@ func (o *entryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 		rejectEntries(reject, enters, "pair_banned")
 		return nil, map[string]int{"BanPair": rawNum}
 	}
-	if o.runMode() == core.RunModeOther {
+	if mode, ok := o.runMode(); ok && mode == core.ModeOther {
 		rejectEntries(reject, enters, "no_order_mode")
 		// Does not involve order mode, prohibit opening orders
 		// 不涉及订单模式，禁止开单

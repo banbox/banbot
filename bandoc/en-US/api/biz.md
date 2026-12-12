@@ -4,7 +4,7 @@ The biz package provides business logic layer functionality implementation.
 
 ## Task Dependencies
 
-Current traders receive one Runtime's core state, clock, market, strategies, orders, wallets, configuration, storage, and exchange dependencies through `biz.RuntimeDeps`; `NewTraderWithRuntimeDeps` never falls back to dynamically finding missing state. Mutable business state such as order processing and wallets therefore belongs to the task that created it.
+Current traders receive one Runtime's core state, clock, market, strategies, orders, wallets, configuration, storage, and exchange dependencies through `biz.RuntimeDeps`; `NewTrader` never falls back to dynamically finding missing state. Mutable business state such as order processing and wallets therefore belongs to the task that created it.
 
 Order managers, wallets and traders are constructed only from `RuntimeDeps`; there is no mode unbound from a task. How dependencies are reached: markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`, the latter returning an error when the market has no broker; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.Markets` (`[]core.MarketRef`), symbols are `deps.Symbols` (`*orm.Catalog`, instruments identified by sid), prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`.
 
@@ -68,7 +68,7 @@ Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLega
 
 ### Trader
 
-`NewTraderWithRuntimeDeps(deps RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
+`NewTrader(deps *RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
 
 At a continuous-futures roll the position handling (`biz.rollPositions`, called by the observers of `LocalOrderMgr`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
 
@@ -77,8 +77,8 @@ At a continuous-futures roll the position handling (`biz.rollPositions`, called 
 
 Every entry below takes the owning task's `RuntimeDeps` or `*TradingState` explicitly; a missing dependency yields an error or an empty value, and no process-level state is consulted. Command-line assembly (configuration, storage, exchange, Runtime) is done by `entry`.
 
-### InitOdSubsWithRuntimeDeps
-`InitOdSubsWithRuntimeDeps(deps *RuntimeDeps)` initializes order subscriptions.
+### InitOdSubs
+`InitOdSubs(deps *RuntimeDeps)` initializes order subscriptions.
 
 Implementation Details:
 - Collect strategies that need to monitor order changes
@@ -86,8 +86,8 @@ Implementation Details:
 - Notify relevant strategies when order status changes
 - Used for real-time order status monitoring
 
-### AddBatchJobWithRuntimeDeps
-`AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
+### AddBatchJob
+`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
 
 Parameters:
 - `deps`: *RuntimeDeps - Dependencies of the owning task
@@ -97,9 +97,9 @@ Parameters:
 - `job`: *strat.StratJob - Strategy job
 - `infoEnv`: *ta.BarEnv - Auxiliary environment; nil for main data
 
-### TryFireBatchesWithRuntimeDeps
+### TryFireBatches
 
-`TryFireBatchesWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
 Try to trigger batch jobs.
 
 Parameters:
@@ -112,25 +112,25 @@ Returns:
 ### InitDataDirAt
 `InitDataDirAt(dataDir string) *errs.Error` creates the data directory layout at the given directory; an empty `dataDir` string returns an error.
 
-### GetOdMgrWithState
-`GetOdMgrWithState(state *TradingState, account string) IOrderMgr` returns the order manager of an account in the owning task; nil when `state` is nil or the account has no manager.
+### GetOdMgr
+`GetOdMgr(state *TradingState, account string) IOrderMgr` returns the order manager of an account in the owning task; nil when `state` is nil or the account has no manager.
 
-### GetAllOdMgrWithState
-`GetAllOdMgrWithState(state *TradingState) map[string]IOrderMgr` returns a snapshot of the account-to-manager mapping.
+### GetAllOdMgr
+`GetAllOdMgr(state *TradingState) map[string]IOrderMgr` returns a snapshot of the account-to-manager mapping.
 
-### CleanUpOdMgrWithState
-Close the order managers owned by one task state: `CleanUpOdMgrWithState(state *TradingState) *errs.Error`.
+### CleanUpOdMgr
+Close the order managers owned by one task state: `CleanUpOdMgr(state *TradingState) *errs.Error`.
 
-### InitLocalOrderMgrWithRuntimeDeps
-`InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
+### InitSimOrderMgr
+`InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
 
 Parameters:
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - Order callback function
 - `showLog`: bool - Whether to display logs
 - `stops`: ...func() - Optional stop callbacks
 
-### InitFakeWalletsWithRuntimeDeps
-`InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
+### InitFakeWallets
+`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
 
 ### TradingState.Wallet
 `(s *TradingState) Wallet(account string) *BanWallets` returns the wallet of an account in the owning task, creating an empty one when absent; `LookupWallet(account)` only reads a registered wallet and returns nil when there is none.
@@ -160,7 +160,7 @@ OnEnvEnd(evt *orm.DataSeries) *errs.Error
 CleanUp() *errs.Error
 ```
 
-Embedded applications use `GetOdMgrWithState(rt.Trading, account)`, `GetAllOdMgrWithState(rt.Trading)` and `rt.Trading.Wallet(account)` for task state. The `pairs` argument of `ExitOpenOrders` is a comma-separated list of instrument symbols; order and position state is owned by sid, and `EnterOrder` takes an `*orm.Instrument`. Check nil: disabled accounts may have no manager.
+Embedded applications use `GetOdMgr(rt.Trading, account)`, `GetAllOdMgr(rt.Trading)` and `rt.Trading.Wallet(account)` for task state. The `pairs` argument of `ExitOpenOrders` is a comma-separated list of instrument symbols; order and position state is owned by sid, and `EnterOrder` takes an `*orm.Instrument`. Check nil: disabled accounts may have no manager.
 
 Runtime.Accounts/AccountsMu provides mutable execution configuration shared by manager, wallet and job; the Config snapshot is read-only.
 

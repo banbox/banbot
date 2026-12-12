@@ -108,7 +108,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
-	f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
+	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	orders, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
 	recovered := orders[1]
@@ -138,7 +138,7 @@ func restartSharedReviewFixture(t *testing.T, f *sharedTriggerFixture) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
+	f.manager = biz.GetOdMgr(rt.Trading, "default")
 }
 
 func TestSharedRejectedEntryDoesNotRevive(t *testing.T) {

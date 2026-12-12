@@ -25,14 +25,14 @@ func (d *heapDriver) Drive() *errs.Error {
 }
 
 /*
-RunHistFeedersWithRuntimeDeps replays historical feeders using one explicit
+RunHistFeeders replays historical feeders using one explicit
 runtime's clock and cancellation state.
 
 versions: When an integer greater than the previous value is received, makeFeeders will be called to re-acquire and continue running; when a negative number is received, exit immediately
 
 pBar: optional, used to display a progress bar
 */
-func RunHistFeedersWithRuntimeDeps(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
+func RunHistFeeders(deps *RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *utils.PrgBar) *errs.Error {
 	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
 }
 

@@ -99,7 +99,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 	}
 	rt.Strategies.SetInfoJobMap("default", series.DataSubKey("macro", symbol.ID, "1m"), job)
 	var liteErr *errs.Error
-	runner.lite, liteErr = NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
+	runner.lite, liteErr = NewBackTestLite(deps, true, nil, nil, nil)
 	if liteErr != nil {
 		t.Fatal(liteErr)
 	}
@@ -264,7 +264,7 @@ func TestBacktestRuntimeCancellationIsolatedFromSibling(t *testing.T) {
 	if gotB.wallet != 1_000+float64(len(barsB)) || gotB.prices[len(gotB.prices)-1] != barsB[len(barsB)-1].price {
 		t.Fatalf("sibling runtime state changed unexpectedly: %+v", gotB)
 	}
-	if b.runtime.Core.BotRunning == false {
+	if b.runtime.Core.IsBotRunning() == false {
 		t.Fatal("sibling runtime was stopped with cancelled runner")
 	}
 	if a.lite.FeedDataSeries(&orm.DataSeries{

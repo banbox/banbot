@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 			{TimeMS: 101, EndMS: 200, Values: map[string]any{"value": 2.0}},
 			{TimeMS: 250, EndMS: 350, Values: map[string]any{"value": 3.0}},
 		}}
-		f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
+		f, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: sid}, TimeFrame: "1m"}, func(row *orm.DataSeries) { trace = append(trace, row.EndMS) }, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +72,9 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 		f.SetSeek(100)
 		feeders = append(feeders, f)
 	}
-	err := RunHistFeedersWithDrainObserver(&RuntimeDeps{}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil, func(ms int64) *errs.Error {
+	err := RunHistFeedersWithDrainObserver(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil, func(ms int64) *errs.Error {
 		drains = append(drains, ms)
 		if ms == 200 && len(trace) != 4 {
 			t.Fatalf("drained before all ties: %v", trace)
@@ -88,20 +91,24 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 
 func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *testing.T) {
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}})
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
+	f, err := NewHistSeriesFeeder(histSeriesTestDeps(), &stubSeriesRepo{queryErr: testErr("read failure")}, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.SetSeek(10)
 	drains := 0
-	err2 := RunHistFeedersWithDrainObserver(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil })
+	err2 := RunHistFeedersWithDrainObserver(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil })
 	if err2 == nil || drains != 0 {
 		t.Fatalf("failed read emitted drain: count=%d err=%v", drains, err2)
 	}
 	var runs []histFeederBatch
 	stub := &stubHistFeeder{symbol: "one", times: []int64{100, 200}, runs: &runs}
 	wantErr := testErr("observer failure")
-	err2 = RunHistFeedersWithDrainObserver(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{stub} }, nil, nil, func(int64) *errs.Error { return wantErr })
+	err2 = RunHistFeedersWithDrainObserver(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{stub} }, nil, nil, func(int64) *errs.Error { return wantErr })
 	if err2 != wantErr || len(runs) != 1 {
 		t.Fatalf("observer error did not stop: err=%v runs=%v", err2, runs)
 	}
@@ -114,7 +121,7 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 		{TimeMS: 100, EndMS: 200, Values: values}, {TimeMS: 200, EndMS: 300, Values: values}, {TimeMS: 300, EndMS: 400, Values: values},
 	}}}
 	count := 0
-	f, err := NewHistSeriesFeederWithRuntimeDeps(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
+	f, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, info, &series.DataSub{Ins: &orm.Instrument{ID: 1}}, func(row *orm.DataSeries) {
 		count++
 		if !reflect.DeepEqual(row.Values, values) {
 			t.Fatalf("value types/null changed: %v", row.Values)
@@ -126,7 +133,9 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 	f.BatchRows = 2
 	f.SetEndMS(400)
 	f.SetSeek(100)
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil); err != nil {
+	if err := RunHistFeeders(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if count != 3 || len(f.rows) != 0 || !reflect.DeepEqual(repo.limits, []int{2, 2, 2}) {
@@ -190,7 +199,9 @@ func TestHistSeriesCancellationBeforeRead(t *testing.T) {
 	}
 	state.Stop()
 	repo := &pageTrackingRepo{}
-	f, createErr := NewHistSeriesFeederWithRuntimeDeps(&RuntimeDeps{Core: state}, repo, orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}}), &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
+	f, createErr := NewHistSeriesFeeder(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, repo, orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}}), &series.DataSub{Ins: &orm.Instrument{ID: 1}}, nil, 0)
 	if createErr != nil {
 		t.Fatal(createErr)
 	}
@@ -209,7 +220,9 @@ func TestHistoryDrainCancellationDuringCallback(t *testing.T) {
 	var runs []histFeederBatch
 	f := &stubHistFeeder{symbol: "one", times: []int64{100}, runs: &runs, onRun: state.Stop}
 	drains := 0
-	if err := RunHistFeedersWithDrainObserver(&RuntimeDeps{Core: state}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil }); err != nil {
+	if err := RunHistFeedersWithDrainObserver(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(runs) != 1 || drains != 0 {

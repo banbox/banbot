@@ -484,8 +484,8 @@ func TestHubLegacyMigrationCrashConvergesAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	if _, ok := biz.GetOdMgrWithState(rt.Trading, "default").(*biz.SharedOrderMgr); !ok {
-		t.Fatalf("rollback manager is %T", biz.GetOdMgrWithState(rt.Trading, "default"))
+	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr); !ok {
+		t.Fatalf("rollback manager is %T", biz.GetOdMgr(rt.Trading, "default"))
 	}
 	if after := legacyCheckpointBytes(t, rt.SharedExecution()); !bytes.Equal(after, s.before) {
 		t.Fatal("legacy checkpoint changed across migration and rollback")

@@ -104,7 +104,7 @@ func (h *apiHandlers) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.Liv
 // approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
 // approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.
 func (h *apiHandlers) approvalDryRun() bool {
-	return h.deps.Core != nil && h.deps.Core.RunEnv == core.RunEnvDryRun && !h.deps.Core.EnvReal
+	return h.deps.Core != nil && h.deps.Core.EnvKind() == core.EnvDryRun && !h.deps.Core.IsReal()
 }
 
 // approvalEnvOK is the gate for the approval service: dry_run always, a real account only once initApprovals

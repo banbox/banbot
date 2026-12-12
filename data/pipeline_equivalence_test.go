@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"reflect"
@@ -141,9 +142,11 @@ func eqFixture(sc eqScenario, backtest bool) (*RuntimeDeps, *orm.Catalog, *orm.I
 		symbols.Calendars().Bind(ins)
 	}
 	symbols.Cache(ins)
-	state := &core.State{BackTestMode: backtest, LiveMode: !backtest}
+	state := core.NewStateWith(core.WithMode(core.ModeBy(backtest, !backtest)))
 	clock := btime.NewClockState(true, nil)
-	return &RuntimeDeps{Core: state, Clock: clock, Symbols: symbols}, symbols, ins
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols},
+	}, symbols, ins
 }
 
 func eqFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string, cb func(*orm.DataSeries), reader func(string, int64, int64) ([]*orm.DataSeries, *errs.Error)) *SeriesFeeder {

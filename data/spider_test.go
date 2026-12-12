@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"sync"
 	"testing"
@@ -51,18 +52,15 @@ func TestWatchOhlcv(t *testing.T) {
 	if err_ != nil {
 		panic(err_)
 	}
-	state.LiveMode = true
+	state.SetMode(core.ModeLive)
 	symbols := orm.NewCatalogWithStorage(storage, nil, only.DataVenueID())
 	symbols.BindMarkets(markets)
 	deps := &RuntimeDeps{
-		Core:    state,
-		Clock:   btime.NewClockState(false, nil),
-		Config:  snapshot,
-		Market:  com.NewMarketState(),
-		Symbols: symbols,
-		Markets: markets,
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: snapshot, Symbols: symbols, Markets: markets},
+
+		Market: com.NewMarketState(),
 	}
-	client, err := NewSeriesWatcherWithRuntimeDeps(deps, spiderAddr)
+	client, err := NewSeriesWatcher(deps, spiderAddr)
 	if err != nil {
 		panic(err)
 	}
@@ -165,7 +163,9 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 		t.Fatalf("set runtime symbols: %v", err)
 	}
 	w := &SeriesWatcher{
-		deps:    &RuntimeDeps{Symbols: symbols, ExchangeName: "custom", MarketType: "macro"},
+		deps: &RuntimeDeps{
+			Env:          &rtenv.Env{Symbols: symbols},
+			ExchangeName: "custom", MarketType: "macro"},
 		symbols: symbols,
 		jobs: map[string]map[int32]*WatchJob{
 			"ohlcv": {exs.ID: {TimeFrame: "1d", Ins: exs}},
@@ -251,19 +251,25 @@ func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
 	exs := &orm.Instrument{Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US"}
 	const startMS, endMS = int64(1_700_000_000_000), int64(1_700_000_060_000)
 
-	if _, _, err := autoFetchOhlcvWithRuntimeDeps(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+	if _, _, err := autoFetchOhlcv(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("nil runtime deps must be rejected, got %v", err)
 	}
-	if _, _, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+	if _, _, err := autoFetchOhlcv(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("deps without an exchange must be rejected, got %v", err)
 	}
 	// An adapter that cannot fetch OHLCV skips recovery without touching storage.
-	_, rows, err := autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
+	_, rows, err := autoFetchOhlcv(&RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("autoFetchOhlcv ignored the explicit exchange capability: rows=%v err=%v", rows, err)
 	}
 	// An adapter that can fetch proceeds to the explicit storage, which is absent here.
-	if _, _, err = autoFetchOhlcvWithRuntimeDeps(&RuntimeDeps{Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
+	if _, _, err = autoFetchOhlcv(&RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
 		t.Fatalf("fetch-capable explicit exchange must reach explicit storage, got %v", err)
 	}
 }
@@ -281,7 +287,8 @@ func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
 	}
 	exs := symbols.Get("china", pair)
 	deps := &RuntimeDeps{
-		Symbols:      symbols,
+		Env: &rtenv.Env{Symbols: symbols},
+
 		Exchange:     noFetchExchange{},
 		ExchangeName: "china",
 		MarketType:   "spot",
@@ -412,11 +419,7 @@ func (s *fakeSpiderStorage) Prepare(context.Context, *RuntimeDeps) *errs.Error {
 
 func testSpiderDeps() *RuntimeDeps {
 	return &RuntimeDeps{
-		Core:    &core.State{},
-		Clock:   btime.NewClockState(true, nil),
-		Config:  config.NewSnapshot(&config.Config{}),
-		Symbols: orm.NewCatalog(),
-		Storage: orm.NewStorage(nil, true, "spider:test"),
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{}), Symbols: orm.NewCatalog(), Storage: orm.NewStorage(nil, true, "spider:test")},
 	}
 }
 

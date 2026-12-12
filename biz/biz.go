@@ -34,21 +34,21 @@ var zhCNData embed.FS
 //go:embed en-US/*
 var enUSData embed.FS
 
-// RefreshJobsWithRuntimeDeps loads strategy jobs for one runtime. Every
+// RefreshJobs loads strategy jobs for one runtime. Every
 // mutable registry used by job loading and pair-rotation exits comes from deps.
-func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
+func RefreshJobs(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
 	pairTfScores map[int32]map[string]float64, showLog bool, pBar *utils.StagedPrg) (strat.Warms, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to refresh jobs")
 	}
-	warms, accOds, err := strat.LoadStratJobsWithState(deps.Strategies, deps.Core, symbols, pairs, pairTfScores, deps.Orders)
+	warms, accOds, err := deps.Strategies.LoadJobs(pairs, pairTfScores, deps.Orders)
 	if err != nil {
 		return nil, err
 	}
 	if len(accOds) > 0 {
 		for acc := range executionMapKeys(accOds, deps) {
 			odList := accOds[acc]
-			odMgr := GetOdMgrWithState(deps.Trading, acc)
+			odMgr := GetOdMgr(deps.Trading, acc)
 			if odMgr == nil {
 				return nil, errs.NewMsg(core.ErrRunTime, "order manager is required for pair rotation: %s", acc)
 			}
@@ -60,7 +60,7 @@ func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.Catalog, pairs [
 		}
 	}
 	if showLog {
-		strat.PrintStratGroupsWithState(deps.Strategies, deps.Core)
+		deps.Strategies.PrintStratGroups()
 	}
 	if pBar != nil {
 		pBar.SetProgress("loadJobs", 1)
@@ -68,20 +68,16 @@ func RefreshJobsWithRuntimeDeps(deps *RuntimeDeps, symbols *orm.Catalog, pairs [
 	return warms, nil
 }
 
-// RefreshPairsWithRuntimeDeps selects pairs for one runtime. Pair admission
+// RefreshPairs selects pairs for one runtime. Pair admission
 // and ban timestamps live on the runtime core.
-func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
+func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	pBar *utils.StagedPrg) ([]*orm.Instrument, map[int32]map[string]float64, *errs.Error) {
 	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
-	dataDir := ""
-	if deps.Config != nil {
-		dataDir = deps.Config.DataDir
-	}
-	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: deps.Core, Clock: deps.Clock, Config: deps.ConfigView(), DataDir: dataDir, Storage: deps.Storage,
-		Symbols: deps.Symbols, Markets: deps.Markets, ShowLog: showLog,
+	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+		Env:     deps.Env,
+		ShowLog: showLog,
 	}, timeMS)
 	if err != nil {
 		return nil, nil, err
@@ -112,7 +108,7 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 		}
 	}
 	allPairs = uniq
-	pairTfScores, err := strat.CalcPairTfScoresWithState(deps.Strategies, deps.Symbols, nil, allPairs)
+	pairTfScores, err := deps.Strategies.CalcPairTfScores(allPairs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -122,10 +118,10 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 	return pairs, pairTfScores, nil
 }
 
-// InitOdSubsWithRuntimeDeps registers order callbacks against one explicit
+// InitOdSubs registers order callbacks against one explicit
 // runtime. The callback closure captures typed state once, so order events do
 // not discover a runtime through package globals.
-func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
+func InitOdSubs(deps *RuntimeDeps) {
 	if deps == nil {
 		return
 	}
@@ -160,7 +156,7 @@ func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 			if job == nil {
 				return
 			}
-			if deps.Core != nil && deps.Core.LiveMode && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
+			if deps.Core != nil && deps.Core.IsLive() && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
 				// latest price from the data venue of the job's market
 				if exchange := deps.MarketFor(job.Ins).DataExchange(); exchange == nil {
 					log.Warn("refresh latest price fail: no market serves the pair", zap.String("pair", job.Ins.Symbol))
@@ -173,7 +169,7 @@ func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 				openOds, lock := deps.Orders.GetOpenODs(account)
 				lock.Lock()
 				var curOpens []*ormo.InOutOrder
-				if local, ok := GetOdMgrWithState(deps.Trading, account).(*SimBroker); ok && local != nil {
+				if local, ok := GetOdMgr(deps.Trading, account).(*SimBroker); ok && local != nil {
 					curOpens = local.cachedOpenOrders(openOds) // reuses the previous sort while the order set is unchanged
 				} else {
 					curOpens = executionOpenOrders(openOds, deps)
@@ -194,7 +190,7 @@ func InitOdSubsWithRuntimeDeps(deps *RuntimeDeps) {
 			}
 			requests := job.ExecutionSnapshot()
 			if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
-				mgr := GetOdMgrWithState(deps.Trading, account)
+				mgr := GetOdMgr(deps.Trading, account)
 				if mgr != nil {
 					if _, _, err := mgr.ProcessOrders(job); err != nil {
 						log.Error("process orders fail", zap.Error(err))
@@ -266,13 +262,13 @@ Even if the job has no entry tasks, this method should be called to postpone the
 */
 
 /*
-AddBatchJobWithRuntimeDeps
+AddBatchJob
 Add batch entry tasks, scheduled by the runtime clock.
 Even if the job has no entry tasks, this method should be called to postpone the entry time TFEnterMS
 添加批量入场任务（使用运行时时钟）。
 即使job没有入场任务，也应该调用此方法，用于推迟入场时间TFEnterMS
 */
-func AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
+func AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
 	if deps == nil || deps.Clock == nil {
 		log.Error("batch job requires runtime dependencies with a clock")
 		return
@@ -292,10 +288,10 @@ func AddBatchJobWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, acco
 		int64(utils2.TFToSecs(tf)*1000), nowMS+core.DelayBatchMS)
 }
 
-// TryFireBatchesWithRuntimeDeps is the explicit-runtime batch execution path.
+// TryFireBatches is the explicit-runtime batch execution path.
 // It resolves both open orders and order managers from the supplied runtime;
 // no package-level order registry is consulted on this hot path.
-func TryFireBatchesWithRuntimeDeps(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int {
+func TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int {
 	if deps == nil || deps.Orders == nil || deps.Trading == nil {
 		log.Error("runtime batch execution requires typed order and trading state")
 		return 0

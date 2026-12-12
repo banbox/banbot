@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,8 +30,8 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 				BTRecordSignals: scenario.record,
 				Accounts:        map[string]*config.AccountConfig{"default": {}},
 			})
-			deps := completeBacktestDepsForTest(biz.RuntimeDeps{
-				Core: &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}, Config: cfg,
+			deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest)), Config: cfg},
 			})
 			trader := newBacktestTraderForTest(t, deps)
 			biz.InitSimOrderMgr(deps, nil, false)

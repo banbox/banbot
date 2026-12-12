@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	symbols.BindMarkets(markets)
-	state := NewStateWithRuntime(&core.State{}, nil, &config.Config{}, symbols, markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: &core.State{}, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: symbols, Markets: markets})
 	pol := &config.RunPolicyConfig{
 		Name:    "state-policy-filter-concurrency",
 		Filters: []*config.CommonPairFilter{{Name: "ShuffleFilter"}},
@@ -101,7 +102,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := getPolicyPairsWithStrategyState(state, nil, nil, nil, pol, []*orm.Instrument{symbols.BySID(1), symbols.BySID(2)}); err != nil {
+			if _, err := getPolicyPairs(state, nil, nil, pol, []*orm.Instrument{symbols.BySID(1), symbols.BySID(2)}); err != nil {
 				t.Errorf("get policy pairs: %v", err)
 			}
 		}()
@@ -114,7 +115,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 		t.Fatalf("state cached %d policy filters, want 1", cached)
 	}
 	// The filter cache lives in the strategy state: a missing state is rejected.
-	if _, err := getPolicyPairsWithStrategyState(nil, nil, nil, nil, pol, []*orm.Instrument{symbols.BySID(1)}); err == nil || err.Code != core.ErrRunTime {
+	if _, err := getPolicyPairs(nil, nil, nil, pol, []*orm.Instrument{symbols.BySID(1)}); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("policy pairs without an explicit strategy state: error = %v, want ErrRunTime", err)
 	}
 }
