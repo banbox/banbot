@@ -8,7 +8,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -719,7 +718,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	var pairs []*orm.Instrument
 	var err *errs.Error
 	pairs, err = goods.RefreshPairList(&goods.RuntimeDeps{
-		Env: &rtenv.Env{Core: deps.Runtime.Core, Clock: deps.Runtime.Clock, Storage: deps.Runtime.Storage, Symbols: deps.Runtime.Symbols, Markets: deps.Runtime.Markets, Config: config.WrapSnapshot(deps.Runtime.ConfigView(), deps.Runtime.Config.DataDir)},
+		Env: deps.Runtime.Env,
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {
 		return err

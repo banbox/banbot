@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
 // scoringStateForTest binds a backtest strategy state whose clock is valid, so
@@ -47,22 +46,3 @@ func TestCalcPairTfScoresWithStateRequiresExplicitExchange(t *testing.T) {
 		t.Fatalf("scoring without a strategy state: error = %v, want ErrRunTime", nilErr)
 	}
 }
-
-// noMarketExchange is a stub exchange that knows no market: symbol resolution fails with an error instead of
-// dereferencing the nil embedded interface, and the calls prove which exchange was consulted.
-type noMarketExchange struct {
-	banexg.BanExchange
-	getMarketCalls int
-	infoCalls      int
-}
-
-func (e *noMarketExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
-	e.getMarketCalls++
-	return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %s", symbol)
-}
-
-func (e *noMarketExchange) Info() *banexg.ExgInfo {
-	e.infoCalls++
-	return &banexg.ExgInfo{ID: "binance", MarketType: "linear"}
-}
-

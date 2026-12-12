@@ -3,10 +3,8 @@ package biz
 import (
 	"embed"
 	_ "embed"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path"
 	"path/filepath"
@@ -77,13 +75,8 @@ func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
-	dataDir := ""
-	if deps.Config != nil {
-		dataDir = deps.Config.DataDir
-	}
 	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
-		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Storage: deps.Storage, Symbols: deps.Symbols, Markets: deps.Markets, Config: config.WrapSnapshot(deps.ConfigView(), dataDir)},
-
+		Env:     deps.Env,
 		ShowLog: showLog,
 	}, timeMS)
 	if err != nil {

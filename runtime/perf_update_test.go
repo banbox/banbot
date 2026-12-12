@@ -73,6 +73,8 @@ func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, sid 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a strategy state over the runtime's handles except the core state: the scores land in the fresh one
+	legacy := strat.NewStateWithEnv(rt.Strategies.RuntimeEnv().With(func(e *rtenv.Env) { e.Core = cs }))
 	for i := range views {
 		state := ormo.NewOrderState()
 		state.SetTask("default", &ormo.BotTask{ID: 1})
@@ -90,7 +92,7 @@ func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, sid 
 			od.ID, od.TaskID = int64(j+1), 1
 			state.AddHistoricalOrder(od)
 		}
-		if e := rt.Strategies.CalcJobScores(state, "default", sid, tf, stgy); e != nil {
+		if e := legacy.CalcJobScores(state, "default", sid, tf, stgy); e != nil {
 			t.Fatal(e)
 		}
 	}
