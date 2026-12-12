@@ -217,7 +217,7 @@ func (q *Queries) DelFactors(sid int32, startMS, endMS int64) *errs.Error {
 func (q *Queries) delFactors(ctx context.Context, sid int32, startMS, endMS int64) *errs.Error {
 	// A removal can change lines of other instruments (sid as contract), so the whole cache is dropped.
 	defer q.resetFactorCache()
-	n, err := adjFactorTable.Remove(ctx, q, CurrentFilter{Keys: adjFactorConds(sid, true, startMS, endMS)}, time.Now().UTC())
+	n, err := adjFactorTable.Purge(ctx, q, CurrentFilter{Keys: adjFactorConds(sid, true, startMS, endMS)}, time.Now().UTC())
 	if err != nil {
 		return err
 	}

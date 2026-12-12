@@ -44,9 +44,9 @@ func TestVersionedTableWriteManyAwaitsEveryScope(t *testing.T) {
 	})
 }
 
-// Remove hard-deletes with one statement on PG and writes tombstone versions stamped after the floor on
+// Purge hard-deletes with one statement on PG and writes tombstone versions stamped after the floor on
 // QuestDB, for the related-line filter and its bounds.
-func TestVersionedTableRemoveRelatedLineWithBounds(t *testing.T) {
+func TestVersionedTablePurgeRelatedLineWithBounds(t *testing.T) {
 	adjBothBackends(t, func(t *testing.T, quest bool) {
 		env := newAdjTestEnv(t, quest, 5)
 		ctx, db, q := context.Background(), env.db, env.q
@@ -60,7 +60,7 @@ func TestVersionedTableRemoveRelatedLineWithBounds(t *testing.T) {
 		}
 		db.apply()
 		floor := time.Now().UTC()
-		n, err := adjFactorTable.Remove(ctx, q, CurrentFilter{Keys: adjFactorConds(11, true, 0, 40)}, floor)
+		n, err := adjFactorTable.Purge(ctx, q, CurrentFilter{Keys: adjFactorConds(11, true, 0, 40)}, floor)
 		if err != nil {
 			t.Fatal(err)
 		}

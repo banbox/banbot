@@ -213,11 +213,11 @@ func (t *VersionedTable[K, R]) SaveMany(ctx context.Context, q *Queries, rows []
 	return t.WriteMany(ctx, q, rows, opts)
 }
 
-// Remove removes the current rows that pass the filter. A hard-delete backend deletes them in one statement
+// Purge removes the current rows that pass the filter. A hard-delete backend deletes them in one statement
 // (Backend.DeleteWhere); otherwise the rows are read and written back as tombstone versions stamped after floor,
 // and the call returns when the tombstones can be read back. It returns how many rows were tombstoned: 0 when
 // the backend deleted them itself.
-func (t *VersionedTable[K, R]) Remove(ctx context.Context, q *Queries, f CurrentFilter, floor time.Time) (int, *errs.Error) {
+func (t *VersionedTable[K, R]) Purge(ctx context.Context, q *Queries, f CurrentFilter, floor time.Time) (int, *errs.Error) {
 	b := q.backend()
 	unlock, err := b.ReadLock(ctx, b.Table(t.spec.Table))
 	if err != nil {
