@@ -980,6 +980,8 @@ func (c *RunPolicyConfig) HyperParams() []*core.Param {
 	for _, p := range c.defs {
 		res = append(res, p)
 	}
+	// map order is random: a seeded sampler must see the parameters in a fixed order
+	slices.SortFunc(res, func(a, b *core.Param) int { return strings.Compare(a.Name, b.Name) })
 	return res
 }
 
