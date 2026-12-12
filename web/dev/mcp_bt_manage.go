@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 const (
@@ -57,7 +58,7 @@ type mcpStrategyFileArgs struct {
 var mcpGoFileName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}\.go$`)
 
 func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
-	mcp.Register(r, "get_backtest_benchmark", "Compare a finished backtest against buy-and-hold of a benchmark symbol over the same window. Use it to judge whether a strategy beats the market", mcp.Read,
+	op.RegisterTool(r, "get_backtest_benchmark", "Compare a finished backtest against buy-and-hold of a benchmark symbol over the same window. Use it to judge whether a strategy beats the market", mcp.Read,
 		func(ctx context.Context, args mcpBenchmarkArgs, source *mcp.Source) (any, error) {
 			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
 				return nil, err
@@ -71,7 +72,7 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 			}
 			return out, nil
 		})
-	mcp.Register(r, "get_opt_trial_detail", "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial", mcp.Read,
+	op.RegisterTool(r, "get_opt_trial_detail", "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial", mcp.Read,
 		func(ctx context.Context, args mcpTrialDetailArgs, source *mcp.Source) (any, error) {
 			if !optimizeTrialID.MatchString(args.Trial) {
 				return nil, mcpError("validation", "trial", "expected a 12 character trial ID")
@@ -87,7 +88,7 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 			}
 			return out, nil
 		})
-	mcp.Register(r, "get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", mcp.Read,
+	op.RegisterTool(r, "get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
 			if args.TaskID <= 0 {
 				return nil, mcpError("validation", "task_id", "expected a positive task ID")
@@ -106,7 +107,7 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 				"name": info.Name, "os": info.OS, "arch": info.Arch, "size": info.Size, "partial": info.Partial,
 				"download": "/api/dev/task_artifact?id=" + strconv.FormatInt(task.ID, 10)}, nil
 		})
-	mcp.Register(r, "update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", mcp.Edit,
+	op.RegisterTool(r, "update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", mcp.Edit,
 		func(ctx context.Context, args mcpNoteArgs, source *mcp.Source) (any, error) {
 			if len([]rune(args.Note)) > mcpMaxNote {
 				return nil, mcpError("validation", "note", "note is longer than 2000 characters")
@@ -121,8 +122,8 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 				return map[string]any{"code": 200}, nil
 			})
 		})
-	mcp.Register(r, "delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", mcp.Edit, s.mcpDeleteReports)
-	mcp.Register(r, "create_strategy", "Create a new Go strategy file from the standard template in a project folder. Use it to start a new strategy; then edit it with save_strategy_source", mcp.Edit,
+	op.RegisterTool(r, "delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", mcp.Edit, s.mcpDeleteReports)
+	op.RegisterTool(r, "create_strategy", "Create a new Go strategy file from the standard template in a project folder. Use it to start a new strategy; then edit it with save_strategy_source", mcp.Edit,
 		func(ctx context.Context, args mcpNewStrategyArgs, _ *mcp.Source) (any, error) {
 			if strings.TrimSpace(args.Folder) == "" || strings.TrimSpace(args.Name) == "" {
 				return nil, mcpError("validation", "name", "folder and name are required")
@@ -134,7 +135,7 @@ func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
 				return map[string]any{"created": filepath.ToSlash(filepath.Join(filepath.Clean(args.Folder), args.Name+".go"))}, nil
 			})
 		})
-	mcp.Register(r, "manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete needs confirm=true after the user approved", mcp.Edit, s.mcpStrategyFile)
+	op.RegisterTool(r, "manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete needs confirm=true after the user approved", mcp.Edit, s.mcpStrategyFile)
 }
 
 func (s *DevServer) mcpDeleteReports(ctx context.Context, args mcpDeleteReportsArgs, _ *mcp.Source) (any, error) {

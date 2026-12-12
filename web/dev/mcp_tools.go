@@ -270,7 +270,7 @@ type mcpLogArgs struct {
 }
 
 func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
-	mcp.Register(r, "backtest_preflight", "Validate editor YAML and inspect local K-line coverage", mcp.Read,
+	op.RegisterTool(r, "backtest_preflight", "Validate editor YAML and inspect local K-line coverage", mcp.Read,
 		func(ctx context.Context, args preflightArgs, _ *mcp.Source) (any, error) {
 			if err := validateMCPConfigs(args); err != nil {
 				return nil, err
@@ -287,7 +287,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			report.EffectiveConfig = ""
 			return report, nil
 		})
-	mcp.Register(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Run,
+	op.RegisterTool(r, "submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", mcp.Run,
 		func(ctx context.Context, args mcpBacktestSubmitArgs, source *mcp.Source) (any, error) {
 			if err := validateMCPConfigs(args.preflightArgs); err != nil {
 				return nil, err
@@ -307,8 +307,8 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			setMCPTaskSource(source, task)
 			return s.mcpLoadTaskView(ctx, task)
 		})
-	mcp.Register(r, "get_task", "Read a persistent task status, optionally waiting for progress notifications", mcp.Read, s.mcpGetTask)
-	mcp.Register(r, "list_backtests", "List backtest tasks newest first", mcp.Read,
+	op.RegisterTool(r, "get_task", "Read a persistent task status, optionally waiting for progress notifications", mcp.Read, s.mcpGetTask)
+	op.RegisterTool(r, "list_backtests", "List backtest tasks newest first", mcp.Read,
 		func(ctx context.Context, args mcpBacktestListArgs, source *mcp.Source) (any, error) {
 			limit := pageLimit(args.Limit, 20, 100)
 			tasks, err := s.listBacktests(ctx, &backtestListArgs{Mode: "backtest", Strat: args.Strategy, Period: args.Period, MaxID: args.BeforeID, Limit: limit + 1})
@@ -324,7 +324,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			return tasks, nil
 		})
-	mcp.Register(r, "get_backtest_summary", "Read the report summary and metrics for a backtest task", mcp.Read,
+	op.RegisterTool(r, "get_backtest_summary", "Read the report summary and metrics for a backtest task", mcp.Read,
 		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
 			if err != nil {
@@ -345,7 +345,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			delete(report, "path")
 			return report, nil
 		})
-	mcp.Register(r, "get_backtest_orders", "Read one page of backtest orders", mcp.Read,
+	op.RegisterTool(r, "get_backtest_orders", "Read one page of backtest orders", mcp.Read,
 		func(ctx context.Context, args backtestOrderArgs, source *mcp.Source) (any, error) {
 			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
 				return nil, err
@@ -362,7 +362,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			return result, nil
 		})
-	mcp.Register(r, "get_backtest_signals", "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page", mcp.Read,
+	op.RegisterTool(r, "get_backtest_signals", "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page", mcp.Read,
 		func(ctx context.Context, args backtestSignalArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
 			if err != nil {
@@ -381,7 +381,7 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			}
 			return page, nil
 		})
-	mcp.Register(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
+	op.RegisterTool(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
 		func(ctx context.Context, args mcpLogArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
 			if err != nil {

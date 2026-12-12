@@ -22,6 +22,9 @@ type Principal struct {
 	Verified bool
 	// IP is the client address and Origin its scheme://host as the server sees it.
 	IP, Origin string
+	// SameOrigin marks a browser request that passed the same-origin check; handlers that accept
+	// browser-held secrets require it.
+	SameOrigin bool
 }
 
 // Can reports whether the principal may use level on account. An empty account

@@ -65,6 +65,8 @@ type Meta struct {
 	Paging   *Paging
 	// MaxBytes caps the MCP result; zero means DefaultMaxBytes.
 	MaxBytes int
+	// NoMCP keeps a REST route out of the MCP tool list (UI-only routes).
+	NoMCP bool
 	// NoStore marks replies carrying secrets: REST answers with Cache-Control: no-store.
 	NoStore bool
 }
