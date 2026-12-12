@@ -15,8 +15,8 @@ var (
 	// signal handler and the command defer race to drain them.
 	exitCallsLock sync.Mutex
 
-	Version   = "v1.0.0-beta.1"
-	UIVersion = "v1.0.0-beta.1"
+	Version   = "v1.0.0-beta.2"
+	UIVersion = "v1.0.0-beta.2"
 	SysLang   string // language code for current system 当前系统语言设置
 )
 

@@ -1,6 +1,6 @@
 # banbot 截面因子 / 多因子策略知识库
 
-范围：`engine: factor` 的截面因子、多因子合成、组合构建、研究、回放、实盘、结算。前提：已读时序策略文档（DataSeries/Kline、banexg 类型、通用配置、banta），本文不重复；配对统计套利见统计套利文档。基准 banbot v1.0.0-beta.1。
+范围：`engine: factor` 的截面因子、多因子合成、组合构建、研究、回放、实盘、结算。前提：已读时序策略文档（DataSeries/Kline、banexg 类型、通用配置、banta），本文不重复；配对统计套利见统计套利文档。基准 banbot v1.0.0-beta.2。
 
 ## 0. 总览
 

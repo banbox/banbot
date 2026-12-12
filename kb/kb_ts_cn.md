@@ -1,6 +1,6 @@
 # banbot 时序策略引擎参考（AI 版）
 
-banbot 时序策略（`engine: time_series`，默认）：接口、回调、下单/仓位 API、配置、回测实盘差异、坑、示例。基准 banbot v1.0.0-beta.1，banta v0.5.1，banexg v1.0.0；v0.9 及更早的代码先看 §10.1 迁移表。截面因子、统计套利是另外的引擎。
+banbot 时序策略（`engine: time_series`，默认）：接口、回调、下单/仓位 API、配置、回测实盘差异、坑、示例。基准 banbot v1.0.0-beta.2，banta v0.5.1，banexg v1.0.0；v0.9 及更早的代码先看 §10.1 迁移表。截面因子、统计套利是另外的引擎。
 每个 `(run_policy, 周期, 品种)` 对应一个 `*strat.StratJob`，每根K线（或自定义数据事件）触发一次回调。
 
 ## 0. 快速上手

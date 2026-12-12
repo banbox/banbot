@@ -1,6 +1,6 @@
 # banbot Time-Series Strategy Engine Reference (AI Edition)
 
-banbot time-series strategy (`engine: time_series`, default): interfaces, callbacks, order/position APIs, configuration, backtest vs live differences, pitfalls, examples. Baseline: banbot v1.0.0-beta.1, banta v0.5.1, banexg v1.0.0; for code written for v0.9 or earlier read the migration table in §10.1 first. Cross-sectional factor and statistical arbitrage are separate engines.
+banbot time-series strategy (`engine: time_series`, default): interfaces, callbacks, order/position APIs, configuration, backtest vs live differences, pitfalls, examples. Baseline: banbot v1.0.0-beta.2, banta v0.5.1, banexg v1.0.0; for code written for v0.9 or earlier read the migration table in §10.1 first. Cross-sectional factor and statistical arbitrage are separate engines.
 Each `(run_policy, timeframe, symbol)` maps to one `*strat.StratJob`, and every bar (or custom data event) triggers one callback.
 
 ## 0. Quick Start

@@ -1,6 +1,6 @@
 # banbot Cross-Sectional Factor / Multi-Factor Strategy Knowledge Base
 
-Scope: `engine: factor` cross-sectional factors, multi-factor combination, portfolio construction, research, replay, live trading, settlement. Prerequisite: the time-series strategy doc has been read (DataSeries/Kline, banexg types, common config, banta); not repeated here. For pairs statistical arbitrage see the statarb doc. Baseline: banbot v1.0.0-beta.1.
+Scope: `engine: factor` cross-sectional factors, multi-factor combination, portfolio construction, research, replay, live trading, settlement. Prerequisite: the time-series strategy doc has been read (DataSeries/Kline, banexg types, common config, banta); not repeated here. For pairs statistical arbitrage see the statarb doc. Baseline: banbot v1.0.0-beta.2.
 
 ## 0. Overview
 
