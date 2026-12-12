@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -69,66 +71,129 @@ type configEditor struct {
 	write    func(string, []byte, []byte) *errs.Error
 }
 
-func (h *apiHandlers) regConfigEditAPI(api fiber.Router) {
-	editor := &configEditor{previews: make(map[string]configEditPreview), write: config.WriteConfigAtomic}
-	api.Get("/config_edit", h.configEditHandler(editor, "read"))
-	api.Post("/config_edit_preview", h.configEditHandler(editor, "preview"))
-	api.Post("/config_edit_apply", h.configEditHandler(editor, "apply"))
+// configEditOps are the dashboard routes of the restart-time configuration override; they carry secrets of
+// nobody but are never cached.
+func (h *apiHandlers) configEditOps() []op.Op {
+	editor := h.configEditor
+	return []op.Op{
+		accountOp(h, op.Meta{Name: "get_config_edit", Path: "/config_edit", Level: op.Read, Idempotent: true, NoStore: true,
+			Summary: "Read the whitelisted restart-time configuration values and the saved override of the account"},
+			func(ctx context.Context, account string, _ struct{}) (*configEditView, error) {
+				st, err := h.configEditState(ctx, account, false)
+				if err != nil {
+					return nil, err
+				}
+				if st.path == "" {
+					return &configEditView{Running: st.running, Provenance: settingsConfigOrigins(st.cfg, st.running, nil, false)}, nil
+				}
+				editor.mu.Lock()
+				defer editor.mu.Unlock()
+				overlay, err := readConfigEditOverlay(st.path)
+				if err != nil {
+					return nil, fiber.NewError(fiber.StatusInternalServerError, "could not read the restart override")
+				}
+				return &configEditView{CanWrite: true, Running: st.running, Saved: overlay.values, Overlay: "@" + filepath.Base(st.path),
+					Provenance: settingsConfigOrigins(st.cfg, st.running, overlay.values, true)}, nil
+			}),
+		accountOp(h, op.Meta{Name: "preview_config_edit", Path: "/config_edit_preview", Method: "POST", Level: op.Trade, NoStore: true,
+			Summary: "Preview a restart-time configuration change; the returned preview ID is valid for ten minutes"},
+			func(ctx context.Context, account string, in configEditPreviewIn) (*configEditPreviewOut, error) {
+				st, err := h.configEditState(ctx, account, true)
+				if err != nil {
+					return nil, err
+				}
+				editor.mu.Lock()
+				defer editor.mu.Unlock()
+				overlay, err := readConfigEditOverlay(st.path)
+				if err != nil {
+					return nil, fiber.NewError(fiber.StatusInternalServerError, "could not read the restart override")
+				}
+				return editor.preview(in, st.actor, account, st.running, overlay)
+			}),
+		accountOp(h, op.Meta{Name: "apply_config_edit", Path: "/config_edit_apply", Method: "POST", Level: op.Trade, NoStore: true, Idempotent: true,
+			Summary: "Save a previewed restart-time configuration change; it takes effect after the next restart"},
+			func(ctx context.Context, account string, in configEditApplyIn) (*configEditApplyOut, error) {
+				st, err := h.configEditState(ctx, account, true)
+				if err != nil {
+					return nil, err
+				}
+				editor.mu.Lock()
+				defer editor.mu.Unlock()
+				overlay, err := readConfigEditOverlay(st.path)
+				if err != nil {
+					return nil, fiber.NewError(fiber.StatusInternalServerError, "could not read the restart override")
+				}
+				in.IdempotencyKey = idempotencyKey(ctx, in.IdempotencyKey)
+				return editor.apply(in, st.actor, account, st.path, overlay)
+			}),
+	}
 }
 
-func (h *apiHandlers) configEditHandler(editor *configEditor, action string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		return wrapAccount(c, func(account string) error {
-			cfg := h.configView()
-			if cfg == nil {
-				return fiber.NewError(fiber.StatusServiceUnavailable, "runtime configuration is unavailable")
-			}
-			location, _ := h.displayLocation("")
-			running := map[string]string{"display_timezone": "Local", "show_lang_code": "zh-CN"}
-			if location != nil && validConfigEditValue("display_timezone", location.String()) {
-				running["display_timezone"] = location.String()
-			}
-			if validConfigEditValue("show_lang_code", cfg.ShowLangCode) {
-				running["show_lang_code"] = cfg.ShowLangCode
-			}
+// configEditAccess is what a configuration edit request may touch: the running values and, for an
+// administrator of a trading account, the override file.
+type configEditAccess struct {
+	cfg     *config.Config
+	running map[string]string
+	actor   string
+	path    string
+}
 
-			actor, _ := c.Locals("user").(string)
-			roles, _ := c.Locals("accounts").(map[string]string)
-			isAdmin := actor != "" && strings.EqualFold(roles[account], "admin")
-			if !isAdmin && action != "read" {
-				return fiber.NewError(fiber.StatusForbidden, "administrator role required")
-			}
-			path := ""
-			if isAdmin {
-				path = h.configEditPath(cfg, account)
-			}
-			if path == "" {
-				if action == "read" {
-					return c.JSON(fiber.Map{"can_write": false, "running": running,
-						"provenance": settingsConfigOrigins(cfg, running, nil, false)})
-				}
-				return fiber.NewError(fiber.StatusForbidden, "restart override is unavailable for this account")
-			}
-
-			editor.mu.Lock()
-			defer editor.mu.Unlock()
-			overlay, err := readConfigEditOverlay(path)
-			if err != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, "could not read the restart override")
-			}
-			switch action {
-			case "preview":
-				return editor.preview(c, actor, account, running, overlay)
-			case "apply":
-				return editor.apply(c, actor, account, path, overlay)
-			default:
-				name := "@" + filepath.Base(path)
-				return c.JSON(fiber.Map{"can_write": true, "running": running, "saved": overlay.values, "overlay": name,
-					"provenance": settingsConfigOrigins(cfg, running, overlay.values, true)})
-			}
-		})
+// configEditState resolves the running values and the override path of an account; a write needs the
+// administrator role and an override path.
+func (h *apiHandlers) configEditState(ctx context.Context, account string, write bool) (configEditAccess, error) {
+	cfg := h.configView()
+	if cfg == nil {
+		return configEditAccess{}, fiber.NewError(fiber.StatusServiceUnavailable, "runtime configuration is unavailable")
 	}
+	location, _ := h.displayLocation("")
+	running := map[string]string{"display_timezone": "Local", "show_lang_code": "zh-CN"}
+	if location != nil && validConfigEditValue("display_timezone", location.String()) {
+		running["display_timezone"] = location.String()
+	}
+	if validConfigEditValue("show_lang_code", cfg.ShowLangCode) {
+		running["show_lang_code"] = cfg.ShowLangCode
+	}
+	p, _ := op.PrincipalFrom(ctx)
+	isAdmin := p.User != "" && strings.EqualFold(p.Roles[account], "admin")
+	if !isAdmin && write {
+		return configEditAccess{}, fiber.NewError(fiber.StatusForbidden, "administrator role required")
+	}
+	st := configEditAccess{cfg: cfg, running: running, actor: p.User}
+	if isAdmin {
+		st.path = h.configEditPath(cfg, account)
+	}
+	if st.path == "" && write {
+		return configEditAccess{}, fiber.NewError(fiber.StatusForbidden, "restart override is unavailable for this account")
+	}
+	return st, nil
+}
+
+type configEditView struct {
+	CanWrite   bool                            `json:"can_write"`
+	Running    map[string]string               `json:"running"`
+	Saved      map[string]string               `json:"saved,omitempty"`
+	Overlay    string                          `json:"overlay,omitempty"`
+	Provenance map[string]settingsConfigOrigin `json:"provenance"`
+}
+
+type configEditPreviewIn struct {
+	Changes map[string]string `json:"changes" validate:"max=16"`
+}
+
+type configEditPreviewOut struct {
+	PreviewID       string           `json:"preview_id"`
+	Diff            []configEditDiff `json:"diff"`
+	RestartRequired bool             `json:"restart_required"`
+}
+
+type configEditApplyIn struct {
+	PreviewID      string `json:"preview_id" validate:"required"`
+	IdempotencyKey string `json:"idempotency_key,omitempty" validate:"max=128"`
+}
+
+type configEditApplyOut struct {
+	Idempotent      bool `json:"idempotent"`
+	RestartRequired bool `json:"restart_required"`
 }
 
 func (h *apiHandlers) configEditPath(cfg *config.Config, account string) string {
@@ -161,18 +226,6 @@ func validConfigEditValue(field, value string) bool {
 	default:
 		return false
 	}
-}
-
-func decodeConfigEditJSON(c *fiber.Ctx, dst any) error {
-	if len(c.Body()) > 4096 {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid configuration edit body")
-	}
-	dec := json.NewDecoder(bytes.NewReader(c.Body()))
-	dec.DisallowUnknownFields()
-	if dec.Decode(dst) != nil || dec.Decode(new(any)) != io.EOF {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid configuration edit body")
-	}
-	return nil
 }
 
 func readConfigEditOverlay(path string) (configEditOverlay, error) {
@@ -217,18 +270,12 @@ func readConfigEditOverlay(path string) (configEditOverlay, error) {
 	return result, nil
 }
 
-func (e *configEditor) preview(c *fiber.Ctx, actor, account string, running map[string]string, overlay configEditOverlay) error {
-	var body struct {
-		Changes map[string]string `json:"changes"`
-	}
-	if err := decodeConfigEditJSON(c, &body); err != nil {
-		return err
-	}
+func (e *configEditor) preview(body configEditPreviewIn, actor, account string, running map[string]string, overlay configEditOverlay) (*configEditPreviewOut, error) {
 	diff := make([]configEditDiff, 0, len(running))
 	for _, field := range slices.Sorted(maps.Keys(body.Changes)) {
 		value := body.Changes[field]
 		if !validConfigEditValue(field, value) {
-			return fiber.NewError(fiber.StatusBadRequest, "field or value is outside the configuration allowlist")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "field or value is outside the configuration allowlist")
 		}
 		before, exists := overlay.values[field]
 		if !exists {
@@ -239,7 +286,7 @@ func (e *configEditor) preview(c *fiber.Ctx, actor, account string, running map[
 		}
 	}
 	if len(diff) == 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "no configuration changes")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "no configuration changes")
 	}
 	now := time.Now()
 	for id, preview := range e.previews {
@@ -248,48 +295,35 @@ func (e *configEditor) preview(c *fiber.Ctx, actor, account string, running map[
 		}
 	}
 	if len(e.previews) >= configPreviewLimit {
-		return fiber.NewError(fiber.StatusTooManyRequests, "too many active configuration previews")
+		return nil, fiber.NewError(fiber.StatusTooManyRequests, "too many active configuration previews")
 	}
 	id := rand.Text()
 	e.previews[id] = configEditPreview{actor: strings.Clone(actor), account: strings.Clone(account),
 		revision: sha256.Sum256(overlay.raw), diff: diff, expires: now.Add(configPreviewTTL)}
-	return c.JSON(fiber.Map{"preview_id": id, "diff": diff, "restart_required": true})
+	return &configEditPreviewOut{PreviewID: id, Diff: diff, RestartRequired: true}, nil
 }
 
-func (e *configEditor) apply(c *fiber.Ctx, actor, account, path string, overlay configEditOverlay) error {
-	var body struct {
-		PreviewID      string `json:"preview_id"`
-		IdempotencyKey string `json:"idempotency_key"`
-	}
-	if err := decodeConfigEditJSON(c, &body); err != nil {
-		return err
-	}
-	if key := c.Get("Idempotency-Key"); key != "" {
-		if body.IdempotencyKey != "" && body.IdempotencyKey != key {
-			return fiber.NewError(fiber.StatusBadRequest, "idempotency keys differ")
-		}
-		body.IdempotencyKey = key
-	}
+func (e *configEditor) apply(body configEditApplyIn, actor, account, path string, overlay configEditOverlay) (*configEditApplyOut, error) {
 	if len(body.PreviewID) != configPreviewIDSize || strings.TrimSpace(body.IdempotencyKey) == "" || len(body.IdempotencyKey) > 128 {
-		return fiber.NewError(fiber.StatusBadRequest, "preview and idempotency key required")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "preview and idempotency key required")
 	}
 	identity, _ := json.Marshal([]string{actor, account, body.IdempotencyKey})
 	keyHash := fmt.Sprintf("%x", sha256.Sum256(identity))
 	for _, record := range overlay.audit {
 		if record.KeyHash == keyHash {
 			if record.Preview != body.PreviewID {
-				return fiber.NewError(fiber.StatusConflict, "idempotency key was used for a different preview")
+				return nil, fiber.NewError(fiber.StatusConflict, "idempotency key was used for a different preview")
 			}
-			return c.JSON(fiber.Map{"idempotent": true, "restart_required": true})
+			return &configEditApplyOut{Idempotent: true, RestartRequired: true}, nil
 		}
 	}
 	now := time.Now()
 	preview, ok := e.previews[body.PreviewID]
 	if !ok || preview.actor != actor || preview.account != account || !now.Before(preview.expires) {
-		return fiber.NewError(fiber.StatusConflict, "configuration preview expired or unavailable")
+		return nil, fiber.NewError(fiber.StatusConflict, "configuration preview expired or unavailable")
 	}
 	if preview.revision != sha256.Sum256(overlay.raw) {
-		return fiber.NewError(fiber.StatusConflict, "restart override changed after preview")
+		return nil, fiber.NewError(fiber.StatusConflict, "restart override changed after preview")
 	}
 	record := configEditAudit{TimeMS: now.UnixMilli(), Source: "web", Action: "config_edit",
 		Actor: actor, Account: account, KeyHash: keyHash, Preview: body.PreviewID}
@@ -299,31 +333,31 @@ func (e *configEditor) apply(c *fiber.Ctx, actor, account, path string, overlay 
 	}
 	candidate, err := yaml.Marshal(overlay.values)
 	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "could not prepare the restart override")
+		return nil, fiber.NewError(fiber.StatusInternalServerError, "could not prepare the restart override")
 	}
 	// Commit the audit and edit together. The startup loader ignores the audit comments.
 	for _, item := range append(overlay.audit, record) {
 		line, err := json.Marshal(item)
 		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "could not prepare configuration audit")
+			return nil, fiber.NewError(fiber.StatusInternalServerError, "could not prepare configuration audit")
 		}
 		candidate = append(candidate, configAuditPrefix...)
 		candidate = append(candidate, line...)
 		candidate = append(candidate, '\n')
 	}
 	if len(candidate) > configEditFileLimit {
-		return fiber.NewError(fiber.StatusInsufficientStorage, "restart override audit is full")
+		return nil, fiber.NewError(fiber.StatusInsufficientStorage, "restart override audit is full")
 	}
 	if writeErr := e.write(path, overlay.raw, candidate); writeErr != nil {
 		actual, readErr := readConfigEditOverlay(path)
 		if readErr != nil || !bytes.Equal(actual.raw, candidate) {
 			if readErr == nil && !bytes.Equal(actual.raw, overlay.raw) {
-				return fiber.NewError(fiber.StatusConflict, "restart override changed after preview")
+				return nil, fiber.NewError(fiber.StatusConflict, "restart override changed after preview")
 			}
-			return fiber.NewError(fiber.StatusInternalServerError, "could not save the restart override")
+			return nil, fiber.NewError(fiber.StatusInternalServerError, "could not save the restart override")
 		}
 		// The shared writer can report a directory sync error after the atomic rename.
 	}
 	delete(e.previews, body.PreviewID)
-	return c.JSON(fiber.Map{"idempotent": false, "restart_required": true})
+	return &configEditApplyOut{RestartRequired: true}, nil
 }

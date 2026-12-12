@@ -459,6 +459,11 @@ export interface LiveGetTradeDownloadInput {
 
 export type LiveGetTradeDownloadOutput = null | Array<number>;
 
+export interface LiveGetNotificationStatusInput {
+}
+
+export type LiveGetNotificationStatusOutput = null | { channels: null | Array<{ enabled: boolean; id: number; scope: string; type: string; }>; test_delivery: string; };
+
 export interface LiveCalcProfitsInput {
 }
 
@@ -488,6 +493,51 @@ export interface LiveDelayEntryInput {
 }
 
 export type LiveDelayEntryOutput = { allowTradeAt: number; idempotent: boolean; };
+
+export interface LiveGetJobControlsInput {
+}
+
+export type LiveGetJobControlsOutput = null | { can_write: boolean; entry_until_ms: number; jobs: null | Array<{ can_edit: boolean; can_toggle: boolean; enabled: boolean; pair: string; params: null | Array<{ integer: boolean; max: number; min: number; name: string; value: number; }>; sid?: number; strategy: string; tf: string; }>; };
+
+export interface LiveGetOrderHaltInput {
+}
+
+export type LiveGetOrderHaltOutput = null | { can_reset: boolean; order_halt: null | { halted: boolean; limit?: number; reason?: string; restored?: boolean; sent?: number; since_ms?: number; window_ms?: number; }; };
+
+export interface LiveResetOrderHaltInput {
+	action: "reset";
+}
+
+export type LiveResetOrderHaltOutput = { ok: boolean; };
+
+export interface LiveGetConfigYamlInput {
+}
+
+export type LiveGetConfigYamlOutput = null | { yaml: string; };
+
+export interface LiveGetConfigEditInput {
+}
+
+export type LiveGetConfigEditOutput = null | { can_write: boolean; overlay?: string; provenance: Record<string, { restart_state: string; running_source: string; }>; running: Record<string, string>; saved?: Record<string, string>; };
+
+export interface LivePreviewConfigEditInput {
+	changes?: Record<string, string>;
+}
+
+export type LivePreviewConfigEditOutput = null | { diff: null | Array<{ after: string; before: string; field: string; }>; preview_id: string; restart_required: boolean; };
+
+export interface LiveApplyConfigEditInput {
+	preview_id: string;
+	idempotency_key?: string;
+}
+
+export type LiveApplyConfigEditOutput = null | { idempotent: boolean; restart_required: boolean; };
+
+export interface LiveTestNotificationsInput {
+	idempotency_key: string;
+}
+
+export type LiveTestNotificationsOutput = null | { idempotent: boolean; results: unknown; };
 
 export interface LiveScriptApiListInput {
 }
@@ -519,7 +569,7 @@ export interface LiveGetAgentOrderInput {
 	id: number;
 }
 
-export type LiveGetAgentOrderOutput = { data: unknown; };
+export type LiveGetAgentOrderOutput = null | { curPrice: number; enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_tag: string; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; };
 
 export interface LiveCreateConnectCodeInput {
 	level?: string;
@@ -594,6 +644,7 @@ export interface LiveCalcIndicatorInput {
 export type LiveCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const liveOperations = {
+	apply_config_edit: { method: 'POST', path: '/api/bot/config_edit_apply', level: 'trade' },
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
 	calc_profits: { method: 'POST', path: '/api/bot/calc_profits', level: 'trade' },
 	close_exchange_position: { method: 'POST', path: '/api/bot/close_exg_pos', level: 'trade' },
@@ -607,6 +658,8 @@ export const liveOperations = {
 	get_bot_info: { method: 'GET', path: '/api/bot/bot_info', level: 'read' },
 	get_bot_version: { method: 'GET', path: '/api/bot/version', level: 'read' },
 	get_close_preview: { method: 'GET', path: '/api/bot/close_preview', level: 'read' },
+	get_config_edit: { method: 'GET', path: '/api/bot/config_edit', level: 'read' },
+	get_config_yaml: { method: 'GET', path: '/api/bot/config', level: 'read' },
 	get_equity_curve: { method: 'GET', path: '/api/bot/equity_curve', level: 'read' },
 	get_exchange_positions: { method: 'GET', path: '/api/bot/exchange_positions', level: 'read' },
 	get_exchange_symbols: { method: 'GET', path: '/api/bot/exs_map', level: 'read' },
@@ -615,7 +668,10 @@ export const liveOperations = {
 	get_group_stats: { method: 'GET', path: '/api/bot/group_sta', level: 'read' },
 	get_hub_diagnostics: { method: 'GET', path: '/api/bot/hub_diagnostics', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_job_controls: { method: 'GET', path: '/api/bot/ops', level: 'read' },
+	get_notification_status: { method: 'GET', path: '/api/bot/settings_notifications', level: 'read' },
 	get_order_detail: { method: 'GET', path: '/api/bot/order_detail', level: 'read' },
+	get_order_halt: { method: 'GET', path: '/api/bot/order_halt', level: 'read' },
 	get_order_lifecycle: { method: 'GET', path: '/api/bot/order_lifecycle', level: 'read' },
 	get_performance: { method: 'GET', path: '/api/bot/performance', level: 'read' },
 	get_private_exchange_data: { method: 'GET', path: '/api/bot/private_exchange_data', level: 'read' },
@@ -635,8 +691,10 @@ export const liveOperations = {
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
 	list_orders: { method: 'GET', path: '/api/bot/orders', level: 'read' },
 	list_strat_jobs: { method: 'GET', path: '/api/bot/stg_jobs', level: 'read' },
+	preview_config_edit: { method: 'POST', path: '/api/bot/config_edit_preview', level: 'trade' },
 	query_audit: { method: 'GET', path: '/api/bot/remote_audit', level: 'read' },
 	refresh_wallet: { method: 'POST', path: '/api/bot/refresh_wallet', level: 'operate' },
+	reset_order_halt: { method: 'POST', path: '/api/bot/order_halt', level: 'trade' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
 	script_api_get: { method: 'GET', path: '/api/bot/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/bot/script/history', level: 'read' },
@@ -645,9 +703,11 @@ export const liveOperations = {
 	search_palette: { method: 'GET', path: '/api/bot/palette', level: 'read' },
 	start_trade_download: { method: 'POST', path: '/api/bot/start_trade_download', level: 'operate' },
 	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
+	test_notifications: { method: 'POST', path: '/api/bot/settings_notifications_test', level: 'trade' },
 } as const;
 
 export interface LiveOperationTypes {
+	apply_config_edit: { input: LiveApplyConfigEditInput; output: LiveApplyConfigEditOutput };
 	calc_indicator: { input: LiveCalcIndicatorInput; output: LiveCalcIndicatorOutput };
 	calc_profits: { input: LiveCalcProfitsInput; output: LiveCalcProfitsOutput };
 	close_exchange_position: { input: LiveCloseExchangePositionInput; output: LiveCloseExchangePositionOutput };
@@ -661,6 +721,8 @@ export interface LiveOperationTypes {
 	get_bot_info: { input: LiveGetBotInfoInput; output: LiveGetBotInfoOutput };
 	get_bot_version: { input: LiveGetBotVersionInput; output: LiveGetBotVersionOutput };
 	get_close_preview: { input: LiveGetClosePreviewInput; output: LiveGetClosePreviewOutput };
+	get_config_edit: { input: LiveGetConfigEditInput; output: LiveGetConfigEditOutput };
+	get_config_yaml: { input: LiveGetConfigYamlInput; output: LiveGetConfigYamlOutput };
 	get_equity_curve: { input: LiveGetEquityCurveInput; output: LiveGetEquityCurveOutput };
 	get_exchange_positions: { input: LiveGetExchangePositionsInput; output: LiveGetExchangePositionsOutput };
 	get_exchange_symbols: { input: LiveGetExchangeSymbolsInput; output: LiveGetExchangeSymbolsOutput };
@@ -669,7 +731,10 @@ export interface LiveOperationTypes {
 	get_group_stats: { input: LiveGetGroupStatsInput; output: LiveGetGroupStatsOutput };
 	get_hub_diagnostics: { input: LiveGetHubDiagnosticsInput; output: LiveGetHubDiagnosticsOutput };
 	get_indicator_catalog: { input: LiveGetIndicatorCatalogInput; output: LiveGetIndicatorCatalogOutput };
+	get_job_controls: { input: LiveGetJobControlsInput; output: LiveGetJobControlsOutput };
+	get_notification_status: { input: LiveGetNotificationStatusInput; output: LiveGetNotificationStatusOutput };
 	get_order_detail: { input: LiveGetOrderDetailInput; output: LiveGetOrderDetailOutput };
+	get_order_halt: { input: LiveGetOrderHaltInput; output: LiveGetOrderHaltOutput };
 	get_order_lifecycle: { input: LiveGetOrderLifecycleInput; output: LiveGetOrderLifecycleOutput };
 	get_performance: { input: LiveGetPerformanceInput; output: LiveGetPerformanceOutput };
 	get_private_exchange_data: { input: LiveGetPrivateExchangeDataInput; output: LiveGetPrivateExchangeDataOutput };
@@ -689,8 +754,10 @@ export interface LiveOperationTypes {
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
 	list_orders: { input: LiveListOrdersInput; output: LiveListOrdersOutput };
 	list_strat_jobs: { input: LiveListStratJobsInput; output: LiveListStratJobsOutput };
+	preview_config_edit: { input: LivePreviewConfigEditInput; output: LivePreviewConfigEditOutput };
 	query_audit: { input: LiveQueryAuditInput; output: LiveQueryAuditOutput };
 	refresh_wallet: { input: LiveRefreshWalletInput; output: LiveRefreshWalletOutput };
+	reset_order_halt: { input: LiveResetOrderHaltInput; output: LiveResetOrderHaltOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
 	script_api_get: { input: LiveScriptApiGetInput; output: LiveScriptApiGetOutput };
 	script_api_history: { input: LiveScriptApiHistoryInput; output: LiveScriptApiHistoryOutput };
@@ -699,5 +766,6 @@ export interface LiveOperationTypes {
 	search_palette: { input: LiveSearchPaletteInput; output: LiveSearchPaletteOutput };
 	start_trade_download: { input: LiveStartTradeDownloadInput; output: LiveStartTradeDownloadOutput };
 	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
+	test_notifications: { input: LiveTestNotificationsInput; output: LiveTestNotificationsOutput };
 }
 

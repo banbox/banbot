@@ -48,7 +48,9 @@ type apiHandlers struct {
 
 	journal   mcp.Idempotency // MCP write idempotency journal of this handler set
 	proposals *scriptProposals
-	lazyMu    sync.Mutex // guards scriptEnvCache and connectSvc
+	// configEditor holds the pending previews of the restart-time configuration editor.
+	configEditor *configEditor
+	lazyMu       sync.Mutex // guards scriptEnvCache and connectSvc
 	// scriptEnvCache and connectSvc are built on first use.
 	scriptEnvCache *scriptmcp.Env
 	connectSvc     *connect.Service
@@ -60,21 +62,18 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 		deps = &biz.RuntimeDeps{}
 	}
 	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
-		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
+		proposals:    &scriptProposals{items: map[string]*scriptPending{}, now: time.Now},
+		configEditor: &configEditor{previews: make(map[string]configEditPreview), write: config.WriteConfigAtomic}}
 }
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.mountBotOps(api)
-	api.Get("/config", h.getConfig)
 	h.regStatusAPI(api)
-	h.regOrderHaltAPI(api)
 	h.regFactorAPI(api)
 	h.regOpsAPI(api)
 	h.regAgentAPI(api)
 	h.regScriptAPI(api)
 	h.regApprovalAPI(api)
-	h.regConfigEditAPI(api)
-	h.regSettingsDiagnosticsAPI(api)
 }
 
 func (h *apiHandlers) wallet(account string) *biz.BanWallets {
@@ -645,14 +644,6 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		Markets:           h.marketRefs(),
 		Pairs:             utils.KeysOfMap(pairs),
 	}, nil
-}
-
-func (h *apiHandlers) getConfig(c *fiber.Ctx) error {
-	data, err := h.readConfig()
-	if err != nil {
-		return err
-	}
-	return c.SendString(string(data))
 }
 
 // taskPairsArgs is a time range, in milliseconds, of pair statistics.

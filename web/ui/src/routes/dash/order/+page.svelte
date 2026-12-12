@@ -110,8 +110,8 @@
 		registerFocusTarget('order', async (id) => {
 			if (!/^[1-9]\d{0,17}$/.test(id) || !$acc.token) return false;
 			const response = await getAccApi('/agent/order', { id });
-			if (response.code !== 200 || !response.data) return false;
-			selectedOrder = response.data;
+			if (response.code !== 200 || !response.id) return false;
+			selectedOrder = response as unknown as InOutOrder;
 			showOdDetail = true;
 			return true;
 		})
@@ -508,8 +508,8 @@
 		let current = true;
 		void getAccApi('/agent/order', { id }).then((response) => {
 			if (!current) return;
-			if (response.code === 200 && response.data) {
-				selectedOrder = response.data;
+			if (response.code === 200 && response.id) {
+				selectedOrder = response as unknown as InOutOrder;
 				showOdDetail = true;
 			} else {
 				alerts.error(m.agent_order_missing());

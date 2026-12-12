@@ -39,7 +39,6 @@ type mcpOperationStatus struct {
 }
 
 func (h *apiHandlers) registerMCPInspection(r *mcp.Registry) {
-	registerLiveRead(r, "get_inspect_result", "Read the latest inspector findings for the selected account", liveAccountRead(mcpReadInspectResult))
 	mcp.RegisterResource(r, mcpInspectResource, "Latest inspector snapshot for the selected account", "application/json", mcp.Read,
 		func(ctx context.Context, _ string) (string, error) {
 			identity, err := mcpIdentity(ctx)
