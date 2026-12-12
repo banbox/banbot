@@ -40,6 +40,12 @@ const (
 	ExposeGateway
 	// ExposeGatewayWrite lets the fleet gateway forward the tool as an approval request.
 	ExposeGatewayWrite
+	// ExposeGatewayApprovalRead marks a gateway write tool that only reads the caller's own approval
+	// requests; any write grant allows it.
+	ExposeGatewayApprovalRead
+	// ExposeGatewayOperate marks a gateway write tool that operate-level tokens may also forward;
+	// trade-level tokens may forward every gateway write tool.
+	ExposeGatewayOperate
 
 	// ExposeDefault applies when an operation names no exposure.
 	ExposeDefault = ExposeLocal | ExposeRemote
@@ -147,6 +153,12 @@ func Register[Input any](r *Registry, name, description string, level Level, han
 	}
 }
 
+// RegisterExposed is Register with an explicit exposure.
+func RegisterExposed[Input any](r *Registry, name, description string, level Level, exposure Exposure, handler func(context.Context, Input, *Source) (any, error)) {
+	Register(r, name, description, level, handler)
+	r.Expose(exposure, name)
+}
+
 // RegisterTool adds a tool whose arguments are decoded and validated by call
 // itself (see web/op). The tool keeps its schema, level and exposure metadata.
 func (r *Registry) RegisterTool(tool Tool, call func(context.Context, json.RawMessage, *Source) (any, error)) {
@@ -157,6 +169,12 @@ func (r *Registry) RegisterTool(tool Tool, call func(context.Context, json.RawMe
 		tool.Exposure = ExposeDefault
 	}
 	r.tools[tool.Name] = registeredTool{Tool: tool, call: call}
+}
+
+// Lookup returns the metadata of a registered tool.
+func (r *Registry) Lookup(name string) (Tool, bool) {
+	tool, ok := r.tools[name]
+	return tool.Tool, ok
 }
 
 // Exposed lists the names of the tools reachable through exposure, sorted.

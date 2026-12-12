@@ -95,8 +95,9 @@ func (h *apiHandlers) newGatewayLink(cfg config.GatewayLinkConfig, market *dashb
 		grants[subject] = slices.Contains(accounts, h.deps.DefaultAccount)
 	}
 	var writes []string
+	contract := gateway.NewContract()
 	for _, action := range cfg.WriteActions {
-		if !gateway.IsWriteAction(action) {
+		if !contract.IsWriteAction(action) {
 			return nil, errors.New("unsupported gateway link write action")
 		}
 		if !slices.Contains(writes, action) {

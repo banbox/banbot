@@ -76,10 +76,11 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	h.registerMCPScripts(r)
 	h.registerMCPCoverage(r)
 	// The gateway forwards what the robot registers: reads must all exist, writes depend on the configuration.
-	if missing := r.Expose(mcp.ExposeGateway, gateway.AccountReads()...); len(missing) > 0 {
+	contract := gateway.NewContract()
+	if missing := r.Expose(mcp.ExposeGateway, contract.AccountReads()...); len(missing) > 0 {
 		panic("gateway account reads are not registered: " + strings.Join(missing, ", "))
 	}
-	r.Expose(mcp.ExposeGatewayWrite, gateway.WriteActions()...)
+	r.Expose(mcp.ExposeGatewayWrite, contract.WriteActions()...)
 	r.LabelDescriptions("[live]")
 	return r
 }

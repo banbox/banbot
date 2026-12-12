@@ -19,6 +19,7 @@ type Gateway struct {
 	listen                 string
 	nodes                  map[string]*node // statically configured nodes the gateway pulls from
 	auth                   tokenStore
+	contract               Contract        // the tools robots must expose for forwarding
 	nodeAuth               *nodeTokenStore // nil when reverse registration is disabled
 	pairing                *pairing.Store  // nil when pairing-code tokens are disabled
 	proxied                bool            // behind_trusted_proxy: trust the last X-Forwarded-For entry
