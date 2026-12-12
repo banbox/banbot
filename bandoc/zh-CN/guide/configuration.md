@@ -234,6 +234,7 @@ database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
   qdb_mem_pct: 0.3 # 仅 QuestDB：内存使用占比，范围0~1
   qdb_max_mem_mb: 16384 # 仅 QuestDB：数据库最大内存使用量，单位MB
+  # ilp_addr: 127.0.0.1:9000 # 仅 QuestDB：批量写入使用的 ILP(HTTP) 端点（host:port 或 http(s)://host:port）；不填时取 url 的主机加端口 9000；填 off 则改用参数化 INSERT
 spider_addr: 127.0.0.1:6789  # 爬虫监听的端口和地址
 rpc_channels:  # 支持的全部rpc渠道
   # 邮件通知渠道

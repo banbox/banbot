@@ -89,7 +89,7 @@ func migrationStatement(t *testing.T, script, table string) string {
 // source of truth for databases that were created before the specs existed.
 func TestTableSpecDDLMatchesTheMigrationScripts(t *testing.T) {
 	quest, pg := &questBackend{}, &pgBackend{}
-	for _, spec := range []*TableSpec{corpActionTable.Spec(), calendarDaySpec, calendarCovSpec} {
+	for _, spec := range []*TableSpec{corpActionTable.Spec(), calendarDaySpec, calendarCovSpec, aliasSpec} {
 		want := normalizeDDL(migrationStatement(t, ddlQdbMigrations, spec.Quest))
 		if got := normalizeDDL(quest.DDL(spec)[0]); got != want {
 			t.Errorf("%s quest DDL\n got %s\nwant %s", spec.Quest, got, want)

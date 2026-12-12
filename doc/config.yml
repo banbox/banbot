@@ -279,6 +279,7 @@ database:  # 数据库配置
   # sid_registry_url: postgresql://user:password@127.0.0.1:5432/banbot # QuestDB 多写进程 SID 注册库
   qdb_mem_pct: 0.3 # QuestDB 内存使用比例
   qdb_max_mem_mb: 16384 # QuestDB 最大内存 MB
+  # ilp_addr: 127.0.0.1:9000 # 仅 QuestDB：K 线批量写入走的 ILP(HTTP) 端点，host:port 或 http(s)://host:port；不填时取 url 的主机 + 9000；off 关闭 ILP，改用参数化 INSERT
   retention: all
   max_pool_size: 50  # 连接池最大大小
   auto_create: true  # 数据库不存在时，是否自动创建

@@ -31,6 +31,8 @@ type ColSpec struct {
 	PgType string
 	// NoDefault omits the PG default of a value column.
 	NoDefault bool
+	// PgDefault is an explicit PG default (a key column has none otherwise).
+	PgDefault string
 }
 
 // TableSpec declares an append-only versioned table once; both backends generate their DDL and statements from
@@ -131,7 +133,10 @@ func (t *TableSpec) pgDDL(d Dialect) []string {
 	for i := range t.Cols {
 		c := &t.Cols[i]
 		tail := "NOT NULL"
-		if !c.Key && !c.NoDefault {
+		switch {
+		case c.PgDefault != "":
+			tail += " DEFAULT " + c.PgDefault
+		case !c.Key && !c.NoDefault:
 			tail += " DEFAULT " + pgZero(c.Type)
 		}
 		if c.Key && inline {

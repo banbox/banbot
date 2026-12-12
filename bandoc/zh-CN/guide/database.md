@@ -23,11 +23,14 @@ database:
   auto_create: true
   qdb_mem_pct: 0.3       # 系统总内存的分配比例，有效范围 (0,1]
   qdb_max_mem_mb: 16384  # 内存使用上限，单位 MB
+  # ilp_addr: 127.0.0.1:9000  # 批量写入使用的 ILP(HTTP) 端点（默认取 url 的主机，端口 9000；off 关闭）
 ```
 
 连接失败且后端被判定为 QuestDB 时，banbot 会尝试在运行机器上安装并启动 QuestDB；它不会替您部署远程服务器。自动安装支持 macOS、Linux、Windows，首次安装需要网络；离线使用请预先安装数据库。自动启动的数据目录为 `<BanDataDir>/qdbdata`。远程连接失败时应先检查目标服务、地址、端口和认证，不要把本机自动启动当作远端恢复。
 
 `qdb_mem_pct` 默认 0.3，`qdb_max_mem_mb` 默认 16384，仅在 banbot 启动本机 QuestDB 时用于内存调优，不是已有远程服务或整个进程的硬内存限制。比例基于系统总内存，0 或无效值采用默认值。
+
+K 线批量写入经 QuestDB 行协议（ILP）的 HTTP 端点完成，地址为 `ilp_addr`（默认取 `url` 的主机、端口 9000，并以 `url` 中的用户名密码做 Basic 认证）。NULL 值不写入该列，数值按列类型转换；遇到 ILP 无法表示的值（如 JSON）或请求失败时，回落为参数化 INSERT（K 线表按 `(sid, ts)` 去重，重写安全）。一次失败后 30 秒内不再尝试 ILP。设置 `ilp_addr: off` 则始终使用 INSERT。ILP 与 INSERT 一样异步可见：依赖读取前须先等待可见。
 
 QuestDB WAL 写入异步可见，成功写入不保证下一次查询立即读到数据。手动 SQL 维护时应等待预期数据可见，替换表前核实新表内容，超时保留恢复标记；不要因一次空查询删除旧表或清理恢复状态。
 
