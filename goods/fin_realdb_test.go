@@ -2,6 +2,7 @@ package goods
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,7 +126,9 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 
 	// ---- back-test: the store is read once and every refresh answers for its own time ----
 	refs := NewRefData()
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: &config.Config{}, Symbols: catalog, Storage: storage, Refs: refs}
+	deps := &RuntimeDeps{
+		Env:  &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Refs: refs}
 
 	got, err := member.FilterWithRuntimeDeps(deps, all, at(29))
 	wantPairs(t, "index members before the risk warning", got, err, "A.SH", "C.SH", "D.SH")
@@ -176,7 +179,9 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	wantPairs(t, "growth after B's report", got, err, "B.SH")
 
 	// without a runtime cache every refresh reads the store itself and answers the same
-	bare := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: &config.Config{}, Symbols: catalog, Storage: storage}
+	bare := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+	}
 	got, err = bigCap.FilterWithRuntimeDeps(bare, all, at(45)-1)
 	wantPairs(t, "market cap without a cache", got, err, "B.SH", "C.SH")
 	got, err = member.FilterWithRuntimeDeps(bare, all, at(50))
@@ -184,7 +189,9 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 
 	// ---- live: rows that arrive later are picked up once the recheck interval has passed ----
 	liveRefs := NewRefData()
-	live := &RuntimeDeps{Core: &core.State{}, Config: &config.Config{}, Symbols: catalog, Storage: storage, Refs: liveRefs}
+	live := &RuntimeDeps{
+		Env:  &rtenv.Env{Core: &core.State{}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Refs: liveRefs}
 	t1 := at(70)
 	got, err = bigCap.FilterWithRuntimeDeps(live, all, t1)
 	wantPairs(t, "live market cap", got, err, "A.SH", "B.SH") // C's snapshot of day 20 is past the default age

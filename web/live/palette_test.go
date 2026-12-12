@@ -93,7 +93,7 @@ func TestPaletteRouteAuthorization(t *testing.T) {
 		c.Locals("accounts", map[string]string{"acc": "read"})
 		return c.Next()
 	})
-	RegisterBotAPI(embedded.Group("/api/bot"), *deps)
+	RegisterBotAPI(embedded.Group("/api/bot"), deps)
 	paletteTestRequest(t, embedded, "", "acc", "", http.StatusUnauthorized)
 }
 

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,7 +55,7 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Config: config.NewSnapshotWithDirs(nil, t.TempDir(), root), Symbols: symbols,
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), root), Symbols: symbols},
 	}})
 	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketSpot))
 	t.Cleanup(s.Stop)
@@ -122,7 +123,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog(),
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
 	}})
 	t.Cleanup(s.Stop)
 	var got paletteResponse

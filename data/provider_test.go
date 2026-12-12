@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"math"
 	"net"
@@ -32,10 +33,14 @@ type providerBlockingConn struct {
 }
 
 func TestRuntimeProvidersRequireExplicitStrategyState(t *testing.T) {
-	if provider, err := NewHistProviderWithRuntimeDeps(&RuntimeDeps{}, nil, nil, nil, false, nil); err == nil || provider != nil {
+	if provider, err := NewHistProviderWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, nil, nil, nil, false, nil); err == nil || provider != nil {
 		t.Fatalf("historical provider = %#v, error = %v", provider, err)
 	}
-	if provider, err := NewLiveProviderWithRuntimeDeps(&RuntimeDeps{}, nil, nil); err == nil || provider != nil {
+	if provider, err := NewLiveProviderWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, nil, nil); err == nil || provider != nil {
 		t.Fatalf("live provider = %#v, error = %v", provider, err)
 	}
 }
@@ -186,7 +191,9 @@ func (r *providerLifecycleRecorder) OnCloseWait(call func()) {
 
 func TestLiveProviderRegistersDirectRuntimeLifecycle(t *testing.T) {
 	recorder := &providerLifecycleRecorder{}
-	provider := &LiveProvider{deps: &RuntimeDeps{Callbacks: recorder}}
+	provider := &LiveProvider{deps: &RuntimeDeps{
+		Env:       &rtenv.Env{},
+		Callbacks: recorder}}
 	provider.registerLifecycle()
 	provider.registerLifecycle()
 	if recorder.close == nil || recorder.wait == nil {
@@ -262,7 +269,8 @@ func TestLiveProviderHandlerStopsAfterFeederError(t *testing.T) {
 // messages must match; the wall clock keeps unfinished-bar timing realistic.
 func liveProviderTestDeps() *RuntimeDeps {
 	return &RuntimeDeps{
-		Clock:        btime.NewClockState(false, nil),
+		Env: &rtenv.Env{Clock: btime.NewClockState(false, nil)},
+
 		ExchangeName: "test",
 		MarketType:   "spot",
 	}
@@ -337,6 +345,8 @@ func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
 			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		deps: &RuntimeDeps{
+			Env: &rtenv.Env{},
+
 			Callbacks:    tracker,
 			ExchangeName: "test",
 			MarketType:   "spot",
@@ -638,7 +648,9 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 		symbols: testSymbols(),
 		deps:    liveProviderTestDeps(),
 		Provider: Provider[IDataFeeder]{
-			deps: &RuntimeDeps{Symbols: testSymbols()},
+			deps: &RuntimeDeps{
+				Env: &rtenv.Env{Symbols: testSymbols()},
+			},
 			holders: map[int32]IDataFeeder{1: &stubDataFeeder{
 				symbol: "BTC/USDT",
 				states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
@@ -830,7 +842,9 @@ func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
 		t.Fatalf("owning runtime pairs = %v, want one", got)
 	}
 
-	provider := &Provider[IDataFeeder]{deps: &RuntimeDeps{}}
+	provider := &Provider[IDataFeeder]{deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}}
 	if got := wsPairs(provider.wsRegistry(), core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
 	}
@@ -845,7 +859,9 @@ func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 	// the sids are not in symbol order: the warmup order follows the symbols
 	catalog, pairs := testPairs("SOL/USDT", "BTC/USDT", "ETH/USDT")
 	p := &Provider[IDataFeeder]{
-		deps:    &RuntimeDeps{Symbols: catalog},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: catalog},
+		},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
@@ -874,7 +890,9 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	secondCreated := make(chan struct{})
 	catalog, _ := testPairs("BTC/USDT", "ETH/USDT")
 	provider := &Provider[IDataFeeder]{
-		deps:    &RuntimeDeps{Symbols: catalog},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: catalog},
+		},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
@@ -956,6 +974,8 @@ func TestComparePairTFCacheUsesTimeframeTieBreak(t *testing.T) {
 // subscription resolves its alignment offsets through this adapter only.
 func feederTestExchangeDeps(name, market string) *RuntimeDeps {
 	return &RuntimeDeps{
+		Env: &rtenv.Env{},
+
 		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: market}}),
 		ExchangeName: name,
 		MarketType:   market,
@@ -1088,7 +1108,9 @@ func TestRunHistFeedersRotatesExactTies(t *testing.T) {
 		&stubHistFeeder{name: "second", symbol: "same", times: []int64{100, 100}, runs: &runs},
 	}
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
@@ -1111,7 +1133,9 @@ func TestRunHistFeedersOrdersByTimeAndSymbol(t *testing.T) {
 		&stubHistFeeder{symbol: "a", times: []int64{100, 200}, runs: &runs},
 	}
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
@@ -1138,7 +1162,9 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 	}
 	makeCalls := 0
 
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder {
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder {
 		makeCalls++
 		if makeCalls == 1 {
 			return []IHistFeeder{base}
@@ -1160,7 +1186,9 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 }
 
 func TestRunHistFeedersHandlesEmptyFeeders(t *testing.T) {
-	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
+	err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
@@ -1177,8 +1205,7 @@ func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
 // same-bar symbols with the configured seed, other modes keep symbol order.
 func barOrderTestDeps(backtest bool, seed uint64) *RuntimeDeps {
 	return &RuntimeDeps{
-		Core:   &core.State{BackTestMode: backtest},
-		Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", ""),
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: backtest}, Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
 	}
 }
 

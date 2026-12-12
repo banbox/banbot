@@ -59,8 +59,8 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 }
 
 func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
-	if j != nil && j.strategyState != nil && j.strategyState.Config != nil {
-		return j.strategyState.Config
+	if j != nil && j.strategyState != nil && j.strategyState.ConfigView() != nil {
+		return j.strategyState.ConfigView()
 	}
 	if s != nil && s.runtimeConfig != nil {
 		return s.runtimeConfig

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -25,7 +26,7 @@ func intrabarMgrForTest(t testing.TB) *SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
 	mgr := &SimBroker{entryGate: entryGate{runtimeCore: deps.Core}, backtest: deps.Core.BackTestMode}
-	mgr.runtimeCfg = makeRuntimeOrderConfig(*deps, config.DefAcc)
+	mgr.runtimeCfg = makeRuntimeOrderConfig(deps, config.DefAcc)
 	return mgr
 }
 
@@ -100,9 +101,8 @@ func TestLocalOrderMgrIntrabarHelpersUseRuntimeMode(t *testing.T) {
 				Accounts:         map[string]*config.AccountConfig{config.DefAcc: {}},
 			})
 			mgr := &SimBroker{entryGate: entryGate{runtimeCore: state}, backtest: state.BackTestMode}
-			mgr.runtimeCfg = makeRuntimeOrderConfig(RuntimeDeps{
-				Core:   state,
-				Config: runtimeConfig,
+			mgr.runtimeCfg = makeRuntimeOrderConfig(&RuntimeDeps{
+				Env: &rtenv.Env{Core: state, Config: runtimeConfig},
 			}, config.DefAcc)
 
 			wantPrice := simMarketPriceWithLegacy(bar, 0.1, test.wantLegacy)

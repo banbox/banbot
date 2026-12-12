@@ -1,9 +1,9 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"maps"
 	"slices"
 	"sort"

@@ -3,6 +3,7 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
 	"sort"
@@ -424,8 +425,8 @@ func callStratSymbolsWithExchange(strategyState *State, state *core.State, symbo
 			zap.Int("add", len(adds)), zap.Int("remove", len(removes)))
 		if len(adds) > 0 {
 			var labels []string
-			if stgy.Policy != nil && strategyState.Config != nil {
-				labels = strategyState.Config.PolicyMarkets(stgy.Policy)
+			if stgy.Policy != nil && strategyState.ConfigView() != nil {
+				labels = strategyState.ConfigView().PolicyMarkets(stgy.Policy)
 			}
 			newPairs := make([]*orm.Instrument, 0, len(adds))
 			for _, name := range adds {
@@ -1248,8 +1249,9 @@ func getPolicyPairsWithStrategyState(strategyState *State, state *core.State, sy
 	strategyState.policyMu.Unlock()
 	curMS := runtimeTimeMSFor(strategyState)
 	filterDeps := &goods.RuntimeDeps{
-		Core: state, Clock: strategyState.Clock, Config: cfg,
-		Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Exchange: exchange,
+		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSnapshot(cfg, "")},
+
+		Exchange: exchange,
 	}
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.
@@ -1321,13 +1323,13 @@ func cfgOf(strategyState *State) *config.Config {
 	if strategyState == nil {
 		return nil
 	}
-	return strategyState.Config
+	return strategyState.ConfigView()
 }
 
 // policyMarketPairs keeps the instruments of the markets a policy runs on (`run_policy[].markets`, default all).
 // An instrument no market lists stays: it is served by the runtime's only market.
 func policyMarketPairs(state *State, symbols *orm.Catalog, pol *config.RunPolicyConfig, pairs []*orm.Instrument) []*orm.Instrument {
-	if state == nil || state.Config == nil || symbols == nil || pol == nil || len(pol.Markets) == 0 || symbols.Markets().Len() == 0 {
+	if state == nil || state.ConfigView() == nil || symbols == nil || pol == nil || len(pol.Markets) == 0 || symbols.Markets().Len() == 0 {
 		return pairs
 	}
 	res := make([]*orm.Instrument, 0, len(pairs))

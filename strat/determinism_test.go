@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"testing"
 
@@ -41,7 +42,7 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeBackTest)
-	strategies := NewStateWithRuntime(state, nil, cfg, nil, nil)
+	strategies := NewStateWithEnv(&rtenv.Env{Core: state, Config: config.WrapSnapshot(cfg, "")})
 	strategies.BindRuntimeAccounts(cfg.Accounts)
 	orders := ormo.NewOrderState()
 	openOrders, lock := orders.GetOpenODs("default")

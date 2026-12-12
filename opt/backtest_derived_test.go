@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"testing"
 
@@ -32,12 +33,13 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	if err := symbols.SetInstruments([]*orm.Instrument{a, b}); err != nil {
 		t.Fatal(err)
 	}
-	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{Core: state, Symbols: symbols,
-		Config: config.NewSnapshot(&config.Config{
+	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols, Config: config.NewSnapshot(&config.Config{
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			BaseCurrency:  "USDT",
-		})}, true, nil, nil, nil)
+		})},
+	}, true, nil, nil, nil)
 	if lite.runErr != nil {
 		t.Fatal(lite.runErr)
 	}

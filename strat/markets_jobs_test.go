@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -146,7 +147,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		&config.RunPolicyConfig{Name: onlyA, Markets: []string{"a"}},
 		&config.RunPolicyConfig{Name: everywhere},
 	)
-	state := NewStateWithRuntime(f.core, f.clock, cfg, f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(cfg, ""), Symbols: f.symbols, Markets: f.markets})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 
@@ -202,7 +203,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 // created.
 func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 	f := newMarketsJobsFixture(t)
-	state := NewStateWithRuntime(f.core, f.clock, f.config(), f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: f.symbols, Markets: f.markets})
 	state.BindRuntimeOrders(ormo.NewOrderState())
 	state.ensureMaps()
 	for _, account := range []string{"accA", "accB"} {
@@ -231,7 +232,7 @@ func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 
 func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 	f := newMarketsJobsFixture(t)
-	state := NewStateWithRuntime(f.core, f.clock, f.config(), f.symbols, f.markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: f.symbols, Markets: f.markets})
 	// a short name expands to the instrument of the market that has it, with the configured quote preference
 	// (a short name and the full symbol of one instrument name it once)
 	got, err := resolvePairNames(state, &config.RunPolicyConfig{}, "AAA", "BBB", marketsJobsPairB)
@@ -251,7 +252,7 @@ func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 		t.Fatalf("unknown name: %v, want invalid symbol", err)
 	}
 	// a state without markets resolves through the default venue of its catalog
-	bare := NewStateWithRuntime(f.core, f.clock, f.config(), orm.NewCatalogForVenue("alpha"), nil)
+	bare := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSnapshot(f.config(), ""), Symbols: orm.NewCatalogForVenue("alpha")})
 	if err := bare.Symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: marketsJobsPairA, Base: "AAA", Quote: "USDT"},
 	}); err != nil {
@@ -322,7 +323,7 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 		},
 		RunPolicy: []*config.RunPolicyConfig{{Name: name}},
 	}
-	state := NewStateWithRuntime(coreState, clock, cfg, symbols, markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols, Markets: markets})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 

@@ -754,7 +754,7 @@ func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
 		// Requests queued by the callback carry event-derived command IDs and
 		// are submitted before the delivery is acknowledged, so a crash
 		// replays callback and flush with identical IDs. m.mu is not held.
-		flushCallbackOrders(&m.deps, job, m.ProcessOrders)
+		flushCallbackOrders(m.deps, job, m.ProcessOrders)
 	} else {
 		fn()
 	}
@@ -937,7 +937,7 @@ func (m *HubOrderMgr) publishJobsLocked() {
 	}
 }
 
-func initHubOrderMgr(deps RuntimeDeps, callback FnOdCb) {
+func initHubOrderMgr(deps *RuntimeDeps, callback FnOdCb) {
 	if existing := deps.Trading.OrderManager(deps.DefaultAccount); existing != nil {
 		if _, ok := existing.(*HubOrderMgr); !ok {
 			panic("biz: local manager must stop before Hub cutover")

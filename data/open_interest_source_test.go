@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sort"
 	"testing"
@@ -271,7 +272,9 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	clock := btime.NewClockState(true, nil)
-	rtDeps := &RuntimeDeps{Core: coreState, Clock: clock, Catalog: cat, Exchange: ex}
+	rtDeps := &RuntimeDeps{
+		Env:     &rtenv.Env{Core: coreState, Clock: clock},
+		Catalog: cat, Exchange: ex}
 	cat.BindRuntimeDeps(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
@@ -371,10 +374,10 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				coreState.NetDisable = true
 			}
 			cat.BindRuntimeDeps(&RuntimeDeps{
-				Core:     coreState,
-				Clock:    btime.NewClockState(true, nil),
-				Catalog:  cat,
-				Config:   snap,
+				Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: snap},
+
+				Catalog: cat,
+
 				Exchange: ex,
 			})
 

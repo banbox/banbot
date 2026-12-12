@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -49,15 +50,15 @@ func (c *closeRecorder) snapshot() []*ormo.InOutOrder {
 
 func enablePerf(t *testing.T, rt *Runtime, cfg *config.StratPerfConfig) {
 	t.Helper()
-	old := rt.Strategies.Config
+	oldEnv := rt.Strategies.RuntimeEnv()
 	next := &config.Config{}
-	if old != nil {
+	if old := oldEnv.ConfigView(); old != nil {
 		cp := *old
 		next = &cp
 	}
 	next.StratPerf = cfg
-	rt.Strategies.Config = next
-	t.Cleanup(func() { rt.Strategies.Config = old })
+	rt.Strategies.BindEnv(oldEnv.With(func(e *rtenv.Env) { e.Config = config.WrapSnapshot(next, oldEnv.DataDir()) }))
+	t.Cleanup(func() { rt.Strategies.BindEnv(oldEnv) })
 }
 
 func perfTestConfig(enable bool) *config.StratPerfConfig {

@@ -3,6 +3,7 @@ package dev
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -23,7 +24,9 @@ const auditListURL = "/api/dev/data_audit_reports"
 const auditDetailURL = "/api/dev/data_audit_report"
 
 func dataAuditTestApp(dir string) *fiber.App {
-	server := &DevServer{Data: &data.RuntimeDeps{Config: &config.Snapshot{DataDir: dir}}}
+	server := &DevServer{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
+	}}
 	app := fiber.New()
 	app.Get(auditListURL, server.getDataAuditReports)
 	app.Get(auditDetailURL, server.getDataAuditReport)

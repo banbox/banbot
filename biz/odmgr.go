@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -517,7 +519,7 @@ func (o *SimBroker) localExit(od *ormo.InOutOrder, exitAt int64, tag string, pri
 	return od.Save()
 }
 
-func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
+func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 	o.runtimeCore = deps.Core
 	if o.runtimeCore == nil {
 		o.runtimeCore, _ = core.NewState(nil)
@@ -536,8 +538,14 @@ func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
 		o.prices = com.NewPriceState()
 	}
-	deps.Core = o.runtimeCore
-	deps.Clock = o.clock
+	// The manager keeps its own view of the runtime: defaults it filled in (core, clock, market) must not leak
+	// into the caller's deps, so it owns a private copy built on a derived Env.
+	own := *deps
+	own.Env = deps.Env.With(func(e *rtenv.Env) {
+		e.Core = o.runtimeCore
+		e.Clock = o.clock
+	})
+	deps = &own
 	if deps.Orders != nil {
 		deps.Orders.SetLive(o.runtimeCore.LiveMode)
 	}
@@ -545,6 +553,9 @@ func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 		deps.Market = &com.MarketState{Prices: o.prices}
 	} else if deps.Market.Prices == nil {
 		deps.Market.Prices = o.prices
+	}
+	if deps.Data == nil {
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	}
 	o.walletDeps = deps
 	o.backtest = o.runtimeCore.BackTestMode
@@ -559,7 +570,7 @@ func (o *SimBroker) bindRuntimeDeps(deps RuntimeDeps) {
 	o.wallet.bindRuntimeDeps(deps)
 }
 
-func makeRuntimeOrderConfig(deps RuntimeDeps, account string) runtimeOrderConfig {
+func makeRuntimeOrderConfig(deps *RuntimeDeps, account string) runtimeOrderConfig {
 	result := runtimeOrderConfig{}
 	if deps.Config == nil {
 		return result
@@ -646,7 +657,7 @@ func (o *SimBroker) walletsForOrder() *BanWallets {
 }
 
 func (o *SimBroker) executionDeps() *RuntimeDeps {
-	return &o.walletDeps
+	return o.walletDeps
 }
 
 func (o *SimBroker) refineTimeFrame(strategy, timeframe string) string {

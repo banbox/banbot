@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -207,19 +208,18 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		RunPolicy:     []*config.RunPolicyConfig{{Name: stratName, RunTimeframes: []string{tf}}},
 	}
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         config.NewSnapshot(cfg),
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(ex, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -338,7 +338,9 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		coreState.SetRunMode(core.RunModeLive)
 		coreState.SetRunEnv(core.RunEnvProd)
 
-		deps := completeTraderDepsForTest(RuntimeDeps{Core: coreState})
+		deps := completeTraderDepsForTest(&RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState},
+		})
 		wallet := deps.Trading.Wallet("default")
 		wallet.bindRuntimeDeps(deps)
 
@@ -387,14 +389,11 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		if setErr := symbols.SetInstruments([]*orm.Instrument{btc}); setErr != nil {
 			t.Fatal(setErr)
 		}
-		deps := completeTraderDepsForTest(RuntimeDeps{
-			Core:    coreState,
-			Clock:   clock,
-			Market:  market,
-			Symbols: symbols,
-			Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT",
-				Accounts: map[string]*config.AccountConfig{"default": {}}}),
-			Markets: marketsTyped(ex, banexg.MarketSpot),
+		deps := completeTraderDepsForTest(&RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT",
+				Accounts: map[string]*config.AccountConfig{"default": {}}}), Markets: marketsTyped(ex, banexg.MarketSpot)},
+
+			Market: market,
 		})
 		wallet := deps.Trading.Wallet("default")
 		wallet.bindRuntimeDeps(deps)
@@ -484,8 +483,9 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		defer coreState.Close()
 		coreState.SetRunMode(core.RunModeBackTest)
 
-		deps := completeTraderDepsForTest(RuntimeDeps{
-			Core:            coreState,
+		deps := completeTraderDepsForTest(&RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState},
+
 			SharedExecution: borrow,
 		})
 		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "shared"}}

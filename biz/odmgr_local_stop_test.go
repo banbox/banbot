@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -10,8 +11,10 @@ import (
 func TestInitLocalOrderMgrUsesScopedBacktestStop(t *testing.T) {
 	originalStopAll := core.StopAll
 	t.Cleanup(func() { core.StopAll = originalStopAll })
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")})
-	deps := *trader.RuntimeDependencies()
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")},
+	})
+	deps := trader.RuntimeDependencies()
 	liveStopCalls := 0
 	localStopCalls := 0
 	core.StopAll = func() { liveStopCalls++ }

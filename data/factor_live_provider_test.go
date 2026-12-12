@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"path/filepath"
 	"testing"
@@ -84,7 +85,9 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		c.ExpiryMS = 2 * hour
 		c.Prices = runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"}
 	}
-	deps := &data.RuntimeDeps{Core: &core.State{LiveMode: true}, Clock: clock, Symbols: state, Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
+	deps := &data.RuntimeDeps{
+		Env:        &rtenv.Env{Core: &core.State{LiveMode: true}, Clock: clock, Symbols: state},
+		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	out := &providerFactorOutput{}
 	live, err := runner.NewLive(c, sink, clock.TimeMS, out)
 	if err != nil {

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -24,9 +25,11 @@ func TestRitaDelistExitTimestampAndFunding(t *testing.T) {
 	state.BackTestMode, state.EnvReal = true, false
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
+		DefaultAccount: "cleanup-test"})
 	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
-	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.bindRuntimeDeps(trader.RuntimeDependencies())
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 
 	t0 := int64(1_600_000_000_000)
@@ -93,9 +96,11 @@ func TestDelistSweepInRun(t *testing.T) {
 	state.BackTestMode, state.EnvReal = true, false
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
+		DefaultAccount: "cleanup-test"})
 	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
-	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
+	mgr.bindRuntimeDeps(trader.RuntimeDependencies())
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 	t0 := int64(1_600_000_000_000)
 	deadLast := t0 + 30*day

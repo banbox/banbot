@@ -96,7 +96,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 		t.Fatalf("periodic event=%+v error=%v", event, err)
 	}
 
-	wallet := biz.InitFakeWalletsWithRuntimeDeps(*deps)
+	wallet := biz.InitFakeWalletsWithRuntimeDeps(deps)
 	update := func(value float64) {
 		biz.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{Assets: map[string]*banexg.Asset{
 			"USD": {Free: value, Total: value},

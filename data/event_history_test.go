@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"testing"
 
@@ -50,7 +51,9 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 	if len(p.series) != 1 {
 		t.Fatal("event stream did not create one reader")
 	}
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
+	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(received) != 4 || !received[0].IsWarmUp || !received[1].IsWarmUp || received[2].IsWarmUp || received[3].IsWarmUp {

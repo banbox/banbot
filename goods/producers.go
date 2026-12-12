@@ -211,8 +211,8 @@ func (p *symbolsProducer) Produce(deps *RuntimeDeps, _ int64) (*Production, *err
 // name is an error, never skipped. The name may carry the market label ("us_stock@AAPL").
 func (d *RuntimeDeps) resolveName(name string) (string, *errs.Error) {
 	var prefer []string
-	if d.Config != nil {
-		prefer = d.Config.QuoteCurrencies()
+	if d.ConfigView() != nil {
+		prefer = d.ConfigView().QuoteCurrencies()
 	}
 	refs, err := d.Symbols.FindMarkets(name, []string{d.Market.Label}, prefer...)
 	if err != nil {
@@ -248,7 +248,7 @@ func (listedProducer) Produce(deps *RuntimeDeps, _ int64) (*Production, *errs.Er
 	if deps == nil || deps.Exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required to list the instruments of a market")
 	}
-	return &Production{Symbols: volumeMarketSymbols(deps, deps.Exchange, deps.Config)}, nil
+	return &Production{Symbols: volumeMarketSymbols(deps, deps.Exchange, deps.ConfigView())}, nil
 }
 
 // futureProducer produces the dominant contract or the contract chain of futures products.

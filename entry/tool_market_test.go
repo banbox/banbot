@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func toolVenue(id, marketType string) banexg.BanExchange {
 }
 
 func TestRuntimeToolQueriesNeedsAMarketLabelWithSeveralMarkets(t *testing.T) {
-	rt := &runtime.Runtime{Markets: exg.MarketsOf(toolVenue("alpha", banexg.MarketSpot), toolVenue("beta", banexg.MarketLinear))}
+	rt := &runtime.Runtime{Env: &rtenv.Env{Markets: exg.MarketsOf(toolVenue("alpha", banexg.MarketSpot), toolVenue("beta", banexg.MarketLinear))}}
 	_, _, err := runtimeToolQueries(rt, nil, "kline maintenance", "")
 	if err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("several markets without a label = %v, want a not-supported error", err)

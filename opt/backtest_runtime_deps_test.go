@@ -2,6 +2,8 @@ package opt
 
 import (
 	"context"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +21,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
+func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	if deps.Core == nil {
 		deps.Core = &core.State{}
 	}
@@ -67,13 +69,16 @@ func completeBacktestDepsForTest(deps biz.RuntimeDeps) biz.RuntimeDeps {
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
 	}
+	if deps.Data == nil {
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+	}
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
 	return deps
 }
 
-func newBacktestTraderForTest(t *testing.T, deps biz.RuntimeDeps) biz.Trader {
+func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) biz.Trader {
 	t.Helper()
 	trader, err := biz.NewTraderWithRuntimeDeps(completeBacktestDepsForTest(deps))
 	if err != nil {
@@ -118,9 +123,8 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
-	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{
-		Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols,
-		Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{}),
+	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, true, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
@@ -149,7 +153,9 @@ func TestBacktestSeriesContextUsesRuntimeCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{Core: state})
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
 	got := backtest.backtestSeriesContext()
 	select {

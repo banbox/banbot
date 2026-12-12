@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func reviewMgr(t *testing.T) *HubOrderMgr {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	m := &HubOrderMgr{ctx: ctx, journal: hubOrderJournal{Lots: map[string]*hubProjectedLot{}, Plans: map[string]*hubLotPlan{}}}
+	m := &HubOrderMgr{ctx: ctx, deps: &RuntimeDeps{Env: &rtenv.Env{}}, journal: hubOrderJournal{Lots: map[string]*hubProjectedLot{}, Plans: map[string]*hubLotPlan{}}}
 	m.config.StatePath = filepath.Join(t.TempDir(), "robot.json")
 	m.config.Client = execution.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
 	m.config.Bridge.Instruments = map[string]execution.Instrument{"BTC": {QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}}

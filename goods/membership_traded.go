@@ -124,7 +124,7 @@ func (f *TradedFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, 
 		last := arr[len(arr)-1]
 		bars[pair] = lastBar{timeMS: last.Time, volume: last.Volume, calID: calOf[pair]}
 	}
-	options := orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, tMS), deps.Storage)
+	options := orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, tMS), deps.Storage)
 	if err = orm.FastBulkOHLCVWithSymbolStateAndOptions(deps.Symbols, deps.Exchange, pairs, timeframe, 0, tMS, 1,
 		handle, options); err != nil {
 		return nil, err

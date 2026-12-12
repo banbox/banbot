@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -26,7 +27,9 @@ func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cache := &PairTFCache{TimeFrame: "1m", TFSecs: 60}
-			_, err := cache.fillLacksWithRuntimeDeps(&RuntimeDeps{Symbols: state}, test.exs, 60, 1_000, 2_000)
+			_, err := cache.fillLacksWithRuntimeDeps(&RuntimeDeps{
+				Env: &rtenv.Env{Symbols: state},
+			}, test.exs, 60, 1_000, 2_000)
 			if err == nil || err.Code != core.ErrInvalidSymbol {
 				t.Fatalf("fillLacksWithRuntimeDeps error = %v, want invalid symbol", err)
 			}
@@ -43,7 +46,9 @@ func TestFillLacksRejectsMissingRuntimeDeps(t *testing.T) {
 	if rows, err := cache.fillLacksWithRuntimeDeps(nil, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrBadConfig || rows != nil {
 		t.Fatalf("nil deps gap recovery rows=%v err=%v, want bad config", rows, err)
 	}
-	if rows, err := cache.fillLacksWithRuntimeDeps(&RuntimeDeps{}, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrInvalidSymbol || rows != nil {
+	if rows, err := cache.fillLacksWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exs, 60, 1_000, 2_000); err == nil || err.Code != core.ErrInvalidSymbol || rows != nil {
 		t.Fatalf("gap recovery without symbol state rows=%v err=%v, want invalid symbol", rows, err)
 	}
 	if cache.SubNextMS != 0 {
@@ -59,7 +64,9 @@ func TestTrySaveSeriesRuntimeDoesNotFallbackWithoutSymbolState(t *testing.T) {
 			Ins: &orm.Instrument{ID: 7, Symbol: "LEGACY/USDT", Base: "LEGACY", Quote: "USDT"},
 		}},
 	}
-	err := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{}, job, 60, newPeriodSta("1m"), newPeriodSta("1h"))
+	err := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, job, 60, newPeriodSta("1m"), newPeriodSta("1h"))
 	if err == nil || err.Code != core.ErrInvalidSymbol {
 		t.Fatalf("runtime save without symbol state error = %v, want invalid symbol", err)
 	}
@@ -71,11 +78,15 @@ func TestResolveSaveSeriesSymbolUsesExplicitRuntimeState(t *testing.T) {
 	if err := runtimeSymbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
 	}
-	got := resolveSaveSeriesSymbolWithDeps(&RuntimeDeps{Symbols: runtimeSymbols}, 7)
+	got := resolveSaveSeriesSymbolWithDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: runtimeSymbols},
+	}, 7)
 	if got != explicit && (got == nil || got.Symbol != explicit.Symbol) {
 		t.Fatalf("runtime save symbol = %+v, want %+v", got, explicit)
 	}
-	if got := resolveSaveSeriesSymbolWithDeps(&RuntimeDeps{}, 7); got != nil {
+	if got := resolveSaveSeriesSymbolWithDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, 7); got != nil {
 		t.Fatalf("save symbol without runtime symbol state = %+v, want nil", got)
 	}
 }
@@ -94,7 +105,9 @@ func TestTrySaveSeriesRejectsNilRowsBeforeRuntimeLookup(t *testing.T) {
 			{Sid: 7, TimeMS: 1, EndMS: 2, Ins: explicit},
 		},
 	}
-	if err := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{Symbols: symbols}, job, 60, newPeriodSta("1m"), newPeriodSta("1h")); err == nil || err.Code != core.ErrInvalidBars {
+	if err := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
+	}, job, 60, newPeriodSta("1m"), newPeriodSta("1h")); err == nil || err.Code != core.ErrInvalidBars {
 		t.Fatalf("nil row save error = %v, want invalid bars", err)
 	}
 }
@@ -112,7 +125,9 @@ func TestTrySaveSeriesStopsBeforeIOWhenRuntimeCanceled(t *testing.T) {
 	}
 
 	job := &SaveSeries{Sid: 7, Rows: []*orm.DataSeries{{Sid: 7, TimeMS: 1, EndMS: 2, Ins: explicit}}}
-	got := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{Core: state, Symbols: symbols}, job, 60,
+	got := trySaveSeriesWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols},
+	}, job, 60,
 		newPeriodSta("1m"), newPeriodSta("1h"))
 	if got == nil || got.Code != errs.CodeCancel {
 		t.Fatalf("canceled save error = %v, want cancellation", got)
@@ -124,7 +139,9 @@ func TestSeriesRepairRequiresRuntimeSymbolsBeforeSessionAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, repairErr := ensureSeriesToWithRuntimeDeps(&RuntimeDeps{Core: state}, nil, 7, "1h", 0, 1)
+	got, _, repairErr := ensureSeriesToWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, nil, 7, "1h", 0, 1)
 	if repairErr == nil || repairErr.Code != core.ErrInvalidSymbol || got != 0 {
 		t.Fatalf("missing runtime symbols repair = (end=%d, err=%v), want invalid symbol", got, repairErr)
 	}
@@ -136,7 +153,9 @@ func TestCanceledRuntimeSkipsDataRepairIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.Stop()
-	deps := &RuntimeDeps{Core: state, Symbols: orm.NewCatalogForVenue("runtime")}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: orm.NewCatalogForVenue("runtime")},
+	}
 	cache := &PairTFCache{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}
 	if _, got := cache.fillLacksWithRuntimeDeps(deps, &orm.Instrument{ID: 7, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}, 60, 2, 3); got == nil || got.Code != errs.CodeCancel {
 		t.Fatalf("canceled gap repair error = %v, want cancellation", got)

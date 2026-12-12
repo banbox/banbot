@@ -47,7 +47,7 @@ type CompareOrdersOptions struct {
 // Identity is read from the stored SID in the backtest file by the entry
 // boundary before its runtime is constructed.
 type CompareOrdersDeps struct {
-	Runtime  biz.RuntimeDeps
+	Runtime  *biz.RuntimeDeps
 	Identity *orm.Instrument
 	Logger   *zap.Logger
 }
@@ -297,7 +297,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	return dumpOrdersCSV(exgOdList, outPath, reportDeps)
 }
 
-func loadExgOrdersWithRuntimeDeps(deps biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
+func loadExgOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
 	save, err := biz.NewExgOrderSetWithRuntimeDeps(deps, account, exgName, market)
 	if err != nil {
 		return nil, err
@@ -808,7 +808,7 @@ func SnapshotFactors() map[string]FactorFunc {
 
 // BtFactorsWithRuntimeDeps evaluates rolling factors with state owned by one
 // runtime. It does not initialize, reset, or restore process-wide state.
-func BtFactorsWithRuntimeDeps(args []string, deps biz.RuntimeDeps) error {
+func BtFactorsWithRuntimeDeps(args []string, deps *biz.RuntimeDeps) error {
 	command, options := newBtFactorsCommand()
 	command.SetArgs(args)
 	if err := command.ParseFlags(args); err != nil {
@@ -1080,7 +1080,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 
 // CutOrdersInRangeWithRuntimeDeps performs the same replay-window clipping
 // with an explicit symbol catalog and storage owner.
-func CutOrdersInRangeWithRuntimeDeps(orders []*ormo.InOutOrder, startMS, endMS int64, deps biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
+func CutOrdersInRangeWithRuntimeDeps(orders []*ormo.InOutOrder, startMS, endMS int64, deps *biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
 	return cutOrdersInRange(orders, startMS, endMS, NewReportDeps(deps))
 }
 
@@ -1202,7 +1202,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 // BuildBtResultWithRuntimeDeps builds a report from an explicit runtime. The
 // path does not install or restore process-wide config, wallet, order, price,
 // or core state.
-func BuildBtResultWithRuntimeDeps(args *config.CmdArgs, deps biz.RuntimeDeps) *errs.Error {
+func BuildBtResultWithRuntimeDeps(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "build backtest result args are required")
 	}

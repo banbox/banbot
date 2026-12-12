@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"sort"
 	"strings"
 	"testing"
@@ -69,8 +70,9 @@ func TestPairRankings(t *testing.T) {
 	runCfg := snapshot.View()
 	runCfg.Pairs = nil
 	deps := &goods.RuntimeDeps{
-		Core: state, Clock: clock, Config: runCfg, DataDir: snapshot.DataDir,
-		Symbols: symbols, Markets: markets, ShowLog: false,
+		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSnapshot(runCfg, snapshot.DataDir)},
+
+		ShowLog: false,
 	}
 
 	if cfg.PairMgr == nil || cfg.PairMgr.Cron == "" {

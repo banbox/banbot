@@ -58,7 +58,7 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	defer conn.Release()
 	deps := rt.BizDeps()
 	return biz.CalcCorrelationWithRuntimeDeps(args, &biz.CorrelationRuntimeDeps{
-		Queries: q, Runtime: &deps, Market: market, Logger: rt.Core.Log(),
+		Queries: q, Runtime: deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +48,9 @@ func startBot(t *testing.T, account, env, secret string) *botFixture {
 	t.Setenv(env, secret)
 	app := fiber.New()
 	accounts := map[string]*config.AccountConfig{account: {}}
-	deps := biz.RuntimeDeps{DefaultAccount: account, Accounts: accounts, Config: config.NewSnapshot(&config.Config{Accounts: accounts}), Orders: ormo.NewOrderState()}
+	deps := &biz.RuntimeDeps{
+		Env:            &rtenv.Env{Config: config.NewSnapshot(&config.Config{Accounts: accounts})},
+		DefaultAccount: account, Accounts: accounts, Orders: ormo.NewOrderState()}
 	live.RegisterBotAPI(app.Group("/api/bot"), deps)
 	err := live.RegisterGatewayReadAPI(app, deps, config.GatewayReadConfig{
 		TokenEnv: env, Grants: map[string][]string{"operator": {account}},

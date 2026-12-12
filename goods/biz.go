@@ -46,7 +46,7 @@ func RefreshPairListWithRuntimeDeps(deps *RuntimeDeps, timeMS int64) ([]*orm.Ins
 	if err != nil {
 		return nil, err
 	}
-	cfg := deps.Config
+	cfg := deps.ConfigView()
 	deps.SkippedPairs = sel.Skipped
 	pairs := sel.Instruments()
 	// Names configured by policies (`run_policy[].pairs`) stay eligible for order admission.
@@ -110,7 +110,7 @@ func FilterPairsWithRuntimeDeps(filters []IFilter, deps *RuntimeDeps, pairs []st
 	if deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for pair filtering")
 	}
-	if deps.Config == nil {
+	if deps.ConfigView() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config is required for pair filtering")
 	}
 	if deps.Core == nil {
@@ -167,7 +167,7 @@ func runtimeShowLog(deps *RuntimeDeps) bool {
 // quantities are unrounded floats, costs come from the manifest) and only for symbols whose stored data overlaps the
 // backtest window (orm.RetiredSymbolReplayable); the order is that of vols.
 func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string) []string {
-	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.Config == nil {
+	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.ConfigView() == nil {
 		return kept
 	}
 	info := deps.Exchange.Info()
@@ -187,7 +187,7 @@ func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string)
 		if _, err := orm.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
 			continue // listed, dropped by the cost filter
 		}
-		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.Config) {
+		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
 			out = append(out, item.Symbol)
 		}
 	}

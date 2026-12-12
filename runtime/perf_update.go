@@ -206,7 +206,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	}
 	if !job.seeded {
 		job.seeded = true
-		t.seed(&deps, job, od, limit)
+		t.seed(deps, job, od, limit)
 	}
 	key := perfOrderKey(od)
 	for _, e := range job.ring {

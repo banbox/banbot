@@ -12,13 +12,13 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-func hubCloseDeps(deps biz.RuntimeDeps) biz.RuntimeDeps {
+func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	deps.Config = config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})
 	deps.Accounts = map[string]*config.AccountConfig{"default": {}}
 	return deps
 }
 
-func checkHubCliClose(t *testing.T, deps biz.RuntimeDeps, manager *biz.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
+func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *biz.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
 	t.Helper()
 	deps = hubCloseDeps(deps)
 	od, e := manager.EnterOrder(symbol, tf, &strat.EnterReq{CommandID: "cli-open", Tag: "cli"})

@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +24,11 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 	const secret = "db-password-must-stay-private"
 	args := &config.CmdArgs{Configs: config.ArrString{"original.yml"}, ConfigData: secret, TimeZone: "UTC"}
 	server, err := NewDevServer(DevDeps{
-		Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-			Database: &config.DatabaseConfig{Url: secret},
-		}, t.TempDir(), "")},
+		Data: &data.RuntimeDeps{
+			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+				Database: &config.DatabaseConfig{Url: secret},
+			}, t.TempDir(), "")},
+		},
 		SetupOnly: true, SetupArgs: args,
 	})
 	if err != nil {
@@ -88,7 +91,7 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 			t.Fatalf("unexpected status: %+v", status)
 		}
 		other := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-			Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "")},
 		}, SetupOnly: true})
 		t.Cleanup(other.Stop)
 		empty := other.inspectOnboarding(context.Background())
@@ -142,7 +145,9 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 			t.Fatalf("prepare temporary market fixtures: %v", err)
 		}
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{Storage: orm.NewStorage(pool, false, "")}})
+	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Storage: orm.NewStorage(pool, false, "")},
+	}})
 	t.Cleanup(s.Stop)
 	for _, test := range []struct {
 		exchange, market string
@@ -176,7 +181,9 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	draftServer := newDevServer(DevDeps{
-		Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, dir, "")}, SetupOnly: true,
+		Data: &data.RuntimeDeps{
+			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, "")},
+		}, SetupOnly: true,
 		SetupArgs: &config.CmdArgs{ConfigData: "markets: {main: {type: linear}}"},
 	})
 	t.Cleanup(draftServer.Stop)

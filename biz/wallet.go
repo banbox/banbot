@@ -93,7 +93,7 @@ const WalletStaleMS = int64(60 * 60 * 1000)
 
 // InitFakeWalletsWithRuntimeDeps initializes the simulated account owned by an explicit runtime from its
 // configured wallet amounts (config wallet_amounts): the account ledger is emptied and the amounts deposited.
-func InitFakeWalletsWithRuntimeDeps(deps RuntimeDeps, symbols ...string) *BanWallets {
+func InitFakeWalletsWithRuntimeDeps(deps *RuntimeDeps, symbols ...string) *BanWallets {
 	if deps.Trading == nil {
 		// This constructor returns no error, and allocating into this value copy
 		// would make the new wallet unreachable by the runtime owner.
@@ -146,7 +146,7 @@ func (w *BanWallets) nowMS() int64 {
 
 // bindRuntimeDeps binds the typed state the view reads. A simulated account gets its ledger here; a real
 // account has none and shows the venue's balances.
-func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
+func (w *BanWallets) bindRuntimeDeps(deps *RuntimeDeps) {
 	if w == nil {
 		return
 	}

@@ -3,6 +3,7 @@ package strat
 import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -17,7 +18,7 @@ import (
 func scoringStateForTest(cfg *config.Config, symbols *orm.Catalog, exchange banexg.BanExchange) *State {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
-	return NewStateWithRuntime(&core.State{BackTestMode: true}, clock, cfg, symbols, exg.MarketsOf(exchange))
+	return NewStateWithEnv(&rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols, Markets: exg.MarketsOf(exchange)})
 }
 
 func TestCalcPairTfScoresDoesNotSkipDiscoveryForFrozenStaticPairs(t *testing.T) {

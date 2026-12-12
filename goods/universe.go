@@ -100,7 +100,7 @@ func (u *Universe) Select(deps *RuntimeDeps, timeMS int64) (*Production, *errs.E
 		if symbols, _, err = selectExplicit(deps, symbols, timeMS); err != nil {
 			return nil, err
 		}
-	} else if err = orm.EnsureCurSymbolsWithRuntimeConfig(deps.Symbols, deps.Exchange, symbols, deps.Config, deps.DataDir, deps.Core); err != nil {
+	} else if err = orm.EnsureCurSymbolsWithRuntimeConfig(deps.Symbols, deps.Exchange, symbols, deps.ConfigView(), deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	if u.rank != nil {
@@ -154,8 +154,8 @@ func (d *RuntimeDeps) priceTimeframe() string {
 // (or an unknown base) needs no rate; any other without a rate is an error, never assumed to be 1.
 func (d *RuntimeDeps) fxRate(currency string, tMS int64) (float64, *errs.Error) {
 	base := ""
-	if d.Config != nil {
-		base = d.Config.BaseCurrency
+	if d.ConfigView() != nil {
+		base = d.ConfigView().BaseCurrency
 	}
 	if base == "" || currency == "" || currency == base {
 		return 1, nil
@@ -234,8 +234,8 @@ func (r *RefData) fxFunc(d *RuntimeDeps) orm.FXRateFunc {
 	defer r.mu.Unlock()
 	if r.fx == nil {
 		base := ""
-		if d.Config != nil {
-			base = d.Config.BaseCurrency
+		if d.ConfigView() != nil {
+			base = d.ConfigView().BaseCurrency
 		}
 		r.fx = orm.NewFXRates(orm.FXOptions{Base: base, Loader: orm.NewFXStoreLoader(
 			orm.NewSeriesStore(orm.NewSeriesRepo(storage)), d.Symbols, orm.FXStoreOptions{})})

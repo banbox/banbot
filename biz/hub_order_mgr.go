@@ -134,7 +134,7 @@ type hubOrderJournal struct {
 }
 
 type HubOrderMgr struct {
-	deps     RuntimeDeps
+	deps     *RuntimeDeps
 	config   HubOrderBridgeConfig
 	callback FnOdCb
 	mu       sync.Mutex
@@ -188,7 +188,7 @@ func hubRandomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func NewHubOrderMgr(deps RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
+func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

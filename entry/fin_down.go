@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strings"
 	"time"
@@ -87,8 +88,7 @@ func runFinDown(ctx context.Context, args *config.CmdArgs, statements, since str
 	}
 	defer func() { rt.Close(); rt.Join() }()
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: rt.Core, Clock: rt.Clock, Config: snapshot.View(), DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets,
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: snapshot},
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err

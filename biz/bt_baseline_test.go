@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -462,19 +463,18 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, tb.TempDir(), "")
 	exchange := newBLExchangeFor(blSymbols, blMarketType())
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         com.NewMarketState(),
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": account},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exchange, blMarketType()),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, blMarketType())},
+
+		Market:     com.NewMarketState(),
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": account},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -494,7 +494,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, exsList, tfScores, deps.Orders); loadErr != nil {
 		tb.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(&deps)
+	InitOdSubsWithRuntimeDeps(deps)
 	trader, trErr := NewTraderWithRuntimeDeps(deps)
 	if trErr != nil {
 		tb.Fatal(trErr)
@@ -719,7 +719,7 @@ func blCompareGolden(t *testing.T, name, got string) {
 
 // blFeedFunding hands a settled funding_rate point to the account's order manager, as the trader does for a
 // subscribed funding series.
-func blFeedFunding(deps RuntimeDeps, symbol string, evt *orm.DataSeries) {
+func blFeedFunding(deps *RuntimeDeps, symbol string, evt *orm.DataSeries) {
 	if mgr, ok := deps.Trading.OrderManager("default").(*SimBroker); ok {
 		if ins, _ := deps.Symbols.Resolve(symbol); ins != nil {
 			mgr.RecordFundingSeries(ins.ID, evt)

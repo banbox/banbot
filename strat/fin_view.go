@@ -151,10 +151,10 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 
 // finRunEndMS is the last time a back-test asks about (0 = unknown or live: no upper bound).
 func (s *State) finRunEndMS() int64 {
-	if s == nil || s.Core == nil || !s.Core.BackTestMode || s.Config == nil || s.Config.TimeRange == nil {
+	if s == nil || s.Core == nil || !s.Core.BackTestMode || s.ConfigView() == nil || s.ConfigView().TimeRange == nil {
 		return 0
 	}
-	return s.Config.TimeRange.EndMS
+	return s.ConfigView().TimeRange.EndMS
 }
 
 func (st *jobFin) lookup(v *FinView) *orm.FinTimeline {

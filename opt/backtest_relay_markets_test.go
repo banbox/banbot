@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"sync"
 	"testing"
@@ -69,14 +70,13 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeBackTest)
 	state.Markets = markets.Refs()
-	parent := completeBacktestDepsForTest(biz.RuntimeDeps{
-		Core: state, Clock: btime.NewClockState(true, nil), Symbols: symbols, Markets: markets,
-		Config: config.NewSnapshot(&config.Config{
+	parent := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Symbols: symbols, Markets: markets, Config: config.NewSnapshot(&config.Config{
 			BaseCurrency:  "USDT",
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			Accounts:      map[string]*config.AccountConfig{config.DefAcc: {}},
 			TimeRange:     &config.TimeTuple{StartMS: 60_000, EndMS: 600_000},
-		}),
+		})},
 	})
 
 	group := &strat.PolicyGroup{StartMS: 60_000}

@@ -4,6 +4,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
@@ -37,7 +38,9 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 	if err := state.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
-	deps := &RuntimeDeps{Core: &core.State{LiveMode: true}, Clock: btime.NewClockState(false, nil), Symbols: state, Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
+	deps := &RuntimeDeps{
+		Env:        &rtenv.Env{Core: &core.State{LiveMode: true}, Clock: btime.NewClockState(false, nil), Symbols: state},
+		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	var callbacks []*orm.DataSeries
 	feeder := &projectedLiveFeeder{SeriesFeeder: &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: state, tfBars: make(map[string][]*orm.DataSeries), subscriptionFields: map[string][]string{"1h": {"legacy"}}, CallBack: func(row *orm.DataSeries) { callbacks = append(callbacks, row) }}}}
 	fields := []string{"integer", "label", "flag", "nullable"}

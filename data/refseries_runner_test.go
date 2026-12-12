@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -138,7 +139,9 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		bars:   map[string][]*banexg.Kline{"EUR/USD": {{Time: 10 * d, Close: 1.1}, {Time: 11 * d, Close: 1.2}}},
 		swaps:  []*banexg.SwapRate{{Symbol: "EUR/USD", Long: -0.03, Short: 0.01}},
 	}
-	deps := &RuntimeDeps{Markets: exg.MarketsOf(venue)}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Markets: exg.MarketsOf(venue)},
+	}
 	ctx := context.Background()
 
 	curve := newYieldCurveSource()
@@ -185,7 +188,9 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		t.Fatalf("swap rates have no history: %v %v", rows, err)
 	}
 	// a venue without the capabilities yields nothing and no error
-	bare := &RuntimeDeps{Markets: exg.MarketsOf(&refBareTestVenue{})}
+	bare := &RuntimeDeps{
+		Env: &rtenv.Env{Markets: exg.MarketsOf(&refBareTestVenue{})},
+	}
 	curve.BindRuntimeDeps(bare)
 	swap.BindRuntimeDeps(bare)
 	if rows, err := curve.FetchHistory(ctx, &orm.Subscription{Ins: other}, 0, 20*d); err != nil || len(rows) != 0 {

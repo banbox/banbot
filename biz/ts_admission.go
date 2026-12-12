@@ -32,7 +32,7 @@ func timeSeriesJobPolicies(jobs map[sharedJobIdentity]*strat.StratJob, symbol, t
 // jobPolicies are the policies of the bound jobs for this symbol and timeframe.
 // The limits saved in state must equal the configured ones (replay determinism
 // of the backtest manager); a change is an error.
-func admitTimeSeriesEntry(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntry(deps *RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, false)
 }
 
@@ -40,11 +40,11 @@ func admitTimeSeriesEntry(deps RuntimeDeps, jobPolicies map[string]*config.RunPo
 // path: a configured limit that differs from the saved one replaces it (WARN
 // once the new limits are persisted), because the Hub manager pushes the
 // configured limits to the owner at start and nothing else could update them.
-func admitTimeSeriesEntryAdopting(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntryAdopting(deps *RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, true)
 }
 
-func admitTimeSeriesEntryMode(deps RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
+func admitTimeSeriesEntryMode(deps *RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
 	// Admission state is staged with the request checkpoint and serialized by
 	// the account owner. Rejected or failed requests do not spend bar capacity.
 	counts := make(map[string]int)
@@ -146,7 +146,7 @@ func timeSeriesRoundMS(exs *orm.Instrument, tf string, nowMS int64) int64 {
 // timeSeriesAdmissionPolicy converts max_open_orders / max_simul_open into the
 // account admission policy registered with the account owner. The owner is the
 // authority across robots; the robot-side check stays as the early filter.
-func timeSeriesAdmissionPolicy(deps RuntimeDeps) execution.AdmissionPolicy {
+func timeSeriesAdmissionPolicy(deps *RuntimeDeps) execution.AdmissionPolicy {
 	gate := newEntryGate(deps, deps.DefaultAccount)
 	return execution.AdmissionPolicy{MaxOpenOrders: max(0, gate.maxOpenOrders()), MaxSimulOpen: max(0, gate.maxSimulOpen())}
 }

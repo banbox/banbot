@@ -2,6 +2,7 @@ package biz
 
 import (
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,10 +37,12 @@ func (m *remoteTestManager) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrd
 func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *remoteTestManager, RemoteCommand) {
 	t.Helper()
 	dir := t.TempDir()
-	deps := RuntimeDeps{
-		Core: &core.State{}, Clock: btime.NewClockState(true, nil), Trading: NewTradingState(),
-		Strategies: strat.NewState(), Config: config.NewSnapshotWithDirs(&config.Config{Name: "remote-ops"}, dir, ""),
-		Accounts: map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}},
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "remote-ops"}, dir, "")},
+
+		Trading:    NewTradingState(),
+		Strategies: strat.NewState(),
+		Accounts:   map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}},
 	}
 	deps.Clock.SetTimeMS(123000)
 	jobID := RemoteJobID{Pair: "BTC/USDT:USDT", Sid: 5, TF: "1m", Strategy: "ts"}
@@ -176,7 +179,8 @@ func TestRemoteOpsParameterValidationAndDurableAudit(t *testing.T) {
 		t.Fatalf("rejected update changed displayed parameter: %v", value)
 	}
 	service.deps.Core.Stop()
-	deps := *service.deps
+	deps := &RuntimeDeps{Env: &rtenv.Env{}}
+	*deps = *service.deps
 	deps.Core = &core.State{}
 	t.Cleanup(deps.Core.Stop)
 	reopened := NewRemoteCommandServiceWithRuntimeDeps(deps)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"slices"
 	"time"
@@ -83,9 +84,9 @@ func runStdioFixture(args []string) error {
 	state.Logger = logger
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC),
-			Storage: orm.NewStorage(nil, false, ""), Symbols: symbols,
-			Catalog: data.NewDataSourceCatalog(), Markets: markets,
+			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: orm.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},
+
+			Catalog: data.NewDataSourceCatalog(),
 		},
 		BacktestPreflight: entry.ValidateBacktestRunSpec,
 	})

@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 	"time"
 )
@@ -47,7 +48,9 @@ func TestSpiderPinnedFeedRejectsMismatchedSIDBeforeSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	spider := &LiveSpider{ctx: context.Background(), miners: map[string]*Miner{}}
-	spider.miners["test:linear"] = &Miner{deps: &RuntimeDeps{Symbols: symbols}}
+	spider.miners["test:linear"] = &Miner{deps: &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
+	}}
 	if err := spider.PinClosedFeed("test", "linear", "ETH", 17); err == nil {
 		t.Fatal("BTC SID was accepted as the clock for ETH")
 	}

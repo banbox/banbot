@@ -1,11 +1,10 @@
 package goods
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -22,15 +21,10 @@ type IFilter interface {
 // RuntimeDeps binds pair filters to one runtime's typed state. Filters use
 // these concrete fields directly; there is no package-level selection state.
 type RuntimeDeps struct {
-	Core    *core.State
-	Clock   *btime.ClockState
-	Config  *config.Config
-	DataDir string
-	Symbols *orm.Catalog
-	Storage *orm.Storage
-	// Markets are the runtime's markets. Pair selection runs per market: each market produces and filters its
-	// own instruments from its data venue, and the results are joined in label order.
-	Markets *exg.Markets
+	// Env is the runtime's shared handles; Env.Config.DataDir is the data directory. Pair selection runs per
+	// market (Env.Markets): each market produces and filters its own instruments from its data venue, and the
+	// results are joined in label order.
+	*rtenv.Env
 	// Market and Exchange scope the dependencies to one market (its data venue). The package sets them while it
 	// walks the markets; a caller sets Exchange only to work on one venue directly.
 	Market   *exg.MarketCtx

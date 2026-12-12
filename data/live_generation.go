@@ -60,6 +60,8 @@ func (p *LiveProvider) NewGeneration(ctx context.Context, plan *SubscriptionPlan
 
 func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *SubscriptionPlan) (*RuntimeDeps, error) {
 	copyDeps := *original
+	// the isolated copy replaces catalog, markets and prices: it owns a derived Env, never the original's
+	copyDeps.Env = original.Env.With(nil)
 	copyDeps.SubscriptionContext = ctx
 	copyDeps.IsolatedSubscriptions = true
 	if original.Strategies != nil {

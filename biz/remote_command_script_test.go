@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"sync"
 	"testing"
@@ -191,13 +192,15 @@ func (m *fakeMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOu
 	return od, nil
 }
 
-func scriptDeps(real bool, env string, mgr IOrderMgr) RuntimeDeps {
+func scriptDeps(real bool, env string, mgr IOrderMgr) *RuntimeDeps {
 	trading := NewTradingState()
 	if mgr != nil {
 		trading.SetOrderManager("acc", mgr)
 	}
-	return RuntimeDeps{
-		Core: &core.State{RunEnv: env, EnvReal: real}, Trading: trading, Orders: ormo.NewOrderState(),
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{RunEnv: env, EnvReal: real}},
+
+		Trading: trading, Orders: ormo.NewOrderState(),
 		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",
 	}
 }
@@ -348,8 +351,12 @@ func TestBindScriptControllerIsPerRuntime(t *testing.T) {
 	ctlA := newFakeScriptCtl()
 	unbind := BindScriptController(a, ctlA)
 	defer unbind()
-	svcA := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Trading: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
-	svcB := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{Trading: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svcA := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+		Env:     &rtenv.Env{},
+		Trading: a, Accounts: map[string]*config.AccountConfig{"acc": {}}})
+	svcB := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+		Env:     &rtenv.Env{},
+		Trading: b, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	if svcA.scriptController() == nil || svcB.scriptController() != nil {
 		t.Fatal("controller must be scoped to its runtime")
 	}

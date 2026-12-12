@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/op"
 	"io"
 	"net"
@@ -259,9 +260,9 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 	clock := btime.NewClockState(true, time.UTC)
 	clock.SetTimeMS(runtimeKlineStartMS + 3600000)
 	deps := data.RuntimeDeps{
-		Core:  &core.State{BackTestMode: true},
-		Clock: clock, Config: config.NewSnapshot(&config.Config{BTNoKlineDownload: true}),
-		Symbols: symbols, Storage: runtimeKlineStorage(t, price), Catalog: data.NewDataSourceCatalog(),
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Config: config.NewSnapshot(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
+
+		Catalog:  data.NewDataSourceCatalog(),
 		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	return deps

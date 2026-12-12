@@ -260,7 +260,7 @@ func (s hubRollStore) saveRolls() error { return s.m.saveLocked() }
 // rollBook is the account's roll state machine, built on first use.
 func (m *HubOrderMgr) rollBook() *rollBook {
 	m.rollOnce.Do(func() {
-		env := rollEnv{deps: &m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, keepOnFail: true,
+		env := rollEnv{deps: m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, keepOnFail: true,
 			clock: m.deps.Clock.TimeMS,
 			owns: func(j *strat.StratJob) bool {
 				m.mu.Lock()

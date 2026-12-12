@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -70,10 +71,7 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
 	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
 	f.deps = (&RuntimeDeps{
-		Core:    &core.State{},
-		Clock:   btime.NewClockState(true, nil),
-		Symbols: f.symbols,
-		Markets: f.markets,
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.symbols, Markets: f.markets},
 	}).EnableScopes()
 	return f
 }
@@ -133,7 +131,9 @@ func TestRuntimeDepsForKeepsMarketTypesOfOneVenueApart(t *testing.T) {
 	markets := exg.MarketsOf(spot, linear)
 	spotIns := &orm.Instrument{ID: 1, Scope: "venue", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	perpIns := &orm.Instrument{ID: 2, Scope: "venue", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
-	deps := &RuntimeDeps{Symbols: testMarketCatalog(markets, spotIns, perpIns), Markets: markets}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: testMarketCatalog(markets, spotIns, perpIns), Markets: markets},
+	}
 	if got := deps.For(spotIns).exchange(); got != banexg.BanExchange(spot) {
 		t.Fatalf("spot instrument reads the %s session", got.Info().MarketType)
 	}
@@ -157,13 +157,17 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 		t.Fatal("nil instrument / nil dependencies reported reference data")
 	}
 	// a runtime without markets has no reference instruments
-	bare := &RuntimeDeps{Symbols: orm.NewCatalogForVenue("alpha")}
+	bare := &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("alpha")},
+	}
 	if bare.IsReference(f.outside) {
 		t.Fatal("a runtime without markets reported reference data")
 	}
 	// a single-market runtime serves its own instruments and still tells the others apart
 	one := exg.MarketsOf(f.alpha)
-	single := &RuntimeDeps{Symbols: testMarketCatalog(one, f.alphaIns, f.betaIns), Markets: one}
+	single := &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: testMarketCatalog(one, f.alphaIns, f.betaIns), Markets: one},
+	}
 	if single.IsReference(f.alphaIns) || !single.IsReference(f.betaIns) {
 		t.Fatal("single-market runtime misjudged reference instruments")
 	}

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -622,7 +623,7 @@ type fvAccountRT struct {
 	bridge   *HubOrderBridgeConfig
 	mgr      *HubOrderMgr
 	units    []execution.BanexgInstrument
-	deps     RuntimeDeps
+	deps     *RuntimeDeps
 	jobs     []*strat.StratJob
 }
 
@@ -822,10 +823,12 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		cfgData.BaseCurrency, cfgData.FxRates = w.us.currency, nil
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
-	deps := RuntimeDeps{
-		Core: coreState, Clock: clock, Market: com.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
-		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Config: cfg, Accounts: accounts, AccountsMu: &sync.RWMutex{},
-		Symbols: symbols, Markets: markets, DefaultAccount: fvAccCrypt,
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
+
+		Market: com.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
+		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Accounts: accounts, AccountsMu: &sync.RWMutex{},
+		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {
 			var out []*orm.CorpAction
 			for _, a := range w.corp {
@@ -874,7 +877,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if _, _, loadErr := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, traded, tfScores, deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(&env.deps)
+	InitOdSubsWithRuntimeDeps(env.deps)
 	for _, o := range opts {
 		o(rt)
 	}
@@ -921,7 +924,7 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []execution.BanexgInstrument {
 	return units
 }
 
-func (rt *fvRuntime) startAccount(spec fvAccountSpec, base RuntimeDeps) *fvAccountRT {
+func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *RuntimeDeps) *fvAccountRT {
 	w, t := rt.w, rt.w.t
 	t.Helper()
 	venue := w.venues[spec.Venue]
@@ -1029,7 +1032,8 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base RuntimeDeps) *fvAccou
 		Risk:       risk}
 	a.bridge = &HubOrderBridgeConfig{Client: a.hub.Port(), Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
 		StatePath: filepath.Join(dir, "robot", "hub.json"), LocalAccount: true}
-	a.deps = base
+	own := *base
+	a.deps = &own
 	a.deps.SharedExecution = a.borrow
 	a.deps.DefaultAccount = spec.Name
 	a.deps.HubOrderBridge = a.bridge

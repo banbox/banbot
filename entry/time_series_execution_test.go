@@ -1,10 +1,10 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"

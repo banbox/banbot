@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -563,7 +564,9 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	clockA.SetTimeMS(100)
 	configSnapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
 	providerA, providerErr := NewHistProviderWithRuntimeDeps(&RuntimeDeps{
-		Catalog: catalogA, Clock: clockA, Config: configSnapshot, Strategies: strat.NewState(),
+		Env: &rtenv.Env{Clock: clockA, Config: configSnapshot},
+
+		Catalog: catalogA, Strategies: strat.NewState(),
 	}, nil, nil, nil, false, nil)
 	if providerErr != nil {
 		t.Fatal(providerErr)
@@ -838,7 +841,9 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 	project := func(name string, state *strat.State, field string, value any) {
 		t.Helper()
 		var requested []string
-		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{Strategies: state}, exs, tf,
+		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{
+			Env:        &rtenv.Env{},
+			Strategies: state}, exs, tf,
 			[]*orm.DataSeries{{TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0}}},
 			func(_ *orm.Instrument, _ string, fields []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
 				requested = append([]string(nil), fields...)

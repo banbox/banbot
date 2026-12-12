@@ -2,6 +2,7 @@ package data
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -23,10 +24,8 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 
 	strictSymbols := testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)), spotSym, perpSym)
 	strictDeps := &RuntimeDeps{
-		Core:         &core.State{},
-		Clock:        btime.NewClockState(true, nil),
-		Config:       config.NewSnapshotWithDirs(&config.Config{}, "", ""),
-		Symbols:      strictSymbols,
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, "", ""), Symbols: strictSymbols},
+
 		ExchangeName: "binance",
 		MarketType:   banexg.MarketLinear,
 		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
@@ -46,11 +45,7 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	multiMarkets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
 	multiSymbols := testMarketCatalog(multiMarkets, spotSym, perpSym, invSym, foreignSym)
 	multiDeps := &RuntimeDeps{
-		Core:    &core.State{},
-		Clock:   btime.NewClockState(true, nil),
-		Config:  config.NewSnapshotWithDirs(&config.Config{}, "", ""),
-		Symbols: multiSymbols,
-		Markets: multiMarkets,
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, "", ""), Symbols: multiSymbols, Markets: multiMarkets},
 	}
 	if err := validateFeederRuntimeIdentity(multiDeps, perpSym); err != nil {
 		t.Fatalf("multi-market feeder rejected linear symbol: %v", err)
@@ -78,7 +73,9 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 	}
 	var created, warmed []string
 	p := &Provider[IDataFeeder]{
-		deps:    &RuntimeDeps{Symbols: symbols},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Symbols: symbols},
+		},
 		holders: make(map[int32]IDataFeeder),
 		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
@@ -120,8 +117,9 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	const initial = 120_000
 	clock := btime.NewClockState(true, nil)
 	// one linear market: the spot instrument is outside the runtime's markets = reference data
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: clock,
-		Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
+	}
 	provider := &Provider[IHistDataFeeder]{deps: deps}
 	var closed []int64
 	makeFeeder := func(kind string) *DBSeriesFeeder {

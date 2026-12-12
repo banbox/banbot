@@ -2,6 +2,7 @@ package strat
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func newPairUpdateRuntime(t *testing.T) (*core.State, *State) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.EnsureRuntimeMaps()
-	state := NewStateWithRuntime(coreState, nil, &config.Config{RunTimeframes: []string{"1s"}}, newPairUpdateCatalog(), exg.MarketsOf(&pairUpdateTestExchange{}))
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
 	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	state.SetPairUpdateHooks(testPairUpdateHooks())
 	return coreState, state
@@ -256,8 +257,8 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	})
 	firstCore.EnsureRuntimeMaps()
 	secondCore.EnsureRuntimeMaps()
-	first := NewStateWithRuntime(firstCore, nil, nil, newPairUpdateCatalog(), nil)
-	second := NewStateWithRuntime(secondCore, nil, nil, newPairUpdateCatalog(), nil)
+	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Symbols: newPairUpdateCatalog()})
+	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Symbols: newPairUpdateCatalog()})
 	first.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	second.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	// The hooks name another runtime; the request's own state and core win.
@@ -322,7 +323,7 @@ func TestUpdatePairsExplicitRuntimeRequiresExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeState.Close)
-	strategyState := NewStateWithRuntime(runtimeState, nil, nil, newPairUpdateCatalog(), nil)
+	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeState, Symbols: newPairUpdateCatalog()})
 	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	strategyState.SetPairUpdateHooks(testPairUpdateHooks())
 
@@ -365,7 +366,7 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 		},
 	}
 
-	strategyState := NewStateWithRuntime(runtimeState, nil, &config.Config{RunTimeframes: []string{"1s"}}, symbols, nil)
+	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeState, Config: config.WrapSnapshot(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: symbols})
 
 	// New symbols must be scored, which needs a venue: neither a market nor the given exchange serves them, and there
 	// is no process-wide exchange to fall back to.
@@ -707,7 +708,7 @@ func TestEnsureStratJobWithRuntimeStateUsesBoundCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer runtimeCore.Close()
-	strategyState := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
+	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 	strategyState.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
@@ -772,7 +773,7 @@ func TestFinalizePairRotationUsesBoundCoreAndDoesNotTouchOtherCore(t *testing.T)
 	defer runtimeCore.Close()
 	runtimeCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
 	runtimeCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
-	strategyState := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
+	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 	stgy := &TradeStrat{Name: "runtime", Policy: &config.RunPolicyConfig{}}
 	job := &StratJob{
 		Strat:              stgy,

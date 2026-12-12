@@ -1,11 +1,11 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"io"
 	"math"
 	"os"

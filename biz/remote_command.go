@@ -120,9 +120,9 @@ func (s *RemoteCommandService) approvalEnvOK() bool {
 // NewRemoteCommandServiceWithRuntimeDeps is the only constructor: a service
 // always owns the dependencies of exactly one runtime and never reads
 // process-wide accounts, order managers, strategy registries or clocks.
-func NewRemoteCommandServiceWithRuntimeDeps(deps RuntimeDeps) *RemoteCommandService {
+func NewRemoteCommandServiceWithRuntimeDeps(deps *RuntimeDeps) *RemoteCommandService {
 	service := &RemoteCommandService{
-		deps:    &deps,
+		deps:    deps,
 		seen:    make(map[remoteCommandKey]remoteCommandOutcome),
 		pending: make(map[remoteCommandKey][32]byte),
 		lastHit: make(map[string]time.Time),

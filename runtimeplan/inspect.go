@@ -1,13 +1,14 @@
 package runtimeplan
 
 import (
-	"github.com/banbox/banbot/series"
 	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
 	"slices"
@@ -96,7 +97,7 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
 
-	strategyState := strat.NewStateWithRuntime(runtimeCore, clock, cfg, symbolState, nil)
+	strategyState := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbolState})
 	semantic := collectSemanticPlan(req, cfg, symbolState, strategyState, runtimeCore, snapshot.DefaultAccount())
 	output := &OutputV1{
 		Version: Version, RequestSHA256: requestHash, SelectionMode: semantic.SelectionMode,

@@ -2,6 +2,7 @@ package data
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -19,8 +20,10 @@ func TestFeederHistoricalCoverageFiltersCallbacks(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BNB/USDT:USDT", Base: "BNB", Quote: "USDT", Settle: "USDT"},
-		deps:       &RuntimeDeps{Clock: clock},
-		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Clock: clock},
+		},
+		CallBack: func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
 		coverage: &config.HistoricalCoverageConfig{
 			BaselineEndMS: 500,
 			Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -66,7 +69,9 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 	// the runtime has one linear market: the spot instrument is outside its markets = reference data
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Kind: orm.KindSpot},
-		deps:       &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
+		deps: &RuntimeDeps{
+			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
+		},
 		CallBack: func(evt *orm.DataSeries) {
 			calls++
 			if clock.TimeMS() != primaryTime || evt.EndMS != 120_000 {
@@ -91,10 +96,9 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 	}
 	coverageDeps := func(backtest, strict, noDownload bool) *RuntimeDeps {
 		return &RuntimeDeps{
-			Core: &core.State{BackTestMode: backtest},
-			Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: &core.State{BackTestMode: backtest}, Config: config.NewSnapshotWithDirs(&config.Config{
 				BTStrict: strict, BTNoKlineDownload: noDownload, HistoricalCoverage: coverage,
-			}, "", ""),
+			}, "", "")},
 		}
 	}
 	if got := historicalCoverageForFeederWithRuntime(nil, "BNB/USDT:USDT"); got != nil {
@@ -258,11 +262,9 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{ID: 7, Scope: "binance", Symbol: symbol, ListMs: 4 * hour},
 		deps: &RuntimeDeps{
-			Core:  &core.State{BackTestMode: true},
-			Clock: btime.NewClockState(true, nil),
-			Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{
 				BTStrict: true, BTNoKlineDownload: true, HistoricalCoverage: coverage,
-			}, "", ""),
+			}, "", "")},
 		},
 		CallBack: func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
 		tfBars:   make(map[string][]*orm.DataSeries),
@@ -301,19 +303,25 @@ func TestExplicitSeriesFeederRequiresRuntimeState(t *testing.T) {
 	if feeder, err := NewSeriesFeederWithRuntimeDeps(nil, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("nil runtime dependencies returned feeder=%v err=%v", feeder, err)
 	}
-	if feeder, err := NewSeriesFeederWithRuntimeDeps(&RuntimeDeps{}, exs, nil, false); err == nil || feeder != nil {
+	if feeder, err := NewSeriesFeederWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("missing strategy state returned feeder=%v err=%v", feeder, err)
 	}
 	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(nil, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("nil historical runtime dependencies returned feeder=%v err=%v", feeder, err)
 	}
-	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(&RuntimeDeps{}, exs, nil, false); err == nil || feeder != nil {
+	if feeder, err := NewDBSeriesFeederWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exs, nil, false); err == nil || feeder != nil {
 		t.Fatalf("missing historical strategy state returned feeder=%v err=%v", feeder, err)
 	}
 }
 
 func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T) {
 	deps := &RuntimeDeps{
+		Env: &rtenv.Env{},
+
 		Strategies:   strat.NewState(),
 		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
 		ExchangeName: "owner",
@@ -346,8 +354,8 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
 		deps: &RuntimeDeps{
-			Core:       &core.State{BackTestMode: true},
-			Clock:      clock,
+			Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock},
+
 			Strategies: runtimeStrategies,
 		},
 		CallBack: func(evt *orm.DataSeries) { seenWarmup = evt.IsWarmUp },
@@ -380,7 +388,9 @@ func TestFeederSubTfsRejectsMissingRuntimeExchange(t *testing.T) {
 }
 
 func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
-	feeder := &Feeder{deps: &RuntimeDeps{Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
+	feeder := &Feeder{deps: &RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
 	if added := feeder.SubTfs(nil, true); len(added) != 0 {
 		t.Fatalf("added timeframes = %v, want empty", added)
 	}

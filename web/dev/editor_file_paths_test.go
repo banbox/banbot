@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +20,9 @@ func TestEditorFileOperationsKeepDeployPrivate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, dataDir, root)}})
+	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, root)},
+	}})
 	t.Cleanup(s.Stop)
 	if err := os.Symlink("data/deploy", filepath.Join(root, "alias")); err != nil {
 		t.Fatal(err)

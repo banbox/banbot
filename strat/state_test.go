@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
 	"sync"
@@ -23,7 +24,7 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	firstCore.BackTestMode = true
 	firstClock := btime.NewClockState(true, nil)
 	firstClock.SetTimeMS(111)
-	first := NewStateWithRuntime(firstCore, firstClock, &config.Config{BTStrict: true}, nil, nil)
+	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Clock: firstClock, Config: config.WrapSnapshot(&config.Config{BTStrict: true}, "")})
 
 	secondCore, err := core.NewState(nil)
 	if err != nil {
@@ -32,14 +33,14 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	secondCore.BackTestMode = true
 	secondClock := btime.NewClockState(true, nil)
 	secondClock.SetTimeMS(222)
-	second := NewStateWithRuntime(secondCore, secondClock, &config.Config{BTStrict: false}, nil, nil)
+	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Clock: secondClock, Config: config.WrapSnapshot(&config.Config{BTStrict: false}, "")})
 
 	// stable iteration order is on for every backtest runtime (issue 111), bt_strict or not; a live runtime is not.
 	liveCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := NewStateWithRuntime(liveCore, btime.NewClockState(true, nil), &config.Config{BTStrict: true}, nil, nil)
+	live := NewStateWithEnv(&rtenv.Env{Core: liveCore, Clock: btime.NewClockState(true, nil), Config: config.WrapSnapshot(&config.Config{BTStrict: true}, "")})
 	if !strictBacktestFor(first, firstCore) || !strictBacktestFor(second, secondCore) || strictBacktestFor(live, liveCore) {
 		t.Fatalf("ordered mode wrong: first=%v second=%v live=%v",
 			strictBacktestFor(first, firstCore), strictBacktestFor(second, secondCore), strictBacktestFor(live, liveCore))
@@ -62,7 +63,7 @@ func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
 			t.Fatal(err)
 		}
 		runtimeCore.BackTestMode = true
-		state := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
+		state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 		orders := ormo.NewOrderState()
 		state.BindRuntimeOrders(orders)
 		return state, orders, runtimeCore
@@ -106,7 +107,7 @@ func TestStratJobOpenOrdersSnapshotRequiresLiveSync(t *testing.T) {
 	}
 	defer runtimeCore.Close()
 	runtimeCore.BackTestMode = false
-	state := NewStateWithRuntime(runtimeCore, nil, nil, nil, nil)
+	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 	job := &StratJob{Account: "live", strategyState: state}
@@ -132,7 +133,7 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 			"live": {StakePctAmt: 42},
 		},
 	}
-	state := NewStateWithRuntime(coreState, nil, cfg, nil, nil)
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(cfg, "")})
 	accounts := map[string]*config.AccountConfig{"live": {StakePctAmt: 42}}
 	state.BindRuntimeAccounts(accounts)
 	var accountsMu sync.RWMutex
@@ -184,7 +185,7 @@ func TestExplicitStrategyStateNormalizesNonRealAccounts(t *testing.T) {
 		"z-account": {},
 		"a-account": {},
 	}}
-	state := NewStateWithRuntime(runtimeCore, nil, cfg, nil, nil)
+	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Config: config.WrapSnapshot(cfg, "")})
 	accounts := runtimeAccountsFor(state)
 	if len(accounts) != 1 {
 		t.Fatalf("normalized account count = %d, want 1: %v", len(accounts), accounts)

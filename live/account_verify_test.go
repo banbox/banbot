@@ -1,6 +1,7 @@
 package live
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -30,16 +31,15 @@ func (e accessExchange) FetchAccountPositions([]string, map[string]interface{}) 
 	return nil, nil
 }
 
-func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) biz.RuntimeDeps {
+func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.RuntimeDeps {
 	// one linear market whose broker is the stub, traded by the account under test
 	exchange := accessExchange{access: access}
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
-	return biz.RuntimeDeps{
-		Core:     &core.State{EnvReal: true},
-		Markets:  markets,
+	return &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Markets: markets, Config: config.NewSnapshot(&config.Config{})},
+
 		Accounts: map[string]*config.AccountConfig{"acc": cfg},
-		Config:   config.NewSnapshot(&config.Config{}),
 	}
 }
 

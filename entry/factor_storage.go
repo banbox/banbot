@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"sort"
 	"sync"
@@ -235,7 +236,9 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, cleanup())
 	}
-	pairDeps := &goods.RuntimeDeps{Core: task.Core, Clock: task.Clock, Config: snapshot.View(), DataDir: snapshot.DataDir, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
+	pairDeps := &goods.RuntimeDeps{
+		Env:               &rtenv.Env{Core: task.Core, Clock: task.Clock, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, Config: snapshot},
+		AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
 	pairs, pairErr := goods.RefreshPairListWithRuntimeDeps(pairDeps, task.Clock.TimeMS())
 	skippedOut = pairDeps.SkippedPairs
 	if pairErr != nil {

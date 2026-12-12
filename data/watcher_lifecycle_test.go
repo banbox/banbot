@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"net"
 	"sync"
 	"testing"
@@ -68,7 +69,9 @@ func TestSeriesWatcherRuntimePingStopsWithRuntimeState(t *testing.T) {
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{Core: state}, listener.Addr().String())
+	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, listener.Addr().String())
 	if watchErr != nil {
 		state.Close()
 		_ = listener.Close()
@@ -115,7 +118,9 @@ func TestSeriesWatcherRunForeverJoinsPingAfterClientStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.SetRunMode(core.RunModeLive)
-	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{Core: state}, listener.Addr().String())
+	watcher, watchErr := NewSeriesWatcherWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state},
+	}, listener.Addr().String())
 	if watchErr != nil {
 		state.Close()
 		_ = listener.Close()

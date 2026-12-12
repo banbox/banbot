@@ -35,6 +35,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		if err := deps.Catalog.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 			t.Fatal(err)
 		}
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 		h := newAPIHandlers(deps)
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))

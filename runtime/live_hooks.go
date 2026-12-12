@@ -1,8 +1,8 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/series"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"sync"
 	"time"
 
@@ -162,7 +162,7 @@ func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {
 			// Enter the next timeframe and trigger the batch entry callback.
 			execMS := barEndMS + core.DelayBatchMS + 1
 			deps := r.BizDeps()
-			if waitNum := biz.TryFireBatchesWithRuntimeDeps(&deps, state, execMS, true); waitNum > 0 {
+			if waitNum := biz.TryFireBatchesWithRuntimeDeps(deps, state, execMS, true); waitNum > 0 {
 				r.Core.Log().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
 			}
 			state.SetLastBatchMS(barEndMS)
@@ -212,7 +212,7 @@ func (r *Runtime) runDelayedBatch(h *liveHooks) {
 		defer h.derivedDispatch.Unlock()
 	}
 	deps := r.BizDeps()
-	if waitNum := biz.TryFireBatchesWithRuntimeDeps(&deps, state, r.Clock.TimeMS(), false); waitNum > 0 {
+	if waitNum := biz.TryFireBatchesWithRuntimeDeps(deps, state, r.Clock.TimeMS(), false); waitNum > 0 {
 		// There are TF cycles that have not yet completed, retry in a few seconds.
 		r.delayExecBatch(h, time.Millisecond*core.DelayBatchMS)
 	}

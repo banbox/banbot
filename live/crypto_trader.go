@@ -98,7 +98,7 @@ func (l *runtimeShutdownLifecycle) OnCloseWait(call func()) {
 
 // NewCryptoTraderWithRuntimeDeps binds the trader shell to one explicit
 // runtime. The lifecycle must come from the same dependency owner.
-func NewCryptoTraderWithRuntimeDeps(deps biz.RuntimeDeps) (*CryptoTrader, *errs.Error) {
+func NewCryptoTraderWithRuntimeDeps(deps *biz.RuntimeDeps) (*CryptoTrader, *errs.Error) {
 	boundTrader, err := biz.NewTraderWithRuntimeDeps(deps)
 	if err != nil {
 		return nil, err
@@ -170,7 +170,7 @@ func (t *CryptoTrader) startWebAPI() *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "web api requires a runtime-bound trader")
 	}
 	var err *errs.Error
-	t.apiServer, err = web.StartApiWithRuntimeDeps(&runtimeShutdownLifecycle{owner: t}, *deps)
+	t.apiServer, err = web.StartApiWithRuntimeDeps(&runtimeShutdownLifecycle{owner: t}, deps)
 	return err
 }
 

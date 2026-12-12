@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
@@ -77,9 +78,11 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 	testAccounts = map[string]*config.AccountConfig{"legacy-only": {}}
 	t.Cleanup(func() { testAccounts = oldAccounts })
 
-	deps := &RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
-	}), Accounts: map[string]*config.AccountConfig{"runtime-only": {}}}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
+		})},
+		Accounts: map[string]*config.AccountConfig{"runtime-only": {}}}
 	if got := slices.Collect(executionAccountNames(deps)); !slices.Equal(got, []string{"runtime-only"}) {
 		t.Fatalf("runtime accounts = %v, want [runtime-only]", got)
 	}

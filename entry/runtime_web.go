@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 
@@ -111,12 +112,13 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 }
 
 func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Snapshot, session *explicitEntrySession) (*dev.DevServer, func(), error) {
-	deps := &data.RuntimeDeps{Config: snapshot}
+	env := &rtenv.Env{Config: snapshot}
 	var cleanup func()
 	if session != nil {
-		deps.Storage = session.storage
+		env.Storage = session.storage
 		cleanup = session.close
 	}
+	deps := &data.RuntimeDeps{Env: env}
 	if err := os.MkdirAll(snapshot.DataDir, 0755); err != nil {
 		if cleanup != nil {
 			cleanup()

@@ -9,6 +9,7 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
@@ -76,7 +77,7 @@ type scnEnv struct {
 	// that is torn down mid-bar, from another goroutine).
 	feedErrs func(error)
 	setup    scnSetup
-	deps     RuntimeDeps
+	deps     *RuntimeDeps
 	wallets  *BanWallets
 	mgr      *SimBroker
 	trader   Trader
@@ -259,19 +260,18 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		}
 		simMarket.SetRulePatches(class, own)
 	}
-	env.deps = RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         com.NewMarketState(),
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": account},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        set,
+	env.deps = &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: set},
+
+		Market:     com.NewMarketState(),
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": account},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(env.deps); bindErr != nil {
@@ -301,7 +301,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	if _, _, loadErr := strat.LoadStratJobsWithState(env.deps.Strategies, coreState, symbols, tradedIns, tfScores, env.deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubsWithRuntimeDeps(&env.deps)
+	InitOdSubsWithRuntimeDeps(env.deps)
 	trader, trErr := NewTraderWithRuntimeDeps(env.deps)
 	if trErr != nil {
 		t.Fatal(trErr)

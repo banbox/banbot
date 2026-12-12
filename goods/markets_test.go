@@ -2,6 +2,7 @@ package goods
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,9 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	crypto := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
 	stocks := markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, broker)
 	catalog := syncedCatalog(t, markets)
-	deps := &RuntimeDeps{Core: &core.State{}, Symbols: catalog, Markets: markets,
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets},
+
 		SkippedPairs: []orm.SkippedPair{{Symbol: "OLD"}}}
 
 	if deps.scoped() {
@@ -188,16 +191,22 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	// a pair of a market that is not part of this selection
 	only := &exg.Markets{}
 	only.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
-	_, err = (&RuntimeDeps{Symbols: catalog, Markets: only}).splitByMarket([]string{"BTC/USDT:USDT", "AAPL"})
+	_, err = (&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: catalog, Markets: only},
+	}).splitByMarket([]string{"BTC/USDT:USDT", "AAPL"})
 	if err == nil || err.Code != core.ErrInvalidSymbol || !strings.Contains(err.Short(), "AAPL belongs to market us_stock, which is not part of this pair selection") {
 		t.Fatalf("pair of another market = %v", err)
 	}
 	// the catalog's markets serve dependencies that name none
-	if groups, err = (&RuntimeDeps{Symbols: catalog}).splitByMarket([]string{"AAPL"}); err != nil || len(groups) != 2 || !slices.Equal(groups[1].pairs, []string{"AAPL"}) {
+	if groups, err = (&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: catalog},
+	}).splitByMarket([]string{"AAPL"}); err != nil || len(groups) != 2 || !slices.Equal(groups[1].pairs, []string{"AAPL"}) {
 		t.Fatalf("split through the catalog's markets = %+v, %v", groupsOf(groups), err)
 	}
 	// no markets anywhere
-	if _, err = (&RuntimeDeps{Symbols: orm.NewCatalogWithAllocator(nil)}).splitByMarket(nil); err == nil || err.Code != core.ErrExgNotInit {
+	if _, err = (&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: orm.NewCatalogWithAllocator(nil)},
+	}).splitByMarket(nil); err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("split without markets = %v, want ErrExgNotInit", err)
 	}
 }

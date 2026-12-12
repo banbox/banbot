@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"sync"
 	"testing"
@@ -113,7 +114,9 @@ func TestWsDataLoaderRuntimeContextIgnoresLegacyContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(runtimeState.Close)
-	loader, loaderErr := NewWsDataLoaderWithRuntimeDeps(&RuntimeDeps{Core: runtimeState})
+	loader, loaderErr := NewWsDataLoaderWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: runtimeState},
+	})
 	if loaderErr != nil {
 		t.Fatal(loaderErr)
 	}
@@ -129,7 +132,9 @@ func TestWsDataLoaderRuntimeContextIgnoresLegacyContext(t *testing.T) {
 func TestWsSymbolArchiveURLUsesAdapterCapabilityAndSupportsOverrides(t *testing.T) {
 	info := testWsLoaderSymbol()
 	want := "https://archive.example.test/trades.zip"
-	deps := &RuntimeDeps{Exchange: &wsArchiveExchangeStub{url: want}}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: &wsArchiveExchangeStub{url: want}}
 	got, err := info.archiveURLForDeps(deps)
 	if err != nil || got != want {
 		t.Fatalf("adapter archive URL = %q, %v; want %q", got, err, want)
@@ -142,7 +147,9 @@ func TestWsSymbolArchiveURLUsesAdapterCapabilityAndSupportsOverrides(t *testing.
 	if _, err := info.archiveURL(); err == nil || err.Code != errs.CodeParamInvalid {
 		t.Fatalf("missing exchange archive error = %v, want CodeParamInvalid", err)
 	}
-	noArchive := &RuntimeDeps{Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}}
+	noArchive := &RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}}
 	if _, err := info.archiveURLForDeps(noArchive); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("unsupported archive error = %v, want CodeNotSupport", err)
 	}
@@ -158,7 +165,9 @@ func TestWsDataLoaderUnsupportedArchiveReturnsStructuredError(t *testing.T) {
 	loader := &WsDataLoader{
 		cacheDir:   t.TempDir(),
 		httpClient: http.DefaultClient,
-		deps:       &RuntimeDeps{Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "okx", MarketType: banexg.MarketSpot}}},
+		deps: &RuntimeDeps{
+			Env:      &rtenv.Env{},
+			Exchange: &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "okx", MarketType: banexg.MarketSpot}}},
 	}
 	info := testWsLoaderSymbol()
 	info.ExgId = "okx"
@@ -171,6 +180,8 @@ func TestWsSymbolFillDefaultsRejectsMismatchedRuntimeIdentityBeforeMarketLookup(
 	exchange := &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}
 	info := &WsSymbol{Symbol: "BTC/USDT"}
 	err := info.fillDefaults(&RuntimeDeps{
+		Env: &rtenv.Env{},
+
 		ExchangeName: "runtime",
 		MarketType:   banexg.MarketSpot,
 		Exchange:     exchange,
@@ -194,6 +205,8 @@ func TestWsSymbolFillDefaultsRejectsSymbolIdentityMismatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			exchange := &wsIdentityExchangeStub{info: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
 			err := info.fillDefaults(&RuntimeDeps{
+				Env: &rtenv.Env{},
+
 				ExchangeName: "runtime",
 				MarketType:   banexg.MarketSpot,
 				Exchange:     exchange,

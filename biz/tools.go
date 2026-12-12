@@ -8,6 +8,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -718,9 +719,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	var pairs []*orm.Instrument
 	var err *errs.Error
 	pairs, err = goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: deps.Runtime.Core, Clock: deps.Runtime.Clock, Config: deps.Runtime.ConfigView(),
-		DataDir: deps.Runtime.Config.DataDir, Storage: deps.Runtime.Storage, Symbols: deps.Runtime.Symbols,
-		Markets: deps.Runtime.Markets,
+		Env: &rtenv.Env{Core: deps.Runtime.Core, Clock: deps.Runtime.Clock, Storage: deps.Runtime.Storage, Symbols: deps.Runtime.Symbols, Markets: deps.Runtime.Markets, Config: config.WrapSnapshot(deps.Runtime.ConfigView(), deps.Runtime.Config.DataDir)},
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {
 		return err
@@ -898,7 +897,7 @@ func RunHistSeries(args *RunHistSeriesArgs) *errs.Error {
 // RunHistSeriesWithRuntimeDeps replays series using runtime-owned storage,
 // exchange, clock, symbols, strategy state, and cancellation. RunHistSeries is
 // retained as the compatibility tool entrypoint for existing integrations.
-func RunHistSeriesWithRuntimeDeps(args *RunHistSeriesArgs, deps RuntimeDeps) *errs.Error {
+func RunHistSeriesWithRuntimeDeps(args *RunHistSeriesArgs, deps *RuntimeDeps) *errs.Error {
 	missing := make([]string, 0, 8)
 	if deps.Core == nil {
 		missing = append(missing, "core")
@@ -927,7 +926,7 @@ func RunHistSeriesWithRuntimeDeps(args *RunHistSeriesArgs, deps RuntimeDeps) *er
 	if len(missing) > 0 {
 		return errs.NewMsg(core.ErrBadConfig, "historical series runtime requires %s", strings.Join(missing, ", "))
 	}
-	return runHistSeries(args, &deps)
+	return runHistSeries(args, deps)
 }
 
 func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Error {
@@ -1081,7 +1080,7 @@ type ExgOrderSet struct {
 // runtime. The orders are those of the account's trading venue (an account
 // without a broker yields the typed not-supported error); exgName and market
 // default to that venue's identity and must match it when given.
-func NewExgOrderSetWithRuntimeDeps(deps RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
+func NewExgOrderSetWithRuntimeDeps(deps *RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
 	if deps.Config == nil || deps.Config.DataDir == "" || deps.Markets.Len() == 0 || deps.Core == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config, markets, and core are required")
 	}

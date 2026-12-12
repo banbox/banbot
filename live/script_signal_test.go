@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"runtime"
 	"strings"
 	"sync"
@@ -50,7 +51,9 @@ func newSigEnv(t *testing.T) *sigEnv {
 func (e *sigEnv) start() {
 	e.reg = script.NewRegistry(e.store, script.RegistryOptions{MaxFailures: 2})
 	e.deps = &biz.RuntimeDeps{
-		Core: &core.State{RunEnv: core.RunEnvDryRun}, Trading: biz.NewTradingState(),
+		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvDryRun}},
+
+		Trading:  biz.NewTradingState(),
 		Accounts: map[string]*config.AccountConfig{"acc": {}}, DefaultAccount: "acc",
 	}
 	sig, err := newScriptSignal(e.deps, ScriptSignalOptions{
@@ -63,7 +66,7 @@ func (e *sigEnv) start() {
 		e.t.Fatal(err)
 	}
 	e.sig = sig
-	e.svc = biz.NewRemoteCommandServiceWithRuntimeDeps(*e.deps)
+	e.svc = biz.NewRemoteCommandServiceWithRuntimeDeps(e.deps)
 }
 
 // put stores a version and returns its compiled program hash (what the

@@ -1,8 +1,9 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -121,19 +122,18 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		RunPolicy:     []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
 	}
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         config.NewSnapshot(cfg),
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(ex, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {

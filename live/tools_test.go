@@ -1,6 +1,7 @@
 package live
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -43,11 +44,11 @@ func (e *closeToolExchange) CreateOrder(symbol, _ string, _ string, _ float64, _
 	return &banexg.Order{Status: "filled"}, nil
 }
 
-func closeToolDeps(exchange banexg.BanExchange) biz.RuntimeDeps {
+func closeToolDeps(exchange banexg.BanExchange) *biz.RuntimeDeps {
 	state := &core.State{}
-	return biz.RuntimeDeps{
-		Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange),
-		Config:   config.NewSnapshot(&config.Config{BaseCurrency: "USDT"}),
+	return &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Markets: exg.MarketsOf(exchange), Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+
 		Accounts: map[string]*config.AccountConfig{"a": {}, "b": {}},
 	}
 }

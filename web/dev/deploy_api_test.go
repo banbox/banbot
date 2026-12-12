@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net"
 	"net/http"
@@ -192,7 +193,9 @@ func TestDeployConfigCannotBeReadThroughEditor(t *testing.T) {
 	if err := os.Symlink(configPath, filepath.Join(dataDir, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)}})
+	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)},
+	}})
 	for _, path := range []string{"$/deploy/runs/test/config.yml", "$/alias"} {
 		if _, err := s.readEditorText(path); err == nil {
 			t.Errorf("editor allowed private path %s", path)

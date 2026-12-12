@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,9 @@ import (
 func TestMCPApprovalAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	writer := newRemoteAuditWriter(path, remoteAuditQueueSize)
-	service := &RemoteCommandService{deps: &RuntimeDeps{}, audit: writer, now: time.Now}
+	service := &RemoteCommandService{deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, audit: writer, now: time.Now}
 	t.Cleanup(writer.stop)
 	const old = `{"source":"mcp","account":"acc","approval_id":"old","status":"ok"}`
 	// The window starts inside an oversized line.
@@ -76,10 +79,10 @@ func TestMCPApprovalAudit(t *testing.T) {
 }
 
 func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
-	deps := RuntimeDeps{
-		Core:    &core.State{},
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSnapshotWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), "")},
+
 		Trading: NewTradingState(),
-		Config:  config.NewSnapshotWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), ""),
 	}
 	t.Cleanup(deps.Core.Stop)
 	service := NewRemoteCommandServiceWithRuntimeDeps(deps)
@@ -142,7 +145,9 @@ func TestRemoteAuditFullQueue(t *testing.T) {
 	writer := newRemoteAuditWriter(filepath.Join(t.TempDir(), "logs", "audit.jsonl"), 1)
 	// Hold the consumer back to make saturation deterministic.
 	writer.started.Store(true)
-	service := &RemoteCommandService{deps: &RuntimeDeps{}, audit: writer, now: time.Now}
+	service := &RemoteCommandService{deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, audit: writer, now: time.Now}
 	cmd := RemoteCommand{Account: "acc", OrderID: 1}
 	submitted := make(chan struct{})
 	go func() {
@@ -200,9 +205,8 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			deps := RuntimeDeps{
-				Core:   &core.State{},
-				Config: config.NewSnapshotWithDirs(&config.Config{Name: "audit-tail"}, dir, ""),
+			deps := &RuntimeDeps{
+				Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSnapshotWithDirs(&config.Config{Name: "audit-tail"}, dir, "")},
 			}
 			t.Cleanup(deps.Core.Stop)
 			service := NewRemoteCommandServiceWithRuntimeDeps(deps)
@@ -244,7 +248,9 @@ func TestRemoteAuditLegacyExitFlush(t *testing.T) {
 	t.Cleanup(core.RunExitCalls)
 	writer.enqueue(RemoteAuditRecord{Account: "acc", OrderID: 42})
 	core.RunExitCalls()
-	reopened := &RemoteCommandService{deps: &RuntimeDeps{}, audit: getRemoteAuditWriter(nil, nil, path)}
+	reopened := &RemoteCommandService{deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, audit: getRemoteAuditWriter(nil, nil, path)}
 	rows, err := reopened.RemoteAudit(RemoteAuditFilter{Account: "acc"})
 	if err != nil || len(rows) != 1 || rows[0].OrderID != 42 {
 		t.Fatalf("records after exit = %+v, error = %v", rows, err)
@@ -254,7 +260,9 @@ func TestRemoteAuditLegacyExitFlush(t *testing.T) {
 func BenchmarkRemoteAuditEnqueue(b *testing.B) {
 	writer := newRemoteAuditWriter("", 1)
 	writer.started.Store(true)
-	service := &RemoteCommandService{deps: &RuntimeDeps{}, audit: writer, now: time.Now}
+	service := &RemoteCommandService{deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, audit: writer, now: time.Now}
 	cmd := RemoteCommand{Source: RemoteSourceWeb, Actor: "perf", Account: "default", Action: RemoteActionTradingSwitch, Enable: true}
 	result := &RemoteCommandResult{}
 	b.ReportAllocs()
@@ -280,8 +288,10 @@ func BenchmarkRemoteConfiguredAccepted(b *testing.B) {
 	b.Cleanup(state.Close)
 	accounts := map[string]*config.AccountConfig{account: {}}
 	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
-	service := NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
-		Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot, Accounts: accounts,
+	service := NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot},
+
+		Accounts: accounts,
 	})
 	now := time.UnixMilli(blStartMS)
 	service.now = func() time.Time {

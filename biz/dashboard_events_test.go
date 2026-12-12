@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -85,7 +86,9 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 
 func TestDashboardWalletPublishesOnlyChangedBalances(t *testing.T) {
 	trading := NewTradingState()
-	wallet := InitFakeWalletsWithRuntimeDeps(RuntimeDeps{Core: &core.State{}, Trading: trading, DefaultAccount: "acc"})
+	wallet := InitFakeWalletsWithRuntimeDeps(&RuntimeDeps{
+		Env:     &rtenv.Env{Core: &core.State{}},
+		Trading: trading, DefaultAccount: "acc"})
 	events, stop := trading.SubscribeDashboardChanges("acc", false, true)
 	defer stop()
 	for _, asset := range []banexg.Asset{

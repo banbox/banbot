@@ -2,6 +2,7 @@ package live
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,9 +49,10 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 		return nil
 	}
 	return &data.RuntimeDeps{
-		Core: deps.Core, Clock: deps.Clock, Config: deps.Config,
-		Market: deps.Market, Symbols: deps.Symbols, Strategies: deps.Strategies,
-		Storage: deps.Storage, Catalog: catalog, Markets: deps.Markets, Callbacks: nil,
+		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Config: deps.Config, Symbols: deps.Symbols, Storage: deps.Storage, Markets: deps.Markets},
+
+		Market: deps.Market, Strategies: deps.Strategies,
+		Catalog: catalog, Callbacks: nil,
 	}
 }
 
@@ -113,7 +115,7 @@ func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, s
 }
 
 func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, copied *com.PairCopiedState,
-	clock func() int64, deps biz.RuntimeDeps) {
+	clock func() int64, deps *biz.RuntimeDeps) {
 	if scheduler == nil || dp == nil || copied == nil {
 		return
 	}
@@ -123,7 +125,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 		}
 		clock = deps.Clock.TimeMS
 	}
-	cfg := runtimeConfig(&deps)
+	cfg := runtimeConfig(deps)
 	closeOnStuck := 20
 	if cfg != nil && cfg.CloseOnStuck > 0 {
 		closeOnStuck = cfg.CloseOnStuck
@@ -136,7 +138,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 		deps.Logger().Warn(message)
 		if now-lastNotifyDelay > 600000 {
 			lastNotifyDelay = now
-			sendRuntimeMessage(&deps, map[string]interface{}{"type": rpc.MsgTypeException, "status": message})
+			sendRuntimeMessage(deps, map[string]interface{}{"type": rpc.MsgTypeException, "status": message})
 		}
 	}
 	_, err := scheduler.AddFunc("30 * * * * *", func() {

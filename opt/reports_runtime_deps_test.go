@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"strings"
 	"sync"
@@ -30,7 +31,9 @@ func TestReportDepsProjectionCompleteness(t *testing.T) {
 		t.Fatalf("ReportDeps fields = %v, want %v; update the projection manifest for every added field", gotFields, wantFields)
 	}
 
-	source := completeBacktestDepsForTest(biz.RuntimeDeps{Storage: orm.NewStorage(nil, false, "projection-test")})
+	source := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Storage: orm.NewStorage(nil, false, "projection-test")},
+	})
 	projected := NewReportDeps(source)
 	if projected.Config != source.Config || projected.Core != source.Core || projected.Clock != source.Clock ||
 		projected.Market != source.Market || projected.Symbols != source.Symbols || projected.Storage != source.Storage ||
@@ -69,11 +72,8 @@ func replayReportDepsForTest(cfg *config.Config) *ReportDeps {
 		cfg.Accounts = map[string]*config.AccountConfig{"default": {}}
 	}
 	storage := orm.NewStorage(nil, false, "report-replay-test")
-	return NewReportDeps(completeBacktestDepsForTest(biz.RuntimeDeps{
-		Core:    &core.State{BackTestMode: true},
-		Config:  config.NewSnapshot(cfg),
-		Storage: storage,
-		Symbols: orm.NewCatalogWithStorage(storage, nil, "test"),
+	return NewReportDeps(completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Config: config.NewSnapshot(cfg), Storage: storage, Symbols: orm.NewCatalogWithStorage(storage, nil, "test")},
 	}))
 }
 
@@ -206,11 +206,11 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 	clock.SetTimeMS(1_000)
 	market := com.NewMarketState()
 	market.Prices.SetCcyPricesAt(clock.TimeMS(), map[string]float64{"USDT": 1}, "")
-	runtimeDeps := biz.RuntimeDeps{
-		Core:           &core.State{},
-		Clock:          clock,
-		Market:         market,
-		Config:         config.NewSnapshot(&config.Config{StakePct: 100, WalletAmounts: map[string]float64{"USDT": 1_000}}),
+	runtimeDeps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: clock, Config: config.NewSnapshot(&config.Config{StakePct: 100, WalletAmounts: map[string]float64{"USDT": 1_000}})},
+
+		Market: market,
+
 		Trading:        biz.NewTradingState(),
 		Accounts:       accounts,
 		AccountsMu:     accountsMu,
@@ -227,7 +227,9 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 }
 
 func TestBtFactorsWithRuntimeDepsRejectsMissingOwnedDependencies(t *testing.T) {
-	if err := BtFactorsWithRuntimeDeps(nil, biz.RuntimeDeps{}); err == nil || !strings.Contains(err.Error(), "config") {
+	if err := BtFactorsWithRuntimeDeps(nil, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}); err == nil || !strings.Contains(err.Error(), "config") {
 		t.Fatalf("missing factor runtime dependency error = %v, want config", err)
 	}
 }

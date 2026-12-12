@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"maps"
 	"math"
@@ -46,7 +47,9 @@ func TestDerivedTraderDelivery(t *testing.T) {
 		}
 		clock := btime.NewClockState(true, nil)
 		state := &core.State{BackTestMode: !live, EnvReal: true}
-		trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
+		trader := newCompleteTraderForTest(t, &RuntimeDeps{
+			Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
+
 			Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 		deps := trader.RuntimeDependencies()
 		envs := make(map[int32]*ta.BarEnv)
@@ -204,7 +207,9 @@ func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrume
 	}
 	clock := btime.NewClockState(true, nil)
 	state := &core.State{BackTestMode: !live, EnvReal: true}
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest(),
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols, Clock: clock, Markets: derivedMarketsForTest()},
+
 		Accounts: map[string]*config.AccountConfig{"default": {}, "second": {}}})
 	deps := trader.RuntimeDependencies()
 	for _, account := range []string{"default", "second"} {

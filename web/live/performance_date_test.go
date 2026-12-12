@@ -38,7 +38,7 @@ base_currency: USDT
 		t.Fatal(createErr)
 	}
 	deps := rt.BizDeps()
-	handlers := newAPIHandlers(&deps)
+	handlers := newAPIHandlers(deps)
 	location, locationErr := handlers.displayLocation("")
 	if locationErr != nil {
 		t.Fatal(locationErr)

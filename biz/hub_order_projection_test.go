@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"net"
 	"net/http"
 	"os"
@@ -21,7 +22,9 @@ import (
 func hubProjectionTestManager(t *testing.T) *HubOrderMgr {
 	t.Helper()
 	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	return &HubOrderMgr{deps: RuntimeDeps{Orders: ormo.NewOrderState(), Strategies: strat.NewState(), Clock: btime.NewClockState(true, nil), DefaultAccount: "robot"}, config: HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: SharedOrderBridgeConfig{Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]SharedStrategyBinding{"ts": {ID: "a"}}}}, journal: hubOrderJournal{Session: "session", Lots: map[string]*hubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]execution.IntentKind{}}, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: context.Background()}
+	return &HubOrderMgr{deps: &RuntimeDeps{
+		Env:    &rtenv.Env{Clock: btime.NewClockState(true, nil)},
+		Orders: ormo.NewOrderState(), Strategies: strat.NewState(), DefaultAccount: "robot"}, config: HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: SharedOrderBridgeConfig{Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]SharedStrategyBinding{"ts": {ID: "a"}}}}, journal: hubOrderJournal{Session: "session", Lots: map[string]*hubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]execution.IntentKind{}}, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: context.Background()}
 }
 func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.T) {
 	m := hubProjectionTestManager(t)

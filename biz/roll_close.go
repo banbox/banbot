@@ -52,7 +52,7 @@ func (o *SimBroker) rollBook() *rollBook {
 		return nil
 	}
 	o.rolls.once.Do(func() {
-		deps := &o.walletDeps
+		deps := o.walletDeps
 		env := rollEnv{deps: deps, account: o.Account, mgr: func() IOrderMgr { return o },
 			owns: func(j *strat.StratJob) bool { return j.Account == o.Account }, clock: o.priceNow}
 		o.rolls.book = newRollBook(env, &memRollStore{}, &localRoll{o: o})

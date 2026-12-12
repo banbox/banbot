@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"slices"
 	"testing"
@@ -17,7 +18,9 @@ import (
 func limitGapDeps(live bool) (*RuntimeDeps, *observer.ObservedLogs) {
 	sink, logs := observer.New(zapcore.WarnLevel)
 	clock := btime.NewClockState(true, nil)
-	return &RuntimeDeps{Core: &core.State{BackTestMode: !live, LiveMode: live, Logger: zap.New(sink)}, Clock: clock}, logs
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: !live, LiveMode: live, Logger: zap.New(sink)}, Clock: clock},
+	}, logs
 }
 
 func limitGapFeeder(deps *RuntimeDeps, ins *orm.Instrument) *Feeder {

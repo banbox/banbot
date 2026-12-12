@@ -1,9 +1,10 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -127,19 +128,18 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	})
 	market := com.NewMarketState()
 	accountsMu := sync.RWMutex{}
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strategies,
-		Orders:         orders,
-		Trading:        trading,
-		Config:         snap,
-		Accounts:       map[string]*config.AccountConfig{"default": {}},
-		AccountsMu:     &accountsMu,
-		Symbols:        symbols,
-		Markets:        marketsTyped(mockExg, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strategies,
+		Orders:     orders,
+		Trading:    trading,
+
+		Accounts:   map[string]*config.AccountConfig{"default": {}},
+		AccountsMu: &accountsMu,
+
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -176,7 +177,7 @@ Create a temporary internal backtest, solely for the purpose of finding backtest
 // NewBackTestLiteWithRuntimeDeps constructs an isolated backtest runner. All
 // runtime-owned state, including the symbol catalog and data-provider
 // projection, comes from deps.
-func NewBackTestLiteWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
+func NewBackTestLiteWithRuntimeDeps(deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
@@ -221,7 +222,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 		b.runErr = errs.New(core.ErrRunTime, identityErr)
 		return b
 	}
-	wallets := biz.InitFakeWalletsWithRuntimeDeps(*deps)
+	wallets := biz.InitFakeWalletsWithRuntimeDeps(deps)
 	b.TotalInvest = wallets.TotalLegal(nil, false)
 	if onBar == nil {
 		onBar = func(evt *orm.DataSeries) {
@@ -259,7 +260,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 	if isOpt {
 		stopBacktest = b.dp.Terminate
 	}
-	biz.InitSimOrderMgr(*deps, b.orderCB, !isOpt, stopBacktest)
+	biz.InitSimOrderMgr(deps, b.orderCB, !isOpt, stopBacktest)
 	return b
 }
 
@@ -436,7 +437,7 @@ func (b *BackTestLite) onLiquidation(symbol string) {
 			b.setRunError(errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for liquidation"))
 			return
 		}
-		wallets := biz.InitFakeWalletsWithRuntimeDeps(*deps, symbol)
+		wallets := biz.InitFakeWalletsWithRuntimeDeps(deps, symbol)
 		oldVal := wallets.TotalLegal(nil, false)
 		newVal := wallets.TotalLegal(nil, false)
 		b.TotalInvest += newVal - oldVal
@@ -556,7 +557,7 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 
 // NewBackTestWithRuntimeDeps constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
-func NewBackTestWithRuntimeDeps(deps biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *errs.Error) {
+func NewBackTestWithRuntimeDeps(deps *biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
@@ -1411,7 +1412,7 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 		if group == nil || len(group.Policies) == 0 || group.StartMS >= simEndMS {
 			continue
 		}
-		tempDeps, lite, cleanup, err := newRelayRuntime(*deps, symbols, group, simEndMS, forbidJobs, pairTfScores)
+		tempDeps, lite, cleanup, err := newRelayRuntime(deps, symbols, group, simEndMS, forbidJobs, pairTfScores)
 		if err != nil {
 			return err
 		}
@@ -1443,12 +1444,12 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 	return syncSimOrdersWithDeps(deps, isFirst, relayOpens, relayDones)
 }
 
-func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
+func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
-) (biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
+) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
 	state, err := core.NewState(parent.Core.Context())
 	if err != nil {
-		return biz.RuntimeDeps{}, nil, func() {}, errs.New(core.ErrRunTime, err)
+		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
 	}
 	state.Logger = parent.Core.Log()
 	state.SetRunMode(core.RunModeBackTest)
@@ -1486,27 +1487,31 @@ func newRelayRuntime(parent biz.RuntimeDeps, symbols *orm.Catalog, group *strat.
 	if defaultAccount == "" {
 		defaultAccount = configSnapshot.DefaultAccount()
 	}
-	tempDeps := biz.RuntimeDeps{
-		Core: state, Clock: clock, Market: market, Batch: strat.NewBatchState(),
+	relayEnv := &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets}
+	tempDeps := &biz.RuntimeDeps{
+		Env:  relayEnv,
+		Data: data.NewRuntimeDeps(relayEnv, market, strategyState, parent.Catalog, nil, parent.Callbacks),
+
+		Market: market, Batch: strat.NewBatchState(),
 		Strategies: strategyState, Orders: orderState, Trading: tradingState,
-		Config: configSnapshot, Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
-		Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets,
+		Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
+
 		Scheduler: parent.Scheduler, Catalog: parent.Catalog, Callbacks: parent.Callbacks,
 	}
 	if bindErr := biz.BindRuntimeDeps(tempDeps); bindErr != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, bindErr
+		return nil, nil, func() {}, bindErr
 	}
 	trader, traderErr := biz.NewTraderWithRuntimeDeps(tempDeps)
 	if traderErr != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, traderErr
+		return nil, nil, func() {}, traderErr
 	}
-	tempDeps = *trader.RuntimeDependencies()
+	tempDeps = trader.RuntimeDependencies()
 	if err := ormo.InitTasksWithState(tempDeps.Orders, runtimeAccountNames(tempDeps.AccountConfigs()),
 		core.RunModeBackTest, group.StartMS, simEndMS, false); err != nil {
 		state.Close()
-		return biz.RuntimeDeps{}, nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	strategyState.SetForbidJobs(forbidJobs)
 

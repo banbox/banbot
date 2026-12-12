@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"reflect"
 	"slices"
@@ -117,8 +118,8 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 
 func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	wantExportedRuntimeFields := []string{
-		"FactorState", "Process", "ID", "Core", "Config", "Clock", "Market", "Symbols", "Storage", "Batch", "Strategies",
-		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Markets", "Dump",
+		"FactorState", "Process", "ID", "Env", "Market", "Batch", "Strategies",
+		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Dump",
 	}
 	runtimeType := reflect.TypeOf(Runtime{})
 	gotExportedRuntimeFields := make([]string, 0, len(wantExportedRuntimeFields))
@@ -1129,6 +1130,7 @@ func TestRuntimeCloseConcurrentCallersJoinReset(t *testing.T) {
 
 func TestRuntimeCloseAndJoinWaitDuringStoppingPhase(t *testing.T) {
 	rt := &Runtime{
+		Env:        &rtenv.Env{},
 		closeDone:  make(chan struct{}),
 		closePhase: closeStopping,
 	}

@@ -58,7 +58,7 @@ func (e *scnEnv) attachFeeder(idx int, line *orm.FactorLine, mode int, actions [
 			return out, nil
 		},
 	}
-	feeder, err := data.NewSourceSeriesFeeder(e.deps.DataDeps(), ins, []string{e.setup.TF}, src, func(evt *orm.DataSeries) {
+	feeder, err := data.NewSourceSeriesFeeder(testDataDeps(e.deps), ins, []string{e.setup.TF}, src, func(evt *orm.DataSeries) {
 		if ferr := e.trader.FeedDataSeries(evt); ferr != nil {
 			if e.feedErrs != nil {
 				e.feedErrs(ferr)

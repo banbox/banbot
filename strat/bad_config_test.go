@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"runtime"
 	"strings"
 	"testing"
@@ -197,7 +198,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 				Params: map[string]float64{"fast": 40, "slow": 20},
 			}},
 		}
-		strategyState := NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
@@ -239,7 +240,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 				},
 			}},
 		}
-		strategyState := NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"os"
 	"path/filepath"
@@ -75,7 +76,9 @@ func TestKlineMaintenanceRuntimeDepsAreRequired(t *testing.T) {
 }
 
 func TestRunHistSeriesWithRuntimeDepsRequiresOwnedDependencies(t *testing.T) {
-	err := RunHistSeriesWithRuntimeDeps(&RunHistSeriesArgs{OnData: func(*orm.DataSeries, []*orm.DataSeries) {}}, RuntimeDeps{})
+	err := RunHistSeriesWithRuntimeDeps(&RunHistSeriesArgs{OnData: func(*orm.DataSeries, []*orm.DataSeries) {}}, &RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	if err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("error = %v, want ErrBadConfig", err)
 	}
@@ -95,11 +98,10 @@ func TestRunHistSeriesRejectsMissingCallback(t *testing.T) {
 
 func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	dir := t.TempDir()
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, dir, ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvProd}, Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
 	set, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "", "")
 	if err != nil {
@@ -113,13 +115,12 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	}
 }
 
-func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) RuntimeDeps {
+func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) *RuntimeDeps {
 	t.Helper()
-	return RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvProd}, Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
+
 		Accounts: accounts,
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...),
 	}
 }
 
@@ -140,11 +141,10 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsUnsafeCacheIdentity(t *testing.T) {
 }
 
 func TestNewExgOrderSetWithRuntimeDepsRejectsWrongExchangeIdentity(t *testing.T) {
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvProd}, Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
 	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "other", banexg.MarketSpot); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("wrong exchange identity error = %v, want bad config", err)
@@ -160,11 +160,10 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, "owned_spot_owned_abcde.gob"), []byte("not a gob"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	deps := RuntimeDeps{
-		Core:     &core.State{RunEnv: core.RunEnvProd},
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, dir, ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{RunEnv: core.RunEnvProd}, Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+
 		Accounts: map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Markets:  marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned"),
 	}
 	if _, err := NewExgOrderSetWithRuntimeDeps(deps, "owned", "", ""); err == nil || err.Code != errs.CodeIOReadFail {
 		t.Fatalf("corrupt cache error = %v, want read failure", err)

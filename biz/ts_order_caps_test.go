@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -115,19 +116,18 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSCapsMockExchange(symbol)
 	market := com.NewMarketState()
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -559,8 +559,9 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	symbols := orm.NewCatalog()
 	_ = symbols.SetInstruments([]*orm.Instrument{exs})
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
-	deps := RuntimeDeps{
-		Core: coreState, Clock: clock, Config: cfg, Symbols: symbols,
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
+
 		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: strat.NewState(),
 		DefaultAccount: "default", SharedExecution: borrow,
 	}

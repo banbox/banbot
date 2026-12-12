@@ -462,7 +462,7 @@ func toFloat(v any) (float64, bool) {
 // fall back to the default read-only ranking.
 func GoodsVols(deps *goods.RuntimeDeps) VolsFunc {
 	return func(ctx context.Context, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
-		if deps == nil || deps.Core == nil || deps.Config == nil || !deps.Core.BackTestMode || !deps.Config.BTNoKlineDownload {
+		if deps == nil || deps.Core == nil || deps.ConfigView() == nil || !deps.Core.BackTestMode || !deps.ConfigView().BTNoKlineDownload {
 			return nil, errors.New("goods volume ranking may download; only allowed in no-download backtest runtimes")
 		}
 		res, e := goods.GetSymbolVolsWithRuntimeDeps(deps, symbols, tf, num, endMS, false)

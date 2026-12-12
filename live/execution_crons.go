@@ -61,7 +61,7 @@ func StartExecutionRobotCrons(trader *CryptoTrader, dp *data.LiveProvider, opts 
 		catalog = trader.dataDeps.Catalog
 	}
 	if deps.Orders != nil {
-		opts.equity = biz.NewEquityRecorder(*deps, trader.currentTimeMS)
+		opts.equity = biz.NewEquityRecorder(deps, trader.currentTimeMS)
 	}
 	runExecutionRobotCrons(scheduler, deps, dp, catalog, opts.Received, trader.currentTimeMS, opts)
 	if rec := opts.equity; rec != nil {
@@ -87,7 +87,7 @@ func registerExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps,
 	}
 	fetchHourKlinesFromWithRuntime(scheduler, dp, deps, catalog, hourOnly)
 	cronLoadMarketsWithRuntime(scheduler, deps.Markets, deps.Symbols, deps.Config, deps.Core)
-	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, *deps)
+	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, deps)
 	cronKlineSummaryWithRuntime(scheduler, deps.Core, deps.Symbols)
 	cronEquityCurve(scheduler, opts.equity, deps)
 	if cfg := runtimeConfig(deps); cfg != nil {

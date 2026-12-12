@@ -191,7 +191,7 @@ func (s *StratJob) effectiveConfig() *config.Config {
 		return nil
 	}
 	if s.strategyState != nil {
-		return s.strategyState.Config
+		return s.strategyState.ConfigView()
 	}
 	return nil
 }

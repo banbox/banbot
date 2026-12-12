@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -14,8 +15,9 @@ func TestRemoteCommandRuntimeIsolation(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(123000)
 	makeService := func(state *core.State) *RemoteCommandService {
-		return NewRemoteCommandServiceWithRuntimeDeps(RuntimeDeps{
-			Core: state, Clock: clock,
+		return NewRemoteCommandServiceWithRuntimeDeps(&RuntimeDeps{
+			Env: &rtenv.Env{Core: state, Clock: clock},
+
 			Accounts: map[string]*config.AccountConfig{"owned": {}},
 		})
 	}

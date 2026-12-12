@@ -1,8 +1,8 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/series"
 	"errors"
+	"github.com/banbox/banbot/series"
 	"maps"
 	"slices"
 

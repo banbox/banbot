@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			Accounts:      accounts(),
 			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
-		state := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, markets)
+		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 		state.BindRuntimeAccounts(accounts())
 		var instruments []*orm.Instrument
 		for _, pair := range pairs {
@@ -138,14 +139,12 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	}
 
 	state := &core.State{EnvReal: true, LiveMode: true, RunEnv: core.RunEnvProd}
-	deps := RuntimeDeps{
-		Core:     state,
-		Clock:    btime.NewClockState(false, nil),
-		Market:   com.NewMarketState(),
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
+
+		Market: com.NewMarketState(),
+
 		Accounts: map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}},
-		Symbols:  symbols,
-		Markets:  markets,
 	}
 	// the account of the data-only market has no trading venue
 	if _, exgErr := markets.AccountExchange("acc-b"); !exg.IsNotSupported(exgErr) {
@@ -209,7 +208,9 @@ func TestWalletContractModelFollowsAccountMarkets(t *testing.T) {
 	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"acc-spot"}}, spot, spot)
 	for account, want := range map[string]bool{"acc-perp": true, "acc-spot": false, "unbound": true} {
 		wallets := newBanWallets(account)
-		wallets.bindRuntimeDeps(RuntimeDeps{Markets: markets})
+		wallets.bindRuntimeDeps(&RuntimeDeps{
+			Env: &rtenv.Env{Markets: markets},
+		})
 		if got := wallets.contractMarket(); got != want {
 			t.Fatalf("contract model of %s = %v, want %v", account, got, want)
 		}
@@ -253,7 +254,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 		RunTimeframes: []string{"1h"}, Pairs: []string{"a@" + symbol, "b@" + symbol}, Accounts: accounts,
 		RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
-	state := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, markets)
+	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(accounts)
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
 	if _, _, err := strat.LoadStratJobsWithState(state, coreState, symbols, []*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {

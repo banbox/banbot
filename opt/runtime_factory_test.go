@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -30,7 +31,9 @@ func TestDeriveBacktestSnapshotDoesNotMutateSource(t *testing.T) {
 }
 
 func TestRollingResultHandoffRebindsCurrentOrderStateAfterCleanup(t *testing.T) {
-	oldTrader := newBacktestTraderForTest(t, biz.RuntimeDeps{Orders: ormo.NewOrderState()})
+	oldTrader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: ormo.NewOrderState()})
 	oldBT := &BackTest{BackTestLite: &BackTestLite{Trader: oldTrader, BTResult: NewBTResult()}}
 	oldDeps := oldBT.RuntimeDependencies()
 	oldBT.BTResult.runtimeDeps = oldDeps
@@ -45,7 +48,9 @@ func TestRollingResultHandoffRebindsCurrentOrderStateAfterCleanup(t *testing.T) 
 	previous, carried := detachRollingResult(oldBT)
 	oldDeps.Orders.Reset() // Mirrors factory cleanup for the completed window.
 
-	currentTrader := newBacktestTraderForTest(t, biz.RuntimeDeps{Orders: ormo.NewOrderState()})
+	currentTrader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: ormo.NewOrderState()})
 	currentBT := &BackTest{BackTestLite: &BackTestLite{Trader: currentTrader, BTResult: NewBTResult()}}
 	if err := restoreRollingResult(currentBT, previous, carried); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -33,7 +34,9 @@ func TestBackTestRuntimeClockIsOwnedByTheRuntime(t *testing.T) {
 	defer state.Close()
 	state.SetRunMode(core.RunModeBackTest)
 	clock := btime.NewClockState(true, nil)
-	lite := newBackTestLiteForTest(t, biz.RuntimeDeps{Core: state, Clock: clock}, true, nil, nil, nil)
+	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock},
+	}, true, nil, nil, nil)
 
 	lite.SetTimeMS(1_700_000_000_000)
 	if got := lite.TimeMS(); got != 1_700_000_000_000 {

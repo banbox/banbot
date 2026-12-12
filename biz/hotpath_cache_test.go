@@ -90,7 +90,7 @@ func TestCachedOpenOrdersMatchesNaiveSort(t *testing.T) {
 		return list
 	}
 	mgr := &SimBroker{}
-	mgr.bindRuntimeDeps(*processDepsForTest(t))
+	mgr.bindRuntimeDeps(processDepsForTest(t))
 	open := map[int64]*ormo.InOutOrder{}
 	var next int64 = 1
 	rng := rand.New(rand.NewSource(5))

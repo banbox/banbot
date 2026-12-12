@@ -2,6 +2,7 @@ package biz
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,7 +43,9 @@ func batchTestJob(strategy *strat.TradeStrat, symbol string) *strat.StratJob {
 // batchTestDeps is the smallest runtime that can schedule and fire batches:
 // a clock for admission plus the order and trading state of the fire path.
 func batchTestDeps() *RuntimeDeps {
-	return &RuntimeDeps{Clock: btime.NewClockState(true, nil), Orders: ormo.NewOrderState(), Trading: NewTradingState()}
+	return &RuntimeDeps{
+		Env:    &rtenv.Env{Clock: btime.NewClockState(true, nil)},
+		Orders: ormo.NewOrderState(), Trading: NewTradingState()}
 }
 
 type batchRuntimeOrderMgr struct {
@@ -80,7 +83,9 @@ func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
 	clock.SetTimeMS(100_000)
 	state := strat.NewBatchState()
 	strategy := &strat.TradeStrat{Name: "runtime-clock"}
-	AddBatchJobWithRuntimeDeps(&RuntimeDeps{Clock: clock}, state, "default", "1m",
+	AddBatchJobWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Clock: clock},
+	}, state, "default", "1m",
 		batchTestJob(strategy, "BTC/USDT"), nil)
 
 	ready, _ := state.TakeReady(1+core.DelayBatchMS+1, false)
@@ -144,7 +149,8 @@ func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
 	trading := NewTradingState()
 	trading.SetOrderManager("typed-account", manager)
 	deps := &RuntimeDeps{
-		Clock:          btime.NewClockState(true, nil),
+		Env: &rtenv.Env{Clock: btime.NewClockState(true, nil)},
+
 		Orders:         ormo.NewOrderState(),
 		Trading:        trading,
 		DefaultAccount: "typed-account",
@@ -169,7 +175,9 @@ func TestRuntimeBatchPathDoesNotFallbackWhenTypedStateIsIncomplete(t *testing.T)
 	AddBatchJobWithRuntimeDeps(batchTestDeps(), state, "other-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 
 	// Neither a runtime without order/trading state nor a missing runtime may fire the queue.
-	for name, deps := range map[string]*RuntimeDeps{"incomplete": {}, "nil": nil} {
+	for name, deps := range map[string]*RuntimeDeps{"incomplete": {
+		Env: &rtenv.Env{},
+	}, "nil": nil} {
 		if got := TryFireBatchesWithRuntimeDeps(deps, state, fireAllBatchMS, false); got != 0 {
 			t.Fatalf("%s runtime returned wait count %d, want 0", name, got)
 		}
@@ -239,7 +247,9 @@ func TestBatchAdmissionRequiresRuntimeClock(t *testing.T) {
 	state := strat.NewBatchState()
 	strategy := &strat.TradeStrat{Name: "no-runtime", OnBatchJobs: func([]*strat.StratJob) {}}
 	AddBatchJobWithRuntimeDeps(nil, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
-	AddBatchJobWithRuntimeDeps(&RuntimeDeps{}, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
+	AddBatchJobWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 	if state.PendingCount() != 0 {
 		t.Fatalf("clock-less admission queued a task: pending=%d", state.PendingCount())
 	}

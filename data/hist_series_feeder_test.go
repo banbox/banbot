@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -47,7 +48,9 @@ func TestHistSeriesFeederJoinsUnifiedTimeline(t *testing.T) {
 	}
 	feeder.SetEndMS(251)
 	feeder.SetSeek(100)
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder { return []IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
+	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder { return []IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
 		t.Fatalf("RunHistFeedersWithRuntimeDeps returned error: %v", err)
 	}
 	if len(got) != 2 || !got[0].IsWarmUp || got[1].IsWarmUp {
@@ -101,7 +104,9 @@ func TestHistProviderAddsCustomSeriesToReplay(t *testing.T) {
 	if len(provider.series) != 1 {
 		t.Fatalf("expected one custom replay feeder, got %d", len(provider.series))
 	}
-	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{}, func() []IHistFeeder {
+	if err := RunHistFeedersWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, func() []IHistFeeder {
 		return []IHistFeeder{provider.series[series.DataSubKey(src.info.Name, 7, "1d")]}
 	}, make(chan int, 1), nil); err != nil {
 		t.Fatalf("custom replay failed: %v", err)

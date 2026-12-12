@@ -1,11 +1,12 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"os"
 	"strings"
 	"sync"
@@ -26,7 +27,7 @@ import (
 )
 
 func TestDashboardFactorPairsFollowsCurrentGeneration(t *testing.T) {
-	rt := &Runtime{}
+	rt := &Runtime{Env: &rtenv.Env{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sub := &FactorLiveSubscription{runtime: rt, ctx: ctx}

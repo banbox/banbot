@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"testing"
 
@@ -59,7 +60,7 @@ func newOrderCallbackState(timeMS int64) *State {
 	state := NewState()
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(timeMS)
-	state.BindRuntime(nil, clock, nil, nil, nil)
+	state.BindEnv(&rtenv.Env{Clock: clock})
 	return state
 }
 

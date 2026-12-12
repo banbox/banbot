@@ -2,6 +2,7 @@ package opt
 
 import (
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,9 +34,8 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 		BTStrict:     true,
 		Accounts:     map[string]*config.AccountConfig{"default": {}},
 	}, runtimeDir, "")
-	deps := biz.RuntimeDeps{
-		Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig,
-		Symbols: orm.NewCatalogForVenue("test"), Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")),
+	deps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig, Symbols: orm.NewCatalogForVenue("test"), Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	}
 
 	trader := newBacktestTraderForTest(t, deps)
@@ -76,7 +76,9 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 	t.Cleanup(coreState.Close)
 	coreState.SetRunMode(core.RunModeBackTest)
 	runtimeConfig := config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, t.TempDir(), "")
-	deps := &biz.RuntimeDeps{Core: coreState, Config: runtimeConfig}
+	deps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Config: runtimeConfig},
+	}
 	if backtestKlineDownloadAllowed(false, deps) {
 		t.Fatal("explicit bt_no_kline_download was ignored")
 	}
@@ -86,7 +88,9 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 }
 
 func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
+	})
 	deps.Clock = nil
 	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "clock") {
@@ -95,7 +99,9 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 }
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
+	})
 	deps.Orders = nil
 	_, err := NewBackTestLiteWithRuntimeDeps(deps, true, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "order state") {

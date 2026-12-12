@@ -59,9 +59,9 @@ func TestSimulatedAccountSnapshotAndBalance(t *testing.T) {
 	deps.DefaultAccount = "acc"
 	deps.Config = config.NewSnapshot(&config.Config{Accounts: deps.Accounts, BaseCurrency: "USDT",
 		WalletAmounts: map[string]float64{"USDT": 1000, "EUR": 200}})
-	biz.InitFakeWalletsWithRuntimeDeps(*deps)
+	biz.InitFakeWalletsWithRuntimeDeps(deps)
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 
 	var snap snapshotBody
 	getJSON(t, app, "/account_snapshot", &snap)
@@ -146,7 +146,7 @@ func testExecutionAccountSnapshot(t *testing.T, hubMode bool) {
 		deps.SharedExecution = borrow
 	}
 	app := fiber.New()
-	RegisterBotAPI(app, *deps)
+	RegisterBotAPI(app, deps)
 
 	var snap snapshotBody
 	getJSON(t, app, "/account_snapshot", &snap)

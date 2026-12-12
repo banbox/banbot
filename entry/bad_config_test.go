@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"os/exec"
 	"runtime"
@@ -73,7 +74,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			RunPolicy:     []*config.RunPolicyConfig{pol},
 		}
-		state := strat.NewStateWithRuntime(runtimeCore, clock, cfg, symbols, nil)
+		state := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
 		if directNew {
 			_ = state.NewStrategy(pol)
 			return nil

@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -30,7 +31,9 @@ func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBS
 	symbols := orm.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
 	clock := btime.NewClockState(true, nil)
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: symbols}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: symbols},
+	}
 	start := int64(1_700_000_000_000) / (4 * coarseLeadHour) * (4 * coarseLeadHour)
 	bar := func(tf string, ms, tfMS int64) *orm.DataSeries {
 		px := 100 + float64(ms-start)/float64(coarseLeadHour)

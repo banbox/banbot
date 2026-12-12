@@ -2,6 +2,7 @@ package hosts
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/data"
@@ -28,7 +29,9 @@ func marketsRuntime(t *testing.T, venues ...[2]string) *data.RuntimeDeps {
 	}
 	markets := exg.MarketsOf(exchanges...)
 	catalog.BindMarkets(markets)
-	return &data.RuntimeDeps{Symbols: catalog, Markets: markets}
+	return &data.RuntimeDeps{
+		Env: &rtenv.Env{Symbols: catalog, Markets: markets},
+	}
 }
 
 func symbolIDs(list []script.SymbolInfo) []int32 {

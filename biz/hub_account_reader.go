@@ -43,7 +43,7 @@ type HubAccountReader struct {
 // (keyed by its trading state, the same owner used for strategy account
 // metrics). The returned release function removes it. It changes nothing about
 // how orders flow.
-func BindHubAccountReader(deps RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), error) {
+func BindHubAccountReader(deps *RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), error) {
 	release, _, err := bindHubAccountReader(deps, client, account, risk)
 	return release, err
 }
@@ -51,14 +51,14 @@ func BindHubAccountReader(deps RuntimeDeps, client execution.HubPort, account ex
 // BoundHubAccountReader returns the runtime's cached Hub account reader: the
 // read-only binding of a factor-only robot, or the lazily built reader of a
 // time-series Hub robot. Nil when the runtime has neither.
-func BoundHubAccountReader(deps RuntimeDeps) *HubAccountReader {
+func BoundHubAccountReader(deps *RuntimeDeps) *HubAccountReader {
 	if r := lookupHubAccountReader(deps); r != nil {
 		return r
 	}
 	return hubTSAccountReader(deps)
 }
 
-func bindHubAccountReader(deps RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), *HubAccountReader, error) {
+func bindHubAccountReader(deps *RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), *HubAccountReader, error) {
 	if deps.Trading == nil || hubPortNil(client) {
 		return nil, nil, errors.New("biz: hub account reader requires a trading state and Hub client")
 	}
@@ -80,7 +80,7 @@ func bindHubAccountReader(deps RuntimeDeps, client execution.HubPort, account ex
 	}, reader, nil
 }
 
-func lookupHubAccountReader(deps RuntimeDeps) *HubAccountReader {
+func lookupHubAccountReader(deps *RuntimeDeps) *HubAccountReader {
 	if deps.Trading == nil {
 		return nil
 	}
@@ -109,7 +109,7 @@ func (r *HubAccountReader) DashboardAccount() (execution.AccountKey, HubDashboar
 	return r.account, r.client
 }
 
-func (r *HubAccountReader) read(deps RuntimeDeps) strat.AccountMetrics {
+func (r *HubAccountReader) read(deps *RuntimeDeps) strat.AccountMetrics {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var cur [2]int64
@@ -128,7 +128,7 @@ func (r *HubAccountReader) read(deps RuntimeDeps) strat.AccountMetrics {
 	return r.cached
 }
 
-func (r *HubAccountReader) fetch(deps RuntimeDeps) strat.AccountMetrics {
+func (r *HubAccountReader) fetch(deps *RuntimeDeps) strat.AccountMetrics {
 	r.calls++
 	parent := context.Background()
 	if deps.Core != nil && deps.Core.Context() != nil {
@@ -168,7 +168,7 @@ type hubTSReaderEntry struct {
 // observation share one Snapshot round per hubAccountReaderTTL; one round is
 // bounded by hubAccountReaderTimeout. Sub-second callbacks (OnTick) may thus see
 // account metrics up to 1s old, bars of 1m or longer are unaffected.
-func hubTSAccountReader(deps RuntimeDeps) *HubAccountReader {
+func hubTSAccountReader(deps *RuntimeDeps) *HubAccountReader {
 	cfg := deps.HubOrderBridge
 	if cfg == nil || hubPortNil(cfg.Client) {
 		return nil

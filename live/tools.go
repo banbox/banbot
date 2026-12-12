@@ -21,7 +21,7 @@ type TradeCloseResult struct{ Closed, Failed int }
 
 // CloseOrdersWithRuntimeDeps uses only the supplied runtime. It never falls
 // back to process-global configuration, exchange, or order-manager state.
-func CloseOrdersWithRuntimeDeps(deps biz.RuntimeDeps, request TradeCloseRequest) (*TradeCloseResult, *errs.Error) {
+func CloseOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, request TradeCloseRequest) (*TradeCloseResult, *errs.Error) {
 	if deps.Core == nil || deps.Clock == nil || deps.ConfigView() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core, clock, and config are required")
 	}
@@ -94,7 +94,7 @@ func closeSelectedAccounts(accounts map[string]*config.AccountConfig, filter map
 	return result, nil
 }
 
-func closeLocalOrdersWithRuntimeDeps(deps biz.RuntimeDeps, account string, pairs, strategies map[string]bool) (int, int, *errs.Error) {
+func closeLocalOrdersWithRuntimeDeps(deps *biz.RuntimeDeps, account string, pairs, strategies map[string]bool) (int, int, *errs.Error) {
 	// Closing goes only through the execution-backed manager's attributed
 	// orders (biz.IOrderMgr.ExitOrder); never through raw venue calls.
 	switch deps.Trading.OrderManager(account).(type) {
@@ -117,11 +117,11 @@ func closeLocalOrdersWithRuntimeDeps(deps biz.RuntimeDeps, account string, pairs
 // closeExecutionManaged reports whether orders are owned by an execution
 // account: embedded (SharedExecution) or reached through a Hub bridge
 // (embedded HubOrderMgr, or a remote Hub robot).
-func closeExecutionManaged(deps biz.RuntimeDeps) bool {
+func closeExecutionManaged(deps *biz.RuntimeDeps) bool {
 	return deps.SharedExecution != nil || deps.HubOrderBridge != nil
 }
 
-func closeOwnerAccount(deps biz.RuntimeDeps) string {
+func closeOwnerAccount(deps *biz.RuntimeDeps) string {
 	if deps.SharedExecution != nil {
 		return deps.SharedExecution.AccountKey().Account
 	}

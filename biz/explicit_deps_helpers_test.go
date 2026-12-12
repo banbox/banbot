@@ -1,6 +1,8 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"strings"
 	"sync"
@@ -46,7 +48,7 @@ func marketsForTest(market string) *exg.Markets {
 // Run mode, environment and configuration are copied once from the process
 // flags the test already set, so every later change must go through the
 // returned state, clock, prices or a rebind.
-func explicitDepsForTest(t testing.TB, market string) RuntimeDeps {
+func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -60,19 +62,18 @@ func explicitDepsForTest(t testing.TB, market string) RuntimeDeps {
 		clock.SetTimeMS(btime.UTCStamp())
 	}
 	cfg := testCfg
-	return RuntimeDeps{
-		Core:     state,
-		Clock:    clock,
-		Market:   com.NewMarketState(),
-		Config:   config.NewSnapshot(&cfg),
+	return &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(&cfg), Markets: marketsForTest(market)},
+
+		Market: com.NewMarketState(),
+
 		Accounts: testAccounts,
-		Markets:  marketsForTest(market),
 	}
 }
 
 // bindWalletSymbolsForTest binds wallets to an explicit runtime of the symbols'
 // exchange and market whose own catalog holds them.
-func bindWalletSymbolsForTest(t testing.TB, wallets *BanWallets, symbols ...*orm.Instrument) RuntimeDeps {
+func bindWalletSymbolsForTest(t testing.TB, wallets *BanWallets, symbols ...*orm.Instrument) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, exg.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
 	deps.Symbols = orm.NewCatalogForVenue(symbols[0].Scope)
@@ -92,7 +93,7 @@ var testBackTest, testLive, testEnvReal bool
 func processDepsForTest(t testing.TB) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, banexg.MarketLinear)
-	return &deps
+	return deps
 }
 
 // explicitTraderForTest returns a Trader over explicit dependencies of a spot
@@ -111,11 +112,11 @@ func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *
 			t.Fatal(err)
 		}
 	}
-	return &Trader{runtime: &deps}, &deps
+	return &Trader{runtime: deps}, deps
 }
 
 // bindWalletForTest binds wallets to explicit runtime dependencies for market.
-func bindWalletForTest(t testing.TB, wallets *BanWallets, market string) RuntimeDeps {
+func bindWalletForTest(t testing.TB, wallets *BanWallets, market string) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, market)
 	wallets.bindRuntimeDeps(deps)
@@ -123,7 +124,7 @@ func bindWalletForTest(t testing.TB, wallets *BanWallets, market string) Runtime
 }
 
 // setBarPriceForTest records a bar price at the current time of the bound clock.
-func setBarPriceForTest(deps RuntimeDeps, symbol string, price float64) {
+func setBarPriceForTest(deps *RuntimeDeps, symbol string, price float64) {
 	ins, err := deps.Symbols.Resolve(symbol)
 	if err != nil || ins == nil {
 		panic("setBarPriceForTest: unknown symbol " + symbol)
@@ -147,7 +148,7 @@ func ledgerInsForTest(id int32, symbol, kind string) *orm.Instrument {
 // ledgerRig is a back-test runtime with one simulated account ("default") whose money is an account ledger,
 // driven through the real SimBroker.
 type ledgerRig struct {
-	deps    RuntimeDeps
+	deps    *RuntimeDeps
 	mgr     *SimBroker
 	wallets *BanWallets
 }
@@ -211,12 +212,14 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		copied := *acc
 		accounts[name] = &copied
 	}
-	deps := RuntimeDeps{
-		Core: coreState, Clock: clock, Market: com.NewMarketState(),
-		Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-		Trading: NewTradingState(), Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""),
-		Accounts: accounts, AccountsMu: &sync.RWMutex{}, Symbols: symbols,
-		Markets: marketsTyped(exchange, market, "default"), DefaultAccount: "default",
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
+
+		Market: com.NewMarketState(),
+		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+		Trading:  NewTradingState(),
+		Accounts: accounts, AccountsMu: &sync.RWMutex{},
+		DefaultAccount: "default",
 	}
 	if bErr := BindRuntimeDeps(deps); bErr != nil {
 		t.Fatal(bErr)
@@ -364,4 +367,13 @@ func sidsOf(items []*orm.Instrument) []int32 {
 		sids = append(sids, ins.ID)
 	}
 	return sids
+}
+
+// testDataDeps returns the data-side deps of a hand-built RuntimeDeps, creating them from its Env when the fixture
+// was not assembled by a Runtime.
+func testDataDeps(d *RuntimeDeps) *data.RuntimeDeps {
+	if d.Data == nil {
+		d.Data = data.NewRuntimeDeps(d.Env, d.Market, d.Strategies, d.Catalog, d.Dump, d.Callbacks)
+	}
+	return d.Data
 }

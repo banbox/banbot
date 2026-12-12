@@ -3,8 +3,10 @@ package biz
 import (
 	"embed"
 	_ "embed"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path"
 	"path/filepath"
@@ -80,8 +82,9 @@ func RefreshPairsWithRuntimeDeps(deps *RuntimeDeps, showLog bool, timeMS int64,
 		dataDir = deps.Config.DataDir
 	}
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: deps.Core, Clock: deps.Clock, Config: deps.ConfigView(), DataDir: dataDir, Storage: deps.Storage,
-		Symbols: deps.Symbols, Markets: deps.Markets, ShowLog: showLog,
+		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Storage: deps.Storage, Symbols: deps.Symbols, Markets: deps.Markets, Config: config.WrapSnapshot(deps.ConfigView(), dataDir)},
+
+		ShowLog: showLog,
 	}, timeMS)
 	if err != nil {
 		return nil, nil, err

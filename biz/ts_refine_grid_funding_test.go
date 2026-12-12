@@ -3,6 +3,7 @@ package biz
 import (
 	"fmt"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
@@ -298,19 +299,18 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 	market := com.NewMarketState()
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         market,
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exgMock, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+		Market:     market,
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if bindErr := BindRuntimeDeps(deps); bindErr != nil {
@@ -332,7 +332,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		t.Fatalf("expected 5m enabled in OrderMatchTfsSnapshot, got %+v", coreState.OrderMatchTfsSnapshot())
 	}
 
-	InitOdSubsWithRuntimeDeps(&deps)
+	InitOdSubsWithRuntimeDeps(deps)
 	trader, trErr := NewTraderWithRuntimeDeps(deps)
 	if trErr != nil {
 		t.Fatal(trErr)
@@ -528,7 +528,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			t.Fatal(cErr)
 		}
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		stState := strat.NewStateWithRuntime(coreState, btime.NewClockState(true, nil), cfg.View(), symbols, marketsTyped(exgMock, banexg.MarketLinear))
+		stState := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
 		stState.BindRuntimeAccounts(map[string]*config.AccountConfig{"default": {}})
 		warms, _, err := strat.LoadStratJobsWithState(stState, coreState, symbols, []*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
@@ -563,11 +563,13 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketState(),
-			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
+		deps := &RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+			Market: com.NewMarketState(),
+			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
+			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
 		}
 		if err := BindRuntimeDeps(deps); err != nil {
 			t.Fatal(err)
@@ -644,11 +646,13 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			Accounts:              map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		deps := RuntimeDeps{
-			Core: coreState, Clock: clock, Market: com.NewMarketState(),
-			Batch: strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
-			Trading: NewTradingState(), Config: cfg, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
-			AccountsMu: &sync.RWMutex{}, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear), DefaultAccount: "default",
+		deps := &RuntimeDeps{
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
+
+			Market: com.NewMarketState(),
+			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Trading: NewTradingState(), Accounts: map[string]*config.AccountConfig{"default": {Leverage: 5}},
+			AccountsMu: &sync.RWMutex{}, DefaultAccount: "default",
 		}
 		if bindErr := BindRuntimeDeps(deps); bindErr != nil {
 			t.Fatal(bindErr)

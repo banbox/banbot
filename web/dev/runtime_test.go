@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +33,9 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 	t.Cleanup(state.Stop)
 	state.LogFile = path
 	state.Logger = zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zapcore.EncoderConfig{MessageKey: "msg"}), writer, zap.InfoLevel))
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Core: state, Config: config.NewSnapshotWithDirs(nil, dir, "")}})
+	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: config.NewSnapshotWithDirs(nil, dir, "")},
+	}})
 	t.Cleanup(server.Stop)
 	if err := server.collectBtResults(); err != nil {
 		t.Fatal(err)
@@ -68,7 +71,9 @@ func TestNewDevServerWithDepsRequiresSnapshotDirectory(t *testing.T) {
 	if _, err := NewDevServer(DevDeps{}); err == nil {
 		t.Fatal("missing snapshot directory was accepted")
 	}
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")}})
+	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")},
+	}})
 	if server.DataDir() == "" {
 		t.Fatal("server did not retain its snapshot directory")
 	}

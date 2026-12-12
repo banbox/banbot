@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 func TestNotifierRealPrepareWithEmptySessionStaysEnabled(t *testing.T) {
 	obsCore, logs := observer.New(zap.WarnLevel)
 	rt := &Runtime{
-		Core:          &core.State{Logger: zap.New(obsCore)},
+		Env:           &rtenv.Env{Core: &core.State{Logger: zap.New(obsCore)}},
 		Notifications: rpc.NewSession(nil, nil),
 	}
 	n := rt.Notifier()

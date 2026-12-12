@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,7 +139,9 @@ func TestFactorResearchArchiveAndCommandBoundary(t *testing.T) {
 
 func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	dir := t.TempDir()
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{Config: &config.Snapshot{DataDir: dir}}})
+	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
+	}})
 	defer server.Stop()
 	app := fiber.New()
 	app.Use(webBasicAuth("test-password"))

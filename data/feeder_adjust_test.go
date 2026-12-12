@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"testing"
@@ -117,7 +118,9 @@ func newAdjRun(t *testing.T, live bool) *adjRun {
 	symbols := orm.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	symbols.Cache(adjInsB)
-	r.deps = &RuntimeDeps{Core: coreState, Clock: btime.NewClockState(!live, nil), Strategies: state, Symbols: symbols}
+	r.deps = &RuntimeDeps{
+		Env:        &rtenv.Env{Core: coreState, Clock: btime.NewClockState(!live, nil), Symbols: symbols},
+		Strategies: state}
 	return r
 }
 
@@ -526,11 +529,13 @@ func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 	for i := 0; i < b.N; i++ {
 		feeder := &SeriesFeeder{Feeder: Feeder{
 			Instrument: adjInsA,
-			deps:       &RuntimeDeps{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Symbols: symbols},
-			States:     []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
-			tfBars:     make(map[string][]*orm.DataSeries),
-			adjust:     feederAdjust{line: line, mode: core.AdjFront, appliedMS: math.MinInt64},
-			CallBack:   func(*orm.DataSeries) {},
+			deps: &RuntimeDeps{
+				Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: btime.NewClockState(true, nil), Symbols: symbols},
+			},
+			States:   []*PairTFCache{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
+			tfBars:   make(map[string][]*orm.DataSeries),
+			adjust:   feederAdjust{line: line, mode: core.AdjFront, appliedMS: math.MinInt64},
+			CallBack: func(*orm.DataSeries) {},
 		}}
 		for j := range raw {
 			if _, err := feeder.onNewData(adjMinMS, raw[j:j+1]); err != nil {

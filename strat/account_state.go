@@ -200,7 +200,7 @@ func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, map[string]*confi
 		return cfg, accounts, mu
 	}
 	if s.strategyState != nil {
-		return s.strategyState.Config, s.strategyState.runtimeAccounts, s.strategyState.runtimeAccountsMu
+		return s.strategyState.ConfigView(), s.strategyState.runtimeAccounts, s.strategyState.runtimeAccountsMu
 	}
 	return nil, nil, nil
 }

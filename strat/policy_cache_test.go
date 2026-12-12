@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	symbols.BindMarkets(markets)
-	state := NewStateWithRuntime(&core.State{}, nil, &config.Config{}, symbols, markets)
+	state := NewStateWithEnv(&rtenv.Env{Core: &core.State{}, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: symbols, Markets: markets})
 	pol := &config.RunPolicyConfig{
 		Name:    "state-policy-filter-concurrency",
 		Filters: []*config.CommonPairFilter{{Name: "ShuffleFilter"}},

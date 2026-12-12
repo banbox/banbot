@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
@@ -270,7 +271,9 @@ func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(i
 		t.Fatal(err)
 	}
 	wallets := newBanWallets("admission")
-	wallets.bindRuntimeDeps(RuntimeDeps{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	wallets.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()
 	li, err := ledger.Instrument(exs.ID)
@@ -314,7 +317,7 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *co
 		t.Fatal(err)
 	}
 	mgr := &SimBroker{entryGate: entryGate{Account: config.DefAcc}}
-	mgr.bindRuntimeDeps(*deps)
+	mgr.bindRuntimeDeps(deps)
 	return mgr
 }
 

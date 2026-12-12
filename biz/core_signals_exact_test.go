@@ -3,6 +3,7 @@ package biz
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"sort"
@@ -69,19 +70,18 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 		RunPolicy:     []*config.RunPolicyConfig{{Name: "bl:ma_cross"}},
 	}, t.TempDir(), "")
 	exchange := newBLExchange()
-	deps := RuntimeDeps{
-		Core:           coreState,
-		Clock:          clock,
-		Market:         com.NewMarketState(),
-		Batch:          strat.NewBatchState(),
-		Strategies:     strat.NewState(),
-		Orders:         ormo.NewOrderState(),
-		Trading:        NewTradingState(),
-		Config:         cfg,
-		Accounts:       map[string]*config.AccountConfig{"default": account},
-		AccountsMu:     &sync.RWMutex{},
-		Symbols:        symbols,
-		Markets:        marketsTyped(exchange, banexg.MarketLinear),
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, banexg.MarketLinear)},
+
+		Market:     com.NewMarketState(),
+		Batch:      strat.NewBatchState(),
+		Strategies: strat.NewState(),
+		Orders:     ormo.NewOrderState(),
+		Trading:    NewTradingState(),
+
+		Accounts:   map[string]*config.AccountConfig{"default": account},
+		AccountsMu: &sync.RWMutex{},
+
 		DefaultAccount: "default",
 	}
 	if err := BindRuntimeDeps(deps); err != nil {
@@ -101,7 +101,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 	if _, _, err := strat.LoadStratJobsWithState(deps.Strategies, coreState, symbols, []*orm.Instrument{exs}, scores, deps.Orders); err != nil {
 		t.Fatal(err)
 	}
-	InitOdSubsWithRuntimeDeps(&deps)
+	InitOdSubsWithRuntimeDeps(deps)
 	trader, trErr := NewTraderWithRuntimeDeps(deps)
 	if trErr != nil {
 		t.Fatal(trErr)

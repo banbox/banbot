@@ -16,7 +16,7 @@ import (
 
 // EnsureTimeSeriesOrderTask creates or loads the trades-database task that
 // owns archived orders of a live runtime. Without a task nothing is archived.
-func EnsureTimeSeriesOrderTask(deps RuntimeDeps) {
+func EnsureTimeSeriesOrderTask(deps *RuntimeDeps) {
 	if deps.Core == nil || !deps.Core.LiveMode || deps.Orders == nil {
 		return
 	}
@@ -46,7 +46,7 @@ type orderArchiver struct {
 // remains to be done for od: it was written, already present, or is not
 // history (never filled). It returns false when the
 // order should be offered again later.
-func (a *orderArchiver) archive(deps RuntimeDeps, od *ormo.InOutOrder, key string) bool {
+func (a *orderArchiver) archive(deps *RuntimeDeps, od *ormo.InOutOrder, key string) bool {
 	if od == nil || od.IOrder == nil || od.Enter == nil {
 		return true
 	}

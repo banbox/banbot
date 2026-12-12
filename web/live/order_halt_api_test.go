@@ -72,7 +72,7 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 				deps.SharedExecution = borrow
 			}
 			app := fiber.New()
-			RegisterBotAPI(app.Group("/api/bot"), *deps)
+			RegisterBotAPI(app.Group("/api/bot"), deps)
 			read := func() (halt orderHaltStatus, canReset bool) {
 				t.Helper()
 				code, body := doReq(t, app, http.MethodGet, "/api/bot/order_halt", "")

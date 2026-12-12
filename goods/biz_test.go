@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"slices"
@@ -156,7 +157,9 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	markets := &exg.Markets{}
 	usdt := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot}, venue, venue)
 	catalog := syncedCatalog(t, markets)
-	deps := &RuntimeDeps{Core: &core.State{}, Config: runtimeConfig, Symbols: catalog, Markets: markets}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(runtimeConfig, "")},
+	}
 	input := []string{"BTC/USDT", "ETH/USDT", "ETH/USDC", "SOL/USDC", "SOL/USDT"}
 
 	// "ETH" means ETH/USDT here (the base currency is the quote preference); the full symbol is blocked as is
@@ -179,7 +182,9 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 		t.Fatalf("blocked in the USDC-first market = %v, want %v", got, want)
 	}
 	// the whole filter chain reaches the same answer per market
-	got, err = FilterPairsWithRuntimeDeps(filters, &RuntimeDeps{Core: &core.State{}, Config: runtimeConfig, Symbols: catalog, Markets: usdc},
+	got, err = FilterPairsWithRuntimeDeps(filters, &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: usdc, Config: config.WrapSnapshot(runtimeConfig, "")},
+	},
 		slices.Clone(input), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +193,9 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 		t.Fatalf("filter chain = %v, want %v", got, want)
 	}
 	// without a market in scope only the names as written are blocked
-	got, err = block.FilterWithRuntimeDeps(&RuntimeDeps{Symbols: catalog}, slices.Clone(input), 0)
+	got, err = block.FilterWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: catalog},
+	}, slices.Clone(input), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,6 +206,8 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 
 func TestRefreshPairListWithRuntimeDepsRequiresSymbolState(t *testing.T) {
 	_, err := RefreshPairListWithRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{},
+
 		Exchange: &runtimeDepsExchange{},
 	}, 100)
 	if err == nil || err.Code != core.ErrRunTime {
@@ -213,8 +222,8 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 	coreState.SetPairBanUntil(3, 1)
 
 	_, err := RefreshPairListWithRuntimeDeps(&RuntimeDeps{
-		Core:     coreState,
-		Symbols:  state,
+		Env: &rtenv.Env{Core: coreState, Symbols: state},
+
 		Exchange: &runtimeDepsExchange{},
 	}, 100)
 	if err == nil || err.Code != core.ErrBadConfig {
@@ -228,9 +237,9 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 	}
 
 	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
-		Symbols:  state,
+		Env: &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(&config.Config{}, "")},
+
 		Exchange: &runtimeDepsExchange{},
-		Config:   &config.Config{},
 	}, 100)
 	if err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("core-less refresh error = %v, want ErrRunTime", err)
@@ -243,7 +252,8 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 	filter := &AgeFilter{BaseFilter: BaseFilter{Name: "AgeFilter", AllowEmpty: true}, Min: 1}
 	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
-		Symbols:  orm.NewCatalog(),
+		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
+
 		Exchange: &runtimeDepsExchange{},
 	}, []string{"BTC/USDT"}, 100)
 	if err == nil || err.Code != core.ErrRunTime {
@@ -260,7 +270,8 @@ func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 func TestExplicitVolumeFilterDoesNotFallBackToGlobalConfig(t *testing.T) {
 	filter := &VolumePairFilter{}
 	_, err := filter.FilterWithRuntimeDeps(&RuntimeDeps{
-		Symbols:  orm.NewCatalog(),
+		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
+
 		Exchange: &runtimeDepsExchange{},
 	}, nil, 100)
 	if err == nil || err.Code != core.ErrBadConfig {
@@ -326,12 +337,16 @@ func TestVolumeMarketSymbolsUsesStableMarketOrder(t *testing.T) {
 	}
 	want := []string{"BTC/USDT", "ETH/USDT", "RAW-USDT", "SOL/USDT"}
 	for run := 0; run < 20; run++ {
-		if got := volumeMarketSymbols(&RuntimeDeps{}, exchange, cfg); !slices.Equal(got, want) {
+		if got := volumeMarketSymbols(&RuntimeDeps{
+			Env: &rtenv.Env{},
+		}, exchange, cfg); !slices.Equal(got, want) {
 			t.Fatalf("run %d market symbols = %v, want %v", run, got, want)
 		}
 	}
 	// without any quote currency there is nothing to produce
-	if got := volumeMarketSymbols(&RuntimeDeps{}, exchange, &config.Config{}); len(got) != 0 {
+	if got := volumeMarketSymbols(&RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exchange, &config.Config{}); len(got) != 0 {
 		t.Fatalf("market symbols without a quote currency = %v", got)
 	}
 }
@@ -357,7 +372,9 @@ func TestVolumeMarketSymbolsFollowsTheScopedMarket(t *testing.T) {
 		{"no type", &exg.MarketCtx{Label: "all"}, []string{"BTC/USDT", "BTC/USDT:USDT", "ETH/USDT"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := volumeMarketSymbols(&RuntimeDeps{Market: test.market}, exchange, cfg); !slices.Equal(got, test.want) {
+			if got := volumeMarketSymbols(&RuntimeDeps{
+				Env:    &rtenv.Env{},
+				Market: test.market}, exchange, cfg); !slices.Equal(got, test.want) {
 				t.Fatalf("market symbols = %v, want %v", got, test.want)
 			}
 		})
@@ -453,10 +470,9 @@ func TestRuntimeDepsWithAllPairlistsDisabled(t *testing.T) {
 	// With every pair list disabled and no static pairs the refresh reports a
 	// config error instead of indexing an empty filter chain.
 	_, err = RefreshPairListWithRuntimeDeps(&RuntimeDeps{
-		Core:     &core.State{},
-		Symbols:  orm.NewCatalogForVenue("runtime"),
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSnapshot(cfg, "")},
+
 		Exchange: &runtimeDepsExchange{},
-		Config:   cfg,
 	}, 0)
 	if err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("all-disabled refresh error = %v, want ErrBadConfig", err)
@@ -482,10 +498,9 @@ func TestCreateFilterDecodesBaseFilterDisable(t *testing.T) {
 func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
 	newDeps := func(cfg *config.Config) *RuntimeDeps {
 		return &RuntimeDeps{
-			Core:     &core.State{},
-			Symbols:  orm.NewCatalogForVenue("runtime"),
+			Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSnapshot(cfg, "")},
+
 			Exchange: &runtimeDepsExchange{},
-			Config:   cfg,
 		}
 	}
 	if _, err := RefreshPairListWithRuntimeDeps(newDeps(&config.Config{}), 0); err == nil || err.Code != core.ErrBadConfig {
@@ -537,9 +552,15 @@ func TestKeepRetiredStaticPairsGating(t *testing.T) {
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
 	kept := []string{"BTC/USDT:USDT"}
 	for name, deps := range map[string]*RuntimeDeps{
-		"flag off (time series / Events / Trade / mixed)": {Symbols: state, Exchange: exchange, Config: cfg},
-		"no config": {AllowRetiredPairs: true, Symbols: state, Exchange: exchange},
-		"unknown to catalog (listed ETH is cost-filtered, MATIC unknown)": {AllowRetiredPairs: true, Symbols: state, Exchange: exchange, Config: cfg},
+		"flag off (time series / Events / Trade / mixed)": {
+			Env:      &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(cfg, "")},
+			Exchange: exchange},
+		"no config": {
+			Env:               &rtenv.Env{Symbols: state},
+			AllowRetiredPairs: true, Exchange: exchange},
+		"unknown to catalog (listed ETH is cost-filtered, MATIC unknown)": {
+			Env:               &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(cfg, "")},
+			AllowRetiredPairs: true, Exchange: exchange},
 	} {
 		if got := keepRetiredStaticPairs(deps, vols, kept); !slices.Equal(got, kept) {
 			t.Fatalf("%s: pairs = %v, want %v", name, got, kept)

@@ -1,0 +1,98 @@
+// Package rtenv defines Env, the immutable set of runtime-owned handles that
+// every runtime-facing package (biz, data, goods, strat) shares.
+//
+// A Runtime builds one Env at construction and hands the same pointer to each
+// package. A package adds its own handles in a Deps struct that embeds *Env,
+// so the six shared handles exist exactly once instead of being copied into
+// each package's dependency bag. An Env is never mutated after it is
+// published; a derived runtime (an isolated provider, a relay) builds a new
+// one with With.
+package rtenv
+
+import (
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm"
+)
+
+// Env is the shared, read-only runtime context.
+type Env struct {
+	// Core is the runtime's run mode, admission and cancellation state.
+	Core *core.State
+	// Clock is the runtime's real or simulated time.
+	Clock *btime.ClockState
+	// Config is the runtime's immutable configuration snapshot.
+	Config *config.Snapshot
+	// Symbols is the instrument catalog, bound to Markets.
+	Symbols *orm.Catalog
+	// Storage is the explicit database handle set.
+	Storage *orm.Storage
+	// Markets are the runtime's markets. A venue is reached from an
+	// instrument through Markets.MarketOf / Symbols.MarketFor.
+	Markets *exg.Markets
+}
+
+// ConfigView returns the snapshot's configuration (nil without a snapshot).
+// The result is read-only.
+func (e *Env) ConfigView() *config.Config {
+	if e == nil {
+		return nil
+	}
+	return e.Config.View()
+}
+
+// With returns a copy of e that fn may modify before it is published. A nil e
+// starts from an empty Env.
+func (e *Env) With(fn func(*Env)) *Env {
+	next := &Env{}
+	if e != nil {
+		*next = *e
+	}
+	if fn != nil {
+		fn(next)
+	}
+	return next
+}
+
+// MarketOf returns the market that serves an instrument: its market in the
+// catalog, else the runtime's only market (an instrument no catalog knows, a
+// runtime without a catalog). nil with several markets and no match: nothing
+// guesses a venue. The nil result is usable: its venue accessors return nil.
+func (e *Env) MarketOf(ins *orm.Instrument) *exg.MarketCtx {
+	if e == nil {
+		return nil
+	}
+	if e.Symbols != nil && e.Symbols.Markets().Len() > 0 {
+		return e.Symbols.MarketFor(ins)
+	}
+	return e.onlyMarket()
+}
+
+// MarketOfSymbol is MarketOf for a canonical symbol (an unknown symbol falls
+// back to the only market).
+func (e *Env) MarketOfSymbol(symbol string) *exg.MarketCtx {
+	if e == nil {
+		return nil
+	}
+	if e.Symbols != nil && e.Symbols.Markets().Len() > 0 {
+		return e.Symbols.MarketForSymbol(symbol)
+	}
+	return e.onlyMarket()
+}
+
+func (e *Env) onlyMarket() *exg.MarketCtx {
+	if e.Markets.Len() != 1 {
+		return nil
+	}
+	return e.Markets.First()
+}
+
+// DataDir is the data directory of the configuration snapshot ("" without one).
+func (e *Env) DataDir() string {
+	if e == nil || e.Config == nil {
+		return ""
+	}
+	return e.Config.DataDir
+}

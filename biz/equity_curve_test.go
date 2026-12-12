@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"path/filepath"
 	"testing"
 
@@ -18,7 +19,9 @@ func equityRecorderFixture(t *testing.T) (*EquityRecorder, *ormo.OrderState, int
 		t.Fatal(err)
 	}
 	task := state.GetTaskID("acc")
-	deps := RuntimeDeps{Orders: state, Accounts: map[string]*config.AccountConfig{"acc": {}}}
+	deps := &RuntimeDeps{
+		Env:    &rtenv.Env{},
+		Orders: state, Accounts: map[string]*config.AccountConfig{"acc": {}}}
 	now := new(int64)
 	rec := NewEquityRecorder(deps, func() int64 { return *now })
 	in := &EquityInputs{Account: "acc", TaskID: task, Currency: "USDT", Real: true}

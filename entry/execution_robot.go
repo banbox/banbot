@@ -184,7 +184,7 @@ func rejectExecutionDump(args *config.CmdArgs) error {
 // (credentialed) robot. The session's verifyAccounts field replaces the live
 // check so that tests, whose exchange fakes have no account-access endpoint,
 // can skip it.
-func (s *explicitEntrySession) verifyEmbeddedAccounts(deps biz.RuntimeDeps) error {
+func (s *explicitEntrySession) verifyEmbeddedAccounts(deps *biz.RuntimeDeps) error {
 	if s != nil && s.verifyAccounts != nil {
 		return s.verifyAccounts(deps)
 	}

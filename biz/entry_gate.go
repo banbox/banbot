@@ -23,13 +23,13 @@ type entryGate struct {
 	simulOpenSt map[string]int
 	clock       *btime.ClockState
 	runtimeCore *core.State
-	walletDeps  RuntimeDeps
+	walletDeps  *RuntimeDeps
 	runtimeCfg  runtimeOrderConfig
 	live        bool
 }
 
 // newEntryGate builds the gate of one account from the runtime it serves.
-func newEntryGate(deps RuntimeDeps, account string) entryGate {
+func newEntryGate(deps *RuntimeDeps, account string) entryGate {
 	return entryGate{Account: account, clock: deps.Clock, runtimeCore: deps.Core, walletDeps: deps,
 		runtimeCfg: makeRuntimeOrderConfig(deps, account), live: deps.Core != nil && deps.Core.LiveMode}
 }

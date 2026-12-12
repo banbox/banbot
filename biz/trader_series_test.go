@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"strings"
 	"sync"
@@ -186,9 +187,11 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 		}
 		strategies := strat.NewState()
 		strategies.SetInfoJobMap(config.DefAcc, subKey, newJob())
-		trader := newCompleteTraderForTest(t, RuntimeDeps{Symbols: symbols, Strategies: strategies,
+		trader := newCompleteTraderForTest(t, &RuntimeDeps{
+			Env:        &rtenv.Env{Symbols: symbols, Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}), banexg.MarketSpot)},
+			Strategies: strategies,
 			// the runtime's market is the spot market of the venue the instrument is scoped to
-			Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}), banexg.MarketSpot)})
+		})
 		if err := trader.FeedDataSeries(&orm.DataSeries{
 			Source: "macro", Sid: 7, TimeFrame: "1d", Values: map[string]any{"signal": float64(index + 1)},
 		}); err != nil {
@@ -220,12 +223,12 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 		Strat:   &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { calls++ }},
 		DataHub: strat.NewDataHub(),
 	})
-	trader := newCompleteTraderForTest(t, RuntimeDeps{
-		Core:       &core.State{EnvReal: true},
-		Strategies: strategies,
-		Config: config.NewSnapshot(&config.Config{
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{EnvReal: true}, Config: config.NewSnapshot(&config.Config{
 			Accounts: map[string]*config.AccountConfig{account: {}},
-		}),
+		})},
+
+		Strategies: strategies,
 	})
 
 	evt := &orm.DataSeries{
@@ -247,7 +250,9 @@ func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	trader := newCompleteTraderForTest(t, RuntimeDeps{Symbols: runtimeSymbols})
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Symbols: runtimeSymbols},
+	})
 
 	foreign := &orm.DataSeries{
 		Source: "macro", Sid: 7, TimeFrame: "1d",
@@ -293,17 +298,15 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 			DataHub: strat.NewDataHub(),
 		},
 	)
-	trader := newCompleteTraderForTest(t, RuntimeDeps{
-		Core:    &core.State{BackTestMode: true},
-		Clock:   clock,
-		Symbols: symbols,
-		// one linear market on the venue: its spot instrument is outside the markets = reference data
-		Markets:    marketsForTest(banexg.MarketLinear),
-		Strategies: strategies,
-		Config: config.NewSnapshot(&config.Config{
+	trader := newCompleteTraderForTest(t, &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSnapshot(&config.Config{
 			Markets:  config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 			Accounts: map[string]*config.AccountConfig{account: {}},
-		}),
+		})},
+
+		// one linear market on the venue: its spot instrument is outside the markets = reference data
+
+		Strategies: strategies,
 	})
 	bar := func(warm bool) *orm.DataSeries {
 		return orm.NewDataSeriesFromKline(spot, timeframe, &banexg.Kline{

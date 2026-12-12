@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,17 +73,16 @@ func (s *runtimeFatalSchedulerProbe) Stop() context.Context { return context.Bac
 
 func TestCronKlineDelaysRequiresRuntimeClock(t *testing.T) {
 	scheduler := &runtimeFatalSchedulerProbe{}
-	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, com.NewPairCopiedState(), nil, biz.RuntimeDeps{
-		Core: &core.State{},
+	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, com.NewPairCopiedState(), nil, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}},
 	})
 	if got := scheduler.addCalls.Load(); got != 0 {
 		t.Fatalf("kline-delay task registered without runtime clock: %d", got)
 	}
 
 	clock := btime.NewClockState(false, nil)
-	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, com.NewPairCopiedState(), nil, biz.RuntimeDeps{
-		Core:  &core.State{},
-		Clock: clock,
+	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, com.NewPairCopiedState(), nil, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: clock},
 	})
 	if got := scheduler.addCalls.Load(); got != 1 {
 		t.Fatalf("kline-delay task registrations = %d, want 1", got)

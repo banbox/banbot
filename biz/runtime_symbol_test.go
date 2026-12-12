@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -18,7 +19,9 @@ func TestRuntimeWalletUsesExplicitSymbolState(t *testing.T) {
 	}
 
 	wallets := newBanWallets("default")
-	wallets.bindRuntimeDeps(RuntimeDeps{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})})
+	wallets.bindRuntimeDeps(&RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()
 	if ledger == nil {

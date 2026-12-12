@@ -35,7 +35,7 @@ const marginModeMixed = "mixed"
 // reports failures instead of setting NoTrade. The execution-backed order
 // managers do not honour AccountConfig.NoTrade, so a failed check there must
 // stop startup (fail closed) rather than be recorded in an ignored flag.
-func VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error {
+func VerifyLiveAccountsWithRuntimeDeps(deps *biz.RuntimeDeps) error {
 	failed := checkLiveAccountsWithRuntimeDeps(deps)
 	if len(failed) == 0 {
 		return nil
@@ -54,7 +54,7 @@ func VerifyLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) error {
 
 // checkLiveAccountsWithRuntimeDeps returns the failing accounts with their
 // error text.
-func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
+func checkLiveAccountsWithRuntimeDeps(deps *biz.RuntimeDeps) map[string]string {
 	failed := make(map[string]string)
 	state := deps.Core
 	if state == nil || !state.EnvReal || deps.Markets.Len() == 0 {
@@ -91,7 +91,7 @@ func checkLiveAccountsWithRuntimeDeps(deps biz.RuntimeDeps) map[string]string {
 		if len(res.errors) > 0 {
 			errMsg := "ERROR: " + strings.Join(res.errors, "; ")
 			logger.Error("account disabled", zap.String("acc", account), zap.String("error", errMsg))
-			sendRuntimeMessage(&deps, map[string]interface{}{
+			sendRuntimeMessage(deps, map[string]interface{}{
 				"type":    rpc.MsgTypeException,
 				"account": account,
 				"status":  errMsg,

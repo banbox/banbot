@@ -265,7 +265,7 @@ func sharedProtectionSpecs(req strat.EnterReq) []execution.PositionProtection {
 // SharedOrderBridge outside backtest mode).
 type SharedOrderMgr struct {
 	mu                sync.Mutex
-	deps              RuntimeDeps
+	deps              *RuntimeDeps
 	account           *execution.SharedAccountBorrow
 	config            *SharedOrderBridgeConfig
 	callback          FnOdCb
@@ -279,7 +279,7 @@ type SharedOrderMgr struct {
 	rollOnce          sync.Once
 }
 
-func NewSharedOrderMgr(deps RuntimeDeps, account *execution.SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
+func NewSharedOrderMgr(deps *RuntimeDeps, account *execution.SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
 	if account == nil || deps.Orders == nil || deps.Clock == nil {
 		return nil, errors.New("biz: shared manager requires bound account, order projection and clock")
 	}
@@ -360,7 +360,7 @@ func (m *SharedOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	return m.project(true)
 }
 
-func initSharedOrderMgr(deps RuntimeDeps, callback FnOdCb) {
+func initSharedOrderMgr(deps *RuntimeDeps, callback FnOdCb) {
 	manager, err := NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, callback)
 	if err != nil {
 		panic(err)
@@ -1963,7 +1963,7 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 		job.WithOrderEvent(eventID, dispatch)
 		// Flush requests queued by the callback now; their command IDs derive
 		// from eventID, so replay before AdvanceProjection stays idempotent.
-		flushCallbackOrders(&m.deps, job, m.ProcessOrders)
+		flushCallbackOrders(m.deps, job, m.ProcessOrders)
 	} else {
 		dispatch()
 	}
@@ -2354,7 +2354,7 @@ func (m *SharedOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
 // contracts (reconcileRolls) instead of resuming it.
 func (m *SharedOrderMgr) rollBook() *rollBook {
 	m.rollOnce.Do(func() {
-		env := rollEnv{deps: &m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, clock: m.deps.Clock.TimeMS,
+		env := rollEnv{deps: m.deps, account: m.deps.DefaultAccount, mgr: func() IOrderMgr { return m }, clock: m.deps.Clock.TimeMS,
 			owns: func(j *strat.StratJob) bool {
 				m.mu.Lock()
 				defer m.mu.Unlock()

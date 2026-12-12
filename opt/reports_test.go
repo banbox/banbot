@@ -3,6 +3,7 @@ package opt
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"strconv"
@@ -345,7 +346,9 @@ func TestCalcGroupEndProfitsUsesExitTimeAndFinalOrderProfit(t *testing.T) {
 
 	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps(orders, func(o *ormo.InOutOrder) string {
 		return o.EnterTag
-	}, 4, biz.RuntimeDeps{})
+	}, 4, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	if len(labels) != 5 {
 		t.Fatalf("labels = %d, want 5", len(labels))
 	}
@@ -381,7 +384,9 @@ func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 
 	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps(orders, func(o *ormo.InOutOrder) string {
 		return o.EnterTag
-	}, 3, biz.RuntimeDeps{})
+	}, 3, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	if len(labels) != 4 {
 		t.Fatalf("labels = %d, want 4", len(labels))
 	}
@@ -390,9 +395,11 @@ func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 
 func TestCalcGroupEndProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
-	deps := biz.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-		Markets: config.SingleMarket("cn_stock", "china", ""),
-	}, t.TempDir(), "")}
+	deps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+			Markets: config.SingleMarket("cn_stock", "china", ""),
+		}, t.TempDir(), "")},
+	}
 
 	labels, datasets := CalcGroupEndProfitsWithRuntimeDeps([]*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),
@@ -409,7 +416,9 @@ func TestCalcGroupEndProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 }
 
 func TestCalcPairStatsRequiresExplicitSeriesDeps(t *testing.T) {
-	stats, err := CalcPairStatsWithRuntimeDeps(nil, 0, 1, "1m", biz.RuntimeDeps{})
+	stats, err := CalcPairStatsWithRuntimeDeps(nil, 0, 1, "1m", &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	if err == nil || stats != nil || !strings.Contains(err.Error(), "symbols and storage") {
 		t.Fatalf("pair stats without runtime deps = %v, %v; want explicit dependency error", stats, err)
 	}
@@ -420,7 +429,9 @@ func TestDumpEnterTagCumProfitsPreservesFourDigitValues(t *testing.T) {
 	path := t.TempDir() + "/enters.html"
 	if err := DumpEnterTagCumProfitsWithRuntimeDeps(path, []*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+6000, "zone3", -1028.988866),
-	}, 1, biz.RuntimeDeps{}); err != nil {
+	}, 1, &biz.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}); err != nil {
 		t.Fatalf("DumpEnterTagCumProfitsWithRuntimeDeps failed: %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -452,9 +463,11 @@ func TestDumpEnterTagCumProfitsPreservesFourDigitValues(t *testing.T) {
 func TestDumpEnterTagCumProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	path := t.TempDir() + "/enters.html"
-	deps := biz.RuntimeDeps{Config: config.NewSnapshotWithDirs(&config.Config{
-		Markets: config.SingleMarket("cn_stock", "china", ""),
-	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
+	deps := &biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+			Markets: config.SingleMarket("cn_stock", "china", ""),
+		}, t.TempDir(), "", time.FixedZone("display", 8*60*60))},
+	}
 	if err := DumpEnterTagCumProfitsWithRuntimeDeps(path, []*ormo.InOutOrder{
 		reportTestOrder(1, startMS, startMS+1000, "zone", 1),
 	}, 1, deps); err != nil {

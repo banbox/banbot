@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"testing"
 
@@ -65,7 +66,9 @@ func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
 	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	fields := []string{"integer", "label", "flag", "nullable"}
 	var got *orm.DataSeries
-	base := Feeder{Instrument: exs, deps: &RuntimeDeps{}, isWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
+	base := Feeder{Instrument: exs, deps: &RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, isWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
 	feeder := &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: base}, TfSeriesLoader: &TfSeriesLoader{}}
 	configureKlineSubscriptions(feeder, []Subscription{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: "1h", Fields: fields}}, 3)
 	feeder.Feeder.readKlineFields = func(_ *orm.Instrument, _ string, projected []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {

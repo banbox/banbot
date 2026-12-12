@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,7 @@ type explicitEntrySession struct {
 	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
 	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
 	// verifyAccounts replaces the embedded-robot account check; nil = live.VerifyLiveAccountsWithRuntimeDeps.
-	verifyAccounts func(biz.RuntimeDeps) error
+	verifyAccounts func(*biz.RuntimeDeps) error
 	profileStarted bool
 	profileStop    func()
 }
@@ -699,8 +700,9 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 
 	cfg := snapshot.View()
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: rt.Core, Clock: rt.Clock, Config: cfg, DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, ShowLog: true,
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
+
+		ShowLog: true,
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err

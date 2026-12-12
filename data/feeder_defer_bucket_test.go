@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math/rand"
 	"reflect"
 	"testing"
@@ -30,7 +31,9 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 	state := &core.State{BackTestMode: true}
 	symbols := orm.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
-	deps := &RuntimeDeps{Core: state, Symbols: symbols}
+	deps := &RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Symbols: symbols},
+	}
 	var got []deferBucketEvent
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,

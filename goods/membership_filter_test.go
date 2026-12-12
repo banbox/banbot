@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +32,9 @@ func refCatalog(t *testing.T, sids map[string]int32) *orm.Catalog {
 
 // refDeps are back-test dependencies whose reference data is pinned in memory.
 func refDeps(catalog *orm.Catalog, refs *RefData) *RuntimeDeps {
-	return &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: &config.Config{}, Symbols: catalog, Refs: refs}
+	return &RuntimeDeps{
+		Env:  &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Refs: refs}
 }
 
 func newTestFilter[T IFilter](t *testing.T, name string, items map[string]interface{}) T {
@@ -259,7 +262,9 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 		{Group: group, Sid: 999_999, StartMS: 10 * refDay},              // unknown to this runtime
 		{Group: orm.GroupRiskWarning, Sid: sid("AAPL"), StartMS: 60 * refDay},
 	}))
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: &config.Config{}, Symbols: catalog, Markets: markets, Refs: refs}
+	deps := &RuntimeDeps{
+		Env:  &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Refs: refs}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"include": []string{group}, "exclude": []string{orm.GroupRiskWarning}})
 	var _ IProducer = flt

@@ -28,6 +28,6 @@ func NewDevCommandWithFactory(factory DevServerFactory) *cobra.Command {
 
 type ApiServer = live.ApiServer
 
-func StartApiWithRuntimeDeps(lifecycle live.ServerLifecycle, deps biz.RuntimeDeps) (*ApiServer, *errs.Error) {
+func StartApiWithRuntimeDeps(lifecycle live.ServerLifecycle, deps *biz.RuntimeDeps) (*ApiServer, *errs.Error) {
 	return live.StartApiWithRuntimeDeps(lifecycle, deps)
 }

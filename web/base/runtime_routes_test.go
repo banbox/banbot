@@ -3,6 +3,7 @@ package base
 import (
 	"bytes"
 	"context"
+	"github.com/banbox/banbot/rtenv"
 	"net"
 	"testing"
 	"time"
@@ -37,7 +38,11 @@ func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 }
 
 func TestWsHubSubscriptionsAreOwnedAndStopRejectsAdmission(t *testing.T) {
-	first, second := NewWsHub(&data.RuntimeDeps{}), NewWsHub(&data.RuntimeDeps{})
+	first, second := NewWsHub(&data.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}), NewWsHub(&data.RuntimeDeps{
+		Env: &rtenv.Env{},
+	})
 	a := &WsClient{hub: first, Subs: make(map[string]bool)}
 	b := &WsClient{hub: second, Subs: make(map[string]bool)}
 	first.setSubscription(a, true, "shared")
@@ -61,7 +66,9 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	hub := NewWsHub(&data.RuntimeDeps{Symbols: symbols})
+	hub := NewWsHub(&data.RuntimeDeps{
+		Env: &rtenv.Env{Symbols: symbols},
+	})
 	app := fiber.New()
 	RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

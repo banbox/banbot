@@ -83,7 +83,7 @@ func (h *apiHandlers) envReal() bool {
 
 func (h *apiHandlers) readEquityCurve(ctx context.Context, account string, args equityCurveArgs) (*equityCurveResp, error) {
 	resp := &equityCurveResp{Kind: args.Kind, IntervalMS: biz.EquityIntervalMS}
-	in, err := biz.CollectEquityInputs(ctx, *h.deps, account, true)
+	in, err := biz.CollectEquityInputs(ctx, h.deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.
 		log.Warn("equity curve: live reading fail", zap.String("acc", account), zap.Error(err))

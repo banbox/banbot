@@ -2,6 +2,7 @@ package strat
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"testing"
@@ -183,7 +184,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 
 	prices := com.NewPriceState()
-	stratState := NewStateWithRuntime(coreState, clock, cfg, symState, nil)
+	stratState := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symState})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
 	if bindErr := stratState.BindAccountMetrics(owner, "default", func(string) AccountMetrics {

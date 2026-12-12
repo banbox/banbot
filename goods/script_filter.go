@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -92,7 +93,9 @@ func (f *ScriptFilter) FilterWithSymbolState(state *orm.Catalog, exchange banexg
 	if state == nil {
 		return f.FilterWithRuntimeDeps(nil, pairs, timeMS)
 	}
-	return f.FilterWithRuntimeDeps(&RuntimeDeps{Symbols: state, Exchange: exchange}, pairs, timeMS)
+	return f.FilterWithRuntimeDeps(&RuntimeDeps{
+		Env:      &rtenv.Env{Symbols: state},
+		Exchange: exchange}, pairs, timeMS)
 }
 
 func (f *ScriptFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {

@@ -45,7 +45,7 @@ func RelayPolicyGroupsWithState(state *State, symbols *orm.Catalog) []*PolicyGro
 	if symbols == nil {
 		symbols = state.Symbols
 	}
-	return relayPolicyGroupsWithConfig(state, state.Config, symbols, runtimeTimeMSFor(state))
+	return relayPolicyGroupsWithConfig(state, state.ConfigView(), symbols, runtimeTimeMSFor(state))
 }
 
 func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, currentMS int64) []*PolicyGroup {
@@ -148,7 +148,7 @@ func CalcPairTfScoresWithState(state *State, symbols *orm.Catalog, exchange bane
 	if symbols == nil {
 		symbols = state.Symbols
 	}
-	return calcPairTfScoresWithConfig(state, state.Config, symbols, exchange, runtimeTimeMSFor(state), pairs)
+	return calcPairTfScoresWithConfig(state, state.ConfigView(), symbols, exchange, runtimeTimeMSFor(state), pairs)
 }
 
 // pairScoreVenue returns the venue an instrument is scored on: exchange when given, else the data venue of the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"slices"
@@ -60,9 +61,11 @@ type apiHandlers struct {
 func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 	if deps == nil {
 		// An unbound handler owns an empty runtime: its routes fail closed.
-		deps = &biz.RuntimeDeps{}
+		deps = &biz.RuntimeDeps{
+			Env: &rtenv.Env{},
+		}
 	}
-	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(*deps),
+	return &apiHandlers{deps: deps, remote: biz.NewRemoteCommandServiceWithRuntimeDeps(deps),
 		proposals: &scriptProposals{items: map[string]*scriptPending{}, now: time.Now}}
 }
 
@@ -324,7 +327,7 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *apiHandlers) executionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
-	return biz.ExecutionAccountBalance(*h.deps, account)
+	return biz.ExecutionAccountBalance(h.deps, account)
 }
 
 const errExecutionOwnedPosition = "positions belong to the execution account; close the strategy orders instead of sending a raw exchange order"
@@ -351,7 +354,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 
 func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 	if h.gatewayRead {
-		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(*h.deps) != nil
+		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(h.deps) != nil
 	}
 	_, _, backed, _ := h.executionAccount(account)
 	return backed

@@ -60,7 +60,7 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 	deps.Strategies = strat.NewState()
 	deps.Market = com.NewMarketState()
 	deps.Trading = biz.NewTradingState()
-	server, runErr := StartApiWithRuntimeDeps(nil, *deps)
+	server, runErr := StartApiWithRuntimeDeps(nil, deps)
 	if runErr != nil {
 		t.Fatal(runErr)
 	}

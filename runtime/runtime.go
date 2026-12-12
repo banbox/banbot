@@ -1,9 +1,10 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/series"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"maps"
 	"path/filepath"
 	"reflect"
@@ -588,14 +589,12 @@ type Runtime struct {
 	FactorState *FactorState
 	Process     *Process
 	ID          string
-	Core        *core.State
-	Config      *config.Snapshot
-	Clock       *btime.ClockState
-	Market      *com.MarketState
-	Symbols     *orm.Catalog
-	Storage     *orm.Storage
-	Batch       *strat.BatchState
-	Strategies  *strat.State
+	// Env is the runtime's immutable shared handles (Core, Clock, Config, Symbols, Storage, Markets): built once at
+	// construction and handed to every package's Deps by pointer.
+	*rtenv.Env
+	Market     *com.MarketState
+	Batch      *strat.BatchState
+	Strategies *strat.State
 	// Accounts is the mutable execution account state shared by Trader, Wallet,
 	// and Strategy for this Runtime. Config remains an immutable snapshot.
 	Accounts          map[string]*config.AccountConfig
@@ -607,11 +606,6 @@ type Runtime struct {
 	Notifications     *rpc.Session
 	Catalog           *data.DataSourceCatalog
 	sourcePlanOptions data.SubscriptionPlanOptions
-	// Exchange is a runtime dependency, not an ownership claim. The entry
-	// layer decides when the adapter session is closed.
-	// Markets are the runtime's markets. A venue is reached from an instrument (Symbols.MarketFor) or from an
-	// account (Markets.AccountExchange); nothing holds "the" exchange of a runtime.
-	Markets *exg.Markets
 	// pairsFromConfig: the active pairs are the configuration's `pairs` (re-published after SyncMarkets resolved
 	// them), not an explicit Options.Pairs list.
 	pairsFromConfig bool
@@ -917,12 +911,11 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		sourcePlanOptions: opts.SourcePlanOptions,
 		Process:           p,
 		ID:                id,
-		Core:              coreState,
-		Config:            snapshot,
-		Clock:             clock,
+		Env: &rtenv.Env{
+			Core: coreState, Config: snapshot, Clock: clock, Symbols: symbols,
+			Storage: opts.Storage, Markets: opts.Markets,
+		},
 		Market:            market,
-		Symbols:           symbols,
-		Storage:           opts.Storage,
 		Batch:             strat.NewBatchState(),
 		Strategies:        strategies,
 		Accounts:          runtimeAccounts,
@@ -930,7 +923,6 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Orders:            ormo.NewOrderState(),
 		Trading:           biz.NewTradingState(),
 		Cron:              scheduler,
-		Markets:           opts.Markets,
 		pairsFromConfig:   pairsFromConfig,
 		initialPairs:      activePairs,
 		Catalog:           catalog,
@@ -952,7 +944,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			return nil, acquireErr
 		}
 		// this runtime's own view of the markets, with the fenced sessions in place of the shared ones
-		runtime.Markets = view
+		runtime.Env = runtime.Env.With(func(e *rtenv.Env) { e.Markets = view })
 		runtime.Core.Markets = runtime.Markets.Refs()
 		symbols.BindMarkets(runtime.Markets)
 		for _, wrapped := range wrappers {
@@ -1140,34 +1132,30 @@ func (r *Runtime) Context() context.Context {
 	return r.Core.Context()
 }
 
-// BizDeps returns the narrow, typed dependency view consumed by biz and live
-// components. Keeping this conversion at the composition root prevents each
-// caller from silently dropping a newly-added runtime dependency.
-func (r *Runtime) BizDeps() biz.RuntimeDeps {
+// BizDeps returns the dependency set consumed by biz and live components. It
+// shares the runtime's Env and the data-side deps; nothing is copied per
+// field except the subsystem handles the runtime itself owns.
+func (r *Runtime) BizDeps() *biz.RuntimeDeps {
 	if r == nil {
-		return biz.RuntimeDeps{}
+		return &biz.RuntimeDeps{Env: &rtenv.Env{}}
 	}
 	bridge := r.sharedOrderBridge
 	if r.hubOrderBridge != nil {
 		bridge = nil
 	}
-	deps := biz.RuntimeDeps{
+	deps := &biz.RuntimeDeps{
+		Env:               r.Env,
+		Data:              r.DataDeps(),
 		HubOrderBridge:    r.hubOrderBridge,
 		SharedExecution:   r.sharedExecution,
 		SharedOrderBridge: bridge,
-		Core:              r.Core,
-		Clock:             r.Clock,
 		Market:            r.Market,
 		Batch:             r.Batch,
 		Strategies:        r.Strategies,
 		Orders:            r.Orders,
 		Trading:           r.Trading,
-		Config:            r.Config,
 		Accounts:          r.Accounts,
 		AccountsMu:        &r.accountsMu,
-		Symbols:           r.Symbols,
-		Storage:           r.Storage,
-		Markets:           r.Markets,
 		Dump:              r.Dump,
 		Scheduler:         r.Scheduler(),
 		DefaultAccount:    r.defaultAccount,
@@ -1183,13 +1171,14 @@ func (r *Runtime) BizDeps() biz.RuntimeDeps {
 	return deps
 }
 
-// DataDeps returns the narrow, typed dependency view consumed by data
-// providers. The Runtime itself is the callback admission barrier.
+// DataDeps returns the dependency set consumed by data providers, built
+// directly from the runtime's Env. The Runtime itself is the callback
+// admission barrier.
 func (r *Runtime) DataDeps() *data.RuntimeDeps {
 	if r == nil {
 		return nil
 	}
-	return r.BizDeps().DataDeps()
+	return data.NewRuntimeDeps(r.Env, r.Market, r.Strategies, r.Catalog, r.Dump, r)
 }
 
 // AccountOwner returns this runtime's borrowed local service, or nil for the

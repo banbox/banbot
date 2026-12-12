@@ -3,6 +3,7 @@ package opt
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
@@ -44,10 +45,12 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 			},
 		},
 	}
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		TimeRange: &config.TimeTuple{StartMS: 100_000, EndMS: 200_000},
-		Accounts:  map[string]*config.AccountConfig{"default": {}},
-	})})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			TimeRange: &config.TimeTuple{StartMS: 100_000, EndMS: 200_000},
+			Accounts:  map[string]*config.AccountConfig{"default": {}},
+		})},
+	})
 	steps := make([]string, 0, 3)
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"stg": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
@@ -76,25 +79,29 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 }
 
 func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		Accounts: map[string]*config.AccountConfig{"default": {}},
-	})})
-	if !backtestKlineDownloadAllowed(false, &deps) {
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			Accounts: map[string]*config.AccountConfig{"default": {}},
+		})},
+	})
+	if !backtestKlineDownloadAllowed(false, deps) {
 		t.Fatal("normal backtests should download missing klines by default")
 	}
-	if backtestKlineDownloadAllowed(true, &deps) {
+	if backtestKlineDownloadAllowed(true, deps) {
 		t.Fatal("optimization backtests should not download klines")
 	}
 	deps.Config = config.NewSnapshot(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
-	if backtestKlineDownloadAllowed(false, &deps) {
+	if backtestKlineDownloadAllowed(false, deps) {
 		t.Fatal("bt_no_kline_download should disable implicit kline downloads")
 	}
 }
 
 func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
-	})})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
+		})},
+	})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
 		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
 			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
@@ -119,9 +126,11 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 }
 
 func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
-	})})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
+		})},
+	})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 5, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
 		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
 			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
@@ -207,8 +216,10 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetRunMode(core.RunModeBackTest)
 	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
-	trader := newBacktestTraderForTest(t, biz.RuntimeDeps{
-		Core: state, Config: snapshot, Strategies: strat.NewState(),
+	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
+		Env: &rtenv.Env{Core: state, Config: snapshot},
+
+		Strategies: strat.NewState(),
 	})
 	deps := trader.RuntimeDependencies()
 	job := &strat.StratJob{
@@ -264,9 +275,11 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 }
 
 func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
-	deps := completeBacktestDepsForTest(biz.RuntimeDeps{Config: config.NewSnapshot(&config.Config{
-		TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
-	})})
+	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
+		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+			TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
+		})},
+	})
 	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
 		return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
 	}}}

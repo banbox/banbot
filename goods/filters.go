@@ -97,7 +97,7 @@ func (f *AgeFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []string, t
 		}
 	}
 	err = orm.EnsureListDatesWithStateAndOptions(sess, state, exchange, careMap, nil,
-		orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, timeMS), deps.Storage))
+		orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, timeMS), deps.Storage))
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (f *VolumePairFilter) filterWithRuntimeDeps(deps *RuntimeDeps, symbols []st
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
-	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.Config
+	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.ConfigView()
 	if state == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for volume filter")
 	}
@@ -206,12 +206,12 @@ func (f *VolumePairFilter) Produce(deps *RuntimeDeps, timeMS int64) (*Production
 	if deps == nil {
 		return nil, errNeedRuntime(f.Name)
 	}
-	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.Config
+	state, exchange, cfg := deps.Symbols, deps.Exchange, deps.ConfigView()
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume pair producer")
 	}
 	pairs := volumeMarketSymbols(deps, exchange, cfg)
-	if err := orm.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir, deps.Core); err != nil {
+	if err := orm.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	ranked, err := f.filterWithRuntimeDeps(deps, pairs, timeMS)
@@ -238,7 +238,7 @@ func (d *RuntimeDeps) querySeries(exs *orm.Instrument, timeframe string, startMS
 	}
 	defer conn.Release()
 	sess = sess.WithSeriesCatalog(d.Symbols).WithExchange(d.Exchange).WithKlineRuntimeOptions(
-		orm.NewKlineRuntimeOptions(d.Core, d.Config, runtimeFilterNow(d, endMS), d.Storage))
+		orm.NewKlineRuntimeOptions(d.Core, d.ConfigView(), runtimeFilterNow(d, endMS), d.Storage))
 	return sess.GetSeries(exs, timeframe, startMS, endMS, limit, false)
 }
 
@@ -337,7 +337,7 @@ func (d *RuntimeDeps) loadBars(symbols []string, tf string, num int, endMS int64
 	if storage == nil {
 		storage = d.Symbols.Storage()
 	}
-	options := orm.NewKlineRuntimeOptions(d.Core, d.Config, runtimeFilterNow(d, endMS), storage)
+	options := orm.NewKlineRuntimeOptions(d.Core, d.ConfigView(), runtimeFilterNow(d, endMS), storage)
 	return orm.FastBulkOHLCVWithSymbolStateAndOptions(d.Symbols, d.Exchange, symbols, tf, 0, endMS, num,
 		func(symbol, _ string, klines []*banexg.Kline, _ []*orm.AdjInfo) { handle(symbol, klines) }, options)
 }
@@ -610,7 +610,7 @@ func filterByOHLCVWithRuntimeDeps(deps *RuntimeDeps, symbols []string, timeFrame
 	if deps.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for historical filter")
 	}
-	options := orm.NewKlineRuntimeOptions(deps.Core, deps.Config, runtimeFilterNow(deps, endMS), deps.Storage)
+	options := orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, endMS), deps.Storage)
 	var has = make(map[string]struct{})
 	handle := func(pair string, _ string, arr []*banexg.Kline, adjs []*orm.AdjInfo) {
 		arr = orm.ApplyAdj(adjs, arr, adj, endMS, 0)
@@ -853,8 +853,8 @@ func (f *BlockFilter) FilterWithRuntimeDeps(deps *RuntimeDeps, symbols []string,
 		return f.Filter(symbols, timeMS)
 	}
 	var prefer []string
-	if deps.Config != nil {
-		prefer = deps.Config.QuoteCurrencies()
+	if deps.ConfigView() != nil {
+		prefer = deps.ConfigView().QuoteCurrencies()
 	}
 	blocked := make(map[string]bool, len(f.Pairs))
 	for _, name := range f.Pairs {

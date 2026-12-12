@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 
 	"github.com/banbox/banbot/series"
@@ -98,8 +99,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "no custom series sources are registered")
 	}
 	pairs, err := goods.RefreshPairListWithRuntimeDeps(&goods.RuntimeDeps{
-		Core: rt.Core, Clock: rt.Clock, Config: cfg, DataDir: snapshot.DataDir,
-		Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets,
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err

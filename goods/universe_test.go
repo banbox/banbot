@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
@@ -130,7 +131,9 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	env.catalog = syncedCatalog(t, markets)
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
-	env.deps = &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: env.cfg, Symbols: env.catalog, Markets: markets,
+	env.deps = &RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
+
 		Refs: env.refs, LoadBars: env.bars.load}
 	for _, symbol := range []string{"AAPL", "MSFT", "NVDA", "TSLA"} {
 		env.bars.bars[symbol] = dailyBars(30, 10, 1_000, 10, 100)
@@ -389,7 +392,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSet(t, "ranked at day 60", entryPairs(sel, "p", "us_stock"), "TSLA", "NVDA")
-	env.deps.Config.PairMgr = &config.PairMgrConfig{} // no cron: instruments without turnover stay candidates
+	env.deps.ConfigView().PairMgr = &config.PairMgrConfig{} // no cron: instruments without turnover stay candidates
 	sel, err = env.refresh(30)
 	if err != nil {
 		t.Fatal(err)
@@ -658,8 +661,10 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, PairMgr: &config.PairMgrConfig{}}
 	rates := map[string]float64{"HKD/USD": 0.125}
-	deps := &RuntimeDeps{Core: &core.State{BackTestMode: true}, Config: cfg, Symbols: catalog, Markets: markets, LoadBars: bars.load,
-		FX: func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
+	deps := &RuntimeDeps{
+		Env:      &rtenv.Env{Core: &core.State{BackTestMode: true}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+		LoadBars: bars.load,
+		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)
 	rank := &VolumePairFilter{BaseFilter: BaseFilter{Name: "t", AllowEmpty: true}, TopBy: config.TopByAmount, BackPeriod: "3d", MinValue: 6_000}
 	got, err := rank.FilterWithRuntimeDeps(scoped, []string{"0700", "0005"}, 30*refDay)

@@ -98,7 +98,7 @@ func resolvePairNames(state *State, pol *config.RunPolicyConfig, names ...string
 		return nil, nil
 	}
 	var labels []string
-	if state.Config != nil && pol != nil {
+	if state.ConfigView() != nil && pol != nil {
 		labels = pol.Markets
 	}
 	return state.resolveNames(state.Symbols, names, labels)
@@ -253,7 +253,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		// A dynamically supplied strategy may be updated before it is inserted
 		// into the runtime registry. Use its own policy projection for scoring
 		// rather than consulting the process-wide config.
-		if strategyState.Config == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
+		if strategyState.ConfigView() == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
 			cfg := &config.Config{
 				RunTimeframes: req.Strat.Policy.RunTimeframes,
 			}

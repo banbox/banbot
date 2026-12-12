@@ -49,7 +49,7 @@ func inProcessOrders() bool {
 }
 
 type salvageRig struct {
-	deps biz.RuntimeDeps
+	deps *biz.RuntimeDeps
 	f    *hubTSFixture
 	port *salvagePort
 	mgr  *biz.HubOrderMgr
