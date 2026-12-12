@@ -3,6 +3,7 @@ package backtest
 import (
 	"errors"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/utils"
 )
 
 // TerminalSettlement is explicit permanent retirement; CashValue is per share.
@@ -26,7 +27,7 @@ func (b *Book) ApplyTerminalSettlement(e TerminalSettlement, now int64) (bool, e
 	}
 	value := e.CashValue.InexactFloat64()
 	amount := b.quantities[e.SID] * value
-	if !finite(value) || !finite(amount) || !finite(b.cash+amount) {
+	if !utils.IsFinite(value) || !utils.IsFinite(amount) || !utils.IsFinite(b.cash+amount) {
 		return false, errors.New("backtest: unrepresentable terminal cash")
 	}
 	if b.terminals == nil {

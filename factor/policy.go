@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -35,6 +36,7 @@ type PortfolioEvidence struct {
 	PlanSequence uint64
 	Previous     *PortfolioTarget
 }
+
 // RiskReturnRow is one chronological cross-sectional return observation aligned across SIDs.
 type RiskReturnRow struct {
 	GridTime int64
@@ -839,7 +841,7 @@ func (p *LifecyclePolicy) Propose(c PortfolioContext, raw json.RawMessage) (Port
 			}
 		}
 		point, scorePresent := c.Frame.Values[c.ScoreName][sid]
-		missingHeldScore := c.Ideal == nil && (!scorePresent || point.Validity != Valid || math.IsNaN(point.Value) || math.IsInf(point.Value, 0))
+		missingHeldScore := c.Ideal == nil && (!scorePresent || point.Validity != Valid || !utils.IsFinite(point.Value))
 		if !due || !selectionValid || missingHeldScore {
 			protected[sid] = true
 			continue
@@ -1049,7 +1051,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 	if curPrice <= 0 {
 		curPrice = c.Marks[sid]
 	}
-	if curPrice <= 0 || math.IsNaN(curPrice) || math.IsInf(curPrice, 0) {
+	if curPrice <= 0 || !utils.IsFinite(curPrice) {
 		return "", ""
 	}
 	if a.PeakPrice <= 0 {
@@ -1063,7 +1065,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 	}
 	if a.Direction > 0 {
 		fav := curPrice
-		if useBarExtreme && c.BarHigh[sid] > fav && !math.IsNaN(c.BarHigh[sid]) && !math.IsInf(c.BarHigh[sid], 0) {
+		if useBarExtreme && c.BarHigh[sid] > fav && utils.IsFinite(c.BarHigh[sid]) {
 			fav = c.BarHigh[sid]
 		}
 		if fav > a.PeakPrice {
@@ -1077,7 +1079,7 @@ func (p *LifecyclePolicy) evaluateAssetStop(c PortfolioContext, sid int32, a *As
 		}
 	} else {
 		fav := curPrice
-		if useBarExtreme && c.BarLow[sid] > 0 && c.BarLow[sid] < fav && !math.IsNaN(c.BarLow[sid]) && !math.IsInf(c.BarLow[sid], 0) {
+		if useBarExtreme && c.BarLow[sid] > 0 && c.BarLow[sid] < fav && utils.IsFinite(c.BarLow[sid]) {
 			fav = c.BarLow[sid]
 		}
 		if fav < a.PeakPrice {

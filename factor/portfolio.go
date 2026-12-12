@@ -2,6 +2,7 @@ package factor
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -61,11 +62,11 @@ func NewTargetPortfolio(spec PortfolioSpec, targets map[int32]float64) (*TargetP
 	if spec.Mode != Full && spec.Mode != Patch {
 		return nil, errors.New("factor: invalid portfolio mode")
 	}
-	if spec.Budget.NAV <= 0 || math.IsNaN(spec.Budget.NAV) || math.IsInf(spec.Budget.NAV, 0) {
+	if spec.Budget.NAV <= 0 || !utils.IsFinite(spec.Budget.NAV) {
 		return nil, errors.New("factor: frozen strategy NAV must be finite and positive")
 	}
 	for sid, w := range targets {
-		if sid <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+		if sid <= 0 || !utils.IsFinite(w) {
 			return nil, errors.New("factor: invalid portfolio weight")
 		}
 	}
@@ -158,7 +159,7 @@ func frameScaleValue(frame Frame, universe Universe, name string) (float64, bool
 	count := 0
 	for _, sid := range sids {
 		n, ok := col[sid]
-		if ok && n.Validity == Valid && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0) {
+		if ok && n.Validity == Valid && utils.IsFinite(n.Value) {
 			sum += n.Value
 			count++
 		}
@@ -223,19 +224,19 @@ func TopBottomKGated(frame Frame, scoreName string, universe Universe, spec Port
 
 // TopBottomKDynamic is used when dynamic regime exposure scaling may scale a positive base budget to zero.
 func TopBottomKDynamic(frame Frame, scoreName string, universe Universe, spec PortfolioSpec, k int, longNotional, shortNotional float64, gate ScoreGate, allowZeroTotal bool) (*TargetPortfolio, []Diagnostic, error) {
-	if gate.LongMinScore != nil && (math.IsNaN(*gate.LongMinScore) || math.IsInf(*gate.LongMinScore, 0)) {
+	if gate.LongMinScore != nil && (!utils.IsFinite(*gate.LongMinScore)) {
 		return nil, nil, errors.New("factor: non-finite long_min_score")
 	}
-	if gate.ShortMaxScore != nil && (math.IsNaN(*gate.ShortMaxScore) || math.IsInf(*gate.ShortMaxScore, 0)) {
+	if gate.ShortMaxScore != nil && (!utils.IsFinite(*gate.ShortMaxScore)) {
 		return nil, nil, errors.New("factor: non-finite short_max_score")
 	}
 	if gate.UnfilledSlotPolicy != "" && gate.UnfilledSlotPolicy != "cash" && gate.UnfilledSlotPolicy != "rescale" {
 		return nil, nil, errors.New("factor: unknown unfilled slot policy")
 	}
-	if gate.AssetCap < 0 || math.IsNaN(gate.AssetCap) || math.IsInf(gate.AssetCap, 0) {
+	if gate.AssetCap < 0 || !utils.IsFinite(gate.AssetCap) {
 		return nil, nil, errors.New("factor: invalid asset cap")
 	}
-	if longNotional < 0 || shortNotional < 0 || (!allowZeroTotal && longNotional+shortNotional <= 0) || math.IsNaN(longNotional+shortNotional) || math.IsInf(longNotional+shortNotional, 0) {
+	if longNotional < 0 || shortNotional < 0 || (!allowZeroTotal && longNotional+shortNotional <= 0) || !utils.IsFinite(longNotional+shortNotional) {
 		return nil, nil, errors.New("factor: invalid portfolio notional fractions")
 	}
 	if k <= 0 {
@@ -255,7 +256,7 @@ func TopBottomKDynamic(frame Frame, scoreName string, universe Universe, spec Po
 	var points []ranked
 	for _, sid := range sortedSIDs(universe.Investable) {
 		n, ok := frame.Values[scoreName][sid]
-		if tradable[sid] && ok && n.Validity == Valid && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0) {
+		if tradable[sid] && ok && n.Validity == Valid && utils.IsFinite(n.Value) {
 			points = append(points, ranked{sid, n.Value})
 		}
 	}

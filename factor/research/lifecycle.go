@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"math"
 	"sort"
 
@@ -86,7 +87,7 @@ func SummarizeLifecycles(trades []TradeLifecycle) (LifecycleReport, error) {
 }
 func finiteValues(values ...float64) bool {
 	for _, value := range values {
-		if math.IsNaN(value) || math.IsInf(value, 0) {
+		if !utils.IsFinite(value) {
 			return false
 		}
 	}

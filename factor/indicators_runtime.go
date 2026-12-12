@@ -572,13 +572,13 @@ func technicalDMIBatch(operator string, high, low, close []float64, period int) 
 }
 
 type technicalSARState struct {
-	sar, ep, af  float64
-	prevH1       float64
-	prevH2       float64
-	prevL1       float64
-	prevL2       float64
-	bars         int
-	up           bool
+	sar, ep, af float64
+	prevH1      float64
+	prevH2      float64
+	prevL1      float64
+	prevL2      float64
+	bars        int
+	up          bool
 }
 
 func (s *technicalSARState) step(h, l, start, inc, maxAF float64) float64 {

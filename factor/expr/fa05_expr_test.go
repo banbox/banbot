@@ -37,7 +37,7 @@ func TestFA05CsMeanAndCsSumExpressions(t *testing.T) {
 	series := [][4]float64{
 		{100, 100, 100, 100},
 		{110, 90, 105, 95},
-		{120, 80, 110, 90}, // sma3 = [110, 90, 105, 95], close > sma3 = [1, 0, 1, 0] -> breadth=0.5, sum=2
+		{120, 80, 110, 90},   // sma3 = [110, 90, 105, 95], close > sma3 = [1, 0, 1, 0] -> breadth=0.5, sum=2
 		{130, 100, 120, 100}, // sma3 = [120, 90, 111.67, 95], close > sma3 = [1, 1, 1, 1] -> breadth=1.0, sum=4
 	}
 	for i, row := range series {

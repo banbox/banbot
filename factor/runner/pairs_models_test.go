@@ -65,11 +65,11 @@ func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 // TestPairsRawOLSNotionalHedgeAndPnLReconciliation verifies "raw_ols" under vastly different
 // nominal price levels (BTC ~ 60,000 vs ETH ~ 3,000, in both Y=ETH/X=BTC and Y=BTC/X=ETH
 // directions):
-// 1. Dollar notional hedge ratio equals beta_raw * (priceX / priceY), so 1 share of Y is paired
-//    with exactly -beta_raw shares of X (never raw slope 0.05 or 20 used directly as NAV weight!).
-// 2. A pure hedged BTC jump (+2,000 USDT on BTC, +100 USDT on ETH) yields zero net PnL in both
-//    pairsTracker and the Weights ledger.
-// 3. Full Run() Weights backtest reconciles Attribution.Residual and PairsResidual cleanly.
+//  1. Dollar notional hedge ratio equals beta_raw * (priceX / priceY), so 1 share of Y is paired
+//     with exactly -beta_raw shares of X (never raw slope 0.05 or 20 used directly as NAV weight!).
+//  2. A pure hedged BTC jump (+2,000 USDT on BTC, +100 USDT on ETH) yields zero net PnL in both
+//     pairsTracker and the Weights ledger.
+//  3. Full Run() Weights backtest reconciles Attribution.Residual and PairsResidual cleanly.
 func TestPairsRawOLSNotionalHedgeAndPnLReconciliation(t *testing.T) {
 	sids := map[int32]string{1: "ETH", 2: "BTC"}
 	band := statistics.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
@@ -270,10 +270,10 @@ func TestPairsTLSReciprocalSymmetry(t *testing.T) {
 }
 
 // TestPairsKalmanDynamicSlopeTrackingAndNoLookahead verifies "kalman":
-// 1. Pre-update innovation Z matches direct statistics.KalmanPair one-step prediction (zero lookahead);
-// 2. Warmup blocks trading for the first Window-1 bars;
-// 3. Time-varying slope tracking adapts from beta ~ 0.8 to beta ~ 2.0, and DynamicHedge: true
-//    continuously updates open portfolio weights while DynamicHedge: false freezes entry beta.
+//  1. Pre-update innovation Z matches direct statistics.KalmanPair one-step prediction (zero lookahead);
+//  2. Warmup blocks trading for the first Window-1 bars;
+//  3. Time-varying slope tracking adapts from beta ~ 0.8 to beta ~ 2.0, and DynamicHedge: true
+//     continuously updates open portfolio weights while DynamicHedge: false freezes entry beta.
 func TestPairsKalmanDynamicSlopeTrackingAndNoLookahead(t *testing.T) {
 	// 1. Prefix invariance (strict no-lookahead) + warmup check.
 	estShort, err := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{

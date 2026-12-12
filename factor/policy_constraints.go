@@ -2,6 +2,7 @@ package factor
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"math"
 	"slices"
 	"sort"
@@ -192,7 +193,7 @@ func (p *LifecyclePolicy) constrain(c PortfolioContext, s LifecycleState, target
 		}
 		if w != 0 && cfg.Allocation.BetaCap > 0 {
 			beta, ok := c.Beta[sid]
-			if !ok || math.IsNaN(beta) || math.IsInf(beta, 0) {
+			if !ok || !utils.IsFinite(beta) {
 				return fmt.Errorf("factor: beta cap requires visible finite beta for SID %d", sid)
 			}
 		}

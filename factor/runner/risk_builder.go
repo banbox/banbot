@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"github.com/banbox/banbot/utils"
 	"slices"
 
 	"github.com/banbox/banbot/factor"
@@ -39,7 +39,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 	if err = json.Unmarshal(raw, &frozen); err != nil {
 		return err
 	}
-	if frozen.RiskAversion <= 0 || frozen.Gross <= 0 || math.IsNaN(frozen.RiskAversion) || math.IsInf(frozen.RiskAversion, 0) {
+	if frozen.RiskAversion <= 0 || frozen.Gross <= 0 || !utils.IsFinite(frozen.RiskAversion) {
 		return errors.New("runner: risk builder needs risk aversion and gross budget")
 	}
 	if frozen.ScoreColumn == "" {
@@ -86,13 +86,13 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 		var groups []string
 		for _, sid := range sids {
 			value, exists := frame.Values[frozen.ScoreColumn][sid]
-			if !tradable[sid] || !exists || value.Validity != factor.Valid || math.IsNaN(value.Value) || math.IsInf(value.Value, 0) {
+			if !tradable[sid] || !exists || value.Validity != factor.Valid || !utils.IsFinite(value.Value) {
 				continue
 			}
 			variance := 0.0
 			if len(frozen.Covariance) == 0 {
 				v, exists := frame.Values[frozen.VolatilityColumn][sid]
-				if !exists || v.Validity != factor.Valid || v.Value <= 0 || math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
+				if !exists || v.Validity != factor.Valid || v.Value <= 0 || !utils.IsFinite(v.Value) {
 					continue
 				}
 				variance = v.Value * v.Value

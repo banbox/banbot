@@ -23,7 +23,7 @@ func feedPairsBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64,
 	frame := factor.Frame{DecisionTime: at, Values: map[string]map[int32]factor.Numeric{pairsLogOutput: vals}}
 	spec := factor.PortfolioSpec{
 		StrategyID: "s", AccountID: "a", SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
+		Budget:       factor.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
 		PlanSequence: seq, DecisionTime: at, ExecutableAt: at + 1, ExpireAt: at + 60000, Mode: factor.Full,
 	}
 	p, diags, err := b(frame, factor.Universe{Version: "u", Tradable: tradable}, spec, research.PortfolioDefinition{})

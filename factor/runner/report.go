@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"github.com/banbox/banbot/utils"
 	"math"
 	"strconv"
 
@@ -96,7 +97,7 @@ type Attribution struct {
 }
 
 func fin(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if !utils.IsFinite(v) {
 		return 0
 	}
 	return v

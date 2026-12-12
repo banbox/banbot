@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"math"
 	"slices"
 	"sort"
@@ -202,17 +203,17 @@ func normalizeResidualStatArbSpec(spec ResidualStatArbSpec) (ResidualStatArbSpec
 	if spec.OUWindow < 4 || spec.OUWindow > spec.Window {
 		return spec, errors.New("runner: residual statarb OU window must be in [4, Window]")
 	}
-	if !finitePairFloat(spec.MinHalfLife) || spec.MinHalfLife < 0 {
+	if !utils.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
 		return spec, errors.New("runner: residual statarb min half-life must be finite and non-negative")
 	}
-	if !finitePairFloat(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
+	if !utils.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
 		return spec, errors.New("runner: residual statarb max half-life must be finite, non-negative, and >= min half-life")
 	}
 
 	if spec.EntryS == 0 {
 		spec.EntryS = 1.25
 	}
-	if !finitePairFloat(spec.EntryS) || spec.EntryS <= 0 {
+	if !utils.IsFinite(spec.EntryS) || spec.EntryS <= 0 {
 		return spec, errors.New("runner: residual statarb entry s-score must be positive and finite")
 	}
 	defExit := math.Min(0.50, 0.5*spec.EntryS)
@@ -222,13 +223,13 @@ func normalizeResidualStatArbSpec(spec ResidualStatArbSpec) (ResidualStatArbSpec
 	if spec.ExitShortS == 0 {
 		spec.ExitShortS = defExit
 	}
-	if !finitePairFloat(spec.ExitLongS) || spec.ExitLongS < 0 || spec.ExitLongS >= spec.EntryS {
+	if !utils.IsFinite(spec.ExitLongS) || spec.ExitLongS < 0 || spec.ExitLongS >= spec.EntryS {
 		return spec, errors.New("runner: residual statarb exit_long_s must be in [0, entry_s)")
 	}
-	if !finitePairFloat(spec.ExitShortS) || spec.ExitShortS < 0 || spec.ExitShortS >= spec.EntryS {
+	if !utils.IsFinite(spec.ExitShortS) || spec.ExitShortS < 0 || spec.ExitShortS >= spec.EntryS {
 		return spec, errors.New("runner: residual statarb exit_short_s must be in [0, entry_s)")
 	}
-	if !finitePairFloat(spec.StopS) || spec.StopS < 0 || (spec.StopS > 0 && spec.StopS <= spec.EntryS) {
+	if !utils.IsFinite(spec.StopS) || spec.StopS < 0 || (spec.StopS > 0 && spec.StopS <= spec.EntryS) {
 		return spec, errors.New("runner: residual statarb stop_s must be 0 or > entry_s")
 	}
 	if spec.MaxHoldBars < 0 {
@@ -245,13 +246,13 @@ func normalizeResidualStatArbSpec(spec ResidualStatArbSpec) (ResidualStatArbSpec
 	if spec.TargetGross == 0 {
 		spec.TargetGross = 1.0
 	}
-	if !finitePairFloat(spec.TargetGross) || spec.TargetGross <= 0 || spec.TargetGross > 1+1e-9 {
+	if !utils.IsFinite(spec.TargetGross) || spec.TargetGross <= 0 || spec.TargetGross > 1+1e-9 {
 		return spec, errors.New("runner: residual statarb target gross must be in (0, 1]")
 	}
-	if !finitePairFloat(spec.MaxWeightPerAsset) || spec.MaxWeightPerAsset < 0 || spec.MaxWeightPerAsset > 1+1e-9 {
+	if !utils.IsFinite(spec.MaxWeightPerAsset) || spec.MaxWeightPerAsset < 0 || spec.MaxWeightPerAsset > 1+1e-9 {
 		return spec, errors.New("runner: residual statarb max weight per asset must be in [0, 1]")
 	}
-	if !finitePairFloat(spec.DriftBand) || spec.DriftBand < 0 {
+	if !utils.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
 		return spec, errors.New("runner: residual statarb drift band must be finite and non-negative")
 	}
 	return spec, nil
@@ -295,7 +296,7 @@ func (a *residualAssetState) resetPosition() {
 func (a *residualAssetState) observeLogPrice(lp float64, window int) {
 	if a.hasPrevLP {
 		ret := math.Expm1(lp - a.prevLP)
-		if finitePairFloat(ret) {
+		if utils.IsFinite(ret) {
 			a.retRing[a.retHead] = ret
 		} else {
 			a.retRing[a.retHead] = math.NaN()
@@ -327,13 +328,13 @@ func (a *residualAssetState) extractWindowReturns(dst []float64, window int) ([]
 	out := dst[:0]
 	for k := range window {
 		v := a.retRing[(a.retHead+k)%window]
-		if !finitePairFloat(v) {
+		if !utils.IsFinite(v) {
 			return out, 0, false
 		}
 		out = append(out, v)
 	}
 	_, std, err := statistics.MeanStd(out, 1)
-	if err != nil || std <= 1e-12 || !finitePairFloat(std) {
+	if err != nil || std <= 1e-12 || !utils.IsFinite(std) {
 		return out, 0, false
 	}
 	return out, std, true
@@ -346,7 +347,7 @@ func stepResidualBand(st *residualAssetState, s float64, hasS, allowEntry bool, 
 			st.pos, st.held, st.blocked = 0, 0, true
 			return
 		}
-		if !hasS || !finitePairFloat(s) {
+		if !hasS || !utils.IsFinite(s) {
 			return
 		}
 		if spec.StopS > 0 && math.Abs(s) >= spec.StopS {
@@ -358,7 +359,7 @@ func stepResidualBand(st *residualAssetState, s float64, hasS, allowEntry bool, 
 		}
 		return
 	}
-	if !hasS || !finitePairFloat(s) {
+	if !hasS || !utils.IsFinite(s) {
 		return
 	}
 	if st.blocked && s >= -spec.ExitLongS && s <= spec.ExitShortS {
@@ -475,7 +476,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			_, isBench := benchSet[sid]
 			inInvest := investSet[sid]
 			v, ok := values[sid]
-			validLP := ok && v.Validity == factor.Valid && finitePairFloat(v.Value)
+			validLP := ok && v.Validity == factor.Valid && utils.IsFinite(v.Value)
 			if validLP && (inInvest || isBench) {
 				curLP[sid] = v.Value
 				st.observeLogPrice(v.Value, spec.Window)
@@ -626,7 +627,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 				cumBuf[m] = acc
 			}
 			ou, err := statistics.FitOU(cumBuf)
-			if err != nil || !finitePairFloat(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 || ou.DiscreteHalfLife > 1e6 {
+			if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 || ou.DiscreteHalfLife > 1e6 {
 				continue
 			}
 			phi := 1 + ou.Slope
@@ -636,7 +637,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			}
 			sigmaEq := ou.InnovationStd / math.Sqrt(denom)
 			rawDiff := cumBuf[spec.OUWindow-1] - ou.Equilibrium
-			if !finitePairFloat(sigmaEq) || sigmaEq <= 1e-12 || !finitePairFloat(rawDiff) {
+			if !utils.IsFinite(sigmaEq) || sigmaEq <= 1e-12 || !utils.IsFinite(rawDiff) {
 				continue
 			}
 			aw.rawDiff = rawDiff
@@ -683,7 +684,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 						cum += aw.eps[m]
 					}
 					fallbackS = cum / st.frozenSigmaEq
-					hasFB = finitePairFloat(fallbackS)
+					hasFB = utils.IsFinite(fallbackS)
 				}
 				stepResidualBand(st, fallbackS, hasFB, false, spec)
 			}
@@ -724,7 +725,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 						break
 					}
 					r := math.Exp(lpNow - lpPrev)
-					if !finitePairFloat(r) {
+					if !utils.IsFinite(r) {
 						okDrift = false
 						break
 					}
@@ -1036,7 +1037,7 @@ func projectZeroExposureInPlace(w []float64, exposures [][]float64) bool {
 		for j, c := range coef {
 			w[i] -= exposures[i][j] * c
 		}
-		if !finitePairFloat(w[i]) {
+		if !utils.IsFinite(w[i]) {
 			return false
 		}
 	}

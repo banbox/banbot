@@ -254,7 +254,7 @@ func TestExposureScalesHelperAndConfigHashStability(t *testing.T) {
 		Values: map[string]map[int32]Numeric{
 			"score":          {1: {0.5, Valid}, 2: {-0.5, Valid}},
 			"exposure_scale": {1: {0.5, Valid}, 2: {0.5, Valid}},
-			"long_scale":     {1: {1.5, Valid}, 2: {1.5, Valid}},  // clamped to 1.0 -> 0.5 * 1.0 = 0.5
+			"long_scale":     {1: {1.5, Valid}, 2: {1.5, Valid}},   // clamped to 1.0 -> 0.5 * 1.0 = 0.5
 			"short_scale":    {1: {-0.2, Valid}, 2: {-0.2, Valid}}, // clamped to 0.0 -> 0.5 * 0.0 = 0.0
 		},
 	}
@@ -303,7 +303,7 @@ func TestExposureScalesHelperAndConfigHashStability(t *testing.T) {
 	r2 := proposePolicy(t, policy, PortfolioContext{
 		Frame: f2, Universe: u, Spec: spec2, GridTime: 2000, BarMillis: 1000,
 		Positions: map[int32]PositionEvidence{1: {Quantity: "5", FirstFillTime: 1001}},
-		Marks: map[int32]float64{1: 100, 2: 100}, AssetNames: map[int32]string{1: "A", 2: "B"}, SIDMappingVersion: "sid-v1",
+		Marks:     map[int32]float64{1: 100, 2: 100}, AssetNames: map[int32]string{1: "A", 2: "B"}, SIDMappingVersion: "sid-v1",
 	}, r1.NextState)
 	var st2 LifecycleState
 	_ = json.Unmarshal(r2.NextState, &st2)

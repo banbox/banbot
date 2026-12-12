@@ -2,6 +2,7 @@ package runner
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -50,13 +51,13 @@ func (t *riskHistoryTracker) observePrices(grid int64, prices map[int32]float64)
 	ret := make(map[int32]float64, len(prices))
 	nextPrices := make(map[int32]float64, len(prices))
 	for sid, p := range prices {
-		if p <= 0 || math.IsNaN(p) || math.IsInf(p, 0) {
+		if p <= 0 || !utils.IsFinite(p) {
 			continue
 		}
 		nextPrices[sid] = p
 		if prev, ok := t.lastPrices[sid]; ok && prev > 0 {
 			r := p/prev - 1
-			if !math.IsNaN(r) && !math.IsInf(r, 0) {
+			if utils.IsFinite(r) {
 				ret[sid] = r
 			}
 		}
@@ -92,7 +93,7 @@ func (t *riskHistoryTracker) rollingVolatility(sid int32, window int) (float64, 
 	var vals []float64
 	for i := len(t.rows) - 1; i >= 0 && len(vals) < window; i-- {
 		v, ok := t.rows[i].Returns[sid]
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+		if !ok || !utils.IsFinite(v) {
 			continue
 		}
 		vals = append(vals, v)
@@ -111,7 +112,7 @@ func (t *riskHistoryTracker) rollingVolatility(sid int32, window int) (float64, 
 		sumSq += d * d
 	}
 	sigma := math.Sqrt(sumSq / float64(len(vals)-1))
-	if sigma <= 0 || math.IsNaN(sigma) || math.IsInf(sigma, 0) {
+	if sigma <= 0 || !utils.IsFinite(sigma) {
 		return 0, false
 	}
 	return sigma, true
@@ -125,13 +126,13 @@ func (t *riskHistoryTracker) rollingMarketBeta(sid int32, window int) (float64, 
 	for i := len(t.rows) - 1; i >= 0 && len(assetVals) < window; i-- {
 		row := t.rows[i].Returns
 		ri, ok := row[sid]
-		if !ok || math.IsNaN(ri) || math.IsInf(ri, 0) || len(row) == 0 {
+		if !ok || !utils.IsFinite(ri) || len(row) == 0 {
 			continue
 		}
 		mktSum := 0.0
 		mktCnt := 0
 		for _, v := range row {
-			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			if utils.IsFinite(v) {
 				mktSum += v
 				mktCnt++
 			}
@@ -164,7 +165,7 @@ func (t *riskHistoryTracker) rollingMarketBeta(sid int32, window int) (float64, 
 		return 1.0, true
 	}
 	beta := covAM / varM
-	if math.IsNaN(beta) || math.IsInf(beta, 0) {
+	if !utils.IsFinite(beta) {
 		return 1.0, false
 	}
 	return beta, true
@@ -213,15 +214,15 @@ func (p *policyRun) observeSnapshot(c Config, plan *factor.Plan, snapshot *facto
 	fromSnapshot := make(map[int32]bool, len(sids))
 	planTF := plan.TimeFrame()
 	for _, sid := range sids {
-		if h := snapshot.Numeric(sid, "kline", planTF, "high"); h.Validity == factor.Valid && h.Value > 0 && !math.IsNaN(h.Value) && !math.IsInf(h.Value, 0) {
+		if h := snapshot.Numeric(sid, "kline", planTF, "high"); h.Validity == factor.Valid && h.Value > 0 && utils.IsFinite(h.Value) {
 			barHigh[sid] = h.Value
 		}
-		if l := snapshot.Numeric(sid, "kline", planTF, "low"); l.Validity == factor.Valid && l.Value > 0 && !math.IsNaN(l.Value) && !math.IsInf(l.Value, 0) {
+		if l := snapshot.Numeric(sid, "kline", planTF, "low"); l.Validity == factor.Valid && l.Value > 0 && utils.IsFinite(l.Value) {
 			barLow[sid] = l.Value
 		}
 		if src != "" {
 			n := snapshot.Numeric(sid, src, tf, fld)
-			if n.Validity == factor.Valid && n.Value > 0 && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0) {
+			if n.Validity == factor.Valid && n.Value > 0 && utils.IsFinite(n.Value) {
 				prices[sid] = n.Value
 				fromSnapshot[sid] = true
 				continue
@@ -272,17 +273,17 @@ func (p *policyRun) observeLiveRows(c Config, plan *factor.Plan, rows map[factor
 			continue
 		}
 		if krow, ok := rows[factor.StreamKey{SID: sid, Source: "kline", TimeFrame: planTF}]; ok && krow.EventTime <= grid && krow.AvailableAt <= cutoff {
-			if h := factor.Number(krow.Series.Values, "high"); h.Validity == factor.Valid && h.Value > 0 && !math.IsNaN(h.Value) && !math.IsInf(h.Value, 0) {
+			if h := factor.Number(krow.Series.Values, "high"); h.Validity == factor.Valid && h.Value > 0 && utils.IsFinite(h.Value) {
 				barHigh[sid] = h.Value
 			}
-			if l := factor.Number(krow.Series.Values, "low"); l.Validity == factor.Valid && l.Value > 0 && !math.IsNaN(l.Value) && !math.IsInf(l.Value, 0) {
+			if l := factor.Number(krow.Series.Values, "low"); l.Validity == factor.Valid && l.Value > 0 && utils.IsFinite(l.Value) {
 				barLow[sid] = l.Value
 			}
 		}
 		if src != "" {
 			if row, ok := rows[factor.StreamKey{SID: sid, Source: src, TimeFrame: tf}]; ok && row.EventTime <= grid && row.AvailableAt <= cutoff {
 				n := factor.Number(row.Series.Values, fld)
-				if n.Validity == factor.Valid && n.Value > 0 && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0) {
+				if n.Validity == factor.Valid && n.Value > 0 && utils.IsFinite(n.Value) {
 					prices[sid] = n.Value
 					continue
 				}

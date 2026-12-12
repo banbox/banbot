@@ -5,9 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"io"
 	"maps"
-	"math"
 	"slices"
 	"sort"
 
@@ -19,14 +19,14 @@ type PortfolioDefinition struct {
 	BuilderConfigHash           string `json:",omitempty"`
 	K                           int
 	LongNotional, ShortNotional float64
-	LongMinScore                *float64             `json:",omitempty"`
-	ShortMaxScore               *float64             `json:",omitempty"`
-	UnfilledSlotPolicy          string               `json:",omitempty"`
-	AssetCap                    float64              `json:",omitempty"`
-	DriftThreshold              float64              `json:",omitempty"`
+	LongMinScore                *float64 `json:",omitempty"`
+	ShortMaxScore               *float64 `json:",omitempty"`
+	UnfilledSlotPolicy          string   `json:",omitempty"`
+	AssetCap                    float64  `json:",omitempty"`
+	DriftThreshold              float64  `json:",omitempty"`
 	Mode                        factor.PortfolioMode
-	Policy                      string                   `json:",omitempty"`
-	PolicyParams                json.RawMessage          `json:",omitempty"`
+	Policy                      string                        `json:",omitempty"`
+	PolicyParams                json.RawMessage               `json:",omitempty"`
 	Rebalance                   *factor.RebalanceConfig       `json:",omitempty"`
 	Selection                   *factor.SelectionConfig       `json:",omitempty"`
 	Holding                     *factor.HoldingConfig         `json:",omitempty"`
@@ -99,7 +99,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error) {
 	if len(spec.Labels) == 0 && (spec.ExecutionMode == "research" || IsHistoryMethod(spec.Combo.Method)) {
 		return nil, errors.New("research: research and history-IC manifests require labels")
 	}
-	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || math.IsNaN(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) || math.IsInf(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional, 0) {
+	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || !utils.IsFinite(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) {
 		return nil, errors.New("research: invalid portfolio notional fractions")
 	}
 	if spec.Costs.FeeRate < 0 || spec.Costs.SlippageRate < 0 {

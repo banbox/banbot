@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"sort"
@@ -69,7 +70,6 @@ func identifier(name string) bool {
 	}
 	return true
 }
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // Compile validates every declaration, including unused lets. Only dependencies
 // reachable from Outputs are retained in the resulting execution plan.
@@ -117,7 +117,7 @@ func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
 		}
 	}
 	for _, name := range names(spec.Params) {
-		if !identifier(name) || !finite(spec.Params[name]) {
+		if !identifier(name) || !utils.IsFinite(spec.Params[name]) {
 			return nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
 		}
 	}
@@ -214,7 +214,7 @@ func (c *compiler) number(path string, e *expression) (float64, error) {
 	switch e.kind {
 	case 'n':
 		v, err := strconv.ParseFloat(e.text, 64)
-		if err == nil && finite(v) {
+		if err == nil && utils.IsFinite(v) {
 			return v, nil
 		}
 	case 'u':

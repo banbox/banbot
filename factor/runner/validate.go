@@ -3,7 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"math"
+	"github.com/banbox/banbot/utils"
 	"path/filepath"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -68,10 +68,10 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 			return err
 		}
 	}
-	if c.InitialNAV <= 0 || math.IsNaN(c.InitialNAV) || math.IsInf(c.InitialNAV, 0) || c.AccountInitialNAV < 0 || math.IsNaN(c.AccountInitialNAV) || math.IsInf(c.AccountInitialNAV, 0) {
+	if c.InitialNAV <= 0 || !utils.IsFinite(c.InitialNAV) || c.AccountInitialNAV < 0 || !utils.IsFinite(c.AccountInitialNAV) {
 		return errors.New("runner: invalid replay capital")
 	}
-	if c.Manifest.Currency == "" || c.Manifest.CodeRevision == "" || c.Manifest.Costs.FeeRate < 0 || c.Manifest.Costs.SlippageRate < 0 || math.IsNaN(c.Manifest.Costs.FeeRate+c.Manifest.Costs.SlippageRate) || math.IsInf(c.Manifest.Costs.FeeRate+c.Manifest.Costs.SlippageRate, 0) {
+	if c.Manifest.Currency == "" || c.Manifest.CodeRevision == "" || c.Manifest.Costs.FeeRate < 0 || c.Manifest.Costs.SlippageRate < 0 || !utils.IsFinite(c.Manifest.Costs.FeeRate+c.Manifest.Costs.SlippageRate) {
 		return errors.New("runner: invalid replay currency, revision or costs")
 	}
 	_, combo, err := compileDecision(c)
@@ -237,7 +237,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 	if !customBuilder && c.Manifest.Portfolio.Mode != factor.Full && c.Manifest.Portfolio.Mode != factor.Patch {
 		return c, errors.New("runner: invalid portfolio mode")
 	}
-	if c.Manifest.Portfolio.LongNotional < 0 || c.Manifest.Portfolio.ShortNotional < 0 || math.IsNaN(c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional) || math.IsInf(c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional, 0) {
+	if c.Manifest.Portfolio.LongNotional < 0 || c.Manifest.Portfolio.ShortNotional < 0 || !utils.IsFinite(c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional) {
 		return c, errors.New("runner: invalid portfolio notional fractions")
 	}
 	return c, nil

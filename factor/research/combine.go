@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -156,7 +157,7 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 	if asof < h.lastAsOf {
 		return nil, false, errors.New("research: IC history time moved backwards")
 	}
-	if spec.MinSamples < 0 || spec.MinPairs < 0 || spec.MinConfidence < 0 || math.IsNaN(spec.MinConfidence) || math.IsInf(spec.MinConfidence, 0) || spec.Decay < 0 || spec.Decay > 1 || math.IsNaN(spec.Decay) || (spec.Direction != "" && spec.Direction != "signed" && spec.Direction != "positive") {
+	if spec.MinSamples < 0 || spec.MinPairs < 0 || spec.MinConfidence < 0 || !utils.IsFinite(spec.MinConfidence) || spec.Decay < 0 || spec.Decay > 1 || math.IsNaN(spec.Decay) || (spec.Direction != "" && spec.Direction != "signed" && spec.Direction != "positive") {
 		return nil, false, errors.New("research: invalid IC quality rules")
 	}
 	h.lastAsOf = asof
@@ -214,7 +215,7 @@ func (h *ICHistory) QualityWeights(asof int64, spec ComboSpec) (map[string]float
 		if spec.Direction == "positive" {
 			weight = max(0, weight)
 		}
-		if math.IsNaN(weight) || math.IsInf(weight, 0) {
+		if !utils.IsFinite(weight) {
 			continue
 		}
 		weights[name] = weight
@@ -265,7 +266,7 @@ func (h *ICHistory) Weights(asof int64, columns []string) (map[string]float64, b
 	return weights, true, nil
 }
 func valid(n factor.Numeric) bool {
-	return n.Validity == factor.Valid && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0)
+	return n.Validity == factor.Valid && utils.IsFinite(n.Value)
 }
 
 // Combine uses inference columns only. Labels never select its pool. Missing
@@ -290,7 +291,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 	case Fixed:
 		for _, name := range columns {
 			w, ok := spec.Weights[name]
-			if !ok || math.IsNaN(w) || math.IsInf(w, 0) {
+			if !ok || !utils.IsFinite(w) {
 				return nil, nil, errors.New("research: fixed weight missing/nonfinite")
 			}
 			weights[name] = w
@@ -318,7 +319,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 				weights[name] = 1 / float64(len(columns))
 				if spec.Fallback == "fixed" {
 					w, exists := spec.Weights[name]
-					if !exists || math.IsNaN(w) || math.IsInf(w, 0) {
+					if !exists || !utils.IsFinite(w) {
 						return nil, nil, errors.New("research: fixed fallback weight missing/nonfinite")
 					}
 					weights[name] = w
@@ -352,7 +353,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 			}
 			sum += w * value.Value
 		}
-		if status == factor.Valid && (math.IsNaN(sum) || math.IsInf(sum, 0)) {
+		if status == factor.Valid && (!utils.IsFinite(sum)) {
 			status = factor.NonFinite
 		}
 		if status != factor.Valid {

@@ -97,8 +97,8 @@ func TestFA02TopologicalStagePartitioningWarmupAndHashDeterminism(t *testing.T) 
 
 	// 5. 5-stage pipeline TS -> CS -> TS -> CS -> TS with skip-connections & GroupDemeanByField warmup propagation
 	groupDem := GroupDemeanByField(Return(closeNode, 2), sectorField) // warmup 2, stage 1 (CS)
-	residMom := TsSum(groupDem, 6)                                   // warmup 2 + 5 = 7, stage 2 (TS)
-	csRanked := PctRank(residMom)                                    // warmup 7, stage 3 (CS)
+	residMom := TsSum(groupDem, 6)                                    // warmup 2 + 5 = 7, stage 2 (TS)
+	csRanked := PctRank(residMom)                                     // warmup 7, stage 3 (CS)
 	// Skip-connection combining Stage 0 (volNode), Stage 1 (groupDem), and Stage 3 (csRanked) in Stage 4 (TS)
 	finalSmooth := EMA(Add(csRanked, Mul(Constant(0.1, "1h"), groupDem)), 4) // warmup 7 + 3 = 10, stage 4 (TS)
 	fiveStage, err := New().

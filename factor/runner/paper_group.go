@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
-	"math"
+	"github.com/banbox/banbot/utils"
 	"sync"
 )
 
@@ -71,7 +71,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 		ids := map[string]bool{}
 		for _, i := range indexes {
 			c := configs[i]
-			if c.InitialNAV <= 0 || math.IsNaN(c.InitialNAV) || math.IsInf(c.InitialNAV, 0) || math.IsNaN(c.AccountInitialNAV) || math.IsInf(c.AccountInitialNAV, 0) {
+			if c.InitialNAV <= 0 || !utils.IsFinite(c.InitialNAV) || !utils.IsFinite(c.AccountInitialNAV) {
 				return nil, nil, errors.Join(errors.New("runner: invalid shared paper capital"), cleanup())
 			}
 			e, base := c.Execution, first.Execution

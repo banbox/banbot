@@ -7,8 +7,8 @@ import (
 	"errors"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/utils"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 )
@@ -29,7 +29,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	if accountNAV == 0 {
 		accountNAV = c.InitialNAV
 	}
-	if c.InitialNAV <= 0 || accountNAV < c.InitialNAV || math.IsNaN(c.InitialNAV+accountNAV) || math.IsInf(c.InitialNAV+accountNAV, 0) {
+	if c.InitialNAV <= 0 || accountNAV < c.InitialNAV || !utils.IsFinite(c.InitialNAV+accountNAV) {
 		return nil, nil, errors.New("runner: invalid account/strategy paper capital")
 	}
 	if len(e.Instruments) == 0 || !e.MarginRate.IsPositive() || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() {

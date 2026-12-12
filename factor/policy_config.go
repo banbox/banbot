@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
-	"math"
 	"strings"
 	"time"
 )
@@ -74,6 +74,7 @@ func (h HoldingConfig) HasStopProtection() bool {
 	}
 	return false
 }
+
 type TransitionRule struct {
 	ExitSteps int     `json:"exit_steps,omitempty" yaml:"exit_steps,omitempty"`
 	Ratio     float64 `json:"ratio,omitempty" yaml:"ratio,omitempty"`
@@ -92,6 +93,7 @@ type TransitionConfig struct {
 	EntryWindowBars int                       `json:"entry_window_bars,omitempty" yaml:"entry_window_bars,omitempty"`
 	ByAsset         map[string]TransitionRule `json:"by_asset,omitempty" yaml:"by_asset,omitempty"`
 }
+
 const DefaultAllocationRiskWindow = 20
 
 type AllocationConfig struct {
@@ -120,7 +122,7 @@ func (a AllocationConfig) EffectiveRiskWindow() int {
 }
 
 func (a AllocationConfig) EffectiveRiskAversion() float64 {
-	if a.RiskAversion > 0 && !math.IsNaN(a.RiskAversion) && !math.IsInf(a.RiskAversion, 0) {
+	if a.RiskAversion > 0 && utils.IsFinite(a.RiskAversion) {
 		return a.RiskAversion
 	}
 	return 1.0
@@ -137,6 +139,7 @@ func (a AllocationConfig) IsCovarianceMethod() bool {
 func (a AllocationConfig) NeedsRiskInput() bool {
 	return a.Method == "inverse-volatility" || a.Method == "vol-target" || a.IsCovarianceMethod()
 }
+
 type PortfolioPolicyConfig struct {
 	Policy        string           `json:"policy"`
 	PolicyParams  json.RawMessage  `json:"policy_params,omitempty"`
@@ -229,10 +232,10 @@ func validateHolding(r HoldingRule) error {
 			return errors.New("factor: minimum holding exceeds maximum")
 		}
 	}
-	if math.IsNaN(r.StopLossPct) || math.IsInf(r.StopLossPct, 0) || r.StopLossPct < 0 || r.StopLossPct >= 1 {
+	if !utils.IsFinite(r.StopLossPct) || r.StopLossPct < 0 || r.StopLossPct >= 1 {
 		return errors.New("factor: stop_loss_pct must be in [0,1)")
 	}
-	if math.IsNaN(r.TrailingStopPct) || math.IsInf(r.TrailingStopPct, 0) || r.TrailingStopPct < 0 || r.TrailingStopPct >= 1 {
+	if !utils.IsFinite(r.TrailingStopPct) || r.TrailingStopPct < 0 || r.TrailingStopPct >= 1 {
 		return errors.New("factor: trailing_stop_pct must be in [0,1)")
 	}
 	return nil
@@ -255,7 +258,7 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 	if r.EveryBars < 0 || r.Phase < 0 {
 		return c, errors.New("factor: negative rebalance interval/phase")
 	}
-	if math.IsNaN(r.DriftThreshold) || math.IsInf(r.DriftThreshold, 0) || r.DriftThreshold < 0 || r.DriftThreshold >= 1 {
+	if !utils.IsFinite(r.DriftThreshold) || r.DriftThreshold < 0 || r.DriftThreshold >= 1 {
 		return c, errors.New("factor: rebalance drift_threshold must be in [0,1)")
 	}
 	count := 0
@@ -308,10 +311,10 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 	if s.MissingScores != "skip" && s.MissingScores != "shrink" && s.MissingScores != "cash" {
 		return c, errors.New("factor: unknown missing score behavior")
 	}
-	if s.LongMinScore != nil && (math.IsNaN(*s.LongMinScore) || math.IsInf(*s.LongMinScore, 0)) {
+	if s.LongMinScore != nil && (!utils.IsFinite(*s.LongMinScore)) {
 		return c, errors.New("factor: non-finite long_min_score")
 	}
-	if s.ShortMaxScore != nil && (math.IsNaN(*s.ShortMaxScore) || math.IsInf(*s.ShortMaxScore, 0)) {
+	if s.ShortMaxScore != nil && (!utils.IsFinite(*s.ShortMaxScore)) {
 		return c, errors.New("factor: non-finite short_max_score")
 	}
 	if s.UnfilledSlotPolicy != "" && s.UnfilledSlotPolicy != "cash" && s.UnfilledSlotPolicy != "rescale" {
@@ -457,10 +460,10 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 	if a.RiskWindow < 0 || a.RiskWindow == 1 || a.RiskWindow > 10000 {
 		return c, errors.New("factor: invalid allocation risk_window")
 	}
-	if math.IsNaN(a.Shrinkage) || math.IsInf(a.Shrinkage, 0) || a.Shrinkage < 0 || a.Shrinkage > 1 {
+	if !utils.IsFinite(a.Shrinkage) || a.Shrinkage < 0 || a.Shrinkage > 1 {
 		return c, errors.New("factor: invalid allocation shrinkage")
 	}
-	if math.IsNaN(a.RiskAversion) || math.IsInf(a.RiskAversion, 0) || a.RiskAversion < 0 {
+	if !utils.IsFinite(a.RiskAversion) || a.RiskAversion < 0 {
 		return c, errors.New("factor: invalid allocation risk_aversion")
 	}
 	switch a.Method {
@@ -479,7 +482,7 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 	if a.ReserveRatio < 0 || a.ReserveRatio >= 1 || a.AssetCap < 0 || a.TurnoverLimit < 0 || a.NetCap < 0 || a.BetaCap < 0 {
 		return c, errors.New("factor: invalid allocation constraints")
 	}
-	if math.IsNaN(a.DriftThreshold) || math.IsInf(a.DriftThreshold, 0) || a.DriftThreshold < 0 || a.DriftThreshold >= 1 {
+	if !utils.IsFinite(a.DriftThreshold) || a.DriftThreshold < 0 || a.DriftThreshold >= 1 {
 		return c, errors.New("factor: allocation drift_threshold must be in [0,1)")
 	}
 	if r.DriftThreshold > 0 && a.DriftThreshold > 0 && r.DriftThreshold != a.DriftThreshold {

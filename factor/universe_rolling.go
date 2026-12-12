@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -587,7 +588,7 @@ func (r *RollingUniverseSelector) rankTopN(gridMS int64, alive map[int32]bool) [
 				sum += sample.turnover
 			}
 		}
-		if sum <= 0 || math.IsNaN(sum) || math.IsInf(sum, 0) {
+		if sum <= 0 || !utils.IsFinite(sum) {
 			continue
 		}
 		ranked = append(ranked, scored{sid: sid, symbol: r.sidMap[sid], sum: sum})

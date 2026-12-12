@@ -155,8 +155,10 @@ func (o *captureTargetsOutput) Decision(f factor.Frame, p *factor.TargetPortfoli
 	o.diags = append(o.diags, d)
 	return nil
 }
-func (o *captureTargetsOutput) Evaluation(research.Report) error                             { return nil }
-func (o *captureTargetsOutput) Executed(*factor.TargetPortfolio, backtest.State, int64) error { return nil }
+func (o *captureTargetsOutput) Evaluation(research.Report) error { return nil }
+func (o *captureTargetsOutput) Executed(*factor.TargetPortfolio, backtest.State, int64) error {
+	return nil
+}
 
 func isPairAB(p PairResult, s1, s2 string) bool {
 	return (p.Y == s1 && p.X == s2) || (p.Y == s2 && p.X == s1)
