@@ -39,7 +39,7 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	RegisterFeaGenerator("data-server-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
+	server.RegisterFeaGenerator("data-server-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
 	exs, _, cleanup, resolveErr := server.resolveFeatures(context.Background(), &SubReq{
 		Exchange: "test-exchange", Market: banexg.MarketSpot, Codes: []string{"BTC/USDT", "BTC/USDT"}, Task: "data-server-test",
 	})
@@ -78,13 +78,17 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 func TestFeatureGeneratorSnapshotCannotMutateRegistry(t *testing.T) {
 	const task = "data-server-registry-snapshot-test"
 	gen := func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil }
-	RegisterFeaGenerator(task, gen)
-	if got, ok := GetFeaGenerator(task); !ok || got == nil {
+	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) { return nil, nil, nil }, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.RegisterFeaGenerator(task, gen)
+	if got, ok := server.GetFeaGenerator(task); !ok || got == nil {
 		t.Fatal("registered feature generator was not found")
 	}
-	snapshot := SnapshotFeaGenerators()
+	snapshot := server.SnapshotFeaGenerators()
 	delete(snapshot, task)
-	if _, ok := GetFeaGenerator(task); !ok {
+	if _, ok := server.GetFeaGenerator(task); !ok {
 		t.Fatal("snapshot mutation changed feature generator registry")
 	}
 }
@@ -126,7 +130,7 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	RegisterFeaGenerator("data-server-serve-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
+	server.RegisterFeaGenerator("data-server-serve-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
 	serveDone := make(chan *errs.Error, 1)
 	go func() { serveDone <- server.Serve(context.Background(), "127.0.0.1:0") }()
 	deadline := time.Now().Add(time.Second)
@@ -181,7 +185,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}), make(chan struct{})
-	RegisterFeaGenerator("data-server-stop-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error {
+	server.RegisterFeaGenerator("data-server-stop-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error {
 		close(started)
 		server.Stop() // A callback must be able to stop its owner without self-waiting.
 		<-release

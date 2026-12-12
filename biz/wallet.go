@@ -66,6 +66,7 @@ type BanWallets struct {
 	runtimeMarkets    *exg.Markets
 	runtimeContract   bool
 	runtimeCore       *core.State
+	runtimeTrading    *TradingState
 	runtimeClock      *btime.ClockState
 	runtimePrices     *com.PriceState
 	runtimeConfig     *config.Snapshot
@@ -153,6 +154,7 @@ func (w *BanWallets) bindRuntimeDeps(deps RuntimeDeps) {
 	w.runtimeMarkets = deps.Markets
 	w.runtimeContract = accountTradesContracts(deps.Markets, w.Account)
 	w.runtimeCore = deps.Core
+	w.runtimeTrading = deps.Trading
 	w.runtimeClock = deps.Clock
 	w.runtimePrices = nil
 	if deps.Market != nil {
@@ -756,7 +758,7 @@ func UpdateWalletByBalances(wallets *BanWallets, item *banexg.Balances) {
 	}
 	var items []*banexg.Asset
 	var skips []string
-	dashboard := dashboardStreamFor(wallets.runtimeCore, wallets.Account)
+	dashboard := wallets.runtimeTrading.dashboardStreamFor(wallets.Account)
 	changed := false
 	for coin, it := range item.Assets {
 		if it.Total == 0 {

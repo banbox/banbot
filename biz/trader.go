@@ -306,9 +306,7 @@ func (t *Trader) strategyEnv(key strat.EnvKey) (*ta.BarEnv, bool) {
 
 func (t *Trader) accountName(account string) string {
 	if t != nil && t.runtime != nil {
-		if t.runtime.Core != nil && !t.runtime.Core.EnvReal && t.runtime.DefaultAccount != "" {
-			return t.runtime.DefaultAccount
-		}
+		return t.runtime.accountKey(account)
 	}
 	return account
 }
@@ -325,13 +323,6 @@ func (t *Trader) openOrders(account string) (map[int64]*ormo.InOutOrder, *deadlo
 		return t.runtime.Orders.GetOpenODs(t.accountName(account))
 	}
 	return map[int64]*ormo.InOutOrder{}, &deadlock.Mutex{}
-}
-
-func (t *Trader) allOrderManagers() map[string]IOrderMgr {
-	if t != nil && t.runtime != nil && t.runtime.Trading != nil {
-		return t.runtime.Trading.OrderManagersSnapshot()
-	}
-	return nil
 }
 
 func (t *Trader) BatchState() *strat.BatchState {
@@ -652,13 +643,14 @@ func (t *Trader) feedReferenceKline(evt *orm.DataSeries) *errs.Error {
 		return err
 	}
 	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		if cfg := accounts[account]; cfg == nil || cfg.NoTrade {
+	runs := t.accountRuns().runs
+	for i := range runs {
+		run := &runs[i]
+		if !run.trades() {
 			continue
 		}
-		infoJobs := t.strategyState().InfoJobMapView(t.accountName(account))[subKey]
-		if err := t.onAccountInfoSeries(account, env, evt, infoJobs, nil); err != nil {
+		infoJobs := t.strategyState().InfoJobMapView(run.name)[subKey]
+		if err := t.onAccountInfoSeries(run.key, env, evt, infoJobs, nil); err != nil {
 			return err
 		}
 	}
@@ -684,28 +676,28 @@ func (t *Trader) feedDataOnlySeries(evt *orm.DataSeries, resolved ...*orm.Instru
 		}
 	}
 	subKey := strat.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
+	runs := t.accountRuns()
 	if !evt.IsWarmUp && orm.NormalizeSeriesSource(evt.Source) == orm.SeriesSourceFundingRate {
 		sid := evt.Sid
 		if exs != nil {
 			sid = exs.ID
 		}
 		if sid != 0 {
-			for _, mgr := range t.allOrderManagers() {
-				if recorder, ok := mgr.(interface{ RecordFundingSeries(int32, *orm.DataSeries) }); ok {
+			for _, m := range runs.managers {
+				if recorder, ok := m.mgr.(interface{ RecordFundingSeries(int32, *orm.DataSeries) }); ok {
 					recorder.RecordFundingSeries(sid, evt)
 				}
 			}
 		}
 	}
 	dispatched := false
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() {
 			continue
 		}
 		dispatched = true
-		jobMap := strategyState.InfoJobMapView(t.accountName(account))[subKey]
+		jobMap := strategyState.InfoJobMapView(run.name)[subKey]
 		deliverDataOnlySeries(jobMap, evt, exs, t.runtime)
 	}
 	if !dispatched {
@@ -733,6 +725,9 @@ func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.Instr
 	return fields
 }
 
+// feedClosedSeries feeds one closed OHLCV bar through the stages of a bar: guards, price registration, contract
+// rolls, order matching, equity observation, then strategy dispatch. Every stage works on the same immutable
+// account-run snapshot, so the accounts cannot change under a bar.
 func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrument) *errs.Error {
 	var exs *orm.Instrument
 	if len(resolved) > 0 {
@@ -747,137 +742,162 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 	if exs == nil {
 		return errs.NewMsg(core.ErrInvalidSymbol, "series sid %d not found", evt.Sid)
 	}
-	symbol := exs.Symbol
 	closeVal, closeErr := evt.CloseValue()
 	if closeErr != nil {
 		return errs.New(core.ErrInvalidBars, closeErr)
 	}
 	if !evt.IsWarmUp {
-		// backtest data-gap guard (bt_gap_bars): runs before the new bar's price is registered
-		if genv, ok := t.strategyEnv(strat.Key(exs, evt.TimeFrame)); ok && genv != nil {
-			nextOpen, _ := evt.FloatValue("open")
-			if gerr := t.guardBarGap(exs.Calendar(), evt.TimeMS, evt.TimeFrame, symbol, genv.TimeStop, genv.TFMSecs, nextOpen); gerr != nil {
-				return gerr
-			}
-		}
-		if derr := t.sweepDelistedAll(evt.TimeMS); derr != nil {
-			return derr
+		if err := t.preBar(evt, exs); err != nil {
+			return err
 		}
 	}
-	state := t.coreState()
-	odMatch := state.OrderMatchEnabled(evt.TimeFrame)
-	var accOrdersBuf [2]accountOrdersEntry
-	accOrders := accountOrders(accOrdersBuf[:0])
+	runs := t.accountRuns()
+	odMatch := t.coreState().OrderMatchEnabled(evt.TimeFrame)
 	// Orders live on actual contracts at raw prices: a bar of a continuous series is matched, marked and priced
 	// as the raw bar of the contract in effect (mevt); the strategy sees evt.
 	mevt := t.contractBar(evt, exs)
-	if !evt.IsWarmUp && mevt != evt {
-		t.strategyState().NoteContractBar(mevt)
-	}
-	if market := t.marketState(); market != nil {
-		if market.Prices != nil {
-			market.Prices.SetBarPriceAt(t.TimeMS(), exs, closeVal)
-			if mevt != evt && !evt.IsWarmUp {
-				if raw, rawErr := mevt.CloseValue(); rawErr == nil {
-					market.Prices.SetBarPriceAt(t.TimeMS(), mevt.Ins, raw)
-				}
-			}
-		}
-	}
+	t.registerBarPrices(evt, mevt, exs, closeVal)
 	if !evt.IsWarmUp {
-		if !t.backtestMode() && exs.Combined && t.strategyState().FirstRollCheck(exs.ID) {
-			reconcileRolls(t.strategyState(), t.orderManager, exs.ID, t.Logger())
-		}
-		if mevt != evt {
-			// the old leg of a roll is matched on the old contract's raw bar of this bar before the new leg is placed
-			for _, mgr := range t.allOrderManagers() {
-				if book := rollBookOf(mgr); book != nil {
-					book.step(evt)
-				}
-			}
-			placeRollEntries(t.strategyState(), t.orderManager, exs.ID, t.Logger())
-		}
-		t.expiryGuard(mevt)
-		t.recordAccountSeriesObserved(mevt.Sid, mevt)
+		t.rollStage(runs, evt, mevt, exs)
 	}
-	if !odMatch && !evt.IsWarmUp && t.backtestMode() && t.hasCoarseFallbackOrders(mevt.Sid, mevt) {
+	if !odMatch && !evt.IsWarmUp && t.backtestMode() && t.hasCoarseFallbackOrders(runs, mevt.Sid, mevt) {
 		odMatch = true
 	}
+	var ordersBuf [4][]*ormo.InOutOrder
+	accOrders := newAccountOrders(len(runs.runs), &ordersBuf)
 	if odMatch && !evt.IsWarmUp {
-		accounts := executionAccountConfigs(t.runtime)
-		for account := range executionAccountNames(t.runtime) {
-			cfg := accounts[account]
-			if cfg == nil || cfg.NoTrade {
-				continue
-			}
-			openOds, lock := t.openOrders(account)
-			odMgr := t.orderManager(account)
-			lock.Lock()
-			allOrders := t.closedBarOpenOrders(openOds, odMgr)
-			lock.Unlock()
-			if len(allOrders) > 0 {
-				if odMgr == nil {
-					return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
-				}
-				if updateErr := odMgr.UpdateByDataSeries(allOrders, mevt); updateErr != nil {
-					return updateErr
-				}
-				accOrders = append(accOrders, accountOrdersEntry{account, stillOpen(allOrders)})
-			} else if local, ok := odMgr.(*LocalOrderMgr); ok {
-				// a simulated account's ledger follows the clock also while it holds no order: trading-day
-				// rolls, T+N cash settlement, dividend payments and the instrument's mark
-				if updateErr := local.UpdateByDataSeries(nil, mevt); updateErr != nil {
-					return updateErr
-				}
-			}
+		if err := t.matchStage(runs, mevt, accOrders); err != nil {
+			return err
 		}
 	}
 	if !evt.IsWarmUp {
-		t.observeAccountsEquity(odMatch, accOrders)
+		t.observeAccountsEquity(runs, odMatch, accOrders)
 	}
 	env, errEnv := t.OnEnvSeries(evt)
 	if errEnv != nil {
-		t.Logger().Error(fmt.Sprintf("%s/%s OnEnvSeries fail", symbol, evt.TimeFrame), zap.Error(errEnv))
+		t.Logger().Error(fmt.Sprintf("%s/%s OnEnvSeries fail", exs.Symbol, evt.TimeFrame), zap.Error(errEnv))
 		return errEnv
 	} else if env == nil {
 		return nil
 	}
+	barExpired := t.barExpired(evt, exs)
+	if t.parallelOnBar() && !orderedBacktestFor(t.runtime) {
+		return t.feedClosedSeriesParallel(runs, evt, env, exs, odMatch, accOrders, barExpired)
+	}
+	return t.feedClosedSeriesSerial(runs, evt, env, exs, odMatch, accOrders, barExpired)
+}
+
+// preBar runs the guards that must see the bar before its price is registered: the backtest data-gap guard
+// (bt_gap_bars) and the in-run delist sweep.
+func (t *Trader) preBar(evt *orm.DataSeries, exs *orm.Instrument) *errs.Error {
+	if genv, ok := t.strategyEnv(strat.Key(exs, evt.TimeFrame)); ok && genv != nil {
+		nextOpen, _ := evt.FloatValue("open")
+		if gerr := t.guardBarGap(exs.Calendar(), evt.TimeMS, evt.TimeFrame, exs.Symbol, genv.TimeStop, genv.TFMSecs, nextOpen); gerr != nil {
+			return gerr
+		}
+	}
+	return t.sweepDelistedAll(evt.TimeMS)
+}
+
+// registerBarPrices records the bar's close as the current price of its instrument, and of the contract in effect
+// when the bar belongs to a continuous series.
+func (t *Trader) registerBarPrices(evt, mevt *orm.DataSeries, exs *orm.Instrument, closeVal float64) {
+	if !evt.IsWarmUp && mevt != evt {
+		t.strategyState().NoteContractBar(mevt)
+	}
+	market := t.marketState()
+	if market == nil || market.Prices == nil {
+		return
+	}
+	market.Prices.SetBarPriceAt(t.TimeMS(), exs, closeVal)
+	if mevt != evt && !evt.IsWarmUp {
+		if raw, rawErr := mevt.CloseValue(); rawErr == nil {
+			market.Prices.SetBarPriceAt(t.TimeMS(), mevt.Ins, raw)
+		}
+	}
+}
+
+// rollStage handles contract rolls and expiry for a live bar, and tells every simulated manager that the series
+// was observed.
+func (t *Trader) rollStage(runs *accountRunSet, evt, mevt *orm.DataSeries, exs *orm.Instrument) {
+	if !t.backtestMode() && exs.Combined && t.strategyState().FirstRollCheck(exs.ID) {
+		reconcileRolls(t.strategyState(), t.orderManager, exs.ID, t.Logger())
+	}
+	if mevt != evt {
+		// the old leg of a roll is matched on the old contract's raw bar of this bar before the new leg is placed
+		for _, m := range runs.managers {
+			if book := rollBookOf(m.mgr); book != nil {
+				book.step(evt)
+			}
+		}
+		placeRollEntries(t.strategyState(), t.orderManager, exs.ID, t.Logger())
+	}
+	t.expiryGuard(runs, mevt)
+	t.recordAccountSeriesObserved(runs, mevt.Sid, mevt)
+}
+
+// matchStage matches every account's open orders against the bar and keeps what is still open in accOrders. A
+// simulated account's ledger follows the clock also while it holds no order: trading-day rolls, T+N cash
+// settlement, dividend payments and the instrument's mark.
+func (t *Trader) matchStage(runs *accountRunSet, mevt *orm.DataSeries, accOrders accountOrders) *errs.Error {
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() {
+			continue
+		}
+		allOrders := t.openOrdersOf(run)
+		if len(allOrders) > 0 {
+			if run.mgr == nil {
+				return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", run.key)
+			}
+			if updateErr := run.mgr.UpdateByDataSeries(allOrders, mevt); updateErr != nil {
+				return updateErr
+			}
+			accOrders[i] = stillOpen(allOrders)
+		} else if run.local != nil {
+			if updateErr := run.local.UpdateByDataSeries(nil, mevt); updateErr != nil {
+				return updateErr
+			}
+		}
+	}
+	return nil
+}
+
+// openOrdersOf returns the account's open orders in execution order (a snapshot or the manager's cache).
+func (t *Trader) openOrdersOf(run *accountRun) []*ormo.InOutOrder {
+	run.openLock.Lock()
+	orders := t.closedBarOpenOrders(run.openOds, run.mgr)
+	run.openLock.Unlock()
+	return orders
+}
+
+// barExpired reports whether a live bar arrived too late to open orders on: it is measured from the bar's own end
+// (a session-grid bar is not TimeMS + timeframe long). Outside live trading a bar never expires.
+func (t *Trader) barExpired(evt *orm.DataSeries, exs *orm.Instrument) bool {
 	tfSecs := utils2.TFToSecs(evt.TimeFrame)
-	// Measured from the bar's own end: a session-grid bar is not TimeMS + timeframe long.
 	delaySecs := int((t.TimeMS()-evt.TimeMS)/1000) - tfSecs
 	if sessionCalendar(evt.Ins) != nil {
 		delaySecs = int((t.TimeMS() - seriesEndMSForMatch(evt)) / 1000)
 	}
-	barExpired := delaySecs >= max(60, tfSecs/2)
-	if barExpired {
-		if t.liveMode() && !evt.IsWarmUp {
-			t.Logger().Warn(fmt.Sprintf("%s/%s delay %v s, open order disabled for this data series", symbol, evt.TimeFrame, delaySecs))
-		} else {
-			barExpired = false
-		}
+	if delaySecs < max(60, tfSecs/2) {
+		return false
 	}
-	if t.parallelOnBar() && !orderedBacktestFor(t.runtime) {
-		return t.feedClosedSeriesParallel(evt, env, exs, odMatch, accOrders, barExpired)
+	if t.liveMode() && !evt.IsWarmUp {
+		t.Logger().Warn(fmt.Sprintf("%s/%s delay %v s, open order disabled for this data series", exs.Symbol, evt.TimeFrame, delaySecs))
+		return true
 	}
-	return t.feedClosedSeriesSerial(evt, env, exs, odMatch, accOrders, barExpired)
+	return false
 }
 
-// accountOrders holds the still-open orders of each account for the bar being fed. A runtime has a handful of
-// accounts, so a linear scan over a stack-backed slice replaces a map built per bar.
-type accountOrders []accountOrdersEntry
+// accountOrders holds the still-open orders of each account run for the bar being fed, indexed like the run set.
+// A runtime has a handful of accounts, so it is backed by the caller's stack array.
+type accountOrders [][]*ormo.InOutOrder
 
-type accountOrdersEntry struct {
-	account string
-	orders  []*ormo.InOutOrder
-}
-
-func (a accountOrders) get(account string) []*ormo.InOutOrder {
-	for i := range a {
-		if a[i].account == account {
-			return a[i].orders
-		}
+func newAccountOrders(n int, buf *[4][]*ormo.InOutOrder) accountOrders {
+	if n <= len(buf) {
+		return buf[:n]
 	}
-	return nil
+	return make(accountOrders, n)
 }
 
 // stillOpen returns orders without the finished ones; when none finished, orders itself (read-only snapshot).
@@ -941,39 +961,47 @@ func (t *Trader) contractBar(evt *orm.DataSeries, exs *orm.Instrument) *orm.Data
 	return &out
 }
 
-func (t *Trader) feedClosedSeriesSerial(evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
+// accountOrderLog counts, for the live "OnSeries" log line, the orders of the bar's series next to all open
+// orders of an account.
+func accountOrderLog(account string, orders []*ormo.InOutOrder, exs *orm.Instrument, tf string) string {
+	curNum := 0
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == exs.ID && od.Timeframe == tf {
+			curNum++
+		}
+	}
+	return fmt.Sprintf("%s: %d/%d", account, curNum, len(orders))
+}
+
+// accountBarOrders returns the open orders account run sees on this bar: the matching stage's remainder, or a
+// fresh snapshot when matching was off.
+func (t *Trader) accountBarOrders(run *accountRun, idx int, odMatch bool, accOrders accountOrders) []*ormo.InOutOrder {
+	if odMatch {
+		return accOrders[idx]
+	}
+	return t.openOrdersOf(run)
+}
+
+func (t *Trader) feedClosedSeriesSerial(runs *accountRunSet, evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
 	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
 	var runErr *errs.Error
 	var accOdArr []string
-	accounts := executionAccountConfigs(t.runtime)
+	liveLog := t.liveMode() && !evt.IsWarmUp // the per-series order count only feeds this log line
 	if t.liveMode() {
-		accOdArr = make([]string, 0, len(accounts))
+		accOdArr = make([]string, 0, len(runs.runs))
 	}
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() {
 			continue
 		}
-		allOrders := accOrders.get(account)
-		if !odMatch {
-			openOds, lock := t.openOrders(account)
-			odMgr := t.orderManager(account)
-			lock.Lock()
-			allOrders = t.closedBarOpenOrders(openOds, odMgr)
-			lock.Unlock()
+		allOrders := t.accountBarOrders(run, i, odMatch, accOrders)
+		if liveLog {
+			accOdArr = append(accOdArr, accountOrderLog(run.key, allOrders, exs, evt.TimeFrame))
 		}
-		if t.liveMode() && !evt.IsWarmUp { // the per-series order count only feeds this log line
-			curNum := 0
-			for _, od := range allOrders {
-				if od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == exs.ID && od.Timeframe == evt.TimeFrame {
-					curNum++
-				}
-			}
-			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, curNum, len(allOrders)))
-		}
-		if curErr := t.onAccountDataSeries(account, env, evt, allOrders, barExpired); curErr != nil {
+		if curErr := t.onAccountDataSeries(run, env, evt, allOrders, barExpired); curErr != nil {
 			if runErr != nil {
-				t.Logger().Error("onAccountDataSeries fail", zap.String("account", account), zap.Error(curErr))
+				t.Logger().Error("onAccountDataSeries fail", zap.String("account", run.key), zap.Error(curErr))
 			} else {
 				runErr = curErr
 			}
@@ -993,48 +1021,38 @@ func (t *Trader) backtestMode() bool {
 	return false
 }
 
-func (t *Trader) recordAccountSeriesObserved(sid int32, evt *orm.DataSeries) {
+func (t *Trader) recordAccountSeriesObserved(runs *accountRunSet, sid int32, evt *orm.DataSeries) {
 	if evt == nil || sid == 0 || evt.TimeFrame == "" {
 		return
 	}
 	endMS := seriesEndMSForMatch(evt)
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
-			continue
-		}
-		if localMgr, ok := t.orderManager(account).(*LocalOrderMgr); ok && localMgr != nil {
-			localMgr.recordSeriesObserved(sid, evt.TimeFrame, endMS)
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if run.trades() && run.local != nil {
+			run.local.recordSeriesObserved(sid, evt.TimeFrame, endMS)
 		}
 	}
 }
 
-func (t *Trader) hasCoarseFallbackOrders(sid int32, evt *orm.DataSeries) bool {
+func (t *Trader) hasCoarseFallbackOrders(runs *accountRunSet, sid int32, evt *orm.DataSeries) bool {
 	if evt == nil || sid == 0 || evt.TimeFrame == "" {
 		return false
 	}
-	accounts := executionAccountConfigs(t.runtime)
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() || run.local == nil {
 			continue
 		}
-		localMgr, ok := t.orderManager(account).(*LocalOrderMgr)
-		if !ok || localMgr == nil {
-			continue
-		}
-		openOds, lock := t.openOrders(account)
-		lock.Lock()
+		run.openLock.Lock()
 		matched := false
-		for _, od := range openOds {
+		for _, od := range run.openOds {
 			if od != nil && od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == sid &&
-				od.Timeframe == evt.TimeFrame && localMgr.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
+				od.Timeframe == evt.TimeFrame && run.local.effectiveMatchTimeFrame(od, evt) == evt.TimeFrame {
 				matched = true
 				break
 			}
 		}
-		lock.Unlock()
+		run.openLock.Unlock()
 		if matched {
 			return true
 		}
@@ -1042,44 +1060,31 @@ func (t *Trader) hasCoarseFallbackOrders(sid int32, evt *orm.DataSeries) bool {
 	return false
 }
 
-func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
+func (t *Trader) feedClosedSeriesParallel(runs *accountRunSet, evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
 	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
 	var accOdArr []string
-	accounts := executionAccountConfigs(t.runtime)
+	liveLog := t.liveMode() && !evt.IsWarmUp
 	if t.liveMode() {
-		accOdArr = make([]string, 0, len(accounts))
+		accOdArr = make([]string, 0, len(runs.runs))
 	}
-	errCh := make(chan parallelError, len(accounts))
+	errCh := make(chan parallelError, len(runs.runs))
 	var wg sync.WaitGroup
-	for account := range executionAccountNames(t.runtime) {
-		cfg := accounts[account]
-		if cfg == nil || cfg.NoTrade {
+	for i := range runs.runs {
+		run := &runs.runs[i]
+		if !run.trades() {
 			continue
 		}
-		allOrders := accOrders.get(account)
-		if !odMatch {
-			openOds, lock := t.openOrders(account)
-			odMgr := t.orderManager(account)
-			lock.Lock()
-			allOrders = t.closedBarOpenOrders(openOds, odMgr)
-			lock.Unlock()
-		}
-		if t.liveMode() && !evt.IsWarmUp { // the per-series order count only feeds this log line
-			curNum := 0
-			for _, od := range allOrders {
-				if od.Status < ormo.InOutStatusFullExit && int32(od.Sid) == exs.ID && od.Timeframe == evt.TimeFrame {
-					curNum++
-				}
-			}
-			accOdArr = append(accOdArr, fmt.Sprintf("%s: %d/%d", account, curNum, len(allOrders)))
+		allOrders := t.accountBarOrders(run, i, odMatch, accOrders)
+		if liveLog {
+			accOdArr = append(accOdArr, accountOrderLog(run.key, allOrders, exs, evt.TimeFrame))
 		}
 		wg.Add(1)
-		go func(acc string, ods []*ormo.InOutOrder) {
+		go func(run *accountRun, ods []*ormo.InOutOrder) {
 			defer wg.Done()
-			if err := t.onAccountDataSeries(acc, env, evt, ods, barExpired); err != nil {
-				errCh <- parallelError{key: acc, err: err}
+			if err := t.onAccountDataSeries(run, env, evt, ods, barExpired); err != nil {
+				errCh <- parallelError{key: run.key, err: err}
 			}
-		}(account, allOrders)
+		}(run, allOrders)
 	}
 	wg.Wait()
 	close(errCh)
@@ -1093,14 +1098,14 @@ func (t *Trader) feedClosedSeriesParallel(evt *orm.DataSeries, env *ta.BarEnv, e
 	return nil
 }
 
-func (t *Trader) onAccountDataSeries(account string, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
+func (t *Trader) onAccountDataSeries(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
 	if t.parallelOnBar() && !orderedBacktestFor(t.runtime) {
-		return t.onAccountDataSeriesParallel(account, env, evt, curOrders, barExpired)
+		return t.onAccountDataSeriesParallel(run, env, evt, curOrders, barExpired)
 	}
-	return t.onAccountDataSeriesSerial(account, env, evt, curOrders, barExpired)
+	return t.onAccountDataSeriesSerial(run, env, evt, curOrders, barExpired)
 }
 
-func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *orm.DataSeries,
+func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries,
 	curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
 	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
 	var jobs map[string]*strat.StratJob
@@ -1109,7 +1114,7 @@ func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *
 	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	accountName := t.accountName(account)
+	accountName := run.name
 	jobs = strategyState.JobMapView(accountName, envKey)
 	infoJobMap = strategyState.InfoJobMapView(accountName)
 	var infoJobs map[strat.JobKey]*strat.StratJob
@@ -1119,7 +1124,7 @@ func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
 	}
-	odMgr := t.orderManager(account)
+	odMgr := run.mgr
 	isWarmup := evt.IsWarmUp
 	var handledJobs map[*strat.StratJob]bool
 	if len(infoJobs) > 0 {
@@ -1139,7 +1144,7 @@ func (t *Trader) onAccountDataSeriesSerial(account string, env *ta.BarEnv, evt *
 			return err
 		}
 	}
-	return t.onAccountInfoSeries(account, env, evt, infoJobs, handledJobs)
+	return t.onAccountInfoSeries(run.key, env, evt, infoJobs, handledJobs)
 }
 
 func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.DataSeries,
@@ -1194,7 +1199,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	return nil
 }
 
-func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
+func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
 	symbol := t.seriesSymbol(evt)
 	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
 	var jobs map[string]*strat.StratJob
@@ -1203,7 +1208,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	accountName := t.accountName(account)
+	accountName := run.name
 	jobs = strategyState.JobMapView(accountName, envKey)
 	infoJobMap = strategyState.InfoJobMapView(accountName)
 	var infoJobs map[strat.JobKey]*strat.StratJob
@@ -1215,7 +1220,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
 	}
-	odMgr := t.orderManager(account)
+	odMgr := run.mgr
 	isWarmup := evt.IsWarmUp
 	var wg sync.WaitGroup
 	parallelOnBar := t.parallelOnBar() && !orderedBacktestFor(t.runtime)
@@ -1286,7 +1291,7 @@ func (t *Trader) onAccountDataSeriesParallel(account string, env *ta.BarEnv, evt
 			strat.CheckJobInOutNum(job, "OnInfoBar", num1, num2)
 		}
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
+			AddBatchJobWithRuntimeDeps(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
 		}
 	}
 	if env.VNum > 1000 && !isWarmup {
@@ -1382,12 +1387,9 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 			return
 		}
 	}
-	mgrs := t.allOrderManagers()
-	for acc := range executionMapKeys(mgrs, t.runtime) {
-		mgr := mgrs[acc]
-		err := mgr.OnEnvEnd(evt)
-		if err != nil {
-			t.Logger().Warn("close orders on env end fail", zap.String("acc", acc), zap.Error(err))
+	for _, m := range t.accountRuns().managers {
+		if err := m.mgr.OnEnvEnd(evt); err != nil {
+			t.Logger().Warn("close orders on env end fail", zap.String("acc", m.name), zap.Error(err))
 		}
 	}
 	if evt == nil {
@@ -1405,7 +1407,7 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 // instrument under auto policy is normally rolled earlier by the roll table (its expiry rule); this net catches
 // contracts the strategy trades directly, policies that do not roll, and a missing roll table. Cash-settled
 // contracts that reach expiry open are still settled by the ledger's Expiry event, the last resort.
-func (t *Trader) expiryGuard(bar *orm.DataSeries) {
+func (t *Trader) expiryGuard(runs *accountRunSet, bar *orm.DataSeries) {
 	ins := bar.Ins
 	if ins == nil || ins.Kind != orm.KindFuture || ins.Combined || ins.Expiry <= 0 {
 		return
@@ -1423,11 +1425,12 @@ func (t *Trader) expiryGuard(bar *orm.DataSeries) {
 	if tradingDaysLeft(ins, seriesEndMSForMatch(bar)) > guard {
 		return
 	}
-	for account, mgr := range t.allOrderManagers() {
+	for _, m := range runs.managers {
+		mgr := m.mgr
 		if mgr == nil {
 			continue
 		}
-		openOds, lock := t.openOrders(account)
+		openOds, lock := t.openOrders(m.name)
 		lock.Lock()
 		var hold []*ormo.InOutOrder
 		for _, od := range openOds {

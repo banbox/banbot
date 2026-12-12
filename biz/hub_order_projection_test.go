@@ -56,7 +56,10 @@ func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.
 }
 func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	dashboard, stopDashboard := SubscribeDashboardChanges(m.deps.Core, m.deps.DefaultAccount, true, true)
+	if m.deps.Trading == nil {
+		m.deps.Trading = NewTradingState()
+	}
+	dashboard, stopDashboard := m.deps.Trading.SubscribeDashboardChanges(m.deps.DefaultAccount, true, true)
 	defer stopDashboard()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
 	entry := execution.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}

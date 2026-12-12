@@ -106,14 +106,38 @@ func (s *RemoteCommandService) SetScriptController(c RemoteScriptController) {
 	s.mu.Unlock()
 }
 
-// scriptControllers binds one controller per runtime, so every RemoteCommandService of that runtime reaches the same
-// signal runner without being constructed after it.
-var scriptControllers sync.Map // *core.State -> RemoteScriptController
+// scriptBinding holds the runtime's signal runner, so every RemoteCommandService of that runtime reaches the same
+// controller without being constructed after it.
+type scriptBinding struct {
+	mu sync.Mutex
+	c  RemoteScriptController
+}
 
-// BindScriptController attaches c to the runtime owned by state and returns the function that detaches it.
-func BindScriptController(state *core.State, c RemoteScriptController) (unbind func()) {
-	scriptControllers.Store(state, c)
-	return func() { scriptControllers.CompareAndDelete(state, c) }
+func (b *scriptBinding) set(c RemoteScriptController) {
+	b.mu.Lock()
+	b.c = c
+	b.mu.Unlock()
+}
+
+func (b *scriptBinding) get() RemoteScriptController {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.c
+}
+
+// BindScriptController attaches c to the runtime owning trading and returns the function that detaches it.
+func BindScriptController(trading *TradingState, c RemoteScriptController) (unbind func()) {
+	if trading == nil {
+		return func() {}
+	}
+	trading.scripts.set(c)
+	return func() {
+		trading.scripts.mu.Lock()
+		if trading.scripts.c == c {
+			trading.scripts.c = nil
+		}
+		trading.scripts.mu.Unlock()
+	}
 }
 
 func (s *RemoteCommandService) scriptController() RemoteScriptController {
@@ -123,13 +147,10 @@ func (s *RemoteCommandService) scriptController() RemoteScriptController {
 	if own != nil {
 		return own
 	}
-	if s.deps.Core == nil {
+	if s.deps == nil || s.deps.Trading == nil {
 		return nil
 	}
-	if v, ok := scriptControllers.Load(s.deps.Core); ok {
-		return v.(RemoteScriptController)
-	}
-	return nil
+	return s.deps.Trading.scripts.get()
 }
 
 func isScriptAction(action string) bool {

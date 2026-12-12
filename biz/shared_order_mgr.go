@@ -1786,7 +1786,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 		}
 	}
 	// Replay bounded pages outside account admission so callbacks can commit.
-	dashboard := dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount)
+	dashboard := m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
 	cursor := startCursor
 	for !restore && cursor < snapshot.Checkpoint {
 		var page []execution.CommittedEvent
@@ -1946,7 +1946,7 @@ func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 }
 
 func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, eventID string) {
-	dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount).order(od, kind, eventID, false)
+	m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount).order(od, kind, eventID, false)
 	m.mu.Lock()
 	job := m.jobs[sharedJobIdentity{od.Strategy, od.Symbol, od.Timeframe}]
 	m.mu.Unlock()

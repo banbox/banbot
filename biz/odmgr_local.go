@@ -26,7 +26,10 @@ type LocalOrderMgr struct {
 	showLog      bool
 	zeroAmts     map[string]int
 	stopBacktest func()
-	simMu        sync.Mutex
+	// simParallel is chosen when the manager is bound to its runtime: only with Core.ParallelOnBar can ProcessOrders
+	// run concurrently with itself, so only then it takes simMu; serial on-bar processing pays no lock.
+	simParallel bool
+	simMu       sync.Mutex
 	// curEvt is the series row being matched (price band, status and adjustment factor of the bar).
 	curEvt *orm.DataSeries
 	// adjSubscribed tells that the manager observes the data layer's ex-date events.
@@ -71,6 +74,7 @@ func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog
 				stopBacktest: stopBacktest,
 			}
 			odMgr.bindRuntimeDeps(deps)
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
 			odMgr.subscribeAdjEvents(deps)
 			odMgr.afterEnter = makeLocalAfterEnter(odMgr)
 			deps.Trading.SetOrderManager(account, odMgr)
@@ -78,6 +82,7 @@ func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog
 		}
 		if odMgr, ok := manager.(*LocalOrderMgr); ok {
 			odMgr.bindRuntimeDeps(deps)
+			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
 			odMgr.callBack = callBack
 			odMgr.stopBacktest = stopBacktest
 			odMgr.subscribeAdjEvents(deps)
@@ -103,8 +108,10 @@ func (o *LocalOrderMgr) subscribeAdjEvents(deps RuntimeDeps) {
 
 func (o *LocalOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if o.isBacktest() {
-		o.simMu.Lock()
-		defer o.simMu.Unlock()
+		if o.simParallel {
+			o.simMu.Lock()
+			defer o.simMu.Unlock()
+		}
 	}
 	ents, exts, err := o.OrderMgr.ProcessOrders(job)
 	if err == nil && o.isBacktest() && job.Continuous() {
@@ -141,21 +148,19 @@ func (o *LocalOrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm
 	// Simulate order entry and exit, which are usually executed at the beginning of the bar
 	// 模拟订单入场出场，入场出场一般在bar开始时执行
 	var curOrders []*ormo.InOutOrder
-	var curMap = make(map[int64]bool)
+	var curBuf [32]int64
+	curMap := orderIDSet{ids: curBuf[:0]}
 	for _, od := range allOpens {
 		if od.Sid == int64(evt.Sid) {
 			curOrders = append(curOrders, od)
-			curMap[od.ID] = true
-			if od.Exit != nil {
-				curMap[-od.ID] = true
-			}
+			curMap.addOrder(od)
 		}
 	}
 	if len(curOrders) == 0 && !o.checkWallets() {
 		o.observeClose(evt)
 		return nil
 	}
-	curOrders, err := o.fillPendingOrdersAll(curOrders, curMap, evt)
+	curOrders, err := o.fillPendingOrdersAll(curOrders, &curMap, evt)
 	if err != nil {
 		return err
 	}
@@ -177,7 +182,49 @@ func (o *LocalOrderMgr) updateProfitAndWallets(allOpens, curOrders []*ormo.InOut
 	return err
 }
 
-func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap map[int64]bool, evt *orm.DataSeries) ([]*ormo.InOutOrder, *errs.Error) {
+// orderIDSet is the set of order ids a matching round has already seen; an order contributes its id, and its
+// negated id once it carries an exit. A round holds a handful of orders, so ids live in a slice scanned linearly
+// (backed by the caller's stack buffer) and move to a map only beyond orderIDSetLinear entries.
+type orderIDSet struct {
+	ids []int64
+	m   map[int64]struct{}
+}
+
+const orderIDSetLinear = 32
+
+func (s *orderIDSet) add(id int64) {
+	if s.m != nil {
+		s.m[id] = struct{}{}
+		return
+	}
+	if len(s.ids) < orderIDSetLinear {
+		s.ids = append(s.ids, id)
+		return
+	}
+	s.m = make(map[int64]struct{}, 2*len(s.ids))
+	for _, v := range s.ids {
+		s.m[v] = struct{}{}
+	}
+	s.m[id] = struct{}{}
+	s.ids = nil
+}
+
+func (s *orderIDSet) has(id int64) bool {
+	if s.m != nil {
+		_, ok := s.m[id]
+		return ok
+	}
+	return slices.Contains(s.ids, id)
+}
+
+func (s *orderIDSet) addOrder(od *ormo.InOutOrder) {
+	s.add(od.ID)
+	if od.Exit != nil {
+		s.add(-od.ID)
+	}
+}
+
+func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap *orderIDSet, evt *orm.DataSeries) ([]*ormo.InOutOrder, *errs.Error) {
 	_, newOrderCount, err := o.fillPendingOrdersPass(orders, evt)
 	if err != nil {
 		return orders, err
@@ -192,15 +239,15 @@ func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap m
 			if !(evt == nil || od.Symbol == evt.Symbol()) {
 				continue
 			}
-			if _, ok := curMap[od.ID]; !ok {
+			if !curMap.has(od.ID) {
 				newOds = append(newOds, od)
 				orders = append(orders, od)
-				curMap[od.ID] = true
+				curMap.add(od.ID)
 			}
 			if od.Exit != nil {
-				if _, ok := curMap[-od.ID]; !ok {
+				if !curMap.has(-od.ID) {
 					newOds = append(newOds, od)
-					curMap[-od.ID] = true
+					curMap.add(-od.ID)
 				}
 			}
 		}
@@ -1154,19 +1201,16 @@ func (o *LocalOrderMgr) exitAndFill(req *strat.ExitReq, evt *orm.DataSeries, noE
 		return err
 	}
 	if len(orders) > 0 {
-		odMap := make(map[int64]bool)
+		var odMap orderIDSet
 		for _, od := range orders {
-			odMap[od.ID] = true
-			if od.Exit != nil {
-				odMap[-od.ID] = true
-			}
+			odMap.addOrder(od)
 		}
 		backUntil := int64(0)
 		if noEnter {
 			backUntil, _ = o.noEnterUntilFor(o.Account)
 			o.setNoEnterUntil(o.Account, o.priceNow()+72*3600*1000)
 		}
-		_, err = o.fillPendingOrdersAll(orders, odMap, evt)
+		_, err = o.fillPendingOrdersAll(orders, &odMap, evt)
 		if noEnter {
 			o.setNoEnterUntil(o.Account, backUntil)
 		}
@@ -1275,7 +1319,7 @@ func (o *LocalOrderMgr) CleanUp() *errs.Error {
 	lock.Unlock()
 	if len(openOdList) > 0 {
 		exitOds := make([]*ormo.InOutOrder, 0, len(openOdList))
-		odMap := make(map[int64]bool)
+		var odMap orderIDSet
 		var iod *ormo.InOutOrder
 		for _, od := range openOdList {
 			iod, err = o.exitOrder(od, exitReq)
@@ -1283,14 +1327,11 @@ func (o *LocalOrderMgr) CleanUp() *errs.Error {
 				break
 			}
 			exitOds = append(exitOds, iod)
-			odMap[iod.ID] = true
-			if iod.Exit != nil {
-				odMap[-iod.ID] = true
-			}
+			odMap.addOrder(iod)
 		}
 		if err == nil {
 			o.setNoEnterUntil(o.Account, o.priceNow()+72*3600*1000)
-			_, err = o.fillPendingOrdersAll(exitOds, odMap, nil)
+			_, err = o.fillPendingOrdersAll(exitOds, &odMap, nil)
 		}
 	}
 	if err != nil {

@@ -2,7 +2,6 @@ package biz
 
 import (
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/calendar"
@@ -179,23 +178,21 @@ func (m *HubOrderMgr) SettleHealth() execution.SettleHealth {
 	return execution.SettleHealth{}
 }
 
-var hubSettleManagers sync.Map // *TradingState -> *HubOrderMgr
-
 // BoundSettleHealth returns the settlement delivery state of the runtime's Hub account manager, if it has one.
 func BoundSettleHealth(deps RuntimeDeps) (execution.SettleHealth, bool) {
 	if deps.Trading == nil {
 		return execution.SettleHealth{}, false
 	}
-	v, ok := hubSettleManagers.Load(deps.Trading)
-	if !ok {
+	m := deps.Trading.hubSettle.Load()
+	if m == nil {
 		return execution.SettleHealth{}, false
 	}
-	return v.(*HubOrderMgr).SettleHealth(), true
+	return m.SettleHealth(), true
 }
 
 func bindSettleManager(m *HubOrderMgr) {
 	if m.deps.Trading != nil {
-		hubSettleManagers.Store(m.deps.Trading, m)
+		m.deps.Trading.hubSettle.Store(m)
 	}
 }
 
@@ -206,6 +203,6 @@ func (m *HubOrderMgr) stopSettle() {
 		<-m.settleDone
 	}
 	if m.deps.Trading != nil {
-		hubSettleManagers.CompareAndDelete(m.deps.Trading, m)
+		m.deps.Trading.hubSettle.CompareAndSwap(m, nil)
 	}
 }

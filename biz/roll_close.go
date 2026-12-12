@@ -126,8 +126,8 @@ func (x *localRoll) try(b *rollBook, leg *rollLeg, od *ormo.InOutOrder, _ *strat
 	if o.effectiveMatchTimeFrame(od, raw) != raw.TimeFrame {
 		return rollTry{Kind: trySkip} // not a bar this order is matched on (refine timeframe): not a try
 	}
-	curMap := map[int64]bool{od.ID: true, -od.ID: true}
-	if _, mErr := o.fillPendingOrdersAll([]*ormo.InOutOrder{od}, curMap, raw); mErr != nil {
+	curMap := orderIDSet{ids: []int64{od.ID, -od.ID}}
+	if _, mErr := o.fillPendingOrdersAll([]*ormo.InOutOrder{od}, &curMap, raw); mErr != nil {
 		log.Error("match the old leg close at the roll failed", zap.String("key", od.Key()), zap.Error(mErr))
 	}
 	if od.Status >= ormo.InOutStatusFullExit {

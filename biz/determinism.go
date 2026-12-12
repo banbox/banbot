@@ -5,7 +5,6 @@ import (
 	"iter"
 	"maps"
 	"slices"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
@@ -31,66 +30,15 @@ func executionAccountConfigs(deps *RuntimeDeps) map[string]*config.AccountConfig
 	return deps.AccountConfigs()
 }
 
-// singleAccountSeqs caches the one-account iterators: a runtime with a single account asks for it on every bar.
-var singleAccountSeqs sync.Map
-
-func singleAccountSeq(account string) iter.Seq[string] {
-	if seq, ok := singleAccountSeqs.Load(account); ok {
-		return seq.(iter.Seq[string])
-	}
-	seq := iter.Seq[string](func(yield func(string) bool) { yield(account) })
-	actual, _ := singleAccountSeqs.LoadOrStore(account, seq)
-	return actual.(iter.Seq[string])
-}
-
-// accountNamesCache is the sorted account-name list of one RuntimeDeps.Accounts map together with its iterator.
-type accountNamesCache struct {
-	names []string
-	seq   iter.Seq[string]
-}
-
-func (c *accountNamesCache) matches(accounts map[string]*config.AccountConfig) bool {
-	if len(c.names) != len(accounts) {
-		return false
-	}
-	for _, name := range c.names {
-		if _, ok := accounts[name]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// executionAccountNames iterates the runtime's accounts. Backtests visit them in name order; the sorted list is
-// cached on the runtime and revalidated with one lookup per account instead of a key walk and sort per bar.
+// executionAccountNames iterates the runtime's account names: in name order for backtests, in map order
+// otherwise. It serves cold paths; bars iterate the account-run snapshot (Trader.accountRuns), which is always in
+// name order.
 func executionAccountNames(deps *RuntimeDeps) iter.Seq[string] {
 	accounts := executionAccountConfigs(deps)
 	if orderedBacktestFor(deps) {
-		trading := deps.Trading
-		if trading != nil {
-			if cache := trading.acctNames.Load(); cache != nil && cache.matches(accounts) {
-				return cache.seq
-			}
-		}
-		names := slices.Sorted(maps.Keys(accounts))
-		cache := &accountNamesCache{names: names, seq: slices.Values(names)}
-		if trading != nil {
-			trading.acctNames.Store(cache)
-		}
-		return cache.seq
+		return slices.Values(slices.Sorted(maps.Keys(accounts)))
 	}
-	if len(accounts) == 1 {
-		for account := range accounts {
-			return singleAccountSeq(account)
-		}
-	}
-	return func(yield func(string) bool) {
-		for account := range accounts {
-			if !yield(account) {
-				return
-			}
-		}
-	}
+	return maps.Keys(accounts)
 }
 
 func executionStratJobs(jobs map[string]*strat.StratJob, deps *RuntimeDeps) iter.Seq[*strat.StratJob] {

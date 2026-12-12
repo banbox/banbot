@@ -139,7 +139,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s.runner = runner
 	s.unsub = opts.Registry.Subscribe(s.onSwap)
-	s.unbind = biz.BindScriptController(deps.Core, s)
+	s.unbind = biz.BindScriptController(deps.Trading, s)
 	if deps.Notifications != nil {
 		deps.Notifications.SetScripts(s)
 	}

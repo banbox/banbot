@@ -238,7 +238,7 @@ func (m *HubOrderMgr) poll(restore bool) error {
 		if err != nil {
 			return err
 		}
-		dashboard = dashboardStreamFor(m.deps.Core, m.deps.DefaultAccount)
+		dashboard = m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
 		m.mu.Lock()
 		if page.Cursor > m.journal.Cursor {
 			m.mu.Unlock()

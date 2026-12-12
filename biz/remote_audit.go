@@ -69,15 +69,11 @@ const (
 	remoteAuditSyncInterval  = time.Second
 )
 
-type remoteAuditOwner struct {
-	core *core.State
-	path string
+// auditWriters holds the audit writers of one runtime by file path, so two services sharing a file share its queue.
+type auditWriters struct {
+	mu     sync.Mutex
+	byPath map[string]*remoteAuditWriter
 }
-
-var remoteAuditWriters = struct {
-	sync.Mutex
-	byOwner map[remoteAuditOwner]*remoteAuditWriter
-}{byOwner: make(map[remoteAuditOwner]*remoteAuditWriter)}
 
 // File appends and read snapshots share this lock even when two runtime
 // instances are configured to use the same file.
@@ -101,29 +97,45 @@ func newRemoteAuditWriter(path string, capacity int) *remoteAuditWriter {
 	}
 }
 
-func getRemoteAuditWriter(state *core.State, path string) *remoteAuditWriter {
+// getRemoteAuditWriter returns the runtime's writer of path, creating it on first use. It stops with the runtime's
+// core state; without a trading state the writer is private to the caller and stops at process exit.
+func getRemoteAuditWriter(trading *TradingState, state *core.State, path string) *remoteAuditWriter {
 	if path == "" {
 		return nil
 	}
-	key := remoteAuditOwner{core: state, path: path}
-	remoteAuditWriters.Lock()
-	writer := remoteAuditWriters.byOwner[key]
+	if trading == nil {
+		writer := newRemoteAuditWriter(path, remoteAuditQueueSize)
+		if state == nil {
+			core.AddExitCall(writer.stop)
+		} else {
+			state.OnExit(writer.stop)
+		}
+		return writer
+	}
+	reg := &trading.audit
+	reg.mu.Lock()
+	writer := reg.byPath[path]
 	if writer != nil {
-		remoteAuditWriters.Unlock()
+		reg.mu.Unlock()
 		return writer
 	}
 	writer = newRemoteAuditWriter(path, remoteAuditQueueSize)
-	remoteAuditWriters.byOwner[key] = writer
+	if reg.byPath == nil {
+		reg.byPath = make(map[string]*remoteAuditWriter)
+	}
+	reg.byPath[path] = writer
 	stop := func() {
 		writer.stop()
-		remoteAuditWriters.Lock()
-		delete(remoteAuditWriters.byOwner, key)
-		remoteAuditWriters.Unlock()
+		reg.mu.Lock()
+		if reg.byPath[path] == writer {
+			delete(reg.byPath, path)
+		}
+		reg.mu.Unlock()
 	}
 	if state == nil {
 		core.AddExitCall(stop)
 	}
-	remoteAuditWriters.Unlock()
+	reg.mu.Unlock()
 	if state != nil {
 		state.OnExit(stop)
 	}

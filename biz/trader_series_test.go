@@ -152,7 +152,7 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 	deps.Strategies.SetJobMap(config.DefAcc, strat.Key(exs, "1m"), map[string]*strat.StratJob{"job": job})
 	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("kline", exs.ID, "1m"), job)
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 60_000, Close: 1}, nil, true, true)
-	if err := trader.onAccountDataSeries(config.DefAcc, env, evt, nil, false); err != nil {
+	if err := trader.onAccountDataSeries(&accountRun{key: config.DefAcc, name: config.DefAcc, mgr: trader.orderManager(config.DefAcc)}, env, evt, nil, false); err != nil {
 		t.Fatalf("onAccountDataSeries returned error: %v", err)
 	}
 	if dataCalls != 1 || barCalls != 0 {
