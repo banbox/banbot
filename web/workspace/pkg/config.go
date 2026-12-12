@@ -1,4 +1,4 @@
-package dev
+package pkg
 
 import (
 	"errors"
@@ -38,8 +38,8 @@ var (
 // Keys with the bt_ prefix (backtest options) are dropped as well.
 var packageDroppedRootKeys = []string{"time_end", "timerange", "historical_coverage", "llm_models"}
 
-type packageConfigParams struct {
-	Request      packageRequest
+type ConfigParams struct {
+	Request      Request
 	PasswordHash string
 	JWTSecret    string
 	Now          time.Time
@@ -50,7 +50,7 @@ type packageEnvVar struct {
 	Desc string
 }
 
-type packageConfigResult struct {
+type ConfigResult struct {
 	Config   []byte
 	Local    []byte // nil when no secret needs a local file
 	EnvVars  []packageEnvVar
@@ -177,7 +177,7 @@ func packageCORS(host string, port int) []string {
 	return []string{"http://" + hostPort, "https://" + host, "https://" + hostPort}
 }
 
-func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigResult, error) {
+func BuildConfig(merged string, p ConfigParams) (*ConfigResult, error) {
 	var root map[string]any
 	if err := yaml.Unmarshal([]byte(merged), &root); err != nil || root == nil {
 		return nil, errors.New("workspace configuration is not valid YAML")
@@ -264,7 +264,7 @@ func buildPackageConfig(merged string, p packageConfigParams) (*packageConfigRes
 		return nil, errors.New("accounts are not configured in the workspace")
 	}
 
-	result := &packageConfigResult{Accounts: tradable, Address: packageAddress(req.ServerHost, req.Port)}
+	result := &ConfigResult{Accounts: tradable, Address: packageAddress(req.ServerHost, req.Port)}
 	local := map[string]any{}
 	if req.IncludeSecrets {
 		for top := range scrub.secrets {

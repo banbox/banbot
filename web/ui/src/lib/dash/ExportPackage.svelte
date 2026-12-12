@@ -3,7 +3,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import Icon from '$lib/Icon.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
-	import { getApi, postApi } from '$lib/netio';
+	import { getApi, postApi, withData } from '$lib/netio';
 	import { site } from '$lib/stores/site';
 	import { modals } from '$lib/stores/modals';
 	import { get } from 'svelte/store';
@@ -109,7 +109,7 @@
 		submitError = '';
 		if (Object.keys(errors).length) return;
 		phase = 'starting';
-		const rsp = await postApi('/dev/deploy_package', buildExportRequest(form));
+		const rsp = await withData(postApi('/dev/deploy_package', buildExportRequest(form)));
 		const data = rsp.data as { task_id?: string; access?: Access } | undefined;
 		if (rsp.code !== 200 || !data?.task_id || !data.access) {
 			phase = 'form';
@@ -137,7 +137,7 @@
 	}
 
 	async function poll(id: string) {
-		const rsp = await getApi('/dev/deploy_package_status', { id });
+		const rsp = await withData(getApi('/dev/deploy_package_status', { id }));
 		if (id !== taskId || phase !== 'building') return;
 		if (rsp.code !== 200 || !rsp.data) {
 			pollFails++;
@@ -162,7 +162,7 @@
 	async function cancelBuild() {
 		if (!taskId || cancelling) return;
 		cancelling = true;
-		await postApi('/dev/deploy_package_cancel', {}, { id: taskId });
+		await postApi('/dev/deploy_package_cancel', { id: taskId });
 		// 取消结果由状态轮询确认（failed + cancelled）
 		schedulePoll(0);
 	}
@@ -221,7 +221,7 @@
 		)
 			return;
 		if (phase === 'building' && taskId)
-			void postApi('/dev/deploy_package_cancel', {}, { id: taskId });
+			void postApi('/dev/deploy_package_cancel', { id: taskId });
 		resetAll();
 		show = false;
 	}

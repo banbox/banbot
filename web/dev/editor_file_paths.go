@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -85,7 +86,7 @@ func (s *DevServer) checkNewStrategyPaths(folder string) error {
 
 func deployPathConflict(path, dataDir string, protectParent bool) bool {
 	return privateDataPathConflict(path, dataDir, "deploy", protectParent) ||
-		privateDataPathConflict(path, dataDir, packageDirName, protectParent)
+		privateDataPathConflict(path, dataDir, pkg.DirName, protectParent)
 }
 
 func privateDataPathConflict(path, dataDir, name string, protectParent bool) bool {

@@ -16,10 +16,6 @@ type mcpDeployControlArgs struct {
 	Key     string `json:"idempotency_key" validate:"required"`
 }
 
-type mcpPackageStatusArgs struct {
-	ID string `json:"id" validate:"required" jsonschema:"Package task ID shown by the Web UI"`
-}
-
 func (s *DevServer) mcpDeployReady() error { return s.deployReady() }
 
 // registerMCPDeployControls exposes the paper deployment workflow. It only
@@ -80,25 +76,4 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 				})
 			},
 		}.Bind(s))
-}
-
-// registerMCPPackageStatus reports a server package build started in the Web
-// UI. Creating a package is not exposed: the response carries the one-time
-// access key of the new server, which must never reach a model.
-func (s *DevServer) registerMCPPackageStatus(r *mcp.Registry) {
-	op.MCP(r, op.Operation[*DevServer, mcpPackageStatusArgs, packageStatus]{
-		Meta: op.Meta{Name: "get_deploy_package_status", Level: op.Read, Idempotent: true,
-			Summary: "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only"},
-		Handle: func(_ context.Context, s *DevServer, in mcpPackageStatusArgs) (packageStatus, error) {
-			if !packageIDPattern.MatchString(in.ID) {
-				return packageStatus{}, mcpError("validation", "id", "expected a package task ID")
-			}
-			status, err := s.getDeployPackageStatusCore(in.ID)
-			if err != nil {
-				return packageStatus{}, fiberToolError(err)
-			}
-			status.DownloadURL = ""
-			return status, nil
-		},
-	}.Bind(s))
 }

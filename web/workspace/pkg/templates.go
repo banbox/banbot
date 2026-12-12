@@ -1,4 +1,4 @@
-package dev
+package pkg
 
 // Static scripts and README templates of the deployment package. In templates
 // the character ¬ stands for a backtick (Go raw strings cannot contain one).

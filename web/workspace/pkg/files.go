@@ -1,4 +1,4 @@
-package dev
+package pkg
 
 import (
 	"archive/zip"
@@ -28,11 +28,11 @@ type packageEntry struct {
 	src  string // file path streamed into the archive instead of data
 }
 
-type packageZipInput struct {
-	Req        packageRequest
+type ZipInput struct {
+	Req        Request
 	Binary     string
 	BinaryName string
-	Generated  *packageConfigResult
+	Generated  *ConfigResult
 	Built      time.Time
 }
 
@@ -120,7 +120,7 @@ func packageEnvExample(doc packageDoc) []byte {
 	return []byte(b.String())
 }
 
-func packageEntries(in packageZipInput) ([]packageEntry, error) {
+func packageEntries(in ZipInput) ([]packageEntry, error) {
 	req, gen := in.Req, in.Generated
 	doc := packageDoc{
 		Version: core.Version, OS: req.OS, Arch: req.Arch, Windows: req.OS == "windows", Port: req.Port,
@@ -167,9 +167,9 @@ func packageEntries(in packageZipInput) ([]packageEntry, error) {
 	return entries, nil
 }
 
-// writePackageZip assembles the archive at dst (atomically via a .part file)
+// WriteZip assembles the archive at dst (atomically via a .part file)
 // and returns its size.
-func writePackageZip(dst string, in packageZipInput) (int64, error) {
+func WriteZip(dst string, in ZipInput) (int64, error) {
 	entries, err := packageEntries(in)
 	if err != nil {
 		return 0, err

@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
@@ -51,7 +52,7 @@ type DevServer struct {
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	deployment        deploymentService
-	packages          packageService
+	packages          pkg.Service
 	mcpWrites         mcpIdem
 
 	ctx             context.Context
@@ -119,7 +120,7 @@ func newDevServer(deps DevDeps) *DevServer {
 		copied.Tables = slices.Clone(copied.Tables)
 		setupArgs = &copied
 	}
-	return &DevServer{Data: deps.Data,
+	s := &DevServer{Data: deps.Data,
 		configPaths: append([]string(nil), deps.ConfigPaths...),
 		setupOnly:   deps.SetupOnly,
 		setupArgs:   setupArgs,
@@ -127,6 +128,8 @@ func newDevServer(deps DevDeps) *DevServer {
 		inspectBacktest: deps.InspectBacktest,
 		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
 		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
+	s.packages.Deps = s.packageDeps()
+	return s
 }
 
 func (s *DevServer) PubDBPath() string {

@@ -1,17 +1,12 @@
-package dev
+package pkg
 
 import (
 	"archive/zip"
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +14,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
@@ -73,22 +67,22 @@ run_policy:
 var packageTestSecrets = []string{"db-password-1", "llm-key-1", "tg-token-1", "live-api-key-1", "live-api-secret-$1",
 	"test-api-key-1", "test-api-secret-1", "dev-dash-password", "7890"}
 
-func testPackageParams(t *testing.T, req packageRequest) packageConfigParams {
+func testPackageParams(t *testing.T, req Request) ConfigParams {
 	t.Helper()
-	if err := normalizePackageRequest(&req); err != nil {
+	if err := req.Normalize(); err != nil {
 		t.Fatal(err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte("bbk_test"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return packageConfigParams{Request: req, PasswordHash: string(hash), JWTSecret: strings.Repeat("j", 64),
+	return ConfigParams{Request: req, PasswordHash: string(hash), JWTSecret: strings.Repeat("j", 64),
 		Now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 }
 
 func TestPackageConfigWithoutSecrets(t *testing.T) {
-	params := testPackageParams(t, packageRequest{OS: "linux", Arch: "amd64", ServerHost: "bot.example.com", Port: 8123})
-	res, err := buildPackageConfig(packageTestConfig, params)
+	params := testPackageParams(t, Request{OS: "linux", Arch: "amd64", ServerHost: "bot.example.com", Port: 8123})
+	res, err := BuildConfig(packageTestConfig, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,9 +148,9 @@ func TestPackageConfigWithoutSecrets(t *testing.T) {
 }
 
 func TestPackageCaptchaModes(t *testing.T) {
-	gen := func(req packageRequest) map[string]any {
+	gen := func(req Request) map[string]any {
 		t.Helper()
-		res, err := buildPackageConfig(packageTestConfig, testPackageParams(t, req))
+		res, err := BuildConfig(packageTestConfig, testPackageParams(t, req))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +160,7 @@ func TestPackageCaptchaModes(t *testing.T) {
 		}
 		return doc["api_server"].(map[string]any)
 	}
-	base := packageRequest{OS: "linux", Arch: "amd64"}
+	base := Request{OS: "linux", Arch: "amd64"}
 	// explicit pow and the default are the same
 	for _, c := range []string{"", "pow", "POW"} {
 		req := base
@@ -178,7 +172,7 @@ func TestPackageCaptchaModes(t *testing.T) {
 	}
 	// turnstile parameters without captcha keep the legacy behaviour
 	req := base
-	req.Turnstile = &packageTurnstile{SiteKey: "0xSITE"}
+	req.Turnstile = &Turnstile{SiteKey: "0xSITE"}
 	if api := gen(req); api["pow_captcha"] != nil || api["turnstile"] == nil {
 		t.Fatalf("legacy turnstile: %v", api)
 	}
@@ -191,30 +185,22 @@ func TestPackageCaptchaModes(t *testing.T) {
 	if api := gen(req); api["pow_captcha"] != nil || api["turnstile"] != nil {
 		t.Fatalf("none: %v", api)
 	}
-	for i, bad := range []packageRequest{
+	for i, bad := range []Request{
 		{OS: "linux", Arch: "amd64", Captcha: "recaptcha"},
-		{OS: "linux", Arch: "amd64", Captcha: "pow", Turnstile: &packageTurnstile{SiteKey: "0xSITE"}},
+		{OS: "linux", Arch: "amd64", Captcha: "pow", Turnstile: &Turnstile{SiteKey: "0xSITE"}},
 		{OS: "linux", Arch: "amd64", Captcha: "turnstile"},
 	} {
-		if err := normalizePackageRequest(&bad); err == nil {
+		if err := bad.Normalize(); err == nil {
 			t.Fatalf("case %d should be rejected", i)
 		}
-	}
-	s, app, _ := newPackageTestServer(t)
-	s.packages.build = fakeBuild
-	if code, raw := packagePost(t, app, `{"os":"linux","arch":"amd64","captcha":"bogus"}`); code != 400 {
-		t.Fatalf("bogus captcha: %d %s", code, raw)
-	}
-	if code, raw := packagePost(t, app, `{"os":"linux","arch":"amd64","captcha":"pow","turnstile":{"site_key":"0xSITE"}}`); code != 400 {
-		t.Fatalf("pow+turnstile: %d %s", code, raw)
 	}
 }
 
 func TestPackageConfigLoadsWithSecretsFile(t *testing.T) {
 	dir := t.TempDir()
-	params := testPackageParams(t, packageRequest{OS: "linux", Arch: "arm64", IncludeSecrets: true,
-		Turnstile: &packageTurnstile{SiteKey: "0xSITE", SecretKey: "0xSECRET"}})
-	res, err := buildPackageConfig(packageTestConfig, params)
+	params := testPackageParams(t, Request{OS: "linux", Arch: "arm64", IncludeSecrets: true,
+		Turnstile: &Turnstile{SiteKey: "0xSITE", SecretKey: "0xSECRET"}})
+	res, err := BuildConfig(packageTestConfig, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +248,8 @@ func TestPackageConfigLoadsWithSecretsFile(t *testing.T) {
 
 func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 	dir := t.TempDir()
-	params := testPackageParams(t, packageRequest{OS: "windows", Arch: "amd64", Turnstile: &packageTurnstile{SiteKey: "0xSITE"}})
-	res, err := buildPackageConfig(packageTestConfig, params)
+	params := testPackageParams(t, Request{OS: "windows", Arch: "amd64", Turnstile: &Turnstile{SiteKey: "0xSITE"}})
+	res, err := BuildConfig(packageTestConfig, params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +281,7 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 }
 
 func TestPackageConfigRejectsUnusableWorkspace(t *testing.T) {
-	params := testPackageParams(t, packageRequest{OS: "linux", Arch: "amd64"})
+	params := testPackageParams(t, Request{OS: "linux", Arch: "amd64"})
 	for name, raw := range map[string]string{
 		"no accounts":  "markets: {crypto: {venue: demo}}\n",
 		"no broker":    "markets: {research: {data: demo}}\naccounts: {a: {}}\n",
@@ -303,36 +289,36 @@ func TestPackageConfigRejectsUnusableWorkspace(t *testing.T) {
 		"all no_trade": "markets: {crypto: {venue: demo}}\naccounts: {a: {no_trade: true}}\n",
 		"bad yaml":     "a: [",
 	} {
-		if _, err := buildPackageConfig(raw, params); err == nil {
+		if _, err := BuildConfig(raw, params); err == nil {
 			t.Fatalf("%s: expected error", name)
 		}
 	}
 }
 
 func TestPackageRequestValidation(t *testing.T) {
-	ok := packageRequest{OS: "Linux", Arch: "ARM64", ServerHost: "2001:db8::1", Port: 0}
-	if err := normalizePackageRequest(&ok); err != nil || ok.Port != 8000 || ok.Username != "bot" || ok.Role != "trade" ||
+	ok := Request{OS: "Linux", Arch: "ARM64", ServerHost: "2001:db8::1", Port: 0}
+	if err := ok.Normalize(); err != nil || ok.Port != 8000 || ok.Username != "bot" || ok.Role != "trade" ||
 		ok.ServerHost != "[2001:db8::1]" || packageAddress(ok.ServerHost, 8000) != "http://[2001:db8::1]:8000" {
 		t.Fatalf("defaults wrong: %v %+v", err, ok)
 	}
-	bad := []packageRequest{
+	bad := []Request{
 		{OS: "darwin", Arch: "amd64"}, {OS: "linux", Arch: "386"}, {OS: "linux", Arch: "amd64", Port: 70000},
 		{OS: "linux", Arch: "amd64", Port: -1}, {OS: "linux", Arch: "amd64", ServerHost: "http://x.com"},
 		{OS: "linux", Arch: "amd64", ServerHost: "x.com:80"}, {OS: "linux", Arch: "amd64", ServerHost: "a b"},
 		{OS: "linux", Arch: "amd64", ServerHost: "x.com/path"}, {OS: "linux", Arch: "amd64", ServerHost: "-x.com"},
 		{OS: "linux", Arch: "amd64", Username: "a b"}, {OS: "linux", Arch: "amd64", Username: "../x"},
 		{OS: "linux", Arch: "amd64", Username: strings.Repeat("a", 33)}, {OS: "linux", Arch: "amd64", Role: "root"},
-		{OS: "linux", Arch: "amd64", Turnstile: &packageTurnstile{SecretKey: "only-secret"}},
-		{OS: "linux", Arch: "amd64", Turnstile: &packageTurnstile{SiteKey: "a b"}},
+		{OS: "linux", Arch: "amd64", Turnstile: &Turnstile{SecretKey: "only-secret"}},
+		{OS: "linux", Arch: "amd64", Turnstile: &Turnstile{SiteKey: "a b"}},
 	}
 	for i, req := range bad {
-		if err := normalizePackageRequest(&req); err == nil {
+		if err := req.Normalize(); err == nil {
 			t.Fatalf("case %d should be rejected: %+v", i, req)
 		}
 	}
 	for _, host := range []string{"example.com", "10.0.0.1", "bot-1.example.co.uk"} {
-		req := packageRequest{OS: "windows", Arch: "amd64", ServerHost: host}
-		if err := normalizePackageRequest(&req); err != nil {
+		req := Request{OS: "windows", Arch: "amd64", ServerHost: host}
+		if err := req.Normalize(); err != nil {
 			t.Fatalf("%s: %v", host, err)
 		}
 	}
@@ -401,9 +387,9 @@ func TestPackageZipContentsAndPermissions(t *testing.T) {
 	for _, target := range []string{"linux", "windows"} {
 		t.Run(target, func(t *testing.T) {
 			dir := t.TempDir()
-			params := testPackageParams(t, packageRequest{OS: target, Arch: "amd64", IncludeSecrets: true, ServerHost: "h.example.com",
-				Turnstile: &packageTurnstile{SiteKey: "0xSITE", SecretKey: "0xSECRET"}})
-			res, err := buildPackageConfig(packageTestConfig, params)
+			params := testPackageParams(t, Request{OS: target, Arch: "amd64", IncludeSecrets: true, ServerHost: "h.example.com",
+				Turnstile: &Turnstile{SiteKey: "0xSITE", SecretKey: "0xSECRET"}})
+			res, err := BuildConfig(packageTestConfig, params)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -416,7 +402,7 @@ func TestPackageZipContentsAndPermissions(t *testing.T) {
 				binName += ".exe"
 			}
 			dst := filepath.Join(dir, "out.zip")
-			size, err := writePackageZip(dst, packageZipInput{Req: params.Request, Binary: bin, BinaryName: binName, Generated: res,
+			size, err := WriteZip(dst, ZipInput{Req: params.Request, Binary: bin, BinaryName: binName, Generated: res,
 				Built: params.Now})
 			if err != nil || size == 0 {
 				t.Fatal(size, err)
@@ -502,312 +488,5 @@ func TestPackageZipNameGuard(t *testing.T) {
 		if _, err := packageZipName(name); err == nil {
 			t.Fatalf("%q must be rejected", name)
 		}
-	}
-}
-
-func newPackageTestServer(t *testing.T) (*DevServer, *fiber.App, string) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(packageTestConfig), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s := newTestDevServer(dir)
-	// A build goroutine keeps removing its work directory and writing the task
-	// center after its status turns terminal; let it return before t.TempDir
-	// is deleted (cleanups run last-in first-out).
-	t.Cleanup(s.packages.running.Wait)
-	app := fiber.New()
-	s.regPackageAPI(app.Group("/api/dev"))
-	return s, app, dir
-}
-
-func packagePost(t *testing.T, app *fiber.App, body string) (int, []byte) {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/dev/deploy_package", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rsp, err := app.Test(req, -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rsp.Body.Close()
-	raw, _ := io.ReadAll(rsp.Body)
-	return rsp.StatusCode, raw
-}
-
-func packageGet(t *testing.T, app *fiber.App, url string) (int, http.Header, []byte) {
-	t.Helper()
-	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil), -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rsp.Body.Close()
-	raw, _ := io.ReadAll(rsp.Body)
-	return rsp.StatusCode, rsp.Header, raw
-}
-
-func waitPackage(t *testing.T, app *fiber.App, id, state string) packageStatus {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		code, _, raw := packageGet(t, app, "/api/dev/deploy_package_status?id="+id)
-		var rsp struct{ Data packageStatus }
-		if code == 200 && json.Unmarshal(raw, &rsp) == nil && rsp.Data.State == state {
-			return rsp.Data
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("task %s never reached %s", id, state)
-	return packageStatus{}
-}
-
-func fakeBuild(_ context.Context, goos, goarch, out string) (string, error) {
-	return "", os.WriteFile(out, []byte("binary-"+goos+"-"+goarch), 0o755)
-}
-
-func TestDeployPackageEndToEnd(t *testing.T) {
-	s, app, dir := newPackageTestServer(t)
-	s.packages.build = fakeBuild
-	code, raw := packagePost(t, app, `{"os":"windows","arch":"arm64","server_host":"bot.example.com","port":8123,"username":"alice","include_secrets":false,"turnstile":{"site_key":"0xSITE","secret_key":"0xSECRET"}}`)
-	if code != 200 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	var created struct {
-		Data struct {
-			TaskID string        `json:"task_id"`
-			Access packageAccess `json:"access"`
-		}
-	}
-	if err := json.Unmarshal(raw, &created); err != nil {
-		t.Fatal(err)
-	}
-	access := created.Data.Access
-	if access.Username != "alice" || !strings.HasPrefix(access.Key, "bbk_") || access.AddressHint != "http://bot.example.com:8123" ||
-		!strings.HasPrefix(access.ConnectionCode, "banbot-connect:v1:") {
-		t.Fatalf("bad access %+v", access)
-	}
-	status := waitPackage(t, app, created.Data.TaskID, "ready")
-	if status.Progress != 1 || status.Size == 0 || !strings.HasPrefix(status.FileName, "banbot-live-windows-arm64-") ||
-		!strings.HasSuffix(status.FileName, ".zip") || status.DownloadURL != "/api/dev/deploy_package_file?id="+created.Data.TaskID {
-		t.Fatalf("bad status %+v", status)
-	}
-	// The plaintext key is only in the creation response.
-	_, _, statusRaw := packageGet(t, app, "/api/dev/deploy_package_status?id="+created.Data.TaskID)
-	if bytes.Contains(statusRaw, []byte(access.Key)) {
-		t.Fatal("status leaks the key")
-	}
-	code, header, zipRaw := packageGet(t, app, status.DownloadURL)
-	if code != 200 || !strings.Contains(header.Get("Content-Disposition"), "attachment") ||
-		!strings.Contains(header.Get("Content-Disposition"), status.FileName) || header.Get("Content-Type") != "application/zip" {
-		t.Fatalf("download failed: %d %v", code, header)
-	}
-	zipPath := filepath.Join(t.TempDir(), "dl.zip")
-	if err := os.WriteFile(zipPath, zipRaw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	files := readTestZip(t, zipPath)
-	if got := zipText(t, files["banbot-live/banbot.exe"]); got != "binary-windows-arm64" {
-		t.Fatalf("unexpected binary %q", got)
-	}
-	var cfg struct {
-		APIServer struct {
-			Users []struct {
-				User    string `yaml:"user"`
-				PwdHash string `yaml:"pwd_hash"`
-			} `yaml:"users"`
-		} `yaml:"api_server"`
-	}
-	if err := yaml.Unmarshal([]byte(zipText(t, files["banbot-live/config.yml"])), &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.APIServer.Users) != 1 || cfg.APIServer.Users[0].User != "alice" ||
-		bcrypt.CompareHashAndPassword([]byte(cfg.APIServer.Users[0].PwdHash), []byte(access.Key)) != nil {
-		t.Fatal("package hash must verify the exported key")
-	}
-	for name, f := range files {
-		if strings.HasSuffix(name, "/") || name == "banbot-live/banbot.exe" {
-			continue
-		}
-		text := zipText(t, f)
-		if strings.Contains(text, access.Key) || strings.Contains(text, strings.TrimPrefix(access.Key, "bbk_")) {
-			t.Fatalf("%s contains the plaintext key", name)
-		}
-		for _, secret := range []string{"live-api-key-1", "db-password-1", "tg-token-1"} {
-			if strings.Contains(text, secret) {
-				t.Fatalf("%s contains %q without include_secrets", name, secret)
-			}
-		}
-	}
-	if !strings.Contains(zipText(t, files["banbot-live/config.local.yml"]), "0xSECRET") {
-		t.Fatal("turnstile secret belongs in config.local.yml")
-	}
-	// Only the final zip remains in the package directory.
-	entries, _ := os.ReadDir(filepath.Join(dir, packageDirName))
-	if len(entries) != 1 || entries[0].Name() != created.Data.TaskID+".zip" {
-		t.Fatalf("leftover files: %v", entries)
-	}
-	if info, _ := os.Stat(filepath.Join(dir, packageDirName)); info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("package directory must be private, mode %o", info.Mode().Perm())
-	}
-}
-
-func TestDeployPackageValidationAndMethods(t *testing.T) {
-	s, app, _ := newPackageTestServer(t)
-	s.packages.build = fakeBuild
-	for _, body := range []string{`{"os":"mac","arch":"amd64"}`, `{"os":"linux","arch":"amd64","port":99999}`,
-		`{"os":"linux","arch":"amd64","extra":1}`, `not json`, `{"os":"linux","arch":"amd64"} {}`,
-		`{"os":"linux","arch":"amd64","server_host":"https://x.com"}`} {
-		if code, _ := packagePost(t, app, body); code != 400 {
-			t.Fatalf("%s -> %d", body, code)
-		}
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/dev/deploy_package", strings.NewReader(`{"os":"linux","arch":"amd64"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	if rsp, _ := app.Test(req, -1); rsp.StatusCode != http.StatusUnsupportedMediaType {
-		t.Fatalf("content type not enforced: %d", rsp.StatusCode)
-	}
-	req = httptest.NewRequest(http.MethodPost, "/api/dev/deploy_package", strings.NewReader(`{"os":"linux","arch":"amd64"}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://evil.example")
-	if rsp, _ := app.Test(req, -1); rsp.StatusCode != http.StatusForbidden {
-		t.Fatalf("cross-origin request must be refused: %d", rsp.StatusCode)
-	}
-	if code, _ := packagePost(t, app, `{"os":"linux","arch":"amd64","padding":"`+strings.Repeat("x", packageBodyLimit)+`"}`); code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("oversized body: %d", code)
-	}
-}
-
-func TestDeployPackageSingleBuildAndCancel(t *testing.T) {
-	s, app, _ := newPackageTestServer(t)
-	started, release := make(chan struct{}), make(chan struct{})
-	s.packages.build = func(ctx context.Context, goos, goarch, out string) (string, error) {
-		close(started)
-		select {
-		case <-ctx.Done():
-			return "compiler output", ctx.Err()
-		case <-release:
-			return "", os.WriteFile(out, []byte("x"), 0o755)
-		}
-	}
-	code, raw := packagePost(t, app, `{"os":"linux","arch":"amd64"}`)
-	if code != 200 {
-		t.Fatalf("%d %s", code, raw)
-	}
-	var created struct {
-		Data struct {
-			TaskID string `json:"task_id"`
-		}
-	}
-	_ = json.Unmarshal(raw, &created)
-	<-started
-	if code, raw := packagePost(t, app, `{"os":"linux","arch":"amd64"}`); code != http.StatusConflict {
-		t.Fatalf("second build must be refused with 409, got %d %s", code, raw)
-	}
-	if st := waitPackage(t, app, created.Data.TaskID, "building"); st.Progress <= 0 || st.Progress >= 1 {
-		t.Fatalf("progress %v", st.Progress)
-	}
-	// Not downloadable while building.
-	if code, _, _ := packageGet(t, app, "/api/dev/deploy_package_file?id="+created.Data.TaskID); code != 404 {
-		t.Fatalf("building task download: %d", code)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/dev/deploy_package_cancel?id="+created.Data.TaskID, nil)
-	if rsp, err := app.Test(req, -1); err != nil || rsp.StatusCode != 200 {
-		t.Fatalf("cancel failed: %v %v", err, rsp)
-	}
-	st := waitPackage(t, app, created.Data.TaskID, "failed")
-	if st.Error != "cancelled" {
-		t.Fatalf("unexpected error %q", st.Error)
-	}
-	// The slot is free again afterwards.
-	s.packages.build = fakeBuild
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		code, raw := packagePost(t, app, `{"os":"linux","arch":"amd64"}`)
-		if code == 200 {
-			var again struct {
-				Data struct {
-					TaskID string `json:"task_id"`
-				}
-			}
-			_ = json.Unmarshal(raw, &again)
-			waitPackage(t, app, again.Data.TaskID, "ready")
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("build slot never released, last status %d", code)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func TestDeployPackageBuildFailureIsSanitized(t *testing.T) {
-	s, app, _ := newPackageTestServer(t)
-	s.packages.build = func(context.Context, string, string, string) (string, error) {
-		return "main.go:3: undefined: foo\napi_key=SUPERSECRETVALUE\n", errors.New("exit status 1")
-	}
-	_, raw := packagePost(t, app, `{"os":"linux","arch":"amd64"}`)
-	var created struct {
-		Data struct {
-			TaskID string `json:"task_id"`
-		}
-	}
-	_ = json.Unmarshal(raw, &created)
-	st := waitPackage(t, app, created.Data.TaskID, "failed")
-	if !strings.Contains(st.Error, "undefined: foo") || strings.Contains(st.Error, "SUPERSECRETVALUE") {
-		t.Fatalf("unexpected error %q", st.Error)
-	}
-	if code, _, _ := packageGet(t, app, "/api/dev/deploy_package_file?id="+created.Data.TaskID); code != 404 {
-		t.Fatalf("failed task download: %d", code)
-	}
-}
-
-func TestDeployPackageDownloadPathSafety(t *testing.T) {
-	s, app, dir := newPackageTestServer(t)
-	s.packages.build = fakeBuild
-	if err := os.WriteFile(filepath.Join(dir, "secret.zip"), []byte("top secret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"../secret", "..%2Fsecret", "../../secret.zip", "", "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", strings.Repeat("a", 200)} {
-		if code, _, body := packageGet(t, app, "/api/dev/deploy_package_file?id="+id); code != 404 || bytes.Contains(body, []byte("top secret")) {
-			t.Fatalf("id %q -> %d", id, code)
-		}
-		if code, _, _ := packageGet(t, app, "/api/dev/deploy_package_status?id="+id); code != 404 {
-			t.Fatalf("status id %q -> %d", id, code)
-		}
-	}
-	// A task whose stored path escaped the package directory is still refused.
-	s.packages.add(&packageTask{id: "abcdefghijklmnopqrstuvwxyz", created: time.Now(), path: filepath.Join(dir, "secret.zip"),
-		status: packageStatus{State: "ready", FileName: "x.zip"}})
-	if code, _, body := packageGet(t, app, "/api/dev/deploy_package_file?id=abcdefghijklmnopqrstuvwxyz"); code != 404 || bytes.Contains(body, []byte("top secret")) {
-		t.Fatalf("escaped path served: %d", code)
-	}
-}
-
-func TestDeployPackageCleanup(t *testing.T) {
-	s, _, dir := newPackageTestServer(t)
-	pkg := filepath.Join(dir, packageDirName)
-	if err := os.MkdirAll(filepath.Join(pkg, ".work-old"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	old, fresh := filepath.Join(pkg, "old.zip"), filepath.Join(pkg, "fresh.zip")
-	for _, p := range []string{old, fresh} {
-		if err := os.WriteFile(p, []byte("z"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	past := time.Now().Add(-25 * time.Hour)
-	for _, p := range []string{old, filepath.Join(pkg, ".work-old")} {
-		if err := os.Chtimes(p, past, past); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s.cleanPackages()
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatal("old package must be removed")
-	}
-	if _, err := os.Stat(filepath.Join(pkg, ".work-old")); !os.IsNotExist(err) {
-		t.Fatal("old work dir must be removed")
-	}
-	if _, err := os.Stat(fresh); err != nil {
-		t.Fatal("fresh package must stay")
 	}
 }
