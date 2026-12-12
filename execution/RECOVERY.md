@@ -8,11 +8,23 @@ fills for `Prepared` or `Rejected` orders; the failed transaction must not
 consume the event ID, change balances, create lots, or advance the checkpoint.
 This is intentional fail-closed behavior, not permission to discard the fill.
 
-There is currently no supported operator command to reopen a rejected order.
-`OwnerExecutor.Recover` also skips zero-fill rejected orders with no exchange
-identity. Restarting or repeatedly calling recovery cannot repair this case.
-Do not edit the SQLite order state, delete dedup rows, resubmit the intent, or
-book the same fill as both an external position and a strategy fill.
+`OwnerExecutor.Recover` skips zero-fill rejected orders with no exchange
+identity, so restarting or repeatedly calling recovery does not repair this case.
+The supported way out is the audited reopen command below. Do not edit the SQLite
+order state, delete dedup rows, resubmit the intent, or book the same fill as both
+an external position and a strategy fill.
+
+## Reopening a rejected order
+
+`OrderReopen` (`order_reopen.go`; `OwnerExecutor.ReopenRejectedOrder`, `Hub.ReopenRejectedOrder`,
+Hub route `order-reopen`) moves a `Rejected`, unfilled order to `Unknown` through `orderStep`
+(`EventReopen`) and appends an `OrderReopen` event (the command with operator, reason and venue evidence,
+plus the state and attempt it overrode) and a recovery attempt result, in one transaction. It requires the
+operator, the reason, the venue evidence and the exact stored client identity; replaying the same command is
+a no-op and reusing its ID with other content fails. It books nothing and sends nothing: after it, normal
+recovery (`OwnerExecutor.Recover`: client-ID query, authoritative fill history) or the late fill itself
+(`ApplyFill`, legal from `Unknown`) settles the order. Follow the incident procedure below first. A web
+operator endpoint is not wired yet; use the Hub client.
 
 ## Entries excluded by the owner are not rejected orders
 
@@ -79,7 +91,7 @@ does not accept in the order's state (for example a fill for a `Prepared` or `Re
 
 ## Repair acceptance criteria
 
-A future controlled reopen operation must validate the account owner, original
+The reopen operation validates (the order identity, the exact client ID and the event-log record are implemented; the history completeness, cash and position reconciliation remain operator steps). It must validate the account owner, original
 submission attempt, immutable allocations and exact client/exchange identity;
 retain the original rejection evidence; append a separately authorized repair
 event; and replay complete cumulative quantity/cost/fee highwaters atomically
