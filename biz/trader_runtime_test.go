@@ -77,7 +77,7 @@ func completeTraderDepsForTest(overrides RuntimeDeps) RuntimeDeps {
 	return overrides
 }
 
-func newCompleteTraderForTest(t *testing.T, overrides RuntimeDeps) Trader {
+func newCompleteTraderForTest(t testing.TB, overrides RuntimeDeps) Trader {
 	t.Helper()
 	trader, err := NewTraderWithRuntimeDeps(completeTraderDepsForTest(overrides))
 	if err != nil {
