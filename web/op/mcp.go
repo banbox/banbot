@@ -22,7 +22,7 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 		reg.RegisterTool(mcp.Tool{
 			Name: meta.Name, Description: meta.Summary, InputSchema: o.InSchema(),
 			Level: meta.Level, Exposure: meta.Exposure, Idempotent: meta.Idempotent,
-		}, func(ctx context.Context, raw json.RawMessage, _ *mcp.Source) (any, error) {
+		}, func(ctx context.Context, raw json.RawMessage, source *mcp.Source) (any, error) {
 			out, err := o.Call(ctx, func(dst any) error {
 				if len(raw) == 0 {
 					return nil
@@ -34,6 +34,9 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			})
 			if err != nil {
 				return nil, err
+			}
+			if c, ok := out.(Cursorer); ok && c.Next() != "" && source != nil {
+				source.NextCursor = c.Next()
 			}
 			body, err := utils2.Marshal(out)
 			if err != nil {

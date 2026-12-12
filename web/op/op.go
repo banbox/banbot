@@ -36,6 +36,8 @@ const (
 	ExposeLocal   = mcp.ExposeLocal
 	ExposeRemote  = mcp.ExposeRemote
 	ExposeGateway = mcp.ExposeGateway
+	// ExposeGatewayWrite lets the fleet gateway forward the operation as an approval request.
+	ExposeGatewayWrite = mcp.ExposeGatewayWrite
 )
 
 // Paging bounds the limit field of a list operation. The input needs a
