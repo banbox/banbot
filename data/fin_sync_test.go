@@ -596,6 +596,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 
 		// switched off: nothing is requested
 		off := *deps
+		off.Env = deps.Env.With(nil) // a copy shares the Env pointer: derive its own before overriding
 		off.Core = core.NewStateWith(core.WithNetDisable(true))
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("NetDisable: extended=%d calls=%d", n, fake.callCount())

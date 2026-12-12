@@ -333,6 +333,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 
 	// A reference instrument is only a back-test kline reference: a live runtime rejects it.
 	liveDeps := *trader.runtime
+	liveDeps.Env = trader.runtime.Env.With(nil) // derive: the copy must not mutate the shared Env
 	liveDeps.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 	liveTrader := Trader{runtime: &liveDeps}
 	if _, err := liveTrader.ResolveDataSeriesSymbol(bar(true)); err == nil || err.Code != core.ErrInvalidSymbol {
