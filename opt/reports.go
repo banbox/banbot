@@ -145,8 +145,7 @@ type ReportDeps struct {
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
 	Markets        *exg.Markets // an instrument is read through the data venue of its market
-	Accounts       map[string]*config.AccountConfig
-	AccountsMu     *sync.RWMutex
+	Accounts       *rtenv.AccountBook
 	DefaultAccount string
 }
 
@@ -163,7 +162,6 @@ func NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps {
 		Trading:        deps.Trading,
 		Markets:        deps.Markets,
 		Accounts:       deps.Accounts,
-		AccountsMu:     deps.AccountsMu,
 		DefaultAccount: deps.DefaultAccount,
 	}
 }
@@ -241,16 +239,13 @@ func (d *ReportDeps) validateResult() *errs.Error {
 	if d.Accounts == nil {
 		missing = append(missing, "accounts")
 	}
-	if d.AccountsMu == nil {
-		missing = append(missing, "accounts lock")
-	}
 	if d.DefaultAccount == "" {
 		missing = append(missing, "default account")
 	}
 	if len(missing) > 0 {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report requires %s state", strings.Join(missing, ", "))
 	}
-	if d.Accounts[d.DefaultAccount] == nil {
+	if d.Accounts.Get(d.DefaultAccount) == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime report default account %q is not configured", d.DefaultAccount)
 	}
 	if d.Symbols.Storage() != d.Storage {
@@ -304,7 +299,7 @@ func (d *ReportDeps) orderedBacktest() bool {
 	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
-func (d *ReportDeps) wallet() *biz.BanWallets {
+func (d *ReportDeps) wallet() *biz.VenueBalances {
 	if d.Trading != nil {
 		return d.Trading.Wallet(d.account())
 	}
@@ -492,7 +487,6 @@ func (d *ReportDeps) bizRuntimeDeps() *biz.RuntimeDeps {
 		Trading:    d.Trading,
 
 		Accounts:       d.Accounts,
-		AccountsMu:     d.AccountsMu,
 		DefaultAccount: d.DefaultAccount,
 	}
 }
@@ -645,7 +639,7 @@ func (r *BTResult) reportAccount() string {
 	return r.reportRuntimeDeps().account()
 }
 
-func (r *BTResult) reportWallet() *biz.BanWallets {
+func (r *BTResult) reportWallet() *biz.VenueBalances {
 	return r.reportRuntimeDeps().wallet()
 }
 
@@ -1886,7 +1880,7 @@ func (r *BTResult) dropUlcerTail() {
 // applyLiquidation turns the state after a liquidation into the reported result: equity 0 from the liquidation to the
 // end of the run window (plot samples, daily equity, drawdown, min assets), so the ratios are not computed on a
 // shorter, more flattering window. The caller has already closed the positions.
-func (r *BTResult) applyLiquidation(wallets *biz.BanWallets, atMS int64, symbol, reason, cause string) {
+func (r *BTResult) applyLiquidation(wallets *biz.VenueBalances, atMS int64, symbol, reason, cause string) {
 	r.stateMu.Lock()
 	defer r.stateMu.Unlock()
 	r.Liquidated, r.LiquidatedAtMS, r.LiquidatedSymbol, r.LiquidatedReason = true, atMS, symbol, reason
@@ -1975,9 +1969,9 @@ func (r *BTResult) freshEquity() bool {
 }
 
 // equityNow is the account value for the equity curve: the wallet total with its cached unrealized profit (bt_fresh_equity: false), or
-// by default the balance plus the open orders' profit read now (BanWallets.EquityWithOrders, the same value the
+// by default the balance plus the open orders' profit read now (VenueBalances.EquityWithOrders, the same value the
 // bankruptcy check uses; bt_fresh_equity: false keeps the cache).
-func (r *BTResult) equityNow(wallets *biz.BanWallets) float64 {
+func (r *BTResult) equityNow(wallets *biz.VenueBalances) float64 {
 	if !r.freshEquity() {
 		return wallets.TotalLegal(nil, true)
 	}
@@ -2077,7 +2071,7 @@ func (r *BTResult) logState(startMS, timeMS int64, odNum int) {
 	r.logPlot(wallets, timeMS, odNum, totalLegal)
 }
 
-func (r *BTResult) logPlot(wallets *biz.BanWallets, timeMS int64, odNum int, totalLegal float64) {
+func (r *BTResult) logPlot(wallets *biz.VenueBalances, timeMS int64, odNum int, totalLegal float64) {
 	if wallets == nil {
 		return
 	}

@@ -36,6 +36,9 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
+| `Accounts` | `rtenv.AccountBook`：执行账户配置的克隆与保护其运行期字段（`StakePctAmt`）的锁；Trader、钱包、策略按指针共享同一个 book |
+| `exec`（`Exec`） | 执行组合，三选一：`localExec`（本进程账本：回测、dry_run、围栏 SDK 的生产本地账户）、`sharedExec`（借用进程拥有的 `SharedAccount`）、`hubExec`（经 Hub 端口下单：远端无账户，或内嵌 Hub 持有同一借用）。构造后不变；`BizDeps()` 取其 `binding()`（`biz.ExecBinding`） |
+| `life`（`lifecycle`） | 停止/关闭状态机：关闭相位、停止所有权、`OnCloseWait` 等待者、调度器停止记录、回调租约计数 |
 | `Cron` | 实例 scheduler（`sched.Scheduler`），构造时绑定语言和时区 |
 | `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖；biz 经 `RuntimeDeps.Notifications`（`notify.Notifier`）、`ScriptCommands`、`NotificationTester` 使用，不导入 `rpc` |
 | `FactorState` | 可选因子组件，持有 replay 配置和输出/账户 sink 借用 |

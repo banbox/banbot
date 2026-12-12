@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"math"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -131,8 +130,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 
 		DefaultAccount: "default",
 	}

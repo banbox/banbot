@@ -96,4 +96,9 @@ func (p *Process) CloseError() error {
 
 // SharedExecution returns this runtime's borrowed facade. Service identity is
 // shared by AccountKey; releasing one Runtime does not close that service.
-func (r *Runtime) SharedExecution() *execution.SharedAccountBorrow { return r.sharedExecution }
+func (r *Runtime) SharedExecution() *execution.SharedAccountBorrow {
+	if r == nil || r.exec == nil {
+		return nil
+	}
+	return r.exec.borrow()
+}

@@ -33,7 +33,7 @@ func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
 	deps.Config = config.NewSnapshot(&config.Config{
-		Accounts:  deps.Accounts,
+		Accounts:  deps.AccountConfigs(),
 		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	})
 	source := &dashboardPairSource{}
@@ -150,7 +150,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = key.Account
 	deps.Config = config.NewSnapshot(&config.Config{
-		Accounts:  deps.Accounts,
+		Accounts:  deps.AccountConfigs(),
 		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	})
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: client}

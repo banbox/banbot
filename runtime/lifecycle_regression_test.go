@@ -44,9 +44,9 @@ func waitForRuntimePhase(t *testing.T, rt *Runtime, want closePhase) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		rt.closeMu.Lock()
-		got := rt.closePhase
-		rt.closeMu.Unlock()
+		rt.life.mu.Lock()
+		got := rt.life.phase
+		rt.life.mu.Unlock()
 		if got == want {
 			return
 		}

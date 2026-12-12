@@ -65,7 +65,7 @@ func bindHubAccountReader(deps *RuntimeDeps, client execution.HubPort, account e
 	if err := account.Validate(); err != nil {
 		return nil, nil, err
 	}
-	if deps.SharedExecution != nil || deps.HubOrderBridge != nil {
+	if deps.ExecKind() != ExecLocal {
 		return nil, nil, errors.New("biz: runtime already has an execution account binding")
 	}
 	reader := &HubAccountReader{client: client, account: account, bridge: &SharedOrderBridgeConfig{Risk: risk}, nowFunc: time.Now}
@@ -201,16 +201,25 @@ func hubTSAccountReader(deps *RuntimeDeps) *HubAccountReader {
 // manager is busy with a command it reports ok=false.
 func hubOrderStamp(state *TradingState) (v [2]int64, ok bool) {
 	for _, mgr := range GetAllOdMgr(state) {
-		m, isHub := mgr.(*HubOrderMgr)
+		m, isHub := mgr.(orderStamper)
 		if !isHub {
 			continue
 		}
-		if !m.mu.TryLock() {
+		stamp, idle := m.orderStamp()
+		if !idle {
 			return v, false
 		}
-		v[0] += m.journal.Serial
-		v[1] += m.journal.Cursor
-		m.mu.Unlock()
+		v[0] += stamp[0]
+		v[1] += stamp[1]
 	}
 	return v, true
+}
+
+// orderStamp is the manager's command serial and ledger cursor; ok=false while a command is in flight.
+func (m *HubOrderMgr) orderStamp() (v [2]int64, ok bool) {
+	if !m.mu.TryLock() {
+		return v, false
+	}
+	defer m.mu.Unlock()
+	return [2]int64{m.journal.Serial, m.journal.Cursor}, true
 }

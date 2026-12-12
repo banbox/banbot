@@ -83,7 +83,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regKillSwitchAPI(api)
 }
 
-func (h *apiHandlers) wallet(account string) *biz.BanWallets {
+func (h *apiHandlers) wallet(account string) *biz.VenueBalances {
 	if h.deps.Trading == nil {
 		return nil
 	}
@@ -337,7 +337,7 @@ func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 
 // syncWallet fetches the latest exchange balances into wallet. Unless force is set,
 // it only fetches when the last fetch is older than biz.WalletStaleMS.
-func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
+func (h *apiHandlers) syncWallet(wallet *biz.VenueBalances, force bool) error {
 	if h.deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
@@ -365,7 +365,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.BanWallets, force bool) error {
 
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
-func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface{} {
+func (h *apiHandlers) walletItems(wallet *biz.VenueBalances) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
@@ -516,7 +516,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		return nil, err
 	}
 	_, _, backed, _ := h.executionAccount(acc)
-	var wallets *biz.BanWallets
+	var wallets *biz.VenueBalances
 	if !backed {
 		if h.unboundAccount(acc) {
 			return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)

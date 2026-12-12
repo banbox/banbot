@@ -79,7 +79,7 @@ type scnEnv struct {
 	feedErrs func(error)
 	setup    scnSetup
 	deps     *RuntimeDeps
-	wallets  *BanWallets
+	wallets  *VenueBalances
 	mgr      *SimBroker
 	trader   Trader
 	loc      *time.Location
@@ -271,8 +271,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": account},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": account}),
 
 		DefaultAccount: "default",
 	}

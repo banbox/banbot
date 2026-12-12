@@ -88,7 +88,7 @@ func TestRemoteCommandServiceRateLimit(t *testing.T) {
 	svc := NewRemoteCommandService(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
 
-		Accounts: map[string]*config.AccountConfig{"acc": {}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}),
 	})
 	svc.now = func() time.Time { return now }
 
@@ -126,7 +126,7 @@ func TestRemoteCommandServiceTradingSwitch(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
 
-		Accounts: map[string]*config.AccountConfig{"acc": {}},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}),
 	}
 
 	res, err := NewRemoteCommandService(deps).Run(RemoteCommand{
@@ -216,6 +216,6 @@ func remoteServiceForTest(t testing.TB, accounts map[string]*config.AccountConfi
 	return NewRemoteCommandService(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
 
-		Accounts: accounts,
+		Accounts: rtenv.NewAccountBook(accounts),
 	})
 }

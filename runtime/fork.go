@@ -43,8 +43,11 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	if opts.Config == nil {
 		return nil, fmt.Errorf("runtime: fork requires a configuration")
 	}
-	if r.accountOwner != nil || r.sharedExecution != nil || r.sharedOrderBridge != nil || r.hubOrderBridge != nil ||
-		r.hubMarketData || r.built.LegacyExecution != nil || r.built.AccountOwnerKey != nil {
+	// only a plain local composition can be forked: the fork composes its own localExec and AccountBook from the
+	// options, it never shares the account owner, borrowed account, Hub port or fenced senders of the base
+	if r.exec != nil && (r.exec.owner() != nil || r.exec.borrow() != nil || r.exec.bridge() != nil || r.exec.liveData() ||
+		r.exec.holdsAccounts()) || r.built.LegacyExecution != nil || r.built.HubOrderBridge != nil ||
+		r.built.HubMarketData || r.built.AccountOwnerKey != nil || r.built.SharedExecution != nil {
 		return nil, fmt.Errorf("runtime: a runtime with an account owner, Hub bridge or legacy sender cannot be forked")
 	}
 	if r.Markets.Len() > 0 && !r.symbolsSynced {

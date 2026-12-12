@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -56,13 +55,10 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 		overrides.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if overrides.Accounts == nil {
-		overrides.Accounts = config.CloneAccountConfigsForRuntime(overrides.Config.View().Accounts)
+		overrides.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(overrides.Config.View().Accounts))
 	}
-	if len(overrides.Accounts) == 0 {
-		overrides.Accounts = map[string]*config.AccountConfig{"default": {}}
-	}
-	if overrides.AccountsMu == nil {
-		overrides.AccountsMu = &sync.RWMutex{}
+	if overrides.Accounts.Len() == 0 {
+		overrides.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if overrides.Symbols == nil {
 		overrides.Symbols = orm.NewCatalog()
@@ -100,9 +96,9 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	wantRuntimeFields := []string{
 		// Shared execution/legacy bridge are account services. Data providers
 		// receive market/clock/callback dependencies, never trading authority.
-		"HubOrderBridge", "SharedExecution", "SharedOrderBridge",
+		"ExecBinding",
 		"Env", "Data", "Market", "Batch", "Strategies", "Orders", "Trading", "Accounts",
-		"AccountsMu", "Catalog", "Callbacks",
+		"Catalog", "Callbacks",
 		// CorpActions feeds the account ledger's ex-date catch-up (corpCatchup): an account-service dependency, not
 		// a data-provider one (providers read corporate actions through Storage).
 		"CorpActions", "Scheduler", "Notifications", "ScriptCommands", "NotificationTester",
@@ -140,9 +136,9 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snapshot, Symbols: symbols, Storage: storage, Markets: marketsTyped(exchange, banexg.MarketSpot)},
 
-		HubOrderBridge: &HubOrderBridgeConfig{},
-		Market:         market,
-		Strategies:     strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
+		ExecBinding: HubExec(&HubOrderBridgeConfig{}, nil),
+		Market:      market,
+		Strategies:  strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
 	}
 	deps.Data = data.NewRuntimeDeps(deps.Env, market, strategies, catalog, dump, callbacks)
 	projected := deps.DataDeps()
@@ -199,7 +195,7 @@ func TestBindRuntimeDepsDoesNotLeaveStrategyHalfBound(t *testing.T) {
 	if err := BindRuntimeDeps(first); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("first bind error = %v, want foreign order state", err)
 	}
-	if !strategies.CanBindRuntime(second.Env, second.AccountsMu, orders) {
+	if !strategies.CanBindRuntime(second.Env, second.Accounts, orders) {
 		t.Fatal("failed bind left the shared strategy state claimed")
 	}
 	if err := BindRuntimeDeps(second); err != nil {
@@ -222,7 +218,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive))},
 
-		Accounts: source,
+		Accounts: rtenv.NewAccountBook(source),
 	})
 	owned := trader.RuntimeDependencies().AccountConfigs()
 	if owned == nil || owned["runtime"] == nil {
@@ -241,11 +237,11 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 }
 
 func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
-	makeTrader := func(account string, balance float64) (Trader, *BanWallets) {
+	makeTrader := func(account string, balance float64) (Trader, *VenueBalances) {
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
 
-			Accounts:       map[string]*config.AccountConfig{account: {}},
+			Accounts:       rtenv.NewAccountBook(map[string]*config.AccountConfig{account: {}}),
 			DefaultAccount: account,
 		})
 		deps := trader.RuntimeDependencies()
@@ -258,24 +254,24 @@ func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 	first, firstWallet := makeTrader("first", 1_000)
 	second, secondWallet := makeTrader("second", 2_000)
 	firstDeps, secondDeps := first.RuntimeDependencies(), second.RuntimeDependencies()
-	if firstDeps.AccountsMu == nil || secondDeps.AccountsMu == nil {
+	if firstDeps.Accounts == nil || secondDeps.Accounts == nil {
 		t.Fatal("explicit runtimes must own an account lock")
 	}
-	if firstWallet.runtimeAccounts["first"] != firstDeps.Accounts["first"] ||
-		secondWallet.runtimeAccounts["second"] != secondDeps.Accounts["second"] {
+	if firstWallet.runtimeAccounts.Get("first") != firstDeps.Accounts.Get("first") ||
+		secondWallet.runtimeAccounts.Get("second") != secondDeps.Accounts.Get("second") {
 		t.Fatal("wallet did not bind the trader-owned account state")
 	}
 
 	firstWallet.TryUpdateStakePctAmt()
 	secondWallet.TryUpdateStakePctAmt()
-	if got := firstDeps.Accounts["first"].StakePctAmt; got != 1_000 {
+	if got := firstDeps.Accounts.Get("first").StakePctAmt; got != 1_000 {
 		t.Fatalf("first runtime stake amount = %v, want 1000", got)
 	}
-	if got := secondDeps.Accounts["second"].StakePctAmt; got != 2_000 {
+	if got := secondDeps.Accounts.Get("second").StakePctAmt; got != 2_000 {
 		t.Fatalf("second runtime stake amount = %v, want 2000", got)
 	}
-	if secondDeps.Accounts["first"] != nil || firstDeps.Accounts["second"] != nil {
-		t.Fatalf("runtime accounts crossed instances: first=%v second=%v", firstDeps.Accounts, secondDeps.Accounts)
+	if secondDeps.Accounts.Get("first") != nil || firstDeps.Accounts.Get("second") != nil {
+		t.Fatalf("runtime accounts crossed instances: first=%v second=%v", firstDeps.Accounts.Map(), secondDeps.Accounts.Map())
 	}
 }
 
@@ -317,8 +313,7 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}}),
 
 		DefaultAccount: "default",
 	}
@@ -345,8 +340,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 			Orders:     orders,
 			Trading:    NewTradingState(),
 
-			Accounts:   map[string]*config.AccountConfig{"default": {}},
-			AccountsMu: &sync.RWMutex{},
+			Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}}),
 
 			DefaultAccount: "default",
 		}

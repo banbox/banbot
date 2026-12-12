@@ -17,13 +17,13 @@ type opsAPITestManager struct{ biz.IOrderMgr }
 
 func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Accounts["blocked"] = &config.AccountConfig{NoTrade: true}
-	deps.Accounts["read-only"] = &config.AccountConfig{}
+	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
+	deps.Accounts.Map()["read-only"] = &config.AccountConfig{}
 	deps.Trading.SetOrderManager("blocked", &opsAPITestManager{})
 	deps.Trading.SetOrderManager("acc", &opsAPITestManager{})
 	const secret = "ops-api-test"
 	deps.Config = config.NewSnapshotWithDirs(&config.Config{
-		Name: "ops-test", Accounts: deps.Accounts,
+		Name: "ops-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "operator", AccRoles: map[string]string{"acc": "admin", "blocked": "admin", "read-only": "admin"}},
 			{Username: "observer", AccRoles: map[string]string{"acc": "guest"}},

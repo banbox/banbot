@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -51,16 +50,6 @@ func defaultSymbolVenue(markets *exg.Markets) string {
 }
 
 const unconfiguredIdentity = "<runtime-unconfigured>"
-
-type closePhase uint8
-
-const (
-	closeOpen closePhase = iota
-	closeStopping
-	closeWaiting
-	closeResetting
-	closeClosed
-)
 
 // Process owns construction state and explicitly borrowed account services.
 // Runtime data remains independent unless a shared service is requested.
@@ -607,11 +596,10 @@ type Runtime struct {
 	Market     *marketstate.MarketState
 	Batch      *strat.BatchState
 	Strategies *strat.State
-	// Accounts is the mutable execution account state shared by Trader, Wallet,
-	// and Strategy for this Runtime. Config remains an immutable snapshot.
-	Accounts          map[string]*config.AccountConfig
+	// Accounts is the mutable execution account state (with its lock) shared by Trader, Wallet, and Strategy
+	// for this Runtime. Config remains an immutable snapshot.
+	Accounts          *rtenv.AccountBook
 	defaultAccount    string
-	accountsMu        sync.RWMutex
 	Orders            *ormo.OrderState
 	Trading           *biz.TradingState
 	Cron              sched.Scheduler
@@ -623,16 +611,12 @@ type Runtime struct {
 	pairsFromConfig bool
 	// initialPairs are the pair names the runtime was constructed with (Options.Pairs, or the configuration's `pairs`);
 	// they are published as instrument ids once the catalog can resolve them (publishInitialPairs).
-	initialPairs       []string
-	Dump               *orm.DumpSink
-	schedulerClaim     *schedulerClaim
-	schedulerBorrowed  bool
-	accountOwner       *execution.AccountHandle
-	sharedExecution    *execution.SharedAccountBorrow
-	sharedMarketData   bool
-	hubMarketData      bool
-	sharedOrderBridge  *biz.SharedOrderBridgeConfig
-	hubOrderBridge     *biz.HubOrderBridgeConfig
+	initialPairs      []string
+	Dump              *orm.DumpSink
+	schedulerClaim    *schedulerClaim
+	schedulerBorrowed bool
+	// exec is the execution composition (local, shared account or Hub); set once at construction.
+	exec               Exec
 	factorLegacyTrader *biz.Trader
 	factorLegacySubs   []*series.DataSub
 	factorDashboard    atomic.Pointer[FactorLiveSubscription]
@@ -643,19 +627,8 @@ type Runtime struct {
 	// built are the options the runtime was constructed with; Fork derives from them.
 	built Options
 
-	closeMu           sync.Mutex
-	closeDone         chan struct{}
-	closeWaiters      []func()
-	closeWaitNotify   chan struct{}
-	schedulerStop     context.Context
-	schedulerStopping bool
-	schedulerStopped  bool
-	stopDone          chan struct{}
-	closePhase        closePhase
-	stopActive        bool
-	closeRequested    bool
-	activeCallbacks   atomic.Int64
-	callbackWait      sync.WaitGroup
+	// life is the stop/close state machine (see lifecycle).
+	life lifecycle
 }
 
 func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
@@ -705,67 +678,8 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 	}
 	hasMarkets := opts.Markets.Len() > 0
-	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
-		// The only SharedExecution + HubOrderBridge composition: an embedded
-		// production robot whose Hub is an in-process port onto the very account
-		// this runtime borrows (biz.HubOrderMgr over execution.EmbeddedHub). Nothing else may differ.
-		bridge := opts.HubOrderBridge
-		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
-			return nil, fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
-		}
-		if err := bridge.Validate(); err != nil {
-			return nil, err
-		}
-	} else if opts.HubOrderBridge != nil {
-		if opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData {
-			return nil, fmt.Errorf("runtime: Hub bridge requires live/dry-run remote execution without local owner")
-		}
-		if err := opts.HubOrderBridge.Validate(); err != nil {
-			return nil, err
-		}
-	}
-	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
-		return nil, fmt.Errorf("runtime: Hub public market data requires remote live/dry-run composition without local execution")
-	}
-	if opts.SharedExecution != nil && opts.AccountOwnerKey == nil {
-		return nil, fmt.Errorf("runtime: shared execution requires AccountOwnerKey")
-	}
-	if opts.LegacyExecution != nil {
-		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
-			return nil, fmt.Errorf("runtime: legacy execution requires one production TS exchange and no shared ledger")
-		}
-		if err := opts.LegacyExecution.Validate(); err != nil {
-			return nil, err
-		}
-	}
-	if opts.SharedExecution != nil {
-		if err := opts.SharedExecution.Validate(); err != nil {
-			return nil, err
-		}
-	}
-	if opts.SharedMarketData && opts.SharedExecution == nil {
-		return nil, fmt.Errorf("runtime: shared market data requires shared execution composition")
-	}
-	if opts.SharedOrderBridge != nil {
-		if opts.SharedExecution == nil {
-			return nil, fmt.Errorf("runtime: shared legacy bridge requires shared execution")
-		}
-		// biz.SharedOrderMgr is the backtest order manager. Live and dry-run
-		// accounts trade through biz.HubOrderMgr (HubOrderBridge).
-		if opts.Mode != core.RunModeBackTest {
-			return nil, fmt.Errorf("runtime: shared legacy bridge (SharedOrderMgr) is backtest-only; live accounts use a Hub order bridge")
-		}
-		if err := opts.SharedOrderBridge.Validate(); err != nil {
-			return nil, err
-		}
-	}
-	if opts.AccountOwnerKey != nil {
-		if err := opts.AccountOwnerKey.Validate(); err != nil {
-			return nil, err
-		}
-		if (hasMarkets && !opts.SharedMarketData && opts.SharedOrderBridge == nil) || (opts.Mode != "" && opts.Mode != core.RunModeOther && !(opts.SharedMarketData && opts.Mode == core.RunModeLive) && opts.SharedOrderBridge == nil) || (opts.Env == core.RunEnvProd && (opts.SharedExecution == nil || !opts.SharedExecution.AuthoritativeSnapshot || (!opts.SharedMarketData && opts.SharedOrderBridge == nil))) {
-			return nil, fmt.Errorf("runtime: account owner foundation supports non-trading composition only; shared trading bridge is not installed")
-		}
+	if err := validateExecOptions(&opts, hasMarkets); err != nil {
+		return nil, err
 	}
 	if err := validateRuntimeMarkets(opts.Markets); err != nil {
 		return nil, err
@@ -942,7 +856,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Market:            market,
 		Batch:             strat.NewBatchState(),
 		Strategies:        strategies,
-		Accounts:          runtimeAccounts,
+		Accounts:          rtenv.NewAccountBook(runtimeAccounts),
 		defaultAccount:    defaultAccount,
 		Orders:            ormo.NewOrderState(),
 		Trading:           biz.NewTradingState(),
@@ -953,7 +867,6 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Dump:              opts.Dump,
 		schedulerClaim:    schedulerClaim,
 		schedulerBorrowed: opts.SchedulerBorrowed,
-		closeDone:         make(chan struct{}),
 		symbolsSynced:     opts.SharedSymbols != nil,
 		built:             opts,
 	}
@@ -980,74 +893,13 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 		defer func() { finishBinding(constructed) }()
 	}
-	if opts.HubOrderBridge != nil {
-		runtime.hubOrderBridge = opts.HubOrderBridge
-		bridge := opts.HubOrderBridge.Bridge
-		runtime.sharedOrderBridge = &bridge
-	}
-	runtime.hubMarketData = opts.HubMarketData
-	if opts.AccountOwnerKey != nil {
-		var acquireErr error
-		runtime.accountOwner, acquireErr = p.accountOwners.Acquire(*opts.AccountOwnerKey)
-		if acquireErr != nil {
-			runtime.Close()
-			runtime.Join()
-			schedulerClaimReleased = true
-			return nil, acquireErr
-		}
-		runtime.OnClose(runtime.accountOwner.Release)
-		if opts.SharedExecution != nil {
-			if opts.SharedExecution.Calendars == nil && symbols != nil {
-				// the account counts the settlement date of a bond trade by the runtime's calendars
-				opts.SharedExecution.Calendars = symbols.Calendars().ByID
-			}
-			runtime.sharedExecution, acquireErr = p.acquireSharedAccount(*opts.AccountOwnerKey, *opts.SharedExecution)
-			if acquireErr != nil {
-				runtime.Close()
-				runtime.Join()
-				schedulerClaimReleased = true
-				return nil, acquireErr
-			}
-			runtime.OnClose(runtime.sharedExecution.Release)
-			runtime.sharedMarketData = opts.SharedMarketData
-			// A local-account Hub bridge keeps the bridge copy installed above (jobs,
-			// risk policy and quotes below use it); no SharedOrderBridge exists then.
-			if opts.HubOrderBridge == nil || !opts.HubOrderBridge.LocalAccount {
-				runtime.sharedOrderBridge = opts.SharedOrderBridge
-			}
-			if bridge := runtime.sharedOrderBridge; bridge != nil {
-				risk := bridge.Risk
-				risk.StrategyGrossLimits = maps.Clone(bridge.Risk.StrategyGrossLimits)
-				known := map[execution.StrategyID]bool{}
-				for _, binding := range bridge.Strategies {
-					known[binding.ID] = true
-				}
-				for id := range risk.StrategyGrossLimits {
-					if !known[id] {
-						delete(risk.StrategyGrossLimits, id)
-					}
-				}
-				acquireErr = runtime.sharedExecution.RegisterRiskPolicy("shared-risk-v1", risk)
-				if acquireErr == nil {
-					instruments := make([]execution.Instrument, 0, len(bridge.Instruments))
-					for _, instrument := range bridge.Instruments {
-						instruments = append(instruments, instrument)
-					}
-					acquireErr = runtime.sharedExecution.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, now int64) (execution.VisibleQuote, error) {
-						if bridge.QuoteContext != nil {
-							return bridge.QuoteContext(ctx, id, now)
-						}
-						return bridge.Quote(id, now)
-					}, runtime.Clock.TimeMS)
-				}
-				if acquireErr != nil {
-					runtime.Close()
-					runtime.Join()
-					schedulerClaimReleased = true
-					return nil, acquireErr
-				}
-			}
-		}
+	var execErr error
+	runtime.exec, execErr = p.composeExec(runtime, &opts)
+	if execErr != nil {
+		runtime.Close()
+		runtime.Join()
+		schedulerClaimReleased = true
+		return nil, execErr
 	}
 	if bindErr := biz.BindRuntimeDeps(runtime.BizDeps()); bindErr != nil {
 		runtime.Close()
@@ -1075,7 +927,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		registerActiveProcess(p)
 	}
 	p.runtimes = append(p.runtimes, runtime)
-	p.hasAccountOwners = p.hasAccountOwners || runtime.accountOwner != nil || opts.LegacyExecution != nil
+	p.hasAccountOwners = p.hasAccountOwners || runtime.exec.holdsAccounts()
 	p.runtimeMu.Unlock()
 	constructed = true
 	return runtime, nil
@@ -1166,29 +1018,22 @@ func (r *Runtime) BizDeps() *biz.RuntimeDeps {
 	if r == nil {
 		return &biz.RuntimeDeps{Env: &rtenv.Env{}}
 	}
-	bridge := r.sharedOrderBridge
-	if r.hubOrderBridge != nil {
-		bridge = nil
-	}
 	deps := &biz.RuntimeDeps{
-		Env:               r.Env,
-		Data:              r.DataDeps(),
-		HubOrderBridge:    r.hubOrderBridge,
-		SharedExecution:   r.sharedExecution,
-		SharedOrderBridge: bridge,
-		Market:            r.Market,
-		Batch:             r.Batch,
-		Strategies:        r.Strategies,
-		Orders:            r.Orders,
-		Trading:           r.Trading,
-		Accounts:          r.Accounts,
-		AccountsMu:        &r.accountsMu,
-		Dump:              r.Dump,
-		Scheduler:         r.Scheduler(),
-		DefaultAccount:    r.defaultAccount,
-		Catalog:           r.Catalog,
-		Callbacks:         r,
-		Forker:            r,
+		ExecBinding:    r.execBinding(),
+		Env:            r.Env,
+		Data:           r.DataDeps(),
+		Market:         r.Market,
+		Batch:          r.Batch,
+		Strategies:     r.Strategies,
+		Orders:         r.Orders,
+		Trading:        r.Trading,
+		Accounts:       r.Accounts,
+		Dump:           r.Dump,
+		Scheduler:      r.Scheduler(),
+		DefaultAccount: r.defaultAccount,
+		Catalog:        r.Catalog,
+		Callbacks:      r,
+		Forker:         r,
 	}
 	// An interface holding a nil *rpc.Session would pass nil checks; bind only a real session.
 	if r.Notifications != nil {
@@ -1215,8 +1060,29 @@ func (r *Runtime) AccountOwner() *execution.AccountHandle {
 	if r == nil {
 		return nil
 	}
-	return r.accountOwner
+	if r.exec == nil {
+		return nil
+	}
+	return r.exec.owner()
 }
+
+func (r *Runtime) execBinding() biz.ExecBinding {
+	if r.exec == nil {
+		return biz.LocalExec()
+	}
+	return r.exec.binding()
+}
+
+// execBridge is the strategy/instrument bridge of the runtime's execution composition (nil: none).
+func (r *Runtime) execBridge() *biz.SharedOrderBridgeConfig {
+	if r.exec == nil {
+		return nil
+	}
+	return r.exec.bridge()
+}
+
+// liveDataIngress reports that the runtime ingests realtime market data itself (shared account or Hub inputs).
+func (r *Runtime) liveDataIngress() bool { return r.exec != nil && r.exec.liveData() }
 
 // EnterCallback admits a callback that may call Runtime.Close. Close changes
 // the phase before it waits for callbacks, so a callback closing its own
@@ -1225,15 +1091,7 @@ func (r *Runtime) EnterCallback() bool {
 	if r == nil {
 		return false
 	}
-	r.closeMu.Lock()
-	if r.closePhase != closeOpen || r.Core != nil && r.Core.Context().Err() != nil {
-		r.closeMu.Unlock()
-		return false
-	}
-	r.activeCallbacks.Add(1)
-	r.callbackWait.Add(1)
-	r.closeMu.Unlock()
-	return true
+	return r.life.admit(func() bool { return r.Core != nil && r.Core.Context().Err() != nil })
 }
 
 // LeaveCallback releases a callback admitted by EnterCallback.
@@ -1241,8 +1099,7 @@ func (r *Runtime) LeaveCallback() {
 	if r == nil {
 		return
 	}
-	r.activeCallbacks.Add(-1)
-	r.callbackWait.Done()
+	r.life.release()
 }
 
 func (r *Runtime) Done() <-chan struct{} {
@@ -1280,33 +1137,8 @@ func (r *Runtime) OnCloseWait(call func()) {
 	if r == nil || call == nil {
 		return
 	}
-	r.closeMu.Lock()
-	switch r.closePhase {
-	case closeOpen, closeStopping, closeWaiting:
-		r.closeWaiters = append(r.closeWaiters, call)
-		if r.closePhase == closeWaiting {
-			if r.closeWaitNotify == nil {
-				r.closeWaitNotify = make(chan struct{})
-			}
-			close(r.closeWaitNotify)
-			r.closeWaitNotify = make(chan struct{})
-		}
-		r.closeMu.Unlock()
-		return
-	case closeResetting:
-		done := r.closeDone
-		r.closeMu.Unlock()
-		if done != nil {
-			<-done
-		}
-		call()
-		return
-	case closeClosed:
-		r.closeMu.Unlock()
-		call()
-	default:
-		r.closeMu.Unlock()
-		call()
+	if run := r.life.addWaiter(call); run != nil {
+		run()
 	}
 }
 
@@ -1315,20 +1147,12 @@ func (r *Runtime) OnCloseWait(call func()) {
 // is non-blocking for a concurrent or recursive call while the owner is
 // running the synchronous stop hooks.
 func (r *Runtime) Stop() {
-	if r == nil {
+	if r == nil || !r.life.beginStop() {
 		return
 	}
-	r.closeMu.Lock()
-	if r.stopActive {
-		r.closeMu.Unlock()
-		return
-	}
-	r.stopActive = true
-	r.stopDone = make(chan struct{})
-	r.closeMu.Unlock()
 	defer r.finishStop()
-	if r.sharedExecution != nil {
-		r.sharedExecution.Stop()
+	if r.exec != nil {
+		r.exec.stop()
 	}
 	r.stopScheduler()
 	if r.Core != nil {
@@ -1343,24 +1167,7 @@ func (r *Runtime) finishStop() {
 	if r == nil {
 		return
 	}
-	var takeClose bool
-	r.closeMu.Lock()
-	r.stopActive = false
-	if done := r.stopDone; done != nil {
-		close(done)
-		r.stopDone = nil
-	}
-	if r.closeRequested {
-		if r.closePhase == closeOpen {
-			if r.closeDone == nil {
-				r.closeDone = make(chan struct{})
-			}
-			r.closePhase = closeStopping
-			takeClose = true
-		}
-	}
-	r.closeMu.Unlock()
-	if takeClose {
+	if r.life.endStop() {
 		// Stop may be running from a scheduler/provider callback. Its join
 		// context can include that callback, so the callback cannot own the
 		// continuation or wait for closeOwned itself.
@@ -1376,61 +1183,16 @@ func (r *Runtime) Close() {
 	if r == nil {
 		return
 	}
-	r.closeMu.Lock()
-	if r.stopActive {
-		if r.closeDone == nil {
-			r.closeDone = make(chan struct{})
-		}
-		r.closeRequested = true
-		r.closeMu.Unlock()
-		return
-	}
-	switch r.closePhase {
-	case closeOpen:
-		if r.closeDone == nil {
-			r.closeDone = make(chan struct{})
-		}
-		r.closePhase = closeStopping
-		async := r.activeCallbacks.Load() > 0
-		r.closeMu.Unlock()
-		if async {
-			// Publish cancellation before returning to a callback. The callback
-			// lease keeps reset in closeOwned until the callback has unwound.
-			r.Stop()
-			go r.closeOwned()
-			return
-		}
+	action, done := r.life.beginClose()
+	switch action {
+	case closeRunSync:
 		r.closeOwned()
-	case closeStopping:
-		if r.activeCallbacks.Load() > 0 {
-			r.closeMu.Unlock()
-			return
-		}
-		// Reentrant calls from a stop callback are handled by the stopActive
-		// branch above. Once Stop has released that flag, every other caller
-		// must wait for the close owner to finish.
-		done := r.closeDone
-		r.closeMu.Unlock()
-		if done != nil {
-			<-done
-		}
-	case closeWaiting:
-		if r.activeCallbacks.Load() > 0 {
-			r.closeMu.Unlock()
-			return
-		}
-		done := r.closeDone
-		r.closeMu.Unlock()
-		if done != nil {
-			<-done
-		}
-	case closeResetting, closeClosed:
-		if r.closePhase == closeResetting && r.activeCallbacks.Load() > 0 {
-			r.closeMu.Unlock()
-			return
-		}
-		done := r.closeDone
-		r.closeMu.Unlock()
+	case closeRunAsync:
+		// Publish cancellation before returning to a callback. The callback
+		// lease keeps reset in closeOwned until the callback has unwound.
+		r.Stop()
+		go r.closeOwned()
+	case closeAwait:
 		if done != nil {
 			<-done
 		}
@@ -1452,14 +1214,7 @@ func (r *Runtime) Join() {
 	if r == nil {
 		return
 	}
-	r.closeMu.Lock()
-	if r.closePhase == closeOpen && !r.closeRequested {
-		r.closeMu.Unlock()
-		return
-	}
-	done := r.closeDone
-	r.closeMu.Unlock()
-	if done != nil {
+	if done := r.life.joinDone(); done != nil {
 		<-done
 	}
 }
@@ -1470,53 +1225,12 @@ func (r *Runtime) closeOwned() {
 	// Stop scheduler admission before canceling domain components. Stop runs the
 	// Core hooks synchronously and preserves their registration order.
 	r.Stop()
-	r.waitStop()
-
-	r.closeMu.Lock()
-	r.closePhase = closeWaiting
-	if r.closeWaitNotify == nil {
-		r.closeWaitNotify = make(chan struct{})
-	}
-	schedulerJoined := r.schedulerStop == nil
-	r.closeMu.Unlock()
-	for {
-		r.closeMu.Lock()
-		waiters := r.closeWaiters
-		r.closeWaiters = nil
-		r.closeMu.Unlock()
-		for _, wait := range waiters {
-			if wait != nil {
-				wait()
-			}
-		}
-		if len(waiters) > 0 {
-			continue
-		}
-
-		r.closeMu.Lock()
-		if len(r.closeWaiters) > 0 {
-			r.closeMu.Unlock()
-			continue
-		}
-		if schedulerJoined {
-			r.closePhase = closeResetting
-			r.closeMu.Unlock()
-			break
-		}
-		stop := r.schedulerStop
-		notify := r.closeWaitNotify
-		r.closeMu.Unlock()
-
-		select {
-		case <-stop.Done():
-			schedulerJoined = true
-		case <-notify:
-		}
-	}
+	r.life.waitStop()
+	r.life.joinWaiters()
 	// Provider joins normally cover the callback source, but keep the lease
 	// barrier here so every callback source obeys the same reset-before-return
 	// invariant.
-	r.callbackWait.Wait()
+	r.life.callbackWait.Wait()
 	if r.Dump != nil {
 		_ = r.Dump.Close()
 	}
@@ -1544,56 +1258,20 @@ func (r *Runtime) closeOwned() {
 	}
 }
 
-func (r *Runtime) waitStop() {
-	if r == nil {
-		return
-	}
-	r.closeMu.Lock()
-	done := r.stopDone
-	active := r.stopActive
-	r.closeMu.Unlock()
-	if active && done != nil {
-		<-done
-	}
-}
-
 func (r *Runtime) stopScheduler() {
-	if r == nil || r.Cron == nil || r.schedulerBorrowed {
+	if r == nil || r.Cron == nil || r.schedulerBorrowed || !r.life.beginSchedulerStop() {
 		return
 	}
-	r.closeMu.Lock()
-	if r.schedulerStopped || r.schedulerStopping {
-		r.closeMu.Unlock()
-		return
-	}
-	r.schedulerStopping = true
-	scheduler := r.Cron
-	r.closeMu.Unlock()
-	stop := scheduler.Stop()
-	r.closeMu.Lock()
-	r.schedulerStop = stop
-	r.schedulerStopping = false
-	r.schedulerStopped = true
-	r.closeMu.Unlock()
+	r.life.endSchedulerStop(r.Cron.Stop())
 }
 
 func (r *Runtime) finishClose() {
-	process := r.Process
-	r.closeMu.Lock()
-	if r.closePhase != closeClosed {
-		if r.closeDone == nil {
-			r.closeDone = make(chan struct{})
-		}
-		r.closeRequested = false
-		r.closePhase = closeClosed
-		close(r.closeDone)
-		r.closeMu.Unlock()
-		if process != nil {
-			process.unregisterRuntime(r)
-			process.releaseSchedulerClaim(r.schedulerClaim)
-		}
-		r.schedulerClaim = nil
+	if !r.life.finish() {
 		return
 	}
-	r.closeMu.Unlock()
+	if process := r.Process; process != nil {
+		process.unregisterRuntime(r)
+		process.releaseSchedulerClaim(r.schedulerClaim)
+	}
+	r.schedulerClaim = nil
 }

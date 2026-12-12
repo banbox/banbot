@@ -10,7 +10,7 @@ import (
 // of the time asked, and last the wallet's current rate; a currency none of them knows is unavailable
 // (ormo.BaseConv.Convert reports ok=false and the report flags it).
 func (d *RuntimeDeps) BaseConv(account string, orders []*ormo.InOutOrder) *ormo.BaseConv {
-	var w *BanWallets
+	var w *VenueBalances
 	base := ""
 	var fixed map[string]float64
 	if d != nil {

@@ -33,7 +33,7 @@ func TestProductionVerifierFailsClosedAndIsLiveVerifier(t *testing.T) {
 	err := (&Launcher{}).verify(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: fakeAccountMarkets(deniedAccessExchange{}, "", "acc"), Config: config.NewSnapshot(&config.Config{})},
 
-		Accounts: map[string]*config.AccountConfig{"acc": cfg},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": cfg}),
 	})
 	if err == nil || !strings.Contains(err.Error(), "acc") {
 		t.Fatalf("a failed account check must be a startup error, got %v", err)

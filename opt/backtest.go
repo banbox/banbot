@@ -502,7 +502,7 @@ func (b *BackTestLite) checkEquityDepleted(symbol string) bool {
 // checkFinalBalance: the positions are closed now (end of the run window or early stop). A balance <= 0 left after that
 // closing (the last marks were still positive: exit slippage, fees, funding, the delist penalty ate the rest) is a
 // bankruptcy at the end of the run, same as equity_depleted during it.
-func (b *BackTestLite) checkFinalBalance(wallets *biz.BanWallets) {
+func (b *BackTestLite) checkFinalBalance(wallets *biz.VenueBalances) {
 	if b.liquidation != nil || wallets == nil {
 		return
 	}

@@ -296,7 +296,7 @@ func (s *RemoteCommandService) MCPApprovalEvidence(account, strategy, commandID 
 	if err != nil {
 		return RemoteApprovalEvidence{}, false
 	}
-	hub, ok := mgr.(*HubOrderMgr)
+	hub, ok := mgr.(approvalEvidencer)
 	if !ok {
 		return RemoteApprovalEvidence{}, false
 	}

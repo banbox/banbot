@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
@@ -217,8 +216,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
-		Accounts:   map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		AccountsMu: &sync.RWMutex{},
+		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 
 		DefaultAccount: "default",
 	}
@@ -486,7 +484,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		deps := completeTraderDepsForTest(&RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState},
 
-			SharedExecution: borrow,
+			ExecBinding: SharedExec(borrow, nil),
 		})
 		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "shared"}}
 		job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)

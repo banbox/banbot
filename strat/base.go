@@ -3,9 +3,9 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/marketstate"
@@ -35,8 +35,7 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 		account = j.Account
 	}
 	if cfg := s.runtimeConfigFor(j); cfg != nil {
-		accounts, accountsMu := s.runtimeAccountsFor(j)
-		amount = runtimeStakeAmount(cfg, accounts, accountsMu, account)
+		amount = runtimeStakeAmount(cfg, s.runtimeAccountsFor(j), account)
 	}
 	// 乘以策略倍率
 	if s.StakeRate > 0 {
@@ -68,27 +67,26 @@ func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
 	return nil
 }
 
-func (s *TradeStrat) runtimeAccountsFor(j *StratJob) (map[string]*config.AccountConfig, *sync.RWMutex) {
+func (s *TradeStrat) runtimeAccountsFor(j *StratJob) *rtenv.AccountBook {
 	if j != nil && j.jobState() != nil {
 		if j.jobState().runtimeAccounts != nil {
-			return j.jobState().runtimeAccounts, j.jobState().runtimeAccountsMu
+			return j.jobState().runtimeAccounts
 		}
 	}
 	if s != nil {
-		return s.runtimeAccounts, s.runtimeAccountsMu
+		return s.runtimeAccounts
 	}
-	return nil, nil
+	return nil
 }
 
-func runtimeStakeAmount(cfg *config.Config, accounts map[string]*config.AccountConfig, accountsMu *sync.RWMutex, account string) float64 {
+func runtimeStakeAmount(cfg *config.Config, book *rtenv.AccountBook, account string) float64 {
 	if cfg == nil {
 		return 0
 	}
-	if accountsMu != nil {
-		accountsMu.RLock()
-		defer accountsMu.RUnlock()
-	}
+	book.RLock()
+	defer book.RUnlock()
 	amount := cfg.StakeAmount
+	accounts := book.Map()
 	if accounts == nil {
 		accounts = cfg.Accounts
 	}
