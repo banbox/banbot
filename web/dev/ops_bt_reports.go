@@ -369,10 +369,14 @@ func (s *DevServer) processLogPage(_ context.Context, in processLogIn) (btLogOut
 	return out, nil
 }
 
-func (s *DevServer) btStratTree(_ context.Context, in btTaskIDIn) ([]FileNode, error) {
+type btTreeOut struct {
+	Files []FileNode `json:"files"`
+}
+
+func (s *DevServer) btStratTree(_ context.Context, in btTaskIDIn) (btTreeOut, error) {
 	btPath, err := s.getBtReportPath(in.TaskID, "detail.json")
 	if err != nil {
-		return nil, fmt.Errorf("get backtest path failed: %v", err)
+		return btTreeOut{}, fmt.Errorf("get backtest path failed: %v", err)
 	}
 	files := []FileNode{}
 	err = filepath.Walk(btPath, func(path string, info os.FileInfo, err error) error {
@@ -403,9 +407,9 @@ func (s *DevServer) btStratTree(_ context.Context, in btTaskIDIn) ([]FileNode, e
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("walk directory failed: %v", err)
+		return btTreeOut{}, fmt.Errorf("walk directory failed: %v", err)
 	}
-	return files, nil
+	return btTreeOut{Files: files}, nil
 }
 
 func (s *DevServer) btStratText(_ context.Context, in btStratTextIn) (btTextOut, error) {

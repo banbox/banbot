@@ -57,11 +57,11 @@
 			const response = await getApi('/dev/download_task', { id: currentID });
 			if (!active) return;
 			loading = false;
-			if (response.code !== 200 || !response.data) {
+			if (response.code !== 200) {
 				failure = response.code === 404 || response.code === 400 ? 'missing' : 'request';
 				return;
 			}
-			const item = response.data as Download;
+			const item = response as unknown as Download;
 			task = item;
 			if (item.status === 1 || item.status === 2) timer = setTimeout(load, 3000);
 		}

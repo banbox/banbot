@@ -72,7 +72,6 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regBtOps(api)
 	s.regDeployAPI(api)
 	s.regPackageAPI(api)
-	api.Get("/download_task", s.getDownloadTask)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard()}}, s.diagnosticOps()...)
 	api.Post("/data_series_download", sameOriginDataDiagnostic(s.handleDataSeriesDownload))
 	api.Get("/data_derived_diagnostics", sameOriginDataDiagnostic(s.getDataDerivedDiagnostics))

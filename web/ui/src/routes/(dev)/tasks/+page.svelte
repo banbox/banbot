@@ -216,7 +216,7 @@
 		try {
 			const res = await postApi('/dev/rerun_backtest', { task_id: task.id });
 			if (String(task.id) !== taskID) return;
-			if (res.code === 200 && res.data?.id) await goto(taskHref(res.data.id));
+			if (res.code === 200 && res.id) await goto(taskHref(res.id));
 			else notice = m.task_rerun_error();
 		} finally {
 			rerunning = false;

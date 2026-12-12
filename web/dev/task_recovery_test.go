@@ -65,9 +65,9 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 			t.Fatalf("MCP task status result = %+v", result)
 		}
 	}
-	var downloadView struct{ Data taskCenterDetail }
+	var downloadView downloadTaskOut
 	btExtRequest(t, restarted, "GET", fmt.Sprintf("download_task?id=%d", download.ID), nil, 200, &downloadView)
-	if downloadView.Data.Status != btStatusInterrupted {
+	if downloadView.Status != btStatusInterrupted {
 		t.Fatalf("download detail = %+v", downloadView)
 	}
 	for _, want := range []*ormu.Task{build, queued, finished} {

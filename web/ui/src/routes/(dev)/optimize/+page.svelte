@@ -12,7 +12,7 @@
 	import { page as route } from '$app/state';
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/Icon.svelte';
-	import { getApi } from '$lib/netio';
+	import { getApi, withData } from '$lib/netio';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import * as m from '$lib/paraglide/messages.js';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
@@ -253,7 +253,7 @@
 		}
 		strategy = '';
 		let current = true;
-		void getApi('/dev/bt_optimize_draft', { task_id: id }).then((response) => {
+		void withData(getApi('/dev/bt_optimize_draft', { task_id: id })).then((response) => {
 			if (!current) return;
 			if (response.code !== 200 || response.data?.source?.task_id !== id || !response.data.config) {
 				draftError = response.msg || m.bt_request_failed();

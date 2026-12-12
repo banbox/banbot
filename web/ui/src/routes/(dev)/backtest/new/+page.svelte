@@ -10,7 +10,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { getApi, postApi } from '$lib/netio';
+	import { getApi, postApi, withData } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import AllConfig from '$lib/dev/AllConfig.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
@@ -139,9 +139,9 @@
 			sourceID
 				? backtestSnapshot(sourceID, true)
 				: optimization && trial
-					? getApi('/dev/opt_trial_draft', { id: optimization, trial })
+					? withData(getApi('/dev/opt_trial_draft', { id: optimization, trial }))
 					: range
-						? postApi('/dev/bt_data_draft', { paths, ...range })
+						? withData(postApi('/dev/bt_data_draft', { paths, ...range }))
 						: getApi('/dev/texts', { paths })
 		]);
 		if (stratRsp.code === 200) strats = stratRsp.data;
@@ -290,7 +290,7 @@
 		checking = true;
 		checkError = '';
 		inspection = null;
-		const rsp = await postApi('/dev/backtest_preflight', editorConfigs());
+		const rsp = await withData(postApi('/dev/backtest_preflight', editorConfigs()));
 		checking = false;
 		if (draft !== currentDraft) {
 			checkError = m.preflight_stale();

@@ -159,7 +159,8 @@
 
 	// 日志相关状态
 	let logs = $state('');
-	let logStart = $state(-1);
+	let logCursor = $state('');
+	let logMore = $state(true);
 	let loadingLogs = $state(false);
 	let logStatus = $state('');
 	let logError = $state(false);
@@ -455,9 +456,10 @@
 	}
 
 	async function loadLogs(refresh = false) {
-		if (!refresh && (loadingLogs || logStart === 0)) return;
+		if (!refresh && (loadingLogs || !logMore)) return;
 		if (refresh) {
-			logStart = -1;
+			logCursor = '';
+			logMore = true;
 			logs = '';
 			logStatus = '';
 			datedLogs = false;
@@ -467,7 +469,7 @@
 		logError = false;
 		const rsp = await getApi('/dev/bt_logs', {
 			task_id: id,
-			end: logStart,
+			cursor: logCursor,
 			limit: 20480,
 			start_ms: selection?.[0],
 			end_ms: selection?.[1]
@@ -482,7 +484,8 @@
 		if (logStatus === 'missing') logs = '';
 		else logs = rsp.data + logs;
 		datedLogs ||= logStatus === 'ok' || logStatus === 'no_match';
-		logStart = rsp.start;
+		logCursor = rsp.next_cursor ?? '';
+		logMore = !!rsp.next_cursor;
 	}
 
 	async function loadStratTree() {
@@ -492,7 +495,7 @@
 			alerts.error(rsp.msg || 'load strat tree failed');
 			return;
 		}
-		treeData.set(buildTree(rsp.data, true));
+		treeData.set(buildTree(rsp.files, true));
 	}
 
 	async function onTreeClick(event: { node: Node; collapsed: boolean }) {
@@ -1968,7 +1971,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								role="status"
 								aria-label={m.loading()}
 							></span>{/if}
-						{#if logStart !== 0 && !logError}
+						{#if logMore && !logError}
 							<button
 								class="btn btn-sm"
 								type="button"
@@ -2010,7 +2013,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							</p>
 						{:else if selection && !logs && !loadingLogs}
 							<p class="bb-muted px-4 py-6 text-center text-[0.8125rem]" role="status">
-								{logStart > 0
+								{logMore
 									? m.research_log_scan_more()
 									: datedLogs
 										? m.research_log_no_match()

@@ -18,7 +18,7 @@
 		type DeterminismResult
 	} from '$lib/backtest/api';
 	import { canCompareResults, comparisonIDs } from '$lib/backtest/comparison';
-	import { getApi } from '$lib/netio';
+	import { getApi, withData } from '$lib/netio';
 	import ResearchChart from '$lib/results/ResearchChart.svelte';
 	import BenchmarkControl from '$lib/results/BenchmarkControl.svelte';
 	import ReportDownload from '$lib/results/ReportDownload.svelte';
@@ -203,7 +203,10 @@
 	}
 
 	async function loadCurve(id: number, request: number) {
-		const response = await getApi('/dev/bt_research_curve', { task_id: id });
+		const response = await withData(
+			getApi('/dev/bt_research_curve', { task_id: id }),
+			(rsp) => (rsp.plots ? rsp : null)
+		);
 		if (request !== curveRequest) return;
 		curves[id] =
 			response.code === 200

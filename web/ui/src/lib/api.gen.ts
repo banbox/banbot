@@ -128,7 +128,7 @@ export interface DevGetBtStratTreeInput {
 	task_id: number;
 }
 
-export type DevGetBtStratTreeOutput = null | Array<{ path: string; size?: number; stamp?: number; }>;
+export type DevGetBtStratTreeOutput = { files: null | Array<{ path: string; size?: number; stamp?: number; }>; };
 
 export interface DevGetBtStratTextInput {
 	task_id: number;
@@ -191,6 +191,12 @@ export interface DevRunBacktestInput {
 }
 
 export type DevRunBacktestOutput = { id: number; path: string; };
+
+export interface DevGetDownloadTaskInput {
+	id: number;
+}
+
+export type DevGetDownloadTaskOutput = { createAt: number; id: number; maintenance: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; pairs: string; periods: string; progress: number; startAt: number; status: number; stopAt: number; };
 
 export interface DevGetBacktestSnapshotInput {
 	task_id: number;
@@ -488,6 +494,7 @@ export const devOperations = {
 	get_center_task: { method: 'GET', path: '/api/dev/task', level: 'read' },
 	get_data_series_diagnostics: { method: 'GET', path: '/api/dev/data_series_diagnostics', level: 'read' },
 	get_data_source_capabilities: { method: 'GET', path: '/api/dev/data_source_capabilities', level: 'read' },
+	get_download_task: { method: 'GET', path: '/api/dev/download_task', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
 	get_opt_options: { method: 'GET', path: '/api/dev/opt_options', level: 'read' },
 	get_opt_trial_detail_ui: { method: 'GET', path: '/api/dev/opt_trial_detail', level: 'read' },
@@ -549,6 +556,7 @@ export interface DevOperationTypes {
 	get_center_task: { input: DevGetCenterTaskInput; output: DevGetCenterTaskOutput };
 	get_data_series_diagnostics: { input: DevGetDataSeriesDiagnosticsInput; output: DevGetDataSeriesDiagnosticsOutput };
 	get_data_source_capabilities: { input: DevGetDataSourceCapabilitiesInput; output: DevGetDataSourceCapabilitiesOutput };
+	get_download_task: { input: DevGetDownloadTaskInput; output: DevGetDownloadTaskOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
 	get_opt_options: { input: DevGetOptOptionsInput; output: DevGetOptOptionsOutput };
 	get_opt_trial_detail_ui: { input: DevGetOptTrialDetailUiInput; output: DevGetOptTrialDetailUiOutput };

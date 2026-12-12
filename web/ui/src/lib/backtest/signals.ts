@@ -32,10 +32,10 @@ export interface SignalPage {
 }
 
 export function readSignalPage(
-	response: { code: number } & Partial<SignalPage>,
+	response: { code: number; items?: SignalRecord[] } & Partial<Omit<SignalPage, 'records'>>,
 	cursor?: string
 ): SignalPage {
-	const { code, available, records, next_cursor, version } = response;
+	const { code, available, items: records, next_cursor, version } = response;
 	if (
 		code !== 200 ||
 		typeof available !== 'boolean' ||

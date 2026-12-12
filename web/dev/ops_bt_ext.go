@@ -36,6 +36,7 @@ type btCompareIn struct {
 // btExtOps are the backtest batch, comparison and re-run operations of the web UI.
 func (s *DevServer) btExtOps() []op.Op {
 	return []op.Op{
+		bind(s, readMeta("get_download_task", "/download_task", "Read the status of one data download task"), s.getDownloadTask),
 		bind(s, readMeta("get_backtest_snapshot", "/backtest_snapshot", "Read the state and optionally the configuration snapshot of a backtest"), s.getBacktestSnapshot),
 		bind(s, writeMeta("cancel_backtest", "/cancel_backtest", "Cancel a queued or running backtest", op.Run), s.handleCancelBacktest),
 		bind(s, writeMeta("rerun_backtest_ui", "/rerun_backtest", "Queue a new backtest from a saved configuration snapshot", op.Run), s.handleRerunBacktest),
