@@ -63,6 +63,12 @@ func (p *LiveProvider) assembleSource(exs *orm.Instrument, msg *SeriesMsg) *Seri
 		slot.asm = asm
 	}
 	env := &barEnv{deps: p.deps, exs: job.Ins}
+	if hold, ok := p.getHolder(exs.ID); ok {
+		// a hole is recovered from the same source as the feeder behind the ingress reads
+		if f := seriesFeederOf(hold); f != nil {
+			env.readGap = f.readGap
+		}
+	}
 	srcMS := int64(msg.TFSecs * 1000)
 	rows := msg.Rows
 	if msg.TFSecs >= asm.TFSecs {

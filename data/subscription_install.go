@@ -102,12 +102,13 @@ func (st installState) String() string {
 	return [...]string{"planned", "warming", "verified", "active", "closed"}[st]
 }
 
-// advance moves the installation from one state to the next. It reports false, and changes nothing, when the
-// installation is not in the state the transition leaves (a closed installation stays closed).
+// advance moves the installation from one state to the next one. It reports false, and changes nothing, when the
+// installation is not in the state the transition leaves or the step skips one (Closed is entered by Stop only
+// and is terminal).
 func (s *SubscriptionInstallation) advance(from, to installState) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state != from {
+	if s.state != from || to != from+1 {
 		return false
 	}
 	s.state = to
