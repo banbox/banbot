@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/artifact"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -209,7 +210,7 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	body := map[string]any{"configs": map[string]string{"@config.yml": btExtTestConfig}, "paths": []string{"@config.yml"}}
-	body["grid"] = map[string][]float64{"lookback": make([]float64, btGridLimit+1)}
+	body["grid"] = map[string][]float64{"lookback": make([]float64, artifact.GridLimit+1)}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)
 	body["grid"] = map[string][]any{"lookback": {nil}}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)

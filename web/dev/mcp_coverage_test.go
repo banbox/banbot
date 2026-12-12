@@ -123,7 +123,7 @@ func TestMCPNoteAndDeleteGuards(t *testing.T) {
 	if result := callMCP(t, r, mcp.Edit, "update_bt_note", note); result.Error == nil || result.Error.Field != "idempotency_key" {
 		t.Fatalf("bad key accepted: %+v", result)
 	}
-	note["idempotency_key"], note["note"] = "note-2", strings.Repeat("x", mcpMaxNote+1)
+	note["idempotency_key"], note["note"] = "note-2", strings.Repeat("x", 2000+1)
 	if result := callMCP(t, r, mcp.Edit, "update_bt_note", note); result.Error == nil || result.Error.Field != "note" {
 		t.Fatalf("long note accepted: %+v", result)
 	}

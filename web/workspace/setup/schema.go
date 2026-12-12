@@ -1,4 +1,4 @@
-package dev
+package setup
 
 import (
 	"reflect"
@@ -8,7 +8,8 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-func mcpConfigSchema() *jsonschema.Schema {
+// ConfigSchema describes the YAML fields of a Banbot run from the current configuration types.
+func ConfigSchema() *jsonschema.Schema {
 	root := yamlShape(reflect.TypeFor[config.Config](), map[reflect.Type]bool{})
 	root.Schema = "https://json-schema.org/draft/2020-12/schema"
 	root.Description = "YAML field types for a Banbot run. Use backtest_preflight for merge rules and semantic validation."

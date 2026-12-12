@@ -28,7 +28,7 @@ func TestMCPTaskStatusLegacyAndErrors(t *testing.T) {
 	view := result.Data.(map[string]any)
 	uri := fmt.Sprintf("banbot://reports/v1/backtests/%d", old.ID)
 	if view["stage"] != "succeeded" || view["terminal"] != true || view["updated_at_ms"] != nil ||
-		!slices.Equal(view["artifacts"].([]string), []string{uri + "/config", uri + "/summary"}) {
+		fmt.Sprint(view["artifacts"]) != fmt.Sprint([]string{uri + "/config", uri + "/summary"}) {
 		t.Fatalf("legacy task: %+v", view)
 	}
 	for _, test := range []struct {
