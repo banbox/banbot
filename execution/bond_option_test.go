@@ -447,7 +447,7 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 		x, _, option := optionFixture(t, "call", "100", physical, exercise)
 		under := x.f.b.insts["AAPL"]
 		under.Valuation = ValuationLinearPerpetual // the underlying is not a fully paid instrument
-		under.cashSettled, under.spot = false, false
+		under.cashSettled, under.spot, under.shortDefault = false, false, true
 		if _, err := x.f.b.ApplyTrade(Trade{ID: "b", Instrument: option.ID, Side: Buy, Steps: 1, Price: bd("3")}); err != nil {
 			t.Fatal(err)
 		}
