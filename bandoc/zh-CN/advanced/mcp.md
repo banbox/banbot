@@ -26,7 +26,7 @@ go build -o bot .
 
 `doctor` 启动指定的二进制，检查项目和数据目录、MCP 握手、工具权限和策略注册。可加 `--strategy ma:demo` 核对特定策略。启动参数应与安装时一致。
 
-生成的 stdio 配置默认带 `--read-only`。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
+生成的 stdio 配置默认带 `--read-only`。`--read-only` 暴露的工具就是声明为 `read` 等级的研究工具（包括只读的回测产物查询），没有另外维护的名单。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
 
 仓库提供 [Claude Code 插件和独立 skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
 
