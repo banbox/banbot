@@ -361,32 +361,21 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 			exchange = sess.exchange
 		}
 	}
+	var downBackend Backend
 	if sess == nil {
-		// A historical download can wait minutes for an exchange Retry-After.
-		// Do not hold one QuestDB connection across that external wait; the
-		// pool-backed session lets each DB operation acquire a live connection.
 		if options.Storage == nil {
 			return 0, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
 		}
-		if options.Storage.IsQuestDB() {
-			sess = options.Storage.NewQueries(options.Storage.Pool())
-		} else {
-			var conn *pgxpool.Conn
-			sess, conn, err = options.Storage.Conn(taskCtx)
-			if err != nil {
-				if pBar != nil {
-					pBar.Add(core.StepTotal)
-				}
-				return 0, err
-			}
-			releaseConn = conn.Release
+		downBackend = options.Storage.Backend()
+	} else {
+		downBackend = sess.backend()
+	}
+	sess, releaseConn, err = downBackend.DownloadSession(taskCtx, sess)
+	if err != nil {
+		if pBar != nil {
+			pBar.Add(core.StepTotal)
 		}
-	} else if sess.isQuestDB() {
-		// A historical download can wait minutes for an exchange Retry-After: use the pool as DBTX so each
-		// operation acquires its own connection and recursive retries do not accumulate leases.
-		if pool := sess.storage.Pool(); pool != nil {
-			sess = NewWithStorage(pool, sess.storage)
-		}
+		return 0, err
 	}
 	// The session may have been acquired from a pool after the caller supplied
 	// its runtime dependencies. Keep both bindings on every query used below.
@@ -403,7 +392,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	if sess == nil || sess.db == nil {
 		return 0, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
 	}
-	isQuestDB := sess.isQuestDB()
+	be := sess.backend()
 	tfSecs := utils2.TFToSecs(timeFrame)
 	tfMSecs := int64(tfSecs * 1000)
 
@@ -460,12 +449,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	if insTs.IsZero() {
 		waitCtx, cancel := context.WithTimeout(taskCtx, klineInsertWaitTimeout)
 		defer cancel()
-		grace := time.Duration(0)
-		if isQuestDB {
-			// QuestDB may take longer to publish sranges_q while many historical K-line batches are written
-			// concurrently: the grace absorbs that WAL backlog, callers still validate the physical rows.
-			grace = sess.storage.visibility().Grace().Timeout
-		}
+		grace := be.InsertGrace(sess)
 		complete, waitErr := waitForKlineInsertCompletion(waitCtx, klineInsertWaitPoll, grace,
 			func() (bool, error) {
 				covered, err := sess.getCoveredRanges(waitCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, startMS, endMS)
@@ -489,15 +473,8 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 			}
 			return 0, nil
 		}
-		if !isQuestDB {
-			item, itemErr := sess.GetInsKline(waitCtx, exs.ID, timeFrame)
-			if itemErr != nil {
-				return 0, NewDbErr(core.ErrDbReadFail, itemErr)
-			}
-			if item != nil {
-				return 0, errs.NewMsg(core.ErrRunTime,
-					"kline insert owner exited; pending recovery sid=%d tf=%s", exs.ID, timeFrame)
-			}
+		if ownerErr := be.CheckInsertOwnerExit(waitCtx, sess, exs.ID, timeFrame); ownerErr != nil {
+			return 0, ownerErr
 		}
 		if retry >= klineInsertMaxRetry {
 			return 0, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", exs.ID, timeFrame)
@@ -611,7 +588,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 				} else {
 					num, err = sess.InsertKLines(timeFrame, exs.ID, batch)
 				}
-				if num > 0 && options.OnWriteRecords != nil && (err == nil || isQuestDB) {
+				if num > 0 && options.OnWriteRecords != nil && be.WriteCounted(err != nil) {
 					options.OnWriteRecords(num)
 				}
 				if err != nil {
@@ -665,11 +642,9 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	}
 
 	if saveNum > 0 {
-		if isQuestDB {
-			if waitErr := waitForQuestKlineTimestampVisible(context.Background(), sess, exs.ID, timeFrame, realEnd); waitErr != nil {
-				clearInsJob = false
-				return saveNum, waitErr
-			}
+		if waitErr := be.AwaitKlineTimestamp(context.Background(), sess, exs.ID, timeFrame, realEnd); waitErr != nil {
+			clearInsJob = false
+			return saveNum, waitErr
 		}
 		realStop := cal.NextBar(tfMSecs, realEnd)
 		updErr := sess.UpdateKRange(exs, timeFrame, realStart, realStop, false, true)
@@ -682,8 +657,8 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 					zap.String("err", updErr.Short()))
 			}
 		}
-		if outErr == nil && isQuestDB {
-			if waitErr := waitForQuestKlineCoverageVisible(context.Background(), sess, exs.ID, timeFrame, realStart, realStop); waitErr != nil {
+		if outErr == nil {
+			if waitErr := be.AwaitKlineCoverage(context.Background(), sess, exs.ID, timeFrame, realStart, realStop); waitErr != nil {
 				clearInsJob = false
 				outErr = waitErr
 			}

@@ -295,8 +295,8 @@ func (q *Queries) inspectPhysicalKlineCoverage(ctx context.Context, exs *Instrum
 	if q == nil || exs == nil || exs.ID <= 0 || startMS <= 0 || stopMS <= startMS {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "physical K-line coverage input is incomplete")
 	}
-	if q.isQuestDB() {
-		return nil, errs.NewMsg(errs.CodeNotSupport, "physical K-line manifest currently requires TimescaleDB")
+	if err := q.backend().PhysicalManifestSupport(); err != nil {
+		return nil, err
 	}
 	storageTF, err := physicalKlineStorage(requestedTF)
 	if err != nil {

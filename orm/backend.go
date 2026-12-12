@@ -51,6 +51,10 @@ type Dialect interface {
 // table swap and ILP on QuestDB) live behind it.
 type Backend interface {
 	Dialect
+	SeriesDialect
+	KlineOps
+	SRangeOps
+	SeriesOps
 
 	// DDL renders the statements that create spec's table (idempotent: CREATE ... IF NOT EXISTS).
 	DDL(spec *TableSpec) []string

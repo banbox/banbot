@@ -7,7 +7,7 @@ import (
 )
 
 func TestListSRangeSidsQueryUsesPostgresSchema(t *testing.T) {
-	sqlText, args := listSRangeSidsQuery([]string{"kline", "mark"}, false)
+	sqlText, args := archiveDialect(false).SRangeSidsSQL([]string{"kline", "mark"})
 	for _, unexpected := range []string{"sranges_q", "LATEST BY", "is_deleted"} {
 		if strings.Contains(sqlText, unexpected) {
 			t.Fatalf("PostgreSQL query contains QuestDB syntax %q: %s", unexpected, sqlText)
@@ -23,7 +23,7 @@ func TestListSRangeSidsQueryUsesPostgresSchema(t *testing.T) {
 }
 
 func TestListSRangeSidsQueryKeepsQuestDBLatestRows(t *testing.T) {
-	sqlText, args := listSRangeSidsQuery([]string{"kline"}, true)
+	sqlText, args := archiveDialect(true).SRangeSidsSQL([]string{"kline"})
 	for _, want := range []string{"FROM sranges_q", "LATEST BY sid, tbl, timeframe, start_ms", "coalesce(is_deleted, false) = false", "tbl ~ $1"} {
 		if !strings.Contains(sqlText, want) {
 			t.Fatalf("QuestDB query is missing %q: %s", want, sqlText)
@@ -35,7 +35,7 @@ func TestListSRangeSidsQueryKeepsQuestDBLatestRows(t *testing.T) {
 }
 
 func TestListSRangesBySidQueryUsesPostgresSchema(t *testing.T) {
-	sqlText := listSRangesBySidQuery(false)
+	sqlText := archiveDialect(false).SRangesBySidSQL()
 	for _, unexpected := range []string{"sranges_q", "LATEST BY", "is_deleted"} {
 		if strings.Contains(sqlText, unexpected) {
 			t.Fatalf("PostgreSQL query contains QuestDB syntax %q: %s", unexpected, sqlText)
@@ -47,7 +47,7 @@ func TestListSRangesBySidQueryUsesPostgresSchema(t *testing.T) {
 }
 
 func TestListSRangesBySidQueryKeepsQuestDBLatestRows(t *testing.T) {
-	sqlText := listSRangesBySidQuery(true)
+	sqlText := archiveDialect(true).SRangesBySidSQL()
 	for _, want := range []string{"FROM sranges_q", "LATEST BY sid, tbl, timeframe, start_ms", "coalesce(is_deleted, false) = false"} {
 		if !strings.Contains(sqlText, want) {
 			t.Fatalf("QuestDB query is missing %q: %s", want, sqlText)

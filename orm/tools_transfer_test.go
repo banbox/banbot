@@ -93,7 +93,7 @@ func TestTransferGenericRowsRoundTrip(t *testing.T) {
 	values := map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0, "quote": 1234.5, "buy_volume": 1.25, "trade_num": int64(9007199254740993), "custom": "中文", "flag": false, "nullable": nil, "json": map[string]any{"nested": []any{nil, true, "x"}}}
 	rows := []*DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}, {TimeMS: 1735862400000, EndMS: 1735948800000, Values: values}}
 	block := &KlineBlock{ExsId: 1, Timeframe: "1d"}
-	if err := encodeTransferBlock(block, fields, rows, false); err != nil {
+	if err := encodeTransferBlock(block, fields, rows, archiveDialect(false)); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.CreateTemp(t.TempDir(), "block")
@@ -155,7 +155,7 @@ func TestTransferImportUsesGenericTransactionalWriter(t *testing.T) {
 	fields := []KlineSchemaField{{Name: "open", Type: "double precision"}, {Name: "high", Type: "double precision"}, {Name: "low", Type: "double precision"}, {Name: "close", Type: "double precision"}, {Name: "volume", Type: "double precision"}, {Name: "quote", Type: "double precision"}, {Name: "buy_volume", Type: "double precision"}, {Name: "trade_num", Type: "bigint"}, {Name: "custom", Type: "text"}}
 	values := map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0, "quote": 1234.5, "buy_volume": 1.25, "trade_num": int64(9007199254740993), "custom": nil}
 	block := &KlineBlock{ExsId: 1, Timeframe: "1d"}
-	if err := encodeTransferBlock(block, fields, []*DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}}, false); err != nil {
+	if err := encodeTransferBlock(block, fields, []*DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}}, archiveDialect(false)); err != nil {
 		t.Fatal(err)
 	}
 	db := &transferWriteTx{schema: fields}
@@ -256,7 +256,7 @@ func TestTransferSparseRowsUseSeparateWriteBatches(t *testing.T) {
 	values := map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0}
 	fields := []KlineSchemaField{{Name: "open", Type: "double precision"}, {Name: "high", Type: "double precision"}, {Name: "low", Type: "double precision"}, {Name: "close", Type: "double precision"}, {Name: "volume", Type: "double precision"}}
 	block := &KlineBlock{ExsId: 1, Timeframe: "1d"}
-	if err := encodeTransferBlock(block, fields, []*DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}, {TimeMS: 1735862400000, EndMS: 1735948800000, Values: values}}, false); err != nil {
+	if err := encodeTransferBlock(block, fields, []*DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}, {TimeMS: 1735862400000, EndMS: 1735948800000, Values: values}}, archiveDialect(false)); err != nil {
 		t.Fatal(err)
 	}
 	db := &transferWriteTx{schema: fields}

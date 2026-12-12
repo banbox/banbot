@@ -589,26 +589,6 @@ func parseQuestDBMissingPartitionRepair(err error) *qdbPartitionRepair {
 	return repair
 }
 
-func (q *Queries) tryRepairQuestDBMissingPartition(ctx context.Context, err error, reason string) (bool, error) {
-	if !q.isQuestDB() {
-		return false, nil
-	}
-	repair := parseQuestDBMissingPartitionRepair(err)
-	if repair == nil {
-		return false, nil
-	}
-	log.Warn("repairing questdb missing partition",
-		zap.String("table", repair.Table),
-		zap.String("partition", repair.Partition),
-		zap.String("reason", reason),
-		zap.Error(err))
-	_, execErr := q.db.Exec(ctx, repair.SQL())
-	if execErr != nil {
-		return false, execErr
-	}
-	return true, nil
-}
-
 // runQdbMigrations executes the QuestDB schema migrations of the storage as ordered, non-transactional steps
 // under its coordination root. Every database, visibility, and migration error is returned to the caller.
 func (s *Storage) runQdbMigrations(ctx context.Context) *errs.Error {
