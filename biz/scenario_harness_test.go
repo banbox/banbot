@@ -41,6 +41,9 @@ type scnBar struct {
 }
 
 type scnSetup struct {
+	// Profile is the rule profile of the "sim" market (markets.sim.profile). Empty = scnProfile of the traded
+	// instruments: a market names its profile, nothing is guessed from the currency.
+	Profile     string
 	Instruments []*orm.Instrument
 	// Calendars are registered under their ids before the instruments are published.
 	Calendars map[string]*calendar.Calendar
@@ -247,7 +250,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	set := &exg.Markets{}
-	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
+	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {
 		class, own, ruleErr := setup.Rules.Patches("markets.sim.rules")
 		if ruleErr != nil {
@@ -481,4 +484,31 @@ func (e *scnEnv) equity() float64 {
 		e.t.Fatalf("account value unavailable: err=%v missing rates=%v marks=%v", err, v.MissingRates, v.MissingMarks)
 	}
 	return v.Equity.InexactFloat64()
+}
+
+// scnProfile is the rule profile a scenario's "sim" market declares: setup.Profile, else the one its fixtures'
+// instruments need. This table is a fixture convenience (the framework itself never maps currencies to profiles):
+// a scenario with another profile sets scnSetup.Profile.
+func scnProfile(setup scnSetup) string {
+	if setup.Profile != "" {
+		return setup.Profile
+	}
+	for _, ins := range setup.Instruments {
+		switch ins.Asset {
+		case banexg.AssetFuture:
+			if ins.Quote == "USD" {
+				return "us_future"
+			}
+			return "cn_future"
+		case banexg.AssetStock, banexg.AssetETF, banexg.AssetIndex:
+			switch ins.Quote {
+			case "USD":
+				return "us_stock"
+			case "HKD":
+				return "hk_stock"
+			}
+			return "cn_stock"
+		}
+	}
+	return "" // crypto, forex, bond: the asset class names its profile (orm.DefaultRuleProfile)
 }

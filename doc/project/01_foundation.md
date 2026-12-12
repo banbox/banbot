@@ -31,7 +31,8 @@
 | `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
-| `core/common.go` | `Cache`（ristretto）与 `Setup()`；`(*State).DumpPerfs` perf 导出；`IsFiat`；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
+| `core/currency.go` | `IsFiat`：ISO 4217 代码精确匹配（大小写不敏感），稳定币/代币不是法币 |
+| `core/common.go` | `Cache`（ristretto）与 `Setup()`；`(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
 | `core/utils.go` | `SplitSymbol`（按 `/ : -` 切分）、`FormatPairGroups`（日志分组输出，不解析品种） |
 | `core/calc.go` | `Ema`、`NumSet`（时间桶聚合） |
 | `core/types.go` | `PerfSta/JobPerf`、`Param`、`TimeValueRange`、`ApiClient` 等数据结构 |
@@ -134,7 +135,7 @@
 
 ### com
 
-- **`PriceState`**（`com/price_state.go`）：`bidPrices/askPrices`（按 side，键为 sid，加 `lockPrices`）、`barPrices`（键为 sid，加 `lockBars`）、币种价格表 `ccyBids/ccyAsks/ccyBars`（键为币种代码）。同一代码在两个市场是两个 sid，价格各自独立；币种价由 `SetCcyPricesAt` 直接写入，或在登记报价/结算币均为法币的品种价格时由其基础币种别名得到（币种取自 `orm.Instrument` 字段，不解析符号文本）。方法：`GetPriceSafeExpAt(now, sid, side, exp)`（无效返回 -1）、`GetCcyPriceAt(now, code, side, exp)`（币种价；法币直接返回 1）、`GetLastBarPriceAt(sid)`、`GetCcyLastBarPrice(code)`、`GetLastBarTimeAt`（最后一根 bar 价格的登记时间，无则 0）、`SetBarPriceAt(now, ins, price)`、`SetPriceAt(now, ins, ask, bid)`、`SetPricesAt(now, []PricePoint, side)`、`SetCcyPricesAt`、`IsPriceEmpty`、`Reset`、`RefreshLatestPriceAt(nowMS, exchange, catalog, ins)`（实盘刷新；`PriceState` 或 `exchange` 为 nil 时返回错误）。
+- **`PriceState`**（`com/price_state.go`）：`bidPrices/askPrices`（按 side，键为 sid，加 `lockPrices`）、`barPrices`（键为 sid，加 `lockBars`）、币种价格表 `ccyBids/ccyAsks/ccyBars`（键为币种代码）。同一代码在两个市场是两个 sid，价格各自独立；币种价由 `SetCcyPricesAt` 直接写入，或在登记报价/结算币均为"平价币种"的品种价格时由其基础币种别名得到（币种取自 `orm.Instrument` 字段，不解析符号文本）。平价币种是价值恰为 1 单位账户基础币的币种，由 `SetParityCurrencies` 声明（Runtime 创建时取 `Config.ParityCurrencies()`：`base_currency` 加配置的 `pegged_currencies`；`CopyParityFrom` 供隔离副本沿用），未声明的币种（含其它法币、稳定币）没有价格假设，需要自己的行情/汇率。方法：`GetPriceSafeExpAt(now, sid, side, exp)`（无效返回 -1）、`GetCcyPriceAt(now, code, side, exp)`（币种价；平价币种直接返回 1，`IsParityCurrency` 可查询）、`GetLastBarPriceAt(sid)`、`GetCcyLastBarPrice(code)`、`GetLastBarTimeAt`（最后一根 bar 价格的登记时间，无则 0）、`SetBarPriceAt(now, ins, price)`、`SetPriceAt(now, ins, ask, bid)`、`SetPricesAt(now, []PricePoint, side)`、`SetCcyPricesAt`、`IsPriceEmpty`、`Reset`、`RefreshLatestPriceAt(nowMS, exchange, catalog, ins)`（实盘刷新；`PriceState` 或 `exchange` 为 nil 时返回错误）。
 - **`MarketState`**（`com/market_state.go`）：`Prices *PriceState`、`PairCopied *PairCopiedState`，`NewMarketState()` 创建空表，`Reset()` 清空。
 - **`PairCopiedState`**：`values map[int32][2]int64`（sid → [barMS, waitMS]），`lastBarMs`/`lastCopiedMs` 为 atomic，只增不减（`atomicMax`），删除时重算。
 - **`Scheduler`**（`com/cron.go`）：`AddFunc/Start/Stop`，内部是 `banbox/cron/v3` 并使用 NTP 时钟。
@@ -372,14 +373,13 @@ run_policy:
 - `btime.Time()` 等函数在 `core.BackTestMode` 为 true 且 `CurTimeMS==0` 时会用实际 UTC 时间初始化，之后需要有人推进。
 - `utils.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`com.PriceExpireMS`（60 秒）或 `com.PriceStrictExpireMS`（10 秒），请按调用场景选择。
-- `core.IsFiat` 只检查子串 `USD` / `CNY`，凡包含这两个子串且不含 `/` 的符号都会按价格 1 返回。
+- 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不再产生价格。
 - **`*errs.Error` 转 `error` 的 typed-nil 门禁**（`scripts/typednil_test.go`，根目录运行 `go test ./scripts/ -run TestNoUnguardedErrsErrorToError -count=1`）：banexg 的 `*errs.Error` 为 nil 指针时转成 `error` 接口是非 nil，会把「成功」变成「失败」（如 `func() error` 里 `return session.Start()`）。门禁一次性对整个模块做类型检查，凡静态类型 `*errs.Error` 的值未经 nil 守卫流入静态类型 `error` 的位置即失败；检查的种类为 assign、assign-tuple、return、return-tuple、var、var-tuple、field、send，不检查调用实参；`if x != nil` / `x == nil` 的 else 内对 `x` 的返回、直接的 `errs.New*(...)` 调用视为已守卫。修复优先（`if e := f(); e != nil { return e }; return nil`）；确认已被检查器看不到的方式守卫时，才加入 `typedNilAllowlist`（`文件|所在函数|种类: 表达式文本` → 理由，不含行号）。白名单里不再命中的条目同样使门禁失败，修好或改名后须删除。`testing.Short()` 时跳过；构建不通过的包会被跳过（只记日志），所以门禁只覆盖当前能编译的包。
 
 ## 已知限制与设计取舍
 
 - 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
 - 进程级状态清单见 [runtime_context.md](../runtime_context.md)「进程级状态」：`config.DataDir` 与语言包、`orm.DefaultConfig()`（由 `orm.SetDefaultConfig` 安装）、`rpc` 默认配置、`core` 运行模式标志、`btime` 包级时钟。
-- `core.IsFiat` 为子串匹配，有意把 USDT/USDC 等稳定币视为价格 1。
 - `State.LiveMode/EnvReal` 是供热路径直接读取的导出字段，读取不加锁，setter 仅在启动阶段调用。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。
 - `cmd/orderinspect` 为一次性排查工具，不属于正式功能。

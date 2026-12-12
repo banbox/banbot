@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -397,18 +398,30 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 		for _, sid := range c.SpotSIDs {
 			spotSet[sid] = true
 		}
+		var cals []*calendar.Calendar
 		for _, sid := range requiredIDs {
 			symbol := task.Symbols.BySID(sid)
 			if symbol == nil {
 				return nil, fmt.Errorf("factor: storage SID %d missing symbol identity", sid)
 			}
+			if cal := symbol.Calendar(); !slices.Contains(cals, cal) {
+				cals = append(cals, cal)
+			}
 			if declared := c.Snapshot.SIDMap[sid]; declared != "" && declared != symbol.Symbol {
 				return nil, fmt.Errorf("factor: storage SID %d identity mismatch", sid)
 			}
 			c.Snapshot.SIDMap[sid] = symbol.Symbol
+			if c.Snapshot.Assets == nil {
+				c.Snapshot.Assets = map[int32]string{}
+			}
+			c.Snapshot.Assets[sid] = symbol.Asset
 			if symbol.Kind == orm.KindSpot {
 				spotSet[sid] = true
 			}
+		}
+		if view := task.Config.View(); view != nil && view.TimeRange != nil {
+			c.Manifest.Labels = slices.Clone(c.Manifest.Labels)
+			calendarLabelPeriods(c.Manifest.Labels, view.TimeRange.EndMS, cals)
 		}
 		if len(spotSet) > 0 {
 			spotIDs := make([]int32, 0, len(spotSet))

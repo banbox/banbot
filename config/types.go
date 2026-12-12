@@ -46,6 +46,7 @@ type Config struct {
 	Markets               map[string]*MarketConfig          `yaml:"markets,omitempty" mapstructure:"markets"`
 	Venues                map[string]map[string]interface{} `yaml:"venues,omitempty" mapstructure:"venues"`
 	BaseCurrency          string                            `yaml:"base_currency,omitempty" mapstructure:"base_currency"`
+	PeggedCurrencies      []string                          `yaml:"pegged_currencies,omitempty" mapstructure:"pegged_currencies"` // tokens priced 1:1 with base_currency (e.g. a stablecoin); only base_currency is par otherwise
 	OdBookTtl             int64                             `yaml:"odbook_ttl,omitempty" mapstructure:"odbook_ttl"`
 	StopEnterBars         int                               `yaml:"stop_enter_bars,omitempty" mapstructure:"stop_enter_bars"`
 	ConcurNum             int                               `yaml:"concur_num,omitempty" mapstructure:"concur_num"`

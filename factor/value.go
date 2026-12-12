@@ -489,6 +489,9 @@ func canonical(buffer *bytes.Buffer, value reflect.Value, active *map[visit]bool
 	case reflect.Struct:
 		t := value.Type()
 		for i := 0; i < value.NumField(); i++ {
+			if t.Field(i).Tag.Get("hash") == "-" { // derived from identity (e.g. SnapshotSpec.Assets): not content
+				continue
+			}
 			buffer.WriteString(t.Field(i).Name)
 			if err := canonical(buffer, value.Field(i), active); err != nil {
 				return err

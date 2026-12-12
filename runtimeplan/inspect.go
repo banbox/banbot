@@ -86,9 +86,11 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 			Symbol: item.Symbol, Base: item.Base, Quote: item.Quote, Settle: item.Settle, Combined: item.Combined, ListMs: item.ListMS, DelistMs: item.DelistMS,
 		})
 	}
-	// the frozen universe is the whole catalog: bare symbols resolve on the first market's data venue, the
-	// configured markets select instruments by (data venue, market label) below (configKey)
-	symbolState := orm.NewCatalogForVenue(cfg.Markets[cfg.MarketLabels()[0]].DataVenue())
+	// the frozen universe is the whole catalog: the configured markets select instruments by (data venue, market
+	// label) below (configKey). Bare symbols resolve on the data venue the markets share; markets on several
+	// venues leave the catalog without a default venue, so a bare symbol is ambiguous instead of silently taken
+	// from whichever market sorts first
+	symbolState := orm.NewCatalogForVenue(sharedDataVenue(cfg))
 	if err := symbolState.SetInstruments(symbols); err != nil {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
@@ -906,4 +908,21 @@ func hashJSON(domain string, value any) (string, error) {
 		return "", err
 	}
 	return domainHash(domain, data), nil
+}
+
+// sharedDataVenue is the data venue every configured market uses, "" when they differ (or there are none).
+func sharedDataVenue(cfg *config.Config) string {
+	venue, seen := "", false
+	for _, label := range cfg.MarketLabels() {
+		market := cfg.Markets[label]
+		if market == nil {
+			continue
+		}
+		if !seen {
+			venue, seen = market.DataVenue(), true
+		} else if market.DataVenue() != venue {
+			return ""
+		}
+	}
+	return venue
 }

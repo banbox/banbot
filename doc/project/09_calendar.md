@@ -24,7 +24,7 @@
 | `template.go` | `Template`/`TemplateSpec`、`ExpandTemplates`、`NewFromTemplates` |
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |
-| `annual.go` | 报表年化：`DaysPerYear(endMS, cals...)`（窗口常量 `AnnualWindowDays=365`；组合交易日并集的年化因子）、`UnionTradingDay(date, cals...)`（日期是否为任一日历的交易日） |
+| `annual.go` | 报表年化：`DaysPerYear(endMS, cals...)`（窗口常量 `AnnualWindowDays=365`；组合交易日并集的年化因子）、`PeriodsPerYear(endMS, intervalMS, cals...)`（任意 bar 周期的每年周期数）、`UnionTradingDay(date, cals...)`（日期是否为任一日历的交易日） |
 
 ## 核心类型
 
@@ -132,6 +132,8 @@
 - 单一市场化为该市场自己的每年交易日数（美股约 252，A 股约 243，取决于日历里的假日）；
 - 混合市场（如美股 + A 股）取交易日并集，因子 = 并集的每年日期数，介于各成员与 365 之间；
 - 窗口内无任何已覆盖日期时返回 `(365, false)`。
+
+`PeriodsPerYear(endMS, intervalMS, cals...)` 是任意周期 bar 收益序列的年化周期数：无日历/含 `nil` 或 24x7 恒为 365.25 天按周期折算的墙钟值；否则整日且不足 7 天的周期取 `DaysPerYear × 1 天/周期`，≥7 天的周期按日历时间（周、月是自然周期），日内周期取 `DaysPerYear × 每个交易日的 bar 数`（最活跃日历在窗口已覆盖部分上的 `ExpectedBars` 交易日均值）；窗口未被日历覆盖时返回墙钟值与 `ok=false`。因子研究标签的 `PeriodsPerYear`（`entry` 的 `calendarLabelPeriods`）用它按所交易品种的日历重算。
 
 `UnionTradingDay(date, cals...)` 是日频观测序列的成员判定（用于 Ulcer 的逐日观测与 `ormo.NewDayGrid`）。报表侧用法见 `08_entry_opt_web_rpc.md` 的“报表的交易日与基础货币”。
 

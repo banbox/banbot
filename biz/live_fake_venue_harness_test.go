@@ -797,9 +797,9 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	} else {
 		markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Settles: []string{"USDT"}, Accounts: []string{fvAccCrypt}},
 			w.venues[crypto], w.venues[crypto])
-		markets.AddMarket(&exg.MarketCtx{Label: "cnfut", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
+		markets.AddMarket(&exg.MarketCtx{Label: "cnfut", Profile: "cn_future", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
 			dataEx, w.venues[fut])
-		markets.AddMarket(&exg.MarketCtx{Label: "cnstock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
+		markets.AddMarket(&exg.MarketCtx{Label: "cnstock", Profile: "cn_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
 			dataEx, w.venues[stock])
 	}
 	rt.markets = markets

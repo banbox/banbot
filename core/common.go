@@ -156,13 +156,6 @@ func dumpPerfs(outDir string, jobPerfs map[string]*JobPerf, stratPerfSta map[str
 	log.Info("dump strat_perfs ok", zap.String("path", outName))
 }
 
-/*
-IsFiat Is it legal tender? 是否是法币
-*/
-func IsFiat(code string) bool {
-	return strings.Contains(code, "USD") || strings.Contains(code, "CNY")
-}
-
 func PNorm(min, max float64) *Param {
 	return &Param{
 		VType: VTypeNorm,

@@ -77,6 +77,20 @@ func TestNormalizeMarketsAcceptsValidConfigs(t *testing.T) {
 		check func(t *testing.T, cfg *Config)
 	}{
 		{
+			name: "pegged currencies are normalized and never repeat the base",
+			cfg: &Config{
+				Markets:          map[string]*MarketConfig{"crypto": {Venue: "binance"}},
+				BaseCurrency:     "usd",
+				PeggedCurrencies: []string{" usdt ", "USDC", "usdt", "USD", ""},
+			},
+			check: func(t *testing.T, cfg *Config) {
+				if !reflect.DeepEqual(cfg.PeggedCurrencies, []string{"USDT", "USDC"}) ||
+					!reflect.DeepEqual(cfg.ParityCurrencies(), []string{"USD", "USDT", "USDC"}) {
+					t.Fatalf("pegged %v parity %v", cfg.PeggedCurrencies, cfg.ParityCurrencies())
+				}
+			},
+		},
+		{
 			name: "venue shorthand is data and broker",
 			cfg: &Config{
 				Markets:      map[string]*MarketConfig{"crypto": {Venue: " binance ", Type: " Linear "}},

@@ -464,6 +464,12 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 			}
 			c.Snapshot.SIDMap[sid] = symbol
 		}
+		for sid, asset := range cfg.Snapshot.Assets {
+			if c.Snapshot.Assets == nil {
+				c.Snapshot.Assets = map[int32]string{}
+			}
+			c.Snapshot.Assets[sid] = asset
+		}
 		for sid, unit := range cfg.Execution.Instruments {
 			if previous, ok := c.Execution.Instruments[sid]; ok && (previous.ID != unit.ID || previous.Version != unit.Version || previous.Valuation != unit.Valuation || previous.SettlementCurrency != unit.SettlementCurrency || previous.MoneyScale != unit.MoneyScale || previous.MinSteps != unit.MinSteps || !previous.QuantityStep.Equal(unit.QuantityStep) || !previous.ContractSize.Equal(unit.ContractSize) || !previous.PriceTick.Equal(unit.PriceTick) || !previous.MinNotional.Equal(unit.MinNotional)) {
 				return runner.Config{}, errors.New("factor: conflicting live instrument units")

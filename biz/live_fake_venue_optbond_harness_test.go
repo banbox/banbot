@@ -430,8 +430,11 @@ func fvUSMSRaw(tz, at string) int64 {
 
 // addMarket binds the market of the US account: data and trading on the broker, stocks, options and bonds.
 func (p *fvUSProfile) addMarket(markets *exg.Markets, data banexg.BanExchange, broker *fvVenue) {
-	markets.AddMarket(&exg.MarketCtx{Label: "usstock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock, banexg.AssetBond},
+	// a market names one rule profile: stocks and options follow us_stock, bonds their own
+	markets.AddMarket(&exg.MarketCtx{Label: "usstock", Profile: "us_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock},
 		Kinds: []string{"spot", "option"}, Accounts: []string{fvUSAccount}}, data, broker)
+	markets.AddMarket(&exg.MarketCtx{Label: "usbond", Profile: "bond", Type: banexg.MarketSpot, Assets: []string{banexg.AssetBond},
+		Kinds: []string{"spot"}, Accounts: []string{fvUSAccount}}, data, broker)
 }
 
 // patchSpec adds the option / bond terms to the execution unit of an instrument, as the real account construction

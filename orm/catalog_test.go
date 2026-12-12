@@ -408,6 +408,15 @@ func TestCatalogPublishReplacesVersionAndMovesIdentity(t *testing.T) {
 
 func TestCatalogRuleSetIsCachedPerVersion(t *testing.T) {
 	c := newTestCatalog(t, "", multiVenueInstruments()...)
+	c.SetRuleProfiles(nil, func(ins *Instrument) string { // the profile its market names, for the listed stock
+		switch ins.Scope {
+		case "XNAS":
+			return "us_stock"
+		case "XSGE":
+			return "cn_future"
+		}
+		return DefaultRuleProfile(ins)
+	})
 	first, err := c.RuleSet(1)
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +471,7 @@ func TestCatalogRuleSetIsCachedPerVersion(t *testing.T) {
 	if _, err := none.RuleSet(1); err == nil {
 		t.Fatal("nil catalog")
 	}
-	// no profile is known for a stock priced in a currency without a market profile
+	// a stock outside every market has no profile (the pricing currency is not a market)
 	c.Cache(&Instrument{ID: 7, Scope: "XTKS", Symbol: "7203", Asset: banexg.AssetStock, Quote: "JPY", Settle: "JPY"})
 	if _, err := c.RuleSet(7); err == nil || !strings.Contains(err.Error(), "no rule profile for instrument XTKS:7203") {
 		t.Fatalf("instrument without a profile = %v", err)
@@ -484,6 +493,12 @@ func TestCatalogRuleSetIsCachedPerVersion(t *testing.T) {
 func TestCatalogSetRuleProfilesUsesCustomProfileFunction(t *testing.T) {
 	c := newTestCatalog(t, "", multiVenueInstruments()...)
 	c.Cache(&Instrument{ID: 7, Scope: "XTKS", Symbol: "7203", Asset: banexg.AssetStock, Quote: "JPY", Settle: "JPY", Tick: 1})
+	c.SetRuleProfiles(nil, func(ins *Instrument) string {
+		if ins.Asset == banexg.AssetStock {
+			return "us_stock"
+		}
+		return DefaultRuleProfile(ins)
+	})
 	before, err := c.RuleSet(1)
 	if err != nil {
 		t.Fatal(err)
@@ -534,25 +549,28 @@ func TestCatalogSetRuleProfilesUsesCustomProfileFunction(t *testing.T) {
 	}
 	c.SetRuleProfiles(nil, DefaultRuleProfile)
 	if _, err := c.RuleSet(7); err == nil {
-		t.Fatal("the default profile function knows no JPY stock profile")
+		t.Fatal("the default profile function knows no stock profile: a stock's profile comes from its market")
 	}
 }
 
 func TestDefaultRuleProfileTable(t *testing.T) {
+	// The profile never depends on the pricing currency: a session-calendar market (A-share, CNY) and a US one
+	// priced in the same currency family get no guess, and a 24x7 asset class gets its one profile.
 	for _, tc := range []struct {
+		name                       string
 		asset, quote, settle, want string
 	}{
-		{"", "USDT", "", "crypto"}, {banexg.AssetCrypto, "USD", "BTC", "crypto"},
-		{banexg.AssetForex, "USD", "USD", "forex"}, {banexg.AssetCFD, "USD", "", "forex"}, {banexg.AssetBond, "CNY", "CNY", "bond"},
-		{banexg.AssetStock, "CNY", "CNY", "cn_stock"}, {banexg.AssetStock, "HKD", "HKD", "hk_stock"}, {banexg.AssetStock, "USD", "USD", "us_stock"},
-		{banexg.AssetETF, "CNY", "", "cn_stock"}, {banexg.AssetETF, "USD", "", "us_stock"}, {banexg.AssetIndex, "HKD", "", "hk_stock"},
-		{banexg.AssetFuture, "CNY", "CNY", "cn_future"}, {banexg.AssetFuture, "USD", "USD", "us_future"},
-		{banexg.AssetStock, "", "HKD", "hk_stock"}, // the settle currency when the quote names no market
-		{banexg.AssetStock, "JPY", "JPY", ""}, {banexg.AssetFuture, "HKD", "", ""}, {banexg.AssetStock, "", "", ""},
-		{"warrant", "USD", "USD", ""},
+		{"default asset is crypto", "", "USDT", "", "crypto"}, {"crypto", banexg.AssetCrypto, "USD", "BTC", "crypto"},
+		{"forex", banexg.AssetForex, "USD", "USD", "forex"}, {"cfd", banexg.AssetCFD, "USD", "", "forex"},
+		{"bond", banexg.AssetBond, "CNY", "CNY", "bond"},
+		{"a-share quote CNY", banexg.AssetStock, "CNY", "CNY", ""}, {"hk stock", banexg.AssetStock, "HKD", "HKD", ""},
+		{"us stock", banexg.AssetStock, "USD", "USD", ""}, {"etf", banexg.AssetETF, "CNY", "", ""},
+		{"index", banexg.AssetIndex, "HKD", "", ""},
+		{"cn future", banexg.AssetFuture, "CNY", "CNY", ""}, {"us future", banexg.AssetFuture, "USD", "USD", ""},
+		{"unknown asset", "warrant", "USD", "USD", ""},
 	} {
 		if got := DefaultRuleProfile(&Instrument{Asset: tc.asset, Quote: tc.quote, Settle: tc.settle}); got != tc.want {
-			t.Errorf("DefaultRuleProfile(asset %q, quote %q, settle %q) = %q, want %q", tc.asset, tc.quote, tc.settle, got, tc.want)
+			t.Errorf("%s: DefaultRuleProfile(asset %q, quote %q, settle %q) = %q, want %q", tc.name, tc.asset, tc.quote, tc.settle, got, tc.want)
 		}
 	}
 	if DefaultRuleProfile(nil) != "" {
@@ -567,13 +585,6 @@ func TestDefaultRuleProfileTable(t *testing.T) {
 	for _, name := range defaultRuleProfileAssets {
 		if !slices.Contains(known, name) {
 			t.Errorf("profile %q is not embedded", name)
-		}
-	}
-	for _, byCurrency := range defaultRuleProfiles {
-		for _, name := range byCurrency {
-			if !slices.Contains(known, name) {
-				t.Errorf("profile %q is not embedded", name)
-			}
 		}
 	}
 }

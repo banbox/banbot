@@ -93,9 +93,11 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 		copyDeps.Symbols.BindMarkets(markets)
 		copyDeps.Markets = markets
 		copyDeps.Market = com.NewMarketState()
+		copyDeps.Market.Prices.CopyParityFrom(original.Market)
 	} else {
 		exchange, market := original.identity()
 		copyDeps.Market = com.NewMarketState()
+		copyDeps.Market.Prices.CopyParityFrom(original.Market)
 		copyDeps.Symbols = orm.NewCatalogWithAllocatorForVenue(original.Symbols.SIDAllocator(), exchange)
 		if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {
 			return nil, err

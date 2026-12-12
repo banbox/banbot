@@ -180,8 +180,14 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			if ins.CalendarID == "" || ins.TZ == "" {
 				t.Fatalf("calendar reference missing: id=%q tz=%q", ins.CalendarID, ins.TZ)
 			}
-			if got := DefaultRuleProfile(ins); got != fx.profile {
-				t.Fatalf("DefaultRuleProfile = %q, want %q", got, fx.profile)
+			// the fallback knows only the asset classes with one profile everywhere; a stock or future takes the
+			// profile of its market (here the fixture's), whatever currency it is priced in
+			wantDefault := defaultRuleProfileAssets[ins.Asset]
+			if ins.Asset == "" {
+				wantDefault = "crypto"
+			}
+			if got := DefaultRuleProfile(ins); got != wantDefault || (wantDefault != "" && got != fx.profile) {
+				t.Fatalf("DefaultRuleProfile = %q, want %q (fixture profile %q)", got, wantDefault, fx.profile)
 			}
 			ins.ID, ins.Ver = int32(i+1), 1_750_000_000_123_456+int64(i)
 			for _, quest := range []bool{false, true} {
@@ -206,6 +212,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolve market spec: %v", err)
 			}
+			catalog.SetRuleProfiles(nil, func(*Instrument) string { return fx.profile })
 			fromCatalog, err := catalog.RuleSet(ins.ID)
 			if err != nil {
 				t.Fatalf("catalog rule set: %v", err)

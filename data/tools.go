@@ -815,12 +815,20 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	}
 	var items []*Col
 	val0 := decimal.NewFromInt(0)
+	// The annualisation comes from the sampling of the file itself (observations per elapsed year), so a
+	// session-calendar series (about 243 trading days) is not counted as 252 or 365 and an intraday one is not
+	// counted as daily. When the dates and timeframe say nothing, the ratios are per period.
+	annual := filePerfYears(rows, args, !isPrice) > 0
+	if !annual {
+		logger.Warn("file sampling unknown, sharpe/sortino are per-period (not annualized)")
+	}
 	for i, col := range colData {
-		sharpe, err_ := utils.DecSharpeRatio(col, val0)
+		periods := filePerfPeriods(len(col), filePerfYears(rows, args, !isPrice))
+		sharpe, err_ := utils.DecSharpeRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
 		}
-		sortino, err_ := utils.DecSortinoRatio(col, val0)
+		sortino, err_ := utils.DecSortinoRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			sortino = decimal.NewFromFloat(0)
 		}
@@ -898,6 +906,15 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 		}
 	}
 	return utils.WriteCsvFile(args.OutPath, outRows, false)
+}
+
+// filePerfPeriods is the number of observations per year of a series of n returns spanning years (0 = unknown,
+// 1: no annualisation).
+func filePerfPeriods(n int, years float64) int {
+	if n <= 0 || years <= 0 {
+		return 1
+	}
+	return max(1, int(math.Round(float64(n)/years)))
 }
 
 // Price inputs span the first through last observation. Return inputs need an

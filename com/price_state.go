@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -36,6 +37,7 @@ type PriceState struct {
 	lockBars   sync.RWMutex
 	loadMu     sync.Mutex
 	lastLoadMS int64
+	parity     atomic.Pointer[map[string]struct{}]
 }
 
 // NewPriceState creates an empty price table.
@@ -48,6 +50,47 @@ func NewPriceState() *PriceState {
 		ccyBids:   make(map[string]core.Int64Flt),
 		ccyAsks:   make(map[string]core.Int64Flt),
 	}
+}
+
+// SetParityCurrencies declares the currencies worth exactly one unit of the account base currency: the base
+// currency itself and any token configured as pegged to it (a stablecoin is not fiat; it is only par when the
+// configuration says so). Nothing else is priced by assumption: another fiat currency needs a quote like any
+// other. Pass nothing to clear.
+func (p *PriceState) SetParityCurrencies(codes ...string) {
+	if p == nil {
+		return
+	}
+	set := make(map[string]struct{}, len(codes))
+	for _, code := range codes {
+		if code = strings.ToUpper(strings.TrimSpace(code)); code != "" {
+			set[code] = struct{}{}
+		}
+	}
+	p.parity.Store(&set)
+}
+
+// CopyParityFrom takes the parity currencies of another market state (a copy of a runtime's prices keeps the
+// account's base currency).
+func (p *PriceState) CopyParityFrom(from *MarketState) {
+	if p == nil || from == nil || from.Prices == nil {
+		return
+	}
+	if set := from.Prices.parity.Load(); set != nil {
+		p.parity.Store(set)
+	}
+}
+
+// IsParityCurrency reports whether code is worth exactly one unit of the base currency (SetParityCurrencies).
+func (p *PriceState) IsParityCurrency(code string) bool {
+	if p == nil || code == "" || strings.Contains(code, "/") {
+		return false
+	}
+	set := p.parity.Load()
+	if set == nil {
+		return false
+	}
+	_, ok := (*set)[code]
+	return ok
 }
 
 // RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds) and checks that ins has a valid
@@ -84,10 +127,10 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchan
 	return nil
 }
 
-// quoteIsFiat reports whether the instrument is priced and settled in a fiat currency, so that its price is also
-// the price of its base currency.
-func quoteIsFiat(ins *orm.Instrument) bool {
-	return ins != nil && ins.Base != "" && core.IsFiat(ins.Quote) && (ins.Settle == "" || ins.Settle == ins.Quote)
+// quoteIsParity reports whether the instrument is priced and settled in a parity currency (the account base
+// currency or a configured peg), so that its price is also the price of its base currency.
+func (p *PriceState) quoteIsParity(ins *orm.Instrument) bool {
+	return ins != nil && ins.Base != "" && p.IsParityCurrency(ins.Quote) && (ins.Settle == "" || ins.Settle == ins.Quote)
 }
 
 func midPrice(nowMS int64, expMS int64, side string, bids, asks func() (core.Int64Flt, bool)) (float64, bool) {
@@ -134,12 +177,12 @@ func (p *PriceState) GetPriceSafeExpAt(nowMS int64, sid int32, side string, expM
 	return -1
 }
 
-// GetCcyPriceAt is GetPriceSafeExpAt for a currency code. A fiat currency is worth 1.
+// GetCcyPriceAt is GetPriceSafeExpAt for a currency code. A parity currency (SetParityCurrencies) is worth 1.
 func (p *PriceState) GetCcyPriceAt(nowMS int64, code, side string, expMS int64) float64 {
 	if p == nil {
 		return -1
 	}
-	if core.IsFiat(code) && !strings.Contains(code, "/") {
+	if p.IsParityCurrency(code) {
 		return 1
 	}
 	p.lockPrices.RLock()
@@ -173,12 +216,12 @@ func (p *PriceState) GetLastBarPriceAt(sid int32) float64 {
 	return -1
 }
 
-// GetCcyLastBarPrice returns the last bar price of a currency code (a fiat currency is worth 1), -1 when unknown.
+// GetCcyLastBarPrice returns the last bar price of a currency code (a parity currency is worth 1), -1 when unknown.
 func (p *PriceState) GetCcyLastBarPrice(code string) float64 {
 	if p == nil {
 		return -1
 	}
-	if core.IsFiat(code) && !strings.Contains(code, "/") {
+	if p.IsParityCurrency(code) {
 		return 1
 	}
 	p.lockBars.RLock()
@@ -212,7 +255,7 @@ func (p *PriceState) SetBarPriceAt(nowMS int64, ins *orm.Instrument, price float
 	item := core.Int64Flt{Int: nowMS, Val: price}
 	p.lockBars.Lock()
 	p.barPrices[ins.ID] = item
-	if quoteIsFiat(ins) {
+	if p.quoteIsParity(ins) {
 		p.ccyBars[ins.Base] = item
 	}
 	p.lockBars.Unlock()
@@ -224,7 +267,7 @@ func (p *PriceState) SetPriceAt(nowMS int64, ins *orm.Instrument, ask, bid float
 		return
 	}
 	p.lockPrices.Lock()
-	alias := quoteIsFiat(ins)
+	alias := p.quoteIsParity(ins)
 	if ask > 0 {
 		item := core.Int64Flt{Int: nowMS, Val: ask}
 		p.askPrices[ins.ID] = item
@@ -263,7 +306,7 @@ func (p *PriceState) SetPricesAt(nowMS int64, data []PricePoint, side string) {
 			continue
 		}
 		item := core.Int64Flt{Int: nowMS, Val: point.Price}
-		alias := quoteIsFiat(point.Ins)
+		alias := p.quoteIsParity(point.Ins)
 		if updateAsk {
 			p.askPrices[point.Ins.ID] = item
 			if alias {

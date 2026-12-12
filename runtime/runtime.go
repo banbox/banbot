@@ -898,6 +898,8 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		defaultAccount = opts.AccountOwnerKey.Account
 	}
 	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
+	market := com.NewMarketState()
+	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
 		Process:           p,
@@ -905,7 +907,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		Core:              coreState,
 		Config:            snapshot,
 		Clock:             clock,
-		Market:            com.NewMarketState(),
+		Market:            market,
 		Symbols:           symbols,
 		Storage:           opts.Storage,
 		Batch:             strat.NewBatchState(),

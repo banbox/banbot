@@ -3,7 +3,7 @@ package strat
 import (
 	"math"
 	"reflect"
-	"strings"
+	"slices"
 	"sync"
 
 	"github.com/banbox/banbot/com"
@@ -206,8 +206,10 @@ func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, map[string]*confi
 }
 
 func (s *StratJob) coinFallbackPrice(coin string) float64 {
-	if core.IsFiat(coin) && !strings.Contains(coin, "/") {
-		return 1
+	if s != nil {
+		if cfg, _, _ := s.runtimeConfigAndAccounts(); cfg != nil && slices.Contains(cfg.ParityCurrencies(), coin) {
+			return 1
+		}
 	}
 	if s != nil && s.runtimePrices != nil {
 		if p := s.runtimePrices.GetCcyPriceAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
@@ -218,7 +220,7 @@ func (s *StratJob) coinFallbackPrice(coin string) float64 {
 		}
 	}
 	if s != nil && s.Ins != nil && s.Env != nil {
-		if s.Ins.Base == coin && core.IsFiat(s.Ins.Quote) {
+		if s.Ins.Base == coin && s.runtimePrices != nil && s.runtimePrices.IsParityCurrency(s.Ins.Quote) {
 			if c := s.Env.Close.Get(0); isFinitePositive(c) {
 				return c
 			}
