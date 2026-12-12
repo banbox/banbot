@@ -13,11 +13,11 @@ export interface DevGetSymbolGapsInput {
 	tf?: string;
 	start?: number;
 	end?: number;
-	offset?: number;
+	cursor?: string;
 	limit?: number;
 }
 
-export type DevGetSymbolGapsOutput = { data: null | Array<null | { has_data: boolean; sid: number; start_ms: number; stop_ms: number; table: string; timeframe: string; }>; total: number; };
+export type DevGetSymbolGapsOutput = { items: null | Array<null | { has_data: boolean; sid: number; start_ms: number; stop_ms: number; table: string; timeframe: string; }>; next_cursor?: string; total: number; };
 
 export interface DevListSymbolsInput {
 	cursor?: string;
