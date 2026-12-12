@@ -238,6 +238,9 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 6. `biz.BindRuntimeDeps(runtime.BizDeps())`（`biz/trader.go`）：这是 `strat.State` 绑定 Runtime 的 `Env` 与 `Accounts/Orders` 的实际位置，并由 `biz/job_orders.go:30` 绑定订单处理器。
 7. 登记到 `p.runtimes` 并注册活动 Process；`Process` 已关闭则回滚。
 
+### 9-fork. 派生运行时（`runtime/fork.go` `Runtime.Fork`）
+`Fork(ForkOptions{Config, StartAt, Logger, AdmissionPairs})` 从一个已同步市场的运行时派生独立运行时，供超参优化试验、`--separate` 逐策略回测与轮动接力使用（`biz.RuntimeDeps.Forker` 是 opt 侧入口，`ForkDeps`）。**共享**（由基础运行时或会话持有，派生者关闭时不动）：场所会话与 `Markets`、`Storage` 与 SID 分配器、已同步的 `orm.Catalog`（`Options.SharedSymbols`：品种主表、市场表、规则历史、杠杆档位）；**独立**（派生者新建并随它关闭）：`core.State`、时钟、配置快照（克隆）、`MarketState`、策略/订单/钱包状态、数据源 `Catalog`、调度器。派生者的 `SyncMarkets` 只把自身配置里的品种名解析到共享目录（`symbolsSynced`），不再重复同步。仅无账户所有者、Hub 桥、旧发送器的普通运行时可 Fork；基础运行时须先 `SyncMarkets`。共享目录的运行时（`symbolsShared`）关闭时不 `Reset` 目录。入口会话另按 `symbolsKey`（`marketsKey` + 运行模式 + 数据目录 + 规则历史策略）缓存回测与数据运行时的已同步目录（`explicitEntrySession.symbols`），会话内后续运行时用 `Options.SharedSymbols` 复用，不再同步。
+
 ### 9a. 启动同步（`runtime/markets.go` `Runtime.SyncMarkets`）
 
 每个带市场的 Runtime 在选品与任何消费者启动之前执行一次（`entry` 的 `syncRuntime` 调用，随后初始化各场所的杠杆档位）；没有市场时直接返回。

@@ -116,6 +116,7 @@
 | hist_series_feeder.go | 独立时序（非 K 线）的分页回放 feeder（`HistSeriesFeeder`） |
 | pipeline/ | 每品种的 bar 流水线（不依赖 data）：`BarAssembler`（每个（品种, 目标周期）一个，只持有未闭合桶 `WaitBar`、缺口游标 `SubNextMS`、投递游标 `NextMS` 与批量合成缓冲）、`Policy`（`Revisable` 允许乱序/修正，`BatchSynthesis` 批量合成）、`Env`（日历、重采样、缺口读取、复权重定锚）与实盘专用的 `OpenBarGate`（未闭合 bar 的近似完成启发式） |
 | pipeline_env.go | `barEnv`（`pipeline.Env` 的 data 实现：以 RuntimeDeps 的品种目录重采样与读缺口，feeder 上附带复权）与 `feederPolicy`（一次解析 feeder 的准入策略） |
+| bar_cache.go | `BarWindowCache`：试验运行共享的只读历史窗口缓存，键为（sid, tf, 字段, 区间, 页长, 读取方式），已解码的 `[]*orm.DataSeries` 不改 `Values`；`Load` 给每个读者逐行浅拷贝（feeder 会就地写 `Ins/Sid/IsWarmUp`），同窗口并发读只触发一次读库，超过字节预算的窗口直通不缓存；`TfSeriesLoader.SetNext` 与 `Feeder.getTfKlines`（预热）经 `RuntimeDeps.SetBarCache` 安装的缓存读取 |
 | feeder.go | 单交易对 feeder：`SeriesFeeder` / `DBSeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `fireCallBacks`；`TfSeriesLoader` 分批读库 |
 | limit_gap.go | 价带缺失跟踪：feeder 发现已闭合 bar 缺少表族的涨跌停价列时记入 `RuntimeDeps.MissingLimitSids()` 并告警一次 |
 | feeder_adjust.go | feeder 的读取时复权（`feederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
