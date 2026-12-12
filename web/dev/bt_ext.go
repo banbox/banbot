@@ -3,22 +3,16 @@ package dev
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/btime"
@@ -27,14 +21,11 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
-	"gopkg.in/yaml.v3"
 )
 
 const (
 	btStatusCancelled = tasks.StatusCancelled
 	btCancelGrace     = 3 * time.Second
-	btGridLimit       = 64
-	btCompareLimit    = 8
 )
 
 var errBacktestNotQueued = errors.New("backtest is no longer queued")
@@ -63,59 +54,10 @@ func (s *DevServer) cancelBacktest(ctx context.Context, id int64) error {
 	return err
 }
 
-type btBatchInfo struct {
-	BatchID     string             `json:"batchId,omitempty"`
-	BatchSize   int                `json:"batchSize,omitempty"`
-	BatchParams map[string]float64 `json:"batchParams,omitempty"`
-}
-
-func withBtBatch(task *ormu.Task, info string) string {
-	var batch btBatchInfo
-	if json.Unmarshal([]byte(task.Info), &batch) != nil || batch.BatchID == "" {
-		return info
-	}
-	fields := make(map[string]json.RawMessage)
-	if info != "" && (json.Unmarshal([]byte(info), &fields) != nil || fields == nil) {
-		encoded, _ := json.Marshal(info)
-		fields = map[string]json.RawMessage{"info": encoded}
-	}
-	for key, value := range map[string]any{"batchId": batch.BatchID, "batchSize": batch.BatchSize, "batchParams": batch.BatchParams} {
-		fields[key], _ = json.Marshal(value)
-	}
-	raw, _ := json.Marshal(fields)
-	return string(raw)
-}
-
+// backtestSnapshot is the configuration a task ran with.
 func (s *DevServer) backtestSnapshot(task *ormu.Task) (string, error) {
-	if task.Config != "" {
-		if len(task.Config) > reportSnapshotLimit {
-			return "", errInvalidReportSnapshot
-		}
-		return task.Config, nil
-	}
-	dirs, err := s.taskReportDirs(task)
-	if err != nil {
-		return "", err
-	}
-	dir, err := s.taskBaseDir(task)
-	if err != nil {
-		return "", err
-	}
-	root, err := filepath.Abs(s.DataDir())
-	if err != nil {
-		return "", err
-	}
-	for _, candidate := range append([]string{dir}, dirs...) {
-		rel, relErr := filepath.Rel(root, candidate)
-		if relErr != nil {
-			return "", relErr
-		}
-		raw, readErr := readReportSnapshot(root, filepath.Join(rel, "config.yml"))
-		if !os.IsNotExist(readErr) {
-			return string(raw), readErr
-		}
-	}
-	return "", fiber.NewError(fiber.StatusNotFound, "backtest config snapshot not found")
+	snapshot, err := s.reports().Layout().Snapshot(task)
+	return snapshot, reportErr(err)
 }
 
 func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (map[string]any, error) {
@@ -128,7 +70,7 @@ func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) 
 	if err != nil {
 		return nil, err
 	}
-	data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": btSeparate(task)}
+	data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": report.Separate(task)}
 	if args.Config {
 		snapshot, err := s.backtestSnapshot(task)
 		if err != nil {
@@ -139,52 +81,13 @@ func (s *DevServer) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) 
 	return data, nil
 }
 
-func btSeparate(task *ormu.Task) bool {
-	var info struct{ Separate bool }
-	_ = json.Unmarshal([]byte(task.Info), &info)
-	return info.Separate || slices.Contains(strings.Fields(task.Args), "-separate")
-}
-
-// Preserve the recorded flags, changing only the output and config destinations.
-func btRerunArgs(original, newPath, fallback string) (string, error) {
-	if original == "" {
-		return fallback, nil
-	}
-	args := strings.Split(original, " ")
-	output, input := false, false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-out", "-config":
-			if i+1 >= len(args) || !strings.HasPrefix(args[i+1], "$backtest/") {
-				return "", fmt.Errorf("invalid recorded backtest %s path", args[i])
-			}
-			if args[i] == "-out" && !output {
-				suffix := ""
-				if strings.HasSuffix(args[i+1], "/run") && strings.Contains(fallback, "-out "+newPath+"/run ") {
-					suffix = "/run"
-				}
-				args[i+1], output = newPath+suffix, true
-			} else if args[i] == "-config" && !input {
-				args[i+1], input = newPath+"/config.yml", true
-			} else {
-				return "", fmt.Errorf("duplicate recorded backtest flag %s", args[i])
-			}
-			i++
-		}
-	}
-	if !output || !input {
-		return "", errors.New("recorded backtest is missing -out or -config")
-	}
-	return strings.Join(args, " "), nil
-}
-
 type btSubmission struct {
 	spec     *config.RunSpec
 	cfg      *config.Config
 	raw      []byte
 	separate bool
 	original string
-	batch    btBatchInfo
+	batch    report.BatchInfo
 }
 
 func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (runBtOut, error) {
@@ -214,7 +117,7 @@ func (s *DevServer) handleRerunBacktest(ctx context.Context, args btTaskID) (run
 	if err != nil {
 		return runBtOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	tasks, err := s.submitBtTasks(ctx, []btSubmission{{spec: spec, cfg: cfg, raw: []byte(snapshot), separate: btSeparate(task), original: task.Args}})
+	tasks, err := s.submitBtTasks(ctx, []btSubmission{{spec: spec, cfg: cfg, raw: []byte(snapshot), separate: report.Separate(task), original: task.Args}})
 	if err != nil {
 		return runBtOut{}, err
 	}
@@ -246,7 +149,7 @@ func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmissio
 		reserved = append(reserved, absPath)
 		path := filepath.Base(absPath)
 		btPath := "$backtest/" + path
-		args, err := btRerunArgs(item.original, btPath, webBacktestArgs(item.spec, btPath, item.separate))
+		args, err := report.RerunArgs(item.original, btPath, report.BacktestArgs(item.spec, btPath, item.separate))
 		if err != nil {
 			return nil, err
 		}
@@ -296,88 +199,6 @@ func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmissio
 	return tasks, nil
 }
 
-func expandBtGrid(dimensions map[string][]float64) ([]map[string]float64, error) {
-	if len(dimensions) == 0 || len(dimensions) > btGridLimit {
-		return nil, fmt.Errorf("grid must define 1 to %d parameter dimensions", btGridLimit)
-	}
-	keys := make([]string, 0, len(dimensions))
-	size := 1
-	for key, values := range dimensions {
-		if strings.TrimSpace(key) != key || key == "" || len(values) == 0 {
-			return nil, fmt.Errorf("grid parameter %q requires a name and values", key)
-		}
-		if len(values) > btGridLimit/size {
-			return nil, fmt.Errorf("grid exceeds %d combinations", btGridLimit)
-		}
-		seen := make(map[float64]bool, len(values))
-		for _, value := range values {
-			if math.IsNaN(value) || math.IsInf(value, 0) || seen[value] {
-				return nil, fmt.Errorf("grid parameter %q requires distinct finite values", key)
-			}
-			seen[value] = true
-		}
-		keys = append(keys, key)
-		size *= len(values)
-	}
-	slices.Sort(keys)
-	rows := make([]map[string]float64, size)
-	for i := range rows {
-		rows[i] = make(map[string]float64, len(keys))
-		index := i
-		for _, key := range keys {
-			values := dimensions[key]
-			rows[i][key] = values[index%len(values)]
-			index /= len(values)
-		}
-	}
-	return rows, nil
-}
-
-func btGridYAML(raw []byte, values map[string]float64) ([]byte, error) {
-	var fields map[string]any
-	if err := yaml.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	policies, _ := fields["run_policy"].([]any)
-	seen := make(map[string]bool, len(values))
-	for field, value := range values {
-		policyIndex, name := 0, field
-		if strings.HasPrefix(field, "run_policy.") {
-			parts := strings.SplitN(field, ".", 4)
-			if len(parts) != 4 || parts[2] != "params" {
-				return nil, fmt.Errorf("invalid policy parameter %q", field)
-			}
-			var err error
-			policyIndex, err = strconv.Atoi(parts[1])
-			if err != nil || policyIndex < 0 {
-				return nil, fmt.Errorf("invalid policy index in %q", field)
-			}
-			name = parts[3]
-		} else if len(policies) != 1 {
-			return nil, fmt.Errorf("%q must identify a policy as run_policy.<index>.params.<name>", field)
-		}
-		if name == "" || policyIndex >= len(policies) {
-			return nil, fmt.Errorf("invalid policy parameter %q", field)
-		}
-		policy, _ := policies[policyIndex].(map[string]any)
-		if policy == nil || policy["engine"] == config.EngineFactor {
-			return nil, fmt.Errorf("%q must select a time-series policy", field)
-		}
-		key := strconv.Itoa(policyIndex) + ":" + name
-		if seen[key] {
-			return nil, fmt.Errorf("duplicate grid parameter %q", field)
-		}
-		seen[key] = true
-		params, _ := policy["params"].(map[string]any)
-		if params == nil {
-			params = make(map[string]any)
-			policy["params"] = params
-		}
-		params[name] = value
-	}
-	return yaml.Marshal(fields)
-}
-
 func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (btGridOut, error) {
 	dimensions := make(map[string][]float64, len(args.Grid))
 	for name, values := range args.Grid {
@@ -390,7 +211,7 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 		}
 		dimensions[name] = numbers
 	}
-	rows, err := expandBtGrid(dimensions)
+	rows, err := report.ExpandGrid(dimensions)
 	if err != nil {
 		return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
@@ -417,7 +238,7 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 	batchID := rand.Text()
 	submissions := make([]btSubmission, 0, len(rows))
 	for i, row := range rows {
-		candidate, err := btGridYAML(raw, row)
+		candidate, err := report.GridYAML(raw, row)
 		if err != nil {
 			return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
@@ -432,7 +253,7 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 			return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("grid combination %d: %v", i+1, err))
 		}
 		submissions = append(submissions, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: args.Separate,
-			batch: btBatchInfo{BatchID: batchID, BatchSize: len(rows), BatchParams: row}})
+			batch: report.BatchInfo{BatchID: batchID, BatchSize: len(rows), BatchParams: row}})
 	}
 	tasks, err := s.submitBtTasks(ctx, submissions)
 	if err != nil {
@@ -456,7 +277,7 @@ func (s *DevServer) getBacktestBatch(ctx context.Context, in btBatchIn) (btBatch
 	}
 	defer conn.Close()
 	rows, err := conn.QueryContext(ctx, `SELECT id FROM task WHERE mode='backtest'
-		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, btGridLimit)
+		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, report.GridLimit)
 	if err != nil {
 		return btBatchOut{}, err
 	}
@@ -475,229 +296,15 @@ func (s *DevServer) getBacktestBatch(ctx context.Context, in btBatchIn) (btBatch
 	return btBatchOut{IDs: ids}, nil
 }
 
-type btCompareRow struct {
-	ID        int64               `json:"id"`
-	Status    int64               `json:"status"`
-	Inputs    map[string]any      `json:"inputs"`
-	Metrics   map[string]*float64 `json:"metrics"`
-	HasAssets bool                `json:"hasAssets"`
-}
-
-type btComparison struct {
-	Tasks       []btCompareRow `json:"tasks"`
-	Differences []string       `json:"differences"`
-}
-
-func (s *DevServer) getCompareMetrics(ctx context.Context, in btCompareIn) (*btComparison, error) {
-	parts := strings.Split(in.IDs, ",")
-	if len(parts) < 2 || len(parts) > btCompareLimit {
-		return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires 2 to 8 backtest IDs")
-	}
-	ids := make([]int64, len(parts))
-	for i, part := range parts {
-		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
-		if err != nil {
-			return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires distinct positive backtest IDs")
-		}
-		ids[i] = id
-	}
-	comparison, err := s.compareBacktests(ctx, ids)
+func (s *DevServer) getCompareMetrics(ctx context.Context, in btCompareIn) (*report.Comparison, error) {
+	ids, err := report.ParseCompareIDs(in.IDs)
 	if err != nil {
-		return nil, err
+		return nil, reportErr(err)
 	}
-	return comparison, nil
+	return s.compareBacktests(ctx, ids)
 }
 
-func (s *DevServer) compareBacktests(ctx context.Context, ids []int64) (*btComparison, error) {
-	if len(ids) < 2 || len(ids) > btCompareLimit {
-		return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires 2 to 8 backtest IDs")
-	}
-	seen := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		if id < 1 || seen[id] {
-			return nil, fiber.NewError(fiber.StatusBadRequest, "compare requires distinct positive backtest IDs")
-		}
-		seen[id] = true
-	}
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-	defer conn.Close()
-	rows := make([]btCompareRow, 0, len(ids))
-	for _, id := range ids {
-		task, err := getBacktestTask(ctx, qu, id)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, s.btCompareRow(task))
-	}
-	var differences []string
-	for key, value := range rows[0].Inputs {
-		switch key {
-		case "configFingerprint", "inputFingerprint", "binaryVersion", "displayTimezone":
-			continue
-		}
-		for _, row := range rows[1:] {
-			if !reflect.DeepEqual(value, row.Inputs[key]) {
-				differences = append(differences, key)
-				break
-			}
-		}
-	}
-	slices.Sort(differences)
-	return &btComparison{Tasks: rows, Differences: differences}, nil
-}
-
-func (s *DevServer) btCompareRow(task *ormu.Task) btCompareRow {
-	row := btCompareRow{ID: task.ID, Status: task.Status,
-		Inputs: map[string]any{"strategies": task.Strats, "periods": task.Periods, "pairs": task.Pairs,
-			"timeWindow": nil, "dataSource": nil, "fees": nil, "parameters": nil, "strategyVersion": nil, "separate": btSeparate(task),
-			"configFingerprint": nil, "inputFingerprint": nil, "binaryVersion": nil, "displayTimezone": nil},
-		Metrics: map[string]*float64{"orderNum": nil, "profitRate": nil, "winRate": nil, "maxDrawdown": nil,
-			"sharpe": nil, "sortinoRatio": nil, "totFee": nil}}
-	if task.StartAt > 0 && task.StopAt > 0 {
-		row.Inputs["timeWindow"] = []int64{task.StartAt, task.StopAt}
-	}
-	if snapshot, err := s.backtestSnapshot(task); err == nil {
-		if cfg, err := config.ParseUnifiedYAML([]byte(snapshot), "task.yml"); err == nil {
-			row.Inputs["configFingerprint"] = researchConfigFingerprint(snapshot)
-			if cfg.Root.DisplayTimezone != "" {
-				row.Inputs["displayTimezone"] = cfg.Root.DisplayTimezone
-			}
-			data := configDataSource(cfg.Root, cfg.Data["namespace"])
-			row.Inputs["dataSource"] = data
-			params := make([]map[string]any, 0, len(cfg.RunPolicy))
-			fees := make(map[string]any)
-			if slices.ContainsFunc(cfg.RunPolicy, func(policy *config.PolicyV2) bool { return policy.Engine == config.EngineTimeSeries }) {
-				fees["timeSeries"] = map[string]float64{"slippageBps": cfg.Root.BTSlippageBps, "fundingAprPct": cfg.Root.BTFundingApr}
-			}
-			versions := make(map[string]string)
-			for i, policy := range cfg.RunPolicy {
-				key := fmt.Sprintf("%d:%s", i, policy.Name)
-				params = append(params, map[string]any{"name": policy.Name, "engine": policy.Engine, "params": policy.Params, "pairParams": policy.PairParams})
-				if research, ok := policy.Factor["research"].(map[string]any); ok {
-					if costs := research["costs"]; costs != nil {
-						fees[key] = costs
-					}
-					if version, ok := research["code_revision"].(string); ok && version != "" {
-						versions[key] = version
-					}
-				}
-			}
-			row.Inputs["parameters"] = params
-			if len(fees) > 0 {
-				row.Inputs["fees"] = fees
-			}
-			if len(versions) > 0 {
-				row.Inputs["strategyVersion"] = versions
-			}
-		}
-	}
-	if task.Status != ormu.BtStatusDone {
-		return row
-	}
-	dirs, err := s.taskReportDirs(task)
-	if err != nil {
-		return row
-	}
-	var info struct {
-		Separate, Unified bool
-		BinaryVersion     string
-	}
-	_ = json.Unmarshal([]byte(task.Info), &info)
-	if info.BinaryVersion != "" {
-		row.Inputs["binaryVersion"] = info.BinaryVersion
-	}
-	if sourceVersion := btStrategySnapshotVersion(dirs); sourceVersion != "" {
-		versions, _ := row.Inputs["strategyVersion"].(map[string]string)
-		if versions == nil {
-			versions = make(map[string]string)
-		}
-		versions["sourceSnapshot"] = sourceVersion
-		row.Inputs["strategyVersion"] = versions
-	}
-	row.Inputs["inputFingerprint"] = researchInputFingerprint(task, row.Inputs)
-	if info.Unified {
-		return row
-	}
-	if info.Separate {
-		count := float64(task.OrderNum)
-		row.Metrics["orderNum"] = &count
-		return row
-	}
-	dir := firstReportDir(dirs, "detail.json")
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return row
-	}
-	defer root.Close()
-	if f, err := root.Stat("assets.html"); err == nil && f.Mode().IsRegular() {
-		row.HasAssets = true
-	}
-	if raw, err := root.ReadFile("detail.json"); err == nil {
-		var metrics struct {
-			OrderNum     *float64 `json:"orderNum"`
-			ProfitRate   *float64 `json:"totProfitPct"`
-			WinRate      *float64 `json:"winRatePct"`
-			MaxDrawdown  *float64 `json:"maxDrawDownPct"`
-			Sharpe       *float64 `json:"sharpeRatio"`
-			SortinoRatio *float64 `json:"sortinoRatio"`
-			TotalFee     *float64 `json:"totFee"`
-		}
-		if json.Unmarshal(raw, &metrics) == nil {
-			row.Metrics = map[string]*float64{"orderNum": metrics.OrderNum, "profitRate": metrics.ProfitRate,
-				"winRate": metrics.WinRate, "maxDrawdown": metrics.MaxDrawdown, "sharpe": metrics.Sharpe,
-				"sortinoRatio": metrics.SortinoRatio, "totFee": metrics.TotalFee}
-		}
-	}
-	return row
-}
-
-func btStrategySnapshotVersion(dirs []string) string {
-	hash := sha256.New()
-	count := 0
-	for _, dir := range dirs {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			return ""
-		}
-		err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if path == "." {
-				return nil
-			}
-			if !strings.HasPrefix(path, "strat_") {
-				if entry.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if !entry.Type().IsRegular() {
-				return nil
-			}
-			file, err := root.Open(path)
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			content := sha256.New()
-			if _, err := io.Copy(content, file); err != nil {
-				return err
-			}
-			fmt.Fprintf(hash, "%s\x00%x\n", path, content.Sum(nil))
-			count++
-			return nil
-		})
-		root.Close()
-		if err != nil {
-			return ""
-		}
-	}
-	if count == 0 {
-		return ""
-	}
-	return fmt.Sprintf("sha256:%x", hash.Sum(nil))
+func (s *DevServer) compareBacktests(ctx context.Context, ids []int64) (*report.Comparison, error) {
+	comparison, err := s.reports().Compare(ctx, ids)
+	return comparison, reportErr(err)
 }

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
 
 	"github.com/gofiber/fiber/v2"
@@ -40,14 +41,14 @@ func (cache *backtestDraftSecrets) redact(raw []byte) ([]byte, any, error) {
 		return nil, nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid backtest draft configuration")
 	}
 	if len(secrets) == 0 {
-		return raw, researchConfigFingerprint(string(raw)), nil
+		return raw, report.ConfigFingerprint(string(raw)), nil
 	}
 	if len(raw) > backtestDraftBytes {
 		return nil, nil, fiber.NewError(fiber.StatusRequestEntityTooLarge, "backtest draft configuration exceeds 1 MiB")
 	}
 	cache.remember(prefix, secrets, time.Now())
 	publicConfig := strings.ReplaceAll(string(draft), prefix, optimizeDraftRedaction)
-	return draft, researchConfigFingerprint(publicConfig), nil
+	return draft, report.ConfigFingerprint(publicConfig), nil
 }
 
 func (cache *backtestDraftSecrets) remember(prefix string, secrets map[string]optimizeDraftSecret, now time.Time) {

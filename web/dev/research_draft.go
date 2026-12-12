@@ -47,7 +47,7 @@ func (s *DevServer) getBacktestOptimizeDraft(ctx context.Context, args btTaskID)
 	if err != nil {
 		return draftOut{}, fiber.NewError(fiber.StatusUnprocessableEntity, "saved backtest configuration is invalid")
 	}
-	inputs := s.btCompareRow(task).Inputs
+	inputs := s.reports().CompareRow(task).Inputs
 	source := researchDraftSource{
 		TaskID: task.ID, StartMS: start, EndMS: end,
 		DataSource: optimizeDraftEvidence(inputs["dataSource"]), StrategyVersion: optimizeDraftEvidence(inputs["strategyVersion"]),

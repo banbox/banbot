@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
@@ -381,7 +382,7 @@ func (s *DevServer) optimizeSnapshot(task *ormu.Task) ([]byte, error) {
 	if !optimizeTaskPath.MatchString(task.Path) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid optimization task path")
 	}
-	return readReportSnapshot(s.DataDir(), filepath.Join(optimizeMode, task.Path, "config.yml"))
+	return report.ReadSnapshot(s.DataDir(), filepath.Join(optimizeMode, task.Path, "config.yml"))
 }
 
 func (s *DevServer) GetOptimizeTrials(ctx context.Context, id int64) (*OptimizeResults, error) {

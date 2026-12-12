@@ -14,9 +14,8 @@ import (
 
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/report"
 	"go.uber.org/zap"
-
-	"github.com/banbox/banbot/orm/ormo"
 
 	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
@@ -24,7 +23,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg/utils"
-	"github.com/gofiber/fiber/v2"
 )
 
 type CmdArgs struct {
@@ -72,21 +70,6 @@ func init() {
 	for _, k := range btInfoKeyList {
 		btInfoKeys[k] = true
 	}
-}
-
-func (s *DevServer) getGobOrders(path string) ([]*ormo.InOutOrder, *errs.Error) {
-	s.ordersMu.Lock()
-	defer s.ordersMu.Unlock()
-	if s.cachePath == path {
-		return append([]*ormo.InOutOrder(nil), s.cacheOrders...), nil
-	}
-	orders, err := ormo.LoadOrdersGob(path)
-	if err != nil {
-		return nil, err
-	}
-	s.cacheOrders = orders
-	s.cachePath = path
-	return append([]*ormo.InOutOrder(nil), s.cacheOrders...), nil
 }
 
 // 执行单个回测任务
@@ -298,7 +281,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error, runtime .
 		if updateErr := qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 			Status:   int64(ormu.BtStatusFail),
 			Progress: 1,
-			Info:     withBtBatch(current, errTask.Error()),
+			Info:     report.WithBatch(current, errTask.Error()),
 			ID:       task.ID,
 		}); updateErr != nil {
 			s.logger().Error("update failed backtest task status fail", zap.Error(updateErr))
@@ -311,7 +294,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error, runtime .
 		err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
 			Status:   int64(ormu.BtStatusFail),
 			Progress: 1,
-			Info:     withBtBatch(current, err.Error()),
+			Info:     report.WithBatch(current, err.Error()),
 			ID:       task.ID,
 		})
 		if err != nil {
@@ -327,7 +310,7 @@ func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error, runtime .
 	if taskRes.Status < ormu.BtStatusDone {
 		taskRes.Status = ormu.BtStatusDone
 	}
-	info := withBtBatch(current, taskRes.Info)
+	info := report.WithBatch(current, taskRes.Info)
 	if len(runtime) > 0 && taskRes.Status == ormu.BtStatusDone {
 		info = withResearchRuntime(info, runtime[0])
 	}
@@ -506,7 +489,7 @@ func (s *DevServer) collectBtResults() error {
 }
 
 func collectBtTask(rootDir, relPath string) (*ormu.Task, error) {
-	btDir, pathErr := resolveReportRoot(rootDir, relPath)
+	btDir, pathErr := report.ResolveRoot(rootDir, relPath)
 	if pathErr != nil {
 		return nil, pathErr
 	}
@@ -584,37 +567,13 @@ func collectBtTask(rootDir, relPath string) (*ormu.Task, error) {
 	}, nil
 }
 
-// resolveReportRoot resolves a persisted report path below rootDir. Report
-// discovery normally supplies paths produced by filepath.Walk, but callers
-// can also pass database values; reject traversal before touching the
-// filesystem so a malformed task cannot turn collection into an arbitrary
-// file read.
-func resolveReportRoot(rootDir, relPath string) (string, error) {
-	root, err := filepath.Abs(rootDir)
-	if err != nil {
-		return "", err
-	}
-	path := filepath.FromSlash(strings.TrimSpace(relPath))
-	if !filepath.IsLocal(path) {
-		return "", fmt.Errorf("report path must be relative: %q", relPath)
-	}
-	resolved, err := filepath.Abs(filepath.Join(root, path))
-	if err != nil {
-		return "", err
-	}
-	if !pathWithin(resolved, root) || resolved == root {
-		return "", fmt.Errorf("report path escapes output root: %q", relPath)
-	}
-	return resolved, nil
-}
-
 // collectBtTaskResult reads either a regular report or a --separate report.
 // Separate backtests keep the task root as a metadata directory and put one
 // complete report in policy_1, policy_2, ... . We only publish the parent
 // task after every configured policy has produced a report; a partial run is
 // left for the scheduler to collect after the child process exits.
 func collectBtTaskResult(rootDir, relPath string) (*ormu.Task, error) {
-	if unified, err := collectUnifiedBtTask(rootDir, relPath); err != nil || unified != nil {
+	if unified, err := report.CollectUnifiedTask(rootDir, relPath); err != nil || unified != nil {
 		return unified, err
 	}
 	task, err := collectBtTask(rootDir, relPath)
@@ -625,7 +584,7 @@ func collectBtTaskResult(rootDir, relPath string) (*ormu.Task, error) {
 }
 
 func collectSeparateBtTask(rootDir, relPath string) (*ormu.Task, error) {
-	btDir, pathErr := resolveReportRoot(rootDir, relPath)
+	btDir, pathErr := report.ResolveRoot(rootDir, relPath)
 	if pathErr != nil {
 		return nil, pathErr
 	}
@@ -723,33 +682,10 @@ func hasPolicyReportDirs(dir string) (bool, error) {
 	return false, nil
 }
 
-// taskBaseDir resolves a task path below the configured backtest root. Task
-// paths are persisted by the server, but validating the boundary here keeps a
-// malformed row from turning the report APIs into arbitrary file readers.
+// taskBaseDir resolves a task path below the configured backtest root.
 func (s *DevServer) taskBaseDir(task *ormu.Task) (string, error) {
-	if task == nil {
-		return "", fmt.Errorf("backtest task is required")
-	}
-	rawPath := strings.TrimSpace(task.Path)
-	if rawPath == "" {
-		return "", fmt.Errorf("backtest task path is empty")
-	}
-	path := filepath.FromSlash(rawPath)
-	if filepath.IsAbs(path) {
-		return "", fmt.Errorf("backtest task path must be relative: %q", task.Path)
-	}
-	root, err := filepath.Abs(s.BacktestDir())
-	if err != nil {
-		return "", err
-	}
-	base, err := filepath.Abs(filepath.Join(root, path))
-	if err != nil {
-		return "", err
-	}
-	if !pathWithin(base, root) || base == root {
-		return "", fmt.Errorf("backtest task path escapes output root: %q", task.Path)
-	}
-	return base, nil
+	dir, err := s.reports().Layout().BaseDir(task)
+	return dir, reportErr(err)
 }
 
 func pathWithin(path, parent string) bool {
@@ -758,100 +694,6 @@ func pathWithin(path, parent string) bool {
 		return err == nil && rel == "."
 	}
 	return !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
-// taskReportDirs returns the report directories owned by a task. A regular
-// task has one directory. A completed --separate task records child reports in
-// Info.reportPaths; only paths below the task directory are accepted. The
-// order is stable so handlers consistently pick policy_1 as the summary view.
-func (s *DevServer) taskReportDirs(task *ormu.Task) ([]string, error) {
-	if task != nil && task.Status == btStatusCancelled {
-		return nil, fiber.NewError(fiber.StatusConflict, "backtest was cancelled")
-	}
-	base, err := s.taskBaseDir(task)
-	if err != nil {
-		return nil, err
-	}
-	dirs := []string{base}
-	if strings.TrimSpace(task.Info) == "" {
-		return dirs, nil
-	}
-	var info struct {
-		Separate    bool     `json:"separate"`
-		Unified     bool     `json:"unified"`
-		ReportPaths []string `json:"reportPaths"`
-	}
-	if err := utils.Unmarshal([]byte(task.Info), &info, utils.JsonNumDefault); err != nil {
-		// Info predates separate reports for older tasks. Keep the regular path
-		// behavior when an unrelated legacy payload is malformed.
-		return dirs, nil
-	}
-	if (!info.Separate && !info.Unified) || len(info.ReportPaths) == 0 {
-		return dirs, nil
-	}
-	resolved := make([]string, 0, len(info.ReportPaths))
-	for _, rawPath := range info.ReportPaths {
-		relPath := filepath.FromSlash(strings.TrimSpace(rawPath))
-		if relPath == "" || filepath.IsAbs(relPath) {
-			return nil, fmt.Errorf("invalid separate report path: %q", rawPath)
-		}
-		root := s.BacktestDir()
-		rooted, err := filepath.Abs(filepath.Join(root, relPath))
-		if err != nil {
-			return nil, err
-		}
-		if !pathWithin(rooted, base) {
-			// Older callers may store paths relative to the task directory
-			// ("policy_1") instead of relative to the backtest root
-			// ("task/policy_1"). Accept that form only after the same boundary
-			// check; traversal remains rejected.
-			if hasParentPathComponent(relPath) {
-				return nil, fmt.Errorf("separate report path escapes task directory: %q", rawPath)
-			}
-			rooted, err = filepath.Abs(filepath.Join(base, relPath))
-			if err != nil || !pathWithin(rooted, base) {
-				return nil, fmt.Errorf("separate report path escapes task directory: %q", rawPath)
-			}
-		}
-		resolved = append(resolved, rooted)
-	}
-	if len(resolved) > 0 {
-		if info.Unified {
-			return append(resolved, base), nil
-		}
-		return resolved, nil
-	}
-	return dirs, nil
-}
-
-func firstReportDir(dirs []string, marker string) string {
-	if len(dirs) == 0 {
-		return ""
-	}
-	if marker == "" {
-		return dirs[0]
-	}
-	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
-			return dir
-		}
-	}
-	return dirs[0]
-}
-
-func reportFilePath(reportDir, rawPath string) (string, error) {
-	relPath := filepath.FromSlash(strings.TrimSpace(rawPath))
-	if relPath == "" || filepath.IsAbs(relPath) {
-		return "", fmt.Errorf("report file path must be relative: %q", rawPath)
-	}
-	path, err := filepath.Abs(filepath.Join(reportDir, relPath))
-	if err != nil {
-		return "", err
-	}
-	if !pathWithin(path, reportDir) {
-		return "", fmt.Errorf("report file path escapes report directory: %q", rawPath)
-	}
-	return path, nil
 }
 
 func hasParentPathComponent(path string) bool {
@@ -863,6 +705,12 @@ func hasParentPathComponent(path string) bool {
 		}
 	}
 	return false
+}
+
+// taskReportDirs returns the report directories owned by a task (see report.Layout.ReportDirs).
+func (s *DevServer) taskReportDirs(task *ormu.Task) ([]string, error) {
+	dirs, err := s.reports().Layout().ReportDirs(task)
+	return dirs, reportErr(err)
 }
 
 func (s *DevServer) MergeConfig(inText string, skips ...string) (string, error) {

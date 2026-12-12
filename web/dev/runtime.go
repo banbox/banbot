@@ -15,11 +15,11 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -60,9 +60,8 @@ type DevServer struct {
 	taskMu          sync.Mutex
 	runningBtTasks  map[int64]*exec.Cmd
 	taskStatusCache map[int64]*taskStatusInfo
-	ordersMu        sync.Mutex
-	cacheOrders     []*ormo.InOutOrder
-	cachePath       string
+	reportOnce      sync.Once
+	reportSvc       *report.Service
 	dataTools       DataToolsManager
 	factorResearch  factorResearchService
 	draftSecrets    backtestDraftSecrets

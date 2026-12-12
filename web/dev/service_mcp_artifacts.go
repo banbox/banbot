@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,7 +44,7 @@ type artifactQueryer interface {
 func readArtifactBatch(ctx context.Context, q artifactQueryer, batchID string) (mcpArtifactBatchReceipt, error) {
 	receipt := mcpArtifactBatchReceipt{BatchID: batchID}
 	rows, err := q.QueryContext(ctx, `SELECT id FROM task WHERE mode='backtest'
-		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, btGridLimit)
+		AND CASE WHEN json_valid(info) THEN json_extract(info, '$.batchId') END = ? ORDER BY id LIMIT ?`, batchID, report.GridLimit)
 	if err != nil {
 		return receipt, err
 	}
@@ -77,7 +78,7 @@ func (s *DevServer) mcpArtifactBatch(ctx context.Context, batchID string) (mcpAr
 }
 
 func validateArtifactRuns(runs []mcpArtifactRun) error {
-	if len(runs) == 0 || len(runs) > btGridLimit {
+	if len(runs) == 0 || len(runs) > report.GridLimit {
 		return artifactError(mcp.CodeInvalidArgument, "runs", "expected between 1 and 64 runs")
 	}
 	total := 0
@@ -115,7 +116,7 @@ func (s *DevServer) submitMCPArtifactBatch(ctx context.Context, mode, key string
 			}
 		}
 		var err error
-		combinations, err = expandBtGrid(grid)
+		combinations, err = report.ExpandGrid(grid)
 		if err != nil {
 			return receipt, artifactError(mcp.CodeInvalidArgument, "grid", "expected distinct finite values and 1 to 64 combinations")
 		}
@@ -142,7 +143,7 @@ func (s *DevServer) submitMCPArtifactBatch(ctx context.Context, mode, key string
 		return receipt, err
 	}
 	if previous != nil {
-		var batch btBatchInfo
+		var batch report.BatchInfo
 		if json.Unmarshal([]byte(previous.Info), &batch) != nil || batch.BatchID == "" {
 			return receipt, artifactError(mcp.CodeInternal, "batch_id", "stored batch receipt is invalid")
 		}
@@ -202,7 +203,7 @@ func (s *DevServer) prepareMCPArtifactRun(ctx context.Context, run mcpArtifactRu
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		candidate, err := btGridYAML(raw, values)
+		candidate, err := report.GridYAML(raw, values)
 		if err != nil {
 			return nil, artifactError(mcp.CodeInvalidArgument, "grid", "grid dimensions must name distinct time-series policy parameters")
 		}
@@ -213,7 +214,7 @@ func (s *DevServer) prepareMCPArtifactRun(ctx context.Context, run mcpArtifactRu
 		if err != nil || len(effective) > artifactConfigLimit {
 			return nil, artifactError(mcp.CodeInvalidArgument, "grid", "a grid candidate failed backtest configuration validation")
 		}
-		items = append(items, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: run.Separate, batch: btBatchInfo{BatchParams: values}})
+		items = append(items, btSubmission{spec: spec, cfg: cfg, raw: effective, separate: run.Separate, batch: report.BatchInfo{BatchParams: values}})
 	}
 	return items, nil
 }
@@ -257,7 +258,7 @@ func (s *DevServer) rerunMCPArtifact(ctx context.Context, args mcpArtifactRerunA
 		return nil, err
 	}
 	items, err := s.prepareMCPArtifactRun(ctx, mcpArtifactRun{
-		Configs: map[string]string{"@config.yml": string(raw)}, Paths: []string{"@config.yml"}, Separate: btSeparate(task),
+		Configs: map[string]string{"@config.yml": string(raw)}, Paths: []string{"@config.yml"}, Separate: report.Separate(task),
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -294,7 +295,7 @@ func (s *DevServer) commitMCPArtifactTasks(ctx context.Context, tx *sql.Tx, subm
 			return nil, err
 		}
 		params := ormu.AddTaskParams{
-			Mode: "backtest", Path: path, Args: webBacktestArgs(item.spec, "$backtest/"+path, item.separate),
+			Mode: "backtest", Path: path, Args: report.BacktestArgs(item.spec, "$backtest/"+path, item.separate),
 			Config: string(item.raw), Strats: strings.Join(item.cfg.Strats(), ","),
 			Periods: strings.Join(item.cfg.RunTimeFrames(), ","), Pairs: item.cfg.ShowPairs(),
 			CreateAt: btime.UTCStamp(), Status: ormu.BtStatusInit,
@@ -547,7 +548,7 @@ func (s *DevServer) mcpBacktestConfigSnapshot(ctx context.Context, id int64, sou
 	if len(safe) > artifactConfigLimit {
 		return nil, artifactError(mcp.CodeUnavailable, "task_id", "sanitized configuration exceeds the read size limit")
 	}
-	return map[string]any{"task": artifactTaskView(task), "separate": btSeparate(task), "config": string(safe)}, nil
+	return map[string]any{"task": artifactTaskView(task), "separate": report.Separate(task), "config": string(safe)}, nil
 }
 
 func artifactTaskView(task *ormu.Task) map[string]any {
@@ -571,7 +572,7 @@ func artifactReady(task *ormu.Task, allowFailed bool) error {
 	return artifactError(mcp.CodeNotFound, "task_id", "backtest has no published artifact")
 }
 
-func openArtifactRun(root *os.Root) (*os.Root, *unifiedBacktestReport, error) {
+func openArtifactRun(root *os.Root) (*os.Root, *report.Unified, error) {
 	for _, dir := range []string{".", "run"} {
 		sub, err := openArtifactDir(root, dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -588,12 +589,12 @@ func openArtifactRun(root *os.Root) (*os.Root, *unifiedBacktestReport, error) {
 			}
 			return nil, nil, err
 		}
-		report, err := decodeUnifiedBacktestReport(raw)
+		run, err := report.DecodeUnified(raw)
 		if err != nil {
 			sub.Close()
 			return nil, nil, artifactError(mcp.CodeUnavailable, "task_id", "unified backtest report is invalid")
 		}
-		return sub, report, nil
+		return sub, run, nil
 	}
 	return nil, nil, os.ErrNotExist
 }
@@ -773,7 +774,7 @@ func (s *DevServer) mcpBacktestFactorTimeline(ctx context.Context, args mcpArtif
 	}
 	file, info, err := openArtifactFile(sub, "events.jsonl", artifactEventLimit)
 	if errors.Is(err, os.ErrNotExist) {
-		return factorTimeline{Decisions: []factorTimelineDecision{}, Partial: true}, nil
+		return report.FactorTimeline{Decisions: []report.FactorDecision{}, Partial: true}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -783,17 +784,17 @@ func (s *DevServer) mcpBacktestFactorTimeline(ctx context.Context, args mcpArtif
 	sharedPanel := slices.ContainsFunc(run.Results, func(other runner.Result) bool {
 		return other.Engine == config.EngineFactor && other.Manifest.FactorPlanHash != result.Manifest.FactorPlanHash
 	})
-	report, err := readFactorTimeline(ctx, io.NewSectionReader(file, 0, info.Size()), result, args.Offset, args.Line, sharedPanel)
+	timeline, err := report.ReadFactorTimeline(ctx, io.NewSectionReader(file, 0, info.Size()), result, args.Offset, args.Line, sharedPanel)
 	if err != nil {
 		return nil, err
 	}
-	if report.More {
-		source.NextCursor = args.Offset + len(report.Decisions)
+	if timeline.More {
+		source.NextCursor = args.Offset + len(timeline.Decisions)
 	}
-	if args.Line > 0 && len(report.Decision) == 0 {
+	if args.Line > 0 && len(timeline.Decision) == 0 {
 		return nil, artifactError(mcp.CodeNotFound, "line", "factor decision was not found")
 	}
 	// Resolved configuration is covered by the separate sanitized snapshot.
-	report.Partial = report.Partial || run.Status == "incomplete"
-	return report, nil
+	timeline.Partial = timeline.Partial || run.Status == "incomplete"
+	return timeline, nil
 }

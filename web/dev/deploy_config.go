@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/deploy"
 	"maps"
 	"os"
 	"reflect"
@@ -12,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/web/workspace/deploy"
+	"github.com/banbox/banbot/web/workspace/report"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
@@ -22,7 +24,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const deployConfigLimit = reportSnapshotLimit
+const deployConfigLimit = report.SnapshotLimit
 
 var deployAccountName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 

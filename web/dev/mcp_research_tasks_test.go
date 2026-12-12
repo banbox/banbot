@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestMCPResearchCancellationAndComparison(t *testing.T) {
@@ -54,7 +55,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 		t.Fatalf("compare: %+v", result)
 	}
 	var wire struct {
-		btComparison
+		report.Comparison
 		MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 	}
 	raw, err := json.Marshal(result.Data)

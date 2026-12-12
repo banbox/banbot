@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {
@@ -276,23 +277,6 @@ func (s *DevServer) registerMCPBacktest(r *mcp.Registry) {
 			delete(report, "path")
 			return report, nil
 		})
-	op.RegisterTool(r, "get_backtest_orders", "Read one page of backtest orders", mcp.Read,
-		func(ctx context.Context, args backtestOrderArgs, source *mcp.Source) (any, error) {
-			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
-				return nil, err
-			}
-			args.Page = max(1, args.Page)
-			args.PageSize = int(pageLimit(int64(args.PageSize), 20, 100))
-			result, err := s.backtestOrders(ctx, &args)
-			if err != nil {
-				return nil, err
-			}
-			total := result["total"].(int)
-			if args.Page-1 < total/args.PageSize && args.Page*args.PageSize < total {
-				source.NextCursor = args.Page + 1
-			}
-			return result, nil
-		})
 	op.RegisterTool(r, "search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring", mcp.Read,
 		func(ctx context.Context, args mcpLogArgs, source *mcp.Source) (any, error) {
 			task, err := s.mcpTask(ctx, args.TaskID, source, true)
@@ -368,7 +352,7 @@ func setMCPTaskSource(source *mcp.Source, task *ormu.Task) {
 
 func mcpTaskView(task *ormu.Task) map[string]any {
 	result := task.ToMap()
-	appendBacktestMetadata(task, result)
+	report.AppendMetadata(task, result)
 	omitMCPTaskInternals(result)
 	return result
 }
@@ -418,7 +402,7 @@ func (s *DevServer) searchBacktestLogs(task *ormu.Task, query string, before, li
 	if before < 0 {
 		return nil, 0, mcpError("validation", "before", "expected a nonnegative byte cursor")
 	}
-	file, err := s.openBacktestLog(task, true)
+	file, err := s.reports().Layout().OpenLog(task, true, backtestFailureLog)
 	if err != nil {
 		return nil, 0, err
 	}

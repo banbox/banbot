@@ -1,4 +1,4 @@
-package dev
+package report
 
 import (
 	"errors"
@@ -8,27 +8,30 @@ import (
 	"strings"
 )
 
-const reportSnapshotLimit = 512 * 1024
+// SnapshotLimit bounds the configuration snapshot a report reader accepts.
+const SnapshotLimit = 512 * 1024
 
-var errInvalidReportSnapshot = errors.New("invalid report configuration snapshot")
+// ErrInvalidSnapshot marks a snapshot or report file that is oversize, not a regular file or outside its root.
+var ErrInvalidSnapshot = errors.New("invalid report configuration snapshot")
 
-func readReportSnapshot(dataDir, path string) ([]byte, error) {
-	file, err := openWorkspaceFile(dataDir, path)
+// ReadSnapshot reads one bounded snapshot file below dataDir.
+func ReadSnapshot(dataDir, path string) ([]byte, error) {
+	file, err := OpenWorkspaceFile(dataDir, path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, reportSnapshotLimit+1))
-	if len(raw) > reportSnapshotLimit {
-		return nil, errInvalidReportSnapshot
+	raw, err := io.ReadAll(io.LimitReader(file, SnapshotLimit+1))
+	if len(raw) > SnapshotLimit {
+		return nil, ErrInvalidSnapshot
 	}
 	return raw, err
 }
 
-// openWorkspaceFile pins each directory and returns only the regular file it inspected.
-func openWorkspaceFile(baseDir, path string) (*os.File, error) {
+// OpenWorkspaceFile pins each directory and returns only the regular file it inspected.
+func OpenWorkspaceFile(baseDir, path string) (*os.File, error) {
 	if !filepath.IsLocal(path) {
-		return nil, errInvalidReportSnapshot
+		return nil, ErrInvalidSnapshot
 	}
 	root, err := os.OpenRoot(baseDir)
 	if err != nil {
@@ -42,7 +45,7 @@ func openWorkspaceFile(baseDir, path string) (*os.File, error) {
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, errInvalidReportSnapshot
+			return nil, ErrInvalidSnapshot
 		}
 		child, err := root.OpenRoot(name)
 		if err != nil {
@@ -51,7 +54,7 @@ func openWorkspaceFile(baseDir, path string) (*os.File, error) {
 		opened, err := child.Stat(".")
 		if err != nil || !os.SameFile(info, opened) {
 			child.Close()
-			return nil, errInvalidReportSnapshot
+			return nil, ErrInvalidSnapshot
 		}
 		root.Close()
 		root = child
@@ -62,16 +65,16 @@ func openWorkspaceFile(baseDir, path string) (*os.File, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errInvalidReportSnapshot
+		return nil, ErrInvalidSnapshot
 	}
-	file, err := root.OpenFile(name, reportSnapshotOpenFlags, 0)
+	file, err := root.OpenFile(name, snapshotOpenFlags, 0)
 	if err != nil {
 		return nil, err
 	}
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		file.Close()
-		return nil, errInvalidReportSnapshot
+		return nil, ErrInvalidSnapshot
 	}
 	return file, nil
 }

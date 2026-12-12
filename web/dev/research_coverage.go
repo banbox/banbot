@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 type backtestCoverage struct {
@@ -23,17 +24,17 @@ type backtestCoverage struct {
 	Unchecked bool       `json:"unchecked,omitempty"`
 }
 
-func (s *DevServer) inspectBacktestCoverage(ctx context.Context, spec *config.RunSpec, report *BacktestInspection) {
-	if !slices.Contains(report.Engines, config.EngineTimeSeries) {
+func (s *DevServer) inspectBacktestCoverage(ctx context.Context, spec *config.RunSpec, inspection *BacktestInspection) {
+	if !slices.Contains(inspection.Engines, config.EngineTimeSeries) {
 		return
 	}
-	cfg := backtestTaskConfig(spec)
+	cfg := report.TaskConfig(spec)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rows, complete := s.backtestCoverage(ctx, cfg, spec)
-	report.DataCoverage, report.DataChecked = rows, complete
+	inspection.DataCoverage, inspection.DataChecked = rows, complete
 	if complete {
-		report.Warnings = slices.DeleteFunc(report.Warnings, func(issue PreflightIssue) bool {
+		inspection.Warnings = slices.DeleteFunc(inspection.Warnings, func(issue PreflightIssue) bool {
 			return issue.Code == "data_not_checked"
 		})
 	}

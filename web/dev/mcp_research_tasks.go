@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -54,7 +55,7 @@ func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
 				}
 			}
 			return struct {
-				*btComparison
+				*report.Comparison
 				MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 			}{comparison, deltas}, nil
 		})

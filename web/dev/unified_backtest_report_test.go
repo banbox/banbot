@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
@@ -43,8 +44,8 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 			if err := config.WriteConfigAtomic(filepath.Join(base, "config.yml"), nil, runnable); err != nil {
 				t.Fatal(err)
 			}
-			args := webBacktestArgs(spec, "$backtest/task", false)
-			if !strings.Contains(args, "-out $backtest/task/run ") || !strings.Contains(args, "-config $backtest/task/config.yml") {
+			args := report.BacktestArgs(spec, "$backtest/task", false)
+			if !strings.Contains(args, "--out $backtest/task/run ") || !strings.Contains(args, "--config $backtest/task/config.yml") {
 				t.Fatalf("ordinary command escaped reserved task subtree: %s", args)
 			}
 			// Ordinary entry reserves the requested output with this same allocator.
@@ -72,7 +73,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 			} {
 				t.Run(state.name, func(t *testing.T) {
 					results[0].Unresolved = state.unresolved
-					report := unifiedBacktestReport{Version: 1, Status: state.status, Errors: state.errors, Results: results}
+					report := report.Unified{Version: 1, Status: state.status, Errors: state.errors, Results: results}
 					body, err := json.Marshal(report)
 					if err != nil {
 						t.Fatal(err)

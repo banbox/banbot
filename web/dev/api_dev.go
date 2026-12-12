@@ -5,27 +5,22 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"mime"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
-	utils2 "github.com/banbox/banexg/utils"
-
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
@@ -419,7 +414,7 @@ func (s *DevServer) loadBacktestRunSpec(paths []string) (*config.RunSpec, *confi
 	}
 	// This view supplies task-list metadata only. The runnable config remains
 	// the complete RunSpec and reaches the ordinary unified backtest command.
-	cfg := backtestTaskConfig(spec)
+	cfg := report.TaskConfig(spec)
 	if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
 		if err := validateWebTimeSeriesBacktest(cfg); err != nil {
 			return nil, nil, nil, err
@@ -429,17 +424,6 @@ func (s *DevServer) loadBacktestRunSpec(paths []string) (*config.RunSpec, *confi
 	return spec, cfg, raw, exportErr
 }
 
-func backtestTaskConfig(spec *config.RunSpec) *config.Config {
-	u := spec.Config()
-	cfg := u.Root.Clone()
-	cfg.RunPolicy = nil
-	for _, policy := range u.RunPolicy {
-		cfg.RunPolicy = append(cfg.RunPolicy, policy.RunPolicyConfig.Clone())
-	}
-	return cfg
-}
-
-// Retain the Web TS profile without imposing it on factor-only research.
 func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 	if cfg.TimeRange == nil || cfg.TimeRange.StartMS == 0 || cfg.TimeRange.EndMS == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "time_range is required")
@@ -465,308 +449,6 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 func textDigest(content []byte) string {
 	digest := sha256.Sum256(content)
 	return hex.EncodeToString(digest[:])
-}
-
-type assetChartDataset struct {
-	Label string    `json:"label"`
-	Data  []float64 `json:"data"`
-}
-
-type assetChartData struct {
-	Labels   []string            `json:"labels"`
-	Datasets []assetChartDataset `json:"datasets"`
-}
-
-// appendTaskAssets adds the card curves of a finished task. The list reads the compact
-// card.json written with the report; tasks from before it existed are parsed from
-// assets.html once and the result is cached as card.json.
-func (s *DevServer) appendTaskAssets(task *ormu.Task, taskMap map[string]interface{}) {
-	if task == nil || task.Path == "" || task.Status < int64(ormu.BtStatusDone) {
-		return
-	}
-	reportDirs, err := s.taskReportDirs(task)
-	if err != nil {
-		return
-	}
-	reals, used := loadTaskCard(reportDirs)
-	if len(reals) == 0 {
-		return
-	}
-	taskMap["reals"] = reals
-	if len(used) > 0 {
-		taskMap["used"] = used
-	}
-}
-
-func loadTaskCard(reportDirs []string) (reals, used []float64) {
-	for _, dir := range reportDirs {
-		if card, err := opt.ReadCard(dir); err == nil && len(card.Reals) > 0 {
-			return card.Reals, card.Used
-		}
-	}
-	reportDir := firstReportDir(reportDirs, "assets.html")
-	assetPath := filepath.Join(reportDir, "assets.html")
-	if reportDir == "" || !utils.Exists(assetPath) {
-		return nil, nil
-	}
-	reals, used, err := readAssetLines(assetPath, opt.CardPoints)
-	if err != nil || len(reals) == 0 {
-		return nil, nil
-	}
-	_ = opt.WriteCard(reportDir, opt.Card{Reals: reals, Used: used})
-	return reals, used
-}
-
-func readAssetLines(file string, maxPoints int) ([]float64, []float64, error) {
-	content, err := os.ReadFile(file)
-	if err != nil {
-		return nil, nil, err
-	}
-	text := string(content)
-	start := strings.Index(text, "chartData = ")
-	keyLen := len("chartData = ")
-	if start < 0 {
-		start = strings.Index(text, "chartData=")
-		keyLen = len("chartData=")
-	}
-	if start < 0 {
-		return nil, nil, fmt.Errorf("chart data not found")
-	}
-	start += keyLen
-	end := strings.Index(text[start:], "\n")
-	if end < 0 {
-		end = strings.Index(text[start:], ";")
-	}
-	if end < 0 {
-		end = strings.Index(text[start:], "</script>")
-	}
-	if end < 0 {
-		return nil, nil, fmt.Errorf("chart data not terminated")
-	}
-	jsonStr := strings.TrimSpace(text[start : start+end])
-
-	var data assetChartData
-	if err := utils2.UnmarshalString(jsonStr, &data, utils2.JsonNumDefault); err != nil {
-		return nil, nil, err
-	}
-
-	var reals []float64
-	var used []float64
-	for _, ds := range data.Datasets {
-		switch ds.Label {
-		case "Real":
-			reals = ds.Data
-		case "Available":
-			used = ds.Data
-		}
-	}
-	if len(reals) == 0 && len(data.Datasets) > 0 {
-		reals = data.Datasets[0].Data
-	}
-
-	reals = opt.DownsampleSeries(reals, maxPoints)
-	used = opt.DownsampleSeries(used, maxPoints)
-	return reals, used, nil
-}
-
-// getBtPath 获取回测输出目录
-func (s *DevServer) getBtPath(taskID int64) (string, error) {
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return "", err2
-	}
-	defer conn.Close()
-	task, err := qu.GetTask(context.Background(), taskID)
-	if err != nil {
-		return "", fmt.Errorf("query task failed: %v", err)
-	}
-	return s.taskBaseDir(task)
-}
-
-func (s *DevServer) getBtReportPath(taskID int64, marker string) (string, error) {
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return "", connErr
-	}
-	defer conn.Close()
-	task, queryErr := qu.GetTask(context.Background(), taskID)
-	if queryErr != nil {
-		return "", fmt.Errorf("query task failed: %v", queryErr)
-	}
-	dirs, pathErr := s.taskReportDirs(task)
-	if pathErr != nil {
-		return "", pathErr
-	}
-	return firstReportDir(dirs, marker), nil
-}
-
-// parseBtResult 解析回测结果
-func parseBtResult(path string) (*opt.BTResult, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read file failed: %v", err)
-	}
-	var res = new(opt.BTResult)
-	err = utils2.Unmarshal(data, res, utils2.JsonNumAuto)
-	if err != nil {
-		return nil, fmt.Errorf("unmarshal json failed: %v", err)
-	}
-	return res, nil
-}
-
-// getBtHtml 获取回测HTML报告
-func (s *DevServer) getBtHtml(c *fiber.Ctx) error {
-	type HtmlArgs struct {
-		TaskID int64  `query:"task_id" validate:"required"`
-		Type   string `query:"type" validate:"required"` // assets 或 enters
-	}
-	var args = new(HtmlArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	marker := "assets.html"
-	if args.Type == "enters" {
-		marker = "enters.html"
-	}
-	btPath, err := s.getBtReportPath(args.TaskID, marker)
-	if err != nil {
-		return fmt.Errorf("get backtest path failed: %v", err)
-	}
-
-	var htmlPath string
-	if args.Type == "assets" {
-		htmlPath = filepath.Join(btPath, "assets.html")
-	} else if args.Type == "enters" {
-		htmlPath = filepath.Join(btPath, "enters.html")
-	} else {
-		return fmt.Errorf("invalid type: %s", args.Type)
-	}
-
-	file, err := s.openBacktestReportFile(htmlPath)
-	if err != nil {
-		return fmt.Errorf("read html file failed: %v", err)
-	}
-	c.Set("Content-Type", "text/html")
-	return c.SendStream(file)
-}
-
-func (s *DevServer) openBacktestReportFile(path string) (*os.File, error) {
-	baseDir, err := filepath.Abs(s.DataDir())
-	if err != nil {
-		return nil, err
-	}
-	rel, err := filepath.Rel(baseDir, path)
-	if err != nil {
-		return nil, err
-	}
-	return openWorkspaceFile(baseDir, rel)
-}
-
-// handleDownload 处理文件下载请求
-func (s *DevServer) handleDownload(c *fiber.Ctx) error {
-	type DownloadArgs struct {
-		Path string `query:"path" validate:"required"`
-	}
-	var args = new(DownloadArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	// 解析路径
-	absPath, err := s.parsePath(args.Path)
-	if err != nil {
-		return err
-	}
-
-	baseDir := s.DataDir()
-	if !strings.HasPrefix(args.Path, "$") && !strings.HasPrefix(args.Path, "@") {
-		baseDir, err = s.getRootDir()
-		if err != nil {
-			return err
-		}
-	}
-	baseDir, err = filepath.Abs(baseDir)
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(baseDir, absPath)
-	if err != nil {
-		return fiber.ErrNotFound
-	}
-	file, err := openWorkspaceFile(baseDir, rel)
-	if err != nil {
-		return fiber.ErrNotFound
-	}
-	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(rel)}))
-	c.Set(fiber.HeaderContentType, fiber.MIMEOctetStream)
-	return c.SendStream(file)
-}
-
-func (s *DevServer) getCompareAssets(c *fiber.Ctx) error {
-	ids := c.Query("ids")
-	if ids == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "ids is required")
-	}
-	idList := strings.Split(ids, ",")
-	if len(idList) < 2 {
-		return fiber.NewError(fiber.StatusBadRequest, "at least 2 ids are required")
-	}
-
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
-	}
-	defer conn.Close()
-
-	// 构建files参数
-	files := make(map[string]string)
-	for _, id := range idList {
-		idVal, err := strconv.Atoi(id)
-		if err != nil {
-			return fmt.Errorf("task id must be int, current: %v", idVal)
-		}
-		task, err := qu.GetTask(context.Background(), int64(idVal))
-		if err != nil {
-			return fmt.Errorf("query task %v failed: %v", idVal, err)
-		}
-		if task.Path == "" {
-			continue
-		}
-		reportDirs, pathErr := s.taskReportDirs(task)
-		if pathErr != nil {
-			return pathErr
-		}
-		reportDir := firstReportDir(reportDirs, "assets.html")
-		path := filepath.Join(reportDir, "assets.html")
-		if !utils.Exists(path) {
-			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("assets.html not found for id %s, path: %s", id, path))
-		}
-		files[path] = id
-	}
-
-	// 创建临时文件
-	file, err := os.CreateTemp("", "ban_merge_assets")
-	if err != nil {
-		return err
-	}
-	tmpFile := file.Name()
-	defer os.Remove(tmpFile)
-
-	err2 = opt.MergeAssetsHtml(tmpFile, files, nil, true)
-	if err2 != nil {
-		return err2
-	}
-
-	// 读取临时文件内容
-	content, err_ := os.ReadFile(tmpFile)
-	if err_ != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "read temp file failed")
-	}
-
-	// 设置响应头
-	c.Set("Content-Type", "text/html")
-	return c.Send(content)
 }
 
 type delBtReportsArgs struct {

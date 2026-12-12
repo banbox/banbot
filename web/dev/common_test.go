@@ -2,10 +2,11 @@ package dev
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -194,71 +195,5 @@ func TestPrepareBacktestConfigFilesRejectsBasenameCollision(t *testing.T) {
 	if tempDir, paths, err := server.prepareBacktestConfigFiles(nil, []string{firstPath, secondPath}); err == nil {
 		_ = os.RemoveAll(tempDir)
 		t.Fatalf("basename collision was accepted with paths %q", paths)
-	}
-}
-
-func TestTaskReportDirsResolveSeparateChildren(t *testing.T) {
-	dataDir := t.TempDir()
-	server := newTestDevServer(dataDir)
-	task := &ormu.Task{
-		Path: "abc",
-		Info: `{"separate":true,"reportPaths":["abc/policy_1","abc/policy_2"]}`,
-	}
-	dirs, err := server.taskReportDirs(task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(dataDir, "backtest", "abc")
-	want := []string{filepath.Join(root, "policy_1"), filepath.Join(root, "policy_2")}
-	if len(dirs) != len(want) || dirs[0] != want[0] || dirs[1] != want[1] {
-		t.Fatalf("separate report dirs = %q, want %q", dirs, want)
-	}
-}
-
-func TestTaskReportDirsRejectTraversal(t *testing.T) {
-	server := newTestDevServer(t.TempDir())
-	task := &ormu.Task{
-		Path: "abc",
-		Info: `{"separate":true,"reportPaths":["abc/../other"]}`,
-	}
-	if _, err := server.taskReportDirs(task); err == nil {
-		t.Fatal("taskReportDirs accepted a report outside the task directory")
-	}
-}
-
-func TestReportFilePathRejectsTraversal(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := reportFilePath(dir, "../outside.txt"); err == nil {
-		t.Fatal("reportFilePath accepted a path outside the report directory")
-	}
-}
-
-func TestResolveReportRootRejectsTraversal(t *testing.T) {
-	root := t.TempDir()
-	for _, path := range []string{"../outside", "/tmp/outside", ""} {
-		if _, err := resolveReportRoot(root, path); err == nil {
-			t.Fatalf("resolveReportRoot accepted unsafe path %q", path)
-		}
-	}
-}
-
-func TestAppendTaskAssetsUsesValidatedSeparateReport(t *testing.T) {
-	dataDir := t.TempDir()
-	server := newTestDevServer(dataDir)
-	taskDir := filepath.Join(dataDir, "backtest", "abc")
-	if err := os.MkdirAll(filepath.Join(taskDir, "policy_1"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(taskDir, "config.yml"), []byte(separateTestConfig), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(taskDir, "policy_1", "assets.html"), []byte("chartData = {\"labels\":[],\"datasets\":[{\"label\":\"Real\",\"data\":[1,2]}]}\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	task := &ormu.Task{Path: "abc", Status: ormu.BtStatusDone, Info: `{"separate":true,"reportPaths":["abc/policy_1"]}`}
-	result := make(map[string]interface{})
-	server.appendTaskAssets(task, result)
-	if len(result["reals"].([]float64)) != 2 {
-		t.Fatalf("assets were not loaded from separate report: %#v", result)
 	}
 }
