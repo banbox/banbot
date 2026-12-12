@@ -226,7 +226,12 @@ func (h klineHandlers) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs
 	return h.queriesWithContext(h.context(), ins)
 }
 
-func (h klineHandlers) context() context.Context { return h.deps.Core.Context() }
+func (h klineHandlers) context() context.Context {
+	if ctx := h.deps.Core.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
 
 func (h klineHandlers) seriesStore() *orm.SeriesStore {
 	return orm.NewSeriesStore(orm.NewSeriesRepo(h.deps.Storage))
