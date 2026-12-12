@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	ta "github.com/banbox/banta"
 )
@@ -121,7 +122,8 @@ type PairSub struct {
 	WarmupNum int
 }
 
-type DataSub = orm.Subscription
+// DataSub is the data subscription type strategies declare (re-exported from series.DataSub).
+type DataSub = series.DataSub
 
 type StratJob struct {
 	Strat         *TradeStrat

@@ -1,10 +1,9 @@
-package hosts
+package opt
 
 import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/script"
 )
 
@@ -16,14 +15,14 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	}
 	unregister := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return prog, true }, nil)
 	defer unregister()
-	pick, ok := opt.GetPairPicker(PairPickerPrefix + "pick")
+	pick, ok := GetPairPicker(PairPickerPrefix + "pick")
 	if !ok {
 		t.Fatal("picker not registered")
 	}
-	res := &opt.BTResult{PairGrps: []*opt.RowItem{
-		{Title: "A/USDT", RowPart: opt.RowPart{ProfitSum: 1}},
-		{Title: "B/USDT", RowPart: opt.RowPart{ProfitSum: -1}},
-		{Title: "C/USDT", RowPart: opt.RowPart{ProfitSum: 5}},
+	res := &BTResult{PairGrps: []*RowItem{
+		{Title: "A/USDT", RowPart: RowPart{ProfitSum: 1}},
+		{Title: "B/USDT", RowPart: RowPart{ProfitSum: -1}},
+		{Title: "C/USDT", RowPart: RowPart{ProfitSum: 5}},
 	}}
 	if got := pick(res); !slices.Equal(got, []string{"C/USDT", "A/USDT"}) {
 		t.Fatalf("got %v", got)
@@ -32,7 +31,7 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	unregister()
 	missing := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return nil, false }, nil)
 	defer missing()
-	pick, _ = opt.GetPairPicker(PairPickerPrefix + "pick")
+	pick, _ = GetPairPicker(PairPickerPrefix + "pick")
 	if got := pick(res); len(got) != 0 {
 		t.Fatalf("got %v", got)
 	}

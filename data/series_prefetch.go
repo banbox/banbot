@@ -3,7 +3,7 @@ package data
 import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -34,7 +34,7 @@ func (p *HistProvider) SetSeriesPrefetch(batchRows, prefetchBudget int) *errs.Er
 	return nil
 }
 
-func (p *HistProvider) seriesPageRows(subs []*strat.DataSub) (int, *errs.Error) {
+func (p *HistProvider) seriesPageRows(subs []*series.DataSub) (int, *errs.Error) {
 	rows := p.seriesBatchRows
 	if rows == 0 {
 		rows = 20_000
@@ -48,7 +48,7 @@ func (p *HistProvider) seriesPageRows(subs []*strat.DataSub) (int, *errs.Error) 
 	streams := make(map[string]bool)
 	for _, sub := range subs {
 		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
-			streams[strat.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)] = true
+			streams[series.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)] = true
 		}
 	}
 	if len(streams) == 0 {

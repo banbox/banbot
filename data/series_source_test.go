@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -27,7 +29,7 @@ type stubSeriesSource struct {
 	fetchCount     int
 	subscribeCount int
 	rows           []*orm.DataRecord
-	subscribedSubs [][]*strat.DataSub
+	subscribedSubs [][]*series.DataSub
 	subscribeErr   error
 	fetchErr       error
 }
@@ -84,7 +86,7 @@ func (s *stubSeriesSource) Version() string {
 	return s.version
 }
 
-func (s *stubSeriesSource) FetchHistory(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
+func (s *stubSeriesSource) FetchHistory(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
 	s.fetchCount++
 	if s.fetchErr != nil {
 		return nil, s.fetchErr
@@ -92,9 +94,9 @@ func (s *stubSeriesSource) FetchHistory(ctx context.Context, sub *strat.DataSub,
 	return append([]*orm.DataRecord(nil), s.rows...), nil
 }
 
-func (s *stubSeriesSource) SubscribeLive(ctx context.Context, subs []*strat.DataSub, sink DataSink) error {
+func (s *stubSeriesSource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink DataSink) error {
 	s.subscribeCount++
-	cp := make([]*strat.DataSub, 0, len(subs))
+	cp := make([]*series.DataSub, 0, len(subs))
 	for _, sub := range subs {
 		if sub == nil {
 			cp = append(cp, nil)
@@ -212,7 +214,7 @@ func (s *stubSeriesRepo) GetSeriesRange(ctx context.Context, info *orm.SeriesInf
 	return 0, 0, nil
 }
 
-func (s stubDataSink) Emit(sub *strat.DataSub, rows []*orm.DataRecord) error {
+func (s stubDataSink) Emit(sub *series.DataSub, rows []*orm.DataRecord) error {
 	return nil
 }
 
@@ -399,7 +401,7 @@ func TestActivateDataSourcesGroupsSelectedSubsBySource(t *testing.T) {
 	if err := catalog.RegisterDataSource(beta); err != nil {
 		t.Fatalf("RegisterDataSource beta failed: %v", err)
 	}
-	subs := []*strat.DataSub{
+	subs := []*series.DataSub{
 		{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 101}, TimeFrame: alpha.info.TimeFrame, WarmupNum: 1},
 		{Source: beta.info.Name, Ins: &orm.Instrument{ID: 202}, TimeFrame: beta.info.TimeFrame},
 		{Source: alpha.info.Name, Ins: &orm.Instrument{ID: 101}, TimeFrame: alpha.info.TimeFrame, WarmupNum: 7},
@@ -440,7 +442,7 @@ func TestActivateDataSourcesGroupsSelectedSubsBySource(t *testing.T) {
 
 func TestActivateDataSourcesFailsForUnknownSource(t *testing.T) {
 	catalog := resetDataSourcesForTest(t)
-	if _, err := catalog.ActivateDataSources(context.Background(), []*strat.DataSub{{
+	if _, err := catalog.ActivateDataSources(context.Background(), []*series.DataSub{{
 		Source:    "missing_source_activation_test",
 		Ins:       &orm.Instrument{ID: 101},
 		TimeFrame: "1d",
@@ -457,7 +459,7 @@ func TestActivateDataSourcesRecordsSubscriptionFailure(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 
-	_, err := catalog.ActivateDataSources(context.Background(), []*strat.DataSub{{
+	_, err := catalog.ActivateDataSources(context.Background(), []*series.DataSub{{
 		Source:    src.info.Name,
 		Ins:       &orm.Instrument{ID: 101},
 		TimeFrame: src.info.TimeFrame,
@@ -477,7 +479,7 @@ func TestActivateDataSourcesRequiresSink(t *testing.T) {
 	if err := catalog.RegisterDataSource(alpha); err != nil {
 		t.Fatalf("RegisterDataSource alpha failed: %v", err)
 	}
-	if _, err := catalog.ActivateDataSources(context.Background(), []*strat.DataSub{{
+	if _, err := catalog.ActivateDataSources(context.Background(), []*series.DataSub{{
 		Source:    alpha.info.Name,
 		Ins:       &orm.Instrument{ID: 101},
 		TimeFrame: alpha.info.TimeFrame,
@@ -514,8 +516,8 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 		exs := &orm.Instrument{ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 		return &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{field}}}
+			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{field}}}
 			}},
 		}
 	}
@@ -524,11 +526,11 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	runtimeB := NewSeriesRuntimeWithCatalog(catalogB, stubDataSink{})
 	runtimeA.Repo = &stubSeriesRepo{}
 	runtimeB.Repo = &stubSeriesRepo{}
-	planA, err := runtimeA.Plan([]*strat.StratJob{job("runtime_a")}, 100, 200)
+	planA, err := runtimeA.Plan(strat.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog A: %v", err)
 	}
-	planB, err := runtimeB.Plan([]*strat.StratJob{job("runtime_b")}, 100, 200)
+	planB, err := runtimeB.Plan(strat.DataJobs([]*strat.StratJob{job("runtime_b")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog B: %v", err)
 	}
@@ -570,7 +572,7 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	if err := providerA.SetSeriesSubs(planA.Subs); err != nil {
 		t.Fatalf("historical provider catalog A: %v", err)
 	}
-	feeder := providerA.series[strat.DataSubKey(sourceName, sid, "1d")]
+	feeder := providerA.series[series.DataSubKey(sourceName, sid, "1d")]
 	if feeder == nil {
 		t.Fatalf("provider A did not create a series feeder")
 	}
@@ -595,8 +597,8 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 			},
 		},
 	}
@@ -606,7 +608,7 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 		steps = append(steps, fmt.Sprintf("ensure:%d:%d", plan.StartMS, plan.EndMS))
 		return nil
 	}
-	rt.ActivateFn = func(ctx context.Context, subs []*strat.DataSub, sink DataSink) ([]*strat.DataSub, error) {
+	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
 		steps = append(steps, fmt.Sprintf("activate:%d", len(subs)))
 		if sink == nil {
 			t.Fatalf("expected runtime sink")
@@ -614,7 +616,7 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 		return subs, nil
 	}
 
-	plan, err := rt.SyncLive(context.Background(), []*strat.StratJob{job}, 200_000_000)
+	plan, err := rt.SyncLive(context.Background(), strat.DataJobs([]*strat.StratJob{job}), 200_000_000)
 	if err != nil {
 		t.Fatalf("SyncLive failed: %v", err)
 	}
@@ -627,7 +629,7 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 	}
 
 	steps = steps[:0]
-	if _, err := rt.SyncLive(context.Background(), []*strat.StratJob{job}, 200_000_000); err != nil {
+	if _, err := rt.SyncLive(context.Background(), strat.DataJobs([]*strat.StratJob{job}), 200_000_000); err != nil {
 		t.Fatalf("second SyncLive failed: %v", err)
 	}
 	want = []string{"ensure:27200000:200000000"}
@@ -637,12 +639,12 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 }
 
 func TestSeriesRuntimePartialActivationKeepsFailedSubsRetryable(t *testing.T) {
-	subs := []*strat.DataSub{
+	subs := []*series.DataSub{
 		{Source: "alpha", Ins: &orm.Instrument{ID: 9}, TimeFrame: "1d"},
 		{Source: "beta", Ins: &orm.Instrument{ID: 9}, TimeFrame: "1d"},
 	}
 	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog(), stubDataSink{})
-	rt.ActivateFn = func(ctx context.Context, subs []*strat.DataSub, sink DataSink) ([]*strat.DataSub, error) {
+	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
 		return subs[:1], fmt.Errorf("activate data source \"beta\": bad source")
 	}
 
@@ -650,10 +652,10 @@ func TestSeriesRuntimePartialActivationKeepsFailedSubsRetryable(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "phase=activate") {
 		t.Fatalf("expected activate phase error, got %v", err)
 	}
-	if !rt.Active(strat.DataSubKey("alpha", 9, "1d")) {
+	if !rt.Active(series.DataSubKey("alpha", 9, "1d")) {
 		t.Fatalf("expected successful alpha activation to be remembered")
 	}
-	if rt.Active(strat.DataSubKey("beta", 9, "1d")) {
+	if rt.Active(series.DataSubKey("beta", 9, "1d")) {
 		t.Fatalf("expected failed beta activation to remain retryable")
 	}
 }
@@ -661,18 +663,18 @@ func TestSeriesRuntimePartialActivationKeepsFailedSubsRetryable(t *testing.T) {
 func TestSeriesRuntimeReactivatesExpandedFields(t *testing.T) {
 	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog(), stubDataSink{})
 	var calls [][]string
-	rt.ActivateFn = func(ctx context.Context, subs []*strat.DataSub, sink DataSink) ([]*strat.DataSub, error) {
+	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
 		calls = append(calls, append([]string(nil), subs[0].Fields...))
 		return subs, nil
 	}
 	exs := &orm.Instrument{ID: 9}
-	if err := rt.ActivateNew(context.Background(), []*strat.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
+	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
 		t.Fatalf("first activation failed: %v", err)
 	}
-	if err := rt.ActivateNew(context.Background(), []*strat.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
+	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
 		t.Fatalf("duplicate activation failed: %v", err)
 	}
-	if err := rt.ActivateNew(context.Background(), []*strat.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value", "revision"}}}); err != nil {
+	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value", "revision"}}}); err != nil {
 		t.Fatalf("expanded activation failed: %v", err)
 	}
 	if len(calls) != 2 || !reflect.DeepEqual(calls[1], []string{"value", "revision"}) {
@@ -688,23 +690,23 @@ func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {
 				OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
 					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
 				},
-				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
 				},
 			},
 			Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		},
 		{
 			Strat: &strat.TradeStrat{
-				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 9}}
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 9}}
 				},
 			},
 			Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		},
 	}
 
-	subs, err := catalog.CollectRuntimeDataSubs(jobs)
+	subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(jobs))
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}
@@ -721,12 +723,12 @@ func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {
 
 func TestMergeDataSubUnionsFieldsWithoutMutatingInput(t *testing.T) {
 	exs := &orm.Instrument{ID: 7}
-	first := &strat.DataSub{Source: "macro", Ins: exs, TimeFrame: "1d", WarmupNum: 2, Fields: []string{"close", "signal_a"}, SeriesFields: []string{"signal_a"}}
-	second := &strat.DataSub{Source: "macro", Ins: exs, TimeFrame: "1d", WarmupNum: 5, Fields: []string{"volume", "signal_b", "close"}, SeriesFields: []string{"signal_b"}}
-	seen := make(map[string]*strat.DataSub)
+	first := &series.DataSub{Source: "macro", Ins: exs, TimeFrame: "1d", WarmupNum: 2, Fields: []string{"close", "signal_a"}, SeriesFields: []string{"signal_a"}}
+	second := &series.DataSub{Source: "macro", Ins: exs, TimeFrame: "1d", WarmupNum: 5, Fields: []string{"volume", "signal_b", "close"}, SeriesFields: []string{"signal_b"}}
+	seen := make(map[string]*series.DataSub)
 	mergeDataSub(seen, first)
 	mergeDataSub(seen, second)
-	got := seen[strat.DataSubKey("macro", 7, "1d")]
+	got := seen[series.DataSubKey("macro", 7, "1d")]
 	want := []string{"close", "signal_a", "volume", "signal_b"}
 	if got == first || got.WarmupNum != 5 || !reflect.DeepEqual(got.Fields, want) {
 		t.Fatalf("unexpected merged subscription: %+v", got)
@@ -746,14 +748,14 @@ func TestCollectRuntimeDataSubsRejectsMalformedSubs(t *testing.T) {
 	catalog := NewDataSourceCatalog()
 	jobs := []*strat.StratJob{{
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: "macro", Ins: &orm.Instrument{ID: 0}, TimeFrame: "1d"}}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: &orm.Instrument{ID: 0}, TimeFrame: "1d"}}
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.CollectRuntimeDataSubs(jobs)
+	_, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(jobs))
 	if err == nil {
 		t.Fatalf("expected malformed sub collection to fail")
 	}
@@ -785,19 +787,19 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 		state := strat.NewState()
 		seriesJob := &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{sourceField}}}
+			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{sourceField}}}
 			}},
 		}
 		state.SetJobMap("default", strat.Key(exs, "primary"), map[string]*strat.StratJob{"series": seriesJob})
 
 		klineJob := &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: tf, Fields: []string{klineField}}}
+			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: tf, Fields: []string{klineField}}}
 			}},
 		}
-		state.SetInfoJobMap("default", strat.DataSubKey(orm.SeriesSourceKline, sid, tf), klineJob)
+		state.SetInfoJobMap("default", series.DataSubKey(orm.SeriesSourceKline, sid, tf), klineJob)
 		return state
 	}
 
@@ -809,7 +811,7 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 
 	activate := func(name string, state *strat.State, wantSource *stubSeriesSource) {
 		t.Helper()
-		subs, err := catalog.CollectRuntimeDataSubs(state.CollectJobs())
+		subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(state.CollectJobs()))
 		if err != nil {
 			t.Fatalf("%s collect: %v", name, err)
 		}
@@ -860,14 +862,14 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {
 	jobs := []*strat.StratJob{{
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	plan, err := NewSeriesPlanWithCatalog(NewDataSourceCatalog(), jobs, 200_000_000, 300_000_000)
+	plan, err := NewSeriesPlanWithCatalog(NewDataSourceCatalog(), strat.DataJobs(jobs), 200_000_000, 300_000_000)
 	if err != nil {
 		t.Fatalf("NewSeriesPlanWithCatalog failed: %v", err)
 	}
@@ -884,7 +886,7 @@ func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {
 }
 
 func TestThirdPartyWarmupStartHonorsExplicitZeroWarmup(t *testing.T) {
-	subs := []*strat.DataSub{{
+	subs := []*series.DataSub{{
 		Source:    "macro",
 		Ins:       &orm.Instrument{ID: 7},
 		TimeFrame: "1d",
@@ -901,7 +903,7 @@ func TestThirdPartyWarmupStartHonorsExplicitZeroWarmup(t *testing.T) {
 }
 
 func TestThirdPartyWarmupStartRejectsNegativeWarmup(t *testing.T) {
-	subs := []*strat.DataSub{{
+	subs := []*series.DataSub{{
 		Source:    "macro",
 		Ins:       &orm.Instrument{ID: 7},
 		TimeFrame: "1d",
@@ -935,11 +937,11 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{
-		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
-		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 	}
 
@@ -947,7 +949,7 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 	ctx := context.Background()
 	startMS := int64(1_700_000_000_000)
 	endMS := int64(1_700_086_400_000)
-	subs, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, jobs, startMS, endMS)
+	subs, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, strat.DataJobs(jobs), startMS, endMS)
 	if err != nil {
 		t.Fatalf("EnsureThirdPartySeriesRange failed: %v", err)
 	}
@@ -957,7 +959,7 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 	if src.fetchCount != 1 {
 		t.Fatalf("expected one deduped fetch, got %d", src.fetchCount)
 	}
-	if _, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, jobs, startMS, endMS); err != nil {
+	if _, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, strat.DataJobs(jobs), startMS, endMS); err != nil {
 		t.Fatalf("EnsureThirdPartySeriesRange second pass failed: %v", err)
 	}
 	if src.fetchCount != 1 {
@@ -968,13 +970,13 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 func TestEnsureThirdPartySeriesRangeUnknownSource(t *testing.T) {
 	catalog := resetDataSourcesForTest(t)
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: "missing_source", Ins: s.Ins, TimeFrame: "1d"}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: "missing_source", Ins: s.Ins, TimeFrame: "1d"}}
 		}},
 		Ins: &orm.Instrument{ID: 42, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, jobs, 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, strat.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected unknown source bootstrap to fail")
 	}
@@ -992,14 +994,14 @@ func TestEnsureThirdPartySeriesRangePropagatesFetchFailure(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}},
 		Ins: &orm.Instrument{ID: 77, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 	repo := &stubSeriesRepo{}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, jobs, 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected fetch failure bootstrap to fail")
 	}
@@ -1026,13 +1028,13 @@ func TestEnsureRuntimeSeriesRangeUsesInjectedRepositoryCoverage(t *testing.T) {
 	}
 	repo := &stubSeriesRepo{missing: []orm.MSRange{{Start: 300, Stop: 400}}}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}},
 		Ins: &orm.Instrument{ID: 55, Scope: orm.ScopeCustom, Asset: "index", Symbol: "CPI_US"},
 	}}
 
-	subs, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, jobs, 100, 500)
+	subs, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 500)
 	if err != nil {
 		t.Fatalf("EnsureRuntimeSeriesRange failed: %v", err)
 	}
@@ -1057,13 +1059,13 @@ func TestEnsureRuntimeSeriesRangeMarksEmptyFetchAsHole(t *testing.T) {
 	}
 	repo := &stubSeriesRepo{missing: []orm.MSRange{{Start: 300, Stop: 400}}}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}},
 		Ins: &orm.Instrument{ID: 56, Scope: orm.ScopeCustom, Asset: "index", Symbol: "PMI_CN"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, jobs, 100, 500)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 500)
 	if err != nil {
 		t.Fatalf("EnsureRuntimeSeriesRange failed: %v", err)
 	}
@@ -1083,13 +1085,13 @@ func TestEnsureThirdPartySeriesRangeRejectsSourceMetadataMismatch(t *testing.T) 
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: "4h"}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: "4h"}}
 		}},
 		Ins: &orm.Instrument{ID: 88, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, jobs, 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, strat.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected timeframe mismatch bootstrap to fail")
 	}
@@ -1106,15 +1108,15 @@ func TestEnsureThirdPartySeriesRangePropagatesRepoFailure(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
 		}},
 		Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 	src.rows = []*orm.DataRecord{{TimeMS: 100, EndMS: 200, Values: map[string]any{"value": 1.0}}}
 	repo := &stubSeriesRepo{insertErr: errs.NewMsg(core.ErrDbExecFail, "repo boom")}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, jobs, 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected repo failure bootstrap to fail")
 	}
@@ -1209,7 +1211,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string) {
 		},
 	}
 	src := &stubSeriesSource{info: info, rows: rows}
-	sub := &strat.DataSub{
+	sub := &series.DataSub{
 		Source:    info.Name,
 		Ins:       &orm.Instrument{ID: int32(now % 1_000_000)},
 		TimeFrame: info.TimeFrame,
@@ -1238,7 +1240,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string) {
 
 	t.Run("known empty range is not refetched", func(t *testing.T) {
 		emptySrc := &stubSeriesSource{info: info}
-		emptySub := &strat.DataSub{
+		emptySub := &series.DataSub{
 			Source:    info.Name,
 			Ins:       &orm.Instrument{ID: sub.Ins.ID + 1},
 			TimeFrame: info.TimeFrame,

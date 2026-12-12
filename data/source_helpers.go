@@ -5,12 +5,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/utils"
 )
 
-func NormalizeDataSub(info *orm.SeriesInfo, sub *strat.DataSub) (*strat.DataSub, error) {
+func NormalizeDataSub(info *orm.SeriesInfo, sub *series.DataSub) (*series.DataSub, error) {
 	if info == nil {
 		return nil, fmt.Errorf("series info is required")
 	}
@@ -38,7 +39,7 @@ func NormalizeDataSub(info *orm.SeriesInfo, sub *strat.DataSub) (*strat.DataSub,
 	return &cp, nil
 }
 
-func normalizeDataSubFields(info *orm.SeriesInfo, sub *strat.DataSub) error {
+func normalizeDataSubFields(info *orm.SeriesInfo, sub *series.DataSub) error {
 	if info == nil || sub == nil {
 		return nil
 	}

@@ -5,14 +5,15 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
 func TestNewFuncDataSourceWrapsFetchAndOptionalSubscribe(t *testing.T) {
 	info := orm.NewSeriesInfo("custom_metric", "1h", []orm.SeriesField{{Name: "value", Type: "float"}})
 	src, err := NewFuncDataSource(info,
-		func(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
+		func(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
 			return []*orm.DataRecord{{TimeMS: startMS, EndMS: endMS, Values: map[string]any{"value": 1.5}}}, nil
 		},
 		nil,
@@ -23,7 +24,7 @@ func TestNewFuncDataSourceWrapsFetchAndOptionalSubscribe(t *testing.T) {
 	if src.Info() != info {
 		t.Fatalf("expected source to expose original info")
 	}
-	rows, err := src.FetchHistory(context.Background(), &strat.DataSub{}, 100, 200)
+	rows, err := src.FetchHistory(context.Background(), &series.DataSub{}, 100, 200)
 	if err != nil {
 		t.Fatalf("FetchHistory failed: %v", err)
 	}
@@ -40,7 +41,7 @@ func TestNewFuncDataSourceRequiresValidInputs(t *testing.T) {
 	if _, err := NewFuncDataSource(info, nil, nil); err == nil {
 		t.Fatalf("expected missing fetch function to fail")
 	}
-	if _, err := NewFuncDataSource(nil, func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) {
+	if _, err := NewFuncDataSource(nil, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 		return nil, nil
 	}, nil); err == nil {
 		t.Fatalf("expected invalid info to fail")
@@ -51,10 +52,10 @@ func TestFuncDataSourceSubscribeUsesCallback(t *testing.T) {
 	info := orm.NewSeriesInfo("custom_metric", "1h", []orm.SeriesField{{Name: "value", Type: "float"}})
 	wantErr := errors.New("boom")
 	src, err := NewFuncDataSource(info,
-		func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) {
+		func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 			return nil, nil
 		},
-		func(context.Context, []*strat.DataSub, DataSink) error {
+		func(context.Context, []*series.DataSub, DataSink) error {
 			return wantErr
 		},
 	)

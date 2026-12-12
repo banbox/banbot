@@ -21,7 +21,6 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/script"
 )
 
 // Script hooks adapt sandboxed scripts (package script) to the two stateless
@@ -37,16 +36,36 @@ import (
 // scriptable: factor columns stay in factor/expr (vectorized, PIT) and exits
 // stay with the pair/portfolio state machines.
 
-// ScriptCaller is the part of *script.Program the hooks need.
+// Script slots of the hooks (the names ScriptSlotEntryFilter / ScriptSlotPortfolio carry).
+const (
+	ScriptSlotEntryFilter = "entry_filter"
+	ScriptSlotPortfolio   = "portfolio"
+)
+
+// ScriptCall is one decision-time call of a pure script: no capability is granted and the clock and seed are
+// fixed by the caller.
+type ScriptCall struct {
+	Slot    string
+	Input   map[string]any
+	Params  map[string]any
+	AsOfMS  int64
+	Seed    int64
+	Timeout time.Duration
+}
+
+// ScriptCaller runs a script for the hooks. The implementation lives above the runner (script/hosts) and must
+// run the script as a dry run and fail when it produced notify/trade/ui effects; the runner never imports the
+// script package.
 type ScriptCaller interface {
-	Call(ctx context.Context, in script.CallInput, dryRun bool) (*script.Result, error)
+	CallPure(ctx context.Context, call ScriptCall) (output any, err error)
 }
 
 // ScriptRef identifies one immutable compiled script version.
 type ScriptRef struct {
 	Name   string
-	Hash   string // sha256 hex of normalized source+meta (script.Program.Hash)
-	Meta   script.Meta
+	Hash   string         // sha256 hex of normalized source+meta (script.Program.Hash)
+	Slot   string         // meta.slot of the script
+	Params map[string]any // meta.params: the declared parameter names (values are overridden by ScriptHookOptions.Params)
 	Caller ScriptCaller
 }
 
@@ -127,12 +146,12 @@ func newScriptAudit(ref ScriptRef) *ScriptHookAudit {
 	return &ScriptHookAudit{script: ref.Name, hash: ref.Hash}
 }
 
-func (r ScriptRef) validate(slot script.Slot) error {
+func (r ScriptRef) validate(slot string) error {
 	if r.Caller == nil {
 		return errors.New("runner: script hook needs a compiled script caller")
 	}
-	if r.Meta.Slot != slot {
-		return fmt.Errorf("runner: script %q has slot %q, this hook needs slot %q (set meta.slot)", r.Name, r.Meta.Slot, slot)
+	if r.Slot != slot {
+		return fmt.Errorf("runner: script %q has slot %q, this hook needs slot %q (set meta.slot)", r.Name, r.Slot, slot)
 	}
 	if len(r.Name) > scriptNameMax || !scriptNameRE.MatchString(r.Name) {
 		return fmt.Errorf("runner: script name %q must be lowercase [a-z0-9_.-] and at most %d chars", r.Name, scriptNameMax)
@@ -181,13 +200,13 @@ func (o ScriptHookOptions) maxWeight() float64 {
 // json.Marshal sorts map keys, so the digest is order independent.
 func ScriptHookIdentity(ref ScriptRef, opts ScriptHookOptions) (string, error) {
 	raw, err := json.Marshal(struct {
-		Slot                script.Slot
+		Slot                string
 		Hash                string
 		Params              map[string]any
 		OnError             string
 		Timeout             int64
 		MaxGross, MaxWeight float64
-	}{ref.Meta.Slot, ref.Hash, opts.Params, defaultStr(opts.OnError, ScriptOnErrorDeny), int64(opts.Timeout), opts.maxGross(), opts.maxWeight()})
+	}{ref.Slot, ref.Hash, opts.Params, defaultStr(opts.OnError, ScriptOnErrorDeny), int64(opts.Timeout), opts.maxGross(), opts.maxWeight()})
 	if err != nil {
 		return "", err
 	}
@@ -230,21 +249,14 @@ func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64
 	if len(opts.Params) > 0 {
 		params = maps.Clone(opts.Params)
 	}
-	res, err := ref.Caller.Call(context.Background(), script.CallInput{
-		Slot: ref.Meta.Slot, Input: input, Params: params,
+	out, err = ref.Caller.CallPure(context.Background(), ScriptCall{
+		Slot: ref.Slot, Input: input, Params: params,
 		AsOfMS: asOf, Seed: scriptSeed(identity, asOf, subject), Timeout: opts.Timeout,
-		Granted: nil, Backtest: true,
-	}, true)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if res == nil {
-		return nil, errors.New("script returned no result")
-	}
-	if len(res.Intents) > 0 || len(res.Notices) > 0 || len(res.UI) > 0 {
-		return nil, errors.New("pure script slot produced notify/trade/ui effects")
-	}
-	return res.Output, nil
+	return out, nil
 }
 
 func finiteOrNil(v float64) any {
@@ -296,7 +308,7 @@ func scriptBool(raw any) (bool, error) {
 // (default) or allows it (opts.OnError="allow"), and is always recorded in the
 // returned audit.
 func NewScriptEntryFilter(ref ScriptRef, opts ScriptHookOptions) (func(PairFilterContext) bool, *ScriptHookAudit, error) {
-	if err := ref.validate(script.SlotEntryFilter); err != nil {
+	if err := ref.validate(ScriptSlotEntryFilter); err != nil {
 		return nil, nil, err
 	}
 	if err := opts.validate(); err != nil {
@@ -383,7 +395,7 @@ func scriptHookHint(name, marker string) string {
 
 // markScriptParamsUsed stops the loader from flagging script params as typos.
 func markScriptParamsUsed(p *Params, ref ScriptRef) {
-	for k := range ref.Meta.Params {
+	for k := range ref.Params {
 		p.used[k] = true
 	}
 }
@@ -408,7 +420,7 @@ func registerScriptPairs[S pairsSpecLike](base string, ref ScriptRef, opts Scrip
 	if base == "" || build == nil {
 		return "", nil, errors.New("runner: script pairs needs base name and build function")
 	}
-	if err := ref.validate(script.SlotEntryFilter); err != nil {
+	if err := ref.validate(ScriptSlotEntryFilter); err != nil {
 		return "", nil, err
 	}
 	if err := opts.validate(); err != nil {
@@ -561,7 +573,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 // frozen Frame/Universe and returns target weights. Any script error fails the
 // decision (no silent fallback weights).
 func RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *ScriptHookAudit, error) {
-	if err := ref.validate(script.SlotPortfolio); err != nil {
+	if err := ref.validate(ScriptSlotPortfolio); err != nil {
 		return "", nil, err
 	}
 	if err := opts.validate(); err != nil {

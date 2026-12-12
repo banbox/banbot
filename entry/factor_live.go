@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ type FactorLiveBinding struct {
 type FactorLegacyLiveBinding struct {
 	Bridge        *biz.SharedOrderBridgeConfig
 	Jobs          []*strat.StratJob
-	Subscriptions []*strat.DataSub
+	Subscriptions []*series.DataSub
 	automatic     bool
 	capital       map[execution.StrategyID]dnum.Dec
 }

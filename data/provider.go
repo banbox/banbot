@@ -13,7 +13,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -89,11 +89,11 @@ type Provider[T IDataFeeder] struct {
 	dirtyLast   int
 	showLog     bool
 	deps        *RuntimeDeps
-	wsSubs      *strat.WsSubJobRegistry
+	wsSubs      series.WsJobs
 	alignWarmup bool
 }
 
-func (p *Provider[T]) wsRegistry() *strat.WsSubJobRegistry {
+func (p *Provider[T]) wsRegistry() series.WsJobs {
 	if p == nil {
 		return nil
 	}
@@ -306,7 +306,7 @@ func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPr
 // and historical mixed-market references.
 func (p *Provider[IDataFeeder]) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
 	deps := p.deps
-	align := p.alignWarmup || (deps != nil && deps.Strategies.DerivedSubscriptions() != nil)
+	align := p.alignWarmup || (deps != nil && deps.hasDerivedSubscriptions())
 	if !align && (deps == nil || !deps.isBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
 		return func(bool) {}
 	}
@@ -405,7 +405,7 @@ func NewHistProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 	}
 	symbols, catalog := deps.Symbols, deps.Catalog
 	InstallFundamentals(deps)
-	wsSubs := strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
+	wsSubs := deps.wsJobs(symbols)
 	seriesRepo := orm.NewSeriesRepo(deps.storage())
 	var p *HistProvider
 	p = &HistProvider{
@@ -448,7 +448,7 @@ func (p *HistProvider) SetAllowDownload(allow bool) {
 	p.allowDownload = allow
 }
 
-func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
+func (p *HistProvider) SetSeriesSubs(subs []*series.DataSub) *errs.Error {
 	for _, sub := range subs {
 		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline && p.catalog.GetDataSource(sub.Source) == nil {
 			return errs.NewMsg(core.ErrBadConfig, "data source %q is not registered", sub.Source)
@@ -458,7 +458,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 		p.series = make(map[string]*HistSeriesFeeder)
 		return nil
 	}
-	seen := make(map[string]*strat.DataSub)
+	seen := make(map[string]*series.DataSub)
 	for _, sub := range subs {
 		if sub != nil && sub.Ins != nil && orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
 			cp := *sub
@@ -502,7 +502,7 @@ func (p *HistProvider) SetSeriesSubs(subs []*strat.DataSub) *errs.Error {
 		if tfErr != nil {
 			return tfErr
 		}
-		key := strat.DataSubKey(info.Name, sub.Ins.ID, info.TimeFrame)
+		key := series.DataSubKey(info.Name, sub.Ins.ID, info.TimeFrame)
 		var feeder *HistSeriesFeeder
 		feeder, err = NewHistSeriesFeederWithRuntimeDeps(p.deps, p.seriesRepo, info, sub, p.seriesCB, timeRange.StartMS)
 		if err != nil {
@@ -1057,7 +1057,7 @@ func NewLiveProviderWithRuntimeDeps(deps *RuntimeDeps, callBack FnDataSeries, en
 	}
 	symbols, catalog := deps.Symbols, deps.Catalog
 	InstallFundamentals(deps)
-	wsSubs := strat.NewWsSubJobRegistryWithState(deps.Strategies, symbols)
+	wsSubs := deps.wsJobs(symbols)
 	watcher, err := NewSeriesWatcherWithRuntimeDeps(deps, deps.spiderAddr())
 	if err != nil {
 		return nil, err
@@ -1188,8 +1188,9 @@ func (p *LiveProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 				return err
 			}
 		}
-		for _, msgType := range p.wsRegistry().Types() {
-			pairs := p.wsRegistry().Pairs(msgType)
+		registry := p.wsRegistry()
+		for _, msgType := range wsTypes(registry) {
+			pairs := wsPairs(registry, msgType)
 			jobs = make([]WatchJob, 0, len(pairs))
 			for _, pair := range pairs {
 				ins := p.symbols.BySID(pair)
@@ -1490,13 +1491,13 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	var symbols *orm.Catalog
-	var strategies *strat.State
+	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
 		strategies = deps.Strategies
 	}
 	if strategies != nil && symbols == nil {
-		symbols = strategies.Symbols
+		symbols = strategies.SymbolCatalog()
 	}
 	if reader == nil && deps != nil {
 		reader = func(exs *orm.Instrument, tf string, fields []string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
@@ -1521,13 +1522,13 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 		return false
 	}
 	var symbols *orm.Catalog
-	var strategies *strat.State
+	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
 		strategies = deps.Strategies
 	}
 	if strategies != nil && symbols == nil {
-		symbols = strategies.Symbols
+		symbols = strategies.SymbolCatalog()
 	}
 	fields := klineRequestFields(strategies, symbols, exs, tf, extraFields...)
 	for _, field := range fields {
@@ -1538,7 +1539,7 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 	return false
 }
 
-func klineRequestFields(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
+func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
 	var fields []string
 	if strategies != nil {
 		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
@@ -1554,7 +1555,7 @@ func klineRequestFields(strategies *strat.State, symbols *orm.Catalog, exs *orm.
 	return fields
 }
 
-func enrichStoredKlineFieldsWithState(strategies *strat.State, symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func enrichStoredKlineFieldsWithState(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if exs == nil || len(rows) == 0 {
@@ -1704,6 +1705,29 @@ func isDefaultKlineField(field string) bool {
 	}
 }
 
+// wsTypes are the message types with subscribed pairs; a nil view has none.
+func wsTypes(reg series.WsJobs) []string {
+	if reg == nil {
+		return nil
+	}
+	return reg.Types()
+}
+
+// wsPairs are the sids subscribed for msgType; a nil view has none.
+func wsPairs(reg series.WsJobs, msgType string) []int32 {
+	if reg == nil {
+		return nil
+	}
+	return reg.Pairs(msgType)
+}
+
+// forEachWsJob runs fn for the jobs subscribed to msgType of sid; a nil view has none.
+func forEachWsJob(reg series.WsJobs, msgType string, sid int32, fn func(series.WsJob)) {
+	if reg != nil {
+		reg.ForEach(msgType, sid, fn)
+	}
+}
+
 func makeOnTrade(p *LiveProvider) func(ins *orm.Instrument, trades []*banexg.Trade) {
 	return func(ins *orm.Instrument, trades []*banexg.Trade) {
 		if !p.beginHandler() {
@@ -1713,10 +1737,8 @@ func makeOnTrade(p *LiveProvider) func(ins *orm.Instrument, trades []*banexg.Tra
 		if len(trades) == 0 {
 			return
 		}
-		p.wsRegistry().ForEach(core.WsSubTrade, ins.ID, func(job *strat.StratJob) {
-			num1, num2 := strat.GetJobInOutNum(job)
-			job.Strat.OnWsTrades(job, ins.Symbol, trades)
-			strat.CheckJobInOutNum(job, "OnWsTrades", num1, num2)
+		forEachWsJob(p.wsRegistry(), core.WsSubTrade, ins.ID, func(job series.WsJob) {
+			job.OnWsTrades(ins.Symbol, trades)
 		})
 	}
 }
@@ -1727,10 +1749,8 @@ func makeOnDepth(p *LiveProvider) func(ins *orm.Instrument, dep *banexg.OrderBoo
 			return
 		}
 		defer p.leaveHandler()
-		p.wsRegistry().ForEach(core.WsSubDepth, ins.ID, func(job *strat.StratJob) {
-			num1, num2 := strat.GetJobInOutNum(job)
-			job.Strat.OnWsDepth(job, dep)
-			strat.CheckJobInOutNum(job, "OnWsDepth", num1, num2)
+		forEachWsJob(p.wsRegistry(), core.WsSubDepth, ins.ID, func(job series.WsJob) {
+			job.OnWsDepth(dep)
 		})
 	}
 }
@@ -1760,14 +1780,7 @@ func fireWsSeries(p *LiveProvider, msg *SeriesMsg) {
 			}
 		}
 	}
-	p.wsRegistry().ForEach(core.WsSubKLine, exs.ID, func(job *strat.StratJob) {
-		num1, num2 := strat.GetJobInOutNum(job)
-		if job.Strat.OnWsData != nil {
-			job.Strat.OnWsData(job, last)
-			strat.CheckJobInOutNum(job, "OnWsData", num1, num2)
-		} else {
-			job.Strat.OnWsKline(job, exs.Symbol, view.Bar())
-			strat.CheckJobInOutNum(job, "OnWsKline", num1, num2)
-		}
+	forEachWsJob(p.wsRegistry(), core.WsSubKLine, exs.ID, func(job series.WsJob) {
+		job.OnWsSeries(exs, last, view)
 	})
 }

@@ -80,7 +80,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 	p := &Provider[IDataFeeder]{
 		deps:    &RuntimeDeps{Symbols: symbols},
 		holders: make(map[int32]IDataFeeder),
-		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Scope)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil

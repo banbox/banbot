@@ -7,10 +7,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"go.uber.org/zap"
 )
@@ -124,7 +125,7 @@ func ensureFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*o
 }
 
 // finDemandGroups groups demands that read the same statements, so each group is one EnsureFundamentals call.
-func finDemandGroups(demands []strat.FinDemand) map[string][]*orm.Instrument {
+func finDemandGroups(demands []series.FinDemand) map[string][]*orm.Instrument {
 	groups := make(map[string][]*orm.Instrument)
 	for _, d := range demands {
 		if d.Ins == nil || len(d.Statements) == 0 {
@@ -148,10 +149,10 @@ func InstallFundamentals(deps *RuntimeDeps) {
 		return
 	}
 	if storage := deps.storage(); storage != nil {
-		deps.Strategies.SetFinLoader(strat.FinStorageLoader(storage))
+		deps.Strategies.SetFinLoader(series.FinStorageLoader(storage))
 	}
 	var startScheduler sync.Once
-	deps.Strategies.SetFinSync(func(ctx context.Context, demands []strat.FinDemand) {
+	deps.Strategies.SetFinSync(func(ctx context.Context, demands []series.FinDemand) {
 		nowMS := btime.UTCStamp()
 		for key, instruments := range finDemandGroups(demands) {
 			EnsureFundamentals(ctx, deps, instruments, strings.Split(key, ","), nowMS)

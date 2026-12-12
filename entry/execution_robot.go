@@ -3,6 +3,8 @@ package entry
 import (
 	"errors"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
@@ -10,7 +12,6 @@ import (
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -20,7 +21,7 @@ import (
 // is 1h or coarser. The provider only watches sub-hour klines, so these
 // symbols get their live bars from the hourly repair job. The set is computed
 // on every call from the (immutable after startup) subscription list.
-func hourOnlySymbolsFromSubs(subs []*strat.DataSub) func() map[int32]*orm.Instrument {
+func hourOnlySymbolsFromSubs(subs []*series.DataSub) func() map[int32]*orm.Instrument {
 	return func() map[int32]*orm.Instrument {
 		finest := make(map[int32]int)
 		symbols := make(map[int32]*orm.Instrument)
@@ -54,7 +55,7 @@ func hourOnlySymbolsFromSubs(subs []*strat.DataSub) func() map[int32]*orm.Instru
 // startExecutionRobotCrons starts the maintenance jobs of one execution-backed
 // runtime. They are auxiliary: a failure is logged and never stops trading.
 // subs are the runtime's legacy kline subscriptions (may be empty).
-func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader, provider *data.LiveProvider, subs []*strat.DataSub) {
+func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader, provider *data.LiveProvider, subs []*series.DataSub) {
 	// The delay monitor must see the rows this runtime really feeds: the
 	// provider's own market state is isolated from the trader's. One observer
 	// serves both the dashboard chart and the monitor's progress state.
@@ -88,7 +89,7 @@ func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.CryptoTrader,
 
 // mergedHourOnlySymbols unions the subscription-derived set with whatever the
 // runtime symbol state lists, so neither source can hide a symbol.
-func mergedHourOnlySymbols(rt *runtimepkg.Runtime, subs []*strat.DataSub) func() map[int32]*orm.Instrument {
+func mergedHourOnlySymbols(rt *runtimepkg.Runtime, subs []*series.DataSub) func() map[int32]*orm.Instrument {
 	fromSubs := hourOnlySymbolsFromSubs(subs)
 	return func() map[int32]*orm.Instrument {
 		res := fromSubs()
@@ -161,7 +162,7 @@ func warnIgnoredExecutionConfig(cfg *config.Config) {
 }
 
 // legacySubscriptions returns the legacy kline subscriptions of a binding.
-func legacySubscriptions(binding *FactorLiveBinding) []*strat.DataSub {
+func legacySubscriptions(binding *FactorLiveBinding) []*series.DataSub {
 	if binding == nil || binding.Legacy == nil {
 		return nil
 	}

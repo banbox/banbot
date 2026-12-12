@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"math"
 	"sync"
@@ -63,8 +64,8 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 			OnStartUp: func(s *strat.StratJob) {
 				seenJobs = append(seenJobs, s.Ins.Symbol)
 			},
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{s.RefKlineSub(refSym, refTF, 5)}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{s.RefKlineSub(refSym, refTF, 5)}
 			},
 			OnData: strat.RouteData(strat.DataHandlers{
 				Info: func(s *strat.StratJob, d strat.DataEvent) {

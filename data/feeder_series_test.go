@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -209,11 +211,11 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 		state := strat.NewState()
 		job := &strat.StratJob{
 			Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
+			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
 			}},
 		}
-		state.SetInfoJobMap("default", strat.DataSubKey(orm.SeriesSourceKline, sid, tf), job)
+		state.SetInfoJobMap("default", series.DataSubKey(orm.SeriesSourceKline, sid, tf), job)
 		return state
 	}
 

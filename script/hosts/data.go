@@ -17,7 +17,6 @@ import (
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/script"
-	"github.com/banbox/banbot/web/base"
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -27,9 +26,9 @@ const (
 	defaultSeriesLimit    = 100
 )
 
-// SeriesFunc reads one series page. The default is base.QuerySeries, which
+// SeriesFunc reads one series page. The default is data.QuerySeries, which
 // only reads local storage and never downloads.
-type SeriesFunc func(ctx context.Context, args base.SeriesArgs) (*base.SeriesResult, error)
+type SeriesFunc func(ctx context.Context, args data.SeriesArgs) (*data.SeriesResult, error)
 
 // VolsFunc computes average quote volume per symbol over the last num bars of tf
 // ending at endMS. It must not download.
@@ -72,8 +71,8 @@ func NewDataReader(deps DataDeps, opts DataOptions) *DataReader {
 	}
 	rt := deps.Runtime
 	if deps.Series == nil && rt != nil {
-		deps.Series = func(ctx context.Context, args base.SeriesArgs) (*base.SeriesResult, error) {
-			return base.QuerySeries(ctx, rt, args)
+		deps.Series = func(ctx context.Context, args data.SeriesArgs) (*data.SeriesResult, error) {
+			return data.QuerySeries(ctx, rt, args)
 		}
 	}
 	if deps.Symbols == nil && rt != nil && rt.Symbols != nil {
@@ -230,7 +229,7 @@ func (r *DataReader) Series(ctx context.Context, req script.SeriesReq) (*script.
 	if start > 0 && start >= end {
 		return &script.SeriesResult{Rows: []map[string]any{}}, nil
 	}
-	res, qerr := r.deps.Series(ctx, base.SeriesArgs{
+	res, qerr := r.deps.Series(ctx, data.SeriesArgs{
 		Source: source, SID: sid, TimeFrame: req.TimeFrame, Fields: strings.Join(req.Fields, ","),
 		StartMS: start, EndMS: end, Limit: limit,
 	})

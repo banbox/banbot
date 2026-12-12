@@ -1,6 +1,7 @@
 package runtimeplan
 
 import (
+	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
 
@@ -14,10 +15,10 @@ func TestInspectExpandsDerivedLegs(t *testing.T) {
 	strat.RegisterStrategy(name, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
 			RunTimeFrames: []string{"15m"},
-			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+			OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
 				sub := job.DeriveSub("1h", "zscore(ma(BTC.close-ETH.volume,4),8)")
 				sub.WarmupNum = 10
-				return []*strat.DataSub{sub}
+				return []*series.DataSub{sub}
 			},
 			OnData: func(*strat.StratJob, strat.DataEvent) {},
 		}

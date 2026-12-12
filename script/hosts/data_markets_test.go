@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/script"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg"
 )
 
@@ -73,10 +72,10 @@ func TestDataReaderDefaultsToTheOnlyMarket(t *testing.T) {
 // its own venue and market label.
 func TestDataReaderSearchesEveryMarketInLabelOrder(t *testing.T) {
 	rt := marketsRuntime(t, [2]string{"beta", banexg.MarketLinear}, [2]string{"alpha", banexg.MarketSpot})
-	var got base.SeriesArgs
-	r := NewDataReader(DataDeps{Runtime: rt, Series: func(_ context.Context, a base.SeriesArgs) (*base.SeriesResult, error) {
+	var got data.SeriesArgs
+	r := NewDataReader(DataDeps{Runtime: rt, Series: func(_ context.Context, a data.SeriesArgs) (*data.SeriesResult, error) {
 		got = a
-		return &base.SeriesResult{Data: bars(0, 2)}, nil
+		return &data.SeriesResult{Data: bars(0, 2)}, nil
 	}}, DataOptions{})
 	if r.deps.Exchange != "" || r.deps.Market != "" {
 		t.Fatalf("a multi-market reader got a default venue %q/%q", r.deps.Exchange, r.deps.Market)

@@ -1,21 +1,25 @@
-package kb
+package script
 
 import (
 	"fmt"
 	"strings"
 
-	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/kb"
 )
 
-// scriptRefMarker is replaced by the API reference generated from script.Specs
-// so the slot contracts in the script topic cannot drift from the engine.
-const scriptRefMarker = "<!-- script-api-ref -->"
+// kbScriptRefMarker in the script topic of the knowledge base is replaced by the API reference generated from
+// Specs, so the slot contracts the topic documents cannot drift from the engine.
+const kbScriptRefMarker = "<!-- script-api-ref -->"
+
+func init() {
+	kb.RegisterReference(kbScriptRefMarker, scriptAPIRef)
+}
 
 func scriptAPIRef(lang string) string {
-	specs := script.Specs()
+	specs := Specs()
 	var b strings.Builder
 	head := "| Slot | Entry | Capability ceiling | Default timeout | Pure |\n|---|---|---|---|---|\n"
-	if lang == LangCN {
+	if lang == kb.LangCN {
 		head = "| 槽位 | 入口函数 | 能力上限 | 默认超时 | 纯函数 |\n|---|---|---|---|---|\n"
 	}
 	b.WriteString(head)

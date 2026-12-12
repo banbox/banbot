@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/series"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -105,7 +106,7 @@ func (e *legacyEntryExchange) FetchOrder(_ string, id string, _ map[string]any) 
 
 type legacyEntrySource struct {
 	liveEntrySource
-	run func(context.Context, []*strat.DataSub, data.DataSink) error
+	run func(context.Context, []*series.DataSub, data.DataSink) error
 }
 
 type legacyEntryTransport struct {
@@ -129,7 +130,7 @@ func (p *legacyEntryTransport) Invoke(ctx context.Context, call func() error) er
 	return p.liveEntryTransport.Invoke(ctx, call)
 }
 
-func (s *legacyEntrySource) SubscribeLive(ctx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
+func (s *legacyEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink data.DataSink) error {
 	return s.run(ctx, subs, sink)
 }
 
@@ -347,7 +348,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				}
 			}
 		}
-		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*strat.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 			return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 		}}
 		for sid, sym := range current.Snapshot.SIDMap {
@@ -364,8 +365,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			liveJob.Strat.Name = "undeclared"
 		}
 		if err := data.RegisterDataSourceFactory(name, func() data.DataSource {
-			return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
-				bySID := map[int32]*strat.DataSub{}
+			return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+				bySID := map[int32]*series.DataSub{}
 				for _, sub := range subs {
 					bySID[sub.Ins.ID] = sub
 				}

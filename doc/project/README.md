@@ -30,7 +30,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳） opt（回测/优化）
 因子层     factor（DAG、Session、portfolio、policy、statistics） factor/expr factor/runner factor/backtest factor/research
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
-数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive
+数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层）
 市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价）
 基础层     core btime com utils config audit rpc internal（llm 依赖 config，位于 config 之上）
 外部       banexg（交易所） banta（技术指标）
@@ -43,6 +43,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 目录 | 一句话职责 | 详细文档 |
 |------|-----------|----------|
 | `core/ config/ utils/ btime/ com/ audit/ cmd/ internal/ _testcom/ scripts/ docker/` | 常量、进程级运行标志与 `core.State`、配置分层合并与 RunSpec、市场/场所/账户/换月/品种池配置（`markets`、`venues`、`base_currency`、`markets.<label>.roll/universe`）的校验、时钟、按 sid 的价格缓存、工具库、审计、启动入口、生命周期日志、离线性能门禁、`internal/{archtest,registry,lock}`（架构护栏测试 `go test ./internal/archtest/`、泛型注册表、可切换死锁检测的锁） | [01_foundation.md](01_foundation.md) |
+| `series/` | data 与策略运行时之间的契约层：`DataSub`（= `orm.Subscription`）、`DataSubKey`/`ParseDataSubKey`、基本面 `FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader`，以及 data 反向调用策略状态的端口 `StrategyState`、`WsJobs`/`WsJob`、`DataJob`/`FundamentalsLoader`（由 `strat` 实现，经 `data.RuntimeDeps.Strategies` 注入，data 不再 import strat） | [02_data_storage.md](02_data_storage.md)、[04_strategy_runtime.md](04_strategy_runtime.md) |
 | `orm/ orm/sql/ derive/ data/` | `DataSeries` 模型；证券主表（`Instrument` 版本、别名、内存目录 `Catalog`、市场绑定）；按品种族分表的 K 线与复权/公司行为；换月表与连续合约；基本面、分组成员、参考序列与汇率、债券/期权数据；交易日历存储；QuestDB/PG 读写与表替换；派生序列；历史补齐、回放 feeder、实盘采集、逐笔归档、Web 与 MCP 共用的时序读取和下载 | [02_data_storage.md](02_data_storage.md) |
 | `orm/ormo/ orm/ormu/` | 订单、钱包快照、权益快照（SQLite）与 UI 任务（SQLite），与 `orm` 同目录但职责独立 | [02](02_data_storage.md)（末尾说明）、[05](05_biz_orders_live.md) |
 | `exg/ goods/` | banexg 适配层与可选能力接口、市场上下文与场所会话（`exg.Markets`/`MarketCtx`/`Venue`）、banexg 日历与市场事实到 `calendar`/`rule` 的转换；按（策略, 市场）选品的 producer、品种池与过滤器流水线；国内市场（仅文档 `doc/cn_markets/`） | [03_exchange_goods.md](03_exchange_goods.md) |
@@ -53,7 +54,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `biz/ live/ live/scriptsignal/` | Trader、各类订单管理器（本地/共享/Hub）、账户账本视图（`AccountLedger`、`BanWallets` 读视图）、连续合约换月与到期保护、检查点与接管、远程命令与审批、live 外壳与支持矩阵、脚本信号运行器 | [05_biz_orders_live.md](05_biz_orders_live.md) |
 | `execution/ execution/dnum/` | 账户级执行：单写入者 AccountOwner、VirtualLot/Plan/StoredOrder、多资产账本 `Book`（现金、持仓、保证金、期权/债券）、Hub RPC、恢复与对账、只读仪表盘状态；`dnum` 精确十进制 | [06_execution.md](06_execution.md) |
 | `factor/ factor/expr/ factor/runner/ factor/backtest/ factor/research/ factor/statistics/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测 | [07_factor_engine.md](07_factor_engine.md) |
-| `kb/` | `GetKB` 读取时序、因子、统计套利与脚本知识库；`ListSkills`/`GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
+| `kb/` | `GetKB` 读取时序、因子、统计套利与脚本知识库（`RegisterReference` 让上层包注册生成型参考段，脚本 API 表由 `script` 注册）；`ListSkills`/`GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
 | `script/ script/hosts/` | 嵌入式 JS 脚本引擎（goja）：固定槽位（research/ui/filter/signal/strategy/entry_filter/portfolio）的输入输出契约、能力绑定与沙箱、版本库与热切换、确认策略；`script/hosts` 是只读数据面 | [../../script/README.md](../../script/README.md)、[04](04_strategy_runtime.md)、[08](08_entry_opt_web_rpc.md) |
 | `entry/ opt/ opt/repro/ rpc/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/ web/base/ web/dev/ web/live/ web/credential/ web/inspect/ web/ui/` | 共享 API、开发 Web API、实盘 API 与鉴权、凭据生成、独立巡检进程、前端静态资源与 SvelteKit 源码 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |

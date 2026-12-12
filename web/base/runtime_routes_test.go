@@ -3,12 +3,13 @@ package base
 import (
 	"bytes"
 	"context"
-	"github.com/banbox/banbot/strat"
-	"github.com/fasthttp/websocket"
-	"github.com/gofiber/fiber/v2"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/series"
+	"github.com/fasthttp/websocket"
+	"github.com/gofiber/fiber/v2"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -17,7 +18,7 @@ import (
 func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 	first, second := data.NewDataSourceCatalog(), data.NewDataSourceCatalog()
 	info := &orm.SeriesInfo{Name: "runtime_web_metric", TimeFrame: "1d", Binding: orm.SeriesBinding{Table: "runtime_web_metric", TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}}}}
-	if err := first.RegisterFuncDataSource(info, func(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
+	if err := first.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, _, err := resolveSeriesQueryInfoWithCatalog(first, info.Name, "1d", []string{"label"})

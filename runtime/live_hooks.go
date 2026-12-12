@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"fmt"
 	"sync"
 	"time"
@@ -135,7 +136,7 @@ func (r *Runtime) runStrategyShutdown() {
 // batchFeed mirrors CryptoTrader.feedDataSeries before Trader.FeedDataSeries:
 // warmup rows fire pending batches of finished bars synchronously, live rows
 // arm the delay timer that collects every symbol of the same bar.
-func (r *Runtime) batchFeed(sub *strat.DataSub, series *orm.DataSeries) {
+func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {
 	h := lookupLiveHooks(r)
 	if h == nil || r.factorLegacyTrader == nil {
 		return
@@ -323,7 +324,7 @@ func (r *Runtime) runSeriesObserver(h *liveHooks, queue chan *data.SeriesMsg) {
 }
 
 // publishSeries hands one live row to the observer without ever blocking.
-func (r *Runtime) publishSeries(sub *strat.DataSub, series *orm.DataSeries) {
+func (r *Runtime) publishSeries(sub *series.DataSub, series *orm.DataSeries) {
 	if series.IsWarmUp {
 		return
 	}

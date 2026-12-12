@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,7 +21,7 @@ import (
 type liveHooksFixture struct {
 	f      *sharedTriggerFixture
 	symbol *orm.Instrument
-	sub    *strat.DataSub
+	sub    *series.DataSub
 	job    *strat.StratJob
 }
 
@@ -43,11 +44,11 @@ func newLiveHooksFixture(t *testing.T, setup func(*strat.TradeStrat), mods ...fu
 	if err := rt.Symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}
-	sub := &strat.DataSub{Source: orm.SeriesSourceKline, Ins: symbol, TimeFrame: "1m"}
+	sub := &series.DataSub{Source: orm.SeriesSourceKline, Ins: symbol, TimeFrame: "1m"}
 	stg := &strat.TradeStrat{Name: "legacy"}
 	setup(stg)
 	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "1m", Strat: stg, Env: &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "1m", TFMSecs: 60000}}
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
+	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	return &liveHooksFixture{f: f, symbol: symbol, sub: sub, job: job}
@@ -66,7 +67,7 @@ func (x *liveHooksFixture) feed(t *testing.T, s *orm.DataSeries) {
 }
 
 func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
-	var sub *strat.DataSub
+	var sub *series.DataSub
 	var got atomic.Int64
 	x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) {
 		sub = strat.NewDeriveSub(&derive.Spec{TimeFrame: "1m", MaxWaitMS: 100,
@@ -84,8 +85,8 @@ func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
 	if err := r.Symbols.CacheChecked(eth); err != nil {
 		t.Fatal(err)
 	}
-	x.job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
-	if err := r.BindFactorLegacyJobs([]*strat.StratJob{x.job}, []*strat.DataSub{x.sub}); err != nil {
+	x.job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
+	if err := r.BindFactorLegacyJobs([]*strat.StratJob{x.job}, []*series.DataSub{x.sub}); err != nil {
 		t.Fatal(err)
 	}
 	ethWarm := x.bar(60_000, true)

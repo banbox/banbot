@@ -49,14 +49,6 @@ func unlockInfoJobsReadForState(state *State) {
 	state.infoJobsMu.RUnlock()
 }
 
-func DataSubKey(source string, sid int32, tf string) string {
-	return (orm.StreamKey{Source: source, SID: sid, TimeFrame: tf}).String()
-}
-
-func ParseDataSubKey(key string) (string, int32, string, bool) {
-	parsed, ok := orm.ParseStreamKey(key)
-	return parsed.Source, parsed.SID, parsed.TimeFrame, ok
-}
 func CollectDataSubs(job *StratJob) []*DataSub {
 	if job != nil && job.symbols != nil {
 		return CollectDataSubsWithSymbolState(job.symbols, job)

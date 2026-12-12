@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/exg"
 	"reflect"
 	"strings"
@@ -357,7 +358,7 @@ func TestTraderWithoutStrategyStateDispatchesNoJobs(t *testing.T) {
 	t.Cleanup(func() { testAccounts = oldAccounts })
 	called := 0
 	other := strat.NewState()
-	other.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 1, "1d"), &strat.StratJob{
+	other.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 1, "1d"), &strat.StratJob{
 		Strat: &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { called++ }},
 	})
 

@@ -1,6 +1,7 @@
 package runtimeplan
 
 import (
+	"github.com/banbox/banbot/series"
 	"bytes"
 	"cmp"
 	"crypto/sha256"
@@ -684,7 +685,7 @@ func callPairInfos(strategy *strat.TradeStrat, job *strat.StratJob) (result []*s
 	return strategy.OnPairInfos(job), ""
 }
 
-func callDataSubs(strategy *strat.TradeStrat, job *strat.StratJob) (result []*strat.DataSub, panicText string) {
+func callDataSubs(strategy *strat.TradeStrat, job *strat.StratJob) (result []*series.DataSub, panicText string) {
 	defer func() {
 		if value := recover(); value != nil {
 			panicText = fmt.Sprint(value)

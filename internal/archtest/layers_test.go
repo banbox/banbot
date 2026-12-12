@@ -30,7 +30,7 @@ var layerOf = map[string]int{
 	"script": 5, "strat": 5,
 	"factor": 4,
 	"data":   3, "execution": 3,
-	"derive": 2, "orm": 2, "execution/dnum": 2,
+	"derive": 2, "orm": 2, "series": 2, "execution/dnum": 2,
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
 	"audit": 0, "btime": 0, "com": 0, "config": 0, "core": 0, "internal": 0,
 	"kb": 0, "llm": 0, "utils": 0,
@@ -52,19 +52,14 @@ type edge struct{ from, to string }
 // allowedViolations are known violating edges (UP or forbidden sideways).
 // Every entry must still exist; delete the entry once the edge is fixed.
 var allowedViolations = map[edge]string{
-	{"audit", "execution"}:       "audit is business-level auditing but sits in L0; to move above execution",
-	{"audit", "factor"}:          "same as audit -> execution",
-	{"audit", "orm"}:             "same as audit -> execution",
-	{"com", "orm"}:               "price state (com/price_state.go) depends on orm types; to move into market/series",
-	{"config", "rule"}:           "market rule validation (config/market_rules.go, markets.go) references rule; to go through an upper-layer port",
-	{"utils", "calendar"}:        "tf_utils.go depends on calendar; to move the timeframe helpers up",
-	{"data", "strat"}:            "DataSub/DataSubKey/FinDemand/DataEvent live in strat; to move to a series contract package with a JobSink port",
-	{"kb", "script"}:             "kb embeds the script API list; script should register entries into kb",
-	{"factor/runner", "script"}:  "runner calls script hooks; to be injected via a port",
-	{"live", "web"}:              "live starts the web server; entry should start it",
-	{"script/hosts", "web/base"}: "QuerySeries lives in web/base; to move to data",
-	{"script/hosts", "opt"}:      "pairpicker uses opt; to be injected",
-	{"biz", "rpc"}:               "biz notifies via rpc package-level hooks; to become a notify.Notifier port",
+	{"audit", "execution"}: "audit is business-level auditing but sits in L0; to move above execution",
+	{"audit", "factor"}:    "same as audit -> execution",
+	{"audit", "orm"}:       "same as audit -> execution",
+	{"com", "orm"}:         "price state (com/price_state.go) depends on orm types; to move into market/series",
+	{"config", "rule"}:     "market rule validation (config/market_rules.go, markets.go) references rule; to go through an upper-layer port",
+	{"utils", "calendar"}:  "tf_utils.go depends on calendar; to move the timeframe helpers up",
+	{"live", "web"}:        "live starts the web server; entry should start it",
+	{"biz", "rpc"}:         "biz notifies via rpc package-level hooks; to become a notify.Notifier port",
 }
 
 type listedPkg struct {

@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -36,7 +37,7 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 		Ins:     &orm.Instrument{ID: 11, Scope: "macro", Symbol: "CPI_US"},
 		Account: config.DefAcc,
 	}
-	key := strat.DataSubKey("macro", 11, "1d")
+	key := series.DataSubKey("macro", 11, "1d")
 	// A SID-only series is resolved through the runtime's own symbol catalog.
 	if err := deps.Symbols.CacheChecked(&orm.Instrument{ID: 11, Symbol: "CPI_US"}); err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 		Ins:     &orm.Instrument{ID: 99, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Account: config.DefAcc,
 	}
-	key := strat.DataSubKey("kline", exs.ID, "5m")
+	key := series.DataSubKey("kline", exs.ID, "5m")
 	deps.Strategies.SetInfoJobMap(config.DefAcc, key, job)
 
 	evt := orm.NewDataSeriesFromKline(exs, "5m", &banexg.Kline{
@@ -190,7 +191,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 		Ins:     &orm.Instrument{ID: 12, Scope: "macro", Symbol: "CPI_US"},
 		Account: config.DefAcc,
 	}
-	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 12, "1d"), macroJob)
+	deps.Strategies.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 12, "1d"), macroJob)
 	// A SID-only series is resolved through the runtime's own symbol catalog.
 	if err := deps.Symbols.CacheChecked(&orm.Instrument{ID: 12, Symbol: "CPI_US"}); err != nil {
 		t.Fatal(err)
@@ -240,7 +241,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 		Ins:     &orm.Instrument{ID: 98, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Account: config.DefAcc,
 	}
-	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("kline", exs.ID, "5m"), legacyJob, modernJob)
+	deps.Strategies.SetInfoJobMap(config.DefAcc, series.DataSubKey("kline", exs.ID, "5m"), legacyJob, modernJob)
 
 	macroEvt := &orm.DataSeries{
 		Source:    "macro",

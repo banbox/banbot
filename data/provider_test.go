@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"math"
 	"net"
 	"reflect"
@@ -581,7 +582,7 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 					msgType: {1: {job: true}},
 				})
-				provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: strat.NewWsSubJobRegistryWithState(strategies, nil)}}
+				provider := &LiveProvider{Provider: Provider[IDataFeeder]{wsSubs: strategies.WsJobs(nil)}}
 				invoke := func() {
 					if msgType == core.WsSubTrade {
 						makeOnTrade(provider)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
@@ -643,7 +644,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 				states: []*PairTFCache{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
 			newFeeder: newFeeder,
-			wsSubs:    strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+			wsSubs:    strat.NewState().WsJobs(nil),
 		},
 	}
 	var callbackCalls atomic.Int32
@@ -730,7 +731,7 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 		},
 	}}
 	strategies := strat.NewState()
-	registry := strat.NewWsSubJobRegistryWithState(strategies, nil)
+	registry := strategies.WsJobs(nil)
 	setJobs := func(pair int32) {
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 			core.WsSubTrade: {pair: {job: true}},
@@ -782,12 +783,12 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 	jobB := &strat.StratJob{Strat: &strat.TradeStrat{
 		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) { callsB.Add(1) },
 	}}
-	newRegistry := func(job *strat.StratJob) *strat.WsSubJobRegistry {
+	newRegistry := func(job *strat.StratJob) series.WsJobs {
 		strategies := strat.NewState()
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 			core.WsSubTrade: {1: {job: true}},
 		})
-		return strat.NewWsSubJobRegistryWithState(strategies, nil)
+		return strategies.WsJobs(nil)
 	}
 	registryA := newRegistry(jobA)
 	registryB := newRegistry(jobB)
@@ -825,15 +826,15 @@ func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
 	other.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 		core.WsSubTrade: {1: {&strat.StratJob{}: true}},
 	})
-	if got := strat.NewWsSubJobRegistryWithState(other, nil).Pairs(core.WsSubTrade); len(got) != 1 {
+	if got := other.WsJobs(nil).Pairs(core.WsSubTrade); len(got) != 1 {
 		t.Fatalf("owning runtime pairs = %v, want one", got)
 	}
 
 	provider := &Provider[IDataFeeder]{deps: &RuntimeDeps{}}
-	if got := provider.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
+	if got := wsPairs(provider.wsRegistry(), core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
 	}
-	bound := &Provider[IDataFeeder]{wsSubs: strat.NewWsSubJobRegistryWithState(strat.NewState(), nil)}
+	bound := &Provider[IDataFeeder]{wsSubs: strat.NewState().WsJobs(nil)}
 	if got := bound.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider inherited another runtime's websocket pairs: %v", got)
 	}
@@ -846,7 +847,7 @@ func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 	p := &Provider[IDataFeeder]{
 		deps:    &RuntimeDeps{Symbols: catalog},
 		holders: make(map[int32]IDataFeeder),
-		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Symbol)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
@@ -875,7 +876,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 	provider := &Provider[IDataFeeder]{
 		deps:    &RuntimeDeps{Symbols: catalog},
 		holders: make(map[int32]IDataFeeder),
-		wsSubs:  strat.NewWsSubJobRegistryWithState(strat.NewState(), nil),
+		wsSubs:  strat.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			feeder := &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol}
 			if ins.Symbol == "BTC/USDT" {

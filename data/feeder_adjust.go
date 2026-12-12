@@ -22,7 +22,7 @@ import (
 // code for back-test and live:
 //
 //  1. bars of the batch older than the point are fed under the old anchor;
-//  2. the AdjEvent of each point is handed to the strategy state (strat.State.ApplyAdjEvent: the contract of a
+//  2. the AdjEvent of each point is handed to the strategy state (series.StrategyState.ApplyAdjEvent: the contract of a
 //     continuous series moves, price levels of the jobs on that instrument are rescaled, their DataHub views
 //     reset, observers notified: the order managers restate positions at an ex-date and roll them at a contract
 //     roll) and to OnAdjEvent;
@@ -342,7 +342,7 @@ func (f *SeriesFeeder) eventActions(evt *orm.AdjEvent) []*orm.CorpAction {
 }
 
 // publishLine tells the strategy state the roll table of a continuous series the feeder runs on, for the
-// consumers that reconstruct a roll they saw no event for (strat.State.RollPath).
+// consumers that reconstruct a roll they saw no event for (series.StrategyState.RollPath).
 func (f *SeriesFeeder) publishLine() {
 	if f.deps != nil && f.deps.Strategies != nil && f.adjust.line.Continuous() {
 		f.deps.Strategies.NoteRollLine(f.ID, f.adjust.line)

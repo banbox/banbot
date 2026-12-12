@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -269,7 +271,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 	if stock.Calendar() != cal || !coin.Calendar().Full() {
 		t.Fatalf("test calendars are not bound")
 	}
-	demands := []strat.FinDemand{
+	demands := []series.FinDemand{
 		{Ins: stock, Statements: []string{orm.FinIncome, orm.FinValuation}},
 		{Ins: stock2, Statements: []string{orm.FinIncome, orm.FinValuation}},
 		{Ins: coin, Statements: []string{orm.FinValuation}},
@@ -282,7 +284,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 	var runs []run
 	refreshes := 0
 	sched := NewFinScheduler(nil)
-	sched.Demands = func() []strat.FinDemand { return demands }
+	sched.Demands = func() []series.FinDemand { return demands }
 	sched.Ensure = func(_ context.Context, instruments []*orm.Instrument, statements []string, nowMS int64) {
 		r := run{statements: statements, nowMS: nowMS}
 		for _, ins := range instruments {
@@ -371,14 +373,14 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 	}
 	// through jobs: the fin view is neither collected nor ensured as a third-party series
 	sub := strat.FinSub(orm.FinValuation, "", "pe")
-	stgy := &strat.TradeStrat{Name: "fin_plan", OnDataSubs: func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }}
+	stgy := &strat.TradeStrat{Name: "fin_plan", OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }}
 	job := strat.NewInspectionJob(stgy, nil, ins, "1d", "", nil)
-	subs, err := catalog.CollectRuntimeDataSubs([]*strat.StratJob{job})
+	subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
 	if err != nil || len(subs) != 0 {
 		t.Fatalf("runtime data subs = %+v err=%v", subs, err)
 	}
 	runtime := NewSeriesRuntimeWithCatalog(catalog, nil)
-	seriesPlan, err := runtime.Plan([]*strat.StratJob{job}, finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
+	seriesPlan, err := runtime.Plan(strat.DataJobs([]*strat.StratJob{job}), finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
 	if err != nil || seriesPlan.HasSubs() {
 		t.Fatalf("series plan: %+v %v", seriesPlan, err)
 	}
@@ -476,8 +478,8 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			dataMargin                     any
 		}
 		got := make(map[int64]seen)
-		stgy := &strat.TradeStrat{Name: "fin_realdb", OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{income, valuation}
+		stgy := &strat.TradeStrat{Name: "fin_realdb", OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{income, valuation}
 		}}
 		stgy.OnData = func(s *strat.StratJob, evt strat.DataEvent) {
 			view := s.Fin(income)
@@ -494,7 +496,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		}
 		// the batch path of a run start: plan + ensure, as the back-test does before its first bar
 		runtime := NewSeriesRuntimeWithRuntimeDeps(deps, nil)
-		plan, planErr := runtime.Plan(jobs, finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
+		plan, planErr := runtime.Plan(strat.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
 		if planErr != nil {
 			t.Fatal(planErr)
 		}
@@ -634,7 +636,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		ins2 := &orm.Instrument{ID: sid2, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid2)}
 		InstallFundamentals(deps)
 		sub := strat.FinSub(orm.FinIncome, "", "revenue", "vendor_gross_margin")
-		stgy := &strat.TradeStrat{Name: "fin_sync", OnDataSubs: func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }}
+		stgy := &strat.TradeStrat{Name: "fin_sync", OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }}
 		job := strat.NewInspectionJob(stgy, nil, ins2, "1d", "", nil)
 		job.BindRuntimeState(state, state.Core, nil)
 		calls = fake.callCount()

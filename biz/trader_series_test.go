@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"strings"
 	"sync"
 	"testing"
@@ -113,7 +114,7 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 		DataHub: strat.NewDataHub(),
 		Ins:     &orm.Instrument{ID: 11, Symbol: "CPI_US"},
 	}
-	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("macro", 11, "1d"), job)
+	deps.Strategies.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 11, "1d"), job)
 	evt := &orm.DataSeries{
 		Source: "macro", Sid: 11, TimeFrame: "1d", TimeMS: 100, EndMS: 200, Closed: true,
 		Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
@@ -150,7 +151,7 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 		Env: env, DataHub: strat.NewDataHub(), Ins: exs, TimeFrame: "1m", Account: config.DefAcc,
 	}
 	deps.Strategies.SetJobMap(config.DefAcc, strat.Key(exs, "1m"), map[string]*strat.StratJob{"job": job})
-	deps.Strategies.SetInfoJobMap(config.DefAcc, strat.DataSubKey("kline", exs.ID, "1m"), job)
+	deps.Strategies.SetInfoJobMap(config.DefAcc, series.DataSubKey("kline", exs.ID, "1m"), job)
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 60_000, Close: 1}, nil, true, true)
 	if err := trader.onAccountDataSeries(&accountRun{key: config.DefAcc, name: config.DefAcc, mgr: trader.orderManager(config.DefAcc)}, env, evt, nil, false); err != nil {
 		t.Fatalf("onAccountDataSeries returned error: %v", err)
@@ -175,7 +176,7 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 			DataHub: strat.NewDataHub(),
 		}
 	}
-	subKey := strat.DataSubKey("macro", 7, "1d")
+	subKey := series.DataSubKey("macro", 7, "1d")
 	for index, name := range []string{"first", "second"} {
 		symbols := orm.NewCatalogForVenue(name)
 		if err := symbols.SetInstruments([]*orm.Instrument{{
@@ -280,7 +281,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 	var roles []strat.DataRole
 	strategies := strat.NewState()
 	strategies.SetEnv(strat.Key(spot, timeframe), env)
-	strategies.SetInfoJobMap(account, strat.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
+	strategies.SetInfoJobMap(account, series.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
 		&strat.StratJob{
 			Ins: spot,
 			Strat: &strat.TradeStrat{OnData: func(_ *strat.StratJob, event strat.DataEvent) {

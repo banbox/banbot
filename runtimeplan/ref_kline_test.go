@@ -1,6 +1,7 @@
 package runtimeplan
 
 import (
+	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"testing"
@@ -15,8 +16,8 @@ func TestInspectResolvesRefKlineSubOutsideInitialTradingPairs(t *testing.T) {
 		return &strat.TradeStrat{
 			WarmupNum:     80,
 			RunTimeFrames: []string{"15m"},
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{
 					s.RefKlineSub("BTC", "1d"),
 					s.RefKlineSub("", "4h", 30),
 				}
@@ -62,8 +63,8 @@ func TestInspectReportsRefKlineSubOutsideMarketUniverse(t *testing.T) {
 		return &strat.TradeStrat{
 			WarmupNum:     20,
 			RunTimeFrames: []string{"1h"},
-			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{s.RefKlineSub("SOL", "1d")}
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{s.RefKlineSub("SOL", "1d")}
 			},
 		}
 	})

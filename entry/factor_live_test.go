@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
@@ -26,7 +28,6 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -251,7 +252,7 @@ type liveEntrySource struct {
 	emitted        *atomic.Int32
 	joined         chan struct{}
 	failure        error
-	subscribed     func([]*strat.DataSub) error
+	subscribed     func([]*series.DataSub) error
 	closed         bool
 	mapped         *atomic.Int32
 	expectedMapped int32
@@ -288,10 +289,10 @@ func (s *liveEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subs
 func (s *liveEntrySource) Info() *orm.SeriesInfo {
 	return orm.NewSeriesInfo(s.name, "event", []orm.SeriesField{{Name: "close", Type: "float"}, {Name: "integer", Type: "int"}, {Name: "bid", Type: "float"}, {Name: "ask", Type: "float"}, {Name: "nullable", Type: "float"}})
 }
-func (*liveEntrySource) FetchHistory(context.Context, *strat.DataSub, int64, int64) ([]*orm.DataRecord, error) {
+func (*liveEntrySource) FetchHistory(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 	return nil, nil
 }
-func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
+func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink data.DataSink) error {
 	defer close(s.joined)
 	if s.subscribed != nil {
 		if err := s.subscribed(subs); err != nil {
@@ -300,7 +301,7 @@ func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*strat.DataS
 	}
 	now := time.Now().UnixMilli() - 1
 	if s.closed {
-		subs = append([]*strat.DataSub(nil), subs...)
+		subs = append([]*series.DataSub(nil), subs...)
 		slices.Reverse(subs)
 	}
 	for _, sub := range subs {
@@ -445,7 +446,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	c.Execution.StorePath = filepath.Join(dir, "live.db")
 	c.Execution.SenderLeaseDir = filepath.Join(dir, "leases")
 	expectedRows := int32(3)
-	var subscribed func([]*strat.DataSub) error
+	var subscribed func([]*series.DataSub) error
 	if scoped {
 		c.DecisionInterval = 1
 		c.Snapshot.Universe = factor.Universe{Version: "scoped", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}, Evaluation: []int32{4}}
@@ -458,7 +459,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		c.Plan = plan
 		c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"integer"}, Weights: map[string]float64{"integer": 1}}
 		expectedRows = 3
-		subscribed = func(subs []*strat.DataSub) error {
+		subscribed = func(subs []*series.DataSub) error {
 			seen := make(map[int32]bool)
 			for _, sub := range subs {
 				sid := sub.Ins.ID

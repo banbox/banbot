@@ -2,15 +2,16 @@ package runtime
 
 import (
 	"errors"
-	"github.com/banbox/banbot/data"
 	"maps"
 	"reflect"
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
 // The fixed TS sessions share the canonical current source generation with
@@ -18,7 +19,7 @@ import (
 // covers the short producer overlap without hashing/reflection of raw Values.
 type legacyLiveIngress struct {
 	runtime     *Runtime
-	bindings    []*strat.DataSub
+	bindings    []*series.DataSub
 	streams     map[orm.StreamKey]bool
 	mu          sync.Mutex
 	seen        map[legacyLiveEvent]uint64
@@ -47,8 +48,8 @@ func newLegacyLiveIngress(r *Runtime, prefetch, pageRows int) *legacyLiveIngress
 	return s
 }
 
-func cloneLegacyLiveBindings(bindings []*strat.DataSub) []*strat.DataSub {
-	result := make([]*strat.DataSub, len(bindings))
+func cloneLegacyLiveBindings(bindings []*series.DataSub) []*series.DataSub {
+	result := make([]*series.DataSub, len(bindings))
 	for i, sub := range bindings {
 		if sub == nil {
 			continue

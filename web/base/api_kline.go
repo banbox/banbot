@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -71,77 +70,6 @@ func (h klineHandlers) getSeries(c *fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(result)
-}
-
-func resolveSeriesQueryInfoWithCatalog(catalog *data.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
-	source = strings.TrimSpace(source)
-	if source == "" {
-		return nil, nil, fmt.Errorf("series source is required")
-	}
-	source = orm.NormalizeSeriesSource(source)
-	if source == orm.SeriesSourceKline {
-		if timeFrame == "" {
-			return nil, nil, fmt.Errorf("kline timeframe is required")
-		}
-		fields = orm.NormalizeSeriesFields(source, fields)
-		return &orm.SeriesInfo{
-			Name:      source,
-			TimeFrame: timeFrame,
-			Binding: orm.SeriesBinding{
-				Table:  orm.SeriesTableName(source, timeFrame),
-				Fields: klineQueryFields(fields),
-			},
-		}, fields, nil
-	}
-
-	src := catalog.GetDataSource(source)
-	if src == nil || src.Info() == nil {
-		return nil, nil, fmt.Errorf("data source %q is not registered", source)
-	}
-	info := src.Info()
-	if timeFrame != "" && timeFrame != info.TimeFrame {
-		return nil, nil, fmt.Errorf("timeframe %q does not match data source %q timeframe %q", timeFrame, source, info.TimeFrame)
-	}
-	copyInfo := *info
-	copyInfo.Binding = info.Binding
-	copyInfo.Binding.Fields = append([]orm.SeriesField(nil), info.Binding.Fields...)
-	if len(fields) == 0 {
-		return &copyInfo, nil, nil
-	}
-
-	available := make(map[string]orm.SeriesField, len(copyInfo.Binding.Fields))
-	for _, field := range copyInfo.Binding.Fields {
-		available[field.Name] = field
-	}
-	requested := orm.NormalizeSeriesFields(source, fields)
-	copyInfo.Binding.Fields = make([]orm.SeriesField, 0, len(requested))
-	for _, name := range requested {
-		field, ok := available[name]
-		if !ok {
-			return nil, nil, fmt.Errorf("field %q is not defined by data source %q", name, source)
-		}
-		copyInfo.Binding.Fields = append(copyInfo.Binding.Fields, field)
-	}
-	return &copyInfo, requested, nil
-}
-
-func splitSeriesFields(raw string) []string {
-	if raw == "" {
-		return nil
-	}
-	return strings.Split(raw, ",")
-}
-
-func klineQueryFields(fields []string) []orm.SeriesField {
-	items := make([]orm.SeriesField, 0, len(fields))
-	for _, name := range fields {
-		fieldType := "float"
-		if name == "trade_num" {
-			fieldType = "int"
-		}
-		items = append(items, orm.SeriesField{Name: name, Type: fieldType})
-	}
-	return items
 }
 
 func (h klineHandlers) getHist(c *fiber.Ctx) error {

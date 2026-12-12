@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/series"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -330,8 +331,8 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	}
 	var callbacks atomic.Int32
 	strat.RegisterStrategy("automatic-live-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1m"}, WarmupNum: 1, OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{{Source: name, TimeFrame: "event", Ins: job.Ins, Fields: []string{"close", "integer", "nullable"}}}
+		return &strat.TradeStrat{RunTimeFrames: []string{"1m"}, WarmupNum: 1, OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
+			return []*series.DataSub{{Source: name, TimeFrame: "event", Ins: job.Ins, Fields: []string{"close", "integer", "nullable"}}}
 		}, OnData: func(job *strat.StratJob, event strat.DataEvent) {
 			if event.IsWarmUp {
 				return
@@ -353,9 +354,9 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	sourceJoined := make(chan struct{})
 	var output lockedBuffer
 	err = data.RegisterDataSourceFactory(name, func() data.DataSource {
-		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*strat.DataSub, sink data.DataSink) error {
+		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink data.DataSink) error {
 			defer close(sourceJoined)
-			bySID := map[int32]*strat.DataSub{}
+			bySID := map[int32]*series.DataSub{}
 			for _, sub := range subs {
 				bySID[sub.Ins.ID] = sub
 			}

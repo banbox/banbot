@@ -219,7 +219,7 @@ func (c *DataSourceCatalog) CompileSubscriptionPlan(ctx context.Context, request
 			return nil, fmt.Errorf("subscription consumer and nonnegative freshness are required")
 		}
 		if orm.IsFinSource(request.Subscription.Source) {
-			// A point-in-time reference view (strat.FinSub) is read through cursors over stored rows: it has
+			// A point-in-time reference view (strat.FinSub in strategies) is read through cursors over stored rows: it has
 			// no data source, no feed and no warm-up, so it is not a stream of the plan.
 			continue
 		}

@@ -3,9 +3,10 @@ package data
 import (
 	"math"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -37,7 +38,7 @@ func (b *seriesLoadErrorBatch) TimeMS() int64 { return 0 }
 // NewHistSeriesFeederWithRuntimeDeps binds reads and callback time to one
 // runtime.
 func NewHistSeriesFeederWithRuntimeDeps(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo,
-	sub *strat.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
+	sub *series.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical series feeder requires explicit runtime dependencies")
 	}
@@ -86,7 +87,7 @@ func projectSeriesInfo(info *orm.SeriesInfo, fields []string) (*orm.SeriesInfo, 
 func (f *HistSeriesFeeder) getNextMS() int64 { return f.nextMS }
 
 func (f *HistSeriesFeeder) getSymbol() string {
-	return strat.DataSubKey(f.info.Name, f.target.ID, f.info.TimeFrame)
+	return series.DataSubKey(f.info.Name, f.target.ID, f.info.TimeFrame)
 }
 
 func (f *HistSeriesFeeder) SetEndMS(ms int64) { f.endMS = ms }

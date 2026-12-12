@@ -7,16 +7,17 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
 func TestHourOnlySymbolsFromSubs(t *testing.T) {
 	a := &orm.Instrument{ID: 1, Symbol: "A"}
 	b := &orm.Instrument{ID: 2, Symbol: "B"}
 	c := &orm.Instrument{ID: 3, Symbol: "C"}
-	subs := []*strat.DataSub{
+	subs := []*series.DataSub{
 		{Source: orm.SeriesSourceKline, Ins: a, TimeFrame: "1h"},
 		{Source: orm.SeriesSourceKline, Ins: a, TimeFrame: "4h"},
 		{Source: orm.SeriesSourceKline, Ins: b, TimeFrame: "1h"},

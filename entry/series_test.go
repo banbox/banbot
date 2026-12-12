@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -20,12 +21,12 @@ type entrySeriesSource struct {
 
 func (s *entrySeriesSource) Info() *orm.SeriesInfo { return s.info }
 
-func (s *entrySeriesSource) FetchHistory(_ context.Context, _ *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
+func (s *entrySeriesSource) FetchHistory(_ context.Context, _ *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
 	s.fetches = append(s.fetches, [2]int64{startMS, endMS})
 	return nil, nil
 }
 
-func (s *entrySeriesSource) SubscribeLive(context.Context, []*strat.DataSub, data.DataSink) error {
+func (s *entrySeriesSource) SubscribeLive(context.Context, []*series.DataSub, data.DataSink) error {
 	return nil
 }
 

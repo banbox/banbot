@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/banbox/banbot/series"
 	"context"
 	"github.com/banbox/banbot/exg"
 	"math"
@@ -129,8 +130,8 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 			"v1": func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 				return &strat.TradeStrat{
 					WarmupNum: 1,
-					OnDataSubs: func(j *strat.StratJob) []*strat.DataSub {
-						return []*strat.DataSub{{
+					OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{
 							Source:    orm.SeriesSourceFundingRate,
 							Ins:       j.Ins,
 							TimeFrame: "8h",

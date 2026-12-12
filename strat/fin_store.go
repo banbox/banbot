@@ -7,8 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -18,37 +19,6 @@ import (
 type FinKey struct {
 	Source string
 	Sid    int32
-}
-
-// FinLoadFunc reads the timelines of one statement view (orm.Queries.LoadFinTimelines).
-type FinLoadFunc func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error)
-
-// FinDemand is the fundamentals a runtime reads for one instrument.
-type FinDemand struct {
-	Ins        *orm.Instrument
-	Statements []string
-}
-
-// FinSyncFunc brings the stored fundamentals of the given instruments up to date before they are loaded. It is
-// best effort: what cannot be downloaded is read as stored.
-type FinSyncFunc func(ctx context.Context, demands []FinDemand)
-
-// FinStorageLoader returns the loader that reads timelines from a storage.
-func FinStorageLoader(storage *orm.Storage) FinLoadFunc {
-	return func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
-		if storage == nil {
-			return nil, errs.NewMsg(core.ErrDbConnFail, "fundamentals need a storage")
-		}
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		sess, conn, err := storage.Conn(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer conn.Release()
-		return sess.LoadFinTimelines(ctx, opts)
-	}
 }
 
 // finStore is the fundamentals cache of one runtime: the immutable timelines every job of the State reads
@@ -63,8 +33,8 @@ type finStore struct {
 
 	mu     sync.Mutex // serializes loads and swaps
 	groups map[string]*finGroup
-	load   FinLoadFunc
-	sync   FinSyncFunc
+	load   series.FinLoadFunc
+	sync   series.FinSyncFunc
 }
 
 // finGroup is what was loaded for one statement view: every instrument with the same fields and window.
@@ -192,7 +162,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 			p.added = append(p.added, sub.Ins)
 		}
 	}
-	demands := make(map[int32]*FinDemand)
+	demands := make(map[int32]*series.FinDemand)
 	var sources []string
 	for source, p := range plans {
 		old := st.groups[source]
@@ -215,7 +185,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		for _, ins := range p.added {
 			d := demands[ins.ID]
 			if d == nil {
-				d = &FinDemand{Ins: ins}
+				d = &series.FinDemand{Ins: ins}
 				demands[ins.ID] = d
 			}
 			if !slices.Contains(d.Statements, g.statement) {
@@ -257,7 +227,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 	return nil
 }
 
-func (st *finStore) loader(state *State) FinLoadFunc {
+func (st *finStore) loader(state *State) series.FinLoadFunc {
 	if st.load != nil {
 		return st.load
 	}
@@ -265,11 +235,11 @@ func (st *finStore) loader(state *State) FinLoadFunc {
 	if state != nil && state.Symbols != nil {
 		storage = state.Symbols.Storage()
 	}
-	return FinStorageLoader(storage)
+	return series.FinStorageLoader(storage)
 }
 
-func sortedFinDemands(demands map[int32]*FinDemand) []FinDemand {
-	out := make([]FinDemand, 0, len(demands))
+func sortedFinDemands(demands map[int32]*series.FinDemand) []series.FinDemand {
+	out := make([]series.FinDemand, 0, len(demands))
 	for _, d := range demands {
 		sort.Strings(d.Statements)
 		out = append(out, *d)
@@ -280,7 +250,7 @@ func sortedFinDemands(demands map[int32]*FinDemand) []FinDemand {
 
 // SetFinLoader replaces how the State reads fundamentals timelines. The default reads the storage of the
 // State's catalog.
-func (s *State) SetFinLoader(load FinLoadFunc) {
+func (s *State) SetFinLoader(load series.FinLoadFunc) {
 	if s == nil {
 		return
 	}
@@ -291,7 +261,7 @@ func (s *State) SetFinLoader(load FinLoadFunc) {
 
 // SetFinSync installs the hook that downloads missing fundamentals before the State loads the timelines of
 // instruments it did not read before (data.InstallFundamentals).
-func (s *State) SetFinSync(sync FinSyncFunc) {
+func (s *State) SetFinSync(sync series.FinSyncFunc) {
 	if s == nil {
 		return
 	}
@@ -327,26 +297,31 @@ func LoadJobFundamentals(ctx context.Context, jobs []*StratJob, startMS, endMS i
 		byState[job.strategyState] = append(byState[job.strategyState], job)
 	}
 	for _, state := range states {
-		fromMS, toMS := startMS, endMS
-		if state.Core == nil || !state.Core.BackTestMode {
-			toMS = 0
-		}
-		for _, job := range byState[state] {
-			secs, err := utils2.TFToSecSafe(job.TimeFrame)
-			if err != nil || secs <= 0 || job.Strat.WarmupNum <= 0 || startMS <= 0 {
-				continue
-			}
-			var cal *calendar.Calendar
-			if job.Ins != nil {
-				cal = job.Ins.Calendar()
-			}
-			fromMS = min(fromMS, cal.BarsBack(int64(secs)*1000, startMS, job.Strat.WarmupNum))
-		}
-		if err := state.LoadFundamentals(ctx, byState[state], fromMS, toMS); err != nil {
+		if err := loadStateFundamentals(ctx, state, byState[state], startMS, endMS); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// loadStateFundamentals loads the fundamentals of the jobs of one state for the window that starts at their warm-up.
+func loadStateFundamentals(ctx context.Context, state *State, jobs []*StratJob, startMS, endMS int64) *errs.Error {
+	fromMS, toMS := startMS, endMS
+	if state.Core == nil || !state.Core.BackTestMode {
+		toMS = 0
+	}
+	for _, job := range jobs {
+		secs, err := utils2.TFToSecSafe(job.TimeFrame)
+		if err != nil || secs <= 0 || job.Strat.WarmupNum <= 0 || startMS <= 0 {
+			continue
+		}
+		var cal *calendar.Calendar
+		if job.Ins != nil {
+			cal = job.Ins.Calendar()
+		}
+		fromMS = min(fromMS, cal.BarsBack(int64(secs)*1000, startMS, job.Strat.WarmupNum))
+	}
+	return state.LoadFundamentals(ctx, jobs, fromMS, toMS)
 }
 
 // LoadFundamentals loads the timelines of every fundamentals view the jobs declared, for a run that asks about
@@ -422,18 +397,18 @@ func (s *State) FinTimeline(source string, sid int32) *orm.FinTimeline {
 
 // FinDemands lists the instruments whose fundamentals the State loaded, with the statements read for each: what
 // a scheduled sync has to keep up to date.
-func (s *State) FinDemands() []FinDemand {
+func (s *State) FinDemands() []series.FinDemand {
 	if s == nil {
 		return nil
 	}
 	s.fin.mu.Lock()
 	defer s.fin.mu.Unlock()
-	demands := make(map[int32]*FinDemand)
+	demands := make(map[int32]*series.FinDemand)
 	for _, g := range s.fin.groups {
 		for sid, ins := range g.ins {
 			d := demands[sid]
 			if d == nil {
-				d = &FinDemand{Ins: ins}
+				d = &series.FinDemand{Ins: ins}
 				demands[sid] = d
 			}
 			if !slices.Contains(d.Statements, g.statement) {

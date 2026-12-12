@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -22,9 +24,9 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	}
 	warm, live := 0, 0
 	var entered []*ormo.InOutOrder
-	sub := &strat.DataSub{Source: "kline", Ins: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
+	sub := &series.DataSub{Source: "kline", Ins: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
 	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{Name: "legacy"}}
-	job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} }
+	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
 	job.Strat.OnData = func(job *strat.StratJob, event strat.DataEvent) {
 		if event.IsWarmUp {
 			warm++
@@ -42,7 +44,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 			entered = append(entered, orders...)
 		}
 	}
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*strat.DataSub{sub}); err != nil {
+	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())

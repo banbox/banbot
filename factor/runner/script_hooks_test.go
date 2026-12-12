@@ -10,34 +10,31 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/statistics"
-	"github.com/banbox/banbot/script"
 )
 
 type fakeScript struct {
-	fn    func(script.CallInput) (any, error)
-	calls []script.CallInput
-	extra func(*script.Result)
+	fn    func(ScriptCall) (any, error)
+	calls []ScriptCall
+	extra func() error
 }
 
-func (f *fakeScript) Call(_ context.Context, in script.CallInput, dryRun bool) (*script.Result, error) {
+func (f *fakeScript) CallPure(_ context.Context, in ScriptCall) (any, error) {
 	f.calls = append(f.calls, in)
-	if !dryRun {
-		return nil, errors.New("pure hook must dry-run")
-	}
 	out, err := f.fn(in)
 	if err != nil {
 		return nil, err
 	}
-	res := &script.Result{Output: out}
 	if f.extra != nil {
-		f.extra(res)
+		if err := f.extra(); err != nil {
+			return nil, err
+		}
 	}
-	return res, nil
+	return out, nil
 }
 
-func fakeRef(name string, slot script.Slot, hash string, fn func(script.CallInput) (any, error)) (ScriptRef, *fakeScript) {
+func fakeRef(name string, slot string, hash string, fn func(ScriptCall) (any, error)) (ScriptRef, *fakeScript) {
 	f := &fakeScript{fn: fn}
-	return ScriptRef{Name: name, Hash: hash, Meta: script.Meta{Name: name, Slot: slot}, Caller: f}, f
+	return ScriptRef{Name: name, Hash: hash, Slot: slot, Caller: f}, f
 }
 
 const (
@@ -46,7 +43,7 @@ const (
 )
 
 func TestScriptEntryFilterPureDeterministicAndConservative(t *testing.T) {
-	ref, f := fakeRef("z-gate", script.SlotEntryFilter, hashA, func(in script.CallInput) (any, error) {
+	ref, f := fakeRef("z-gate", ScriptSlotEntryFilter, hashA, func(in ScriptCall) (any, error) {
 		if in.Input["z"] == nil {
 			return nil, errors.New("z unavailable")
 		}
@@ -60,7 +57,7 @@ func TestScriptEntryFilterPureDeterministicAndConservative(t *testing.T) {
 	if !filter(ctx) || !filter(ctx) {
 		t.Fatal("expected allow")
 	}
-	if len(f.calls) != 2 || f.calls[0].Seed != f.calls[1].Seed || f.calls[0].AsOfMS != 1000 || len(f.calls[0].Granted) != 0 || !f.calls[0].Backtest {
+	if len(f.calls) != 2 || f.calls[0].Seed != f.calls[1].Seed || f.calls[0].AsOfMS != 1000 {
 		t.Fatalf("not deterministic/pure: %+v", f.calls)
 	}
 	if f.calls[0].Input["halfLife"] != nil || f.calls[0].Input["proposedSide"] != int64(-1) {
@@ -91,7 +88,7 @@ func TestScriptEntryFilterPureDeterministicAndConservative(t *testing.T) {
 }
 
 func TestScriptEntryFilterOnErrorAllowEffectsAndBadOutput(t *testing.T) {
-	ref, f := fakeRef("bad", script.SlotEntryFilter, hashA, func(script.CallInput) (any, error) { return "yes", nil })
+	ref, f := fakeRef("bad", ScriptSlotEntryFilter, hashA, func(ScriptCall) (any, error) { return "yes", nil })
 	filter, audit, err := NewScriptEntryFilter(ref, ScriptHookOptions{OnError: ScriptOnErrorAllow})
 	if err != nil {
 		t.Fatal(err)
@@ -99,14 +96,14 @@ func TestScriptEntryFilterOnErrorAllowEffectsAndBadOutput(t *testing.T) {
 	if !filter(PairFilterContext{}) {
 		t.Fatal("on_error=allow must allow")
 	}
-	f.fn = func(script.CallInput) (any, error) { return true, nil }
-	f.extra = func(r *script.Result) { r.Notices = []script.Notice{{Message: "x"}} }
+	f.fn = func(ScriptCall) (any, error) { return true, nil }
+	f.extra = func() error { return errors.New("pure script slot produced notify/trade/ui effects") }
 	denyFilter, _, _ := NewScriptEntryFilter(ref, ScriptHookOptions{})
 	if denyFilter(PairFilterContext{}) {
 		t.Fatal("effects in a pure slot must be treated as an error")
 	}
 	f.extra = nil
-	f.fn = func(script.CallInput) (any, error) { panic("boom") }
+	f.fn = func(ScriptCall) (any, error) { panic("boom") }
 	if denyFilter(PairFilterContext{}) {
 		t.Fatal("panic must deny")
 	}
@@ -116,15 +113,15 @@ func TestScriptEntryFilterOnErrorAllowEffectsAndBadOutput(t *testing.T) {
 	if _, _, err = NewScriptEntryFilter(ref, ScriptHookOptions{OnError: "maybe"}); err == nil {
 		t.Fatal("bad on_error accepted")
 	}
-	wrong, _ := fakeRef("bad", script.SlotPortfolio, hashA, nil)
+	wrong, _ := fakeRef("bad", ScriptSlotPortfolio, hashA, nil)
 	if _, _, err = NewScriptEntryFilter(wrong, ScriptHookOptions{}); err == nil || !strings.Contains(err.Error(), "slot") {
 		t.Fatalf("wrong slot: %v", err)
 	}
 }
 
 func TestScriptIdentityAndPortfolioName(t *testing.T) {
-	a, _ := fakeRef("alpha", script.SlotPortfolio, hashA, nil)
-	b, _ := fakeRef("alpha", script.SlotPortfolio, hashB, nil)
+	a, _ := fakeRef("alpha", ScriptSlotPortfolio, hashA, nil)
+	b, _ := fakeRef("alpha", ScriptSlotPortfolio, hashB, nil)
 	na, _ := ScriptPortfolioName(a, ScriptHookOptions{})
 	na2, _ := ScriptPortfolioName(a, ScriptHookOptions{Params: map[string]any{"k": 1, "j": 2}})
 	na3, _ := ScriptPortfolioName(a, ScriptHookOptions{Params: map[string]any{"j": 2, "k": 1}})
@@ -132,7 +129,7 @@ func TestScriptIdentityAndPortfolioName(t *testing.T) {
 	if !strings.HasPrefix(na, "js-alpha-v") || !strings.Contains(na, "-v") || na == nb || na == na2 || na2 != na3 {
 		t.Fatalf("names: %s %s %s %s", na, na2, na3, nb)
 	}
-	bad, _ := fakeRef("Bad Name", script.SlotPortfolio, hashA, nil)
+	bad, _ := fakeRef("Bad Name", ScriptSlotPortfolio, hashA, nil)
 	if _, _, err := RegisterScriptPortfolio(bad, ScriptHookOptions{}); err == nil {
 		t.Fatal("bad script name accepted")
 	}
@@ -152,7 +149,7 @@ func portfolioFixture() (factor.Frame, factor.Universe, factor.PortfolioSpec, Co
 
 func TestScriptPortfolioBuilderValidatesAndKeepsNullSemantics(t *testing.T) {
 	var seen map[string]any
-	ref, f := fakeRef("rank", script.SlotPortfolio, hashA, func(in script.CallInput) (any, error) {
+	ref, f := fakeRef("rank", ScriptSlotPortfolio, hashA, func(in ScriptCall) (any, error) {
 		seen = in.Input
 		return map[string]any{"weights": map[string]any{"AAA/USDT": 0.4, "CCC/USDT": -0.4, "BBB/USDT": 0}}, nil
 	})
@@ -212,7 +209,7 @@ func TestScriptPortfolioRejectsInvalidOutputs(t *testing.T) {
 	for label, out := range cases {
 		i++
 		out := out
-		ref, _ := fakeRef("bad"+string(rune('a'+i)), script.SlotPortfolio, hashA, func(script.CallInput) (any, error) { return out, nil })
+		ref, _ := fakeRef("bad"+string(rune('a'+i)), ScriptSlotPortfolio, hashA, func(ScriptCall) (any, error) { return out, nil })
 		name, audit, err := RegisterScriptPortfolio(ref, ScriptHookOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -230,7 +227,7 @@ func TestScriptPortfolioRejectsInvalidOutputs(t *testing.T) {
 		}
 	}
 	// frame identity mismatch and non-investable symbol
-	ref, _ := fakeRef("idm", script.SlotPortfolio, hashA, func(script.CallInput) (any, error) {
+	ref, _ := fakeRef("idm", ScriptSlotPortfolio, hashA, func(ScriptCall) (any, error) {
 		return map[string]any{"weights": map[string]any{"AAA/USDT": 0.1}}, nil
 	})
 	name, _, _ := RegisterScriptPortfolio(ref, ScriptHookOptions{})
@@ -249,7 +246,7 @@ func TestScriptPortfolioRejectsInvalidOutputs(t *testing.T) {
 
 func TestScriptVersionSwitchRegistersNewNameKeepsOld(t *testing.T) {
 	mk := func(hash string, w float64) string {
-		ref, _ := fakeRef("ver", script.SlotPortfolio, hash, func(script.CallInput) (any, error) {
+		ref, _ := fakeRef("ver", ScriptSlotPortfolio, hash, func(ScriptCall) (any, error) {
 			return map[string]any{"weights": map[string]any{"AAA/USDT": w}}, nil
 		})
 		name, _, err := RegisterScriptPortfolio(ref, ScriptHookOptions{})
@@ -276,7 +273,7 @@ func TestScriptVersionSwitchRegistersNewNameKeepsOld(t *testing.T) {
 }
 
 func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
-	ref, _ := fakeRef("gate", script.SlotEntryFilter, hashA, func(script.CallInput) (any, error) { return true, nil })
+	ref, _ := fakeRef("gate", ScriptSlotEntryFilter, hashA, func(ScriptCall) (any, error) { return true, nil })
 	native := 0
 	build := func(p *Params) (PairsSpec, error) {
 		return PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 20, Band: statistics.BandConfig{Entry: 1.5, Exit: 0.3},
@@ -286,7 +283,7 @@ func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
 	if err != nil || !strings.HasPrefix(name, "script-pairs-test-js-") {
 		t.Fatal(name, err)
 	}
-	ref2, _ := fakeRef("gate", script.SlotEntryFilter, hashB, func(script.CallInput) (any, error) { return true, nil })
+	ref2, _ := fakeRef("gate", ScriptSlotEntryFilter, hashB, func(ScriptCall) (any, error) { return true, nil })
 	name2, _, err := RegisterScriptPairs("script-pairs-test", ref2, ScriptHookOptions{}, build)
 	if err != nil || name2 == name {
 		t.Fatal("new script version must register a new strategy name", err)

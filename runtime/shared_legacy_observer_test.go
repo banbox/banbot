@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -42,14 +43,14 @@ func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {
 	}
 	calls := map[string]int{}
 	source := "shared-reference"
-	reference := &strat.DataSub{Source: source, Ins: symbol, TimeFrame: "1h", Fields: []string{"custom"}}
+	reference := &series.DataSub{Source: source, Ins: symbol, TimeFrame: "1h", Fields: []string{"custom"}}
 	var jobs []*strat.StratJob
-	subs := []*strat.DataSub{reference}
+	subs := []*series.DataSub{reference}
 	for _, tf := range []string{"1m", "5m"} {
-		primary := &strat.DataSub{Source: source, Ins: symbol, TimeFrame: tf, Fields: []string{"custom"}}
+		primary := &series.DataSub{Source: source, Ins: symbol, TimeFrame: tf, Fields: []string{"custom"}}
 		subs = append(subs, primary)
 		job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: tf, Strat: &strat.TradeStrat{Name: "legacy"}}
-		job.Strat.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return []*strat.DataSub{primary, reference} }
+		job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{primary, reference} }
 		job.Strat.OnData = func(j *strat.StratJob, event strat.DataEvent) {
 			if event.Raw("custom") != int64(7) {
 				t.Error("shared arbitrary type changed")

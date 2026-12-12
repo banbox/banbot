@@ -1,6 +1,7 @@
 package runtimeplan
 
 import (
+	"github.com/banbox/banbot/series"
 	"os"
 	"slices"
 	"strconv"
@@ -221,7 +222,7 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 				}
 				return []*strat.PairSub{{Pair: "BTC/USDT:USDT", TimeFrame: "30m", WarmupNum: 21}}
 			},
-			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+			OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
 				sid := readSID(job)
 				if job.TPMaxs[sid] != 1 {
 					t.Fatalf("OnDataSubs ran before OnStartUp")
@@ -230,7 +231,7 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 				if sid == 2 {
 					tf = "4h"
 				}
-				return []*strat.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
+				return []*series.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
 			},
 		}
 	})
@@ -484,8 +485,8 @@ func TestInspectFailsClosedAndPersistsCanonicalUnsupportedItems(t *testing.T) {
 			OnSymbols: func(_ []string) []string {
 				return []string{"BTC/USDT:USDT", "XRP/USDT:USDT"}
 			},
-			OnDataSubs: func(_ *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{
+			OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{
 					{Source: "macro", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
 					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", Fields: []string{"signal"}},
 					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "DOGE/USDT:USDT", Base: "DOGE", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
@@ -516,11 +517,11 @@ func TestInspectCanonicalizesNondeterministicCallbackOrder(t *testing.T) {
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
 			RunTimeFrames: []string{"1h"},
-			OnDataSubs: func(_ *strat.StratJob) []*strat.DataSub {
+			OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
 				byTimeframe := map[string]int{"1d": 4, "15m": 9, "5m": 2, "4h": 7}
-				items := make([]*strat.DataSub, 0, len(byTimeframe))
+				items := make([]*series.DataSub, 0, len(byTimeframe))
 				for tf, warmup := range byTimeframe {
-					items = append(items, &strat.DataSub{Source: "kline", TimeFrame: tf, WarmupNum: warmup})
+					items = append(items, &series.DataSub{Source: "kline", TimeFrame: tf, WarmupNum: warmup})
 				}
 				return items
 			},

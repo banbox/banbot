@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 )
 
-type FetchHistoryFunc func(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)
+type FetchHistoryFunc func(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)
 
-type SubscribeLiveFunc func(ctx context.Context, subs []*strat.DataSub, sink DataSink) error
+type SubscribeLiveFunc func(ctx context.Context, subs []*series.DataSub, sink DataSink) error
 
 type FuncDataSource struct {
 	info      *orm.SeriesInfo
@@ -72,14 +73,14 @@ func (s *FuncDataSource) Info() *orm.SeriesInfo {
 	return s.info
 }
 
-func (s *FuncDataSource) FetchHistory(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
+func (s *FuncDataSource) FetchHistory(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
 	if s == nil || s.fetch == nil {
 		return nil, fmt.Errorf("data source fetch function is required")
 	}
 	return s.fetch(ctx, sub, startMS, endMS)
 }
 
-func (s *FuncDataSource) SubscribeLive(ctx context.Context, subs []*strat.DataSub, sink DataSink) error {
+func (s *FuncDataSource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink DataSink) error {
 	if s == nil {
 		return fmt.Errorf("data source is nil")
 	}
