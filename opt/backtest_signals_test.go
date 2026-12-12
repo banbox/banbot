@@ -14,14 +14,13 @@ import (
 func TestBacktestSignalLogPublication(t *testing.T) {
 	for _, scenario := range []struct {
 		name                       string
-		record, optimize, dataOnly bool
+		record, optimize bool
 		complete, failOutput       bool
 	}{
 		{name: "disabled"},
 		{name: "report", record: true, complete: true},
 		{name: "aborted", record: true},
 		{name: "optimization", record: true, optimize: true},
-		{name: "data preparation", record: true, dataOnly: true},
 		{name: "unwritable destination", record: true, complete: true, failOutput: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -36,14 +35,13 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 			trader := newBacktestTraderForTest(t, deps)
 			biz.InitSimOrderMgr(deps, nil, false)
 			run := &BackTest{
-				BackTestLite: &BackTestLite{Trader: trader, isOpt: scenario.optimize, BTResult: &BTResult{OutDir: dir}},
-				dataPrep:     scenario.dataOnly,
+				BackTestLite: &BackTestLite{Trader: trader, mode: modeOf(scenario.optimize), BTResult: &BTResult{OutDir: dir}},
 			}
 			if scenario.failOutput {
 				run.OutDir = filepath.Join(dir, "missing")
 			}
 			closeLog := run.startSignalLog()
-			wantOpen := scenario.record && !scenario.optimize && !scenario.dataOnly && !scenario.failOutput
+			wantOpen := scenario.record && !scenario.optimize && !scenario.failOutput
 			if (closeLog != nil) != wantOpen {
 				t.Fatalf("started signal log = %t, want %t", closeLog != nil, wantOpen)
 			}
@@ -63,4 +61,11 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+func modeOf(optimize bool) BacktestMode {
+	if optimize {
+		return ModeTrial
+	}
+	return ModeFull
 }

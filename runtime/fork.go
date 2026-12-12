@@ -18,6 +18,9 @@ type ForkOptions struct {
 	StartAt int64
 	// Logger replaces the inherited logger when set.
 	Logger *zap.Logger
+	// AdmissionPairs, when set, replaces the pairs the fork admits (instrument ids); nil keeps the pairs of its
+	// configuration.
+	AdmissionPairs []int32
 	// Context bounds the fork; nil derives from the base runtime's context, so stopping the base stops its forks.
 	Context context.Context
 }
@@ -84,12 +87,24 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	} else {
 		child.Pairs = nil
 	}
-	return r.Process.NewRuntime(child)
+	fork, err := r.Process.NewRuntime(child)
+	if err != nil {
+		return nil, err
+	}
+	// the catalog is synced: this resolves the instrument names of the fork's own configuration against it
+	if _, syncErr := fork.SyncMarkets(child.Context); syncErr != nil {
+		fork.Shutdown()
+		return nil, syncErr
+	}
+	if opts.AdmissionPairs != nil {
+		fork.Core.SetPairs(opts.AdmissionPairs, nil)
+	}
+	return fork, nil
 }
 
 // ForkDeps implements biz.Forker.
 func (r *Runtime) ForkDeps(spec biz.ForkSpec) (*biz.RuntimeDeps, func(), error) {
-	child, err := r.Fork(ForkOptions{Config: spec.Config, StartAt: spec.StartAt, Logger: spec.Logger})
+	child, err := r.Fork(ForkOptions{Config: spec.Config, StartAt: spec.StartAt, Logger: spec.Logger, AdmissionPairs: spec.AdmissionPairs})
 	if err != nil {
 		return nil, nil, err
 	}

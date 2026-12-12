@@ -11,6 +11,8 @@ type ForkSpec struct {
 	Config *config.Config
 	// StartAt is the start of the fork's clock (0 = the base runtime's start).
 	StartAt int64
+	// AdmissionPairs, when non-nil, replaces the admitted pairs (instrument ids) of the fork.
+	AdmissionPairs []int32
 	// Logger replaces the inherited logger when set.
 	Logger *zap.Logger
 }

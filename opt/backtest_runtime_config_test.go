@@ -39,7 +39,7 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 	}
 
 	trader := newBacktestTraderForTest(t, deps)
-	backtest, runErr := newBackTest(trader, nil, false, "", nil)
+	backtest, runErr := newBackTest(trader, nil, ModeFull, "", nil)
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
@@ -79,10 +79,10 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Config: runtimeConfig},
 	}
-	if backtestKlineDownloadAllowed(false, deps) {
+	if backtestKlineDownloadAllowed(ModeFull, deps) {
 		t.Fatal("explicit bt_no_kline_download was ignored")
 	}
-	if backtestKlineDownloadAllowed(false, nil) {
+	if backtestKlineDownloadAllowed(ModeFull, nil) {
 		t.Fatal("missing runtime dependencies enabled downloads")
 	}
 }
@@ -92,7 +92,7 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 		Env: &rtenv.Env{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	})
 	deps.Clock = nil
-	_, err := NewBackTestLite(deps, true, nil, nil, nil)
+	_, err := NewBackTestLite(deps, ModeTrial, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "clock") {
 		t.Fatalf("missing runtime clock error = %v", err)
 	}
@@ -103,7 +103,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
 	})
 	deps.Orders = nil
-	_, err := NewBackTestLite(deps, true, nil, nil, nil)
+	_, err := NewBackTestLite(deps, ModeTrial, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("missing runtime order state error = %v", err)
 	}

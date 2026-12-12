@@ -125,7 +125,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
 	}

@@ -69,10 +69,10 @@ func TestBackTestAfterCallbackIsRuntimeOwned(t *testing.T) {
 func TestNewBackTestLiteOwnsBatchState(t *testing.T) {
 	first := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	second := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	first.dp.Terminate()
 	second.dp.Terminate()
 	firstState := first.Trader.BatchState()
@@ -91,7 +91,7 @@ func TestBackTestLiteCanUseCompositionRootBatchState(t *testing.T) {
 	state := strat.NewBatchState()
 	bt := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env:   &rtenv.Env{},
-		Batch: state}, true, nil, nil, nil)
+		Batch: state}, ModeTrial, nil, nil, nil)
 	if bt.dp != nil {
 		bt.dp.Terminate()
 	}
@@ -112,7 +112,7 @@ func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.
 	state.SetMode(core.ModeBacktest)
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	t.Cleanup(lite.dp.Terminate)
 	bt := &BackTest{BackTestLite: lite, hasMarketReferences: true, historicalCloseMS: []int64{cutoff}}
 	deps := bt.RuntimeDependencies()
@@ -174,8 +174,8 @@ func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T)
 	liveStopCalls := 0
 	core.StopAll = func() { liveStopCalls++ }
 	bt := &BackTestLite{
-		isOpt: true,
-		dp:    newHistProviderForTest(t),
+		mode: ModeTrial,
+		dp:   newHistProviderForTest(t),
 	}
 
 	bt.onLiquidation("BTC/USDT")
@@ -197,27 +197,27 @@ func newHistProviderForTest(t *testing.T) *data.HistProvider {
 	return provider
 }
 
-func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
+func newBackTestLiteForTest(t *testing.T, deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pbar *utils.StagedPrg) *BackTestLite {
 	deps = completeBacktestDepsForTest(deps)
 	trader := newBacktestTraderForTest(t, deps)
-	return newBackTestLite(trader, deps.Symbols, isOpt, onBar, getEnd, pbar, deps.DataDeps())
+	return newBackTestLite(trader, deps.Symbols, mode, onBar, getEnd, pbar, deps.DataDeps())
 }
 
 func TestBackTestLiteConstructorRejectsMissingDependencies(t *testing.T) {
 	lite, err := NewBackTestLite(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite != nil || err == nil {
 		t.Fatalf("incomplete constructor returned %v, %v", lite, err)
 	}
 }
 
 func TestBackTestInternalHelpersRejectLegacyTrader(t *testing.T) {
-	lite := newBackTestLite(biz.Trader{}, nil, true, nil, nil, nil, nil)
+	lite := newBackTestLite(biz.Trader{}, nil, ModeTrial, nil, nil, nil, nil)
 	if lite.runErr == nil {
 		t.Fatal("internal lite helper accepted a legacy trader")
 	}
-	if _, err := newBackTest(biz.Trader{}, nil, true, "", nil); err == nil {
+	if _, err := newBackTest(biz.Trader{}, nil, ModeTrial, "", nil); err == nil {
 		t.Fatal("internal backtest helper accepted a legacy trader")
 	}
 }

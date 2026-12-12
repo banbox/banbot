@@ -9,7 +9,7 @@ import (
 
 // BacktestFactory creates one isolated backtest runtime from an owned config
 // snapshot. The cleanup function releases only state created for that run.
-type BacktestFactory func(snapshot *config.Snapshot, isOpt bool, outDir string) (*BackTest, func(), *errs.Error)
+type BacktestFactory func(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error)
 
 func deriveBacktestSnapshot(source *config.Snapshot, startMS, endMS int64, pairs []string,
 	policies []*config.RunPolicyConfig) *config.Snapshot {
@@ -38,4 +38,23 @@ func deriveBacktestSnapshotForPolicies(source *config.Snapshot, policies []*conf
 	}
 	cfg := source.View()
 	return deriveBacktestSnapshot(source, cfg.TimeRange.StartMS, cfg.TimeRange.EndMS, cfg.Pairs, policies)
+}
+
+// BacktestMode selects what a back-test run produces.
+type BacktestMode uint8
+
+const (
+	// ModeFull is a reported run: progress bars, status dumps, the run scheduler, order and signal output, the
+	// report files in OutDir.
+	ModeFull BacktestMode = iota
+	// ModeTrial is one evaluation of a hyper-optimization or research run: no progress bars, dumps or detailed order
+	// output, no data download, no run scheduler. The caller reads the result from the BTResult.
+	ModeTrial
+)
+
+// BacktestOptions are the per-run options of a back-test.
+type BacktestOptions struct {
+	Mode BacktestMode
+	// OutDir is the output directory of a full run ("" allocates one under the data directory).
+	OutDir string
 }

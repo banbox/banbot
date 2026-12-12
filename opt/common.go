@@ -66,7 +66,7 @@ type OptInfo struct {
 type rollBtOpt struct {
 	args        *config.CmdArgs
 	snapshot    *config.Snapshot
-	factory     BacktestFactory
+	runner      *TrialRunner
 	curMs       int64
 	allEndMs    int64
 	dateRange   *config.TimeTuple
@@ -119,11 +119,11 @@ func calcBestBy(items []*OptInfo, name string) *OptInfo {
 	return res
 }
 
-func (o *OptInfo) runGetBtResult(snapshot *config.Snapshot, factory BacktestFactory, pol *config.RunPolicyConfig) *errs.Error {
+func (o *OptInfo) runGetBtResult(runner *TrialRunner, snapshot *config.Snapshot, pol *config.RunPolicyConfig) *errs.Error {
 	for k, v := range o.Params {
 		pol.Params[k] = v
 	}
-	bt, loss, err := runBTOnce(snapshot, factory, []*config.RunPolicyConfig{pol})
+	bt, loss, err := runBTOnce(runner, snapshot, []*config.RunPolicyConfig{pol})
 	if err != nil {
 		return err
 	}
@@ -157,9 +157,9 @@ func (o *OptInfo) ToPol(source *config.RunPolicyConfig, idx int, name, dirt, tfS
 	return res
 }
 
-func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) (*rollBtOpt, *errs.Error) {
-	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || factory == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and backtest factory")
+func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
+	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and trial runner")
 	}
 	cfg := snapshot.View()
 	dateRange := cfg.TimeRange.Clone()
@@ -185,7 +185,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory Backt
 	return &rollBtOpt{
 		args:        args,
 		snapshot:    snapshot,
-		factory:     factory,
+		runner:      runner,
 		curMs:       curMs,
 		allEndMs:    allEndMs,
 		dateRange:   dateRange,
@@ -220,7 +220,7 @@ func (t *rollBtOpt) next(pairPicker string) (string, *errs.Error) {
 	if polStr == "" {
 		reviewSnapshot := deriveBacktestSnapshot(t.snapshot, t.dateRange.StartMS, t.dateRange.EndMS,
 			t.snapshot.View().Pairs, t.initPols)
-		polStr, err = runOptimize(t.args, t.settings, reviewSnapshot, t.factory, 0)
+		polStr, err = runOptimize(t.args, t.settings, reviewSnapshot, t.runner, 0)
 		if err != nil {
 			return "", err
 		}

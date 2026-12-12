@@ -194,7 +194,7 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 	t.Cleanup(liveRuntime.Close)
 
 	backtestRunnerDeps := backtestRuntime.BizDeps()
-	backtest, backtestErr := opt.NewBackTestLite(backtestRunnerDeps, true, nil, nil, nil)
+	backtest, backtestErr := opt.NewBackTestLite(backtestRunnerDeps, opt.ModeTrial, nil, nil, nil)
 	if backtestErr != nil {
 		t.Fatal(backtestErr)
 	}

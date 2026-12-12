@@ -39,7 +39,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			BaseCurrency:  "USDT",
 		})},
-	}, true, nil, nil, nil)
+	}, ModeTrial, nil, nil, nil)
 	if lite.runErr != nil {
 		t.Fatal(lite.runErr)
 	}

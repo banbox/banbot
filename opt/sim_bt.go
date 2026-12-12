@@ -30,7 +30,7 @@ Perform rolling simulation backtest, extract trading symbols for each time range
 执行滚动模拟回测，从日志文件中提取每个区间的交易品种，并进行回测；导出订单记录和enters2.html
 */
 // RunSimBT replays report sections through isolated backtest runtimes.
-func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error {
+func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
 	if args.InPath == "" {
 		log.Warn("-in is required")
 		return nil
@@ -38,8 +38,8 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 	if !utils.Exists(filepath.Join(args.InPath, "config.yml")) {
 		return errs.NewMsg(errs.CodeIOReadFail, "not a valid backtest report dir, `config.yml` not exist!")
 	}
-	if snapshot == nil || snapshot.View() == nil || factory == nil {
-		return errs.NewMsg(errs.CodeParamInvalid, "simulation requires a runtime snapshot and backtest factory")
+	if snapshot == nil || snapshot.View() == nil || runner == nil {
+		return errs.NewMsg(errs.CodeParamInvalid, "simulation requires a runtime snapshot and trial runner")
 	}
 	cfg := snapshot.View()
 
@@ -63,7 +63,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 
 		runSnapshot := deriveSimulationSnapshot(snapshot, sec.StartMS, sec.EndMS,
 			sectionPairs(sec.PairMap, cfg.BTStrict), cfg.RunPolicy)
-		bt, cleanup, err := factory(runSnapshot, true, "")
+		bt, cleanup, err := runner.Backtest(runSnapshot, BacktestOptions{Mode: ModeTrial})
 		if err != nil {
 			return err
 		}

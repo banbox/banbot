@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -46,7 +45,7 @@ type BackTestLite struct {
 	*BTResult
 	dp           *data.HistProvider
 	symbols      *orm.Catalog
-	isOpt        bool // whether is hyper optimization
+	mode         BacktestMode // Full (reported run) or Trial (hyper optimization evaluation)
 	runErr       *errs.Error
 	stoppedEarly bool
 	liquidation  *liquidationInfo // the account blew up (charge_on_bomb off): the run ends normally, see BTResult.applyLiquidation
@@ -60,8 +59,6 @@ type BackTest struct {
 	afterBacktest func(*BackTest)
 	// OrderLifecycle writes order-lifecycle.jsonl next to the report of a full (non-optimization) run.
 	OrderLifecycle       bool
-	dataPrep             bool
-	dataPrepErr          *errs.Error
 	nextRefresh          int64 // The time of the next refresh of the trading pair 下一次刷新交易对的时间
 	schedule             cron.Schedule
 	seriesRuntime        *data.SeriesRuntime
@@ -177,7 +174,7 @@ Create a temporary internal backtest, solely for the purpose of finding backtest
 // NewBackTestLite constructs an isolated backtest runner. All
 // runtime-owned state, including the symbol catalog and data-provider
 // projection, comes from deps.
-func NewBackTestLite(deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
+func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg) (*BackTestLite, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
@@ -190,19 +187,19 @@ func NewBackTestLite(deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
 	if identityErr := venueIdentityErr(dataDeps); identityErr != nil {
 		return nil, errs.New(core.ErrRunTime, identityErr)
 	}
-	lite := newBackTestLite(trader, bound.Symbols, isOpt, onBar, getEnd, pBar, dataDeps)
+	lite := newBackTestLite(trader, bound.Symbols, mode, onBar, getEnd, pBar, dataDeps)
 	if lite.runErr != nil {
 		return nil, lite.runErr
 	}
 	return lite, nil
 }
 
-func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
+func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *utils.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
 	b := &BackTestLite{
 		Trader:   trader,
 		BTResult: NewBTResult(),
 		symbols:  symbols,
-		isOpt:    isOpt,
+		mode:     mode,
 	}
 	deps := b.RuntimeDependencies()
 	if deps == nil {
@@ -229,7 +226,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 			b.FeedDataSeries(evt)
 		}
 	}
-	provider, providerErr := data.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, !isOpt, pBar)
+	provider, providerErr := data.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, mode == ModeFull, pBar)
 	if providerErr != nil {
 		b.runErr = providerErr
 		return b
@@ -244,7 +241,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 		defer b.SetTimeMS(current)
 		return b.Trader.FlushDerived(visibleMS, false)
 	})
-	b.dp.SetAllowDownload(backtestKlineDownloadAllowed(isOpt, deps))
+	b.dp.SetAllowDownload(backtestKlineDownloadAllowed(mode, deps))
 	deps.Core.OnExit(b.dp.Terminate)
 	pairHooks := strat.PairUpdateHooks{
 		SubWarmPairs:  b.dp.SubWarmPairs,
@@ -257,15 +254,15 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 	}
 	deps.Strategies.SetPairUpdateHooks(pairHooks)
 	stopBacktest := deps.Core.Stop
-	if isOpt {
+	if mode == ModeTrial {
 		stopBacktest = b.dp.Terminate
 	}
-	biz.InitSimOrderMgr(deps, b.orderCB, !isOpt, stopBacktest)
+	biz.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
 	return b
 }
 
-func backtestKlineDownloadAllowed(isOpt bool, deps *biz.RuntimeDeps) bool {
-	if isOpt || deps == nil {
+func backtestKlineDownloadAllowed(mode BacktestMode, deps *biz.RuntimeDeps) bool {
+	if mode == ModeTrial || deps == nil {
 		return false
 	}
 	cfg := deps.ConfigView()
@@ -557,7 +554,7 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 
 // NewBackTest constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
-func NewBackTest(deps *biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *errs.Error) {
+func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.Error) {
 	if err := biz.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
@@ -570,10 +567,10 @@ func NewBackTest(deps *biz.RuntimeDeps, isOpt bool, outDir string) (*BackTest, *
 	if identityErr := venueIdentityErr(dataDeps); identityErr != nil {
 		return nil, errs.New(core.ErrRunTime, identityErr)
 	}
-	return newBackTest(trader, bound.Symbols, isOpt, outDir, dataDeps)
+	return newBackTest(trader, bound.Symbols, opts.Mode, opts.OutDir, dataDeps)
 }
 
-func newBackTest(trader biz.Trader, symbols *orm.Catalog, isOpt bool, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
+func newBackTest(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
 	deps := trader.RuntimeDependencies()
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
@@ -596,11 +593,11 @@ func newBackTest(trader biz.Trader, symbols *orm.Catalog, isOpt bool, outDir str
 		}
 		return runRange.EndMS
 	}
-	b.BackTestLite = newBackTestLite(trader, symbols, isOpt, b.FeedDataSeries, getEnd, b.PBar, dataDeps)
+	b.BackTestLite = newBackTestLite(trader, symbols, mode, b.FeedDataSeries, getEnd, b.PBar, dataDeps)
 	if b.BackTestLite.runErr != nil {
 		return nil, b.BackTestLite.runErr
 	}
-	if outDir == "" && !isOpt {
+	if outDir == "" && mode == ModeFull {
 		cfg := b.runConfig()
 		if cfg == nil {
 			return nil, errs.NewMsg(core.ErrBadConfig, "backtest runtime config is required")
@@ -701,7 +698,7 @@ func (b *BackTest) Init() *errs.Error {
 	if startAt == 0 {
 		startAt = deps.Core.StartAt()
 	}
-	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.Mode().String(), startAt, endAt, !b.isOpt)
+	err := ormo.InitTaskWithState(deps.Orders, deps.DefaultAccount, deps.Core.Mode().String(), startAt, endAt, b.mode == ModeFull)
 	if err != nil {
 		return err
 	}
@@ -721,7 +718,7 @@ func (b *BackTest) Init() *errs.Error {
 	}
 	b.PBar.SetProgress("listMs", 1)
 	// 交易对初始化
-	err = refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, true, b.PBar)
+	err = refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), b.mode == ModeFull, true, b.PBar)
 	if err != nil {
 		return err
 	}
@@ -889,22 +886,16 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		refreshMs := evt.TimeMS // 这里bar.Time 可能远大于b.nextRefresh，所以应当用bar.Time
 		b.nextRefresh = b.schedule.Next(time.UnixMilli(evt.TimeMS)).UnixMilli()
 		b.SetTimeMS(refreshMs)
-		err := refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), !b.isOpt, false, nil)
+		err := refreshPairJobs(b.dp, b.symbols, b.RuntimeDependencies(), b.mode == ModeFull, false, nil)
 		b.SetTimeMS(curTime)
 		dateStr := b.dateStr(refreshMs, "")
 		if err != nil {
 			b.Logger().Error("RefreshPairJobs", zap.String("date", dateStr), zap.Error(err))
-			if b.dataPrep {
-				b.dataPrepErr = err
-			}
 			b.setRunError(err)
 			return
 		} else {
 			if _, err := b.syncThirdPartySeriesRange(); err != nil {
 				b.Logger().Error("ensure third-party series after pair refresh", zap.String("date", dateStr), zap.Error(err))
-				if b.dataPrep {
-					b.dataPrepErr = err
-				}
 				b.setRunError(err)
 				return
 			}
@@ -993,7 +984,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if closeSignals := b.startSignalLog(); closeSignals != nil {
 		defer func() { closeSignals(completed) }()
 	}
-	if !b.isOpt {
+	if b.mode == ModeFull {
 		b.cronDumpBtStatus()
 		b.schedulerForRun().Start()
 	}
@@ -1003,7 +994,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		loopMainFn = b.dp.LoopMain
 	}
 	err = b.resolveLoopErrorContext(ctx, loopMainFn())
-	if !b.isOpt {
+	if b.mode == ModeFull {
 		b.stopRunScheduler()
 	}
 	if err != nil {
@@ -1042,10 +1033,6 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	if b.dataPrep {
-		completed = true
-		return nil
-	}
 	if wallets == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime wallet is required for backtest")
 	}
@@ -1071,7 +1058,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	if !b.isOpt {
+	if b.mode == ModeFull {
 		b.Logger().Info(fmt.Sprintf("Complete! cost: %.1fs, avg: %.1f bar/s", btCost, float64(b.BarNum)/btCost))
 		var failOpens string
 		if deps.Strategies != nil {
@@ -1124,9 +1111,6 @@ func normalizeBacktestResultRangeForTimeRange(result *BTResult, stoppedEarly boo
 func (b *BackTest) resolveLoopError(err *errs.Error) *errs.Error {
 	if err != nil {
 		return err
-	}
-	if b.dataPrepErr != nil {
-		return b.dataPrepErr
 	}
 	if b.BackTestLite != nil {
 		return b.BackTestLite.resolveLoopError(nil)
@@ -1443,25 +1427,15 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 	return syncSimOrdersWithDeps(deps, isFirst, relayOpens, relayDones)
 }
 
+// newRelayRuntime forks the parent runtime for the replay of one policy group: the fork shares the parent's
+// venues, catalog and storage and owns its core, clock, strategy, order and wallet state (biz.Forker).
 func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
 ) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
-	state, err := core.NewState(parent.Core.Context(),
-		core.WithLogger(parent.Core.Log()), core.WithMode(core.ModeBacktest), core.WithEnv(parent.Core.EnvKind()),
-		core.WithStartAt(group.StartMS), core.WithMarkets(parent.Markets.Refs()), core.WithNetDisable(parent.Core.NetDisabled()),
-		core.WithParallelOnBar(parent.Core.ParallelOnBar()), core.WithNumTaCache(parent.Core.NumTaCache()),
-		core.WithConcurNum(parent.Core.ConcurNum()))
-	if err != nil {
-		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
+	if parent.Forker == nil {
+		return nil, nil, func() {}, errs.NewMsg(core.ErrRunTime, "relay requires a forkable runtime")
 	}
-	state.SetPairs(parent.Core.AdmissionPairs(), nil)
-	clock := btime.NewClockState(true, parent.Config.Location())
-	clock.SetTimeMS(group.StartMS)
-	// the price parts of a pair come from the venue of the pair's own market (the catalog is bound to the
-	// markets by biz.BindRuntimeDeps below)
-	market := com.NewMarketState()
-	configSnapshot := parent.Config.Clone()
-	runConfig := configSnapshot.View()
+	runConfig := parent.Config.Clone().View()
 	runConfig.TimeRange = &config.TimeTuple{StartMS: group.StartMS, EndMS: simEndMS}
 	runConfig.RunPolicy = make([]*config.RunPolicyConfig, len(group.Policies))
 	for i, policy := range group.Policies {
@@ -1469,53 +1443,29 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat
 			runConfig.RunPolicy[i] = policy.Clone()
 		}
 	}
-	// biz.BindRuntimeDeps claims the unbound strategy state together with its accounts and order state; a
-	// state bound here without them could not be claimed any more
-	strategyState := strat.NewState()
-	orderState := ormo.NewOrderState()
-	tradingState := biz.NewTradingState()
-	parent.AccountsMu.RLock()
-	accounts := config.CloneAccountConfigsForRuntime(parent.AccountConfigs())
-	parent.AccountsMu.RUnlock()
-	accountsMu := &sync.RWMutex{}
-	defaultAccount := parent.DefaultAccount
-	if defaultAccount == "" {
-		defaultAccount = configSnapshot.DefaultAccount()
+	forked, shutdown, err := parent.Forker.ForkDeps(biz.ForkSpec{Config: runConfig, StartAt: group.StartMS,
+		AdmissionPairs: parent.Core.AdmissionPairs()})
+	if err != nil {
+		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
 	}
-	relayEnv := &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Storage: parent.Storage, Markets: parent.Markets}
-	tempDeps := &biz.RuntimeDeps{
-		Env:  relayEnv,
-		Data: data.NewRuntimeDeps(relayEnv, market, strategyState, parent.Catalog, nil, parent.Callbacks),
-
-		Market: market, Batch: strat.NewBatchState(),
-		Strategies: strategyState, Orders: orderState, Trading: tradingState,
-		Accounts: accounts, AccountsMu: accountsMu, DefaultAccount: defaultAccount,
-
-		Scheduler: parent.Scheduler, Catalog: parent.Catalog, Callbacks: parent.Callbacks,
-	}
-	if bindErr := biz.BindRuntimeDeps(tempDeps); bindErr != nil {
-		state.Close()
-		return nil, nil, func() {}, bindErr
-	}
-	trader, traderErr := biz.NewTrader(tempDeps)
+	trader, traderErr := biz.NewTrader(forked)
 	if traderErr != nil {
-		state.Close()
+		shutdown()
 		return nil, nil, func() {}, traderErr
 	}
-	tempDeps = trader.RuntimeDependencies()
+	tempDeps := trader.RuntimeDependencies()
 	if err := ormo.InitTasksWithState(tempDeps.Orders, runtimeAccountNames(tempDeps.AccountConfigs()),
 		core.RunModeBackTest, group.StartMS, simEndMS, false); err != nil {
-		state.Close()
+		shutdown()
 		return nil, nil, func() {}, err
 	}
-	strategyState.SetForbidJobs(forbidJobs)
-
-	lite := newBackTestLite(trader, symbols, true, nil, nil, nil, tempDeps.DataDeps())
+	tempDeps.Strategies.SetForbidJobs(forbidJobs)
+	lite := newBackTestLite(trader, symbols, ModeTrial, nil, nil, nil, tempDeps.DataDeps())
 	cleanup := func() {
 		if lite != nil && lite.dp != nil {
 			lite.dp.Terminate()
 		}
-		state.Close()
+		shutdown()
 	}
 	return tempDeps, lite, cleanup, nil
 }
