@@ -77,7 +77,7 @@
 | 设施 | 签名 / 位置 | 含义 |
 | --- | --- | --- |
 | 品种 | `job.Ins *orm.Instrument`（`Ins.ID` 即 sid） | 当前品种；同一代码在两个市场是两个 `Ins`、两个 job；市场标签用 `Catalog.MarketOf(ins).Label` |
-| 规则 | `job.Rules() Rules` | `ShortAllowed`、`SellLockDays`（T+N）、`Lot/QtyStep/MinQty/MinNotional/Tick`、`Multiplier/Inverse/Fractional`、`AdjustableLeverage/MaxLeverage`、`PriceLimit/LimitUpPct/LimitDownPct`；`Known=false` 表示无规则集 |
+| 规则 | `job.Rules() Rules` | `ShortAllowed`、`SellLockDays`（T+N）、`Lot/QtyStep/MinQty/MinNotional/Tick`、`Multiplier/Inverse/Fractional`、`AdjustableLeverage/MaxLeverage`、`PriceLimit/LimitUpPct/LimitDownPct`；`Known=false` 表示无规则集；回测中读取当前 bar 时间（`Env.TimeStop`）生效的规则版本（`Catalog.RuleSetAt`，见 02 §10），实盘与无历史版本时为当前规则 |
 | 日历 | `job.Cal() *calendar.Calendar`、`TradingDay() (int32, bool)`、`IsOpen() bool`、`MinutesSinceOpen()`/`MinutesToClose() (float64, bool)` | 品种自己的交易日历；全天候市场 `Cal()=calendar.FullDay`、两个分钟数 `ok=false` |
 | 持仓 | `job.Exposure() (Exposure, bool)` | 账本多/空：`Qty/Sellable/Today/Yesterday/AvgCost/Unrealized/UnrealizedBase`，`Currency/Base/Mark/BaseKnown`，`Net()`；真实账户无账本时 `ok=false` |
 | 订单持仓（策略视角） | `job.LongOrders/ShortOrders`、`Position(dirt, tag)`、`PositionAvgPrice`、`GetOrders(dirt)`、`AccountEquity/AvailableBalance/AccountDrawdown`（基础货币；`AvailableBalance` 全仓为权益减初始保证金，逐仓为现金减预留保证金，见 05） | 订单列表口径，与账本持仓分开 |

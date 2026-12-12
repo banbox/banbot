@@ -25,6 +25,7 @@
 | 入口与命令 | `main.go` | `RunCmd`、`ExecuteContext`、隐式 web 判断、`NewRootCommand`、信号处理、`normalizeLegacyFlags`（单横线长参数转双横线）。 |
 | | `json_query.go`、`query_{commands,market,report}.go` | CLI JSON v1 输出、只读预检、元数据查询与报告摘要。 |
 | | `mcp*.go` | 开发 MCP stdio、客户端配置与安装、诊断、项目脚手架，以及独立只读网关。 |
+| | `instrument_rules.go` | `instrument import-rules` 命令：解析文件或经 `exg.MarketHistoryProvider` 取历史市场表，调用 `ImportRuleVersions` 写入历史规则版本，格式见 §4.1。 |
 | | `common.go` | 命令组注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`，`registerBuiltInCommands` 命令树，全部 `bind*` 参数绑定器。 |
 | | `entry.go` | 薄包装：`RunBackTest`、`RunTrade`、`RunDownData`、kline 维护（correct/adj/export/purge）、`RunSpider`（已不可达）、`runInit`、data export/import。 |
 | | `runtime_logger.go`、`buffered_log.go`、`runtime_plan.go`、`runtime_tools.go`、`audit.go` | 日志装配（显式回测会话置 `CmdArgs.BufferedLog`，经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘）、`internal inspect-data-plan`、data-server/corr/kline-consistency、数据审计。 |
@@ -224,6 +225,26 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 `tool symbols` 和 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。两个命令直接执行已有 ORM 元数据读查询，不启动 QuestDB 或初始化 schema，并在查询后分页。
 
 省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
+
+#### `instrument import-rules`
+
+`banbot instrument import-rules (--in FILE | --from-venue VENUE) [--format yaml|csv] [--venue V] [--since T] [--dry-run]` 为品种写入历史规则版本（`entry/instrument_rules.go`，实现见 02 §10）。`--in` 读文件、不联网；`--from-venue` 经 `exg.MarketHistoryProvider` 能力拉取历史市场表（场所未实现时报错）。输出一行汇总（rows、instruments、written、replaced、unchanged、unknown、rejected），有被拒行（生效时间不早于当前版本等）时以非零退出。
+
+文件格式（YAML 与 CSV 等价，时间可写日期、RFC3339 或 epoch 秒/毫秒，每行从该时刻起生效，直到下一行或当前版本）：
+
+```yaml
+venue: binance
+rules:
+  - {symbol: "BTC/USDT:USDT", from: 2022-01-01, min_notional: 5, min_qty: 0.001, qty_step: 0.001, tick: 0.1}
+  - {symbol: "BTC/USDT:USDT", from: 2023-06-01, min_notional: 100}
+```
+
+```csv
+venue,symbol,from,min_notional,qty_step,taker
+binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
+```
+
+可用事实列：`tick`、`lot`、`qty_step`、`min_qty`、`max_qty`、`min_notional`、`min_buy_qty`、`buy_qty_step`、`multiplier`、`margin_rate`、`max_leverage`、`maker`、`taker`；未给出的事实继承前一版本。YAML 键严格校验，未知键报错。
 
 ### 4.2 时序/因子统一回测 `backtest`
 1. `strategy_commands.go` `newStrategyBacktestCommand`：`config.LoadRunSpec` 后判断 `spec.Engines()`。

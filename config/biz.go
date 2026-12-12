@@ -526,6 +526,33 @@ func (c *Config) FreshEquity() bool {
 	return c == nil || c.BTFreshEquity == nil || *c.BTFreshEquity
 }
 
+// Values of bt_rules_before_first.
+const (
+	BtRulesRelaxed  = "relaxed"
+	BtRulesEarliest = "earliest"
+)
+
+// RulesBeforeFirst is the bt_rules_before_first policy (BtFeatureLevel 18): what a backtest applies at times before
+// the earliest stored rule version of an instrument. The default is BtRulesRelaxed.
+func (c *Config) RulesBeforeFirst() string {
+	if c == nil || c.BTRulesBeforeFirst == "" {
+		return BtRulesRelaxed
+	}
+	return c.BTRulesBeforeFirst
+}
+
+func (c *Config) validateBtRules() *errs.Error {
+	switch c.BTRulesBeforeFirst {
+	case "", BtRulesRelaxed, BtRulesEarliest:
+	default:
+		return errs.NewMsg(core.ErrBadConfig, "bt_rules_before_first must be %s or %s, got %q", BtRulesRelaxed, BtRulesEarliest, c.BTRulesBeforeFirst)
+	}
+	if c.BTRulesFloorNotional < 0 || c.BTRulesFloorQty < 0 || math.IsNaN(c.BTRulesFloorNotional) || math.IsNaN(c.BTRulesFloorQty) {
+		return errs.NewMsg(core.ErrBadConfig, "bt_rules_floor_notional and bt_rules_floor_qty must be >= 0")
+	}
+	return nil
+}
+
 func (c *Config) Clone() *Config {
 	res := &Config{
 		Name:                  c.Name,
@@ -564,6 +591,9 @@ func (c *Config) Clone() *Config {
 		BTBarOrderSeed:        c.BTBarOrderSeed,
 		BTGapMinHours:         c.BTGapMinHours,
 		BTDelistPenaltyBps:    c.BTDelistPenaltyBps,
+		BTRulesBeforeFirst:    c.BTRulesBeforeFirst,
+		BTRulesFloorNotional:  c.BTRulesFloorNotional,
+		BTRulesFloorQty:       c.BTRulesFloorQty,
 		BTFreshEquity:         cloneBoolPtr(c.BTFreshEquity),
 		BTStrict:              c.BTStrict,
 		BTRecordSignals:       c.BTRecordSignals,

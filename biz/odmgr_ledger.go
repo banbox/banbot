@@ -182,7 +182,7 @@ func (o *OrderMgr) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, s
 	sub := od.Enter
 	buy := !od.Short
 	price = li.rawPrice(price)
-	if rounded, why := li.rules.RoundPrice(price, 0); why == rule.OK {
+	if rounded, why := l.rulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
 		price = rounded
 	}
 	maker := isMakerType(sub.OrderType)
@@ -257,7 +257,7 @@ func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64
 	}
 	sub := od.Exit
 	price = li.rawPrice(price)
-	if rounded, why := li.rules.RoundPrice(price, 0); why == rule.OK {
+	if rounded, why := l.rulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
 		price = rounded
 	}
 	qty := od.Enter.Filled

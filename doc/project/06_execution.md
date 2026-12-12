@@ -126,6 +126,7 @@
 | `instrument.go` | `NewInstrument(InstrumentSpec)`：由 `*rule.RuleSet` 派生 `Instrument`（估值模型、结算币种、步长、tick、乘数、最小值、版本 = 规则声明的哈希 `rule-…`）；`Hedged`/`UsesOffsets`/`SellLockDays`/`MarginLiquidates`；`Plain()` 返回同单位、无规则的普通描述；`UnsupportedError`/`ErrUnsupported`、`ErrRulesUnbound` |
 | `book_types.go` / `book.go` | 多资产账户账本 `Book`：按币种的现金簿、按方向的今/昨/冻结/锁定仓位、逐单 `FeeState`、应收、日志 `BookEntry`；`ApplyTrade`、快照 `Snapshot`/`RestoreBook` |
 | `book_events.go` | `Book.Apply(BookEvent)`：出入金、换汇、换日、逐日盯市、资金费、隔夜利息、分红（除权日应收→派息日现金）、拆股送股、配股、到期/退市现金结清、付息、场所持仓报告 |
+| `option.go` | 描述符取规则：`Instrument.rulesAtTime(atMS)` 在 `RulesAt` 非空且 `atMS>0` 时取该时点的规则集，否则取 `Rules`；`CheckOrder` 以 `OrderRequest.AtMS`（缺省账本最近事件时间）调用，手续费同理。`NewInstrument` 在有 `History` 时取各版本最细的数量步长与价位 |
 | `book_view.go` | `Book.Value(marks, fx)`（基准币种估值，缺汇率/标记价即“不可用”）、`CheckOrder`/`PlaceOrder`/`CloseOrder`（规则检查、类型化拒绝、平仓拆腿、冻结） |
 | `account_view.go` | 账户只读视图 `AccountView`（`CashView`/`PositionView`/`SideView`）：`Book.AccountView`、`Store.AccountView`、`SharedAccountBorrow.AccountView`、`SnapshotAccountView`（供 `web/live` 的 `/account_snapshot`） |
 | `book_store.go` | `Book` 接入 `Store`：`BindInstruments`、`ApplyBookEvent`、`BookView`、`BookJournal`/`BookJournalPage`；成交、净仓、现金三个汇聚点的同步；`admitByRules`、`offsetLegs` |

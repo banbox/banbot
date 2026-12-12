@@ -103,6 +103,9 @@ bt_slippage_bps: 0  # One-sided adverse slippage (bp) on market/stop fills, defa
 bt_funding_apr: 0  # Approximate funding for linear contracts, percent per year, symmetric for longs and shorts, default 0 (off)
 bt_gap_bars: 0  # Data-gap guard: if more than N bars are missing between two bars of a symbol, its open orders are force-closed at the last known price; default 0 (off)
 bt_gap_min_hours: 48  # The gap must also exceed this many hours, default 48
+bt_rules_before_first: relaxed  # Times before the earliest rule version of an instrument: relaxed (default, drops minimum quantity/notional) or earliest (use the earliest version)
+bt_rules_floor_notional: 0  # Minimum-notional floor under relaxed, 0 = dropped
+bt_rules_floor_qty: 0  # Minimum-quantity floor under relaxed, 0 = dropped
 bt_delist_penalty_bps: 0  # Extra adverse bp on a delist exit, on top of slippage, default 0 (off)
 relay_sim_unfinish: false  # When trading a new symbol (backtesting/live trading), whether to trading from the open order relay at the beginning time
 order_bar_max: 500  # Find the maximum number of bars for forward simulation from the open orders at the start time.
@@ -718,6 +721,7 @@ The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options
 | `bt_funding_apr` | Approximate funding for linear contracts, percent per year; when positive, longs pay and shorts receive; inverse contracts are skipped; default 0 (off). Not a substitute for real exchange settlement |
 | `bt_legacy_approx_funding` | When `true`, `bt_funding_apr` charges longs only (shorts neither pay nor receive) |
 | `bt_gap_bars` / `bt_gap_min_hours` | Data-gap guard: when more than `bt_gap_bars` bars and more than `bt_gap_min_hours` hours (default 48) are missing between two bars of a symbol, its open orders are force-closed at the last known price; `bt_gap_bars` 0 disables it |
+| `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | A backtest uses the historical rule versions of an instrument (see [Trading Rules](trading_rules.md)). Before the earliest version: `relaxed` (default) keeps step and price rounding and drops minimum quantity and notional, or uses the smaller of today's value and `bt_rules_floor_*` when that is above 0; `earliest` uses the earliest version |
 | `bt_delist_penalty_bps` | Extra adverse bp on a delist exit, on top of `bt_slippage_bps`, default 0 (off) |
 | `bt_fresh_equity` | On by default: the equity curve, daily equity, drawdown and the bankruptcy check use the current profit of open orders; only an explicit `false` uses the wallet's cached unrealized PnL (for comparison with old results) |
 | `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_wallet_price` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only |

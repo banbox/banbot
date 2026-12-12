@@ -85,4 +85,7 @@ package core
 //	   an order split no longer leaves a zero-fill remainder carrying unrealized profit; run_policy[].min_tf_score
 //	   overrides TradeStrat.MinTfScore (0 keeps a fixed universe whole); detail.json fundShortage records rejected /
 //	   reduced entries and failed margin top-ups
-const BtFeatureLevel = 17
+//	18 dated trading rules: a backtest checks and sizes every order with the rule version in force at the bar's time
+//	   (stored instrument versions); times before the earliest version follow bt_rules_before_first (default relaxed:
+//	   tick and step rounding kept, min_qty/min_notional dropped or lowered to bt_rules_floor_qty/_notional)
+const BtFeatureLevel = 18

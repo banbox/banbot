@@ -274,6 +274,8 @@ type Catalog struct {
 	factors factorCache // adjustment lines read through this catalog, see Queries.GetFactorLine
 
 	rollRules atomic.Pointer[func(*Instrument) RollRule] // roll rule of continuous instruments, see SetRollRules
+
+	ruleHist atomic.Pointer[ruleHistory] // dated rule versions of a backtest, see LoadRuleHistory
 }
 
 // catalogSIDIndexLimit bounds the slice index; larger sids (sequence gaps) fall back to the map.
@@ -959,6 +961,7 @@ func (s *Catalog) SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instr
 	clear(s.ruleSets)
 	s.ruleExtra = nil
 	s.mu.Unlock()
+	s.ruleHist.Store(nil)
 }
 
 // RuleSet returns the resolved rules of an instrument. The first call per instrument version compiles them
@@ -983,6 +986,28 @@ func (s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error) {
 	if item == nil {
 		return nil, fmt.Errorf("rule set: sid %d is not in the instrument catalog", sid)
 	}
+	rs, err := s.compileRuleSet(item)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if idx {
+		if int(sid) < len(s.sidIndex) && s.sidIndex[sid] == item {
+			s.ruleSets[sid] = rs
+		}
+	} else if s.idSymbols[sid] == item {
+		if s.ruleExtra == nil {
+			s.ruleExtra = make(map[int32]*rule.RuleSet)
+		}
+		s.ruleExtra[sid] = rs
+	}
+	s.mu.Unlock()
+	return rs, nil
+}
+
+// compileRuleSet resolves the rules of one instrument version: its profile, its facts (Instrument.Spec) and the
+// market's own rule patches. Nothing is cached here.
+func (s *Catalog) compileRuleSet(item *Instrument) (*rule.RuleSet, error) {
 	s.ruleMu.Lock()
 	if s.resolver == nil {
 		resolver, err := EmbeddedRuleResolver()
@@ -1011,22 +1036,10 @@ func (s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error) {
 			spec.Override = rule.MergePatches(class, spec.Override, own)
 		}
 	}
-	rs, err = resolver.Resolve(profile, &spec)
+	rs, err := resolver.Resolve(profile, &spec)
 	if err != nil {
 		return nil, fmt.Errorf("rule set of %s: %w", item.Key(), err)
 	}
-	s.mu.Lock()
-	if idx {
-		if int(sid) < len(s.sidIndex) && s.sidIndex[sid] == item {
-			s.ruleSets[sid] = rs
-		}
-	} else if s.idSymbols[sid] == item {
-		if s.ruleExtra == nil {
-			s.ruleExtra = make(map[int32]*rule.RuleSet)
-		}
-		s.ruleExtra[sid] = rs
-	}
-	s.mu.Unlock()
 	return rs, nil
 }
 

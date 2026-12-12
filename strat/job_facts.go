@@ -57,14 +57,20 @@ func rulesOf(rs *rule.RuleSet) Rules {
 	return out
 }
 
-// Rules returns the rule facts of the job's instrument. The result is a copy: changing it changes nothing.
+// Rules returns the rule facts of the job's instrument. The result is a copy: changing it changes nothing. In a
+// backtest with dated rule versions they are the facts in force at the current bar's time (the end of the bar: the
+// time the strategy decides), so the strategy sizes with the lot, minimum and tick of its own time.
 func (s *StratJob) Rules() Rules {
 	if s == nil || s.Ins == nil {
 		return Rules{Multiplier: 1, ShortAllowed: true}
 	}
 	if s.Ins.ID > 0 {
 		if symbols := s.effectiveSymbols(); symbols != nil {
-			if rs, err := symbols.RuleSet(s.Ins.ID); err == nil && rs != nil {
+			var atMS int64
+			if s.Env != nil {
+				atMS = s.Env.TimeStop
+			}
+			if rs, err := symbols.RuleSetAt(s.Ins.ID, atMS); err == nil && rs != nil {
 				if s.facts.rs != rs {
 					s.facts = jobFacts{rs: rs, rules: rulesOf(rs)}
 				}

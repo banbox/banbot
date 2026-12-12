@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -221,6 +222,9 @@ type OrderRequest struct {
 	// CheckFunds verifies (and PlaceOrder reserves) the cash an opening order needs: the full value or the
 	// initial margin, plus the estimated fee.
 	CheckFunds bool
+	// AtMS is the time the order is checked at; the rule set in force then applies (Instrument.RulesAt). 0 = the
+	// time of the ledger's latest event.
+	AtMS int64
 }
 
 // OrderLeg is one venue order of a checked request.
@@ -277,7 +281,7 @@ func (b *Book) CheckOrder(req OrderRequest) (OrderPlan, error) {
 	}
 	plan.Currency = bi.SettlementCurrency
 	plan.BucketsKnown = true
-	rs := bi.Rules
+	rs := bi.rulesAtTime(cmp.Or(req.AtMS, b.atMS))
 	if why := rule.StatusReason(req.Status, !req.Reduce); why != rule.OK {
 		return reject(why)
 	}
@@ -378,7 +382,7 @@ func (b *Book) CheckOrder(req OrderRequest) (OrderPlan, error) {
 	if !ok {
 		steps = int64(math.Floor(qty/bi.stepF + 1e-9))
 	}
-	if steps <= 0 || steps < bi.MinSteps {
+	if steps <= 0 || bi.RulesAt == nil && steps < bi.MinSteps { // with dated rules the minimum quantity is the rule set's of that time (RoundQty)
 		return reject(rule.BelowMinQty)
 	}
 	plan.Steps, plan.Qty = steps, bi.Quantity(steps)

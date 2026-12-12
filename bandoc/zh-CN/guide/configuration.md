@@ -101,6 +101,9 @@ bt_slippage_bps: 0 # 市价/止损成交的单边不利滑点，单位bp，默�
 bt_funding_apr: 0 # 线性合约近似资金费，百分比/年，多空双边对称，默认0不启用
 bt_gap_bars: 0 # K线空洞守卫：品种两根K线间缺失超过N根时，按最后已知价强平其未平仓订单，默认0不启用
 bt_gap_min_hours: 48 # 空洞同时需超过的小时数，默认48
+bt_rules_before_first: relaxed # 早于品种最早规则版本的时点：relaxed(默认，去掉最小数量/成交额)/earliest(沿用最早版本)
+bt_rules_floor_notional: 0 # relaxed 时最小成交额下限，0=去掉
+bt_rules_floor_qty: 0 # relaxed 时最小数量下限，0=去掉
 bt_delist_penalty_bps: 0 # 退市出场在滑点之外额外的不利bp，默认0不启用
 relay_sim_unfinish: false  # 交易新品种时(回测/实盘)，是否从开始时间未平仓订单接力开始交易
 order_bar_max: 500  # 查找开始时间未平仓订单向前模拟最大bar数量
@@ -713,6 +716,7 @@ accounts:
 | `bt_funding_apr` | 线性合约近似资金费，百分比/年；正值时多头支付、空头收取，反向合约跳过，默认0不启用。不能代替交易所真实历史结算 |
 | `bt_legacy_approx_funding` | `true` 时 `bt_funding_apr` 仅对多头计费（空头不付不收） |
 | `bt_gap_bars` / `bt_gap_min_hours` | K线空洞守卫：同一品种两根K线间缺失超过 `bt_gap_bars` 根且超过 `bt_gap_min_hours` 小时（默认48）时，按最后已知价强平其未平仓订单；`bt_gap_bars` 为0不启用 |
+| `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
 | `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_wallet_price` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比 |

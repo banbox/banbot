@@ -280,7 +280,10 @@ func (d *memInstrumentDB) Exec(_ context.Context, sql string, args ...interface{
 		if len(args) != 37 {
 			return pgconn.CommandTag{}, fmt.Errorf("instrument_q insert has %d arguments", len(args))
 		}
-		d.vers = append(d.vers, &memInsVersion{ins: instrumentFromArgs(args), deleted: args[36].(bool), wait: d.Lag})
+		item := instrumentFromArgs(args)
+		// DEDUP UPSERT KEYS(sid, ts): a row of the same key replaces the earlier one
+		d.vers = slices.DeleteFunc(d.vers, func(v *memInsVersion) bool { return v.ins.ID == item.ID && v.ins.Ver == item.Ver })
+		d.vers = append(d.vers, &memInsVersion{ins: item, deleted: args[36].(bool), wait: d.Lag})
 		d.InsWrites++
 	case d.quest && strings.HasPrefix(sql, "INSERT INTO symbol_alias_q ("):
 		a := SymbolAlias{Source: args[1].(string), RawID: args[2].(string), StartMs: args[3].(int64), Sid: args[4].(int32), EndMs: args[5].(int64)}
@@ -298,6 +301,12 @@ func (d *memInstrumentDB) Exec(_ context.Context, sql string, args ...interface{
 		item := instrumentFromArgs(args)
 		d.vers = append(d.vers, &memInsVersion{ins: item, deleted: true})
 		delete(d.cur, item.ID)
+		d.InsWrites++
+	case !d.quest && sql == pgInsertRuleVersionSQL:
+		// a historical version: instrument_ver only (the current row is untouched), a version of the same time is replaced
+		item := instrumentFromArgs(args)
+		d.vers = slices.DeleteFunc(d.vers, func(v *memInsVersion) bool { return v.ins.ID == item.ID && v.ins.Ver == item.Ver })
+		d.vers = append(d.vers, &memInsVersion{ins: item})
 		d.InsWrites++
 	case !d.quest && strings.HasPrefix(sql, "INSERT INTO symbol_alias ("):
 		a := SymbolAlias{Source: args[0].(string), RawID: args[1].(string), StartMs: args[2].(int64), Sid: args[3].(int32), EndMs: args[4].(int64)}
@@ -365,6 +374,14 @@ func (d *memInstrumentDB) QueryRow(_ context.Context, sql string, args ...interf
 			return fakeRow{vals: []any{nil}}
 		}
 		return fakeRow{vals: []any{time.UnixMicro(maxTS).UTC()}}
+	case d.quest && sql == "SELECT max(ts) FROM instrument_q WHERE sid = $1 AND ts = $2":
+		d.pollIns()
+		for _, v := range d.vers {
+			if v.wait == 0 && v.ins.ID == args[0].(int32) && v.ins.Ver == args[1].(time.Time).UnixMicro() {
+				return fakeRow{vals: []any{time.UnixMicro(v.ins.Ver).UTC()}}
+			}
+		}
+		return fakeRow{vals: []any{nil}}
 	case d.quest && sql == "SELECT max(ts) FROM symbol_alias_q":
 		d.pollAlias()
 		var maxTS time.Time

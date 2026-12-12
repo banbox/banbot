@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/rule"
 )
 
 // EuropeanOption is a research/paper cash-settled European payoff. Premium and
@@ -82,6 +83,16 @@ func (i Instrument) HasPerpetualFunding() bool {
 }
 
 // Clone owns the optional descriptor; decimal values themselves are immutable.
+// rulesAtTime is the rule set in force at atMS: the dated one when the descriptor has rule history, else Rules.
+func (i Instrument) rulesAtTime(atMS int64) *rule.RuleSet {
+	if i.RulesAt != nil && atMS > 0 {
+		if rs := i.RulesAt(atMS); rs != nil {
+			return rs
+		}
+	}
+	return i.Rules
+}
+
 func (i Instrument) Clone() Instrument {
 	if i.Option != nil {
 		option := *i.Option

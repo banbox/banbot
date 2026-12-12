@@ -35,6 +35,7 @@ var (
 		{name: "data", help: "export, import and archive data"},
 		{name: "kline", help: "manage kline data"},
 		{name: "series", help: "manage custom series data"},
+		{name: "instrument", help: "manage the instrument master"},
 		{name: "tick", help: "manage tick data"},
 		{name: "tool", help: "run maintenance and analysis tools"},
 		{name: "live", help: "manage live orders"},
@@ -181,6 +182,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("series", newSeriesListCommand())
 	add("series", newFinDownCommand())
 	add("series", newRefSyncCommand())
+
+	add("instrument", newImportRulesCommand())
 
 	add("tick", newRuntimeConfigCommand("convert", "convert tick data formats", data.RunFormatTick, true, bindIn, bindOut))
 	add("tick", withAliases(newRuntimeConfigCommand("to-kline", "build klines from tick data", data.Build1mWithTicks, true, bindIn, bindOut), "to_kline"))

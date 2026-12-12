@@ -50,6 +50,25 @@ type InstrumentSpec struct {
 	Option *EuropeanOption
 	// Bond holds the terms of a bond instrument (coupon schedule, accrued interest, redemption).
 	Bond *BondTerms
+	// RulesAt is the rule set in force at a time (see Instrument.RulesAt); History lists every rule set it can
+	// return: the quantity step and tick of the descriptor are the finest of Rules and History, so that the
+	// quantity of an order checked under any of them is a whole number of steps.
+	RulesAt func(atMS int64) *rule.RuleSet
+	History []*rule.RuleSet
+}
+
+// finestTick is the smallest price step of a sizing rule: its tick, or the finest band of its ladder.
+func finestTick(sizing rule.Sizing) float64 {
+	tick := sizing.Tick
+	if len(sizing.Ticks) > 0 {
+		tick = 0
+		for _, band := range sizing.Ticks {
+			if band.Tick > 0 && (tick == 0 || band.Tick < tick) {
+				tick = band.Tick
+			}
+		}
+	}
+	return tick
 }
 
 // NewInstrument derives a ledger instrument from a rule set. The valuation model follows the rules:
@@ -78,18 +97,21 @@ func NewInstrument(spec InstrumentSpec) (Instrument, error) {
 	if !(stepF > 0) {
 		return none, fmt.Errorf("execution: rule set of %s has no quantity step", spec.ID)
 	}
-	tickF := sizing.Tick
-	for _, band := range sizing.Ticks {
-		if band.Tick > 0 && (tickF <= 0 || band.Tick < tickF) {
-			tickF = band.Tick
+	tickF := finestTick(sizing)
+	for _, other := range spec.History {
+		if other == nil {
+			continue
 		}
-	}
-	if len(sizing.Ticks) > 0 {
-		tickF = 0
-		for _, band := range sizing.Ticks {
-			if band.Tick > 0 && (tickF == 0 || band.Tick < tickF) {
-				tickF = band.Tick
-			}
+		osz := other.Sizing()
+		step := osz.QtyStep
+		if !(step > 0) {
+			step = osz.Lot
+		}
+		if step > 0 && step < stepF {
+			stepF = step
+		}
+		if tk := finestTick(osz); tk > 0 && (tickF <= 0 || tk < tickF) {
+			tickF = tk
 		}
 	}
 	if !(tickF > 0) {
@@ -112,7 +134,8 @@ func NewInstrument(spec InstrumentSpec) (Instrument, error) {
 		currency = facts.Quote
 	}
 	out := Instrument{ID: spec.ID, SettlementCurrency: currency, QuantityStep: step, ContractSize: size, PriceTick: tick,
-		MoneyScale: spec.MoneyScale, MinSteps: int64(minSteps), MinNotional: minNotional, Calendar: spec.Calendar, Rules: rs}
+		MoneyScale: spec.MoneyScale, MinSteps: int64(minSteps), MinNotional: minNotional, Calendar: spec.Calendar, Rules: rs,
+		RulesAt: spec.RulesAt}
 	switch {
 	case facts.Kind == rule.KindOption:
 		if spec.Option == nil {

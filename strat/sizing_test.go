@@ -3,8 +3,10 @@ package strat
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
@@ -189,5 +191,29 @@ func TestZeroStakeRoundsToZero(t *testing.T) {
 	}
 	if n := job.strategyState.RejectCounts()[RejectRoundsToZero]; n != 1 {
 		t.Fatalf("counts %v", job.strategyState.RejectCounts())
+	}
+}
+
+// job.Rules() reads the rules of the bar being decided when the catalog has dated rule versions.
+func TestJobRulesFollowTheBarTimeOfRuleHistory(t *testing.T) {
+	job, _ := sizingJob(t, banexg.MarketLinear)
+	cur := job.Ins.Clone()
+	cur.Ver = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro()
+	cur.Rules.MinNotional = 100
+	old := cur.Clone()
+	old.Ver, old.Rules.MinNotional = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro(), 5
+	symbols := job.effectiveSymbols()
+	if _, err := symbols.SetRuleVersions([]*orm.Instrument{old, cur}, orm.RuleHistoryPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[time.Time]float64{
+		time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC): 0,   // before the first version: relaxed
+		time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC): 5,   // the 2023 version
+		time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC): 100, // today's
+	} {
+		job.Env.TimeStop = at.UnixMilli()
+		if got := job.Rules().MinNotional; got != want {
+			t.Errorf("Rules().MinNotional at %s = %v, want %v", at.Format("2006-01-02"), got, want)
+		}
 	}
 }

@@ -54,7 +54,7 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 
 例：按 `cn_stock` 的现行费率，以 1500 元买入 100 股（成交额 150000 元）的费用是佣金 37.50 + 过户费 1.50 = 39.00 元；同价卖出再加印花税 75.00，共 114.00 元。
 
-每单最低与封顶按订单只收一次：部分成交时逐笔补齐到整单应收金额。带生效日期的费率按成交时间取值，所以回测跨越费率调整日时前后使用不同费率。只有费用带生效日期；手数、价位表、T+N 与结算周期不分历史时期。
+每单最低与封顶按订单只收一次：部分成交时逐笔补齐到整单应收金额。带生效日期的费率按成交时间取值，所以回测跨越费率调整日时前后使用不同费率。费用带生效日期；手数、步长、最小数量与最小成交额等场所事实按品种的历史版本取值（见下文“历史规则版本”）；价位表、T+N 与结算周期不分历史时期。
 
 ### 结算与持仓
 
@@ -292,9 +292,29 @@ catalog.SetRuleProfiles(resolver, nil) // catalog 是运行时的 *orm.Catalog
 | `settlement` | `cash_days`、`cash_reuse`、`daily_mark`、`funding`、`swap`、`dividend`、`accrued`、`delivery`（`cash`/`physical`）、`exercise_policy`（`auto_close`/`exercise`）、`coupon_record_days` |
 | `position` | `mode`（`net`/`hedge`）、`cover`（`none`/`close_today`/`yesterday_first`/`today_first`/`close`） |
 
+## 历史规则版本
+
+品种主表为每个品种保存带生效时间的版本。回测加载后，每根 bar 的准入（最小数量、最小成交额、数量步长、价位）、定量与手续费使用该 bar 时间生效的版本，`s.Rules()` 同样返回当前 bar 时间的规则；实盘用当前规则。若配置了 `venues.<v>.market_snapshot`（静态历史市场表），则不启用历史版本。
+
+版本来源：
+
+- 实盘与爬虫同步：场所事实（含最小成交额、数量步长、杠杆、费率）一有变化就写一个带日期的新版本。
+- 导入：banexg 与交易所接口只提供当前市场表，没有历史规则，更早的版本需要自行提供。`banbot instrument import-rules --in rules.yml` 导入文件（`--dry-run` 只检查）。生效时间必须早于该品种当前已存版本；未写的事实继承前一版本。
+
+```yaml
+venue: binance
+rules:
+  - {symbol: "BTC/USDT:USDT", from: 2022-01-01, min_notional: 5, min_qty: 0.001, qty_step: 0.001, tick: 0.1}
+  - {symbol: "BTC/USDT:USDT", from: 2023-06-01, min_notional: 100}
+```
+
+CSV 等价：表头含 `symbol`、`from`（日期、RFC3339 或 epoch 秒/毫秒）、可选 `venue`，以及 `tick`、`lot`、`qty_step`、`min_qty`、`max_qty`、`min_notional`、`min_buy_qty`、`buy_qty_step`、`multiplier`、`margin_rate`、`max_leverage`、`maker`、`taker` 中的任意列。
+
+最早版本之前的时点由 `bt_rules_before_first` 决定：`relaxed`（默认）保留步长与价位取整，去掉最小数量与最小成交额（或用 `bt_rules_floor_qty`、`bt_rules_floor_notional` 作下限），避免把今天才有的更严最小下单额用于历史；`earliest` 沿用最早版本，更接近今天的真实约束。
+
 ## 限制
 
-- 只有费用带生效日期；回测较早区间时，手数、价位表、T+N 与结算周期使用的是当前值，除非场所事实或规则补丁给出当时的值。
+- 费用带生效日期；手数、步长、最小数量与最小成交额等落库事实可有历史版本，T+N 与结算周期不分历史时期；没有历史版本的较早区间使用 `bt_rules_before_first` 的规则（见“历史规则版本”）。
 - 涨跌幅百分比只是信息：当日的涨跌停价来自行情数据，规则只规定"封板时不成交"。行情不带涨跌停价时不会按百分比推算。
 - 国内期货兜底的平仓方式是单一平仓标志，今/昨仓的拆分与平今费用只能估计；实盘以场所回报的持仓与费用为准。
 - 分档保证金按整笔名义价值所在档位取单一费率，不做分段累进。

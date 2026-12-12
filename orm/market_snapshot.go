@@ -52,6 +52,12 @@ func hasConfiguredMarketSnapshotForConfig(cfg *config.Config, venue string, runt
 	return venueOptions(cfg, venue)["market_snapshot"] != nil
 }
 
+// HasMarketSnapshot reports whether `venues.<venue>.market_snapshot` is set for a run mode that replays a
+// historical market table (a back-test): the snapshot is then the run's explicit rule facts.
+func HasMarketSnapshot(cfg *config.Config, venue string, runtimeCore *core.State) bool {
+	return hasConfiguredMarketSnapshotForConfig(cfg, venue, runtimeCore, true)
+}
+
 // applyConfiguredMarketSnapshotWithRuntime applies the snapshot owned by an
 // explicit runtime. It keeps path resolution and validation tied to the same
 // configuration snapshot as the market request; legacy callers use nil args.

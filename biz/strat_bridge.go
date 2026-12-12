@@ -46,7 +46,8 @@ func ruleSetOf(l *AccountLedger, sid int32) (*rule.RuleSet, string, bool) {
 	if l == nil || l.symbols == nil {
 		return nil, "", false
 	}
-	rs, err := l.symbols.RuleSet(sid)
+	// a backtest with rule history reads the rules in force at the ledger's clock (the bar being processed)
+	rs, err := l.symbols.RuleSetAt(sid, l.clockMS)
 	if err != nil || rs == nil {
 		return nil, "", false
 	}

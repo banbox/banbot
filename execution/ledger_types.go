@@ -55,6 +55,11 @@ type Instrument struct {
 	Calendar string `json:",omitempty"`
 	// Rules is the rule set the descriptor was derived from; nil for a plain descriptor.
 	Rules *rule.RuleSet `json:"-"`
+	// RulesAt, when set, gives the rule set in force at a time (a backtest with dated rule versions): order
+	// admission (rounding, minimum quantity and notional) and fees follow it, so an order is checked against the
+	// rules of its own time. Rules stays the descriptor's base (units, valuation, margin, settlement). nil = Rules at
+	// every time.
+	RulesAt func(atMS int64) *rule.RuleSet `json:"-"`
 	// baseRate is the valuation context of a descriptor inside an AccountSnapshot: units of the account's
 	// base currency per unit of SettlementCurrency (zero = 1). It is never stored; only the risk amounts
 	// (RiskGross, Collateral, BaseNotional, VirtualLot.EquityValue) apply it.

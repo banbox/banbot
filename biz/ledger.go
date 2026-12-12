@@ -268,6 +268,17 @@ func moneyScaleOf(rs *rule.RuleSet) int32 {
 	return scale
 }
 
+// rulesAt is the rule set of li in force at atMS: the dated version of a backtest with rule history, else the
+// rules the instrument was registered with.
+func (l *AccountLedger) rulesAt(li *ledgerInst, atMS int64) *rule.RuleSet {
+	if atMS > 0 && l.symbols != nil && l.symbols.HasRuleHistory() {
+		if rs, err := l.symbols.RuleSetAt(li.sid, atMS); err == nil && rs != nil {
+			return rs
+		}
+	}
+	return li.rules
+}
+
 // Instrument returns the ledger registration of a catalog instrument, creating it on first use: the
 // instrument's rule set gives its units, valuation, fees, margin and settlement, its calendar the trading
 // days.
@@ -296,6 +307,19 @@ func (l *AccountLedger) Instrument(sid int32) (*ledgerInst, error) {
 		calID = ledgerFullDayCalendar
 	}
 	spec := execution.InstrumentSpec{ID: id, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID}
+	if l.symbols.HasRuleHistory() {
+		// a backtest with dated rule versions: orders are checked against the rules of their own time
+		if spec.History, err = l.symbols.RuleSetsOf(sid); err != nil {
+			return nil, fmt.Errorf("account ledger: %s: %w", ins.Symbol, err)
+		}
+		symbols := l.symbols
+		spec.RulesAt = func(atMS int64) *rule.RuleSet {
+			if at, err := symbols.RuleSetAt(sid, atMS); err == nil {
+				return at
+			}
+			return nil
+		}
+	}
 	var under *ledgerInst
 	if ins.Kind == orm.KindOption {
 		if under, err = l.optionTerms(ins, &spec); err != nil {
@@ -706,7 +730,7 @@ func (l *AccountLedger) QtyFromCost(li *ledgerInst, buy bool, costBase, price, l
 	if !ok {
 		return 0, &execution.OrderRejection{Instrument: li.id, Code: RejectFXUnavailable}
 	}
-	qty, why := sizeFromCost(li.rules, ruleSide(buy), costBase, rate, price, leverage)
+	qty, why := sizeFromCost(l.rulesAt(li, l.clockMS), ruleSide(buy), costBase, rate, price, leverage)
 	if why != rule.OK {
 		return 0, reject(li, why)
 	}
@@ -730,8 +754,9 @@ func sizeFromCost(rules *rule.RuleSet, side rule.Side, costBase, rate, price, le
 // fully paid instrument or the initial margin, plus the fee when it is charged in that currency.
 func (l *AccountLedger) entryNeed(li *ledgerInst, buy bool, qty, price, leverage float64, maker bool) float64 {
 	side := ruleSide(buy)
-	need := li.rules.InitMargin(side, price, qty, leverage)
-	if fee := li.rules.Fee(rule.Fill{Side: side, Price: price, Qty: qty, Maker: maker}, nil); fee.Currency == li.settle || fee.Currency == "" {
+	rs := l.rulesAt(li, l.clockMS)
+	need := rs.InitMargin(side, price, qty, leverage)
+	if fee := rs.Fee(rule.Fill{Side: side, Price: price, Qty: qty, Maker: maker}, nil); fee.Currency == li.settle || fee.Currency == "" {
 		need += math.Max(fee.Total, 0)
 	}
 	return need
@@ -754,7 +779,7 @@ type EntryCheck struct {
 // When the funds cover more than minRate of the order the quantity is reduced to what they cover; otherwise
 // the order is rejected with insufficient_funds. Every refusal is an *execution.OrderRejection.
 func (l *AccountLedger) CheckEntry(li *ledgerInst, buy bool, qty, price, leverage, minRate float64, maker bool, status string) (EntryCheck, error) {
-	req := execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Qty: qty, RefPrice: price, Status: status, Leverage: leverage}
+	req := execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Qty: qty, RefPrice: price, Status: status, Leverage: leverage, AtMS: l.clockMS}
 	if li.bond != nil {
 		_, req.AccruedPerUnit = l.accruedOf(li, 1, l.clockMS)
 	}
@@ -877,7 +902,7 @@ func (l *AccountLedger) CheckExit(li *ledgerInst, buy bool, qty float64, status 
 		}
 		return nil
 	}
-	_, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status})
+	_, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status, AtMS: l.clockMS})
 	return err
 }
 
@@ -907,7 +932,7 @@ func (l *AccountLedger) FillExit(li *ledgerInst, orderID string, buy bool, qty, 
 		}
 		return out, l.applyTrade(&out, li, orderID, buy, rule.OffsetNone, steps, price, maker, atMS, false)
 	}
-	plan, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status})
+	plan, err := l.book.CheckOrder(execution.OrderRequest{Instrument: li.id, Side: execSide(buy), Reduce: true, Qty: l.closable(li, buy, qty), Status: status, AtMS: l.clockMS})
 	if err != nil {
 		return out, err
 	}

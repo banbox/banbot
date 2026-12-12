@@ -960,7 +960,7 @@ func (b *Book) ruleFee(bi *bookInst, side OrderSide, offset rule.Offset, maker b
 	if side == Sell {
 		rs = rule.Sell
 	}
-	res := bi.Rules.Fee(rule.Fill{Side: rs, Offset: offset, Maker: maker, Price: price, Qty: float64(steps) * bi.stepF, TimeMS: atMS}, state)
+	res := bi.rulesAtTime(atMS).Fee(rule.Fill{Side: rs, Offset: offset, Maker: maker, Price: price, Qty: float64(steps) * bi.stepF, TimeMS: atMS}, state)
 	out.Currency = res.Currency
 	scale := b.scale(res.Currency)
 	for i := 0; i < res.N; i++ {
@@ -979,7 +979,7 @@ func instrumentFee(inst Instrument, side OrderSide, offset rule.Offset, maker bo
 	if side == Sell {
 		rs = rule.Sell
 	}
-	res := inst.Rules.Fee(rule.Fill{Side: rs, Offset: offset, Maker: maker, Price: price, Qty: inst.Quantity(steps), TimeMS: atMS}, state)
+	res := inst.rulesAtTime(atMS).Fee(rule.Fill{Side: rs, Offset: offset, Maker: maker, Price: price, Qty: inst.Quantity(steps), TimeMS: atMS}, state)
 	out.Currency = res.Currency
 	for i := 0; i < res.N; i++ {
 		if res.Items[i].Amount != 0 {

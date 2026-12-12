@@ -3,11 +3,15 @@ package runtime
 import (
 	"context"
 	"slices"
+	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // SyncMarkets is the start-up step every runtime with markets runs once, before pairs are selected and before
@@ -39,6 +43,9 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 	if cfg == nil {
 		return reports, nil
 	}
+	if err := r.loadRuleHistory(ctx, cfg); err != nil {
+		return reports, err
+	}
 	if err := r.Symbols.ResolveConfigSymbols(cfg); err != nil {
 		return reports, err
 	}
@@ -59,6 +66,35 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 		}
 	}
 	return reports, nil
+}
+
+// loadRuleHistory makes the catalog's rule lookup time-aware for a back-test (orm.Catalog.RuleSetAt): the stored
+// versions of every instrument are read once here and the order checks of the run then apply the rules that were in
+// force at each bar's time; bt_rules_before_first says what applies before an instrument's earliest version. Live
+// runs and tools keep the current rules. A venue with a configured market snapshot keeps the snapshot's facts: it
+// is the run's explicit rule table.
+func (r *Runtime) loadRuleHistory(ctx context.Context, cfg *config.Config) *errs.Error {
+	if r.Core == nil || !r.Core.BackTestMode || r.Storage == nil || r.Symbols.Storage() == nil {
+		return nil
+	}
+	for _, market := range r.Markets.List() {
+		for _, venue := range []string{market.DataVenueID(), market.TradeVenueID()} {
+			if venue != "" && orm.HasMarketSnapshot(cfg, venue, r.Core) {
+				return nil
+			}
+		}
+	}
+	policy := orm.RuleHistoryPolicy{BeforeFirst: cfg.RulesBeforeFirst(),
+		FloorNotional: cfg.BTRulesFloorNotional, FloorQty: cfg.BTRulesFloorQty}
+	report, err := r.Symbols.LoadRuleHistory(ctx, policy)
+	if err != nil {
+		return err
+	}
+	log.Info("rule history loaded", zap.Int("instruments", report.Instruments), zap.Int("versions", report.Versions),
+		zap.Int("dated", report.Dated), zap.String("before_first", policy.BeforeFirst),
+		zap.Time("first_version", time.UnixMilli(report.FirstVerMS).UTC()),
+		zap.Time("latest_first_version", time.UnixMilli(report.LatestVerMS).UTC()))
+	return nil
 }
 
 // publishPairs resolves pair names (each in every market of the runtime; `label@symbol` names one market) and

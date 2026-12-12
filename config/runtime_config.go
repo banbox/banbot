@@ -96,6 +96,9 @@ func (c *Config) NormalizeRuntime() *errs.Error {
 	if c.Env == "" {
 		c.Env = core.RunEnvDryRun
 	}
+	if err := c.validateBtRules(); err != nil {
+		return err
+	}
 	if err := c.NormalizeMarkets(); err != nil {
 		return err
 	}

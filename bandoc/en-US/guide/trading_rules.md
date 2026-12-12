@@ -54,7 +54,7 @@ Fees are computed per fill from components, each with its own basis, side, per-o
 
 Example: at the current `cn_stock` rates, buying 100 shares at CNY 1500 (CNY 150000 of value) costs 37.50 commission + 1.50 transfer fee = CNY 39.00; selling at the same price adds 75.00 stamp duty, CNY 114.00 in total.
 
-Per-order minimums and caps are charged once per order: partial fills are charged up to what the whole order owes. Dated rates are picked by fill time, so a backtest that spans a rate change uses different rates before and after. Only fees are dated; lots, tick ladders, T+N and settlement cycles have no history.
+Per-order minimums and caps are charged once per order: partial fills are charged up to what the whole order owes. Dated rates are picked by fill time, so a backtest that spans a rate change uses different rates before and after. Fees are dated; lots, step sizes and minimum quantity/notional follow the stored versions of the instrument (see "Historical rule versions"); tick ladders, T+N and settlement cycles have no history.
 
 ### Settlement and positions
 
@@ -292,9 +292,29 @@ Keys of a rule body:
 | `settlement` | `cash_days`, `cash_reuse`, `daily_mark`, `funding`, `swap`, `dividend`, `accrued`, `delivery` (`cash`/`physical`), `exercise_policy` (`auto_close`/`exercise`), `coupon_record_days` |
 | `position` | `mode` (`net`/`hedge`), `cover` (`none`/`close_today`/`yesterday_first`/`today_first`/`close`) |
 
+## Historical rule versions
+
+The instrument master keeps dated versions of each instrument. Once loaded, a backtest checks, sizes and charges every order with the version in force at the bar's time (minimum quantity, minimum notional, quantity step, price rounding, fees), and `s.Rules()` returns the rules of the current bar. Live trading uses the current rules. Versions are not used when `venues.<v>.market_snapshot` (a static historical market table) is configured.
+
+Sources of versions:
+
+- Live and crawler syncs write a new dated version whenever a venue fact changes (minimum notional, quantity step, leverage, fee rates, ...).
+- Import: banexg and the exchange APIs only expose the current market table and no rule history, so earlier versions must be supplied. `banbot instrument import-rules --in rules.yml` imports a file (`--dry-run` only checks it). A version must be dated before the instrument's current stored version; facts left out inherit from the previous version.
+
+```yaml
+venue: binance
+rules:
+  - {symbol: "BTC/USDT:USDT", from: 2022-01-01, min_notional: 5, min_qty: 0.001, qty_step: 0.001, tick: 0.1}
+  - {symbol: "BTC/USDT:USDT", from: 2023-06-01, min_notional: 100}
+```
+
+The CSV form has a header with `symbol`, `from` (date, RFC3339 or epoch s/ms), an optional `venue`, and any of `tick`, `lot`, `qty_step`, `min_qty`, `max_qty`, `min_notional`, `min_buy_qty`, `buy_qty_step`, `multiplier`, `margin_rate`, `max_leverage`, `maker`, `taker`.
+
+Times before the earliest version follow `bt_rules_before_first`: `relaxed` (default) keeps step and price rounding but drops the minimum quantity and minimum notional (or lowers them to `bt_rules_floor_qty` / `bt_rules_floor_notional`), so today's stricter minimum order size is not applied to history; `earliest` uses the earliest version, closer to today's real constraints.
+
 ## Limits
 
-- Only fees are dated. For early backtest periods the lot, tick ladder, T+N and settlement cycle are today's values unless a venue fact or a rule patch supplies those of the time.
+- Fees are dated. Lot, step, minimum quantity and minimum notional can have stored historical versions; T+N and settlement cycle have no history. Periods without a stored version follow `bt_rules_before_first` (see "Historical rule versions").
 - The price-limit percentages are informational: the limit prices of a day come from the data, and the rule only says that a locked limit blocks fills. Without limit prices in the data nothing is derived from the percentage.
 - The fallback close mode of China futures is one close flag, so the today/yesterday split and the close-today fee can only be estimated; in live trading the positions and fees reported by the venue are authoritative.
 - Tiered margin uses the single rate of the tier the whole notional falls in; it is not progressive.
