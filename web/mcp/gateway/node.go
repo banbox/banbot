@@ -46,8 +46,8 @@ type grantReads struct {
 }
 
 type snapshot struct {
-	result      nodeResult
-	updatedAt   time.Time
+	result     nodeResult
+	updatedAt  time.Time
 	nextCursor *string
 }
 
@@ -59,13 +59,13 @@ type nodeResult struct {
 }
 
 type response struct {
-	Node        string          `json:"node"`
-	Account     string          `json:"account"`
-	UpdatedAt   time.Time       `json:"updated_at"`
-	DataAt      *time.Time      `json:"data_at"`
-	Cached      bool            `json:"cached"`
-	Source      json.RawMessage `json:"source"`
-	Data        json.RawMessage `json:"data"`
+	Node       string          `json:"node"`
+	Account    string          `json:"account"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	DataAt     *time.Time      `json:"data_at"`
+	Cached     bool            `json:"cached"`
+	Source     json.RawMessage `json:"source"`
+	Data       json.RawMessage `json:"data"`
 	nextCursor *string
 }
 
