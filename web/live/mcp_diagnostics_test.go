@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -98,11 +99,11 @@ func TestLiveMCPDiagnostics(t *testing.T) {
 		t.Fatalf("missing history diagnostics: %s", raw)
 	}
 	first, failed, raw := callLiveMCP(t, ctx, session, "query_audit", map[string]any{"limit": 1})
-	if failed || first.Source.NextCursor != float64(1) || !strings.Contains(raw, "second-audit") ||
+	if failed || first.Source.NextCursor != "MQ" || !strings.Contains(raw, "second-audit") ||
 		strings.Contains(raw, "first-audit") || strings.Contains(raw, `"actor"`) || strings.Contains(raw, "sensitive-actor") {
 		t.Fatalf("audit first page: %s", raw)
 	}
-	second, failed, raw := callLiveMCP(t, ctx, session, "query_audit", map[string]any{"limit": 1, "offset": first.Source.NextCursor})
+	second, failed, raw := callLiveMCP(t, ctx, session, "query_audit", map[string]any{"limit": 1, "cursor": first.Source.NextCursor})
 	if failed || second.Source.NextCursor != nil || !strings.Contains(raw, "first-audit") || strings.Contains(raw, "foreign-audit") {
 		t.Fatalf("audit last page: %s", raw)
 	}
@@ -123,10 +124,10 @@ func TestLiveMCPFactorPairPages(t *testing.T) {
 	h.deps.Callbacks = &dashboardPairSource{}
 	session, ctx := liveMCPSession(t, app, "reader", "acc")
 	for offset, expected := range []string{`"symbols":["A","B"]`, `"strategy":"busy"`} {
-		result, failed, raw := callLiveMCP(t, ctx, session, "get_factor_state", map[string]any{"limit": 1, "offset": offset})
+		result, failed, raw := callLiveMCP(t, ctx, session, "get_factor_state", map[string]any{"limit": 1, "cursor": op.IntCursor(int64(offset))})
 		var next any
 		if offset == 0 {
-			next = float64(offset + 1)
+			next = op.IntCursor(int64(offset + 1))
 		}
 		if failed || !strings.Contains(raw, expected) || result.Source.NextCursor != next {
 			t.Fatalf("factor page %d: %s", offset, raw)

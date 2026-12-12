@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
@@ -37,23 +38,21 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 		}
 	}
 
-	var list struct {
-		Data struct{ Tasks []taskCenterRow }
-	}
+	var list op.Page[taskCenterRow]
 	btExtRequest(t, restarted, "GET", "tasks?status=6", nil, 200, &list)
-	if len(list.Data.Tasks) != 4 {
-		t.Fatalf("interrupted tasks: %+v", list.Data.Tasks)
+	if len(list.Items) != 4 {
+		t.Fatalf("interrupted tasks: %+v", list.Items)
 	}
 	registry := restarted.MCPRegistry()
 	for _, original := range []*ormu.Task{download, imported, backtest, optimize} {
-		var body struct{ Data taskCenterDetail }
+		var body taskCenterDetail
 		btExtRequest(t, restarted, "GET", fmt.Sprintf("task?id=%d", original.ID), nil, 200, &body)
-		if body.Data.Status != btStatusInterrupted || body.Data.Progress != original.Progress || body.Data.CanCancel {
-			t.Fatalf("HTTP task = %+v", body.Data)
+		if body.Status != btStatusInterrupted || body.Progress != original.Progress || body.CanCancel {
+			t.Fatalf("HTTP task = %+v", body)
 		}
 		result := callMCP(t, registry, mcp.Read, "get_task_center_status", mcpTaskArgs{TaskID: original.ID})
-		center, ok := result.Data.(mcpCenterTask)
-		if result.Error != nil || !ok || center.Stage != "interrupted" || center.Status != body.Data.Status || center.Progress != original.Progress {
+		center, ok := resultData[taskStatusOut](t, result)
+		if result.Error != nil || !ok || center.Stage != "interrupted" || center.Status != body.Status || center.Progress != original.Progress {
 			t.Fatalf("MCP task center result = %+v", result)
 		}
 		if original.Mode == dataImportMode {
@@ -66,9 +65,9 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 			t.Fatalf("MCP task status result = %+v", result)
 		}
 	}
-	var downloadView struct{ Data taskCenterDetail }
+	var downloadView downloadTaskOut
 	btExtRequest(t, restarted, "GET", fmt.Sprintf("download_task?id=%d", download.ID), nil, 200, &downloadView)
-	if downloadView.Data.Status != btStatusInterrupted {
+	if downloadView.Status != btStatusInterrupted {
 		t.Fatalf("download detail = %+v", downloadView)
 	}
 	for _, want := range []*ormu.Task{build, queued, finished} {
@@ -77,9 +76,9 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 			t.Fatalf("task %d = %+v, %v", want.ID, got, err)
 		}
 	}
-	var rerun struct{ Data struct{ ID int64 } }
+	var rerun runBtOut
 	btExtRequest(t, restarted, "POST", "rerun_backtest", btTaskID{TaskID: backtest.ID}, 200, &rerun)
-	replacement, err := restarted.lookupCenterTask(t.Context(), rerun.Data.ID)
+	replacement, err := restarted.lookupCenterTask(t.Context(), rerun.ID)
 	if err != nil || replacement.ID == backtest.ID || replacement.Status != ormu.BtStatusInit {
 		t.Fatalf("replacement = %+v, %v", replacement, err)
 	}
@@ -92,7 +91,7 @@ func TestTaskRecoveryRerunRejectsCrossOrigin(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	app := newWebApp()
-	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/rerun_backtest", strings.NewReader(`{"task_id":1}`))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")

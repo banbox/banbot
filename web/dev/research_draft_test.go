@@ -46,15 +46,10 @@ llm_models:
 	if addErr != nil {
 		t.Fatal(addErr)
 	}
-	var response struct {
-		Data struct {
-			Config string
-			Source researchDraftSource
-		}
-	}
+	var response draftOut
 	endpoint := fmt.Sprintf("bt_optimize_draft?task_id=%d", task.ID)
 	optimizeTestRequest(t, app, http.MethodGet, endpoint, nil, 200, &response)
-	source := response.Data.Source
+	source := response.Source
 	if source.TaskID != task.ID || source.StartMS != start || source.EndMS != end ||
 		source.ConfigFingerprint == nil || source.InputFingerprint == nil || source.StrategyVersion == nil ||
 		source.DataSource.(map[string]any)["venues"] != "binance" || source.DataSource.(map[string]any)["markets"] != "crypto" {
@@ -62,13 +57,13 @@ llm_models:
 	}
 	for _, value := range []string{"2024-01-01T00:00:00.123Z", "2024-01-02T00:00:00.456Z",
 		"wp2_test_strategy", "BTC/USDT:USDT", optimizeDraftRedaction} {
-		if !strings.Contains(response.Data.Config, value) {
+		if !strings.Contains(response.Config, value) {
 			t.Errorf("draft omitted %q", value)
 		}
 	}
 	secrets := []string{dbURL, "database-pass", "exchange-key", "exchange-secret", "proxy-pass", "signature-value", "nested-key"}
 	for _, secret := range secrets {
-		if strings.Contains(response.Data.Config, secret) || strings.Contains(fmt.Sprint(source), secret) {
+		if strings.Contains(response.Config, secret) || strings.Contains(fmt.Sprint(source), secret) {
 			t.Fatal("draft disclosed a fixture credential")
 		}
 	}
@@ -83,24 +78,20 @@ llm_models:
 	if queryErr != nil || len(tasks) != 0 {
 		t.Fatalf("reading a draft queued optimization: %v, %v", tasks, queryErr)
 	}
-	var submitted struct {
-		Data struct {
-			TaskID int64 `json:"task_id"`
-		}
-	}
+	var submitted optRunOut
 	const configPath = "@config.yml"
 	input := map[string]any{"source_task_id": task.ID, "paths": []string{configPath}}
-	markerStart := strings.Index(response.Data.Config, optimizeDraftRedaction)
+	markerStart := strings.Index(response.Config, optimizeDraftRedaction)
 	if markerStart < 0 {
 		t.Fatal("draft has no credential marker")
 	}
-	markerEnd := markerStart + strings.Index(response.Data.Config[markerStart:], ">") + 1
-	marker := response.Data.Config[markerStart:markerEnd]
-	input["configs"] = map[string]string{configPath: strings.Replace(response.Data.Config, "stake_amount: 10", "stake_amount: '"+marker+"'", 1)}
+	markerEnd := markerStart + strings.Index(response.Config[markerStart:], ">") + 1
+	marker := response.Config[markerStart:markerEnd]
+	input["configs"] = map[string]string{configPath: strings.Replace(response.Config, "stake_amount: 10", "stake_amount: '"+marker+"'", 1)}
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 400, nil)
-	input["configs"] = map[string]string{configPath: strings.Replace(response.Data.Config, "stake_amount: 10", "stake_amount: 25", 1)}
+	input["configs"] = map[string]string{configPath: strings.Replace(response.Config, "stake_amount: 10", "stake_amount: 25", 1)}
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submitted)
-	run, runErr := s.getOptimizeTask(ctx, submitted.Data.TaskID)
+	run, runErr := s.getOptimizeTask(ctx, submitted.TaskID)
 	if runErr != nil || run.StartAt != start || run.StopAt != end {
 		t.Fatalf("submitted draft did not retain the time window: %+v, %v", run, runErr)
 	}
@@ -133,7 +124,7 @@ func TestBacktestOptimizeDraftImportedWindow(t *testing.T) {
 
 func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
-	app.Post("/api/dev/run_backtest", s.handleRunBacktest)
+	s.regBtOps(app.Group("/api/dev"))
 	const secret = "trial-fixture-credential"
 	id, err := s.SubmitOptimize(t.Context(), OptimizeRequest{
 		Configs: map[string]string{"@config.yml": strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)},
@@ -153,29 +144,23 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, optimizeResultsDir, "opt_2024.log.trials.jsonl"), []byte(trial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var response struct {
-		Data struct {
-			Config string
-			Source researchDraftSource
-			Legacy bool
-		}
-	}
+	var response trialDraftOut
 	optimizeTestRequest(t, app, http.MethodGet, fmt.Sprintf("opt_trial_draft?id=%d&trial=abcdefghijkl", id), nil, 200, &response)
-	source := response.Data.Source
+	source := response.Source
 	if source.TaskID != id || source.TrialID != "abcdefghijkl" || source.StartMS != 1704067200123 ||
-		source.EndMS != 1704153600456 || source.ConfigFingerprint == nil || !response.Data.Legacy ||
-		!strings.Contains(response.Data.Config, "lookback: 4") {
-		t.Fatalf("unexpected trial draft: %+v", response.Data)
+		source.EndMS != 1704153600456 || source.ConfigFingerprint == nil || !response.Legacy ||
+		!strings.Contains(response.Config, "lookback: 4") {
+		t.Fatalf("unexpected trial draft: %+v", response)
 	}
-	if strings.Contains(response.Data.Config, secret) || !strings.Contains(response.Data.Config, backtestDraftMarker) {
+	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, backtestDraftMarker) {
 		t.Fatal("trial response did not replace the saved credential with a reference")
 	}
-	var submission struct{ Data string }
+	var submission runBtOut
 	optimizeTestRequest(t, app, http.MethodPost, "run_backtest", runBacktestArgs{
-		Configs: map[string]string{"@config.yml": strings.Replace(response.Data.Config, "lookback: 4", "lookback: 5", 1)},
+		Configs: map[string]string{"@config.yml": strings.Replace(response.Config, "lookback: 4", "lookback: 5", 1)},
 		Paths:   []string{"@config.yml"},
 	}, 200, &submission)
-	raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), strings.TrimPrefix(submission.Data, "$backtest/"), "config.yml"))
+	raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), submission.Path, "config.yml"))
 	if err != nil || !strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "lookback: 5") {
 		t.Fatalf("private submission did not preserve the credential and edit, read error: %v", err)
 	}
@@ -189,7 +174,7 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketLinear))
-	s.regBtExtAPI(app.Group("/api/dev"))
+	s.regBtOps(app.Group("/api/dev"))
 	const secret = "data-fixture-credential"
 	config := strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)
 	if err := os.WriteFile(filepath.Join(s.DataDir(), "config.yml"), []byte(config), 0600); err != nil {
@@ -197,26 +182,19 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 	}
 	args := dataDraftArgs{Paths: []string{"@config.yml"},
 		SID: 7, Timeframe: "1m", StartMS: 1704067200123, EndMS: 1704153600456}
-	var response struct {
-		Data struct {
-			Config string
-			Source researchDraftSource
-		}
-	}
+	var response draftOut
 	optimizeTestRequest(t, app, http.MethodPost, "bt_data_draft", args, 200, &response)
-	source := response.Data.Source
+	source := response.Source
 	if source.SID != args.SID || source.Pair != pair || source.Timeframe != args.Timeframe ||
-		source.StartMS != args.StartMS || source.EndMS != args.EndMS || !strings.Contains(response.Data.Config, pair) {
-		t.Fatalf("unexpected data range draft: %+v", response.Data)
+		source.StartMS != args.StartMS || source.EndMS != args.EndMS || !strings.Contains(response.Config, pair) {
+		t.Fatalf("unexpected data range draft: %+v", response)
 	}
-	if strings.Contains(response.Data.Config, secret) || !strings.Contains(response.Data.Config, backtestDraftMarker) {
+	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, backtestDraftMarker) {
 		t.Fatal("data response did not replace the workspace credential with a reference")
 	}
-	var submission struct {
-		Data struct{ IDs []int64 }
-	}
+	var submission btGridOut
 	optimizeTestRequest(t, app, http.MethodPost, "run_backtest_grid", map[string]any{
-		"configs": map[string]string{"@config.yml": response.Data.Config}, "paths": []string{"@config.yml"},
+		"configs": map[string]string{"@config.yml": response.Config}, "paths": []string{"@config.yml"},
 		"grid": map[string][]float64{"lookback": {3}},
 	}, 200, &submission)
 	qu, conn, err := s.Conn()
@@ -224,10 +202,10 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if len(submission.Data.IDs) != 1 {
-		t.Fatalf("expected one grid task, got %+v", submission.Data)
+	if len(submission.IDs) != 1 {
+		t.Fatalf("expected one grid task, got %+v", submission)
 	}
-	task, taskErr := qu.GetTask(t.Context(), submission.Data.IDs[0])
+	task, taskErr := qu.GetTask(t.Context(), submission.IDs[0])
 	if taskErr != nil || !strings.Contains(task.Config, secret) || !strings.Contains(task.Config, pair) {
 		t.Fatalf("grid task did not preserve the credential and data selection, lookup error: %v", taskErr)
 	}

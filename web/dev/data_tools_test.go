@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -22,7 +23,7 @@ import (
 func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
 	app := fiber.New()
 	server := newDevServer(DevDeps{})
-	app.Post("/data_tools", server.handleDataTools)
+	op.Fiber(app, op.FiberOptions{}, server.editorOps()...)
 	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	if _, err := app.Test(req); err != nil {
@@ -166,7 +167,7 @@ type maintenanceHTTPResult struct {
 func submitMaintenanceHTTP(t *testing.T, s *DevServer, args map[string]any) maintenanceHTTPResult {
 	t.Helper()
 	app := fiber.New()
-	app.Post("/data_tools", s.handleDataTools)
+	op.Fiber(app, op.FiberOptions{}, s.editorOps()...)
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -180,10 +181,14 @@ func submitMaintenanceHTTP(t *testing.T, s *DevServer, args map[string]any) main
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		// the plan awaits confirmation (repeat with force)
+		return maintenanceHTTPResult{Code: 401}
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("submit HTTP status: %d", resp.StatusCode)
 	}
-	var result maintenanceHTTPResult
+	result := maintenanceHTTPResult{Code: 200}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}

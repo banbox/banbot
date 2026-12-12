@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,7 +70,7 @@ type DevServer struct {
 	wsMu     sync.RWMutex
 	stopped  atomic.Bool
 	status   ServerStatus
-	clients  map[*WsClient]struct{}
+	wsHub    *wshub.Hub[string]
 	buildMu  sync.Mutex
 	fileOpMu sync.Mutex
 }
@@ -124,7 +125,7 @@ func newDevServer(deps DevDeps) *DevServer {
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
 		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
-		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), clients: make(map[*WsClient]struct{})}
+		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
 }
 
 func (s *DevServer) PubDBPath() string {
@@ -313,16 +314,8 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.deployment.runs.close()
-	s.wsMu.RLock()
-	clients := make([]*WsClient, 0, len(s.clients))
-	for client := range s.clients {
-		clients = append(clients, client)
-	}
-	s.wsMu.RUnlock()
-	for _, client := range clients {
-		client.interrupt()
-	}
+	s.deployment.runs.Close()
+	s.wsHub.Close()
 }
 func (s *DevServer) Join() {
 	if s != nil {

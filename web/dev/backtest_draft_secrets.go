@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/setup"
+
 	"github.com/gofiber/fiber/v2"
 	"gopkg.in/yaml.v3"
 )
@@ -32,7 +34,7 @@ type backtestDraftSecrets struct {
 func (cache *backtestDraftSecrets) redact(raw []byte) ([]byte, any, error) {
 	prefix := backtestDraftMarker + rand.Text() + ":"
 	draft, secrets, err := redactResearchDraft(raw, prefix, func(node *yaml.Node, path, key string) bool {
-		return sensitiveOptimizeField(node, path, key) || (node.Tag != "!!null" && setupSensitiveKey(key))
+		return sensitiveOptimizeField(node, path, key) || (node.Tag != "!!null" && setup.SensitiveKey(key))
 	})
 	if err != nil {
 		return nil, nil, fiber.NewError(fiber.StatusUnprocessableEntity, "invalid backtest draft configuration")
@@ -68,7 +70,7 @@ func (cache *backtestDraftSecrets) remember(prefix string, secrets map[string]op
 	cache.entries[prefix] = backtestDraftEntry{expires: now.Add(backtestDraftTTL), secrets: secrets}
 }
 
-func (cache *backtestDraftSecrets) resolve(c *fiber.Ctx, configs map[string]string, paths []string) (bool, error) {
+func (cache *backtestDraftSecrets) resolve(sameOrigin bool, configs map[string]string, paths []string) (bool, error) {
 	hasReference := false
 	for _, raw := range configs {
 		hasReference = hasReference || strings.Contains(raw, backtestDraftMarker)
@@ -76,7 +78,7 @@ func (cache *backtestDraftSecrets) resolve(c *fiber.Ctx, configs map[string]stri
 	if !hasReference {
 		return false, nil
 	}
-	if !sameOriginDevRequest(c) {
+	if !sameOrigin {
 		return false, fiber.ErrForbidden
 	}
 	const path = "@config.yml"

@@ -34,16 +34,16 @@ func TestBacktestDeterminismHTTPAndMCP(t *testing.T) {
 	path := func(a, b int64) string {
 		return fmt.Sprintf("compare_backtest_results?left_task_id=%d&right_task_id=%d", a, b)
 	}
-	var result struct{ Data repro.Comparison }
+	var result repro.Comparison
 	btExtRequest(t, s, http.MethodGet, path(left, right), nil, http.StatusOK, &result)
 	const first = "/reports/main/detail/plots/real/0"
-	if result.Data.Equal || result.Data.Difference == nil || result.Data.Difference.Path != first {
-		t.Fatalf("HTTP result = %+v", result.Data)
+	if result.Equal || result.Difference == nil || result.Difference.Path != first {
+		t.Fatalf("HTTP result = %+v", result)
 	}
 	registry := s.MCPRegistry()
 	args := btDeterminismArgs{LeftTaskID: left, RightTaskID: right}
 	response := callMCP(t, registry, mcp.Read, "compare_backtest_results", args)
-	comparison, ok := response.Data.(repro.Comparison)
+	comparison, ok := resultData[repro.Comparison](t, response)
 	if response.Error != nil || !ok || comparison.Equal || comparison.Difference == nil || comparison.Difference.Path != first {
 		t.Fatalf("MCP result = %+v", response)
 	}

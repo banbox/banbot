@@ -124,7 +124,7 @@ export async function getPreAuth(): Promise<{ code: number; data?: PreAuthList }
 
 export const createPreAuth = (body: Record<string, unknown>) => postAccApi('/script_preauth', body);
 export const revokePreAuth = (id: string) =>
-	postAccApi(`/script_preauth/${encodeURIComponent(id)}/revoke`, {});
+	postAccApi('/script_preauth/revoke', { id });
 export const resumeScriptTrading = (password: string) =>
 	postAccApi('/script_preauth/resume', { password });
 
@@ -166,9 +166,9 @@ export async function getScriptProposals(): Promise<{ code: number; data?: Scrip
 }
 
 export const approveScriptProposal = (id: string, password: string) =>
-	postAccApi(`/script_approvals/${encodeURIComponent(id)}/approve`, { password });
+	postAccApi('/script_approvals/approve', { id, password });
 export const rejectScriptProposal = (id: string) =>
-	postAccApi(`/script_approvals/${encodeURIComponent(id)}/reject`, {});
+	postAccApi('/script_approvals/reject', { id });
 
 export type ScriptChoice = { name: string; version: number; hash: string; active: boolean };
 

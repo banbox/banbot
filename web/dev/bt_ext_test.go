@@ -151,10 +151,10 @@ func TestWPCancelRunningBacktest(t *testing.T) {
 			if err := s.collectBtResults(); err != nil {
 				t.Fatal(err)
 			}
-			var result struct{ Data struct{ Status int } }
+			var result struct{ Status int }
 			btExtRequest(t, s, http.MethodGet, fmt.Sprintf("backtest_snapshot?task_id=%d", task.ID), nil, http.StatusOK, &result)
-			if result.Data.Status != btStatusCancelled {
-				t.Fatalf("finalization replaced cancelled state: %d", result.Data.Status)
+			if result.Status != btStatusCancelled {
+				t.Fatalf("finalization replaced cancelled state: %d", result.Status)
 			}
 			btExtRequest(t, s, http.MethodGet, fmt.Sprintf("bt_detail?task_id=%d", task.ID), nil, http.StatusConflict, nil)
 		})
@@ -217,21 +217,16 @@ func TestWPBacktestGridBatch(t *testing.T) {
 		t.Fatal("oversized grid queued tasks")
 	}
 	body["grid"] = map[string][]float64{"lookback": {5, 10}, "risk": {0.2, 0.4, 0.6}}
-	var result struct {
-		Data struct {
-			BatchID string  `json:"batchId"`
-			IDs     []int64 `json:"ids"`
-		}
-	}
+	var result btGridOut
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusOK, &result)
-	if len(result.Data.IDs) != 6 || len(s.notify) != 6 || result.Data.BatchID == "" {
-		t.Fatalf("unexpected batch: %+v", result.Data)
+	if len(result.IDs) != 6 || len(s.notify) != 6 || result.BatchID == "" {
+		t.Fatalf("unexpected batch: %+v", result)
 	}
 	seen := make(map[[2]float64]bool)
-	for _, id := range result.Data.IDs {
+	for _, id := range result.IDs {
 		task := <-s.notify
 		var batch btBatchInfo
-		if err := json.Unmarshal([]byte(task.Info), &batch); err != nil || batch.BatchID != result.Data.BatchID || batch.BatchSize != 6 || task.ID != id {
+		if err := json.Unmarshal([]byte(task.Info), &batch); err != nil || batch.BatchID != result.BatchID || batch.BatchSize != 6 || task.ID != id {
 			t.Fatalf("invalid batch metadata: %+v, %v", task, err)
 		}
 		if strings.Contains(task.Args, "lookback") || strings.Contains(task.Args, "risk") {
@@ -246,10 +241,10 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	if len(seen) != 6 {
 		t.Fatalf("grid did not produce distinct combinations: %v", seen)
 	}
-	var batch struct{ Data []int64 }
-	btExtRequest(t, s, http.MethodGet, "backtest_batch?batch_id="+result.Data.BatchID, nil, http.StatusOK, &batch)
-	if !reflect.DeepEqual(batch.Data, result.Data.IDs) {
-		t.Fatalf("batch IDs = %v, want %v", batch.Data, result.Data.IDs)
+	var batch btBatchOut
+	btExtRequest(t, s, http.MethodGet, "backtest_batch?batch_id="+result.BatchID, nil, http.StatusOK, &batch)
+	if !reflect.DeepEqual(batch.IDs, result.IDs) {
+		t.Fatalf("batch IDs = %v, want %v", batch.IDs, result.IDs)
 	}
 }
 
@@ -260,19 +255,14 @@ func TestWPCompareMissingBacktestMetrics(t *testing.T) {
 	complete := btExtAddTask(t, s, ormu.AddTaskParams{Path: "complete", Status: ormu.BtStatusDone, Config: btExtTestConfig})
 	writeSeparateReport(t, filepath.Join(s.BacktestDir(), "cancelled"), 99)
 	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: btStatusCancelled, Config: strings.Replace(btExtTestConfig, "lookback: 5", "lookback: 10", 1)})
-	var result struct {
-		Data struct {
-			Tasks       []btCompareRow
-			Differences []string
-		}
-	}
+	var result btComparison
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("compare_metrics?ids=%d,%d", complete.ID, cancelled.ID), nil, http.StatusOK, &result)
-	rows := result.Data.Tasks
+	rows := result.Tasks
 	if len(rows) != 2 || rows[0].Metrics["orderNum"] == nil || *rows[0].Metrics["orderNum"] != 0 || rows[0].Metrics["sharpe"] != nil || !rows[0].HasAssets {
 		t.Fatalf("zero and missing metrics not distinguished: %+v", rows)
 	}
-	if rows[1].Metrics["orderNum"] != nil || rows[1].HasAssets || !reflect.DeepEqual(result.Data.Differences, []string{"parameters"}) {
-		t.Fatalf("partial metrics leaked or input diff missing: %+v", result.Data)
+	if rows[1].Metrics["orderNum"] != nil || rows[1].HasAssets || !reflect.DeepEqual(result.Differences, []string{"parameters"}) {
+		t.Fatalf("partial metrics leaked or input diff missing: %+v", result)
 	}
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("compare_metrics?ids=%d,%d", complete.ID, complete.ID), nil, http.StatusBadRequest, nil)
 }

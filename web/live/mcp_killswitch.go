@@ -5,9 +5,11 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
-type liveMCPKillState struct {
+// killStateOut is the kill switch as an Agent sees it.
+type killStateOut struct {
 	On     bool   `json:"on"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
@@ -16,34 +18,35 @@ type liveMCPKillState struct {
 	ResetBy string `json:"reset_by"`
 }
 
-func killStateView() liveMCPKillState {
+func killStateView() killStateOut {
 	st := core.KillSwitch()
-	return liveMCPKillState{On: st.On, Reason: st.Reason, By: st.By, AtMS: st.AtMS, ResetBy: "human admin with password (dashboard)"}
+	return killStateOut{On: st.On, Reason: st.Reason, By: st.By, AtMS: st.AtMS, ResetBy: "human admin with password (dashboard)"}
 }
 
 // registerKillSwitchTools adds the Agent side of the kill switch: it may read it and trip it to protect itself,
-// but there is deliberately no tool to reset it.
+// but there is deliberately no tool to reset it. trip_kill_switch is forwarded by the fleet gateway.
 func (h *apiHandlers) registerKillSwitchTools(r *mcp.Registry) {
-	mcp.Register(r, "get_kill_switch", "Read the kill switch. While on, every Agent write is refused; only a human admin can reset it", mcp.Read,
-		func(ctx context.Context, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-			if _, err := mcpIdentity(ctx); err != nil {
-				return nil, err
-			}
-			return killStateView(), nil
-		})
-	mcp.Register(r, "trip_kill_switch", "Stop all Agent writes immediately for self protection (for example after unexpected results). It cannot be undone by an Agent", mcp.Operate,
-		func(ctx context.Context, args struct {
-			Reason string `json:"reason" jsonschema:"Short reason shown to the human operator"`
-		}, _ *mcp.Source) (any, error) {
-			identity, err := mcpIdentity(ctx)
-			if err != nil {
-				return nil, err
-			}
-			reason := cleanKillReason(args.Reason)
-			if reason == "" {
-				return nil, liveToolError("validation", "reason", "provide a short reason")
-			}
-			h.tripKillSwitch(reason, identity.Actor, identity.Account)
-			return killStateView(), nil
-		})
+	op.MCP(r, []op.Op{
+		accountOp(h, op.Meta{Name: "get_kill_switch", Level: op.Read, Idempotent: true,
+			Summary: "Read the kill switch. While on, every Agent write is refused; only a human admin can reset it"},
+			func(context.Context, string, struct{}) (killStateOut, error) { return killStateView(), nil }),
+		accountOp(h, op.Meta{Name: "trip_kill_switch", Level: op.Operate, Exposure: op.ExposeLocal | op.ExposeRemote | op.ExposeGatewayWrite,
+			Summary: "Stop all Agent writes immediately for self protection (for example after unexpected results). It cannot be undone by an Agent"},
+			func(ctx context.Context, account string, in tripKillIn) (killStateOut, error) {
+				p, err := mcpIdentity(ctx)
+				if err != nil {
+					return killStateOut{}, err
+				}
+				reason := cleanKillReason(in.Reason)
+				if reason == "" {
+					return killStateOut{}, op.Invalid("reason", "provide a short reason")
+				}
+				h.tripKillSwitch(reason, p.Actor, account)
+				return killStateView(), nil
+			}),
+	}...)
+}
+
+type tripKillIn struct {
+	Reason string `json:"reason" validate:"required" jsonschema:"Short reason shown to the human operator"`
 }

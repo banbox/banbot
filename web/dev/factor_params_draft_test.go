@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"reflect"
 	"strings"
@@ -21,7 +22,10 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 	for _, want := range catalog {
 		for _, args := range []mcpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
 			got := callMCP(t, registry, mcp.Read, "get_strategy_params", args)
-			if got.Error != nil || !reflect.DeepEqual(got.Data, want) {
+			wantJSON, _ := json.Marshal(want)
+			var wantAny any
+			_ = json.Unmarshal(wantJSON, &wantAny)
+			if got.Error != nil || !reflect.DeepEqual(got.Data, wantAny) {
 				t.Fatalf("get_strategy_params(%+v) = %+v, want %+v", args, got, want)
 			}
 		}
@@ -114,7 +118,7 @@ func TestFactorDraftClearsOptionalDecisionFields(t *testing.T) {
 
 func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 	app := fiber.New()
-	app.Post("/factor-edit", handleFactorParamsDraft)
+	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorParamsOp())
 	body := map[string]any{
 		"configs": map[string]string{
 			"@config.yml":       "run_policy: [{engine: factor, name: momentum-vol}]",
@@ -123,11 +127,11 @@ func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 		"definition": "momentum-vol",
 		"paths":      []string{"@config.yml", "@config.local.yml"},
 	}
-	status, result, err := editorRequest(app, http.MethodPost, "/factor-edit", body)
+	status, result, err := editorRequest(app, http.MethodPost, "/factor_params_draft", body)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v err=%v", status, result, err)
 	}
-	data := result["data"].(map[string]any)
+	data := result
 	if data["path"] != "@config.local.yml" || len(data["policies"].([]any)) != 1 {
 		t.Fatalf("wrong configuration layer: %v", data)
 	}

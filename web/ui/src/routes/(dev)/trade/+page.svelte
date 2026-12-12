@@ -95,7 +95,7 @@
 	let account = $state('');
 	let port = $state<number | undefined>(18081);
 	let backtests = $state<BtTask[]>([]);
-	let backtestCursor = $state<number>();
+	let backtestCursor = $state<string>();
 	let optimizations = $state<Task[]>([]);
 	let trials = $state<Trial[]>([]);
 	let sourceError = $state('');
@@ -263,11 +263,11 @@
 			const result = await getApi('/dev/bt_tasks', {
 				mode: 'backtest',
 				limit: pageSize,
-				maxId: older ? backtestCursor : undefined
+				cursor: older ? backtestCursor : undefined
 			});
-			if (result.code === 200 && Array.isArray(result.data)) {
-				const tasks: BtTask[] = result.data;
-				backtestCursor = tasks.length === pageSize ? tasks.at(-1)?.id : undefined;
+			if (result.code === 200 && Array.isArray(result.items)) {
+				const tasks: BtTask[] = result.items;
+				backtestCursor = result.next_cursor || undefined;
 				backtests = [...backtests, ...tasks.filter((task) => task.status === 3)];
 				loadedBacktests = true;
 			} else sourceError = errorText(result);

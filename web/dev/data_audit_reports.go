@@ -8,14 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -74,99 +71,6 @@ type dataAuditFundingEvidence struct {
 type dataAuditFilter struct {
 	archive    string
 	start, end *int64
-}
-
-func (s *DevServer) getDataAuditReports(c *fiber.Ctx) error {
-	values, err := dataAuditQuery(c, "archive", "start", "end")
-	if err != nil {
-		return err
-	}
-	filter := dataAuditFilter{archive: values.Get("archive")}
-	if values.Has("archive") && !dataAuditArchivePattern.MatchString(filter.archive) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid audit archive name")
-	}
-	filter.start, err = dataAuditQueryTime(values, "start")
-	if err != nil {
-		return err
-	}
-	filter.end, err = dataAuditQueryTime(values, "end")
-	if err != nil {
-		return err
-	}
-	if filter.start != nil && filter.end != nil && *filter.start >= *filter.end {
-		return fiber.NewError(fiber.StatusBadRequest, "audit time range must have start before end")
-	}
-	if !beginDataAuditRead(c) {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "data audit report reader is busy")
-	}
-	defer func() { <-dataAuditReadSlots }()
-	reports, err := listDataAuditReports(s.DataDir(), filter)
-	if err != nil {
-		return dataAuditHTTPError(err)
-	}
-	return c.JSON(fiber.Map{"data": reports})
-}
-
-func (s *DevServer) getDataAuditReport(c *fiber.Ctx) error {
-	values, err := dataAuditQuery(c, "id")
-	if err != nil {
-		return err
-	}
-	id := values.Get("id")
-	if !validDataAuditID(id) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid data audit report ID")
-	}
-	if !beginDataAuditRead(c) {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "data audit report reader is busy")
-	}
-	defer func() { <-dataAuditReadSlots }()
-	root, err := openDataAuditRoot(s.DataDir())
-	if err != nil {
-		return dataAuditHTTPError(err)
-	}
-	defer root.Close()
-	budget := int64(dataAuditMaxFileBytes)
-	report, err := readDataAuditReport(root, id, &budget)
-	if err != nil {
-		return dataAuditHTTPError(err)
-	}
-	return c.JSON(fiber.Map{"data": report})
-}
-
-func dataAuditQuery(c *fiber.Ctx, allowed ...string) (url.Values, error) {
-	values, err := url.ParseQuery(string(c.Context().URI().QueryString()))
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid data audit query")
-	}
-	for name, items := range values {
-		if len(items) != 1 || !slices.Contains(allowed, name) {
-			return nil, fiber.NewError(fiber.StatusBadRequest, "invalid data audit query")
-		}
-	}
-	return values, nil
-}
-
-func dataAuditQueryTime(values url.Values, name string) (*int64, error) {
-	if !values.Has(name) {
-		return nil, nil
-	}
-	value, err := strconv.ParseUint(values.Get(name), 10, 63)
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid audit time filter")
-	}
-	at := int64(value)
-	return &at, nil
-}
-
-func beginDataAuditRead(c *fiber.Ctx) bool {
-	c.Set("Cache-Control", "no-store")
-	c.Set("X-Content-Type-Options", "nosniff")
-	select {
-	case dataAuditReadSlots <- struct{}{}:
-		return true
-	default:
-		return false
-	}
 }
 
 func dataAuditHTTPError(err error) error {

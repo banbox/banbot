@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
-	"github.com/gofiber/fiber/v2"
 )
 
 // Sources of an account snapshot.
@@ -46,16 +45,6 @@ type accountSnapshotPayload struct {
 type markFunc func(id string) (dnum.Dec, bool)
 
 func (f markFunc) Mark(id string) (dnum.Dec, bool) { return f(id) }
-
-func (h *apiHandlers) getAccountSnapshot(c *fiber.Ctx) error {
-	return wrapAccount(c, func(account string) error {
-		payload, err := h.readAccountSnapshot(c.UserContext(), account)
-		if err != nil {
-			return err
-		}
-		return c.JSON(payload)
-	})
-}
 
 // readAccountSnapshot answers from the ledger that owns the account's money, in the order the balance
 // endpoint uses: the gateway's Hub snapshot, the embedded execution account, a Hub account, the simulated

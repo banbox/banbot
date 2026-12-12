@@ -2,13 +2,14 @@ package dev
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/op"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -31,12 +32,12 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 		return &BacktestInspection{Version: 1, Engines: spec.Engines(), ExecutionMode: "events"}, nil
 	}
 	app := fiber.New()
-	app.Post("/preflight", server.handleBacktestPreflight)
-	status, result, err := editorRequest(app, http.MethodPost, "/preflight", map[string]any{"configs": map[string]string{"@config.yml": raw}, "paths": []string{"@config.yml"}})
+	server.regBtOps(app)
+	status, result, err := editorRequest(app, http.MethodPost, "/backtest_preflight", map[string]any{"configs": map[string]string{"@config.yml": raw}, "paths": []string{"@config.yml"}})
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
 	}
-	data := result["data"].(map[string]any)
+	data := result
 	if data["data_checked"] != false || data["execution_mode"] != "events" {
 		t.Fatalf("wrong static contract: %v", data)
 	}
@@ -63,13 +64,13 @@ func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 		return nil, fmt.Errorf("mixed backtest requires execution.mode: events")
 	}
 	app := fiber.New()
-	app.Post("/preflight", server.handleBacktestPreflight)
-	status, result, err := editorRequest(app, http.MethodPost, "/preflight", map[string]any{"configs": map[string]string{"@config.yml": webFactorConfig}})
-	if err != nil || status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(result["errors"]), "mixed backtest") {
+	server.regBtOps(app)
+	status, result, err := editorRequest(app, http.MethodPost, "/backtest_preflight", map[string]any{"configs": map[string]string{"@config.yml": webFactorConfig}})
+	if err != nil || status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(result), "mixed backtest") {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
 	}
 	server.inspectBacktest = nil
-	status, _, err = editorRequest(app, http.MethodPost, "/preflight", map[string]any{"configs": map[string]string{"@config.yml": webFactorConfig}})
+	status, _, err = editorRequest(app, http.MethodPost, "/backtest_preflight", map[string]any{"configs": map[string]string{"@config.yml": webFactorConfig}})
 	if err != nil || status != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable inspector status=%d error=%v", status, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -26,7 +27,7 @@ type mcpOptimizeTrialsArgs struct {
 }
 
 func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
-	mcp.Register(r, "compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", mcp.Read,
+	op.RegisterTool(r, "compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", mcp.Read,
 		func(ctx context.Context, args btDeterminismArgs, _ *mcp.Source) (any, error) {
 			comparison, err := s.compareBacktestResults(ctx, args)
 			if err != nil {
@@ -34,19 +35,7 @@ func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
 			}
 			return comparison, nil
 		})
-	mcp.Register(r, "cancel_task", "Cancel a queued or locally running backtest or optimization", mcp.Run,
-		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
-			if args.TaskID <= 0 {
-				return nil, mcpError("validation", "task_id", "expected a positive task ID")
-			}
-			source.TaskID = &args.TaskID
-			task, err := s.cancelResearchTask(ctx, args.TaskID, "")
-			if err != nil {
-				return nil, mcpResearchTaskError(err, "cancellation", "task_id")
-			}
-			return s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: task.ID}, source)
-		})
-	mcp.Register(r, "compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", mcp.Read,
+	op.RegisterTool(r, "compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", mcp.Read,
 		func(ctx context.Context, args mcpCompareArgs, _ *mcp.Source) (any, error) {
 			comparison, err := s.compareBacktests(ctx, args.TaskIDs)
 			if err != nil {
@@ -69,7 +58,7 @@ func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
 				MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 			}{comparison, deltas}, nil
 		})
-	mcp.Register(r, "submit_optimize", "Queue an optimization from the current configuration or inline YAML", mcp.Run,
+	op.RegisterTool(r, "submit_optimize", "Queue an optimization from the current configuration or inline YAML", mcp.Run,
 		func(ctx context.Context, args OptimizeRequest, source *mcp.Source) (any, error) {
 			if strings.TrimSpace(args.IdempotencyKey) == "" || len(args.IdempotencyKey) > 128 {
 				return nil, mcpError("validation", "idempotency_key", "expected a nonempty key of at most 128 bytes")
@@ -88,7 +77,7 @@ func (s *DevServer) registerMCPResearchTasks(r *mcp.Registry) {
 			}
 			return s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: id}, source)
 		})
-	mcp.Register(r, "get_optimize_trials", "Read optimization progress and a bounded page of trials and rolling windows", mcp.Read, s.mcpGetOptimizeTrials)
+	op.RegisterTool(r, "get_optimize_trials", "Read optimization progress and a bounded page of trials and rolling windows", mcp.Read, s.mcpGetOptimizeTrials)
 }
 
 func (s *DevServer) mcpGetOptimizeTrials(ctx context.Context, args mcpOptimizeTrialsArgs, source *mcp.Source) (any, error) {

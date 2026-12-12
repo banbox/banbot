@@ -7,8 +7,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
-	"github.com/gofiber/fiber/v2"
 )
 
 type StrategyInspection struct {
@@ -41,21 +39,6 @@ type BacktestInspection struct {
 	Warnings        []PreflightIssue              `json:"warnings"`
 	Origins         map[string]config.FieldOrigin `json:"origins"`
 	EffectiveConfig string                        `json:"effective_config"`
-}
-
-func (s *DevServer) handleBacktestPreflight(c *fiber.Ctx) error {
-	args := new(preflightArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	inspection, err := s.backtestPreflightInspection(c.UserContext(), args)
-	if err == errPreflightUnavailable {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"msg": err.Error(), "errors": []PreflightIssue{{"unavailable", err.Error()}}})
-	}
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"msg": err.Error(), "errors": []PreflightIssue{{"invalid_config", err.Error()}}})
-	}
-	return c.JSON(fiber.Map{"data": inspection})
 }
 
 // Projection only: parse task YAML without loading files, defaults or resources.

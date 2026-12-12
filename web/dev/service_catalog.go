@@ -9,9 +9,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -83,31 +85,39 @@ func (s *DevServer) strategyTree() ([]FileNode, error) {
 	return files, nil
 }
 
-type symbolListArgs struct {
+// symbolListIn filters and pages the instruments of the runtime in SID order.
+type symbolListIn struct {
+	op.PageIn
 	// Market is a market label of the runtime; empty = every market.
-	Market  string `query:"market"`
-	Symbol  string `query:"symbol"`
-	Settle  string `query:"settle"`
-	Limit   int    `query:"limit" validate:"gte=0,lte=5000"`
-	AfterID int32  `query:"after_id"`
-	Short   bool   `query:"short"`
+	Market string `json:"market,omitempty" query:"market" jsonschema:"Market label of this runtime; empty lists every market"`
+	Symbol string `json:"symbol,omitempty" query:"symbol" jsonschema:"Case-insensitive substring of the symbol name"`
+	Settle string `json:"settle,omitempty" query:"settle" jsonschema:"Settle currency"`
 }
 
-func (s *DevServer) listSymbols(_ context.Context, args *symbolListArgs) (map[string]any, error) {
-	args.Market = strings.TrimSpace(args.Market)
-	if args.Limit <= 0 && !args.Short {
-		args.Limit = 20
+// symbolListOut is one page of instruments; Total counts every match, not only this page.
+type symbolListOut struct {
+	op.Page[*base.SymbolView]
+	Total   int              `json:"total"`
+	Market  string           `json:"market"`
+	Markets []core.MarketRef `json:"markets"`
+}
+
+func (s *DevServer) listSymbols(_ context.Context, in symbolListIn) (symbolListOut, error) {
+	in.Market = strings.TrimSpace(in.Market)
+	afterID, err := op.ParseIntCursor(in.Cursor)
+	if err != nil {
+		return symbolListOut{}, err
 	}
 	symbols := s.symbols()
 	if symbols == nil {
-		return nil, fmt.Errorf("dev server symbol state is required")
+		return symbolListOut{}, fmt.Errorf("dev server symbol state is required")
 	}
 	// the instruments of the selected market, or of every market of the runtime
 	selected := s.markets().List()
-	if args.Market != "" {
-		market, err := s.market(args.Market, "list symbols")
+	if in.Market != "" {
+		market, err := s.market(in.Market, "list symbols")
 		if err != nil {
-			return nil, err
+			return symbolListOut{}, err
 		}
 		selected = []*exg.MarketCtx{market}
 	}
@@ -119,86 +129,50 @@ func (s *DevServer) listSymbols(_ context.Context, args *symbolListArgs) (map[st
 			}
 		}
 	}
-
-	// 过滤
-	var filtered []*orm.Instrument
-	if args.Symbol != "" || args.Settle != "" {
-		lowSymbol := strings.ToLower(args.Symbol)
-		for _, s := range allSymbols {
-			if lowSymbol != "" && !strings.Contains(strings.ToLower(s.Symbol), lowSymbol) {
-				continue
-			}
-			settle := s.Settle
-			if settle == "" {
-				settle = s.Quote
-			}
-			if args.Settle != "" && settle != args.Settle {
-				continue
-			}
-			filtered = append(filtered, s)
+	lowSymbol := strings.ToLower(in.Symbol)
+	filtered := make([]*orm.Instrument, 0, len(allSymbols))
+	for _, ins := range allSymbols {
+		if lowSymbol != "" && !strings.Contains(strings.ToLower(ins.Symbol), lowSymbol) {
+			continue
 		}
-	} else {
-		filtered = make([]*orm.Instrument, 0, len(allSymbols))
-		for _, exs := range allSymbols {
-			filtered = append(filtered, exs)
+		settle := ins.Settle
+		if settle == "" {
+			settle = ins.Quote
 		}
+		if in.Settle != "" && settle != in.Settle {
+			continue
+		}
+		filtered = append(filtered, ins)
 	}
-
-	// 按ID排序
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].ID < filtered[j].ID
-	})
-
-	// 获取总数
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].ID < filtered[j].ID })
 	total := len(filtered)
-
-	// 根据afterId过滤
-	if args.AfterID > 0 {
-		index := sort.Search(len(filtered), func(i int) bool { return filtered[i].ID > args.AfterID })
+	if afterID > 0 {
+		index := sort.Search(len(filtered), func(i int) bool { return int64(filtered[i].ID) > afterID })
 		filtered = filtered[index:]
 	}
-
-	// 截取limit个
-	if args.Limit > 0 && len(filtered) > args.Limit {
-		filtered = filtered[:args.Limit]
+	// one extra row tells whether another page follows
+	if len(filtered) > in.Limit+1 {
+		filtered = filtered[:in.Limit+1]
 	}
-
-	if args.Short {
-		dataMap := make(map[string]int32)
-		for _, exs := range filtered {
-			dataMap[exs.Symbol] = exs.ID
-		}
-		return map[string]any{
-			"total":   total,
-			"data":    dataMap,
-			"market":  args.Market,
-			"markets": s.marketRefs(),
-		}, nil
-	}
-
 	views := make([]*base.SymbolView, len(filtered))
 	for i, item := range filtered {
 		views[i] = base.NewSymbolView(symbols, item)
 	}
-	return map[string]any{
-		"total":   total,
-		"data":    views,
-		"market":  args.Market,
-		"markets": s.marketRefs(),
-	}, nil
+	page := op.NewPage(views, in.Limit, func(last *base.SymbolView) string { return op.IntCursor(int64(last.SID)) })
+	return symbolListOut{Page: page, Total: total, Market: in.Market, Markets: s.marketRefs()}, nil
 }
 
 type dataCoverageArgs struct {
-	Source    string `query:"source"`
-	Table     string `query:"table"`
-	TimeFrame string `query:"tf"`
-	Sid       int32  `query:"sid"`
-	HasData   string `query:"has_data"`
-	Offset    int    `query:"offset"`
-	Limit     int    `query:"limit"`
+	Source    string
+	Table     string
+	TimeFrame string
+	Sid       int32
+	HasData   string
+	Offset    int
+	Limit     int
 }
 
-func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*seriesRangesOut, error) {
+func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([]*seriesRangeRow, int64, error) {
 	var hasData *bool
 	if args.HasData != "" && args.HasData != "all" {
 		val := args.HasData == "true" || args.HasData == "1"
@@ -206,12 +180,12 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 	}
 	// coverage is read from the shared storage; the runtime catalog names the instruments of every market
 	if s == nil || s.Data == nil {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
+		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
 	deps := s.Data
 	sess, conn, err := dataConnFor(ctx, deps)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer conn.Release()
 	ranges, total, err2 := sess.ListSeriesRangeSummaries(orm.ListSeriesRangeSummariesArgs{
@@ -224,7 +198,7 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 		Limit:     args.Limit,
 	})
 	if err2 != nil {
-		return nil, err2
+		return nil, 0, err2
 	}
 	rows := make([]*seriesRangeRow, len(ranges))
 	for i, item := range ranges {
@@ -232,13 +206,13 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) (*
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
 			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
 	}
-	return &seriesRangesOut{Data: rows, Total: total}, nil
+	return rows, total, nil
 }
 
-// seriesRangesOut is one page of stored series coverage.
+// seriesRangesOut is one page of stored series coverage; Total counts every match.
 type seriesRangesOut struct {
-	Data  []*seriesRangeRow `json:"data"`
-	Total int64             `json:"total"`
+	op.Page[*seriesRangeRow]
+	Total int64 `json:"total"`
 }
 
 // seriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.

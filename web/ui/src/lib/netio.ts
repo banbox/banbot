@@ -94,6 +94,16 @@ const requestApi = async function (
 	}
 };
 
+// Operations answer with their bare output object. withData exposes it under `data` (or a picked
+// member of it) for call sites that read the payload there.
+export async function withData(
+	request: Promise<ApiResult>,
+	pick?: (rsp: ApiResult) => unknown
+): Promise<ApiResult> {
+	const rsp = await request;
+	return rsp.code === 200 ? { ...rsp, data: pick ? pick(rsp) : rsp } : rsp;
+}
+
 export async function getApi(url: string, query?: SearchParameters): Promise<ApiResult> {
 	return requestApi('GET', url, query, null);
 }

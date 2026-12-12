@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/web/workspace/setup"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
@@ -74,15 +76,15 @@ func TestSetupConfigEditsOnlySelectedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := setupYAML(after)
-	if err != nil || setupLookup(root, []string{"accounts", "new_account", "no_trade"}).Value != "true" {
+	root, err := setup.ParseYAML(after)
+	if err != nil || setup.Lookup(root, []string{"accounts", "new_account", "no_trade"}).Value != "true" {
 		t.Fatal("new account must default to no_trade")
 	}
 	// the only configured market is edited in place; credentials sit beside the account's venue
-	if setupLookup(root, []string{"markets", "crypto", "type"}).Value != "spot" ||
-		setupLookup(root, []string{"markets", "crypto", "venue"}).Value != "binance" ||
-		setupLookup(root, []string{"accounts", "new_account", "prod", "api_secret"}).Value != "${NEW_ACCOUNT_SECRET}" ||
-		setupLookup(root, []string{"market_type"}) != nil || setupLookup(root, []string{"exchange"}) != nil {
+	if setup.Lookup(root, []string{"markets", "crypto", "type"}).Value != "spot" ||
+		setup.Lookup(root, []string{"markets", "crypto", "venue"}).Value != "binance" ||
+		setup.Lookup(root, []string{"accounts", "new_account", "prod", "api_secret"}).Value != "${NEW_ACCOUNT_SECRET}" ||
+		setup.Lookup(root, []string{"market_type"}) != nil || setup.Lookup(root, []string{"exchange"}) != nil {
 		t.Fatalf("save did not write the markets schema:\n%s", after)
 	}
 	for _, fragment := range []string{"alice-private", "bob: {no_trade: false}", "custom: [0, false, null, '1']", "taker: 0.001"} {

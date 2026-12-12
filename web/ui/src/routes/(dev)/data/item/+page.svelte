@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { offsetCursor } from '$lib/cursor';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
 	import { getContext, onMount } from 'svelte';
@@ -114,7 +115,7 @@
 				endMs: range.end_ms
 			};
 			let response = await postApi('/dev/data_tools', args);
-			if (response.code === 401) {
+			if (response.code === 409) {
 				if (
 					!(await modals.confirm(m.confirm_run() + (response.msg || '').replaceAll('\n', '<br>')))
 				)
@@ -148,7 +149,7 @@
 			tf: timeframe,
 			start,
 			end,
-			offset: (currentPage - 1) * pageSize,
+			cursor: offsetCursor((currentPage - 1) * pageSize),
 			limit: pageSize
 		});
 		listLoading = false;
@@ -156,7 +157,7 @@
 			alerts.error(rsp.msg || 'load gaps failed');
 			return;
 		}
-		dataList = rsp.data;
+		dataList = rsp.items;
 		total = rsp.total;
 	}
 

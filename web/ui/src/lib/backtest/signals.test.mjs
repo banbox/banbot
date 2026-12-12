@@ -20,14 +20,14 @@ const signal = {
 test('preserves opaque cursors and distinguishes old reports from broken responses', () => {
 	const cursor = '900719925474099312345';
 	assert.equal(
-		readSignalPage({ code: 200, available: true, records: [signal], next_cursor: cursor })
+		readSignalPage({ code: 200, available: true, items: [signal], next_cursor: cursor })
 			.next_cursor,
 		cursor
 	);
-	assert.equal(readSignalPage({ code: 200, available: false, records: [] }).available, false);
+	assert.equal(readSignalPage({ code: 200, available: false, items: [] }).available, false);
 	for (const response of [
 		{ code: 404 },
-		{ code: 200, records: [] },
+		{ code: 200, items: [] },
 		{ code: 200, available: true, records: [], next_cursor: Number(cursor) },
 		{ code: 200, available: true, records: [], next_cursor: cursor }
 	]) {

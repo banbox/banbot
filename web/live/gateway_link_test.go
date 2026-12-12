@@ -58,7 +58,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	if h.approvals == nil {
 		t.Fatal("approvals did not initialize")
 	}
-	t.Cleanup(h.approvals.close)
+	t.Cleanup(h.approvals.Close)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	auth := h.authMiddleware(liveMCPSecret)
 	h.regApiBiz(app.Group("/api/bot", auth))
@@ -336,7 +336,7 @@ func TestGatewayWritesStillNeedLocalAdministrator(t *testing.T) {
 		!strings.Contains(fmt.Sprint(receipt["approval_notice"]), "dashboard") {
 		t.Fatalf("unexpected receipt: %v", receipt)
 	}
-	record, err := h.approvals.store.get(h.approvals.policy.Node, "acc", id)
+	record, err := h.approvals.Store.Get(h.approvals.Policy.Node, "acc", id)
 	if err != nil || record.Applicant != "gateway:agent" || !strings.HasPrefix(record.Actor, "gateway:agent/") || record.Status != "pending" {
 		t.Fatalf("applicant must be the mapped local principal: %+v %v", record, err)
 	}

@@ -98,7 +98,7 @@ api_server:
 
 Use a different random node token for each robot, generated with `openssl rand -hex 32`. Give the gateway a matching token through `token_file` or `token_env` for that node. Use HTTPS for remote robot URLs. The gateway has its own client token registry. A client grant must name the node and account, and the subject must also be granted on the robot. The registry uses SHA-256 digests, an exact audience and an expiry bounded by the gateway's `max_token_hours` (default 24, at most 720); tokens stay revocable. Replace the registry atomically to rotate or revoke tokens. See `docker/gateway.md` in the repository for sample configuration and provisioning commands.
 
-Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. The node checks that any bound execution ledger belongs to the selected account. For orders, pass the top-level `source.next_cursor` as `before_id` on the next call. A `null` cursor ends pagination. Gateway performance queries cover up to 31 days. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
+Call `list_nodes` to discover authorized node and account pairs. Select both explicitly on every read. The node checks that any bound execution ledger belongs to the selected account. For orders, pass the top-level `source.next_cursor` back as `cursor` on the next call. A `null` cursor ends pagination. Gateway performance queries cover up to 31 days. Each response reports the node, source and time the gateway fetched it. `cached: true` identifies a cached response. Tool errors use the standard MCP error fields. Overload returns `rate_limited`, and node timeouts or unavailability return `unavailable`, with retry guidance.
 
 ### Robots that dial out, and one entry for many robots
 
@@ -136,7 +136,7 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 1. Call `get_kb` and `list_strategies` to find engines and strategies. Use `get_config_schema` for configuration field types.
 2. Check data with `get_data_coverage`. Read raw values with `query_series` and pass its `source.next_cursor` as the next page's `after_ms`. Send times as Unix milliseconds. Select custom K-line columns in `fields`.
 3. Pass inline YAML in `configs` to `backtest_preflight`. Queue a run with `submit_backtest` and poll its task ID with `get_task`. Use `submit_data_download` for downloads. Reuse the same `idempotency_key` and arguments when retrying a submission.
-4. Call `compare_backtests` with two to eight backtest IDs. Queue optimization with `submit_optimize` and read trials and rolling windows with `get_optimize_trials`. Pass the offset fields from `source.next_cursor` to read the next page. Use `cancel_task` for a queued or locally running backtest or optimization.
+4. Call `compare_backtests` with two to eight backtest IDs. Queue optimization with `submit_optimize` and read trials and rolling windows with `get_optimize_trials`. Pass the offset fields from `source.next_cursor` to read the next page. Use `cancel_task` (`task_id`) for a queued or locally running backtest, optimization, download or import. List tools (`list_backtests`, `list_tasks`, `search_backtest_logs`) take the opaque `source.next_cursor` back as `cursor`.
 
 Keep the client's Banbot process open while stdio tasks run. `banbot web` lets loopback clients edit strategy source and trigger builds by default (`--mcp-write` defaults to on; pass `--mcp-write=false` for read/run only). The stdio command `bot mcp` keeps this off unless you pass `--mcp-write`. Pass the `digest` from `get_strategy_source` when saving source.
 
@@ -148,7 +148,7 @@ Use `submit_backtest_batch` or `submit_backtest_grid` for up to 64 runs and `get
 
 Use `list_tasks` to find research, build, download and import tasks. Read status by ID with `get_task_center_status` or `banbot://tasks/v1/{task_id}/status`. On a password-protected dev Web server bound to loopback with managed deployments enabled, direct authenticated MCP HTTP clients can also use `list_deployments` and `get_deployment` to check paper deployments.
 
-On live MCP, `get_inspect_result` and `banbot://live/v1/inspector/latest` show the last saved inspector findings for the selected account. Use `list_operations` to find your recent approval IDs and `get_operation` to read a specific approval.
+On live MCP, `get_inspect_result` and `banbot://live/v1/inspector/latest` show the last saved inspector findings for the selected account. Use `list_operations` (returns `{items, next_cursor}`; pass `cursor` for the next page) to find your recent approval IDs and `get_operation` to read a specific approval.
 
 For optimization trials, read `banbot://reports/v1/optimizations/{task_id}/trials` and use `get_optimize_trials` for subsequent pages.
 

@@ -13,6 +13,5 @@ func (h *apiHandlers) scriptReadOps() []op.Op {
 }
 
 func (h *apiHandlers) regScriptAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Principal: h.accountPrincipal}, h.scriptReadOps()...)
-	h.regScriptPreAuthAPI(api)
+	op.Fiber(api, op.FiberOptions{Principal: h.accountPrincipal}, append(h.scriptReadOps(), h.scriptPreAuthOps()...)...)
 }

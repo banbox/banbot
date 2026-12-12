@@ -130,18 +130,18 @@
 
 	let showLogs = $state(false);
 	let logs = $state('');
-	let lastStart: number | null = null;
+	let logCursor = '';
 
-	async function fetchLogs(end?: number) {
-		const params = end ? { end } : {};
+	async function fetchLogs(cursor?: string) {
+		const params = cursor ? { cursor } : {};
 		const res = await getApi('/dev/logs', params);
 		if (res.code === 200) {
-			if (end) {
+			if (cursor) {
 				logs = logs + res.data;
 			} else {
 				logs = res.data;
 			}
-			lastStart = res.start;
+			logCursor = res.next_cursor ?? '';
 		} else {
 			console.error('get logs failed', res);
 			alerts.error(res.msg || 'get logs failed');
@@ -241,7 +241,7 @@
 				<button
 					type="button"
 					class="btn btn-ghost btn-sm"
-					onclick={() => lastStart && fetchLogs(lastStart)}
+					onclick={() => logCursor && fetchLogs(logCursor)}
 				>
 					<Icon name="download" class="size-4" />{m.load_more()}
 				</button>

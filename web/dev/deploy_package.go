@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -391,7 +393,7 @@ func (s *DevServer) createDeployPackage(c *fiber.Ctx) error {
 	now := s.packages.clock()
 	generated, err := buildPackageConfig(merged, packageConfigParams{Request: req, PasswordHash: hash, JWTSecret: jwt, Now: now})
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnprocessableEntity, safeTaskText(err.Error()))
+		return fiber.NewError(fiber.StatusUnprocessableEntity, tasks.SafeText(err.Error()))
 	}
 	address := packageAddress(req.ServerHost, req.Port)
 	code, err := packageConnectionCode(req.Username, key, address)
@@ -442,7 +444,7 @@ func (s *DevServer) finishPackageCenter(id int64, req packageRequest, name strin
 		Target:          "deploy_package",
 	}
 	if status == ormu.BtStatusFail {
-		info.Error = safeTaskText(message)
+		info.Error = tasks.SafeText(message)
 	}
 	if err := s.writeBuildResult(id, status, &info); err != nil {
 		s.logger().Error("save deploy package task result", zap.Int64("task", id), zap.Error(err))
@@ -458,7 +460,7 @@ func (s *DevServer) runPackageBuild(ctx context.Context, cancel context.CancelFu
 		s.BroadcastStatus()
 	}()
 	fail := func(status int64, msg string) {
-		msg = safeTaskText(msg)
+		msg = tasks.SafeText(msg)
 		s.packages.setStatus(task, func(st *packageStatus) {
 			st.State, st.Error, st.Message, st.Progress = "failed", msg, "failed", 1
 		})
@@ -491,7 +493,7 @@ func (s *DevServer) runPackageBuild(ctx context.Context, cancel context.CancelFu
 		case errors.Is(ctx.Err(), context.Canceled):
 			reason = "cancelled"
 		}
-		tail, _ := taskLogTail(output, false)
+		tail, _ := tasks.LogTail(output, false)
 		if len(tail) > 2048 {
 			tail = tail[len(tail)-2048:]
 		}

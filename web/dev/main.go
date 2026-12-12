@@ -135,8 +135,8 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		if err != nil {
 			server.logger().Warn("managed deployment binary revision is unavailable")
 		}
-		server.deployment.runs.revision = revision
-		if err := server.deployment.runs.load(server.DataDir()); err != nil {
+		server.deployment.runs.Revision = revision
+		if err := server.deployment.runs.Load(server.DataDir()); err != nil {
 			server.logger().Warn("managed deployment history is unavailable")
 		}
 	}

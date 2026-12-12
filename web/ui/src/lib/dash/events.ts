@@ -4,6 +4,7 @@ import { acc } from './store';
 import type { BotAccount } from './types';
 import { dashboardReceiver, type DashboardTopic } from './events-protocol';
 import type { FactorState } from '$lib/results/live-api';
+import type { LiveFrame } from '$lib/ws.gen';
 
 export type { DashboardTopic } from './events-protocol';
 export type DashboardSignal = {
@@ -176,7 +177,9 @@ export function watchDashboard(
 		ws.onmessage = (event) => {
 			if (socket !== ws) return;
 			try {
-				const changed = receive(JSON.parse(event.data));
+				const frame = JSON.parse(event.data) as LiveFrame;
+				if (frame.topic !== 'events') return;
+				const changed = receive(frame.data);
 				if (!changed) return;
 				lastMessage = Date.now();
 				invalidate(changed);

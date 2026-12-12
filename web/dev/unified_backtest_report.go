@@ -16,7 +16,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -267,55 +266,41 @@ func readFactorTimeline(ctx context.Context, events io.ReadSeeker, result runner
 	return report, err
 }
 
-func (s *DevServer) regFactorReportAPI(api fiber.Router) {
-	api.Get("/bt_factor_timeline", s.getFactorTimeline)
-}
-
-func (s *DevServer) getFactorTimeline(c *fiber.Ctx) error {
-	var args struct {
-		TaskID int64 `query:"task_id" validate:"required,gt=0"`
-		Result int   `query:"result" validate:"min=0"`
-		Offset int   `query:"offset" validate:"min=0"`
-		Line   int   `query:"line" validate:"min=0"`
-	}
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	ctx := c.UserContext()
+func (s *DevServer) getFactorTimeline(ctx context.Context, args factorTimelineIn) (factorTimeline, error) {
 	queries, conn, connErr := s.Conn()
 	if connErr != nil {
-		return connErr
+		return factorTimeline{}, connErr
 	}
 	task, err := queries.GetTask(ctx, args.TaskID)
 	conn.Close()
 	if errors.Is(err, sql.ErrNoRows) {
-		return fiber.ErrNotFound
+		return factorTimeline{}, fiber.ErrNotFound
 	}
 	if err != nil {
-		return err
+		return factorTimeline{}, err
 	}
 	if task.Mode != "backtest" {
-		return fiber.ErrNotFound
+		return factorTimeline{}, fiber.ErrNotFound
 	}
 	if task.Status != ormu.BtStatusDone && task.Status != ormu.BtStatusFail {
-		return fiber.ErrNotFound
+		return factorTimeline{}, fiber.ErrNotFound
 	}
 	taskDir, err := s.taskBaseDir(task)
 	if err != nil {
-		return err
+		return factorTimeline{}, err
 	}
 	root, err := os.OpenRoot(s.BacktestDir())
 	if err != nil {
-		return err
+		return factorTimeline{}, err
 	}
 	defer root.Close()
 	backtestDir, err := filepath.Abs(s.BacktestDir())
 	if err != nil {
-		return err
+		return factorTimeline{}, err
 	}
 	relative, err := filepath.Rel(backtestDir, taskDir)
 	if err != nil {
-		return err
+		return factorTimeline{}, err
 	}
 	for _, dir := range []string{relative, filepath.Join(relative, "run")} {
 		raw, err := root.ReadFile(filepath.Join(dir, "run.json"))
@@ -323,29 +308,29 @@ func (s *DevServer) getFactorTimeline(c *fiber.Ctx) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return factorTimeline{}, err
 		}
 		run, err := decodeUnifiedBacktestReport(raw)
 		if err != nil {
-			return err
+			return factorTimeline{}, err
 		}
 		if args.Result >= len(run.Results) || run.Results[args.Result].Engine != config.EngineFactor {
-			return fiber.ErrNotFound
+			return factorTimeline{}, fiber.ErrNotFound
 		}
 		events, err := root.Open(filepath.Join(dir, "events.jsonl"))
 		if os.IsNotExist(err) {
-			return c.JSON(factorTimeline{Decisions: []factorTimelineDecision{}, Partial: true})
+			return factorTimeline{Decisions: []factorTimelineDecision{}, Partial: true}, nil
 		}
 		if err != nil {
-			return err
+			return factorTimeline{}, err
 		}
 		defer events.Close()
 		info, err := events.Stat()
 		if err != nil {
-			return err
+			return factorTimeline{}, err
 		}
 		if !info.Mode().IsRegular() {
-			return fiber.ErrNotFound
+			return factorTimeline{}, fiber.ErrNotFound
 		}
 		result := run.Results[args.Result]
 		sharedPanel := slices.ContainsFunc(run.Results, func(other runner.Result) bool {
@@ -353,12 +338,12 @@ func (s *DevServer) getFactorTimeline(c *fiber.Ctx) error {
 		})
 		report, err := readFactorTimeline(ctx, events, result, args.Offset, args.Line, sharedPanel)
 		if err != nil {
-			return err
+			return factorTimeline{}, err
 		}
 		report.Resolved = readFactorResolved(root, dir, result)
-		return c.JSON(report)
+		return report, nil
 	}
-	return fiber.ErrNotFound
+	return factorTimeline{}, fiber.ErrNotFound
 }
 
 func readFactorResolved(root *os.Root, dir string, result runner.Result) json.RawMessage {

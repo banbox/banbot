@@ -23,7 +23,7 @@ func TestLiveCoverageToolsAreLabelled(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"get_equity_curve", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs",
-		"get_incomes", "get_exchange_positions", "get_close_preview", "refresh_wallet", "start_trade_download",
+		"list_incomes", "get_exchange_positions", "get_close_preview", "refresh_wallet", "start_trade_download",
 		"get_trade_download", "get_notification_status", "get_kline"} {
 		if !seen[name] {
 			t.Fatalf("%s is not registered", name)
@@ -49,8 +49,8 @@ func TestLiveCoverageValidation(t *testing.T) {
 		{"get_kline", map[string]any{"symbol": "BTC/USDT", "timeframe": "1x", "from_ms": 1, "to_ms": 2}, "timeframe"},
 		{"get_kline", map[string]any{"symbol": "BTC/USDT", "timeframe": "1m", "from_ms": 5, "to_ms": 5}, "from_ms"},
 		{"get_kline", map[string]any{"symbol": "BTC/USDT", "timeframe": "1m", "from_ms": 1, "to_ms": 1 + 1501*60_000}, "to_ms"},
-		{"get_incomes", map[string]any{"type": "realized pnl"}, "type"},
-		{"get_incomes", map[string]any{"type": "REALIZED_PNL", "limit": 500}, "limit"},
+		{"list_incomes", map[string]any{"type": "realized pnl"}, "type"},
+		{"list_incomes", map[string]any{"type": "REALIZED_PNL", "limit": 5000}, "limit"},
 		{"get_group_stats", map[string]any{"group_by": "bogus"}, "group_by"},
 		{"get_equity_curve", map[string]any{"kind": "wallet"}, "kind"},
 		{"get_equity_curve", map[string]any{"max_points": 5000}, "max_points"},

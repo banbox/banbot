@@ -7,12 +7,14 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/go-playground/validator/v10"
+	"github.com/gofiber/fiber/v2"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -36,6 +38,8 @@ const (
 	ExposeLocal   = mcp.ExposeLocal
 	ExposeRemote  = mcp.ExposeRemote
 	ExposeGateway = mcp.ExposeGateway
+	// ExposeGatewayWrite lets the fleet gateway forward the operation as an approval request.
+	ExposeGatewayWrite = mcp.ExposeGatewayWrite
 )
 
 // Paging bounds the limit field of a list operation. The input needs a
@@ -61,6 +65,8 @@ type Meta struct {
 	Paging   *Paging
 	// MaxBytes caps the MCP result; zero means DefaultMaxBytes.
 	MaxBytes int
+	// NoMCP keeps a REST route out of the MCP tool list (UI-only routes).
+	NoMCP bool
 	// NoStore marks replies carrying secrets: REST answers with Cache-Control: no-store.
 	NoStore bool
 }
@@ -193,6 +199,12 @@ func (b *bound[D, In, Out]) Call(ctx context.Context, decode func(any) error) (a
 	}
 	out, err := b.handle(ctx, b.deps, in)
 	if err != nil {
+		var fe *fiber.Error
+		var failure *APIError
+		if errors.As(err, &fe) && !errors.As(err, &failure) {
+			// transport errors from shared services classify the same way on every entry
+			return nil, &APIError{Code: mcp.CodeOfStatus(fe.Code), Stage: "request", Reason: fe.Message, Status: fe.Code}
+		}
 		return nil, err
 	}
 	return out, nil

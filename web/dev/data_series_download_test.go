@@ -52,7 +52,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
 	}))
 	app := fiber.New()
 	app.Post(testSeriesDownloadPath, s.handleDataSeriesDownload)
-	app.Get("/api/dev/download_task", s.getDownloadTask)
+	s.regBtOps(app.Group("/api/dev"))
 	return s, app
 }
 
@@ -76,12 +76,20 @@ func callSeriesDownload(t *testing.T, app *fiber.App, method, path, body string,
 		return 0
 	}
 	var result struct {
-		Data struct {
+		ID     int64
+		Status int64
+		Data   struct {
 			ID     int64
 			Status int64
 		}
 	}
-	if err := json.Unmarshal(raw, &result); err != nil || result.Data.ID <= 0 {
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("invalid task response %s: %v", raw, err)
+	}
+	if result.ID > 0 { // operations answer with the bare task
+		result.Data.ID, result.Data.Status = result.ID, result.Status
+	}
+	if result.Data.ID <= 0 {
 		t.Fatalf("invalid task response %s: %v", raw, err)
 	}
 	if method == http.MethodGet && result.Data.Status != int64(ormu.BtStatusDone) {

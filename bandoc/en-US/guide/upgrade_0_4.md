@@ -213,7 +213,7 @@ In Web API payloads an instrument is described by `sid`, `symbol`, `scope`, `ass
 | --- | --- |
 | `GET .../symbols` | New optional query `market` (label); in each item `exchange` becomes `venue`, `market` is the label, and `sid`, `scope`, `asset`, `kind` are added |
 | `GET .../hist`, `GET .../order_excursion` | Query `exchange` is removed; `sid` and `market` (label) are added; `symbol` is optional when `sid` is given |
-| `subscribe` / `unsubscribe` of the K-line WebSocket | `exchange` is removed from the message; `sid` and `market` (label) are added |
+| `subscribe` / `unsubscribe` of the K-line WebSocket | `exchange` is removed from the message; `sid` and `market` (label) are added. Pushed frames are `{topic:"series",data:{series,secs,upd}}` instead of `{a,series,secs,upd}` |
 
 A request that needs one market answers 400 on a runtime with several markets when it names none (`... works on one market, this runtime has N (...): name the market`).
 

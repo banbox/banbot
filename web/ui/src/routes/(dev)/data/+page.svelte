@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { offsetCursor } from '$lib/cursor';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getContext, onMount } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
@@ -46,7 +47,8 @@
 	// 筛选条件
 	let selectedMarket = $state('');
 	let symbolFilter = $state('');
-	let lastId = $state(0);
+	let cursor = $state('');
+	let nextCursor = $state('');
 	let seriesSource = $state('');
 	let seriesTable = $state('');
 	let seriesTimeframe = $state('');
@@ -108,9 +110,10 @@
 			market: selectedMarket,
 			symbol: symbolFilter,
 			limit: pageSize,
-			after_id: lastId
+			cursor
 		});
-		symbols = rsp.data;
+		symbols = rsp.items ?? [];
+		nextCursor = rsp.next_cursor ?? '';
 		totalCount = rsp.total;
 		if (Array.isArray(rsp.markets)) marketOptions = rsp.markets;
 		selectedMarket = rsp.market || '';
@@ -139,10 +142,10 @@
 			tf: seriesTimeframe,
 			sid: Number(seriesSid) || 0,
 			has_data: seriesHasData,
-			offset: (seriesPage - 1) * seriesPageSize,
+			cursor: offsetCursor((seriesPage - 1) * seriesPageSize),
 			limit: seriesPageSize
 		});
-		seriesRanges = rsp.data ?? [];
+		seriesRanges = rsp.items ?? [];
 		seriesTotal = rsp.total ?? 0;
 		rangesError = rsp.code !== 200;
 		rangesLoading = false;
@@ -205,8 +208,7 @@
 	// 应用筛选
 	function applyFilters() {
 		currentPage = 1;
-		lastId = 0;
-		console.log('applyFilters');
+		cursor = '';
 		fetchSymbols();
 	}
 
@@ -214,7 +216,7 @@
 	$effect(() => {
 		if (currentPage > 1) {
 			setTimeout(() => {
-				lastId = symbols[symbols.length - 1]?.sid || 0;
+				cursor = nextCursor;
 				fetchSymbols();
 			}, 10);
 		}

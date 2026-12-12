@@ -139,7 +139,7 @@ func TestLifecycleWebSocketPushesJournalChanges(t *testing.T) {
 		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.ReadJSON(&frame); err != nil {
+		if err := readDashboardEvent(conn, &frame); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(frame.Topics, []string{"lifecycle"}) || frame.Snapshot != snapshot || frame.Seq != 0 || frame.Change != nil {

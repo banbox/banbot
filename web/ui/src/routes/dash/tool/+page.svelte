@@ -43,12 +43,12 @@
 		fieldError = undefined;
 		const data = {
 			source: searchData.source,
-			startTime: String(start),
-			endTime: String(end)
+			start_time: String(start),
+			end_time: String(end)
 		};
 		busy = true;
 		try {
-			const rsp = await postAccApi('/start_down_trade', data);
+			const rsp = await postAccApi('/start_trade_download', data);
 			response = JSON.stringify(rsp, null, 2);
 		} finally {
 			busy = false;
@@ -68,7 +68,7 @@
 		};
 		busy = true;
 		try {
-			const rsp = await getAccApi('/get_down_trade', data);
+			const rsp = await getAccApi('/trade_download', data);
 			response = JSON.stringify(rsp, null, 2);
 		} finally {
 			busy = false;

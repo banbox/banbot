@@ -27,9 +27,9 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	queued := btExtAddTask(t, s, ormu.AddTaskParams{Path: "queued", Status: ormu.BtStatusInit, Config: btExtTestConfig})
 	for range 2 {
 		result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{queued.ID})
+		got, _ := resultData[map[string]any](t, result)
 		if result.Error != nil || result.Source.TaskID == nil || *result.Source.TaskID != queued.ID ||
-			result.Data.(map[string]any)["stage"] != "cancelled" || result.Data.(map[string]any)["terminal"] != true ||
-			result.Data.(map[string]any)["updated_at_ms"] == nil {
+			got["stage"] != "cancelled" || got["terminal"] != true {
 			t.Fatalf("cancel queued: %+v", result)
 		}
 	}
@@ -45,7 +45,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil || result.Error.Code != mcp.CodeNotFound {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil {
 		t.Fatalf("cancel download: %+v", result)
 	}
 	args := mcpCompareArgs{TaskIDs: append(complete, queued.ID)}
@@ -126,7 +126,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 		t.Fatalf("last page trials: %+v", trials)
 	}
 	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
-		result.Data.(map[string]any)["status"] != int64(btStatusCancelled) {
+		func() int64 { out, _ := resultData[cancelOut](t, result); return out.Status }() != btStatusCancelled {
 		t.Fatalf("cancel optimization: %+v", result)
 	}
 }

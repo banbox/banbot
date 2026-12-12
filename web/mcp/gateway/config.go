@@ -82,8 +82,8 @@ func Load(path string) (*Gateway, error) {
 			return nil, errors.New("max_token_hours must be between 1 and 720")
 		}
 	}
-	g := &Gateway{listen: cfg.Listen, nodes: make(map[string]*node), links: make(map[string]*link), memo: make(map[string]nodeMemo),
-		auth: tokenStore{path: cfg.TokenFile, audience: cfg.Audience, maxLifetime: lifetime, nodeSecrets: make(map[[sha256.Size]byte]bool)}}
+	g := &Gateway{listen: cfg.Listen, nodes: make(map[string]*node), links: make(map[string]*link), memo: make(map[string]nodeMemo), contract: NewContract(),
+		auth: tokenStore{contract: NewContract(), path: cfg.TokenFile, audience: cfg.Audience, maxLifetime: lifetime, nodeSecrets: make(map[[sha256.Size]byte]bool)}}
 	endpoints := make(map[string]bool)
 	for i, item := range cfg.Nodes {
 		n, err := loadNode(item)

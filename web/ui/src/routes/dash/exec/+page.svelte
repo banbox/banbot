@@ -157,7 +157,7 @@
 		watchDashboard(['execution', 'lifecycle'], async (_, isCurrent) => {
 			if (!isCurrent()) return;
 			const { url, account, token } = get(acc);
-			const response = await getAccApi('/exec_status?factor_targets=1&diagnostics=1');
+			const response = await getAccApi('/hub_diagnostics', { factor_targets: 1 });
 			if (!isCurrent()) return;
 			const scope = { url, account, token };
 			const next = response as unknown as ExecutionDetails;

@@ -10,13 +10,13 @@ import (
 
 // readOps are the read operations mounted under /api/dev.
 func (s *DevServer) readOps() []op.Op {
-	return append(s.symbolOps(), s.dataOps()...)
+	return slices.Concat(s.symbolOps(), s.dataOps(), s.editorOps())
 }
 
 // apiMounts lists every operation route of the dev server with its prefix; the OpenAPI document and the
 // generated TypeScript types are built from it.
 func (s *DevServer) apiMounts() []op.Mount {
-	mounts := []op.Mount{{Prefix: "/api/dev", Ops: slices.Concat(s.readOps(), s.scriptReadOps(), s.diagnosticOps(), s.connectOps())}}
+	mounts := []op.Mount{{Prefix: "/api/dev", Ops: slices.Concat(s.readOps(), s.btOps(), s.scriptReadOps(), s.diagnosticOps(), strictOps(s.auditOps()), s.connectOps(), s.deployOps(), s.factorRESTOps())}}
 	if s.Data != nil {
 		mounts = append(mounts, op.Mount{Prefix: "/api/kline", Ops: base.KlineOps(s.Data)})
 	}

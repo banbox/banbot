@@ -7,9 +7,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/log"
-	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 )
 
@@ -51,30 +49,6 @@ type equityCurveResp struct {
 	Available  equityAvailable `json:"available"`
 	Base       *float64        `json:"base,omitempty"`
 	Points     any             `json:"points"`
-}
-
-func (h *apiHandlers) getEquityCurve(c *fiber.Ctx) error {
-	data := new(equityCurveArgs)
-	if err := base.VerifyArg(c, data, base.ArgQuery); err != nil {
-		return err
-	}
-	if data.Kind == "" {
-		data.Kind = equityKindBot
-	}
-	if data.Kind != equityKindBot && data.Kind != equityKindExchange {
-		return fiber.NewError(fiber.StatusBadRequest, "kind must be bot or exchange")
-	}
-	if data.MaxPoints <= 0 {
-		data.MaxPoints = equityDefaultPoints
-	}
-	data.MaxPoints = min(data.MaxPoints, equityMaxPoints)
-	return wrapAccount(c, func(account string) error {
-		resp, err := h.readEquityCurve(c.UserContext(), account, *data)
-		if err != nil {
-			return err
-		}
-		return c.JSON(resp)
-	})
 }
 
 func (h *apiHandlers) envReal() bool {
