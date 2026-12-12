@@ -50,12 +50,12 @@
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W2-SERIES | 新建 `series` 契约包，消除 data→strat、script/hosts→web/base、script/hosts→opt、factor/runner→script、kb→script 反向边 | XC-1, XC-3(部分) | 待启动 | |
-| W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 待启动 | |
-| W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 待启动 | |
-| W2-HUB | Hub 泛型类型化 RPC，同进程直通去 JSON | EXE-5 | 待启动 | |
-| W2-ORM | 删除全局存储模式；`orm/qdbx` 可见性/表替换包；orm 全局锁表入 Storage | ORM-1, ORM-4, ORM-9 | 待启动 | |
-| W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 待启动 | |
-| W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 待启动 | |
+| W2-SERIES | 新建 `series` 契约包，消除 data→strat、script/hosts→web/base、script/hosts→opt、factor/runner→script、kb→script 反向边 | XC-1, XC-3(部分) | 进行中（基于 36dd6232） | |
+| W2-NOTIFY | rpc 改为注入式 `Notifier` + 渠道注册，biz→rpc 改端口，excCache 实例化，Telegram 拆分 | ENT-5, XC-3(biz→rpc) | 进行中（基于 36dd6232） | |
+| W2-SIM | 回测撮合迁入 `execution/sim`，`LocalOrderMgr`→`SimBroker` 去实盘分支，execution 去 orm 依赖，EXE-8 全局 | BIZ-2, EXE-4, EXE-8 | 进行中（基于 36dd6232） | |
+| W2-HUB | Hub 泛型类型化 RPC，同进程直通去 JSON | EXE-5 | 进行中（基于 36dd6232） | |
+| W2-ORM | 删除全局存储模式；`orm/qdbx` 可见性/表替换包；orm 全局锁表入 Storage | ORM-1, ORM-4, ORM-9 | 进行中（基于 36dd6232） | |
+| W2-WEBOP | `web/op` Operation 层 + Fiber/MCP/OpenAPI 适配，删除 CallFiber，统一 APIError | WEB-1, WEB-2, WEB-4, WEB-6 | 进行中（基于 36dd6232） | |
+| W2-FACTOR | statistics 生产内核与 lab 拆分、`quant/risk` 统一协方差/分配器、runner.Run 拆 Engine 阶段 | FAC-1, FAC-5, FAC-4 | 进行中（基于 36dd6232） | |
 
 第 3 波（依赖第 2 波）：`Env`+窄 Deps、`core.State` 拆分、`runtime.Exec` 类型化、`Account` 抽象、后缀清理、配置 2 层化、TSOrderMgr 统一、BarAssembler、Launcher/RunPlan、各包拆分。
