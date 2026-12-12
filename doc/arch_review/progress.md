@@ -121,10 +121,10 @@
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
 | W4-EXEC | `runtime.Exec`（local/shared/hub）替代互斥指针、生命周期状态抽出、删 legacy 文件；`Account` 抽象与统一估值 | FND-4, BIZ-3, BIZ-9 | 已合并 | refactor/w4-exec fc071b6d..b712fc2a；`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子、`BanWallets`→`VenueBalances`；legacy 文件因仍承载独有行为改为折叠重命名；遗留 web/live 模式判断、AccountMetrics 转换集中 |
-| W4-TRIAL | 超参 `TrialRunner`+`Runtime.Fork`+只读行情缓存+进程内并行 trial；采样器注册表；opt 拆包；research 默认进程内 | ENT-1, ENT-7(续), ENT-9, ENT-10(research) | 进行中（基于 f009ad19） | |
+| W4-TRIAL | 超参 `TrialRunner`+`Runtime.Fork`+只读行情缓存+进程内并行 trial；采样器注册表；opt 拆包；research 默认进程内 | ENT-1, ENT-7(续), ENT-9, ENT-10(research) | 已合并 | refactor/w4-trial d4534cd9；`Runtime.Fork`（仅接受纯本地基底，独立 Exec/AccountBook）、`BarWindowCache`（逐行浅拷贝）、进程内并行 trial（并行4 约 3.5×，峰值堆 361→195MB）、`opt/search` 采样器注册表；真库验证单 trial==回测、并行==顺序；遗留 research 进程内后端、opt/metrics·report 拆分 |
 | W4-EDGES | 剩余反向边（audit、com→orm、config→rule、utils→calendar）、utils 解散为 banio/fsx/perf/cliui/tf、init 副作用显式化、btime 会话原语并入 calendar | XC-2, FND-9, FND-13 | 已合并 | refactor/w4-edges 7fdde205, a8027f66；`allowedViolations` 清空；utils 删除（banio/stats/fsx/textx/colls/sysx/cliui/notify/mail/calendar）；com→marketstate/sched；init 副作用改为 `entry.SetupProcess()`/`testenv.Setup()`；btime 会话常量移除（破坏性，策略改用 `calendar.NamedSession`） |
-| W4-EXECORE | execution 长函数 validate→plan→commit、Book 多资产策略接口、dnum 去指针、Store 移出行情/日历/FX、被拒后迟到成交的人工重开命令 | EXE-7(续), EXE-10, EXE-9, EXE-3(续) | 进行中（基于 f009ad19） | |
-| W4-ORM | 剩余 store 迁 Backend/VersionedTable（adj/fin/instrument/kline/srange）、srangesCache/insKlineLocks/SQLite 池入 Storage、SQLite 基础设施独立 | ORM-2(续), ORM-13(续), ORM-9(续), ORM-11 | 进行中（基于 f009ad19） | |
+| W4-EXECORE | execution 长函数 validate→plan→commit、Book 多资产策略接口、dnum 去指针、Store 移出行情/日历/FX、被拒后迟到成交的人工重开命令 | EXE-7(续), EXE-10, EXE-9, EXE-3(续) | 已合并（待修复回归） | refactor/w4-execore 93d5082e；拒单重开命令、LedgerEnv、instrument 模型、dnum 去指针；**回归**：`TestHubPortParityRejectionsDropAndRestart` 约 1/90 重启后重发被拒命令，二分定位到本分支，已交原 agent 根因修复 |
+| W4-ORM | 剩余 store 迁 Backend/VersionedTable（adj/fin/instrument/kline/srange）、srangesCache/insKlineLocks/SQLite 池入 Storage、SQLite 基础设施独立 | ORM-2(续), ORM-13(续), ORM-9(续), ORM-11 | 已合并 | refactor/w4-orm f336a9b1；orm 内引擎分支只在 backend 实现中（`TestEngineBranchesLiveInBackends`）；`orm/sqlitex`，ormo/ormu 不再依赖 orm；真库 srange 随机不变量 6/6 通过 |
 | W4-WEB | 剩余 MCP 工具与路由迁 Operation、web/dev 业务迁 workspace（调度/任务表/报告/打包/引导）、`normalizeLegacyFlags` 删除 | WEB-1/3(续), ENT-11(续) | 进行中（基于 f009ad19） | |
 
 第 5 波：配置 2 层化（FND-8）、策略 SDK 与引擎拆分（FND-2、FND-10、FND-11）、TSOrderMgr 统一（BIZ-1）、引擎注册（ENT-4）。第 6 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
