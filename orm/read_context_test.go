@@ -37,7 +37,7 @@ func TestKlineReadContextCancelsBlockedSQLAndPreservesOwners(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := query.QuerySeriesFields(&Instrument{ID: 1, Symbol: "A", Scope: "fixture", Kind: KindPerp}, "1m", []string{"close"}, 1704067200000, 1704067380000, 2, false)
+		_, err := query.Read(context.Background(), ReadRequest{Ins: &Instrument{ID: 1, Symbol: "A", Scope: "fixture", Kind: KindPerp}, TimeFrame: "1m", Fields: []string{"close"}, StartMS: 1704067200000, EndMS: 1704067380000, Limit: 2, WithUnfinished: false})
 		done <- err
 	}()
 	select {

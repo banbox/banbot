@@ -89,7 +89,7 @@ func realDBBarEnrichGap(t *testing.T, storage *Storage) {
 		var err *errs.Error
 		deadline := time.Now().Add(30 * time.Second)
 		for {
-			rows, err = sess.QuerySeriesFields(ins, tf, ins.BarFamily().FieldNames(), startMS, endMS, 0, false)
+			rows, err = sess.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: tf, Fields: ins.BarFamily().FieldNames(), StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
 			if err == nil && len(rows) == want {
 				return rows
 			}

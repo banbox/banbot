@@ -132,7 +132,7 @@ func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, inf
 		}
 		q = q.WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Exchange).
 			WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-		rows, readErr := q.QuerySeriesFields(target, info.TimeFrame, fields, start, end, limit, false)
+		rows, readErr := q.Read(ctx, orm.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: fields, StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
 		if readErr != nil {
 			return nil, readErr
 		}

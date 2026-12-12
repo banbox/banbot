@@ -1023,15 +1023,15 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		}
 	}
 
-	rows, err := q.QuerySeries(unknown, "1h", 1000, 2000, 0, false)
+	rows, err := q.Read(context.Background(), ReadRequest{Ins: unknown, TimeFrame: "1h", StartMS: 1000, EndMS: 2000, Limit: 0, WithUnfinished: false})
 	assertEmpty("QuerySeries unknown tail", rows, err)
-	rows, err = q.QuerySeriesFields(known, "1h", []string{"signal"}, 100, 500, 0, false)
+	rows, err = q.Read(context.Background(), ReadRequest{Ins: known, TimeFrame: "1h", Fields: []string{"signal"}, StartMS: 100, EndMS: 500, Limit: 0, WithUnfinished: false})
 	if err == nil || !strings.Contains(err.Error(), "physical field proof") || len(rows) != 0 {
 		t.Fatalf("custom field rows=%v err=%v", rows, err)
 	}
-	rows, err = q.QuerySeriesFields(known, "5m", nil, 1000, 2000, 0, false)
+	rows, err = q.Read(context.Background(), ReadRequest{Ins: known, TimeFrame: "5m", Fields: nil, StartMS: 1000, EndMS: 2000, Limit: 0, WithUnfinished: false})
 	assertEmpty("QuerySeriesFields unknown timeframe tail", rows, err)
-	rows, err = q.QuerySeriesFields(known, "1h", nil, 500, 900, 0, false)
+	rows, err = q.Read(context.Background(), ReadRequest{Ins: known, TimeFrame: "1h", Fields: nil, StartMS: 500, EndMS: 900, Limit: 0, WithUnfinished: false})
 	assertEmpty("QuerySeriesFields baseline gap", rows, err)
 
 	_, rows, err = q.GetSeriesFields(unknown, "1h", nil, 1000, 2000, 0, false)

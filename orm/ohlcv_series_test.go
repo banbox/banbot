@@ -670,7 +670,7 @@ FOR EACH ROW EXECUTE FUNCTION `+trigFn+`()`); err != nil {
 		_ = q.releaseInsertOwnership(sid, "1m", ts)
 	}()
 
-	if _, err := q.InsertOHLCVSeriesAuto("1m", exs, []*DataSeries{row}, false); err == nil {
+	if _, err := q.Insert(context.Background(), InsertRequest{TimeFrame: "1m", Ins: exs, Rows: []*DataSeries{row}, AggBig: false}); err == nil {
 		t.Fatal("expected the row insert to fail")
 	}
 

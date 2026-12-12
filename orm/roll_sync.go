@@ -41,7 +41,7 @@ func rollReadBars(ctx context.Context, q *Queries, ins *Instrument, endMS int64)
 		fields = append(fields, FieldOpenInterest)
 	}
 	// A contract is raw-stored and has no factor line of its own: the rows are never adjusted.
-	rows, err := q.QuerySeriesFields(ins, "1d", fields, 1, endMS, 0, false)
+	rows, err := q.Read(ctx, ReadRequest{Ins: ins, TimeFrame: "1d", Fields: fields, StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		return nil, err
 	}

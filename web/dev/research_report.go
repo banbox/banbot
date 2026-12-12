@@ -203,7 +203,7 @@ func (s *DevServer) getBacktestBenchmarkCore(parent context.Context, args benchm
 	}
 	defer dbConn.Release()
 	query := sess.WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-	rows, readErr := query.QuerySeriesFields(symbol, "1d", []string{"close"}, start, end, maxDays, false)
+	rows, readErr := query.Read(parent, orm.ReadRequest{Ins: symbol, TimeFrame: "1d", Fields: []string{"close"}, StartMS: start, EndMS: end, Limit: maxDays, WithUnfinished: false})
 	if readErr != nil {
 		return nil, readErr
 	}

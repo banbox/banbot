@@ -494,61 +494,96 @@ func projectSeriesFields(rows []*DataSeries, fields []string) {
 	}
 }
 
-func (q *Queries) QuerySeries(exs *Instrument, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
-	return q.QuerySeriesFields(exs, timeframe, nil, startMs, endMs, limit, withUnFinish)
+// ReadOrder is the direction a stored series window is read in. Rows are always returned ascending.
+type ReadOrder uint8
+
+const (
+	// ReadAuto reads the newest rows of the window first when it has no start and a limit (the newest N bars),
+	// else the oldest.
+	ReadAuto ReadOrder = iota
+	ReadForward
+	ReadReverse
+)
+
+// ReadRequest selects the stored series of one instrument.
+type ReadRequest struct {
+	Ins       *Instrument
+	TimeFrame string
+	// Fields are the columns to return; empty selects every column of the instrument's family.
+	Fields  []string
+	StartMS int64
+	EndMS   int64
+	// Limit bounds the number of rows (0: unbounded).
+	Limit int
+	// WithUnfinished appends the bar still being formed.
+	WithUnfinished bool
+	// Raw reads the stored series as it is, without the historical coverage policy.
+	Raw   bool
+	Order ReadOrder
 }
 
-func (q *Queries) QuerySeriesFields(exs *Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
+func (r *ReadRequest) reverse() bool {
+	switch r.Order {
+	case ReadForward:
+		return false
+	case ReadReverse:
+		return true
+	}
+	return r.StartMS == 0 && r.Limit > 0
+}
+
+// Read returns the stored series selected by req, ascending by time. An aggregated timeframe is resampled from
+// its stored sub-timeframe, which needs the full OHLCV columns even when req projects only some of them.
+func (q *Queries) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error) {
+	if err := ctx.Err(); err != nil {
+		return nil, NewDbErr(core.ErrDbReadFail, err)
+	}
+	q = q.WithReadContext(ctx)
+	exs := req.Ins
+	if req.Raw {
+		return q.readStored(req, req.reverse())
+	}
 	options, optionsErr := q.requireExplicitKlineRuntime()
 	if optionsErr != nil {
 		return nil, optionsErr
 	}
 	coverage := historicalCoverageForQueryWithOptions(exs.Symbol, options)
-	if err := validateHistoricalCoverageFields(coverage, fields, exs.BarFamily()); err != nil {
+	if err := validateHistoricalCoverageFields(coverage, req.Fields, exs.BarFamily()); err != nil {
 		return nil, err
 	}
 	if coverage == nil {
-		return q.querySeriesFieldsRaw(exs, timeframe, fields, startMs, endMs, limit, withUnFinish)
+		return q.readStored(req, req.reverse())
 	}
 	read := func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish,
 		reverse bool,
 	) ([]*AdjInfo, []*DataSeries, *errs.Error) {
-		rows, readErr := q.querySeriesFieldsRawMode(exs, timeframe, fields, readStartMS, readEndMS,
-			readLimit, readWithUnFinish, reverse)
+		part := req
+		part.StartMS, part.EndMS, part.Limit, part.WithUnfinished = readStartMS, readEndMS, readLimit, readWithUnFinish
+		rows, readErr := q.readStored(part, reverse)
 		return nil, rows, readErr
 	}
-	var rows []*DataSeries
-	var err *errs.Error
-	_, rows, err = readHistoricalCoverageSeriesWithOptions(coverage, exs, timeframe, startMs, endMs, limit, withUnFinish,
-		read, coverageQueryOptionsFromKline(options), q.exchange)
+	_, rows, err := readHistoricalCoverageSeriesWithOptions(coverage, exs, req.TimeFrame, req.StartMS, req.EndMS, req.Limit,
+		req.WithUnfinished, read, coverageQueryOptionsFromKline(options), q.exchange)
 	return rows, err
 }
 
-func (q *Queries) querySeriesFieldsRaw(exs *Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, withUnFinish bool) ([]*DataSeries, *errs.Error) {
-	return q.querySeriesFieldsRawMode(exs, timeframe, fields, startMs, endMs, limit, withUnFinish,
-		startMs == 0 && limit > 0)
-}
-
-// querySeriesFieldsRawMode reads the raw (pre-coverage-adjustment) series. An
-// aggregated timeframe is resampled from its stored sub-timeframe, which needs
-// the full OHLCV columns even when the caller projects only some of them.
-func (q *Queries) querySeriesFieldsRawMode(exs *Instrument, timeframe string, fields []string,
-	startMs, endMs int64, limit int, withUnFinish, revRead bool,
-) ([]*DataSeries, *errs.Error) {
-	fam := exs.BarFamily()
-	requested := fam.ResolveFields(fields)
-	queryFields, widened := aggregationQueryFields(fam, timeframe, fields)
-	rows, err := q.querySeriesFieldsRawCore(exs, timeframe, queryFields, startMs, endMs, limit, withUnFinish, revRead)
+// readStored reads the raw (pre-coverage-adjustment) series. An aggregated timeframe is resampled from its
+// stored sub-timeframe, which needs the full OHLCV columns even when the caller projects only some of them.
+func (q *Queries) readStored(req ReadRequest, revRead bool) ([]*DataSeries, *errs.Error) {
+	fam := req.Ins.BarFamily()
+	requested := fam.ResolveFields(req.Fields)
+	queryFields, widened := aggregationQueryFields(fam, req.TimeFrame, req.Fields)
+	req.Fields = queryFields
+	rows, err := q.readStoredCore(req, revRead)
 	if err == nil && widened {
 		projectSeriesFields(rows, requested)
 	}
 	return rows, err
 }
 
-func (q *Queries) querySeriesFieldsRawCore(exs *Instrument, timeframe string, fields []string,
-	startMs, endMs int64, limit int, withUnFinish, revRead bool,
-) ([]*DataSeries, *errs.Error) {
-	fields = exs.BarFamily().ResolveFields(fields)
+func (q *Queries) readStoredCore(req ReadRequest, revRead bool) ([]*DataSeries, *errs.Error) {
+	exs, timeframe, startMs, endMs, limit, withUnFinish := req.Ins, req.TimeFrame, req.StartMS, req.EndMS, req.Limit, req.WithUnfinished
+	fields := exs.BarFamily().ResolveFields(req.Fields)
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 	boundedReverse := revRead && startMs > 0
 	options := q.klineRuntimeOptions()
@@ -635,8 +670,9 @@ func (q *Queries) querySeriesFieldsRawCore(exs *Instrument, timeframe string, fi
 		}
 	}
 	if len(rows) == 0 && maxEndMs-endMs > tfMSecs {
-		return q.querySeriesFieldsRawMode(exs, timeframe, fields, endMs, maxEndMs, limit,
-			withUnFinish, revRead)
+		next := req
+		next.Fields, next.StartMS, next.EndMS = fields, endMs, maxEndMs
+		return q.readStored(next, revRead)
 	} else if withUnFinish && len(rows) > 0 && cal.NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == unFinishMS {
 		unbar, _, _ := getUnFinish(q, exs.ID, timeframe, unFinishMS, cal.BarEnd(tfMSecs, unFinishMS), "query")
 		if unbar != nil {
@@ -680,7 +716,8 @@ func (q *Queries) QuerySeriesBatchFields(exsMap map[int32]*Instrument, timeframe
 		for _, value := range sids {
 			sid := int32(value)
 			exs := exsMap[sid]
-			rows, err := q.QuerySeriesFields(exs, timeframe, fields, startMs, endMs, limit, false)
+			rows, err := q.Read(q.seriesReadContext(), ReadRequest{Ins: exs, TimeFrame: timeframe, Fields: fields,
+				StartMS: startMs, EndMS: endMs, Limit: limit})
 			if err != nil {
 				return err
 			}
@@ -767,10 +804,6 @@ where ts >= cast(%v as timestamp) and ts < cast(%v as timestamp) and sid in (%v)
 order by sid,ts`, klineSelectProjection(fields, true), startMs*1000, finishEndMS*1000, sidText)
 	subTF, pgRows, err_ := queryHyper(q, fam, timeframe, sql, 0)
 	return handleSeriesBatchFieldsWithQuery(q, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
-}
-
-func (q *Queries) InsertSeries(timeFrame string, exs *Instrument, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
-	return q.InsertOHLCVSeriesAuto(timeFrame, exs, rows, aggBig)
 }
 
 func (q *Queries) UpdateSeries(exs *Instrument, timeFrame string, startMS, endMS int64, rows []*DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
@@ -951,15 +984,15 @@ func (q *Queries) getSeriesFieldsRawMode(exs *Instrument, timeFrame string, fiel
 		}
 	}
 	if line.Empty() && !exs.Combined {
-		rows, err := q.querySeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit,
-			withUnFinish, reverse)
+		rows, err := q.readStored(ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
+			Limit: limit, WithUnfinished: withUnFinish}, reverse)
 		return nil, rows, err
 	}
 	nowMS := q.klineRuntimeOptions().nowMS()
 	adjs := openEndedSegments(line.Segments(core.AdjFront, nowMS, nowMS))
 	if !exs.Combined && !line.Continuous() {
-		rows, err := q.querySeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit,
-			withUnFinish, reverse)
+		rows, err := q.readStored(ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
+			Limit: limit, WithUnfinished: withUnFinish}, reverse)
 		return adjs, rows, err
 	}
 	if !line.Empty() {
@@ -985,7 +1018,7 @@ func (q *Queries) getSeriesFieldsRawMode(exs *Instrument, timeFrame string, fiel
 		}
 	}
 	rows, err := q.getAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit,
-		withUnFinish, reverse, q.querySeriesFieldsRawMode)
+		withUnFinish, reverse, q.readStored)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1029,33 +1062,22 @@ func (q *Queries) GetAdjSeriesFields(adjs []*AdjInfo, timeFrame string, fields [
 	if _, err := q.requireExplicitKlineRuntime(); err != nil {
 		return nil, err
 	}
-	return q.getAdjSeriesFields(adjs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
-		q.QuerySeriesFields)
-}
-
-type querySeriesFieldsFunc func(*Instrument, string, []string, int64, int64, int, bool) ([]*DataSeries, *errs.Error)
-
-type querySeriesFieldsModeFunc func(*Instrument, string, []string, int64, int64, int, bool,
-	bool,
-) ([]*DataSeries, *errs.Error)
-
-func (q *Queries) getAdjSeriesFields(adjs []*AdjInfo, timeFrame string, fields []string, startMS, endMS int64,
-	limit int, withUnFinish bool, read querySeriesFieldsFunc,
-) ([]*DataSeries, *errs.Error) {
+	ctx := q.seriesReadContext()
 	return q.getAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
 		startMS == 0 && limit > 0,
-		func(exs *Instrument, timeframe string, fields []string, startMS, endMS int64, limit int,
-			withUnFinish, reverse bool,
-		) ([]*DataSeries, *errs.Error) {
+		func(req ReadRequest, reverse bool) ([]*DataSeries, *errs.Error) {
 			if reverse {
-				startMS = 0
+				req.StartMS = 0
 			}
-			return read(exs, timeframe, fields, startMS, endMS, limit, withUnFinish)
+			return q.Read(ctx, req)
 		})
 }
 
+// readFunc reads one segment of a stitched series; reverse says the newest rows of the window are wanted.
+type readFunc func(req ReadRequest, reverse bool) ([]*DataSeries, *errs.Error)
+
 func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fields []string,
-	startMS, endMS int64, limit int, withUnFinish, revRead bool, read querySeriesFieldsModeFunc,
+	startMS, endMS int64, limit int, withUnFinish, revRead bool, read readFunc,
 ) ([]*DataSeries, *errs.Error) {
 	if len(adjs) == 0 {
 		return nil, nil
@@ -1075,7 +1097,8 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 		}
 		start := max(f.StartMS, startMS)
 		stop := min(f.StopMS, endMS)
-		rows, err := read(f.Instrument, timeFrame, fields, start, stop, limit, withUnFinish, revRead)
+		rows, err := read(ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, Fields: fields, StartMS: start, EndMS: stop,
+			Limit: limit, WithUnfinished: withUnFinish}, revRead)
 		if err != nil {
 			return nil, err
 		}
@@ -1358,19 +1381,62 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *Instrument, timefram
 	return out, pgRows.Err()
 }
 
-func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *Instrument, rows []*DataSeries, aggBig bool) (int64, *errs.Error) {
-	if len(rows) == 0 {
+// InsertRequest is one write of series rows into the bar table of their instrument.
+type InsertRequest struct {
+	TimeFrame string
+	// Ins is the instrument the rows belong to. With it the write is registered: the written range is recorded
+	// in sranges (holes are searched, AggBig refreshes the larger timeframes) under an insert marker that
+	// survives a crash. Without it only the rows are written and the caller owns the bookkeeping.
+	Ins *Instrument
+	// Sid identifies the instrument of an unregistered write (Ins == nil).
+	Sid  int32
+	Rows []*DataSeries
+	// AggBig updates the larger timeframes after a registered write.
+	AggBig bool
+}
+
+// Insert writes req.Rows and returns how many rows were written. A caller-owned transaction is kept: the write
+// runs inside it (a savepoint on PG) and never commits it.
+func (q *Queries) Insert(ctx context.Context, req InsertRequest) (int64, *errs.Error) {
+	if err := ctx.Err(); err != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, err)
+	}
+	if len(req.Rows) == 0 {
 		return 0, nil
 	}
 	if _, err := q.requireKlineRuntimeOptions(); err != nil {
 		return 0, err
 	}
-	values, err := normalizeOHLCVSeries(rows, exs.ID)
+	if req.Ins == nil {
+		return q.insertPlain(ctx, req)
+	}
+	return q.insertRegistered(ctx, req)
+}
+
+// insertPlain writes rows of sid under the read lock of the table.
+func (q *Queries) insertPlain(ctx context.Context, req InsertRequest) (int64, *errs.Error) {
+	values, err := normalizeOHLCVSeries(req.Rows, req.Sid)
+	if err != nil || len(values) == 0 {
+		return 0, err
+	}
+	fam := q.barFamilyOf(req.Sid)
+	unlock, lockErr := q.tableReadLock(ctx, fam.Table(req.TimeFrame))
+	if lockErr != nil {
+		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
+	}
+	defer unlock()
+	return q.insertOHLCVRowsLockedContext(ctx, fam, req.TimeFrame, values)
+}
+
+// insertRegistered writes the rows of an instrument and records the written range.
+func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int64, *errs.Error) {
+	exs, timeFrame := req.Ins, req.TimeFrame
+	values, err := normalizeOHLCVSeries(req.Rows, exs.ID)
 	if err != nil || len(values) == 0 {
 		return 0, err
 	}
 	tblName := exs.BarTable(timeFrame)
-	unlock, lockErr := q.tableReadLock(context.Background(), tblName)
+	unlock, lockErr := q.tableReadLock(ctx, tblName)
 	if lockErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -1381,7 +1447,7 @@ func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *Instrument, rows 
 	// The written range ends at the label of the next bar, so that consecutive writes of a session market
 	// (across a break, a night or a weekend) record one contiguous range.
 	endMS := q.calendarOf(exs).NextBar(tfMSecs, lastMS)
-	insTs, addErr := q.AddInsKline(context.Background(), AddInsKlineParams{
+	insTs, addErr := q.AddInsKline(ctx, AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,
 		StartMs:   startMS,
@@ -1397,55 +1463,25 @@ func (q *Queries) InsertOHLCVSeriesAuto(timeFrame string, exs *Instrument, rows 
 	var tx pgx.Tx
 	if !q.isQuestDB() {
 		var txErr error
-		tx, write, txErr = q.begin(context.Background())
+		tx, write, txErr = q.begin(ctx)
 		if txErr != nil {
 			return 0, NewDbErr(core.ErrDbExecFail, txErr)
 		}
-		defer func() { _ = tx.Rollback(context.Background()) }()
+		defer func() { rollbackOHLCVTransaction(ctx, tx) }()
 	}
-	num, err := write.insertOHLCVRowsLocked(exs.BarFamily(), timeFrame, values)
+	num, err := write.insertOHLCVRowsLockedContext(ctx, exs.BarFamily(), timeFrame, values)
 	if err != nil {
 		return num, err
 	}
-	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, lastMS, insTs, aggBig); err != nil {
+	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, lastMS, insTs, req.AggBig); err != nil {
 		return num, err
 	}
 	if tx != nil {
-		if err_ := tx.Commit(context.Background()); err_ != nil {
+		if err_ := tx.Commit(ctx); err_ != nil {
 			return num, NewDbErr(core.ErrDbExecFail, err_)
 		}
 	}
 	return num, nil
-}
-
-func (q *Queries) InsertOHLCVSeries(timeFrame string, sid int32, rows []*DataSeries) (int64, *errs.Error) {
-	return q.InsertOHLCVSeriesContext(context.Background(), timeFrame, sid, rows)
-}
-
-// InsertOHLCVSeriesContext carries cancellation through the table lock and
-// storage write. The caller retains ownership of any existing transaction.
-func (q *Queries) InsertOHLCVSeriesContext(ctx context.Context, timeFrame string, sid int32, rows []*DataSeries) (int64, *errs.Error) {
-	if err := ctx.Err(); err != nil {
-		return 0, NewDbErr(core.ErrDbExecFail, err)
-	}
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	if _, err := q.requireKlineRuntimeOptions(); err != nil {
-		return 0, err
-	}
-	values, err := normalizeOHLCVSeries(rows, sid)
-	if err != nil || len(values) == 0 {
-		return 0, err
-	}
-	fam := q.barFamilyOf(sid)
-	tblName := fam.Table(timeFrame)
-	unlock, lockErr := q.tableReadLock(ctx, tblName)
-	if lockErr != nil {
-		return 0, NewDbErr(core.ErrDbExecFail, lockErr)
-	}
-	defer unlock()
-	return q.insertOHLCVRowsLockedContext(ctx, fam, timeFrame, values)
 }
 
 // insertOHLCVRows writes rows of one instrument family into its table of timeFrame.

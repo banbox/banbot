@@ -606,7 +606,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 					// failed kind, after their enrichment gap was recorded.
 					var rows []*DataSeries
 					if rows, err = enricher.rows(batch); err == nil {
-						num, err = sess.InsertOHLCVSeries(timeFrame, exs.ID, rows)
+						num, err = sess.Insert(context.Background(), InsertRequest{TimeFrame: timeFrame, Sid: exs.ID, Rows: rows})
 					}
 				} else {
 					num, err = sess.InsertKLines(timeFrame, exs.ID, batch)
@@ -847,7 +847,7 @@ func (q *Queries) GetAdjOHLCV(adjs []*AdjInfo, timeFrame string, startMS, endMS 
 			// 逆序读取，从后往前，开始置为0
 			start = 0
 		}
-		rows, err := q.QuerySeries(f.Instrument, timeFrame, start, stop, limit, withUnFinish)
+		rows, err := q.Read(context.Background(), ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, StartMS: start, EndMS: stop, Limit: limit, WithUnfinished: withUnFinish})
 		if err != nil {
 			return nil, err
 		}

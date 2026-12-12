@@ -3,8 +3,9 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/calendar"
 	"math"
+
+	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -203,7 +204,7 @@ func (c *DataSourceCatalog) ReadSubscriptionPageWithRuntimeDeps(ctx context.Cont
 		sess = sess.WithSeriesCatalog(deps.Symbols)
 	}
 	sess = sess.WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-	rows, readErr := sess.QuerySeriesFields(sub.Ins, sub.TimeFrame, orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), start, end, limit, false)
+	rows, readErr := sess.Read(ctx, orm.ReadRequest{Ins: sub.Ins, TimeFrame: sub.TimeFrame, Fields: orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
 	if readErr != nil {
 		return nil, readErr
 	}

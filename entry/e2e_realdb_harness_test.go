@@ -292,7 +292,7 @@ func (e *e2eEnv) InsertBars(ins *orm.Instrument, tf string, bars []e2eBar) {
 	if v := e.venueOf(ins); v != nil {
 		sess = sess.WithExchange(v.Exchange)
 	}
-	n, ierr := sess.InsertSeries(tf, ins, rows, false)
+	n, ierr := sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: tf, Ins: ins, Rows: rows, AggBig: false})
 	if ierr != nil || n != int64(len(rows)) {
 		e.T.Fatalf("insert %s %s bars: n=%d err=%v", ins.Symbol, tf, n, ierr)
 	}
@@ -314,7 +314,7 @@ func (e *e2eEnv) waitBars(q *orm.Queries, ins *orm.Instrument, tf string, from, 
 	deadline := time.Now().Add(60 * time.Second)
 	got := -1
 	for {
-		rows, err := q.QuerySeries(ins, tf, from, to, 0, false)
+		rows, err := q.Read(context.Background(), orm.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: from, EndMS: to, Limit: 0, WithUnfinished: false})
 		if err == nil {
 			got = len(rows)
 			if got >= want {

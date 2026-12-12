@@ -140,7 +140,7 @@ func (s *DevServer) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbo
 		return symbolDataOut{}, fmt.Errorf("dev server symbol state is required")
 	}
 	exs := deps.Symbols.BySID(in.ID)
-	rows, err := sess.QuerySeries(exs, in.TimeFrame, start, in.EndMS, limit, false)
+	rows, err := sess.Read(ctx, orm.ReadRequest{Ins: exs, TimeFrame: in.TimeFrame, StartMS: start, EndMS: in.EndMS, Limit: limit, WithUnfinished: false})
 	if err != nil {
 		return symbolDataOut{}, err
 	}

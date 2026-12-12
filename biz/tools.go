@@ -260,7 +260,7 @@ func loadZipSeriesWithRuntimeDeps(inPath string, _ int, file *zip.File, deps *Kl
 		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
 	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
 	seriesRows := orm.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
-	num, err := sess.InsertSeries(timeFrame, exs, seriesRows, false)
+	num, err := sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
 	if err == nil && num > 0 {
 		// insert data for big timeframes 插入更大周期
 		return aggBigSeriesWithSymbolState(deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
@@ -288,7 +288,7 @@ func aggBigSeriesWithSymbolState(symbols *orm.Catalog, sess *orm.Queries, rows [
 		if len(aggRows) == 0 {
 			continue
 		}
-		num, err = sess.InsertSeries(agg.TimeFrame, exs, aggRows, false)
+		num, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: agg.TimeFrame, Ins: exs, Rows: aggRows, AggBig: false})
 		if err != nil {
 			return err
 		}
@@ -413,7 +413,7 @@ func AggBigKlinesWithRuntimeDeps(args *config.CmdArgs, deps *KlineAggRuntimeDeps
 		pBar.Add(1)
 		curStartMS, curEndMS := startMS, firstEndMS
 		for curStartMS < endMS {
-			rows, err := sess.QuerySeries(exs, minTF, curStartMS, curEndMS, 0, false)
+			rows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: minTF, StartMS: curStartMS, EndMS: curEndMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				return err
 			}

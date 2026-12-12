@@ -219,11 +219,11 @@ func TestAggregatedTimeframeProjectionMatchesFullRead(t *testing.T) {
 				q, exs, _ := aggQueries(t, quest, hours)
 				tfMS := int64(utils2.TFToSecs(tf)) * 1000
 				endMS := aggT0 + 30*aggDayMS
-				full, err := q.QuerySeriesFields(exs, tf, nil, aggT0, endMS, 0, false)
+				full, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: nil, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 				if err != nil {
 					t.Fatal(err)
 				}
-				closeOnly, err := q.QuerySeriesFields(exs, tf, []string{"close"}, aggT0, endMS, 0, false)
+				closeOnly, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 				if err != nil {
 					t.Fatalf("projected aggregated read failed (the original 'series event missing field open'): %v", err)
 				}
@@ -280,11 +280,11 @@ func TestAggregatedTimeframeMatchesIncrementalResample(t *testing.T) {
 	endMS := aggT0 + 20*aggDayMS
 	for _, tf := range []string{"4h", "8h", "3d"} {
 		tfMS := int64(utils2.TFToSecs(tf)) * 1000
-		read, err := q.QuerySeriesFields(exs, tf, []string{"close"}, aggT0, endMS, 0, false)
+		read, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		if err != nil {
 			t.Fatal(err)
 		}
-		all, err := q.QuerySeriesFields(exs, "1h", nil, aggT0, endMS, 0, false)
+		all, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1h", Fields: nil, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,7 +318,7 @@ func TestAggregatedTimeframePagesConcatenateToFullRead(t *testing.T) {
 	for _, quest := range []bool{true, false} {
 		for _, tf := range []string{"4h", "8h", "3d"} {
 			q, exs, _ := aggQueries(t, quest, hours)
-			full, err := q.QuerySeriesFields(exs, tf, []string{"close"}, aggT0, endMS, 0, false)
+			full, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -326,7 +326,7 @@ func TestAggregatedTimeframePagesConcatenateToFullRead(t *testing.T) {
 				var paged []*DataSeries
 				offset := aggT0
 				for guard := 0; guard < 1000; guard++ {
-					rows, err := q.QuerySeriesFields(exs, tf, []string{"close"}, offset, endMS, limit, false)
+					rows, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close"}, StartMS: offset, EndMS: endMS, Limit: limit, WithUnfinished: false})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -358,7 +358,7 @@ func TestAggregatedTimeframeIncompleteBuckets(t *testing.T) {
 	hours = hours[:len(hours)-2]
 	q, exs, _ := aggQueries(t, false, hours)
 	endMS := aggT0 + 9*aggDayMS
-	rows, err := q.QuerySeriesFields(exs, "4h", []string{"close"}, aggT0, endMS, 0, false)
+	rows, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "4h", Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestAggregatedTimeframeIncompleteBuckets(t *testing.T) {
 		t.Fatalf("last bar %d ends after the last source row: lookahead", last.EndMS)
 	}
 	// the 3d bucket not fully covered by the data is not emitted either
-	rows, err = q.QuerySeriesFields(exs, "3d", []string{"close"}, aggT0, endMS, 0, false)
+	rows, err = q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "3d", Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestAggregatedTimeframeHasNoLookahead(t *testing.T) {
 	q, exs, _ := aggQueries(t, false, hours)
 	endMS := aggT0 + 12*aggDayMS
 	for _, tf := range []string{"4h", "8h", "3d"} {
-		base, err := q.QuerySeriesFields(exs, tf, []string{"close", "high"}, aggT0, endMS, 0, false)
+		base, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close", "high"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +396,7 @@ func TestAggregatedTimeframeHasNoLookahead(t *testing.T) {
 			}
 		}
 		q2, exs2, _ := aggQueries(t, false, altered)
-		again, err := q2.QuerySeriesFields(exs2, tf, []string{"close", "high"}, aggT0, endMS, 0, false)
+		again, err := q2.Read(context.Background(), ReadRequest{Ins: exs2, TimeFrame: tf, Fields: []string{"close", "high"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -415,7 +415,7 @@ func TestAggregatedTimeframeBatchProjection(t *testing.T) {
 	hours := aggFakeHours(aggT0, 24*10)
 	q, exs, _ := aggQueries(t, false, hours)
 	endMS := aggT0 + 10*aggDayMS
-	want, err := q.QuerySeriesFields(exs, "8h", []string{"close"}, aggT0, endMS, 0, false)
+	want, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "8h", Fields: []string{"close"}, StartMS: aggT0, EndMS: endMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestStoredTimeframeReadIsNotWidened(t *testing.T) {
 	// stored timeframes keep returning exactly the requested projection from the table itself
 	hours := aggFakeHours(aggT0, 48)
 	q, exs, db := aggQueries(t, false, hours)
-	rows, err := q.QuerySeriesFields(exs, "1h", []string{"close"}, aggT0, aggT0+48*aggHourMS, 0, false)
+	rows, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: "1h", Fields: []string{"close"}, StartMS: aggT0, EndMS: aggT0 + 48*aggHourMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestAggregatedWarmupCoversRequestedBars(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, readErr := q.QuerySeriesFields(exs, tf, []string{"close"}, start, anchor+10*aggDayMS, 0, false)
+		rows, readErr := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: tf, Fields: []string{"close"}, StartMS: start, EndMS: anchor + 10*aggDayMS, Limit: 0, WithUnfinished: false})
 		if readErr != nil {
 			t.Fatal(readErr)
 		}

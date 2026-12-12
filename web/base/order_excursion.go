@@ -63,7 +63,7 @@ func (h klineHandlers) getOrderExcursion(c *fiber.Ctx) error {
 	defer release()
 	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 	defer cancel()
-	rows, readErr := query.WithReadContext(ctx).QuerySeriesFields(exs, args.TimeFrame, []string{"high", "low"}, start, end, maxExcursionBars, false)
+	rows, readErr := query.WithReadContext(ctx).Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: args.TimeFrame, Fields: []string{"high", "low"}, StartMS: start, EndMS: end, Limit: maxExcursionBars, WithUnfinished: false})
 	if readErr != nil {
 		return readErr
 	}

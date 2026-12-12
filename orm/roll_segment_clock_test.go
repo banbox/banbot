@@ -20,7 +20,8 @@ func TestContinuousReadReachesPastTheClock(t *testing.T) {
 	read := func(adjs []*AdjInfo) (contracts []int32, ranges [][2]int64) {
 		q := &Queries{}
 		_, err := q.getAdjSeriesFieldsMode(adjs, "1h", nil, 1_000, endMS, 0, false, false,
-			func(ins *Instrument, _ string, _ []string, start, stop int64, _ int, _, _ bool) ([]*DataSeries, *errs.Error) {
+			func(req ReadRequest, _ bool) ([]*DataSeries, *errs.Error) {
+				ins, start, stop := req.Ins, req.StartMS, req.EndMS
 				if stop <= start { // an empty range reads nothing
 					return nil, nil
 				}
