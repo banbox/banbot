@@ -3,7 +3,9 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/colls"
 	"maps"
 	"sync"
 	"time"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -130,7 +131,7 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 			}
 			// After the series is written to the database, notify robots to avoid repeated insertion.
 			// 写入时序数据到数据库后，才发消息通知机器人，避免重复插入。
-			err := s.Broadcast(&utils.IOMsg{
+			err := s.Broadcast(&banio.IOMsg{
 				Action: job.MsgAction,
 				Data: NotifySeries{
 					TFSecs:   tfSecs,
@@ -200,7 +201,7 @@ func (s *PairSubs) GetNewSubs(pairs []string) []string {
 		for _, pair := range pairs {
 			s.pairs[pair] = true
 		}
-		pairs = utils.KeysOfMap(s.pairs)
+		pairs = colls.KeysOfMap(s.pairs)
 		if len(pairs) > 0 {
 			s.Status = 1
 		}
@@ -253,7 +254,7 @@ func (s *PairSubs) Len() int {
 
 func (s *PairSubs) Keys() []string {
 	s.m.Lock()
-	keys := utils.KeysOfMap(s.pairs)
+	keys := colls.KeysOfMap(s.pairs)
 	s.m.Unlock()
 	return keys
 }
@@ -307,7 +308,7 @@ type LiveSpider struct {
 	feedMu         sync.RWMutex
 	closedObserver ClosedSeriesObserver
 	pinnedFeeds    map[string]bool
-	*utils.ServerIO
+	*banio.ServerIO
 	deps        *RuntimeDeps
 	miners      map[string]*Miner
 	minersMu    sync.RWMutex
@@ -326,7 +327,7 @@ type LiveSpider struct {
 // NewLiveSpider creates one isolated live-ingestion owner. Every miner is
 // created through the supplied typed runtime factory; it never falls back to
 // package-global exchange, ORM, configuration, or clock state.
-func NewLiveSpider(server *utils.ServerIO, deps *RuntimeDeps, newRuntime SpiderRuntimeFactory) *LiveSpider {
+func NewLiveSpider(server *banio.ServerIO, deps *RuntimeDeps, newRuntime SpiderRuntimeFactory) *LiveSpider {
 	ctx := context.Background()
 	if deps != nil {
 		ctx = deps.context()
@@ -334,7 +335,7 @@ func NewLiveSpider(server *utils.ServerIO, deps *RuntimeDeps, newRuntime SpiderR
 	return newLiveSpiderWithContext(server, deps, ctx, newRuntime)
 }
 
-func newLiveSpiderWithContext(server *utils.ServerIO, deps *RuntimeDeps, ctx context.Context,
+func newLiveSpiderWithContext(server *banio.ServerIO, deps *RuntimeDeps, ctx context.Context,
 	newRuntime SpiderRuntimeFactory) *LiveSpider {
 	ctx, cancel := context.WithCancel(ctx)
 	return &LiveSpider{
@@ -688,7 +689,7 @@ func (m *Miner) watchTrades(pairs []string) {
 				pairTrades[t.Symbol] = append(items, t)
 			}
 			for pair, items := range pairTrades {
-				err = m.spider.Broadcast(&utils.IOMsg{
+				err = m.spider.Broadcast(&banio.IOMsg{
 					Action: prefix + pair,
 					Data:   items,
 				})
@@ -734,7 +735,7 @@ func (m *Miner) watchPrices() {
 				if !ok {
 					return
 				}
-				err = m.spider.Broadcast(&utils.IOMsg{
+				err = m.spider.Broadcast(&banio.IOMsg{
 					Action: prefix,
 					Data:   item,
 				})
@@ -787,7 +788,7 @@ func (m *Miner) watchOdBooks(pairs []string) {
 				pairBook[dep.Symbol] = dep
 			}
 			for pair, dep := range pairBook {
-				err = m.spider.Broadcast(&utils.IOMsg{
+				err = m.spider.Broadcast(&banio.IOMsg{
 					Action: prefix + pair,
 					Data:   dep,
 				})
@@ -872,7 +873,7 @@ func (m *Miner) watchKLines(pairs []string) {
 			return
 		}
 		rows := orm.KLinesToSeries(exs, "1m", arr, nil, false, false)
-		err_ := m.spider.Broadcast(&utils.IOMsg{
+		err_ := m.spider.Broadcast(&banio.IOMsg{
 			Action: unPrefix + pair,
 			Data: NotifySeries{
 				TFSecs:   tfSecs,
@@ -932,7 +933,7 @@ func (m *Miner) watchKLines(pairs []string) {
 				}
 			}
 			// 使用k线的最新价格（MarkPrice偏差略大）
-			err = m.spider.Broadcast(&utils.IOMsg{
+			err = m.spider.Broadcast(&banio.IOMsg{
 				Action: pricePrefix,
 				Data:   prices,
 			})
@@ -1131,8 +1132,8 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix strin
 		if retry > 0 {
 			log.Info(fmt.Sprintf("retry %d fetch kline for %d/%d pairs", retry, len(pairs), initNum))
 		}
-		pairArr := utils.KeysOfMap(pairs)
-		_ = utils.ParallelRun(pairArr, klineParallelNum, func(i int, p string) *errs.Error {
+		pairArr := colls.KeysOfMap(pairs)
+		_ = colls.ParallelRun(pairArr, klineParallelNum, func(i int, p string) *errs.Error {
 			m.lockBarState.Lock()
 			sta, _ := m.klineStates[p]
 			m.lockBarState.Unlock()
@@ -1215,7 +1216,7 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix strin
 		}
 		delay *= 2
 	}
-	fails := utils.KeysOfMap(pairs)
+	fails := colls.KeysOfMap(pairs)
 	log.Info(fmt.Sprintf("fetched kline %d/%d pairs, retried: %d, total kline: %d at %d, fails: %v",
 		initNum-len(pairs), initNum, retry, barNum, curTimeMS, fails))
 	return true
@@ -1232,7 +1233,7 @@ func RunLiveSpider(ctx context.Context, addr string, deps *RuntimeDeps,
 	if ctx == nil {
 		ctx = deps.context()
 	}
-	server := utils.NewServerIO(addr, "")
+	server := banio.NewServerIO(addr, "")
 	spider, err := prepareLiveSpider(ctx, server, deps, factory, startup, runtimeSpiderStorage{})
 	if err != nil {
 		return err
@@ -1249,7 +1250,7 @@ func RunLiveSpider(ctx context.Context, addr string, deps *RuntimeDeps,
 	return spider.RunForever(0, 0)
 }
 
-func prepareLiveSpider(ctx context.Context, server *utils.ServerIO, deps *RuntimeDeps,
+func prepareLiveSpider(ctx context.Context, server *banio.ServerIO, deps *RuntimeDeps,
 	factory SpiderRuntimeFactory, startup SpiderStartupFunc, storage spiderStorage) (*LiveSpider, *errs.Error) {
 	if server == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "spider server is nil")
@@ -1329,8 +1330,8 @@ func (s *LiveSpider) getMiner(exgName, market string) *Miner {
 	return miner
 }
 
-func makeInitConn(s *LiveSpider) func(*utils.BanConn) {
-	return func(c *utils.BanConn) {
+func makeInitConn(s *LiveSpider) func(*banio.BanConn) {
+	return func(c *banio.BanConn) {
 		handlePairs := func(data []byte, name string) (*Miner, []string) {
 			arr := make([]string, 0, 8)
 			err := utils2.Unmarshal(data, &arr, utils2.JsonNumDefault)
@@ -1346,7 +1347,7 @@ func makeInitConn(s *LiveSpider) func(*utils.BanConn) {
 			miner := s.getMiner(arr[0], arr[1])
 			return miner, arr[2:]
 		}
-		c.Listens["watch_pairs"] = func(msg *utils.IOMsgRaw) {
+		c.Listens["watch_pairs"] = func(msg *banio.IOMsgRaw) {
 			miner, arr := handlePairs(msg.Data, "watch_pairs")
 			if miner == nil || len(arr) == 0 {
 				return
@@ -1356,7 +1357,7 @@ func makeInitConn(s *LiveSpider) func(*utils.BanConn) {
 				log.Error("spider.sub_pairs fail", zap.Error(err))
 			}
 		}
-		c.Listens["unwatch_pairs"] = func(msg *utils.IOMsgRaw) {
+		c.Listens["unwatch_pairs"] = func(msg *banio.IOMsgRaw) {
 			miner, arr := handlePairs(msg.Data, "unwatch_pairs")
 			if miner == nil || len(arr) == 0 {
 				return

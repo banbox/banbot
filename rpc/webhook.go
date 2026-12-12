@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -497,7 +497,7 @@ func request(method, reqURL, body string) *banexg.HttpRes {
 	if err != nil {
 		return &banexg.HttpRes{Error: errs.New(core.ErrRunTime, err)}
 	}
-	return utils2.DoHttp(client, req)
+	return sysx.DoHttp(client, req)
 }
 
 func prepareRequest(method, reqURL, body, proxy string) (*http.Client, *http.Request, error) {

@@ -3,7 +3,7 @@ package expr
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"maps"
 	"sort"
 	"strconv"
@@ -117,7 +117,7 @@ func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
 		}
 	}
 	for _, name := range names(spec.Params) {
-		if !identifier(name) || !utils.IsFinite(spec.Params[name]) {
+		if !identifier(name) || !stats.IsFinite(spec.Params[name]) {
 			return nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
 		}
 	}
@@ -214,7 +214,7 @@ func (c *compiler) number(path string, e *expression) (float64, error) {
 	switch e.kind {
 	case 'n':
 		v, err := strconv.ParseFloat(e.text, 64)
-		if err == nil && utils.IsFinite(v) {
+		if err == nil && stats.IsFinite(v) {
 			return v, nil
 		}
 	case 'u':

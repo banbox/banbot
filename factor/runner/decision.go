@@ -2,7 +2,7 @@ package runner
 
 import (
 	"fmt"
-	butils "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"slices"
 
 	"github.com/banbox/banbot/factor"
@@ -143,7 +143,7 @@ func validateExpressionCombo(plan *factor.Plan, combo research.ComboSpec) error 
 		seen[name] = true
 		if combo.Method == research.Fixed {
 			weight, ok := combo.Weights[name]
-			if !ok || !butils.IsFinite(weight) {
+			if !ok || !stats.IsFinite(weight) {
 				return fmt.Errorf("runner: fixed expression weight missing/nonfinite for %q", name)
 			}
 		}

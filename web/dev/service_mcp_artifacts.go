@@ -20,7 +20,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/mcp"
 	"gopkg.in/yaml.v3"
 )
@@ -284,7 +284,7 @@ func (s *DevServer) commitMCPArtifactTasks(ctx context.Context, tx *sql.Tx, subm
 	}()
 	tasks := make([]*ormu.Task, 0, len(items))
 	for _, item := range items {
-		dir, err := config.AllocateOutputDir(filepath.Join(s.BacktestDir(), utils.MD5(item.raw)[:10]))
+		dir, err := config.AllocateOutputDir(filepath.Join(s.BacktestDir(), textx.MD5(item.raw)[:10]))
 		if err != nil {
 			return nil, err
 		}

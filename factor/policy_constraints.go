@@ -3,7 +3,7 @@ package factor
 import (
 	"fmt"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 )
@@ -129,7 +129,7 @@ func init() {
 			}
 			if w != 0 && cfg.Allocation.BetaCap > 0 {
 				beta, ok := c.Beta[sid]
-				if !ok || !utils.IsFinite(beta) {
+				if !ok || !stats.IsFinite(beta) {
 					return fmt.Errorf("factor: beta cap requires visible finite beta for SID %d", sid)
 				}
 			}

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/notify"
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -31,7 +31,7 @@ type Telegram struct {
 	chatId        int64
 	secret        string
 	bot           *bot.Bot
-	dashboard     *utils2.ClientIO
+	dashboard     *banio.ClientIO
 	ctx           context.Context
 	cancel        context.CancelFunc
 	chanSend      chan *bot.SendMessageParams
@@ -216,7 +216,7 @@ func (t *Telegram) send(msg *bot.SendMessageParams) error {
 		if telegramBot == nil {
 			return fmt.Errorf("telegram dashboard client is unavailable")
 		}
-		err2 := telegramBot.WriteMsg(&utils2.IOMsg{
+		err2 := telegramBot.WriteMsg(&banio.IOMsg{
 			Action: "telegram",
 			Data:   msg,
 		})

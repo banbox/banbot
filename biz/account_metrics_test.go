@@ -3,13 +3,13 @@ package biz
 import (
 	"context"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -133,7 +133,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	clock.SetTimeMS(baseMS)
 
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, symA, symB)
-	market := com.NewMarketState()
+	market := marketstate.NewMarketState()
 	symbols := orm.NewCatalogForVenue("binance")
 	exsA := ledgerInsForTest(101, symA, orm.KindPerp)
 	exsB := ledgerInsForTest(102, symB, orm.KindPerp)
@@ -379,7 +379,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
-		market := com.NewMarketState()
+		market := marketstate.NewMarketState()
 		ex := newRiskSizingMockExchange(banexg.MarketSpot, "BTC/USDT")
 
 		// a simulated account lives on its ledger: a base currency and the traded instrument's facts

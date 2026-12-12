@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/sysx"
 
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
@@ -22,7 +26,6 @@ import (
 	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/config"
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
@@ -94,7 +97,7 @@ func (d KDataTransferDeps) conn() (*Queries, func(), *errs.Error) {
 
 const maxOutFSize = 1024 * 1024 * 1024
 
-func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils2.StagedPrg) *errs.Error {
+func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
 	cfg, err := config.GetExportConfig(configFile)
 	if err != nil {
 		return err
@@ -107,12 +110,12 @@ func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, de
 		return err
 	}
 
-	if err_ := utils2.EnsureDir(outputDir, 0755); err_ != nil {
+	if err_ := fsx.EnsureDir(outputDir, 0755); err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 
 	// 先导出辅助数据
-	file, err_ := utils2.CreateNumFile(outputDir, "exInfo", "dat")
+	file, err_ := fsx.CreateNumFile(outputDir, "exInfo", "dat")
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -266,7 +269,7 @@ func genExpCalendars(deps KDataTransferDeps, items []*config.MarketRange, extra 
 	return calendars, nil
 }
 
-func genExportTaskWithDeps(deps KDataTransferDeps, cfg *config.ExportConfig, pb *utils2.StagedPrg) (*ExportTask, *errs.Error) {
+func genExportTaskWithDeps(deps KDataTransferDeps, cfg *config.ExportConfig, pb *cliui.StagedPrg) (*ExportTask, *errs.Error) {
 	adjFactors, corpActions, err := genExpAdjFactors(deps, cfg.AdjFactors)
 	if err != nil {
 		return nil, err
@@ -409,7 +412,7 @@ func genExportKlines(symbols *Catalog, items []*config.MarketTFSymbolsRange, adj
 	return tasks, exsResMap, nil
 }
 
-func genExpKHoles(deps KDataTransferDeps, jobs []*ExportKlineJob, pb *utils2.StagedPrg) ([]*KHoleBlock, *errs.Error) {
+func genExpKHoles(deps KDataTransferDeps, jobs []*ExportKlineJob, pb *cliui.StagedPrg) ([]*KHoleBlock, *errs.Error) {
 	rangeMap := make(map[string]*config.TimeTuple)
 	var kHoles []*KHoleBlock
 	holeSess, release, err2 := deps.conn()
@@ -434,7 +437,7 @@ func genExpKHoles(deps KDataTransferDeps, jobs []*ExportKlineJob, pb *utils2.Sta
 		}
 	}
 
-	pBar := utils2.NewPrgBar(len(jobs), "kHoles")
+	pBar := cliui.NewPrgBar(len(jobs), "kHoles")
 	if pb != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
 			pb.SetProgress("holes", float64(done)/float64(total))
@@ -480,7 +483,7 @@ func parseExgMarkets(symbols *Catalog, exgName, market string) ([]string, []stri
 	for _, item := range all {
 		exgSet[item.Scope] = true
 	}
-	exchanges := expandWildcard(exgName, utils2.KeysOfMap(exgSet))
+	exchanges := expandWildcard(exgName, colls.KeysOfMap(exgSet))
 	return exchanges, []string{market}
 }
 
@@ -516,7 +519,7 @@ func expandWildcard(val string, allVals []string) []string {
 	return []string{val}
 }
 
-func exportKlines(sess *Queries, ctx context.Context, task *ExportKlineJob, outDir string, file *os.File, pBar *utils2.PrgBar) (*os.File, *errs.Error) {
+func exportKlines(sess *Queries, ctx context.Context, task *ExportKlineJob, outDir string, file *os.File, pBar *cliui.PrgBar) (*os.File, *errs.Error) {
 	tfMS := int64(utils.TFToSecs(task.TimeFrame)) * 1000
 	if tfMS <= 0 {
 		return file, errs.NewMsg(core.ErrBadConfig, "invalid export timeframe %s", task.TimeFrame)
@@ -543,7 +546,7 @@ func exportKlines(sess *Queries, ctx context.Context, task *ExportKlineJob, outD
 			return file, errs.New(core.ErrMarshalFail, err_)
 		}
 		if file == nil {
-			file, err_ = utils2.CreateNumFile(outDir, "kline", "dat")
+			file, err_ = fsx.CreateNumFile(outDir, "kline", "dat")
 			if err_ != nil {
 				return nil, errs.New(errs.CodeIOWriteFail, err_)
 			}
@@ -642,7 +645,7 @@ func dumpProto(b proto.Message, file io.Writer) *errs.Error {
 	if err != nil {
 		err2 = errs.New(core.ErrMarshalFail, err)
 	} else {
-		sizeBuf, err := utils2.IntToBytes(uint32(len(data)))
+		sizeBuf, err := sysx.IntToBytes(uint32(len(data)))
 		if err != nil {
 			err2 = errs.New(core.ErrRunTime, err)
 		} else {
@@ -666,7 +669,7 @@ func dumpProto(b proto.Message, file io.Writer) *errs.Error {
 	return err2
 }
 
-func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, outputDir string, numWorkers int, pb *utils2.StagedPrg) *errs.Error {
+func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, outputDir string, numWorkers int, pb *cliui.StagedPrg) *errs.Error {
 	ctx, cancel := context.WithCancel(deps.context())
 	defer cancel()
 	numWorkers = min(len(jobs), max(1, numWorkers))
@@ -675,7 +678,7 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 	var wg sync.WaitGroup
 	jobCh := make(chan *ExportKlineJob)
 	errCh := make(chan error, 2*numWorkers+2)
-	pBar := utils2.NewPrgBar(len(jobs)*core.StepTotal, "kline")
+	pBar := cliui.NewPrgBar(len(jobs)*core.StepTotal, "kline")
 	if pb != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
 			pb.SetProgress("kline", float64(done)/float64(total))
@@ -742,7 +745,7 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 	}
 }
 
-func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils2.StagedPrg) *errs.Error {
+func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
 	if deps.KlineOptions == nil {
 		return errs.NewMsg(core.ErrBadConfig, "data import kline runtime options are required")
 	}
@@ -822,7 +825,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	insLock := deadlock.Mutex{}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	pBar := utils2.NewPrgBar(len(files)*core.StepTotal, "kLine")
+	pBar := cliui.NewPrgBar(len(files)*core.StepTotal, "kLine")
 	if pb != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
 			pb.SetProgress("kline", float64(done)/float64(total))
@@ -962,7 +965,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 			itemNum += 1
 		}
 	}
-	pBar2 := utils2.NewPrgBar(itemNum, "kRange")
+	pBar2 := cliui.NewPrgBar(itemNum, "kRange")
 	if pb != nil {
 		pBar2.PrgCbs = append(pBar2.PrgCbs, func(done int, total int) {
 			pb.SetProgress("range", float64(done)/float64(total))

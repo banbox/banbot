@@ -2,7 +2,11 @@ package live
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,7 +14,6 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -19,7 +22,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -61,7 +63,7 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 // source of the hour-only symbol set. The legacy path reads the runtime symbol
 // state; the execution-backed path isolates the provider's symbol state, so its
 // entries pass the set derived from their own subscriptions.
-func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, deps *biz.RuntimeDeps,
+func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProvider, deps *biz.RuntimeDeps,
 	catalog *data.DataSourceCatalog, hourOnly func() map[int32]*orm.Instrument) {
 	if scheduler == nil || dp == nil || deps == nil || deps.Symbols == nil || hourOnly == nil {
 		return
@@ -94,7 +96,7 @@ func fetchHourKlinesFromWithRuntime(scheduler com.Scheduler, dp *data.LiveProvid
 
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
-func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
+func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
 	snapshot *config.Snapshot, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
@@ -115,7 +117,7 @@ func cronLoadMarketsWithRuntime(scheduler com.Scheduler, markets *exg.Markets, s
 	}
 }
 
-func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, copied *com.PairCopiedState,
+func cronKlineDelaysWithRuntime(scheduler sched.Scheduler, dp *data.LiveProvider, copied *marketstate.PairCopiedState,
 	clock func() int64, deps *biz.RuntimeDeps) {
 	if scheduler == nil || dp == nil || copied == nil {
 		return
@@ -173,7 +175,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 						}
 						orders, lock := deps.Orders.GetOpenODs(account)
 						lock.Lock()
-						list := utils.ValsOfMap(orders)
+						list := colls.ValsOfMap(orders)
 						lock.Unlock()
 						if len(list) == 0 {
 							continue
@@ -206,7 +208,7 @@ func cronKlineDelaysWithRuntime(scheduler com.Scheduler, dp *data.LiveProvider, 
 	}
 }
 
-func cronKlineSummaryWithRuntime(scheduler com.Scheduler, state *core.State, symbols *orm.Catalog) {
+func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, symbols *orm.Catalog) {
 	if scheduler == nil || state == nil {
 		return
 	}
@@ -233,7 +235,7 @@ func cronKlineSummaryWithRuntime(scheduler com.Scheduler, state *core.State, sym
 	}
 }
 
-func cronDumpStratOutputsWithRuntime(scheduler com.Scheduler, state *strat.State, cfg *config.Config, dataDir string) {
+func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *strat.State, cfg *config.Config, dataDir string) {
 	if scheduler == nil || state == nil || cfg == nil || dataDir == "" {
 		return
 	}
@@ -254,7 +256,7 @@ func cronDumpStratOutputsWithRuntime(scheduler com.Scheduler, state *strat.State
 			}
 			for name, lines := range groups {
 				name = strings.ReplaceAll(name, ":", "_")
-				if err := utils.EnsureDir(logDir, 0755); err != nil {
+				if err := fsx.EnsureDir(logDir, 0755); err != nil {
 					log.Error("create runtime strategy output directory fail", zap.Error(err))
 					continue
 				}
@@ -291,7 +293,7 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 // cronEquityCurve records the live equity curve every biz.EquityIntervalMS
 // (5 minutes, at second 20 to stay clear of the minute-edge jobs). The recorder
 // serializes its own runs, and a failure only logs.
-func cronEquityCurve(scheduler com.Scheduler, rec *biz.EquityRecorder, deps *biz.RuntimeDeps) {
+func cronEquityCurve(scheduler sched.Scheduler, rec *biz.EquityRecorder, deps *biz.RuntimeDeps) {
 	if scheduler == nil || rec == nil {
 		return
 	}
@@ -332,7 +334,7 @@ type ExecutionRobotCronOptions struct {
 	// trader's state is never written on this path; reading it would report a
 	// permanent timeout and, through close_on_stuck, close every open order.
 	// Nil disables the delay monitor.
-	Received *com.PairCopiedState
+	Received *marketstate.PairCopiedState
 	// equity is the live equity-curve recorder; set by StartExecutionRobotCrons.
 	equity *biz.EquityRecorder
 }
@@ -381,14 +383,14 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts Exe
 	return nil
 }
 
-func runExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
-	catalog *data.DataSourceCatalog, copied *com.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
+func runExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
+	catalog *data.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
 	registerExecutionRobotCrons(scheduler, deps, dp, catalog, copied, clock, opts)
 	scheduler.Start()
 }
 
-func registerExecutionRobotCrons(scheduler com.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
-	catalog *data.DataSourceCatalog, copied *com.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
+func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
+	catalog *data.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
 	hourOnly := opts.HourOnlySymbols
 	if hourOnly == nil && deps.Symbols != nil {
 		hourOnly = deps.Symbols.GetHourOnlySymbols

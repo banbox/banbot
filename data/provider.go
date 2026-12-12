@@ -9,12 +9,12 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -84,7 +84,7 @@ type HistProvider struct {
 	symbols                   *orm.Catalog
 	getEnd                    FnGetInt64
 	maxTfSecs                 int
-	pBar                      *utils.StagedPrg
+	pBar                      *cliui.StagedPrg
 	allowDownload             bool
 	series                    map[string]*HistSeriesFeeder
 	seriesCB                  FnDataSeries
@@ -134,7 +134,7 @@ func (p *HistProvider) DataSourceCatalog() *DataSourceCatalog {
 
 // NewHistProvider binds all runtime-owned data dependencies to
 // the provider and every feeder it creates.
-func NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *utils.StagedPrg) (*HistProvider, *errs.Error) {
+func NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd, getEnd FnGetInt64, showLog bool, pBar *cliui.StagedPrg) (*HistProvider, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical provider requires explicit runtime dependencies")
 	}
@@ -323,9 +323,9 @@ func (p *HistProvider) downIfNeed() *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	var pBar *utils.PrgBar
+	var pBar *cliui.PrgBar
 	if p.showLog {
-		pBar = utils.NewPrgBar(len(holders)*core.StepTotal, "DownHist")
+		pBar = cliui.NewPrgBar(len(holders)*core.StepTotal, "DownHist")
 		defer pBar.Close()
 		if p.pBar != nil {
 			pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
@@ -482,7 +482,7 @@ func (p *HistProvider) LoopMain() *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "time range is required for historical provider")
 	}
 	totalMS := (timeRange.EndMS - timeRange.StartMS) / 1000
-	var pBar = utils.NewPrgBar(int(totalMS), "RunHist")
+	var pBar = cliui.NewPrgBar(int(totalMS), "RunHist")
 	if p.pBar != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
 			p.pBar.SetProgress("runBT", float64(done)/float64(total))

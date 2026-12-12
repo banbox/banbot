@@ -1,4 +1,4 @@
-package com
+package sched
 
 import (
 	"context"

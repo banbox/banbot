@@ -3,7 +3,9 @@ package entry
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sysx"
 	"os"
 	"path/filepath"
 
@@ -13,7 +15,6 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -146,7 +147,7 @@ func configPathsForSnapshot(snapshot *config.Snapshot, paths []string) []string 
 }
 
 func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsRunner {
-	return func(ctx context.Context, deps *data.RuntimeDeps, args *dev.DataToolsArgs, pb *utils.StagedPrg) *errs.Error {
+	return func(ctx context.Context, deps *data.RuntimeDeps, args *dev.DataToolsArgs, pb *cliui.StagedPrg) *errs.Error {
 		q, conn, err := runtimeWebQueriesFor(ctx, deps)
 		if err != nil {
 			return err
@@ -309,7 +310,7 @@ func transferDepsFor(ctx context.Context, deps *data.RuntimeDeps) orm.KDataTrans
 }
 
 func persistDockerWebConfig(snapshot *config.Snapshot, args *dev.CmdArgs) *errs.Error {
-	if !utils.IsDocker() || (len(args.Configs) == 0 && args.ConfigData == "") {
+	if !sysx.IsDocker() || (len(args.Configs) == 0 && args.ConfigData == "") {
 		return nil
 	}
 	paths := make([]string, 0, len(args.Configs)+2)

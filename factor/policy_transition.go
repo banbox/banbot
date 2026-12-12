@@ -3,7 +3,7 @@ package factor
 import (
 	"fmt"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 )
 
@@ -232,7 +232,7 @@ func (r *lifeRound) applyHolding() error {
 			}
 		}
 		point, scorePresent := c.Frame.Values[c.ScoreName][sid]
-		missingHeldScore := c.Ideal == nil && (!scorePresent || point.Validity != Valid || !utils.IsFinite(point.Value))
+		missingHeldScore := c.Ideal == nil && (!scorePresent || point.Validity != Valid || !stats.IsFinite(point.Value))
 		if !r.due || !r.selectionValid || missingHeldScore {
 			r.protected[sid] = true
 			continue

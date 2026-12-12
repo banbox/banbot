@@ -2,7 +2,7 @@ package runner
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 )
@@ -36,7 +36,7 @@ func (p *Params) Float(name string, def float64) float64 {
 	if !ok {
 		return def
 	}
-	if !utils.IsFinite(v) {
+	if !stats.IsFinite(v) {
 		p.errs = append(p.errs, fmt.Errorf("runner: param %q must be finite", name))
 		return def
 	}

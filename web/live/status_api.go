@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 )
@@ -252,7 +252,7 @@ func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket)
 	return health
 }
 
-func dashboardMarketStaleAfter(copied *com.PairCopiedState) int64 {
+func dashboardMarketStaleAfter(copied *marketstate.PairCopiedState) int64 {
 	const minimum = int64(15_000)
 	var interval int64
 	for _, progress := range copied.GetPairCopieds() {

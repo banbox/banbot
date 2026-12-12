@@ -3,6 +3,7 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"slices"
@@ -15,7 +16,6 @@ import (
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -129,7 +129,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 		// 旧job允许开单的，先添加计数
 		oldAllowOpen := stgy.OrderOnRotation == "open"
 		oldAddPairs := make(map[int32]bool)
-		for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
+		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
 			accJobs := strategyState.accJobs[acc]
 			codes := make([]string, 0, len(exsList)/2)
 			for _, jobs := range accJobs {
@@ -172,7 +172,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 				if jobType > 1 && !pairAdded {
 					// 任务禁止，但增加占位
 					holdNum += 1
-					for acc := range utils.MapKeys(accounts, strict) {
+					for acc := range colls.MapKeys(accounts, strict) {
 						cfg := accounts[acc]
 						if cfg.NoTrade {
 							continue
@@ -234,13 +234,13 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	if cfg := runtimeConfigFor(strategyState); cfg != nil && cfg.PairMgr != nil {
 		holdPosition = cfg.PairMgr.PosOnRotation != "close"
 	}
-	for acc := range utils.MapKeys(strategyState.accJobs, strict) {
+	for acc := range colls.MapKeys(strategyState.accJobs, strict) {
 		jobs := strategyState.accJobs[acc]
 		exitOds := make([]*ormo.InOutOrder, 0, 4)
 		for envKey := range orderedEnvKeys(strategyState, jobs, strict) {
 			envJobs := jobs[envKey]
 			resJobs := make(map[string]*StratJob)
-			for name := range utils.MapKeys(envJobs, strict) {
+			for name := range colls.MapKeys(envJobs, strict) {
 				job := envJobs[name]
 				snapshot := job.ExecutionSnapshot()
 				if snapshot.MaxOpenLong == -1 && snapshot.MaxOpenShort == -1 {
@@ -276,7 +276,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 				if _, ok := tfSecs[tf]; !ok {
 					tfSecs[tf] = utils2.TFToSecs(tf)
 				}
-				for name := range utils.MapKeys(resJobs, strict) {
+				for name := range colls.MapKeys(resJobs, strict) {
 					j := resJobs[name]
 					if j.PairRemovalPending() {
 						continue
@@ -414,7 +414,7 @@ func callSymbols(strategyState *State, state *core.State, symbols *orm.Catalog,
 		byName[name] = ins
 	}
 	modified := stgy.OnSymbols(names)
-	adds, removes := utils.GetAddsRemoves(modified, names)
+	adds, removes := colls.GetAddsRemoves(modified, names)
 	if len(adds) > 0 || len(removes) > 0 {
 		log.Info("strategy change symbols", zap.String("strat", stgy.Name),
 			zap.Int("add", len(adds)), zap.Int("remove", len(removes)))
@@ -608,7 +608,7 @@ func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, d
 	strategyState.ensureMaps()
 	envKey := Key(exs, tf)
 	newAdd := 0
-	for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, nil)) {
+	for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, nil)) {
 		jobs := strategyState.accJobs[acc]
 		envJobs, ok := jobs[envKey]
 		if !ok {
@@ -688,7 +688,7 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 	} else if dirt == core.OdDirtLong {
 		maxShort = -1
 	}
-	for account := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
+	for account := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
 		if market != nil && !market.TradedBy(account) {
 			// jobs are per (policy, market, instrument, timeframe, account): this account is bound to another venue
 			continue
@@ -885,7 +885,7 @@ func (strategyState *State) resetJobsLocked(state *core.State, orderState *ormo.
 	strategyState.ensureMaps()
 	accounts := runtimeAccountsFor(strategyState)
 	strict := strictBacktestFor(strategyState, state)
-	for account := range utils.MapKeys(accounts, strict) {
+	for account := range colls.MapKeys(accounts, strict) {
 		cfg := accounts[account]
 		if cfg.NoTrade {
 			continue
@@ -897,7 +897,7 @@ func (strategyState *State) resetJobsLocked(state *core.State, orderState *ormo.
 		accJobs := strategyState.jobsLocked(account)
 		for envKey := range orderedEnvKeys(strategyState, accJobs, strict) {
 			jobs := accJobs[envKey]
-			for name := range utils.MapKeys(jobs, strict) {
+			for name := range colls.MapKeys(jobs, strict) {
 				job := jobs[name]
 				job.InitBar(odList)
 				snapshot := job.ExecutionSnapshot()
@@ -1351,7 +1351,7 @@ func NewListStratsCommand() *cobra.Command {
 }
 
 func listStrats(prefix string) error {
-	arr := utils.KeysOfMap(snapshotStratFactories())
+	arr := colls.KeysOfMap(snapshotStratFactories())
 	if prefix != "" {
 		filtered := make([]string, 0, len(arr))
 		for _, code := range arr {
@@ -1384,10 +1384,10 @@ func pruneAccInfoJobs(strategyState *State, state *core.State, symbols *orm.Cata
 	pairTfs Warms, envKeys map[EnvKey]bool, tfSecs map[string]int, strict bool) *errs.Error {
 	lockInfoJobsWrite(strategyState)
 	defer unlockInfoJobsWrite(strategyState)
-	for acc := range utils.MapKeys(strategyState.accInfoJobs, strict) {
+	for acc := range colls.MapKeys(strategyState.accInfoJobs, strict) {
 		jobMap := strategyState.accInfoJobs[acc]
 		newJobMap := make(map[string]map[JobKey]*StratJob)
-		for subKey := range utils.MapKeys(jobMap, strict) {
+		for subKey := range colls.MapKeys(jobMap, strict) {
 			stgMap := jobMap[subKey]
 			newStgMap := make(map[JobKey]*StratJob)
 			for name := range orderedJobKeys(strategyState, stgMap, strict) {

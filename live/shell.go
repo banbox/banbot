@@ -5,10 +5,10 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -22,7 +22,7 @@ type LiveShell struct {
 	biz.Trader
 	dataDeps                  *data.RuntimeDeps
 	apiServer                 SeriesPublisher
-	scheduler                 com.Scheduler
+	scheduler                 sched.Scheduler
 	runtime                   RuntimeLifecycle
 	shutdownLock              sync.Mutex
 	shutdownJoins             []func()
@@ -122,7 +122,7 @@ func NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error) {
 func bindShellRuntime(trader *LiveShell, lifecycle RuntimeLifecycle) *LiveShell {
 	if lifecycle != nil {
 		trader.runtime = lifecycle
-		if owner, ok := lifecycle.(interface{ Scheduler() com.Scheduler }); ok {
+		if owner, ok := lifecycle.(interface{ Scheduler() sched.Scheduler }); ok {
 			trader.scheduler = owner.Scheduler()
 		}
 		if trader.scheduler == nil {
@@ -201,7 +201,7 @@ func (t *LiveShell) currentTimeMS() int64 {
 	return t.TimeMS()
 }
 
-func (t *LiveShell) schedulerForRun() com.Scheduler {
+func (t *LiveShell) schedulerForRun() sched.Scheduler {
 	if t == nil {
 		return nil
 	}

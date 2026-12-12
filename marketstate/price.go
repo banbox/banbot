@@ -1,4 +1,4 @@
-package com
+package marketstate
 
 // PriceExpireMS is the default staleness limit for cached prices.
 const PriceExpireMS = int64(60000)

@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -95,11 +95,11 @@ func isolateSubscriptionDeps(original *RuntimeDeps, ctx context.Context, plan *S
 		}
 		copyDeps.Symbols.BindMarkets(markets)
 		copyDeps.Markets = markets
-		copyDeps.Market = com.NewMarketState()
+		copyDeps.Market = marketstate.NewMarketState()
 		copyDeps.Market.Prices.CopyParityFrom(original.Market)
 	} else {
 		exchange, market := original.identity()
-		copyDeps.Market = com.NewMarketState()
+		copyDeps.Market = marketstate.NewMarketState()
 		copyDeps.Market.Prices.CopyParityFrom(original.Market)
 		copyDeps.Symbols = orm.NewCatalogWithAllocatorForVenue(original.Symbols.SIDAllocator(), exchange)
 		if err := copyDeps.Symbols.BindStorage(original.storage()); err != nil {

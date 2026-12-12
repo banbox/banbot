@@ -7,8 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/core"
-	utils2 "github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -79,7 +80,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 			return
 		}
 		ioClient.SetAesKey(sessionSecret)
-		err2 = ioClient.WriteMsg(&utils2.IOMsg{
+		err2 = ioClient.WriteMsg(&banio.IOMsg{
 			Action:    "init",
 			Data:      res.configView().Name,
 			NoEncrypt: true,
@@ -88,7 +89,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 			log.Error("re-initDashBot fail", zap.Error(err2))
 		}
 	}
-	ioClient.Listens["getSecret"] = func(msg *utils2.IOMsgRaw) {
+	ioClient.Listens["getSecret"] = func(msg *banio.IOMsgRaw) {
 		info := BotSecret{
 			Secret: res.secret,
 			Pid:    os.Getpid(),
@@ -96,7 +97,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 		if res.configView().APIServer != nil {
 			info.Port = res.configView().APIServer.Port
 		}
-		err2 = ioClient.WriteMsg(&utils2.IOMsg{
+		err2 = ioClient.WriteMsg(&banio.IOMsg{
 			Action: "onGetSecret",
 			Data:   info,
 		})
@@ -106,7 +107,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 			log.Info("Manage Your Bot On https://t.me/trade_banbot?start=<secret>", zap.Int("secret_len", len(res.secret)))
 		}
 	}
-	ioClient.Listens["telegram_cmd"] = func(msg *utils2.IOMsgRaw) {
+	ioClient.Listens["telegram_cmd"] = func(msg *banio.IOMsgRaw) {
 		log.Warn("telegram_cmd", zap.String("str", string(msg.Data)))
 		var update models.Update
 		err := utils.Unmarshal(msg.Data, &update, utils.JsonNumDefault)
@@ -142,19 +143,19 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 			}
 		}()
 	}
-	return ioClient.WriteMsg(&utils2.IOMsg{
+	return ioClient.WriteMsg(&banio.IOMsg{
 		Action:    "init",
 		Data:      res.configView().Name,
 		NoEncrypt: true,
 	})
 }
 
-func newDashboardClientIO(session *Session, addr, aesKey string) (*utils2.ClientIO, *errs.Error) {
+func newDashboardClientIO(session *Session, addr, aesKey string) (*banio.ClientIO, *errs.Error) {
 	var state *core.State
 	if session != nil {
 		state = session.Core
 	}
-	return utils2.NewClientIOWithState(state, addr, aesKey)
+	return banio.NewClientIOWithState(state, addr, aesKey)
 }
 
 func getSessionSecretForName(proxy, name string) (string, *errs.Error) {
@@ -176,7 +177,7 @@ func getSessionSecretForName(proxy, name string) (string, *errs.Error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	rsp := utils2.DoHttp(client, req)
+	rsp := sysx.DoHttp(client, req)
 	if rsp.Error != nil {
 		return "", rsp.Error
 	}

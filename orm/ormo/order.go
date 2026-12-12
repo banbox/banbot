@@ -11,14 +11,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/stats"
 
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -156,7 +156,7 @@ func (i *InOutOrder) GetInfoFloat64(key string) float64 {
 	if !ok {
 		return 0
 	}
-	return utils.ConvertFloat64(val)
+	return stats.ConvertFloat64(val)
 }
 
 func (i *InOutOrder) GetInfoInt64(key string) int64 {
@@ -165,7 +165,7 @@ func (i *InOutOrder) GetInfoInt64(key string) int64 {
 	if !ok {
 		return 0
 	}
-	return utils.ConvertInt64(val)
+	return stats.ConvertInt64(val)
 }
 
 func (i *InOutOrder) GetInfoString(key string) string {
@@ -185,7 +185,7 @@ func (i *InOutOrder) EnterCost() float64 {
 	} else {
 		price = i.InitPrice
 	}
-	return utils.NanInfTo(i.Notional(price, i.Enter.Filled), 0)
+	return stats.NanInfTo(i.Notional(price, i.Enter.Filled), 0)
 }
 
 func (i *InOutOrder) HoldCost() float64 {
@@ -424,7 +424,7 @@ When calling this function on a real drive, it will be saved to the database
 */
 func (i *InOutOrder) LocalExit(exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
-		newPrice := i.runtimePrice("", com.Day10MSecs)
+		newPrice := i.runtimePrice("", marketstate.Day10MSecs)
 		if newPrice > 0 {
 			price = newPrice
 		} else if i.Enter.Average > 0 {
@@ -803,7 +803,7 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 		if i.Status == InOutStatusInit && i.Enter != nil && strings.Contains(i.Enter.OrderType, "limit") {
 			price = i.Enter.Price
 		} else {
-			price = i.runtimePrice(side, com.Day10MSecs)
+			price = i.runtimePrice(side, marketstate.Day10MSecs)
 		}
 	}
 	if isStopLoss == (side == banexg.OdSideSell) {
@@ -1317,10 +1317,10 @@ func (i *IOrder) NanInfTo(v float64) {
 	if i == nil {
 		return
 	}
-	i.Profit = utils.NanInfTo(i.Profit, v)
-	i.ProfitRate = utils.NanInfTo(i.ProfitRate, v)
-	i.MaxPftRate = utils.NanInfTo(i.MaxPftRate, v)
-	i.MaxDrawDown = utils.NanInfTo(i.MaxDrawDown, v)
+	i.Profit = stats.NanInfTo(i.Profit, v)
+	i.ProfitRate = stats.NanInfTo(i.ProfitRate, v)
+	i.MaxPftRate = stats.NanInfTo(i.MaxPftRate, v)
+	i.MaxDrawDown = stats.NanInfTo(i.MaxDrawDown, v)
 }
 
 func (i *IOrder) Clone() *IOrder {
@@ -1460,9 +1460,9 @@ func (i *ExOrder) NanInfTo(v float64) {
 	if i == nil {
 		return
 	}
-	i.Price = utils.NanInfTo(i.Price, v)
-	i.Fee = utils.NanInfTo(i.Fee, v)
-	i.FeeQuote = utils.NanInfTo(i.FeeQuote, v)
+	i.Price = stats.NanInfTo(i.Price, v)
+	i.Fee = stats.NanInfTo(i.Fee, v)
+	i.FeeQuote = stats.NanInfTo(i.FeeQuote, v)
 }
 
 func (i *ExOrder) Clone() *ExOrder {

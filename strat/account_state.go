@@ -6,9 +6,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -212,7 +212,7 @@ func (s *StratJob) coinFallbackPrice(coin string) float64 {
 		}
 	}
 	if s != nil && s.rtPrices() != nil {
-		if p := s.rtPrices().GetCcyPriceAt(s.runtimeTimeMS(), coin, "", com.Day10MSecs); p > 0 {
+		if p := s.rtPrices().GetCcyPriceAt(s.runtimeTimeMS(), coin, "", marketstate.Day10MSecs); p > 0 {
 			return p
 		}
 		if p := s.rtPrices().GetCcyLastBarPrice(coin); p > 0 {

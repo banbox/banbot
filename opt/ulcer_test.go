@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 )
 
 func TestReportUlcerDoesNotDoubleCountWithdrawals(t *testing.T) {
@@ -46,7 +46,7 @@ func TestReportUlcerDailySamplingAndBaseline(t *testing.T) {
 	r.recordUlcer(start+3*day, 105)
 	r.Plots.Real = []float64{100, 105} // chart decimation hides both drawdowns
 	r.collectUlcer()
-	wantUI, wantUPI, _ := utils.CalcUlcerPerformance([]float64{100, 90, 95, 105}, 3.0/utils.UlcerYearDays, 0)
+	wantUI, wantUPI, _ := stats.CalcUlcerPerformance([]float64{100, 90, 95, 105}, 3.0/stats.UlcerYearDays, 0)
 	if r.UlcerIndex == nil || r.UlcerPerformanceIndex == nil || math.Abs(*r.UlcerIndex-*wantUI) > 1e-10 || math.Abs(*r.UlcerPerformanceIndex-*wantUPI) > 1e-8 || r.UlcerSource != "daily_equity" {
 		t.Fatalf("metrics %+v", r)
 	}
@@ -72,7 +72,7 @@ func TestReportUlcerCarriesMissingDays(t *testing.T) {
 	r.recordUlcer(start+1, 90)
 	r.recordUlcer(start+3*day, 100)
 	r.collectUlcer()
-	want, _, _ := utils.CalcUlcerPerformance([]float64{100, 90, 90, 100}, 3.0/utils.UlcerYearDays, 0)
+	want, _, _ := stats.CalcUlcerPerformance([]float64{100, 90, 90, 100}, 3.0/stats.UlcerYearDays, 0)
 	if r.UlcerIndex == nil || math.Abs(*r.UlcerIndex-*want) > 1e-10 {
 		t.Fatalf("missing day UI=%v", r.UlcerIndex)
 	}
@@ -91,7 +91,7 @@ func TestReportUlcerDoesNotEstimateHistoricalCharts(t *testing.T) {
 }
 
 func TestReportUlcerJSONAndOptimizationRoundTrip(t *testing.T) {
-	ui, upi, _ := utils.CalcUlcerPerformance([]float64{100, 90, 95, 105}, 1, 0)
+	ui, upi, _ := stats.CalcUlcerPerformance([]float64{100, 90, 95, 105}, 1, 0)
 	r := &BTResult{UlcerIndex: ui, UlcerPerformanceIndex: upi}
 	data, err := json.Marshal(r)
 	if err != nil {

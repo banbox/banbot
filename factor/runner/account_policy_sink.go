@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 
@@ -324,7 +324,7 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 				continue
 			}
 			q, ok := quotes[sid]
-			if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !utils.IsFinite(q.Price) {
+			if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
 				return execution.PolicyReceipt{}, errors.New("runner: unavailable allocation executable quote")
 			}
 			price := dnum.NewFromFloat(q.Price)
