@@ -3,182 +3,122 @@ package dev
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 )
 
-type mcpSeriesSchemaArgs struct {
-	Source    string   `json:"source"`
-	TimeFrame string   `json:"timeframe,omitempty"`
-	Fields    []string `json:"fields,omitempty"`
+// seriesSchemaIn adds the instrument whose K-line table is described: bars are stored per bar family, so the
+// physical projection depends on the instrument (omitted: the default family).
+type seriesSchemaIn struct {
+	wdata.Selector
+	SID int32 `json:"sid,omitempty" validate:"gte=0" jsonschema:"Symbol ID whose bar table is described; omit for the default bar family"`
 }
 
-// mcpSeriesSchemaToolArgs adds the instrument whose K-line table is described: bars are stored per bar family,
-// so the physical projection depends on the instrument (omitted: the default family).
-type mcpSeriesSchemaToolArgs struct {
-	mcpSeriesSchemaArgs
-	SID int32 `json:"sid,omitempty"`
+type seriesQueryIn struct {
+	wdata.Selector
+	SID     int32 `json:"sid" validate:"gt=0"`
+	StartMS int64 `json:"start_ms" validate:"gt=0"`
+	EndMS   int64 `json:"end_ms" validate:"gt=0"`
+	AfterMS int64 `json:"after_ms,omitempty" validate:"gte=0" jsonschema:"Continuation cursor: next_cursor of the previous page"`
+	Limit   int   `json:"limit,omitempty"`
 }
 
-type mcpSeriesArgs struct {
-	mcpSeriesSchemaArgs
-	SID     int32 `json:"sid"`
-	StartMS int64 `json:"start_ms"`
-	EndMS   int64 `json:"end_ms"`
-	AfterMS int64 `json:"after_ms,omitempty"`
-	Limit   int64 `json:"limit,omitempty"`
+func (in *seriesQueryIn) Validate() error {
+	return workspaceError(wdata.ValidateQuery(in.args()))
 }
 
-type mcpDownloadArgs struct {
-	Key     string   `json:"idempotency_key"`
+func (in *seriesQueryIn) args() wdata.QueryArgs {
+	return wdata.QueryArgs{Selector: in.Selector, SID: in.SID, StartMS: in.StartMS, EndMS: in.EndMS, AfterMS: in.AfterMS, Limit: int64(in.Limit)}
+}
+
+type seriesDownloadIn struct {
+	Key     string   `json:"idempotency_key" validate:"required,max=128"`
 	Market  string   `json:"market,omitempty" jsonschema:"Market label of this runtime; required when it has several markets"`
-	Pairs   []string `json:"pairs"`
-	Periods []string `json:"periods"`
-	StartMS int64    `json:"start_ms"`
-	EndMS   int64    `json:"end_ms"`
+	Pairs   []string `json:"pairs" validate:"required,min=1,max=100"`
+	Periods []string `json:"periods" validate:"required,min=1,max=10"`
+	StartMS int64    `json:"start_ms" validate:"gt=0"`
+	EndMS   int64    `json:"end_ms" validate:"gtfield=StartMS"`
 }
 
-func (s *DevServer) registerMCPData(r *mcp.Registry) {
-	op.MCP(r, s.symbolOps()[2])
-	mcp.Register(r, "get_series_schema", "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)", mcp.Read,
-		func(ctx context.Context, args mcpSeriesSchemaToolArgs, _ *mcp.Source) (any, error) {
-			return s.mcpSeriesSchema(ctx, args)
-		})
-	mcp.Register(r, "query_series", "Read one page of raw DataSeries values, including custom fields and nulls", mcp.Read, s.mcpQuerySeries)
-	op.MCP(r, s.dataOps()[1])
-	mcp.Register(r, "submit_data_download", "Queue an idempotent K-line download and return its research task ID", mcp.Run, s.mcpDownload)
-}
-
-func (s *DevServer) mcpSeriesSchema(ctx context.Context, args mcpSeriesSchemaToolArgs) (any, error) {
-	if args.SID < 0 {
-		return nil, mcpError("validation", "sid", "expected a positive symbol ID")
-	}
-	info, err := s.mcpSeriesInfo(args.mcpSeriesSchemaArgs)
-	if err != nil || info.Name != orm.SeriesSourceKline {
-		return info, err
-	}
-	var target *orm.Instrument
-	if args.SID > 0 {
-		if s.Data.Symbols != nil {
-			target = s.Data.Symbols.BySID(args.SID)
-		}
-		if target == nil {
-			return nil, mcpError("lookup", "sid", "symbol is not registered")
+func (in *seriesDownloadIn) Validate() error {
+	for _, pair := range in.Pairs {
+		if strings.TrimSpace(pair) == "" {
+			return op.Invalid("pairs", "pair names cannot be empty")
 		}
 	}
-	q, conn, openErr := dataConnFor(ctx, s.Data)
-	if openErr != nil {
-		return nil, openErr
-	}
-	defer conn.Release()
-	schema, err := q.ReadBarProjectionSchema(ctx, target, info.TimeFrame, args.Fields)
-	if err != nil {
-		return nil, mcpError("schema", "fields", boundedDiagnostic(err.Error()))
-	}
-	return schema, nil
-}
-
-func (s *DevServer) mcpSeriesInfo(args mcpSeriesSchemaArgs) (*orm.SeriesInfo, error) {
-	if s.Data == nil || s.Data.Catalog == nil {
-		return nil, mcpError("schema", "source", "data runtime is unavailable")
-	}
-	for _, field := range args.Fields {
-		if field == "" || strings.Contains(field, ",") {
-			return nil, mcpError("validation", "fields", "use one nonempty name per field")
+	for _, period := range in.Periods {
+		if err := wdata.ValidateTimeframe(period); err != nil {
+			return workspaceError(err)
 		}
-	}
-	info, err := base.SeriesSchema(s.Data, args.Source, args.TimeFrame, args.Fields)
-	if err != nil {
-		return nil, mcpError("schema", "source", boundedDiagnostic(err.Error()))
-	}
-	if info.Name == orm.SeriesSourceKline {
-		if err := validateMCPTF(info.TimeFrame); err != nil {
-			return nil, err
-		}
-	}
-	return info, nil
-}
-
-func validateMCPTF(timeframe string) error {
-	_, err := orm.NormalizeSubscription(orm.Subscription{
-		Source: orm.SeriesSourceKline, TimeFrame: timeframe, Ins: &orm.Instrument{ID: 1},
-	})
-	if err != nil {
-		return mcpError("validation", "timeframe", boundedDiagnostic(err.Error()))
 	}
 	return nil
 }
 
-func (s *DevServer) mcpQuerySeries(ctx context.Context, args mcpSeriesArgs, source *mcp.Source) (any, error) {
-	if args.SID <= 0 {
-		return nil, mcpError("validation", "sid", "expected a positive symbol ID")
+// mcpDownloadArgs is a K-line download of the data tools; REST series downloads reuse it.
+type mcpDownloadArgs = seriesDownloadIn
+
+// opsNamed picks the operations called names out of ops, in the order given.
+func opsNamed(ops []op.Op, names ...string) []op.Op {
+	out := make([]op.Op, 0, len(names))
+	for _, name := range names {
+		if i := slices.IndexFunc(ops, func(o op.Op) bool { return o.Meta().Name == name }); i >= 0 {
+			out = append(out, ops[i])
+		}
 	}
-	if args.StartMS <= 0 || args.EndMS <= args.StartMS {
-		return nil, mcpError("validation", "start_ms", "expected a positive start before end_ms")
-	}
-	if args.AfterMS != 0 && (args.AfterMS < args.StartMS || args.AfterMS >= args.EndMS) {
-		return nil, mcpError("validation", "after_ms", "cursor is outside the query window")
-	}
-	source.StartMS, source.EndMS = &args.StartMS, &args.EndMS
-	info, err := s.mcpSeriesInfo(args.mcpSeriesSchemaArgs)
-	if err != nil {
-		return nil, err
-	}
-	limit := int(pageLimit(args.Limit, 100, 998))
-	start := args.StartMS
-	if args.AfterMS > 0 {
-		start = args.AfterMS
-	}
-	result, err := base.QuerySeries(ctx, s.Data, base.SeriesArgs{
-		Source: info.Name, TimeFrame: info.TimeFrame, SID: args.SID, Fields: strings.Join(args.Fields, ","),
-		StartMS: start, EndMS: args.EndMS, Limit: limit + 2,
-	})
-	if err != nil {
-		return nil, mcpError("query", "source", boundedDiagnostic(err.Error()))
-	}
-	// Keep a spare row for detecting the next page and allow for the inclusive
-	// lower bound used by both readers.
-	paginateMCPSeries(result, source, args.AfterMS, limit)
-	return result, nil
+	return out
 }
 
-func paginateMCPSeries(result *base.SeriesResult, source *mcp.Source, after int64, limit int) {
-	rows := result.Data
-	for len(rows) > 0 && rows[0].TimeMS <= after {
-		rows = rows[1:]
+// seriesMCPOps are the data tools of the research MCP server beyond the shared read operations.
+func (s *DevServer) seriesMCPOps() []op.Op {
+	return []op.Op{
+		op.Operation[*DevServer, seriesSchemaIn, any]{
+			Meta: op.Meta{Name: "get_series_schema", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+				Summary: "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)"},
+			Handle: func(ctx context.Context, s *DevServer, in seriesSchemaIn) (any, error) {
+				out, err := wdata.SeriesSchema(ctx, s.Data, in.Selector, in.SID)
+				return out, workspaceError(err)
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, seriesQueryIn, *base.SeriesResult]{
+			Meta: op.Meta{Name: "query_series", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+				Paging:  &op.Paging{Max: wdata.QueryMaxLimit, Default: wdata.QueryDefaultLimit},
+				Summary: "Read one page of raw DataSeries values, including custom fields and nulls"},
+			Handle: func(ctx context.Context, s *DevServer, in seriesQueryIn) (*base.SeriesResult, error) {
+				op.AnnotateSource(ctx, func(source *mcp.Source) { source.StartMS, source.EndMS = &in.StartMS, &in.EndMS })
+				result, next, err := wdata.QuerySeries(ctx, s.Data, in.args())
+				if err != nil {
+					return nil, workspaceError(err)
+				}
+				if next > 0 {
+					op.AnnotateSource(ctx, func(source *mcp.Source) { source.NextCursor = next })
+				}
+				return result, nil
+			},
+		}.Bind(s),
+		op.Operation[*DevServer, seriesDownloadIn, any]{
+			Meta: op.Meta{Name: "submit_data_download", Level: op.Run, MaxBytes: 8 << 20,
+				Summary: "Queue an idempotent K-line download and return its research task ID"},
+			Handle: func(ctx context.Context, s *DevServer, in seriesDownloadIn) (any, error) {
+				return s.mcpDownload(ctx, in, op.SourceFrom(ctx))
+			},
+		}.Bind(s),
 	}
-	if len(rows) > limit {
-		rows = rows[:limit]
-		source.NextCursor = rows[len(rows)-1].TimeMS
-	}
-	if rows == nil {
-		rows = []*orm.DataSeries{}
-	}
-	result.Data = rows
+}
+
+func (s *DevServer) registerMCPData(r *mcp.Registry) {
+	op.MCP(r, opsNamed(s.symbolOps(), "list_symbols")...)
+	op.MCP(r, s.seriesMCPOps()[:2]...)
+	op.MCP(r, opsNamed(s.dataOps(), "get_data_coverage")...)
+	op.MCP(r, s.seriesMCPOps()[2])
 }
 
 func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
-	if len(args.Pairs) < 1 || len(args.Pairs) > 100 || len(args.Periods) < 1 || len(args.Periods) > 10 {
-		return nil, mcpError("validation", "pairs", "provide 1–100 pairs and 1–10 periods")
-	}
-	for _, pair := range args.Pairs {
-		if strings.TrimSpace(pair) == "" {
-			return nil, mcpError("validation", "pairs", "pair names cannot be empty")
-		}
-	}
-	for _, period := range args.Periods {
-		if err := validateMCPTF(period); err != nil {
-			return nil, err
-		}
-	}
-	if args.StartMS <= 0 || args.EndMS <= args.StartMS {
-		return nil, mcpError("validation", "start_ms", "expected a positive start before end_ms")
-	}
 	submission, err := newMCPSubmission(mcpDownloadMode, args.Key, args)
 	if err != nil {
 		return nil, err

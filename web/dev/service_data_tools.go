@@ -2,15 +2,13 @@ package dev
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormu"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg/errs"
-	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
 
@@ -24,7 +22,7 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	if s.stopped.Load() {
 		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}
-	if !validActions[args.Action] {
+	if !wdata.ValidTool(args.Action) {
 		return dataToolSubmission{code: 400, message: "invalid action"}, nil
 	}
 
@@ -36,33 +34,10 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 			return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server clock is required")
 		}
 	}
-	var errMsg string
-	mustMarket := false
 	var market *exg.MarketCtx
-	if args.Action == "export" || args.Action == "import" {
-		if args.Folder == "" {
-			errMsg = "folder is required"
-		}
-	} else {
-		mustMarket = true
-		if args.Action != "correct" {
-			if args.StartMs == 0 {
-				errMsg = "startTime is required"
-			} else if len(args.Periods) == 0 {
-				errMsg = "periods is required"
-			}
-		}
-	}
-	if errMsg != "" {
-		return dataToolSubmission{code: 400, message: errMsg}, nil
-	}
-	if args.Action == "download" {
-		for _, tf := range args.Periods {
-			seconds, err := utils2.TFToSecSafe(tf)
-			if err != nil || seconds <= 0 {
-				return dataToolSubmission{code: 400, message: "invalid download timeframe"}, nil
-			}
-		}
+	mustMarket := wdata.ToolNeedsMarket(args.Action)
+	if msg := wdata.CheckTool(args.Action, args.Folder, args.Periods, args.StartMs); msg != "" {
+		return dataToolSubmission{code: 400, message: msg}, nil
 	}
 
 	if code := s.claimMaintenance(); code != http.StatusOK {
@@ -113,26 +88,12 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	}
 
 	if !args.Force {
-		msgTpl := "\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStartMs: %d\nEndMs: %d\n"
-		msg := fmt.Sprintf(msgTpl, args.Market, market.DataVenueID(), len(args.Pairs),
-			args.Periods, args.StartMs, args.EndMs)
-		if args.Action == "download" {
-			barNum := 0
-			for _, tf := range args.Periods {
-				tfMSec := int64(utils2.TFToSecs(tf)) * 1000
-				singleNum := int((args.EndMs - args.StartMs) / tfMSec)
-				barNum += singleNum * len(args.Pairs)
-			}
-			concurrency := 1
-			if s.Data != nil && s.Data.Config != nil && s.Data.Config.View() != nil && s.Data.Config.View().ConcurNum > 0 {
-				concurrency = s.Data.Config.View().ConcurNum
-			}
-			totalMins := barNum/concurrency/core.DownKNumMin + 1
-			msg += fmt.Sprintf("Cost Time: %d Hours %d Minutes", totalMins/60, totalMins%60)
-		} else if !mustMarket {
-			msg = fmt.Sprintf("\nFolder: %s", args.Folder)
+		concurrency := 1
+		if s.Data != nil && s.Data.Config != nil && s.Data.Config.View() != nil {
+			concurrency = s.Data.Config.View().ConcurNum
 		}
-		return dataToolSubmission{code: 401, message: msg}, nil
+		return dataToolSubmission{code: 401, message: wdata.ToolPlan(args.Action, args.Market, market.DataVenueID(),
+			args.Folder, len(args.Pairs), args.Periods, args.StartMs, args.EndMs, concurrency)}, nil
 	}
 
 	// 尝试启动任务

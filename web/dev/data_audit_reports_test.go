@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/rtenv"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -65,7 +66,7 @@ func dataAuditTestWrite(t *testing.T, dir, id string, artifact any) {
 
 func dataAuditTestDir(t *testing.T, instance string) string {
 	t.Helper()
-	dir := filepath.Join(instance, dataAuditReportDir)
+	dir := filepath.Join(instance, wdata.AuditReportDir)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestDataAuditReportsAndDetails(t *testing.T) {
 		{"?end=100", ""},
 	} {
 		body := dataAuditTestGet(t, app, auditListURL+tc.query, 200)
-		var result struct{ Items []dataAuditReportSummary }
+		var result struct{ Items []wdata.AuditSummary }
 		if err := json.Unmarshal(body, &result); err != nil || result.Items == nil {
 			t.Fatalf("list = %s, err = %v", body, err)
 		}
@@ -178,7 +179,7 @@ func TestDataAuditReportConfinementAndInjection(t *testing.T) {
 		dataAuditTestGet(t, app, auditDetailURL+"?id="+name, 404)
 	}
 	other := t.TempDir()
-	if err := os.Symlink(dir, filepath.Join(other, dataAuditReportDir)); err != nil {
+	if err := os.Symlink(dir, filepath.Join(other, wdata.AuditReportDir)); err != nil {
 		t.Fatal(err)
 	}
 	dataAuditTestGet(t, dataAuditTestApp(other), auditDetailURL+"?id=inside", 404)
@@ -213,14 +214,14 @@ func TestDataAuditReportBoundsAndInvalidArtifacts(t *testing.T) {
 	if err := os.WriteFile(bigPath, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(bigPath, dataAuditMaxFileBytes+1); err != nil {
+	if err := os.Truncate(bigPath, wdata.AuditMaxFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	dataAuditTestGet(t, app, auditDetailURL+"?id=oversized", 422)
 	if body := string(dataAuditTestGet(t, app, auditListURL, 200)); !strings.Contains(body, `"id":"safe"`) || strings.Contains(body, `"id":"oversized"`) {
 		t.Fatalf("bounded list = %s", body)
 	}
-	for i := range dataAuditMaxEntries {
+	for i := range wdata.AuditMaxEntries {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("extra-%d", i)), nil, 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -196,7 +196,6 @@ web/base: val  # mutated
 
 web/dev: btInfoKeys  # map,mutated
 web/dev: scriptRuns  # sync.Map,mutated
-web/dev: validActions  # map
 
 web/inspect: findingPaths  # map
 

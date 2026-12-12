@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"bufio"
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +16,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/gofiber/fiber/v2"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"gopkg.in/yaml.v3"
 )
 
@@ -29,107 +28,94 @@ const (
 	factorResearchJobLimit = 32
 )
 
-type factorResearchService struct {
+// FactorDeps is what the factor research jobs need from the server.
+type FactorDeps struct {
+	// DataDir is the data directory; jobs live in its factor-research folder.
+	DataDir func() string
+	// Admit registers one unit of background work with the server and returns its release function;
+	// ok is false while the server is stopping.
+	Admit func() (release func(), ok bool)
+	// Context is cancelled when the server stops; it ends running jobs.
+	Context context.Context
+	// ConfigureProcess puts a job's child process in its own process group.
+	ConfigureProcess func(*exec.Cmd)
+}
+
+// FactorJobs runs factor research jobs one at a time and reads their results. It is disabled unless the
+// server was started with the research switch.
+type FactorJobs struct {
+	Enabled bool
+	deps    FactorDeps
 	mu      sync.Mutex
-	enabled bool
 	active  string
 }
 
-type factorResearchStatus struct {
+// NewFactorJobs builds the job runner.
+func NewFactorJobs(enabled bool, deps FactorDeps) *FactorJobs {
+	return &FactorJobs{Enabled: enabled, deps: deps}
+}
+
+// FactorStatus is the state of one research job.
+type FactorStatus struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
 }
 
-// requireFactorWorkbenchAuth admits only the password-authenticated developer session.
-func requireFactorWorkbenchAuth(c *fiber.Ctx) error {
-	// Set by the developer Basic Auth middleware after credential verification.
-	if c.Locals(devWebAuthUserKey{}) != "banbot" {
-		return fiber.NewError(fiber.StatusForbidden, "start the developer Web server with --password to use the factor workbench")
+// Submit prepares and launches one research job.
+func (j *FactorJobs) Submit(config string) (FactorStatus, error) {
+	if !j.Enabled {
+		return FactorStatus{}, fail.WithStatus(403, "developer factor research is disabled")
 	}
-	return c.Next()
-}
-
-// requireResearchEnabled refuses submissions while the research switch is off.
-func (s *DevServer) requireResearchEnabled(c *fiber.Ctx) error {
-	if !s.factorResearch.enabled {
-		return fiber.NewError(fiber.StatusForbidden, "developer factor research is disabled")
+	if !j.mu.TryLock() {
+		return FactorStatus{}, fail.WithStatus(409, "a factor research job is already being prepared")
 	}
-	return c.Next()
-}
-
-// requireResearchOrigin rejects a cross-origin research submission.
-func requireResearchOrigin(c *fiber.Ctx) error {
-	if origin := c.Get(fiber.HeaderOrigin); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || u.Host != c.Hostname() || (u.Scheme != "http" && u.Scheme != "https") {
-			return fiber.NewError(fiber.StatusForbidden, "research requests must come from the developer Web origin")
-		}
+	defer j.mu.Unlock()
+	if j.active != "" {
+		return FactorStatus{}, fail.WithStatus(409, "a factor research job is already running")
 	}
-	return c.Next()
-}
-
-type factorResearchSubmitIn struct {
-	Config string `json:"config"`
-}
-
-// submitFactorResearchCore prepares and launches one research job.
-func (s *DevServer) submitFactorResearchCore(req factorResearchSubmitIn) (factorResearchStatus, error) {
-	if !s.factorResearch.enabled {
-		return factorResearchStatus{}, failWorkbench(403, "developer factor research is disabled")
+	release, ok := j.deps.Admit()
+	if !ok {
+		return FactorStatus{}, fail.WithStatus(503, "developer server is stopping")
 	}
-	if !s.factorResearch.mu.TryLock() {
-		return factorResearchStatus{}, failWorkbench(409, "a factor research job is already being prepared")
-	}
-	defer s.factorResearch.mu.Unlock()
-	if s.factorResearch.active != "" {
-		return factorResearchStatus{}, failWorkbench(409, "a factor research job is already running")
-	}
-	s.wsMu.Lock()
-	if s.stopped.Load() {
-		s.wsMu.Unlock()
-		return factorResearchStatus{}, failWorkbench(503, "developer server is stopping")
-	}
-	s.wg.Add(1)
-	s.wsMu.Unlock()
 	launched := false
 	defer func() {
 		if !launched {
-			s.wg.Done()
+			release()
 		}
 	}()
-	base := filepath.Join(s.DataDir(), "factor-research")
+	base := filepath.Join(j.deps.DataDir(), "factor-research")
 	if err := os.Mkdir(base, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return factorResearchStatus{}, failWorkbench(500, "cannot initialize the research results directory")
+		return FactorStatus{}, fail.WithStatus(500, "cannot initialize the research results directory")
 	}
-	if err := optimizeRealDir(base); err != nil {
-		return factorResearchStatus{}, failWorkbench(500, "invalid research results directory")
+	if err := realDir(base); err != nil {
+		return FactorStatus{}, fail.WithStatus(500, "invalid research results directory")
 	}
 	baseDir, err := os.Open(base)
 	if err != nil {
-		return factorResearchStatus{}, failWorkbench(500, "cannot inspect research results directory")
+		return FactorStatus{}, fail.WithStatus(500, "cannot inspect research results directory")
 	}
 	jobs, readErr := baseDir.ReadDir(factorResearchJobLimit)
 	_ = baseDir.Close()
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		return factorResearchStatus{}, failWorkbench(500, "cannot inspect research results directory")
+		return FactorStatus{}, fail.WithStatus(500, "cannot inspect research results directory")
 	}
 	if len(jobs) >= factorResearchJobLimit {
-		return factorResearchStatus{}, failWorkbench(409, "research job directory has reached its 32-job limit")
+		return FactorStatus{}, fail.WithStatus(409, "research job directory has reached its 32-job limit")
 	}
 	id := rand.Text()
 	dir := filepath.Join(base, id)
 	if err := os.Mkdir(dir, 0700); err != nil {
-		return factorResearchStatus{}, failWorkbench(500, "cannot create research job directory")
+		return FactorStatus{}, fail.WithStatus(500, "cannot create research job directory")
 	}
-	if err := prepareFactorResearch(s.DataDir(), dir, req.Config); err != nil {
+	if err := prepareFactorResearch(j.deps.DataDir(), dir, config); err != nil {
 		_ = os.RemoveAll(dir)
-		return factorResearchStatus{}, &workbenchFail{status: 400, err: err}
+		return FactorStatus{}, fail.WithStatus(400, err.Error())
 	}
-	s.factorResearch.active = id
+	j.active = id
 	launched = true
-	go s.runFactorResearch(id, dir)
-	return factorResearchStatus{ID: id, Status: "running"}, nil
+	go j.run(id, dir, release)
+	return FactorStatus{ID: id, Status: "running"}, nil
 }
 
 func prepareFactorResearch(dataDir, dir, raw string) error {
@@ -167,7 +153,7 @@ func prepareFactorResearch(dataDir, dir, raw string) error {
 		return err
 	}
 	archivesPath := filepath.Join(dataDir, "factor-archives")
-	if err := optimizeRealDir(archivesPath); err != nil {
+	if err := realDir(archivesPath); err != nil {
 		return fmt.Errorf("factor-archives must be a local directory under BanDataDir")
 	}
 	archives, err := os.OpenRoot(archivesPath)
@@ -179,7 +165,7 @@ func prepareFactorResearch(dataDir, dir, raw string) error {
 	copies := make(map[string]string)
 	copyArchive := func(raw any) (string, error) {
 		name, ok := raw.(string)
-		if !ok || !filepath.IsLocal(name) || hasParentPathComponent(name) || strings.ContainsAny(name, "\\$@\x00") {
+		if !ok || !filepath.IsLocal(name) || HasParentComponent(name) || strings.ContainsAny(name, "\\$@\x00") {
 			return "", fmt.Errorf("archives require relative paths inside factor-archives")
 		}
 		name = filepath.Clean(name)
@@ -331,24 +317,24 @@ func snapshotFactorArchive(root *os.Root, name, target string, remaining int64) 
 	return n, nil
 }
 
-func newFactorResearchCommand(ctx context.Context, exe, dir string) *exec.Cmd {
+func (j *FactorJobs) command(ctx context.Context, exe, dir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, "research", "--no-default", "--net-off",
 		"--level", "error", "--datadir", dir, "--config", filepath.Join(dir, "config.yml"))
 	cmd.Dir = dir
 	cmd.Env = []string{"BanDataDir=" + dir, "GOMEMLIMIT=768MiB", "GOMAXPROCS=2"}
-	configureOptimizeProcess(cmd)
+	j.deps.ConfigureProcess(cmd)
 	return cmd
 }
 
-func (s *DevServer) runFactorResearch(id, dir string) {
-	defer s.wg.Done()
+func (j *FactorJobs) run(id, dir string, release func()) {
+	defer release()
 	defer func() {
-		s.factorResearch.mu.Lock()
-		s.factorResearch.active = ""
-		s.factorResearch.mu.Unlock()
+		j.mu.Lock()
+		j.active = ""
+		j.mu.Unlock()
 	}()
-	status := factorResearchStatus{ID: id, Status: "failed"}
-	status.Error = executeFactorResearch(s.ctx, dir)
+	status := FactorStatus{ID: id, Status: "failed"}
+	status.Error = j.execute(dir)
 	if status.Error == "" {
 		status.Status = "done"
 	} else {
@@ -382,18 +368,18 @@ func (w *factorOutputWriter) Write(body []byte) (int, error) {
 	return n, err
 }
 
-func executeFactorResearch(parent context.Context, dir string) string {
+func (j *FactorJobs) execute(dir string) string {
 	exe, err := os.Executable()
 	if err != nil {
 		return "Research executable unavailable."
 	}
-	ctx, cancel := context.WithTimeout(parent, factorResearchTimeout)
+	ctx, cancel := context.WithTimeout(j.deps.Context, factorResearchTimeout)
 	defer cancel()
 	file, err := os.OpenFile(filepath.Join(dir, "output.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "Research results are unavailable."
 	}
-	cmd := newFactorResearchCommand(ctx, exe, dir)
+	cmd := j.command(ctx, exe, dir)
 	output := &factorOutputWriter{dst: file, remaining: factorOutputLimit}
 	cmd.Stdout = output
 	// CLI errors may contain configuration values or private filesystem paths.
@@ -416,13 +402,13 @@ func validFactorResearchID(id string) bool {
 	return len(id) == 26 && strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == ""
 }
 
-func (s *DevServer) factorResearchJob(id string) (*os.Root, factorResearchStatus, error) {
-	status := factorResearchStatus{ID: id, Status: "failed", Error: "Research was interrupted before results were published."}
+func (j *FactorJobs) job(id string) (*os.Root, FactorStatus, error) {
+	status := FactorStatus{ID: id, Status: "failed", Error: "Research was interrupted before results were published."}
 	if !validFactorResearchID(id) {
 		return nil, status, os.ErrNotExist
 	}
-	base := filepath.Join(s.DataDir(), "factor-research")
-	if err := optimizeRealDir(base); err != nil {
+	base := filepath.Join(j.deps.DataDir(), "factor-research")
+	if err := realDir(base); err != nil {
 		return nil, status, os.ErrNotExist
 	}
 	baseRoot, err := os.OpenRoot(base)
@@ -438,15 +424,15 @@ func (s *DevServer) factorResearchJob(id string) (*os.Root, factorResearchStatus
 	if err != nil {
 		return nil, status, err
 	}
-	s.factorResearch.mu.Lock()
-	active := s.factorResearch.active == id
-	s.factorResearch.mu.Unlock()
+	j.mu.Lock()
+	active := j.active == id
+	j.mu.Unlock()
 	if active {
-		return root, factorResearchStatus{ID: id, Status: "running"}, nil
+		return root, FactorStatus{ID: id, Status: "running"}, nil
 	}
 	if info, err := root.Lstat("status.json"); err == nil && info.Mode().IsRegular() && info.Size() <= 4096 {
 		raw, _ := root.ReadFile("status.json")
-		var saved factorResearchStatus
+		var saved FactorStatus
 		if json.Unmarshal(raw, &saved) == nil && saved.ID == id && (saved.Status == "done" || saved.Status == "failed") {
 			status = saved
 		}
@@ -454,62 +440,64 @@ func (s *DevServer) factorResearchJob(id string) (*os.Root, factorResearchStatus
 	return root, status, nil
 }
 
-func (s *DevServer) getFactorResearchCore(id string) (factorResearchStatus, error) {
-	if !s.factorResearch.enabled {
-		return factorResearchStatus{}, failWorkbench(403, "developer factor research is disabled")
+// Status reads the state of a job.
+func (j *FactorJobs) Status(id string) (FactorStatus, error) {
+	if !j.Enabled {
+		return FactorStatus{}, fail.WithStatus(403, "developer factor research is disabled")
 	}
-	root, status, err := s.factorResearchJob(id)
+	root, status, err := j.job(id)
 	if err != nil {
-		return factorResearchStatus{}, failWorkbench(404, "research job not found")
+		return FactorStatus{}, fail.WithStatus(404, "research job not found")
 	}
 	defer root.Close()
 	return status, nil
 }
 
-// getFactorArtifactCore reads one page of a finished job's output; a negative offset is invalid.
-func (s *DevServer) getFactorArtifactCore(id, kind string, offset int) (factorArtifactPage, error) {
-	if !s.factorResearch.enabled {
-		return factorArtifactPage{}, failWorkbench(403, "developer factor research is disabled")
+// Artifact reads one page of a finished job's output; a negative offset is invalid.
+func (j *FactorJobs) Artifact(id, kind string, offset int) (ArtifactPage, error) {
+	if !j.Enabled {
+		return ArtifactPage{}, fail.WithStatus(403, "developer factor research is disabled")
 	}
 	switch kind {
 	case "summary", "evaluation", "portfolio", "panel":
 	default:
-		return factorArtifactPage{}, failWorkbench(400, "unknown research artifact")
+		return ArtifactPage{}, fail.WithStatus(400, "unknown research artifact")
 	}
 	if offset < 0 || offset > factorOutputLimit {
-		return factorArtifactPage{}, failWorkbench(400, "invalid artifact offset")
+		return ArtifactPage{}, fail.WithStatus(400, "invalid artifact offset")
 	}
-	root, status, err := s.factorResearchJob(id)
+	root, status, err := j.job(id)
 	if err != nil {
-		return factorArtifactPage{}, failWorkbench(404, "research job not found")
+		return ArtifactPage{}, fail.WithStatus(404, "research job not found")
 	}
 	defer root.Close()
 	if status.Status != "done" {
-		return factorArtifactPage{}, failWorkbench(409, "research results are unavailable")
+		return ArtifactPage{}, fail.WithStatus(409, "research results are unavailable")
 	}
 	info, err := root.Lstat("output.jsonl")
 	if err != nil || !info.Mode().IsRegular() || info.Size() > factorOutputLimit {
-		return factorArtifactPage{}, failWorkbench(404, "research output is unavailable")
+		return ArtifactPage{}, fail.WithStatus(404, "research output is unavailable")
 	}
 	file, err := root.Open("output.jsonl")
 	if err != nil {
-		return factorArtifactPage{}, failWorkbench(404, "research output is unavailable")
+		return ArtifactPage{}, fail.WithStatus(404, "research output is unavailable")
 	}
 	defer file.Close()
 	result, err := readFactorArtifact(file, kind, offset)
 	if err != nil {
-		return factorArtifactPage{}, failWorkbench(422, "research output contains an unreadable row")
+		return ArtifactPage{}, fail.WithStatus(422, "research output contains an unreadable row")
 	}
 	return result, nil
 }
 
-type factorArtifactPage struct {
+// ArtifactPage is one page of result rows; Next is the offset of the following page, zero at the end.
+type ArtifactPage struct {
 	Rows []json.RawMessage `json:"rows"`
 	Next int               `json:"next,omitempty"`
 }
 
-func readFactorArtifact(reader io.Reader, kind string, offset int) (factorArtifactPage, error) {
-	result := factorArtifactPage{Rows: []json.RawMessage{}}
+func readFactorArtifact(reader io.Reader, kind string, offset int) (ArtifactPage, error) {
+	result := ArtifactPage{Rows: []json.RawMessage{}}
 	scanner := bufio.NewScanner(io.LimitReader(reader, factorOutputLimit))
 	scanner.Buffer(make([]byte, 32768), factorOutputRowLimit)
 	matched, size := 0, 0
@@ -559,4 +547,16 @@ func factorArtifactKind(line []byte) string {
 		return "summary"
 	}
 	return ""
+}
+
+// realDir checks that dir is a directory and not a symbolic link.
+func realDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fail.WithStatus(400, "invalid results directory")
+	}
+	return nil
 }

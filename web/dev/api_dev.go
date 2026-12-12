@@ -53,8 +53,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regTaskCenterAPI(api)
 	s.regDeployAPI(api)
 	s.regPackageAPI(api)
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard()}}, s.diagnosticOps()...)
-	api.Post("/data_series_download", sameOriginDataDiagnostic(s.handleDataSeriesDownload))
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard(), limitBody(seriesDownloadBodyLimit)}}, s.diagnosticOps()...)
 	s.mountStrict(api, s.auditOps())
 }
 

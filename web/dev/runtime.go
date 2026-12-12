@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -47,6 +48,7 @@ type DevServer struct {
 		mu      sync.Mutex
 		script  *scriptmcp.Env
 		connect *connect.Service
+		audit   *wdata.AuditReader
 	}
 
 	maintenance       DataToolsRunner

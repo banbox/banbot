@@ -3,6 +3,7 @@ package dev
 import (
 	"encoding/json"
 	"github.com/banbox/banbot/rtenv"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,7 +39,7 @@ func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instru
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
 	}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
-	app := fiber.New(fiber.Config{ReadBufferSize: 2 * maxDerivedDiagnosticQuery})
+	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})
 	mountStrictWith(app.Group("/api/dev"), s.auditOps())
 	return s, app, symbol
 }
@@ -56,9 +57,9 @@ func requestDerivedDiagnostic(t *testing.T, app *fiber.App, query string, status
 	return res
 }
 
-func decodeDerivedDiagnostic(t *testing.T, res *http.Response) derivedDiagnosticResult {
+func decodeDerivedDiagnostic(t *testing.T, res *http.Response) wdata.DerivedResult {
 	t.Helper()
-	var out derivedDiagnosticResult
+	var out wdata.DerivedResult
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +92,10 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 		got.DeclarationID != canonical || got.DeclarationSID != sub.Ins.ID || got.StreamID != stream.ID || got.StreamSID != stream.Stream.SID {
 		t.Fatalf("unexpected diagnostic identity: %+v", got)
 	}
-	if got.Alignment == nil || *got.Alignment != (derivedDiagnosticAlignment{Mode: "closed_bar_timestamp", Fill: "skip", MaxWaitMS: 50, LiveWaitMS: 50}) {
+	if got.Alignment == nil || *got.Alignment != (wdata.DerivedAlignment{Mode: "closed_bar_timestamp", Fill: "skip", MaxWaitMS: 50, LiveWaitMS: 50}) {
 		t.Fatalf("alignment = %+v", got.Alignment)
 	}
-	if got.Warmup == nil || *got.Warmup != (derivedDiagnosticWarmup{RequestedBars: 10, LookbackBars: 15, MaxWindowBars: 8, SourceBars: legs[0].WarmupNum}) {
+	if got.Warmup == nil || *got.Warmup != (wdata.DerivedWarmup{RequestedBars: 10, LookbackBars: 15, MaxWindowBars: 8, SourceBars: legs[0].WarmupNum}) {
 		t.Fatalf("warmup = %+v", got.Warmup)
 	}
 	if len(got.SourceLegs) != len(legs) {
@@ -151,7 +152,7 @@ func TestDerivedDiagnosticsRejectsUnsafeInputs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { requestDerivedDiagnostic(t, app, query, http.StatusBadRequest) })
 	}
-	requestDerivedDiagnostic(t, app, "expression="+strings.Repeat("x", maxDerivedDiagnosticQuery), http.StatusRequestURITooLong)
+	requestDerivedDiagnostic(t, app, "expression="+strings.Repeat("x", wdata.MaxDerivedQuery), http.StatusRequestURITooLong)
 	res, err := app.Test(httptest.NewRequest(http.MethodGet, derivedDiagnosticPath, strings.NewReader(`{"config_path":"config.yml"}`)))
 	if err != nil {
 		t.Fatal(err)

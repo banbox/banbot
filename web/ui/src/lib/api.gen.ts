@@ -492,6 +492,17 @@ export interface DevGetDataSeriesDiagnosticsInput {
 
 export type DevGetDataSeriesDiagnosticsOutput = null | { coverage?: null | { spans: null | Array<{ end_ms: number; start_ms: number; state: string; }>; sparse: boolean; truncated: boolean; }; coverage_error?: boolean; data: null | Array<{ closed: boolean; end_ms: number; time_ms: number; values: Record<string, unknown>; }>; download_available?: boolean; fields?: null | Array<string>; schema: null | { fields: null | Array<{ name: string; nullability: string; role?: string; type: string; }>; source: string; stored_timeframe: string; table: string; timeframe: string; }; symbol?: string; values_error?: boolean; };
 
+export interface DevStartDataSeriesDownloadInput {
+	source: string;
+	timeframe: string;
+	sid?: number;
+	start_ms?: number;
+	end_ms?: number;
+	idempotency_key: string;
+}
+
+export type DevStartDataSeriesDownloadOutput = { data: unknown; };
+
 export interface DevListDataAuditReportsInput {
 	cursor?: string;
 	limit?: number;
@@ -829,6 +840,7 @@ export const devOperations = {
 	script_api_list: { method: 'GET', path: '/api/dev/script/list', level: 'read' },
 	script_api_runs: { method: 'GET', path: '/api/dev/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/dev/palette', level: 'read' },
+	start_data_series_download: { method: 'POST', path: '/api/dev/data_series_download', level: 'trade' },
 	start_deploy_run: { method: 'POST', path: '/api/dev/deploy/start', level: 'trade' },
 	stop_deploy_run: { method: 'POST', path: '/api/dev/deploy/stop', level: 'trade' },
 	update_note: { method: 'POST', path: '/api/dev/update_note', level: 'trade' },
@@ -927,6 +939,7 @@ export interface DevOperationTypes {
 	script_api_list: { input: DevScriptApiListInput; output: DevScriptApiListOutput };
 	script_api_runs: { input: DevScriptApiRunsInput; output: DevScriptApiRunsOutput };
 	search_palette: { input: DevSearchPaletteInput; output: DevSearchPaletteOutput };
+	start_data_series_download: { input: DevStartDataSeriesDownloadInput; output: DevStartDataSeriesDownloadOutput };
 	start_deploy_run: { input: DevStartDeployRunInput; output: DevStartDeployRunOutput };
 	stop_deploy_run: { input: DevStopDeployRunInput; output: DevStopDeployRunOutput };
 	update_note: { input: DevUpdateNoteInput; output: DevUpdateNoteOutput };

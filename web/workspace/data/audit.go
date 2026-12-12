@@ -1,4 +1,7 @@
-package dev
+// Package data holds the stored-data services behind the Web data pages: audit reports, series
+// diagnostics, derived-series previews and the series-download rules. Nothing here depends on the Web
+// server; callers hand in a Deps struct.
+package data
 
 import (
 	"bytes"
@@ -19,25 +22,23 @@ import (
 	"github.com/banbox/banbot/audit"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banexg"
-	"github.com/gofiber/fiber/v2"
 )
 
 const (
-	dataAuditReportDir    = "audit-reports"
-	dataAuditMaxEntries   = 512
-	dataAuditMaxFileBytes = 4 << 20
-	dataAuditMaxListBytes = 32 << 20
+	AuditReportDir    = "audit-reports"
+	AuditMaxEntries   = 512
+	AuditMaxFileBytes = 4 << 20
+	auditMaxListBytes = 32 << 20
 )
 
 var (
-	dataAuditIDPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$`)
-	dataAuditArchivePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	dataAuditReadSlots      = make(chan struct{}, 2)
-	errDataAuditInvalid     = errors.New("invalid or oversized data audit report")
-	errDataAuditLimit       = errors.New("data audit report scan limit exceeded")
+	auditIDPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$`)
+	auditArchivePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	ErrAuditInvalid     = errors.New("invalid or oversized data audit report")
+	ErrAuditLimit       = errors.New("data audit report scan limit exceeded")
 )
 
-type dataAuditReportSummary struct {
+type AuditSummary struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
 	Archive    string `json:"archive,omitempty"`
@@ -46,12 +47,12 @@ type dataAuditReportSummary struct {
 	ModifiedMS int64  `json:"modified_ms"`
 }
 
-type dataAuditReportDetail struct {
-	dataAuditReportSummary
+type AuditDetail struct {
+	AuditSummary
 	Report any `json:"report"`
 }
 
-type dataAuditRefreshEvidence struct {
+type auditRefreshEvidence struct {
 	SHA256          string               `json:"stage_sha256"`
 	Review          *audit.RefreshReport `json:"review"`
 	BaselineAlerts  []audit.FlatAlert    `json:"baseline_alerts"`
@@ -59,7 +60,7 @@ type dataAuditRefreshEvidence struct {
 	Applied         *bool                `json:"applied"`
 }
 
-type dataAuditFundingEvidence struct {
+type auditFundingEvidence struct {
 	StartMS    *int64                  `json:"start_ms"`
 	StopMS     *int64                  `json:"stop_ms"`
 	Matched    *int                    `json:"matched"`
@@ -68,29 +69,70 @@ type dataAuditFundingEvidence struct {
 	LedgerOnly []string                `json:"ledger_only_ids"`
 }
 
-type dataAuditFilter struct {
-	archive    string
-	start, end *int64
+// AuditFilter narrows the stored reports: Start and End bound the data range a report covers.
+type AuditFilter struct {
+	Archive    string
+	Start, End *int64
 }
 
-func dataAuditHTTPError(err error) error {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return fiber.NewError(fiber.StatusNotFound, "data audit report not found")
-	case errors.Is(err, errDataAuditInvalid):
-		return fiber.NewError(fiber.StatusUnprocessableEntity, errDataAuditInvalid.Error())
-	case errors.Is(err, errDataAuditLimit):
-		return fiber.NewError(fiber.StatusServiceUnavailable, errDataAuditLimit.Error())
+// ValidArchiveName reports whether name is a refresh archive file name an audit filter may use.
+func ValidArchiveName(name string) bool { return auditArchivePattern.MatchString(name) }
+
+// ErrAuditBusy means the concurrent audit read slots are taken.
+var ErrAuditBusy = errors.New("data audit report reader is busy")
+
+// AuditReader reads the audit reports under a data directory; at most two reads run at once.
+type AuditReader struct {
+	dataDir func() string
+	slots   chan struct{}
+}
+
+// NewAuditReader reads the reports below the directory dataDir returns.
+func NewAuditReader(dataDir func() string) *AuditReader {
+	return &AuditReader{dataDir: dataDir, slots: make(chan struct{}, 2)}
+}
+
+func (r *AuditReader) acquire() (release func(), err error) {
+	select {
+	case r.slots <- struct{}{}:
+		return func() { <-r.slots }, nil
 	default:
-		return fiber.NewError(fiber.StatusInternalServerError, "failed to read data audit reports")
+		return nil, ErrAuditBusy
 	}
 }
 
-func validDataAuditID(id string) bool {
-	return dataAuditIDPattern.MatchString(id) && filepath.IsLocal(id+".json")
+// List returns the reports matching filter, newest first.
+func (r *AuditReader) List(filter AuditFilter) ([]AuditSummary, error) {
+	release, err := r.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return listAuditReports(r.dataDir(), filter)
 }
 
-func openDataAuditRoot(dataDir string) (*os.Root, error) {
+// Read returns one report by ID.
+func (r *AuditReader) Read(id string) (AuditDetail, error) {
+	release, err := r.acquire()
+	if err != nil {
+		return AuditDetail{}, err
+	}
+	defer release()
+	root, err := openAuditRoot(r.dataDir())
+	if err != nil {
+		return AuditDetail{}, err
+	}
+	defer root.Close()
+	budget := int64(AuditMaxFileBytes)
+	return readAuditReport(root, id, &budget)
+}
+
+// ValidAuditID reports whether id is a well-formed report ID.
+func ValidAuditID(id string) bool {
+	return auditIDPattern.MatchString(id) && filepath.IsLocal(id+".json")
+}
+
+func openAuditRoot(dataDir string) (*os.Root, error) {
 	if dataDir == "" {
 		return nil, fs.ErrNotExist
 	}
@@ -99,14 +141,14 @@ func openDataAuditRoot(dataDir string) (*os.Root, error) {
 		return nil, err
 	}
 	defer base.Close()
-	info, err := base.Lstat(dataAuditReportDir)
+	info, err := base.Lstat(AuditReportDir)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
 		return nil, fs.ErrNotExist
 	}
-	root, err := base.OpenRoot(dataAuditReportDir)
+	root, err := base.OpenRoot(AuditReportDir)
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +160,9 @@ func openDataAuditRoot(dataDir string) (*os.Root, error) {
 	return root, nil
 }
 
-func listDataAuditReports(dataDir string, filter dataAuditFilter) ([]dataAuditReportSummary, error) {
-	reports := make([]dataAuditReportSummary, 0)
-	root, err := openDataAuditRoot(dataDir)
+func listAuditReports(dataDir string, filter AuditFilter) ([]AuditSummary, error) {
+	reports := make([]AuditSummary, 0)
+	root, err := openAuditRoot(dataDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return reports, nil
 	}
@@ -133,28 +175,28 @@ func listDataAuditReports(dataDir string, filter dataAuditFilter) ([]dataAuditRe
 		return nil, err
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(dataAuditMaxEntries + 1)
+	entries, err := dir.ReadDir(AuditMaxEntries + 1)
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
-	if len(entries) > dataAuditMaxEntries {
-		return nil, errDataAuditLimit
+	if len(entries) > AuditMaxEntries {
+		return nil, ErrAuditLimit
 	}
-	budget := int64(dataAuditMaxListBytes)
+	budget := int64(auditMaxListBytes)
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || !entry.Type().IsRegular() || !validDataAuditID(id) {
+		if !ok || !entry.Type().IsRegular() || !ValidAuditID(id) {
 			continue
 		}
-		report, err := readDataAuditReport(root, id, &budget)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errDataAuditInvalid) {
+		report, err := readAuditReport(root, id, &budget)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrAuditInvalid) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if filter.matches(report.dataAuditReportSummary) {
-			reports = append(reports, report.dataAuditReportSummary)
+		if filter.matches(report.AuditSummary) {
+			reports = append(reports, report.AuditSummary)
 		}
 	}
 	sort.Slice(reports, func(i, j int) bool {
@@ -166,15 +208,15 @@ func listDataAuditReports(dataDir string, filter dataAuditFilter) ([]dataAuditRe
 	return reports, nil
 }
 
-func (f dataAuditFilter) matches(report dataAuditReportSummary) bool {
-	return (f.archive == "" || f.archive == report.Archive) &&
-		(f.start == nil || report.EndMS != nil && *report.EndMS > *f.start) &&
-		(f.end == nil || report.StartMS != nil && *report.StartMS < *f.end)
+func (f AuditFilter) matches(report AuditSummary) bool {
+	return (f.Archive == "" || f.Archive == report.Archive) &&
+		(f.Start == nil || report.EndMS != nil && *report.EndMS > *f.Start) &&
+		(f.End == nil || report.StartMS != nil && *report.StartMS < *f.End)
 }
 
-func readDataAuditReport(root *os.Root, id string, budget *int64) (dataAuditReportDetail, error) {
-	var report dataAuditReportDetail
-	if !validDataAuditID(id) {
+func readAuditReport(root *os.Root, id string, budget *int64) (AuditDetail, error) {
+	var report AuditDetail
+	if !ValidAuditID(id) {
 		return report, fs.ErrNotExist
 	}
 	name := id + ".json"
@@ -199,11 +241,11 @@ func readDataAuditReport(root *os.Root, id string, budget *int64) (dataAuditRepo
 		return report, fs.ErrNotExist
 	}
 	size := opened.Size()
-	if size == 0 || size > dataAuditMaxFileBytes {
-		return report, errDataAuditInvalid
+	if size == 0 || size > AuditMaxFileBytes {
+		return report, ErrAuditInvalid
 	}
 	if size > *budget {
-		return report, errDataAuditLimit
+		return report, ErrAuditLimit
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, size))
 	*budget -= int64(len(raw))
@@ -215,17 +257,17 @@ func readDataAuditReport(root *os.Root, id string, budget *int64) (dataAuditRepo
 		return report, err
 	}
 	if int64(len(raw)) != size || current.Size() != size || !current.ModTime().Equal(opened.ModTime()) {
-		return report, errDataAuditInvalid
+		return report, ErrAuditInvalid
 	}
 	report.ID = id
 	report.ModifiedMS = opened.ModTime().UnixMilli()
 	if !report.decode(raw) {
-		return report, errDataAuditInvalid
+		return report, ErrAuditInvalid
 	}
 	return report, nil
 }
 
-func (r *dataAuditReportDetail) decode(raw []byte) bool {
+func (r *AuditDetail) decode(raw []byte) bool {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return false
@@ -235,7 +277,7 @@ func (r *dataAuditReportDetail) decode(raw []byte) bool {
 	if _, refresh := fields["review"]; refresh {
 		var artifact struct {
 			Stage string `json:"stage"`
-			dataAuditRefreshEvidence
+			auditRefreshEvidence
 		}
 		if decoder.Decode(&artifact) != nil || artifact.Stage == "" || artifact.Review == nil ||
 			artifact.Applied == nil || *artifact.Applied || len(artifact.SHA256) != 64 {
@@ -246,7 +288,7 @@ func (r *dataAuditReportDetail) decode(raw []byte) bool {
 		}
 		r.Kind = "refresh-review"
 		archive := path.Base(strings.ReplaceAll(artifact.Stage, `\`, "/"))
-		if dataAuditArchivePattern.MatchString(archive) {
+		if auditArchivePattern.MatchString(archive) {
 			r.Archive = archive
 		}
 		for _, change := range artifact.Review.Changes {
@@ -257,12 +299,12 @@ func (r *dataAuditReportDetail) decode(raw []byte) bool {
 				r.addEvidenceTime(alert.TimeMS)
 			}
 		}
-		r.Report = artifact.dataAuditRefreshEvidence
+		r.Report = artifact.auditRefreshEvidence
 		return true
 	}
 	var artifact struct {
 		Account *execution.AccountKey `json:"account"`
-		dataAuditFundingEvidence
+		auditFundingEvidence
 	}
 	if decoder.Decode(&artifact) != nil || artifact.Account == nil || artifact.Account.Validate() != nil ||
 		artifact.StartMS == nil || artifact.StopMS == nil || *artifact.StartMS < 0 || *artifact.StopMS <= *artifact.StartMS ||
@@ -271,11 +313,11 @@ func (r *dataAuditReportDetail) decode(raw []byte) bool {
 	}
 	r.Kind = "funding"
 	r.StartMS, r.EndMS = artifact.StartMS, artifact.StopMS
-	r.Report = artifact.dataAuditFundingEvidence
+	r.Report = artifact.auditFundingEvidence
 	return true
 }
 
-func (r *dataAuditReportSummary) addEvidenceTime(at int64) {
+func (r *AuditSummary) addEvidenceTime(at int64) {
 	if at < 0 || at == math.MaxInt64 {
 		return
 	}

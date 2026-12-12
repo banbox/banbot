@@ -32,19 +32,37 @@ func (s *DevServer) setupService() *setup.Service {
 	return setup.New(deps)
 }
 
-// workspaceError maps the error of a workspace package to the shared API error: the status the package chose
-// is kept for REST and the failing form fields travel as details.
+// workspaceError maps the error of a workspace package to the shared API error. An explicit status is kept
+// for REST and the failing form fields travel as details; otherwise the failure Kind picks the code.
 func workspaceError(err error) error {
 	var f *fail.Error
 	if !errors.As(err, &f) {
 		return err
 	}
-	te := statusToolError(f.Status, f.Msg)
-	te.Status, te.Field = f.Status, f.Field
-	if len(f.Fields) > 0 {
-		te.Details = f.Fields
+	if f.Status != 0 {
+		te := statusToolError(f.Status, f.Reason)
+		te.Status, te.Field = f.Status, f.Field
+		if len(f.Fields) > 0 {
+			te.Details = f.Fields
+		}
+		return te
 	}
-	return te
+	out := &mcp.ToolError{Stage: f.Stage, Field: f.Field, Reason: f.Reason}
+	switch f.Kind {
+	case fail.KindInvalid:
+		out.Code, out.Stage = mcp.CodeInvalidArgument, "validation"
+	case fail.KindNotFound:
+		out.Code, out.Stage = mcp.CodeNotFound, "lookup"
+	case fail.KindUnavailable:
+		out.Code, out.Stage = mcp.CodeUnavailable, "execution"
+	case fail.KindConflict:
+		out.Code, out.Stage = mcp.CodeConflict, "conflict"
+	case fail.KindForbidden:
+		out.Code, out.Stage = mcp.CodeForbidden, "authorization"
+	case fail.KindBusy:
+		out.Code, out.Stage, out.Retryable, out.RetryAfterMS = mcp.CodeInProgress, "submission", true, 1000
+	}
+	return out
 }
 
 type setupModeOut struct {

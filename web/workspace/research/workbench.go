@@ -1,8 +1,10 @@
-package dev
+// Package research holds the factor workbench and research-run services behind the Web research pages:
+// factor YAML drafts, the factor research job runner and the research run workspace. Nothing here depends
+// on the Web server; callers hand in explicit Deps.
+package research
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -33,34 +35,10 @@ func decodeFactorWorkbenchYAML(raw string, target any, strict bool) error {
 	return nil
 }
 
-// workbenchFail is a failed workbench operation carrying the HTTP status REST answers with.
-type workbenchFail struct {
-	status int
-	err    error
-}
-
-func (f *workbenchFail) Error() string { return f.err.Error() }
-
-func failWorkbench(status int, format string, args ...any) error {
-	return &workbenchFail{status: status, err: fmt.Errorf(format, args...)}
-}
-
-// workbenchToolError maps a workbench failure to the tool error of its status; a plain error is a bad argument.
-func workbenchToolError(err error) error {
-	var fail *workbenchFail
-	if errors.As(err, &fail) {
-		return statusToolError(fail.status, fail.err.Error())
-	}
-	return statusToolError(400, err.Error())
-}
-
-type workbenchValidateIn struct {
-	Spec string `json:"spec"`
-}
-
-func validateWorkbenchExpressionCore(req workbenchValidateIn) (map[string]any, error) {
+// ValidateExpression compiles a factor expression spec and reports its inputs, outputs, warmup and hash.
+func ValidateExpression(specYAML string) (map[string]any, error) {
 	var spec expr.Spec
-	if err := decodeFactorWorkbenchYAML(req.Spec, &spec, true); err != nil {
+	if err := decodeFactorWorkbenchYAML(specYAML, &spec, true); err != nil {
 		return nil, err
 	}
 	plan, combo, err := runner.CompileDefinition(runner.Config{Expressions: &spec})
@@ -75,21 +53,24 @@ func validateWorkbenchExpressionCore(req workbenchValidateIn) (map[string]any, e
 	}, nil
 }
 
-type workbenchDraftRequest struct {
+// DraftRequest is a policy edit: Changes maps a form field to its new text, nil clears the field.
+type DraftRequest struct {
 	Config  string             `json:"config"`
 	Index   *int               `json:"index"`
 	Changes map[string]*string `json:"changes"`
 }
 
-type workbenchDraftPolicy struct {
+// DraftPolicy is the form view of one editable policy.
+type DraftPolicy struct {
 	Index  int               `json:"index"`
 	Name   string            `json:"name"`
 	Fields map[string]string `json:"fields"`
 }
 
-type workbenchDraft struct {
-	Config   string                 `json:"config,omitempty"`
-	Policies []workbenchDraftPolicy `json:"policies"`
+// Draft is the updated YAML (only after changes) and the editable policies.
+type Draft struct {
+	Config   string        `json:"config,omitempty"`
+	Policies []DraftPolicy `json:"policies"`
 }
 
 var workbenchDraftFields = []string{
@@ -194,7 +175,9 @@ func workbenchHasAnchor(node *yaml.Node) bool {
 	return false
 }
 
-func editWorkbenchDraft(req workbenchDraftRequest) (*workbenchDraft, error) {
+// EditDraft edits fields of one policy of a factor research YAML and returns the updated YAML with the
+// editable policies. It only returns text and never saves.
+func EditDraft(req DraftRequest) (*Draft, error) {
 	doc := new(yaml.Node)
 	if err := decodeFactorWorkbenchYAML(req.Config, doc, false); err != nil {
 		return nil, err
@@ -208,7 +191,7 @@ func editWorkbenchDraft(req workbenchDraftRequest) (*workbenchDraft, error) {
 		return nil, err
 	}
 	list := draftKey(root, "run_policy")
-	result := &workbenchDraft{Policies: []workbenchDraftPolicy{}}
+	result := &Draft{Policies: []DraftPolicy{}}
 	if list == nil && req.Index == nil && len(req.Changes) == 0 {
 		return result, nil
 	}
@@ -245,7 +228,7 @@ func editWorkbenchDraft(req workbenchDraftRequest) (*workbenchDraft, error) {
 		if !workbenchPolicyEditable(node) {
 			continue
 		}
-		item := workbenchDraftPolicy{Index: i, Name: draftText(node, "name"), Fields: map[string]string{}}
+		item := DraftPolicy{Index: i, Name: draftText(node, "name"), Fields: map[string]string{}}
 		for _, field := range workbenchDraftFields {
 			_, _, value := workbenchPolicyField(node, field)
 			if value == nil {
@@ -270,8 +253,4 @@ func workbenchPolicyEditable(node *yaml.Node) bool {
 	legacy := draftKey(node, "factor")
 	return draftEditable(node) && draftText(node, "engine") == config.EngineFactor &&
 		(legacy == nil || draftEditable(legacy))
-}
-
-func handleWorkbenchDraftCore(req workbenchDraftRequest) (*workbenchDraft, error) {
-	return editWorkbenchDraft(req)
 }

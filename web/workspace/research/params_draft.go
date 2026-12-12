@@ -1,10 +1,11 @@
-package dev
+package research
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -14,36 +15,37 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type factorDraftArgs struct {
-	preflightArgs
+// ParamsArgs edits the factor strategy parameters of inline backtest YAML files. Paths are the editor
+// documents in overlay order (all configs, sorted, when empty).
+type ParamsArgs struct {
+	Configs    map[string]string          `json:"configs" validate:"required"`
+	Paths      []string                   `json:"paths,omitempty"`
 	Definition string                     `json:"definition,omitempty"`
 	Index      *int                       `json:"index,omitempty"`
 	Changes    map[string]json.RawMessage `json:"changes,omitempty"`
 }
 
-type factorDraftPolicy struct {
+// ParamsPolicy is one factor policy with its definition metadata and current values.
+type ParamsPolicy struct {
 	Index      int                       `json:"index"`
 	Name       string                    `json:"name"`
 	Definition runner.DefinitionMetadata `json:"definition"`
 	Values     map[string]any            `json:"values"`
 }
 
-type factorDraftResult struct {
-	Path     string              `json:"path"`
-	Config   string              `json:"config,omitempty"`
-	Policies []factorDraftPolicy `json:"policies"`
-}
-
-func handleFactorParamsDraftCore(args *factorDraftArgs) (*factorDraftResult, error) {
-	return editFactorDraft(args)
+// ParamsResult is the edited YAML and the factor policies of the edited document.
+type ParamsResult struct {
+	Path     string         `json:"path"`
+	Config   string         `json:"config,omitempty"`
+	Policies []ParamsPolicy `json:"policies"`
 }
 
 // The CLI replaces run_policy as a whole on overlay. Find the last editor
 // document defining it and keep the change in that document.
-func factorDraftDocument(args *factorDraftArgs) (string, *yaml.Node, error) {
+func factorDraftDocument(args *ParamsArgs) (string, *yaml.Node, error) {
 	paths := args.Paths
 	if len(paths) == 0 {
-		paths = defaultConfigPaths(args.Configs)
+		paths = slices.Sorted(maps.Keys(args.Configs))
 	}
 	var fallback *yaml.Node
 	var fallbackPath string
@@ -132,7 +134,9 @@ func setDraftKey(mapping *yaml.Node, key string, value *yaml.Node) error {
 	return nil
 }
 
-func editFactorDraft(args *factorDraftArgs) (*factorDraftResult, error) {
+// EditParams changes the parameters of a factor strategy in the inline backtest YAML and returns the
+// updated YAML. It only returns text and never saves.
+func EditParams(args *ParamsArgs) (*ParamsResult, error) {
 	path, doc, err := factorDraftDocument(args)
 	if err != nil {
 		return nil, err
@@ -142,7 +146,7 @@ func editFactorDraft(args *factorDraftArgs) (*factorDraftResult, error) {
 	if !draftEditable(root) || list != nil && (list.Anchor != "" || list.Kind != yaml.SequenceNode && list.ShortTag() != "!!null") {
 		return nil, fmt.Errorf("a direct run_policy sequence is required for form editing")
 	}
-	result := &factorDraftResult{Path: path, Policies: []factorDraftPolicy{}}
+	result := &ParamsResult{Path: path, Policies: []ParamsPolicy{}}
 	switch {
 	case args.Definition != "":
 		if args.Index != nil || len(args.Changes) > 0 {
@@ -242,8 +246,8 @@ func draftParameterNode(policy *yaml.Node, path string) *yaml.Node {
 	return draftKey(section, rest)
 }
 
-func readFactorDraftPolicy(index int, policy *yaml.Node, metadata runner.DefinitionMetadata) factorDraftPolicy {
-	item := factorDraftPolicy{Index: index, Name: draftText(policy, "name"), Definition: metadata, Values: map[string]any{}}
+func readFactorDraftPolicy(index int, policy *yaml.Node, metadata runner.DefinitionMetadata) ParamsPolicy {
+	item := ParamsPolicy{Index: index, Name: draftText(policy, "name"), Definition: metadata, Values: map[string]any{}}
 	for _, param := range metadata.Parameters {
 		path := param.Path
 		node := draftParameterNode(policy, path)
