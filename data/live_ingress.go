@@ -31,6 +31,7 @@ type ingressSlot struct {
 
 	asmMu sync.Mutex
 	asm   *pipeline.BarAssembler // guarded by asmMu
+	job   *WatchJob              // the registration asm was built for
 }
 
 func (p *LiveProvider) ingressSlot(sid int32) *ingressSlot {
@@ -57,10 +58,11 @@ func (p *LiveProvider) assembleSource(exs *orm.Instrument, msg *SeriesMsg) *Seri
 	slot.asmMu.Lock()
 	defer slot.asmMu.Unlock()
 	asm := slot.asm
-	if asm == nil || asm.TimeFrame != job.TimeFrame {
+	if asm == nil || slot.job != job {
+		// a new registration (the pair was unwatched and watched again) starts from its own cursor
 		asm = pipeline.New(job.TimeFrame)
 		asm.SubNextMS = job.Since
-		slot.asm = asm
+		slot.asm, slot.job = asm, job
 	}
 	env := &barEnv{deps: p.deps, exs: job.Ins}
 	if hold, ok := p.getHolder(exs.ID); ok {
