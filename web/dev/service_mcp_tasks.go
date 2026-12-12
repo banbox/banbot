@@ -32,13 +32,18 @@ func (s *mcpSubmission) begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) 
 
 func (s *mcpSubmission) lookup(ctx context.Context, tx *sql.Tx) (*ormu.Task, error) {
 	task, err := s.sub.Lookup(ctx, tx)
+	return task, mcpSubmissionError(err)
+}
+
+// mcpSubmissionError maps idempotency-key failures to tool errors; other errors pass through.
+func mcpSubmissionError(err error) error {
 	switch {
 	case errors.Is(err, tasks.ErrKeyReused):
-		return nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different arguments"}
+		return &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different arguments"}
 	case errors.Is(err, tasks.ErrOriginalRemoved):
-		return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "idempotency_key", Reason: err.Error()}
+		return &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "idempotency_key", Reason: err.Error()}
 	}
-	return task, err
+	return err
 }
 
 func (s *mcpSubmission) finish(ctx context.Context, tx *sql.Tx, id int64) error {

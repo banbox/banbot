@@ -97,6 +97,10 @@ func faultError(err error) error {
 		return fiber.NewError(fiber.StatusNotFound, fault.Msg)
 	case errors.Is(fault.Kind, sched.ErrConflict):
 		return fiber.NewError(fiber.StatusConflict, fault.Msg)
+	case errors.Is(fault.Kind, sched.ErrBusy):
+		return fiber.NewError(fiber.StatusTooManyRequests, fault.Msg)
+	case errors.Is(fault.Kind, sched.ErrUnavailable):
+		return fiber.NewError(fiber.StatusServiceUnavailable, fault.Msg)
 	default:
 		return fiber.NewError(fiber.StatusBadRequest, fault.Msg)
 	}
