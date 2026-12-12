@@ -14,7 +14,6 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/strat"
-	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -258,7 +257,7 @@ func sortedTimeframes(items map[string]int) []string {
 
 func (p *Provider[IDataFeeder]) warmJobs(warmJobs []*WarmJob, pb *utils.StagedPrg) (map[int32]int64, *errs.Error) {
 	sinceMap := make(map[int32]int64)
-	lockMap := deadlock.Mutex{}
+	lockMap := sync.Mutex{}
 	jobNum := 0
 	// 预热所需的必要数据
 	for _, job := range warmJobs {

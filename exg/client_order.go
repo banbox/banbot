@@ -3,12 +3,12 @@ package exg
 import (
 	"fmt"
 	"math/rand"
+	"sync"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
-	"github.com/sasha-s/go-deadlock"
 )
 
 // ClientOrderCapability is the exchange-boundary client-order ID contract.
@@ -45,7 +45,7 @@ func buildLegacyClientOrderID(_ banexg.BanExchange, _, namespace string, orderID
 }
 
 var (
-	nameClientOrderLock deadlock.Mutex
+	nameClientOrderLock sync.Mutex
 	nameClientOrderCaps = map[string]ClientOrderCapability{}
 )
 

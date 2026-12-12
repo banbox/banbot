@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
-	"github.com/sasha-s/go-deadlock"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"io"
 	"math"
@@ -48,7 +47,7 @@ type WsDataLoader struct {
 	httpClient *http.Client
 
 	tasks     map[*WsSymbol]chan *errs.Error
-	lockTasks deadlock.Mutex
+	lockTasks sync.Mutex
 
 	chanDown  chan *WsSymbol // 下载任务队列
 	chanSplit chan *WsSymbol // 待分割任务

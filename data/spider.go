@@ -17,7 +17,6 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
@@ -169,15 +168,15 @@ type Miner struct {
 	klineStates  map[string]*KLineState
 	klineLasts   map[string]int64 // ws订阅k线的上次时间戳
 	retryWaits   *btime.RetryWaits
-	lockBarState deadlock.Mutex
-	lockBarLasts deadlock.Mutex
+	lockBarState sync.Mutex
+	lockBarLasts sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
 	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
 	pairs  map[string]bool
-	m      deadlock.Mutex
+	m      sync.Mutex
 	Status int // 0 not subscribed, 1 subscribing, 2 subscribed
 }
 

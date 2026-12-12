@@ -2,6 +2,7 @@ package data
 
 import (
 	"github.com/banbox/banbot/calendar"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -10,13 +11,12 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
 type periodSta struct {
 	stamps map[int32]int64
-	lock   deadlock.Mutex
+	lock   sync.Mutex
 	msecs  int64
 }
 
