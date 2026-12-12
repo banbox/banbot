@@ -180,6 +180,13 @@ func (s *DevServer) symbolOps() []op.Op {
 				return s.getSymbolGapsOp(ctx, in)
 			},
 		}.Bind(s),
+		op.Operation[*DevServer, symbolListIn, symbolListOut]{
+			Meta: op.Meta{Name: "list_symbols", Path: "/symbols", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 5000, Default: 20},
+				Summary: "List symbols in SID order; page with the returned next_cursor"},
+			Handle: func(ctx context.Context, s *DevServer, in symbolListIn) (symbolListOut, error) {
+				return s.listSymbols(ctx, in)
+			},
+		}.Bind(s),
 		op.Operation[*DevServer, symbolDataIn, symbolDataOut]{
 			Meta: op.Meta{Name: "get_symbol_data", Path: "/symbol_data", Level: op.Read, Idempotent: true, Paging: &op.Paging{Max: 5000, Default: 100},
 				Summary: "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]"},

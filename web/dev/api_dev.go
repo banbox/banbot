@@ -78,7 +78,6 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Get("/bt_html", s.getBtHtml)
 	api.Get("/bt_strat_tree", s.getBtStratTree)
 	api.Get("/bt_strat_text", s.getBtStratText)
-	api.Get("/symbols", s.getSymbolsHandler)
 	api.Post("/data_tools", s.handleDataTools)
 	api.Get("/download", s.handleDownload)
 	api.Get("/compare_assets", s.getCompareAssets)
@@ -1143,21 +1142,6 @@ func (s *DevServer) getBtStratText(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"data": string(content),
 	})
-}
-
-// GetSymbolsHandler 获取交易品种列表
-func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
-
-	var args = new(symbolListArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.listSymbols(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
 }
 
 // getBuildEnvs 获取Go支持的所有构建环境

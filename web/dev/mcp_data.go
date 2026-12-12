@@ -9,15 +9,8 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
-
-type mcpSymbolsArgs struct {
-	Market  string `json:"market,omitempty" jsonschema:"Market label of this runtime; omit to list every market"`
-	Symbol  string `json:"symbol,omitempty"`
-	Settle  string `json:"settle,omitempty"`
-	AfterID int32  `json:"after_id,omitempty"`
-	Limit   int64  `json:"limit,omitempty"`
-}
 
 type mcpSeriesSchemaArgs struct {
 	Source    string   `json:"source"`
@@ -59,23 +52,7 @@ type mcpDownloadArgs struct {
 }
 
 func (s *DevServer) registerMCPData(r *mcp.Registry) {
-	mcp.Register(r, "list_symbols", "List symbols in SID order", mcp.Read,
-		func(ctx context.Context, args mcpSymbolsArgs, source *mcp.Source) (any, error) {
-			limit := int(pageLimit(args.Limit, 50, 200))
-			result, err := s.listSymbols(ctx, &symbolListArgs{
-				Market: args.Market, Symbol: args.Symbol, Settle: args.Settle,
-				AfterID: args.AfterID, Limit: limit + 1,
-			})
-			if err != nil {
-				return nil, err
-			}
-			rows := result["data"].([]*base.SymbolView)
-			if len(rows) > limit {
-				result["data"] = rows[:limit]
-				source.NextCursor = rows[limit-1].SID
-			}
-			return result, nil
-		})
+	op.MCP(r, s.symbolOps()[2])
 	mcp.Register(r, "get_series_schema", "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)", mcp.Read,
 		func(ctx context.Context, args mcpSeriesSchemaToolArgs, _ *mcp.Source) (any, error) {
 			return s.mcpSeriesSchema(ctx, args)

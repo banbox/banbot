@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -122,7 +123,7 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 		return nil
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	app.Get("/symbols", s.getSymbolsHandler)
+	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
 	app.Post("/data_tools", s.handleDataTools)
 	app.Get("/need_one", func(c *fiber.Ctx) error {
 		_, _, _, err := s.dataFor(c.Context(), c.Query("market"), "venue probe")
@@ -146,7 +147,7 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 
 	var list struct {
 		Total   int                `json:"total"`
-		Data    []*base.SymbolView `json:"data"`
+		Items   []*base.SymbolView `json:"items"`
 		Markets []struct {
 			Label      string `json:"label"`
 			DataVenue  string `json:"data_venue"`
@@ -163,14 +164,14 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 		t.Fatalf("market list = %+v", list.Markets)
 	}
 	// the instrument of venue gamma belongs to no market: it is not listed
-	if list.Total != 2 || len(list.Data) != 2 || list.Data[0].SID != 1 || list.Data[0].Market != "alpha_spot" || list.Data[0].Venue != "alpha" ||
-		list.Data[1].SID != 2 || list.Data[1].Market != "beta_linear" || list.Data[1].Venue != "beta" || list.Data[1].Kind != orm.KindPerp {
+	if list.Total != 2 || len(list.Items) != 2 || list.Items[0].SID != 1 || list.Items[0].Market != "alpha_spot" || list.Items[0].Venue != "alpha" ||
+		list.Items[1].SID != 2 || list.Items[1].Market != "beta_linear" || list.Items[1].Venue != "beta" || list.Items[1].Kind != orm.KindPerp {
 		t.Fatalf("symbol views = %s", raw)
 	}
 	status, raw = call(http.MethodGet, "/symbols?market=beta_linear", "")
-	list.Data = nil
-	if status != 200 || json.Unmarshal(raw, &list) != nil || list.Total != 1 || len(list.Data) != 1 ||
-		list.Data[0].Symbol != "ETH/USDT:USDT" || list.Data[0].Market != "beta_linear" {
+	list.Items = nil
+	if status != 200 || json.Unmarshal(raw, &list) != nil || list.Total != 1 || len(list.Items) != 1 ||
+		list.Items[0].Symbol != "ETH/USDT:USDT" || list.Items[0].Market != "beta_linear" {
 		t.Fatalf("one-market symbol list = %d %s", status, raw)
 	}
 	if status, raw = call(http.MethodGet, "/symbols?market=gamma_spot", ""); status != 400 || !strings.Contains(string(raw), "gamma_spot") {

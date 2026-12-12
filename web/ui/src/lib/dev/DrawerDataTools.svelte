@@ -115,31 +115,36 @@
 		if (!show) return;
 		setTimeout(() => {
 			symbols = [];
-			getApi(`/dev/symbols`, {
-				market: market,
-				limit: 10000
-			}).then((rsp) => {
-				if (Array.isArray(rsp.markets)) {
-					marketOptions = rsp.markets;
-					// a runtime with one market needs no choice
-					if (!market && rsp.markets.length === 1) form.market = rsp.markets[0].label;
-				}
-				if (rsp.code != 200) {
-					console.error(rsp);
-					alerts.error(rsp.msg || 'get symbols failed');
-					return;
-				} else if (!rsp.data || rsp.data.length == 0) {
-					alerts.warning('no local symbols found');
-					return;
-				}
-				let res: string[] = [];
-				rsp.data.forEach((item: SymbolView) => {
-					res.push(item.symbol);
-				});
-				symbols = res;
-			});
+			loadAllSymbols(market);
 		}, 0);
 	});
+
+	// pages through the symbol list (at most 5000 per page) until every symbol is read
+	async function loadAllSymbols(market: string) {
+		const res: string[] = [];
+		let cursor = '';
+		for (;;) {
+			const rsp = await getApi(`/dev/symbols`, { market, limit: 5000, cursor });
+			if (Array.isArray(rsp.markets)) {
+				marketOptions = rsp.markets;
+				// a runtime with one market needs no choice
+				if (!market && rsp.markets.length === 1) form.market = rsp.markets[0].label;
+			}
+			if (rsp.code != 200) {
+				console.error(rsp);
+				alerts.error(rsp.msg || 'get symbols failed');
+				return;
+			}
+			(rsp.items ?? []).forEach((item: SymbolView) => res.push(item.symbol));
+			cursor = rsp.next_cursor ?? '';
+			if (!cursor) break;
+		}
+		if (res.length == 0) {
+			alerts.warning('no local symbols found');
+			return;
+		}
+		symbols = res;
+	}
 
 	async function handleExecute() {
 		if ($site.heavyProgress > 0 && $site.heavyProgress < 1) {
