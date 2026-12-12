@@ -45,20 +45,6 @@ func ReasonCode(reason string) string {
 	return "other"
 }
 
-func nilIfEmpty[T any](items []T) any {
-	if len(items) == 0 {
-		return nil
-	}
-	return items
-}
-
-func nilIfEmptyMap(m map[string]float64) any {
-	if len(m) == 0 {
-		return nil
-	}
-	return m
-}
-
 func RuleStatus(rule config.LiveMCPApprovalRule, now time.Time) string {
 	from, until, err := rule.Window()
 	switch {
@@ -72,38 +58,60 @@ func RuleStatus(rule config.LiveMCPApprovalRule, now time.Time) string {
 	return "active"
 }
 
-func RuleWindowMS(rule config.LiveMCPApprovalRule) (from, until any) {
-	f, u, err := rule.Window()
-	if err != nil {
-		return nil, nil
-	}
-	if !f.IsZero() {
-		from = f.UnixMilli()
-	}
-	if !u.IsZero() {
-		until = u.UnixMilli()
-	}
-	return from, until
+// RuleView is one approval rule with its usage.
+type RuleView struct {
+	ID               string                       `json:"id"`
+	Index            int                          `json:"index"`
+	Principal        string                       `json:"principal"`
+	Account          string                       `json:"account"`
+	Actions          []string                     `json:"actions"`
+	Pairs            []string                     `json:"pairs"`
+	Strategies       []string                     `json:"strategies"`
+	MaxOrder         map[string]float64           `json:"max_order"`
+	MaxCumulative    map[string]float64           `json:"max_cumulative"`
+	DailyMaxNotional map[string]float64           `json:"daily_max_notional"`
+	DailyMaxCalls    *int                         `json:"daily_max_calls"`
+	MaxCalls         int                          `json:"max_calls"`
+	MaxInFlight      int                          `json:"max_in_flight"`
+	ValidFromMS      *int64                       `json:"valid_from_ms"`
+	ValidUntilMS     *int64                       `json:"valid_until_ms"`
+	ReduceOnly       bool                         `json:"reduce_only"`
+	AllowSymbols     []string                     `json:"allow_symbols"`
+	AllowParams      map[string]config.ParamRange `json:"allow_params"`
+	Status           string                       `json:"status"`
+	UsedToday        Usage                        `json:"used_today"`
+	UsedWindow       Usage                        `json:"used_window"`
 }
 
-func RuleItem(index int, rule config.LiveMCPApprovalRule, now time.Time) map[string]any {
-	from, until := RuleWindowMS(rule)
-	var dailyCalls any
+// RuleItem converts a configured rule to its view (usage is filled by the caller).
+func RuleItem(index int, rule config.LiveMCPApprovalRule, now time.Time) RuleView {
+	v := RuleView{ID: RuleRefID(index), Index: index, Principal: rule.Principal, Account: rule.Account,
+		Actions: rule.Actions, Pairs: rule.Pairs, Strategies: rule.Strategies, MaxOrder: rule.MaxOrder,
+		MaxCumulative: rule.MaxCumulative, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
+		ReduceOnly: rule.ReduceOnly, Status: RuleStatus(rule, now)}
+	if len(rule.DailyMaxNotional) > 0 {
+		v.DailyMaxNotional = rule.DailyMaxNotional
+	}
 	if rule.DailyMaxCalls > 0 {
-		dailyCalls = rule.DailyMaxCalls
+		v.DailyMaxCalls = &rule.DailyMaxCalls
 	}
-	var params any
+	if len(rule.AllowSymbols) > 0 {
+		v.AllowSymbols = rule.AllowSymbols
+	}
 	if len(rule.AllowParams) > 0 {
-		params = rule.AllowParams
+		v.AllowParams = rule.AllowParams
 	}
-	return map[string]any{"id": RuleRefID(index), "index": index, "principal": rule.Principal, "account": rule.Account,
-		"actions": rule.Actions, "pairs": rule.Pairs, "strategies": rule.Strategies,
-		"max_order": rule.MaxOrder, "max_cumulative": rule.MaxCumulative,
-		"daily_max_notional": nilIfEmptyMap(rule.DailyMaxNotional), "daily_max_calls": dailyCalls,
-		"max_calls": rule.MaxCalls, "max_in_flight": rule.MaxInFlight,
-		"valid_from_ms": from, "valid_until_ms": until, "reduce_only": rule.ReduceOnly,
-		"allow_symbols": nilIfEmpty(rule.AllowSymbols), "allow_params": params,
-		"status": RuleStatus(rule, now)}
+	if f, u, err := rule.Window(); err == nil {
+		if !f.IsZero() {
+			ms := f.UnixMilli()
+			v.ValidFromMS = &ms
+		}
+		if !u.IsZero() {
+			ms := u.UnixMilli()
+			v.ValidUntilMS = &ms
+		}
+	}
+	return v
 }
 
 func RuleRefID(index int) string { return "rule-" + strconv.Itoa(index) }

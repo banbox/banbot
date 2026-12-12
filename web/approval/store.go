@@ -28,6 +28,9 @@ type Store struct {
 	db *sql.DB
 }
 
+// MaxListLimit bounds one page of List.
+const MaxListLimit = 50
+
 const StoreFilename = "live-approvals.sqlite"
 
 const storeSchema = `
@@ -229,31 +232,41 @@ func (s *Store) GetByKey(record Record) (Record, error) {
 	return scanRecord(s.db.QueryRow(approvalByKey, record.Node, record.Account, record.Applicant, record.IdempotencyKey))
 }
 
-func (s *Store) List(node, account, applicant string, now int64) ([]Record, int, error) {
+// List returns up to limit records, newest first, and the number of pending requests. before is the
+// exclusive keyset cursor (0 for the first page); next is the cursor of the following page, 0 on the last.
+func (s *Store) List(node, account, applicant string, now, before int64, limit int) (records []Record, pending int, next int64, err error) {
+	if limit <= 0 || limit > MaxListLimit {
+		limit = MaxListLimit
+	}
 	const filter = ` FROM approvals WHERE node=? AND account=? AND (?='' OR applicant=?)`
 	// The count and page share a single read snapshot, including concurrent writes.
-	const query = `SELECT payload, (SELECT count(*)` + filter + `
+	const query = `SELECT payload, rowid, (SELECT count(*)` + filter + `
 	    AND status='pending' AND expires_at>?)` + filter + `
-		ORDER BY created_at DESC, rowid DESC LIMIT 50`
-	rows, err := s.db.Query(query, node, account, applicant, applicant, now, node, account, applicant, applicant)
+		AND (?=0 OR rowid<?) ORDER BY rowid DESC LIMIT ?`
+	rows, err := s.db.Query(query, node, account, applicant, applicant, now, node, account, applicant, applicant, before, before, limit+1)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
-	records := make([]Record, 0)
-	var active int
+	records = make([]Record, 0)
+	var last int64
 	for rows.Next() {
 		var payload []byte
 		var record Record
-		if err := rows.Scan(&payload, &active); err != nil {
-			return nil, 0, err
+		var row int64
+		if err := rows.Scan(&payload, &row, &pending); err != nil {
+			return nil, 0, 0, err
 		}
 		if err := json.Unmarshal(payload, &record); err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
-		records = append(records, record)
+		if len(records) == limit {
+			next = last
+			break
+		}
+		records, last = append(records, record), row
 	}
-	return records, active, rows.Err()
+	return records, pending, next, rows.Err()
 }
 
 func (s *Store) Transition(record Record, from string, limits *DispatchLimits) error {

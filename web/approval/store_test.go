@@ -149,15 +149,15 @@ func TestApprovalStoreCreateLimitsAndScopedList(t *testing.T) {
 	createJournalFixture(t, store, isolated)
 
 	now := time.Now().UnixMilli()
-	records, count, err := store.List(first.Node, first.Account, "", now)
+	records, count, _, err := store.List(first.Node, first.Account, "", now, 0, 50)
 	if err != nil || len(records) != 50 || count != 53 || records[0].ID != other.ID {
 		t.Fatalf("admin list: len=%d active=%d err=%v", len(records), count, err)
 	}
-	records, count, err = store.List(first.Node, first.Account, first.Applicant, now)
+	records, count, _, err = store.List(first.Node, first.Account, first.Applicant, now, 0, 50)
 	if err != nil || len(records) != 50 || count != 52 || records[0].ID != "recent-50" {
 		t.Fatalf("applicant list: len=%d active=%d err=%v", len(records), count, err)
 	}
-	records, count, err = store.List(first.Node, first.Account, first.Applicant, now+time.Hour.Milliseconds())
+	records, count, _, err = store.List(first.Node, first.Account, first.Applicant, now+time.Hour.Milliseconds(), 0, 50)
 	if err != nil || len(records) != 50 || count != 0 {
 		t.Fatalf("expired pending list: len=%d active=%d err=%v", len(records), count, err)
 	}
@@ -280,4 +280,34 @@ func TestApprovalStoreCrossConnectionRaces(t *testing.T) {
 	limits := &DispatchLimits{Window: time.Hour, MaxCalls: 1}
 	requireOne(run(func() error { return first.Transition(one, "pending", limits) },
 		func() error { return second.Transition(two, "pending", limits) }), ErrLimit)
+}
+
+func TestStoreListPaging(t *testing.T) {
+	store := openTestApprovalJournal(t, t.TempDir())
+	var ids []string
+	for i := 0; i < 5; i++ {
+		record := journalApprovalFixture(fmt.Sprintf("op%d", i))
+		createJournalFixture(t, store, record)
+		ids = append(ids, record.ID)
+	}
+	now := time.Now().UnixMilli()
+	var got []string
+	var cursor int64
+	for pages := 0; pages < 10; pages++ {
+		records, pending, next, err := store.List("dry-run-node", "paper", "", now, cursor, 2)
+		if err != nil || pending != 5 {
+			t.Fatalf("page: pending=%d err=%v", pending, err)
+		}
+		for _, r := range records {
+			got = append(got, r.ID)
+		}
+		if next == 0 {
+			break
+		}
+		cursor = next
+	}
+	want := []string{"op4", "op3", "op2", "op1", "op0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("paged order %v, want %v", got, want)
+	}
 }

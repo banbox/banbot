@@ -46,7 +46,7 @@ func (a *Service) ClaimDispatchGuard(id string) (*os.File, error) {
 	return file, nil
 }
 
-func (a *Service) startApprovalReconciliation(interval time.Duration) {
+func (a *Service) StartReconciliation(interval time.Duration) {
 	if a == nil {
 		return
 	}
@@ -56,20 +56,20 @@ func (a *Service) startApprovalReconciliation(interval time.Duration) {
 		defer a.workers.Done()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		cursor := a.reconcileApprovals(time.Now(), 0)
+		cursor := a.ReconcileAll(time.Now(), 0)
 		for {
 			select {
 			case <-a.stopReconcile:
 				return
 			case <-ticker.C:
 				a.SyncBlockMarker()
-				cursor = a.reconcileApprovals(time.Now(), cursor)
+				cursor = a.ReconcileAll(time.Now(), cursor)
 			}
 		}
 	}()
 }
 
-func (a *Service) reconcileApprovals(now time.Time, cursor int64) int64 {
+func (a *Service) ReconcileAll(now time.Time, cursor int64) int64 {
 	if a == nil || !a.EnvOK() {
 		return 0
 	}
@@ -139,7 +139,7 @@ func (a *Service) reconcileApproval(record Record, audit biz.RemoteAuditRecord, 
 
 func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord) (status, conclusion, source string, result *Result) {
 	cmd := record.RemoteCommand()
-	if status, result := ReconcileOrderTargets(record, a.approvalOrderEvidence(record)); status != "" {
+	if status, result := ReconcileOrderTargets(record, a.OrderEvidence(record)); status != "" {
 		conclusion := "executed"
 		if status == "failed" {
 			conclusion = "not_executed"

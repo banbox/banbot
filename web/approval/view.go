@@ -9,6 +9,51 @@ import (
 	"github.com/banbox/banbot/core"
 )
 
+// ResultView is the dispatch result of a record as clients see it.
+type ResultView struct {
+	Submitted    bool                     `json:"submitted"`
+	CloseCount   int                      `json:"close_count"`
+	FailedCount  int                      `json:"failed_count"`
+	EntryUntilMS int64                    `json:"entry_until_ms,omitempty"`
+	Targets      []biz.RemoteCloseOutcome `json:"targets,omitempty"`
+}
+
+// DailyLimit is the matched rule's daily cap.
+type DailyLimit struct {
+	Notional map[string]float64 `json:"notional"`
+	Calls    *int               `json:"calls"`
+}
+
+// View is the client view of an approval: the record with its effective status and, in the detailed form,
+// the matched rule, the principal's daily usage and the order evidence of an unresolved dispatch.
+type View struct {
+	ID             string                       `json:"id"`
+	Node           string                       `json:"node"`
+	Account        string                       `json:"account"`
+	Action         string                       `json:"action"`
+	Applicant      string                       `json:"applicant"`
+	Status         string                       `json:"status"`
+	CreatedAtMS    int64                        `json:"created_at_ms"`
+	ExpiresAtMS    int64                        `json:"expires_at_ms"`
+	Preview        Preview                      `json:"preview"`
+	Approver       string                       `json:"approver,omitempty"`
+	Reason         string                       `json:"reason,omitempty"`
+	ReasonCode     string                       `json:"reason_code,omitempty"`
+	ApprovedAtMS   int64                        `json:"approved_at_ms,omitempty"`
+	DispatchedAtMS int64                        `json:"dispatched_at_ms,omitempty"`
+	CompletedAtMS  int64                        `json:"completed_at_ms,omitempty"`
+	Result         *ResultView                  `json:"result,omitempty"`
+	Reconciliation *Reconciliation              `json:"reconciliation,omitempty"`
+	Evidence       []biz.RemoteApprovalEvidence `json:"evidence,omitempty"`
+	RuleRef        *string                      `json:"rule_ref"`
+	DailyLimit     *DailyLimit                  `json:"daily_limit"`
+	DailyUsed      Usage                        `json:"daily_used"`
+}
+
+// Settled returns r, re-read from the store when it says "dispatching" although no dispatch goroutine is
+// running. The record a caller holds may predate the end of a dispatch that finished since: the goroutine commits
+// the receipt first and only then leaves a.active, so a missing goroutine observed now makes the store's current
+// row final, and a row that still reads "dispatching" is a really interrupted dispatch.
 func (a *Service) Settled(r Record) Record {
 	if r.Status != "dispatching" {
 		return r
@@ -22,7 +67,9 @@ func (a *Service) Settled(r Record) Record {
 	return r
 }
 
-func (a *Service) operationStatus(r Record) (string, string) {
+// OperationStatus is the effective status and reason of a record (pending past its expiry reads expired, a
+// dispatch without a running goroutine reads unknown).
+func (a *Service) OperationStatus(r Record) (string, string) {
 	r = a.Settled(r)
 	status, reason := r.Status, r.Reason
 	if status == "pending" && time.Now().UnixMilli() >= r.ExpiresAtMS {
@@ -36,56 +83,60 @@ func (a *Service) operationStatus(r Record) (string, string) {
 	return status, reason
 }
 
-func (a *Service) View(r Record) map[string]any {
+// plainView is the record view without rule and usage details.
+func (a *Service) plainView(r Record) View {
 	r = a.Settled(r)
-	status, reason := a.operationStatus(r)
-	view := map[string]any{"id": r.ID, "node": r.Node, "account": r.Account, "action": r.Action, "applicant": r.Applicant,
-		"status": status, "created_at_ms": r.CreatedAtMS, "expires_at_ms": r.ExpiresAtMS, "preview": r.Preview}
-	if r.Approver != "" {
-		view["approver"] = r.Approver
-	}
-	if reason != "" {
-		view["reason"] = reason
-		view["reason_code"] = ReasonCode(reason)
-	}
-	if r.ApprovedAtMS > 0 {
-		view["approved_at_ms"] = r.ApprovedAtMS
-	}
-	if r.DispatchedAtMS > 0 {
-		view["dispatched_at_ms"] = r.DispatchedAtMS
-	}
-	if r.CompletedAtMS > 0 {
-		view["completed_at_ms"] = r.CompletedAtMS
-	}
+	status, reason := a.OperationStatus(r)
+	v := View{ID: r.ID, Node: r.Node, Account: r.Account, Action: r.Action, Applicant: r.Applicant, Status: status,
+		CreatedAtMS: r.CreatedAtMS, ExpiresAtMS: r.ExpiresAtMS, Preview: r.Preview, Approver: r.Approver,
+		Reason: reason, ReasonCode: ReasonCode(reason), ApprovedAtMS: r.ApprovedAtMS, DispatchedAtMS: r.DispatchedAtMS,
+		CompletedAtMS: r.CompletedAtMS, Reconciliation: r.Reconciliation}
 	if r.Result != nil {
-		view["result"] = r.Result
-		if status == "succeeded" && r.Action == "resume_entries" {
-			view["result"] = struct {
-				*Result
-				EntryUntilMS int64 `json:"entry_until_ms"`
-			}{r.Result, r.Result.EntryUntilMS}
+		v.Result = &ResultView{Submitted: r.Result.Submitted, CloseCount: r.Result.CloseCount,
+			FailedCount: r.Result.FailedCount, EntryUntilMS: r.Result.EntryUntilMS, Targets: r.Result.Targets}
+	}
+	return v
+}
+
+// View is the full client view: status, the matched rule and the applicant's daily usage.
+func (a *Service) View(r Record) View {
+	v := a.plainView(r)
+	rule := a.Rule(r)
+	if idx := a.ruleIndex(rule); idx >= 0 {
+		ref := RuleRefID(idx)
+		v.RuleRef = &ref
+		var calls *int
+		if rule.DailyMaxCalls > 0 {
+			calls = &rule.DailyMaxCalls
+		}
+		if calls != nil || len(rule.DailyMaxNotional) > 0 {
+			v.DailyLimit = &DailyLimit{Notional: rule.DailyMaxNotional, Calls: calls}
 		}
 	}
-	if r.Reconciliation != nil {
-		view["reconciliation"] = r.Reconciliation
+	v.DailyUsed = Usage{Notional: map[string]float64{}}
+	if r.Applicant != "" {
+		if u, err := a.Store.DailyUsage(r.Node, r.Account, r.Applicant, time.Now()); err != nil {
+			LogStoreError("daily usage", r.ID)
+		} else {
+			v.DailyUsed = u
+		}
 	}
-	return view
+	return v
 }
 
-func (a *Service) approvalDetail(r Record) map[string]any {
-	view := a.approvalView(r)
+// Detail is View plus the order evidence of a dispatch whose outcome is unresolved.
+func (a *Service) Detail(r Record) View {
+	v := a.View(r)
 	hasOrderConclusion := r.Reconciliation != nil && r.Reconciliation.Source == "order_manager"
-	if r.DispatchedAtMS == 0 || (!hasOrderConclusion && view["status"] != "unknown" && view["status"] != "partial") {
-		return view
+	if r.DispatchedAtMS == 0 || (!hasOrderConclusion && v.Status != "unknown" && v.Status != "partial") {
+		return v
 	}
-	evidence := a.approvalOrderEvidence(r)
-	if len(evidence) > 0 {
-		view["evidence"] = evidence
-	}
-	return view
+	v.Evidence = a.OrderEvidence(r)
+	return v
 }
 
-func (a *Service) approvalOrderEvidence(r Record) []biz.RemoteApprovalEvidence {
+// OrderEvidence collects the order manager's evidence of an approval's targets.
+func (a *Service) OrderEvidence(r Record) []biz.RemoteApprovalEvidence {
 	if !ValidID(r.ID) {
 		return nil
 	}
@@ -104,32 +155,41 @@ func (a *Service) approvalOrderEvidence(r Record) []biz.RemoteApprovalEvidence {
 	return evidence
 }
 
-func (a *Service) approvalRulesView(account string) map[string]any {
-	view := map[string]any{"account": account, "real_account": a != nil && a.Real,
-		"approvals_enabled": a != nil && a.EnvOK() && !a.blocked(),
-		"kill_switch":       core.KillSwitch(), "slippage_buffer": a.Slippage(),
-		"ttl_seconds": int(TTL / time.Second), "window_seconds": int(Window / time.Second)}
-	rules := make([]map[string]any, 0)
-	if a != nil {
-		now := time.Now()
-		for i, rule := range a.Policy.Rules {
-			if rule.Account != account {
-				continue
-			}
-			item := RuleItem(i, rule, now)
-			item["used_today"], item["used_window"] = a.approvalRuleUsage(rule, now)
-			rules = append(rules, item)
-		}
-	}
-	view["rules"] = rules
-	return view
+// RulesView is the read-only view of the approval rules that apply to account, with usage taken from
+// the same store records the dispatch claim charges. It carries no secrets.
+type RulesView struct {
+	Account          string               `json:"account"`
+	RealAccount      bool                 `json:"real_account"`
+	ApprovalsEnabled bool                 `json:"approvals_enabled"`
+	KillSwitch       core.KillSwitchState `json:"kill_switch"`
+	SlippageBuffer   float64              `json:"slippage_buffer"`
+	TTLSeconds       int                  `json:"ttl_seconds"`
+	WindowSeconds    int                  `json:"window_seconds"`
+	Rules            []RuleView           `json:"rules"`
 }
 
-func (a *Service) approvalRuleUsage(rule config.LiveMCPApprovalRule, now time.Time) (today, window Usage) {
-	today, window = Usage{Notional: map[string]float64{}}, Usage{Notional: map[string]float64{}}
+// Rules builds the rules view of account.
+func (a *Service) Rules(account string, enabled bool) RulesView {
+	v := RulesView{Account: account, RealAccount: a != nil && a.Real, ApprovalsEnabled: enabled,
+		KillSwitch: core.KillSwitch(), SlippageBuffer: a.Slippage(),
+		TTLSeconds: int(TTL / time.Second), WindowSeconds: int(Window / time.Second), Rules: []RuleView{}}
 	if a == nil {
-		return
+		return v
 	}
+	now := time.Now()
+	for i, rule := range a.Policy.Rules {
+		if rule.Account != account {
+			continue
+		}
+		item := RuleItem(i, rule, now)
+		item.UsedToday, item.UsedWindow = a.ruleUsage(rule, now)
+		v.Rules = append(v.Rules, item)
+	}
+	return v
+}
+
+func (a *Service) ruleUsage(rule config.LiveMCPApprovalRule, now time.Time) (today, window Usage) {
+	today, window = Usage{Notional: map[string]float64{}}, Usage{Notional: map[string]float64{}}
 	if u, err := a.Store.DailyUsage(a.Policy.Node, rule.Account, rule.Principal, now); err != nil {
 		LogStoreError("daily usage", "")
 	} else {
@@ -143,7 +203,7 @@ func (a *Service) approvalRuleUsage(rule config.LiveMCPApprovalRule, now time.Ti
 	return
 }
 
-func (a *Service) approvalRuleIndex(rule *config.LiveMCPApprovalRule) int {
+func (a *Service) ruleIndex(rule *config.LiveMCPApprovalRule) int {
 	if a == nil || rule == nil {
 		return -1
 	}
@@ -153,32 +213,4 @@ func (a *Service) approvalRuleIndex(rule *config.LiveMCPApprovalRule) int {
 		}
 	}
 	return -1
-}
-
-func (a *Service) approvalView(r Record) map[string]any {
-	view := a.View(r)
-	rule := a.Rule(r)
-	var ref any
-	var limit any
-	if idx := a.approvalRuleIndex(rule); idx >= 0 {
-		ref = RuleRefID(idx)
-		var calls any
-		if rule.DailyMaxCalls > 0 {
-			calls = rule.DailyMaxCalls
-		}
-		if calls != nil || len(rule.DailyMaxNotional) > 0 {
-			limit = map[string]any{"notional": nilIfEmptyMap(rule.DailyMaxNotional), "calls": calls}
-		}
-	}
-	view["rule_ref"], view["daily_limit"] = ref, limit
-	used := Usage{Notional: map[string]float64{}}
-	if r.Applicant != "" {
-		if u, err := a.Store.DailyUsage(r.Node, r.Account, r.Applicant, time.Now()); err != nil {
-			LogStoreError("daily usage", r.ID)
-		} else {
-			used = u
-		}
-	}
-	view["daily_used"] = used
-	return view
 }

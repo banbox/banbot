@@ -1,7 +1,6 @@
 package approval
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -59,7 +58,7 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 		if err := authorize(rule, false); err != nil {
 			return err
 		}
-		return authorize(rule, a.blocked())
+		return authorize(rule, a.Blocked())
 	}
 	refuse := func(why string) *errs.Error {
 		if reason == "" {
@@ -261,29 +260,4 @@ func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
 		}
 	}
 	return nil
-}
-
-func (a *Service) blocked() bool {
-	if a == nil || core.KillSwitchTripped() {
-		return true
-	}
-	return a.markerBlocked()
-}
-
-func (a *Service) markerBlocked() bool {
-	if a == nil || a.Policy.Blocked {
-		return true
-	}
-	_, err := os.Lstat(a.blockFile)
-	return !errors.Is(err, os.ErrNotExist)
-}
-
-func (a *Service) close() {
-	if a != nil {
-		if a.stopReconcile != nil {
-			close(a.stopReconcile)
-		}
-		a.workers.Wait()
-		_ = a.Store.Close()
-	}
 }
