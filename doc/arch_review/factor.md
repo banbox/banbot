@@ -116,6 +116,7 @@
 - 收益：时序与因子引擎的试验管理、网页 trial UI 统一（混跑场景需要）。
 - 性能影响：0。
 - 工作量 M；优先级 P2。
+- 状态（W3）：模型/definition/组合策略/配对腿/脚本名等注册表已成为显式值（`runner.Registry`、`research.Models`，见 07_factor_engine.md）。`Definition{Name, Version, ParamSchema, Build}` 统一与 `opt` 试验/账本合并尚未做：`runner.DefinitionMetadata`（版本+参数声明）已是 ParamSchema 的雏形，下一步让 `research.PortfolioDefinition` 与 runner `Spec` 经同一 `Definition.Build` 构造，并由 `opt` 的超参试验调用该 `Definition` 的 schema 校验与扫描（需改动 opt 内部，故本次仅记录计划）。
 
 ## FAC-13 小项：死代码与不一致
 - `finite/isFiniteFloat/finiteFloat/finiteOrNil/finitePairFloat` 等 10 个同义 helper 散落（`backtest/book.go`、`expr/compile.go`、`rolling.go`、`policy_risk_alloc.go`、`runner/pairs.go`、`script_hooks.go`、`statistics/pairs.go`、`orm/ormo/ledger.go`），另有 68 处 `math.IsNaN(x) || math.IsInf(x,0)` 手写。建议统一到 `utils.IsFinite`（Go 内联，零开销）。

@@ -104,6 +104,8 @@ type Config struct {
 	Membership factor.MembershipSource `json:"-"`
 	// observe collects state of strategy builders created for this run (see runObservers).
 	observe *runObservers
+	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
+	Registry *Registry `json:"-"`
 }
 
 // Sink must persist/idempotently coordinate targets before returning success.

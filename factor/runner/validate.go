@@ -154,9 +154,9 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 
 func resolveDecisionPortfolio(c Config) (Config, error) {
 	if c.Manifest.Portfolio.Builder == "" && c.PortfolioBuilder == nil && c.Expressions == nil && c.Plan == nil {
-		c.Manifest.Portfolio.Builder = boundDefinitionBuilder(c.Definition)
+		c.Manifest.Portfolio.Builder = c.registry().boundDefinitionBuilder(c.Definition)
 	}
-	if identity := portfolioBuilderIdentity(c.Manifest.Portfolio.Builder); identity != "" {
+	if identity := c.registry().portfolioBuilderIdentity(c.Manifest.Portfolio.Builder); identity != "" {
 		if c.Manifest.Portfolio.BuilderConfigHash != "" && c.Manifest.Portfolio.BuilderConfigHash != identity {
 			return c, errors.New("runner: portfolio builder identity conflict")
 		}
@@ -203,7 +203,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 		if err != nil {
 			return c, err
 		}
-		if _, err := NewPortfolioPolicy(policyConfig); err != nil {
+		if _, err := c.registry().NewPortfolioPolicy(policyConfig); err != nil {
 			return c, err
 		}
 		c.Manifest.Portfolio, err = c.Manifest.Portfolio.ResolvePolicy()
@@ -215,7 +215,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 	if c.PortfolioBuilder == nil && c.Manifest.Portfolio.Builder != "" && c.Manifest.Portfolio.Builder != "top-bottom-k-v1" {
 		var ok bool
 		var err error
-		c.PortfolioBuilder, ok, err = validatePortfolioBuilder(c.Manifest.Portfolio.Builder, c)
+		c.PortfolioBuilder, ok, err = c.registry().validatePortfolioBuilder(c.Manifest.Portfolio.Builder, c)
 		if err != nil {
 			return c, err
 		}

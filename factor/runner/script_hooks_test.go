@@ -161,7 +161,7 @@ func TestScriptPortfolioBuilderValidatesAndKeepsNullSemantics(t *testing.T) {
 		t.Fatalf("registration must be idempotent: %v", err)
 	}
 	frame, u, spec, c := portfolioFixture()
-	builder, ok, err := newPortfolioBuilder(name, c)
+	builder, ok, err := Default().newPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestScriptPortfolioRejectsInvalidOutputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		frame, u, spec, c := portfolioFixture()
-		builder, _, err := newPortfolioBuilder(name, c)
+		builder, _, err := Default().newPortfolioBuilder(name, c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestScriptPortfolioRejectsInvalidOutputs(t *testing.T) {
 	})
 	name, _, _ := RegisterScriptPortfolio(ref, ScriptHookOptions{})
 	frame, u, spec, c := portfolioFixture()
-	builder, _, _ := newPortfolioBuilder(name, c)
+	builder, _, _ := Default().newPortfolioBuilder(name, c)
 	frame.SnapshotID = "other"
 	if _, _, err := builder(frame, u, spec, research.PortfolioDefinition{}); err == nil {
 		t.Fatal("frame mismatch accepted")
@@ -261,7 +261,7 @@ func TestScriptVersionSwitchRegistersNewNameKeepsOld(t *testing.T) {
 	}
 	frame, u, spec, c := portfolioFixture()
 	for name, want := range map[string]float64{n1: 0.1, n2: 0.2} {
-		b, ok, err := newPortfolioBuilder(name, c)
+		b, ok, err := Default().newPortfolioBuilder(name, c)
 		if !ok || err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +295,7 @@ func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
 	if err != nil || spec.EntryFilter == nil {
 		t.Fatal(err)
 	}
-	if _, ok := definitions.builders[name]; !ok {
+	if _, ok := Default().builders.Lookup(name); !ok {
 		t.Fatal("definition not registered")
 	}
 	_ = audit

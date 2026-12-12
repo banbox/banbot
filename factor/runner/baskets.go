@@ -17,7 +17,7 @@ import (
 // Registration bundles a factor-plan DefinitionBuilder with its per-run
 // PortfolioFactory and parameter PortfolioValidator so callers can inspect or
 // unit-test a compiled statistical-arbitrage assembly before installing it in
-// the process-global registry.
+// a Registry.
 type Registration struct {
 	Name        string
 	BuilderName string
@@ -27,24 +27,25 @@ type Registration struct {
 }
 
 // Register installs the definition, portfolio factory, and default builder
-// binding in the global runner registry.
-func (r Registration) Register() error {
+// binding in a Registry.
+// Install registers reg in rg.
+func (rg *Registry) Install(r Registration) error {
 	if r.Name == "" || r.BuilderName == "" || r.Definition == nil || r.Factory == nil {
 		return errors.New("runner: incomplete strategy registration")
 	}
-	if err := RegisterDefinition(r.Name, r.Definition); err != nil {
+	if err := rg.RegisterDefinition(r.Name, r.Definition); err != nil {
 		return err
 	}
 	var err error
 	if r.Validator != nil {
-		err = RegisterPortfolioFactory(r.BuilderName, r.Factory, r.Validator)
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory, r.Validator)
 	} else {
-		err = RegisterPortfolioFactory(r.BuilderName, r.Factory)
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory)
 	}
 	if err != nil {
 		return err
 	}
-	bindDefinitionBuilder(r.Name, r.BuilderName)
+	rg.bindDefinitionBuilder(r.Name, r.BuilderName)
 	return nil
 }
 
@@ -131,12 +132,12 @@ func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, erro
 
 // RegisterBaskets validates and registers a multi-leg cointegrated basket strategy
 // under definition `name` and bound portfolio factory `<name>-baskets-v1`.
-func RegisterBaskets(name string, spec BasketsSpec) error {
+func (rg *Registry) RegisterBaskets(name string, spec BasketsSpec) error {
 	reg, err := BuildBasketsRegistration(name, spec)
 	if err != nil {
 		return err
 	}
-	return reg.Register()
+	return rg.Install(reg)
 }
 
 func resolveBasketsSpec(build func(*Params) (BasketsSpec, error), c Config) (BasketsSpec, error) {
@@ -192,12 +193,12 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 
 // RegisterBasketsParams validates default parameters and registers a parameterized
 // multi-leg cointegrated basket strategy under `<name>` and `<name>-baskets-v1`.
-func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error {
+func (rg *Registry) RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error {
 	reg, err := BuildBasketsParamsRegistration(name, build)
 	if err != nil {
 		return err
 	}
-	return reg.Register()
+	return rg.Install(reg)
 }
 
 func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {

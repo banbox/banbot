@@ -160,11 +160,11 @@ func (f FactorContext) SectorCode() *factor.Node {
 // Then select it with `run_policy: [{name: my-mom, engine: factor, ...}]`; the
 // default top/bottom-k portfolio (`params.k`) applies unless the strategy has
 // its own bound builder. It is a thin layer over RegisterDefinition.
-func RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) error {
+func (rg *Registry) RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) error {
 	if name == "" || build == nil {
 		return errors.New("runner: factor needs name and build function")
 	}
-	return RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	return rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
 		params := c.Params()
 		spec, err := build(FactorContext{TimeFrame: c.Factor.TimeFrame, Params: params})
 		if err != nil {

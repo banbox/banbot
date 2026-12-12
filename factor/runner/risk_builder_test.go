@@ -18,7 +18,7 @@ func TestRiskBuilderCovariancePublicationAndImmutableRegistration(t *testing.T) 
 		t.Fatal(err)
 	}
 	config.Covariance[0][0] = -99
-	build, ok := portfolioBuilder(name)
+	build, ok := Default().portfolios.Lookup(name)
 	if !ok {
 		t.Fatal("builder not registered")
 	}
@@ -43,7 +43,7 @@ func TestModelBuilderMaturityFutureArtifactAndPredictions(t *testing.T) {
 	for i := int64(1); i <= 3; i++ {
 		samples = append(samples, research.TrainingSample{SID: 1, DecisionTime: i, FeaturesAvailableAt: i, LabelEnd: i + 1, MatureAt: i + 1, AvailableAt: i + 1, Features: []float64{float64(i)}, Label: -float64(i)})
 	}
-	artifact, _, err := research.FitModel("linear-ridge-v1", "training", []string{"x"}, nil, samples, window, 10)
+	artifact, _, err := research.DefaultModels().Fit("linear-ridge-v1", "training", []string{"x"}, nil, samples, window, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestModelBuilderMaturityFutureArtifactAndPredictions(t *testing.T) {
 	if err := RegisterModelPortfolioBuilder(name, ModelBuilderConfig{ManifestID: "training", Artifacts: []research.ModelArtifact{artifact}}); err != nil {
 		t.Fatal(err)
 	}
-	build, _ := portfolioBuilder(name)
+	build, _ := Default().portfolios.Lookup(name)
 	u := factor.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
 	frame := factor.Frame{SnapshotID: "s", PlanHash: "p", DecisionTime: 9, Values: map[string]map[int32]factor.Numeric{"x": {1: {Value: 1, Validity: factor.Valid}, 2: {Value: 2, Validity: factor.Valid}}}}
 	spec := factor.PortfolioSpec{StrategyID: "strat", AccountID: "account", DecisionTime: 9, ExecutableAt: 10, ExpireAt: 11, PlanSequence: 1, SnapshotID: "s", PlanHash: "strategy", FactorPlanHash: "p", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "nav", Currency: "USDT", NAV: 1000}, Mode: factor.Full}
@@ -80,7 +80,7 @@ func TestRegisteredBuilderConfigurationEntersStrategyHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.Manifest.Portfolio.BuilderConfigHash == "" || resolved.Manifest.Portfolio.BuilderConfigHash != portfolioBuilderIdentity(name) {
+	if resolved.Manifest.Portfolio.BuilderConfigHash == "" || resolved.Manifest.Portfolio.BuilderConfigHash != Default().portfolioBuilderIdentity(name) {
 		t.Fatal("registered config omitted from portfolio identity")
 	}
 	plan, combo, err := CompileDefinition(resolved)

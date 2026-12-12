@@ -31,7 +31,7 @@ type RiskBuilderConfig struct {
 // selected registered name must be versioned with its configuration; the
 // config hash is emitted in every target's diagnostic evidence. Turnover is a
 // stateful policy constraint, so this stateless builder does not infer it.
-func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
+func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 	}
 	sum := sha256.Sum256(raw)
 	fingerprint := hex.EncodeToString(sum[:])
-	err = RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	err = rg.RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
 		if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
 			return nil, nil, errors.New("runner: risk builder frame identity mismatch")
 		}
@@ -149,5 +149,5 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error {
 	if err != nil {
 		return err
 	}
-	return RegisterPortfolioBuilderIdentity(name, fingerprint)
+	return rg.RegisterPortfolioBuilderIdentity(name, fingerprint)
 }

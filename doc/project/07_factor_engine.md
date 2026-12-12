@@ -47,11 +47,16 @@
 | `panel.go` / `panel_fin.go` / `panel_cs.go` | 日频物化面板：`PanelGrid`（参考日历的交易日 × 收盘时刻）、`Panel`/`PanelChunk`（按参考日历自然年分块的 dates × sids `float64` 矩阵 + 陈旧位图）、`AlignBars`（跨日历按 bar END 对齐）、`PanelFromFrames`；`PanelStore.FinPanel`（游标扫描构建、内存 LRU + 可选磁盘 gob 缓存、按发布窗口指纹失效）与 `BuildFinPanel`；面板截面算子 `PanelRank`/`PanelPctRank`/`PanelZScore`/`PanelGroup*`、`MembershipGroups`/`MembershipPanel`、`Fresh`/`Where`/`PanelMap2` |
 | `allocation.go` | `PortfolioTarget`、`Allocation`；十进制精确数量运算（`big.Rat`）、默认量子 1e-18 |
 | `portfolio.go` | `PortfolioSpec`、`FrozenBudget`、`TargetPortfolio`（Full/Patch 生效目标）、`TopBottomK*` / `ScoreGate`（含 `long_min_score`/`short_max_score` 绝对分数门控与 `unfilled_slot_policy`）、`ExposureScales` 与保留输出列判定（`IsExposureScaleOutput`/`IsRiskOutput`/`IsReservedOutput`） |
-| `policy.go` | `LifecyclePolicy.Propose` 主流程（含 `Frame` 中 `volatility`/`beta` 列自动绑定、逐持仓因果止损/追踪止盈 `evaluateAssetStop`、非调仓步独立 `Patch` 风险清仓与免调仓漂移缓冲 `applyDriftThreshold`）；`LifecycleState`、`AssetLifecycle`、`PortfolioCohort`；checkpoint 编解码；`AssetForgetter`/`LifecyclePolicy.ForgetAssets`（PIT 剔除时清洗 checkpoint） |
+| `policy.go` | `LifecyclePolicy`、`lifeRound`（单次 `Propose` 的工作集）与 `Propose` 编排：`normalizeContext`→`openState`→`syncLifecycle`→`evaluateStops`→（cohort 分派 \| `proposeLifecycle`：选股→分配→持仓/过渡→调仓混合→约束→漂移缓冲→写回→`finish`）；只做编排，各阶段在下列文件 |
+| `policy_types.go` / `policy_state.go` / `policy_schedule.go` | 证据与上下文类型（`PortfolioContext`、`PositionEvidence`…）、`LifecycleState`/`AssetLifecycle`/`PortfolioCohort`；checkpoint 编解码、`openState`/`syncLifecycle`/`adoptPosition`/`evaluateStops`/`recordTargets`、`finish`、`AssetForgetter`/`ForgetAssets`；调仓调度 `RebalanceDue` |
+| `policy_selector.go` | `Selector` 注册表（`score`＝`SelectPortfolioScoreCooldown`、`ideal`＝外部给定目标；按 `PortfolioContext.Ideal` 择一，风险轮不选股）、`allocateDesired`（分配→`applyRetention`→成员变化时重分配）与 `applyRetention`（排名保留/dropout） |
+| `policy_allocator.go` | `Allocator` 注册表（键＝`Allocation.Method`：`equal`/`score`/`inverse-volatility`/`vol-target`/`fixed-notional`/`erc`/`hrp`/`min-variance`/`mean-variance`，`risk-parity` 为 `erc` 别名，未知名报错）与 `AllocateSelectedContext`（多空预算、冷现金、`asset_cap`） |
+| `policy_stops.go` | `StopRule` 注册表（`stop-loss`、`trailing-stop`，按注册序首个命中生效）与 `evaluateAssetStop`（先推进有利极值，再逐规则判定，基于 `BarClose`/`BarHigh`/`BarLow`） |
+| `policy_transition.go` | `Transition` 注册表（键＝`Transition.Mode`：`direct`/`target-step`/`linear-exit`/`geometric`；`Retire` 处理被淘汰且已过最短持有的持仓，`Blend` 在调仓轮混合目标）与 `applyHolding`（强制退出、风险回夹、再入选、最短持有保护） |
 | `policy_config.go` | 组合策略 JSON/YAML 配置结构（Rebalance/Selection/Holding/Transition/Allocation，含 `drift_threshold`、`stop_loss_pct`/`trailing_stop_pct`/`cooldown_bars`、`erc`/`risk-parity`/`hrp`/`min-variance`/`mean-variance` 及风险窗口/收缩/厌恶/列名字段）与 `NormalizePortfolioPolicyConfig` |
-| `policy_cohort.go` | cohort 模式：批次创建、成交对账、过期与内部转移 |
-| `policy_constraints.go` | 保留（retention）、剩余预算分配、风险约束（资产/边、组、净值、beta、换手） |
-| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序、多空选股、`AllocateSelected`/`AllocateSelectedContext` 权重分配、`quant/risk` 分配器调用（ERC/HRP/最小方差/均值方差）、协方差收缩与预热回退 |
+| `policy_cohort.go` | cohort 模式（`cohortProposers` 注册表，键 `cohort`，整轮替代 `proposeLifecycle`）：批次创建、成交对账、过期与内部转移 |
+| `policy_constraints.go` | `Constraint` 注册表（按注册序：`visible-inputs`、`asset-cap`、`side-budget`、`group-cap`、`net-beta-cap`、`capital-limit`、`turnover`；`ConstraintState.Scale` 统一缩放与记录原因；换手限制后以 `turnover=0` 重跑全部约束）、保留 `allocateRemainder`、漂移缓冲 `applyDriftThreshold` |
+| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序与多空选股 `SelectPortfolioScoreCooldown`、`AllocateSelected`；`quant/risk` 分配器调用（ERC/HRP/最小方差/均值方差）、协方差收缩与预热回退 |
 | `barrier.go` | `RoundBarrier`：一个决策轮的 Begin/Observe/Freeze/Compute/Cancel/Stop |
 | `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）与 `OpenVersionStore`（校验 hash） |
 | `record_hash.go` | `RecordHasher`：标量 Values 的 `VersionRecord` 不经反射直接写出 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它）。键序按键集缓存（长度相同且缓存键全在 map 中即同一键集）。`VersionRecord`/`orm.DataSeries` 的字段名或类型与 `init` 时预期不符、记录带 `Ins`/`Adj`/私有聚合缓存（`DataSeries.HasNoAggRows`）或 Values 含非标量时自动退回反射路径（结果不变，只是变慢）；`TestRecordHasherMatchesLegacy` 对照旧实现并断言快路径仍启用 |
@@ -83,7 +88,7 @@
 |---|---|
 | `experiment.go` | `Trial`/`TrialLedger`（JSONL 追加 + fsync）、`CompareTrials`、`SelectParameters`/`ResolveParameters`（按 AvailableAt 做 PIT 选择）、`ResearchCache`、`FactorRegistry`、随机基线 |
 | `manifest.go` | `ManifestSpec`/`Manifest`（身份哈希，`BuildManifest`）、`WritePanel`（面板输出到任意 `io.Writer`） |
-| `model.go` | `TrainingSample`/`TrainingWindow`、`RollingWindows`、`Trainer`/`Predictor` 接口、模型注册表 `RegisterModel`、`LinearModel`、`FitModel`/`RestoreModel`/`PublishModel`/`LoadModel` |
+| `model.go` | `TrainingSample`/`TrainingWindow`、`RollingWindows`、`Trainer`/`Predictor` 接口、显式模型注册表值 `Models`（`NewModels`/`DefaultModels`＝内置 `linear-ridge-v1` 与随机森林，`Register`/`Factory`）、`LinearModel`、`Models.Fit`/`Restore`/`Publish`/`Load`（无包级可变注册表） |
 | `forest.go` | 随机森林 trainer，调用 `factor/stat` 的 `TrainRandomForest` |
 | `combine.go` | `ComboSpec`、`ICHistory`（滚动 IC）、`Combine`（截面打分）、动量/波动因子默认计划（`MomentumVolPlan`） |
 | `labels.go` | `LabelSpec`/`Label`、`ReturnLabel`、`LabelQueue`（Schedule/Resolve/Drain） |
@@ -102,9 +107,11 @@
 | `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`executePolicy` |
 | `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，；协方差组合分配统一走 `quant/risk` 的 `Allocator`（`PortfolioContext.RiskOptimizer` 仅作可选覆盖） |
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
-| `policy_registry.go` | 组合策略注册表（内置 `lifecycle-v1` → `NewLifecyclePolicy`） |
-| `definition.go` | 全局 definition 注册表、builder 与 portfolio factory 注册；`PreparePortfolioConfig` |
-| `definition_metadata.go` | `DescribeDefinition` 读取策略 ID、版本、参数声明及默认数据要求；`RegisterDefinitionMetadata` 为已注册定义补充声明 |
+| `registry.go` | 显式 `Registry` 值：definition、portfolio builder/factory、元数据、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
+| `registry_default.go` | 包级 `RegisterXxx`/`DefinitionCatalog`/`DescribeDefinition`/`NewPortfolioPolicy` 对 `Default()` 的薄封装 |
+| `policy_registry.go` | `Registry` 的组合策略注册（`RegisterPortfolioPolicy`/`NewPortfolioPolicy`/`PortfolioPolicyCatalog`），内置 `lifecycle-v1` → `NewLifecyclePolicy` |
+| `definition.go` | `Registry` 的 definition、builder 与 portfolio factory 注册与解析；`PreparePortfolioConfig` |
+| `definition_metadata.go` | `DescribeDefinition` 读取策略 ID、版本、参数声明及默认数据要求；`Registry.RegisterDefinitionMetadata` 为已注册定义补充声明 |
 | `computation.go` | 共享计算：`ComputationGroup`、`sharedComputation`、`computationKey`、`RunMany`（多消费者 lockstep） |
 | `decision.go` | `compileDecision`（默认合成列自动剔除 `exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及显式 `volatility_column`/`beta_column` 保留列）、`decisionEngine`（`evaluate`→`combine`→`buildPortfolio`，支持动态敞口缩放与绝对分数门控） |
 | `input.go` | 归档输入 `archiveInput`（`OpenVersionStore` 全量加载后分批）与 `replayInput` |
@@ -150,8 +157,8 @@
 | `PortfolioTarget` / `Allocation` | `allocation.go` | 目标持仓（十进制数量）与分配项；`NewPortfolioTarget` 规范化数值 |
 | `PortfolioSpec` / `TargetPortfolio` / `FrozenBudget` | `portfolio.go` | 组合规格、生效目标、冻结预算 |
 | `PortfolioPolicyConfig` | `policy_config.go` | 组合策略完整配置，子项 `RebalanceConfig`、`SelectionConfig`、`HoldingConfig`、`TransitionConfig`、`AllocationConfig` |
-| `LifecyclePolicy` | `policy.go` | `Propose(PortfolioContext) → PortfolioProposal`；构造后配置不可变（已 clone） |
-| `LifecycleState` / `AssetLifecycle` / `PortfolioCohort` | `policy.go` | 跨轮次状态，经 checkpoint 持久化；需 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities` 兼容 |
+| `LifecyclePolicy` | `policy.go` | `Propose(PortfolioContext) → PortfolioProposal`；构造后配置不可变（已 clone）；阶段接口 `Selector`/`Allocator`/`StopRule`/`Transition`/`Constraint`/`CohortProposer` 由包内 `internal/registry` 值按配置名装配 |
+| `LifecycleState` / `AssetLifecycle` / `PortfolioCohort` | `policy_types.go` | 跨轮次状态，经 checkpoint 持久化；需 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities` 兼容 |
 | `RoundBarrier` / `RoundKey` / `RoundToken` | `barrier.go` | 一个决策代的并发屏障，保证同一轮只计算一次 |
 | `VersionRecord` / `VersionStore` | `version_store.go` | 版本化数据记录的有界存储与不可变归档 |
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
@@ -217,10 +224,11 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 5. 组合策略（lifecycle-v1）提案
 
-`LifecyclePolicy.Propose`（`policy.go`）：
-- 先 `NormalizePortfolioPolicyConfig`（构造时）与 `DecodeLifecycleState`，再 `pruneReleasedLifecycle`；
-- cohort 分支 `proposeCohort`（`policy_cohort.go`）：`ReconcileCohortContributions`、`TransferCohortContributions`；
-- 普通分支：`effectiveConfig`（按当期 `Frame` 中可选 `exposure_scale` / `long_scale` / `short_scale` 动态缩放多空预算，不修改静态 `ConfigHash`）→ 逐持仓因果止损/追踪止盈检查 `evaluateAssetStop`（基于 `PortfolioContext.BarClose`/`BarHigh`/`BarLow`，严格排除建仓决策当根 K 线极值以消除前视；触发标的进入 `cooldown_bars` 冷却集）→ `SelectPortfolioScoreCooldown`（含 `long_min_score` / `short_max_score` 阈值门控、`unfilled_slot_policy` 及冷却期标的跳过）→ `AllocateSelectedContext`（`policy_selection.go` / `policy_risk_alloc.go`，支持 `equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`(`risk-parity`)/`hrp`/`min-variance`/`mean-variance`）→ `applyRetention`（`policy_constraints.go`，阈值门控不通过或处于冷却期的持仓不被 `retain_rank`/`dropout` 保留；成员变化时重算非等权分配）→ 逐资产过渡循环 → `allocateRemainder` → `constrain` → `applyDriftThreshold`（同向非零持仓 `|w_target - w_cur| < drift_threshold` 时保留精确持仓数量以避免微调换手）→ `finish`（非调仓步仅触发强制风险/止损清仓时以 `Patch` 模式单独输出清仓腿，其余持仓自然随市价漂移零换手）→ `NewPortfolioTarget`（`portfolio.go`）。
+`LifecyclePolicy.Propose`（`policy.go`）只做编排，阶段按 `Selector → Allocator → Stops/Transition → Constraints → Cohort` 划分，每段为小接口，经 `internal/registry` 注册表按配置名装配（`policy_*.go`）：
+- 前置：`NormalizePortfolioPolicyConfig`（构造时）、`normalizeContext`（默认网格/评分列、校验持仓与过渡规则）、`openState`（`DecodeLifecycleState`、checkpoint 身份校验、重复网格返回 `duplicate-grid`）、`syncLifecycle`（`pruneReleasedLifecycle`、调仓调度、已平仓重置、`adoptPosition`）、`evaluateStops`（`StopRule` 逐持仓因果止损/追踪止盈，严格排除建仓决策当根 K 线极值；触发标的进入 `cooldown_bars` 冷却集）；
+- cohort 分支：`Transition.Mode=cohort` 命中 `cohortProposers`，整轮交给 `proposeCohort`（`policy_cohort.go`：`ReconcileCohortContributions`、`TransferCohortContributions`）；
+- 普通分支 `proposeLifecycle`：`effectiveConfig`（按当期 `Frame` 中可选 `exposure_scale` / `long_scale` / `short_scale` 动态缩放多空预算，不修改静态 `ConfigHash`）→ `Selector`（`score`：`SelectPortfolioScoreCooldown`，含 `long_min_score` / `short_max_score` 门控、`unfilled_slot_policy`、冷却跳过；`ideal`：外部目标）→ `Allocator`（`AllocateSelectedContext`，`equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`(`risk-parity`)/`hrp`/`min-variance`/`mean-variance`；协方差族走 `quant/risk`）→ `applyRetention`（阈值门控不通过或处于冷却期的持仓不被 `retain_rank`/`dropout` 保留；成员变化时重算非等权分配）→ `applyHolding`（逐资产强制退出/风险回夹/再入选/最短持有，淘汰资产交 `Transition.Retire`）→ 调仓轮 `Transition.Blend` 与 `allocateRemainder` → `runConstraints`（`Constraint` 链）→ `applyDriftThreshold`（同向非零持仓 `|w_target - w_cur| < drift_threshold` 时保留精确持仓数量以避免微调换手）→ `recordTargets` → `finish`（非调仓步仅触发强制风险/止损清仓时以 `Patch` 模式单独输出清仓腿，其余持仓自然随市价漂移零换手）→ `NewPortfolioTarget`（`portfolio.go`）。
+- 注册表键与配置名一致，未知的分配方法/过渡模式返回错误；新增阶段实现只需在对应文件 `init` 注册一次，不改 `policy.go`。
 
 运行态在 `runner/policy_run.go`：`policyRun.propose`与 `refresh`产出 `pendingProposal`，版本号递增。
 
@@ -246,7 +254,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 9. 统计套利（配对、多腿篮子与截面残差套利）
 
-`runner/pairs.go`（固定配对 `RegisterPairs`）、`runner/rolling_pairs.go`（滚动重选配对 `RegisterRollingPairs`）、`runner/baskets.go`（多腿协整篮子 `RegisterBaskets` / `BuildBasketsRegistration`）与 `runner/pca_statarb.go`（截面残差 `RegisterResidualStatArb` / `BuildResidualStatArbRegistration`）共用 `compilePairsPlan` / `compilePairsLogPlan`（未挂载自定义特征时统一为 `pairs-log-v1` 对数价格节点，满足 CSE 与 `ComputationGroup` 共享计算要求）；两腿与多腿篮子共用 `statistics.NewBandTrader`/`statistics.NewCopulaTrader` 与统一在线价差估计器 `statistics.NewSpreadEstimator`（每个实例服务单一价差/篮子，Stop / MaxHold 平仓后阻塞再入场直到回到回归带）。`Registration`（`runner/baskets.go:Registration.Register`）封装定义编译、每运行私有组合工厂与校验器，便于在不改动全局注册表的前提下检查或单测策略装配。
+`runner/pairs.go`（固定配对 `RegisterPairs`）、`runner/rolling_pairs.go`（滚动重选配对 `RegisterRollingPairs`）、`runner/baskets.go`（多腿协整篮子 `RegisterBaskets` / `BuildBasketsRegistration`）与 `runner/pca_statarb.go`（截面残差 `RegisterResidualStatArb` / `BuildResidualStatArbRegistration`）共用 `compilePairsPlan` / `compilePairsLogPlan`（未挂载自定义特征时统一为 `pairs-log-v1` 对数价格节点，满足 CSE 与 `ComputationGroup` 共享计算要求）；两腿与多腿篮子共用 `statistics.NewBandTrader`/`statistics.NewCopulaTrader` 与统一在线价差估计器 `statistics.NewSpreadEstimator`（每个实例服务单一价差/篮子，Stop / MaxHold 平仓后阻塞再入场直到回到回归带）。`Registration`（`runner/baskets.go:Registration.Register`）封装定义编译、每运行私有组合工厂与校验器，`Registry.Install` 将其装入某个注册表，便于在不改动 `Default()` 的前提下检查或单测策略装配。
 
 - **在线两腿价差估计器**（`SpreadModel`、`Copula`、`KalmanDelta`、`KalmanVe`、`DynamicHedge`）：
   - `""` / `"log_ols"`（默认）：对数价格滚动窗口 OLS `ln(Y) = α + β·ln(X)`，名义对冲比 `NotionalBeta = β`。
