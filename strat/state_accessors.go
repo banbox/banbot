@@ -303,6 +303,7 @@ func (s *State) infoJobsLocked(account string) map[string]map[JobKey]*StratJob {
 		s.accInfoJobs[account] = jobs
 	}
 	s.infoSnapshotDirty.Store(true)
+	s.infoJobsVer.Add(1)
 	return jobs
 }
 

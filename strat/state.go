@@ -104,6 +104,9 @@ type State struct {
 	jobsSnapshotDirty atomic.Bool
 	infoSnapshot      *infoJobRegistrySnapshot
 	infoSnapshotDirty atomic.Bool
+	// infoJobsVer increases on every write of the side-input job registry (accInfoJobs); readers that cache
+	// a value derived from it, such as the per-feeder kline field plan, revalidate by comparing versions.
+	infoJobsVer atomic.Uint64
 
 	klineFieldMu    sync.Mutex
 	klineFieldCache map[klineFieldKey]*klineFieldEntry
