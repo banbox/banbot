@@ -292,8 +292,8 @@ func runFactorEmbeddedSpec(ctx context.Context, args *config.CmdArgs, spec *conf
 	if err = run.openVenues(); err != nil {
 		return err
 	}
-	if err = session.liveLauncher(TopologyEmbedded).StartProfiles(); err != nil {
-		return err
+	if profErr := session.liveLauncher(TopologyEmbedded).StartProfiles(); profErr != nil {
+		return profErr
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
