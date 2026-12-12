@@ -3,6 +3,7 @@ package orm
 import (
 	"encoding/binary"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -81,5 +82,75 @@ func TestRawDecoderRejectsOtherTypes(t *testing.T) {
 	}
 	if newRawDecoder(&fakeRawRows{fds: numeric}, 1) != nil {
 		t.Fatal("numeric must fall back")
+	}
+}
+
+// TestRawDecoderMatchesPgxScanForAllKinds checks every supported column kind
+// yields the same dynamic type and value as pgx's own Scan into *any, in the
+// wire formats the decoder accepts, and that NULL stays an explicit nil.
+func TestRawDecoderMatchesPgxScanForAllKinds(t *testing.T) {
+	m := pgtype.NewMap()
+	be16 := func(v uint16) []byte { return []byte{byte(v >> 8), byte(v)} }
+	be32 := func(v uint32) []byte { return []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)} }
+	type col struct {
+		oid    uint32
+		format int16
+		cells  [][]byte
+	}
+	cols := []col{
+		{pgtype.Float8OID, pgtype.BinaryFormatCode, [][]byte{be(math.Float64bits(1.5)), be(math.Float64bits(math.NaN())), nil, be(math.Float64bits(math.Copysign(0, -1)))}},
+		{pgtype.Int8OID, pgtype.BinaryFormatCode, [][]byte{be(uint64(1<<63 - 1)), be(^uint64(0)), nil, be(0)}},
+		{pgtype.Float4OID, pgtype.BinaryFormatCode, [][]byte{be32(math.Float32bits(2.25)), be32(math.Float32bits(float32(math.Inf(1)))), nil, be32(0)}},
+		{pgtype.Int4OID, pgtype.BinaryFormatCode, [][]byte{be32(7), be32(0xFFFFFFFF), nil, be32(0x7FFFFFFF)}},
+		{pgtype.Int2OID, pgtype.BinaryFormatCode, [][]byte{be16(7), be16(0xFFFF), nil, be16(300)}},
+		{pgtype.BoolOID, pgtype.BinaryFormatCode, [][]byte{{1}, {0}, nil, {1}}},
+		{pgtype.TextOID, pgtype.TextFormatCode, [][]byte{[]byte("buy"), {}, nil, []byte("宽字段")}},
+		{pgtype.VarcharOID, pgtype.BinaryFormatCode, [][]byte{[]byte("sell"), {}, nil, []byte("x")}},
+	}
+	fds := []pgconn.FieldDescription{{DataTypeOID: pgtype.Int8OID, Format: pgtype.BinaryFormatCode}}
+	for _, c := range cols {
+		fds = append(fds, pgconn.FieldDescription{DataTypeOID: c.oid, Format: c.format})
+	}
+	rows := &fakeRawRows{fds: fds}
+	dec := newRawDecoder(rows, len(cols))
+	if dec == nil {
+		t.Fatal("expected decoder")
+	}
+	values := make([]any, len(cols))
+	for r := 0; r < 4; r++ {
+		rows.raw = [][]byte{be(uint64(r))}
+		for _, c := range cols {
+			rows.raw = append(rows.raw, c.cells[r])
+		}
+		if _, ok := dec.decode(rows, values); !ok {
+			t.Fatalf("row %d not decoded", r)
+		}
+		for i, c := range cols {
+			var want any
+			if err := m.Scan(c.oid, c.format, c.cells[r], &want); err != nil {
+				t.Fatal(err)
+			}
+			got := values[i]
+			if reflect.TypeOf(got) != reflect.TypeOf(want) {
+				t.Fatalf("row %d col %d: type %T, pgx %T", r, i, got, want)
+			}
+			if f, ok := want.(float64); ok && math.IsNaN(f) {
+				if !math.IsNaN(got.(float64)) {
+					t.Fatalf("row %d col %d NaN lost", r, i)
+				}
+				continue
+			}
+			if gf, ok := got.(float64); ok && math.Float64bits(gf) != math.Float64bits(want.(float64)) {
+				t.Fatalf("row %d col %d: %v vs %v", r, i, got, want)
+			} else if !ok && got != want {
+				t.Fatalf("row %d col %d: %#v, pgx %#v", r, i, got, want)
+			}
+		}
+	}
+	// A wrong fixed width must route the row to the generic Scan path.
+	rows.raw = [][]byte{be(1), be(0), be(0), be32(0), be32(0), be16(0), {1}, nil, nil}
+	rows.raw[4] = []byte{1, 2, 3} // float4 with 3 bytes
+	if _, ok := dec.decode(rows, values); ok {
+		t.Fatal("malformed fixed-width cell decoded")
 	}
 }

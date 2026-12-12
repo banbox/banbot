@@ -54,6 +54,7 @@ const (
 
 type instruction struct {
 	Op     string
+	code   opcode // resolved from Op by Program.add; never serialized
 	Args   []int
 	Number float64
 	Input  int
@@ -483,7 +484,7 @@ func (p *expressionParser) call(name string, depth int) int {
 			return p.fail("the first OHLC output cannot use rolling functions")
 		}
 		constant := p.compiler.program.ops[args[function.series]]
-		if constant.Op != "number" || constant.Number < 1 || constant.Number > maxWindow ||
+		if constant.code != opNumber || constant.Number < 1 || constant.Number > maxWindow ||
 			math.Trunc(constant.Number) != constant.Number {
 			return p.fail("%s window must be a constant integer from 1 to %d", name, maxWindow)
 		}
@@ -510,6 +511,10 @@ func (p *expressionParser) add(op instruction) int {
 		fmt.Fprintf(&key, ":%d", arg)
 	}
 	canonical := key.String()
+	op.code = opcodeByName[op.Op]
+	if op.code == opInvalid {
+		return p.fail("unknown operation %q", op.Op)
+	}
 	if i, ok := c.interned[canonical]; ok {
 		return i
 	}

@@ -2,6 +2,7 @@ package derive
 
 import (
 	"math"
+	"unsafe"
 
 	"github.com/banbox/banbot/orm"
 )
@@ -58,8 +59,8 @@ func (a *Aligner) Push(leg int, row *orm.DataSeries, out *[2]orm.DataSeries) (n 
 	a.endMS = max(a.endMS, row.EndMS)
 	state.has, state.fresh, state.warm = true, true, row.IsWarmUp
 	for i, field := range a.eval.program.legs[leg].Fields {
-		value, ok := row.FloatValueDefault(field)
-		if !ok || row.Values[field] == nil {
+		value, ok := row.FloatValueNonNull(field)
+		if !ok {
 			value = math.NaN()
 		}
 		state.values[i] = value
@@ -97,15 +98,40 @@ func (a *Aligner) finish(out *orm.DataSeries) bool {
 	if p.ohlcEnd != 0 {
 		size += 5
 	}
+	// One backing array boxes every float of the row; the map keeps its
+	// exact capacity so inserts never rehash.
+	boxes := make([]float64, size)
 	values := make(map[string]any, size)
 	for i, value := range results {
-		values[p.names[i]] = value
+		boxes[i] = value
+		values[p.names[i]] = boxFloat(&boxes[i])
 	}
 	if p.ohlcEnd != 0 {
-		values["open"], values["high"], values["low"], values["close"] = bars[0], bars[1], bars[2], bars[3]
-		values["volume"] = 0.0
+		n := len(results)
+		copy(boxes[n:], []float64{bars[0], bars[1], bars[2], bars[3], 0})
+		for i, key := range ohlcKeys {
+			values[key] = boxFloat(&boxes[n+i])
+		}
 	}
 	values["stale"] = stale
 	*out = orm.DataSeries{TimeMS: a.timeMS, EndMS: a.endMS, IsWarmUp: warm, Closed: true, Values: values}
 	return true
+}
+
+// ohlcKeys is the synthetic OHLC output key order; volume is always 0.
+var ohlcKeys = [5]string{"open", "high", "low", "close", "volume"}
+
+var float64Type = func() unsafe.Pointer {
+	var v any = float64(0)
+	return (*[2]unsafe.Pointer)(unsafe.Pointer(&v))[0]
+}()
+
+// boxFloat returns *p as an interface without a per-value allocation: the
+// interface points into the caller's backing array. The array must not be
+// written afterwards.
+func boxFloat(p *float64) any {
+	var v any
+	e := (*[2]unsafe.Pointer)(unsafe.Pointer(&v))
+	e[0], e[1] = float64Type, unsafe.Pointer(p)
+	return v
 }

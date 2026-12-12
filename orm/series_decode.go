@@ -20,11 +20,6 @@ import (
 
 const decodeChunk = 1024
 
-var (
-	float64EfaceType = efaceType(float64(0))
-	int64EfaceType   = efaceType(int64(0))
-)
-
 func efaceType(v any) unsafe.Pointer {
 	return (*[2]unsafe.Pointer)(unsafe.Pointer(&v))[0]
 }
@@ -36,41 +31,89 @@ func eface(typ, data unsafe.Pointer) any {
 	return v
 }
 
-// cellBoxer hands out boxed 8-byte values backed by shared chunks.
+var (
+	float64EfaceType = efaceType(float64(0))
+	int64EfaceType   = efaceType(int64(0))
+	float32EfaceType = efaceType(float32(0))
+	int32EfaceType   = efaceType(int32(0))
+	int16EfaceType   = efaceType(int16(0))
+	stringEfaceType  = efaceType("")
+)
+
+// chunkBox hands out boxed values of one type backed by shared chunks.
+type chunkBox[T any] struct {
+	buf []T
+	typ unsafe.Pointer
+}
+
+func (b *chunkBox[T]) box(v T) any {
+	if len(b.buf) == 0 {
+		b.buf = make([]T, decodeChunk)
+	}
+	p := &b.buf[0]
+	b.buf = b.buf[1:]
+	*p = v
+	return eface(b.typ, unsafe.Pointer(p))
+}
+
+// cellBoxer boxes decoded cells; each chunk is shared by up to decodeChunk
+// values, and chunks are never reused, so retained Values stay valid.
 type cellBoxer struct {
-	f []float64
-	i []int64
+	f   chunkBox[float64]
+	i   chunkBox[int64]
+	f32 chunkBox[float32]
+	i32 chunkBox[int32]
+	i16 chunkBox[int16]
+	s   chunkBox[string]
 }
 
-func (b *cellBoxer) float(v float64) any {
-	if len(b.f) == 0 {
-		b.f = make([]float64, decodeChunk)
+func newCellBoxer() cellBoxer {
+	return cellBoxer{
+		f: chunkBox[float64]{typ: float64EfaceType}, i: chunkBox[int64]{typ: int64EfaceType},
+		f32: chunkBox[float32]{typ: float32EfaceType}, i32: chunkBox[int32]{typ: int32EfaceType},
+		i16: chunkBox[int16]{typ: int16EfaceType}, s: chunkBox[string]{typ: stringEfaceType},
 	}
-	p := &b.f[0]
-	b.f = b.f[1:]
-	*p = v
-	return eface(float64EfaceType, unsafe.Pointer(p))
 }
 
-func (b *cellBoxer) int(v int64) any {
-	if len(b.i) == 0 {
-		b.i = make([]int64, decodeChunk)
+func (b *cellBoxer) float(v float64) any { return b.f.box(v) }
+func (b *cellBoxer) int(v int64) any     { return b.i.box(v) }
+
+// Column kinds the raw decoder understands, with the dynamic type pgx's
+// Scan into *any would produce.
+const (
+	kindFloat8 byte = 'f' // float64
+	kindInt8   byte = 'i' // int64
+	kindFloat4 byte = 'F' // float32
+	kindInt4   byte = 'I' // int32
+	kindInt2   byte = 's' // int16
+	kindBool   byte = 'b' // bool
+	kindText   byte = 't' // string (text/varchar; identical bytes in either wire format)
+)
+
+func kindWidth(kind byte) int {
+	switch kind {
+	case kindFloat8, kindInt8:
+		return 8
+	case kindFloat4, kindInt4:
+		return 4
+	case kindInt2:
+		return 2
+	case kindBool:
+		return 1
 	}
-	p := &b.i[0]
-	b.i = b.i[1:]
-	*p = v
-	return eface(int64EfaceType, unsafe.Pointer(p))
+	return -1 // variable
 }
 
 // rawDecoder decodes rows whose first column is the bigint time and whose
-// remaining columns are binary float8 / int8.
+// remaining columns are of the kinds above.
 type rawDecoder struct {
-	kinds []byte // per value column: 'f' float8, 'i' int8
-	box   cellBoxer
+	kinds  []byte // per value column
+	widths []int
+	box    cellBoxer
 }
 
-// newRawDecoder returns nil when the result set is not entirely binary
-// bigint time + float8/int8 value columns (the caller then uses pgx Scan).
+// newRawDecoder returns nil when the result set is not a binary bigint time
+// followed by supported value columns (the caller then uses pgx Scan).
 func newRawDecoder(rows pgx.Rows, nVals int) *rawDecoder {
 	fds := rows.FieldDescriptions()
 	if len(fds) != nVals+1 {
@@ -80,21 +123,26 @@ func newRawDecoder(rows pgx.Rows, nVals int) *rawDecoder {
 		return nil
 	}
 	kinds := make([]byte, nVals)
+	widths := make([]int, nVals)
 	for i := 0; i < nVals; i++ {
 		fd := fds[i+1]
-		if fd.Format != pgtype.BinaryFormatCode {
-			return nil
-		}
 		switch fd.DataTypeOID {
-		case pgtype.Float8OID:
-			kinds[i] = 'f'
-		case pgtype.Int8OID:
-			kinds[i] = 'i'
+		case pgtype.TextOID, pgtype.VarcharOID:
+			kinds[i] = kindText
+		case pgtype.Float8OID, pgtype.Int8OID, pgtype.Float4OID, pgtype.Int4OID, pgtype.Int2OID, pgtype.BoolOID:
+			if fd.Format != pgtype.BinaryFormatCode {
+				return nil
+			}
+			kinds[i] = map[uint32]byte{
+				pgtype.Float8OID: kindFloat8, pgtype.Int8OID: kindInt8, pgtype.Float4OID: kindFloat4,
+				pgtype.Int4OID: kindInt4, pgtype.Int2OID: kindInt2, pgtype.BoolOID: kindBool,
+			}[fd.DataTypeOID]
 		default:
 			return nil
 		}
+		widths[i] = kindWidth(kinds[i])
 	}
-	return &rawDecoder{kinds: kinds}
+	return &rawDecoder{kinds: kinds, widths: widths, box: newCellBoxer()}
 }
 
 // decode reads the current row. ok=false means the row did not have the
@@ -104,8 +152,8 @@ func (d *rawDecoder) decode(rows pgx.Rows, values []any) (timeMS int64, ok bool)
 	if len(raw) != len(d.kinds)+1 || len(raw[0]) != 8 {
 		return 0, false
 	}
-	for _, cell := range raw[1:] {
-		if cell != nil && len(cell) != 8 {
+	for i, cell := range raw[1:] {
+		if w := d.widths[i]; cell != nil && w >= 0 && len(cell) != w {
 			return 0, false
 		}
 	}
@@ -116,11 +164,21 @@ func (d *rawDecoder) decode(rows pgx.Rows, values []any) (timeMS int64, ok bool)
 			values[i] = nil
 			continue
 		}
-		u := binary.BigEndian.Uint64(cell)
-		if kind == 'f' {
-			values[i] = d.box.float(math.Float64frombits(u))
-		} else {
-			values[i] = d.box.int(int64(u))
+		switch kind {
+		case kindFloat8:
+			values[i] = d.box.f.box(math.Float64frombits(binary.BigEndian.Uint64(cell)))
+		case kindInt8:
+			values[i] = d.box.i.box(int64(binary.BigEndian.Uint64(cell)))
+		case kindFloat4:
+			values[i] = d.box.f32.box(math.Float32frombits(binary.BigEndian.Uint32(cell)))
+		case kindInt4:
+			values[i] = d.box.i32.box(int32(binary.BigEndian.Uint32(cell)))
+		case kindInt2:
+			values[i] = d.box.i16.box(int16(binary.BigEndian.Uint16(cell)))
+		case kindBool:
+			values[i] = cell[0] != 0
+		default:
+			values[i] = d.box.s.box(string(cell))
 		}
 	}
 	return timeMS, true

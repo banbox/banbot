@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"unsafe"
 )
 
 type seriesReadByteLimitKey struct{}
@@ -92,9 +93,67 @@ func DataSeriesBytes(row *DataSeries) (int64, error) {
 	if row == nil {
 		return 0, fmt.Errorf("cannot budget a nil data series")
 	}
-	values, err := seriesValueBytes(reflect.ValueOf(row.Values), make(map[seriesByteVisit]bool), 0)
-	base := int64(reflect.TypeOf(*row).Size() - reflect.TypeOf(row.Values).Size())
+	values, err := valuesMapBytes(row.Values)
+	base := int64(unsafe.Sizeof(*row) - unsafe.Sizeof(row.Values))
 	return addSeriesBytes(base+int64(len(row.Source)+len(row.TimeFrame)), values), err
+}
+
+// valuesMapBytes sizes a Values map. Entries holding plain scalars are
+// summed with a type switch; only slice/map/pointer/other payloads fall back
+// to reflection, and the cycle-detection map is created on the first such
+// payload. The totals equal seriesValueBytes(reflect.ValueOf(values)).
+func valuesMapBytes(values map[string]any) (int64, error) {
+	size := int64(unsafe.Sizeof(values))
+	if values == nil {
+		return size, nil
+	}
+	var active map[seriesByteVisit]bool
+	const stringHeader, ifaceSize = int64(unsafe.Sizeof("")), int64(unsafe.Sizeof(any(nil)))
+	for key, val := range values {
+		size = addSeriesBytes(size, stringHeader+int64(len(key))+ifaceSize)
+		if scalar, ok := scalarBytes(val); ok {
+			size = addSeriesBytes(size, scalar)
+			continue
+		}
+		if active == nil {
+			active = make(map[seriesByteVisit]bool)
+			mv := reflect.ValueOf(values)
+			active[seriesByteVisit{reflect.Map, uintptr(mv.UnsafePointer()), mv.Type()}] = true
+		}
+		// The map is depth 0 and the interface cell depth 1; its element is depth 2.
+		child, err := seriesValueBytes(reflect.ValueOf(val), active, 2)
+		if err != nil {
+			return 0, err
+		}
+		size = addSeriesBytes(size, child)
+	}
+	return size, nil
+}
+
+// scalarBytes sizes the concrete dynamic value of an interface cell when it is
+// a predeclared scalar (or nil), without reflection.
+func scalarBytes(v any) (int64, bool) {
+	switch x := v.(type) {
+	case nil:
+		return 0, true
+	case float64, int64, uint64:
+		return 8, true
+	case int, uint, uintptr:
+		return int64(unsafe.Sizeof(uintptr(0))), true
+	case float32, int32, uint32:
+		return 4, true
+	case int16, uint16:
+		return 2, true
+	case bool, int8, uint8:
+		return 1, true
+	case string:
+		return int64(unsafe.Sizeof(x)) + int64(len(x)), true
+	case complex128:
+		return 16, true
+	case complex64:
+		return 8, true
+	}
+	return 0, false
 }
 
 type seriesByteVisit struct {

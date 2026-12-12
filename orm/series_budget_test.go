@@ -133,3 +133,37 @@ func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing
 		}
 	}
 }
+
+type namedFloat float64
+
+// TestDataSeriesBytesMatchesReflectAccounting pins the scalar fast path to the
+// reflection accounting for every value shape.
+func TestDataSeriesBytesMatchesReflectAccounting(t *testing.T) {
+	n := 5
+	cyclic := map[string]any{}
+	cyclic["self"] = cyclic
+	cases := map[string]map[string]any{
+		"nil map":         nil,
+		"empty":           {},
+		"scalars":         {"f": 1.5, "i": int64(2), "u": uint8(3), "b": true, "s": "宽字段", "n": nil, "f32": float32(1), "c": complex(1, 2), "int": 7, "i16": int16(1)},
+		"named":           {"a": namedFloat(1), "b": 2.0},
+		"slice":           {"a": []float64{1, 2, 3}, "b": []string{"x", "yy"}, "c": []int64(nil), "d": 1.0},
+		"nested":          {"a": map[string]any{"k": []any{1.0, "z", map[string]any{"q": true}}}, "b": [3]int32{1, 2, 3}},
+		"pointer":         {"a": &n, "b": (*int)(nil), "c": struct{ A, B string }{"a", "bb"}},
+		"mixed":           {"open": 1.0, "close": 2.0, "tags": []string{"a"}, "note": "n", "x": nil},
+		"bytes":           {"blob": []byte{1, 2, 3, 4}},
+		"typed nil slice": {"a": []int64(nil), "b": map[string]int(nil)},
+	}
+	for name, values := range cases {
+		row := &DataSeries{Source: SeriesSourceKline, TimeFrame: "1m", Values: values}
+		got, gotErr := DataSeriesBytes(row)
+		want, wantErr := seriesValueBytes(reflect.ValueOf(values), make(map[seriesByteVisit]bool), 0)
+		want = addSeriesBytes(int64(reflect.TypeOf(*row).Size()-reflect.TypeOf(values).Size())+int64(len(row.Source)+len(row.TimeFrame)), want)
+		if gotErr != nil || wantErr != nil || got != want {
+			t.Fatalf("%s: fast=%d (%v) reflect=%d (%v)", name, got, gotErr, want, wantErr)
+		}
+	}
+	if _, err := DataSeriesBytes(&DataSeries{Values: cyclic}); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("cycle not detected: %v", err)
+	}
+}

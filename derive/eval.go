@@ -49,27 +49,30 @@ func (e *Evaluator) Eval(legs [][]float64, bars *[4]float64) []float64 {
 }
 
 func (e *Evaluator) run(end int, legs [][]float64, component int) {
-	for i, op := range e.program.ops[:end] {
-		switch op.Op {
-		case "read":
-			ref := e.program.inputs[op.Input]
+	p := e.program
+	slots := e.slots
+	for i := range p.ops[:end] {
+		op := &p.ops[i]
+		switch op.code {
+		case opRead:
+			ref := p.inputs[op.Input]
 			field := ref.Field
 			if component >= 0 {
-				field = e.program.ohlcInputs[op.Input][component]
+				field = p.ohlcInputs[op.Input][component]
 			}
-			e.slots[i] = legs[ref.Leg][field]
-		case "number":
-			e.slots[i] = op.Number
+			slots[i] = legs[ref.Leg][field]
+		case opNumber:
+			slots[i] = op.Number
 		default:
 			if op.Window > 0 {
-				x := e.slots[op.Args[0]]
+				x := slots[op.Args[0]]
 				var y float64
 				if len(op.Args) == 2 {
-					y = e.slots[op.Args[1]]
+					y = slots[op.Args[1]]
 				}
-				e.slots[i] = e.windows[i].push(op.Op, x, y)
+				slots[i] = e.windows[i].push(op.code, x, y)
 			} else {
-				e.slots[i] = pointwise(op, e.slots)
+				slots[i] = pointwise(op, slots)
 			}
 		}
 	}
@@ -92,10 +95,10 @@ func extreme(a, b float64, high bool) float64 {
 	return math.Min(a, b)
 }
 
-func pointwise(op instruction, slots []float64) float64 {
+func pointwise(op *instruction, slots []float64) float64 {
 	a := slots[op.Args[0]]
-	switch op.Op {
-	case "if":
+	switch op.code {
+	case opIf:
 		if math.IsNaN(a) {
 			return a
 		}
@@ -103,20 +106,26 @@ func pointwise(op instruction, slots []float64) float64 {
 			return slots[op.Args[1]]
 		}
 		return slots[op.Args[2]]
-	case "nz":
+	case opNz:
 		if math.IsNaN(a) {
 			return slots[op.Args[1]]
 		}
 		return a
-	case "min", "max", "mean", "sum":
+	case opMin:
 		for _, slot := range op.Args[1:] {
-			if op.Op == "min" || op.Op == "max" {
-				a = extreme(a, slots[slot], op.Op == "max")
-			} else {
-				a += slots[slot]
-			}
+			a = extreme(a, slots[slot], false)
 		}
-		if op.Op == "mean" {
+		return a
+	case opMax:
+		for _, slot := range op.Args[1:] {
+			a = extreme(a, slots[slot], true)
+		}
+		return a
+	case opSum, opMean:
+		for _, slot := range op.Args[1:] {
+			a += slots[slot]
+		}
+		if op.code == opMean {
 			a /= float64(len(op.Args))
 		}
 		return a
@@ -124,54 +133,54 @@ func pointwise(op instruction, slots []float64) float64 {
 	if math.IsNaN(a) {
 		return a
 	}
-	switch op.Op {
-	case "neg":
+	switch op.code {
+	case opNeg:
 		return -a
-	case "!":
+	case opNot:
 		return truth(a == 0)
-	case "abs":
+	case opAbs:
 		return math.Abs(a)
-	case "log":
+	case opLog:
 		return math.Log(a)
-	case "exp":
+	case opExp:
 		return math.Exp(a)
-	case "sqrt":
+	case opSqrt:
 		return math.Sqrt(a)
-	case "sign":
+	case opSign:
 		return truth(a > 0) - truth(a < 0)
 	}
 	b := slots[op.Args[1]]
 	if math.IsNaN(b) {
 		return b
 	}
-	switch op.Op {
-	case "+":
+	switch op.code {
+	case opAdd:
 		return a + b
-	case "-":
+	case opSub:
 		return a - b
-	case "*":
+	case opMul:
 		return a * b
-	case "/":
+	case opDiv:
 		return a / b
-	case "^":
+	case opPow:
 		return math.Pow(a, b)
-	case "==":
+	case opEq:
 		return truth(a == b)
-	case "!=":
+	case opNe:
 		return truth(a != b)
-	case ">":
+	case opGt:
 		return truth(a > b)
-	case ">=":
+	case opGe:
 		return truth(a >= b)
-	case "<":
+	case opLt:
 		return truth(a < b)
-	case "<=":
+	case opLe:
 		return truth(a <= b)
-	case "&&":
+	case opAnd:
 		return truth(a != 0 && b != 0)
-	case "||":
+	case opOr:
 		return truth(a != 0 || b != 0)
-	case "clip":
+	case opClip:
 		return extreme(extreme(a, b, true), slots[op.Args[2]], false)
 	}
 	panic("invalid derived instruction: " + op.Op)
