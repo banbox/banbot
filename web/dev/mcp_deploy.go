@@ -41,7 +41,7 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 				}
 				draft := s.deployment.draft(args.ID)
 				if draft == nil {
-					if _, err := s.deployment.runs.get(args.ID); err != nil {
+					if _, err := s.deployment.runs.Get(args.ID); err != nil {
 						return nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "id", Reason: "preview expired or unknown; run preview_deploy again"}
 					}
 				} else if pending, ask := mcpNeedConfirm(args.Confirm, map[string]any{"action": "start_deploy", "preview": draft.deployPreview}); ask {
@@ -65,7 +65,7 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 				if !mcpDeployID.MatchString(args.ID) {
 					return nil, mcpError("validation", "id", "expected a deployment run ID")
 				}
-				run, err := s.deployment.runs.get(args.ID)
+				run, err := s.deployment.runs.Get(args.ID)
 				if err != nil {
 					return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
 				}

@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"errors"

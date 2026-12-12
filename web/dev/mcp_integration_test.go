@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -97,9 +98,7 @@ func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 	t.Cleanup(s.Stop)
 	s.deployment.base = &config.RunSpec{}
 	s.deployment.inspect = func(context.Context, *config.RunSpec, string) []DeployCheck { return nil }
-	s.deployment.runs.runs = map[string]deployRecord{
-		"paper-1": {ID: "paper-1", Account: "paper", Status: deployRunning, Port: 12345, Failure: "private-error", Journal: "private-journal"},
-	}
+	s.deployment.runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
 	for _, tc := range []struct {
 		name, password, host string
 		enabled, forwarded   bool

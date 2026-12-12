@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"net/http"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -29,7 +30,7 @@ func (s *DevServer) registerMCPDeployments(r *mcp.Registry) {
 	defer r.LabelDescriptions("[research]")
 	mcp.Register(r, "list_deployments", "List the latest 50 managed paper deployments", mcp.Read,
 		func(_ context.Context, _ struct{}, _ *mcp.Source) (any, error) {
-			runs := s.deployment.runs.list()
+			runs := s.deployment.runs.List()
 			statuses := make([]mcpDeploymentStatus, 0, len(runs))
 			for _, run := range runs {
 				statuses = append(statuses, mcpDeploymentView(run))
@@ -40,7 +41,7 @@ func (s *DevServer) registerMCPDeployments(r *mcp.Registry) {
 		func(_ context.Context, args struct {
 			ID string `json:"id"`
 		}, _ *mcp.Source) (any, error) {
-			run, err := s.deployment.runs.get(args.ID)
+			run, err := s.deployment.runs.Get(args.ID)
 			if err != nil {
 				return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
 			}
@@ -48,6 +49,6 @@ func (s *DevServer) registerMCPDeployments(r *mcp.Registry) {
 		})
 }
 
-func mcpDeploymentView(run deployRun) mcpDeploymentStatus {
+func mcpDeploymentView(run deploy.Run) mcpDeploymentStatus {
 	return mcpDeploymentStatus{ID: run.ID, Account: run.Account, Status: run.Status, ExitCode: run.ExitCode}
 }

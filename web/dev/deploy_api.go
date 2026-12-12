@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"mime"
 	"net"
 	"net/url"
@@ -26,7 +27,7 @@ type deploymentService struct {
 	enabled bool
 	base    *config.RunSpec
 	inspect func(context.Context, *config.RunSpec, string) []DeployCheck
-	runs    deployManager
+	runs    deploy.Manager
 
 	mu       sync.Mutex
 	checking bool
@@ -126,45 +127,45 @@ type deployIDBody struct {
 	ID string `json:"id"`
 }
 
-func (s *DevServer) startDeployCore(ctx context.Context, request deployIDBody) (deployRun, error) {
+func (s *DevServer) startDeployCore(ctx context.Context, request deployIDBody) (deploy.Run, error) {
 	service := &s.deployment
-	if run, err := service.runs.get(request.ID); err == nil {
+	if run, err := service.runs.Get(request.ID); err == nil {
 		return run, nil
 	}
 	draft := service.draft(request.ID)
 	if draft == nil || !draft.CanStart {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_required")
 	}
 	if !service.beginCheck() {
-		return deployRun{}, fiber.ErrTooManyRequests
+		return deploy.Run{}, fiber.ErrTooManyRequests
 	}
 	defer service.endCheck()
 	revision, err := service.checkedRevision()
 	if err != nil || revision != draft.revision {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if deployFailed(service.inspect(ctx, draft.spec, draft.request.Account)) {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
 	}
 	if deployPortCheck(draft.request.Port).Status != "pass" {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_preflight_changed")
 	}
-	run, err := service.runs.start(draft.ID, draft.request.Account, draft.request.Port, draft.raw, s.DataDir(), s.StrategyDir())
+	run, err := service.runs.Start(draft.ID, draft.request.Account, draft.request.Port, draft.raw, s.DataDir(), s.StrategyDir())
 	if err != nil {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_start_unavailable")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_start_unavailable")
 	}
 	return run, nil
 }
 
-func (s *DevServer) stopDeployCore(request deployIDBody) (deployRun, error) {
-	if _, err := s.deployment.runs.get(request.ID); err != nil {
-		return deployRun{}, fiber.ErrNotFound
+func (s *DevServer) stopDeployCore(request deployIDBody) (deploy.Run, error) {
+	if _, err := s.deployment.runs.Get(request.ID); err != nil {
+		return deploy.Run{}, fiber.ErrNotFound
 	}
-	run, err := s.deployment.runs.stop(request.ID)
+	run, err := s.deployment.runs.Stop(request.ID)
 	if err != nil {
-		return deployRun{}, fiber.NewError(fiber.StatusConflict, "deploy_stop_unavailable")
+		return deploy.Run{}, fiber.NewError(fiber.StatusConflict, "deploy_stop_unavailable")
 	}
 	return run, nil
 }

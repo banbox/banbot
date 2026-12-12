@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"net"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ func (s *DevServer) previewLiveDeployCore(request deployLiveReviewIn) (deployLiv
 	}
 	// the broker of the deployment's market; the target account must be able to trade there
 	var exchange string
-	if _, market := soleDeployMarket(base.Root); market != nil {
+	if _, market := deploy.SoleMarket(base.Root); market != nil {
 		exchange = market.TradeVenue()
 	}
 	var hasCredentials bool

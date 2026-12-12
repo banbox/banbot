@@ -313,7 +313,7 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.deployment.runs.close()
+	s.deployment.runs.Close()
 	s.wsMu.RLock()
 	clients := make([]*WsClient, 0, len(s.clients))
 	for client := range s.clients {

@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"bytes"
@@ -82,7 +82,7 @@ func (s *deployStream) flush() {
 	s.n, s.skip = 0, false
 }
 
-func (m *deployManager) awaitDashboard(child *deployChild, address string) {
+func (m *Manager) awaitDashboard(child *deployChild, address string) {
 	timeout := m.startupTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -111,7 +111,7 @@ func (m *deployManager) awaitDashboard(child *deployChild, address string) {
 			m.mu.Lock()
 			run := m.runs[child.id]
 			if m.active == child && run.Status == deployStarting {
-				run.Status = deployRunning
+				run.Status = Running
 				m.runs[child.id] = run
 			}
 			m.mu.Unlock()
@@ -128,7 +128,7 @@ func (m *deployManager) awaitDashboard(child *deployChild, address string) {
 	}
 }
 
-func (m *deployManager) dashboardTimedOut(child *deployChild) {
+func (m *Manager) dashboardTimedOut(child *deployChild) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	run := m.runs[child.id]

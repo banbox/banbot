@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"errors"
@@ -18,7 +18,7 @@ import (
 
 const (
 	deployStarting     = "starting"
-	deployRunning      = "running"
+	Running            = "running"
 	deployStopping     = "stopping"
 	deployStopped      = "stopped"
 	deployStatusFailed = "failed"
@@ -35,7 +35,7 @@ var (
 	errDeployClosed      = errors.New("deployment manager is closed")
 )
 
-type deployRun struct {
+type Run struct {
 	ID        string              `json:"id"`
 	Account   string              `json:"account"`
 	Status    string              `json:"status"`
@@ -46,13 +46,13 @@ type deployRun struct {
 	ExitCode  *int                `json:"exit_code,omitempty"`
 }
 
-type deployManager struct {
+type Manager struct {
 	mu       sync.Mutex
 	dir      string
-	runs     map[string]deployRecord
+	runs     map[string]Record
 	active   *deployChild
 	closed   bool
-	revision string
+	Revision string
 
 	// The zero value always launches the current executable.
 	command        func(string, ...string) *exec.Cmd
@@ -66,46 +66,46 @@ type deployChild struct {
 	output *deployOutput
 }
 
-func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir, strategyDir string) (deployRun, error) {
+func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strategyDir string) (Run, error) {
 	if !deployIDPattern.MatchString(id) {
-		return deployRun{}, errDeployID
+		return Run{}, errDeployID
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return deployRun{}, errDeployClosed
+		return Run{}, errDeployClosed
 	}
 	if err := m.loadLocked(dataDir); err != nil {
-		return deployRun{}, err
+		return Run{}, err
 	}
 	if run, ok := m.runs[id]; ok {
 		return m.view(run), nil
 	}
 	if m.active != nil {
-		return deployRun{}, errDeployBusy
+		return Run{}, errDeployBusy
 	}
 	if !deployAccountPattern.MatchString(account) || port < 1 || port > 65535 {
-		return deployRun{}, errors.New("invalid deployment account or dashboard port")
+		return Run{}, errors.New("invalid deployment account or dashboard port")
 	}
 	journal, err := deployJournalName(id, account, port, cfg)
 	if err != nil {
-		return deployRun{}, err
+		return Run{}, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return deployRun{}, errors.New("cannot locate deployment executable")
+		return Run{}, errors.New("cannot locate deployment executable")
 	}
 	root, err := openDeployRoot(m.dir)
 	if err != nil {
-		return deployRun{}, errDeployStorage
+		return Run{}, errDeployStorage
 	}
 	defer root.Close()
 	if !isPrivateDeployDir(root, "runs") || !isPrivateDeployDir(root, "robot") {
-		return deployRun{}, errDeployStorage
+		return Run{}, errDeployStorage
 	}
 	lease, err := acquireDeployLease(root)
 	if err != nil {
-		return deployRun{}, err
+		return Run{}, err
 	}
 	defer func() {
 		if lease != nil {
@@ -121,12 +121,12 @@ func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir,
 				m.runs[id] = run
 				return m.view(run), nil
 			}
-			return deployRun{}, errors.New("deployment ID is already reserved")
+			return Run{}, errors.New("deployment ID is already reserved")
 		}
-		return deployRun{}, errDeployStorage
+		return Run{}, errDeployStorage
 	}
 	cfgPath := filepath.Join(runDir, "config.yml")
-	record := deployRecord{ID: id, Account: account, Status: deployStarting, Journal: journal}
+	record := Record{ID: id, Account: account, Status: deployStarting, Journal: journal}
 	m.runs[id] = record
 	if err := copyDeployAssets(root, filepath.Dir(m.dir)); err != nil {
 		return m.failStart(root, record, "cannot prepare dashboard assets")
@@ -154,9 +154,9 @@ func (m *deployManager) start(id, account string, port int, cfg []byte, dataDir,
 	if !writeDeployRecord(root, record) {
 		return m.failStart(root, record, "cannot record deployment start")
 	}
-	if m.revision != "" {
-		revision, err := deployFileRevision(exe)
-		if err != nil || revision != m.revision {
+	if m.Revision != "" {
+		revision, err := FileRevision(exe)
+		if err != nil || revision != m.Revision {
 			return m.failStart(root, record, "deployment binary revision changed")
 		}
 	}
@@ -183,7 +183,7 @@ func deployChildEnv(strategyDir string) []string {
 	return env
 }
 
-func (m *deployManager) failStart(root *os.Root, record deployRecord, message string) (deployRun, error) {
+func (m *Manager) failStart(root *os.Root, record Record, message string) (Run, error) {
 	record.Status = deployStatusFailed
 	record.Failure = message
 	_ = root.Remove(filepath.Join("runs", record.ID, "config.yml"))
@@ -195,7 +195,7 @@ func (m *deployManager) failStart(root *os.Root, record deployRecord, message st
 	return m.view(record), errors.New(message)
 }
 
-func (m *deployManager) wait(child *deployChild, lease *os.File, stdout, stderr *deployStream) {
+func (m *Manager) wait(child *deployChild, lease *os.File, stdout, stderr *deployStream) {
 	err := child.cmd.Wait()
 	stdout.flush()
 	stderr.flush()
@@ -232,33 +232,33 @@ func (m *deployManager) wait(child *deployChild, lease *os.File, stdout, stderr 
 	m.active = nil
 }
 
-func (m *deployManager) get(id string) (deployRun, error) {
+func (m *Manager) Get(id string) (Run, error) {
 	if !deployIDPattern.MatchString(id) {
-		return deployRun{}, errDeployID
+		return Run{}, errDeployID
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	run, ok := m.runs[id]
 	if !ok {
-		return deployRun{}, errDeployNotFound
+		return Run{}, errDeployNotFound
 	}
 	return m.view(run), nil
 }
 
-func (m *deployManager) stop(id string) (deployRun, error) {
+func (m *Manager) Stop(id string) (Run, error) {
 	if !deployIDPattern.MatchString(id) {
-		return deployRun{}, errDeployID
+		return Run{}, errDeployID
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.runs[id]; !ok {
-		return deployRun{}, errDeployNotFound
+		return Run{}, errDeployNotFound
 	}
 	err := m.stopLocked(id)
 	return m.view(m.runs[id]), err
 }
 
-func (m *deployManager) stopLocked(id string) error {
+func (m *Manager) stopLocked(id string) error {
 	if m.active == nil || m.active.id != id || m.runs[id].Status == deployStopping {
 		return nil
 	}
@@ -276,10 +276,10 @@ func (m *deployManager) stopLocked(id string) error {
 	return nil
 }
 
-func (m *deployManager) list() []deployRun {
+func (m *Manager) List() []Run {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	records := make([]deployRecord, 0, len(m.runs))
+	records := make([]Record, 0, len(m.runs))
 	for _, run := range m.runs {
 		records = append(records, run)
 	}
@@ -289,14 +289,14 @@ func (m *deployManager) list() []deployRun {
 		}
 		return records[i].ID < records[j].ID
 	})
-	runs := make([]deployRun, 0, min(len(records), 50))
+	runs := make([]Run, 0, min(len(records), 50))
 	for _, record := range records[:cap(runs)] {
 		runs = append(runs, m.view(record))
 	}
 	return runs
 }
 
-func (m *deployManager) close() {
+func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closed = true
 	child := m.active
@@ -314,12 +314,12 @@ func (m *deployManager) close() {
 	}
 }
 
-func (m *deployManager) view(record deployRecord) deployRun {
-	run := deployRun{ID: record.ID, Account: record.Account, Status: record.Status, Error: record.Failure}
+func (m *Manager) view(record Record) Run {
+	run := Run{ID: record.ID, Account: record.Account, Status: record.Status, Error: record.Failure}
 	switch record.Status {
 	case deployStarting:
 		run.Log = "Waiting for the deployment dashboard."
-	case deployRunning:
+	case Running:
 		run.Log = "Deployment process started."
 		run.DashURL = fmt.Sprintf("http://127.0.0.1:%d/dash/", record.Port)
 	case deployStopping:

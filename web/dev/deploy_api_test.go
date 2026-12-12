@@ -80,7 +80,7 @@ run_policy:
 		return []DeployCheck{{"data", "deploy_database", "fail"}}
 	}})
 	s.deployment.enabled = true
-	s.deployment.runs.revision = "sha256:previous-build"
+	s.deployment.runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
 	op.Fiber(optionsApp, op.FiberOptions{}, s.deployOps()[0])
 	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
@@ -95,7 +95,7 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.deployment.runs.revision = revision
+	s.deployment.runs.Revision = revision
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(webBasicAuth("dev-secret"))
 	s.regDeployAPI(app.Group("/api/dev"))

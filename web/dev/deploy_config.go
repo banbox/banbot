@@ -3,9 +3,8 @@ package dev
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"fmt"
-	"io"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"maps"
 	"os"
 	"reflect"
@@ -18,7 +17,6 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
@@ -71,28 +69,15 @@ func deployBinaryRevision() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return deployFileRevision(path)
-}
-
-func deployFileRevision(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	digest := sha256.New()
-	if _, err := io.Copy(digest, file); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("sha256:%x", digest.Sum(nil)), nil
+	return deploy.FileRevision(path)
 }
 
 func (d *deploymentService) checkedRevision() (string, error) {
 	current, err := deployBinaryRevision()
-	if err != nil || d.runs.revision == "" {
+	if err != nil || d.runs.Revision == "" {
 		return "", fiber.NewError(fiber.StatusServiceUnavailable, "deploy_revision_unavailable")
 	}
-	if current != d.runs.revision {
+	if current != d.runs.Revision {
 		return "", fiber.NewError(fiber.StatusConflict, "deploy_revision_changed")
 	}
 	return current, nil
@@ -297,24 +282,10 @@ func selectDeployStrategy(base *config.UnifiedConfig, name string) (*config.Unif
 	return &source, nil
 }
 
-// soleDeployMarket returns the one market a managed paper deployment runs on: the configuration's only market,
-// which must be a linear market with a broker. nil when the configuration does not have that shape.
-func soleDeployMarket(root *config.Config) (string, *config.MarketConfig) {
-	if root == nil || len(root.Markets) != 1 {
-		return "", nil
-	}
-	for label, market := range root.Markets {
-		if market != nil && market.Type == banexg.MarketLinear && market.TradeVenue() != "" {
-			return label, market
-		}
-	}
-	return "", nil
-}
-
 func managedDeployConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, draft *deployDraft) (map[string]any, error) {
 	root := base.Root
 	// A managed paper robot trades one linear market through the Hub; research and deployment must agree on it.
-	label, market := soleDeployMarket(root)
+	label, market := deploy.SoleMarket(root)
 	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Root.Markets, root.Markets) ||
 		len(source.RunPolicy) == 0 || len(source.RunPolicy) > 16 {
 		return nil, fmt.Errorf("research and deployment market must match")

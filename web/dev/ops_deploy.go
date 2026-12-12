@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/deploy"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -41,7 +42,7 @@ type deployIDIn struct {
 }
 
 type deployRunsOut struct {
-	Items []deployRun `json:"items"`
+	Items []deploy.Run `json:"items"`
 }
 
 type deployLiveReviewIn struct {
@@ -90,10 +91,10 @@ func (s *DevServer) deployOps() []op.Op {
 				return out, fiberToolError(err)
 			},
 		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deployRun]{
+		op.Operation[*DevServer, deployIDIn, deploy.Run]{
 			Meta: op.Meta{Name: "start_deploy_run", Method: "POST", Path: "/deploy/start", Level: op.Edit, NoStore: true,
 				Summary: "Start a previewed paper deployment as a managed local process"},
-			Handle: func(ctx context.Context, s *DevServer, in deployIDIn) (deployRun, error) {
+			Handle: func(ctx context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
 				out, err := s.startDeployCore(ctx, deployIDBody{ID: in.ID})
 				return out, fiberToolError(err)
 			},
@@ -102,28 +103,28 @@ func (s *DevServer) deployOps() []op.Op {
 			Meta: op.Meta{Name: "list_deploy_runs", Path: "/deploy/runs", Level: op.Read, Idempotent: true, NoStore: true,
 				Summary: "List the latest managed paper deployment runs"},
 			Handle: func(context.Context, *DevServer, struct{}) (deployRunsOut, error) {
-				runs := s.deployment.runs.list()
+				runs := s.deployment.runs.List()
 				if runs == nil {
-					runs = []deployRun{}
+					runs = []deploy.Run{}
 				}
 				return deployRunsOut{Items: runs}, nil
 			},
 		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deployRun]{
+		op.Operation[*DevServer, deployIDIn, deploy.Run]{
 			Meta: op.Meta{Name: "get_deploy_run", Path: "/deploy/run", Level: op.Read, Idempotent: true, NoStore: true,
 				Summary: "Read one managed paper deployment run with its log tail"},
-			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deployRun, error) {
-				run, err := s.deployment.runs.get(in.ID)
+			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
+				run, err := s.deployment.runs.Get(in.ID)
 				if err != nil {
-					return deployRun{}, &op.APIError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
+					return deploy.Run{}, &op.APIError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
 				}
 				return run, nil
 			},
 		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deployRun]{
+		op.Operation[*DevServer, deployIDIn, deploy.Run]{
 			Meta: op.Meta{Name: "stop_deploy_run", Method: "POST", Path: "/deploy/stop", Level: op.Edit, NoStore: true,
 				Summary: "Stop a managed paper deployment run"},
-			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deployRun, error) {
+			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
 				out, err := s.stopDeployCore(deployIDBody{ID: in.ID})
 				return out, fiberToolError(err)
 			},
