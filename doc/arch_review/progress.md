@@ -84,7 +84,7 @@
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W3-ENV | 不可变 `Env` + 各包窄 Deps（指针传递、禁止包间投影），`core.State` 拆分与 `Mode` 枚举，去 `With*` 后缀（runtime/biz/data/goods/strat/core） | FND-1, BIZ-7, FND-6, FND-3 | 合并中（42 个文件冲突，交由原 agent 合入 bridge 后再合并） | refactor/w3-env f3c8de2a..a788ecfe |
+| W3-ENV | 不可变 `Env` + 各包窄 Deps（指针传递、禁止包间投影），`core.State` 拆分与 `Mode` 枚举，去 `With*` 后缀（runtime/biz/data/goods/strat/core） | FND-1, BIZ-7, FND-6, FND-3 | 已合并 | refactor/w3-env f3c8de2a..ed3e8008（原 agent 合入 bridge 解决 42 个冲突）；`rtenv.Env`；合并后发现值拷贝经共享 Env 指针串改的隐患（仅测试中出现），已修复并加 `TestNoEnvMutationThroughValueCopies` 护栏 |
 | W3-BACKEND | orm `Backend` 方言接口 + `VersionedTable` + QuestDB ILP 批写（双后端） | ORM-2, ORM-13, ORM-5, ORM-8 | 已合并 | refactor/w3-backend 8b5719ae..b5465b85；ILP 已在本机临时 QuestDB 上经 RealDB BarFamilyIO 验证（NULL/缺失/自定义列）；isQuestDB 分支 163→145，adj/fin/instrument/kline 未迁 |
 | W3-LEDGER | execution `ledger.Apply` 纯函数 + Store 单次提交、订单状态转移表、Repository 收敛内存后端 | EXE-3, EXE-7, EXE-2 | 已合并 | refactor/w3-ledger 0204c531；SQLite `:memory:` 慢约 7× 故保留内存实现，二者实现同一类型化 Repository 并共用契约测试；`orderfsm.go` 全状态×事件表测试；遗留 5 个长函数拆分、Store 仍持行情/日历/FX |
 | W3-PIPE | data `BarAssembler` 单一管线（回测/实盘共用）、FeederSet+Driver、订阅安装状态机 | DATA-1, DATA-5, DATA-9 | 已合并 | refactor/w3-pipe d135a40d..c9702885；`data/pipeline` BarAssembler；回测/实盘等价性测试；1m→最细周期组装保留在实盘 ingress（同一 BarAssembler 类型） |
