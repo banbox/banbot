@@ -77,7 +77,8 @@ const requestApi = async function (
 		});
 		const err = e as FetchError;
 		if (setup) {
-			return { code: err.status ?? 400, fields_errors: err.data?.fields_errors };
+			// the shared error envelope carries the form fields at fault as details
+			return { code: err.status ?? 400, fields_errors: err.data?.error?.details };
 		}
 		let msg = err.toString();
 		if (typeof err.data === 'string') {

@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -81,22 +82,22 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 		if rsp.StatusCode != http.StatusOK || strings.Contains(string(body), secret) || strings.Contains(string(body), server.DataDir()) {
 			t.Fatal("invalid status response or disclosure of private data")
 		}
-		var status onboardingStatus
+		var status setup.OnboardingStatus
 		if err := json.Unmarshal(body, &status); err != nil {
 			t.Fatal(err)
 		}
-		if !status.SetupOnly || status.Code != http.StatusOK || status.Database != onboardingError ||
-			status.DataDir != onboardingReady || status.MarketData != onboardingBlocked ||
-			status.Backtest != onboardingReady || status.LatestBacktestID != latest {
+		if !status.SetupOnly || status.Code != http.StatusOK || status.Database != setup.OnboardingError ||
+			status.DataDir != setup.OnboardingReady || status.MarketData != setup.OnboardingBlocked ||
+			status.Backtest != setup.OnboardingReady || status.LatestBacktestID != latest {
 			t.Fatalf("unexpected status: %+v", status)
 		}
 		other := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "")},
 		}, SetupOnly: true})
 		t.Cleanup(other.Stop)
-		empty := other.inspectOnboarding(context.Background())
-		if empty.WorkspaceID == status.WorkspaceID || empty.Backtest != onboardingMissing ||
-			empty.LatestBacktestID != 0 || empty.Database != onboardingMissing {
+		empty := other.setupService().Onboarding(context.Background())
+		if empty.WorkspaceID == status.WorkspaceID || empty.Backtest != setup.OnboardingMissing ||
+			empty.LatestBacktestID != 0 || empty.Database != setup.OnboardingMissing {
 			t.Fatalf("unexpected second workspace status: %+v", empty)
 		}
 		if _, err := os.Stat(other.PubDBPath()); !os.IsNotExist(err) {
@@ -151,27 +152,27 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 	t.Cleanup(s.Stop)
 	for _, test := range []struct {
 		exchange, market string
-		want             onboardingState
+		want             setup.OnboardingState
 	}{
-		{"binance", "spot", onboardingMissing},
-		{"binance", "linear", onboardingReady},
-		{"bybit", "spot", onboardingReady},
+		{"binance", "spot", setup.OnboardingMissing},
+		{"binance", "linear", setup.OnboardingReady},
+		{"bybit", "spot", setup.OnboardingReady},
 		// no venue market type = every instrument of the venue
-		{"binance", "", onboardingReady},
+		{"binance", "", setup.OnboardingReady},
 		// no configured market
-		{"", "", onboardingBlocked},
+		{"", "", setup.OnboardingBlocked},
 	} {
 		var markets []core.MarketRef
 		if test.exchange != "" {
 			markets = []core.MarketRef{{Label: "main", DataVenue: test.exchange, TradeVenue: test.exchange, Type: test.market}}
 		}
-		database, coverage := s.inspectOnboardingMarket(ctx, markets)
-		if database != onboardingReady || coverage != test.want {
+		database, coverage := s.setupService().InspectMarkets(ctx, markets)
+		if database != setup.OnboardingReady || coverage != test.want {
 			t.Errorf("%s %s: database %s, coverage %s, want ready/%s", test.exchange, test.market, database, coverage, test.want)
 		}
 	}
 	pool.Close()
-	if db, coverage := s.inspectOnboardingMarket(ctx, []core.MarketRef{{Label: "main", DataVenue: "binance", Type: "spot"}}); db != onboardingError || coverage != onboardingBlocked {
+	if db, coverage := s.setupService().InspectMarkets(ctx, []core.MarketRef{{Label: "main", DataVenue: "binance", Type: "spot"}}); db != setup.OnboardingError || coverage != setup.OnboardingBlocked {
 		t.Fatalf("closed database = %s/%s", db, coverage)
 	}
 
@@ -187,8 +188,8 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		SetupArgs: &config.CmdArgs{ConfigData: "markets: {main: {type: linear}}"},
 	})
 	t.Cleanup(draftServer.Stop)
-	status := draftServer.inspectOnboarding(ctx)
-	if status.Database != onboardingReady || status.MarketData != onboardingBlocked || len(status.Markets) != 1 ||
+	status := draftServer.setupService().Onboarding(ctx)
+	if status.Database != setup.OnboardingReady || status.MarketData != setup.OnboardingBlocked || len(status.Markets) != 1 ||
 		status.Markets[0] != (core.MarketRef{Label: "main", DataVenue: "binance", TradeVenue: "binance", Type: "linear"}) {
 		t.Fatalf("unexpected status from setup draft: %+v", status)
 	}

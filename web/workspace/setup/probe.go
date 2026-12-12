@@ -1,4 +1,4 @@
-package dev
+package setup
 
 import (
 	"context"
@@ -6,18 +6,18 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
-	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 )
 
-var setupDBProbes = make(chan struct{}, 2)
-var setupExchangeProbes = make(chan struct{}, 1)
+var dbProbes = make(chan struct{}, 2)
+var exchangeProbes = make(chan struct{}, 1)
 
-func (d *setupDraft) expanded(path ...string) string {
+func (d *Draft) expanded(path ...string) string {
 	node, _ := d.lookup(path...)
 	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
 		return ""
@@ -25,22 +25,13 @@ func (d *setupDraft) expanded(path ...string) string {
 	return os.ExpandEnv(node.Value)
 }
 
-func (s *DevServer) postSetupTest(c *fiber.Ctx) error {
-	request, ok := readSetupChange(c)
-	if !ok {
-		return setupError(c, 400, "Invalid connection check", nil)
-	}
-	if err := s.postSetupTestCore(c.UserContext(), request); err != nil {
-		return setupReply(c, err)
-	}
-	return c.JSON(fiber.Map{"ok": true})
-}
-
-func (s *DevServer) postSetupTestCore(parent context.Context, request setupChangeRequest) error {
+// Test checks the connectivity of the database or of one market of the candidate configuration
+// without saving it. A failed check is a 422 whose fields name the field at fault.
+func (s *Service) Test(parent context.Context, request ChangeRequest) error {
 	if request.Target != "database" && request.Target != "market" {
-		return newSetupFail(400, "Invalid connection check", nil)
+		return fail.New(400, "Invalid connection check")
 	}
-	draft, selected, err := s.setupCandidate(request)
+	draft, selected, err := s.candidate(request)
 	if err != nil {
 		return err
 	}
@@ -50,23 +41,23 @@ func (s *DevServer) postSetupTestCore(parent context.Context, request setupChang
 	var field, code string
 	if request.Target == "database" {
 		select {
-		case setupDBProbes <- struct{}{}:
-			defer func() { <-setupDBProbes }()
+		case dbProbes <- struct{}{}:
+			defer func() { <-dbProbes }()
 		default:
-			return newSetupFail(429, "Connection check is busy", nil)
+			return fail.New(429, "Connection check is busy")
 		}
 		field = "database.url"
-		code = probeSetupDatabase(ctx, draft.expanded("database", "url"))
+		code = ProbeDatabase(ctx, draft.expanded("database", "url"))
 	} else {
 		select {
-		case setupExchangeProbes <- struct{}{}:
+		case exchangeProbes <- struct{}{}:
 		default:
-			return newSetupFail(429, "Connection check is busy", nil)
+			return fail.New(429, "Connection check is busy")
 		}
 		result := make(chan [2]string, 1)
 		go func() {
-			defer func() { <-setupExchangeProbes }()
-			key, issue := probeSetupMarket(ctx, draft, draft.marketLabel(selected[1]))
+			defer func() { <-exchangeProbes }()
+			key, issue := probeMarket(ctx, draft, draft.marketLabel(selected[1]))
 			result <- [2]string{key, issue}
 		}()
 		select {
@@ -77,16 +68,17 @@ func (s *DevServer) postSetupTestCore(parent context.Context, request setupChang
 		}
 	}
 	if code != "" {
-		return newSetupFail(422, "Connection check failed", map[string]string{field: code})
+		return fail.WithFields(422, "Connection check failed", map[string]string{field: code})
 	}
 	return nil
 }
 
-func probeSetupDatabase(ctx context.Context, value string) string {
+// ProbeDatabase connects to the PostgreSQL-compatible database at value and returns "" or the reason code.
+func ProbeDatabase(ctx context.Context, value string) string {
 	if value == "" {
 		return "required"
 	}
-	if _, ok := parseSetupDBURL(value); !ok {
+	if _, ok := parseDBURL(value); !ok {
 		return "invalid"
 	}
 	cfg, err := pgx.ParseConfig(value)
@@ -104,10 +96,10 @@ func probeSetupDatabase(ctx context.Context, value string) string {
 	return ""
 }
 
-// probeSetupMarket checks that the data venue of one market of the draft answers a public market-data request.
+// probeMarket checks that the data venue of one market of the draft answers a public market-data request.
 // The venue is looked up in the banexg registry: an unknown id or one without market data is reported on the
 // venue field, an unsupported market type on the type field.
-func probeSetupMarket(ctx context.Context, draft *setupDraft, label string) (string, string) {
+func probeMarket(ctx context.Context, draft *Draft, label string) (string, string) {
 	if label == "" {
 		return "market.label", "required"
 	}
@@ -115,7 +107,7 @@ func probeSetupMarket(ctx context.Context, draft *setupDraft, label string) (str
 	if name == "" {
 		return "market.venue", "required"
 	}
-	if !setupName.MatchString(name) || !bex.Supports[banexg.Venue](name) {
+	if !namePattern.MatchString(name) || !bex.Supports[banexg.Venue](name) {
 		return "market.venue", "invalid"
 	}
 	if !bex.Supports[banexg.TickerFetcher](name) {

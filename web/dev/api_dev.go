@@ -40,8 +40,7 @@ type FileNode struct {
 func (s *DevServer) RegAPI(api fiber.Router) {
 	doc := s.openAPIDoc()
 	api.Get("/openapi.json", func(c *fiber.Ctx) error { return c.Type("json").Send(doc) })
-	s.regOnboardingAPI(api)
-	s.regSetupConfigAPI(api)
+	s.regSetupAPI(api)
 	s.regConnectAPI(api)
 	if s.setupOnly {
 		return

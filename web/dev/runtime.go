@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -199,28 +200,11 @@ func (s *DevServer) marketRefs() []core.MarketRef {
 	return refs
 }
 
-// configMarketRefs describes the markets of a configuration (label order) in the shape core.State reports them.
-func configMarketRefs(cfg *config.Config) []core.MarketRef {
-	refs := []core.MarketRef{}
-	if cfg == nil {
-		return refs
-	}
-	for _, label := range cfg.MarketLabels() {
-		market := cfg.Markets[label]
-		if market == nil {
-			continue
-		}
-		refs = append(refs, core.MarketRef{Label: label, Profile: market.Profile, DataVenue: market.DataVenue(),
-			TradeVenue: market.TradeVenue(), Type: market.Type})
-	}
-	return refs
-}
-
 // configDataSource is the flat data-source evidence of a configuration shown beside a report or a draft: the
 // market labels and their data venues (comma separated, label order) and the data namespace.
 func configDataSource(cfg *config.Config, namespace any) map[string]any {
 	var labels, venues []string
-	for _, ref := range configMarketRefs(cfg) {
+	for _, ref := range setup.MarketRefs(cfg) {
 		labels = append(labels, ref.Label)
 		if !slices.Contains(venues, ref.DataVenue) {
 			venues = append(venues, ref.DataVenue)

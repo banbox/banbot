@@ -20,6 +20,8 @@ type ErrorDetail struct {
 	Code    string `json:"code"`
 	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`
+	// Details carries structured context of the failure (for example the form fields at fault).
+	Details any `json:"details,omitempty"`
 }
 
 // Failure converts any error to the status and API error the entry replies with.
@@ -51,5 +53,5 @@ func ErrHandler(c *fiber.Ctx, err error) error {
 	if failure.RetryAfterMS > 0 {
 		c.Set(fiber.HeaderRetryAfter, strconv.FormatInt((failure.RetryAfterMS+999)/1000, 10))
 	}
-	return c.Status(status).JSON(ErrorBody{Error: ErrorDetail{Code: failure.Code, Field: failure.Field, Message: failure.Reason}})
+	return c.Status(status).JSON(ErrorBody{Error: ErrorDetail{Code: failure.Code, Field: failure.Field, Message: failure.Reason, Details: failure.Details}})
 }

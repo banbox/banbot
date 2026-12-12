@@ -11,7 +11,7 @@ import (
 func TestDevSameOrigin(t *testing.T) {
 	app := fiber.New()
 	ok := func(c *fiber.Ctx) error { return c.SendStatus(200) }
-	app.Get("/setup", setupSameOrigin, ok)
+	app.Get("/setup", devSameOrigin, ok)
 	app.Get("/diagnostic", sameOriginDataDiagnostic(ok))
 	for _, tc := range []struct {
 		name, origin, referer, fetchSite string

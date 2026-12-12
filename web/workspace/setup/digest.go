@@ -1,4 +1,4 @@
-package dev
+package setup
 
 import (
 	"crypto/hmac"
@@ -11,14 +11,15 @@ import (
 	"path/filepath"
 )
 
-var setupDigestKey = func() [32]byte {
+var digestKey = func() [32]byte {
 	var key [32]byte
 	rand.Read(key[:])
 	return key
 }()
 
-func setupDigest(parts ...[]byte) string {
-	hash := hmac.New(sha256.New, setupDigestKey[:])
+// Digest is the keyed hash of parts; a client sends it back to prove it edits the version it read.
+func Digest(parts ...[]byte) string {
+	hash := hmac.New(sha256.New, digestKey[:])
 	for _, part := range parts {
 		fmt.Fprintf(hash, "%d:", len(part))
 		hash.Write(part)
@@ -26,9 +27,9 @@ func setupDigest(parts ...[]byte) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-// Setup endpoints only read or update regular configuration files under the
-// configured data directory. A symlink can change the writer's target.
-func (s *DevServer) setupPath(file string) (string, error) {
+// path resolves one of the two configuration files. Setup only reads or updates regular files under the
+// configured data directory: a symlink could redirect the writer.
+func (s *Service) path(file string) (string, error) {
 	dir := s.DataDir()
 	if dir == "" {
 		return "", errors.New("Data directory is unavailable")

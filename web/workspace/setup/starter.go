@@ -1,4 +1,4 @@
-package dev
+package setup
 
 import (
 	"maps"
@@ -6,18 +6,16 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/web/workspace/setup"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
 	banutils "github.com/banbox/banexg/utils"
 )
 
-func setupCurrencies(input string) []string {
+func currencies(input string) []string {
 	var result []string
 	for value := range strings.SplitSeq(input, ",") {
 		value = strings.TrimSpace(value)
-		if !setupName.MatchString(value) {
+		if !namePattern.MatchString(value) {
 			return nil
 		}
 		result = append(result, value)
@@ -25,7 +23,7 @@ func setupCurrencies(input string) []string {
 	return result
 }
 
-func (d *setupDraft) starterFields() []setupField {
+func (d *Draft) starterFields() []Field {
 	policy, _ := d.lookup("run_policy")
 	if policy != nil && len(policy.Content) != 0 {
 		return nil
@@ -34,20 +32,20 @@ func (d *setupDraft) starterFields() []setupField {
 	if len(strategies) == 0 {
 		return nil
 	}
-	fields := []setupField{
+	fields := []Field{
 		{Key: "starter.strategy", Kind: "select", Group: "starter", Effect: "next_run", Options: strategies},
 		{Key: "starter.pair", Kind: "text", Group: "starter", Effect: "next_run"},
 		{Key: "starter.timeframe", Kind: "text", Group: "starter", Effect: "next_run", Value: "5m"},
 	}
 	if wallet, _ := d.lookup("wallet_amounts"); wallet == nil || len(wallet.Content) == 0 {
-		fields = append(fields, setupField{Key: "starter.balance", Kind: "number", Group: "starter", Effect: "next_run"})
+		fields = append(fields, Field{Key: "starter.balance", Kind: "number", Group: "starter", Effect: "next_run"})
 	}
 	return fields
 }
 
 var starterPair = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$`)
 
-func (d *setupDraft) applyStarter(fields []setupField, changes map[string]any, invalid map[string]string) int {
+func (d *Draft) applyStarter(fields []Field, changes map[string]any, invalid map[string]string) int {
 	used := 0
 	for _, field := range fields {
 		if _, found := changes[field.Key]; found {
@@ -94,11 +92,11 @@ func (d *setupDraft) applyStarter(fields []setupField, changes map[string]any, i
 	policies := []map[string]any{{
 		"engine": config.EngineTimeSeries, "name": strategy, "pairs": []string{pair}, "run_timeframes": []string{tf},
 	}}
-	if err := setup.SetValue(d.local.root, []string{"run_policy"}, policies); err != nil {
+	if err := SetValue(d.local.root, []string{"run_policy"}, policies); err != nil {
 		invalid["starter.strategy"] = "invalid"
 	}
 	if createWallet {
-		if err := setup.SetValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currency: balance}); err != nil {
+		if err := SetValue(d.local.root, []string{"wallet_amounts"}, map[string]float64{currency: balance}); err != nil {
 			invalid["starter.balance"] = "invalid"
 		}
 	}

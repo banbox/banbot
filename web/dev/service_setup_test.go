@@ -26,7 +26,7 @@ func setupTestApp(t *testing.T) (*fiber.App, string) {
 	server.setupOnly = true
 	t.Cleanup(server.Stop)
 	app := fiber.New()
-	server.regSetupConfigAPI(app)
+	server.regSetupAPI(app)
 	return app, dir
 }
 
@@ -35,6 +35,10 @@ func setupRequest(t *testing.T, app *fiber.App, method, path string, payload any
 	status, result, err := editorRequest(app, method, "/setup"+path, payload)
 	if err != nil || status != expected {
 		t.Fatalf("%s %s: status=%d expected=%d %v", method, path, status, expected, err)
+	}
+	// the form reads the failing fields from the error details
+	if fe, ok := result["error"].(map[string]any); ok {
+		result["fields_errors"] = fe["details"]
 	}
 	return result
 }
