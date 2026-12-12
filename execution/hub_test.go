@@ -130,7 +130,7 @@ func TestHubShutdownCancelsInitializationAndJoinsBinding(t *testing.T) {
 	}
 }
 
-func hubTestSocket(t *testing.T) string {
+func hubTestSocket(t testing.TB) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "banhub-")
 	if err != nil {

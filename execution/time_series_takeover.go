@@ -100,8 +100,3 @@ func (h *Hub) BindTimeSeriesTakeover(ctx context.Context, key AccountKey, bindin
 		return account.BindTimeSeriesTakeover(ctx, binding)
 	})
 }
-
-func (c *HubClient) BindTimeSeriesTakeover(ctx context.Context, account AccountKey, binding TimeSeriesTakeoverBinding) error {
-	_, err := c.call(ctx, "ts-takeover-bind", hubRPCRequest{Account: account, TSTakeover: &binding})
-	return err
-}

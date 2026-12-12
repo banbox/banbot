@@ -119,16 +119,16 @@ func TestStaleEntryRejectionIsTransportedForCreateOnly(t *testing.T) {
 	if !hubRejectCodes[RejectStaleEntry] {
 		t.Fatal("stale_entry missing from the closed rejection set")
 	}
-	err := hubReplyError(hubRPCResponse{Rejected: RejectStaleEntry})
+	err := (&hubFault{Rejected: RejectStaleEntry}).err()
 	if code, ok := RejectionCode(err); !ok || code != RejectStaleEntry {
 		t.Fatalf("reply decoding: %v", err)
 	}
-	request := hubRPCRequest{Pending: &PendingCommand{Action: PendingCreate}}
-	if got := hubRPCRejection("/v1/pending-command", request, rejected(RejectStaleEntry, "x")); got != RejectStaleEntry {
+	request := hubAccountCmd[PendingCommand]{Command: PendingCommand{Action: PendingCreate}}
+	if got := hubRejectionCode(rejected(RejectStaleEntry, "x"), routePendingCommand.entryRejections(request)); got != RejectStaleEntry {
 		t.Fatalf("create rejection not transported: %q", got)
 	}
-	request.Pending.Action = PendingSetProtections
-	if got := hubRPCRejection("/v1/pending-command", request, rejected(RejectStaleEntry, "x")); got != "" {
+	request.Command.Action = PendingSetProtections
+	if got := hubRejectionCode(rejected(RejectStaleEntry, "x"), routePendingCommand.entryRejections(request)); got != "" {
 		t.Fatalf("non-create must stay generic: %q", got)
 	}
 }

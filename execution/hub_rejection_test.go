@@ -185,27 +185,27 @@ func TestHubSelfCrossRejectionIsTypedAndPreCommit(t *testing.T) {
 // another endpoint, or with a code outside the closed set stay generic.
 func TestHubRPCRejectionGate(t *testing.T) {
 	risk := rejected(RejectRiskLimit, "secret detail")
-	create := hubRPCRequest{Pending: &PendingCommand{Action: PendingCreate}}
+	entry := func(action PendingCommandAction) bool {
+		return routePendingCommand.entryRejections(hubAccountCmd[PendingCommand]{Command: PendingCommand{Action: action}})
+	}
 	for _, tc := range []struct {
-		name    string
-		path    string
-		request hubRPCRequest
-		err     error
-		want    string
+		name  string
+		entry bool
+		err   error
+		want  string
 	}{
-		{"create", "/v1/pending-command", create, risk, RejectRiskLimit},
-		{"wrapped", "/v1/pending-command", create, errors.Join(errors.New("x"), risk), RejectRiskLimit},
-		{"edit", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingEditLimit}}, risk, ""},
-		{"set exit", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingSetExit}}, risk, ""},
-		{"protections", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingSetProtections}}, risk, ""},
-		{"ts exit", "/v1/ts-exit", hubRPCRequest{TSExit: &TimeSeriesExitCommand{}}, risk, ""},
-		{"rebalance", "/v1/rebalance", hubRPCRequest{}, risk, ""},
-		{"unknown code", "/v1/pending-command", create, &RejectedError{Code: "free text", Err: errors.New("x")}, ""},
-		{"plain", "/v1/pending-command", create, errors.New("stale pending command revision"), ""},
-		{"venue minimum any kind", "/v1/ts-exit", hubRPCRequest{TSExit: &TimeSeriesExitCommand{}}, ErrVenueMinimum, hubRejectedVenueMinimum},
-		{"venue minimum edit", "/v1/pending-command", hubRPCRequest{Pending: &PendingCommand{Action: PendingEditLimit}}, ErrVenueMinimum, hubRejectedVenueMinimum},
+		{"create", entry(PendingCreate), risk, RejectRiskLimit},
+		{"wrapped", entry(PendingCreate), errors.Join(errors.New("x"), risk), RejectRiskLimit},
+		{"edit", entry(PendingEditLimit), risk, ""},
+		{"set exit", entry(PendingSetExit), risk, ""},
+		{"protections", entry(PendingSetProtections), risk, ""},
+		{"other endpoints", routeTSExit.entryRejections != nil || routeRebalance.entryRejections != nil, risk, ""},
+		{"unknown code", entry(PendingCreate), &RejectedError{Code: "free text", Err: errors.New("x")}, ""},
+		{"plain", entry(PendingCreate), errors.New("stale pending command revision"), ""},
+		{"venue minimum any kind", false, ErrVenueMinimum, hubRejectedVenueMinimum},
+		{"venue minimum edit", entry(PendingEditLimit), ErrVenueMinimum, hubRejectedVenueMinimum},
 	} {
-		if got := hubRPCRejection(tc.path, tc.request, tc.err); got != tc.want {
+		if got := hubRejectionCode(tc.err, tc.entry); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
 		}
 	}

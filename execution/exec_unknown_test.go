@@ -129,17 +129,16 @@ func TestLegacyExchangeNeverResendsATradingRequest(t *testing.T) {
 // rebuilt as a typed error on the robot side; inside the owner it isolates the refused entry instead of freezing
 // the account.
 func TestOrderRejectionTravelsAsTypedCode(t *testing.T) {
-	create := hubRPCRequest{Pending: &PendingCommand{Action: PendingCreate}}
 	for _, code := range []string{rule.BelowLot.String(), rule.LimitUp.String(), rule.NotSellable.String(), rule.NoShort.String(), RejectSessionClosed, RejectInsufficientFunds, RejectPriceOffTick} {
 		raised := fmt.Errorf("prepare: %w", &OrderRejection{Instrument: "600000", Code: code})
 		got, ok := RejectionCode(raised)
 		if !ok || got != code || !IsRejectionCode(code) {
 			t.Fatalf("%s is not a reportable rejection: %q %v", code, got, ok)
 		}
-		if wire := hubRPCRejection("/v1/pending-command", create, raised); wire != code {
+		if wire := hubRejectionCode(raised, true); wire != code {
 			t.Fatalf("%s crossed the RPC as %q", code, wire)
 		}
-		rebuilt := hubReplyError(hubRPCResponse{Rejected: code})
+		rebuilt := (&hubFault{Rejected: code}).err()
 		var order *OrderRejection
 		if !errors.As(rebuilt, &order) || order.Code != code || !errors.Is(rebuilt, &OrderRejection{Code: code}) {
 			t.Fatalf("%s was not rebuilt as a typed order rejection: %v", code, rebuilt)
@@ -154,14 +153,14 @@ func TestOrderRejectionTravelsAsTypedCode(t *testing.T) {
 	}
 	// a code outside the closed set never crosses as a rejection
 	unknown := &OrderRejection{Instrument: "X", Code: "free text"}
-	if _, ok := RejectionCode(unknown); ok || hubRPCRejection("/v1/pending-command", create, unknown) != "" {
+	if _, ok := RejectionCode(unknown); ok || hubRejectionCode(unknown, true) != "" {
 		t.Fatal("an arbitrary string was reported as a rejection code")
 	}
 	if _, _, ok := isolatedCode(unknown); ok {
 		t.Fatal("an unknown rejection was isolated")
 	}
 	// owner refusals keep their own typed form
-	if rebuilt := hubReplyError(hubRPCResponse{Rejected: RejectRiskLimit}); !errors.Is(rebuilt, &RejectedError{Code: RejectRiskLimit}) || errors.As(rebuilt, new(*OrderRejection)) {
+	if rebuilt := (&hubFault{Rejected: RejectRiskLimit}).err(); !errors.Is(rebuilt, &RejectedError{Code: RejectRiskLimit}) || errors.As(rebuilt, new(*OrderRejection)) {
 		t.Fatalf("owner refusal changed shape: %v", rebuilt)
 	}
 }

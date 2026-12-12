@@ -1,51 +1,90 @@
 package execution
 
-import (
-	"bytes"
-	"context"
-	"io"
-	"net/http"
-	"strconv"
-)
+import "context"
 
-// HubPort is the robot-side command/query surface of a Hub account: exactly
-// what biz.HubOrderMgr and biz.HubAccountReader use. *HubClient (Unix socket)
-// and *LocalHubPort (same process) implement it with identical error
-// classification, so a robot behaves the same over either.
-type HubPort interface {
-	Snapshot(ctx context.Context, account AccountKey) (AccountSnapshot, error)
+// The Hub command surface is split into capability interfaces. *Hub (the owner, keyed by AccountKey), *HubClient
+// (Unix socket) and *LocalHubPort (same process) all implement HubAccountAPI with identical signatures, so a
+// robot behaves the same over either transport and can be tested against any of them. Settle-event delivery
+// (SettlePort) differs by design: the Hub applies an envelope, a client delivers one event.
+
+// HubOrders submits and reads the account's pending-order commands.
+type HubOrders interface {
 	ApplyPendingCommand(ctx context.Context, account AccountKey, command PendingCommand) (int64, error)
 	ApplyTimeSeriesExit(ctx context.Context, account AccountKey, command TimeSeriesExitCommand) ([]TimeSeriesExitResult, error)
 	BindTimeSeriesTakeover(ctx context.Context, account AccountKey, binding TimeSeriesTakeoverBinding) error
 	PendingOrders(ctx context.Context, account AccountKey) ([]PendingDefinition, error)
+}
+
+// HubQueries are the read-only account views.
+type HubQueries interface {
+	Snapshot(ctx context.Context, account AccountKey) (AccountSnapshot, error)
 	VisibleQuote(ctx context.Context, account AccountKey, instrument string) (VisibleQuote, error)
 	DefaultLimitPrice(ctx context.Context, account AccountKey, instrument string, side OrderSide, seconds int) (float64, error)
+	TimeSeriesProjection(ctx context.Context, account AccountKey, request TimeSeriesProjectionRequest) (TimeSeriesProjectionPage, error)
+	AdvanceProjection(ctx context.Context, account AccountKey, name string, through int64) error
+}
+
+// HubPolicies are the writer fencing and the account-level policies.
+type HubPolicies interface {
 	ClaimStrategyWriter(ctx context.Context, account AccountKey, request StrategyWriterClaim) (StrategyWriterLease, error)
 	WriterLease(ctx context.Context, account AccountKey, strategy StrategyID) (HubWriterLease, error)
 	SetLossStopPolicy(ctx context.Context, account AccountKey, policy LossStopPolicy) error
 	LossStopStatus(ctx context.Context, account AccountKey) (LossStopStatus, error)
 	SetAdmissionPolicy(ctx context.Context, account AccountKey, registrant string, policy AdmissionPolicy) error
 	AdmissionStatus(ctx context.Context, account AccountKey) (AdmissionStatus, error)
-	AdvanceProjection(ctx context.Context, account AccountKey, name string, through int64) error
-	TimeSeriesProjection(ctx context.Context, account AccountKey, request TimeSeriesProjectionRequest) (TimeSeriesProjectionPage, error)
+}
+
+// HubPort is the robot-side command/query surface of a Hub account: exactly what biz.HubOrderMgr and
+// biz.HubAccountReader use.
+type HubPort interface {
+	HubOrders
+	HubQueries
+	HubPolicies
+}
+
+// HubOperations is the rest of the owner surface used by the entry hosts, the dashboard and the strategy
+// runners: registration, strategy targets and policy batches, recovery, risk and the order-halt controls.
+type HubOperations interface {
+	Register(ctx context.Context, request HubAccountRegistration) error
+	RegisterContributor(ctx context.Context, account AccountKey, request HubContributorRegistration) error
+	RebalanceStrategy(ctx context.Context, account AccountKey, request StrategyRebalance, nowMS int64) error
+	ResumeStrategyTarget(ctx context.Context, account AccountKey, request HubTargetResume) (HubTargetRecovery, error)
+	ProjectionEvents(ctx context.Context, account AccountKey, name string, limit int) ([]CommittedEvent, error)
+	ObservePendingFeed(ctx context.Context, account AccountKey, observation PendingFeedObservation) (bool, error)
+	RecoveryStatuses(ctx context.Context) ([]HubRecoveryStatus, error)
+	DashboardStatus(ctx context.Context, account AccountKey, checkpoint int64) (DashboardAccountStatus, error)
+	DashboardTargets(ctx context.Context, account AccountKey) (*DashboardTargetPlan, error)
+	OrderHaltStatus(ctx context.Context, account AccountKey) (OrderHalt, error)
+	ResetOrderHalt(ctx context.Context, account AccountKey, by string) error
+	AccountRisk(ctx context.Context, account AccountKey) (PortfolioRisk, error)
+	StrategyTotals(ctx context.Context, account AccountKey, strategy StrategyID) (StrategyTotals, error)
+	InstrumentSettled(ctx context.Context, account AccountKey, instrument Instrument, option bool) (bool, error)
+	AcceptPolicyBatch(ctx context.Context, account AccountKey, request PolicyAcceptance) (PolicyReceipt, error)
+	CancelPolicyEntries(ctx context.Context, account AccountKey, request HubPolicyEntriesCancel) error
+	PolicyEvidence(ctx context.Context, account AccountKey, strategy StrategyID) (PolicyEvidence, error)
+	ResumePolicy(ctx context.Context, account AccountKey, request HubPolicyResume) (PolicyReceipt, bool, error)
+}
+
+// HubAccountAPI is the full account command surface.
+type HubAccountAPI interface {
+	HubPort
+	HubOperations
 }
 
 var (
-	_ HubPort = (*HubClient)(nil)
-	_ HubPort = (*LocalHubPort)(nil)
+	_ HubAccountAPI = (*Hub)(nil)
+	_ HubAccountAPI = (*HubClient)(nil)
+	_ HubAccountAPI = (*LocalHubPort)(nil)
 )
 
-// LocalHubPort serves a Hub hosted in this process through the SAME wire
-// contract as the Unix socket: every call is JSON-encoded, answered by the
-// HubServer request handler and JSON-decoded by HubClient. Error mapping
-// (venue minimum, allowlisted rejections, recovery flags, generic failure
-// without error text), request size limits, and copy semantics (no pointer or
-// slice shared with the owner) are therefore identical by construction. Only
-// the socket and HTTP transport are skipped. Close releases nothing; the Hub
-// stays owned by its host.
+// LocalHubPort serves a Hub hosted in this process without a transport: a call runs the command's Hub handler
+// directly on deep copies of the request and the response (hub_clone.go), so no pointer, slice or map is shared
+// with the owner, and the same failure mapping as the socket (venue minimum, allowlisted rejections, recovery
+// flags, generic failure without error text) is applied by the shared route code. A request is not size-capped
+// (there is no body). Close releases nothing; the Hub stays owned by its host.
 type LocalHubPort struct {
 	*HubClient
-	server *HubServer
+	core *hubCore
 }
 
 // NewLocalHubPort returns nil for a nil hub.
@@ -53,45 +92,11 @@ func NewLocalHubPort(hub *Hub) *LocalHubPort {
 	if hub == nil {
 		return nil
 	}
-	server := &HubServer{hub: hub}
-	transport := &http.Transport{}
-	client := &HubClient{transport: transport, client: &http.Client{Transport: localHubTransport{server}, Timeout: hubClientTimeout}}
-	return &LocalHubPort{HubClient: client, server: server}
+	core := &hubCore{hub: hub}
+	return &LocalHubPort{HubClient: &HubClient{local: core}, core: core}
 }
 
 // SetErrorObserver is the in-process counterpart of HubServer.SetErrorObserver.
 func (p *LocalHubPort) SetErrorObserver(observe func(path string, err error)) {
-	p.server.SetErrorObserver(observe)
-}
-
-type localHubTransport struct{ server *HubServer }
-
-func (t localHubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := r.Context().Err(); err != nil {
-		return nil, err
-	}
-	w := &localHubWriter{header: http.Header{}, status: http.StatusOK}
-	t.server.serveHTTP(w, r)
-	return &http.Response{
-		StatusCode: w.status, Status: strconv.Itoa(w.status), Header: w.header, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Body: io.NopCloser(bytes.NewReader(w.body.Bytes())), ContentLength: int64(w.body.Len()), Request: r,
-	}, nil
-}
-
-type localHubWriter struct {
-	header http.Header
-	status int
-	wrote  bool
-	body   bytes.Buffer
-}
-
-func (w *localHubWriter) Header() http.Header { return w.header }
-func (w *localHubWriter) WriteHeader(code int) {
-	if !w.wrote {
-		w.status, w.wrote = code, true
-	}
-}
-func (w *localHubWriter) Write(p []byte) (int, error) {
-	w.WriteHeader(http.StatusOK)
-	return w.body.Write(p)
+	p.core.SetErrorObserver(observe)
 }

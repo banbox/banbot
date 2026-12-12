@@ -158,17 +158,6 @@ func (h *Hub) TimeSeriesProjection(ctx context.Context, key AccountKey, request 
 	return page, err
 }
 
-func (c *HubClient) TimeSeriesProjection(ctx context.Context, account AccountKey, request TimeSeriesProjectionRequest) (TimeSeriesProjectionPage, error) {
-	result, err := c.call(ctx, "ts-projection", hubRPCRequest{Account: account, TSProjection: &request})
-	if err != nil {
-		return TimeSeriesProjectionPage{}, err
-	}
-	if result.TSProjection == nil {
-		return TimeSeriesProjectionPage{}, errors.New("execution: hub returned no time-series projection")
-	}
-	return *result.TSProjection, nil
-}
-
 // HubTimeSeriesProjection binds a remote account to the same port as a local
 // borrow. Closing a client does not release the hub's account owner.
 type HubTimeSeriesProjection struct {

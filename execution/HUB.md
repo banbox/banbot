@@ -41,14 +41,19 @@ endpoints/proxies from those options are not currently supported by hub.
 
 ## Private account protocol
 
-`execution.NewHubClient(socketPath)` exposes the methods of `execution.HubPort`
-(the robot-side interface `biz.HubOrderBridgeConfig.Client` uses). An embedded
+`execution.NewHubClient(socketPath)` exposes the methods of `execution.HubAccountAPI`
+(`hub_port.go`), which `*Hub`, `*HubClient` and `*LocalHubPort` all implement.
+`HubPort` (the capability interfaces `HubOrders`, `HubQueries`, `HubPolicies`) is the
+subset `biz.HubOrderBridgeConfig.Client` uses. An embedded
 production time-series robot may use `execution.EmbeddedHub` /
 `LocalHubPort` instead (the only facade of that robot, and of the time-series part of a
 mixed factor + time-series robot, whose factor runner uses the same borrowed account
-directly; the former `execution.ts_facade` rollback key was removed): the same calls are
-JSON-encoded and answered by the Hub request handler in-process, so error
-mapping, size limits and copy semantics match; the Hub wraps the robot's own
+directly; the former `execution.ts_facade` rollback key was removed): the same commands
+run the Hub handler directly, on deep copies of the request and the response (no
+serialization, no pointer, slice or map shared with the owner) and through the same
+failure mapping as the socket, so error classification matches; there is no request-size
+cap because there is no body. `hub_route_test.go` runs every route through both paths and
+asserts equal results. The Hub wraps the robot's own
 `SharedAccount`, never closes it, always admits pending feeds, and runs a 1 s
 pending tick that only logs failures. It has no socket and no market stream. The full client surface:
 

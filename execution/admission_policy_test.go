@@ -210,19 +210,19 @@ func TestAdmissionRPCRoundTripAndTypedRejection(t *testing.T) {
 	if !hubRejectCodes[RejectAdmissionLimit] {
 		t.Fatal("admission_limit missing from the closed rejection set")
 	}
-	err := hubReplyError(hubRPCResponse{Rejected: RejectAdmissionLimit})
+	err := (&hubFault{Rejected: RejectAdmissionLimit}).err()
 	if code, ok := RejectionCode(err); !ok || code != RejectAdmissionLimit {
 		t.Fatalf("reply decoding: %v", err)
 	}
 	if !errors.Is(fmt.Errorf("wrapped: %w", err), &RejectedError{Code: RejectAdmissionLimit}) {
 		t.Fatal("errors.Is on the admission code failed")
 	}
-	request := hubRPCRequest{Pending: &PendingCommand{Action: PendingCreate}}
-	if got := hubRPCRejection("/v1/pending-command", request, rejected(RejectAdmissionLimit, "x")); got != RejectAdmissionLimit {
+	request := hubAccountCmd[PendingCommand]{Command: PendingCommand{Action: PendingCreate}}
+	if got := hubRejectionCode(rejected(RejectAdmissionLimit, "x"), routePendingCommand.entryRejections(request)); got != RejectAdmissionLimit {
 		t.Fatalf("create rejection not transported: %q", got)
 	}
-	request.Pending.Action = PendingSetExit
-	if got := hubRPCRejection("/v1/pending-command", request, rejected(RejectAdmissionLimit, "x")); got != "" {
+	request.Command.Action = PendingSetExit
+	if got := hubRejectionCode(rejected(RejectAdmissionLimit, "x"), routePendingCommand.entryRejections(request)); got != "" {
 		t.Fatalf("non-create rejection must stay generic: %q", got)
 	}
 }

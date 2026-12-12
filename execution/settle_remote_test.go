@@ -545,13 +545,13 @@ func TestRemoteSettleProtocolVersionIsTyped(t *testing.T) {
 	ctx := context.Background()
 	event := BookEvent{ID: "roll:XSHG:20240304", Kind: EventRollDay, Calendar: "XSHG", TradingDay: 20240304, AtMS: w.at("2024-03-04 09:30")}
 	for _, version := range []int{0, SettleProtocolVersion + 1} {
-		_, err := client.callSettle(ctx, "settle-event", hubRPCRequest{Account: w.key(), Settle: &SettleEnvelope{Version: version, Sender: "old", Event: event}})
+		_, err := callHub(ctx, client, routeSettleEvent, hubAccountCmd[SettleEnvelope]{Account: w.key(), Command: SettleEnvelope{Version: version, Sender: "old", Event: event}})
 		var mismatch *SettleProtocolError
 		if !errors.Is(err, ErrSettleProtocol) || !errors.As(err, &mismatch) || mismatch.Client != version || mismatch.Hub != SettleProtocolVersion {
 			t.Fatalf("version %d: err = %#v", version, err)
 		}
 	}
-	if _, err := client.callSettle(ctx, "settle-state", hubRPCRequest{Account: w.key(), SettleVersion: 0}); !errors.Is(err, ErrSettleProtocol) {
+	if _, err := callHub(ctx, client, routeSettleState, hubSettleStateReq{Account: w.key()}); !errors.Is(err, ErrSettleProtocol) {
 		t.Fatalf("settle-state without a version: %v", err)
 	}
 	if status, _ := w.hub.SettleStatus(ctx, w.key()); status.Applied != 0 || status.Degraded {
