@@ -225,9 +225,9 @@ func TestFA06WarmupFallbackLongShortSidesAndLifecycleColumnBinding(t *testing.T)
 	}
 	proposal, err := policy.Propose(PortfolioContext{
 		Frame: f, Universe: u, Spec: spec, GridTime: 1000, BarMillis: 1000,
-		Positions:  map[int32]PositionEvidence{},
-		Marks:      map[int32]float64{1: 100, 2: 100, 3: 100},
-		AssetNames: map[int32]string{1: "A", 2: "B", 3: "C"},
+		Positions:         map[int32]PositionEvidence{},
+		Marks:             map[int32]float64{1: 100, 2: 100, 3: 100},
+		AssetNames:        map[int32]string{1: "A", 2: "B", 3: "C"},
 		SIDMappingVersion: "sid-v1",
 	}, nil)
 	if err != nil {

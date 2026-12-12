@@ -285,7 +285,7 @@ func (r *RollingSpread) EvalWithBeta(x, y, frozenBeta float64) (z float64, ok bo
 	if std <= 1e-12 || !finite(std) {
 		return 0, false
 	}
-	resid := (y - r.oy) - frozenBeta*(x - r.ox) - mean
+	resid := (y - r.oy) - frozenBeta*(x-r.ox) - mean
 	z = resid / std
 	if !finite(z) {
 		return 0, false

@@ -373,11 +373,11 @@ func TestPairsHurstAndSpreadRSIEntryGatesNeverBlockExit(t *testing.T) {
 }
 
 // TestPairsExtraFeaturesAndEntryFilterZeroLookahead verifies:
-// 1. compilePairsPlan preserves exact Plan.Hash() and CSE when ExtraFeatures == nil && FeatureExprs == nil;
-// 2. ExtraFeatures (custom per-leg volume/RSI nodes) + FeatureExprs + EntryFilter work end-to-end
-//    in both RegisterPairs and RegisterRollingPairs;
-// 3. Strict zero lookahead: mutating future bars > t leaves PairFilterContext and TargetPortfolio
-//    weights on bars <= t bit-for-bit identical.
+//  1. compilePairsPlan preserves exact Plan.Hash() and CSE when ExtraFeatures == nil && FeatureExprs == nil;
+//  2. ExtraFeatures (custom per-leg volume/RSI nodes) + FeatureExprs + EntryFilter work end-to-end
+//     in both RegisterPairs and RegisterRollingPairs;
+//  3. Strict zero lookahead: mutating future bars > t leaves PairFilterContext and TargetPortfolio
+//     weights on bars <= t bit-for-bit identical.
 func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 	// 1. CSE / Plan.Hash() preservation when ExtraFeatures == nil.
 	basePlan, _, err := compilePairsLogPlan("close", "1h")

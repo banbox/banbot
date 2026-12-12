@@ -29,8 +29,10 @@
 | `mtf_ref.go` | 真多周期源级求值（`AsOfNode`/`SubTF`/`SubTFContext`，源周期子图仅在新闭合 bar `barEnd <= GridTime` 到达时推进时序窗口再因果 `AsOf` 投影至目标周期，含可选 `MaxAge` 超龄判定）与特定参考标的广播（`RefAssetField`/`AsOfRefAssetField`、`Snapshot.ResolveSymbolSID`/`RefNumeric`、`ScopedInputSpec`） |
 | `session.go` | 有状态增量计算 `Session`（`NewSession`、`Warmup`、`Evaluate`、`fork`/`commit`，按 `Plan` 拓扑阶段与子周期状态槽交替推进逐资产时序与截面状态）；`Frame` |
 | `batch.go` | `Plan.Batch` 整段历史计算；按拓扑阶段交替求值，`StageTS` 在主周期与压缩子周期闭合步序列上按标的连续活跃区间调用 `banta/tav` 向量化算子（覆盖静态与动态 PIT 宇宙），`StageCS` 在各时刻跨参考池求值 |
-| `value.go` | `Numeric`（值 + `Validity`）、`Number()`、`contentHash`（按位哈希，`-0` 与 `+0` 不同；`map[string]any` 标量行走无 fmt 的快速编码，输出字节与反射路径一致）、`cloneValues`（标量行直接拷贝 map，其余走反射深拷贝） |
-| `pointwise.go` | 逐点算子：算术、`sign`、`clip`、比较（`gt`/`ge`/`lt`/`le`）与条件选择 `where`（`cond` 有效时仅要求被选中的分支有效） |
+| `value.go` | `Numeric`（值 + `Validity`；`Validity` 为 `uint8` 枚举，`String`/`MarshalText`/`UnmarshalText` 输出原名称 `valid/missing/null/not-numeric/non-finite/warmup/stale`，零值为空串；持久化、哈希与 JSON 只见名称，`Numeric` 16 字节无指针）、`Number()`、`contentHash`（按位哈希，`-0` 与 `+0` 不同；`map[string]any` 标量行走无 fmt 的快速编码，输出字节与反射路径一致）、`cloneValues`（标量行直接拷贝 map，其余走反射深拷贝） |
+| `opdef.go` | 算子注册表 `OpDef{Name, Kind, Arity, Bind}`（`RegisterOp`/`LookupOp`）：逐点算子在 init 注册，`Bind(spec)` 在 Compile 时把参数解析成求值闭包（`linear` 的权重展开为 `[]float64`），Session 与 Batch 共用；指标仍由 `indicatorDefinition` 描述并经 `LookupOp` 暴露为 `OpTechnical`。`bindNode` 在编译期为每个 `compiledNode` 解析 `nodeKind`（field/ref-field/sector-code/side 叶子/自定义/已绑定/指标/lag·return·ema·stddev），`evaluateTS` 只按 `kind` 分派、无算子名比较。`expr` 的名称白名单与降级尚未读取注册表 |
+| `columns.go` | 单轮稠密列 `roundColumns`（按排序后的活跃 SID 位置索引的 `[]Numeric`，slab 由 Session 持有并跨轮复用）、`opScratch`（CS 排序缓冲）、`batchCS`（Batch 的 map 列与稠密 CS 算子之间的适配）；`Frame` 边界才 materialize 为 `map[int32]Numeric`，warmup 不生成 Frame |
+| `pointwise.go` | 逐点算子 builder：算术、`sign`、`clip`、比较（`gt`/`ge`/`lt`/`le`）与条件选择 `where`（`cond` 有效时仅要求被选中的分支有效） |
 | `operators.go` | 截面算子：rank、pct-rank（`[0, 1]` 归一化，`M == 1` 为 `0.5`）、zscore、robust-zscore、winsorize、quantile、cs-mean / cs-sum（全池算术均值 / 求和截面广播）、group 系列、residual |
 | `sectors.go` | 内置确定性加密赛道分类字典（`NormalizeCryptoBaseSymbol`、`CryptoSector`、`CryptoSectorCode`：`L1`/`L2`/`DeFi`/`AI_DePin`/`Meme`/`Gaming`/`Infra`/`Other`）、只对加密品种分类：`SnapshotSpec.Assets`（sid → 资产类别，不进快照内容哈希，由 `entry` 的存储装配与实盘合并填入）声明了非 crypto 类别的 sid，`sector-code` 输出 `Missing` 而不是归入 `Other`；未声明类别的 sid 仍按字典；零外部表赛道节点与中性化算子（`SectorCode`、`SectorDemean`、`SectorZScore`）及连续指标动态分位桶组内算子（`QuantileGroupDemean`、`QuantileGroupZScore`、`QuantileGroupRank`、`QuantileGroupPctRank`） |
 | `indicators.go` / `indicators_runtime.go` / `rolling.go` | 技术指标与时序滚动统计算子声明、参数校验、lookback、增量与批量双运行时实现：覆盖均线与自适应滤波（`SMA`/`RMA`/`WMA`/`DecayLinear`/`DEMA`/`TEMA`/`HMA`/`KAMA`/`KAMABy`/`ALMA`/`TRIMA`/`ER`/`Kalman1D`/`Hurst`）、趋势/方向/通道（`TR`/`ATR`/`NATR`/`ADX`/`PlusDI`/`MinusDI`/`DMI`/`CHOP`/`Aroon*`/`Vortex*`/`Donchian*`/`Keltner*`/`Supertrend`/`SupertrendDir`/`SAR`/`STC`/`IchimokuConversion`/`IchimokuBase`/`MACD*`/`BBands*`）、动量/成交量/原生订单流（`RSI`/`ROC`/`MOM`/`CCI`/`Stoch`/`WillR`/`OBV`/`MFI`/`CMF`/`ADL`/`ChaikinOsc`(`ADOSC`)/`VWMA`/`VolumeDelta`/`CVD`/`RollingCVD`/`TakerBuyRatio`/`Highest`/`Lowest`）、OHLC 极值波动率估计（`ParkinsonVol`/`GarmanKlassVol`/`YangZhangVol`）及时序滚动统计（`ts-corr`/`ts-cov`/`ts-beta`/`ts-sum`/`ts-product`/`ts-rank`/`ts-zscore`/`ts-argmax`/`ts-argmin`/`ts-skew`/`ts-kurt`/`ts-slope`/`ts-rsquare`） |
@@ -127,7 +129,7 @@
 
 按主题分组（括号内为代表文件，共约 101 个非测试文件）：
 
-- **统计套利/协整**：`johansen.go`（`Johansen` VECM，及匹配确定性项 `Intercept`/`Trend` 的 Osterwald-Lenum / MacKinnon-Haug-Michelis 90%/95%/99% 渐近临界值 `JohansenTraceCriticalValues`、`JohansenMaxEigCriticalValues`、顺序秩检验 `TraceRank`/`MaxEigRank`/`CointegrationRank` 与 `IsCointegrated`）、`stationarity.go`（ADF 统计量与 EngleGranger，非 p 值）、`vidyamurthy.go`（滞后价差滤波、Bootstrap 持续期、正则化选择）、`spreads.go`（阈值经验估计、穿越持续时间）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair` 等基础件，内含 `finite` 副本）。
+- **统计套利/协整**：`johansen.go`（`Johansen` VECM，及匹配确定性项 `Intercept`/`Trend` 的 Osterwald-Lenum / MacKinnon-Haug-Michelis 90%/95%/99% 渐近临界值 `JohansenTraceCriticalValues`、`JohansenMaxEigCriticalValues`、顺序秩检验 `TraceRank`/`MaxEigRank`/`CointegrationRank` 与 `IsCointegrated`）、`stationarity.go`（ADF 统计量与 EngleGranger，非 p 值）、`vidyamurthy.go`（滞后价差滤波、Bootstrap 持续期、正则化选择）、`spreads.go`（阈值经验估计、穿越持续时间）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair` 等基础件，内含 `finite` 副本（statistics 保持独立，其余 factor 子包统一用 `utils.IsFinite`））。
 - **配对信号**：`pair_signal.go`（`BandTrader` z 分数滞回状态机，支持均值回归 `reversion` 与顺势突破 `momentum`；`RollingSpread`）、`spread_model.go`（统一在线价差估计器 `SpreadEstimator`：`log_ols`、`raw_ols`、`tls`、`kalman`、`ratio`、`return_diff`、`copula`，以及方差比尺度 `HurstExponent`、`WilderRSI` 与 1-bar 对数收益相关 `RollingReturnCorr`）、`copula.go`（确定性无前视滚动中位秩变换 `RankUniforms`、二元 Copula 解析条件概率与密度 `CopulaConditionalCDF`/`EmpiricalCopulaConditionalCDF`、`RollingCopula`、`CopulaTrader`，覆盖 `empirical`/`gaussian`/`clayton`/`gumbel`/`frank`/`auto`）、`kalman_fit.go`（Q/R 的 MLE 拟合）、`vid_*.go`（滞后选择、配对成交校验、二部图流、动态 AR(1)、合并失败概率）。
 - **Chan 系列**（`chan_*.go`，25 个）：时序（arima/arma/garch/var/vec/trend/locallevel/hmm）、机器学习（svm/nn/tree/classification/stepwise）、组合与风险（frontier/umd/multisort/calmar）、微观结构（orderbook/displayed_sweep/trade_classification/implied_quotes/crossvenue/moving_volume）。
 - **AFML 系列**（`afml*.go`，49 个）：CUSUM 与三重屏障标签、活动/信息 bar、序贯 bootstrap 与随机森林、PurgedKFold/CPCV/PBO、PSR/DSR、HRP 与最小方差、双高斯仓位、熵特征、VPIN/PIN、流式协方差与 PCA。
@@ -179,7 +181,7 @@
 
 ### 2. 在线增量计算（实盘与逐步回放）
 
-`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate` → `Plan.snapshotIdentity`：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（`indicators_runtime.go:computeTechnicalIncremental`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`）；主决策周期仅为 `lag`、`return`、`ema` 和 `stddev` 的直接输入在 `assetState.nodes` 保留历史，其余节点通过当前网格的列传值。技术指标维护独立序列，子周期使用各自的状态槽与缓存；主决策周期的历史序列使用较小的缓冲区扩容步长；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
+`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate` → `Plan.snapshotIdentity`：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（`indicators_runtime.go:computeTechnicalIncremental`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`，写入稠密列；排名类算子对目标排序一次后与已排序参考点双指针扫描）；主决策周期仅为 `lag`、`return`、`ema` 和 `stddev` 的直接输入在 `assetState.nodes` 保留历史，其余节点通过当前网格的列传值。技术指标维护独立序列，子周期使用各自的状态槽与缓存；主决策周期的历史序列使用较小的缓冲区扩容步长；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
 
 ### 3. 整段历史计算
 
@@ -376,7 +378,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 ### 新增原子算子或函数（表达式可用）
 
 1. `factor/dag.go`、`factor/pointwise.go` 或 `factor/operators.go` 增加节点 builder，并实现 `validateNode` 分支。
-2. `factor/pointwise.go`（逐点）、`factor/operators.go`（截面）或 `factor/indicators.go` + `indicators_runtime.go` + `rolling.go`（指标与滚动统计）补齐 **Session 增量** 与 **Batch 整段** 两条实现，两条路径必须语义一致。
+2. `factor/opdef.go`（逐点：`RegisterOp`，Session/Batch 共用同一 `Bind` 闭包）、`factor/operators.go`（截面）或 `factor/indicators.go` + `indicators_runtime.go` + `rolling.go`（指标与滚动统计）补齐 **Session 增量** 与 **Batch 整段** 两条实现，两条路径必须语义一致。
 3. `factor/expr/compile.go`：在 `arities` 表加名字并在 `call` 显式分支中处理，或在 `indicatorCall` 中同步三处（指标名单与最小窗口、参数规则、switch）。
 4. 若修改了既有算子语义，升级 `dag.go` 或 `indicators.go` 的版本常量，否则 CSE 与历史计划哈希会误合并。
 

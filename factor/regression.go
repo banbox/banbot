@@ -2,6 +2,7 @@ package factor
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"math"
 )
 
@@ -20,26 +21,26 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 		columns[j] = make([]float64, n)
 	}
 	for i, row := range x {
-		if len(row) != p || math.IsNaN(y[i]) || math.IsInf(y[i], 0) {
+		if len(row) != p || !utils.IsFinite(y[i]) {
 			return nil, 0, errors.New("factor: invalid regression row")
 		}
 		scale := 1.0
 		if weights != nil {
-			if weights[i] <= 0 || math.IsNaN(weights[i]) || math.IsInf(weights[i], 0) {
+			if weights[i] <= 0 || !utils.IsFinite(weights[i]) {
 				return nil, 0, errors.New("factor: invalid regression weight")
 			}
 			scale = math.Sqrt(weights[i])
 		}
 		response[i] = y[i] * scale
-		if math.IsNaN(response[i]) || math.IsInf(response[i], 0) {
+		if !utils.IsFinite(response[i]) {
 			return nil, 0, errors.New("factor: weighted response overflow")
 		}
 		for j, value := range row {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
+			if !utils.IsFinite(value) {
 				return nil, 0, errors.New("factor: nonfinite exposure")
 			}
 			columns[j][i] = value * scale
-			if math.IsNaN(columns[j][i]) || math.IsInf(columns[j][i], 0) {
+			if !utils.IsFinite(columns[j][i]) {
 				return nil, 0, errors.New("factor: weighted exposure overflow")
 			}
 		}
@@ -84,7 +85,7 @@ func LeastSquares(x [][]float64, y, weights []float64) ([]float64, int, error) {
 			value -= r[k][independent[l]] * coef[independent[l]]
 		}
 		coef[j] = value / r[k][j]
-		if math.IsNaN(coef[j]) || math.IsInf(coef[j], 0) {
+		if !utils.IsFinite(coef[j]) {
 			return nil, 0, errors.New("factor: regression overflow")
 		}
 	}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"github.com/banbox/banbot/utils"
 	"math"
 
 	"github.com/banbox/banbot/factor/statistics"
@@ -28,7 +29,7 @@ type pairStats struct {
 func (s *pairStats) accrue(ly, lx, navPrev float64) {
 	if s.prevOK && (s.wY != 0 || s.wX != 0) && navPrev > 0 {
 		pnl := (s.wY*math.Expm1(ly-s.prevLY) + s.wX*math.Expm1(lx-s.prevLX)) * navPrev
-		if !math.IsNaN(pnl) && !math.IsInf(pnl, 0) {
+		if utils.IsFinite(pnl) {
 			s.pnl += pnl
 			if s.open != nil {
 				s.open.PnL += pnl

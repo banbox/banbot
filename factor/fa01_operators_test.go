@@ -311,12 +311,12 @@ func TestPointwiseSignClipComparisonsAndWhereShortCircuit(t *testing.T) {
 
 	snapshots := []*Snapshot{
 		testSnapshot(t, 1000, map[int32]map[string]any{
-			1: {"x": 4.0, "y": 2.0},          // x > 0, x > y
-			2: {"x": -5.0, "y": -5.0},        // x <= 0 -> Log(x) & Sqrt(x) are NonFinite, Where must return 0 Valid!
-			3: {"x": 0.0, "y": 1.0},          // x == 0 -> Log(0) is NonFinite, Where must return 0 Valid!
-			4: {"y": 1.0},                    // x Missing -> cond Missing -> Where returns Missing!
-			5: {"x": nil, "y": 1.0},          // x Null -> cond Null -> Where returns Null!
-			6: {"x": math.NaN(), "y": 1.0},   // x NonFinite -> cond NonFinite
+			1: {"x": 4.0, "y": 2.0},        // x > 0, x > y
+			2: {"x": -5.0, "y": -5.0},      // x <= 0 -> Log(x) & Sqrt(x) are NonFinite, Where must return 0 Valid!
+			3: {"x": 0.0, "y": 1.0},        // x == 0 -> Log(0) is NonFinite, Where must return 0 Valid!
+			4: {"y": 1.0},                  // x Missing -> cond Missing -> Where returns Missing!
+			5: {"x": nil, "y": 1.0},        // x Null -> cond Null -> Where returns Null!
+			6: {"x": math.NaN(), "y": 1.0}, // x NonFinite -> cond NonFinite
 		}),
 	}
 	batch, err := plan.Batch(snapshots, 1)
@@ -438,17 +438,17 @@ func TestPctRankNormalizationTiesSingleAssetAndValidation(t *testing.T) {
 	badWhereArity := Where(x, y, x)
 	badWhereArity.Inputs = []*Node{x, y}
 	for name, bad := range map[string]*Node{
-		"skew_p2":     TsSkew(x, 2),
-		"skew_p0":     TsSkew(x, 0),
-		"kurt_p3":     TsKurt(x, 3),
-		"corr_p0":     TsCorr(x, y, 0),
-		"corr_maxp":   TsCorr(x, y, MaxIndicatorPeriod+1),
-		"clip_lo_hi":  Clip(x, 5, 2),
-		"clip_nan":    Clip(x, math.NaN(), 1),
-		"clip_inf":    Clip(x, -1, math.Inf(1)),
+		"skew_p2":      TsSkew(x, 2),
+		"skew_p0":      TsSkew(x, 0),
+		"kurt_p3":      TsKurt(x, 3),
+		"corr_p0":      TsCorr(x, y, 0),
+		"corr_maxp":    TsCorr(x, y, MaxIndicatorPeriod+1),
+		"clip_lo_hi":   Clip(x, 5, 2),
+		"clip_nan":     Clip(x, math.NaN(), 1),
+		"clip_inf":     Clip(x, -1, math.Inf(1)),
 		"clip_missing": badClipParam,
-		"pct_param":   badPctParam,
-		"where_arity": badWhereArity,
+		"pct_param":    badPctParam,
+		"where_arity":  badWhereArity,
 	} {
 		if _, err := New().Add("v", bad).Compile(); err == nil {
 			t.Fatalf("accepted invalid contract %s", name)

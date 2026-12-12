@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"github.com/banbox/banbot/utils"
 	"slices"
 
 	"github.com/banbox/banbot/factor"
@@ -94,7 +94,7 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 					status = v.Validity
 					break
 				}
-				if math.IsNaN(v.Value) || math.IsInf(v.Value, 0) {
+				if !utils.IsFinite(v.Value) {
 					status = factor.NonFinite
 					break
 				}
@@ -108,7 +108,7 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 			if err != nil {
 				return nil, nil, err
 			}
-			if math.IsNaN(value) || math.IsInf(value, 0) {
+			if !utils.IsFinite(value) {
 				return nil, nil, errors.New("runner: nonfinite model output")
 			}
 			scores[sid] = factor.Numeric{Value: value, Validity: factor.Valid}

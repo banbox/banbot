@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"sort"
@@ -37,7 +38,7 @@ type LabelObservation struct {
 }
 
 func validateLabelSpec(s LabelSpec) error {
-	if s.Name == "" || (s.Kind != ExecutableReturn && s.Kind != CloseToClose) || s.Horizon <= 0 || s.PeriodsPerYear <= 0 || math.IsNaN(s.PeriodsPerYear) || math.IsInf(s.PeriodsPerYear, 0) {
+	if s.Name == "" || (s.Kind != ExecutableReturn && s.Kind != CloseToClose) || s.Horizon <= 0 || s.PeriodsPerYear <= 0 || !utils.IsFinite(s.PeriodsPerYear) {
 		return errors.New("research: invalid label definition")
 	}
 	return nil

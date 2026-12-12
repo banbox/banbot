@@ -12,11 +12,6 @@ import (
 
 var nan = math.NaN()
 
-// Stale marks a value that exists but is older than the node allows: a fundamentals report past its staleness
-// limit, or an as-of observation rejected by Fresh. Like every non-Valid state it is excluded from
-// cross-sectional statistics.
-const Stale Validity = "stale"
-
 // SideInputs are the point-in-time inputs a plan reads next to its snapshot streams. They are attached to a
 // Session (SetSideInputs) or passed to BatchWith; a plan that needs one that is absent fails to evaluate.
 type SideInputs struct {
@@ -255,18 +250,17 @@ func (ss *sessionSide) fork() sessionSide {
 }
 
 // evaluateSideTS evaluates the leaves that do not read snapshot fields.
-func (s *Session) evaluateSideTS(index int, node compiledNode, sid int32, snapshot *Snapshot, columns []map[int32]Numeric) (Numeric, bool) {
-	switch node.spec.Operator {
-	case opFinField:
-		return finValue(s.plan.side.finNodes[index], s.side.assets[sid], snapshot.spec.GridTime), true
-	case opMember:
-		return memberValue(s.side.inputs.Membership, node.spec.GroupField, sid, snapshot.spec.GridTime), true
-	case opStaleFlag:
-		return staleFlagValue(node.spec, snapshot, sid), true
-	case opFresh:
-		return freshValue(columns[node.inputs[0]][sid], columns[node.inputs[1]][sid]), true
+func (s *Session) evaluateSideTS(index int, node compiledNode, sid int32, pos int, snapshot *Snapshot, rc *roundColumns) Numeric {
+	switch node.kind {
+	case kindFinField:
+		return finValue(s.plan.side.finNodes[index], s.side.assets[sid], snapshot.spec.GridTime)
+	case kindMember:
+		return memberValue(s.side.inputs.Membership, node.spec.GroupField, sid, snapshot.spec.GridTime)
+	case kindStaleFlag:
+		return staleFlagValue(node.spec, snapshot, sid)
+	default: // kindFresh
+		return freshValue(rc.cols[node.inputs[0]][pos], rc.cols[node.inputs[1]][pos])
 	}
-	return Numeric{}, false
 }
 
 // evaluateBatchSideSpan is the whole-history counterpart of evaluateSideTS for one instrument span.

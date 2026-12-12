@@ -279,3 +279,8 @@ func AutoCorrPenalty(returns []float64) float64 {
 	result := math.Sqrt(1 + 2*sumCorr)
 	return result
 }
+
+// IsFinite reports whether v is neither NaN nor an infinity. It is small enough to be inlined.
+func IsFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}

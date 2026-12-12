@@ -476,7 +476,7 @@ func (e *SpreadEstimator) EvalFrozenZ(lx, ly, frozenModelBeta float64) (float64,
 		if std <= 1e-12 || !finite(std) {
 			return 0, false
 		}
-		resid := (ly - e.oy) - frozenModelBeta*(lx - e.ox) - mean
+		resid := (ly - e.oy) - frozenModelBeta*(lx-e.ox) - mean
 		z := resid / std
 		if !finite(z) {
 			return 0, false
@@ -687,15 +687,15 @@ func WilderRSI(values []float64, period int) (float64, error) {
 // RollingReturnCorr tracks Pearson correlation of 1-bar log returns over a window of
 // windowBars >= 4 price observations (windowBars-1 consecutive 1-bar returns).
 type RollingReturnCorr struct {
-	cap             int
-	pos             int
-	count           int
-	dx              []float64
-	dy              []float64
-	prevLX, prevLY  float64
-	hasPrev         bool
-	lastCorr        float64
-	lastReady       bool
+	cap            int
+	pos            int
+	count          int
+	dx             []float64
+	dy             []float64
+	prevLX, prevLY float64
+	hasPrev        bool
+	lastCorr       float64
+	lastReady      bool
 }
 
 // NewRollingReturnCorr constructs a 1-bar log-return correlation tracker over windowBars >= 4 observations.

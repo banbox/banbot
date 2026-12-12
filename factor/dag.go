@@ -256,6 +256,9 @@ type compiledNode struct {
 	spec     NodeSpec
 	inputs   []int
 	evaluate func([]Numeric) Numeric
+	// kind and bound are resolved once by bindNode when the plan is compiled.
+	kind  nodeKind
+	bound func([]Numeric) Numeric
 }
 type Plan struct {
 	hash        string
@@ -415,7 +418,9 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 			return index, nil
 		}
 		index := len(plan.nodes)
-		plan.nodes = append(plan.nodes, compiledNode{id, spec, inputs, n.Evaluate})
+		cn := compiledNode{id: id, spec: spec, inputs: inputs, evaluate: n.Evaluate}
+		bindNode(&cn)
+		plan.nodes = append(plan.nodes, cn)
 		canonicalNodes[id] = index
 		visited[vKey] = index
 		delete(visiting, n)

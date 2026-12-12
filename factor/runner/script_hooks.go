@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"regexp"
@@ -152,7 +153,7 @@ func (o ScriptHookOptions) validate() error {
 		return errors.New("runner: script timeout must not be negative")
 	}
 	for _, v := range []float64{o.MaxGross, o.MaxWeight} {
-		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		if v < 0 || !utils.IsFinite(v) {
 			return errors.New("runner: script max_gross/max_weight must be finite and non-negative")
 		}
 	}
@@ -247,7 +248,7 @@ func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64
 }
 
 func finiteOrNil(v float64) any {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if !utils.IsFinite(v) {
 		return nil
 	}
 	return v
@@ -484,7 +485,7 @@ func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec fac
 			if sym == "" {
 				continue // frame-only identity not part of the run's symbol map
 			}
-			vs[sym], ls[sym] = nil, string(n.Validity)
+			vs[sym], ls[sym] = nil, n.Validity.String()
 			if n.Validity == factor.Valid {
 				vs[sym] = finiteOrNil(n.Value)
 			}
@@ -533,7 +534,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 		w := out.Weights[s]
 		sid, ok := bySymbol[s]
 		switch {
-		case w == nil || math.IsNaN(*w) || math.IsInf(*w, 0):
+		case w == nil || !utils.IsFinite(*w):
 			return nil, fmt.Errorf("weight for %q must be a finite number", s)
 		case !ok:
 			return nil, fmt.Errorf("weight for unknown symbol %q (use symbols from ctx.universe.investable)", s)

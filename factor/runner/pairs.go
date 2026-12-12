@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/utils"
 	"maps"
 	"math"
 	"slices"
@@ -42,13 +43,13 @@ type PairFilterContext struct {
 // FeatureY returns leg Y's feature value and true if present and finite at step t.
 func (c PairFilterContext) FeatureY(name string) (float64, bool) {
 	v, ok := c.FeaturesY[name]
-	return v, ok && finitePairFloat(v)
+	return v, ok && utils.IsFinite(v)
 }
 
 // FeatureX returns leg X's feature value and true if present and finite at step t.
 func (c PairFilterContext) FeatureX(name string) (float64, bool) {
 	v, ok := c.FeaturesX[name]
-	return v, ok && finitePairFloat(v)
+	return v, ok && utils.IsFinite(v)
 }
 
 // PairsSpec declares a two-leg statistical-arbitrage strategy.
@@ -226,8 +227,6 @@ func resolvePairsSpec(build func(*Params) (PairsSpec, error), c Config) (PairsSp
 	return normalizePairsSpec(spec)
 }
 
-func finitePairFloat(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
-
 type pairGateConfig struct {
 	window          int
 	spreadModel     string
@@ -307,7 +306,7 @@ func normalizeRegimeGates(
 	rsiPeriod int,
 	rsiUpper, rsiLower float64,
 ) (int, int, float64, float64, error) {
-	if !finitePairFloat(minCorr) || minCorr < 0 || minCorr > 1 {
+	if !utils.IsFinite(minCorr) || minCorr < 0 || minCorr > 1 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs min rolling correlation must be in [0, 1]")
 	}
 	if corrWin < 0 {
@@ -319,10 +318,10 @@ func normalizeRegimeGates(
 	if (minCorr > 0 || corrWin > 0) && corrWin < 4 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs correlation window must be at least 4")
 	}
-	if !finitePairFloat(minHurst) || minHurst < 0 || minHurst > 1 {
+	if !utils.IsFinite(minHurst) || minHurst < 0 || minHurst > 1 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs min Hurst must be in [0, 1]")
 	}
-	if !finitePairFloat(maxHurst) || maxHurst < 0 || maxHurst > 1 {
+	if !utils.IsFinite(maxHurst) || maxHurst < 0 || maxHurst > 1 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs max Hurst must be in [0, 1]")
 	}
 	if minHurst > 0 && maxHurst > 0 && maxHurst < minHurst {
@@ -334,10 +333,10 @@ func normalizeRegimeGates(
 	if rsiPeriod < 0 || rsiPeriod == 1 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs spread RSI period must be 0 or >= 2")
 	}
-	if !finitePairFloat(rsiUpper) || rsiUpper < 0 || rsiUpper >= 100 {
+	if !utils.IsFinite(rsiUpper) || rsiUpper < 0 || rsiUpper >= 100 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs spread RSI upper threshold must be in [0, 100)")
 	}
-	if !finitePairFloat(rsiLower) || rsiLower < 0 || rsiLower >= 100 {
+	if !utils.IsFinite(rsiLower) || rsiLower < 0 || rsiLower >= 100 {
 		return corrWin, rsiPeriod, rsiUpper, rsiLower, errors.New("runner: pairs spread RSI lower threshold must be in [0, 100)")
 	}
 	if (rsiUpper > 0 || rsiLower > 0) && rsiPeriod == 0 {
@@ -377,13 +376,13 @@ func normalizePairsSpec(spec PairsSpec) (PairsSpec, error) {
 	if spec.Gross == 0 {
 		spec.Gross = 1 / float64(len(spec.Pairs))
 	}
-	if !finitePairFloat(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(len(spec.Pairs)) > 1+1e-9 {
+	if !utils.IsFinite(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(len(spec.Pairs)) > 1+1e-9 {
 		return spec, errors.New("runner: pairs gross per pair must be positive and keep total gross within 1")
 	}
-	if !finitePairFloat(spec.MinBeta) || spec.MinBeta < 0 {
+	if !utils.IsFinite(spec.MinBeta) || spec.MinBeta < 0 {
 		return spec, errors.New("runner: pairs min beta must be finite and non-negative")
 	}
-	if !finitePairFloat(spec.DriftBand) || spec.DriftBand < 0 {
+	if !utils.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
 		return spec, errors.New("runner: pairs drift band must be finite and non-negative")
 	}
 	switch spec.WeightMode {
@@ -393,13 +392,13 @@ func normalizePairsSpec(spec PairsSpec) (PairsSpec, error) {
 	default:
 		return spec, fmt.Errorf("runner: unknown pairs weight mode %q", spec.WeightMode)
 	}
-	if !finitePairFloat(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
+	if !utils.IsFinite(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
 		return spec, errors.New("runner: pairs max pair gross must be in [0, 1]")
 	}
-	if !finitePairFloat(spec.MinHalfLife) || spec.MinHalfLife < 0 {
+	if !utils.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
 		return spec, errors.New("runner: pairs min half-life must be finite and non-negative")
 	}
-	if !finitePairFloat(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
+	if !utils.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
 		return spec, errors.New("runner: pairs max half-life must be finite, non-negative, and >= min half-life")
 	}
 	if (spec.MinHalfLife > 0 || spec.MaxHalfLife > 0) && spec.Window < 4 {
@@ -552,13 +551,13 @@ func extractPairLegFeatures(frame factor.Frame, ySID, xSID int32) (map[string]fl
 		if name == "" {
 			continue
 		}
-		if vy, ok := col[ySID]; ok && vy.Validity == factor.Valid && finitePairFloat(vy.Value) {
+		if vy, ok := col[ySID]; ok && vy.Validity == factor.Valid && utils.IsFinite(vy.Value) {
 			if featY == nil {
 				featY = make(map[string]float64, 4)
 			}
 			featY[name] = vy.Value
 		}
-		if vx, ok := col[xSID]; ok && vx.Validity == factor.Valid && finitePairFloat(vx.Value) {
+		if vx, ok := col[xSID]; ok && vx.Validity == factor.Valid && utils.IsFinite(vx.Value) {
 			if featX == nil {
 				featX = make(map[string]float64, 4)
 			}
@@ -569,7 +568,7 @@ func extractPairLegFeatures(frame factor.Frame, ySID, xSID int32) (map[string]fl
 }
 
 func betaAllowed(minBeta float64, allowNegative bool, beta float64) bool {
-	if !finitePairFloat(beta) {
+	if !utils.IsFinite(beta) {
 		return false
 	}
 	if !allowNegative {
@@ -595,7 +594,7 @@ func entryHalfLifeAllowed(est *statistics.SpreadEstimator, buf *[]float64, minHL
 	}
 	*buf = series
 	ou, err := statistics.FitOU(series)
-	if err != nil || !finitePairFloat(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
+	if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
 		return false
 	}
 	if minHL > 0 && ou.DiscreteHalfLife < minHL {
@@ -625,7 +624,7 @@ func checkPairEntryAllowed(
 			corrVal = c
 		}
 	}
-	if gates.minRollingCorr > 0 && (!finitePairFloat(corrVal) || corrVal < gates.minRollingCorr) {
+	if gates.minRollingCorr > 0 && (!utils.IsFinite(corrVal) || corrVal < gates.minRollingCorr) {
 		return false
 	}
 
@@ -642,12 +641,12 @@ func checkPairEntryAllowed(
 	hlVal := math.NaN()
 	if gates.enableHalfLife || gates.entryFilter != nil {
 		if seriesOK && len(series) >= 4 {
-			if ou, err := statistics.FitOU(series); err == nil && finitePairFloat(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
+			if ou, err := statistics.FitOU(series); err == nil && utils.IsFinite(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
 				hlVal = ou.DiscreteHalfLife
 			}
 		}
 		if gates.enableHalfLife {
-			if !finitePairFloat(hlVal) {
+			if !utils.IsFinite(hlVal) {
 				return false
 			}
 			if gates.minHalfLife > 0 && hlVal < gates.minHalfLife {
@@ -662,12 +661,12 @@ func checkPairEntryAllowed(
 	hurstVal := math.NaN()
 	if gates.minHurst > 0 || gates.maxHurst > 0 || gates.entryFilter != nil {
 		if seriesOK && len(series) >= 8 {
-			if h, err := statistics.HurstExponent(series); err == nil && finitePairFloat(h) {
+			if h, err := statistics.HurstExponent(series); err == nil && utils.IsFinite(h) {
 				hurstVal = h
 			}
 		}
 		if gates.minHurst > 0 || gates.maxHurst > 0 {
-			if !finitePairFloat(hurstVal) {
+			if !utils.IsFinite(hurstVal) {
 				return false
 			}
 			if gates.minHurst > 0 && hurstVal < gates.minHurst {
@@ -686,12 +685,12 @@ func checkPairEntryAllowed(
 	}
 	if rsiPeriod > 0 {
 		if seriesOK && len(series) >= rsiPeriod+1 {
-			if r, err := statistics.WilderRSI(series, rsiPeriod); err == nil && finitePairFloat(r) {
+			if r, err := statistics.WilderRSI(series, rsiPeriod); err == nil && utils.IsFinite(r) {
 				rsiVal = r
 			}
 		}
 		if gates.spreadRSIPeriod > 0 {
-			if !finitePairFloat(rsiVal) {
+			if !utils.IsFinite(rsiVal) {
 				return false
 			}
 			if gates.band.Mode == statistics.BandModeMomentum {
@@ -747,7 +746,7 @@ func allocateInverseVolGross(states []*pairState, totalGross, maxPairGross float
 		if st.pos == 0 {
 			continue
 		}
-		if st.lastStd > 1e-12 && finitePairFloat(st.lastStd) {
+		if st.lastStd > 1e-12 && utils.IsFinite(st.lastStd) {
 			inv[i] = 1 / st.lastStd
 			active = append(active, i)
 		}
@@ -1102,7 +1101,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			if st.hasHold && st.curOK && prevDecisionNAV > 0 && navNow > 0 {
 				ry := math.Exp(st.curLY - st.holdLY)
 				rx := math.Exp(st.curLX - st.holdLX)
-				if finitePairFloat(ry) && finitePairFloat(rx) {
+				if utils.IsFinite(ry) && utils.IsFinite(rx) {
 					preWY[i] = st.holdWY * (prevDecisionNAV / navNow) * ry
 					preWX[i] = st.holdWX * (prevDecisionNAV / navNow) * rx
 				} else {

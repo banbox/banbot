@@ -572,13 +572,13 @@ func technicalDMIBatch(operator string, high, low, close []float64, period int) 
 }
 
 type technicalSARState struct {
-	sar, ep, af  float64
-	prevH1       float64
-	prevH2       float64
-	prevL1       float64
-	prevL2       float64
-	bars         int
-	up           bool
+	sar, ep, af float64
+	prevH1      float64
+	prevH2      float64
+	prevL1      float64
+	prevL2      float64
+	bars        int
+	up          bool
 }
 
 func (s *technicalSARState) step(h, l, start, inc, maxAF float64) float64 {
@@ -705,22 +705,22 @@ func technicalADOSC(high, low, close, volume *ta.Series, fast, slow int) *ta.Ser
 	return result.Append(state.fast - state.slow)
 }
 
-func (asset *assetState) evaluateTechnical(node compiledNode, inputs []Numeric) Numeric {
+func (asset *assetState) evaluateTechnical(index int, node compiledNode, inputs []Numeric) Numeric {
 	for _, input := range inputs {
 		if input.Validity != Valid {
 			return Numeric{math.NaN(), input.Validity}
 		}
 	}
 	if asset.technical == nil {
-		asset.technical = make(map[string][]*ta.Series)
+		asset.technical = make([][]*ta.Series, len(asset.nodes))
 	}
-	series := asset.technical[node.id]
+	series := asset.technical[index]
 	if series == nil {
 		series = make([]*ta.Series, len(inputs))
 		for i := range series {
 			series[i] = asset.env.NewSeries(nil)
 		}
-		asset.technical[node.id] = series
+		asset.technical[index] = series
 	}
 	for i, input := range inputs {
 		series[i].Append(input.Value)

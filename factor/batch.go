@@ -140,6 +140,7 @@ func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) 
 			}
 		} else {
 			slice := make([]map[int32]Numeric, len(p.nodes))
+			var csBatch batchCS
 			for t, snapshot := range snapshots {
 				clear(slice)
 				for _, index := range stage.nodes {
@@ -147,12 +148,7 @@ func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) 
 					for _, dep := range node.inputs {
 						slice[dep] = columns[dep][t]
 					}
-					res := crossSection(node, snapshot, slice, sideView)
-					for _, sid := range activeAt[t] {
-						if _, exists := res[sid]; !exists {
-							res[sid] = Numeric{math.NaN(), Missing}
-						}
-					}
+					res := csBatch.run(node, snapshot, slice, sideView)
 					columns[index][t] = res
 					slice[index] = res
 				}
@@ -254,8 +250,7 @@ func evaluateBatchTSSpanCore(node compiledNode, sp sidSpan, snapshots []*Snapsho
 		}
 		return nil
 	}
-	_, isPointwise := pointwiseArity(node.spec.Operator)
-	if node.evaluate != nil || isPointwise || node.spec.Operator == "linear" {
+	if node.kind == kindCustom || node.kind == kindBound {
 		inputs := make([]Numeric, len(node.inputs))
 		for offset := 0; offset < spanLen; offset++ {
 			t := sp.start + offset
@@ -263,23 +258,10 @@ func evaluateBatchTSSpanCore(node compiledNode, sp sidSpan, snapshots []*Snapsho
 				inputs[i] = columns[dep][t][sid]
 			}
 			var value Numeric
-			if node.evaluate != nil {
+			if node.kind == kindCustom {
 				value = normalized(node.evaluate(inputs))
-			} else if isPointwise {
-				value, _ = evaluatePointwise(node.spec, inputs)
 			} else {
-				sum := 0.0
-				value = Numeric{0, Valid}
-				for i, input := range inputs {
-					if input.Validity != Valid {
-						value = input
-						break
-					}
-					sum += input.Value * node.spec.Parameters[fmt.Sprintf("weight%d", i)]
-				}
-				if value.Validity == Valid {
-					value = numeric(sum)
-				}
+				value = node.bound(inputs)
 			}
 			columns[index][t][sid] = value
 		}

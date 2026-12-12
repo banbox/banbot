@@ -22,9 +22,9 @@ type inputDigester struct {
 	// costs more than the hashing it overlaps.
 	pending [][]factor.VersionRecord
 	count   int
-	done   chan struct{}
-	once   sync.Once
-	failed atomic.Pointer[error]
+	done    chan struct{}
+	once    sync.Once
+	failed  atomic.Pointer[error]
 }
 
 func newInputDigester(async bool) *inputDigester {

@@ -2,6 +2,7 @@ package factor
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"math"
 	"sort"
 )
@@ -19,7 +20,7 @@ func policyScores(frame Frame, universe Universe, scoreName string) []rankedAsse
 	var points []rankedAsset
 	for _, sid := range sortedSIDs(universe.Investable) {
 		n, ok := frame.Values[scoreName][sid]
-		if ok && tradable[sid] && n.Validity == Valid && !math.IsNaN(n.Value) && !math.IsInf(n.Value, 0) {
+		if ok && tradable[sid] && n.Validity == Valid && utils.IsFinite(n.Value) {
 			points = append(points, rankedAsset{sid, n.Value})
 		}
 	}
@@ -218,7 +219,7 @@ func AllocateSelectedContext(selected map[int32]float64, c PortfolioPolicyConfig
 		if (method == "inverse-volatility" || method == "vol-target") && ctx.AutoVolatilityFallback {
 			for _, sid := range chosen {
 				sigma := vol[sid]
-				if sigma <= 0 || math.IsNaN(sigma) || math.IsInf(sigma, 0) {
+				if sigma <= 0 || !utils.IsFinite(sigma) {
 					fallbackEqual = true
 					break
 				}
@@ -232,7 +233,7 @@ func AllocateSelectedContext(selected map[int32]float64, c PortfolioPolicyConfig
 			case "inverse-volatility", "vol-target":
 				if !fallbackEqual {
 					sigma := vol[sid]
-					if sigma <= 0 || math.IsNaN(sigma) || math.IsInf(sigma, 0) {
+					if sigma <= 0 || !utils.IsFinite(sigma) {
 						return nil, errors.New("factor: allocation requires positive visible volatility")
 					}
 					v = 1 / sigma

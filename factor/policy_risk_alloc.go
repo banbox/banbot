@@ -2,13 +2,10 @@ package factor
 
 import (
 	"errors"
+	"github.com/banbox/banbot/utils"
 	"math"
 	"sort"
 )
-
-func finiteFloat(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
-}
 
 // PopulateContextRiskFromFrame extracts valid positive "volatility" (or cfg.VolatilityColumn)
 // and finite "beta" (or cfg.BetaColumn) outputs from c.Frame.Values without overwriting any
@@ -24,7 +21,7 @@ func PopulateContextRiskFromFrame(c *PortfolioContext, cfg AllocationConfig) (vo
 			c.Volatility = make(map[int32]float64, len(col))
 		}
 		for sid, n := range col {
-			if _, exists := c.Volatility[sid]; !exists && n.Validity == Valid && n.Value > 0 && finiteFloat(n.Value) {
+			if _, exists := c.Volatility[sid]; !exists && n.Validity == Valid && n.Value > 0 && utils.IsFinite(n.Value) {
 				c.Volatility[sid] = n.Value
 			}
 		}
@@ -39,7 +36,7 @@ func PopulateContextRiskFromFrame(c *PortfolioContext, cfg AllocationConfig) (vo
 			c.Beta = make(map[int32]float64, len(col))
 		}
 		for sid, n := range col {
-			if _, exists := c.Beta[sid]; !exists && n.Validity == Valid && finiteFloat(n.Value) {
+			if _, exists := c.Beta[sid]; !exists && n.Validity == Valid && utils.IsFinite(n.Value) {
 				c.Beta[sid] = n.Value
 			}
 		}
@@ -73,7 +70,7 @@ func allocateSideCovariance(chosen []int32, sign float64, method string, cfg All
 	}
 	sum := 0.0
 	for _, w := range weights {
-		if !finiteFloat(w) || w < -1e-9 {
+		if !utils.IsFinite(w) || w < -1e-9 {
 			return fallbackRiskWeights(chosen, ctx.Volatility), nil
 		}
 		if w > 0 {
@@ -100,7 +97,7 @@ func fallbackRiskWeights(chosen []int32, vol map[int32]float64) []float64 {
 	if allPos {
 		for i, sid := range chosen {
 			sigma := vol[sid]
-			if sigma <= 0 || !finiteFloat(sigma) {
+			if sigma <= 0 || !utils.IsFinite(sigma) {
 				allPos = false
 				break
 			}
@@ -144,7 +141,7 @@ func resolveSideCovariance(chosen []int32, cfg AllocationConfig, ctx PortfolioCo
 					return nil, false, nil
 				}
 				v := ctx.Covariance.Matrix[ri][rj]
-				if !finiteFloat(v) {
+				if !utils.IsFinite(v) {
 					return nil, false, errors.New("factor: non-finite covariance entry")
 				}
 				if i != j && cfg.Shrinkage > 0 {
@@ -182,7 +179,7 @@ func resolveSideCovariance(chosen []int32, cfg AllocationConfig, ctx PortfolioCo
 		complete := true
 		for j, sid := range chosen {
 			v, ok := rowMap[sid]
-			if !ok || !finiteFloat(v) {
+			if !ok || !utils.IsFinite(v) {
 				complete = false
 				break
 			}
@@ -241,7 +238,7 @@ func sampleCovarianceShrunk(returns [][]float64, shrinkage float64) ([][]float64
 			if i != j {
 				val *= 1 - shrinkage
 			}
-			if !finiteFloat(val) {
+			if !utils.IsFinite(val) {
 				return nil, false
 			}
 			cov[i][j], cov[j][i] = val, val
@@ -276,7 +273,7 @@ func choleskyLower(cov [][]float64) ([][]float64, bool) {
 	}
 	scale := 0.0
 	for i := 0; i < n; i++ {
-		if len(cov[i]) != n || !finiteFloat(cov[i][i]) || cov[i][i] <= 0 {
+		if len(cov[i]) != n || !utils.IsFinite(cov[i][i]) || cov[i][i] <= 0 {
 			return nil, false
 		}
 		scale = math.Max(scale, cov[i][i])
@@ -316,14 +313,14 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 		return nil, errors.New("factor: empty ERC covariance")
 	}
 	if n == 1 {
-		if len(cov[0]) != 1 || !finiteFloat(cov[0][0]) || cov[0][0] <= 0 {
+		if len(cov[0]) != 1 || !utils.IsFinite(cov[0][0]) || cov[0][0] <= 0 {
 			return nil, errors.New("factor: ERC requires positive variance")
 		}
 		return []float64{1}, nil
 	}
 	scale := 0.0
 	for i, row := range cov {
-		if len(row) != n || !finiteFloat(row[i]) || row[i] <= 0 {
+		if len(row) != n || !utils.IsFinite(row[i]) || row[i] <= 0 {
 			return nil, errors.New("factor: ERC requires square positive-diagonal covariance")
 		}
 		scale = math.Max(scale, row[i])
@@ -332,7 +329,7 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 	for i := 0; i < n; i++ {
 		scaled[i] = make([]float64, n)
 		for j := 0; j < n; j++ {
-			if !finiteFloat(cov[i][j]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-10*math.Max(1, scale) {
+			if !utils.IsFinite(cov[i][j]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-10*math.Max(1, scale) {
 				return nil, errors.New("factor: ERC covariance must be finite symmetric")
 			}
 			scaled[i][j] = cov[i][j] / scale
@@ -381,7 +378,7 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 	}
 	total := 0.0
 	for _, v := range y {
-		if !finiteFloat(v) || v <= 0 {
+		if !utils.IsFinite(v) || v <= 0 {
 			return nil, errors.New("factor: ERC solver failed to converge")
 		}
 		total += v
@@ -499,7 +496,7 @@ func standaloneHRP(cov [][]float64) ([]float64, error) {
 		mid := len(items) / 2
 		left, right := items[:mid], items[mid:]
 		lv, rv := clusterVar(left), clusterVar(right)
-		if !finiteFloat(lv) || !finiteFloat(rv) || (lv <= 0 && rv <= 0) {
+		if !utils.IsFinite(lv) || !utils.IsFinite(rv) || (lv <= 0 && rv <= 0) {
 			return errors.New("factor: degenerate HRP cluster variance")
 		}
 		sc := math.Max(lv, rv)
@@ -591,7 +588,7 @@ func standaloneMinVariance(cov [][]float64) ([]float64, error) {
 		for _, v := range x {
 			denom += v
 		}
-		if !finiteFloat(denom) || denom <= 0 {
+		if !utils.IsFinite(denom) || denom <= 0 {
 			break
 		}
 		cand := make([]float64, n)
@@ -717,7 +714,7 @@ func PrepareMeanVarianceInputs(cov [][]float64, sideScores []float64, riskAversi
 	}
 	meanVar := 0.0
 	for i := 0; i < n; i++ {
-		if len(cov[i]) != n || !finiteFloat(cov[i][i]) || cov[i][i] <= 0 {
+		if len(cov[i]) != n || !utils.IsFinite(cov[i][i]) || cov[i][i] <= 0 {
 			return nil, nil, errors.New("factor: mean-variance requires positive variances")
 		}
 		meanVar += cov[i][i]
@@ -793,7 +790,7 @@ func standaloneMeanVariance(cov [][]float64, sideScores []float64, riskAversion 
 	for _, v := range w {
 		sum += v
 	}
-	if !finiteFloat(sum) || sum <= 0 {
+	if !utils.IsFinite(sum) || sum <= 0 {
 		return nil, errors.New("factor: degenerate mean-variance weights")
 	}
 	for i := range w {
