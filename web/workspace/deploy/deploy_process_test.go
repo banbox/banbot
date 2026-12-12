@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || openbsd || netbsd || dragonfly
 
-package dev
+package deploy
 
 import (
 	"crypto/sha256"
@@ -70,8 +70,8 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := &deployManager{}
-	t.Cleanup(m.close)
+	m := &Manager{}
+	t.Cleanup(m.Close)
 	m.command = func(exe string, args ...string) *exec.Cmd {
 		want := []string{"trade", "--no-default", "--config", filepath.Join(base, "deploy", "runs", "first", "config.yml"),
 			"--datadir", filepath.Join(base, "deploy", "robot")}
@@ -81,12 +81,12 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		}
 		return exec.Command(exe, append([]string{"-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, strategy, address}, args...)...)
 	}
-	started, err := m.start("first", "paper", port, deployFixture("first", port), base, strategy)
+	started, err := m.Start("first", "paper", port, deployFixture("first", port), base, strategy)
 	if err != nil || started.Status != deployStarting || started.DashURL != "" {
 		t.Fatalf("start = %+v, %v", started, err)
 	}
-	ready := awaitDeployRun(t, m, "first", func(run deployRun) bool {
-		return run.Status == deployRunning && run.Lifecycle != nil && len(run.Lifecycle.Current.Events) > 0
+	ready := awaitDeployRun(t, m, "first", func(run Run) bool {
+		return run.Status == Running && run.Lifecycle != nil && len(run.Lifecycle.Current.Events) > 0
 	})
 	if ready.DashURL != "http://"+address+"/dash/" {
 		t.Fatalf("ready dashboard URL = %q", ready.DashURL)
@@ -99,33 +99,33 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		t.Fatalf("unexpected config permissions %v, %v", info, err)
 	}
 
-	if again, err := m.start("first", "ignored", 0, nil, base, ""); err != nil || again.Account != "paper" {
+	if again, err := m.Start("first", "ignored", 0, nil, base, ""); err != nil || again.Account != "paper" {
 		t.Fatalf("duplicate = %+v, %v", again, err)
 	}
-	var reloaded deployManager
-	if _, err := reloaded.start("second", "paper", port, deployFixture("second", port), base, strategy); !errors.Is(err, errDeployBusy) {
+	var reloaded Manager
+	if _, err := reloaded.Start("second", "paper", port, deployFixture("second", port), base, strategy); !errors.Is(err, errDeployBusy) {
 		t.Fatalf("second manager start error = %v", err)
 	}
-	interrupted, err := reloaded.get("first")
+	interrupted, err := reloaded.Get("first")
 	if err != nil || interrupted.Status != deployStatusFailed || interrupted.DashURL != "" ||
 		interrupted.Lifecycle == nil || !strings.Contains(interrupted.Error, "unknown") {
 		t.Fatalf("interrupted run = %+v, %v", interrupted, err)
 	}
-	stopping, err := m.stop("first")
+	stopping, err := m.Stop("first")
 	if err != nil || stopping.Status != deployStopping || stopping.DashURL != "" {
 		t.Fatalf("stop = %+v, %v", stopping, err)
 	}
-	m.close()
-	stopped, err := m.get("first")
+	m.Close()
+	stopped, err := m.Get("first")
 	if err != nil || stopped.Status != deployStopped || stopped.ExitCode == nil || *stopped.ExitCode != 1 ||
 		stopped.Lifecycle == nil || stopped.Lifecycle.Current.StoppedMS == 0 {
 		t.Fatalf("stopped = %+v, %v", stopped, err)
 	}
-	var restored deployManager
-	if err := restored.load(base); err != nil {
+	var restored Manager
+	if err := restored.Load(base); err != nil {
 		t.Fatal(err)
 	}
-	fromDisk := restored.list()
+	fromDisk := restored.List()
 	if len(fromDisk) != 1 || !reflect.DeepEqual(fromDisk[0], stopped) {
 		t.Fatalf("restored = %+v, want %+v", fromDisk, stopped)
 	}
@@ -142,10 +142,10 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		}
 		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "fail")
 	}
-	if _, err := restored.start("SECOND", "paper", port, deployFixture("SECOND", port), base, strategy); err != nil {
+	if _, err := restored.Start("SECOND", "paper", port, deployFixture("SECOND", port), base, strategy); err != nil {
 		t.Fatal(err)
 	}
-	failed := awaitDeployRun(t, &restored, "SECOND", func(run deployRun) bool { return run.Status == deployStatusFailed })
+	failed := awaitDeployRun(t, &restored, "SECOND", func(run Run) bool { return run.Status == deployStatusFailed })
 	if failed.ExitCode == nil || *failed.ExitCode != 7 || failed.Error == "" || failed.Lifecycle != nil {
 		t.Fatalf("unexpected failed run %+v", failed)
 	}
@@ -163,19 +163,19 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 
 func TestDeployProcessRejectsInvalidInputAndSymlinks(t *testing.T) {
 	base := t.TempDir()
-	var m deployManager
-	if _, err := m.start("../outside", "paper", 12781, nil, base, ""); !errors.Is(err, errDeployID) {
+	var m Manager
+	if _, err := m.Start("../outside", "paper", 12781, nil, base, ""); !errors.Is(err, errDeployID) {
 		t.Fatalf("path ID error = %v", err)
 	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(base, "deploy")); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.load(base); !errors.Is(err, errDeployStorage) {
+	if err := m.Load(base); !errors.Is(err, errDeployStorage) {
 		t.Fatalf("symlink error = %v", err)
 	}
 	base = t.TempDir()
 	cfg := strings.ReplaceAll(string(deployFixture("first", 12781)), "127.0.0.1", "0.0.0.0")
-	if _, err := m.start("first", "paper", 12781, []byte(cfg), base, ""); err == nil {
+	if _, err := m.Start("first", "paper", 12781, []byte(cfg), base, ""); err == nil {
 		t.Fatal("accepted non-loopback dashboard")
 	}
 }
@@ -187,14 +187,14 @@ func TestDeployProcessDoesNotUseForeignDashboard(t *testing.T) {
 	defer foreign.Close()
 	address := foreign.Listener.Addr().String()
 	port := foreign.Listener.Addr().(*net.TCPAddr).Port
-	m := &deployManager{command: func(exe string, _ ...string) *exec.Cmd {
+	m := &Manager{command: func(exe string, _ ...string) *exec.Cmd {
 		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "occupied", address)
 	}}
-	t.Cleanup(m.close)
-	if _, err := m.start("busy", "paper", port, deployFixture("busy", port), t.TempDir(), ""); err != nil {
+	t.Cleanup(m.Close)
+	if _, err := m.Start("busy", "paper", port, deployFixture("busy", port), t.TempDir(), ""); err != nil {
 		t.Fatal(err)
 	}
-	run := awaitDeployRun(t, m, "busy", func(run deployRun) bool {
+	run := awaitDeployRun(t, m, "busy", func(run Run) bool {
 		return strings.Contains(run.Log, "Dashboard port is already in use.")
 	})
 	if run.DashURL != "" || run.Status != deployStarting {
@@ -204,38 +204,38 @@ func TestDeployProcessDoesNotUseForeignDashboard(t *testing.T) {
 
 func TestDeployProcessStopsWhenDashboardStartupTimesOut(t *testing.T) {
 	base := t.TempDir()
-	m := &deployManager{
+	m := &Manager{
 		startupTimeout: 300 * time.Millisecond,
 		command: func(exe string, _ ...string) *exec.Cmd {
 			return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "no-dashboard")
 		},
 	}
-	t.Cleanup(m.close)
+	t.Cleanup(m.Close)
 	const id = "slow-dashboard"
-	if _, err := m.start(id, "paper", 12781, deployFixture(id, 12781), base, ""); err != nil {
+	if _, err := m.Start(id, "paper", 12781, deployFixture(id, 12781), base, ""); err != nil {
 		t.Fatal(err)
 	}
-	run := awaitDeployRun(t, m, id, func(run deployRun) bool { return run.Status == deployStatusFailed })
+	run := awaitDeployRun(t, m, id, func(run Run) bool { return run.Status == deployStatusFailed })
 	if run.DashURL != "" || run.Error != "deployment dashboard startup timed out" {
 		t.Fatalf("unexpected timeout result: %+v", run)
 	}
-	var restored deployManager
-	if err := restored.load(base); err != nil {
+	var restored Manager
+	if err := restored.Load(base); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := restored.get(id)
+	reopened, err := restored.Get(id)
 	if err != nil || reopened.Status != run.Status || reopened.Error != run.Error {
 		t.Fatalf("restored result = %+v, %v", reopened, err)
 	}
 }
 
-func awaitDeployRun(t *testing.T, m *deployManager, id string, ready func(deployRun) bool) deployRun {
+func awaitDeployRun(t *testing.T, m *Manager, id string, ready func(Run) bool) Run {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	var run deployRun
+	var run Run
 	for time.Now().Before(deadline) {
 		var err error
-		run, err = m.get(id)
+		run, err = m.Get(id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -245,7 +245,7 @@ func awaitDeployRun(t *testing.T, m *deployManager, id string, ready func(deploy
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s, last status %+v", id, run)
-	return deployRun{}
+	return Run{}
 }
 
 func TestDeployProcessChild(t *testing.T) {

@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"crypto/sha256"
@@ -20,7 +20,7 @@ var (
 	deployJournalPattern = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
 )
 
-type deployRecord struct {
+type Record struct {
 	ID              string `json:"id"`
 	Account         string `json:"account"`
 	Status          string `json:"status"`
@@ -36,13 +36,13 @@ type deployRecord struct {
 }
 
 // load restores observation without adopting operating-system processes.
-func (m *deployManager) load(dataDir string) error {
+func (m *Manager) Load(dataDir string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.loadLocked(dataDir)
 }
 
-func (m *deployManager) loadLocked(dataDir string) error {
+func (m *Manager) loadLocked(dataDir string) error {
 	if dataDir == "" {
 		return errDeployStorage
 	}
@@ -87,7 +87,7 @@ func (m *deployManager) loadLocked(dataDir string) error {
 		return errDeployStorage
 	}
 	m.dir = dir
-	m.runs = make(map[string]deployRecord)
+	m.runs = make(map[string]Record)
 	for _, entry := range entries {
 		id := entry.Name()
 		if entry.IsDir() && deployIDPattern.MatchString(id) {
@@ -132,7 +132,7 @@ func writeDeployConfig(root *os.Root, path string, cfg []byte) bool {
 	return errors.Join(writeErr, file.Close()) == nil
 }
 
-func writeDeployRecord(root *os.Root, record deployRecord) bool {
+func writeDeployRecord(root *os.Root, record Record) bool {
 	runDir := filepath.Join("runs", record.ID)
 	if !isPrivateDeployDir(root, runDir) {
 		return false
@@ -150,14 +150,14 @@ func writeDeployRecord(root *os.Root, record deployRecord) bool {
 	return errors.Join(writeErr, syncErr, closeErr) == nil && root.Rename(tmp, path) == nil
 }
 
-func readDeployRecord(root *os.Root, id string) (deployRecord, bool) {
+func readDeployRecord(root *os.Root, id string) (Record, bool) {
 	runDir := filepath.Join("runs", id)
-	var record deployRecord
+	var record Record
 	if !isPrivateDeployDir(root, runDir) ||
 		!readDeployJSON(root, filepath.Join(runDir, "result.json"), &record) ||
 		record.ID != id || !deployAccountPattern.MatchString(record.Account) ||
 		!deployJournalPattern.MatchString(record.Journal) {
-		return deployRecord{}, false
+		return Record{}, false
 	}
 	switch record.Status {
 	case deployStopped, deployExited:
@@ -173,7 +173,7 @@ func readDeployRecord(root *os.Root, id string) (deployRecord, bool) {
 		}
 		return record, true
 	default:
-		return deployRecord{}, false
+		return Record{}, false
 	}
 }
 
@@ -207,7 +207,7 @@ func deployJournalName(id, account string, port int, cfg []byte) (string, error)
 	if yaml.Unmarshal(cfg, &spec) != nil {
 		return "", errors.New("invalid paper deployment configuration")
 	}
-	_, market := soleDeployMarket(&config.Config{Markets: spec.Markets})
+	_, market := SoleMarket(&config.Config{Markets: spec.Markets})
 	if market == nil || spec.Name != "deploy-"+id || spec.Env != "dry_run" || spec.Currency == "" ||
 		!spec.Dashboard.Enable || spec.Dashboard.BindIP != "127.0.0.1" || spec.Dashboard.Port != port {
 		return "", errors.New("invalid paper deployment configuration")
@@ -216,7 +216,7 @@ func deployJournalName(id, account string, port int, cfg []byte) (string, error)
 	return fmt.Sprintf("%x.json", sha256.Sum256(identity)), nil
 }
 
-func readDeployJournal(dir string, record deployRecord) *lifecycle.Snapshot {
+func readDeployJournal(dir string, record Record) *lifecycle.Snapshot {
 	if record.StartedMS == 0 {
 		return nil
 	}

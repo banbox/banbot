@@ -62,11 +62,11 @@
 		const query = filters;
 		let active = true;
 		list = { status: 'loading' };
-		void getApi('/dev/data_audit_reports', query).then((response) => {
+		void getApi('/dev/data_audit_reports', { ...query, limit: 512 }).then((response) => {
 			if (!active) return;
 			list =
-				response.code === 200 && Array.isArray(response.data)
-					? { status: 'loaded', value: response.data }
+				response.code === 200 && Array.isArray(response.items)
+					? { status: 'loaded', value: response.items }
 					: { status: 'failed', code: response.code };
 		});
 		return () => {
@@ -83,8 +83,8 @@
 		void getApi('/dev/data_audit_report', { id }).then((response) => {
 			if (!active) return;
 			detail =
-				response.code === 200 && response.data?.id === id && response.data.report
-					? { status: 'loaded', value: response.data }
+				response.code === 200 && response.id === id && response.report
+					? { status: 'loaded', value: response as unknown as Detail }
 					: { status: 'failed', code: response.code };
 		});
 		return () => {

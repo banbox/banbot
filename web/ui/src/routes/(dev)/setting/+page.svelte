@@ -54,7 +54,7 @@
 			alerts.error(rsp.msg || 'load build envs failed');
 			return;
 		}
-		buildEnvs = rsp.data ?? [];
+		buildEnvs = rsp.items ?? [];
 
 		// 处理环境列表
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local scratch value inside a pure computation, not reactive state

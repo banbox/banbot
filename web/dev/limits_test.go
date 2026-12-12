@@ -16,7 +16,6 @@ func TestDevListEndpointsRejectExcessiveLimit(t *testing.T) {
 	app := newWebApp()
 	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
 	app.Get("/tasks", s.getBtTasks)
-	app.Get("/symbols", s.getSymbolsHandler)
 	app.Get("/logs", s.getLogs)
 	for _, tc := range []struct{ path string }{
 		{"/symbol_data?id=1&tf=1m&limit=5001"},

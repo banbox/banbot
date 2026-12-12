@@ -314,7 +314,7 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.deployment.runs.close()
+	s.deployment.runs.Close()
 	s.wsHub.Close()
 }
 func (s *DevServer) Join() {

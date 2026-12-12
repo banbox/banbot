@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -53,19 +52,9 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	}
 	op.Fiber(api, op.FiberOptions{}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
-	api.Get("/strat_tree", s.getStratTree)
 	api.Get("/bt_tasks", s.getBtTasks)
 	api.Get("/bt_options", s.getBtOptions)
-	api.Post("/file_op", s.handleFileOp)
-	api.Post("/new_strat", s.handleNewStrat)
-	api.Get("/text", s.getText)
-	api.Get("/texts", s.getTexts)
-	api.Post("/save_text", s.saveText)
-	api.Get("/build_envs", getBuildEnvs)
-	api.Post("/build", s.handleBuild)
 	api.Get("/logs", s.getLogs)
-	api.Get("/available_strats", getAvailableStrats)
-	api.Post("/factor_params_draft", handleFactorParamsDraft)
 	s.regFactorResearchAPI(api)
 	api.Post("/backtest_preflight", s.handleBacktestPreflight)
 	api.Post("/run_backtest", s.handleRunBacktest)
@@ -78,8 +67,6 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Get("/bt_html", s.getBtHtml)
 	api.Get("/bt_strat_tree", s.getBtStratTree)
 	api.Get("/bt_strat_text", s.getBtStratText)
-	api.Get("/symbols", s.getSymbolsHandler)
-	api.Post("/data_tools", s.handleDataTools)
 	api.Get("/download", s.handleDownload)
 	api.Get("/compare_assets", s.getCompareAssets)
 	api.Post("/update_note", s.handleUpdateNote)
@@ -95,9 +82,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	api.Get("/download_task", s.getDownloadTask)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard()}}, s.diagnosticOps()...)
 	api.Post("/data_series_download", sameOriginDataDiagnostic(s.handleDataSeriesDownload))
-	api.Get("/data_derived_diagnostics", sameOriginDataDiagnostic(s.getDataDerivedDiagnostics))
-	api.Get("/data_audit_reports", sameOriginDataDiagnostic(s.getDataAuditReports))
-	api.Get("/data_audit_report", sameOriginDataDiagnostic(s.getDataAuditReport))
+	s.mountStrict(api, s.auditOps())
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {
@@ -112,28 +97,6 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 	s.wsMu.Unlock()
 	defer s.wg.Done()
 	s.serveWs(c)
-}
-
-func (s *DevServer) getStratTree(c *fiber.Ctx) error {
-	result, err := s.strategyTree()
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": result})
-}
-
-// handleFileOp 处理文件操作请求
-func (s *DevServer) handleFileOp(c *fiber.Ctx) error {
-	var op = new(fileOpArgs)
-	if err := base.VerifyArg(c, op, base.ArgBody); err != nil {
-		return err
-	}
-	if err := s.handleFileOpCore(*op); err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
 }
 
 // fileOpArgs is one editor file operation.
@@ -230,27 +193,6 @@ func (s *DevServer) handleFileOpCore(op fileOpArgs) error {
 	}
 
 	return nil
-}
-
-func (s *DevServer) handleNewStrat(c *fiber.Ctx) error {
-	type NewStratArgs struct {
-		Folder        string `json:"folder" validate:"required"`
-		Name          string `json:"name" validate:"required"`
-		AgentScaffold bool   `json:"agent_scaffold"`
-	}
-
-	var args = new(NewStratArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	err := s.makeNewStrat(args.Folder, args.Name, args.AgentScaffold)
-	if err != nil {
-		return err
-	}
-
-	return c.JSON(fiber.Map{
-		"code": 200,
-	})
 }
 
 func (s *DevServer) parsePath(curPath string) (string, error) {
@@ -541,91 +483,9 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 	return nil
 }
 
-func (s *DevServer) getText(c *fiber.Ctx) error {
-	type textArgs struct {
-		Path string `query:"path" validate:"required"`
-	}
-	args := new(textArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-	result, err := s.readEditorText(args.Path)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
 func textDigest(content []byte) string {
 	digest := sha256.Sum256(content)
 	return hex.EncodeToString(digest[:])
-}
-
-func (s *DevServer) getTexts(c *fiber.Ctx) error {
-	type TextArgs struct {
-		Paths []string `query:"paths" validate:"required"`
-	}
-
-	var args = new(TextArgs)
-	err := base.VerifyArg(c, args, base.ArgQuery)
-	if err != nil {
-		return err
-	}
-
-	contents := make(map[string]string)
-	var realPath string
-	for _, path := range args.Paths {
-		realPath, err = s.parsePath(path)
-		if err != nil {
-			return err
-		}
-		if !utils.Exists(realPath) {
-			continue
-		}
-
-		content, err2 := utils.ReadTextFile(realPath)
-		if err2 != nil {
-			return err2
-		}
-		contents[path] = content
-	}
-
-	return c.JSON(contents)
-}
-
-func (s *DevServer) saveText(c *fiber.Ctx) error {
-	args := new(editorSaveArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	result, err := s.writeEditorText(args)
-	if failure, ok := err.(*editorError); ok {
-		return c.Status(failure.status).JSON(fiber.Map{"msg": failure.message})
-	}
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// handleBuild 处理编译请求
-func (s *DevServer) handleBuild(c *fiber.Ctx) error {
-	args := new(editorBuildArgs)
-	if err := base.VerifyArg(c, args, base.ArgBody); err != nil {
-		return err
-	}
-	result, err := s.buildStrategy(c.UserContext(), args)
-	if failure, ok := err.(*editorError); ok {
-		body := fiber.Map{"msg": failure.message}
-		if id, ok := result["task_id"]; ok {
-			body["data"] = fiber.Map{"task_id": id}
-		}
-		return c.Status(failure.status).JSON(body)
-	}
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
 }
 
 func (s *DevServer) getLogs(c *fiber.Ctx) error {
@@ -844,14 +704,6 @@ func (s *DevServer) getBtOptions(c *fiber.Ctx) error {
 		"periods": periods,
 		"ranges":  dates,
 	})
-}
-
-func getAvailableStrats(c *fiber.Ctx) error {
-	strategies, err := availableStrategies(c.UserContext())
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": strategies})
 }
 
 // handleRunBacktest 处理回测请求
@@ -1138,38 +990,6 @@ func (s *DevServer) getBtStratText(c *fiber.Ctx) error {
 
 	return c.JSON(fiber.Map{
 		"data": string(content),
-	})
-}
-
-// GetSymbolsHandler 获取交易品种列表
-func (s *DevServer) getSymbolsHandler(c *fiber.Ctx) error {
-
-	var args = new(symbolListArgs)
-	if err := base.VerifyArg(c, args, base.ArgQuery); err != nil {
-		return err
-	}
-
-	result, err := s.listSymbols(c.UserContext(), args)
-	if err != nil {
-		return err
-	}
-	return c.JSON(result)
-}
-
-// getBuildEnvs 获取Go支持的所有构建环境
-func getBuildEnvs(c *fiber.Ctx) error {
-	// 执行 go tool dist list 命令
-	cmd := exec.Command("go", "tool", "dist", "list")
-	output, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("execute command failed: %v", err)
-	}
-
-	// 将输出按行分割
-	envs := strings.Split(strings.TrimSpace(string(output)), "\n")
-
-	return c.JSON(fiber.Map{
-		"data": envs,
 	})
 }
 
