@@ -31,6 +31,16 @@ type Chunk struct {
 	From, To int64
 }
 type PriceStream struct{ Source, TimeFrame, Field string }
+
+// Config is the single replay/live run configuration. It stays one flat struct
+// because its JSON shape feeds run manifests and hashes. By concern, the fields
+// group as: Replay (Chunks, HistoricalInput, ObserveBatch, Snapshot, Prices,
+// FundingSource, OptionExpirySource, TerminalSettlementSource,
+// SourceEventDecisions, RollingUniverse, PIT*, Fin/Membership), Live/Execution
+// (Execution, StrategyID, AccountID, InitialNAV, AccountInitialNAV, Mode),
+// Policy (Definition, Expressions, Plan, PortfolioBuilder, PolicyContext,
+// Factor, Combo, DecisionInterval, latency/expiry windows) and Output (Manifest,
+// ArtifactPath, Panel, MaxRecords, MaxPending).
 type Config struct {
 	ArtifactPath            string
 	Definition              string
