@@ -486,7 +486,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		deps := completeTraderDepsForTest(&RuntimeDeps{
 			Env: &rtenv.Env{Core: coreState},
 
-			SharedExecution: borrow,
+			ExecBinding: SharedExec(borrow, nil),
 		})
 		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "shared"}}
 		job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)

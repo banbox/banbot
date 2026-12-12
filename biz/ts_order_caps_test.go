@@ -563,7 +563,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
 
 		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: strat.NewState(),
-		DefaultAccount: "default", SharedExecution: borrow,
+		DefaultAccount: "default", ExecBinding: SharedExec(borrow, nil),
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	bridgeCfg := &SharedOrderBridgeConfig{

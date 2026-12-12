@@ -137,9 +137,9 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snapshot, Symbols: symbols, Storage: storage, Markets: marketsTyped(exchange, banexg.MarketSpot)},
 
-		HubOrderBridge: &HubOrderBridgeConfig{},
-		Market:         market,
-		Strategies:     strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
+		ExecBinding: HubExec(&HubOrderBridgeConfig{}, nil),
+		Market:      market,
+		Strategies:  strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
 	}
 	deps.Data = data.NewRuntimeDeps(deps.Env, market, strategies, catalog, dump, callbacks)
 	projected := deps.DataDeps()

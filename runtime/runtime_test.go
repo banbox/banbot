@@ -1130,9 +1130,8 @@ func TestRuntimeCloseConcurrentCallersJoinReset(t *testing.T) {
 
 func TestRuntimeCloseAndJoinWaitDuringStoppingPhase(t *testing.T) {
 	rt := &Runtime{
-		Env:        &rtenv.Env{},
-		closeDone:  make(chan struct{}),
-		closePhase: closeStopping,
+		Env:  &rtenv.Env{},
+		life: lifecycle{done: make(chan struct{}), phase: closeStopping},
 	}
 
 	closeDone := make(chan struct{})
@@ -1154,7 +1153,7 @@ func TestRuntimeCloseAndJoinWaitDuringStoppingPhase(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	close(rt.closeDone)
+	close(rt.life.done)
 	for name, done := range map[string]<-chan struct{}{"Close": closeDone, "Join": joinDone} {
 		select {
 		case <-done:
@@ -1248,7 +1247,7 @@ func TestRuntimeStopCloseOverlapTransfersCloseOwnership(t *testing.T) {
 		t.Fatal("Stop did not complete after its hook was released")
 	}
 	select {
-	case <-rt.closeDone:
+	case <-rt.life.done:
 	case <-time.After(time.Second):
 		t.Fatal("concurrent Close request was not completed by the Stop owner")
 	}

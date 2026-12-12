@@ -19,7 +19,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -48,9 +47,9 @@ var runtimeDepsBindMu sync.Mutex
 // Each explicit trader owns its strategy, order, trading, market, and clock
 // state. A trader without *RuntimeDeps has no state: its entry points fail.
 type RuntimeDeps struct {
-	HubOrderBridge    *HubOrderBridgeConfig
-	SharedExecution   *execution.SharedAccountBorrow
-	SharedOrderBridge *SharedOrderBridgeConfig
+	// ExecBinding is the runtime's execution composition (local, shared account or Hub); its fields are
+	// promoted (deps.SharedExecution, deps.HubOrderBridge, deps.SharedOrderBridge).
+	ExecBinding
 	// Env is the runtime's shared handles (Core, Clock, Config, Symbols, Storage, Markets).
 	*rtenv.Env
 	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).

@@ -124,7 +124,7 @@ func (r *Runtime) runStrategyShutdown() {
 	}()
 	// Feeding has stopped: every intake was refused when Stop moved the phase;
 	// wait for the ones already running to leave.
-	r.callbackWait.Wait()
+	r.life.callbackWait.Wait()
 	if r.Strategies == nil {
 		return
 	}
