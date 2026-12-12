@@ -278,8 +278,8 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 		<-release
 	}}
 	provider := &LiveProvider{
-		symbols:  testSymbols(),
-		deps:     liveProviderTestDeps(),
+		symbols:   testSymbols(),
+		deps:      liveProviderTestDeps(),
 		FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
@@ -403,8 +403,8 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 			closed := make(chan struct{})
 			feeder := &stubDataFeeder{sid: 1, symbol: "BTC/USDT"}
 			provider := &LiveProvider{
-				symbols:  testSymbols(),
-				deps:     liveProviderTestDeps(),
+				symbols:   testSymbols(),
+				deps:      liveProviderTestDeps(),
 				FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 				SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 					Data:    map[string]interface{}{},
@@ -443,8 +443,8 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 		onNewDataFn: func() { calls.Add(1) },
 	}
 	provider := &LiveProvider{
-		symbols:  testSymbols(),
-		deps:     liveProviderTestDeps(),
+		symbols:   testSymbols(),
+		deps:      liveProviderTestDeps(),
 		FeederSet: FeederSet{holders: map[int32]IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &utils.ClientIO{RunMode: core.RunModeLive, BanConn: utils.BanConn{
 			Data:    map[string]interface{}{},
@@ -993,8 +993,8 @@ func TestHistProviderMakeFeedersUsesStableCategoryAndKeyOrder(t *testing.T) {
 	seriesZ := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	provider := &HistProvider{
 		FeederSet: FeederSet{holders: map[int32]IDataFeeder{2: holderZ, 1: holderA}},
-		trades:   map[int32]*TradeFeeder{2: tradeZ, 1: tradeA},
-		series:   map[string]*HistSeriesFeeder{"z": seriesZ, "a": seriesA},
+		trades:    map[int32]*TradeFeeder{2: tradeZ, 1: tradeA},
+		series:    map[string]*HistSeriesFeeder{"z": seriesZ, "a": seriesA},
 	}
 	got := provider.makeFeeders()
 	want := []IHistFeeder{holderA, holderZ, tradeA, tradeZ, seriesA, seriesZ}

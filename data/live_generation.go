@@ -218,11 +218,11 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *S
 
 func (s *SubscriptionInstallation) environmentEnded(row *orm.DataSeries) error {
 	s.mu.Lock()
-	if s.stopped || s.ctx.Err() != nil {
+	if s.state == installClosed || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		return context.Canceled
 	}
-	if !s.active {
+	if s.state != installActive {
 		s.mu.Unlock()
 		return fmt.Errorf("environment end before subscription activation")
 	}
@@ -334,10 +334,7 @@ func (p *LiveProvider) PrepareSubscriptionPlan(ctx context.Context, plan *Subscr
 		}
 	}
 	if err == nil {
-		err = installation.warmupReady(plan.options.AnchorMS)
-	}
-	if err == nil {
-		err = installation.validateSources(plan)
+		err = installation.verify(plan)
 	}
 	if err != nil {
 		installation.Stop()
