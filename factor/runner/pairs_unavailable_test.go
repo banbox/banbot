@@ -7,11 +7,11 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func unavailableSpec(pairs ...Pair) PairsSpec {
-	return PairsSpec{Pairs: pairs, Window: 5, Gross: 1 / float64(len(pairs)), Band: statistics.BandConfig{Entry: 1, Exit: .2}}
+	return PairsSpec{Pairs: pairs, Window: 5, Gross: 1 / float64(len(pairs)), Band: stat.BandConfig{Entry: 1, Exit: .2}}
 }
 
 // a leg that is neither in the universe nor a known unavailable symbol is still an error

@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/script"
 )
 
@@ -279,7 +279,7 @@ func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
 	ref, _ := fakeRef("gate", script.SlotEntryFilter, hashA, func(script.CallInput) (any, error) { return true, nil })
 	native := 0
 	build := func(p *Params) (PairsSpec, error) {
-		return PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 20, Band: statistics.BandConfig{Entry: 1.5, Exit: 0.3},
+		return PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 20, Band: stat.BandConfig{Entry: 1.5, Exit: 0.3},
 			EntryFilter: func(PairFilterContext) bool { native++; return false }}, nil
 	}
 	name, audit, err := RegisterScriptPairs("script-pairs-test", ref, ScriptHookOptions{}, build)

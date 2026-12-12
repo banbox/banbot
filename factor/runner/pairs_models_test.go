@@ -7,14 +7,14 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 	base := PairsSpec{
 		Pairs:  []Pair{{Y: "Y", X: "X"}},
 		Window: 6,
-		Band:   statistics.BandConfig{Entry: 2, Exit: 0.5},
+		Band:   stat.BandConfig{Entry: 2, Exit: 0.5},
 	}
 	sids := map[int32]string{1: "Y", 2: "X"}
 	bad := []PairsSpec{
@@ -31,7 +31,7 @@ func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 		func() PairsSpec { s := base; s.Band.Mode = "breakout"; return s }(),
 		func() PairsSpec {
 			s := base
-			s.Band = statistics.BandConfig{Entry: 2, Exit: 0.5, Stop: 0.4, Mode: "momentum"}
+			s.Band = stat.BandConfig{Entry: 2, Exit: 0.5, Stop: 0.4, Mode: "momentum"}
 			return s
 		}(),
 	}
@@ -46,7 +46,7 @@ func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 		ReselectBars:  12,
 		PairCount:     1,
 		MaxPerSymbol:  1,
-		Band:          statistics.BandConfig{Entry: 1.5, Exit: 0.3},
+		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3},
 	}
 	u := factor.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
 	rBad := []RollingPairsSpec{
@@ -72,7 +72,7 @@ func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 //  3. Full Run() Weights backtest reconciles Attribution.Residual and PairsResidual cleanly.
 func TestPairsRawOLSNotionalHedgeAndPnLReconciliation(t *testing.T) {
 	sids := map[int32]string{1: "ETH", 2: "BTC"}
-	band := statistics.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
+	band := stat.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
 
 	bETHBTC, trETHBTC, err := newTrackedPairsBuilder(PairsSpec{
 		Pairs:       []Pair{{Y: "ETH", X: "BTC"}},
@@ -151,7 +151,7 @@ func TestPairsRawOLSNotionalHedgeAndPnLReconciliation(t *testing.T) {
 			Window:      20,
 			SpreadModel: "raw_ols",
 			DriftBand:   0.05,
-			Band:        statistics.BandConfig{Entry: 1.4, Exit: 0.2, MaxHold: 25},
+			Band:        stat.BandConfig{Entry: 1.4, Exit: 0.2, MaxHold: 25},
 		}, p.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -191,16 +191,16 @@ func TestPairsRawOLSNotionalHedgeAndPnLReconciliation(t *testing.T) {
 // 2. Z_YX == -Z_XY;
 // 3. TargetPortfolio weights (w_A, w_B) are identical regardless of whether Pair{Y:A, X:B} or Pair{Y:B, X:A} is declared!
 func TestPairsTLSReciprocalSymmetry(t *testing.T) {
-	estAB, err := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{Model: "tls", Window: 20})
+	estAB, err := stat.NewSpreadEstimator(stat.SpreadModelConfig{Model: "tls", Window: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	estBA, err := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{Model: "tls", Window: 20})
+	estBA, err := stat.NewSpreadEstimator(stat.SpreadModelConfig{Model: "tls", Window: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
-	olsAB, _ := statistics.NewRollingSpread(20)
-	olsBA, _ := statistics.NewRollingSpread(20)
+	olsAB, _ := stat.NewRollingSpread(20)
+	olsBA, _ := stat.NewRollingSpread(20)
 
 	rng := rand.New(rand.NewSource(42))
 	for step := 0; step < 120; step++ {
@@ -241,7 +241,7 @@ func TestPairsTLSReciprocalSymmetry(t *testing.T) {
 
 	// Verify identical TargetPortfolio weights when swapping Y and X in newPairsBuilder!
 	sids := map[int32]string{1: "A", 2: "B"}
-	band := statistics.BandConfig{Entry: 1.2, Exit: 0.25}
+	band := stat.BandConfig{Entry: 1.2, Exit: 0.25}
 	bAB, _ := newPairsBuilder(PairsSpec{Pairs: []Pair{{Y: "A", X: "B"}}, Window: 12, SpreadModel: "tls", Gross: 0.8, Band: band}, sids)
 	bBA, _ := newPairsBuilder(PairsSpec{Pairs: []Pair{{Y: "B", X: "A"}}, Window: 12, SpreadModel: "tls", Gross: 0.8, Band: band}, sids)
 
@@ -270,19 +270,19 @@ func TestPairsTLSReciprocalSymmetry(t *testing.T) {
 }
 
 // TestPairsKalmanDynamicSlopeTrackingAndNoLookahead verifies "kalman":
-//  1. Pre-update innovation Z matches direct statistics.KalmanPair one-step prediction (zero lookahead);
+//  1. Pre-update innovation Z matches direct stat.KalmanPair one-step prediction (zero lookahead);
 //  2. Warmup blocks trading for the first Window-1 bars;
 //  3. Time-varying slope tracking adapts from beta ~ 0.8 to beta ~ 2.0, and DynamicHedge: true
 //     continuously updates open portfolio weights while DynamicHedge: false freezes entry beta.
 func TestPairsKalmanDynamicSlopeTrackingAndNoLookahead(t *testing.T) {
 	// 1. Prefix invariance (strict no-lookahead) + warmup check.
-	estShort, err := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{
+	estShort, err := stat.NewSpreadEstimator(stat.SpreadModelConfig{
 		Model: "kalman", Window: 10, KalmanDelta: 1e-3, KalmanVe: 1e-3,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	estLong, _ := statistics.NewSpreadEstimator(statistics.SpreadModelConfig{
+	estLong, _ := stat.NewSpreadEstimator(stat.SpreadModelConfig{
 		Model: "kalman", Window: 10, KalmanDelta: 1e-3, KalmanVe: 1e-3,
 	})
 	rng := rand.New(rand.NewSource(77))
@@ -320,7 +320,7 @@ func TestPairsKalmanDynamicSlopeTrackingAndNoLookahead(t *testing.T) {
 
 	// 2. Time-varying slope adaptation & DynamicHedge vs frozen hedge in builder.
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.2, Exit: 0.05, Stop: 20.0}
+	band := stat.BandConfig{Entry: 1.2, Exit: 0.05, Stop: 20.0}
 	bFrozen, trFrozen, err := newTrackedPairsBuilder(PairsSpec{
 		Pairs:       []Pair{{Y: "Y", X: "X"}},
 		Window:      12,
@@ -399,7 +399,7 @@ func TestPairsKalmanDynamicSlopeTrackingAndNoLookahead(t *testing.T) {
 // TestPairsRatioAndReturnDiffModels verifies "ratio" and "return_diff" Z-scores and equal dollar-neutral weights.
 func TestPairsRatioAndReturnDiffModels(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.4, Exit: 0.2}
+	band := stat.BandConfig{Entry: 1.4, Exit: 0.2}
 
 	bRatio, trRatio, err := newTrackedPairsBuilder(PairsSpec{
 		Pairs:       []Pair{{Y: "Y", X: "X"}},
@@ -452,7 +452,7 @@ func TestPairsRatioAndReturnDiffModels(t *testing.T) {
 // or mean-reverting too slowly, while permitting fast-reverting OU windows.
 func TestPairsOUHalfLifeOnlineGateBlocksDivergingSpread(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.3, Exit: 0.25}
+	band := stat.BandConfig{Entry: 1.3, Exit: 0.25}
 
 	bUngated, _ := newPairsBuilder(PairsSpec{
 		Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 20, Band: band,
@@ -513,7 +513,7 @@ func TestPairsMomentumModeBreakoutAndReconciliation(t *testing.T) {
 		Pairs:  []Pair{{Y: "Y", X: "X"}},
 		Window: 6,
 		Gross:  1.0,
-		Band:   statistics.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 1.2, Mode: "momentum"},
+		Band:   stat.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 1.2, Mode: "momentum"},
 	}, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -551,7 +551,7 @@ func TestPairsMomentumModeBreakoutAndReconciliation(t *testing.T) {
 			Window:      20,
 			SpreadModel: "return_diff",
 			DriftBand:   0.04,
-			Band:        statistics.BandConfig{Entry: 1.4, Exit: 0.25, Stop: 1.5, MaxHold: 20, Mode: "momentum"},
+			Band:        stat.BandConfig{Entry: 1.4, Exit: 0.25, Stop: 1.5, MaxHold: 20, Mode: "momentum"},
 		}, p.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -623,7 +623,7 @@ func TestRollingPairsWithKalmanAndTLSModels(t *testing.T) {
 			KalmanVe:           1e-4,
 			DynamicHedge:       true,
 			OnlineHalfLifeGate: true,
-			Band:               statistics.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.5, MaxHold: 20},
+			Band:               stat.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.5, MaxHold: 20},
 		}, p.Err()
 	}); err != nil {
 		t.Fatal(err)

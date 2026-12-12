@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 type pairsHarness struct {
@@ -18,7 +18,7 @@ type pairsHarness struct {
 	at      int64
 }
 
-func newPairsHarness(t *testing.T, band statistics.BandConfig, pairs ...Pair) *pairsHarness {
+func newPairsHarness(t *testing.T, band stat.BandConfig, pairs ...Pair) *pairsHarness {
 	t.Helper()
 	builder, tracker, err := newTrackedPairsBuilder(PairsSpec{Pairs: pairs, Window: 5, Gross: 1 / float64(len(pairs)), Band: band}, map[int32]string{1: "Y", 2: "X", 3: "Z"})
 	if err != nil {
@@ -52,7 +52,7 @@ func (h *pairsHarness) step(y, x float64) map[int32]float64 {
 }
 
 func TestPairsReportEpisodesAndPnL(t *testing.T) {
-	h := newPairsHarness(t, statistics.BandConfig{Entry: 1, Exit: .2, MaxHold: 2}, Pair{Y: "Y", X: "X"})
+	h := newPairsHarness(t, stat.BandConfig{Entry: 1, Exit: .2, MaxHold: 2}, Pair{Y: "Y", X: "X"})
 	for _, x := range []float64{1.00, 1.03, 0.98, 1.05, 1.01} {
 		h.step(x*1.001, x)
 	}
@@ -98,7 +98,7 @@ func TestPairsReportEpisodesAndPnL(t *testing.T) {
 // the data comes back; an open position at report time is reported with reason end.
 func TestPairsReportLegMissingPausedAndOpenAtEnd(t *testing.T) {
 	// Window=5 synthetic spike at x=1.0 (< window mean 1.01) flips 5-bar OLS beta negative; opt out of beta sign guard to test missing-leg reopen.
-	builder, tracker, err := newTrackedPairsBuilder(PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 5, Gross: 1, AllowNegativeBeta: true, Band: statistics.BandConfig{Entry: 1, Exit: .2}}, map[int32]string{1: "Y", 2: "X", 3: "Z"})
+	builder, tracker, err := newTrackedPairsBuilder(PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 5, Gross: 1, AllowNegativeBeta: true, Band: stat.BandConfig{Entry: 1, Exit: .2}}, map[int32]string{1: "Y", 2: "X", 3: "Z"})
 	if err != nil {
 		t.Fatal(err)
 	}

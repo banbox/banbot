@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -40,7 +40,7 @@ func TestPairsSpecValidationNewOptions(t *testing.T) {
 	base := PairsSpec{
 		Pairs:  []Pair{{Y: "Y", X: "X"}},
 		Window: 5,
-		Band:   statistics.BandConfig{Entry: 2, Exit: 0.5},
+		Band:   stat.BandConfig{Entry: 2, Exit: 0.5},
 	}
 	sids := map[int32]string{1: "Y", 2: "X"}
 	bad := []PairsSpec{
@@ -61,7 +61,7 @@ func TestPairsSpecValidationNewOptions(t *testing.T) {
 
 func TestPairsEntryBetaGuardBlocksNegativeAndSmallBeta(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.0, Exit: 0.2}
+	band := stat.BandConfig{Entry: 1.0, Exit: 0.2}
 
 	defaultBuilder, err := newPairsBuilder(PairsSpec{
 		Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 6, Band: band,
@@ -144,7 +144,7 @@ func TestPairsEntryBetaGuardBlocksNegativeAndSmallBeta(t *testing.T) {
 
 func TestPairsFrozenExitZMatchesHeldHedgePnL(t *testing.T) {
 	sids := map[int32]string{1: "Y", 2: "X"}
-	band := statistics.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 3.5}
+	band := stat.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 3.5}
 
 	frozenB, frozenTr, err := newTrackedPairsBuilder(PairsSpec{
 		Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 8, Band: band,
@@ -212,7 +212,7 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 		Window:    5,
 		Gross:     0.8,
 		DriftBand: 0.05,
-		Band:      statistics.BandConfig{Entry: 1.2, Exit: 0.1},
+		Band:      stat.BandConfig{Entry: 1.2, Exit: 0.1},
 	}, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 				Pairs:     []Pair{{Y: "ETH", X: "BTC"}},
 				Window:    20,
 				DriftBand: driftBand,
-				Band:      statistics.BandConfig{Entry: 1.2, Exit: 0.1, MaxHold: 30},
+				Band:      stat.BandConfig{Entry: 1.2, Exit: 0.1, MaxHold: 30},
 			}, p.Err()
 		})
 		if err != nil {
@@ -313,7 +313,7 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 
 func TestPairsInverseVolWeightAllocationAndCap(t *testing.T) {
 	sids := map[int32]string{1: "Y1", 2: "X1", 3: "Y2", 4: "X2", 5: "Y3", 6: "X3"}
-	band := statistics.BandConfig{Entry: 1.2, Exit: 0.2}
+	band := stat.BandConfig{Entry: 1.2, Exit: 0.2}
 
 	// 1. Two pairs with residual std ratio 1 : 3 -> inverse_vol allocates 3 : 1 of TotalGross = 1.0 (0.75 and 0.25).
 	b2, tr2, err := newTrackedPairsBuilder(PairsSpec{

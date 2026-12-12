@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -23,7 +23,7 @@ func TestRollingPairsSpecValidation(t *testing.T) {
 		ReselectBars:  10,
 		PairCount:     2,
 		MaxPerSymbol:  1,
-		Band:          statistics.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 3.5},
+		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 3.5},
 	}
 	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C"}
@@ -214,7 +214,7 @@ func TestRollingPairsRegimeShiftSwitchesFromABToCD(t *testing.T) {
 			MaxPerSymbol:    1,
 			SelectionMethod: "cointegration",
 			Window:          30,
-			Band:            statistics.BandConfig{Entry: 1.3, Exit: 0.25, Stop: 4.0, MaxHold: 25},
+			Band:            stat.BandConfig{Entry: 1.3, Exit: 0.25, Stop: 4.0, MaxHold: 25},
 		}, p.Err()
 	})
 	if err != nil {
@@ -283,7 +283,7 @@ func TestRollingPairsDistanceMethodAndMaxPerSymbol(t *testing.T) {
 	// NEG moves opposite to base1 (negatively correlated -> rejected!)
 	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3, 4, 5, 6}, Tradable: []int32{1, 2, 3, 4, 5, 6}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C", 4: "D", 5: "E", 6: "NEG"}
-	band := statistics.BandConfig{Entry: 1.2, Exit: 0.2}
+	band := stat.BandConfig{Entry: 1.2, Exit: 0.2}
 
 	bMax1, trMax1, err := newTrackedRollingPairsBuilder(RollingPairsSpec{
 		FormationBars:   24,
@@ -407,7 +407,7 @@ func TestRollingPairsGracefulVsImmediateHandoffAndGrossCap(t *testing.T) {
 	// - C-D has entry signals at bar 35 (while A-B still holds the 1 slot under graceful!) and at bar 39 (after A-B exited at bar 37!).
 	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3, 4}, Tradable: []int32{1, 2, 3, 4}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C", 4: "D"}
-	band := statistics.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
+	band := stat.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
 
 	makeBuilder := func(handoff, weightMode string, driftBand float64) (PortfolioBuilder, *rollingPairsTracker) {
 		b, tr, err := newTrackedRollingPairsBuilder(RollingPairsSpec{
@@ -578,7 +578,7 @@ func TestRollingPairsZeroSelectionOutputsFlatWeights(t *testing.T) {
 		SelectionMethod: "cointegration",
 		MinCorr:         0.85,
 		MaxADF:          -3.5,
-		Band:            statistics.BandConfig{Entry: 1.5, Exit: 0.3},
+		Band:            stat.BandConfig{Entry: 1.5, Exit: 0.3},
 	}, u, sids, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -650,7 +650,7 @@ func TestRollingPairsPITMissingLegClosesPairAndContinues(t *testing.T) {
 			MaxPerSymbol:    1,
 			SelectionMethod: "cointegration",
 			Window:          25,
-			Band:            statistics.BandConfig{Entry: 1.2, Exit: 0.2, Stop: 4.5},
+			Band:            stat.BandConfig{Entry: 1.2, Exit: 0.2, Stop: 4.5},
 		}, p.Err()
 	})
 	if err != nil {
@@ -716,7 +716,7 @@ func TestRollingPairsPITMissingLegClosesPairAndContinues(t *testing.T) {
 		Candidates:    []string{"A", "GONE_COIN"},
 		FormationBars: 20,
 		ReselectBars:  10,
-		Band:          statistics.BandConfig{Entry: 1.5, Exit: 0.3},
+		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3},
 	}, factor.Universe{Version: "u", Investable: []int32{1}, Tradable: []int32{1}}, map[int32]string{1: "A"}, map[string]string{"GONE_COIN": "no_stored_data"})
 	if err != nil {
 		t.Fatalf("UnavailableSymbols candidate must not fail builder creation: %v", err)
@@ -776,7 +776,7 @@ func TestRollingPairsNoLookaheadAndDeterminism(t *testing.T) {
 			Window:          20,
 			WeightMode:      "inverse_vol",
 			DriftBand:       0.01,
-			Band:            statistics.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.0},
+			Band:            stat.BandConfig{Entry: 1.2, Exit: 0.25, Stop: 4.0},
 		}, p.Err()
 	})
 	if err != nil {

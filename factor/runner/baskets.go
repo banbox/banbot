@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 // Registration bundles a factor-plan DefinitionBuilder with its per-run
@@ -76,12 +76,12 @@ type BasketsSpec struct {
 	RequireCointegration bool
 	// Confidence is the Johansen cointegration test confidence in {0.90, 0.95, 0.99}; default 0.95 when 0.
 	Confidence float64
-	// MinHalfLife and MaxHalfLife optionally gate new entries using statistics.FitOU DiscreteHalfLife (in bars).
+	// MinHalfLife and MaxHalfLife optionally gate new entries using stat.FitOU DiscreteHalfLife (in bars).
 	MinHalfLife float64
 	MaxHalfLife float64
 
 	// Band configures z-score entry/exit/stop/max-hold hysteresis ("reversion" or "momentum").
-	Band statistics.BandConfig
+	Band stat.BandConfig
 	// MaxHoldBars optionally sets Band.MaxHold when Band.MaxHold == 0 (>= 0).
 	MaxHoldBars int
 	// DynamicWeights updates an open basket's unit weights and exit Z continuously on each bar;
@@ -218,7 +218,7 @@ func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
 	if spec.Confidence == 0 {
 		spec.Confidence = 0.95
 	}
-	if _, err := statistics.JohansenTraceCriticalValues(2, statistics.JohansenSpec{Intercept: true, DifferenceLags: spec.DifferenceLags}, spec.Confidence); err != nil {
+	if _, err := stat.JohansenTraceCriticalValues(2, stat.JohansenSpec{Intercept: true, DifferenceLags: spec.DifferenceLags}, spec.Confidence); err != nil {
 		return spec, err
 	}
 	if spec.MaxHoldBars < 0 {
@@ -393,7 +393,7 @@ type basketState struct {
 	ring              [][]float64 // Window x K coordinate levels
 	ringHead          int
 	ringCount         int
-	trader            *statistics.BandTrader
+	trader            *stat.BandTrader
 	frozenModelBeta   []float64 // frozen spread coefficients in model coordinates
 	frozenUnitWeights []float64 // frozen unit-gross notional leg weights (sum |u_k| == 1)
 	lastScaleStd      float64
@@ -469,7 +469,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			states[i] = st
 			continue
 		}
-		bt, err := statistics.NewBandTrader(spec.Band)
+		bt, err := stat.NewBandTrader(spec.Band)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -830,8 +830,8 @@ func estimateBasketWindow(st *basketState, levels [][]float64, spec BasketsSpec)
 		}
 
 	case "johansen":
-		jSpec := statistics.JohansenSpec{Intercept: true, DifferenceLags: spec.DifferenceLags}
-		res, err := statistics.Johansen(levels, jSpec)
+		jSpec := stat.JohansenSpec{Intercept: true, DifferenceLags: spec.DifferenceLags}
+		res, err := stat.Johansen(levels, jSpec)
 		if err != nil || len(res.CointegratingVectors) == 0 {
 			return basketEstimate{}, false
 		}
@@ -996,7 +996,7 @@ func evalBasketCombinationZWithStd(levels [][]float64, beta []float64, dst *[]fl
 		series = append(series, s)
 	}
 	*dst = series
-	mean, sd, err := statistics.MeanStd(series, 1)
+	mean, sd, err := stat.MeanStd(series, 1)
 	if err != nil || sd <= 1e-12 || !utils.IsFinite(sd) {
 		return 0, 0, false
 	}
@@ -1011,7 +1011,7 @@ func basketHalfLifeAllowed(series []float64, minHL, maxHL float64) bool {
 	if minHL <= 0 && maxHL <= 0 {
 		return true
 	}
-	ou, err := statistics.FitOU(series)
+	ou, err := stat.FitOU(series)
 	if err != nil || !utils.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
 		return false
 	}
@@ -1024,11 +1024,11 @@ func basketHalfLifeAllowed(series []float64, minHL, maxHL float64) bool {
 	return true
 }
 
-func bandWouldAttemptEntry(cfg statistics.BandConfig, z float64) bool {
+func bandWouldAttemptEntry(cfg stat.BandConfig, z float64) bool {
 	if !utils.IsFinite(z) {
 		return false
 	}
-	if cfg.Mode == statistics.BandModeMomentum {
+	if cfg.Mode == stat.BandModeMomentum {
 		return (z >= cfg.Entry && !cfg.ShortOnly) || (z <= -cfg.Entry && !cfg.LongOnly)
 	}
 	if cfg.Stop > 0 && math.Abs(z) >= cfg.Stop {

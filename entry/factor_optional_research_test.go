@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestFactorYAMLEmptyLabelsDisablesResearch(t *testing.T) {
@@ -87,7 +87,7 @@ func TestFactorYAMLResearchPanelSwitch(t *testing.T) {
 // The production entry path prepares the portfolio config before Run; the pairs result must still be reported.
 func TestFactorYAMLPairsStrategyReportsPairs(t *testing.T) {
 	err := runner.RegisterPairs("test-entry-pairs", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{Pairs: []runner.Pair{{Y: "sid:1", X: "sid:2"}}, Window: 3, Band: statistics.BandConfig{Entry: 1, Exit: .2}}, p.Err()
+		return runner.PairsSpec{Pairs: []runner.Pair{{Y: "sid:1", X: "sid:2"}}, Window: 3, Band: stat.BandConfig{Entry: 1, Exit: .2}}, p.Err()
 	})
 	if err != nil {
 		t.Fatal(err)

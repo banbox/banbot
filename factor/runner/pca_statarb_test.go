@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func feedResidualBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, u factor.Universe) (map[int32]float64, []factor.Diagnostic) {
@@ -208,13 +208,13 @@ func TestResidualStatArbPCADollarAndBetaNeutrality(t *testing.T) {
 			rows[k] = row
 		}
 		for j := range nAssets {
-			_, sd, err := statistics.MeanStd(assetRets[j], 1)
+			_, sd, err := stat.MeanStd(assetRets[j], 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			stds[j] = sd
 		}
-		pca, err := statistics.FitPCA(rows, spec.NumFactors, true)
+		pca, err := stat.FitPCA(rows, spec.NumFactors, true)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,7 +4,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"math"
 
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 // pairStats is the per-pair bookkeeping behind Result.Pairs. It is written from the pairs builder but never read
@@ -40,7 +40,7 @@ func (s *pairStats) accrue(ly, lx, navPrev float64) {
 }
 
 // observeStep records the band transition of one decision: prev -> pos at z-score z.
-func (s *pairStats) observeStep(prev, pos int, z, beta float64, at int64, band statistics.BandConfig) {
+func (s *pairStats) observeStep(prev, pos int, z, beta float64, at int64, band stat.BandConfig) {
 	var reason string
 	if prev != 0 && pos != prev {
 		reason = band.CloseReason(prev, z)

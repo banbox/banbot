@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,7 +25,7 @@ func pairsRunConfig(t *testing.T, name string, bars int64) Config {
 	t.Helper()
 	if _, loaded := pairsRunRegistered.LoadOrStore(name, true); !loaded {
 		err := RegisterPairs(name, func(p *Params) (PairsSpec, error) {
-			return PairsSpec{Pairs: []Pair{{Y: "ETH", X: "BTC"}}, Window: 20, Band: statistics.BandConfig{Entry: 1.5, Exit: .3, Stop: 0, MaxHold: 40}}, p.Err()
+			return PairsSpec{Pairs: []Pair{{Y: "ETH", X: "BTC"}}, Window: 20, Band: stat.BandConfig{Entry: 1.5, Exit: .3, Stop: 0, MaxHold: 40}}, p.Err()
 		})
 		if err != nil {
 			t.Fatal(err)
