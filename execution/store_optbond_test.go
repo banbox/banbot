@@ -396,9 +396,7 @@ func TestStoreShortOptionAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		// no underlying price
-		w.s.boundMu.Lock()
 		w.s.Env().UnbindMark("AAPL")
-		w.s.boundMu.Unlock()
 		if _, _, err := w.order(option, Sell, EntryIntent, "2024-06-10 10:03", "2", map[string]int64{"b": 1}); code(err) != RejectUnderlyingUnavailable {
 			t.Fatalf("underlying price unknown: %v", err)
 		}
