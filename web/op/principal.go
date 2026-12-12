@@ -22,6 +22,9 @@ type Principal struct {
 	Verified bool
 	// IP is the client address and Origin its scheme://host as the server sees it.
 	IP, Origin string
+	// IdempotencyKey is the Idempotency-Key request header; operations that accept a key in their input
+	// fall back to it.
+	IdempotencyKey string
 }
 
 // Can reports whether the principal may use level on account. An empty account

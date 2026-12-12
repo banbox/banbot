@@ -337,7 +337,18 @@
 	async function submitClose() {
 		const review = closeReview;
 		if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
-		const { source, ...body } = review.target;
+		const target = review.target;
+		const source = target.source;
+		const body =
+			target.source === 'bot'
+				? { order_id: target.orderId }
+				: {
+						symbol: target.symbol,
+						side: target.side,
+						amount: target.amount,
+						order_type: target.orderType,
+						price: target.price
+					};
 		const isCurrent = receiptSession.capture();
 		closeSubmitting = true;
 		try {
@@ -345,7 +356,6 @@
 			if (!isCurrent() || review.account !== $acc) return;
 			showCloseReview = false;
 			const result = operationReceipt(rsp, true);
-			const target = review.target;
 			if (target.source === 'bot') botCloseReceipt = { result, id: target.orderId };
 			else positionCloseReceipt = { result, symbol: target.symbol, side: target.side };
 			if (rsp.code !== 200) return;

@@ -610,7 +610,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("approving while tripped returned %d", got)
 	}
 	// A human still reduces risk through the dashboard.
-	status, _, body = jsonRequest(t, app, http.MethodPost, "/api/bot/exit_order", "trading-admin", map[string]any{"orderId": "3"})
+	status, _, body = jsonRequest(t, app, http.MethodPost, "/api/bot/exit_order", "trading-admin", map[string]any{"order_id": "3"})
 	if status != http.StatusOK || !strings.Contains(body, `"closeNum":1`) || len(manager.exitIDs()) != 1 {
 		t.Fatalf("manual close blocked by the kill switch: %d %s exits=%v", status, body, manager.exitIDs())
 	}

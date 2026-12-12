@@ -294,7 +294,7 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 			}
 		})
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"orderId":"all"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"order_id":"all"}`))
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trading-admin"))
 	req.Header.Set("X-Account", "no-manager")
 	req.Header.Set("Content-Type", "application/json")

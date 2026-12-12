@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"math/rand"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +24,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/utils"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -68,14 +65,7 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 
 func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.mountBotOps(api)
-	api.Post("/refresh_wallet", h.requireLegacyWriteRole("operate"), h.postRefreshWallet)
-	api.Post("/calc_profits", h.requireLegacyWriteRole("trade"), h.postCalcProfits)
-	api.Post("/exit_order", h.requireLegacyWriteRole("trade"), h.postExitOrder)
-	api.Post("/close_exg_pos", h.requireLegacyWriteRole("trade"), h.postCloseExgPos)
-	api.Post("/delay_entry", h.requireLegacyWriteRole("trade"), h.postDelayEntry)
 	api.Get("/config", h.getConfig)
-	api.Post("/start_down_trade", h.requireLegacyWriteRole("operate"), h.postStartDownTrade)
-	api.Get("/get_down_trade", h.getDownTrade)
 	h.regStatusAPI(api)
 	h.regOrderHaltAPI(api)
 	h.regFactorAPI(api)
@@ -392,16 +382,6 @@ func (h *apiHandlers) walletItems(wallet *biz.BanWallets) []map[string]interface
 	return items
 }
 
-func (h *apiHandlers) postRefreshWallet(c *fiber.Ctx) error {
-	return wrapAccount(c, func(account string) error {
-		data, err := h.refreshWalletCore(c.UserContext(), account)
-		if err != nil {
-			return err
-		}
-		return c.JSON(data)
-	})
-}
-
 // refreshWalletCore re-reads the balances of an account from the exchange.
 func (h *apiHandlers) refreshWalletCore(ctx context.Context, account string) (map[string]any, error) {
 	if _, _, backed, _ := h.executionAccount(account); backed {
@@ -667,241 +647,6 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 	}, nil
 }
 
-func (h *apiHandlers) postCalcProfits(c *fiber.Ctx) error {
-	return wrapAccount(c, func(acc string) error {
-		openOds, lock := h.openOrders(acc)
-		if lock == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
-		}
-		if len(openOds) == 0 {
-			return nil
-		}
-		lock.Lock()
-		defer lock.Unlock()
-		// each open order is priced on the data venue of its own market
-		var markets []*exg.MarketCtx
-		for _, od := range openOds {
-			if market := h.deps.Symbols.MarketForSID(int32(od.Sid)); market != nil && !slices.Contains(markets, market) {
-				markets = append(markets, market)
-			}
-		}
-		prices := make(map[int32]float64)
-		var points []com.PricePoint
-		for _, market := range markets {
-			items, err := banexg.LastPrices(market.DataExchange(), nil, market.Params(map[string]interface{}{
-				banexg.ParamAccount: acc,
-			}))
-			if err != nil {
-				return err
-			}
-			for _, it := range items {
-				// the symbols of one venue belong to that venue's market
-				if ins, resolveErr := h.deps.Symbols.ResolveExchange(market.DataExchange(), it.Symbol); resolveErr == nil && ins != nil {
-					prices[ins.ID] = it.Price
-					points = append(points, com.PricePoint{Ins: ins, Price: it.Price})
-				}
-			}
-		}
-		if h.deps.Market == nil || h.deps.Market.Prices == nil {
-			return errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
-		}
-		h.deps.Market.Prices.SetPricesAt(h.nowMS(), points, "")
-		fails := make(map[string]bool)
-		for _, od := range openOds {
-			if price, ok := prices[int32(od.Sid)]; ok {
-				od.UpdateProfits(price)
-				if err := od.UpdateTrailing(price); err != nil {
-					return err
-				}
-			} else {
-				fails[od.Symbol] = true
-			}
-		}
-		if len(fails) > 0 {
-			failStr := utils.MapToStr(fails, false, 0)
-			log.Warn("fetch latest prices fail", zap.String("for", failStr))
-		}
-		return nil
-	})
-}
-
-func (h *apiHandlers) postExitOrder(c *fiber.Ctx) error {
-	type ForceExitArgs struct {
-		OrderID string `json:"orderId" validate:"required"`
-	}
-	var data = new(ForceExitArgs)
-	if err := base.VerifyArg(c, data, base.ArgBody); err != nil {
-		return err
-	}
-
-	return wrapAccount(c, func(acc string) error {
-		var orderID int64
-		all := data.OrderID == "all"
-		if data.OrderID == "all" {
-			orderID = 0
-		} else {
-			parsed, err := strconv.ParseInt(data.OrderID, 10, 64)
-			if err != nil {
-				return fiber.NewError(fiber.StatusBadRequest, "invalid order id")
-			}
-			orderID = parsed
-		}
-		if err := h.requireDashboardOrderManager(acc); err != nil {
-			return err
-		}
-		res, err := h.remote.CloseOrders(biz.RemoteCommand{
-			Source:      biz.RemoteSourceWeb,
-			Actor:       strings.Clone(c.IP()),
-			Account:     strings.Clone(acc),
-			Idempotency: c.Get("Idempotency-Key"),
-			OrderID:     orderID,
-			All:         all,
-			Confirmed:   true,
-			ExitTag:     core.ExitTagUserExit,
-		})
-		var errMsg string
-		if err != nil {
-			errMsg = err.Short()
-		}
-		if res == nil {
-			res = &biz.RemoteCommandResult{}
-		}
-
-		return c.JSON(fiber.Map{
-			"closeNum":   res.CloseNum,
-			"failNum":    res.FailNum,
-			"idempotent": res.Idempotent,
-			"errMsg":     errMsg,
-		})
-	})
-}
-
-func (h *apiHandlers) postCloseExgPos(c *fiber.Ctx) error {
-	type CloseArgs struct {
-		Symbol    string  `json:"symbol" validate:"required"`
-		Side      string  `json:"side"`
-		Amount    float64 `json:"amount"`
-		OrderType string  `json:"orderType"`
-		Price     float64 `json:"price"`
-	}
-	var data = new(CloseArgs)
-	if err := base.VerifyArg(c, data, base.ArgBody); err != nil {
-		return err
-	}
-	return wrapAccount(c, func(acc string) error {
-		if _, _, backed, _ := h.executionAccount(acc); backed {
-			return errs.NewMsg(core.ErrBadConfig, errExecutionOwnedPosition)
-		}
-		if h.unboundAccount(acc) {
-			return errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)
-		}
-		exchange, exgErr := h.accountExchange(acc)
-		if exgErr != nil {
-			return exgErr
-		}
-		doneNum := 0
-		res, err := h.remote.Run(biz.RemoteCommand{
-			Source:      biz.RemoteSourceWeb,
-			Actor:       strings.Clone(c.IP()),
-			Account:     strings.Clone(acc),
-			Action:      biz.RemoteActionCloseOrder,
-			Idempotency: c.Get("Idempotency-Key"),
-			All:         data.Symbol == "all",
-			Confirmed:   true,
-			ExitTag:     core.ExitTagUserExit,
-			ExecClose: func() (int, int, *errs.Error) {
-				var reqs []*CloseArgs
-				if data.Symbol == "all" {
-					posList, err := exchange.FetchPositions(nil, map[string]interface{}{
-						banexg.ParamAccount: acc,
-					})
-					if err != nil {
-						return 0, 0, err
-					}
-					for _, p := range posList {
-						reqs = append(reqs, &CloseArgs{
-							Symbol:    p.Symbol,
-							Side:      p.Side,
-							Amount:    p.Contracts,
-							OrderType: banexg.OdTypeMarket,
-						})
-					}
-				} else {
-					reqs = append(reqs, data)
-				}
-				closeNum := 0
-				for _, q := range reqs {
-					side := "sell"
-					if q.Side == "short" {
-						side = "buy"
-					}
-					params := map[string]interface{}{
-						banexg.ParamAccount:       acc,
-						banexg.ParamClientOrderId: fmt.Sprintf("bandash_%v", rand.Intn(1000)),
-					}
-					if h.symbolIsContract(q.Symbol) {
-						params[banexg.ParamPositionSide] = strings.ToUpper(q.Side)
-					}
-					odType, postOnly := core.VenueOrderType(q.OrderType)
-					if postOnly {
-						params[banexg.ParamPostOnly] = true
-					}
-					res, err := exchange.CreateOrder(q.Symbol, odType, side, q.Amount, q.Price, params)
-					if err != nil {
-						return closeNum, 0, err
-					}
-					if res.ID != "" {
-						closeNum += 1
-						if res.Filled == res.Amount {
-							doneNum += 1
-						}
-					}
-				}
-				return closeNum, 0, nil
-			},
-		})
-		if err != nil {
-			if res == nil {
-				res = &biz.RemoteCommandResult{}
-			}
-			return err
-		}
-		return c.JSON(fiber.Map{
-			"closeNum":   res.CloseNum,
-			"doneNum":    doneNum,
-			"idempotent": res.Idempotent,
-		})
-	})
-}
-
-func (h *apiHandlers) postDelayEntry(c *fiber.Ctx) error {
-	type DelayArgs struct {
-		Secs float64 `json:"secs"`
-	}
-	var data = new(DelayArgs)
-	if err := base.VerifyArg(c, data, base.ArgBody); err != nil {
-		return err
-	}
-	return wrapAccount(c, func(acc string) error {
-		untilMS := h.nowMS() + int64(data.Secs*1000)
-		res, err := h.remote.Run(biz.RemoteCommand{
-			Source:      biz.RemoteSourceWeb,
-			Actor:       strings.Clone(c.IP()),
-			Account:     strings.Clone(acc),
-			Action:      biz.RemoteActionTradingSwitch,
-			Idempotency: c.Get("Idempotency-Key"),
-			UntilMS:     untilMS,
-		})
-		if err != nil {
-			return err
-		}
-		return c.JSON(fiber.Map{
-			"allowTradeAt": res.UntilMS,
-			"idempotent":   res.Idempotent,
-		})
-	})
-}
-
 func (h *apiHandlers) getConfig(c *fiber.Ctx) error {
 	data, err := h.readConfig()
 	if err != nil {
@@ -1104,24 +849,6 @@ type downloadReadArgs struct {
 	Source string `json:"source" query:"source" validate:"required"`
 }
 
-func (h *apiHandlers) postStartDownTrade(c *fiber.Ctx) error {
-	var data = new(downloadStartArgs)
-	if err_ := base.VerifyArg(c, data, base.ArgBody); err_ != nil {
-		return err_
-	}
-	// a malformed range is the caller's mistake whichever account asked
-	if _, _, err := h.downloadWindow(*data); err != nil {
-		return err
-	}
-	return wrapAccount(c, func(acc string) error {
-		res, err := h.startDownTradeCore(c.UserContext(), acc, *data)
-		if err != nil {
-			return err
-		}
-		return c.Type("json").SendString(string(res))
-	})
-}
-
 // downloadWindow parses the statement range of a download request in its display timezone.
 func (h *apiHandlers) downloadWindow(data downloadStartArgs) (startMS, endMS int64, err error) {
 	location, locationErr := h.displayLocation(data.Timezone)
@@ -1157,20 +884,6 @@ func (h *apiHandlers) startDownTradeCore(_ context.Context, acc string, data dow
 		return nil, err
 	}
 	return json.RawMessage(rsp.Content), nil
-}
-
-func (h *apiHandlers) getDownTrade(c *fiber.Ctx) error {
-	var data = new(downloadReadArgs)
-	if err_ := base.VerifyArg(c, data, base.ArgQuery); err_ != nil {
-		return err_
-	}
-	return wrapAccount(c, func(acc string) error {
-		res, err := h.downTradeCore(c.UserContext(), acc, *data)
-		if err != nil {
-			return err
-		}
-		return c.Type("json").SendString(string(res))
-	})
 }
 
 func (h *apiHandlers) downTradeCore(_ context.Context, acc string, data downloadReadArgs) (json.RawMessage, error) {

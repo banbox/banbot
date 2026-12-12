@@ -66,14 +66,13 @@ func TestDashboardTimeInputsRejectAmbiguousLocalTime(t *testing.T) {
 		c.Request().Header.Set("X-Account", "acc")
 		return c.Next()
 	}))
-	app.Post("/start_down_trade", h.postStartDownTrade)
 	query := url.Values{"timezone": {"America/New_York"}, "start_time": {"2026-11-01 01:30"}}
 	code, body := doReq(t, app, http.MethodGet, "/group_sta?"+query.Encode(), "")
 	if code != http.StatusBadRequest || !strings.Contains(body, "is ambiguous in America/New_York") {
 		t.Fatalf("group stats = %d %s", code, body)
 	}
-	code, body = doReq(t, app, http.MethodPost, "/start_down_trade",
-		`{"timezone":"America/New_York","startTime":"2026-10-31T23:00:00-04:00","endTime":"2026-11-01 01:30","source":"trade"}`)
+	code, body = doReq(t, app, http.MethodPost, "/start_trade_download",
+		`{"timezone":"America/New_York","start_time":"2026-10-31T23:00:00-04:00","end_time":"2026-11-01 01:30","source":"trade"}`)
 	if code != http.StatusBadRequest || !strings.Contains(body, "is ambiguous in America/New_York") {
 		t.Fatalf("trade download = %d %s", code, body)
 	}

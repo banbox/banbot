@@ -98,3 +98,23 @@ func marketFromRequest(c *fiber.Ctx) error {
 	}
 	return c.Next()
 }
+
+type roleOp struct {
+	op.Op
+	h    *apiHandlers
+	role string
+}
+
+// Call checks the per-account role before the input is decoded, so a caller without the role learns nothing
+// about the input rules.
+func (o roleOp) Call(ctx context.Context, decode func(any) error) (any, error) {
+	if err := o.h.requireAccountRole(ctx, o.role); err != nil {
+		return nil, err
+	}
+	return o.Op.Call(ctx, decode)
+}
+
+// accountWriteOp is accountOp for a write the dashboard guards with a per-account role.
+func accountWriteOp[In, Out any](h *apiHandlers, role string, meta op.Meta, fn func(ctx context.Context, account string, in In) (Out, error)) op.Op {
+	return roleOp{Op: accountOp(h, meta, fn), h: h, role: role}
+}

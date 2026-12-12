@@ -71,3 +71,9 @@ func AnnotateSource(ctx context.Context, fn func(*mcp.Source)) {
 		fn(source)
 	}
 }
+
+// IsMCP reports whether the call came through an MCP tool (its result has a source block).
+func IsMCP(ctx context.Context) bool {
+	source, _ := ctx.Value(sourceKey{}).(*mcp.Source)
+	return source != nil
+}
