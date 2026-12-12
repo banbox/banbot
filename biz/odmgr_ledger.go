@@ -55,7 +55,10 @@ func (o *OrderMgr) ledgerInst(od *ormo.InOutOrder) (*AccountLedger, *ledgerInst,
 	return l, li, nil
 }
 
-// loadFunding schedules the stored funding settlements of a perpetual from now on.
+// loadFunding schedules the stored funding settlements of a perpetual that the ledger has not settled past
+// yet. The instrument is registered while a bar is matched, when the clock already reads the bar's end but
+// fills are dated inside the bar: the settlements after the ledger's settlement time (the bar's start) are
+// still ahead of such a fill. The ones before the fill find no position (settleFunding).
 func (o *OrderMgr) loadFunding(l *AccountLedger, li *ledgerInst) {
 	if !li.rules.Settlement().Funding || !o.isBacktest() {
 		return
@@ -64,12 +67,28 @@ func (o *OrderMgr) loadFunding(l *AccountLedger, li *ledgerInst) {
 	if !ok {
 		return
 	}
-	now := o.priceNow()
+	from := o.priceNow()
+	if l.clockMS > 0 && l.clockMS < from {
+		from = l.clockMS
+	}
 	for _, p := range pts {
-		if p.AtMS > now {
+		if p.AtMS > from {
 			l.ObserveFunding(li, p.AtMS, p.Rate)
 		}
 	}
+}
+
+// settleFunding applies the funding settlements of the instrument due up to a fill dated fillMS before the
+// fill is booked, so that funding follows the time the position was really held: a settlement between the
+// start of the bar and the fill belongs to the position before the fill.
+func (o *OrderMgr) settleFunding(l *AccountLedger, li *ledgerInst, fillMS int64) *errs.Error {
+	if !o.isBacktest() {
+		return nil
+	}
+	if err := l.SettleFundingTo(li, fillMS); err != nil {
+		return errs.New(core.ErrRunTime, err)
+	}
+	return nil
 }
 
 // rejectionOf extracts the typed rejection of a ledger error.
@@ -189,6 +208,9 @@ func (o *OrderMgr) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, s
 		wallets.recordFundShortage(FundShortageEvent{Kind: FundShortEntryReduced, Order: od.Key(), Coin: check.Currency,
 			Required: check.Need, Available: check.Funds})
 	}
+	if err = o.settleFunding(l, li, fillMS); err != nil {
+		return nil, err
+	}
 	orderID := od.Key() + "/in"
 	fill, fErr := l.FillEntry(li, orderID, buy, check.Steps, price, od.Leverage, maker, fillMS)
 	if fErr != nil {
@@ -239,6 +261,9 @@ func (o *OrderMgr) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64
 	qty := od.Enter.Filled
 	if sub.Amount > 0 && sub.Amount < qty {
 		qty = sub.Amount
+	}
+	if err = o.settleFunding(l, li, fillMS); err != nil {
+		return nil, err
 	}
 	orderID := od.Key() + "/out"
 	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)

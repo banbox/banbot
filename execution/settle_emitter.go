@@ -604,6 +604,32 @@ func (e *SettleEmitter) Advance(nowMS int64, emit func(BookEvent) error) error {
 	}
 }
 
+// AdvanceFunding emits, in time order, the scheduled funding settlements of one instrument due at or before
+// nowMS and leaves every other event queued. A host whose fills are dated inside a bar calls it before it
+// books a fill at nowMS: the settlements the position was held through are charged to the position as it was
+// before the fill, and the ones before an opening fill find no position. Advance alone settles at the times a
+// host advances to (the bar starts), which misses the settlements between the last advance and the fill.
+func (e *SettleEmitter) AdvanceFunding(id string, nowMS int64, emit func(BookEvent) error) error {
+	if len(e.queue) == 0 || e.queue[0].ev.AtMS > nowMS {
+		return nil
+	}
+	var kept []settleItem
+	var err error
+	for len(e.queue) > 0 && e.queue[0].ev.AtMS <= nowMS {
+		item := heap.Pop(&e.queue).(settleItem)
+		if err == nil && item.ev.Kind == EventFunding && item.ev.Instrument == id {
+			if err = e.emitScheduled(item.ev, emit); err == nil {
+				continue
+			}
+		}
+		kept = append(kept, item)
+	}
+	for _, item := range kept {
+		heap.Push(&e.queue, item)
+	}
+	return err
+}
+
 // emitScheduled completes a scheduled event with the prices it needs and emits it.
 func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) error {
 	si := e.insts[ev.Instrument]

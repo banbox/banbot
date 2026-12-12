@@ -992,6 +992,16 @@ func (l *AccountLedger) ObserveFunding(li *ledgerInst, atMS int64, rate float64)
 	l.emitter.ObserveFunding(li.id, atMS, rate, 0)
 }
 
+// SettleFundingTo applies the scheduled funding settlements of an instrument due at or before atMS, ahead of
+// the settlement clock (Advance). A fill dated inside a bar calls it first, so that the position is charged
+// the settlements it was held through and an opening fill is not charged the ones before it.
+func (l *AccountLedger) SettleFundingTo(li *ledgerInst, atMS int64) error {
+	if li == nil || len(li.funded) == 0 || atMS <= 0 {
+		return nil
+	}
+	return l.emitter.AdvanceFunding(li.id, atMS, l.applyEvent)
+}
+
 // ObserveAdjEvent turns an ex-date event of the data layer (orm.AdjEvent) into ledger events at its ex time,
 // see CorpActionsOf.
 func (l *AccountLedger) ObserveAdjEvent(evt *orm.AdjEvent) {

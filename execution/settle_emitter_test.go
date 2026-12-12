@@ -419,3 +419,63 @@ func TestSettleEmitterExpiryCashOut(t *testing.T) {
 		t.Fatalf("skips = %q, want the expiry reported", x.skips)
 	}
 }
+
+// AdvanceFunding settles the funding of one instrument ahead of the settlement clock (a fill dated inside a
+// bar): only that instrument's funding events due by then are emitted, in time order and once; the other
+// instrument's funding and the calendar events keep waiting for Advance.
+func TestSettleEmitterAdvanceFundingOneInstrument(t *testing.T) {
+	spec := func(symbol, base string) rule.Spec {
+		return rule.Spec{Symbol: symbol, Asset: "crypto", Kind: rule.KindPerp, Base: base, Quote: "USDT", Settle: "USDT",
+			Multiplier: 1, QtyStep: 0.001, Tick: 0.1}
+	}
+	cal := func(is *InstrumentSpec) { is.Calendar = "24x7" }
+	btc := bookInstrument(t, "btc", "crypto", spec("BTC/USDT:USDT", "BTC"), 8, cal)
+	eth := bookInstrument(t, "eth", "crypto", spec("ETH/USDT:USDT", "ETH"), 8, cal)
+	x := newEmitterFixture(t, "USDT", "UTC", btc, eth)
+	x.f.deposit("USDT", "100000")
+	x.e.Track(SettleInstrument{ID: "btc", CalendarID: "24x7", Rules: btc.Rules})
+	x.e.Track(SettleInstrument{ID: "eth", CalendarID: "24x7", Rules: eth.Rules})
+	x.advance("2024-03-04 00:00")
+	x.f.fill("o1", "btc", Buy, rule.OffsetOpen, "2", "50000")
+	x.f.fill("o2", "eth", Buy, rule.OffsetOpen, "10", "3000")
+	x.e.ObservePrice("btc", x.ms("2024-03-04 00:00"), 50000)
+	x.e.ObservePrice("eth", x.ms("2024-03-04 00:00"), 3000)
+	x.events, x.applied = nil, nil
+
+	x.e.ObserveFunding("btc", x.ms("2024-03-04 16:00"), 0.0002, 0)
+	x.e.ObserveFunding("eth", x.ms("2024-03-04 08:00"), 0.0001, 0)
+	x.e.ObserveFunding("btc", x.ms("2024-03-04 08:00")+7, 0.0001, 0) // venue jitter after the nominal time
+	x.e.ObserveFunding("btc", x.ms("2024-03-05 00:00"), 0.0004, 0)
+	cash := x.f.b.Cash("USDT").Available
+
+	// a fill of btc dated 12:00: its 08:00 settlement only
+	if err := x.e.AdvanceFunding("btc", x.ms("2024-03-04 12:00"), x.emit); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.events) != 1 || x.events[0].Instrument != "btc" || x.events[0].AtMS != x.ms("2024-03-04 08:00")+7 {
+		t.Fatalf("events = %+v, want the btc settlement of 08:00", x.events)
+	}
+	// 2 x 50000 x 0.0001
+	wantDec(t, "cash after btc 08:00", x.f.b.Cash("USDT").Available, cash.Sub(bd("10")).String())
+	// nothing more is due for btc; a second call emits nothing
+	if err := x.e.AdvanceFunding("btc", x.ms("2024-03-04 12:00"), x.emit); err != nil || len(x.events) != 1 {
+		t.Fatalf("second call: events=%d err=%v", len(x.events), err)
+	}
+	// the clock then emits what is left in time order: eth 08:00 (kept queued), btc 16:00
+	x.events = nil
+	wantEvents(t, "advance", x.advance("2024-03-04 16:00"), "Funding@03-04 08:00", "Funding@03-04 16:00")
+	if x.events[0].Instrument != "eth" || x.events[1].Instrument != "btc" {
+		t.Fatalf("instruments = %s, %s, want eth then btc", x.events[0].Instrument, x.events[1].Instrument)
+	}
+	// 10 x 3000 x 0.0001 + 2 x 50000 x 0.0002
+	wantDec(t, "cash after advance", x.f.b.Cash("USDT").Available, cash.Sub(bd("33")).String())
+
+	// a flat instrument is not charged: the position is closed before the settlement of 00:00 is reached
+	x.f.fill("o3", "btc", Sell, rule.OffsetClose, "2", "50000")
+	left := x.f.b.Cash("USDT").Available
+	x.events = nil
+	if err := x.e.AdvanceFunding("btc", x.ms("2024-03-05 00:00"), x.emit); err != nil || len(x.events) != 0 {
+		t.Fatalf("flat: events=%d err=%v", len(x.events), err)
+	}
+	wantDec(t, "cash flat", x.f.b.Cash("USDT").Available, left.String())
+}

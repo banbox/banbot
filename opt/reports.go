@@ -1597,11 +1597,8 @@ func dumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *ReportDeps) 
 		if od.Exit != nil {
 			row[13], row[14], row[15], row[16] = calcExOrder(od.Exit)
 		}
-		// 055: approximated funding is booked inside the exit fee (wallet/profit); the csv reports it separately
+		// funding is the ledger's own entry of the order (positive = paid), not part of the exit fee
 		funding := od.GetInfoFloat64("funding")
-		if od.Exit != nil && funding != 0 {
-			row[16] = strconv.FormatFloat(od.Exit.FeeQuote-funding, 'f', 8, 64)
-		}
 		row[22] = strconv.FormatFloat(funding, 'f', 8, 64)
 		row[17] = strconv.FormatFloat(od.MaxPftRate, 'f', 4, 64)
 		row[18] = strconv.FormatFloat(od.MaxDrawDown, 'f', 4, 64)
