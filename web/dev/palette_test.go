@@ -2,7 +2,6 @@ package dev
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"

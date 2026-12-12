@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	wdata "github.com/banbox/banbot/web/workspace/data"
 	"io"
 	"math/rand"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"

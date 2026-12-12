@@ -3,7 +3,6 @@ package dev
 import (
 	"encoding/json"
 	"fmt"
-	tasks "github.com/banbox/banbot/web/workspace/task"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/web/workspace/report"
 

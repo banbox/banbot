@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,7 +220,7 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 	if err != nil {
 		return btGridOut{}, err
 	}
-	tempDir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	tempDir, paths, err := runcfg.Prepare(s.parsePath, args.Configs, args.Paths)
 	if err != nil {
 		if resolved {
 			return btGridOut{}, backtestDraftSubmitError(err)

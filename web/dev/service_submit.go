@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,7 +49,7 @@ func (s *DevServer) submitBacktest(ctx context.Context, args *runBacktestArgs, s
 	// Snapshot request-owned editor contents before parsing. In particular,
 	// @config.yml must never be written to the shared data directory because a
 	// concurrent request could otherwise change the file between hash and load.
-	configTempDir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	configTempDir, paths, err := runcfg.Prepare(s.parsePath, args.Configs, args.Paths)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/base"
 	"mime"
 	"net/http"
 	"os"
@@ -73,7 +74,7 @@ type packageIDIn struct {
 // a Web UI action only (the creation reply carries the one-time access key, which must never reach a model);
 // the status read is shared with the MCP tool get_deploy_package_status, whose reply has no download link.
 // The zip download (GET /deploy_package_file) streams a file and stays a hand-written route, mounted behind
-// the same devSameOrigin guard as these operations.
+// the same base.SameOriginGuard guard as these operations.
 func (s *DevServer) packageOps() []op.Op {
 	return []op.Op{
 		op.Operation[*DevServer, packageCreateIn, pkg.CreateOut]{
@@ -109,8 +110,8 @@ func (s *DevServer) packageOps() []op.Op {
 // regPackageAPI mounts the package operations and the zip download behind the same-origin guard.
 func (s *DevServer) regPackageAPI(api fiber.Router) {
 	s.packages.Clean()
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{devSameOrigin}}, s.packageOps()...)
-	api.Get("/deploy_package_file", devSameOrigin, s.getDeployPackageFile)
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.packageOps()...)
+	api.Get("/deploy_package_file", base.SameOriginGuard, s.getDeployPackageFile)
 }
 
 // getDeployPackageFile streams a finished package zip.

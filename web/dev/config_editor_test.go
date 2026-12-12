@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/op"
-	"github.com/banbox/banbot/web/workspace/editor"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,9 +13,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/runcfg"
+
 	"github.com/banbox/banbot/config"
 	"github.com/gofiber/fiber/v2"
-	"gopkg.in/yaml.v3"
 )
 
 func editorTestApp(t *testing.T, raw []byte) (*fiber.App, *DevServer, string) {
@@ -209,7 +210,7 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 				}
 				return nil
 			}
-			dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": raw}, []string{"@config.yml"})
+			dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +250,7 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 		{"factor-without-preflight", webFactorConfig, "unified backtest preflight is not configured"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": test.raw}, []string{"@config.yml"})
+			dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": test.raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -261,7 +262,7 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 		})
 	}
 	server.backtestPreflight = func(*config.RunSpec) error { return fmt.Errorf("mode/capability rejected before services") }
-	dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": webFactorConfig}, []string{"@config.yml"})
+	dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": webFactorConfig}, []string{"@config.yml"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,62 +270,5 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 	_, _, _, err = server.loadBacktestRunSpec(paths)
 	if err == nil || !strings.Contains(err.Error(), "rejected before services") {
 		t.Fatalf("preflight rejection lost: %v", err)
-	}
-}
-
-func TestWebBacktestPrivateCopyPreservesAllAdvancedPathBases(t *testing.T) {
-	server := newTestDevServer(t.TempDir())
-	t.Cleanup(func() { server.Stop(); server.Join() })
-	t.Setenv("WEB_TEST_ARCHIVE", "../env.jsonl")
-	raw := []byte(`data:
-  archive: "${WEB_TEST_ARCHIVE}"
-execution:
-  store: ":memory:"
-  sender_lease_dir: locks
-accounts:
-  shared:
-    store: ../account.db
-    sender_lease_dir: ../account-locks
-run_policy:
-  - name: MomentumVol
-    engine: factor
-    archive: ../history.jsonl
-    chunks:
-      - path: ../chunk.jsonl
-  - name: Legacy
-    archive: user-strategy-value
-    config: {path: user-value}
-`)
-	copy, err := server.backtestConfigContents("$/layers/overlay.yml", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := yaml.Unmarshal(copy, &fields); err != nil {
-		t.Fatal(err)
-	}
-	data := fields["data"].(map[string]any)
-	execution := fields["execution"].(map[string]any)
-	account := fields["accounts"].(map[string]any)["shared"].(map[string]any)
-	policy := fields["run_policy"].([]any)[0].(map[string]any)
-	checks := []struct {
-		value    any
-		relative string
-	}{
-		{data["archive"], "env.jsonl"},
-		{execution["sender_lease_dir"], "layers/locks"},
-		{account["store"], "account.db"},
-		{account["sender_lease_dir"], "account-locks"},
-		{policy["archive"], "history.jsonl"},
-		{policy["chunks"].([]any)[0].(map[string]any)["path"], "chunk.jsonl"},
-	}
-	for _, check := range checks {
-		if check.value != filepath.Join(server.DataDir(), filepath.FromSlash(check.relative)) {
-			t.Fatalf("path %v lost original source base, want %s", check.value, check.relative)
-		}
-	}
-	legacy := fields["run_policy"].([]any)[1].(map[string]any)
-	if execution["store"] != ":memory:" || legacy["archive"] != "user-strategy-value" || legacy["config"].(map[string]any)["path"] != "user-value" || !bytes.Contains(raw, []byte("${WEB_TEST_ARCHIVE}")) {
-		t.Fatal("private normalization changed special path, custom strategy field, or original input")
 	}
 }

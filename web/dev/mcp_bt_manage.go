@@ -162,7 +162,7 @@ func (s *DevServer) backtestManageOps() []op.Op {
 					return op.Ack{}, err
 				}
 				return idempotent(s, "update_bt_note", in.Key, in, func() (op.Ack, error) {
-					if err := s.handleUpdateNoteCore(updateNoteArgs{TaskID: in.TaskID, Note: in.Note}); err != nil {
+					if err := s.setTaskNote(ctx, in.TaskID, in.Note); err != nil {
 						return op.Ack{}, fiberToolError(err)
 					}
 					return op.Ack{OK: true}, nil
@@ -202,7 +202,7 @@ func (s *DevServer) mcpDeleteReports(ctx context.Context, in mcpDeleteReportsIn)
 	keyed := in
 	keyed.Confirm = false
 	return idempotent(s, "delete_bt_reports", in.Key, keyed, func() (deleteReportsOut, error) {
-		out, err := s.delBacktestReportsCore(delBtReportsArgs{IDs: in.TaskIDs})
+		out, err := s.deleteReports(ctx, in.TaskIDs, nil)
 		if err != nil {
 			return deleteReportsOut{}, fiberToolError(err)
 		}

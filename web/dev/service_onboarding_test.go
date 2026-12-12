@@ -3,7 +3,6 @@ package dev
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/base"
 	"io/fs"
 	"net"
 	"net/url"
@@ -232,11 +233,11 @@ func (in *diagnosticSeriesIn) Validate() error {
 func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		host := string(c.Request().Header.Host())
-		if c.Locals(devWebAuthUserKey{}) != "banbot" && !localDiagnosticHost(host) {
+		if c.Locals(base.AuthUserKey{}) != "banbot" && !localDiagnosticHost(host) {
 			return fiber.ErrUnauthorized
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		if !sameOriginDevRequest(c) {
+		if !base.SameOrigin(c) {
 			return fiber.ErrForbidden
 		}
 		return next(c)
@@ -247,8 +248,6 @@ func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
 func diagnosticGuard() fiber.Handler {
 	return sameOriginDataDiagnostic(func(c *fiber.Ctx) error { return c.Next() })
 }
-
-type devWebAuthUserKey struct{}
 
 func localDiagnosticHost(host string) bool {
 	name, _, err := net.SplitHostPort(host)

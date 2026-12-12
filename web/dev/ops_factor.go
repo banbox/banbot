@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/web/base"
 	"net/url"
 	"path/filepath"
 	"sync"
@@ -139,7 +140,7 @@ func (s *DevServer) factorJobs() *wresearch.FactorJobs {
 // requireFactorWorkbenchAuth admits only the password-authenticated developer session.
 func requireFactorWorkbenchAuth(c *fiber.Ctx) error {
 	// Set by the developer Basic Auth middleware after credential verification.
-	if c.Locals(devWebAuthUserKey{}) != "banbot" {
+	if c.Locals(base.AuthUserKey{}) != "banbot" {
 		return fiber.NewError(fiber.StatusForbidden, "start the developer Web server with --password to use the factor workbench")
 	}
 	return c.Next()

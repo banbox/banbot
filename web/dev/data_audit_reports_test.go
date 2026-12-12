@@ -3,8 +3,6 @@ package dev
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	wdata "github.com/banbox/banbot/web/workspace/data"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -12,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/audit"
 	"github.com/banbox/banbot/config"

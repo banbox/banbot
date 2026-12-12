@@ -4,21 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/report"
-	utils2 "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
-	"gopkg.in/yaml.v3"
 )
 
 // bind builds a dev operation from a handler that needs only the server's methods.
@@ -53,12 +48,6 @@ type btListIn struct {
 	op.PageIn
 }
 
-type btOptionsOut struct {
-	Strats  []core.StrVal[int] `json:"strats"`
-	Periods []string           `json:"periods"`
-	Ranges  []string           `json:"ranges"`
-}
-
 type btIDsIn struct {
 	IDs []int64 `json:"ids" validate:"max=500"`
 }
@@ -66,11 +55,6 @@ type btIDsIn struct {
 type btDeleteIn struct {
 	IDs    []int64  `json:"ids,omitempty" validate:"max=500"`
 	Hashes []string `json:"hashes,omitempty" validate:"max=500"`
-}
-
-type btDeleteOut struct {
-	Success int `json:"success"`
-	Fail    int `json:"fail"`
 }
 
 type btNoteIn struct {
@@ -194,7 +178,7 @@ func (s *DevServer) btReportOps() []op.Op {
 	return []op.Op{
 		bind(s, withPaging(readMeta("list_bt_tasks", "/bt_tasks", "List backtest tasks newest first"), 500, 20), s.listBtTaskPage),
 		bind(s, readMeta("get_bt_options", "/bt_options", "List the strategies, periods and date ranges of stored tasks"),
-			func(ctx context.Context, _ struct{}) (btOptionsOut, error) { return s.btOptions(ctx) }),
+			func(ctx context.Context, _ struct{}) (report.Options, error) { return s.btOptions(ctx) }),
 		bind(s, readMeta("get_bt_detail", "/bt_detail", "Read the report detail of one backtest task"),
 			func(ctx context.Context, in backtestTaskArgs) (map[string]any, error) {
 				return s.backtestSummary(ctx, &in)
@@ -214,11 +198,11 @@ func (s *DevServer) btReportOps() []op.Op {
 			Paging:  &op.Paging{Max: report.SignalPageMax, Default: report.SignalPageDefault}}, s.btSignalPage),
 		bind(s, writeMeta("update_note", "/update_note", "Set the note of a backtest task", op.Edit),
 			func(ctx context.Context, in btNoteIn) (op.Ack, error) {
-				return op.Ack{OK: true}, s.handleUpdateNoteCore(updateNoteArgs{TaskID: in.TaskID, Note: in.Note})
+				return op.Ack{OK: true}, s.setTaskNote(ctx, in.TaskID, in.Note)
 			}),
 		bind(s, writeMeta("del_bt_reports", "/del_bt_reports", "Delete backtest tasks and their report files", op.Edit),
-			func(ctx context.Context, in btDeleteIn) (btDeleteOut, error) {
-				return s.delBacktestReportsCore(delBtReportsArgs{IDs: in.IDs, Hashes: in.Hashes})
+			func(ctx context.Context, in btDeleteIn) (report.DeleteResult, error) {
+				return s.deleteReports(ctx, in.IDs, in.Hashes)
 			}),
 		op.Operation[*DevServer, preflightArgs, *BacktestInspection]{
 			Meta: op.Meta{Name: "backtest_preflight_ui", Method: "POST", Path: "/backtest_preflight", Level: op.Read, NoMCP: true,
@@ -345,55 +329,36 @@ func (s *DevServer) btOrderSummary(ctx context.Context, in btOrdersSummaryIn) (b
 	return btOrderSummaryOut{Data: data}, reportErr(err)
 }
 
-func (s *DevServer) btOptions(ctx context.Context) (btOptionsOut, error) {
+func (s *DevServer) btOptions(ctx context.Context) (report.Options, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
-		return btOptionsOut{}, connErr
+		return report.Options{}, connErr
 	}
 	defer conn.Close()
-	options, err := qu.GetTaskOptions(ctx)
-	if err != nil {
-		return btOptionsOut{}, err
+	rows, err := qu.GetTaskOptions(ctx)
+	return report.TaskOptions(rows), err
+}
+
+func (s *DevServer) deleteReports(ctx context.Context, ids []int64, hashes []string) (report.DeleteResult, error) {
+	qu, conn, connErr := s.Conn()
+	if connErr != nil {
+		return report.DeleteResult{}, connErr
 	}
-	stratMap := make(map[string]int)
-	for _, o := range options {
-		for _, name := range strings.Split(o.Strats, ",") {
-			if name = strings.TrimSpace(name); name != "" {
-				stratMap[name]++
-			}
-		}
+	defer conn.Close()
+	out, err := report.Delete(ctx, qu, s.reports().Layout(), ids, hashes, s.logger())
+	return out, reportErr(err)
+}
+
+func (s *DevServer) setTaskNote(ctx context.Context, id int64, note string) error {
+	qu, conn, connErr := s.Conn()
+	if connErr != nil {
+		return connErr
 	}
-	strats := make([]core.StrVal[int], 0, len(stratMap))
-	for name, v := range stratMap {
-		strats = append(strats, core.StrVal[int]{Str: name, Val: v})
+	defer conn.Close()
+	if err := qu.SetTaskNote(ctx, ormu.SetTaskNoteParams{ID: id, Note: note}); err != nil {
+		return fmt.Errorf("update task note failed: %v", err)
 	}
-	sort.Slice(strats, func(i, j int) bool { return strats[i].Val > strats[j].Val })
-	periodMap := make(map[string]int)
-	for _, o := range options {
-		for _, p := range strings.Split(o.Periods, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				periodMap[p] = utils2.TFToSecs(p)
-			}
-		}
-	}
-	periods := make([]string, 0, len(periodMap))
-	for p := range periodMap {
-		periods = append(periods, p)
-	}
-	sort.SliceStable(periods, func(i, j int) bool { return periodMap[periods[i]] < periodMap[periods[j]] })
-	dateMap := make(map[string]bool)
-	for _, o := range options {
-		if o.StartAt > 0 && o.StopAt > 0 {
-			// The browser sends this string back as a UTC task filter.
-			dateMap[fmt.Sprintf("%s-%s", btime.ToDateStr(o.StartAt, "20060102"), btime.ToDateStr(o.StopAt, "20060102"))] = true
-		}
-	}
-	dates := make([]string, 0, len(dateMap))
-	for d := range dateMap {
-		dates = append(dates, d)
-	}
-	sort.Strings(dates)
-	return btOptionsOut{Strats: strats, Periods: periods, Ranges: dates}, nil
+	return nil
 }
 
 func (s *DevServer) btConfigText(ctx context.Context, in btTaskIDIn) (btTextOut, error) {
@@ -428,13 +393,8 @@ func (s *DevServer) btLogPage(ctx context.Context, in btLogIn) (btLogOut, error)
 	}
 	defer file.Close()
 	var location *time.Location
-	if args.Filtered() && len(task.Config) <= 1<<20 {
-		var cfg struct {
-			DisplayTimezone string `yaml:"display_timezone"`
-		}
-		if yaml.Unmarshal([]byte(task.Config), &cfg) == nil && cfg.DisplayTimezone != "" && cfg.DisplayTimezone != "Local" {
-			location, _ = time.LoadLocation(cfg.DisplayTimezone)
-		}
+	if args.Filtered() {
+		location = report.DisplayLocation(task.Config)
 	}
 	page, readErr := report.ReadLogPage(file, args, location)
 	if readErr != nil {

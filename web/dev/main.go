@@ -1,18 +1,12 @@
 package dev
 
 import (
-	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 
-	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/cliui"
@@ -20,8 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/deploy"
 
 	"github.com/banbox/banbot/web/ui"
-	"github.com/gofiber/fiber/v2/middleware/basicauth"
-	"github.com/gofiber/fiber/v2/middleware/recover"
 
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
@@ -131,7 +123,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	server.agentWrite = ag.MCPWrite
 	server.webBasic = ag.Password != ""
 	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
-	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
+	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host)
 	if server.deployment.Enabled {
 		revision, err := deploy.BinaryRevision()
 		if err != nil {
@@ -152,7 +144,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		server.sched.Start()
 	}
 
-	app := newDevHTTPApp(ag.Password)
+	app := base.NewGuardedApp(ag.Password)
 	if !server.setupOnly {
 		base.RegApiKline(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
 		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
@@ -177,7 +169,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			defer stopMCP()
 		}
 	}
-	if openURL := webOpenURL(ag, sysx.IsDocker(), hasDesktopSession(), sysx.GetSystemLanguage()); openURL != "" {
+	if openURL := base.OpenURL(ag.OpenBrowser, ag.Host, ag.Port, sysx.IsDocker(), base.HasDesktopSession(), sysx.GetSystemLanguage()); openURL != "" {
 		// Only after the listener is up: a failed bind must not leave a dead tab behind.
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			go func() {
@@ -188,101 +180,10 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			return nil
 		})
 	}
-	return listenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+	return base.ListenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }
 
 var openBrowser = cliui.OpenBrowser
-
-// webOpenURL returns the address to open in the local browser, or "" when the
-// Web UI must not open one: disabled by flag, running in a container, bound to a
-// non-loopback host (a server reached from elsewhere), or no desktop session.
-func webOpenURL(ag *CmdArgs, docker, desktop bool, lang string) string {
-	if !ag.OpenBrowser || docker || !desktop {
-		return ""
-	}
-	host := strings.Trim(ag.Host, "[]")
-	if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
-		return ""
-	}
-	openURL := "http://" + net.JoinHostPort(host, strconv.Itoa(ag.Port))
-	if lang == "zh-CN" {
-		openURL += "/zh-CN"
-	}
-	return openURL
-}
-
-// hasDesktopSession reports whether a browser can be shown: always on Windows
-// and macOS, on other systems only inside a graphical session.
-func hasDesktopSession() bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return true
-	}
-	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-}
-
-func newDevHTTPApp(password string) *fiber.App {
-	app := newWebApp()
-	if password != "" {
-		// The UI is served from this origin, so no CORS is offered: a credentialed
-		// wildcard policy would let any site drive the Basic-authenticated session.
-		app.Use(webBasicAuth(password))
-		app.Use(webSameOriginWrites)
-	} else {
-		app.Use(webLoopbackOnly)
-	}
-	return app
-}
-
-// webWriteRequest reports whether the request can change state: any method other
-// than GET/HEAD/OPTIONS, or a WebSocket upgrade.
-func webWriteRequest(c *fiber.Ctx) bool {
-	switch c.Method() {
-	case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
-		return strings.EqualFold(c.Get(fiber.HeaderUpgrade), "websocket")
-	}
-	return true
-}
-
-// webSameOriginWrites enforces the same-origin rule globally for every write and
-// WebSocket upgrade, so a route cannot be exposed by forgetting a per-route check.
-// No route is exempt: public read-only endpoints are GETs.
-func webSameOriginWrites(c *fiber.Ctx) error {
-	if webWriteRequest(c) && !sameOriginDevRequest(c) {
-		return fiber.ErrForbidden
-	}
-	return c.Next()
-}
-
-func webLoopbackOnly(c *fiber.Ctx) error {
-	host := string(c.Context().Host())
-	authority, err := url.Parse("http://" + host)
-	if err != nil || authority.Host != host || authority.User != nil ||
-		!isDeployLoopback(authority.Hostname()) || devOriginPort(authority) == 0 {
-		return fiber.ErrForbidden
-	}
-	return webSameOriginWrites(c)
-}
-
-func webBasicAuth(password string) fiber.Handler {
-	expected := sha256.Sum256([]byte(password))
-	return basicauth.New(basicauth.Config{
-		ContextUsername: devWebAuthUserKey{},
-		Unauthorized: func(c *fiber.Ctx) error {
-			c.Set(fiber.HeaderWWWAuthenticate, `Basic realm="BanBot WebUI"`)
-			return c.SendStatus(fiber.StatusUnauthorized)
-		},
-		Authorizer: func(user, supplied string) bool {
-			hash := sha256.Sum256([]byte(supplied))
-			return subtle.ConstantTimeCompare(expected[:], hash[:]) == 1 && user == "banbot"
-		},
-	})
-}
-
-func newWebApp() *fiber.App {
-	app := fiber.New(fiber.Config{AppName: "banbot", ErrorHandler: base.ErrHandler, JSONEncoder: utils2.Marshal})
-	app.Use(recover.New())
-	return app
-}
 
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""
@@ -290,20 +191,4 @@ func (server *DevServer) serveStatic(app *fiber.App) error {
 		sysLang = sysx.GetSystemLanguage()
 	}
 	return ui.ServeStaticAt(app, server.DataDir(), sysLang)
-}
-
-func listenWithContext(ctx context.Context, app *fiber.App, address string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	stopped := make(chan struct{})
-	defer close(stopped)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = app.Shutdown()
-		case <-stopped:
-		}
-	}()
-	return app.Listen(address)
 }

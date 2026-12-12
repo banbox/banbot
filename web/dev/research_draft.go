@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"net/url"
 	"os"
 	"slices"
@@ -287,7 +288,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 	if len(args.Paths) == 0 {
 		args.Paths = defaultConfigPaths(args.Configs)
 	}
-	dir, paths, prepareErr := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	dir, paths, prepareErr := runcfg.Prepare(s.parsePath, args.Configs, args.Paths)
 	if prepareErr != nil {
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
 	}

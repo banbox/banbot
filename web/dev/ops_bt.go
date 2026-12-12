@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/web/base"
 	"slices"
 
 	"github.com/banbox/banbot/web/op"
@@ -40,11 +41,11 @@ func (s *DevServer) regBtOps(api fiber.Router) {
 		}
 	}
 	op.Fiber(api, op.FiberOptions{Principal: devPrincipal}, plain...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{devSameOrigin}}, guarded...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{devSameOrigin, devCancellationRequest}}, jsonOnly...)
+	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, guarded...)
+	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard, base.JSONOnly}}, jsonOnly...)
 }
 
 // devPrincipal is the caller of a dev route: the dashboard owner, with the same-origin verdict of the request.
 func devPrincipal(c *fiber.Ctx) (op.Principal, error) {
-	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: sameOriginDevRequest(c)}, nil
+	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: base.SameOrigin(c)}, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
 	"mime"
 	"net"
 	"net/url"
@@ -30,11 +31,6 @@ func inPrivateDeployDir(path, dataDir string) bool {
 	return deployPathConflict(path, dataDir, false)
 }
 
-func isDeployLoopback(host string) bool {
-	host = strings.Trim(host, "[]")
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
-}
-
 func (s *DevServer) guardDeploy(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	if !s.deployment.Ready() {
@@ -45,7 +41,7 @@ func (s *DevServer) guardDeploy(c *fiber.Ctx) error {
 	if err != nil {
 		hostname = host
 	}
-	if !isDeployLoopback(hostname) || !c.Context().RemoteIP().IsLoopback() {
+	if !base.IsLoopbackHost(hostname) || !c.Context().RemoteIP().IsLoopback() {
 		return fiber.ErrForbidden
 	}
 	if origin := c.Get(fiber.HeaderOrigin); origin != "" {

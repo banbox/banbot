@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"maps"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func (s *DevServer) optimizeSpec(req OptimizeRequest) (*config.RunSpec, error) {
 		if len(paths) == 0 {
 			paths = slices.Sorted(maps.Keys(req.Configs))
 		}
-		dir, resolved, err := s.prepareBacktestConfigFiles(req.Configs, paths)
+		dir, resolved, err := runcfg.Prepare(s.parsePath, req.Configs, paths)
 		if err != nil {
 			return nil, fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
@@ -101,7 +102,7 @@ func (s *DevServer) SubmitOptimize(ctx context.Context, req OptimizeRequest) (in
 	if cfgErr != nil {
 		return 0, fiber.NewError(fiber.StatusBadRequest, cfgErr.Short())
 	}
-	if err := validateWebTimeSeriesBacktest(cfg); err != nil {
+	if err := runcfg.ValidateTimeSeries(cfg); err != nil {
 		return 0, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	if len(cfg.Pairs) == 0 {

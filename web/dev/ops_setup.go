@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
@@ -96,7 +97,7 @@ type setupTestIn struct {
 }
 
 // setupOps are the first-run setup operations under /api/dev/setup and /api/dev/onboarding. They stay
-// reachable on a setup-only server and sit behind the same-origin guard (RegAPI mounts them with devSameOrigin).
+// reachable on a setup-only server and sit behind the same-origin guard (RegAPI mounts them with base.SameOriginGuard).
 // The reads are shared with the MCP tools; the writes have a UI form (save_setup_config, save_setup_yaml,
 // check_setup_connection, REST only) and an agent form with preview and confirm gates (MCP only).
 func (s *DevServer) setupOps() []op.Op {
@@ -201,7 +202,7 @@ func (s *DevServer) setupOps() []op.Op {
 
 // regSetupAPI mounts the setup operations behind the same-origin guard.
 func (s *DevServer) regSetupAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{devSameOrigin}}, s.setupOps()...)
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.setupOps()...)
 }
 
 // registerMCPSetup exposes the setup operations that have an MCP form.

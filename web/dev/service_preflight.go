@@ -3,6 +3,7 @@ package dev
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,7 +56,7 @@ func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *prefl
 	if len(args.Paths) == 0 {
 		args.Paths = defaultConfigPaths(args.Configs)
 	}
-	dir, paths, err := s.prepareBacktestConfigFiles(args.Configs, args.Paths)
+	dir, paths, err := runcfg.Prepare(s.parsePath, args.Configs, args.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *prefl
 		return nil, err
 	}
 	if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
-		if err := validateWebTimeSeriesBacktest(report.TaskConfig(spec)); err != nil {
+		if err := runcfg.ValidateTimeSeries(report.TaskConfig(spec)); err != nil {
 			return nil, err
 		}
 	}

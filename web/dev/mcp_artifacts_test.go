@@ -3,12 +3,13 @@ package dev
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/artifact"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/workspace/artifact"
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"

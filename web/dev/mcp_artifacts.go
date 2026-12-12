@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"time"
 
@@ -210,7 +211,9 @@ func (s *DevServer) artifactStore() *artifact.Store {
 		BacktestDir: s.BacktestDir,
 		TaskDir:     s.taskBaseDir,
 		ReportDirs:  s.taskReportDirs,
-		Prepare:     s.prepareBacktestConfigFiles,
+		Prepare: func(c map[string]string, p []string) (string, []string, error) {
+			return runcfg.Prepare(s.parsePath, c, p)
+		},
 		Load: func(files []string) (artifact.Loaded, error) {
 			spec, cfg, raw, err := s.loadBacktestRunSpec(files)
 			if err != nil {

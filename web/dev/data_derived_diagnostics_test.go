@@ -2,8 +2,6 @@ package dev
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
-	wdata "github.com/banbox/banbot/web/workspace/data"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
