@@ -114,7 +114,7 @@ Common reason codes:
 
 | Code | Meaning |
 | --- | --- |
-| `below_lot`, `below_min_qty`, `below_min_notional` | Less than one lot or quantity step, below the minimum quantity, below the minimum notional |
+| `below_lot`, `below_min_qty`, `below_min_notional` | Less than one lot or quantity step, below the minimum quantity, below the minimum notional. `below_lot` also counts a strategy's partial exit smaller than half a quantity step: that exit is not filled and the order stays open |
 | `rounds_to_zero` | The quantity sized from the stake is zero |
 | `no_short` | The instrument cannot be sold short |
 | `not_sellable`, `exceeds_sellable` | The position is not sellable yet (for example T+1), or the sell quantity exceeds the sellable quantity |

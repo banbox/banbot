@@ -1731,7 +1731,10 @@ func (o *OrderMgr) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InO
 		// 要退出的部分不足99%，分割出一个小订单，用于退出。
 		part := o.CutOrder(od, req.ExitRate, 0)
 		if part == nil {
-			// less than half a quantity step: nothing the instrument can trade
+			// less than half a quantity step: nothing the instrument can trade. The request is not dropped
+			// silently: it is counted as a below_lot rejection (report rejectCounts, EvtOrderRejected). The
+			// order stays open and is not marked rejected.
+			o.noteReject(od, rule.BelowLot.String(), false)
 			return nil, nil
 		}
 		req.ExitRate = 1

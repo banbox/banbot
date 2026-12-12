@@ -114,7 +114,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 | 原因码 | 含义 |
 | --- | --- |
-| `below_lot`、`below_min_qty`、`below_min_notional` | 数量不足一手/步长、低于最小数量、低于最小名义金额 |
+| `below_lot`、`below_min_qty`、`below_min_notional` | 数量不足一手/步长、低于最小数量、低于最小名义金额。`below_lot` 也包括策略的部分平仓数量不足半个数量步长：该次平仓不成交，订单继续持有 |
 | `rounds_to_zero` | 按金额换算出的数量为 0 |
 | `no_short` | 品种不允许做空 |
 | `not_sellable`、`exceeds_sellable` | 持仓尚不可卖（如 T+1），或卖出量超过可卖数量 |

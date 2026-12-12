@@ -45,6 +45,8 @@ database:
 
 `auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
 
+多个进程可以同时在同一个数据库上启动（例如并行运行多个回测）：schema 的初始化与升级在进程之间串行执行，后启动的进程等待先启动的完成；已是最新的数据库在启动时不执行任何 DDL。TimescaleDB/PostgreSQL 使用数据库级 advisory lock，对任意主机上的进程都有效；QuestDB 没有服务器端锁，只在同一台主机的进程之间互斥，多台主机共用一个 QuestDB 时请先让一个进程完成首次建库或升级。
+
 ### 部署 TimescaleDB
 
 无论使用哪种安装方式，都需要满足：

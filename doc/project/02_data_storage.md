@@ -69,7 +69,8 @@
 | compact_process_lock.go | 跨进程锁（flock / LockFileEx）加进程内 RWMutex |
 | verify.go | sranges 与 K 线的缺口、重复、孤儿检查。查询与结果结构使用 Unix 毫秒，CLI 输出按展示时区格式化。 |
 | dump.go | gob 调试转储（`DumpSink`） |
-| pg_compression.go | TimescaleDB 压缩策略同步（无扩展时 no-op） |
+| pg_compression.go | TimescaleDB 压缩策略同步（无扩展时 no-op）；设置已是最新时只读，`banbot_now_ms()` 定义未变不重建 |
+| schema_lock.go | 建库的跨进程互斥：PostgreSQL 会话级 advisory lock（`withPgSchemaLock`），QuestDB 建库文件租约（`lockQuestSchemaSetup`）与版本标记可见性等待（`waitQuestSchemaVersionVisible`） |
 | pg_queries.go | TimescaleDB 的 K 线读写、聚合、`instrument` 新增（`pgAddInstrumentSQL`）等 PG 实现 |
 | pub_kline_queries.go | QuestDB 的 kline_un_q、sranges_q 清理与范围查询；PG 分支委托 pg_* |
 | pub_meta_queries.go | QuestDB 的 ins_kline_q 读写；`AddInstruments`（两端的品种新增，含插入锁、SID 分配、恢复标记）、`SetListMS`、`SetAggRules` |
@@ -580,7 +581,12 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - 同进程写后读优先用定向可见性等待或进程内锁，不要用盲目重试。
 - QuestDB 连接池以 `QueryExecModeExec` 运行，参数走文本格式。pgx 把布尔值写成 `t`/`f`，而 QuestDB 把文本参数 `t` 读成 false 且不报错；连接池因此安装 `questBoolCodec`，把绑定的布尔值写成 `true`/`false`。自建连接（不经 `pgConnPoolForConfig`）向 QuestDB 绑定布尔参数时必须同样处理或改用字面量。
 - QuestDB 对空表的指定时间戳列做 `max(ts)` 时返回零行而不是一行 NULL：`QueryRow(...).Scan` 得到 `pgx.ErrNoRows`。元数据版本种子（`reserveMetadataVersionsAtRoot`）在 WAL 已应用后把它视为"尚无版本"。
+- 建库的并发安全（多个进程同时启动在同一个库上，如并行回测）：`EnsureSchema` 在进程内按 identity 只跑一次，进程之间由 `orm/schema_lock.go` 串行化。
+  - TimescaleDB / PostgreSQL：`runPgMigrations` 全程持有该库的会话级 `pg_advisory_lock(pgSchemaLockKey)`（独占一条连接，建库语句仍走连接池；`pg_try_advisory_lock` 失败时记一条等待日志再阻塞等待）。检查基础表、读 `schema_migrations`、迁移、建行情表/参考表、压缩设置都在锁内，后到的进程看到的是已完成的结构。解锁失败或等待被取消时关闭该会话（服务器随会话释放锁），不把带锁连接还回池。连接池只有 1 条连接时无法另占一条，告警后不加锁执行。`EnsureTimescaleCompression*` 单独调用时同样加锁。
+  - 已是最新的库在启动时不执行任何 DDL：`ensureBanbotNowFunc` 仅在 `public.banbot_now_ms()` 不存在或定义不同才 `CREATE OR REPLACE FUNCTION`（无条件重建会改写 `pg_proc` 行，并发时报 `tuple concurrently updated`）；压缩设置、`integer_now_func`、压缩策略均先读状态，一致则跳过。
+  - QuestDB：没有服务器端锁，`runQdbMigrationsAtRoot` 先取进程锁根目录下的独占文件租约 `schema_setup.lock`（与表租约同一机制，只对同一主机上、同一存储 identity 的进程有效），再取各表的共享租约。迁移写入的版本标记是 WAL 行：本次有新版本时，轮询到 `max(version)` 可见（30s / 100ms）之后才释放租约，否则下一个进程会读到旧版本并重跑迁移；超时或读取失败返回错误（标记保留，下次启动读取）。不同主机同时对同一 QuestDB 首次建库/升级没有互斥，应先由一个进程完成升级。
 - 两个迁移文件都按 `-- version` 切分。注释行不得以这两个词开头，否则其上的迁移被截成两半：前半记为已应用，后半永不执行。TimescaleDB 的迁移入口遇到非数字的版本标记直接报错；`TestMigrationVersionMarkersAreNumeric` 校验两份文件。
+- 并发建库回归：`TestRealDBPgConcurrentSchemaSetup`（8 个连接池同时对空库与已是最新的库建库，校验版本不重复、`banbot_now_ms` 未被改写、无残留 advisory lock）；`orm/schema_lock_test.go` 覆盖加锁顺序、锁不泄漏、QuestDB 租约互斥与版本可见性等待的轮询/超时/读取失败路径。
 - 真实后端的集成测试（`orm/realdb_integration_test.go` 的 `TestRealDB*`）由 `BANBOT_TEST_INTEGRATION=1` 加 `BANBOT_TEST_QDB_URL` / `BANBOT_TEST_PG_URL` 启用，经 `OpenStorage` + `EnsureSchema` 建库，使用每次运行唯一的 scope / 别名来源 / 日历 id，可重复运行。
 
 ## 已知限制与设计取舍

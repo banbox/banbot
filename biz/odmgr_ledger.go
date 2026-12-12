@@ -85,6 +85,12 @@ func rejectionOf(err error) *execution.OrderRejection {
 // it: the first rejection of each code per symbol as a warning, the rest at debug level.
 func (o *OrderMgr) surfaceReject(od *ormo.InOutOrder, code string, enter bool) {
 	od.SetInfo(ormo.OdInfoReject, code)
+	o.noteReject(od, code, enter)
+}
+
+// noteReject counts a refused request on od and tells the strategy and the log, without marking the order:
+// the order itself goes on (a partial exit too small to trade leaves it open and whole).
+func (o *OrderMgr) noteReject(od *ormo.InOutOrder, code string, enter bool) {
 	o.reportRejection(od, code, enter)
 	if o.rejects == nil {
 		o.rejects = make(map[rejectKey]int)

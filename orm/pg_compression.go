@@ -66,12 +66,15 @@ func ensureTimescaleCompressionWithPool(ctx context.Context, questDB bool, db *p
 	if db == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "database is not initialized")
 	}
-	if err := ensureTimescaleCompression(ctx, db); err != nil {
+	// the settings are catalog rows shared with the schema setup of other processes
+	if err := withPgSchemaLock(ctx, db, func() error { return ensureTimescaleCompression(ctx, db) }); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
 }
 
+// ensureTimescaleCompression applies the settings; the caller holds the schema lock. A database whose settings
+// are current is only read.
 func ensureTimescaleCompression(ctx context.Context, db *pgxpool.Pool) error {
 	var hasTimescale bool
 	if err := db.QueryRow(ctx, `SELECT EXISTS (
@@ -83,10 +86,7 @@ func ensureTimescaleCompression(ctx context.Context, db *pgxpool.Pool) error {
 		return nil
 	}
 
-	if _, err := db.Exec(ctx, `CREATE OR REPLACE FUNCTION public.banbot_now_ms()
-		RETURNS BIGINT
-		LANGUAGE SQL STABLE
-		AS 'SELECT (EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000)::BIGINT'`); err != nil {
+	if err := ensureBanbotNowFunc(ctx, db); err != nil {
 		return err
 	}
 
@@ -139,6 +139,31 @@ func ensureTimescaleCompression(ctx context.Context, db *pgxpool.Pool) error {
 		log.Info("updated timescaledb compression settings", zap.Strings("tables", updated))
 	}
 	return nil
+}
+
+// banbotNowFuncBody is the SQL body of public.banbot_now_ms(), the integer "now" of the bar hypertables.
+const banbotNowFuncBody = `SELECT (EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000)::BIGINT`
+
+// ensureBanbotNowFunc creates public.banbot_now_ms() unless it already exists with the current definition.
+// CREATE OR REPLACE FUNCTION rewrites the pg_proc row even when nothing changes, and two sessions doing so at
+// the same time fail with "tuple concurrently updated": an up-to-date database must see no DDL at start.
+func ensureBanbotNowFunc(ctx context.Context, db pgSchemaDB) error {
+	var current bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = 'public' AND p.proname = 'banbot_now_ms' AND p.pronargs = 0
+			AND p.prorettype = 'bigint'::regtype AND p.provolatile = 's' AND btrim(p.prosrc) = $1
+	)`, banbotNowFuncBody).Scan(&current); err != nil {
+		return err
+	}
+	if current {
+		return nil
+	}
+	_, err := db.Exec(ctx, `CREATE OR REPLACE FUNCTION public.banbot_now_ms()
+		RETURNS BIGINT
+		LANGUAGE SQL STABLE
+		AS '`+banbotNowFuncBody+`'`)
+	return err
 }
 
 func loadCompressionState(ctx context.Context, db *pgxpool.Pool, table string) (compressionState, error) {

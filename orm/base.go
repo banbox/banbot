@@ -1050,6 +1050,12 @@ func runQdbMigrationsAtRoot(ctx context.Context, pool *pgxpool.Pool, root string
 			return NewDbErr(core.ErrDbReadFail, fmt.Errorf("probe questdb tables() before migrations: %w", err))
 		}
 	}
+	// One process at a time: the steps below are not transactional and read their own version markers.
+	unlockSetup, lockErr := lockQuestSchemaSetup(ctx, root)
+	if lockErr != nil {
+		return NewDbErr(core.ErrDbExecFail, lockErr)
+	}
+	defer unlockSetup()
 	unlockCompactTables, lockErr := lockAllCompactTablesReadAtRoot(ctx, true, root)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
@@ -1081,6 +1087,10 @@ create table if not exists schema_migrations (
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	if initVersion < currentVersion {
+		// The markers are WAL rows: the next process must be able to read them before it may start.
+		if err := waitQuestSchemaVersionVisible(ctx, pool, currentVersion); err != nil {
+			return NewDbErr(core.ErrDbReadFail, err)
+		}
 		log.Info("database migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
 	}
 	if err := ensureQuestDBCreateTables(ctx, pool, ddlQdbMigrations); err != nil {
@@ -1137,11 +1147,25 @@ func splitQuestDBStatements(ddl string) []string {
 	return stmts
 }
 
-// runPgMigrations executes TimescaleDB/PostgreSQL schema migrations using schema_migrations table.
+// runPgMigrations executes TimescaleDB/PostgreSQL schema migrations using schema_migrations table. Processes
+// that start at the same time on one database run it one after another (withPgSchemaLock); on an up-to-date
+// database it only reads.
 func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var res *errs.Error
+	if err := withPgSchemaLock(ctx, pool, func() error {
+		res = runPgMigrationsLocked(ctx, pool)
+		return nil
+	}); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
+	}
+	return res
+}
+
+// runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
+func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
 
 	// Check if sranges table already exists (base schema was applied).

@@ -45,6 +45,8 @@ database:
 
 With `auto_create: true`, commands that connect to the market-data database (such as `kline down`, `backtest`, `trade`, and `web`) initialize or upgrade the banbot schema (tables, hypertables, and migration versions) after a successful connection. This is idempotent and safe to repeat; it does not create a PostgreSQL service, user, or database. With `false`, make sure the schema was already initialized by another instance with `auto_create` enabled; otherwise you will see errors such as `relation "instrument" does not exist`. In production, use a dedicated database account for banbot and configure TLS, passwords, and network access controls according to your deployment requirements.
 
+Several processes may start against the same database at once (parallel backtests, for example): schema initialization and upgrades run one process at a time, a later process waits for the earlier one, and an up-to-date database sees no DDL at start. TimescaleDB/PostgreSQL uses a database-level advisory lock that covers processes on any host. QuestDB has no server-side lock, so only processes on the same host exclude each other; when several hosts share one QuestDB, let one process finish the first setup or an upgrade before starting the others.
+
 ### Deploying TimescaleDB
 
 Whichever installation method you use, make sure that:
