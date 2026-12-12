@@ -2,8 +2,6 @@ package dev
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"mime"
 	"os"
@@ -29,13 +27,6 @@ import (
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
-
-// FileNode 表示文件树的节点
-type FileNode struct {
-	Path  string `json:"path"`            // 相对路径
-	Size  int64  `json:"size,omitempty"`  // 文件大小（文件夹时忽略）
-	Stamp int64  `json:"stamp,omitempty"` // 最后修改时间戳（文件夹时忽略）
-}
 
 func (s *DevServer) RegAPI(api fiber.Router) {
 	doc := s.openAPIDoc()
@@ -76,128 +67,6 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 	s.wsMu.Unlock()
 	defer s.wg.Done()
 	s.serveWs(c)
-}
-
-// fileOpArgs is one editor file operation.
-type fileOpArgs struct {
-	Op     string `json:"op"`
-	Path   string `json:"path"`
-	Target string `json:"target,omitempty"`
-}
-
-func (s *DevServer) handleFileOpCore(op fileOpArgs) error {
-	s.fileOpMu.Lock()
-	defer s.fileOpMu.Unlock()
-	baseDir, err := s.getRootDir()
-	if err != nil {
-		return err
-	}
-	baseDir, err = filepath.EvalSymlinks(baseDir)
-	if err != nil {
-		return err
-	}
-	srcPath, err := s.editorFileOpPath(baseDir, filepath.Join(baseDir, op.Path), false)
-	if err != nil {
-		return err
-	}
-	// rename/cut/delete must not act on the root dir itself
-	if srcPath == filepath.Clean(baseDir) && (op.Op == "rename" || op.Op == "cut" || op.Op == "delete") {
-		return fiber.NewError(fiber.StatusBadRequest, "cannot modify root dir")
-	}
-	var targetPath string
-	switch op.Op {
-	case "newFile", "newFolder":
-		targetPath = filepath.Join(srcPath, op.Target)
-	case "rename":
-		targetPath = filepath.Join(filepath.Dir(srcPath), op.Target)
-	case "cut", "copy":
-		targetPath = filepath.Join(baseDir, op.Target, filepath.Base(srcPath))
-	}
-	switch op.Op {
-	case "rename", "cut", "copy", "delete":
-		if _, err := s.editorFileOpPath(baseDir, srcPath, true); err != nil {
-			return err
-		}
-	}
-	if targetPath != "" {
-		targetPath, err = s.editorFileOpPath(baseDir, targetPath, true)
-		if err != nil {
-			return err
-		}
-	}
-	if op.Op == "copy" || op.Op == "cut" {
-		if pathWithin(targetPath, srcPath) {
-			return fiber.NewError(fiber.StatusBadRequest, "target is inside source")
-		}
-		if err := s.checkEditorCopyPaths(baseDir, srcPath, targetPath); err != nil {
-			return err
-		}
-	}
-
-	switch op.Op {
-	case "newFile":
-		file, err := os.Create(targetPath)
-		if err != nil {
-			return err
-		}
-		file.Close()
-
-	case "newFolder":
-		if err = os.MkdirAll(targetPath, 0755); err != nil {
-			return err
-		}
-
-	case "rename":
-		if err = os.Rename(srcPath, targetPath); err != nil {
-			return err
-		}
-
-	case "cut":
-		if err = utils.MovePath(srcPath, targetPath); err != nil {
-			return err
-		}
-
-	case "copy":
-		if err = utils.CopyDir(srcPath, targetPath); err != nil {
-			return err
-		}
-
-	case "delete":
-		if err = os.RemoveAll(srcPath); err != nil {
-			return err
-		}
-
-	default:
-		return fmt.Errorf("unsupport operation: %s", op.Op)
-	}
-
-	return nil
-}
-
-func (s *DevServer) parsePath(curPath string) (string, error) {
-	if curPath == "" {
-		return "", nil
-	}
-	if strings.HasPrefix(curPath, "$") || strings.HasPrefix(curPath, "@") {
-		curPath = s.ParsePath(curPath)
-		if s != nil && s.Data != nil && s.Data.Config != nil && s.Data.Config.DataDir != "" &&
-			!pathWithin(curPath, filepath.Clean(s.Data.Config.DataDir)) {
-			return "", fmt.Errorf("path escapes data dir: %q", curPath)
-		}
-	} else {
-		baseDir, err := s.getRootDir()
-		if err != nil {
-			return "", err
-		}
-		curPath = filepath.Join(baseDir, curPath)
-		if !pathWithin(curPath, filepath.Clean(baseDir)) {
-			return "", fmt.Errorf("path escapes root dir: %q", curPath)
-		}
-	}
-	if inPrivateDeployDir(curPath, s.DataDir()) {
-		return "", fmt.Errorf("managed deployment files are private")
-	}
-	return curPath, nil
 }
 
 // prepareBacktestConfigFiles snapshots all configuration inputs for one Web
@@ -460,11 +329,6 @@ func validateWebTimeSeriesBacktest(cfg *config.Config) error {
 		return errs.NewMsg(errs.CodeParamRequired, "database.url is required")
 	}
 	return nil
-}
-
-func textDigest(content []byte) string {
-	digest := sha256.Sum256(content)
-	return hex.EncodeToString(digest[:])
 }
 
 type assetChartDataset struct {

@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -44,6 +45,7 @@ type DevServer struct {
 		mu      sync.Mutex
 		script  *scriptmcp.Env
 		connect *connect.Service
+		project *editor.Project
 	}
 
 	maintenance       DataToolsRunner
@@ -67,12 +69,11 @@ type DevServer struct {
 	factorResearch  factorResearchService
 	draftSecrets    backtestDraftSecrets
 
-	wsMu     sync.RWMutex
-	stopped  atomic.Bool
-	status   ServerStatus
-	wsHub    *wshub.Hub[string]
-	buildMu  sync.Mutex
-	fileOpMu sync.Mutex
+	wsMu    sync.RWMutex
+	stopped atomic.Bool
+	status  ServerStatus
+	wsHub   *wshub.Hub[string]
+	buildMu sync.Mutex
 }
 
 // DataToolsRunner owns maintenance execution outside the web package.

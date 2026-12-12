@@ -1,4 +1,4 @@
-package dev
+package editor
 
 import (
 	"bufio"
@@ -19,37 +19,9 @@ import (
 var (
 	reStratName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]+$`)
 	errNoInit   = errors.New("no init found")
-	errBadRoot  = errors.New("invalid strategy root dir, go.mod & main.go must be included")
+	// ErrBadRoot means the directory is not a strategy project (go.mod and main.go are required).
+	ErrBadRoot = errors.New("invalid strategy root dir, go.mod & main.go must be included")
 )
-
-func (s *DevServer) getRootDir() (string, error) {
-	stratDir := s.StrategyDir()
-	if stratDir != "" {
-		return stratDir, nil
-	}
-
-	// 获取工作目录
-	workDir, err := os.Getwd()
-	if workDir == "" || err != nil {
-		// 获取可执行文件路径
-		execPath, err := os.Executable()
-		if err != nil {
-			return "", fmt.Errorf("get strategy root dir fail: %v", err)
-		}
-		workDir = filepath.Dir(execPath)
-	}
-
-	// 检查 go.mod main.go 文件是否存在
-	_, err = os.Stat(filepath.Join(workDir, "go.mod"))
-	if err != nil && os.IsNotExist(err) {
-		return "", errBadRoot
-	}
-	_, err = os.Stat(filepath.Join(workDir, "main.go"))
-	if err != nil && os.IsNotExist(err) {
-		return "", errBadRoot
-	}
-	return workDir, nil
-}
 
 const agentScaffoldGuide = "# Banbot strategy project\n\n" +
 	"Build the strategy binary from the project root and verify the local research MCP setup:\n\n" +
@@ -77,7 +49,7 @@ const agentScaffoldMCP = `{
 func WriteAgentScaffold(projectDir string) error {
 	info, err := os.Lstat(projectDir)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("%w: expected a project directory without a symlink", errBadRoot)
+		return fmt.Errorf("%w: expected a project directory without a symlink", ErrBadRoot)
 	}
 	root, err := os.OpenRoot(projectDir)
 	if err != nil {
@@ -87,7 +59,7 @@ func WriteAgentScaffold(projectDir string) error {
 	opened, err := root.Stat(".")
 	current, pathErr := os.Lstat(projectDir)
 	if err != nil || pathErr != nil || !os.SameFile(info, opened) || !os.SameFile(info, current) {
-		return fmt.Errorf("%w: project directory changed", errBadRoot)
+		return fmt.Errorf("%w: project directory changed", ErrBadRoot)
 	}
 	return writeAgentScaffold(root)
 }
@@ -96,7 +68,7 @@ func writeAgentScaffold(root *os.Root) error {
 	for _, name := range []string{"go.mod", "main.go"} {
 		info, err := root.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: expected regular file %s", errBadRoot, name)
+			return fmt.Errorf("%w: expected regular file %s", ErrBadRoot, name)
 		}
 	}
 	files := []struct{ name, contents string }{
@@ -129,7 +101,7 @@ func checkScaffoldFile(root *os.Root, name string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: expected regular file %s", errBadRoot, name)
+		return fmt.Errorf("%w: expected regular file %s", ErrBadRoot, name)
 	}
 	return nil
 }
@@ -146,7 +118,10 @@ func writeNewProjectFile(root *os.Root, name, contents string) error {
 	return nil
 }
 
-func (s *DevServer) makeNewStrat(folder, name string, agentScaffold bool) error {
+// NewStrategy writes a strategy source file from the template into folder of the project, registers it in the
+// package init and, with agentScaffold, adds the agent guide files. Every path is checked against symbolic links
+// and the private data directories.
+func (p *Project) NewStrategy(folder, name string, agentScaffold bool) error {
 	// 验证策略名称格式
 	if !reStratName.MatchString(name) || !token.IsIdentifier(name) || name == "init" {
 		return fmt.Errorf("invalid strategy name format")
@@ -160,12 +135,12 @@ func (s *DevServer) makeNewStrat(folder, name string, agentScaffold bool) error 
 		return fmt.Errorf("invalid strategy package name: %s", pkgName)
 	}
 
-	s.fileOpMu.Lock()
-	defer s.fileOpMu.Unlock()
-	if err := s.checkNewStrategyPaths(folder); err != nil {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.checkNewStrategyPaths(folder); err != nil {
 		return err
 	}
-	baseDir, err := s.getRootDir()
+	baseDir, err := p.RootDir()
 	if err != nil {
 		return err
 	}

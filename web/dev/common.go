@@ -752,14 +752,6 @@ func (s *DevServer) taskBaseDir(task *ormu.Task) (string, error) {
 	return base, nil
 }
 
-func pathWithin(path, parent string) bool {
-	rel, err := filepath.Rel(parent, path)
-	if err != nil || rel == "." || rel == ".." {
-		return err == nil && rel == "."
-	}
-	return !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
 // taskReportDirs returns the report directories owned by a task. A regular
 // task has one directory. A completed --separate task records child reports in
 // Info.reportPaths; only paths below the task directory are accepted. The
