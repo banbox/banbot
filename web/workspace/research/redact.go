@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -272,4 +273,46 @@ func (c *DraftSecrets) Resolve(sameOrigin bool, configs map[string]string, paths
 		}
 		return entry.secrets, nil
 	})
+}
+
+// DraftConfigPaths keeps the workspace configuration files a data draft reads. resolve maps a path to a
+// regular-file candidate (the file name inside the data directory); a missing @config.local.yml is skipped.
+func DraftConfigPaths(paths []string, resolve func(path string) (string, error)) ([]string, error) {
+	var available []string
+	for _, path := range paths {
+		if path != "@config.yml" && path != "@config.local.yml" {
+			return nil, fail.New(400, "unsupported workspace configuration path")
+		}
+		file, err := resolve(path)
+		if err != nil {
+			return nil, fail.New(400, "invalid workspace configuration path")
+		}
+		info, err := os.Lstat(file)
+		if os.IsNotExist(err) && path == "@config.local.yml" {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fail.New(400, "invalid workspace configuration file")
+		}
+		available = append(available, path)
+	}
+	if len(available) == 0 {
+		return nil, fail.New(400, "a data draft requires configuration inputs")
+	}
+	return available, nil
+}
+
+// DraftSource says which stored run or window a draft was built from.
+type DraftSource struct {
+	TaskID            int64  `json:"task_id,omitempty"`
+	TrialID           string `json:"trial_id,omitempty"`
+	SID               int32  `json:"sid,omitempty"`
+	Pair              string `json:"pair,omitempty"`
+	Timeframe         string `json:"timeframe,omitempty"`
+	StartMS           int64  `json:"start_ms"`
+	EndMS             int64  `json:"end_ms"`
+	DataSource        any    `json:"data_source,omitempty"`
+	StrategyVersion   any    `json:"strategy_version,omitempty"`
+	ConfigFingerprint any    `json:"config_fingerprint,omitempty"`
+	InputFingerprint  any    `json:"input_fingerprint,omitempty"`
 }

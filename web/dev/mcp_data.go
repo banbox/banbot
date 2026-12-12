@@ -102,31 +102,16 @@ func (s *DevServer) seriesMCPOps() []op.Op {
 }
 
 func (s *DevServer) registerMCPData(r *mcp.Registry) {
-	op.MCP(r, opsNamed(s.symbolOps(), "list_symbols")...)
-	op.MCP(r, s.seriesMCPOps()[:2]...)
-	op.MCP(r, opsNamed(s.dataOps(), "get_data_coverage")...)
-	op.MCP(r, s.seriesMCPOps()[2])
+	series := s.seriesMCPOps()
+	op.MCP(r, slices.Concat(opsNamed(s.symbolOps(), "list_symbols"), series[:2], opsNamed(s.dataOps(), "get_data_coverage"), series[2:])...)
 }
 
 func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
-	submission, err := newMCPSubmission(mcpDownloadMode, args.Key, args)
+	submission, tx, task, release, err := s.beginDownload(ctx, args.Key, args)
 	if err != nil {
 		return nil, err
 	}
-	_, conn, openErr := s.Conn()
-	if openErr != nil {
-		return nil, openErr
-	}
-	defer conn.Close()
-	tx, err := submission.begin(ctx, conn.DB)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	task, err := submission.lookup(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
+	defer release()
 	if task == nil {
 		// a replayed submission needs no market: only a new download selects one
 		if _, marketErr := s.market(strings.TrimSpace(args.Market), "data download"); marketErr != nil {

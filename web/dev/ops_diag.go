@@ -117,11 +117,6 @@ func strictQuery(allowed []string) fiber.Handler {
 	}
 }
 
-// mountStrict mounts the operations with the same-origin guard and their strict query check.
-func (s *DevServer) mountStrict(api fiber.Router, ops []strictOp) {
-	mountStrictWith(api, ops, diagnosticGuard())
-}
-
 // mountStrictWith is mountStrict with the given guards ahead of the query check.
 func mountStrictWith(api fiber.Router, ops []strictOp, guards ...fiber.Handler) {
 	for _, item := range ops {

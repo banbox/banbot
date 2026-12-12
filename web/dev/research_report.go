@@ -12,10 +12,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func withResearchRuntime(info string, elapsed time.Duration) string {
-	return wresearch.WithRuntime(info, elapsed)
-}
-
 type benchmarkArgs struct {
 	TaskID int64  `json:"task_id" query:"task_id" validate:"gt=0"`
 	Symbol string `json:"symbol,omitempty" query:"symbol"`
@@ -26,15 +22,7 @@ func (s *DevServer) getResearchCurve(ctx context.Context, args btTaskID) (*repor
 	return curve, reportErr(err)
 }
 
-func (s *DevServer) getBacktestBenchmark(ctx context.Context, args benchmarkArgs) (map[string]any, error) {
-	out, err := s.getBacktestBenchmarkCore(ctx, args)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (s *DevServer) getBacktestBenchmarkCore(parent context.Context, args benchmarkArgs) (fiber.Map, error) {
+func (s *DevServer) getBacktestBenchmark(parent context.Context, args benchmarkArgs) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	qu, conn, connErr := s.Conn()

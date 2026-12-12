@@ -1,6 +1,9 @@
 package dev
 
-import "github.com/banbox/banbot/config"
+import (
+	"github.com/banbox/banbot/config"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
+)
 
 type StrategyInspection struct {
 	Engine    string                   `json:"engine"`
@@ -27,7 +30,7 @@ type BacktestInspection struct {
 	Engines         []string                      `json:"engines"`
 	ExecutionMode   string                        `json:"execution_mode"`
 	DataChecked     bool                          `json:"data_checked"`
-	DataCoverage    []backtestCoverage            `json:"data_coverage,omitempty"`
+	DataCoverage    []wresearch.Coverage          `json:"data_coverage,omitempty"`
 	Strategies      []StrategyInspection          `json:"strategies"`
 	Warnings        []PreflightIssue              `json:"warnings"`
 	Origins         map[string]config.FieldOrigin `json:"origins"`

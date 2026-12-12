@@ -21,10 +21,10 @@ type deployPreviewIn struct {
 }
 
 func (in *deployPreviewIn) Validate() error {
-	if !deploy.AccountName.MatchString(in.Account) {
+	switch {
+	case !deploy.AccountName.MatchString(in.Account):
 		return op.Invalid("account", "expected a paper account name")
-	}
-	if in.Source != "strategy" && in.TaskID <= 0 {
+	case in.Source != "strategy" && in.TaskID <= 0:
 		return op.Invalid("task_id", "provide the strategy, or a task_id (and trial for source=trial)")
 	}
 	return nil

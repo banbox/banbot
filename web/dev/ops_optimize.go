@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"maps"
 	"slices"
 
@@ -42,8 +43,8 @@ type optRunOut struct {
 }
 
 type draftOut struct {
-	Config string              `json:"config"`
-	Source researchDraftSource `json:"source"`
+	Config string                `json:"config"`
+	Source wresearch.DraftSource `json:"source"`
 }
 
 type trialDraftOut struct {

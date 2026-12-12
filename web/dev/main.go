@@ -131,7 +131,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	server.agentWrite = ag.MCPWrite
 	server.webBasic = ag.Password != ""
 	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
-	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
+	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && deploy.IsLoopbackHost(ag.Host)
 	if server.deployment.Enabled {
 		revision, err := deploy.BinaryRevision()
 		if err != nil {
@@ -257,7 +257,7 @@ func webLoopbackOnly(c *fiber.Ctx) error {
 	host := string(c.Context().Host())
 	authority, err := url.Parse("http://" + host)
 	if err != nil || authority.Host != host || authority.User != nil ||
-		!isDeployLoopback(authority.Hostname()) || devOriginPort(authority) == 0 {
+		!deploy.IsLoopbackHost(authority.Hostname()) || devOriginPort(authority) == 0 {
 		return fiber.ErrForbidden
 	}
 	return webSameOriginWrites(c)

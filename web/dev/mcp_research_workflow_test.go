@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestMCPResearchRejectsUnsupportedRunSchema(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(run, "run.json"), manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
-	args, err := json.Marshal(researchRunArgs{RunDir: run})
+	args, err := json.Marshal(wresearch.RunArgs{RunDir: run})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestMCPResearchRunDirectoryBoundary(t *testing.T) {
 	if found := r.Call(t.Context(), mcp.Edit, "research_init", initArgs(run)); found.Error != nil {
 		t.Fatalf("MCP could not initialize inside root: %+v", found.Error)
 	}
-	args, _ := json.Marshal(researchRunArgs{RunDir: run})
+	args, _ := json.Marshal(wresearch.RunArgs{RunDir: run})
 	if found := r.Call(t.Context(), mcp.Read, "research_protocol", args); found.Error != nil {
 		t.Fatalf("read tool failed: %+v", found.Error)
 	}
@@ -78,9 +79,9 @@ func TestMCPResearchRunDirectoryBoundary(t *testing.T) {
 	}
 	plan := func(raw string) mcp.Result {
 		args, err := json.Marshal(struct {
-			researchRunArgs
+			wresearch.RunArgs
 			Plan json.RawMessage `json:"plan"`
-		}{researchRunArgs{RunDir: run}, json.RawMessage(raw)})
+		}{wresearch.RunArgs{RunDir: run}, json.RawMessage(raw)})
 		if err != nil {
 			t.Fatal(err)
 		}

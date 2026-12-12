@@ -13,20 +13,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-type researchDraftSource struct {
-	TaskID            int64  `json:"task_id,omitempty"`
-	TrialID           string `json:"trial_id,omitempty"`
-	SID               int32  `json:"sid,omitempty"`
-	Pair              string `json:"pair,omitempty"`
-	Timeframe         string `json:"timeframe,omitempty"`
-	StartMS           int64  `json:"start_ms"`
-	EndMS             int64  `json:"end_ms"`
-	DataSource        any    `json:"data_source,omitempty"`
-	StrategyVersion   any    `json:"strategy_version,omitempty"`
-	ConfigFingerprint any    `json:"config_fingerprint,omitempty"`
-	InputFingerprint  any    `json:"input_fingerprint,omitempty"`
-}
-
 func (s *DevServer) getBacktestOptimizeDraft(ctx context.Context, args btTaskID) (draftOut, error) {
 	task, snapshot, err := s.optimizeDraftSnapshot(ctx, args.TaskID)
 	if err != nil {
@@ -41,7 +27,7 @@ func (s *DevServer) getBacktestOptimizeDraft(ctx context.Context, args btTaskID)
 		return draftOut{}, fiber.NewError(fiber.StatusUnprocessableEntity, "saved backtest configuration is invalid")
 	}
 	inputs := s.reports().CompareRow(task).Inputs
-	source := researchDraftSource{
+	source := wresearch.DraftSource{
 		TaskID: task.ID, StartMS: start, EndMS: end,
 		DataSource: wresearch.Evidence(inputs["dataSource"]), StrategyVersion: wresearch.Evidence(inputs["strategyVersion"]),
 		ConfigFingerprint: inputs["configFingerprint"], InputFingerprint: inputs["inputFingerprint"],
@@ -95,31 +81,17 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
 	}
 	if len(args.Configs) == 0 {
-		var available []string
-		for _, path := range args.Paths {
-			if path != "@config.yml" && path != "@config.local.yml" {
-				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "unsupported workspace configuration path")
-			}
+		paths, err := wresearch.DraftConfigPaths(args.Paths, func(path string) (string, error) {
 			file, err := s.parsePath(path)
-			if err != nil {
-				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
+			if err == nil {
+				_, err = s.editorFileOpPath(s.DataDir(), file, false)
 			}
-			if _, err := s.editorFileOpPath(s.DataDir(), file, false); err != nil {
-				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration path")
-			}
-			info, err := os.Lstat(file)
-			if os.IsNotExist(err) && path == "@config.local.yml" {
-				continue
-			}
-			if err != nil || !info.Mode().IsRegular() {
-				return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid workspace configuration file")
-			}
-			available = append(available, path)
+			return file, err
+		})
+		if err != nil {
+			return draftOut{}, httpFailure(err)
 		}
-		if len(available) == 0 {
-			return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "a data draft requires configuration inputs")
-		}
-		args.Paths = available
+		args.Paths = paths
 	}
 	if args.StartMS >= args.EndMS {
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "start must precede end")
@@ -161,7 +133,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 	if draftErr != nil {
 		return draftOut{}, httpFailure(draftErr)
 	}
-	source := researchDraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
+	source := wresearch.DraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
 			"market": market.Label, "venue": market.DataVenueID(), "series": "kline",
 			"namespace": wresearch.Evidence(spec.Config().Data)["namespace"],
@@ -199,7 +171,7 @@ func (s *DevServer) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (t
 	if err != nil {
 		return trialDraftOut{}, httpFailure(err)
 	}
-	source := researchDraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
+	source := wresearch.DraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
 	if cfg, err := config.ParseUnifiedYAML(raw, "config.yml"); err == nil {
 		data := configDataSource(cfg.Root, wresearch.Evidence(cfg.Data)["namespace"])

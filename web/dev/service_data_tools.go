@@ -22,17 +22,11 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 	if s.stopped.Load() {
 		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}
-	if !wdata.ValidTool(args.Action) {
-		return dataToolSubmission{code: 400, message: "invalid action"}, nil
-	}
-
-	// 验证必填参数
 	if args.StartMs > 0 && args.EndMs == 0 {
-		if s.Data != nil && s.Data.Clock != nil {
-			args.EndMs = s.Data.Clock.TimeMS()
-		} else {
+		if s.Data == nil || s.Data.Clock == nil {
 			return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server clock is required")
 		}
+		args.EndMs = s.Data.Clock.TimeMS()
 	}
 	var market *exg.MarketCtx
 	mustMarket := wdata.ToolNeedsMarket(args.Action)
@@ -76,12 +70,10 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 		args.Market, args.Exg = market.Label, deps.Exchange
 
 		if len(args.Pairs) == 0 {
-			symbols := deps.Symbols
-			if symbols == nil {
+			if deps.Symbols == nil {
 				return dataToolSubmission{}, errs.NewMsg(errs.CodeParamRequired, "dev server symbol state is required")
 			}
-			exsMap := symbols.ListMarket(market)
-			for _, exs := range exsMap {
+			for _, exs := range deps.Symbols.ListMarket(market) {
 				args.Pairs = append(args.Pairs, exs.Symbol)
 			}
 		}

@@ -2,7 +2,6 @@ package dev
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/mcp"
@@ -19,43 +18,6 @@ func (s *DevServer) connectService() *connect.Service {
 		s.lazy.connect = connect.New(s.DataDir)
 	}
 	return s.lazy.connect
-}
-
-func (s *DevServer) connectStore() (*pairing.Store, error) { return s.connectService().Store() }
-
-// mcpTokenVerifier lets the MCP HTTP listener accept research API keys.
-func (s *DevServer) mcpTokenVerifier() mcp.TokenVerifier {
-	return func(secret string) (mcp.Level, bool) {
-		store, err := s.connectStore()
-		if err != nil {
-			return mcp.Read, false
-		}
-		tok, err := store.Verify(secret)
-		if err != nil || tok.Audience != pairing.AudienceResearch {
-			return mcp.Read, false
-		}
-		if tok.Level >= pairing.LevelOperate {
-			return mcp.Run, true
-		}
-		return mcp.Read, true
-	}
-}
-
-// withConnectExchange mounts POST /api/connect/exchange next to the MCP
-// endpoint. The exchange is unauthenticated by design: the pairing code is the
-// credential, single use, fifteen minutes, rate limited per source.
-func (s *DevServer) withConnectExchange(next http.Handler) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/", next)
-	mux.HandleFunc("/api/connect/exchange", func(w http.ResponseWriter, r *http.Request) {
-		store, err := s.connectStore()
-		if err != nil {
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		store.ExchangeHandler().ServeHTTP(w, r)
-	})
-	return mux
 }
 
 func (s *DevServer) regConnectAPI(api fiber.Router) {

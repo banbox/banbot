@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/mcp/pairing"
 	"net/http"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -16,11 +17,11 @@ type mcpDeploymentIn struct {
 func (s *DevServer) mcpHTTPHandler(level mcp.Level, password string) http.Handler {
 	registry := s.MCPRegistry()
 	if password == "" || !s.deployment.Ready() {
-		return registry.LocalHTTPWithTokens(level, password, nil, s.mcpTokenVerifier())
+		return registry.LocalHTTPWithTokens(level, password, nil, s.connectService().TokenVerifier(pairing.AudienceResearch))
 	}
 	local := s.MCPRegistry()
 	s.registerMCPDeployments(local)
-	return registry.LocalHTTPWithTokens(level, password, local, s.mcpTokenVerifier())
+	return registry.LocalHTTPWithTokens(level, password, local, s.connectService().TokenVerifier(pairing.AudienceResearch))
 }
 
 func (s *DevServer) registerMCPDeployments(r *mcp.Registry) {

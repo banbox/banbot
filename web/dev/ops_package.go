@@ -37,11 +37,10 @@ func packageTaskInfo(req pkg.Request, name string) buildTaskInfo {
 
 func (j packageJournal) Start(ctx context.Context, req pkg.Request, name string) int64 {
 	info := packageTaskInfo(req, name)
-	task, err := j.s.registerBuildTask(ctx, &info)
-	if err != nil || task == nil {
-		return 0
+	if task, err := j.s.registerBuildTask(ctx, &info); err == nil && task != nil {
+		return task.ID
 	}
-	return task.ID
+	return 0
 }
 
 func (j packageJournal) Finish(id int64, req pkg.Request, name string, outcome pkg.Outcome, message string) {
@@ -109,8 +108,10 @@ func (s *DevServer) regPackageAPI(api fiber.Router) {
 // getDeployPackageFile streams a finished package zip.
 func (s *DevServer) getDeployPackageFile(c *fiber.Ctx) error {
 	path, status, size, err := s.packages.File(c.Query("id"))
-	if err != nil {
-		return fail404(err)
+	if _, ok := err.(*fail.Error); ok {
+		return fiber.ErrNotFound
+	} else if err != nil {
+		return err
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -120,13 +121,6 @@ func (s *DevServer) getDeployPackageFile(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, "application/zip")
 	c.Set("X-Content-Type-Options", "nosniff")
 	return c.Status(http.StatusOK).SendStream(file, int(size))
-}
-
-func fail404(err error) error {
-	if _, ok := err.(*fail.Error); ok {
-		return fiber.ErrNotFound
-	}
-	return err
 }
 
 // registerMCPPackageStatus exposes the package status read as a tool.

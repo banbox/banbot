@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"net"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func validateWebAuth(host, password string) error {
 func (s *DevServer) newScheduler() *sched.Scheduler {
 	return sched.New(sched.Deps{Ctx: s.ctx, Wg: &s.wg, Conn: s.Conn, Log: s.logger,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
-		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: withResearchRuntime})
+		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime})
 }
 
 // collectBtResults registers report directories without a task row and drops rows whose report vanished.
