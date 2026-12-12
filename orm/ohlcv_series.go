@@ -1473,7 +1473,7 @@ func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int6
 	if err != nil {
 		return num, err
 	}
-	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, lastMS, insTs, req.AggBig); err != nil {
+	if err = write.finalizeKlineInsert(ctx, exs, timeFrame, startMS, endMS, lastMS, insTs, req.AggBig); err != nil {
 		return num, err
 	}
 	if tx != nil {

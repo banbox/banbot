@@ -709,7 +709,7 @@ func (q *Queries) InsertKLinesAuto(timeFrame string, exs *Instrument, arr []*ban
 	if err != nil {
 		return num, err
 	}
-	if err = write.finalizeKlineInsert(exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
+	if err = write.finalizeKlineInsert(context.Background(), exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
 		return num, err
 	}
 	if tx != nil {
@@ -720,14 +720,17 @@ func (q *Queries) InsertKLinesAuto(timeFrame string, exs *Instrument, arr []*ban
 	return num, nil
 }
 
-func (q *Queries) finalizeKlineInsert(exs *Instrument, timeFrame string, startMS, endMS, lastMS int64,
+// finalizeKlineInsert makes a finished insert durable and visible: it waits until the written rows are readable,
+// records the covered range, waits for the coverage and releases the insert lease. ctx bounds the waits; the
+// lease row is deleted even when ctx is cancelled, so an aborted insert does not hold the lease until its grace
+// period.
+func (q *Queries) finalizeKlineInsert(ctx context.Context, exs *Instrument, timeFrame string, startMS, endMS, lastMS int64,
 	insTs time.Time, aggBig bool) (outErr *errs.Error) {
 	defer func() {
 		if outErr != nil {
 			_ = q.releaseInsertOwnership(exs.ID, timeFrame, insTs)
 		}
 	}()
-	ctx := context.Background()
 	if q.isQuestDB() {
 		if err := waitForQuestKlineTimestampVisible(ctx, q, exs.ID, timeFrame, lastMS); err != nil {
 			return err
@@ -741,7 +744,7 @@ func (q *Queries) finalizeKlineInsert(exs *Instrument, timeFrame string, startMS
 			return err
 		}
 	}
-	if err := q.DelInsKline(ctx, exs.ID, timeFrame, insTs); err != nil {
+	if err := q.DelInsKline(context.WithoutCancel(ctx), exs.ID, timeFrame, insTs); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
