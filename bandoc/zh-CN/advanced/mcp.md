@@ -148,7 +148,7 @@ api_server:
 
 用 `list_tasks` 查找研究、构建、下载和导入任务，再用 `get_task_center_status` 或 `banbot://tasks/v1/{task_id}/status` 按 ID 查询状态。如果开发 Web 在回环地址启用密码保护与托管部署，直接连接并通过认证的 MCP HTTP 客户端还可用 `list_deployments` 和 `get_deployment` 查询模拟部署。
 
-在实盘 MCP 中，`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取所选账户最近保存的巡检发现。`list_operations` 可查找自己近期的审批 ID，`get_operation` 返回指定审批详情。
+在实盘 MCP 中，`get_inspect_result` 和 `banbot://live/v1/inspector/latest` 读取所选账户最近保存的巡检发现。`list_operations` 可查找自己近期的审批 ID（返回 `{items, next_cursor}`，用 `cursor` 翻页），`get_operation` 返回指定审批详情。
 
 用 `banbot://reports/v1/optimizations/{task_id}/trials` 读取优化试验首屏，后续页使用 `get_optimize_trials`。
 

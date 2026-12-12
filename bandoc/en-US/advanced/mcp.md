@@ -148,7 +148,7 @@ Use `submit_backtest_batch` or `submit_backtest_grid` for up to 64 runs and `get
 
 Use `list_tasks` to find research, build, download and import tasks. Read status by ID with `get_task_center_status` or `banbot://tasks/v1/{task_id}/status`. On a password-protected dev Web server bound to loopback with managed deployments enabled, direct authenticated MCP HTTP clients can also use `list_deployments` and `get_deployment` to check paper deployments.
 
-On live MCP, `get_inspect_result` and `banbot://live/v1/inspector/latest` show the last saved inspector findings for the selected account. Use `list_operations` to find your recent approval IDs and `get_operation` to read a specific approval.
+On live MCP, `get_inspect_result` and `banbot://live/v1/inspector/latest` show the last saved inspector findings for the selected account. Use `list_operations` (returns `{items, next_cursor}`; pass `cursor` for the next page) to find your recent approval IDs and `get_operation` to read a specific approval.
 
 For optimization trials, read `banbot://reports/v1/optimizations/{task_id}/trials` and use `get_optimize_trials` for subsequent pages.
 
