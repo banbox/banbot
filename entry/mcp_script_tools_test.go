@@ -7,7 +7,7 @@ import (
 )
 
 func TestReadOnlyMCPWhitelistsOnlyScriptReads(t *testing.T) {
-	for _, name := range scriptmcp.ToolNames {
+	for _, name := range scriptmcp.ToolNames() {
 		if got, want := mcpReadOnlyTool(name), scriptmcp.IsReadTool(name); got != want {
 			t.Errorf("%s: read-only whitelist = %v, want %v", name, got, want)
 		}

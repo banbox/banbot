@@ -55,7 +55,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regBtOps(api)
 	s.regOptimizeAPI(api)
 	s.regAgentAPI(api)
-	s.regScriptAPI(api)
+	op.Fiber(api, op.FiberOptions{}, s.scriptOps()...)
 	s.regTaskCenterAPI(api)
 	s.regDeployAPI(api)
 	s.regPackageAPI(api)

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -258,33 +260,29 @@ func (h *apiHandlers) powState() *powState {
 	return s
 }
 
-// getCaptchaChallenge issues a stateless signed proof-of-work challenge.
-func (h *apiHandlers) getCaptchaChallenge(c *fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, "no-store")
+// captchaChallenge issues a stateless signed proof-of-work challenge.
+func (h *apiHandlers) captchaChallenge(ctx context.Context) (powChallengeResp, error) {
+	p, _ := op.PrincipalFrom(ctx)
 	cfg := h.configView()
 	if cfg == nil || cfg.APIServer == nil || !cfg.APIServer.PowCaptcha.Enable {
-		return fiber.NewError(fiber.StatusNotFound, "pow captcha is not enabled")
+		return powChallengeResp{}, fiber.NewError(fiber.StatusNotFound, "pow captcha is not enabled")
 	}
 	api := cfg.APIServer
 	pc := api.PowCaptcha.Resolved()
-	ip := h.clientIP(c)
+	ip := p.IP
 	st := h.powState()
 	if wait := st.allowIssue(ip, pc.ChallengePerMinute); wait > 0 {
-		return tooManyAttempts(c, "captcha_challenge", ip, "", wait, false)
+		return powChallengeResp{}, rateLimited("captcha_challenge", ip, "", wait, false)
 	}
 	guard, guardCfg := h.loginLimiter(), h.guardConfig()
 	if wait := guard.allowGlobal(guardCfg); wait > 0 {
-		return tooManyAttempts(c, "captcha_challenge", ip, "", wait, true)
+		return powChallengeResp{}, rateLimited("captcha_challenge", ip, "", wait, true)
 	}
 	if strings.TrimSpace(api.JWTSecretKey) == "" {
-		return fiber.NewError(fiber.StatusServiceUnavailable, errCaptchaUnavailable+": captcha is not configured")
+		return powChallengeResp{}, fiber.NewError(fiber.StatusServiceUnavailable, errCaptchaUnavailable+": captcha is not configured")
 	}
 	maxNumber := powDifficulty(pc.MaxNumber, guard.ipPenalty(guardCfg, ip))
-	res, err := issuePow(powSecret(api.JWTSecretKey), st.now(), time.Duration(pc.TTLSeconds)*time.Second, maxNumber)
-	if err != nil {
-		return err
-	}
-	return c.JSON(res)
+	return issuePow(powSecret(api.JWTSecretKey), st.now(), time.Duration(pc.TTLSeconds)*time.Second, maxNumber)
 }
 
 // checkPow enforces the proof-of-work captcha for a login request.

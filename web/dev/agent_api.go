@@ -1,14 +1,11 @@
 package dev
 
 import (
-	"context"
 	"net"
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/kb"
 	"github.com/banbox/banbot/web/agent"
-	"github.com/banbox/banbot/web/mcp"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -55,20 +52,4 @@ func (s *DevServer) checkAgentLocalRequest(c *fiber.Ctx) error {
 	default:
 		return fiber.ErrForbidden
 	}
-}
-
-func registerMCPSkills(r *mcp.Registry) {
-	type skillArgs struct {
-		Name string `json:"name" jsonschema:"Skill name from list_skills"`
-	}
-	mcp.Register(r, "list_skills", "List built-in Banbot workflows", mcp.Read,
-		func(_ context.Context, _ struct{}, _ *mcp.Source) (any, error) { return kb.ListSkills(), nil })
-	mcp.Register(r, "get_skill", "Read a built-in Banbot workflow", mcp.Read,
-		func(_ context.Context, args skillArgs, _ *mcp.Source) (any, error) {
-			content, err := kb.GetSkill(args.Name)
-			if err != nil {
-				return "", mcpError("lookup", "name", err.Error())
-			}
-			return content, nil
-		})
 }

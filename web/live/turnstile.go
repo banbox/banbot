@@ -110,7 +110,7 @@ func verifyTurnstile(ctx context.Context, client httpDoer, endpoint, secret, tok
 }
 
 // checkCaptcha enforces the enabled login captcha (built-in proof of work or Turnstile).
-func (h *apiHandlers) checkCaptcha(c *fiber.Ctx, cfg *config.APIServerConfig, token, powToken, ip string) error {
+func (h *apiHandlers) checkCaptcha(ctx context.Context, cfg *config.APIServerConfig, token, powToken, ip string) error {
 	switch captchaMode(cfg) {
 	case "pow":
 		return h.checkPow(cfg, powToken, ip)
@@ -127,7 +127,7 @@ func (h *apiHandlers) checkCaptcha(c *fiber.Ctx, cfg *config.APIServerConfig, to
 		log.Error("turnstile enabled but secret is missing", zap.String("ip", ip))
 		return fiber.NewError(fiber.StatusServiceUnavailable, errCaptchaUnavailable+": captcha is not configured")
 	}
-	ok, err := verifyTurnstile(c.UserContext(), turnstileHTTP, turnstileVerifyURL, secret, token, ip)
+	ok, err := verifyTurnstile(ctx, turnstileHTTP, turnstileVerifyURL, secret, token, ip)
 	if err != nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, errCaptchaUnavailable+": captcha verification service unreachable, try again later")
 	}
@@ -138,21 +138,19 @@ func (h *apiHandlers) checkCaptcha(c *fiber.Ctx, cfg *config.APIServerConfig, to
 	return nil
 }
 
-func (h *apiHandlers) getAuthOptions(c *fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	ts := map[string]any{"enabled": false, "site_key": ""}
-	if cfg := h.configView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.Turnstile.Enable {
-		ts["enabled"] = true
-		ts["site_key"] = cfg.APIServer.Turnstile.SiteKey
-	}
-	pow := map[string]any{"enabled": false, "max_number": 0}
-	if cfg := h.configView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.PowCaptcha.Enable {
-		pow["enabled"] = true
-		pow["max_number"] = cfg.APIServer.PowCaptcha.Resolved().MaxNumber
-	}
+// authOptions reports the login captcha the robot requires.
+func (h *apiHandlers) authOptions() authOptionsOut {
+	var out authOptionsOut
 	var api *config.APIServerConfig
 	if cfg := h.configView(); cfg != nil {
 		api = cfg.APIServer
 	}
-	return c.JSON(fiber.Map{"captcha": captchaMode(api), "turnstile": ts, "pow": pow})
+	if api != nil && api.Turnstile.Enable {
+		out.Turnstile.Enabled, out.Turnstile.SiteKey = true, api.Turnstile.SiteKey
+	}
+	if api != nil && api.PowCaptcha.Enable {
+		out.Pow.Enabled, out.Pow.MaxNumber = true, api.PowCaptcha.Resolved().MaxNumber
+	}
+	out.Captcha = captchaMode(api)
+	return out
 }

@@ -48,7 +48,7 @@ func (h *apiHandlers) riskSummaryOp() op.Op {
 
 // botAccountOps are the operations bound to the account of the request.
 func (h *apiHandlers) botAccountOps() []op.Op {
-	return append([]op.Op{h.riskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.approvalOps()...)
+	return slices.Concat([]op.Op{h.riskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.approvalOps(), h.killSwitchOps())
 }
 
 // mountBotOps registers the operation routes of the /api/bot group (and the series reads under kline).
@@ -68,7 +68,7 @@ var accountHeader = op.Header{Name: "X-Account", Required: true,
 func (h *apiHandlers) apiMounts(cfg config.LiveMCPConfig) []op.Mount {
 	connectOps := h.connectOps(cfg)
 	return []op.Mount{
-		{Prefix: "/api", Ops: connectOps[:1]},
+		{Prefix: "/api", Ops: slices.Concat(connectOps[:1], h.publicOps(), []op.Op{h.inspectResultOp()})},
 		{Prefix: "/api/bot", Ops: h.botInfoOps()},
 		{Prefix: "/api/bot", Ops: slices.Concat(h.botAccountOps(), h.dashboardOps(), h.toolOps(), h.dashboardOnlyOps(), h.controlOps(), h.configEditOps(), []op.Op{h.notificationTestOp()}, h.scriptReadOps(), h.scriptPreAuthOps(), []op.Op{h.agentOrderOp()}), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/bot", Ops: connectOps[1:], Headers: []op.Header{{Name: "X-Account", Description: accountHeader.Description}}},

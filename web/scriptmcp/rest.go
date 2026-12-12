@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"net/http"
 
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp"
@@ -16,29 +14,6 @@ import (
 // The caller (an authenticated browser user) is the human who confirms.
 
 func (e *Env) tools() toolset { return toolset{get: func() *Env { return e }} }
-
-// HTTPStatus maps a handler error to an HTTP status and public message.
-func HTTPStatus(err error) (int, string) {
-	var te *mcp.ToolError
-	if !errors.As(err, &te) {
-		return http.StatusInternalServerError, "operation failed"
-	}
-	switch te.Code {
-	case mcp.CodeInvalidArgument:
-		return http.StatusBadRequest, te.Reason
-	case mcp.CodeNotFound:
-		return http.StatusNotFound, te.Reason
-	case mcp.CodeForbidden:
-		return http.StatusForbidden, te.Reason
-	case mcp.CodeConflict:
-		return http.StatusConflict, te.Reason
-	case mcp.CodeRateLimited:
-		return http.StatusTooManyRequests, te.Reason
-	case mcp.CodeUnavailable:
-		return http.StatusServiceUnavailable, te.Reason
-	}
-	return http.StatusInternalServerError, "operation failed"
-}
 
 // APIList returns every script with its latest version and active state.
 func (e *Env) APIList(ctx context.Context) (any, error) {

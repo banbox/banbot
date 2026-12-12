@@ -17,7 +17,7 @@ func (s *DevServer) readOps() []op.Op {
 // apiMounts lists every operation route of the dev server with its prefix; the OpenAPI document and the
 // generated TypeScript types are built from it.
 func (s *DevServer) apiMounts() []op.Mount {
-	mounts := []op.Mount{{Prefix: "/api/dev", Ops: slices.Concat(s.readOps(), s.btOps(), s.scriptReadOps(), s.diagnosticOps(), strictOps(s.auditOps()), s.connectOps(), s.deployOps(), s.factorRESTOps())}}
+	mounts := []op.Mount{{Prefix: "/api/dev", Ops: slices.Concat(s.readOps(), s.btOps(), s.scriptOps(), s.diagnosticOps(), strictOps(s.auditOps()), s.connectOps(), s.deployOps(), s.factorRESTOps())}}
 	if s.Data != nil {
 		mounts = append(mounts, op.Mount{Prefix: "/api/kline", Ops: base.KlineOps(s.Data)})
 	}

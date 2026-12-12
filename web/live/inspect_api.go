@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"os"
 
 	"github.com/banbox/banbot/web/inspect"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -21,35 +24,47 @@ type inspectResultResponse struct {
 	Report    *inspect.Report `json:"report,omitempty"`
 }
 
-func (h *apiHandlers) regInspectAPI(api fiber.Router, auth fiber.Handler) {
-	api.Get("/api/inspect_result", auth, h.getInspectResult)
+type inspectResultIn struct {
+	Account string `json:"account" query:"account" validate:"required" jsonschema:"Account of the robot; it must be granted to the login"`
 }
 
-func (h *apiHandlers) getInspectResult(c *fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, "no-store")
+// inspectResultOp is the full inspector report of an account; it is REST only (the Agent's get_inspect_result
+// reports finding codes and counts).
+func (h *apiHandlers) inspectResultOp() op.Op {
+	return accountOp(h, op.Meta{Name: "get_inspect_report", Path: "/inspect_result", Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true,
+		Summary: "Read the latest full inspector report of an account"},
+		func(_ context.Context, account string, _ inspectResultIn) (inspectResultResponse, error) {
+			dir := os.Getenv(inspectResultsEnv)
+			if dir == "" {
+				return inspectResultResponse{}, nil
+			}
+			report, err := readInspectResult(dir, account)
+			if errors.Is(err, fs.ErrNotExist) {
+				return inspectResultResponse{}, nil
+			}
+			if err != nil {
+				return inspectResultResponse{}, &mcp.ToolError{Code: mcp.CodeInternal, Stage: "execution", Reason: "inspector result unavailable"}
+			}
+			return inspectResultResponse{Available: true, Report: report}, nil
+		})
+}
+
+// inspectPrincipal binds the request to the account named by the query: the query account is the sole input to
+// the dashboard account check.
+func (h *apiHandlers) inspectPrincipal(c *fiber.Ctx) (op.Principal, error) {
 	if _, ok := c.Locals("accounts").(map[string]string); !ok {
-		return fiber.ErrUnauthorized
+		return op.Principal{}, fiber.ErrUnauthorized
 	}
 	account := c.Query("account")
 	if account == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "query parameter `account` missing")
+		return op.Principal{}, fiber.NewError(fiber.StatusBadRequest, "query parameter `account` missing")
 	}
-	// Use the query account as the sole input to the dashboard account check.
 	c.Request().Header.Set("X-Account", account)
-	return h.withStatusAccount(c, func(account string) error {
-		dir := os.Getenv(inspectResultsEnv)
-		if dir == "" {
-			return c.JSON(inspectResultResponse{})
-		}
-		report, err := readInspectResult(dir, account)
-		if errors.Is(err, fs.ErrNotExist) {
-			return c.JSON(inspectResultResponse{})
-		}
-		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "inspector result unavailable")
-		}
-		return c.JSON(inspectResultResponse{Available: true, Report: report})
-	})
+	return h.accountPrincipal(c)
+}
+
+func (h *apiHandlers) regInspectAPI(api fiber.Router, auth fiber.Handler) {
+	op.Fiber(api.Group("/api"), op.FiberOptions{Principal: h.inspectPrincipal, Before: []fiber.Handler{auth}}, h.inspectResultOp())
 }
 
 func readInspectResult(dir, account string) (*inspect.Report, error) {

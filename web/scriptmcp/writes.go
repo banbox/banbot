@@ -17,8 +17,8 @@ import (
 // ---- put_script ----
 
 type putArgs struct {
-	Name           string `json:"name" jsonschema:"Script name: lowercase letters, digits, _ or -, starting with a letter, up to 64 chars"`
-	Source         string `json:"source"`
+	Name           string `json:"name" validate:"required" jsonschema:"Script name: lowercase letters, digits, _ or -, starting with a letter, up to 64 chars"`
+	Source         string `json:"source" validate:"required"`
 	Slot           string `json:"slot,omitempty"`
 	Note           string `json:"note,omitempty" jsonschema:"Short change note stored with the version"`
 	IdempotencyKey string `json:"idempotency_key"`
@@ -82,8 +82,8 @@ func digest(parts ...string) string {
 // ---- reads ----
 
 type nameArgs struct {
-	Name    string `json:"name"`
-	Version int    `json:"version,omitempty" jsonschema:"0 selects the latest version"`
+	Name    string `json:"name" validate:"required"`
+	Version int    `json:"version,omitempty" validate:"gte=0" jsonschema:"0 selects the latest version"`
 }
 
 func (t toolset) getScript(ctx context.Context, a nameArgs, _ *mcp.Source) (any, error) {
@@ -151,8 +151,8 @@ func clamp(v, def, max int) int {
 }
 
 type historyArgs struct {
-	Name   string `json:"name"`
-	Before int    `json:"before,omitempty" jsonschema:"Return versions below this number (source.next_cursor)"`
+	Name   string `json:"name" validate:"required"`
+	Before int    `json:"before,omitempty" validate:"gte=0" jsonschema:"Return versions below this number (source.next_cursor)"`
 	Limit  int    `json:"limit,omitempty"`
 }
 
@@ -190,7 +190,7 @@ func (t toolset) history(ctx context.Context, a historyArgs, src *mcp.Source) (a
 type runsArgs struct {
 	Name   string `json:"name,omitempty"`
 	Status string `json:"status,omitempty" jsonschema:"ok or failed"`
-	Before int64  `json:"before,omitempty" jsonschema:"Return runs with an ID below this (source.next_cursor)"`
+	Before int64  `json:"before,omitempty" validate:"gte=0" jsonschema:"Return runs with an ID below this (source.next_cursor)"`
 	Limit  int    `json:"limit,omitempty"`
 }
 
@@ -215,8 +215,8 @@ func (t toolset) runs(ctx context.Context, a runsArgs, src *mcp.Source) (any, er
 // ---- state changes ----
 
 type changeArgs struct {
-	Name               string   `json:"name"`
-	Version            int      `json:"version,omitempty" jsonschema:"Version to activate; 0 selects the latest"`
+	Name               string   `json:"name" validate:"required"`
+	Version            int      `json:"version,omitempty" validate:"gte=0" jsonschema:"Version to activate; 0 selects the latest"`
 	Symbols            []string `json:"symbols,omitempty" jsonschema:"Trigger symbols for signal scripts"`
 	Timeframes         []string `json:"timeframes,omitempty" jsonschema:"Trigger timeframes for signal scripts"`
 	Cron               string   `json:"cron,omitempty"`
@@ -225,14 +225,14 @@ type changeArgs struct {
 }
 
 type rollbackArgs struct {
-	Name           string `json:"name"`
+	Name           string `json:"name" validate:"required"`
 	ToVersion      int    `json:"to_version" jsonschema:"Older version to re-activate"`
 	IdempotencyKey string `json:"idempotency_key"`
 	ConfirmFP      string `json:"confirm_fingerprint,omitempty"`
 }
 
 type disableArgs struct {
-	Name           string `json:"name"`
+	Name           string `json:"name" validate:"required"`
 	IdempotencyKey string `json:"idempotency_key"`
 	ConfirmFP      string `json:"confirm_fingerprint,omitempty"`
 }

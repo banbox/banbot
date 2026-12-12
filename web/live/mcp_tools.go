@@ -1,7 +1,6 @@
 package live
 
 import (
-	"context"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -12,30 +11,6 @@ import (
 
 func liveToolError(stage, field, reason string) *mcp.ToolError {
 	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
-}
-
-type liveMCPEmpty struct{}
-
-func registerLiveRead[Args any](registry *mcp.Registry, name, description string, read func(context.Context, string, Args, *mcp.Source) (any, error)) {
-	mcp.Register(registry, name, description, mcp.Read, func(ctx context.Context, args Args, source *mcp.Source) (any, error) {
-		identity, err := mcpIdentity(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return read(ctx, identity.Account, args, source)
-	})
-}
-
-func liveAccountRead[T any](read func(string) (T, error)) func(context.Context, string, liveMCPEmpty, *mcp.Source) (any, error) {
-	return func(_ context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-		return read(account)
-	}
-}
-
-func liveContextRead[T any](read func(context.Context, string) (T, error)) func(context.Context, string, liveMCPEmpty, *mcp.Source) (any, error) {
-	return func(ctx context.Context, account string, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
-		return read(ctx, account)
-	}
 }
 
 func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
