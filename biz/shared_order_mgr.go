@@ -595,7 +595,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 			}
 		}
 		if copy.Leverage == 0 {
-			gate := OrderMgr{runtimeCfg: defaults}
+			gate := entryGate{runtimeCfg: defaults}
 			copy.Leverage = gate.accountLeverage()
 		}
 		allowed, err := m.allowEntry(state, snapshot, exs, tf, &copy)

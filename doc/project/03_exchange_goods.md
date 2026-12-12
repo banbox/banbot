@@ -27,7 +27,7 @@
 | `market_history.go` | 可选能力 `MarketHistoryProvider`：`FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`MarketVersion{FromMS, Market}`）。banexg 与交易所接口目前只给出当前市场表，没有适配器实现它；经 `exg.Capability[exg.MarketHistoryProvider]` 取得，`banbot instrument import-rules --from-venue` 与 `orm.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 |
 | `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolvePriceSymbol`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`） |
-| `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`biz.OrderMgr` 与 `ormo.InOutOrder.UpdateFee` 共用 |
+| `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`biz.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
 | `calendar.go` | banexg → `calendar` 的转换与 `calendar_id` 推导：`CalendarTemplates`、`CalendarTemplateJSON`、`CalendarRefOf`/`CalendarID`、`CalendarTemplateSpec`、`CalendarDays` |
 | `calendar_store.go` | 日历持久化的接口与中立类型：`CalendarStore`、`CalendarCoverage`、`CalendarUpdate`、`MergeCalendarCoverage`、`BuildCalendar`、`LoadCalendar`、时段 JSON 编解码（数据库实现在 `orm/calendar_store.go`） |
 | `calendar_sync.go` | `CalendarSyncer.Sync`（按缺失覆盖从 `CalendarProvider` 或时段模板取数并落库）与 `CalendarLoader`（runtime 级的 `calendar.Registry` 装载器） |

@@ -17,7 +17,7 @@ func (badSymbolExchange) PriceSymbolParts(string) ([4]string, *errs.Error) {
 }
 
 func TestCutOrderSkipsWalletSplitWhenSymbolPartsFail(t *testing.T) {
-	mgr := &OrderMgr{Account: "a", runtimeCore: &core.State{}, markets: exg.MarketsOf(badSymbolExchange{})}
+	mgr := &SimBroker{entryGate: entryGate{Account: "a", runtimeCore: &core.State{}}, markets: exg.MarketsOf(badSymbolExchange{})}
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Symbol: "BAD", Strategy: "s"},
 		Enter:  &ormo.ExOrder{Amount: 2},

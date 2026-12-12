@@ -96,7 +96,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	if err := account.Reconcile("startup", now); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	manager, ok := biz.GetOdMgrWithState(f.rt.Trading, "default").(*biz.HubOrderMgr)
 	if !ok {
 		t.Fatalf("local-account bridge must install HubOrderMgr, got %T", biz.GetOdMgrWithState(f.rt.Trading, "default"))

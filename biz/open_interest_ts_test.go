@@ -144,7 +144,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	if err := BindRuntimeDeps(deps); err != nil {
 		t.Fatal(err)
 	}
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "default"}}
+	mgr := &SimBroker{entryGate: entryGate{Account: "default"}}
 	mgr.bindRuntimeDeps(deps)
 	trading.SetOrderManager("default", mgr)
 

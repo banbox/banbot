@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func setup071(t *testing.T, slipBps, penaltyBps float64) *LocalOrderMgr {
+func setup071(t *testing.T, slipBps, penaltyBps float64) *SimBroker {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -25,14 +25,14 @@ func setup071(t *testing.T, slipBps, penaltyBps float64) *LocalOrderMgr {
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: slipBps, BTGapBars: 3, BTGapMinHours: 48, BTDelistPenaltyBps: penaltyBps}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
+	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
 	// a simulated account: its money and positions are an account ledger
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})
 	return mgr
 }
 
-func open071(t *testing.T, mgr *LocalOrderMgr, id int64, short bool, t0 int64) *ormo.InOutOrder {
+func open071(t *testing.T, mgr *SimBroker, id int64, short bool, t0 int64) *ormo.InOutOrder {
 	t.Helper()
 	od := cleanupPendingExit(id, "DEAD/USDT:USDT")
 	od.BindState(mgr.orderState())

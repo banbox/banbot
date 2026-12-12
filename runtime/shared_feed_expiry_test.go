@@ -65,7 +65,7 @@ func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("feed-restart", 102); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
 	adapter.cancelFillSteps = 2
 	emit("1m", 102)

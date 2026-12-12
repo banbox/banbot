@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-func configureSignalLog(log *BacktestSignalLog) func(*LocalOrderMgr) {
-	return func(manager *LocalOrderMgr) {
+func configureSignalLog(log *BacktestSignalLog) func(*SimBroker) {
+	return func(manager *SimBroker) {
 		manager.SetBacktestSignalLog(log)
 		manager.walletDeps.Strategies.SetOrderRequestObserver(log.ObserveRequest)
 	}

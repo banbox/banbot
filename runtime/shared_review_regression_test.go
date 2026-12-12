@@ -107,7 +107,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 	if err := f.rt.SharedExecution().Reconcile("review-ack-recovery", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
 	orders, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
@@ -137,7 +137,7 @@ func restartSharedReviewFixture(t *testing.T, f *sharedTriggerFixture) {
 	if err := rt.SharedExecution().Reconcile("restart-review", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
 }
 

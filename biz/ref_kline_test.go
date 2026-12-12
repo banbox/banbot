@@ -141,7 +141,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false, coreState.Stop)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false, coreState.Stop)
 	trader, tErr := NewTraderWithRuntimeDeps(deps)
 	if tErr != nil {
 		t.Fatal(tErr)

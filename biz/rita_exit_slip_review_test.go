@@ -15,7 +15,7 @@ import (
 )
 
 // rita round2: ExitAndFill (data-gap / bot_stop / force exits) must pay the configured slippage, adverse to the position.
-func setupSlipExitTest(t *testing.T, bps float64) *LocalOrderMgr {
+func setupSlipExitTest(t *testing.T, bps float64) *SimBroker {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -25,7 +25,7 @@ func setupSlipExitTest(t *testing.T, bps float64) *LocalOrderMgr {
 	state.BackTestMode, state.EnvReal = true, false
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}, BTNetCost: 15, BTSlippageBps: bps}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
+	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000}) // a simulated account on its ledger
 	return mgr

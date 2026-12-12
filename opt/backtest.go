@@ -259,7 +259,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, isOpt bool, onBar 
 	if isOpt {
 		stopBacktest = b.dp.Terminate
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(*deps, b.orderCB, !isOpt, stopBacktest)
+	biz.InitSimOrderMgr(*deps, b.orderCB, !isOpt, stopBacktest)
 	return b
 }
 
@@ -1625,7 +1625,11 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			}
 		}
 		if len(allowed) > 0 {
-			if err := manager.RelayOrders(allowed); err != nil {
+			simMgr, ok := manager.(biz.SimOrderMgr)
+			if !ok {
+				return errs.NewMsg(core.ErrRunTime, "relaying orders requires the simulation order manager")
+			}
+			if err := simMgr.RelayOrders(allowed); err != nil {
 				return err
 			}
 		}

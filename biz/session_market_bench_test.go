@@ -2,7 +2,7 @@ package biz
 
 // Per-bar cost of a session market on the real back-test path: 50 A-share-like instruments (Shanghai sessions
 // 09:30-11:30 and 13:00-15:00, lots of 100, T+1, price limits in the limit_up/limit_down columns, one 2-for-1
-// split on the first instrument) fed through one data.SeriesFeeder each, in front of Trader, LocalOrderMgr and
+// split on the first instrument) fed through one data.SeriesFeeder each, in front of Trader, SimBroker and
 // the account ledger, with examples:ma_cross as the strategy. BenchmarkBacktestBaseline is the crypto
 // reference (24x7, 6 perpetuals); compare ns/bar and allocs/bar of the three:
 //

@@ -69,7 +69,7 @@ func TestUpdateByDataSeriesSkipsTrailingBeforeEntryFill(t *testing.T) {
 			od.SetInfo(ormo.OdInfoCallbackPct, 1.0)
 			event := orm.NewDataSeriesFromKline(&orm.Instrument{ID: 1, Symbol: od.Symbol}, "1m",
 				&banexg.Kline{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}, nil, true, true)
-			if err := mgr.OrderMgr.UpdateByDataSeries([]*ormo.InOutOrder{od}, event); err != nil {
+			if err := mgr.updateOrderProfits([]*ormo.InOutOrder{od}, event); err != nil {
 				t.Fatal(err)
 			}
 			if got := od.GetInfoFloat64(ormo.OdInfoTrailingBest) > 0; got != test.want {

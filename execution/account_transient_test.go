@@ -112,11 +112,14 @@ type reportRig struct {
 	errs      <-chan error
 }
 
-func newReportRig(t *testing.T) *reportRig {
+func newReportRig(t *testing.T, timing ...ExecutionTiming) *reportRig {
 	t.Helper()
 	b, venue := strategyService(t, true)
 	fake := &reportFake{PaperAdapter: venue, reports: make(chan BanexgStreamReport, 8), borrow: b}
 	b.service.opts.Adapter = fake
+	if len(timing) > 0 {
+		b.service.opts.Timing = timing[0]
+	}
 	rig := &reportRig{t: t, b: b, fake: fake, committed: make(chan struct{}, 64)}
 	unsubscribe, err := b.SubscribeCommitted(func() {
 		select {
@@ -376,7 +379,7 @@ func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 }
 
 // Real 5s ticks: the first periodic tick reconciles (one venue snapshot) and
-// fetches funding; later ticks within privateReconcileInterval take no venue
+// fetches funding; later ticks within ReconcileInterval take no venue
 // snapshot and do not refetch funding, and a transient failure never freezes.
 func TestReportWorkerPeriodicTicksFetchFundingAtMostPerInterval(t *testing.T) {
 	rig := newReportRig(t)
@@ -393,7 +396,7 @@ func TestReportWorkerPeriodicTicksFetchFundingAtMostPerInterval(t *testing.T) {
 	}
 	time.Sleep(6 * time.Second) // at least one more 5s tick inside the interval
 	if _, snap := rig.fake.counts(); snap != 1 {
-		t.Fatalf("ticks inside privateReconcileInterval took %d venue snapshots, want 1", snap)
+		t.Fatalf("ticks inside ReconcileInterval took %d venue snapshots, want 1", snap)
 	}
 	if n, _ := rig.fake.counts(); n != 1 {
 		t.Fatalf("periodic ticks fetched funding %d times", n)

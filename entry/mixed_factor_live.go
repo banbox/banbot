@@ -263,7 +263,7 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	if err != nil {
 		return err
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), rt.OrderNotifyCallback(), false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), rt.OrderNotifyCallback())
 	if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
 		return err
 	}

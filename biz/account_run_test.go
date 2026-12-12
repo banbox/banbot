@@ -29,7 +29,7 @@ func TestAccountRunsRebuildOnRegistryChange(t *testing.T) {
 		t.Fatalf("runs are not in name order: %v", keys)
 	}
 
-	mgr := &LocalOrderMgr{}
+	mgr := &SimBroker{}
 	deps.Trading.SetOrderManager("b", mgr)
 	second := trader.accountRuns()
 	if second == first || second.find("b").mgr != mgr || second.find("b").local != mgr {
@@ -70,7 +70,7 @@ func TestAccountRunsSimulatedAccountsShareDefault(t *testing.T) {
 	deps.Accounts = map[string]*config.AccountConfig{"x": {}, "y": {NoTrade: true}}
 	deps.DefaultAccount = "def"
 	deps.Core.EnvReal = false
-	mgr := &LocalOrderMgr{}
+	mgr := &SimBroker{}
 	deps.Trading.SetOrderManager("def", mgr)
 	runs := trader.accountRuns()
 	for _, key := range []string{"x", "y"} {

@@ -68,7 +68,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	if len(manualProjection) == 0 || !manualProjection[0] {
-		biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), nil, false)
+		biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 		f.manager = biz.GetOdMgrWithState(f.rt.Trading, "default")
 	}
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
@@ -206,7 +206,7 @@ func TestSharedTrailingRestoresActualAnchor(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("restart-trailing", 104); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgrWithState(rt.Trading, "default")
 	f.observe(t, 109, 4)
 	if f.steps(t) != 10 {

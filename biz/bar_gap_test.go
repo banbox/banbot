@@ -38,7 +38,7 @@ func TestBarGapExceeded(t *testing.T) {
 	}
 }
 
-func setupDelistTest(t *testing.T, gapBars int, bps float64) *LocalOrderMgr {
+func setupDelistTest(t *testing.T, gapBars int, bps float64) *SimBroker {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {
@@ -50,7 +50,7 @@ func setupDelistTest(t *testing.T, gapBars int, bps float64) *LocalOrderMgr {
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: bps, BTGapBars: gapBars, BTGapMinHours: 48}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, RuntimeDeps{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear), DefaultAccount: "cleanup-test"})
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{Account: "cleanup-test", callBack: func(*ormo.InOutOrder, bool) {}}, zeroAmts: make(map[string]int)}
+	mgr := &SimBroker{entryGate: entryGate{Account: "cleanup-test"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: make(map[string]int)}
 	mgr.bindRuntimeDeps(*trader.RuntimeDependencies())
 	// a simulated account: its money and positions are an account ledger
 	mgr.walletsForOrder().SetWallets(map[string]float64{"USDT": 1_000_000})

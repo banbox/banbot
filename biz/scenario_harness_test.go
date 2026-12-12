@@ -3,7 +3,7 @@ package biz
 // Harness of the back-test scenario tests (scenario_*_test.go).
 //
 // Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
-// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), LocalOrderMgr matches the working
+// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
 // orders against the next bar and books every fill, fee and settlement event in the account ledger
 // (AccountLedger over execution.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
@@ -78,7 +78,7 @@ type scnEnv struct {
 	setup    scnSetup
 	deps     RuntimeDeps
 	wallets  *BanWallets
-	mgr      *LocalOrderMgr
+	mgr      *SimBroker
 	trader   Trader
 	loc      *time.Location
 	tfMS     int64
@@ -282,8 +282,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	}
 	env.deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	env.wallets = InitFakeWalletsWithRuntimeDeps(env.deps)
-	InitLocalOrderMgrWithRuntimeDeps(env.deps, func(*ormo.InOutOrder, bool) {}, false)
-	env.mgr = env.deps.Trading.OrderManager("default").(*LocalOrderMgr)
+	InitSimOrderMgr(env.deps, func(*ormo.InOutOrder, bool) {}, false)
+	env.mgr = env.deps.Trading.OrderManager("default").(*SimBroker)
 
 	tfScores := make(map[int32]map[string]float64, len(pairs))
 	var tradedIns []*orm.Instrument

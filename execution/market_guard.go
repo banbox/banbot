@@ -3,7 +3,6 @@ package execution
 import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
 )
 
@@ -104,34 +103,6 @@ func (i Instrument) GuardFill(side OrderSide, opening bool, price float64, state
 		return FillDeferred, why.String()
 	}
 	return FillAllowed, ""
-}
-
-// MatchPendingGuarded is MatchPending for a rule-bound instrument: the bar match stands only if the guard
-// allows a fill at the matched price. values is the bar's DataSeries.Values row (price band columns);
-// state carries status and session and may already carry a band, which the row overrides when present.
-// A deferred or refused match returns matched=false with the verdict and its code; the order stays with
-// the caller, exactly as an unmatched one.
-func (p OHLCProfile) MatchPendingGuarded(inst Instrument, bar *orm.SeriesOHLCV, values map[string]any, order OHLCOrder, tfSecs int, netCost float64, state MarketState) (fill OHLCFill, matched bool, verdict FillVerdict, code string) {
-	fill, matched = p.MatchPending(bar, order, tfSecs, netCost)
-	if !matched {
-		return fill, false, FillAllowed, ""
-	}
-	if up, down := BarLimits(values); up > 0 || down > 0 {
-		if up > 0 {
-			state.LimitUp = up
-		}
-		if down > 0 {
-			state.LimitDown = down
-		}
-	}
-	side := Sell
-	if order.IsBuy {
-		side = Buy
-	}
-	if verdict, code = inst.GuardFill(side, order.Enter, fill.Price, state); verdict != FillAllowed {
-		return fill, false, verdict, code
-	}
-	return fill, true, FillAllowed, ""
 }
 
 // LiquidationDue is the rule-driven liquidation test for one account valuation: only margined positions

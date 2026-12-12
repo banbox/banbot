@@ -20,7 +20,7 @@ func ObserveLocalBacktestOrders(deps *RuntimeDeps, observe strat.FnOdChange) (fu
 		return nil, fmt.Errorf("order lifecycle requires a local backtest order manager")
 	}
 	for _, manager := range managers {
-		local, ok := manager.(*LocalOrderMgr)
+		local, ok := manager.(*SimBroker)
 		if !ok || !local.isBacktest() {
 			return nil, fmt.Errorf("order lifecycle is supported only by local backtest order managers")
 		}
@@ -35,7 +35,7 @@ func ObserveLocalBacktestOrders(deps *RuntimeDeps, observe strat.FnOdChange) (fu
 	}
 	restore := make([]func(), 0, len(managers))
 	for account, manager := range managers {
-		local := manager.(*LocalOrderMgr)
+		local := manager.(*SimBroker)
 		afterEnter, afterExit := local.afterEnter, local.afterExit
 		local.afterEnter = func(order *ormo.InOutOrder) *errs.Error {
 			if afterEnter != nil {

@@ -851,7 +851,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - 优化与回测子进程依赖 `os.Executable()` 重入。修改 `optimizeChildBaseArgs` 时要保留 `--out`、`--config`、`--data-prepared` 等必要参数。
 - Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`dev/common.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `orm.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
-- 实盘路径不应绕过 `OrderMgr` 与 `execution.SharedAccount`，否则会破坏账户归属与对账。
+- 实盘路径不应绕过订单管理器与 `execution.SharedAccount`，否则会破坏账户归属与对账。
 - **`*errs.Error` 与 `error` 不可混用**（仓库级门禁 `scripts/typednil_test.go` 见 `01_foundation.md`「常见易踩坑」；新增违规必须修复或登记白名单）：`rt.NewFactorLiveProvider`、`live.NewCryptoTraderWithRuntimeDeps`、`trader.StartWebAPI` 返回 `*errs.Error`。把它的结果赋给 `error` 类型变量（例如函数里已有的 `err`）会把 nil 指针变成非 nil 的 `error` 接口，机器人在启动后立即以空错误退出。必须用专用变量（如 `providerErr`、`traderErr`、`apiErr`）接收；`entry/typed_nil_error_test.go` 对 `time_series_hub.go`、`time_series_execution.go` 中 `NewFactorLiveProvider` 的赋值做了静态检查。
 - 时序机器人的运行循环（`runTimeSeriesHubAccount`）返回前会记录原因告警 `time-series robot stopping: ...`：`entry context ended`（入口 context 取消）、`runtime ended`（runtime 结束，带 `hubRobotRuntimeError`）或 `market data subscription ended`（行情订阅出错）。取消会被上游当作正常停止，排查退出原因看这条日志。
 

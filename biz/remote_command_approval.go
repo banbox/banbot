@@ -125,12 +125,12 @@ func (s *RemoteCommandService) runApprovedMCPClose(cmd RemoteCommand) (*RemoteCo
 		}
 		order := orders[id]
 		req := approvedCloseRequest(cmd, id, order)
-		var localExit *OrderMgr
+		var localExit *SimBroker
 		if req != nil {
 			target.Pair, target.Strategy = order.Symbol, order.Strategy
 			switch mgr := manager.(type) {
-			case *LocalOrderMgr:
-				localExit = &mgr.OrderMgr
+			case *SimBroker:
+				localExit = mgr
 			case *HubOrderMgr, *SharedOrderMgr:
 				// Execution-backed managers submit against this identity.
 				view, identity := *order, *order.IOrder

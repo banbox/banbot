@@ -12,6 +12,8 @@ import (
 	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/sim"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -21,8 +23,40 @@ import (
 	"go.uber.org/zap"
 )
 
-type LocalOrderMgr struct {
-	OrderMgr
+// SimBroker is the backtest / simulation order manager: bar-driven matching (execution/sim), the account ledger
+// and strategy callbacks, all in process. Live and dry-run accounts never use it; they are served by
+// HubOrderMgr / SharedOrderMgr. The run mode is decided once when the broker is bound (backtest).
+type SimBroker struct {
+	entryGate
+	callBack        func(order *ormo.InOutOrder, isEnter bool)
+	afterEnter      FuncHandleIOrder
+	afterExit       FuncHandleIOrder
+	prices          *com.PriceState
+	markets         *exg.Markets
+	dump            *orm.DumpSink
+	symbols         *orm.Catalog
+	wallet          *BanWallets
+	seenSeriesMu    sync.RWMutex
+	seenSeriesEndMS map[observedSeriesKey]int64
+	signalLog       *BacktestSignalLog
+	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
+	sortedOpens []*ormo.InOutOrder
+
+	fundingMu       sync.Mutex
+	fundingRepo     orm.SeriesRepo
+	fundingLoaded   map[int32]bool
+	fundingStored   map[int32][]fundingRatePoint
+	fundingStreamed map[int32][]fundingRatePoint
+
+	// rejects counts the orders the account ledger refused, by instrument and code (see surfaceReject).
+	rejects map[rejectKey]int
+	// forceClose marks the final close of a run: a close the rules would refuse now (T+N locks, suspension) is
+	// booked as a fact instead of leaving the position open.
+	forceClose bool
+	// backtest is Core.BackTestMode read once at bind time: funding, gaps, rolls and the sim clock only run
+	// in a backtest.
+	backtest bool
+
 	showLog      bool
 	zeroAmts     map[string]int
 	stopBacktest func()
@@ -42,17 +76,10 @@ type LocalOrderMgr struct {
 
 type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)
 
-// InitLocalOrderMgrWithRuntimeDeps binds order matching and wallet symbol
-// accounting to one explicit Runtime; there is no initializer without one.
-func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
-	if deps.HubOrderBridge != nil {
-		initHubOrderMgr(deps, callBack)
-		return
-	}
-	if deps.SharedExecution != nil {
-		initSharedOrderMgr(deps, callBack)
-		return
-	}
+// InitSimOrderMgr installs a SimBroker for every tradable account of the runtime: order matching and wallet
+// symbol accounting bound to one explicit Runtime. Backtest and optimisation use it; accounts served by an
+// account owner (Hub / Shared) use InitHubOrderMgr / InitSharedOrderMgr instead.
+func InitSimOrderMgr(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
 	requireRuntimeDeps(deps)
 	var stopBacktest func()
 	if deps.Core != nil {
@@ -67,8 +94,9 @@ func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog
 		}
 		manager := deps.Trading.OrderManager(account)
 		if manager == nil {
-			odMgr := &LocalOrderMgr{
-				OrderMgr:     OrderMgr{callBack: callBack, Account: account},
+			odMgr := &SimBroker{
+				entryGate:    entryGate{Account: account},
+				callBack:     callBack,
 				showLog:      showLog,
 				zeroAmts:     make(map[string]int),
 				stopBacktest: stopBacktest,
@@ -80,7 +108,7 @@ func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog
 			deps.Trading.SetOrderManager(account, odMgr)
 			continue
 		}
-		if odMgr, ok := manager.(*LocalOrderMgr); ok {
+		if odMgr, ok := manager.(*SimBroker); ok {
 			odMgr.bindRuntimeDeps(deps)
 			odMgr.simParallel = deps.Core != nil && deps.Core.ParallelOnBar
 			odMgr.callBack = callBack
@@ -90,10 +118,37 @@ func InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog
 	}
 }
 
+// InitHubOrderMgr installs the HubOrderMgr of a runtime whose account is served by a Hub (deps.HubOrderBridge).
+func InitHubOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+	if deps.HubOrderBridge == nil {
+		panic("biz: InitHubOrderMgr requires a Hub order bridge")
+	}
+	initHubOrderMgr(deps, callBack)
+}
+
+// InitSharedOrderMgr installs the SharedOrderMgr of a runtime that borrows a shared account (deps.SharedExecution).
+func InitSharedOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+	if deps.SharedExecution == nil {
+		panic("biz: InitSharedOrderMgr requires a shared execution account")
+	}
+	initSharedOrderMgr(deps, callBack)
+}
+
+// InitBridgeOrderMgr installs the order manager of an account owned by an execution account owner: the Hub
+// bridge when the runtime has one, else the shared account it borrows. A runtime with neither has no such
+// account and must use InitSimOrderMgr.
+func InitBridgeOrderMgr(deps RuntimeDeps, callBack FnOdCb) {
+	if deps.HubOrderBridge != nil {
+		InitHubOrderMgr(deps, callBack)
+		return
+	}
+	InitSharedOrderMgr(deps, callBack)
+}
+
 // subscribeAdjEvents makes the manager observe the data layer's ex-date events (orm.AdjEvent): they become
 // the dividend and split events of the account ledger. The strategy state has already rescaled the price
 // levels of the orders when the observer runs.
-func (o *LocalOrderMgr) subscribeAdjEvents(deps RuntimeDeps) {
+func (o *SimBroker) subscribeAdjEvents(deps RuntimeDeps) {
 	if o.adjSubscribed || deps.Strategies == nil {
 		return
 	}
@@ -106,14 +161,14 @@ func (o *LocalOrderMgr) subscribeAdjEvents(deps RuntimeDeps) {
 	})
 }
 
-func (o *LocalOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if o.isBacktest() {
 		if o.simParallel {
 			o.simMu.Lock()
 			defer o.simMu.Unlock()
 		}
 	}
-	ents, exts, err := o.OrderMgr.ProcessOrders(job)
+	ents, exts, err := o.processJobOrders(job)
 	if err == nil && o.isBacktest() && job.Continuous() {
 		// An exit of a position held on an earlier contract (a manual roll policy) gets no more bars: its
 		// series stopped at the roll. It fills at that contract's last price now.
@@ -130,8 +185,8 @@ func (o *LocalOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, 
 	return ents, exts, err
 }
 
-func (o *LocalOrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
-	if o.isEnvReal() || o.isLive() || evt == nil {
+func (o *SimBroker) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+	if evt == nil {
 		return nil
 	}
 	if !evt.IsWarmUp {
@@ -168,10 +223,10 @@ func (o *LocalOrderMgr) UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm
 	return o.updateProfitAndWallets(allOpens, curOrders, evt)
 }
 
-func (o *LocalOrderMgr) updateProfitAndWallets(allOpens, curOrders []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+func (o *SimBroker) updateProfitAndWallets(allOpens, curOrders []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
 	// Update all orders to profit at the end of the bar
 	// 更新所有订单在bar结束时利润
-	err := o.OrderMgr.UpdateByDataSeries(curOrders, evt)
+	err := o.updateOrderProfits(curOrders, evt)
 	if err != nil {
 		return err
 	}
@@ -224,7 +279,7 @@ func (s *orderIDSet) addOrder(od *ormo.InOutOrder) {
 	}
 }
 
-func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap *orderIDSet, evt *orm.DataSeries) ([]*ormo.InOutOrder, *errs.Error) {
+func (o *SimBroker) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap *orderIDSet, evt *orm.DataSeries) ([]*ormo.InOutOrder, *errs.Error) {
 	_, newOrderCount, err := o.fillPendingOrdersPass(orders, evt)
 	if err != nil {
 		return orders, err
@@ -271,20 +326,20 @@ func (o *LocalOrderMgr) fillPendingOrdersAll(orders []*ormo.InOutOrder, curMap *
 	return orders, nil
 }
 
-func (o *LocalOrderMgr) beginSimOrderMatch() {
+func (o *SimBroker) beginSimOrderMatch() {
 	if o != nil && o.runtimeCore != nil {
 		o.runtimeCore.BeginSimOrderMatch()
 	}
 }
 
-func (o *LocalOrderMgr) endSimOrderMatch() int {
+func (o *SimBroker) endSimOrderMatch() int {
 	if o != nil && o.runtimeCore != nil {
 		return o.runtimeCore.EndSimOrderMatch()
 	}
 	return 0
 }
 
-func (o *LocalOrderMgr) sortMapOrdersForBacktest(orders []*ormo.InOutOrder) {
+func (o *SimBroker) sortMapOrdersForBacktest(orders []*ormo.InOutOrder) {
 	if !o.isBacktest() || len(orders) < 2 {
 		return
 	}
@@ -302,25 +357,25 @@ fillPendingOrders
 Fills orders waiting for exchange response. Cannot be used for real trading; can be used for backtesting, simulated real trading, etc.
 填充等待交易所响应的订单。不可用于实盘；可用于回测、模拟实盘等。
 */
-func (o *LocalOrderMgr) fillPendingOrders(orders []*ormo.InOutOrder, evt *orm.DataSeries) (int, *errs.Error) {
+func (o *SimBroker) fillPendingOrders(orders []*ormo.InOutOrder, evt *orm.DataSeries) (int, *errs.Error) {
 	affectNum, _, err := o.fillPendingOrdersPass(orders, evt)
 	return affectNum, err
 }
 
-func (o *LocalOrderMgr) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string) (execution.OHLCProtectionFill, bool) {
+func (o *SimBroker) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string) (sim.OHLCProtectionFill, bool) {
 	if bar == nil || od == nil {
-		return execution.OHLCProtectionFill{}, false
+		return sim.OHLCProtectionFill{}, false
 	}
 	sl := od.GetStopLoss()
 	_, rung, _ := od.NextTakeProfitRung()
-	var tpView *execution.OHLCProtection
+	var tpView *sim.OHLCProtection
 	if rung != nil {
-		tpView = &execution.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+		tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
 	} else {
 		tpView = ohlcProtectionView(od.GetTakeProfit())
 	}
 	if sl == nil && tpView == nil {
-		return execution.OHLCProtectionFill{}, false
+		return sim.OHLCProtectionFill{}, false
 	}
 	tfSecs := float64(utils.TFToSecs(tf))
 	fill := o.ohlcProfile().MatchProtection(bar, od.Short, ohlcProtectionView(sl), tpView, 0, tfSecs, o.priceNow())
@@ -330,7 +385,7 @@ func (o *LocalOrderMgr) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.Series
 	return fill, true
 }
 
-func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.DataSeries) (affectNum int,
+func (o *SimBroker) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.DataSeries) (affectNum int,
 	newOrderCount int, resultErr *errs.Error) {
 	o.beginSimOrderMatch()
 	prevEvt := o.curEvt
@@ -402,7 +457,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 			if exOrder.OrderType != "" {
 				odType = exOrder.OrderType
 			}
-			pFill, _, _ := o.matchPending(od, evt, bar, execution.OHLCOrder{
+			pFill, _, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
 				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 				Enter: true, Short: od.Short, Price: exOrder.Price,
 				Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -432,7 +487,7 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 				continue
 			}
 		} else {
-			fill, matched, refused := o.matchPending(od, evt, bar, execution.OHLCOrder{
+			fill, matched, refused := o.matchPending(od, evt, bar, sim.OHLCOrder{
 				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 				Enter: exOrder.Enter, Short: od.Short, Price: exOrder.Price,
 				Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -533,14 +588,14 @@ func (o *LocalOrderMgr) fillPendingOrdersPass(orders []*ormo.InOutOrder, evt *or
 }
 
 func stopEntryTriggeredWith(isBuy bool, trigger, low, high float64, legacyIntrabar bool) bool {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).StopEntryTriggered(isBuy, trigger, low, high)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).StopEntryTriggered(isBuy, trigger, low, high)
 }
 
-func (o *LocalOrderMgr) cutSeriesFromRate(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
+func (o *SimBroker) cutSeriesFromRate(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
 	return cutSeriesFromRateWithLegacy(bar, tfMSecs, rate, o.legacyIntrabarEnabled())
 }
 
-func (o *LocalOrderMgr) withSimFillContext(od *ormo.InOutOrder, fillPrice float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64, fn func()) {
+func (o *SimBroker) withSimFillContext(od *ormo.InOutOrder, fillPrice float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64, fn func()) {
 	if o == nil || !o.isBacktest() || bar == nil || fillMS <= 0 {
 		fn()
 		return
@@ -551,7 +606,7 @@ func (o *LocalOrderMgr) withSimFillContext(od *ormo.InOutOrder, fillPrice float6
 	if tfMSecs <= 0 && bar.TimeFrame != "" {
 		tfMSecs = int64(utils.TFToSecs(bar.TimeFrame)) * 1000
 	}
-	if openMS := execution.OHLCBarOpenMS(bar); fillBarRate > 0 && bar.Time > 0 && tfMSecs > 1000 && cbMS < openMS+1000 {
+	if openMS := sim.OHLCBarOpenMS(bar); fillBarRate > 0 && bar.Time > 0 && tfMSecs > 1000 && cbMS < openMS+1000 {
 		cbMS = openMS + 1000
 	}
 	if cbMS >= oldClockMS {
@@ -597,7 +652,7 @@ func validatePendingFillPrice(symbol string, price float64, fillMS int64, bar *o
 		symbol, price, fillMS, bar.Time, bar.Open, bar.High, bar.Low, bar.Close, fillBarRate)
 }
 
-func (o *LocalOrderMgr) fillPendingEnter(od *ormo.InOutOrder, price float64, fillMS int64) *errs.Error {
+func (o *SimBroker) fillPendingEnter(od *ormo.InOutOrder, price float64, fillMS int64) *errs.Error {
 	return o.fillPendingEnterWithBar(od, price, fillMS, nil, 0)
 }
 
@@ -606,7 +661,7 @@ func (o *LocalOrderMgr) fillPendingEnter(od *ormo.InOutOrder, price float64, fil
 // inside the day's band and not locked at a limit (limit_up / limit_down columns of the row), and the
 // instrument is not suspended (status column). A deferred order stays working; refused carries the code of
 // an order the instrument cannot take at all.
-func (o *LocalOrderMgr) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, order execution.OHLCOrder, tfSecs int) (fill execution.OHLCFill, matched bool, refused string) {
+func (o *SimBroker) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, order sim.OHLCOrder, tfSecs int) (fill sim.OHLCFill, matched bool, refused string) {
 	profile := o.ohlcProfile()
 	_, li, err := o.ledgerInst(od)
 	if err != nil || li == nil || evt == nil {
@@ -623,7 +678,7 @@ func (o *LocalOrderMgr) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, b
 // exitFillAllowed tells whether a protection (stop-loss / take-profit) of od may fill at price in the bar
 // being matched: the same market guard as working orders, and the ledger must be able to close the position
 // (quantity bought today on a T+1 market is not sellable). A blocked protection stays armed.
-func (o *LocalOrderMgr) exitFillAllowed(od *ormo.InOutOrder, price float64) bool {
+func (o *SimBroker) exitFillAllowed(od *ormo.InOutOrder, price float64) bool {
 	evt := o.curEvt
 	_, li, err := o.ledgerInst(od)
 	if err != nil || li == nil {
@@ -651,7 +706,7 @@ func (o *LocalOrderMgr) exitFillAllowed(od *ormo.InOutOrder, price float64) bool
 }
 
 // curStatus is the instrument status of the row being matched ("" when the row has none).
-func (o *LocalOrderMgr) curStatus(od *ormo.InOutOrder) string {
+func (o *SimBroker) curStatus(od *ormo.InOutOrder) string {
 	if evt := o.curEvt; evt != nil && int64(evt.Sid) == od.Sid {
 		if s, ok := evt.Values["status"].(string); ok {
 			return s
@@ -662,7 +717,7 @@ func (o *LocalOrderMgr) curStatus(od *ormo.InOutOrder) string {
 
 // rejectEntry cancels an entry the ledger (or the market) refused and surfaces the typed code: on the order
 // (Info[OdInfoReject]), to the strategy (OnOrderChange with the closed order) and in the log.
-func (o *LocalOrderMgr) rejectEntry(od *ormo.InOutOrder, code string, atMS int64) *errs.Error {
+func (o *SimBroker) rejectEntry(od *ormo.InOutOrder, code string, atMS int64) *errs.Error {
 	tag := core.ExitTagFatalErr
 	if code == execution.RejectInsufficientFunds {
 		tag = core.ExitTagForceExit
@@ -682,7 +737,7 @@ func (o *LocalOrderMgr) rejectEntry(od *ormo.InOutOrder, code string, atMS int64
 // raw price). The account ledger sizes the order from its stake, checks it against the instrument's rules
 // and the account's funds, books the trade and returns quantity and fees; a refusal cancels the order with
 // its typed code.
-func (o *LocalOrderMgr) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
+func (o *SimBroker) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
 	if err := validatePendingFillPrice(od.Symbol, price, fillMS, bar, fillBarRate); err != nil {
 		return err
 	}
@@ -716,13 +771,6 @@ func (o *LocalOrderMgr) fillPendingEnterWithBar(od *ormo.InOutOrder, price float
 	if err != nil {
 		return err
 	}
-	if o.isLive() {
-		err = od.Save()
-		if err != nil {
-			o.Logger().Error("save order fail", zap.String("acc", o.Account),
-				zap.String("key", od.Key()), zap.Error(err))
-		}
-	}
 	o.withSimFillContext(od, entPrice, fillMS, bar, fillBarRate, func() {
 		o.callBack(od, true)
 		o.fireOdChange(od, strat.OdChgEnterFill)
@@ -730,14 +778,14 @@ func (o *LocalOrderMgr) fillPendingEnterWithBar(od *ormo.InOutOrder, price float
 	return nil
 }
 
-func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, strategy, ocoGroup string,
+func (o *SimBroker) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, strategy, ocoGroup string,
 	evt *orm.DataSeries, bar *orm.SeriesOHLCV, tf string,
 ) (int, *errs.Error) {
 	type ocoCandidate struct {
 		od      *ormo.InOutOrder
 		matchTf string
 		tfSecs  int
-		fill    execution.OHLCFill
+		fill    sim.OHLCFill
 		matched bool
 	}
 	var candidatesBuf [4]ocoCandidate
@@ -760,7 +808,7 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 			odType = exOrder.OrderType
 		}
 		tfSecs := utils.TFToSecs(matchTf)
-		fill, matched, _ := o.matchPending(od, evt, bar, execution.OHLCOrder{
+		fill, matched, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
 			OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
 			Enter: true, Short: od.Short, Price: exOrder.Price,
 			Stop: od.Stop, CreateAt: exOrder.CreateAt,
@@ -818,7 +866,7 @@ func (o *LocalOrderMgr) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, 
 	return 1, nil
 }
 
-func (o *LocalOrderMgr) cancelOCOSiblings(od *ormo.InOutOrder, cancelMS int64) {
+func (o *SimBroker) cancelOCOSiblings(od *ormo.InOutOrder, cancelMS int64) {
 	if od == nil || od.OCOGroup == "" {
 		return
 	}
@@ -854,15 +902,15 @@ func (o *LocalOrderMgr) cancelOCOSiblings(od *ormo.InOutOrder, cancelMS int64) {
 	}
 }
 
-func (o *LocalOrderMgr) fillPendingExit(od *ormo.InOutOrder, price float64, fillMS int64) *errs.Error {
+func (o *SimBroker) fillPendingExit(od *ormo.InOutOrder, price float64, fillMS int64) *errs.Error {
 	return o.fillPendingExitWithBar(od, price, fillMS, nil, 0)
 }
 
 // fillPendingExitWithBar fills the exit of od at price (fed price space) through the account ledger, which
 // books the closing trade (close-today / close-yesterday legs where the venue has them) and returns the fees.
 // When the ledger cannot close the position now (T+N lock, suspension) the exit stays working and fills on
-// a later bar; the final close of a run books it as a fact (see OrderMgr.forceClose).
-func (o *LocalOrderMgr) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
+// a later bar; the final close of a run books it as a fact (see SimBroker.forceClose).
+func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) *errs.Error {
 	if err := validatePendingFillPrice(od.Symbol, price, fillMS, bar, fillBarRate); err != nil {
 		return err
 	}
@@ -897,12 +945,6 @@ func (o *LocalOrderMgr) fillPendingExitWithBar(od *ormo.InOutOrder, price float6
 	od.DirtyMain = true
 	od.DirtyExit = true
 	_ = o.finishOrder(od)
-	if o.isLive() {
-		if err := od.Save(); err != nil {
-			o.Logger().Error("save order fail", zap.String("acc", o.Account),
-				zap.String("key", od.Key()), zap.Error(err))
-		}
-	}
 	o.withSimFillContext(od, price, fillMS, bar, fillBarRate, func() {
 		o.callBack(od, false)
 		o.fireOdChange(od, strat.OdChgExitFill)
@@ -912,7 +954,7 @@ func (o *LocalOrderMgr) fillPendingExitWithBar(od *ormo.InOutOrder, price float6
 
 // tryFillTriggers matches the protections of od on the part of bar after afterRate. bar is always the complete
 // matching bar; fill times and rates are reported relative to it.
-func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string,
+func (o *SimBroker) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string,
 	afterRate float64,
 ) *errs.Error {
 	if bar == nil || od == nil {
@@ -936,9 +978,9 @@ func (o *LocalOrderMgr) tryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 		sl := od.GetStopLoss()
 		rungIdx, rung, cutFrac := od.NextTakeProfitRung()
 		var tp *ormo.TriggerState
-		var tpView *execution.OHLCProtection
+		var tpView *sim.OHLCProtection
 		if rung != nil {
-			tpView = &execution.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+			tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
 		} else {
 			tp = od.GetTakeProfit()
 			tpView = ohlcProtectionView(tp)
@@ -1116,14 +1158,14 @@ func clearSplitPartProtections(part *ormo.InOutOrder) {
 	part.SetInfo(ormo.OdInfoLocalTrailing, nil)
 }
 
-func ohlcProtectionView(trigger *ormo.TriggerState) *execution.OHLCProtection {
+func ohlcProtectionView(trigger *ormo.TriggerState) *sim.OHLCProtection {
 	if trigger == nil {
 		return nil
 	}
-	return &execution.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit}
+	return &sim.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit}
 }
 
-func (o *LocalOrderMgr) onLowFunds() {
+func (o *SimBroker) onLowFunds() {
 	// If the balance is insufficient and there are no orders entered, the backtest will be terminated early.
 	// 如果余额不足，且没有入场的订单，则提前终止回测
 	if state := o.orderState(); state != nil && state.OpenNum(o.Account, ormo.InOutStatusPartEnter) > 0 {
@@ -1142,7 +1184,7 @@ func (o *LocalOrderMgr) onLowFunds() {
 	}
 }
 
-func (o *LocalOrderMgr) OnEnvEnd(evt *orm.DataSeries) *errs.Error {
+func (o *SimBroker) OnEnvEnd(evt *orm.DataSeries) *errs.Error {
 	err := o.exitAndFill(&strat.ExitReq{
 		Tag:  core.ExitTagEnvEnd,
 		Dirt: core.OdDirtBoth,
@@ -1151,7 +1193,7 @@ func (o *LocalOrderMgr) OnEnvEnd(evt *orm.DataSeries) *errs.Error {
 }
 
 // setClockMS moves the manager's runtime clock; a manager without a clock has no time to move.
-func (o *LocalOrderMgr) setClockMS(timeMS int64) {
+func (o *SimBroker) setClockMS(timeMS int64) {
 	if o != nil && o.clock != nil {
 		o.clock.SetTimeMS(timeMS)
 	}
@@ -1159,7 +1201,7 @@ func (o *LocalOrderMgr) setClockMS(timeMS int64) {
 
 // cleanUpAt applies the same complete cleanup path used at the end of a
 // backtest, but at an explicit historical cutoff.
-func (o *LocalOrderMgr) cleanUpAt(atMS int64) *errs.Error {
+func (o *SimBroker) cleanUpAt(atMS int64) *errs.Error {
 	if atMS <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "historical cleanup cutoff is invalid: %d", atMS)
 	}
@@ -1184,14 +1226,14 @@ func CloseBacktestOrdersAtWithState(state *TradingState, account string, atMS in
 }
 
 func closeBacktestOrdersAt(state *TradingState, account string, atMS int64) *errs.Error {
-	mgr, ok := GetOdMgrWithState(state, account).(*LocalOrderMgr)
+	mgr, ok := GetOdMgrWithState(state, account).(*SimBroker)
 	if !ok || mgr == nil {
 		return errs.NewMsg(core.ErrRunTime, "backtest order manager is not local")
 	}
 	return mgr.cleanUpAt(atMS)
 }
 
-func (o *LocalOrderMgr) exitAndFill(req *strat.ExitReq, evt *orm.DataSeries, noEnter bool) *errs.Error {
+func (o *SimBroker) exitAndFill(req *strat.ExitReq, evt *orm.DataSeries, noEnter bool) *errs.Error {
 	pairs := ""
 	if evt != nil {
 		pairs = evt.Symbol()
@@ -1221,7 +1263,7 @@ func (o *LocalOrderMgr) exitAndFill(req *strat.ExitReq, evt *orm.DataSeries, noE
 	return nil
 }
 
-func (o *LocalOrderMgr) ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
+func (o *SimBroker) ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
 	for _, od := range orders {
 		_, err := o.exitOrder(od, req)
 		if err != nil {
@@ -1237,7 +1279,7 @@ func (o *LocalOrderMgr) ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitRe
 }
 
 // fillExitNow fills the pending exit of od at the last bar price of its instrument.
-func (o *LocalOrderMgr) fillExitNow(od *ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
+func (o *SimBroker) fillExitNow(od *ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
 	timeMS := o.priceNow()
 	{
 		var price float64
@@ -1276,8 +1318,8 @@ func (o *LocalOrderMgr) fillExitNow(od *ormo.InOutOrder, req *strat.ExitReq) *er
 	return nil
 }
 
-func (o *LocalOrderMgr) CleanUp() *errs.Error {
-	if w := o.wallet; w != nil && w.ledger != nil && !o.isEnvReal() {
+func (o *SimBroker) CleanUp() *errs.Error {
+	if w := o.wallet; w != nil && w.ledger != nil {
 		// settlement events up to the end of the run come before the final close
 		if err := w.ledger.Advance(o.priceNow()); err != nil {
 			return errs.New(core.ErrRunTime, err)
@@ -1346,7 +1388,7 @@ func (o *LocalOrderMgr) CleanUp() *errs.Error {
 	if openNum > 0 {
 		return errs.NewMsg(core.ErrRunTime, "cleanup incomplete: %d open orders", openNum)
 	}
-	if w := o.wallet; w != nil && w.ledger != nil && !o.isEnvReal() {
+	if w := o.wallet; w != nil && w.ledger != nil {
 		// every order is closed, so the ledger must hold no position: one left has no order to close it
 		if left := w.ledger.OpenPositions(); len(left) > 0 {
 			return errs.NewMsg(core.ErrRunTime, "cleanup incomplete: ledger positions without orders: %s", strings.Join(left, ", "))
@@ -1371,28 +1413,28 @@ func getPendingSub(od *ormo.InOutOrder) *ormo.ExOrder {
 	return nil
 }
 
-func (o *LocalOrderMgr) simMarketPrice(bar *orm.SeriesOHLCV, rate float64) float64 {
+func (o *SimBroker) simMarketPrice(bar *orm.SeriesOHLCV, rate float64) float64 {
 	return simMarketPriceWithLegacy(bar, rate, o.legacyIntrabarEnabled())
 }
 
-func (o *LocalOrderMgr) simMarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64) float64 {
+func (o *SimBroker) simMarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64) float64 {
 	return simMarketRateWithLegacy(bar, price, isBuy, isTrigger, minRate, o.legacyIntrabarEnabled())
 }
 
 func simMarketPriceWithLegacy(bar *orm.SeriesOHLCV, rate float64, legacyIntrabar bool) float64 {
-	start, _, _ := (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).PriceRange(bar, rate)
+	start, _, _ := (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).PriceRange(bar, rate)
 	return start
 }
 
 func cutSeriesFromRateWithLegacy(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64, legacyIntrabar bool) *orm.SeriesOHLCV {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).CutBar(bar, tfMSecs, rate)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).CutBar(bar, tfMSecs, rate)
 }
 
 func simMarketRateWithLegacy(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64, legacyIntrabar bool) float64 {
-	return (execution.OHLCProfile{LegacyIntrabar: legacyIntrabar}).MarketRate(bar, price, isBuy, isTrigger, minRate)
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).MarketRate(bar, price, isBuy, isTrigger, minRate)
 }
 
-func makeLocalAfterEnter(o *LocalOrderMgr) FuncHandleIOrder {
+func makeLocalAfterEnter(o *SimBroker) FuncHandleIOrder {
 	return func(order *ormo.InOutOrder) *errs.Error {
 		// 伪时间增加1，避免同时多个订单下单key相同导致钱包扣除错误
 		if !o.isBacktest() {
@@ -1406,8 +1448,8 @@ func makeLocalAfterEnter(o *LocalOrderMgr) FuncHandleIOrder {
 }
 
 // ohlcProfile builds the backtest matching profile (intrabar path + 053 slippage) from this runtime's config.
-func (o *LocalOrderMgr) ohlcProfile() execution.OHLCProfile {
-	p := execution.OHLCProfile{LegacyIntrabar: o.legacyIntrabarEnabled()}
+func (o *SimBroker) ohlcProfile() sim.OHLCProfile {
+	p := sim.OHLCProfile{LegacyIntrabar: o.legacyIntrabarEnabled()}
 	if !o.isBacktest() {
 		return p
 	}
@@ -1418,7 +1460,7 @@ func (o *LocalOrderMgr) ohlcProfile() execution.OHLCProfile {
 // stopExitIsGain reports whether a stop exit at candidatePrice (fed price space; v0.9.7 used the same price) is
 // not a loss: the price result in the order's direction minus entry and exit fees, as v0.9.7's ProfitRate. Ledger
 // funding and income are excluded, and the order's profit fields are left untouched.
-func (o *LocalOrderMgr) stopExitIsGain(od *ormo.InOutOrder, candidatePrice float64) bool {
+func (o *SimBroker) stopExitIsGain(od *ormo.InOutOrder, candidatePrice float64) bool {
 	gross := od.CalcProfit(o.rawOf(od, candidatePrice))
 	if gross == math.MaxFloat64 {
 		return false
@@ -1433,7 +1475,7 @@ func (o *LocalOrderMgr) stopExitIsGain(od *ormo.InOutOrder, candidatePrice float
 }
 
 // rawOf converts a price of the fed price space to the raw price of the order's instrument.
-func (o *LocalOrderMgr) rawOf(od *ormo.InOutOrder, price float64) float64 {
+func (o *SimBroker) rawOf(od *ormo.InOutOrder, price float64) float64 {
 	if w := o.wallet; w != nil && w.ledger != nil {
 		return w.ledger.insts[int32(od.Sid)].rawPrice(price)
 	}

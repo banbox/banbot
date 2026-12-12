@@ -24,12 +24,8 @@ type paperWorkerRig struct {
 	seq      int64
 }
 
-func fastReportWorker(t *testing.T) {
-	t.Helper()
-	tick, interval := privateReportTick, privateReconcileInterval
-	privateReportTick, privateReconcileInterval = 10*time.Millisecond, 0
-	t.Cleanup(func() { privateReportTick, privateReconcileInterval = tick, interval })
-}
+// fastTiming shortens the tick and reconciles on every tick.
+var fastTiming = ExecutionTiming{ReportTick: 10 * time.Millisecond, ReconcileInterval: time.Nanosecond, ReconcileRacePause: time.Nanosecond}
 
 // openPaperWorkerRig opens (or reopens) the account at root. A fresh root is
 // funded; an existing one is recovered from its ledger and venue journal.
@@ -48,7 +44,7 @@ func openPaperWorkerRig(t *testing.T, root string, adapter func(*PaperAdapter) E
 	if adapter != nil {
 		wrapped = adapter(venue)
 	}
-	service, err := NewSharedAccount(owner, SharedExecutionOptions{StorePath: filepath.Join(root, "ledger.db"), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: wrapped, AuthoritativeSnapshot: true})
+	service, err := NewSharedAccount(owner, SharedExecutionOptions{StorePath: filepath.Join(root, "ledger.db"), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: wrapped, AuthoritativeSnapshot: true, Timing: fastTiming})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +202,6 @@ func (a *countingPaper) Snapshot(ctx context.Context) (VenueSnapshot, error) {
 }
 
 func TestPaperReportWorkerCancelsExpiredWorkingOrder(t *testing.T) {
-	fastReportWorker(t)
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
 	r.send("rest", Buy, EntryIntent, "a", 10, "90", 400*time.Millisecond)
 	if r.pendingOrders() != 1 || r.order("rest").State != OrderAcknowledged {
@@ -225,7 +220,6 @@ func TestPaperReportWorkerCancelsExpiredWorkingOrder(t *testing.T) {
 }
 
 func TestPaperReportWorkerFreezesOnPersistentFailure(t *testing.T) {
-	fastReportWorker(t)
 	var counting *countingPaper
 	r := openPaperWorkerRig(t, t.TempDir(), func(p *PaperAdapter) ExecutionAdapter {
 		counting = &countingPaper{PaperAdapter: p, snapshots: make(chan struct{}, 1)}
@@ -255,7 +249,6 @@ func TestPaperReportWorkerFreezesOnPersistentFailure(t *testing.T) {
 }
 
 func TestPaperReportWorkerNormalOperationNoMismatch(t *testing.T) {
-	fastReportWorker(t)
 	// The bare PaperAdapter, as in the Hub: AdvancePaperQuote only drives it directly.
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
 	r.start()
@@ -309,7 +302,6 @@ func TestPaperReportWorkerNormalOperationNoMismatch(t *testing.T) {
 }
 
 func TestPaperReportWorkerStopsCleanly(t *testing.T) {
-	fastReportWorker(t)
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
 	r.start()
 	r.waitFor("ready", 3*time.Second, r.ready)
@@ -361,7 +353,6 @@ func TestPaperReportWorkerStreamHonoursContext(t *testing.T) {
 }
 
 func TestPaperReportWorkerRestartReconcilesCleanly(t *testing.T) {
-	fastReportWorker(t)
 	root := t.TempDir()
 	first := openPaperWorkerRig(t, root, nil)
 	first.start()

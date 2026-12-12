@@ -146,17 +146,17 @@ func TestSharedLimitExitEditReevaluatesOwnRemainingQuantity(t *testing.T) {
 func TestSharedRelayReopensRemainingAmountWithFreshIdentity(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	source := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 99, Symbol: "BTC", Sid: 1, Timeframe: "ws", Strategy: "legacy", EnterTag: "relay", Leverage: 2}, Enter: &ormo.ExOrder{Amount: 1, Filled: 1, Price: 80}, Exit: &ormo.ExOrder{Filled: .4}, Info: map[string]any{"source": "kept"}}
-	if err := f.manager.RelayOrders([]*ormo.InOutOrder{source}); err != nil {
+	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil {
 		t.Fatal(err)
 	}
 	if f.steps(t) != 6 || f.adapter.Metrics().Fills != 1 {
 		t.Fatal("relay did not reopen remaining .6 at current venue")
 	}
-	if err := f.manager.RelayOrders([]*ormo.InOutOrder{source}); err != nil || f.adapter.Metrics().Fills != 1 {
+	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil || f.adapter.Metrics().Fills != 1 {
 		t.Fatal("relay replay traded twice", err)
 	}
 	source.Info["source"] = "changed"
-	if err := f.manager.RelayOrders([]*ormo.InOutOrder{source}); err == nil {
+	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil {
 		t.Fatal("relay identity accepted altered source metadata")
 	}
 	rows, lock := f.rt.Orders.GetOpenODs("default")
@@ -224,7 +224,7 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 func TestSharedRelayRejectsUnsupportedStyle(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	source := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 99, Symbol: "BTC", Sid: 1, Timeframe: "ws", Strategy: "legacy"}, Enter: &ormo.ExOrder{OrderType: "unknown", Amount: 1, Filled: 1}}
-	if err := f.manager.RelayOrders([]*ormo.InOutOrder{source}); err == nil || f.adapter.Metrics().Fills != 0 {
+	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil || f.adapter.Metrics().Fills != 0 {
 		t.Fatal("unsupported relay style traded instead of being rejected", err)
 	}
 }

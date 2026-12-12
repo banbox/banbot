@@ -21,10 +21,10 @@ func enableStrictHistoricalIntrabarTest(t *testing.T) {
 // intrabarMgrForTest binds a local manager to a snapshot of the run mode and
 // configuration the test set so far; the legacy intrabar switch is read only
 // from that binding.
-func intrabarMgrForTest(t testing.TB) *LocalOrderMgr {
+func intrabarMgrForTest(t testing.TB) *SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
-	mgr := &LocalOrderMgr{OrderMgr: OrderMgr{runtimeCore: deps.Core}}
+	mgr := &SimBroker{entryGate: entryGate{runtimeCore: deps.Core}, backtest: deps.Core.BackTestMode}
 	mgr.runtimeCfg = makeRuntimeOrderConfig(*deps, config.DefAcc)
 	return mgr
 }
@@ -99,7 +99,7 @@ func TestLocalOrderMgrIntrabarHelpersUseRuntimeMode(t *testing.T) {
 				BTLegacyIntrabar: test.legacy,
 				Accounts:         map[string]*config.AccountConfig{config.DefAcc: {}},
 			})
-			mgr := &LocalOrderMgr{OrderMgr: OrderMgr{runtimeCore: state}}
+			mgr := &SimBroker{entryGate: entryGate{runtimeCore: state}, backtest: state.BackTestMode}
 			mgr.runtimeCfg = makeRuntimeOrderConfig(RuntimeDeps{
 				Core:   state,
 				Config: runtimeConfig,

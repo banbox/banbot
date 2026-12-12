@@ -371,7 +371,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 			return nil, err
 		}
 		biz.InitFakeWalletsWithRuntimeDeps(rt.BizDeps())
-		biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), nil, false)
+		biz.InitSharedOrderMgr(rt.BizDeps(), nil)
 		if _, _, err := strat.LoadStratJobsWithState(rt.Strategies, rt.Core, rt.Symbols, instruments, scores, rt.Orders); err != nil {
 			return nil, err
 		}

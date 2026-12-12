@@ -10,7 +10,7 @@
 - **单写入者**：同一物理账户只有一个 `AccountOwner`，所有本地写入串行（`AccountHandle.DoLocal`）。网络写入只能经 `OwnerExecutor`，并通过持久化的 `Prepared -> Sending -> ...` 状态机保证"先落库、后发送"。
 - **持久化**：生产为 SQLite（`store.go`、`storage_*.go`，表结构见 `storage_schema.go`，当前 `exec_schema` 版本 4）；模拟/回测为进程内 `MemoryStore`；`PaperAdapter` 可选 durable 日志。
 - **宿主形态**：`SharedAccount`（进程内共享服务）+ `SharedAccountBorrow`（借用者，每个 Runtime/机器人一个）；独立进程的 `Hub`（`hub.go`）通过本机 Unix socket 的 RPC（`hub_rpc.go`）对外提供账户级命令。
-- **不负责**：交易所 SDK 细节（属于 banexg，本包只经 `banexg_*.go` 适配）；策略信号与目标计算；行情拉取（只消费 `VisibleQuote`/`ExecutionObservation`）；回测 OHLC 撮合的历史假设仅在 `ohlc_profile.go` 中以兼容视图消费。
+- **不负责**：交易所 SDK 细节（属于 banexg，本包只经 `banexg_*.go` 适配）；策略信号与目标计算；行情拉取（只消费 `VisibleQuote`/`ExecutionObservation`）；回测 OHLC 撮合的历史假设仅在子包 `execution/sim`（`sim` 导入 `execution`，反向不成立；`execution` 本身不依赖 `orm`，由 `internal/archtest` 守卫）中以兼容视图消费。
 
 ## 目录/文件地图
 
@@ -20,7 +20,7 @@
 | 文件 | 作用 |
 |---|---|
 | `account_owner.go` | `AccountKey`（venue 会话/账户/结算域三元组）、`AccountRegistry`、`AccountHandle`、`OwnerToken`；串行化与 Stop/Join |
-| `account_service.go` | `SharedExecutionOptions`、`SharedAccount`、`SharedAccountBorrow`；`Reconcile`、`RecoverPersisted`、`Submit`/`Send`/`Rebalance*`、`Close` |
+| `account_service.go` | `SharedExecutionOptions`（`adapterBound` 构造期校验适配器，不用 reflect）、`SharedAccount`（含 `pendingQuoteState` 字段，非全局表）、`SharedAccountBorrow`；`Reconcile`、`RecoverPersisted`、`Submit`/`Send`/`Rebalance*`、`Close` |
 | `account_service_reports.go` | 私有报告循环 `StartReportsContext`、`ReportErrors`、`FreezeFailure`、`ApplyExternalPosition`、`ApplyFunding` |
 | `account_transient.go` | 瞬时读失败分类 `transientAccountReadError`、`ErrAccountQuoteNotVisible`、停摆日志/限流暂停 `transientOutage`，及对账/资金费节拍常量 |
 | `account_service_policy.go` | 账户报价、`AccountRisk`、`RegisterAccountQuotes`、绑定校验 `ValidateAccountBindings` |
@@ -65,8 +65,8 @@
 | `attempt.go` | `OrderAttempt`：提交/撤单/恢复的不可变审计记录 |
 | `quantity.go` | `QuantitySteps`、`AllocateSteps`：步长取整与按需求比例分配 |
 | `limit_price.go` | 被动限价算法（与交易所无关的纯函数） |
-| `ohlc_profile.go` | 回测用 OHLC 撮合（历史延迟、对齐、止损限价顺序；`SlippageBps` 与 `Slip` 对市价类成交加单边不利滑点）。bar 内进度与时间的换算由 `ohlcClock` 完成：全天候品种（或 bar 无品种/无 `EndMS`）是 `bar.Time` 起一个固定周期，与原公式逐值相同；时段日历品种从 bar 的真实开盘（日线为首个时段，夜盘时早于零点标签）到 bar 自身的 `EndMS`，只计时段内的交易时间，成交时刻不会落在午休/夜间，在 bar 收盘时刻或之后创建的订单不在该 bar 撮合。`ProtectionTime`（保护单成交时刻，自收盘倒推）、`CutBar`、`OHLCBarOpenMS` 用同一时钟；各方法的 `tfSecs` 参数仍是名义周期 |
-| `backtest_rules.go` | 回测记账规则的无状态浮点函数：资金费（`FundingPoint`、`MergeFundingPoints`、`RealFundingCost`、`ApproxFundingCost`）、数据空洞与退市强平定价（`GapConfirmDelayMS(cal, lastMS, tfMS, gapBars, minHours)`：全天候为 `gapBars × tfMS`，时段日历为 `lastMS` 之后日历期望的第 `gapBars` 根 bar 的结束时刻，二者都不短于 `minHours`；`GapExitPrice`、`DelistExitPrice`、`GapFillTime`）、爆仓与亏损补保证金判定（`LiquidationBreached`、`MarginWithLossTopUp`）；订单与钱包状态由调用方（当前为 `biz.LocalOrderMgr`）持有，实盘不使用 |
+| `sim/ohlc_profile.go`（包 `execution/sim`） | 回测用 OHLC 撮合（历史延迟、对齐、止损限价顺序；`SlippageBps` 与 `Slip` 对市价类成交加单边不利滑点）。bar 内进度与时间的换算由 `ohlcClock` 完成：全天候品种（或 bar 无品种/无 `EndMS`）是 `bar.Time` 起一个固定周期，与原公式逐值相同；时段日历品种从 bar 的真实开盘（日线为首个时段，夜盘时早于零点标签）到 bar 自身的 `EndMS`，只计时段内的交易时间，成交时刻不会落在午休/夜间，在 bar 收盘时刻或之后创建的订单不在该 bar 撮合。`ProtectionTime`（保护单成交时刻，自收盘倒推）、`CutBar`、`OHLCBarOpenMS` 用同一时钟；各方法的 `tfSecs` 参数仍是名义周期 |
+| `sim/backtest_rules.go` | 回测记账规则的无状态浮点函数：资金费（`FundingPoint`、`MergeFundingPoints`、`RealFundingCost`、`ApproxFundingCost`）、数据空洞与退市强平定价（`GapConfirmDelayMS(cal, lastMS, tfMS, gapBars, minHours)`：全天候为 `gapBars × tfMS`，时段日历为 `lastMS` 之后日历期望的第 `gapBars` 根 bar 的结束时刻，二者都不短于 `minHours`；`GapExitPrice`、`DelistExitPrice`、`GapFillTime`）、爆仓与亏损补保证金判定（`LiquidationBreached`、`MarginWithLossTopUp`）；订单与钱包状态由调用方（当前为 `biz.SimBroker`）持有，实盘不使用 |
 
 ### 待执行（pending）
 | 文件 | 作用 |
@@ -132,7 +132,8 @@
 | `book_view.go` | `Book.Value(marks, fx)`（基准币种估值，缺汇率/标记价即“不可用”；`TrackMarks` 的账本走增量路径，否则等同 `ValueFull`）、`CheckOrder`/`PlaceOrder`/`CloseOrder`（规则检查、类型化拒绝、平仓拆腿、冻结） |
 | `account_view.go` | 账户只读视图 `AccountView`（`CashView`/`PositionView`/`SideView`）：`Book.AccountView`、`Store.AccountView`、`SharedAccountBorrow.AccountView`、`SnapshotAccountView`（供 `web/live` 的 `/account_snapshot`） |
 | `book_store.go` | `Book` 接入 `Store`：`BindInstruments`、`ApplyBookEvent`、`BookView`、`BookJournal`/`BookJournalPage`；成交、净仓、现金三个汇聚点的同步；`admitByRules`、`offsetLegs` |
-| `market_guard.go` | 撮合守卫：`MarketState`、`BarLimits`、`Instrument.GuardFill`、`OHLCProfile.MatchPendingGuarded`、`LiquidationDue` |
+| `market_guard.go` | 撮合守卫：`MarketState`、`BarLimits`、`Instrument.GuardFill`、`LiquidationDue`（Paper 与回测共用） |
+| `sim/guard.go` | `OHLCProfile.MatchPendingGuarded`：在 bar 匹配结果上套用 `GuardFill` |
 | `settlement.go` | 内部撮合 `ApplyInternalMatch`、资金费 `ApplyFunding`、外部持仓 `ApplyExternalPosition`、对账 `Reconcile` |
 | `external_attribution.go` | `AttributeExternal`：把隔离的外部持仓明确归属给策略（不自动解冻） |
 | `auto_takeover.go` | `AutoTakeoverExternal`：仅对有完整成交证据的隔离账本做接管 |
@@ -191,7 +192,7 @@
 - **`AdapterCapabilities`**：`PostOnly`、`QueryClientID`、`AuthoritativeNotFound`、`StableTradeID`、`CumulativeReports`。能力必须被证明，不由交易所名称或 `HasApi` 推断。
 - **`QueryResult`**：`Found`、`Authoritative`、`Complete`（数量/成本/费用与成交完整，含确认的零成交单）、`Receipt`、`Canceled`。
 - **`OwnerExecutor`**（`adapter.go`）：绑定 owner、Store、Adapter 与操作上下文；默认 15 秒超时，与调用方截止时间取较早者。
-- **`SharedExecutionOptions`**（`account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
+- **`SharedExecutionOptions`**（`account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`Timing`（`ExecutionTiming`：`ReportTick` 5s、`ReconcileInterval` 30s、`ReconcileRacePause` 500ms，零值取默认，测试经选项注入，无包级可变变量）、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
 - **`SharedAccount`** / **`SharedAccountBorrow`**（`account_service.go`）：前者由 Process 持有，拥有 Store、Executor 与报告循环；后者按借用者隔离准入，`Release` 后拒绝所有调用。
 - **`Store`**（`store.go`）：所有记录的门面；写入经 `commit`，读取经 `readRecord`。
 - **`Plan`**（`ledger_types.go`）：`Sequence`（账户级递增）、`DecisionMS`、`ExpiresMS`、`Intents`、`Targets`、`CarriedIntents/Targets`、`RiskValidUntilMS` 等。
@@ -269,7 +270,7 @@
 7. **私有报告循环（`account_service_reports.go:StartReportsContext`）**
    首次进入瞬时读取故障、恢复成功、私有报告流关闭和 worker 冻结写入生命周期记录。Hub 宿主将记录保存在所属账户目录的 `lifecycle.json`，由私有 Unix socket 的 `/v1/lifecycle` 按账户只读返回。Hub 宿主关闭时停止并等待原有组件，三项交易收尾动作显示「未执行」。
 
-   实盘与 dry_run 账户（`entry/hub_account.go`）都启动；独立 goroutine，每 5 秒一个节拍：账户已对账且距上次全量快照不足 `privateReconcileInterval`（30 秒）时，节拍只执行 `AdvancePendingExecution`；否则（含账户变动唤醒、订单报告、瞬时故障中）执行全量快照 `RefreshWorkingOrders` → `Reconcile` → `AdvancePendingExecution`（余额、持仓、全部普通/条件挂单）。资金费 `RecoverCash` 不再每节拍拉取：对账返回已结算的现金不符（`ErrReconciliationCashMismatch`）时按需拉取并重试对账一次，其余情况至多每 5 分钟（`fundingRecoveryInterval`）一次，瞬时失败后退避 30 秒；真实不符（如外部划转）仍冻结账户。对账与刚刚刷新的挂单之间场所状态变化（挂单在两步之间成交或撤销）会产生 `ErrReconciliationOrderAbsent`（本地挂单不在权威快照）或 `ErrReconciliationPositionMismatch`；worker 对此重新执行 `RefreshWorkingOrders` + 对账，最多 `reconcileRaceAttempts`（3）次、间隔 `reconcileRacePause`（500ms，可被上下文取消），仍不一致才走冻结。流事件分三类：外部订单（`RecoverExternalReport`）、账户变动（全量对账）、订单事件（`Recover` 后对账）。
+   实盘与 dry_run 账户（`entry/hub_account.go`）都启动；独立 goroutine，每 5 秒一个节拍：账户已对账且距上次全量快照不足 `ExecutionTiming.ReconcileInterval`（30 秒）时，节拍只执行 `AdvancePendingExecution`；否则（含账户变动唤醒、订单报告、瞬时故障中）执行全量快照 `RefreshWorkingOrders` → `Reconcile` → `AdvancePendingExecution`（余额、持仓、全部普通/条件挂单）。资金费 `RecoverCash` 不再每节拍拉取：对账返回已结算的现金不符（`ErrReconciliationCashMismatch`）时按需拉取并重试对账一次，其余情况至多每 5 分钟（`fundingRecoveryInterval`）一次，瞬时失败后退避 30 秒；真实不符（如外部划转）仍冻结账户。对账与刚刚刷新的挂单之间场所状态变化（挂单在两步之间成交或撤销）会产生 `ErrReconciliationOrderAbsent`（本地挂单不在权威快照）或 `ErrReconciliationPositionMismatch`；worker 对此重新执行 `RefreshWorkingOrders` + 对账，最多 `reconcileRaceAttempts`（3）次、间隔 `reconcileRacePause`（500ms，可被上下文取消），仍不一致才走冻结。流事件分三类：外部订单（`RecoverExternalReport`）、账户变动（全量对账）、订单事件（`Recover` 后对账）。
    - **瞬时读失败不冻结**：网络失败、超时、限流、临时封禁、场所繁忙、结果不确定、`context.DeadlineExceeded` 与 `ErrAccountQuoteNotVisible`（账户盘口尚不可见或过期）经 `transientAccountReadError` 识别后，本节拍跳过、worker 继续运行，账户在恢复前保持未就绪（新入场以 `account_not_ready` 拒绝）；开始时记 WARN，持续超过 1 分钟记 ERROR（一次），恢复时记 INFO。限流按场所 Retry-After（缺省 30 秒）暂停定时与账户变动触发的对账。
    - **其余错误仍 fail-closed**：任一步失败经 `FreezeFailure` 持久化风险冻结并上报 `ReportErrors`，每次冻结都记 ERROR `account frozen by the private report worker`（含原因与错误）；worker 自身停止期间因取消或释放而中断的步骤不冻结账户。其中 `AdvancePendingExecution` 的计划准备被拒时，先按下一节第 8 步的排序与隔离处理；只有这两步都无法消解的错误（未归类错误、提交之后的错误、减仓或未经 owner 准入的入场所致的拒绝）才作为该步失败冻结账户。
 
@@ -314,7 +315,7 @@
 - 保证金模式：`margin_mode`（显式配置时）由机器人写入 `BanexgInstrument.MarginMode`（保证金品种；现金类声明即拒绝），`NewBanexgAdapter` 要求交易所的 `banexg.MarginModeSetter` 能力（`isolated` 缺能力即注册失败，`cross` 缺能力则忽略），`ApplyLeverage`（杠杆前）逐品种调用 `SetMarginMode`，失败则订单保持阻塞；`dry_run` 的纸面账户拒绝 `isolated`（`Store` 账本只有全仓记账）。本地模拟账本的逐仓记账见 05。
 - 杠杆配置：`leverage`（`accounts.<name>.leverage` 优先于根级，1–125 的整数）由机器人在 `registerRobotHubAccount` 中写入每个保证金品种的 `BanexgInstrument.Leverage`（现金类品种不带杠杆，声明即拒绝），随账户注册；`entry/hub_account.go` 校验 `margin_rate >= 1/leverage` 并在账户上线时调用 `ApplyLeverage`，失败即注册失败。只影响交易所保证金倍数，不改变名义金额；零值不触碰交易所设置，也不改变既有账户的注册内容。内嵌 provider 路径拒绝声明杠杆；请求级逐单 `Leverage` 与声明值不同时由时序管理器拒绝。
 - 熔断配置：沿用 `fatal_stop`（`分钟: 亏损率`）与 `fatal_stop_hours`（默认 8），由时序订单管理器启动时换算为 `LossStopPolicy` 并登记到账户；同一账户的多个机器人应配置一致，后登记者覆盖。回测不启用。
-- 超时（硬编码）：`OwnerExecutor` 默认 15s；`HubClient` 30s（`hub_rpc.go:NewHubClient`）；`HubServer` 读 15s、写 30s（`hub_rpc.go`）；报告 drain 15s（`account_service_reports.go:privateReportJoinTimeout`）；报告节拍 5s，全量场所快照 30s（`privateReconcileInterval`）。
+- 超时（硬编码）：`OwnerExecutor` 默认 15s；`HubClient` 30s（`hub_rpc.go:NewHubClient`）；`HubServer` 读 15s、写 30s（`hub_rpc.go`）；报告 drain 15s（`account_service_reports.go:privateReportJoinTimeout`）；报告节拍 5s，全量场所快照 30s（`ExecutionTiming.ReconcileInterval`）。
 - 外部依赖：`github.com/banbox/banexg`（`go.mod` 用 `replace` 指向本地 `../../banexg/bridge`）、`github.com/shopspring/decimal`（仅作 `dnum` 的溢出回退与任意精度边界）、`modernc.org/sqlite`、`golang.org/x/sys/unix`（flock）、`golang.org/x/sys/windows`（LockFileEx）。
 
 ## 与其他模块的交互边界
@@ -324,7 +325,7 @@
 - **entry/**：Hub 启动（`hub.go`、`hub_account.go`、`hub_registration.go`、`hub_feed.go`）、各策略的执行装配（`factor_*.go`、`time_series_*.go`、`mixed_factor_live.go`）、执行接管（`execution_takeover.go`）与配置（`execution_config.go`）。
 - **factor/runner/**：`account_sink.go`、`live_policy.go`、`policy_run.go`、`policy_scope.go` 使用政策接受与账户 sink。
 - **banexg（外部 SDK）**：只能经 `banexg_adapter.go`、`banexg_*.go`、`legacy_sender.go` 访问；`banexg_transport.go` 规定 SDK 调用必须在 owner 上下文中同步执行。
-- **orm（`DataSeries` / `SeriesOHLCV`）**：仅 `ohlc_profile.go` 在回测撮合中读取 OHLC 兼容视图；执行核心不依赖 OHLC 字段，符合 AGENTS.md 中"DataSeries.Values 为统一模型"的约束。
+- **orm（`DataSeries` / `SeriesOHLCV`）**：仅 `execution/sim` 在回测撮合中读取 OHLC 兼容视图；执行核心不依赖 OHLC 字段，符合 AGENTS.md 中"DataSeries.Values 为统一模型"的约束。
 - **时序投影**：策略通过 `TimeSeriesProjectionPort` 获得投影，三种实现（借用者、Hub 本地、Hub RPC）语义一致（`time_series_projection.go`）。
 
 ## 扩展与修改指南
@@ -336,7 +337,7 @@
 - **新增 Hub RPC**：在 `hub_routes.go` 增加一个 `newHubRoute(name, handler)`（独立的请求/响应类型；新入场类命令加 `withEntryRejections`，老 Hub 可能不认识的命令加 `withUnsupported`）并登记到 `hubRouteTable()`，在 `hub_rpc.go` 加类型化的 `HubClient` 方法、在 `Hub` 实现处理函数；`hub_route_test.go` 的 `routeCases` 必须覆盖新路由（否则测试失败）。涉及状态变更的命令必须携带 writer epoch 与 sequence，并保证相同命令的重试幂等（参照 `hub.go:RebalanceStrategy`）。
 - **修改风控/组合预留**：`coordinator.go:Coordinate`、`risk.go:validatePlanReservation`、`exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
 - **新增市场规则**：改 `rule` 的 profile 或 banexg 的元数据，不在本包按交易所/市场名称分支；`Book` 只读取 `RuleSet` 的访问器。新增结算事件需同时实现 `Book.Apply` 分支、`eventPrint` 幂等指纹、日志项，并决定 `Store.ApplyBookEvent` 是支持还是显式拒绝。
-- **修改撮合语义**：回测专用逻辑在 `ohlc_profile.go`（价格路径）与 `backtest_rules.go`（资金费、空洞/退市定价），实盘/模拟可见报价逻辑在 `intent.go:Evaluate`、`paper.go`；不要让 OHLC 未来区间进入可见报价路径（`ohlc_profile.go` 注释）。
+- **修改撮合语义**：回测专用逻辑在 `sim/ohlc_profile.go`（价格路径）与 `sim/backtest_rules.go`（资金费、空洞/退市定价），实盘/模拟可见报价逻辑在 `intent.go:Evaluate`、`paper.go`；不要让 OHLC 未来区间进入可见报价路径（`sim/ohlc_profile.go` 注释）。
 - **必须遵守的约束**：
   - 网络写入只能经 `OwnerExecutor`，且必须在持久化 `Sending` 之后；不得在存储事务内做网络 IO。
   - 不确定结果一律写 `Unknown`/`CancelPending` 并保持冻结，不得以"未找到"推断拒单（除非适配器证明 `AuthoritativeNotFound`）。
@@ -357,7 +358,7 @@
 - **亏损熔断由机器人侧准入执行**，owner 不拒绝已到达的开仓命令：时序命令在机器人 journal 中先冻结后发送，被 owner 拒绝且机器人不会丢弃的冻结命令（见下条）会阻塞后续全部命令。因此 owner 负责度量与持久化暂停状态，`biz` 的时序管理器在冻结命令之前查询状态并拒绝。因子目标仓位路径不受熔断约束。
 - 亏损熔断按权益变化度量，外部出入金会被计为权益变化（出入金本身已使账户风险冻结，需显式对账）。
 
-- **时序回测不运行在本包的账户路径上**。实测（内存账本 + `PaperAdapter`，单个持仓）每根 bar 约 0.77 ms、1.15 万次分配；`biz.LocalOrderMgr` + `AccountLedger` 的基准为每个 bar 事件约 8 µs（含 4 个策略、约 25 个持仓）。差距约两个数量级，来自每根 bar 的事务化检查点与 decimal 快照，不是可调优项。因此回测保留浮点引擎，两者只共享 `ohlc_profile.go` 与 `backtest_rules.go` 的规则函数。
+- **时序回测不运行在本包的账户路径上**。实测（内存账本 + `PaperAdapter`，单个持仓）每根 bar 约 0.77 ms、1.15 万次分配；`biz.SimBroker` + `AccountLedger` 的基准为每个 bar 事件约 8 µs（含 4 个策略、约 25 个持仓）。差距约两个数量级，来自每根 bar 的事务化检查点与 decimal 快照，不是可调优项。因此回测保留浮点引擎，两者只共享 `ohlc_profile.go` 与 `backtest_rules.go` 的规则函数。
 
 - **owner 拒绝分类**（`hub_rejection.go`、`hub_rpc.go`）：`PrepareRebalance` 在单个本地事务内准备计划时返回的拒绝没有留下回执、修订、计划或挂单定义，机器人不可原样重发。封闭码为 `limit_off_tick`（贡献者限价不在 tick 上）、`risk_limit`（超出策略/账户总敞口、NAV 或保证金预算，状态相关）、`spot_short`（不可做空的品种出现空头目标）、`self_cross`（同计划同策略相反意图，两侧都是退出的除外，那种情形内部互抵）、`admission_limit`（账户准入策略拒绝新入场）、`account_not_ready`（新入场到达时账户未对账，如瞬时故障或冻结期间；只拒 `create`，其余命令仍为硬错误）、`stale_entry`（时序 `create` 的信号时间 `Metadata.CreatedMS` 早于 max(2×周期, 2 分钟)，`ws` 或无法解析的周期取 2 分钟；已接受的命令重放仍幂等，只拒首次准入）；`RejectedError.Scope`（策略、lot、品种、意图类型）只供 owner 内部归因，从不序列化。服务端按 `hubRejectionCode` 选择回传码：`ErrVenueMinimum`（`venueMinimumError` 带品种，`errors.Is` 仍成立）对任意路径回传 `venue_minimum`；封闭码只对 `pending-command` 路由的 `PendingCreate`（`withEntryRejections`）回传，因为退出、改单、保护变更被拒可能来自同一联合计划里的另一个 lot，丢弃它会让持仓无人管理，这些仍走 409 与固定文本（`hub operation failed; ...`）。回传形式为 `hubFault.Rejected`（固定码，不含错误文本），`HubClient` 还原为 `ErrVenueMinimum` 或 `*RejectedError`（`errors.Is` 按码相等）；未知码还原为固定文本的通用错误；服务端对这些被拒仍调用 `SetErrorObserver` 的观察者。**下单规则拒绝**（`*OrderRejection`：`below_lot`、`below_min_qty`、`below_min_notional`、`limit_up`/`limit_down`、`not_sellable`/`exceeds_sellable`（T+N）、`no_short`、`suspended`、`close_only`、`bad_input`，以及账本码 `insufficient_funds`、`session_closed`、`unknown_instrument`、`position_closed`、`expired`、`price_off_tick`）与 owner 拒绝走同一通道：`RejectionCode` 识别二者，RPC 回传其固定码，`HubClient` 还原为 `*RejectedError{Code}` 且可 `errors.As` 为 `*OrderRejection`（品种不经 RPC）；owner 自主节拍中 `isolatedCode` 按品种隔离被拒入场，账户不冻结。机器人对这些码的处理见 `05_biz_orders_live.md`。
 - **准入期 tick 校验**（`pending_command.go:checkOrderPriceTick`、`time_series_command.go`）：`PendingCreate`（入场限价 `Conditions.Limit` 与各保护的 `Limit`）、其余 `PendingCommand`（`Limit`、`Exit.Conditions.Limit`、`Protections[].Limit`，先于任何撤单或写入）与 `ApplyTimeSeriesExit` 的 `Conditions.Limit` 在准入时检查，非 tick 整数倍返回 `limit_off_tick`；否则它只会在自主 tick 中反复失败并冻结账户。只检查可能成为真实或场所订单价格的订单价；触发价、止损/止盈触发位、追踪激活价只与行情比较，不要求在 tick 上。原生条件单放置时若触发价或限价不在 tick 上，不放原生单，回退本地保护并记原因 `conditional_price_off_tick`（`pending_native.go`）。

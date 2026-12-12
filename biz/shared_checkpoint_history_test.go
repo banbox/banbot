@@ -51,7 +51,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var callbacks int
-	biz.InitLocalOrderMgrWithRuntimeDeps(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ }, false)
+	biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
 	m := biz.GetOdMgrWithState(rt.Trading, "default")
 	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	var first *ormo.InOutOrder

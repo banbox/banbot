@@ -11,7 +11,7 @@ import (
 
 // An A-share held through a cash dividend and a 2-for-1 split, run through the real data path: raw bars and stored
 // corp_action / adj_factors go into a data.SeriesFeeder, which re-anchors at each ex-date (events, price levels,
-// warm-up replay) in front of Trader, LocalOrderMgr and the account ledger. The only path from the ex-date to the
+// warm-up replay) in front of Trader, SimBroker and the account ledger. The only path from the ex-date to the
 // ledger is the feeder's AdjEvent: the position is restated and the dividend booked exactly once.
 func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	env := scnAShare(t)

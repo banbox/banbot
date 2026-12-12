@@ -22,7 +22,7 @@ import (
 )
 
 // configure can attach a signal hook to the local order manager before replay.
-func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult {
+func runCoreSignalsExact(t *testing.T, configure func(*SimBroker)) blResult {
 	t.Helper()
 	previous := deadlock.Opts.Disable
 	deadlock.Opts.Disable = true
@@ -89,9 +89,9 @@ func runCoreSignalsExact(t *testing.T, configure func(*LocalOrderMgr)) blResult 
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	if configure != nil {
-		manager, ok := GetOdMgrWithState(deps.Trading, "default").(*LocalOrderMgr)
+		manager, ok := GetOdMgrWithState(deps.Trading, "default").(*SimBroker)
 		if !ok {
 			t.Fatal("fixture requires a local order manager")
 		}

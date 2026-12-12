@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -23,7 +23,7 @@ const ExitTagDataGap = "data_gap"
 // ended long before (delisted / data ends): closed at the last bar's close, slippage included.
 const ExitTagDelist = "delist"
 
-const defaultGapMinHours = execution.DefaultGapMinHours
+const defaultGapMinHours = sim.DefaultGapMinHours
 
 // barGapExceeded reports whether the distance between the end of the previous bar (prevStopMS) and the start of
 // the new bar (curStartMS) is a data hole: more than gapBars periods AND more than minHours hours.
@@ -118,7 +118,7 @@ func (t *Trader) guardBarGap(cal *calendar.Calendar, timeMS int64, tf, symbol st
 // delistedOrders returns the open orders whose symbol's data ended before atMS by more than the data-gap
 // thresholds (bt_gap_bars periods of the order's timeframe AND bt_gap_min_hours). Same rule as barGapExceeded:
 // a hole that never ends is a delisting. Backtest only; disabled with bt_gap_bars <= 0.
-func (o *LocalOrderMgr) delistedOrders(atMS int64) []*ormo.InOutOrder {
+func (o *SimBroker) delistedOrders(atMS int64) []*ormo.InOutOrder {
 	if !o.isBacktest() {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (o *LocalOrderMgr) delistedOrders(atMS int64) []*ormo.InOutOrder {
 // exitDelisted closes positions of symbols whose data ended long before the backtest end at their last bar's
 // close (+slippage) with exit tag "delist", so a dead coin is neither held at a stale price until the end
 // (bot_stop, looks like a hold) nor excluded: delisted coins stay in the sample. It runs first in CleanUp.
-func (o *LocalOrderMgr) exitDelisted() *errs.Error {
+func (o *SimBroker) exitDelisted() *errs.Error {
 	return o.exitDelistedAt(o.priceNow())
 }
 
@@ -167,7 +167,7 @@ const delistSweepEveryMS = 6 * 3600 * 1000
 // per delistSweepEveryMS of simulated time, it closes positions whose symbol's data ended (gap > bt_gap_bars
 // periods and > bt_gap_min_hours) as of atMS. The fill time is the symbol's last valid bar, so margin and
 // max_open_orders slots are released when the data ended rather than at the backtest end.
-func (o *LocalOrderMgr) sweepDelisted(atMS int64) *errs.Error {
+func (o *SimBroker) sweepDelisted(atMS int64) *errs.Error {
 	if atMS-o.lastDelistSweepMS < delistSweepEveryMS {
 		return nil
 	}
@@ -175,7 +175,7 @@ func (o *LocalOrderMgr) sweepDelisted(atMS int64) *errs.Error {
 	return o.exitDelistedAt(atMS)
 }
 
-func (o *LocalOrderMgr) exitDelistedAt(atMS int64) *errs.Error {
+func (o *SimBroker) exitDelistedAt(atMS int64) *errs.Error {
 	hold := o.delistedOrders(atMS)
 	if len(hold) == 0 {
 		return nil
@@ -214,10 +214,10 @@ func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
 // is a data gap / delisting: the time at which the backtest can first know about it. The bars are those the
 // calendar expects after last (cal nil = around the clock, the same rule as barGapExceeded).
 func gapConfirmDelayMS(cal *calendar.Calendar, last, tfMS int64, gapBars int, minHours float64) int64 {
-	return execution.GapConfirmDelayMS(cal, last, tfMS, gapBars, minHours)
+	return sim.GapConfirmDelayMS(cal, last, tfMS, gapBars, minHours)
 }
 
-func (o *LocalOrderMgr) delistPenalty() float64 {
+func (o *SimBroker) delistPenalty() float64 {
 	return o.runtimeCfg.delistPenaltyBps
 }
 
@@ -227,21 +227,21 @@ func (o *LocalOrderMgr) delistPenalty() float64 {
 //   - delist (data never resumes): the last close moved adversely by bt_delist_penalty_bps.
 //
 // Slippage is applied afterwards by the caller.
-func (o *LocalOrderMgr) applyExitPolicy(od *ormo.InOutOrder, req *strat.ExitReq, last float64) float64 {
+func (o *SimBroker) applyExitPolicy(od *ormo.InOutOrder, req *strat.ExitReq, last float64) float64 {
 	switch req.Tag {
 	case ExitTagDataGap:
-		return execution.GapExitPrice(od.Short, last, req.GapNextOpen)
+		return sim.GapExitPrice(od.Short, last, req.GapNextOpen)
 	case ExitTagDelist:
-		return execution.DelistExitPrice(od.Short, last, o.delistPenalty())
+		return sim.DelistExitPrice(od.Short, last, o.delistPenalty())
 	}
 	return last
 }
 
 // gapFillTime is the booked time of a recovered data_gap exit: min(last bar + confirmation delay, recovery time),
 // never before the last bar.
-func (o *LocalOrderMgr) gapFillTime(od *ormo.InOutOrder, last, nowMS int64, req *strat.ExitReq) int64 {
+func (o *SimBroker) gapFillTime(od *ormo.InOutOrder, last, nowMS int64, req *strat.ExitReq) int64 {
 	gapBars, minHours := o.runtimeCfg.gapBars, o.runtimeCfg.gapMinHours
 	tfMS := int64(utils.TFToSecs(od.Timeframe)) * 1000
 	cal := sessionCalendar(o.instrument(od))
-	return execution.GapFillTime(last, nowMS, req.GapRecoverMS, gapConfirmDelayMS(cal, last, tfMS, gapBars, minHours))
+	return sim.GapFillTime(last, nowMS, req.GapRecoverMS, gapConfirmDelayMS(cal, last, tfMS, gapBars, minHours))
 }

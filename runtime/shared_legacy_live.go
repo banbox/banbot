@@ -125,7 +125,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	biz.EnsureTimeSeriesOrderTask(r.BizDeps())
 	// Fill notifications (rpc_channels) for execution-backed robots; the callback
 	// only enqueues, see Runtime.OrderNotifyCallback.
-	biz.InitLocalOrderMgrWithRuntimeDeps(r.BizDeps(), r.OrderNotifyCallback(), false)
+	biz.InitBridgeOrderMgr(r.BizDeps(), r.OrderNotifyCallback())
 	manager, ok := biz.GetOdMgrWithState(r.Trading, r.defaultAccount).(interface{ BindJobs([]*strat.StratJob) error })
 	if !ok {
 		return errors.New("runtime: legacy shared facade unavailable")

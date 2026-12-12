@@ -259,7 +259,7 @@ func TestScenarioExpiryGuardClosesBeforeExpiry(t *testing.T) {
 	scnExact(t, "exit price (the market of the bar that finds the position too close to expiry)", od.Exit.Average, 5030)
 }
 
-// fakeRollMgr records what the roll handler asks of an order manager. Back-test (LocalOrderMgr) and live / dry-run
+// fakeRollMgr records what the roll handler asks of an order manager. Back-test (SimBroker) and live / dry-run
 // (SharedOrderMgr) call the same rollPositions with themselves as the manager, so what the handler asks of the
 // manager is the whole contract between them.
 type fakeRollMgr struct {

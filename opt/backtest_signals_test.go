@@ -33,7 +33,7 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 				Core: &core.State{RunMode: core.RunModeBackTest, BackTestMode: true}, Config: cfg,
 			})
 			trader := newBacktestTraderForTest(t, deps)
-			biz.InitLocalOrderMgrWithRuntimeDeps(deps, nil, false)
+			biz.InitSimOrderMgr(deps, nil, false)
 			run := &BackTest{
 				BackTestLite: &BackTestLite{Trader: trader, isOpt: scenario.optimize, BTResult: &BTResult{OutDir: dir}},
 				dataPrep:     scenario.dataOnly,

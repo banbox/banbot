@@ -227,7 +227,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	wallets := InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 
 	envA, _ := ta.NewBarEnv("binance", banexg.MarketLinear, symA, tf)
 	envB, _ := ta.NewBarEnv("binance", banexg.MarketLinear, symB, tf)

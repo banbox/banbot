@@ -15,9 +15,9 @@ func (b *BackTest) startSignalLog() func(publish bool) {
 	}
 	deps := b.RuntimeDependencies()
 	managers := deps.Trading.OrderManagersSnapshot()
-	var local []*biz.LocalOrderMgr
+	var local []*biz.SimBroker
 	for _, manager := range managers {
-		if orderMgr, ok := manager.(*biz.LocalOrderMgr); ok {
+		if orderMgr, ok := manager.(*biz.SimBroker); ok {
 			local = append(local, orderMgr)
 		}
 	}

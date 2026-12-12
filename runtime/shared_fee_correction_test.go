@@ -120,7 +120,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	if err := f.rt.SharedExecution().Reconcile("entry-correction-restart", 106); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitLocalOrderMgrWithRuntimeDeps(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) }, false)
+	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
 	manager = biz.GetOdMgrWithState(f.rt.Trading, "default").(*biz.SharedOrderMgr)
 	f.job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	f.job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)

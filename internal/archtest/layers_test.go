@@ -196,3 +196,19 @@ func TestLabIsolated(t *testing.T) {
 		}
 	}
 }
+
+// The live execution package must not (transitively) depend on orm: the bar-driven
+// backtest matcher lives in execution/sim, which may import both.
+func TestExecutionDoesNotDependOnORM(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", "./execution")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	for _, dep := range strings.Fields(string(out)) {
+		if hasPrefixPkg(dep, modPath+"/orm") || hasPrefixPkg(dep, modPath+"/execution/sim") {
+			t.Errorf("execution depends on %s; backtest-only code belongs in execution/sim", dep)
+		}
+	}
+}

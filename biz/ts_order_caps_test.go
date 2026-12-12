@@ -80,7 +80,7 @@ func (e *tsCapsMockExchange) CalculateFee(string, string, string, float64, float
 	return &banexg.Fee{Currency: "USDT", Cost: 0, QuoteCost: 0}, nil
 }
 
-func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*LocalOrderMgr, *orm.Instrument, *strat.StratJob) {
+func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBroker, *orm.Instrument, *strat.StratJob) {
 	t.Helper()
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -135,10 +135,10 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	InitFakeWalletsWithRuntimeDeps(deps)
-	InitLocalOrderMgrWithRuntimeDeps(deps, func(*ormo.InOutOrder, bool) {}, false)
+	InitSimOrderMgr(deps, func(*ormo.InOutOrder, bool) {}, false)
 	deps.Market.Prices.SetBarPriceAt(startMS, exs, initPrice)
 
-	mgr := deps.Trading.OrderManager("default").(*LocalOrderMgr)
+	mgr := deps.Trading.OrderManager("default").(*SimBroker)
 
 	env, envErr := ta.NewBarEnv("binance", banexg.MarketLinear, symbol, "1m")
 	if envErr != nil {
@@ -169,7 +169,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*Local
 	return mgr, exs, job
 }
 
-func feedTSCapsBar(t *testing.T, mgr *LocalOrderMgr, exs *orm.Instrument, barMS int64, o, h, l, c float64) {
+func feedTSCapsBar(t *testing.T, mgr *SimBroker, exs *orm.Instrument, barMS int64, o, h, l, c float64) {
 	t.Helper()
 	endMS := barMS + 60_000
 	mgr.clock.SetTimeMS(endMS)
