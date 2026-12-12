@@ -20,6 +20,23 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
+// hubRun carries the registered Hub accounts of one robot run.
+type hubRun struct {
+	session  *explicitEntrySession
+	snapshot *config.Snapshot
+	public   *config.Snapshot
+	spec     *config.RunSpec
+	groups   map[string][]runner.Config
+	merged   map[string]runner.Config
+	// tsConfigs are the time-series-only accounts' declarations.
+	tsConfigs map[string]runner.Config
+	all       []string
+	bindings  []FactorLiveBinding
+	clients   []*execution.HubClient
+}
+
+// runFactorHubSpec runs the Hub robots of a factor run: public venue sessions only, one registered Hub account
+// and one goroutine per account.
 func runFactorHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, groups map[string][]runner.Config, merged map[string]runner.Config, accounts, tsAccounts []string, out io.Writer, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
 	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, args, spec, "factor", "trade")
 	if openErr != nil {
@@ -36,87 +53,97 @@ func runFactorHubSpec(ctx context.Context, args *config.CmdArgs, spec *config.Ru
 	if err := session.liveLauncher(TopologyHub).StartProfiles(); err != nil {
 		return err
 	}
-	tsConfigs := map[string]runner.Config{}
+	run := &hubRun{session: session, snapshot: snapshot, public: public, spec: spec, groups: groups, merged: merged, tsConfigs: map[string]runner.Config{}}
 	if len(tsAccounts) > 0 {
-		tsConfigs, err = buildTimeSeriesLiveConfigs(spec)
-		if err != nil {
+		if run.tsConfigs, err = buildTimeSeriesLiveConfigs(spec); err != nil {
 			return err
 		}
 	}
-	all := append(append([]string(nil), accounts...), tsAccounts...)
-	bindings := make([]FactorLiveBinding, len(all))
-	clients := make([]*execution.HubClient, len(all))
+	run.all = append(append([]string(nil), accounts...), tsAccounts...)
+	run.bindings = make([]FactorLiveBinding, len(run.all))
+	run.clients = make([]*execution.HubClient, len(run.all))
 	defer func() {
-		for _, client := range clients {
+		for _, client := range run.clients {
 			if client != nil {
 				client.Close()
 			}
 		}
 	}()
-	for i, account := range all {
-		provider, _ := accountExecutionFields(spec.Config(), account)["live_provider"].(string)
-		if provider != "" && provider != "banexg" && provider != "hub" {
-			return errors.New("factor: cannot mix Hub and embedded execution providers")
-		}
-		c, ok := merged[account]
-		if !ok {
-			c = tsConfigs[account]
-		}
-		venue, venueErr := session.accountVenue(snapshot.View(), account)
-		if venueErr != nil {
-			return venueErr
-		}
-		_, isFactor := merged[account]
-		var binding FactorLiveBinding
-		var err error
-		if isFactor {
-			binding, err = robotPublicBinding(ctx, venue, session.liveMarkets(), public, &c)
-		} else {
-			binding, err = robotTSBinding(ctx, venue, session.liveMarkets(), snapshot.View(), public, &c)
-		}
-		if err != nil {
+	for i, account := range run.all {
+		if err := run.register(ctx, i, account); err != nil {
 			return err
 		}
-		if isFactor {
-			merged[account] = c
-		} else {
-			tsConfigs[account] = c
-		}
-		if _, err := session.prepareMixedLiveBinding(snapshot, c, &binding); err != nil {
-			return err
-		}
-		socket, err := robotHubSocket(spec, account, snapshot.DataDir)
-		if err != nil {
-			return err
-		}
-		clients[i] = execution.NewHubClient(socket)
-		configs := groups[account]
-		if len(configs) == 0 {
-			configs = []runner.Config{c}
-		}
-		binding.Account, err = registerRobotHubAccount(ctx, clients[i], snapshot, configs, binding)
-		if err != nil {
-			return err
-		}
-		bindings[i] = binding
 	}
+	return run.start(ctx, out, startup, sourceOptions)
+}
+
+// register builds the public binding of one account and registers it with the Hub.
+func (r *hubRun) register(ctx context.Context, i int, account string) error {
+	provider, _ := accountExecutionFields(r.spec.Config(), account)["live_provider"].(string)
+	if provider != "" && provider != "banexg" && provider != "hub" {
+		return errors.New("factor: cannot mix Hub and embedded execution providers")
+	}
+	c, isFactor := r.merged[account]
+	if !isFactor {
+		c = r.tsConfigs[account]
+	}
+	venue, venueErr := r.session.accountVenue(r.snapshot.View(), account)
+	if venueErr != nil {
+		return venueErr
+	}
+	var binding FactorLiveBinding
+	var err error
+	if isFactor {
+		binding, err = robotPublicBinding(ctx, venue, r.session.liveMarkets(), r.public, &c)
+	} else {
+		binding, err = robotTSBinding(ctx, venue, r.session.liveMarkets(), r.snapshot.View(), r.public, &c)
+	}
+	if err != nil {
+		return err
+	}
+	if isFactor {
+		r.merged[account] = c
+	} else {
+		r.tsConfigs[account] = c
+	}
+	if _, err := r.session.prepareMixedLiveBinding(r.snapshot, c, &binding); err != nil {
+		return err
+	}
+	socket, err := robotHubSocket(r.spec, account, r.snapshot.DataDir)
+	if err != nil {
+		return err
+	}
+	r.clients[i] = execution.NewHubClient(socket)
+	configs := r.groups[account]
+	if len(configs) == 0 {
+		configs = []runner.Config{c}
+	}
+	if binding.Account, err = registerRobotHubAccount(ctx, r.clients[i], r.snapshot, configs, binding); err != nil {
+		return err
+	}
+	r.bindings[i] = binding
+	return nil
+}
+
+// start runs one goroutine per account and joins their results; the first account to end cancels the others.
+func (r *hubRun) start(ctx context.Context, out io.Writer, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make(chan error, len(all))
+	results := make(chan error, len(r.all))
 	writer := &factorLiveWriter{Writer: out}
-	for i, account := range all {
+	for i, account := range r.all {
 		go func(i int, account string) {
 			var err error
-			if configs := groups[account]; len(configs) > 0 {
-				err = session.runFactorHubAccount(ctx, snapshot, configs, bindings[i], clients[i], writer, startup, sourceOptions)
+			if configs := r.groups[account]; len(configs) > 0 {
+				err = r.session.runFactorHubAccount(ctx, r.snapshot, configs, r.bindings[i], r.clients[i], writer, startup, sourceOptions)
 			} else {
-				err = session.runTimeSeriesHubAccount(ctx, snapshot, tsConfigs[account], bindings[i], clients[i], startup)
+				err = r.session.runTimeSeriesHubAccount(ctx, r.snapshot, r.tsConfigs[account], r.bindings[i], r.clients[i], startup)
 			}
 			results <- err
 			cancel()
 		}(i, account)
 	}
-	for range all {
+	for range r.all {
 		result = errors.Join(result, <-results)
 	}
 	return result

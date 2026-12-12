@@ -163,187 +163,240 @@ func closeFactorLiveSession(session *explicitEntrySession, bindings []FactorLive
 }
 
 func factorLiveUsesHub(u *config.UnifiedConfig, configs []runner.Config, name string) (bool, error) {
-	hubMode := name == "" || name == "banexg" || name == "hub"
-	if name == "" {
-		hasHub, hasEmbedded := false, false
-		for _, c := range configs {
-			provider, _ := accountExecutionFields(u, c.AccountID)["live_provider"].(string)
-			if provider == "" || provider == "banexg" || provider == "hub" {
-				hasHub = true
-			} else {
-				hasEmbedded = true
+	accounts := make([]string, 0, len(configs))
+	for _, c := range configs {
+		accounts = append(accounts, c.AccountID)
+	}
+	return liveProviderTopology(u, accounts, name)
+}
+
+// factorLiveRunPlan is the resource-free plan of a factor live run: its topology, the strategies grouped by
+// account and the time-series-only accounts of a mixed run.
+type factorLiveRunPlan struct {
+	hub           bool
+	groups        map[string][]runner.Config
+	merged        map[string]runner.Config
+	accounts      []string
+	tsAccounts    []string
+	sourceOptions data.SubscriptionPlanOptions
+}
+
+// planFactorLiveRun validates a factor live run against the run-plan rules and groups its strategies by account.
+func planFactorLiveRun(args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string) (*factorLiveRunPlan, error) {
+	if len(configs) == 0 || spec == nil {
+		return nil, errors.New("factor: live strategies are required")
+	}
+	if err := rejectUnsupportedLiveEnv(spec); err != nil {
+		return nil, err
+	}
+	if err := rejectExecutionDump(args); err != nil {
+		return nil, err
+	}
+	plan := &factorLiveRunPlan{groups: map[string][]runner.Config{}, merged: map[string]runner.Config{}}
+	var err error
+	if plan.hub, err = factorLiveUsesHub(spec.Config(), configs, name); err != nil {
+		return nil, err
+	}
+	if err = validateFactorLivePlan(spec, configs, plan.hub); err != nil {
+		return nil, err
+	}
+	if plan.sourceOptions, err = factorSourcePlanOptions(spec.Config().Data); err != nil {
+		return nil, err
+	}
+	for _, c := range configs {
+		if _, exists := plan.groups[c.AccountID]; !exists {
+			plan.accounts = append(plan.accounts, c.AccountID)
+		}
+		plan.groups[c.AccountID] = append(plan.groups[c.AccountID], c)
+	}
+	for _, account := range plan.accounts {
+		if plan.merged[account], err = factorLiveAccountConfig(plan.groups[account]); err != nil {
+			return nil, err
+		}
+	}
+	plan.tsAccounts, err = timeSeriesOnlyAccounts(spec.Config(), plan.groups)
+	return plan, err
+}
+
+// timeSeriesOnlyAccounts lists the accounts the time-series policies trade on that run no factor strategy.
+func timeSeriesOnlyAccounts(u *config.UnifiedConfig, groups map[string][]runner.Config) ([]string, error) {
+	var accounts []string
+	for _, policy := range u.RunPolicy {
+		if policy.Engine != config.EngineTimeSeries {
+			continue
+		}
+		policyAccounts, err := u.PolicyAccounts(policy)
+		if err != nil {
+			return nil, err
+		}
+		for _, account := range policyAccounts {
+			if groups[account] == nil && !slices.Contains(accounts, account) {
+				accounts = append(accounts, account)
 			}
 		}
-		if hasHub && hasEmbedded {
-			return false, errors.New("factor: cannot mix default Hub and embedded execution providers in one robot")
-		}
-		hubMode = hasHub
 	}
-	return hubMode, nil
+	return accounts, nil
 }
 
 // runFactorLiveSpecWithArgs is the CLI/runtime integration boundary for factor
 // live runs, preserving command arguments, logging and the startup lifecycle.
-func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
-	if len(configs) == 0 || spec == nil {
-		return errors.New("factor: live strategies are required")
-	}
+func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string, out io.Writer, startup live.ShellStartupFunc) error {
 	if args == nil {
 		args = &config.CmdArgs{}
 	}
-	if err := rejectUnsupportedLiveEnv(spec); err != nil {
-		return err
-	}
-	if err := rejectExecutionDump(args); err != nil {
-		return err
-	}
-	hubMode, err := factorLiveUsesHub(spec.Config(), configs, name)
+	plan, err := planFactorLiveRun(args, spec, configs, name)
 	if err != nil {
 		return err
 	}
-	if err := validateFactorLivePlan(spec, configs, hubMode); err != nil {
-		return err
+	if plan.hub {
+		return runFactorHubSpec(ctx, args, spec, plan.groups, plan.merged, plan.accounts, plan.tsAccounts, out, startup, plan.sourceOptions)
 	}
-	sourceOptions, err := factorSourcePlanOptions(spec.Config().Data)
-	if err != nil {
-		return err
-	}
-	groups := map[string][]runner.Config{}
-	mergedAccounts := map[string]runner.Config{}
-	var accounts []string
-	for _, c := range configs {
-		if _, exists := groups[c.AccountID]; !exists {
-			accounts = append(accounts, c.AccountID)
-		}
-		groups[c.AccountID] = append(groups[c.AccountID], c)
-	}
-	for _, account := range accounts {
-		merged, err := factorLiveAccountConfig(groups[account])
-		if err != nil {
+	return runFactorEmbeddedSpec(ctx, args, spec, plan, name, out, startup)
+}
+
+// embeddedLiveRun carries the prepared embedded accounts of one run.
+type embeddedLiveRun struct {
+	session     *explicitEntrySession
+	snapshot    *config.Snapshot
+	plan        *factorLiveRunPlan
+	bindings    []FactorLiveBinding
+	tsConfigs   map[string]runner.Config
+	tsBindings  map[string]FactorLiveBinding
+	tsFactories map[string]FactorLiveBindingFactory
+	factories   map[string]FactorLiveBindingFactory
+	venues      map[string]*accountVenue
+}
+
+// runFactorEmbeddedSpec runs the embedded account owners of a factor run: one session, all accounts prepared
+// before any strategy receives live observations, then one goroutine per account.
+func runFactorEmbeddedSpec(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, plan *factorLiveRunPlan, name string, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
+	run := &embeddedLiveRun{plan: plan, tsBindings: map[string]FactorLiveBinding{}, venues: map[string]*accountVenue{}}
+	var err error
+	if len(plan.tsAccounts) > 0 && spec.Config().Root.Env == core.RunEnvProd {
+		if run.tsConfigs, err = buildTimeSeriesLiveConfigs(spec); err != nil {
 			return err
 		}
-		mergedAccounts[account] = merged
-	}
-	var tsAccounts []string
-	for _, policy := range spec.Config().RunPolicy {
-		if policy.Engine == config.EngineTimeSeries {
-			policyAccounts, err := spec.Config().PolicyAccounts(policy)
-			if err != nil {
-				return err
-			}
-			for _, account := range policyAccounts {
-				if groups[account] == nil && !slices.Contains(tsAccounts, account) {
-					tsAccounts = append(tsAccounts, account)
-				}
-			}
-		}
-	}
-	if hubMode {
-		return runFactorHubSpec(ctx, args, spec, groups, mergedAccounts, accounts, tsAccounts, out, startup, sourceOptions)
-	}
-	var tsConfigs map[string]runner.Config
-	var tsFactories map[string]FactorLiveBindingFactory
-	if len(tsAccounts) > 0 && spec.Config().Root.Env == core.RunEnvProd {
-		tsConfigs, err = buildTimeSeriesLiveConfigs(spec)
-		if err != nil {
-			return err
-		}
-		tsFactories, err = resolveFactorLiveFactories(spec, tsAccounts, "")
-		if err != nil {
+		if run.tsFactories, err = resolveFactorLiveFactories(spec, plan.tsAccounts, ""); err != nil {
 			return err
 		}
 	}
-	factories, err := resolveFactorLiveFactories(spec, accounts, name)
-	if err != nil {
+	if run.factories, err = resolveFactorLiveFactories(spec, plan.accounts, name); err != nil {
 		return err
 	}
 	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, args, spec, "factor", "trade")
 	if openErr != nil {
 		return openErr
 	}
-	var bindings []FactorLiveBinding
-	defer func() { resultErr = errors.Join(resultErr, closeFactorLiveSession(session, bindings)) }()
-	// every embedded account owner drives the session of its own broker (accounts.<name>.venue)
-	if _, err := session.ensureVenues(snapshot, core.RunModeLive); err != nil {
+	run.session, run.snapshot = session, snapshot
+	defer func() { resultErr = errors.Join(resultErr, closeFactorLiveSession(session, run.bindings)) }()
+	if err = run.openVenues(); err != nil {
 		return err
 	}
-	venues := map[string]*accountVenue{}
-	for _, account := range accounts {
-		venue, venueErr := session.accountVenue(snapshot.View(), account)
-		if venueErr != nil {
-			return venueErr
-		}
-		venues[account] = venue
-	}
-	if err := session.liveLauncher(TopologyEmbedded).StartProfiles(); err != nil {
+	if err = session.liveLauncher(TopologyEmbedded).StartProfiles(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	writer := &factorLiveWriter{Writer: out}
-	results := make(chan error, len(accounts)+len(tsAccounts))
+	if err = run.prepare(ctx); err != nil {
+		return err
+	}
+	return run.start(ctx, cancel, out, startup)
+}
+
+// openVenues creates the broker sessions: every embedded account owner drives the session of its own broker
+// (accounts.<name>.venue).
+func (r *embeddedLiveRun) openVenues() error {
+	if _, err := r.session.ensureVenues(r.snapshot, core.RunModeLive); err != nil {
+		return err
+	}
+	for _, account := range r.plan.accounts {
+		venue, venueErr := r.session.accountVenue(r.snapshot.View(), account)
+		if venueErr != nil {
+			return venueErr
+		}
+		r.venues[account] = venue
+	}
+	return nil
+}
+
+// prepare builds the live bindings of every factor and time-series account.
+func (r *embeddedLiveRun) prepare(ctx context.Context) (err error) {
 	// prepareFactorLiveBindings is account-scoped; route each request to its
 	// already validated provider while retaining one cleanup lifecycle.
 	routedFactory := func(ctx context.Context, _ banexg.BanExchange, snapshot *config.Snapshot, cfg runner.Config) (FactorLiveBinding, error) {
-		factory := factories[cfg.AccountID]
+		factory := r.factories[cfg.AccountID]
 		if factory == nil {
 			return FactorLiveBinding{}, fmt.Errorf("account %s: live provider is not configured", cfg.AccountID)
 		}
 		// the session of the account's own broker
-		binding, err := factory(ctx, venues[cfg.AccountID].Exchange, snapshot, cfg)
-		binding.venue = venues[cfg.AccountID]
+		binding, err := factory(ctx, r.venues[cfg.AccountID].Exchange, snapshot, cfg)
+		binding.venue = r.venues[cfg.AccountID]
 		return binding, err
 	}
-	bindings, err = prepareFactorLiveBindings(ctx, routedFactory, nil, snapshot, accounts, mergedAccounts)
+	r.bindings, err = prepareFactorLiveBindings(ctx, routedFactory, nil, r.snapshot, r.plan.accounts, r.plan.merged)
 	if err != nil {
 		return err
 	}
-	for index, account := range accounts {
-		if _, err := session.prepareMixedLiveBinding(snapshot, mergedAccounts[account], &bindings[index]); err != nil {
+	for index, account := range r.plan.accounts {
+		if _, err := r.session.prepareMixedLiveBinding(r.snapshot, r.plan.merged[account], &r.bindings[index]); err != nil {
 			return err
 		}
 	}
-	tsBindings := map[string]FactorLiveBinding{}
-	for _, account := range tsAccounts {
-		if tsFactories == nil {
+	for _, account := range r.plan.tsAccounts {
+		if r.tsFactories == nil {
 			continue
 		}
-		c := tsConfigs[account]
-		venue, _, refused, resolveErr := session.resolveAccount(snapshot.View(), &c)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		tsConfigs[account] = c
-		binding, err := tsFactories[account](ctx, venue.Exchange, snapshot, c)
-		binding.venue, binding.refused = venue, refused
-		bindings = append(bindings, binding)
-		if err != nil {
+		if err := r.prepareTimeSeries(ctx, account); err != nil {
 			return err
 		}
-		if _, err := session.prepareMixedLiveBinding(snapshot, tsConfigs[account], &bindings[len(bindings)-1]); err != nil {
-			return err
-		}
-		tsBindings[account] = bindings[len(bindings)-1]
 	}
-	for index, account := range accounts {
-		group, binding := groups[account], bindings[index]
+	return nil
+}
+
+// prepareTimeSeries builds the binding of one time-series-only account.
+func (r *embeddedLiveRun) prepareTimeSeries(ctx context.Context, account string) error {
+	c := r.tsConfigs[account]
+	venue, _, refused, resolveErr := r.session.resolveAccount(r.snapshot.View(), &c)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	r.tsConfigs[account] = c
+	binding, err := r.tsFactories[account](ctx, venue.Exchange, r.snapshot, c)
+	binding.venue, binding.refused = venue, refused
+	r.bindings = append(r.bindings, binding)
+	if err != nil {
+		return err
+	}
+	if _, err := r.session.prepareMixedLiveBinding(r.snapshot, r.tsConfigs[account], &r.bindings[len(r.bindings)-1]); err != nil {
+		return err
+	}
+	r.tsBindings[account] = r.bindings[len(r.bindings)-1]
+	return nil
+}
+
+// start runs one goroutine per account and joins their results; the first account to end cancels the others.
+func (r *embeddedLiveRun) start(ctx context.Context, cancel context.CancelFunc, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
+	writer := &factorLiveWriter{Writer: out}
+	total := len(r.plan.accounts) + len(r.plan.tsAccounts)
+	results := make(chan error, total)
+	for index, account := range r.plan.accounts {
+		group, binding := r.plan.groups[account], r.bindings[index]
 		go func() {
-			err := session.runFactorsLiveWithStartup(ctx, snapshot, group, binding, writer, startup, sourceOptions)
-			results <- err
+			results <- r.session.runFactorsLiveWithStartup(ctx, r.snapshot, group, binding, writer, startup, r.plan.sourceOptions)
 			cancel()
 		}()
 	}
-	for _, account := range tsAccounts {
+	for _, account := range r.plan.tsAccounts {
 		go func() {
-			if binding, ok := tsBindings[account]; ok {
-				results <- session.runTimeSeriesExecutionAccount(ctx, snapshot, tsConfigs[account], binding, startup)
+			if binding, ok := r.tsBindings[account]; ok {
+				results <- r.session.runTimeSeriesExecutionAccount(ctx, r.snapshot, r.tsConfigs[account], binding, startup)
 			} else {
-				results <- session.runMixedLiveTSAccount(ctx, snapshot, account, startup)
+				results <- r.session.runMixedLiveTSAccount(ctx, r.snapshot, account, startup)
 			}
 			cancel()
 		}()
 	}
-	for range len(accounts) + len(tsAccounts) {
+	for range total {
 		resultErr = errors.Join(resultErr, <-results)
 	}
 	return resultErr

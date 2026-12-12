@@ -46,7 +46,7 @@
 | `runtime/shared_account.go` | `Process.BorrowAccount`、共享账户 `acquireSharedAccount`/`closeSharedAccounts` |
 | `runtime/time_series_live.go` | `InstallTimeSeriesLive`：TS 实时订阅安装、`EnvironmentEnded` 回调 |
 | `runtime/shared_legacy_live.go` | `BindFactorLegacyJobs`：把 legacy TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader |
-| `runtime/live_hooks.go` | execution 路径上原 `CryptoTrader` 在 `biz.Trader` 周围承担的职责：批量回调触发、策略停机钩子、`strat_perf` 加载、实盘序列观察者 `SetSeriesObserver`；状态按 `Runtime` 存入注册表，由停止钩子释放 |
+| `runtime/live_hooks.go` | execution 路径上原 `LiveShell` 在 `biz.Trader` 周围承担的职责：批量回调触发、策略停机钩子、`strat_perf` 加载、实盘序列观察者 `SetSeriesObserver`；状态按 `Runtime` 存入注册表，由停止钩子释放 |
 | `runtime/perf_update.go` | execution 路径的 `strat_perf` 逐单得分：`Runtime.observeClosedOrder`（由 `OrderNotifyCallback` 在每次成交回调中调用）把已完全平仓的订单克隆入容量 256 的队列，单 worker 维护每 job（策略+品种+周期）的内存环（容量 `max_od_num`，非正时 1000），按 lot 键去重，再对私有 `OrderState` 调用未改动的 `strat.CalcJobScoresWithState`；首次处理某 job 时从订单库已归档行预载（仅 Hub 路径有归档）；实盘模式下每次计算后 `DumpPerfs` 写 `strat_perfs.yml`；该 job 未启用 `strat_perf` 时不创建 tracker/goroutine/环，也不读库；队列满则丢弃并告警；按 `Runtime` 存入注册表，由停止钩子释放 |
 | `runtime/order_notify.go` | `Notifier`：execution 路径通知的异步前端（容量 256 的队列，满则丢弃，单 worker 独占对 rpc `Session` 的调用）、`OrderNotifyCallback`、`ExcNotifyCore`、`NotifyStarted`/`NotifyShutdown` |
 | `runtime/legacy_execution.go` | legacy 发送器（LegacySender）绑定选项与校验 |
@@ -225,7 +225,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 - `Runtime.Stop`（`runtime.go:1236`）：`sharedExecution.Stop()` → `stopScheduler()` → `Core.Stop()`（触发注册的 `OnClose` 钩子）。非阻塞、可重入。
 - `Runtime.Close`（`runtime.go:1294`）→ `closeOwned`（`runtime.go:1379`）：Stop → 执行 `OnCloseWait` 钩子（provider/socket/notification join）→ 等待回调租约 `callbackWait` → `Dump.Close` → 依次 `Market/Symbols/Batch/Strategies/Orders/Trading.Reset()` → `Core.Close()`。`Storage` 与 `Markets` 的场所会话为借用，不关闭。
 - `Process.Close`（`runtime.go:424`）：标记 closed → 关闭全部 Runtime 并 Join → 关闭账户 owner 与共享账户 → 关闭 SID registry。`Process.Stop` 只发布取消。
-- 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `CryptoTrader` 外壳在停止时执行关停相位（见 `doc/runtime_context.md` §4）。
+- 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `LiveShell` 外壳在停止时执行关停相位（见 `doc/runtime_context.md` §4）。
 
 - execution 路径（`BindFactorLegacyJobs` 绑定的 Runtime）的策略停机钩子由 `runtime/live_hooks.go:bindLiveHooks` 以 `OnCloseWait` 注册一次：`runStrategyShutdown` 先等回调租约（此时 provider 已不再投递行情），再调用 `strat.ExitStratJobsWithState`（逐 Job `OnShutDown`、退订 WS，再逐策略 `OnStratExit`），早于 `Strategies.Reset`。
 
@@ -299,7 +299,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 - **execution 路径的实盘钩子**（`runtime/live_hooks.go`，由 `BindFactorLegacyJobs` 末尾的 `bindLiveHooks` 和 `feedFactorLegacy` 触发；`feedFactorLegacy` 先调 `publishSeries`、`batchFeed`，再 `UpdateByDataSeries` 与 `Trader.FeedDataSeries`）：
   - 批量回调：绑定时若有策略同时设置 `BatchInOut && OnBatchJobs` 或 `BatchInfo && OnBatchInfos`，才启用。预热行在新 bar 结束时同步 `TryFireBatchesWithRuntimeDeps(…, warmup=true)`（预热不下单，并推进 `LastBatchMS`）；实盘行布置延迟 `core.DelayBatchMS` 的定时器，到点后以当前时钟触发，仍有未完成周期则同样延迟重试；定时器在 runtime 停止时取消，回调受回调租约保护并回收 panic。
-  - `SetSeriesObserver(fn)`：每条非预热行（`Values` 为拷贝）以 `data.SeriesMsg` 形态经容量 256 的有界队列交给单个 worker，队列满则丢行，慢观察者不拖慢行情，panic 被回收。入口层把它接到 `(*CryptoTrader).PublishSeries`（仪表盘实时图表）与 K 线延迟监控的收数进度（`entry/execution_robot.go:startExecutionRobotCrons`）。
+  - `SetSeriesObserver(fn)`：每条非预热行（`Values` 为拷贝）以 `data.SeriesMsg` 形态经容量 256 的有界队列交给单个 worker，队列满则丢行，慢观察者不拖慢行情，panic 被回收。入口层把它接到 `(*LiveShell).PublishSeries`（仪表盘实时图表）与 K 线延迟监控的收数进度（`entry/execution_robot.go:startExecutionRobotCrons`）。
   - `strat_perf`：绑定时调用 `config.LoadPerfsWithCoreState`（未启用或文件不存在时无效）；逐单得分更新由 `runtime/perf_update.go` 完成（见上表与 `05_biz_orders_live.md`）。`strat_perfs.yml` 的 job 键为 `策略_sid_周期`（`core.KeyStratSidTf`，sid 为品种 sid，不再是品种名）；旧格式文件的条目不会匹配任何 job，被忽略。
 - **动态品种（`UpdatePairs`）在 execution 路径不可用**：`PairUpdateHooks` 只在回测安装（`opt/backtest.go` 调 `Strategies.SetPairUpdateHooks`），`applyPairUpdate` 在 `SubWarmPairs` 缺失时返回 `pair updates are not available in this runtime: …`，品种在启动时固定、须写入配置。
 

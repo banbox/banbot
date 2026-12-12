@@ -163,7 +163,7 @@ func TestExecutionRobotEntriesStartProfiles(t *testing.T) {
 		{"time_series_hub.go", "runTimeSeriesHubSpec"},
 		{"time_series_execution.go", "runTimeSeriesExecution"},
 		{"factor_hub.go", "runFactorHubSpec"},
-		{"factor_live.go", "runFactorLiveSpecWithArgs"},
+		{"factor_live.go", "runFactorEmbeddedSpec"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "StartProfiles") {
 			t.Errorf("%s.%s does not start --cpu-profile/--mem-profile", e.file, e.fn)
@@ -190,7 +190,7 @@ func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
 func TestExecutionLiveEntriesRejectDump(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
 		{"time_series_execution.go", "runTimeSeriesExecution"},
-		{"factor_live.go", "runFactorLiveSpecWithArgs"},
+		{"factor_live.go", "planFactorLiveRun"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectExecutionDump") {
 			t.Errorf("%s.%s does not reject --out", e.file, e.fn)

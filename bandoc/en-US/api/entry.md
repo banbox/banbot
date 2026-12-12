@@ -18,7 +18,7 @@ Strategy applications use `entry` to build their CLI. See the [command guide](..
 
 `ExecuteContext` accepts canonical double-dash long options and normalizes legacy single-dash long options. No subcommand starts development Web; passing only ordinary options may also select implicit Web. Integrations should specify a subcommand, such as `[]string{"backtest", "--datadir", dataDir}`, and check the returned error. Unhandled parameter-constraint errors (`*config.BadParamError`) are converted into the returned error; other panics propagate unchanged. `RunCmd` writes errors to stderr as `Error: <msg>` and exits with code 1.
 
-`RunBackTest`, `RunTrade` / `RunTradeWith(args, startup live.CryptoTraderStartupFunc)`, `RunHub`, `RunDownData`, `RunSeriesDown` and similar functions take `*config.CmdArgs` (`type FuncEntry = func(args *config.CmdArgs) *errs.Error`) and let a host run the matching task directly.
+`RunBackTest`, `RunTrade` / `RunTradeWith(args, startup live.ShellStartupFunc)`, `RunHub`, `RunDownData`, `RunSeriesDown` and similar functions take `*config.CmdArgs` (`type FuncEntry = func(args *config.CmdArgs) *errs.Error`) and let a host run the matching task directly.
 
 ## Unified strategy dispatch
 

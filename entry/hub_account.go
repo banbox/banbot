@@ -150,215 +150,272 @@ func newHubAccountFactory(root, leaseDir string, netDisabled bool) execution.Hub
 // registry): how tests put fake brokers behind a Hub.
 func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) execution.HubAccountFactory {
 	return func(ctx context.Context, request execution.HubAccountRegistration) (binding execution.HubAccountBinding, result error) {
-		c, err := decodeHubAccountConfig(request)
+		c, err := planHubAccount(ctx, root, leaseDir, newVenue != nil, request)
 		if err != nil {
 			return binding, err
 		}
-		if request.Env == core.RunEnvProd && !filepath.IsAbs(leaseDir) {
-			return binding, errors.New("hub: production requires an explicit absolute sender lease directory shared with the stopped robot owner")
-		}
-		if request.Env == core.RunEnvProd && newVenue == nil {
-			// the credential fields a venue needs are the venue's own declaration (banexg descriptor); the
-			// message names fields only, never values
-			if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, core.RunEnvProd)); credErr != nil {
-				return binding, fmt.Errorf("hub: production credentials: %w", credErr)
-			}
-		}
-		c, err = loadOrCreateHubHostConfig(ctx, root, request, c)
+		markets, exchange, err := openHubVenue(request, c, netDisabled, newVenue)
 		if err != nil {
 			return binding, err
 		}
-		// One Hub account owns the session of ONE broker: a single market on the registered venue with the
-		// session's market type, labelled by the venue id. A registration names the venue only, so the market is
-		// not validated by Config.NormalizeMarkets; the venue itself is validated by exg.NewMarkets. The owner
-		// needs no kline source (TradeOnly): it reads the broker's own books.
-		marketType, _ := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env)
-		cfg := &config.Config{Env: request.Env, Markets: map[string]*config.MarketConfig{c.Exchange: {Venue: c.Exchange, Type: marketType}}, BaseCurrency: request.Account.SettlementDomain}
-		if c.Credential != nil {
-			credential := *c.Credential
-			credential.Venue = c.Exchange
-			cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: &credential}
-		}
-		markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
-		if exErr != nil {
-			return binding, exErr
-		}
-		exchange, exErr := markets.First().TradeExchange()
-		if exErr != nil {
-			markets.Close()
-			return binding, exErr
-		}
-		var registry execution.AccountRegistry
-		var account *execution.SharedAccount
-		var market *execution.AccountMarketStream
-		var once sync.Once
-		var closeErr error
-		var journal *lifecycle.Journal
-		var stopLedger func()
-		shutdown := func() error {
-			once.Do(func() {
-				journal.BeginStop()
-				if stopLedger != nil {
-					stopLedger()
-				}
-				if market != nil {
-					closeErr = errors.Join(closeErr, market.Close())
-				}
-				registry.Stop()
-				registry.Join()
-				if account != nil {
-					closeErr = errors.Join(closeErr, account.Close())
-				}
-				markets.Close()
-				journal.Finish(errors.Join(result, closeErr))
-			})
-			return closeErr
-		}
+		s := &hubSession{markets: markets, result: &result}
 		defer func() {
 			if result != nil {
-				result = errors.Join(result, shutdown())
+				result = errors.Join(result, s.shutdown())
 			}
 		}()
-		if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
-			return binding, err
-		}
-		var ruleBound []execution.Instrument
-		for index, unit := range c.Instruments {
-			m, marketErr := exchange.GetMarket(unit.Symbol)
-			if marketErr != nil {
-				return binding, marketErr
-			}
-			if m == nil {
-				return binding, errors.New("hub: normalized exchange market is missing")
-			}
-			// the same derivation the robot used: the broker's metadata, the market's rule profile and the
-			// instrument's calendar
-			override, err := c.Markets[unit.Symbol].override()
-			if err != nil {
-				return binding, fmt.Errorf("hub: instrument %s rule override: %w", unit.Symbol, err)
-			}
-			expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withUnderlying(exchange, m, profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override)))
-			if err != nil {
-				if errors.Is(err, execution.ErrUnsupported) {
-					return binding, err
-				}
-				return binding, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
-			}
-			if !hubInstrumentMatches(unit.Instrument, expected) {
-				return binding, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
-			}
-			if unit.Instrument.RuleBound() {
-				// a rule-derived descriptor travels without its rule set: re-bind it by version
-				if unit.Instrument.Version != expected.Version {
-					return binding, fmt.Errorf("hub: instrument %s was derived from other rules than this host's (profile %q)", unit.Instrument.ID, c.Markets[unit.Symbol].Profile)
-				}
-				c.Instruments[index].Instrument = expected
-				ruleBound = append(ruleBound, expected)
-			}
-			if err := ledgerSupports(c.Instruments[index].Instrument, m, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
-				return binding, err
-			}
-		}
-		if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange); err != nil {
-			return binding, err
-		}
-		owner, err := registry.Acquire(request.Account)
+		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c)
 		if err != nil {
 			return binding, err
 		}
-		var adapter execution.ExecutionAdapter
-		options := execution.SharedExecutionOptions{AuthoritativeSnapshot: true, TakeoverStrategy: c.Takeover}
-		directory := hubAccountDirectory(root, request.Account)
-		if mkdirErr := os.MkdirAll(directory, 0700); mkdirErr != nil {
-			return binding, mkdirErr
-		}
-		options.StorePath = filepath.Join(directory, "ledger.db")
-		// bound right after the store is opened, before the (paper) venue restores its journal from it
-		options.Instruments = ruleBound
-		options.SenderLeaseDir = leaseDir
-		if request.Env == core.RunEnvDryRun && options.SenderLeaseDir == "" {
-			options.SenderLeaseDir = filepath.Join(root, "sender-leases")
-		}
-		if mkdirErr := os.MkdirAll(options.SenderLeaseDir, 0700); mkdirErr != nil {
-			return binding, mkdirErr
-		}
-		if request.Env == core.RunEnvDryRun {
-			adapter, err = execution.NewDurablePaperAdapter(c.PaperCash, c.PaperFee, c.PaperSlippage, execution.PaperBidAsk)
-		} else {
-			adapter, err = execution.NewBanexgAdapter(ctx, exchange, execution.BanexgAdapterConfig{Account: request.Account, Instruments: c.Instruments, Transport: execution.NewBanexgTransport()})
-		}
+		adapter, err := s.openHubAccount(ctx, root, leaseDir, request, c, exchange, ruleBound)
 		if err != nil {
 			return binding, err
 		}
-		options.Adapter = adapter
-		account, err = execution.NewSharedAccount(owner, options)
-		if err != nil {
-			return binding, err
-		}
-		if !robotLifecycleOff() {
-			journal = lifecycle.Open(filepath.Join(directory, "lifecycle.json"))
-			journal.Record("startup", "started")
-		}
-		borrow := account.Borrow()
+		borrow := s.account.Borrow()
 		defer borrow.Release()
-		if err := borrow.RegisterRiskPolicy("hub-v1", c.Risk); err != nil {
+		if err := s.startupHubAccount(ctx, borrow, adapter, c); err != nil {
 			return binding, err
 		}
-		// RegisterAccountQuotes is installed by the market stream below. Startup
-		// inventory recovery does not synthesize prices or adopt raw positions.
-		if err := borrow.BootstrapCapital(ctx, c.Capital, time.Now().UnixMilli()); err != nil {
-			return binding, err
-		}
-		if err := borrow.RecoverStartupOrders(ctx, journal); err != nil {
-			return binding, err
-		}
-		if live, ok := adapter.(*execution.BanexgAdapter); ok {
-			if err := live.ApplyLeverage(ctx); err != nil {
-				return binding, err
-			}
-		}
-		if live, ok := adapter.(*execution.BanexgAdapter); ok {
-			if err := live.RecoverCash(ctx, borrow); err != nil {
-				return binding, err
-			}
-		}
-		if err := borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), journal); err != nil {
-			return binding, err
-		}
-		strategies := map[execution.StrategyID]bool{}
-		for id := range c.Capital {
-			strategies[id] = true
-		}
-		market, err = execution.StartBanexgMarketStream(ctx, account, exchange, c.Instruments, 5*time.Second, func(account *execution.SharedAccountBorrow) error {
-			return account.ValidateAccountBindings(strategies)
-		}, func(account *execution.SharedAccountBorrow) error {
-			// dry_run runs the same worker against the paper venue so owner
-			// maintenance and fail-closed freezing match live.
-			return account.StartObservedReports(ctx, journal)
-		})
+		additional, err := s.runHubAccount(ctx, request, c, exchange, adapter)
 		if err != nil {
 			return binding, err
 		}
-		additional := hubAdditionalRegistration(account, c)
-		if err := additional(ctx, request); err != nil {
-			return binding, err
-		}
-		// The Hub's own settlement host is the wall-clock fallback for the always-open instruments: it applies
-		// through the same path as the events the strategy processes ship (SharedAccountBorrow.ApplySettle,
-		// `/v1/settle-event`), under the same deterministic event identities, so whichever emitter is first
-		// wins and the other is a no-op. Instruments with a session calendar are emitted by the processes
-		// that have the calendars and bars; the host cannot resolve them and leaves them to those.
-		paper, _ := adapter.(*execution.PaperAdapter)
-		if host := newLedgerHost(c.Instruments, nil, paper, ledgerSink(ctx, account)); host.Tracked() > 0 {
-			host.SetSource(ledgerSource(ctx, account))
-			host.SetLag(hubClockLag.Milliseconds())
-			hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
-			hostDone := make(chan struct{})
-			go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
-			stopLedger = func() { stopHost(); <-hostDone }
-		}
-		return execution.HubAccountBinding{Account: account, Shutdown: shutdown, RegisterAdditional: additional, Lifecycle: journal}, nil
+		return execution.HubAccountBinding{Account: s.account, Shutdown: s.shutdown, RegisterAdditional: additional, Lifecycle: s.journal}, nil
 	}
+}
+
+// planHubAccount validates the registration and host config before any venue is built.
+func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool, request execution.HubAccountRegistration) (HubAccountConfig, error) {
+	c, err := decodeHubAccountConfig(request)
+	if err != nil {
+		return c, err
+	}
+	if request.Env == core.RunEnvProd && !filepath.IsAbs(leaseDir) {
+		return c, errors.New("hub: production requires an explicit absolute sender lease directory shared with the stopped robot owner")
+	}
+	if request.Env == core.RunEnvProd && !customVenue {
+		// the credential fields a venue needs are the venue's own declaration (banexg descriptor); the
+		// message names fields only, never values
+		if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, core.RunEnvProd)); credErr != nil {
+			return c, fmt.Errorf("hub: production credentials: %w", credErr)
+		}
+	}
+	return loadOrCreateHubHostConfig(ctx, root, request, c)
+}
+
+// openHubVenue builds the markets and the trade exchange. One Hub account owns the session of ONE broker: a
+// single market on the registered venue with the session's market type, labelled by the venue id. A
+// registration names the venue only, so the market is not validated by Config.NormalizeMarkets; the venue
+// itself is validated by exg.NewMarkets. The owner needs no kline source (TradeOnly): it reads the broker's
+// own books.
+func openHubVenue(request execution.HubAccountRegistration, c HubAccountConfig, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) (*exg.Markets, banexg.BanExchange, error) {
+	marketType, _ := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env)
+	cfg := &config.Config{Env: request.Env, Markets: map[string]*config.MarketConfig{c.Exchange: {Venue: c.Exchange, Type: marketType}}, BaseCurrency: request.Account.SettlementDomain}
+	if c.Credential != nil {
+		credential := *c.Credential
+		credential.Venue = c.Exchange
+		cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: &credential}
+	}
+	markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
+	if exErr != nil {
+		return nil, nil, exErr
+	}
+	exchange, exErr := markets.First().TradeExchange()
+	if exErr != nil {
+		markets.Close()
+		return nil, nil, exErr
+	}
+	return markets, exchange, nil
+}
+
+// hubSession owns the resources whose close order Shutdown fixes.
+type hubSession struct {
+	markets    *exg.Markets
+	registry   execution.AccountRegistry
+	account    *execution.SharedAccount
+	market     *execution.AccountMarketStream
+	once       sync.Once
+	closeErr   error
+	journal    *lifecycle.Journal
+	stopLedger func()
+	result     *error
+}
+
+func (s *hubSession) shutdown() error {
+	s.once.Do(func() {
+		s.journal.BeginStop()
+		if s.stopLedger != nil {
+			s.stopLedger()
+		}
+		if s.market != nil {
+			s.closeErr = errors.Join(s.closeErr, s.market.Close())
+		}
+		s.registry.Stop()
+		s.registry.Join()
+		if s.account != nil {
+			s.closeErr = errors.Join(s.closeErr, s.account.Close())
+		}
+		s.markets.Close()
+		s.journal.Finish(errors.Join(*s.result, s.closeErr))
+	})
+	return s.closeErr
+}
+
+// verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
+// re-binding rule-derived descriptors in c; it returns the re-bound ones.
+func verifyHubInstruments(ctx context.Context, exchange banexg.BanExchange, request execution.HubAccountRegistration, c *HubAccountConfig) ([]execution.Instrument, error) {
+	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
+		return nil, err
+	}
+	var ruleBound []execution.Instrument
+	for index, unit := range c.Instruments {
+		m, marketErr := exchange.GetMarket(unit.Symbol)
+		if marketErr != nil {
+			return nil, marketErr
+		}
+		if m == nil {
+			return nil, errors.New("hub: normalized exchange market is missing")
+		}
+		// the same derivation the robot used: the broker's metadata, the market's rule profile and the
+		// instrument's calendar
+		override, err := c.Markets[unit.Symbol].override()
+		if err != nil {
+			return nil, fmt.Errorf("hub: instrument %s rule override: %w", unit.Symbol, err)
+		}
+		expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withUnderlying(exchange, m, profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override)))
+		if err != nil {
+			if errors.Is(err, execution.ErrUnsupported) {
+				return nil, err
+			}
+			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+		}
+		if !hubInstrumentMatches(unit.Instrument, expected) {
+			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+		}
+		if unit.Instrument.RuleBound() {
+			// a rule-derived descriptor travels without its rule set: re-bind it by version
+			if unit.Instrument.Version != expected.Version {
+				return nil, fmt.Errorf("hub: instrument %s was derived from other rules than this host's (profile %q)", unit.Instrument.ID, c.Markets[unit.Symbol].Profile)
+			}
+			c.Instruments[index].Instrument = expected
+			ruleBound = append(ruleBound, expected)
+		}
+		if err := ledgerSupports(c.Instruments[index].Instrument, m, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+			return nil, err
+		}
+	}
+	if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange); err != nil {
+		return nil, err
+	}
+	return ruleBound, nil
+}
+
+// openHubAccount acquires the account owner, prepares the store directories, builds the adapter and the
+// shared account, and opens the lifecycle journal.
+func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, request execution.HubAccountRegistration, c HubAccountConfig, exchange banexg.BanExchange, ruleBound []execution.Instrument) (execution.ExecutionAdapter, error) {
+	owner, err := s.registry.Acquire(request.Account)
+	if err != nil {
+		return nil, err
+	}
+	var adapter execution.ExecutionAdapter
+	options := execution.SharedExecutionOptions{AuthoritativeSnapshot: true, TakeoverStrategy: c.Takeover}
+	directory := hubAccountDirectory(root, request.Account)
+	if mkdirErr := os.MkdirAll(directory, 0700); mkdirErr != nil {
+		return nil, mkdirErr
+	}
+	options.StorePath = filepath.Join(directory, "ledger.db")
+	// bound right after the store is opened, before the (paper) venue restores its journal from it
+	options.Instruments = ruleBound
+	options.SenderLeaseDir = leaseDir
+	if request.Env == core.RunEnvDryRun && options.SenderLeaseDir == "" {
+		options.SenderLeaseDir = filepath.Join(root, "sender-leases")
+	}
+	if mkdirErr := os.MkdirAll(options.SenderLeaseDir, 0700); mkdirErr != nil {
+		return nil, mkdirErr
+	}
+	if request.Env == core.RunEnvDryRun {
+		adapter, err = execution.NewDurablePaperAdapter(c.PaperCash, c.PaperFee, c.PaperSlippage, execution.PaperBidAsk)
+	} else {
+		adapter, err = execution.NewBanexgAdapter(ctx, exchange, execution.BanexgAdapterConfig{Account: request.Account, Instruments: c.Instruments, Transport: execution.NewBanexgTransport()})
+	}
+	if err != nil {
+		return nil, err
+	}
+	options.Adapter = adapter
+	s.account, err = execution.NewSharedAccount(owner, options)
+	if err != nil {
+		return nil, err
+	}
+	if !robotLifecycleOff() {
+		s.journal = lifecycle.Open(filepath.Join(directory, "lifecycle.json"))
+		s.journal.Record("startup", "started")
+	}
+	return adapter, nil
+}
+
+// startupHubAccount registers risk, bootstraps capital and runs the startup recovery/reconcile sequence.
+func (s *hubSession) startupHubAccount(ctx context.Context, borrow *execution.SharedAccountBorrow, adapter execution.ExecutionAdapter, c HubAccountConfig) error {
+	if err := borrow.RegisterRiskPolicy("hub-v1", c.Risk); err != nil {
+		return err
+	}
+	// RegisterAccountQuotes is installed by the market stream below. Startup
+	// inventory recovery does not synthesize prices or adopt raw positions.
+	if err := borrow.BootstrapCapital(ctx, c.Capital, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if err := borrow.RecoverStartupOrders(ctx, s.journal); err != nil {
+		return err
+	}
+	if live, ok := adapter.(*execution.BanexgAdapter); ok {
+		if err := live.ApplyLeverage(ctx); err != nil {
+			return err
+		}
+	}
+	if live, ok := adapter.(*execution.BanexgAdapter); ok {
+		if err := live.RecoverCash(ctx, borrow); err != nil {
+			return err
+		}
+	}
+	return borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), s.journal)
+}
+
+// runHubAccount starts the market stream, the additional registration and the settlement host.
+func (s *hubSession) runHubAccount(ctx context.Context, request execution.HubAccountRegistration, c HubAccountConfig, exchange banexg.BanExchange, adapter execution.ExecutionAdapter) (func(context.Context, execution.HubAccountRegistration) error, error) {
+	strategies := map[execution.StrategyID]bool{}
+	for id := range c.Capital {
+		strategies[id] = true
+	}
+	var err error
+	s.market, err = execution.StartBanexgMarketStream(ctx, s.account, exchange, c.Instruments, 5*time.Second, func(account *execution.SharedAccountBorrow) error {
+		return account.ValidateAccountBindings(strategies)
+	}, func(account *execution.SharedAccountBorrow) error {
+		// dry_run runs the same worker against the paper venue so owner
+		// maintenance and fail-closed freezing match live.
+		return account.StartObservedReports(ctx, s.journal)
+	})
+	if err != nil {
+		return nil, err
+	}
+	additional := hubAdditionalRegistration(s.account, c)
+	if err := additional(ctx, request); err != nil {
+		return nil, err
+	}
+	// The Hub's own settlement host is the wall-clock fallback for the always-open instruments: it applies
+	// through the same path as the events the strategy processes ship (SharedAccountBorrow.ApplySettle,
+	// `/v1/settle-event`), under the same deterministic event identities, so whichever emitter is first
+	// wins and the other is a no-op. Instruments with a session calendar are emitted by the processes
+	// that have the calendars and bars; the host cannot resolve them and leaves them to those.
+	paper, _ := adapter.(*execution.PaperAdapter)
+	if host := newLedgerHost(c.Instruments, nil, paper, ledgerSink(ctx, s.account)); host.Tracked() > 0 {
+		host.SetSource(ledgerSource(ctx, s.account))
+		host.SetLag(hubClockLag.Milliseconds())
+		hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
+		hostDone := make(chan struct{})
+		go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
+		s.stopLedger = func() { stopHost(); <-hostDone }
+	}
+	return additional, nil
 }
 
 func hubInstrumentMatches(declared, expected execution.Instrument) bool {
