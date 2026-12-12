@@ -103,7 +103,7 @@
 | `PriceFilter` | `PriceFilter` | 价格精度（一个 tick 占比）、单位价值（`buyUnit`×价格：买入步长 `Rules.BuyQtyStep`，否则每手股数 `BoardLot()`，否则数量精度步长）、min/max | 取 1h 最后收盘价（AdjFront） |
 | `RateOfChangeFilter` | `RateOfChangeFilter` | 近 N 日 (high-low)/low | 1d K 线 |
 | `VolatilityFilter` | `VolatilityFilter` | 近 N 日收益率标准差 | 1d K 线 |
-| `CorrelationFilter` | `CorrelationFilter` | 与全市场的平均相关性；可按 asc/desc 贪心排序，取 top_n / top_rate | 依赖 `utils.CalcCorrMat`，少于 4 个标的时直接放行 |
+| `CorrelationFilter` | `CorrelationFilter` | 与全市场的平均相关性；可按 asc/desc 贪心排序，取 top_n / top_rate | 依赖 `corr.CalcCorrMat`，少于 4 个标的时直接放行 |
 | `AgeFilter` | `AgeFilter` | 上市天数区间 | 需 `ListMs`；AllowEmpty 时不删除而是 `SetPairBanUntil` |
 | `SpreadFilter` | `SpreadFilter` | 买卖价差（配置项 `max_ratio`） | **未实现**，`Filter` 直接返回输入（filters.go） |
 | `BlockFilter` | `BlockFilter` | 黑名单 | pairs 在 `GetPairFiltersWithConfig` 中解析 |
@@ -318,7 +318,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - **bntp**：`bntp.LangCode`（NTP 语言，config.NTPLangCode）。
 - **orm**：`Catalog`、`Instrument`、`EnsureCurSymbols*`、`FastBulkOHLCVWithSymbolState*`、`GetSeries`、`ApplyAdj`；参考数据：`LoadMembershipIndex`/`MembershipIndex`、`LoadFinTimelines`/`FinTimeline`/`ParseFinFieldRef`/`GetFinFingerprint`。
 - **core**：`State`（SetPairs / SetPairBanUntil / BannedPairs / PairEnabled）、`SplitSymbol`、`AdjFront`、`AmtDust`、`(*State).GetOdBook` / `SetOdBook`（Runtime 的订单簿缓存，供 `fireWsSeries` 判断价格来源）、`State.Markets`（`[]MarketRef`，该 Runtime 的市场身份）。
-- **utils / gonum**：`utils.CalcCorrMat`、`utils.StdDevVolatility`、`floats.Sum`。
+- **stats / gonum**：`corr.CalcCorrMat`、`stats.StdDevVolatility`、`floats.Sum`。
 - **pgx**：`goods/filters.go` 的 `querySeries` 使用 `pgxpool.Conn`。
 
 ## 与其他模块的交互边界
@@ -326,7 +326,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - **banexg（上游）**：banbot 只能通过 `banexg.BanExchange` 接口和上表可选能力接口访问交易所。`exg` 用 `bex.New` 创建场所；`config/markets.go` 只用 `bex.Find`/`bex.Supports` 查询注册表做配置校验，`config/credentials.go` 用 `bex.Describe` 读取场所要求的凭据字段（离线，每个场所一次）。
 - **config**：exg 只读规范化后的 `config.Config`（`Markets`、`Venues`、`Accounts`、`Env`）；goods 从 `RuntimeDeps.Config` 读取 `PairFilters`、`PairMgr`、`RunPolicy`、`QuoteCurrencies()` 等。
 - **orm**：goods 通过 `Catalog` / `Instrument` 读取品种与上市日期，经 `EnsureCurSymbolsWithRuntimeConfig` 等登记品种；`exg` 的日历转换（`CalendarRefOf` 等）与 `RuleSpec` 由 `orm.NewInstrument` 调用，日历装载由 `orm.Calendars` 驱动。
-- **core**：goods 写入 `core.State` 的 pairs 与 ban 状态；`com/price_state.go` 使用 exg 的符号解析策略。
+- **core**：goods 写入 `core.State` 的 pairs 与 ban 状态；`marketstate/price_state.go` 使用 exg 的符号解析策略。
 - **biz / live / entry / runtime / strat**：只通过各自 `RuntimeDeps.Markets`（`entry` 用 `NewMarkets` 创建后注入）与证券目录的市场路由使用本模块；品种刷新由各 entry 调用 `RefreshPairList`。
 - **data**：`data/ws_loader.go` 通过 `exg.BuildArchiveURLForExchange(deps.Exchange, ...)` 构造归档 URL；`web/live/biz.go` 调用账户导出。
 

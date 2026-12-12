@@ -1,6 +1,6 @@
-# com Package
+# marketstate Package
 
-com provides Runtime-owned market state and scheduling. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
+marketstate provides Runtime-owned market state and scheduling. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
 
 ## Market state
 

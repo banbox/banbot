@@ -1,6 +1,6 @@
-# com 包
+# marketstate 包
 
-com 提供归属 Runtime 的市场状态和调度器。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
+marketstate 提供归属 Runtime 的市场状态和调度器。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
 
 ## 市场状态
 

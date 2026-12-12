@@ -121,6 +121,8 @@ fmt.Println(nextMS - startMS) // 60000
 
 ## UTC 日历与会话工具
 
+这些工具位于 `calendar` 包（`calendar.IsFirstBarOfPeriodUTC`、`calendar.InUTCWindow` 等），不在 `btime`。
+
 下列函数为纯函数，参数均为 UTC 毫秒时间戳，不依赖运行时钟；需要任务时间时先用 `clock.TimeMS()` 取得。
 
 ### 日历
@@ -145,7 +147,7 @@ fmt.Println(nextMS - startMS) // 60000
 
 ```go
 // 每月第一根 K 线定投
-if btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
+if calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
     // 触发定投/再平衡
 }
 ```
@@ -154,7 +156,7 @@ if btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
 
 `UTCSessionWindow{Name string; StartMin, EndMin int}` 以自 00:00 UTC 起的分钟表示窗口（`StartMin>EndMin` 跨午夜），方法 `Contains(ms int64) bool` 判断是否在窗口内，`DurationMinutes() int` 返回窗口时长（0..1440）。
 
-预定义窗口：`SessionUTC0`（全天）、`SessionAsia`（00:00-08:00）、`SessionLondon`（07:00-16:00）、`SessionNewYork`（13:30-21:00）、`SessionUSCash`（13:30-20:00）、`SessionCME`（23:00-22:00，跨午夜）、`KillzoneAsia`（00-04）、`KillzoneLondon`（07-10）、`KillzoneNewYork`（12-15）、`KillzoneLondonExit`（15-17）。常量：`MinuteMS`、`HourMS`、`DayMS`、`MinutesPerDay`，以及锚点分钟 `UTC0Minutes`、`AsiaOpenMinutes`、`AsiaCloseMinutes`、`LondonOpenMinutes`、`LondonCashOpenMinutes`、`LondonCloseMinutes`、`NYKillzoneOpenMinutes`、`NewYorkOpenMinutes`、`USCashCloseMinutes`、`NewYorkCloseMinutes`、`CMEOpenMinutes`、`CMECloseMinutes`。
+预定义窗口是 `calendar` 包中的数据表：`calendar.NamedSession(name) (UTCSessionWindow, bool)` 与 `calendar.SessionNames()`。名称：`UTC0`（全天）、`Asia`（00:00-08:00）、`London`（07:00-16:00）、`NewYork`（13:30-21:00）、`USCash`（13:30-20:00）、`CME`（23:00-22:00，跨午夜）、`KillzoneAsia`（00-04）、`KillzoneLondon`（07-10）、`KillzoneNewYork`（12-15）、`KillzoneLondonExit`（15-17）。
 
 | 函数 | 说明 |
 | --- | --- |
@@ -169,7 +171,8 @@ if btime.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
 | `BarTouchesUTCWeekdays(barStartMS, barStopMS int64, days ...time.Weekday) bool` | bar 区间 [start, stop) 是否覆盖任一给定 UTC 星期；`barStopMS<=barStartMS` 时只判断 `barStartMS` 所在星期 |
 
 ```go
-if btime.SessionNewYork.Contains(barMS) && !btime.IsNearSessionEnd(barMS, barMS+tfMS, btime.NewYorkCloseMinutes) {
+nySession, _ := calendar.NamedSession("NewYork")
+if nySession.Contains(barMS) && !calendar.IsNearSessionEnd(barMS, barMS+tfMS, 21*60) {
     // 纽约时段内且本 bar 未触及收盘
 }
 ```
