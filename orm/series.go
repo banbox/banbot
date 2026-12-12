@@ -365,6 +365,26 @@ func (evt *DataSeries) FloatValueDefault(key string) (float64, bool) {
 	return seriesFloatValueDefault(evt.Values, key)
 }
 
+// FloatValueNonNull reads a numeric field with one map lookup. ok is false
+// when the field is absent, NULL (nil) or not convertible to float64.
+func (evt *DataSeries) FloatValueNonNull(key string) (float64, bool) {
+	if evt == nil {
+		return 0, false
+	}
+	val, found := evt.Values[key]
+	if !found || val == nil {
+		return 0, false
+	}
+	if num, isFloat := val.(float64); isFloat {
+		return num, true
+	}
+	num, err := utils.ToFloat64(val)
+	if err != nil {
+		return 0, false
+	}
+	return num, true
+}
+
 func (evt *DataSeries) IntValueDefault(key string) (int64, bool) {
 	if evt == nil {
 		return 0, false

@@ -177,7 +177,7 @@ Web 图表和开发、实盘 MCP 经 `web/base.QuerySeries` 共用数据读取�
 ### 派生 K 线表达式
 
 - `strat.CollectDataSubs` 展开表达式腿，合并 K 线字段投影和预热数量。派生源 `derived` 使用负 SID，仅纳入运行时策略路由。实际读取、下载和订阅仅针对 K 线腿。
-- `derive.Program` 规范化表达式及解析后的腿身份生成共享 ID，公共子表达式复用槽位。滚动状态使用环形窗口和单调队列。`derive.Aligner` 保留一个待处理时间戳和每腿最近字段；收齐、可见时钟到界或下一时刻到达时推进。预热回调按收盘时间归并，避免逐品种预热越过其他腿。
+- `derive.Program` 规范化表达式及解析后的腿身份生成共享 ID，公共子表达式复用槽位。编译时每条指令的算子名解析为 `opcode`，`Evaluator` 与滚动窗口按 opcode 分派，字符串名仅用于规范化与身份哈希。滚动状态使用环形窗口和单调队列。`derive.Aligner` 保留一个待处理时间戳和每腿最近字段；收齐、可见时钟到界或下一时刻到达时推进。`Aligner` 每个输出行的 float 共用一块 `[]float64` 装箱、map 按精确容量创建（含 `stale` 键，OHLC 模式另有 open/high/low/close/volume）；腿字段读取用 `DataSeries.FloatValueNonNull` 单次查找（缺失、NULL、不可转换均按 NaN）。预热回调按收盘时间归并，避免逐品种预热越过其他腿。
 - 滚动方差在常量窗口内精确为零。常量窗口的 `zscore` 及自变量为常量时的 `beta` 返回 NaN。
 
 ### 1. 序列写入与读取（通用路径）

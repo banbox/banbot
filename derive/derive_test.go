@@ -348,3 +348,22 @@ func BenchmarkAligner(b *testing.B) {
 		row.TimeMS, row.EndMS = row.TimeMS+10, row.EndMS+10
 	}
 }
+
+// BenchmarkAlignerMulti emits many outputs per bar (the factor/multi-leg case).
+func BenchmarkAlignerMulti(b *testing.B) {
+	outs := make([]Output, 0, 10)
+	for i := range 10 {
+		outs = append(outs, Output{fmt.Sprintf("o%d", i), fmt.Sprintf("(A+B)/%d-(C+D)/2", i+1)})
+	}
+	p := compileTest(b, Spec{Outputs: outs})
+	a := p.NewAligner(FillFFill)
+	row := legBar(0, 30, false)
+	rows := [2]orm.DataSeries{}
+	b.ReportAllocs()
+	for b.Loop() {
+		for leg := range 4 {
+			a.Push(leg, row, &rows)
+		}
+		row.TimeMS, row.EndMS = row.TimeMS+10, row.EndMS+10
+	}
+}

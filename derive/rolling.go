@@ -22,10 +22,10 @@ type rolling struct {
 
 func newRolling(op instruction) rolling {
 	r := rolling{size: op.Window}
-	if op.Op != "ema" {
+	if op.code != opEMA {
 		r.ring = make([]sample, op.Window)
 	}
-	if op.Op == "highest" || op.Op == "lowest" {
+	if op.code == opHighest || op.code == opLowest {
 		r.deque = make([]extremePoint, op.Window)
 	}
 	return r
@@ -33,13 +33,13 @@ func newRolling(op instruction) rolling {
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-func (r *rolling) push(op string, x, y float64) float64 {
-	if op == "ema" {
+func (r *rolling) push(op opcode, x, y float64) float64 {
+	if op == opEMA {
 		return r.pushEMA(x)
 	}
 	current := sample{x, y}
 	old := r.ring[r.pos]
-	moments := op == "std" || op == "zscore" || op == "corr" || op == "beta"
+	moments := op.moments()
 	r.count++
 	if moments {
 		previous := r.ring[(r.pos+r.size-1)%r.size]
@@ -54,21 +54,21 @@ func (r *rolling) push(op string, x, y float64) float64 {
 	r.pos = (r.pos + 1) % r.size
 	full := r.count > int64(r.size)
 	switch op {
-	case "lag", "delta", "ret":
+	case opLag, opDelta, opRet:
 		if !full {
 			return math.NaN()
 		}
 		switch op {
-		case "lag":
+		case opLag:
 			return old.x
-		case "delta":
+		case opDelta:
 			return x - old.x
 		default:
 			return x/old.x - 1
 		}
 	}
 	if len(r.deque) != 0 {
-		return r.pushExtreme(op == "highest", x, old.x, full)
+		return r.pushExtreme(op == opHighest, x, old.x, full)
 	}
 	if full && finite(old.x) && finite(old.y) {
 		r.remove(old, moments)
@@ -99,21 +99,21 @@ func (r *rolling) push(op string, x, y float64) float64 {
 		}
 	}
 	switch op {
-	case "ma":
+	case opMA:
 		return r.sum / float64(r.size)
-	case "tsum":
+	case opTSum:
 		return r.sum
-	case "std":
+	case opStd:
 		return math.Sqrt(max(0, r.m2X) / float64(r.size))
-	case "zscore":
+	case opZScore:
 		if r.m2X > 0 {
 			return (x - r.meanX) / math.Sqrt(r.m2X/float64(r.size))
 		}
-	case "corr":
+	case opCorr:
 		if r.m2X > 0 && r.m2Y > 0 {
 			return r.co / (math.Sqrt(r.m2X) * math.Sqrt(r.m2Y))
 		}
-	case "beta":
+	case opBeta:
 		if r.m2Y > 0 {
 			return r.co / r.m2Y
 		}
