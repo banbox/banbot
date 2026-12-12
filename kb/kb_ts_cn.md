@@ -386,7 +386,7 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 - `RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub`（或 `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`）：构造只读跨周期/跨品种 K 线订阅（用于 `OnDataSubs`）。`symbol==""` 或 `"_cur_"` 表示当前 `s.Ins` 的辅助周期；非空如 `"BTC"` 或 `"BTC/USDT:USDT"` 先在当前任务所属市场解析（简写按该市场 `quote` 展开），再查其他市场（`标签@品种` 指定市场；多个市场同名且不带标签会报歧义），在 `orm.Catalog` 解析/登记只读 `*orm.Instrument`（即使不在交易 `pairs` 池内也会预热并推送，且**不创建交易任务、不下单**）；省略 `warmupNum` 时默认取 `s.Strat.WarmupNum`
 - `RefEnv(symbol, timeframe string) *ta.BarEnv`：直接从 `s.DataHub` 读取对应辅助周期或参考品种 K 线的完整 `*ta.BarEnv`；尚未收到首根 bar 时返回 `nil`，非 `nil` 时 `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` 均已就绪，可直接传给 `ta.SMA(env.Close, ...)`、`ta.ATR(env.High, env.Low, env.Close, ...)`、`ta.MFI(env, 14)`、`ta.WillR(env, 14)`、`ta.HeikinAshi(env)`
 - `AccountEquity() float64`：当前账户实时总权益（账户基础货币，现金余额+未实现盈亏）；预热期或尚未初始化钱包时回退初始配置资金或 `GetStakeAmount(s)` 有限正值，不会除零
-- `AvailableBalance() float64`：当前账户可用余额/可用保证金（账户基础货币）。全仓（`margin_mode: cross`，默认）为权益减各持仓初始保证金（浮盈可用）；逐仓（`isolated`）为现金减各持仓开仓时预留的保证金（不计浮动盈亏）
+- `AvailableBalance() float64`：当前账户可用余额/可用保证金（账户基础货币）。全仓（`margin_mode: cross`，默认）为权益减各持仓初始保证金（浮盈可用）；逐仓（`isolated`）为现金减各持仓开仓时预留的保证金（不计浮动盈亏）。两种模式都会扣除已创建未成交入场单占用的初始保证金与入场手续费，直到其成交、拒绝或撤单
 - `MarginMode() string`：当前品种的保证金模式 `"cross"` / `"isolated"`（配置 `margin_mode`：`markets.<标签>` > `accounts.<名>` > 根级，默认 `cross`），现货等全额支付品种返回 `""`。逐仓下单个持仓亏损以其保证金为限、单仓被强平（`exitTag=liquidation`）账户继续；全仓按账户整体爆仓。按 `AvailableBalance()`/`AccountEquity()` 定仓或满仓的策略在两种模式下结果不同
 - `AccountDrawdown() float64`：当前账户净值相对运行以来峰值净值（High-Water Mark）的回撤比例 `[0, 1]`（无回撤为 0）
 - `GetStakeAmount`：`s.Strat.GetStakeAmount(s)` 单笔基准金额（基础货币）；`OrderCounts() (orderNum, enteredNum int)` 同 OrderNum/EnteredNum

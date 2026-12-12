@@ -405,6 +405,8 @@ func (w *BanWallets) accountMetrics(open []*ormo.InOutOrder, ordersSynced, wantA
 		equity = v.Equity.InexactFloat64() + w.ledger.withdrawnBase()
 		if wantAvailable {
 			available, _ = w.ledger.FreeFunds()
+			// entries created but not yet filled hold their funds, so a second signal of the same bar sees what is left
+			available -= w.ledger.PendingEntryNeed(open)
 		}
 		if equity == 0 && len(open) == 0 {
 			w.peakMu.Lock()
