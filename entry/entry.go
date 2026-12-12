@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/utils"
@@ -23,11 +24,28 @@ import (
 	"github.com/banbox/banexg/log"
 )
 
+// RunBackTest, RunTrade, RunTradeWith and RunDownData are the entry points of an embedding host (see bandoc api/entry).
+func RunBackTest(args *config.CmdArgs) *errs.Error {
+	return runExplicitBackTest(args)
+}
+
 func executeBackTest(outDir string, run func() *errs.Error) (string, *errs.Error) {
 	if err := run(); err != nil {
 		return "", err
 	}
 	return outDir, nil
+}
+
+func RunTrade(args *config.CmdArgs) *errs.Error {
+	return RunTradeWith(args, nil)
+}
+
+func RunTradeWith(args *config.CmdArgs, startup live.CryptoTraderStartupFunc) *errs.Error {
+	return runExplicitTrade(args, startup)
+}
+
+func RunDownData(args *config.CmdArgs) *errs.Error {
+	return runExplicitDownData(args)
 }
 
 func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {

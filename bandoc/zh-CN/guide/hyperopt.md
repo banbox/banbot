@@ -21,6 +21,7 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | --- | --- |
 | `--opt-rounds` | 每个优化任务的轮数，默认 30；实际次数可能因采样器收敛或搜索空间而提前结束 |
 | `--sampler` | `bayes`（默认）、`tpe`、`random`、`cmaes`、`ipop-cmaes`、`bipop-cmaes` |
+| `--sampler-seed` | goptuna 采样器（`tpe`、`random`、`cmaes` 系列）的随机种子，默认 0；`bayes` 不受其控制 |
 | `--picker` | 结果挑选方法，默认 `good3` |
 | `--each-pairs` | 按品种分别搜索 |
 | `--concur` | 并发任务数，默认 1；多策略组可通过编译后的可执行文件启动子进程并行，不是单组内每轮并发 |
@@ -41,7 +42,7 @@ bot tool collect-opt --datadir /path/to/data --config experiment.yml --in /path/
 bot tool collect-opt --datadir /path/to/data --config experiment.yml --in /path/to/results --picker good3
 ```
 
-文件输入仅对该文件排序并写回；目录输入递归收集以 `.log` 结尾的文件，输出所选策略 YAML。并发日志名若以 `.log.1` 等结尾，不会被目录扫描自动收集。此工具不是只读命令；保留需要归档的原日志副本。
+每个 `<log>` 旁有结构化的 `<log>.trials.jsonl`（每次评估一行，含参数、指标、状态与详情路径），目录收集以它为准，文本日志只是可读视图；缺少该文件的日志无法收集。文件输入仅对该文本日志按损失排序并写回；目录输入递归收集以 `.log` 结尾的文件，输出所选策略 YAML。并发日志名若以 `.log.1` 等结尾，不会被目录扫描自动收集。此工具不是只读命令；保留需要归档的原日志副本。
 
 ## 挑选器与过拟合
 

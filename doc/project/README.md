@@ -32,7 +32,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive
 市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价）
-基础层     core btime com utils config audit rpc llm internal
+基础层     core btime com utils config audit rpc internal（llm 依赖 config，位于 config 之上）
 外部       banexg（交易所） banta（技术指标）
 ```
 

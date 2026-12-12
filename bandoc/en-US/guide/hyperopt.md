@@ -21,6 +21,7 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | --- | --- |
 | `--opt-rounds` | Rounds per optimization task, default 30; convergence or search-space limits may end a search earlier |
 | `--sampler` | `bayes` (default), `tpe`, `random`, `cmaes`, `ipop-cmaes`, `bipop-cmaes` |
+| `--sampler-seed` | Random seed of the goptuna samplers (`tpe`, `random`, `cmaes` family), default 0; `bayes` ignores it |
 | `--picker` | Result selection method, default `good3` |
 | `--each-pairs` | Search separately for each symbol |
 | `--concur` | Concurrent tasks, default 1; multiple policy groups can run in child processes of the compiled executable, rather than parallel trials inside one group |
@@ -41,7 +42,7 @@ bot tool collect-opt --datadir /path/to/data --config experiment.yml --in /path/
 bot tool collect-opt --datadir /path/to/data --config experiment.yml --in /path/to/results --picker good3
 ```
 
-File input only sorts and rewrites that file. Directory input recursively collects files ending in `.log` and prints selected policy YAML. Concurrent files ending in `.log.1`, etc. are not automatically collected by that scan. This tool is not read-only; retain copies of logs that need archiving.
+Next to every `<log>` the run writes a structured `<log>.trials.jsonl` (one row per evaluation: parameters, metrics, status, detail path). Directory collection reads it; the text log is only a readable view, and a log without that file cannot be collected. File input only sorts and rewrites that text log. Directory input recursively collects files ending in `.log` and prints selected policy YAML. Concurrent files ending in `.log.1`, etc. are not automatically collected by that scan. This tool is not read-only; retain copies of logs that need archiving.
 
 ## Pickers and overfitting
 

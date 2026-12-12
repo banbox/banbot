@@ -166,13 +166,13 @@
 3. 组装源文件列表：未设 `NoDefault` 时依次加入 `$DATA/config.yml`、`$DATA/config.local.yml`（存在才加）；再追加 `args.Configs`，`$` 或 `@` 前缀相对 DataDir 解析；`ConfigData`（stdin/内联）作为 inline 层。
 4. `loadUnifiedSources`（`config/migration.go`）读取文件，拒绝 `.json`；`parseUnifiedLayers`（`config/unified.go`）逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键。
-   - `extractLLMSection`：单独抽出 `llm_models`（经 `llm.SubstituteEnvValue`）。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
+   - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
    - `os.ExpandEnv` 作用在整段原始文本上后再 Unmarshal（见文末“已知限制与设计取舍”）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateV2Fields`：data/execution/accounts/run_policy 的结构与允许键校验。
    - `recordLayerOrigins` 记录每个字段的来源（用于 `EffectiveYAML` 与路径解析）；`mergeConfigLayer` 合并（`noExtends` 键整块替换，`timerange` 与 `time_start/time_end` 互斥）。
 5. `decodeUnified`：根键经 mapstructure 解码到 `Config`；`accountExecutionKeys` 从账户中拆出；`run_policy` 逐项解码为 `PolicyV2`。
-6. `applyLLMConfig`、`llm.ResolveModels`、`UnifiedConfig.Validate()`（单独校验：Root.RunPolicy 必须为空、账户存在、engine 合法、ID 唯一、capital_weight 合计不超过 1 等）。
+6. `applyLLMConfig`、`ResolveLLMModels`、`UnifiedConfig.Validate()`（单独校验：Root.RunPolicy 必须为空、账户存在、engine 合法、ID 唯一、capital_weight 合计不超过 1 等）。
 7. `applyUnifiedArguments`：仅当存在 time_series 策略或显式时间范围时才调用 `Root.Apply(args)`（解析时间范围）。
 8. `applyCLIOrigins`：把显式 CLI 覆盖写入 effective 与 origins（`Kind="cli"`）。
 
@@ -312,7 +312,7 @@ run_policy:
 - **web**：`web/live/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadRunSpec`/`GetConfig`（只解析，不安装）。
 - **banexg / banta / banstrats**：通过 `exg`（`exg.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
 - **execution / factor**：`audit` 依赖 `execution.AccountKey`、`execution.CommittedEvent` 与 `factor.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
-- **llm**：`config` 解析 `llm_models` 并调用 `llm.ResolveModels`，`llm.SubstituteEnvValue` 负责环境变量替换。
+- **llm**：`config/llm_models.go` 持有 `LLMModelConfig`、继承解析 `ResolveLLMModels` 与环境变量替换；`config` 不依赖 `llm`（`llm` 反向依赖 `config`）。
 
 ## 扩展与修改指南
 
