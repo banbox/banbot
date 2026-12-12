@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"encoding/json"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormu"
 	"gopkg.in/yaml.v3"
 )
 
@@ -31,7 +30,7 @@ func TestResearchCoverageGaps(t *testing.T) {
 		{"kline_5m", 100, 200, nil},
 		{"kline_1h", 100, 200, [][2]int64{{100, 200}}},
 	} {
-		if got := coverageGaps(ranges, tc.table, tc.start, tc.stop); !reflect.DeepEqual(got, tc.want) {
+		if got := CoverageGaps(ranges, tc.table, tc.start, tc.stop); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s [%d, %d): got %v want %v", tc.table, tc.start, tc.stop, got, tc.want)
 		}
 	}
@@ -46,30 +45,30 @@ func TestResearchBenchmarkClosedBarsOnly(t *testing.T) {
 		bar(130, 140, true, 10.0), bar(135, 140, true, 16.0), bar(140, 150, false, 16.0),
 		bar(150, 170, true, 17.0),
 	}
-	if got, want := holdBenchmark(rows, 100, 160), [][2]float64{{130, 0}, {140, 25}}; !reflect.DeepEqual(got, want) {
+	if got, want := HoldBenchmark(rows, 100, 160), [][2]float64{{130, 0}, {140, 25}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
 
 func TestResearchFingerprintsAndRuntime(t *testing.T) {
-	configHash := researchConfigFingerprint("c: true\na: [1,2]\n")
-	if configHash == nil || configHash != researchConfigFingerprint("a: [1, 2] # same\nc: true\n") ||
-		configHash == researchConfigFingerprint("a: [1,3]\nc: true\n") {
+	configHash := ConfigFingerprint("c: true\na: [1,2]\n")
+	if configHash == nil || configHash != ConfigFingerprint("a: [1, 2] # same\nc: true\n") ||
+		configHash == ConfigFingerprint("a: [1,3]\nc: true\n") {
 		t.Fatal("config digest must identify canonical YAML")
 	}
-	task := &ormu.Task{StartAt: 100, StopAt: 200, Pairs: "BTC/USDT", Periods: "1h"}
+	start, stop := int64(100), int64(200)
 	inputs := map[string]any{"configFingerprint": configHash, "timeWindow": []int64{100, 200}}
-	if researchInputFingerprint(task, inputs) != nil {
+	if InputFingerprint(inputs, start, stop, "BTC/USDT", "1h", false) != nil {
 		t.Fatal("old report without source evidence should leave the fingerprint blank")
 	}
 	inputs["strategyVersion"] = map[string]string{"sourceSnapshot": "sha256:1"}
-	first := researchInputFingerprint(task, inputs)
-	task.StopAt++
-	if first == nil || first == researchInputFingerprint(task, inputs) {
+	first := InputFingerprint(inputs, start, stop, "BTC/USDT", "1h", false)
+	stop++
+	if first == nil || first == InputFingerprint(inputs, start, stop, "BTC/USDT", "1h", false) {
 		t.Fatal("the time window must affect the input digest")
 	}
 	var fields map[string]any
-	info := withResearchRuntime(`{"batchId":"grid","Unified":true}`, 1350*time.Millisecond)
+	info := WithRuntime(`{"batchId":"grid","Unified":true}`, 1350*time.Millisecond)
 	if err := json.Unmarshal([]byte(info), &fields); err != nil || fields["batchId"] != "grid" ||
 		fields["Unified"] != true || fields["runDurationMS"] != 1350.0 || fields["binaryVersion"] == "" {
 		t.Fatalf("runtime metadata lost task info: %s", info)
@@ -90,7 +89,7 @@ run_policy:
   - name: beta
     engine: factor
 `)
-	draft, err := makeDataBacktestDraft(raw, &dataDraftArgs{Timeframe: "1h",
+	draft, err := DataDraft(raw, DataDraftWindow{Timeframe: "1h",
 		StartMS: 1704067200123, EndMS: 1704068200123}, "ETH/USDT", "crypto")
 	if err != nil {
 		t.Fatal(err)
@@ -110,14 +109,14 @@ run_policy:
 	}
 	legacy := opt.WorkbenchTrial{Group: "1 · alpha:s/15m/ETH/USDT|BTC/USDT", StartMS: 1704067200123,
 		EndMS: 1704068200123, Params: map[string]float64{"fast": 8}}
-	draft, err = makeTrialBacktestDraft(raw, legacy)
+	draft, err = TrialDraft(raw, legacy)
 	if err != nil || !strings.Contains(string(draft), "dirt: short") || !strings.Contains(string(draft), "fast: 8") ||
 		!strings.Contains(string(draft), "fixed: 5") || !strings.Contains(string(draft), "ETH/USDT") {
 		t.Fatalf("legacy trial draft: %s, %v", draft, err)
 	}
 	pairs := []string{"ETH/USDT"}
 	legacy.ReplayPolicy, legacy.ReplayPairs = "name: split-alpha\npairs: [ETH/USDT]\nparams: {fixed: 9}", &pairs
-	draft, err = makeTrialBacktestDraft(raw, legacy)
+	draft, err = TrialDraft(raw, legacy)
 	var replay map[string]any
 	if err != nil || yaml.Unmarshal(draft, &replay) != nil || !reflect.DeepEqual(replay["pairs"], []any{"ETH/USDT"}) ||
 		!strings.Contains(string(draft), "split-alpha") || !strings.Contains(string(draft), "fixed: 9") {
@@ -136,7 +135,7 @@ func TestResearchCoverageGapsOnBarTables(t *testing.T) {
 	if !orm.IsBarTable(table) {
 		t.Fatalf("instrument bar table %q is not a bar table", table)
 	}
-	got := coverageGaps(ranges, table, 100, 200)
+	got := CoverageGaps(ranges, table, 100, 200)
 	want := [][2]int64{{150, 200}}
 	if table != "bar_crypto_1m" {
 		t.Skipf("default family table is %s", table)
@@ -144,7 +143,7 @@ func TestResearchCoverageGapsOnBarTables(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("bar table gaps = %v, want %v", got, want)
 	}
-	if got := coverageGaps(ranges, "kline_1m", 100, 200); !reflect.DeepEqual(got, [][2]int64{{100, 200}}) {
+	if got := CoverageGaps(ranges, "kline_1m", 100, 200); !reflect.DeepEqual(got, [][2]int64{{100, 200}}) {
 		t.Fatalf("a legacy kline_ table must not match bar ranges: %v", got)
 	}
 }

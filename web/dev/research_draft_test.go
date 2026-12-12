@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -116,7 +117,7 @@ llm_models:
 func TestBacktestOptimizeDraftImportedWindow(t *testing.T) {
 	snapshot := strings.Replace(optimizeTestConfig, "time_start: '2024-01-01'\ntime_end: '2024-01-02'",
 		"timerange: '2024-01-01T02:00:00.123+02:00..2024-01-01T03:00:00.456+02:00'", 1)
-	draft, start, end, err := makeBacktestOptimizeDraft(snapshot, &ormu.Task{})
+	draft, start, end, err := wresearch.OptimizeDraft(snapshot, 0, 0, false)
 	if err != nil || start != 1704067200123 || end != 1704070800456 || strings.Contains(string(draft), "timerange:") {
 		t.Fatalf("imported window [%d, %d): %s, %v", start, end, draft, err)
 	}

@@ -161,7 +161,7 @@ func PreviewDerived(deps *bdata.RuntimeDeps, query url.Values) (*DerivedResult, 
 // follows from the instrument) or, without one, to the data venue of the market named by label; a runtime with
 // several markets needs one of the two.
 func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Spec, program *derive.Program, warmup int, symbol, label string) {
-	symbols, markets := deps.Symbols, derivedMarkets(deps)
+	symbols, markets := deps.Symbols, Markets(deps)
 	if symbols == nil || markets.Len() == 0 {
 		result.BindingError = "current runtime symbol catalog is unavailable"
 		return
@@ -215,8 +215,9 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 	result.StreamID, result.StreamSID = program.Identity(spec, resolved)
 }
 
-// derivedMarkets are the markets of the runtime, falling back to the catalog's own.
-func derivedMarkets(deps *bdata.RuntimeDeps) *exg.Markets {
+// Markets are the markets of the runtime (label order), falling back to those of its symbol catalog; nil for a
+// runtime without either.
+func Markets(deps *bdata.RuntimeDeps) *exg.Markets {
 	if deps.Markets.Len() > 0 {
 		return deps.Markets
 	}
