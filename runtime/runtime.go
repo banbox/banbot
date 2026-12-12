@@ -3,8 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"maps"
 	"path/filepath"
 	"reflect"
@@ -13,6 +11,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/bntp"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -61,7 +63,8 @@ const (
 // Process owns construction state and explicitly borrowed account services.
 // Runtime data remains independent unless a shared service is requested.
 type Process struct {
-	nextID atomic.Uint64
+	schedulerInitMu sync.Mutex
+	nextID          atomic.Uint64
 	// scripts is the script wiring every Runtime of the process hands to its strat.State.
 	scripts atomic.Pointer[strat.ScriptHost]
 
@@ -894,7 +897,15 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 	}
 	if scheduler == nil {
+		// the NTP clock of a scheduler writes the process-wide language code: concurrent constructions (forks) are
+		// serialized
+		p.schedulerInitMu.Lock()
+		if schedulerLang == bntp.LangCode {
+			// already in effect: leave the global alone, other runtimes read it while they run
+			schedulerLang = ""
+		}
 		scheduler = com.NewSchedulerWithConfig(time.UTC, schedulerLang)
+		p.schedulerInitMu.Unlock()
 	}
 	schedulerClaim, allocatorErr = p.claimScheduler(scheduler, opts.SchedulerBorrowed)
 	if allocatorErr != nil {
