@@ -81,7 +81,7 @@ func TestEquityCurveBotAndExchangeSeries(t *testing.T) {
 	if last := bot.Points[2]; last["t"] != 10_000_000.0 || last["v"] != 10000.0 {
 		t.Fatalf("live point: %v", last)
 	}
-	code, ex := getEquity(t, app, "?kind=exchange&start=1500&stop=5000")
+	code, ex := getEquity(t, app, "?kind=exchange&start_ms=1500&end_ms=5000")
 	if code != 200 || ex.Base != nil || len(ex.Points) != 1 || ex.Points[0]["v"] != 15300.0 {
 		t.Fatalf("exchange resp: %d %+v", code, ex)
 	}

@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
-	"time"
 
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/gofiber/fiber/v2"
 )
 
 type hubDiagnostics struct {
@@ -79,39 +77,6 @@ func dashboardOrderProgress(state execution.RealOrderState) (open, uncertain boo
 	default:
 		return true, false
 	}
-}
-
-func (h *apiHandlers) getHubDiagnostics(c *fiber.Ctx, account string, market *dashboardMarket) error {
-	if _, ok := c.Locals("accounts").(map[string]string); !ok {
-		return fiber.ErrUnauthorized
-	}
-	// The execution transport identifies one bound account independently of the
-	// JWT roles and optional runtime default. Check it before any evidence reads.
-	if binding := h.dashboardLedgerBinding(true); binding.Mode != "" && binding.Account.Account != account {
-		return fiber.ErrForbidden
-	}
-	c.Set("Cache-Control", "no-store")
-	diagnostics := hubDiagnostics{Account: account}
-	result := h.readExecutionStatusWithDiagnostics(account, market, c.Query("factor_targets") == "1", &diagnostics)
-	journal, readOwner := h.lifecycleSources(account)
-	diagnostics.Robot.State = "disabled"
-	if journal != nil {
-		runs := journal.Snapshot()
-		diagnostics.Robot = projectShutdownEvidence(&runs)
-	}
-	diagnostics.Owner.State = "disabled"
-	if result.Mode == "hub" {
-		diagnostics.Owner.State = "missing"
-		if readOwner != nil {
-			ctx, cancel := context.WithTimeout(c.UserContext(), time.Second)
-			defer cancel()
-			diagnostics.Owner = projectShutdownEvidence(readOwner(ctx))
-		}
-		if diagnostics.Owner.State == "missing" && diagnostics.Ledger == "offline" {
-			diagnostics.Owner.State = "offline"
-		}
-	}
-	return c.JSON(result)
 }
 
 func projectShutdownEvidence(snapshot *lifecycle.Snapshot) shutdownEvidence {

@@ -23,6 +23,7 @@ func MCP(reg *mcp.Registry, ops ...Op) {
 			Name: meta.Name, Description: meta.Summary, InputSchema: o.InSchema(),
 			Level: meta.Level, Exposure: meta.Exposure, Idempotent: meta.Idempotent,
 		}, func(ctx context.Context, raw json.RawMessage, source *mcp.Source) (any, error) {
+			ctx = context.WithValue(ctx, sourceKey{}, source)
 			out, err := o.Call(ctx, func(dst any) error {
 				if len(raw) == 0 {
 					return nil
@@ -59,4 +60,14 @@ func Names(exposure Exposure, ops ...Op) []string {
 		}
 	}
 	return names
+}
+
+type sourceKey struct{}
+
+// AnnotateSource lets a handler describe the data of an MCP result (task, window, timezone) in the
+// result's source block. Over REST there is no source, so the call is a no-op.
+func AnnotateSource(ctx context.Context, fn func(*mcp.Source)) {
+	if source, _ := ctx.Value(sourceKey{}).(*mcp.Source); source != nil {
+		fn(source)
+	}
 }

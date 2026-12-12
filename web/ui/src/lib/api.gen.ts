@@ -238,6 +238,205 @@ export interface LiveSearchPaletteInput {
 
 export type LiveSearchPaletteOutput = { capabilities?: null | { config: boolean; logs: boolean; rebate: boolean; tools: boolean; }; data: null | Array<{ id?: string; kind: string; label: string; market?: string; pair?: string; path?: string; strategy?: string; timeframe?: string; venue?: string; }>; partial: boolean; };
 
+export interface LiveGetBotInfoInput {
+}
+
+export type LiveGetBotInfoOutput = null | { allowTradeAt: number; cpuPct: number; env: string; lastProcess: number; ramPct: number; };
+
+export interface LiveGetBalanceInput {
+}
+
+export type LiveGetBalanceOutput = Record<string, unknown>;
+
+export interface LiveGetAccountSnapshotInput {
+}
+
+export type LiveGetAccountSnapshotOutput = null | { account: string; base: string; buckets_known: boolean; cash: null | Array<{ currency: string; free: number; free_base: null | number; frozen: number; margin: null | number; rate: null | number; receivable: number; total: number; total_base: null | number; unrealized: null | number; unsettled: number; }>; equity: null | number; instruments?: Record<string, null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }>; missing_marks?: null | Array<string>; missing_rates?: null | Array<string>; positions: null | Array<{ buckets_assumed?: boolean; currency: string; instrument: string; long: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; mark: null | number; short: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; symbol?: string; unrealized: null | number; unrealized_base: null | number; value: null | number; value_base: null | number; }>; positions_available: boolean; source: string; };
+
+export interface LiveListStratJobsInput {
+}
+
+export type LiveListStratJobsOutput = null | { jobs: null | Array<null | { lastBarMS: number; odNum: number; pair: string; price: number; strategy: string; tf: string; }>; strats: Record<string, number>; };
+
+export interface LiveGetTodayStatsInput {
+}
+
+export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable?: null | Array<string>; running: boolean; };
+
+export interface LiveGetStatisticsInput {
+}
+
+export type LiveGetStatisticsOutput = null | { allProfitMean: number; allProfitPctMean: number; allProfitPctSum: number; allProfitSum: number; avgDuration: number; bestPair: string; bestProfitPct: number; botStartMs: number; doneOrderNum: number; doneProfitMean: number; doneProfitPctMean: number; doneProfitPctSum: number; doneProfitSum: number; expectancy: number; expectancyRatio: number; firstOdTs: number; fxUnavailable?: null | Array<string>; lastOdTs: number; lossNum: number; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; maxDrawdownPct: number; maxDrawdownVal: number; orderNum: number; pairs: null | Array<string>; profitFactor: number; runTfs: null | Array<string>; totalCost: number; winNum: number; winRate: number; };
+
+export interface LiveGetTaskPairsInput {
+	start_ms?: number;
+	end_ms?: number;
+}
+
+export type LiveGetTaskPairsOutput = null | { pairs: unknown; };
+
+export interface LiveGetGroupStatsInput {
+	group_by?: "symbol" | "strategy" | "enter_tag" | "exit_tag";
+	symbol?: string;
+	strategy?: string;
+	enter_tag?: string;
+	exit_tag?: string;
+	start_time?: string;
+	end_time?: string;
+	timezone?: string;
+}
+
+export type LiveGetGroupStatsOutput = { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; next_cursor?: string; };
+
+export interface LiveGetPerformanceInput {
+	group_by: "symbol" | "month" | "week" | "day";
+	pairs?: null | Array<string>;
+	start_ms?: number;
+	end_ms?: number;
+	timezone?: string;
+}
+
+export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; };
+
+export interface LiveListOrdersInput {
+	cursor?: string;
+	limit?: number;
+	status?: "all" | "active" | "closed" | "open" | "wait" | "his";
+	symbol?: string;
+	strategy?: string;
+	side?: "long" | "short";
+	timeframe?: string;
+	enter_tag?: string;
+	exit_tag?: string;
+	start_ms?: number;
+	stop_ms?: number;
+}
+
+export type LiveListOrdersOutput = { items: null | Array<null | { curPrice: number; enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_tag: string; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; }>; next_cursor?: string; };
+
+export interface LiveListExchangeOrdersInput {
+	symbol: string;
+	side?: "long" | "short";
+	start_ms?: number;
+	limit?: number;
+}
+
+export type LiveListExchangeOrdersOutput = { items: null | Array<null | { amount: number; average: number; clientOrderId: string; cost: number; datetime: string; expireTime: number; fee: null | { cost: number; currency: string; isMaker: boolean; quote_cost: number; rate?: number; }; filled: number; id: string; info: null | Record<string, unknown>; lastTradeTimestamp: number; lastUpdateTimestamp: number; offset: string; positionSide: string; postOnly: boolean; price: number; reduceOnly: boolean; remaining: number; session: string; side: string; status: string; stopLossPrice: number; stopPrice: number; symbol: string; takeProfitPrice: number; timeInForce: string; timestamp: number; trades: null | Array<null | { amount: number; cost: number; fee: null | { cost: number; currency: string; isMaker: boolean; quote_cost: number; rate?: number; }; id: string; info: null | Record<string, unknown>; maker: boolean; order: string; price: number; side: string; symbol: string; timestamp: number; type: string; }>; triggerPrice: number; type: string; }>; next_cursor?: string; };
+
+export interface LiveGetExchangePositionsInput {
+	symbols?: string;
+}
+
+export type LiveGetExchangePositionsOutput = { items: null | Array<null | { collateral: number; contractSize: number; contracts: number; currency: string; entryPrice: number; frozen: number; hedged: boolean; id: string; info: null | Record<string, unknown>; initialMargin: number; initialMarginPercentage: number; isolated: boolean; leverage: number; liquidationPrice: number; maintenanceMargin: number; maintenanceMarginPercentage: number; marginMode: string; marginRatio: number; markPrice: number; notional: number; openTime: number; percentage: number; side: string; stopLossPrice: number; symbol: string; takeProfitPrice: number; timestamp: number; today: number; unrealizedPnl: number; }>; next_cursor?: string; };
+
+export interface LiveListIncomesInput {
+	cursor?: string;
+	limit?: number;
+	type: string;
+	symbol?: string;
+	start_ms?: number;
+}
+
+export type LiveListIncomesOutput = { items: null | Array<null | { asset: string; income: number; incomeType: string; info: string; symbol: string; time: number; tradeId: string; tranId: string; }>; next_cursor?: string; };
+
+export interface LiveGetClosePreviewInput {
+	source: "bot" | "position";
+	order_id?: string;
+	symbol?: string;
+	side?: "long" | "short";
+	amount?: number;
+}
+
+export type LiveGetClosePreviewOutput = null | { account: string; items: null | Array<{ notional: null | number; order_id?: string; pnl: null | number; quantity: null | number; side: string; symbol: string; }>; };
+
+export interface LiveGetTradeDiagnosticsInput {
+	start_ms?: number;
+	end_ms?: number;
+	symbols?: null | Array<string>;
+	strategy?: string;
+	timeframe?: string;
+	side?: "long" | "short";
+	enter_tag?: string;
+	exit_tag?: string;
+}
+
+export type LiveGetTradeDiagnosticsOutput = { drawdowns: null | Array<{ depth: number; peak_ms: number; recovery_ms: number; trough_ms: number; }>; fx_unavailable?: null | Array<string>; holding_duration: null | Array<{ count: number; from_ms: number; to_ms: number; }>; };
+
+export interface LiveGetExecStatusInput {
+	factor_targets?: boolean;
+}
+
+export type LiveGetExecStatusOutput = { available: null | number; currency: string; diagnostics?: null | { account: string; account_status: string; backlog: null | { in_flight: number; unassigned_positions: number; uncertain: number; }; ledger: string; owner: { runs?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; state: string; }; robot: { runs?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; state: string; }; }; environment: string; equity: null | number; factor_targets?: null | { enabled: boolean; hub: boolean; ledger_ready: boolean; pair_states?: null | Array<{ available: boolean; pairs: null | Array<{ exit_only: boolean; id: string; kind: string; position: number; symbols: null | Array<string>; unavailable?: string; unavailable_leg?: string; }>; strategy: string; }>; positions: null | Array<{ actual_steps: null | string; delta_steps: null | string; instrument: string; sid: number; strategy: string; target_steps: null | string; }>; rebalance_ms: number; }; health: { connection: { state: string; updated_ms: number; }; market: { state: string; updated_ms: number; }; process: { state: string; updated_ms: number; }; reconciliation: { state: string; updated_ms: number; }; strategy: { state: string; updated_ms: number; }; }; last_loss_stop: null | { loss_rate: string; paused_until_ms: number; tripped_at_ms: number; window_ms: number; }; last_reconciliation: null | { state: string; updated_ms: number; }; lots: null | Array<{ cost: string; id: string; instrument: string; steps: number; strategy: string; }>; mode: string; order_halt?: null | { halted: boolean; limit?: number; reason?: string; restored?: boolean; sent?: number; since_ms?: number; window_ms?: number; }; orders: null | Array<{ filled: number; id: string; instrument: string; observed_at_ms?: number; side: string; state: string; steps: number; uncertain: boolean; }>; recovery: string; risk_frozen: null | boolean; roll_failures?: null | Array<{ at_ms: number; from: string; order_id: number; qty: number; reason?: string; strategy: string; to?: string; tries: number; }>; sender_pid: null | number; settlement?: null | { degraded: boolean; hub?: null | { Applied: number; Codes: number; Degraded: boolean; Duplicates: number; Failing?: null | Array<{ AtMS: number; Attempts: number; EventID: string; FirstMS: number; Instrument: string; Kind: string; LastMS: number; Sender: string; }>; LastAppliedMS: number; LastEventID: string; LastEventKind: string; Senders: Record<string, number>; Version: number; }; robot?: null | { AtMS: number; Backlog: boolean; Cause: string; Degraded: boolean; Event: string; Failures: number; Kind: string; Since: number; Warnings?: null | Array<{ Amount: string; Code: string; Currency: string; Event: string; Instrument: string; Reason: string; }>; }; warnings?: null | Array<{ Amount: string; Code: string; Currency: string; Event: string; Instrument: string; Reason: string; }>; }; strategy_jobs?: null | Array<{ expected_bar_ms: number; last_bar_ms: number; pair: string; state: string; strategy: string; tf: string; }>; };
+
+export interface LiveGetHubDiagnosticsInput {
+	factor_targets?: boolean;
+}
+
+export type LiveGetHubDiagnosticsOutput = { available: null | number; currency: string; diagnostics?: null | { account: string; account_status: string; backlog: null | { in_flight: number; unassigned_positions: number; uncertain: number; }; ledger: string; owner: { runs?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; state: string; }; robot: { runs?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; state: string; }; }; environment: string; equity: null | number; factor_targets?: null | { enabled: boolean; hub: boolean; ledger_ready: boolean; pair_states?: null | Array<{ available: boolean; pairs: null | Array<{ exit_only: boolean; id: string; kind: string; position: number; symbols: null | Array<string>; unavailable?: string; unavailable_leg?: string; }>; strategy: string; }>; positions: null | Array<{ actual_steps: null | string; delta_steps: null | string; instrument: string; sid: number; strategy: string; target_steps: null | string; }>; rebalance_ms: number; }; health: { connection: { state: string; updated_ms: number; }; market: { state: string; updated_ms: number; }; process: { state: string; updated_ms: number; }; reconciliation: { state: string; updated_ms: number; }; strategy: { state: string; updated_ms: number; }; }; last_loss_stop: null | { loss_rate: string; paused_until_ms: number; tripped_at_ms: number; window_ms: number; }; last_reconciliation: null | { state: string; updated_ms: number; }; lots: null | Array<{ cost: string; id: string; instrument: string; steps: number; strategy: string; }>; mode: string; order_halt?: null | { halted: boolean; limit?: number; reason?: string; restored?: boolean; sent?: number; since_ms?: number; window_ms?: number; }; orders: null | Array<{ filled: number; id: string; instrument: string; observed_at_ms?: number; side: string; state: string; steps: number; uncertain: boolean; }>; recovery: string; risk_frozen: null | boolean; roll_failures?: null | Array<{ at_ms: number; from: string; order_id: number; qty: number; reason?: string; strategy: string; to?: string; tries: number; }>; sender_pid: null | number; settlement?: null | { degraded: boolean; hub?: null | { Applied: number; Codes: number; Degraded: boolean; Duplicates: number; Failing?: null | Array<{ AtMS: number; Attempts: number; EventID: string; FirstMS: number; Instrument: string; Kind: string; LastMS: number; Sender: string; }>; LastAppliedMS: number; LastEventID: string; LastEventKind: string; Senders: Record<string, number>; Version: number; }; robot?: null | { AtMS: number; Backlog: boolean; Cause: string; Degraded: boolean; Event: string; Failures: number; Kind: string; Since: number; Warnings?: null | Array<{ Amount: string; Code: string; Currency: string; Event: string; Instrument: string; Reason: string; }>; }; warnings?: null | Array<{ Amount: string; Code: string; Currency: string; Event: string; Instrument: string; Reason: string; }>; }; strategy_jobs?: null | Array<{ expected_bar_ms: number; last_bar_ms: number; pair: string; state: string; strategy: string; tf: string; }>; };
+
+export interface LiveGetShutdownProgressInput {
+}
+
+export type LiveGetShutdownProgressOutput = null | { owner?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; robot: { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; };
+
+export interface LiveGetExchangeSymbolsInput {
+}
+
+export type LiveGetExchangeSymbolsOutput = null | { symbols: Record<string, null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }>; };
+
+export interface LiveGetPrivateExchangeDataInput {
+}
+
+export type LiveGetPrivateExchangeDataOutput = null | { hub_credentials_required: boolean; };
+
+export interface LiveGetEquityCurveInput {
+	kind?: "bot" | "exchange";
+	start_ms?: number;
+	end_ms?: number;
+	max_points?: number;
+}
+
+export type LiveGetEquityCurveOutput = null | { available: { bot: boolean; exchange: boolean; }; base?: null | number; currency: string; interval_ms: number; kind: string; points: unknown; };
+
+export interface LiveGetOrderDetailInput {
+	order_id: number;
+}
+
+export type LiveGetOrderDetailOutput = null | { curPrice: number; enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_tag: string; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; };
+
+export interface LiveGetOrderLifecycleInput {
+	cursor?: string;
+	limit?: number;
+	order_id: number;
+}
+
+export type LiveGetOrderLifecycleOutput = { entry_fill_ms?: number; events: null | Array<{ orderId?: string; prices?: null | Array<number>; quantity?: number; side?: string; stage: string; tag?: string; time: null | number; }>; exit_fill_ms?: number; next_cursor?: string; };
+
+export interface LiveGetFactorStateInput {
+	cursor?: string;
+	limit?: number;
+	include_pairs?: null | boolean;
+}
+
+export type LiveGetFactorStateOutput = { enabled: boolean; hub: boolean; ledger_ready: boolean; next_cursor?: string; pair_states?: null | Array<{ available: boolean; pairs: null | Array<{ exit_only: boolean; id: string; kind: string; position: number; symbols: null | Array<string>; unavailable?: string; unavailable_leg?: string; }>; strategy: string; }>; positions: null | Array<{ actual_steps: null | string; delta_steps: null | string; instrument: string; sid: number; strategy: string; target_steps: null | string; }>; rebalance_ms: number; };
+
+export interface LiveQueryAuditInput {
+	cursor?: string;
+	limit?: number;
+	source?: string;
+	action?: string;
+	actor?: string;
+}
+
+export type LiveQueryAuditOutput = { dropped: number; next_cursor?: string; records: null | Array<{ account: string; action: string; actor?: string; all?: boolean; approval_id?: string; close_num?: number; cost?: number; enabled?: null | boolean; error_code?: number; fail_num?: number; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; notification_failed?: number; notification_sent?: number; notification_skipped?: number; order_id?: number; parameters?: null | Array<string>; script?: string; script_command_id?: string; script_hash?: string; script_symbol?: string; side?: string; source: string; status: string; submitted?: boolean; time_ms: number; until_ms?: number; }>; };
+
+export interface LiveTailLogInput {
+	cursor?: string;
+	limit?: number;
+}
+
+export type LiveTailLogOutput = { data: string; next_cursor?: string; start: number; };
+
 export interface LiveScriptApiListInput {
 }
 
@@ -346,41 +545,93 @@ export const liveOperations = {
 	calc_indicator: { method: 'POST', path: '/api/kline/calc_ind', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/bot/connect/code', level: 'read' },
 	exchange_connect_code: { method: 'POST', path: '/api/connect/exchange', level: 'read' },
+	get_account_snapshot: { method: 'GET', path: '/api/bot/account_snapshot', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
+	get_balance: { method: 'GET', path: '/api/bot/balance', level: 'read' },
+	get_bot_info: { method: 'GET', path: '/api/bot/bot_info', level: 'read' },
 	get_bot_version: { method: 'GET', path: '/api/bot/version', level: 'read' },
+	get_close_preview: { method: 'GET', path: '/api/bot/close_preview', level: 'read' },
+	get_equity_curve: { method: 'GET', path: '/api/bot/equity_curve', level: 'read' },
+	get_exchange_positions: { method: 'GET', path: '/api/bot/exchange_positions', level: 'read' },
+	get_exchange_symbols: { method: 'GET', path: '/api/bot/exs_map', level: 'read' },
+	get_exec_status: { method: 'GET', path: '/api/bot/exec_status', level: 'read' },
+	get_factor_state: { method: 'GET', path: '/api/bot/factor_state', level: 'read' },
+	get_group_stats: { method: 'GET', path: '/api/bot/group_sta', level: 'read' },
+	get_hub_diagnostics: { method: 'GET', path: '/api/bot/hub_diagnostics', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_order_detail: { method: 'GET', path: '/api/bot/order_detail', level: 'read' },
+	get_order_lifecycle: { method: 'GET', path: '/api/bot/order_lifecycle', level: 'read' },
+	get_performance: { method: 'GET', path: '/api/bot/performance', level: 'read' },
+	get_private_exchange_data: { method: 'GET', path: '/api/bot/private_exchange_data', level: 'read' },
 	get_risk_summary: { method: 'GET', path: '/api/bot/risk_summary', level: 'read' },
 	get_series: { method: 'GET', path: '/api/bot/kline/series', level: 'read' },
+	get_shutdown_progress: { method: 'GET', path: '/api/bot/lifecycle', level: 'read' },
+	get_statistics: { method: 'GET', path: '/api/bot/statistics', level: 'read' },
+	get_task_pairs: { method: 'GET', path: '/api/bot/task_pairs', level: 'read' },
+	get_today_stats: { method: 'GET', path: '/api/bot/today_num', level: 'read' },
+	get_trade_diagnostics: { method: 'GET', path: '/api/bot/trade_summary', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/bot/connect/tokens', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/bot/kline/data_sources', level: 'read' },
+	list_exchange_orders: { method: 'GET', path: '/api/bot/exchange_orders', level: 'read' },
+	list_incomes: { method: 'GET', path: '/api/bot/incomes', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_orders: { method: 'GET', path: '/api/bot/orders', level: 'read' },
+	list_strat_jobs: { method: 'GET', path: '/api/bot/stg_jobs', level: 'read' },
+	query_audit: { method: 'GET', path: '/api/bot/remote_audit', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
 	script_api_get: { method: 'GET', path: '/api/bot/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/bot/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/bot/script/list', level: 'read' },
 	script_api_runs: { method: 'GET', path: '/api/bot/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/bot/palette', level: 'read' },
+	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
 } as const;
 
 export interface LiveOperationTypes {
 	calc_indicator: { input: LiveCalcIndicatorInput; output: LiveCalcIndicatorOutput };
 	create_connect_code: { input: LiveCreateConnectCodeInput; output: LiveCreateConnectCodeOutput };
 	exchange_connect_code: { input: LiveExchangeConnectCodeInput; output: LiveExchangeConnectCodeOutput };
+	get_account_snapshot: { input: LiveGetAccountSnapshotInput; output: LiveGetAccountSnapshotOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
+	get_balance: { input: LiveGetBalanceInput; output: LiveGetBalanceOutput };
+	get_bot_info: { input: LiveGetBotInfoInput; output: LiveGetBotInfoOutput };
 	get_bot_version: { input: LiveGetBotVersionInput; output: LiveGetBotVersionOutput };
+	get_close_preview: { input: LiveGetClosePreviewInput; output: LiveGetClosePreviewOutput };
+	get_equity_curve: { input: LiveGetEquityCurveInput; output: LiveGetEquityCurveOutput };
+	get_exchange_positions: { input: LiveGetExchangePositionsInput; output: LiveGetExchangePositionsOutput };
+	get_exchange_symbols: { input: LiveGetExchangeSymbolsInput; output: LiveGetExchangeSymbolsOutput };
+	get_exec_status: { input: LiveGetExecStatusInput; output: LiveGetExecStatusOutput };
+	get_factor_state: { input: LiveGetFactorStateInput; output: LiveGetFactorStateOutput };
+	get_group_stats: { input: LiveGetGroupStatsInput; output: LiveGetGroupStatsOutput };
+	get_hub_diagnostics: { input: LiveGetHubDiagnosticsInput; output: LiveGetHubDiagnosticsOutput };
 	get_indicator_catalog: { input: LiveGetIndicatorCatalogInput; output: LiveGetIndicatorCatalogOutput };
+	get_order_detail: { input: LiveGetOrderDetailInput; output: LiveGetOrderDetailOutput };
+	get_order_lifecycle: { input: LiveGetOrderLifecycleInput; output: LiveGetOrderLifecycleOutput };
+	get_performance: { input: LiveGetPerformanceInput; output: LiveGetPerformanceOutput };
+	get_private_exchange_data: { input: LiveGetPrivateExchangeDataInput; output: LiveGetPrivateExchangeDataOutput };
 	get_risk_summary: { input: LiveGetRiskSummaryInput; output: LiveGetRiskSummaryOutput };
 	get_series: { input: LiveGetSeriesInput; output: LiveGetSeriesOutput };
+	get_shutdown_progress: { input: LiveGetShutdownProgressInput; output: LiveGetShutdownProgressOutput };
+	get_statistics: { input: LiveGetStatisticsInput; output: LiveGetStatisticsOutput };
+	get_task_pairs: { input: LiveGetTaskPairsInput; output: LiveGetTaskPairsOutput };
+	get_today_stats: { input: LiveGetTodayStatsInput; output: LiveGetTodayStatsOutput };
+	get_trade_diagnostics: { input: LiveGetTradeDiagnosticsInput; output: LiveGetTradeDiagnosticsOutput };
 	kline_hist: { input: LiveKlineHistInput; output: LiveKlineHistOutput };
 	list_connect_tokens: { input: LiveListConnectTokensInput; output: LiveListConnectTokensOutput };
 	list_data_sources: { input: LiveListDataSourcesInput; output: LiveListDataSourcesOutput };
+	list_exchange_orders: { input: LiveListExchangeOrdersInput; output: LiveListExchangeOrdersOutput };
+	list_incomes: { input: LiveListIncomesInput; output: LiveListIncomesOutput };
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
+	list_orders: { input: LiveListOrdersInput; output: LiveListOrdersOutput };
+	list_strat_jobs: { input: LiveListStratJobsInput; output: LiveListStratJobsOutput };
+	query_audit: { input: LiveQueryAuditInput; output: LiveQueryAuditOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
 	script_api_get: { input: LiveScriptApiGetInput; output: LiveScriptApiGetOutput };
 	script_api_history: { input: LiveScriptApiHistoryInput; output: LiveScriptApiHistoryOutput };
 	script_api_list: { input: LiveScriptApiListInput; output: LiveScriptApiListOutput };
 	script_api_runs: { input: LiveScriptApiRunsInput; output: LiveScriptApiRunsOutput };
 	search_palette: { input: LiveSearchPaletteInput; output: LiveSearchPaletteOutput };
+	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
 }
 

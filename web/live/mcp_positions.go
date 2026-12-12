@@ -2,23 +2,9 @@ package live
 
 import (
 	"context"
-	"strconv"
-	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
 )
-
-type liveMCPPositionArgs struct {
-	Symbols string `json:"symbols,omitempty" jsonschema:"Comma separated symbols; empty reads all positions"`
-}
-
-type liveMCPClosePreviewArgs struct {
-	Source  string  `json:"source" jsonschema:"bot (bot orders) or position (exchange positions)"`
-	OrderID string  `json:"order_id,omitempty" jsonschema:"For bot: an order ID or all"`
-	Symbol  string  `json:"symbol,omitempty" jsonschema:"For position: the symbol to close"`
-	Side    string  `json:"side,omitempty" jsonschema:"For position: long or short"`
-	Amount  float64 `json:"amount,omitempty" jsonschema:"For position: contracts to close"`
-}
 
 type liveMCPDownloadStart struct {
 	Source    string `json:"source" jsonschema:"Statement source offered by the exchange adapter, for example trade or income"`
@@ -34,42 +20,6 @@ type liveMCPDownloadRead struct {
 }
 
 func (h *apiHandlers) registerMCPPositions(r *mcp.Registry) {
-	registerLiveRead(r, "get_exchange_positions", "Read the open positions held on the exchange account itself, which can differ from bot orders. Use it to reconcile exposure or find positions the bot did not open",
-		func(ctx context.Context, account string, args liveMCPPositionArgs, _ *mcp.Source) (any, error) {
-			if len(args.Symbols) > 1000 {
-				return nil, liveToolError("validation", "symbols", "too many symbols")
-			}
-			for _, symbol := range strings.Split(args.Symbols, ",") {
-				if err := liveSymbolArg("symbols", strings.TrimSpace(symbol), args.Symbols != ""); err != nil {
-					return nil, err
-				}
-			}
-			return liveCore(h.ordersCore(ctx, account, botOrderArgs{Source: "position", Symbols: args.Symbols}))
-		})
-	registerLiveRead(r, "get_close_preview", "Preview what closing bot orders or an exchange position would do (symbol, side, quantity, estimated profit) without closing anything. Use it before asking the user to approve a close",
-		func(ctx context.Context, account string, args liveMCPClosePreviewArgs, _ *mcp.Source) (any, error) {
-			in := closePreviewArgs{Source: args.Source}
-			switch args.Source {
-			case "bot":
-				if args.OrderID != "all" {
-					if id, err := strconv.ParseInt(args.OrderID, 10, 64); err != nil || id <= 0 {
-						return nil, liveToolError("validation", "order_id", "expected a positive order ID or all")
-					}
-				}
-				in.OrderID = args.OrderID
-			case "position":
-				if err := liveSymbolArg("symbol", args.Symbol, true); err != nil {
-					return nil, err
-				}
-				if args.Side != "long" && args.Side != "short" || args.Amount <= 0 {
-					return nil, liveToolError("validation", "side", "expected side long or short and a positive amount")
-				}
-				in.Symbol, in.Side, in.Amount = args.Symbol, args.Side, args.Amount
-			default:
-				return nil, liveToolError("validation", "source", "expected bot or position")
-			}
-			return liveCore(h.closePreviewCore(ctx, account, in))
-		})
 	mcp.Register(r, "refresh_wallet", "Re-read the account wallet balances from the exchange and return them. Use it when get_balance looks stale; it does not trade", mcp.Operate,
 		func(ctx context.Context, _ liveMCPEmpty, _ *mcp.Source) (any, error) {
 			identity, err := mcpIdentity(ctx)

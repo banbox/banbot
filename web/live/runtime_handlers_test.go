@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -28,9 +29,17 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 		if err := os.WriteFile(deps.Core.LogFile, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
-		app := fiber.New()
-		app.Get("/log", newAPIHandlers(deps).getLog)
-		response, err := app.Test(httptest.NewRequest(http.MethodGet, "/log?end=-1&limit=20480", nil))
+		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+		newAPIHandlers(deps).mountDashboardOps(app.Group("", func(c *fiber.Ctx) error {
+			c.Locals("accounts", map[string]string{"acc": "admin"})
+			return c.Next()
+		}))
+		request := func(path string) *http.Request {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("X-Account", "acc")
+			return req
+		}
+		response, err := app.Test(request("/log?limit=20480"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,17 +52,19 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 			t.Fatalf("runtime log response = %+v, status %d, error %v", result, response.StatusCode, err)
 		}
 		deps.Core.LogFile = ""
-		response, err = app.Test(httptest.NewRequest(http.MethodGet, "/log", nil))
+		response, err = app.Test(request("/log"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var missing struct {
-			Code int    `json:"code"`
-			Msg  string `json:"msg"`
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
 		}
 		err = json.NewDecoder(response.Body).Decode(&missing)
 		response.Body.Close()
-		if err != nil || missing.Code != 400 || missing.Msg != "no log file" {
+		if err != nil || response.StatusCode != http.StatusNotFound || missing.Error.Message != "no log file" {
 			t.Fatalf("missing log response: %+v, %v", missing, err)
 		}
 	}
@@ -188,8 +199,8 @@ func TestAPIHandlersAuthRejectsUnknownUserAndUnauthorizedAccount(t *testing.T) {
 		},
 	})
 	handler := newAPIHandlers(deps)
-	app := fiber.New()
-	app.Get("/balance", handler.authMiddleware("runtime-secret"), handler.getBalance)
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+	handler.mountDashboardOps(app.Group("", handler.authMiddleware("runtime-secret")))
 
 	validToken, err := CreateAuthToken("allowed", "runtime-secret", 1)
 	if err != nil {

@@ -78,9 +78,9 @@
 		}
 		timeError = false;
 		const data = {
-			intype: searchData.intype,
-			symbol: searchData.symbol,
-			startTime,
+			type: searchData.intype,
+			symbol: searchData.symbol || undefined,
+			start_ms: startTime || undefined,
 			limit: parseInt(searchData.limit)
 		};
 
@@ -95,7 +95,7 @@
 			alerts.error(rsp.msg || m.wp15_private_data_unavailable());
 			return;
 		}
-		let res = [...(rsp.data ?? [])];
+		let res = [...(rsp.items ?? [])];
 		const orgNum = res.length;
 		rawCount = orgNum;
 		searched = true;
