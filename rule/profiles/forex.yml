@@ -18,8 +18,10 @@ default:
   #   fees: [{name: commission, type: commission, basis: notional, rate: 0.00002}]
   fees: []
   margin:
-    # UNVERIFIED fallback: 3.33% (30:1), the ESMA retail cap for major pairs; US retail is
-    # 2% for majors and 5% for others.
+    # 3.33% (30:1): the ESMA retail cap for major currency pairs (ESMA product intervention measures,
+    # 2018, renewed). Non-major pairs, gold and major indices are 20:1 (5%), other commodities 10:1, shares
+    # 5:1 (20%), crypto 2:1. US retail (NFA) is 2% for majors and 5% for others: UNVERIFIED, the NFA text
+    # was not retrieved. Regime and broker dependent: override per market.
     mode: rate
     rate: 0.0333
   settlement:
@@ -33,6 +35,6 @@ rules:
   - match: {asset: cfd}
     set:
       margin:
-        rate: 0.05 # UNVERIFIED fallback: ESMA retail cap for major indices (20:1); shares are 20%
+        rate: 0.05 # ESMA retail cap for major indices (20:1); individual shares are 20% (5:1), other indices 10% (10:1)
       settlement:
         dividend: true # cash adjustments on ex-dates

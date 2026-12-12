@@ -424,7 +424,7 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 			t.Fatalf("assigned shares %d", u.Long.Total())
 		}
 		wantDec(t, "option leg: premium 200 - intrinsic 1,000", x.f.b.Position(option.ID).Realized, "-800")
-		wantDec(t, "cash: 100,000 + premium 200 - fees 1.01 - strike 10,000", x.f.b.Cash("USD").Total(), "90198.99")
+		wantDec(t, "cash: 100,000 + premium 200 - fees 1.02 (incl. FINRA TAF 0.01 on the sale) - strike 10,000", x.f.b.Cash("USD").Total(), "90198.98")
 	})
 	t.Run("long put delivers the held shares", func(t *testing.T) {
 		x, under, option := optionFixture(t, "put", "100", physical, exercise)

@@ -108,8 +108,9 @@ func TestScenarioOptionShortCall(t *testing.T) {
 	env.feed(scnBar{Sym: 0, At: "2024-06-17 10:00", C: 108})
 	scnExact(t, "position after expiry", env.ledger().Exposure(2).Short, 0)
 	avail, _, _ := env.cash("USD")
-	// the sale also pays the SEC fee (USD 27.80 per million of 200.00, rounded up to the cent: 0.01)
-	scnCents(t, "cash after expiry", avail, 100_000+200-1.01-300)
+	// the sale also pays the SEC fee (USD 27.80 per million of 200.00, rounded up to the cent: 0.01) and the
+	// FINRA TAF on option sales (USD 0.00279 per contract in 2024, rounded up to the cent: 0.01)
+	scnCents(t, "cash after expiry", avail, 100_000+200-1.02-300)
 }
 
 // Physically delivered options are closed before delivery at the last option price (a typed event, not a

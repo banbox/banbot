@@ -20,7 +20,7 @@ default:
     min_qty: 1
     odd_lot: none
   fees:
-    # UNVERIFIED fallback: 0.01% of value on open and close. Real fees are per product,
+    # UNVERIFIED fallback (a generic average, not a published value): 0.01% of value on open and close. Real fees are per product,
     # by value or per lot, with a separate close-today rate (`close_today`), plus the
     # broker's markup. A fee item reported by the venue (Spec.Fees) replaces this component.
     - name: commission
@@ -31,7 +31,9 @@ default:
       round: 2
   margin:
     mode: rate
-    rate: 0.12 # UNVERIFIED fallback: exchange minimum (about 5%-15%) plus a broker add-on
+    # UNVERIFIED fallback: exchange margins are per product and change by notice (SHFE rebar base minimum 5%,
+    # 7% for ordinary positions from 2026-05-19), plus a broker add-on; use the venue's margin.
+    rate: 0.12
   settlement:
     cash_days: 0
     cash_reuse: true
@@ -45,8 +47,11 @@ default:
     # broker-side accounting), so it comes from the venue metadata, not from this file.
     cover: close
 rules:
-  # Product examples, matched by the product root in the exchange's spelling. UNVERIFIED snapshots of exchange fees without broker markup.
-  # CFFEX stock index futures: 0.0023% of value, close-today 0.023% (since 2023-03-20).
+  # Product examples, matched by the product root in the exchange's spelling: snapshots of exchange fees
+  # without broker markup. Exchanges change them often and by contract month (SHFE notices), and CFFEX
+  # added a tiered order-entry fee for index futures from 2026-06-01 that is not modelled.
+  # CFFEX stock index futures (CFFEX fee table, notice of 2023-03-17; multipliers 300 for IF/IH, 200 for
+  # IC/IM): 0.0023% of value, close-today 0.023% since 2023-03-20.
   - match: {product: [IF, IH]}
     set:
       multiplier: 300
@@ -57,7 +62,8 @@ rules:
       multiplier: 200
       fees:
         - {name: commission, rate: 0.000023, close_today: 0.00023}
-  # SHFE rebar: 0.01% of value, same for close-today.
+  # SHFE rebar (SHFE fee table of 2025-01: 0.1 permille of value; no separate close-today rate in the
+  # table; hedging was halved in 2025; contract-month exceptions exist): multiplier 10 t per lot.
   - match: {product: rb}
     set:
       multiplier: 10

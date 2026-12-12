@@ -16,26 +16,34 @@ default:
     min_qty: 1
     odd_lot: none
   fees:
-    # Broker default, not an exchange rule: Interactive Brokers "Fixed" USD 0.85 per contract.
+    # Broker default, not an exchange rule: Interactive Brokers IBKR Pro "Fixed" USD 0.85 per contract up
+    # to 1,000 contracts a month (page checked 2026-12). Override through markets.<label>.rules or
+    # venues.<id>.fees.
     - name: commission
       type: commission
       basis: contract
       rate: 0.85
       rate_from: spec # the venue's own maker/taker rates, when it reports them, replace this default
       round: 2
-    # Exchange and clearing fee, per product. UNVERIFIED fallback: CME E-mini equity index
-    # non-member rate of USD 1.38.
+    # Exchange and clearing fee, per product, membership and venue (CME fee schedules change several times
+    # a year). UNVERIFIED fallback: CME E-mini equity index non-member rate of USD 1.38 (the CME fee
+    # schedule PDF could not be read). Use the venue's fee table (venues.<id>.fees) for real values.
     - name: exchange_fee
       type: exchange
       basis: contract
       rate: 1.38
       round: 2
-    # NFA assessment fee: USD 0.02 per contract side.
+    # NFA assessment fee (mandated), per contract side, invoiced to customers: USD 0.01 from 2026-07-01
+    # to 2027-06-30, USD 0.02 from 2027-07-01 (NFA assessment fees FAQ). USD 0.02 before 2026-07-01 is
+    # the level the NFA describes as halved (start date UNVERIFIED).
     - name: nfa_fee
       type: regulatory
       basis: contract
       rate: 0.02
       round: 2
+      schedule:
+        - {from: "2026-07-01", rate: 0.01}
+        - {from: "2027-07-01", rate: 0.02}
   margin:
     # Real margin is a SPAN amount per contract. UNVERIFIED fallback rate.
     mode: rate
@@ -48,7 +56,8 @@ default:
     mode: net
     cover: none
 rules:
-  # CME micro equity index futures. UNVERIFIED: broker USD 0.25, exchange USD 0.35 per contract.
+  # CME micro equity index futures. UNVERIFIED: broker USD 0.25 (IBKR quotes 0.25 only in its tiered
+  # plan above 20,000 contracts a month, fixed is 0.85), exchange USD 0.35 per contract.
   - match: {product: [MES, MNQ, M2K, MYM]}
     set:
       fees:
