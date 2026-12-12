@@ -30,6 +30,7 @@
 `scripts/perf/compare.py` 的基线 fixture 依赖旧 banexg/core API，无法在当前代码编译，改用串行交替 A/B 脚本（同一机器、轮流先后顺序）。无任何基准回退超过 2%。
 
 | benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
 | BenchmarkAligner | 134 | 121 | -10.0% | 2 | 3 |
 | BenchmarkArchitectureDualMA/consumers-10 | 10,207,034 | 10,087,479 | -1.2% | 0 | 0 |
 | BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 8,266,917 | 7,246,177 | -12.3% | 0 | 0 |
