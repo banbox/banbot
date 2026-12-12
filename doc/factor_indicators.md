@@ -39,8 +39,8 @@
 | `CHOP(h,l,c,n)` | `ts.chop([h,l,c,]n)` | Choppiness 指数 `100*log10(sum(ATR(1),n)/(hh-ll))/log10(n)`（`n>=2`） |
 | `AroonUp/AroonDown/AroonOsc`（`Aroon`） | `ts.aroon_up/aroon_down/aroon_osc([h,l,]n)` | `n+1` 观察窗口内极值距今位置百分比及差值 |
 | `VortexPlus/VortexMinus`（`Vortex`） | `ts.vortex_plus/vortex_minus([h,l,c,]n)` | 涡旋指标 `VI+` / `VI-` |
-| `DonchianUpper/Mid/Lower`（`Donchian`） | `ts.donchian_upper/donchian_mid/donchian_lower([h,l,]n)` | 唐奇安通道上轨、中轨、下轨 |
-| `KeltnerUpper/Mid/Lower`（`Keltner`） | `ts.keltner_upper/keltner_mid/keltner_lower([h,l,c,]n,mult)` | 肯特纳通道 `EMA(c,n) ± mult*ATR(n)`（`mult>=0`） |
+| `DonchianUpper/Mid/Lower`（`Donchian`） | `ts.donchian_upper/donchian_mid`(`ts.donchian_middle`)`/donchian_lower([h,l,]n)` | 唐奇安通道上轨、中轨、下轨 |
+| `KeltnerUpper/Mid/Lower`（`Keltner`） | `ts.keltner_upper/keltner_mid`(`ts.keltner_middle`)`/keltner_lower([h,l,c,]n,mult)` | 肯特纳通道 `EMA(c,n) ± mult*ATR(n)`（`mult>=0`） |
 | `Supertrend` / `SupertrendDir` | `ts.supertrend` / `ts.supertrend_dir([h,l,c,]n,mult)` | ATR 棘轮趋势线与多空方向 `+1/-1`（`mult>0`） |
 | `SAR(h,l,start,inc,max)` | `ts.sar([h,l][,start,inc,max])` | 抛物线转向指标（缺省 `0.02, 0.02, 0.2`，要求 `max>=start>0, inc>0`） |
 | `STC(x,fast,slow,cycle)` | `ts.stc(x,fast,slow,cycle)` | Schaff 趋势周期（0–100，要求 `fast<slow`） |

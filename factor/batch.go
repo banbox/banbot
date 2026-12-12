@@ -3,12 +3,8 @@ package factor
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"math"
 	"slices"
 	"sort"
-
-	"github.com/banbox/banta/tav"
 )
 
 type sidSpan struct {
@@ -97,7 +93,7 @@ func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) 
 	}
 
 	spans := buildActiveSIDSpans(activeAt, dynamic)
-	columns := make([][]map[int32]Numeric, len(p.nodes))
+	grid := newBatchGrid(activeAt, len(p.nodes))
 	consumers := make([]int, len(p.nodes))
 	for _, node := range p.nodes {
 		for _, input := range node.inputs {
@@ -120,64 +116,84 @@ func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) 
 		}
 	}
 
+	var scratch spanScratch
+	var rc roundColumns
+	var cs opScratch
 	for _, stage := range p.stages {
 		for _, index := range stage.nodes {
-			columns[index] = make([]map[int32]Numeric, len(snapshots))
-			for t := range snapshots {
-				columns[index][t] = make(map[int32]Numeric, len(activeAt[t]))
-			}
+			grid.cols[index] = make([]Numeric, grid.total)
 		}
 		if stage.kind == StageTS {
 			for _, sp := range spans {
+				span := scratch.begin(grid, sp, snapshots)
 				for _, index := range stage.nodes {
-					if p.evaluateBatchSideSpan(p.nodes[index], sp, snapshots, columns, index, finSet, inputs) {
-						continue
-					}
-					if err := p.evaluateBatchTSSpan(p.nodes[index], sp, snapshots, columns, index); err != nil {
+					if err := p.evaluateBatchSpanNode(span, p.nodes[index], index, finSet, inputs); err != nil {
 						return nil, err
 					}
 				}
 			}
 		} else {
-			slice := make([]map[int32]Numeric, len(p.nodes))
-			var csBatch batchCS
 			for t, snapshot := range snapshots {
-				clear(slice)
+				rc.bind(len(p.nodes), activeAt[t], snapshot.spec.Universe.Reference)
 				for _, index := range stage.nodes {
 					node := p.nodes[index]
 					for _, dep := range node.inputs {
-						slice[dep] = columns[dep][t]
+						rc.cols[dep] = grid.view(dep, t)
 					}
-					res := csBatch.run(node, snapshot, slice, sideView)
-					columns[index][t] = res
-					slice[index] = res
+					rc.cols[index] = grid.view(index, t)
+					crossSection(node, index, snapshot, &rc, sideView, &cs)
 				}
 			}
 		}
 		for _, index := range stage.nodes {
-			outNames := outputsByNode[index]
-			for i, name := range outNames {
-				soleOwner := i == 0 && len(outNames) == 1 && consumers[index] == 0
+			for _, name := range outputsByNode[index] {
 				for t := range snapshots {
-					if soleOwner {
-						frames[t].Values[name] = columns[index][t]
-					} else {
-						frames[t].Values[name] = maps.Clone(columns[index][t])
-					}
+					frames[t].Values[name] = grid.materialize(index, t, activeAt[t])
 				}
 			}
 			for _, dep := range p.nodes[index].inputs {
 				consumers[dep]--
 				if consumers[dep] == 0 {
-					columns[dep] = nil
+					grid.cols[dep] = nil
 				}
 			}
 			if consumers[index] == 0 {
-				columns[index] = nil
+				grid.cols[index] = nil
 			}
 		}
 	}
 	return frames, nil
+}
+
+// batchGrid holds Batch's per-node dense columns. Each node owns one slab; time t occupies
+// slab[off[t]:off[t+1]], indexed by the position of the SID in that time's sorted active set, exactly the
+// layout Session uses per round.
+type batchGrid struct {
+	active [][]int32
+	off    []int
+	total  int
+	cols   [][]Numeric
+}
+
+func newBatchGrid(activeAt [][]int32, nodes int) *batchGrid {
+	g := &batchGrid{active: activeAt, off: make([]int, len(activeAt)+1), cols: make([][]Numeric, nodes)}
+	for t, sids := range activeAt {
+		g.off[t+1] = g.off[t] + len(sids)
+	}
+	g.total = g.off[len(activeAt)]
+	return g
+}
+
+func (g *batchGrid) view(node, t int) []Numeric { return g.cols[node][g.off[t]:g.off[t+1]:g.off[t+1]] }
+
+// materialize converts one time's column to the exported map form.
+func (g *batchGrid) materialize(node, t int, sids []int32) map[int32]Numeric {
+	col := g.view(node, t)
+	out := make(map[int32]Numeric, len(col))
+	for pos, sid := range sids {
+		out[sid] = col[pos]
+	}
+	return out
 }
 
 func buildActiveSIDSpans(activeAt [][]int32, dynamic bool) []sidSpan {
@@ -213,149 +229,4 @@ func buildActiveSIDSpans(activeAt [][]int32, dynamic bool) []sidSpan {
 		return spans[i].start < spans[j].start
 	})
 	return spans
-}
-
-func (p *Plan) evaluateBatchTSSpan(node compiledNode, sp sidSpan, snapshots []*Snapshot, columns [][]map[int32]Numeric, index int) error {
-	if p.isSubTFNode(index) {
-		return p.evaluateBatchSubTFTSSpan(node, sp, snapshots, columns, index)
-	}
-	if node.spec.Operator == opAsOfNode {
-		p.evaluateBatchAsOfNodeSpan(node, sp, snapshots, columns, index)
-		return nil
-	}
-	return evaluateBatchTSSpanCore(node, sp, snapshots, columns, index)
-}
-
-func evaluateBatchTSSpanCore(node compiledNode, sp sidSpan, snapshots []*Snapshot, columns [][]map[int32]Numeric, index int) error {
-	sid := sp.sid
-	spanLen := sp.end - sp.start
-	if node.spec.Operator == "field" {
-		for offset := 0; offset < spanLen; offset++ {
-			t := sp.start + offset
-			columns[index][t][sid] = snapshots[t].Numeric(sid, node.spec.Source, node.spec.SourceTimeFrame, node.spec.Field)
-		}
-		return nil
-	}
-	if node.spec.Operator == opRefField {
-		for offset := 0; offset < spanLen; offset++ {
-			t := sp.start + offset
-			columns[index][t][sid] = snapshots[t].RefNumeric(node.spec.RefSymbol, node.spec.Source, node.spec.SourceTimeFrame, node.spec.Field)
-		}
-		return nil
-	}
-	if node.spec.Operator == "sector-code" {
-		for offset := 0; offset < spanLen; offset++ {
-			t := sp.start + offset
-			columns[index][t][sid] = evaluateSectorCode(snapshots[t], sid)
-		}
-		return nil
-	}
-	if node.kind == kindCustom || node.kind == kindBound {
-		inputs := make([]Numeric, len(node.inputs))
-		for offset := 0; offset < spanLen; offset++ {
-			t := sp.start + offset
-			for i, dep := range node.inputs {
-				inputs[i] = columns[dep][t][sid]
-			}
-			var value Numeric
-			if node.kind == kindCustom {
-				value = normalized(node.evaluate(inputs))
-			} else {
-				value = node.bound(inputs)
-			}
-			columns[index][t][sid] = value
-		}
-		return nil
-	}
-
-	var values []float64
-	_, technical := technicalOperatorArity(node.spec.Operator)
-	if technical {
-		inputs := make([][]float64, len(node.inputs))
-		for i, dep := range node.inputs {
-			inputs[i] = make([]float64, spanLen)
-			for offset := 0; offset < spanLen; offset++ {
-				v := columns[dep][sp.start+offset][sid]
-				inputs[i][offset] = math.NaN()
-				if v.Validity == Valid {
-					inputs[i][offset] = v.Value
-				}
-			}
-		}
-		var computed bool
-		values, computed = computeTechnicalBatch(node.spec, inputs)
-		if !computed {
-			return fmt.Errorf("factor: invalid batch dependencies for %s", node.spec.Operator)
-		}
-	} else {
-		data := make([]float64, spanLen)
-		if len(node.inputs) > 0 {
-			dep := node.inputs[0]
-			for offset := 0; offset < spanLen; offset++ {
-				data[offset] = columns[dep][sp.start+offset][sid].Value
-			}
-		}
-		period := int(node.spec.Parameters["period"])
-		switch node.spec.Operator {
-		case "ema":
-			// v0.4.1 tav seeds from a contiguous window, while cached EMA seeds
-			// from the first period valid observations. The declared skip-invalid
-			// policy uses a compact numeric view and restores invalid timestamps.
-			compact := make([]float64, 0, spanLen)
-			for _, v := range data {
-				if !math.IsNaN(v) {
-					compact = append(compact, v)
-				}
-			}
-			computed := tav.EMA(compact, period)
-			values = make([]float64, spanLen)
-			next := 0
-			for i, v := range data {
-				values[i] = math.NaN()
-				if !math.IsNaN(v) {
-					values[i] = computed[next]
-					next++
-				}
-			}
-		case "stddev":
-			values, _ = tav.StdDevBy(data, period, int(node.spec.Parameters["ddof"]))
-		case "return":
-			values = tav.ROCR(data, period)
-			for i := range values {
-				values[i] -= 1
-			}
-		case "lag":
-			values = make([]float64, spanLen)
-			for i := range values {
-				values[i] = math.NaN()
-				if i >= period {
-					values[i] = data[i-period]
-				}
-			}
-		default:
-			return fmt.Errorf("factor: unregistered batch operator %s", node.spec.Operator)
-		}
-	}
-
-	inputs := make([]Numeric, len(node.inputs))
-	for offset := 0; offset < spanLen; offset++ {
-		t := sp.start + offset
-		for i, dep := range node.inputs {
-			inputs[i] = columns[dep][t][sid]
-		}
-		value := numeric(values[offset])
-		if value.Validity != Valid && (!technical || math.IsNaN(values[offset])) {
-			value.Validity = Warmup
-		}
-		if node.spec.Operator != "lag" {
-			for _, input := range inputs {
-				if input.Validity != Valid {
-					value = Numeric{math.NaN(), input.Validity}
-					break
-				}
-			}
-		}
-		columns[index][t][sid] = value
-	}
-	return nil
 }

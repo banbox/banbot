@@ -38,6 +38,8 @@ type assetState struct {
 	nodes []*ta.Series
 	// technical holds per-node indicator input series, indexed by node index and allocated lazily.
 	technical [][]*ta.Series
+	// win is the one-element input slice handed to window Step kernels without allocating.
+	win [1]*ta.Series
 }
 
 func cloneTechnical(src [][]*ta.Series, env *ta.BarEnv) [][]*ta.Series {
@@ -396,7 +398,7 @@ func (s *Session) evaluateTS(index int, node compiledNode, asset *assetState, si
 		return snapshot.RefNumeric(node.spec.RefSymbol, node.spec.Source, node.spec.SourceTimeFrame, node.spec.Field)
 	case kindSectorCode:
 		return evaluateSectorCode(snapshot, sid)
-	case kindLag, kindReturn, kindEMA, kindStddev:
+	case kindWindow:
 		return evaluateWindow(index, node, asset, rc.cols[node.inputs[0]][pos])
 	case kindBound, kindTechnical, kindCustom:
 	default:
@@ -425,41 +427,25 @@ func (s *Session) evaluateTS(index int, node compiledNode, asset *assetState, si
 	}
 }
 
-// evaluateWindow advances the lag/return/ema/stddev operators on the node's input series.
+// evaluateWindow advances a window operator (lag/return/ema/stddev) on the input node's retained series.
 func evaluateWindow(index int, node compiledNode, asset *assetState, input Numeric) Numeric {
 	series := asset.nodes[node.inputs[0]]
-	period := int(node.spec.Parameters["period"])
-	var value float64
-	switch node.kind {
-	case kindLag:
-		value = series.Get(period)
-	case kindReturn:
-		value = ta.ROCR(series, period).Get(0) - 1
-	case kindEMA:
-		value = ta.EMA(series, period).Get(0)
-	default: // kindStddev
-		ddof := int(node.spec.Parameters["ddof"])
-		stdInput := series
-		if ddof >= 10 {
-			// banta.StdDevBy keys its sub-series cache on period*10+ddof, which
-			// collides across distinct (period, ddof) pairs when ddof >= 10.
-			if asset.technical == nil {
-				asset.technical = make([][]*ta.Series, len(asset.nodes))
-			}
-			dedicated := asset.technical[index]
-			if dedicated == nil {
-				dedicated = []*ta.Series{asset.env.NewSeries(nil)}
-				asset.technical[index] = dedicated
-			}
-			dedicated[0].Append(input.Value)
-			stdInput = dedicated[0]
+	if node.dedicated {
+		if asset.technical == nil {
+			asset.technical = make([][]*ta.Series, len(asset.nodes))
 		}
-		result, _ := ta.StdDevBy(stdInput, period, ddof)
-		value = result.Get(0)
+		dedicated := asset.technical[index]
+		if dedicated == nil {
+			dedicated = []*ta.Series{asset.env.NewSeries(nil)}
+			asset.technical[index] = dedicated
+		}
+		dedicated[0].Append(input.Value)
+		series = dedicated[0]
 	}
-	result := numeric(value)
+	asset.win[0] = series
+	result := numeric(node.step(asset.win[:]))
 	if result.Validity != Valid {
-		if input.Validity != Valid && node.kind != kindLag {
+		if input.Validity != Valid && node.propagate {
 			return Numeric{math.NaN(), input.Validity}
 		}
 		result.Validity = Warmup

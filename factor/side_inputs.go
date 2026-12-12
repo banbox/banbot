@@ -262,34 +262,3 @@ func (s *Session) evaluateSideTS(index int, node compiledNode, sid int32, pos in
 		return freshValue(rc.cols[node.inputs[0]][pos], rc.cols[node.inputs[1]][pos])
 	}
 }
-
-// evaluateBatchSideSpan is the whole-history counterpart of evaluateSideTS for one instrument span.
-func (p *Plan) evaluateBatchSideSpan(node compiledNode, sp sidSpan, snapshots []*Snapshot, columns [][]map[int32]Numeric, index int, set *FinSet, inputs SideInputs) bool {
-	sid := sp.sid
-	switch node.spec.Operator {
-	case opFinField:
-		// The span starts with a seek, so a re-entering instrument does not see a cursor from its last span.
-		st := newFinAssetState(p.side, set, sid, snapshots[sp.start].spec.GridTime)
-		meta := p.side.finNodes[index]
-		for t := sp.start; t < sp.end; t++ {
-			grid := snapshots[t].spec.GridTime
-			st.cur[meta.slot].Advance(grid)
-			columns[index][t][sid] = finValue(meta, st, grid)
-		}
-	case opMember:
-		for t := sp.start; t < sp.end; t++ {
-			columns[index][t][sid] = memberValue(inputs.Membership, node.spec.GroupField, sid, snapshots[t].spec.GridTime)
-		}
-	case opStaleFlag:
-		for t := sp.start; t < sp.end; t++ {
-			columns[index][t][sid] = staleFlagValue(node.spec, snapshots[t], sid)
-		}
-	case opFresh:
-		for t := sp.start; t < sp.end; t++ {
-			columns[index][t][sid] = freshValue(columns[node.inputs[0]][t][sid], columns[node.inputs[1]][t][sid])
-		}
-	default:
-		return false
-	}
-	return true
-}
