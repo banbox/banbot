@@ -6,7 +6,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 任务级可变核心状态由 `core.State` 表示，并由 `runtime.Runtime` 在创建任务时持有。它包含运行模式和环境、交易对与市场状态、订单簿、任务性能以及该任务自己的取消信号。组件通过 Runtime 注入的具体状态或依赖投影访问这些数据；任务的市场取 `State.Markets []MarketRef`（按标签排序，创建任务时设定一次），交易对、禁入时间、订单簿和任务性能只有 `*State` 方法，没有包级变量。
 
-包级只保留进程级内容：`Ctx`/`StopAll`、`Cache`、`ExitCalls`、`SysLang` 与版本常量，以及操作它们的 `Setup`、`Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式/环境（`RunMode`、`RunEnv`、`EnvReal`、`LiveMode`、`BackTestMode`、`NetDisable`、`ConcurNum`、`NumTaCache`）没有包级变量，只在 `core.State` 上，由 `State.SetRunMode`/`State.SetRunEnv` 设置。
+包级只保留进程级内容：`Ctx`/`StopAll`、`Cache`、`ExitCalls`、`SysLang` 与版本常量，以及操作它们的 `Setup`、`Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式与环境（`core.Mode`、`core.EnvKind`，经 `State.Mode()`、`IsLive()`、`IsBacktest()`、`IsReal()` 读取）以及 `NetDisabled()`、`ConcurNum()`、`NumTaCache()`、`ParallelOnBar()` 没有包级变量，只在 `core.State` 上，构造时由 `core.NewState(parent, opts...)` 的 Option（`WithMode`、`WithEnv`、`WithNetDisable` 等）固定，读取不加锁。
 
 ## 核心结构体
 

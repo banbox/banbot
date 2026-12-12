@@ -68,7 +68,7 @@ Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLega
 
 ### Trader
 
-`NewTrader(deps RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
+`NewTrader(deps *RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
 
 At a continuous-futures roll the position handling (`biz.rollPositions`, called by the observers of `LocalOrderMgr`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
 
@@ -121,8 +121,8 @@ Returns:
 ### CleanUpOdMgr
 Close the order managers owned by one task state: `CleanUpOdMgr(state *TradingState) *errs.Error`.
 
-### InitLocalOrderMgrWithRuntimeDeps
-`InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
+### InitSimOrderMgr
+`InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
 
 Parameters:
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - Order callback function
@@ -130,7 +130,7 @@ Parameters:
 - `stops`: ...func() - Optional stop callbacks
 
 ### InitFakeWallets
-`InitFakeWallets(deps RuntimeDeps, symbols ...string) *BanWallets` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
+`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets` initializes the owning task's simulated account: the account ledger is emptied and the configured `wallet_amounts` are deposited.
 
 ### TradingState.Wallet
 `(s *TradingState) Wallet(account string) *BanWallets` returns the wallet of an account in the owning task, creating an empty one when absent; `LookupWallet(account)` only reads a registered wallet and returns nil when there is none.

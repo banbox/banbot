@@ -244,7 +244,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 策略管理相关方法
 
-策略实例、任务、订单订阅和评分都属于任务的 `*strat.State`（`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`NewState()` 在创建时对已注册工厂取快照。`NewStateWithRuntime(coreState *core.State, clock *btime.ClockState, cfg *config.Config, symbols *orm.Catalog, markets *exg.Markets)` 创建并绑定任务依赖。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
+策略实例、任务、订单订阅和评分都属于任务的 `*strat.State`（`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`NewState()` 在创建时对已注册工厂取快照。`NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
 
 ### State.NewStrategy
 `(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。`CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。

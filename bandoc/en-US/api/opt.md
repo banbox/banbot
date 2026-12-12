@@ -6,11 +6,11 @@
 
 ```go
 func NewBackTest(
-    deps biz.RuntimeDeps, isOpt bool, outDir string,
+    deps *biz.RuntimeDeps, isOpt bool, outDir string,
 ) (*BackTest, *errs.Error)
 
 func NewBackTestLite(
-    deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
+    deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
     getEnd data.FnGetInt64, pBar *utils.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
@@ -41,7 +41,7 @@ These entries require a Snapshot and isolated factory. Each factory call creates
 
 ## Reports and result fields
 
-`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` binds the task's configuration, orders, wallet, clock, storage and markets (`Markets`: an instrument is read through the data venue of its market); installing globals is not a substitute.
+`NewBTResult() *BTResult` creates a result. `NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps` binds the task's configuration, orders, wallet, clock, storage and markets (`Markets`: an instrument is read through the data venue of its market); installing globals is not a substitute.
 
 | Go field / JSON field | Meaning |
 | --- | --- |

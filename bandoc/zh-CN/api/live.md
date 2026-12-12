@@ -12,7 +12,7 @@ Hub 账户生命周期独立于机器人。Stop/Join 机器人仅关闭自己的
 
 ## CryptoTrader
 
-`NewCryptoTrader(deps biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` 是唯一构造入口；`deps.Callbacks` 必须同时实现该任务的 `RuntimeLifecycle`（`Context()`、`OnClose(func())`、`OnCloseWait(func())`），依赖缺失返回错误。`CryptoTraderStartupFunc`（`func(context.Context, *CryptoTrader) error`）由 entry 在交易器创建后、开始喂入数据前调用，经 `entry.RunTradeWith(args, startup)` 传入。
+`NewCryptoTrader(deps *biz.RuntimeDeps) (*CryptoTrader, *errs.Error)` 是唯一构造入口；`deps.Callbacks` 必须同时实现该任务的 `RuntimeLifecycle`（`Context()`、`OnClose(func())`、`OnCloseWait(func())`），依赖缺失返回错误。`CryptoTraderStartupFunc`（`func(context.Context, *CryptoTrader) error`）由 entry 在交易器创建后、开始喂入数据前调用，经 `entry.RunTradeWith(args, startup)` 传入。
 
 | API | 用途 |
 | --- | --- |
@@ -20,7 +20,7 @@ Hub 账户生命周期独立于机器人。Stop/Join 机器人仅关闭自己的
 | `(*CryptoTrader).PublishSeries(msg *data.SeriesMsg)` | 向 Dashboard 订阅者推送一行实时数据 |
 | `(*CryptoTrader).SetDashboardLifecycle(account, journal, owner)` | 在 `StartWebAPI` 之前绑定只读的账户时间轴 |
 | `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | 注册维护任务并启动任务的 scheduler |
-| `VerifyLiveAccounts(deps biz.RuntimeDeps) error` | 启动时的账户体检，以错误返回失败项 |
+| `VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | 启动时的账户体检，以错误返回失败项 |
 | `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | 对一个场所会话上的单个账户执行体检 |
 | `CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | 按账户、品种、策略平仓；`TradeCloseResult{Closed, Failed}` |
 | `StartScriptSignal(trader, ScriptSignalOptions) (*ScriptSignal, *errs.Error)` | 启动脚本信号运行器，随交易器停止 |

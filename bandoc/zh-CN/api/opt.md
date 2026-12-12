@@ -6,11 +6,11 @@
 
 ```go
 func NewBackTest(
-    deps biz.RuntimeDeps, isOpt bool, outDir string,
+    deps *biz.RuntimeDeps, isOpt bool, outDir string,
 ) (*BackTest, *errs.Error)
 
 func NewBackTestLite(
-    deps biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
+    deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
     getEnd data.FnGetInt64, pBar *utils.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
@@ -41,7 +41,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 
 ## 报告与结果字段
 
-`NewBTResult() *BTResult` 创建结果结构；报告依赖通过 `NewReportDeps(deps biz.RuntimeDeps) *ReportDeps` 绑定同一任务的配置、订单、钱包、时钟、存储和市场（`Markets`，品种经其所在市场的行情场所读取），不能靠安装全局配置补齐。
+`NewBTResult() *BTResult` 创建结果结构；报告依赖通过 `NewReportDeps(deps *biz.RuntimeDeps) *ReportDeps` 绑定同一任务的配置、订单、钱包、时钟、存储和市场（`Markets`，品种经其所在市场的行情场所读取），不能靠安装全局配置补齐。
 
 | Go 字段 / JSON 字段 | 含义 |
 | --- | --- |

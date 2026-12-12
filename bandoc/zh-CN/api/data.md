@@ -91,9 +91,9 @@ NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
 NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-Provider、Feeder 和 Watcher 只有接收 `*data.RuntimeDeps` 的 `...WithRuntimeDeps` 构造器，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
+Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
 
-`RuntimeDeps` 持有一个任务的 `Core`、`Clock`、`Config`、`Market`、`Symbols`、`Storage`、`Strategies`、`Catalog` 和 `Markets`。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
+`RuntimeDeps` 内嵌任务共享的 `*rtenv.Env`（`Core`、`Clock`、`Config`、`Symbols`、`Storage`、`Markets`），再持有 `Market`、`Strategies`、`Catalog` 等；Runtime 用 `data.NewRuntimeDeps(env, ...)` 构造。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
 
 策略作者通常只需声明 `OnDataSubs` 和 `OnData`，无需手动创建 Provider。`DataHub` 位于 `strat` 包，由 job 持有，`data` 包没有 `DataHub` 类型。
 

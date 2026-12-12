@@ -68,7 +68,7 @@ biz 包提供了业务逻辑层的功能实现。
 
 ### Trader
 
-`NewTrader(deps RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
+`NewTrader(deps *RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
 连续合约换月时的持仓处理（`biz.rollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
 
@@ -121,8 +121,8 @@ biz 包提供了业务逻辑层的功能实现。
 ### CleanUpOdMgr
 关闭指定任务状态下的订单管理器：`CleanUpOdMgr(state *TradingState) *errs.Error`。
 
-### InitLocalOrderMgrWithRuntimeDeps
-`InitLocalOrderMgrWithRuntimeDeps(deps RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
+### InitSimOrderMgr
+`InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
 
 参数：
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - 订单回调函数
@@ -130,7 +130,7 @@ biz 包提供了业务逻辑层的功能实现。
 - `stops`: ...func() - 可选的停止回调
 
 ### InitFakeWallets
-`InitFakeWallets(deps RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
+`InitFakeWallets(deps *RuntimeDeps, symbols ...string) *BanWallets` 初始化所属任务的模拟账户：清空账户账本并按配置 `wallet_amounts` 入金。
 
 ### TradingState.Wallet
 `(s *TradingState) Wallet(account string) *BanWallets` 获取所属任务中指定账户的钱包，不存在时创建空钱包；`LookupWallet(account)` 只读取已注册的钱包，不存在返回 nil。

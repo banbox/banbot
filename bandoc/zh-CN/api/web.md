@@ -14,7 +14,7 @@ web 是 HTTP 装配入口，不拥有另一套策略引擎或账户模型。开�
 
 ## 实时监控
 
-`web.StartApi(lifecycle live.ServerLifecycle, deps biz.RuntimeDeps) (*ApiServer, *errs.Error)` 与 web/live 的同名函数绑定当前任务。HTTP、认证、WebSocket、订单/钱包查询都使用实例状态；生命周期 owner 在取消时 Stop，然后 Join 等待 handler/writer。
+`web.StartApi(lifecycle live.ServerLifecycle, deps *biz.RuntimeDeps) (*ApiServer, *errs.Error)` 与 web/live 的同名函数绑定当前任务。HTTP、认证、WebSocket、订单/钱包查询都使用实例状态；生命周期 owner 在取消时 Stop，然后 Join 等待 handler/writer。
 
 监控发送对慢 WebSocket 客户端有界，不阻塞交易 callback；停止时不再接纳新 handler，等待已接纳工作后清理。`live.RegisterBotAPI(router, deps)` 把一个任务的账户路由不带鉴权地挂到 router 上，访问控制由调用方负责。
 
