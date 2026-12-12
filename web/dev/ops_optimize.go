@@ -20,14 +20,14 @@ type optTaskIn struct {
 	ID int64 `json:"id" query:"id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
 }
 
-type optTrialIn struct {
-	ID    int64  `json:"id" query:"id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
-	Trial string `json:"trial" query:"trial" validate:"required,len=12" jsonschema:"Trial ID"`
-}
-
 type optOptionsOut struct {
 	Samplers []string `json:"samplers"`
 	Pickers  []string `json:"pickers"`
+}
+
+type optTrialIn struct {
+	ID    int64  `json:"id" query:"id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
+	Trial string `json:"trial" query:"trial" validate:"required,len=12" jsonschema:"Trial ID"`
 }
 
 type optRunIn struct {
@@ -55,7 +55,7 @@ type trialDetailOut struct {
 
 // optimizeOps are the optimization routes of the web UI.
 func (s *DevServer) optimizeOps() []op.Op {
-	return []op.Op{
+	return slices.Concat(s.optimizeTrialOps(), []op.Op{
 		bind(s, readMeta("get_bt_optimize_draft", "/bt_optimize_draft", "Build an optimization draft from a finished backtest"), s.getBacktestOptimizeDraft),
 		bind(s, readMeta("get_opt_options", "/opt_options", "List the samplers and selection objectives"),
 			func(context.Context, struct{}) (optOptionsOut, error) {
@@ -84,19 +84,6 @@ func (s *DevServer) optimizeOps() []op.Op {
 				return optRunOut{TaskID: id}, nil
 			}),
 		bind(s, withPaging(readMeta("list_opt_tasks", "/opt_tasks", "List optimization tasks newest first"), 100, 50), s.listOptimizeTasks),
-		bind(s, readMeta("get_opt_trials", "/opt_trials", "Read the trials and windows of an optimization"),
-			func(ctx context.Context, in optTaskIn) (*OptimizeResults, error) {
-				return s.GetOptimizeTrials(ctx, in.ID)
-			}),
-		bind(s, readMeta("get_opt_trial_detail_ui", "/opt_trial_detail", "Read the stored detail of one optimization trial"),
-			func(ctx context.Context, in optTrialIn) (trialDetailOut, error) {
-				out, err := s.getOptimizeDetailCore(ctx, in.ID, in.Trial)
-				if err != nil {
-					return trialDetailOut{}, err
-				}
-				raw, _ := out["data"].(json.RawMessage)
-				return trialDetailOut{Data: raw}, nil
-			}),
 		bind(s, op.Meta{Name: "get_opt_trial_draft", Path: "/opt_trial_draft", Level: op.Read, Idempotent: true, NoMCP: true, NoStore: true,
 			Summary: "Build a backtest draft from one optimization trial"}, s.getOptimizeTrialDraft),
 		bind(s, writeMeta("cancel_optimize", "/cancel_optimize", "Cancel a queued or running optimization", op.Run),
@@ -106,17 +93,37 @@ func (s *DevServer) optimizeOps() []op.Op {
 				}
 				return optRunOut{TaskID: in.ID}, nil
 			}),
-		bind(s, readMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), s.getFactorTimeline),
+		bind(s, withPaging(readMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), factorTimelinePageSize, factorTimelinePageSize), s.getFactorTimelinePage),
 		bind(s, writeMeta("bt_data_draft", "/bt_data_draft", "Build a K-line backtest draft from a stored series", op.Read), s.getDataBacktestDraft),
 		bind(s, readMeta("compare_backtest_results_ui", "/compare_backtest_results", "Compare two backtest results for determinism"), s.getBacktestDeterminism),
 		bind(s, readMeta("get_bt_benchmark", "/bt_benchmark", "Compare a backtest with buy-and-hold of a benchmark symbol"), s.getBacktestBenchmark),
 		bind(s, readMeta("get_bt_research_curve", "/bt_research_curve", "Read the equity curve of a research backtest"), s.getResearchCurve),
-	}
+	})
 }
 
-type factorTimelineIn struct {
+// btFactorTimelineIn pages the factor decisions of a backtest; line selects one decision for inspection.
+type btFactorTimelineIn struct {
 	TaskID int64 `json:"task_id" query:"task_id" validate:"required,gt=0"`
-	Result int   `json:"result,omitempty" query:"result" validate:"min=0"`
-	Offset int   `json:"offset,omitempty" query:"offset" validate:"min=0"`
-	Line   int   `json:"line,omitempty" query:"line" validate:"min=0"`
+	Result int   `json:"result,omitempty" query:"result" validate:"min=0" jsonschema:"Zero-based result index"`
+	Line   int   `json:"line,omitempty" query:"line" validate:"min=0" jsonschema:"Decision line from the timeline to inspect"`
+	op.PageIn
+}
+
+// factorTimelineIn is the position of one timeline read.
+type factorTimelineIn struct {
+	TaskID       int64
+	Result, Line int
+	Offset       int
+}
+
+func (s *DevServer) getFactorTimelinePage(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
+	offset, err := op.ParseIntCursor(in.Cursor)
+	if err != nil {
+		return factorTimelineOut{}, err
+	}
+	report, err := s.getFactorTimeline(ctx, factorTimelineIn{TaskID: in.TaskID, Result: in.Result, Line: in.Line, Offset: int(offset)})
+	if err != nil {
+		return factorTimelineOut{}, err
+	}
+	return pageFactorTimeline(report, int(offset), in.Limit), nil
 }

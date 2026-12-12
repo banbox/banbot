@@ -14,208 +14,232 @@ import (
 	"github.com/banbox/banbot/web/op"
 )
 
-const (
-	mcpMaxNote    = 2000
-	mcpMaxDeleted = 50
-)
-
-type mcpNoteArgs struct {
-	mcpTaskArgs
-	Note string `json:"note" jsonschema:"New note text, at most 2000 characters. Empty clears the note"`
-	Key  string `json:"idempotency_key"`
-}
-
-type mcpDeleteReportsArgs struct {
-	TaskIDs []int64 `json:"task_ids" jsonschema:"1 to 50 finished backtest task IDs"`
-	Confirm bool    `json:"confirm,omitempty" jsonschema:"False lists what would be deleted. Set true after the user approved"`
-	Key     string  `json:"idempotency_key"`
-}
-
-type mcpBenchmarkArgs struct {
-	mcpTaskArgs
-	Symbol string `json:"symbol,omitempty" jsonschema:"Benchmark symbol; defaults to the report's own"`
-}
-
-type mcpTrialDetailArgs struct {
-	mcpTaskArgs
-	Trial string `json:"trial" jsonschema:"12 character trial ID from get_optimize_trials"`
-}
-
-type mcpNewStrategyArgs struct {
-	Folder string `json:"folder" jsonschema:"Project relative package folder, for example strategy"`
-	Name   string `json:"name" jsonschema:"Go identifier for the new strategy"`
-	Key    string `json:"idempotency_key"`
-}
-
-type mcpStrategyFileArgs struct {
-	Op      string `json:"op" jsonschema:"rename or delete"`
-	Path    string `json:"path" jsonschema:"Project relative .go file"`
-	Target  string `json:"target,omitempty" jsonschema:"rename only: new file name in the same folder, ending in .go"`
-	Confirm bool   `json:"confirm,omitempty" jsonschema:"Delete only: false describes the change. Set true after the user approved"`
-	Key     string `json:"idempotency_key"`
-}
+const mcpMaxDeleted = 50
 
 var mcpGoFileName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}\.go$`)
 
-func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
-	op.RegisterTool(r, "get_backtest_benchmark", "Compare a finished backtest against buy-and-hold of a benchmark symbol over the same window. Use it to judge whether a strategy beats the market", mcp.Read,
-		func(ctx context.Context, args mcpBenchmarkArgs, source *mcp.Source) (any, error) {
-			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
-				return nil, err
-			}
-			if len(args.Symbol) > 100 {
-				return nil, mcpError("validation", "symbol", "symbol is too long")
-			}
-			out, err := s.getBacktestBenchmarkCore(ctx, benchmarkArgs{TaskID: args.TaskID, Symbol: args.Symbol})
-			if err != nil {
-				return nil, fiberToolError(err)
-			}
-			return out, nil
-		})
-	op.RegisterTool(r, "get_opt_trial_detail", "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial", mcp.Read,
-		func(ctx context.Context, args mcpTrialDetailArgs, source *mcp.Source) (any, error) {
-			if !optimizeTrialID.MatchString(args.Trial) {
-				return nil, mcpError("validation", "trial", "expected a 12 character trial ID")
-			}
-			if task, err := s.mcpTask(ctx, args.TaskID, source, false); err != nil {
-				return nil, err
-			} else if task.Mode != optimizeMode {
-				return nil, mcpError("lookup", "task_id", "optimization task was not found")
-			}
-			out, err := s.getOptimizeDetailCore(ctx, args.TaskID, args.Trial)
-			if err != nil {
-				return nil, fiberToolError(err)
-			}
-			return out, nil
-		})
-	op.RegisterTool(r, "get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", mcp.Read,
-		func(ctx context.Context, args mcpTaskArgs, source *mcp.Source) (any, error) {
-			if args.TaskID <= 0 {
-				return nil, mcpError("validation", "task_id", "expected a positive task ID")
-			}
-			source.TaskID = &args.TaskID
-			task, err := s.lookupCenterTask(ctx, args.TaskID)
-			if err != nil {
-				return nil, mcpResearchTaskError(err, "lookup", "task_id")
-			}
-			var info buildTaskInfo
-			if task.Mode != buildTaskMode || json.Unmarshal([]byte(task.Info), &info) != nil {
-				return nil, mcpError("lookup", "task_id", "the task has no downloadable artifact")
-			}
-			stage, _ := mcpTaskLifecycle(task.Status)
-			return map[string]any{"task_id": task.ID, "stage": stage, "available": info.Artifact && task.Status == ormu.BtStatusDone,
-				"name": info.Name, "os": info.OS, "arch": info.Arch, "size": info.Size, "partial": info.Partial,
-				"download": "/api/dev/task_artifact?id=" + strconv.FormatInt(task.ID, 10)}, nil
-		})
-	op.RegisterTool(r, "update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", mcp.Edit,
-		func(ctx context.Context, args mcpNoteArgs, source *mcp.Source) (any, error) {
-			if len([]rune(args.Note)) > mcpMaxNote {
-				return nil, mcpError("validation", "note", "note is longer than 2000 characters")
-			}
-			if _, err := s.mcpTask(ctx, args.TaskID, source, true); err != nil {
-				return nil, err
-			}
-			return s.mcpWrites.do("update_bt_note", args.Key, args, func() (any, error) {
-				if err := s.handleUpdateNoteCore(updateNoteArgs{TaskID: args.TaskID, Note: args.Note}); err != nil {
-					return nil, fiberToolError(err)
-				}
-				return map[string]any{"code": 200}, nil
-			})
-		})
-	op.RegisterTool(r, "delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", mcp.Edit, s.mcpDeleteReports)
-	op.RegisterTool(r, "create_strategy", "Create a new Go strategy file from the standard template in a project folder. Use it to start a new strategy; then edit it with save_strategy_source", mcp.Edit,
-		func(ctx context.Context, args mcpNewStrategyArgs, _ *mcp.Source) (any, error) {
-			if strings.TrimSpace(args.Folder) == "" || strings.TrimSpace(args.Name) == "" {
-				return nil, mcpError("validation", "name", "folder and name are required")
-			}
-			return s.mcpWrites.do("create_strategy", args.Key, args, func() (any, error) {
-				if err := s.makeNewStrat(args.Folder, args.Name, false); err != nil {
-					return nil, mcpError("create", "name", boundedDiagnostic(err.Error()))
-				}
-				return map[string]any{"created": filepath.ToSlash(filepath.Join(filepath.Clean(args.Folder), args.Name+".go"))}, nil
-			})
-		})
-	op.RegisterTool(r, "manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete needs confirm=true after the user approved", mcp.Edit, s.mcpStrategyFile)
+type mcpNoteIn struct {
+	mcpTaskArgs
+	Note string `json:"note" validate:"max=2000" jsonschema:"New note text, at most 2000 characters. Empty clears the note"`
+	Key  string `json:"idempotency_key" validate:"required,max=128"`
 }
 
-func (s *DevServer) mcpDeleteReports(ctx context.Context, args mcpDeleteReportsArgs, _ *mcp.Source) (any, error) {
-	if len(args.TaskIDs) == 0 || len(args.TaskIDs) > mcpMaxDeleted {
-		return nil, mcpError("validation", "task_ids", "provide 1 to 50 task IDs")
+type mcpDeleteReportsIn struct {
+	TaskIDs []int64 `json:"task_ids" validate:"required,min=1,max=50,unique,dive,gt=0" jsonschema:"1 to 50 finished backtest task IDs"`
+	Confirm bool    `json:"confirm,omitempty" jsonschema:"False lists what would be deleted. Set true after the user approved"`
+	Key     string  `json:"idempotency_key" validate:"required,max=128"`
+}
+
+type mcpBenchmarkIn struct {
+	mcpTaskArgs
+	Symbol string `json:"symbol,omitempty" validate:"max=100" jsonschema:"Benchmark symbol; defaults to the report's own"`
+}
+
+type mcpNewStrategyIn struct {
+	Folder string `json:"folder" validate:"required" jsonschema:"Project relative package folder, for example strategy"`
+	Name   string `json:"name" validate:"required" jsonschema:"Go identifier for the new strategy"`
+	Key    string `json:"idempotency_key" validate:"required,max=128"`
+}
+
+func (in *mcpNewStrategyIn) Validate() error {
+	if strings.TrimSpace(in.Folder) == "" || strings.TrimSpace(in.Name) == "" {
+		return op.Invalid("name", "folder and name are required")
 	}
-	seen := make(map[int64]bool, len(args.TaskIDs))
-	targets := make([]map[string]any, 0, len(args.TaskIDs))
-	for _, id := range args.TaskIDs {
-		if seen[id] {
-			return nil, mcpError("validation", "task_ids", "task IDs must be unique")
-		}
-		seen[id] = true
+	return nil
+}
+
+type mcpStrategyFileIn struct {
+	Op      string `json:"op" validate:"required,oneof=rename delete" jsonschema:"rename or delete"`
+	Path    string `json:"path" validate:"required" jsonschema:"Project relative .go file"`
+	Target  string `json:"target,omitempty" jsonschema:"rename only: new file name in the same folder, ending in .go"`
+	Confirm bool   `json:"confirm,omitempty" jsonschema:"Delete only: false describes the change. Set true after the user approved"`
+	Key     string `json:"idempotency_key" validate:"required,max=128"`
+}
+
+func (in *mcpStrategyFileIn) Validate() error {
+	switch {
+	case in.Op == "rename" && !mcpGoFileName.MatchString(in.Target):
+		return op.Invalid("target", "expected a file name such as momentum.go")
+	case in.Op == "delete" && in.Target != "":
+		return op.Invalid("target", "target applies to rename only")
+	}
+	return nil
+}
+
+type taskArtifactOut struct {
+	TaskID    int64  `json:"task_id"`
+	Stage     string `json:"stage"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	Size      int64  `json:"size"`
+	Partial   bool   `json:"partial"`
+	Download  string `json:"download"`
+}
+
+type createdOut struct {
+	Created string `json:"created"`
+}
+
+// confirmOut is the reply of a destructive tool: the plan while confirm is false, the result after.
+type confirmOut struct {
+	ConfirmationRequired bool   `json:"confirmation_required,omitempty"`
+	Next                 string `json:"next,omitempty"`
+	Action               string `json:"action,omitempty"`
+}
+
+type deleteTarget struct {
+	TaskID int64  `json:"task_id"`
+	Stage  string `json:"stage"`
+	Note   string `json:"note"`
+}
+
+type deleteReportsOut struct {
+	confirmOut
+	Targets []deleteTarget `json:"targets,omitempty"`
+	Success int            `json:"success"`
+	Fail    int            `json:"fail"`
+}
+
+type strategyFileOut struct {
+	confirmOut
+	Path string `json:"path,omitempty"`
+	OK   bool   `json:"ok,omitempty"`
+}
+
+// needConfirm is the shared confirm gate: it returns the prompt to show while confirm is false.
+func needConfirm(confirm bool, action string) (confirmOut, bool) {
+	summary, ask := mcpNeedConfirm(confirm, map[string]any{})
+	if !ask {
+		return confirmOut{}, false
+	}
+	next, _ := summary.(map[string]any)["next"].(string)
+	return confirmOut{ConfirmationRequired: true, Next: next, Action: action}, true
+}
+
+// idempotent runs a write once per key and returns the first result on a replay.
+func idempotent[T any](s *DevServer, tool, key string, args any, run func() (T, error)) (T, error) {
+	value, err := s.mcpWrites.do(tool, key, args, func() (any, error) { return run() })
+	out, _ := value.(T)
+	return out, err
+}
+
+func (s *DevServer) registerMCPBacktestManagement(r *mcp.Registry) {
+	op.MCP(r, s.backtestManageOps()...)
+}
+
+// backtestManageOps are the MCP tools that annotate, delete and describe backtests and strategy files.
+func (s *DevServer) backtestManageOps() []op.Op {
+	return []op.Op{
+		bind(s, mcpMeta("get_backtest_benchmark", "Compare a finished backtest against buy-and-hold of a benchmark symbol over the same window. Use it to judge whether a strategy beats the market", op.Read),
+			func(ctx context.Context, in mcpBenchmarkIn) (map[string]any, error) {
+				if _, err := s.mcpTask(ctx, in.TaskID, op.SourceFrom(ctx), true); err != nil {
+					return nil, err
+				}
+				out, err := s.getBacktestBenchmark(ctx, benchmarkArgs{TaskID: in.TaskID, Symbol: in.Symbol})
+				return out, fiberToolError(err)
+			}),
+		bind(s, mcpMeta("get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", op.Read),
+			func(ctx context.Context, in mcpTaskArgs) (taskArtifactOut, error) {
+				op.SourceFrom(ctx).TaskID = &in.TaskID
+				task, err := s.lookupCenterTask(ctx, in.TaskID)
+				if err != nil {
+					return taskArtifactOut{}, mcpResearchTaskError(err, "lookup", "task_id")
+				}
+				var info buildTaskInfo
+				if task.Mode != buildTaskMode || json.Unmarshal([]byte(task.Info), &info) != nil {
+					return taskArtifactOut{}, mcpError("lookup", "task_id", "the task has no downloadable artifact")
+				}
+				stage, _ := mcpTaskLifecycle(task.Status)
+				return taskArtifactOut{TaskID: task.ID, Stage: stage, Available: info.Artifact && task.Status == ormu.BtStatusDone,
+					Name: info.Name, OS: info.OS, Arch: info.Arch, Size: info.Size, Partial: info.Partial,
+					Download: "/api/dev/task_artifact?id=" + strconv.FormatInt(task.ID, 10)}, nil
+			}),
+		bind(s, mcpMeta("update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", op.Edit),
+			func(ctx context.Context, in mcpNoteIn) (op.Ack, error) {
+				if _, err := s.mcpTask(ctx, in.TaskID, op.SourceFrom(ctx), true); err != nil {
+					return op.Ack{}, err
+				}
+				return idempotent(s, "update_bt_note", in.Key, in, func() (op.Ack, error) {
+					if err := s.handleUpdateNoteCore(updateNoteArgs{TaskID: in.TaskID, Note: in.Note}); err != nil {
+						return op.Ack{}, fiberToolError(err)
+					}
+					return op.Ack{OK: true}, nil
+				})
+			}),
+		bind(s, mcpMeta("delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", op.Edit), s.mcpDeleteReports),
+		bind(s, mcpMeta("create_strategy", "Create a new Go strategy file from the standard template in a project folder. Use it to start a new strategy; then edit it with save_strategy_source", op.Edit),
+			func(ctx context.Context, in mcpNewStrategyIn) (createdOut, error) {
+				return idempotent(s, "create_strategy", in.Key, in, func() (createdOut, error) {
+					if err := s.makeNewStrat(in.Folder, in.Name, false); err != nil {
+						return createdOut{}, mcpError("create", "name", boundedDiagnostic(err.Error()))
+					}
+					return createdOut{Created: filepath.ToSlash(filepath.Join(filepath.Clean(in.Folder), in.Name+".go"))}, nil
+				})
+			}),
+		bind(s, mcpMeta("manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete needs confirm=true after the user approved", op.Edit), s.mcpStrategyFile),
+	}
+}
+
+func (s *DevServer) mcpDeleteReports(ctx context.Context, in mcpDeleteReportsIn) (deleteReportsOut, error) {
+	targets := make([]deleteTarget, 0, len(in.TaskIDs))
+	for _, id := range in.TaskIDs {
 		task, err := s.mcpTask(ctx, id, &mcp.Source{}, true)
 		if err != nil {
-			return nil, err
+			return deleteReportsOut{}, err
 		}
 		stage, terminal := mcpTaskLifecycle(task.Status)
 		if !terminal {
-			return nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
+			return deleteReportsOut{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
 				Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
 		}
-		targets = append(targets, map[string]any{"task_id": id, "stage": stage, "note": boundedDiagnostic(task.Note)})
+		targets = append(targets, deleteTarget{TaskID: id, Stage: stage, Note: boundedDiagnostic(task.Note)})
 	}
-	if pending, ask := mcpNeedConfirm(args.Confirm, map[string]any{"action": "delete_bt_reports", "targets": targets}); ask {
-		return pending, nil
+	if prompt, ask := needConfirm(in.Confirm, "delete_bt_reports"); ask {
+		return deleteReportsOut{confirmOut: prompt, Targets: targets}, nil
 	}
-	keyed := args
+	keyed := in
 	keyed.Confirm = false
-	return s.mcpWrites.do("delete_bt_reports", args.Key, keyed, func() (any, error) {
-		out, err := s.delBacktestReportsCore(delBtReportsArgs{IDs: args.TaskIDs})
+	return idempotent(s, "delete_bt_reports", in.Key, keyed, func() (deleteReportsOut, error) {
+		out, err := s.delBacktestReportsCore(delBtReportsArgs{IDs: in.TaskIDs})
 		if err != nil {
-			return nil, fiberToolError(err)
+			return deleteReportsOut{}, fiberToolError(err)
 		}
-		return out, nil
+		return deleteReportsOut{Success: out.Success, Fail: out.Fail}, nil
 	})
 }
 
-func (s *DevServer) mcpStrategyFile(ctx context.Context, args mcpStrategyFileArgs, _ *mcp.Source) (any, error) {
-	switch args.Op {
-	case "rename":
-		if !mcpGoFileName.MatchString(args.Target) {
-			return nil, mcpError("validation", "target", "expected a file name such as momentum.go")
-		}
-	case "delete":
-		if args.Target != "" {
-			return nil, mcpError("validation", "target", "target applies to rename only")
-		}
-	default:
-		return nil, mcpError("validation", "op", "expected rename or delete")
-	}
-	if args.Op == "delete" && !args.Confirm {
-		path, err := s.mcpProjectPath(args.Path, true)
+func (s *DevServer) mcpStrategyFile(_ context.Context, in mcpStrategyFileIn) (strategyFileOut, error) {
+	if in.Op == "delete" && !in.Confirm {
+		path, err := s.mcpProjectPath(in.Path, true)
 		if err != nil {
-			return nil, err
+			return strategyFileOut{}, err
 		}
-		pending, _ := mcpNeedConfirm(false, map[string]any{"action": "delete_strategy_file", "path": path})
-		return pending, nil
+		prompt, _ := needConfirm(false, "delete_strategy_file")
+		return strategyFileOut{confirmOut: prompt, Path: path}, nil
 	}
-	keyed := args
+	keyed := in
 	keyed.Confirm = false
 	// The path is resolved inside the idempotent section so a replay after the
 	// file moved returns the first result instead of a lookup failure.
-	return s.mcpWrites.do("manage_strategy_file", args.Key, keyed, func() (any, error) {
-		path, err := s.mcpProjectPath(args.Path, true)
+	return idempotent(s, "manage_strategy_file", in.Key, keyed, func() (strategyFileOut, error) {
+		path, err := s.mcpProjectPath(in.Path, true)
 		if err != nil {
-			return nil, err
+			return strategyFileOut{}, err
 		}
-		op := fileOpArgs{Op: args.Op, Path: path}
-		if args.Op == "rename" {
-			op.Target = args.Target
+		req := fileOpArgs{Op: in.Op, Path: path}
+		if in.Op == "rename" {
+			req.Target = in.Target
 		}
-		if err := s.handleFileOpCore(op); err != nil {
+		if err := s.handleFileOpCore(req); err != nil {
 			err = fiberToolError(err)
 			var failure *mcp.ToolError
 			if errors.As(err, &failure) {
 				failure.Field = "path"
 			}
-			return nil, err
+			return strategyFileOut{}, err
 		}
-		return map[string]any{"code": 200}, nil
+		return strategyFileOut{OK: true}, nil
 	})
 }

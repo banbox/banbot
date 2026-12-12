@@ -119,14 +119,14 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if err != nil || len(result.Trials) != 2 || result.Trials[1].Status != "failed" || result.Task.Progress != 0.5 {
 		t.Fatalf("results=%+v err=%v", result, err)
 	}
-	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?id=1&trial=..%2Fconfig", nil, 400, nil)
+	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=..%2Fconfig", nil, 400, nil)
 	if err := os.Mkdir(filepath.Join(dir, optimizeResultsDir, "detail"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(dir, "config.yml"), filepath.Join(dir, optimizeResultsDir, "detail", "abcdefghijkl.json")); err != nil {
 		t.Fatal(err)
 	}
-	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?id=1&trial=abcdefghijkl", nil, 404, nil)
+	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=abcdefghijkl", nil, 404, nil)
 	task.Path = "../outside"
 	if _, err := server.optimizeDir(task); err == nil {
 		t.Fatal("accepted escaped task directory")

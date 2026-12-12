@@ -98,7 +98,7 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 		t.Fatalf("persisted retry: %+v", replayed)
 	}
 	found := callMCP(t, reopened.MCPRegistry(), mcp.Read, "get_task", map[string]any{"task_id": id})
-	if found.Error != nil || found.Data.(map[string]any)["status"] != int64(ormu.BtStatusInit) {
+	if found.Error != nil || found.Data.(map[string]any)["status"] != float64(ormu.BtStatusInit) {
 		t.Fatalf("get task: %+v", found)
 	}
 	input["separate"] = true
@@ -219,7 +219,7 @@ func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	}
 	s.Join()
 	found := callMCP(t, registry, mcp.Read, "get_task", map[string]any{"task_id": *submitted.Source.TaskID})
-	if found.Error != nil || found.Data.(map[string]any)["status"] != int64(ormu.BtStatusDone) || calls != 1 {
+	if found.Error != nil || found.Data.(map[string]any)["status"] != float64(ormu.BtStatusDone) || calls != 1 {
 		t.Fatalf("download result: %+v (worker calls: %d)", found, calls)
 	}
 }
