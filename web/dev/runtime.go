@@ -3,7 +3,6 @@ package dev
 import (
 	"context"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,6 +23,7 @@ import (
 	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -58,18 +58,16 @@ type DevServer struct {
 	packages          pkg.Service
 	mcpWrites         mcpIdem
 
-	ctx             context.Context
-	cancel          context.CancelFunc
-	wg              sync.WaitGroup
-	notify          chan *ormu.Task
-	taskMu          sync.Mutex
-	runningBtTasks  map[int64]*exec.Cmd
-	taskStatusCache map[int64]*taskStatusInfo
-	reportOnce      sync.Once
-	reportSvc       *report.Service
-	dataTools       DataToolsManager
-	factorResearch  factorResearchService
-	draftSecrets    backtestDraftSecrets
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
+	sched          *sched.Scheduler
+	notify         chan *ormu.Task // the scheduler queue, kept as a field for the submitters and tests
+	reportOnce     sync.Once
+	reportSvc      *report.Service
+	dataTools      DataToolsManager
+	factorResearch factorResearchService
+	draftSecrets   backtestDraftSecrets
 
 	wsMu     sync.RWMutex
 	stopped  atomic.Bool
@@ -128,9 +126,11 @@ func newDevServer(deps DevDeps) *DevServer {
 		setupArgs:   setupArgs,
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
-		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
+		wsHub:           wshub.New[string](wshub.Options{})}
 	s.packages.Deps = s.packageDeps()
 	s.initDeployment(deps.DeploymentConfig, deps.InspectPaper)
+	s.sched = s.newScheduler()
+	s.notify = s.sched.Queue()
 	return s
 }
 

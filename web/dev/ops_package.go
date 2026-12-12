@@ -32,7 +32,7 @@ func (s *DevServer) packageDeps() pkg.Deps {
 type packageJournal struct{ s *DevServer }
 
 func packageTaskInfo(req pkg.Request, name string) buildTaskInfo {
-	return buildTaskInfo{taskCenterBuild: taskCenterBuild{OS: req.OS, Arch: req.Arch, Name: name}, Target: "deploy_package"}
+	return buildTaskInfo{BuildSummary: tasks.BuildSummary{OS: req.OS, Arch: req.Arch, Name: name}, Target: "deploy_package"}
 }
 
 func (j packageJournal) Start(ctx context.Context, req pkg.Request, name string) int64 {

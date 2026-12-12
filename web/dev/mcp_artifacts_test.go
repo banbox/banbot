@@ -69,7 +69,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("corrected batch: %+v", result)
 	}
 	original := btExtAddTask(t, s, ormu.AddTaskParams{Path: "legacy", Config: btExtTestConfig,
-		Args: "-datadir /private/unused -separate -config /private/unused -out /private/unused", Status: ormu.BtStatusDone})
+		Args: "--datadir /private/unused --separate --config /private/unused --out /private/unused", Status: ormu.BtStatusDone})
 	rerun := artifactRerunIn{mcpTaskArgs: mcpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
 	first = callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	replay := callMCP(t, r, mcp.Run, "rerun_backtest", rerun)

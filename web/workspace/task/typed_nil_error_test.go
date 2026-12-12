@@ -1,4 +1,4 @@
-package dev
+package task
 
 import (
 	"go/ast"
@@ -7,18 +7,18 @@ import (
 	"testing"
 )
 
-// config.GetConfig returns *errs.Error; collectSeparateBtTask must never
+// config.GetConfig returns *errs.Error; CollectSeparate must never
 // `return nil, cfgErr` (a nil pointer becomes a non-nil error) in a branch that
 // can be reached with cfgErr == nil.
-func TestCollectSeparateBtTaskNoBareCfgErrReturn(t *testing.T) {
-	f, perr := parser.ParseFile(token.NewFileSet(), "common.go", nil, 0)
+func TestCollectSeparateNoBareCfgErrReturn(t *testing.T) {
+	f, perr := parser.ParseFile(token.NewFileSet(), "collect.go", nil, 0)
 	if perr != nil {
 		t.Fatal(perr)
 	}
 	found := false
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "collectSeparateBtTask" {
+		if !ok || fn.Name.Name != "CollectSeparate" {
 			continue
 		}
 		found = true
@@ -49,6 +49,6 @@ func TestCollectSeparateBtTaskNoBareCfgErrReturn(t *testing.T) {
 		walk(fn.Body, false)
 	}
 	if !found {
-		t.Fatal("collectSeparateBtTask not found; guard is stale")
+		t.Fatal("CollectSeparate not found; guard is stale")
 	}
 }

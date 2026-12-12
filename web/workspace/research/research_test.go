@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -98,7 +97,7 @@ func TestFactorResearchArchiveAndCommandBoundary(t *testing.T) {
 		strings.Contains(string(body), "touch injected") || strings.Contains(string(body), "hidden") {
 		t.Fatalf("unexpected private config: %s, %v", body, err)
 	}
-	jobs := NewFactorJobs(true, FactorDeps{ConfigureProcess: func(*exec.Cmd) {}})
+	jobs := NewFactorJobs(true, FactorDeps{})
 	cmd := jobs.command(context.Background(), "/bin/banbot", dir)
 	expected := []string{"/bin/banbot", "research", "--no-default", "--net-off", "--level", "error",
 		"--datadir", dir, "--config", filepath.Join(dir, "config.yml")}

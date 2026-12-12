@@ -16,6 +16,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
+	workspacetask "github.com/banbox/banbot/web/workspace/task"
 	"gopkg.in/yaml.v3"
 )
 
@@ -60,9 +61,7 @@ func (l Layout) Snapshot(task *ormu.Task) (string, error) {
 func Separate(task *ormu.Task) bool {
 	var info struct{ Separate bool }
 	_ = json.Unmarshal([]byte(task.Info), &info)
-	return info.Separate || slices.ContainsFunc(strings.Fields(task.Args), func(arg string) bool {
-		return arg == "--separate" || arg == "-separate"
-	})
+	return info.Separate || workspacetask.ArgsSeparate(task.Args)
 }
 
 // ConfigFingerprint hashes the canonical form of a configuration snapshot.

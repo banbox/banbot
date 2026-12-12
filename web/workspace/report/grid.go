@@ -2,7 +2,6 @@ package report
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -40,55 +39,6 @@ func WithBatch(task *ormu.Task, info string) string {
 	}
 	raw, _ := json.Marshal(fields)
 	return string(raw)
-}
-
-// legacyFlag reports whether arg is one of the single-dash spellings older web runs recorded;
-// reruns write them as --flag.
-func legacyFlag(arg string) bool {
-	switch arg {
-	case "-out", "-config", "-separate", "-prg", "-no-default":
-		return true
-	}
-	return false
-}
-
-// RerunArgs preserves the recorded flags of a backtest, changing only the output and config
-// destinations. Recorded single-dash spellings of the web flags are rewritten to the --flag form.
-func RerunArgs(original, newPath, fallback string) (string, error) {
-	if original == "" {
-		return fallback, nil
-	}
-	args := strings.Split(original, " ")
-	for i, arg := range args {
-		if legacyFlag(arg) {
-			args[i] = "-" + arg
-		}
-	}
-	output, input := false, false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--out", "--config":
-			if i+1 >= len(args) || !strings.HasPrefix(args[i+1], "$backtest/") {
-				return "", fmt.Errorf("invalid recorded backtest %s path", args[i])
-			}
-			if args[i] == "--out" && !output {
-				suffix := ""
-				if strings.HasSuffix(args[i+1], "/run") && strings.Contains(fallback, "--out "+newPath+"/run ") {
-					suffix = "/run"
-				}
-				args[i+1], output = newPath+suffix, true
-			} else if args[i] == "--config" && !input {
-				args[i+1], input = newPath+"/config.yml", true
-			} else {
-				return "", fmt.Errorf("duplicate recorded backtest flag %s", args[i])
-			}
-			i++
-		}
-	}
-	if !output || !input {
-		return "", errors.New("recorded backtest is missing --out or --config")
-	}
-	return strings.Join(args, " "), nil
 }
 
 // ExpandGrid expands the parameter dimensions into one row per combination.

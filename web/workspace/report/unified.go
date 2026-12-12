@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
+	workspacetask "github.com/banbox/banbot/web/workspace/task"
 )
 
 // Unified is the run.json aggregate the ordinary backtest command publishes after cleanup.
@@ -30,11 +31,7 @@ func BacktestArgs(spec *config.RunSpec, taskPath string, separate bool) string {
 		// directory below it instead of allocating an unrelated sibling.
 		outPath += "/run"
 	}
-	args := fmt.Sprintf("--out %s --prg uiPrg --no-default --config %s/config.yml", outPath, taskPath)
-	if separate {
-		args = "--separate " + args
-	}
-	return args
+	return workspacetask.BacktestArgs(outPath, taskPath+"/config.yml", separate)
 }
 
 // ReadUnified reads run.json of a task directory or its run subdirectory; (nil, "", nil) means none.

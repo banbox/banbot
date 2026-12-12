@@ -148,7 +148,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		if err := server.collectBtResults(); err != nil {
 			return err
 		}
-		server.startBtTaskScheduler()
+		server.sched.Start()
 	}
 
 	app := newDevHTTPApp(ag.Password)

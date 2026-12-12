@@ -3,14 +3,12 @@ package dev
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"path/filepath"
-	"strings"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
@@ -20,88 +18,31 @@ import (
 )
 
 const (
-	mcpDownloadMode = "data_download"
-	dataImportMode  = "data_import"
+	mcpDownloadMode = tasks.ModeDownload
+	dataImportMode  = tasks.ModeImport
 
-	MaintenanceDownloading    = "downloading"
-	MaintenanceImporting      = "importing"
-	MaintenanceUpdatingRanges = "updating_ranges"
+	MaintenanceDownloading    = tasks.MaintenanceDownloading
+	MaintenanceImporting      = tasks.MaintenanceImporting
+	MaintenanceUpdatingRanges = tasks.MaintenanceUpdatingRanges
 )
 
-type taskCenterMaintenance struct {
-	Stage       string   `json:"stage"`
-	Records     *int64   `json:"records,omitempty"`
-	UpdatedAt   int64    `json:"updated_at"`
-	Failure     string   `json:"failure,omitempty"`
-	FailureCode string   `json:"failure_code,omitempty"`
-	Market      string   `json:"market,omitempty"` // market label
-	Venue       string   `json:"venue,omitempty"`  // data venue of the market
-	Archive     string   `json:"archive,omitempty"`
-	Events      []string `json:"events,omitempty"`
-}
+type taskCenterMaintenance = tasks.Maintenance
 
-func isMaintenanceMode(mode string) bool {
-	return mode == mcpDownloadMode || mode == dataImportMode
-}
+func isMaintenanceMode(mode string) bool { return tasks.IsMaintenanceMode(mode) }
 
 func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *taskCenterMaintenance) {
-	mode := mcpDownloadMode
 	switch args.Action {
-	case "import":
-		mode = dataImportMode
-	case "download":
+	case "import", "download":
 	default:
 		return ormu.AddTaskParams{}, nil
 	}
-	now := btime.UTCStamp()
-	details := &taskCenterMaintenance{
-		Stage: "preparing", Records: new(int64), UpdatedAt: now,
-		Market: args.Market, Venue: exg.VenueID(args.Exg),
-		Events: []string{"preparing"},
-	}
-	if mode == dataImportMode {
-		details.Archive = filepath.Base(args.Folder)
-	}
-	return ormu.AddTaskParams{
-		Mode: mode, Status: ormu.BtStatusRunning, CreateAt: now, StartAt: args.StartMs, StopAt: args.EndMs,
-		Pairs: strings.Join(args.Pairs, ","), Periods: strings.Join(args.Periods, ","), Info: details.encode(),
-	}, details
-}
-
-func (m *taskCenterMaintenance) encode() string {
-	raw, _ := json.Marshal(m)
-	return string(raw)
-}
-
-func (m *taskCenterMaintenance) addEvent(event string) {
-	const limit = 8
-	if len(m.Events) > 0 && m.Events[len(m.Events)-1] == event {
-		return
-	}
-	m.Events = append(m.Events, event)
-	m.Events = m.Events[max(0, len(m.Events)-limit):]
+	return tasks.NewMaintenance(tasks.MaintenanceSpec{Import: args.Action == "import", Market: args.Market,
+		Venue: exg.VenueID(args.Exg), Folder: args.Folder, Pairs: args.Pairs, Periods: args.Periods,
+		StartMS: args.StartMs, EndMS: args.EndMs})
 }
 
 func (s *DevServer) maintenanceTaskDetails(task *ormu.Task) *taskCenterMaintenance {
-	if task == nil || !isMaintenanceMode(task.Mode) {
-		return nil
-	}
-	details := &taskCenterMaintenance{UpdatedAt: task.CreateAt}
-	_ = json.Unmarshal([]byte(task.Info), details)
-	if task.Status == btStatusInterrupted {
-		details.addEvent("interrupted")
-	}
-	if details.Stage == "" {
-		switch task.Status {
-		case ormu.BtStatusDone:
-			details.Stage = "completed"
-		case ormu.BtStatusRunning:
-			details.Stage = MaintenanceDownloading
-		default:
-			details.Stage = "preparing"
-		}
-	}
-	return details
+	return tasks.MaintenanceOf(task)
 }
 
 // The maintenance manager serializes worker telemetry, cancellation and final
@@ -133,7 +74,7 @@ func (r *maintenanceRun) stage(stage string) {
 		return
 	}
 	r.details.Stage = stage
-	r.details.addEvent(stage)
+	r.details.AddEvent(stage)
 	r.saveTelemetry(true)
 }
 
@@ -184,13 +125,13 @@ func (r *maintenanceRun) save(ctx context.Context, status int64) error {
 	details.UpdatedAt = btime.UTCStamp()
 	switch status {
 	case btStatusCancelled:
-		details.addEvent("cancelled")
+		details.AddEvent("cancelled")
 	case ormu.BtStatusFail:
-		details.addEvent("failed")
+		details.AddEvent("failed")
 	case ormu.BtStatusDone:
-		details.addEvent("completed")
+		details.AddEvent("completed")
 	}
-	info := details.encode()
+	info := details.Encode()
 	res, err := conn.ExecContext(ctx, `UPDATE task SET status=?, progress=?, info=? WHERE id=? AND mode=? AND status=?`,
 		status, r.task.Progress, info, r.task.ID, r.task.Mode, r.task.Status)
 	if err != nil {
@@ -220,35 +161,12 @@ func (r *maintenanceRun) finish(ctxErr error, runErr *errs.Error) {
 		status = btStatusCancelled
 	case runErr != nil:
 		status = ormu.BtStatusFail
-		r.details.FailureCode, r.details.Failure = maintenanceFailure(r.task.Mode, runErr.Code)
+		r.details.FailureCode, r.details.Failure = tasks.MaintenanceFailure(r.task.Mode, runErr.Code)
 	default:
 		r.task.Progress = 1
 		r.details.Stage = "completed"
 	}
 	r.saveFromWorker(status)
-}
-
-func maintenanceFailure(mode string, code int) (string, string) {
-	if mode == dataImportMode {
-		switch code {
-		case errs.CodeIOReadFail:
-			return "archive_read", "Could not read the import archive"
-		case errs.CodeUnmarshalFail, core.ErrBadConfig:
-			return "archive_invalid", "The import archive is invalid or incompatible"
-		}
-	}
-	switch code {
-	case core.ErrDbConnFail, core.ErrDbReadFail, core.ErrDbExecFail:
-		return "storage", "Market data storage operation failed"
-	case errs.CodeNetFail, errs.CodeRateLimit, errs.CodeConnectFail, errs.CodeServerError, errs.CodeInvalidResponse, errs.CodeUnauthorized, errs.CodeForbidden:
-		return "exchange", "The exchange request failed"
-	case errs.CodeParamRequired, errs.CodeParamInvalid, errs.CodeSymbolInvalid, errs.CodeUnsupportMarket, errs.CodeInvalidTimeFrame:
-		return "selection", "Check the selected market, symbols, and timeframes"
-	case core.ErrTimeout, errs.CodeTimeout:
-		return "timeout", "The operation timed out"
-	default:
-		return "unknown", "Maintenance task failed. See developer logs for details."
-	}
 }
 
 func (s *DevServer) canCancelMaintenanceTask(id int64) bool {

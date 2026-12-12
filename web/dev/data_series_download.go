@@ -133,7 +133,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 		StartMs: args.StartMS, EndMs: args.EndMS,
 	})
 	details.Records = nil
-	params.Info = details.encode()
+	params.Info = details.Encode()
 	task, lease, err := s.insertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.finish(ctx, tx, id) })
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	go func() {
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
-		defer lease.close()
+		defer lease.Close()
 		defer cancel()
 		run.stage(MaintenanceDownloading)
 		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, orm.NewSeriesRepo(deps.Storage),

@@ -318,7 +318,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 
 func (s *DevServer) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (trialDraftOut, error) {
 	id, trialID := in.ID, in.Trial
-	if !optimizeTrialID.MatchString(trialID) {
+	if !optimizeTrialValid(trialID) {
 		return trialDraftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
 	}
 	task, err := s.getOptimizeTask(ctx, id)

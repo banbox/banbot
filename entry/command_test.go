@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banbot/web/dev"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -45,7 +46,7 @@ func TestPanicStackContainsCaller(t *testing.T) {
 	}
 }
 
-func TestConfigCommandParsesRepeatedConfigAndLegacyFlags(t *testing.T) {
+func TestConfigCommandParsesRepeatedConfigFlags(t *testing.T) {
 	var captured *config.CmdArgs
 	command := newRuntimeConfigCommand("capture", "capture args", func(args *config.CmdArgs) *errs.Error {
 		captured = args
@@ -53,9 +54,9 @@ func TestConfigCommandParsesRepeatedConfigAndLegacyFlags(t *testing.T) {
 	}, true, bindPairs)
 	root := &cobra.Command{Use: "test"}
 	root.AddCommand(command)
-	root.SetArgs(normalizeLegacyFlags(root, []string{
-		"capture", "--config", "first.yml", "-config", "second.yml", "-pairs", "BTC/USDT,ETH/USDT",
-	}))
+	root.SetArgs([]string{
+		"capture", "--config", "first.yml", "--config", "second.yml", "--pairs", "BTC/USDT,ETH/USDT",
+	})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("execute returned error: %v", err)
@@ -304,18 +305,6 @@ func TestLegacyUnderscoreCommandsRemainAliases(t *testing.T) {
 	}
 }
 
-func TestNormalizeLegacyFlagsPreservesShorthandAndNegativeValues(t *testing.T) {
-	root := NewRootCommand()
-	input := []string{"backtest", "-h", "-config=local.yml", "--pairs", "BTC/USDT", "-1", "-.5", "--", "-config"}
-	want := []string{"backtest", "-h", "--config=local.yml", "--pairs", "BTC/USDT", "-1", "-.5", "--", "-config"}
-	if got := normalizeLegacyFlags(root, input); !reflect.DeepEqual(got, want) {
-		t.Fatalf("normalizeLegacyFlags() = %v, want %v", got, want)
-	}
-	if !reflect.DeepEqual(input, []string{"backtest", "-h", "-config=local.yml", "--pairs", "BTC/USDT", "-1", "-.5", "--", "-config"}) {
-		t.Fatalf("normalizeLegacyFlags mutated its input: %v", input)
-	}
-}
-
 func TestImplicitWebInvocationCompatibility(t *testing.T) {
 	tests := []struct {
 		args []string
@@ -325,9 +314,11 @@ func TestImplicitWebInvocationCompatibility(t *testing.T) {
 		{args: []string{"web", "--port", "8000"}, want: false},
 		{args: []string{"--help"}, want: false},
 		{args: []string{"-help"}, want: false},
+		{args: []string{"-h"}, want: false},
 		{args: []string{"--version"}, want: false},
 		{args: []string{"--host", "127.0.0.1"}, want: true},
-		{args: []string{"-port", "8000"}, want: true},
+		{args: []string{"--port", "8000"}, want: true},
+		{args: []string{"-port", "8000"}, want: false},
 	}
 	for _, test := range tests {
 		if got := isImplicitWebInvocation(test.args); got != test.want {
@@ -404,5 +395,48 @@ func TestSnapshotForOrderIdentityDoesNotMutatePrimarySnapshot(t *testing.T) {
 	}
 	if child.DataDir != primary.DataDir {
 		t.Fatalf("child data dir = %q", child.DataDir)
+	}
+}
+
+// The web workspace persists and replays these command lines; the entry flag sets must accept exactly them.
+func TestWorkspaceTaskArgsParseAsCobraFlags(t *testing.T) {
+	parse := func(name string, args []string) *cobra.Command {
+		t.Helper()
+		command, _, err := NewRootCommand().Find([]string{name})
+		if err != nil || command.Name() != name {
+			t.Fatalf("find %s: %v", name, err)
+		}
+		if err := command.ParseFlags(args); err != nil {
+			t.Fatalf("%s rejects %v: %v", name, args, err)
+		}
+		return command
+	}
+	for _, separate := range []bool{false, true} {
+		args := strings.Fields(tasks.BacktestArgs("$backtest/t/run", "$backtest/t/config.yml", separate))
+		command := parse("backtest", args)
+		for flag, want := range map[string]string{"out": "$backtest/t/run", "prg": "uiPrg", "no-default": "true",
+			"config": "[$backtest/t/config.yml]", "separate": fmt.Sprint(separate)} {
+			if got := command.Flags().Lookup(flag).Value.String(); got != want {
+				t.Fatalf("separate=%v flag %s = %q, want %q", separate, flag, got, want)
+			}
+		}
+	}
+	for _, rolling := range []bool{false, true} {
+		review, run := "", ""
+		if rolling {
+			review, run = "30d", "7d"
+		}
+		stored := tasks.OptimizeArgs(20, "tpe", 2, "sharpe", review, run)
+		args, err := tasks.OptimizeRunArgs(stored, "cfg.yml", "results")
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := parse(args[0], args[1:])
+		if got := command.Flags().Lookup("sampler").Value.String(); got != "tpe" {
+			t.Fatalf("sampler = %q", got)
+		}
+		if got := command.Flags().Lookup("config").Value.String(); got != "[cfg.yml]" {
+			t.Fatalf("config = %q", got)
+		}
 	}
 }

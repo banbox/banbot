@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/btime"
@@ -225,7 +224,7 @@ func (s *Store) Rerun(ctx context.Context, key string, id int64) (*ormu.Task, er
 		return nil, err
 	}
 	items, err := s.prepareRun(ctx, Run{
-		Configs: map[string]string{"@config.yml": string(raw)}, Paths: []string{"@config.yml"}, Separate: Separate(task),
+		Configs: map[string]string{"@config.yml": string(raw)}, Paths: []string{"@config.yml"}, Separate: report.Separate(task),
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -235,13 +234,6 @@ func (s *Store) Rerun(ctx context.Context, key string, id int64) (*ormu.Task, er
 		return nil, err
 	}
 	return tasks[0], nil
-}
-
-// Separate reports whether the task writes one report per policy.
-func Separate(task *ormu.Task) bool {
-	var info struct{ Separate bool }
-	_ = json.Unmarshal([]byte(task.Info), &info)
-	return info.Separate || slices.Contains(strings.Fields(task.Args), "-separate")
 }
 
 func (s *Store) prepareRun(ctx context.Context, run Run, combinations []map[string]float64) ([]item, error) {

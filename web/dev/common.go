@@ -2,27 +2,21 @@ package dev
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
-	"time"
-
-	"github.com/banbox/banbot/com"
-	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banbot/web/workspace/report"
-	"go.uber.org/zap"
-
-	utils2 "github.com/banbox/banbot/utils"
-	"github.com/banbox/banexg/errs"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banexg/utils"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/report"
+	tasks "github.com/banbox/banbot/web/workspace/task"
+	"github.com/banbox/banbot/web/workspace/task/sched"
+	"github.com/banbox/banexg/errs"
+	"github.com/gofiber/fiber/v2"
 )
 
 type CmdArgs struct {
@@ -52,634 +46,35 @@ func validateWebAuth(host, password string) error {
 	return nil
 }
 
-var (
-	btInfoKeyList = []string{"maxOpenOrders", "showDrawDownPct", "barNum", "maxDrawDownVal", "showDrawDownVal", "totalInvest",
-		"totProfit", "totCost", "totFee", "totProfitPct", "sortinoRatio",
-		"ulcerIndex", "ulcerPerformanceIndex", "ulcerSource"}
-	btInfoKeys = make(map[string]bool)
-	maxBtTasks = 3 // 最大并发回测任务数
-
-)
-
-type taskStatusInfo struct {
-	lastUpdateAt time.Time
-	forceKill    *time.Timer
+// newScheduler wires the workspace scheduler to this server's database, directories and progress feed.
+func (s *DevServer) newScheduler() *sched.Scheduler {
+	return sched.New(sched.Deps{Ctx: s.ctx, Wg: &s.wg, Conn: s.Conn, Log: s.logger,
+		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
+		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: withResearchRuntime})
 }
 
-func init() {
-	for _, k := range btInfoKeyList {
-		btInfoKeys[k] = true
-	}
-}
-
-// 执行单个回测任务
-func (s *DevServer) executeBtTask(task *ormu.Task) {
-	defer func() {
-		s.taskMu.Lock()
-		if info := s.taskStatusCache[task.ID]; info != nil && info.forceKill != nil {
-			info.forceKill.Stop()
-		}
-		delete(s.taskStatusCache, task.ID)
-		delete(s.runningBtTasks, task.ID)
-		s.taskMu.Unlock()
-		s.wg.Done()
-	}()
-
-	lease, err := s.acquireTaskExecution(task.ID)
-	if err != nil {
-		if err != errTaskExecuting {
-			s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
-		}
-		return
-	}
-	defer lease.close()
-
-	// 获取当前执行文件路径
-	exePath, err := os.Executable()
-	if err != nil {
-		s.logger().Error("get executable path failed", zap.Error(err))
-		s.updateBtTaskResult(task, err)
-		return
-	}
-
-	// 构建命令
-	cmdArgsStr := "backtest " + task.Args
-	cmd := exec.CommandContext(s.ctx, exePath, strings.Split(cmdArgsStr, " ")...)
-	cmd.Env = append(os.Environ(), "BanDataDir="+s.DataDir())
-	cmd.Env = append(cmd.Env, "BanStratDir="+s.StrategyDir())
-	lease.attach(cmd)
-
-	started := time.Now()
-	err = s.runBtCommand(cmd, task)
-
-	s.updateBtTaskResult(task, err, time.Since(started))
-	s.publishBtProgress(task.ID, 1)
-}
-
-// 更新任务状态，基于taskID进行缓存，每个task间隔5s才更新一次数据库
-func (s *DevServer) updateBtProgress(taskID int64, progress float64) error {
-	s.taskMu.Lock()
-	defer s.taskMu.Unlock()
-	cached := s.taskStatusCache[taskID]
-	now := time.Now()
-	if cached == nil || cached.forceKill != nil || now.Sub(cached.lastUpdateAt) < 5*time.Second {
-		return nil
-	}
-	_, conn, err := s.Conn()
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_, updateErr := conn.Exec(`UPDATE task SET progress=? WHERE id=? AND status=?`, progress, taskID, ormu.BtStatusRunning)
-	if updateErr == nil {
-		cached.lastUpdateAt = now
-	}
-	return updateErr
-}
-
-func (s *DevServer) startBtCommand(cmd *exec.Cmd, taskID int64) error {
-	s.taskMu.Lock()
-	defer s.taskMu.Unlock()
-	_, conn, connErr := s.Conn()
-	if connErr != nil {
-		return connErr
-	}
-	defer conn.Close()
-	res, err := conn.Exec(`UPDATE task SET status=? WHERE id=? AND mode='backtest' AND status=?`, ormu.BtStatusRunning, taskID, ormu.BtStatusInit)
-	if err != nil {
-		return err
-	}
-	count, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return errBacktestNotQueued
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	s.runningBtTasks[taskID] = cmd
-	s.taskStatusCache[taskID] = &taskStatusInfo{lastUpdateAt: time.Now()}
-	return nil
-}
-
-// 执行回测命令并处理输出
-func (s *DevServer) runBtCommand(cmd *exec.Cmd, task *ormu.Task) error {
-	stdOut, err := cmd.StdoutPipe()
-	if err != nil {
-		s.logger().Error("get stdout failed", zap.Error(err))
-		return err
-	}
-	defer stdOut.Close()
-
-	stdErr, err := cmd.StderrPipe()
-	if err != nil {
-		s.logger().Error("get stderr failed", zap.Error(err))
-		return err
-	}
-	defer stdErr.Close()
-
-	s.logger().Info("start backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
-	if err := s.startBtCommand(cmd, task.ID); err != nil {
-		return err
-	}
-
-	// 处理输出
-	var b strings.Builder
-	// Stdout and stderr are consumed concurrently. strings.Builder is not
-	// safe for concurrent writes, so keep the critical section limited to the
-	// two append operations and leave scanning/progress handling parallel.
-	var outputMu sync.Mutex
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	// 处理标准输出
-	go func() {
-		defer wg.Done()
-		scanner := utils2.ReadScanner(stdOut)
-		prefix := "uiPrg: "
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, prefix) {
-				if err := s.handleProgress(line[len(prefix):], task.ID); err != nil {
-					s.logger().Error("handle progress failed", zap.Error(err))
-				}
-			} else {
-				outputMu.Lock()
-				b.WriteString(line)
-				b.WriteString("\n")
-				outputMu.Unlock()
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			s.logger().Error("stdout scanner error", zap.Error(err))
-		}
-	}()
-
-	// 处理错误输出
-	go func() {
-		defer wg.Done()
-		scanner := utils2.ReadScanner(stdErr)
-		for scanner.Scan() {
-			outputMu.Lock()
-			b.WriteString(scanner.Text())
-			b.WriteString("\n")
-			outputMu.Unlock()
-		}
-		if err := scanner.Err(); err != nil {
-			s.logger().Error("stderr scanner error", zap.Error(err))
-		}
-	}()
-
-	// 等待所有输出处理完成
-	wg.Wait()
-
-	// 等待命令执行完成
-	err = cmd.Wait()
-	if err != nil {
-		s.recordBacktestFailureLog(task, b.String())
-		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
-			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
-	} else {
-		s.logger().Info("done backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
-	}
-
-	return err
-}
-
-// 处理进度更新
-func (s *DevServer) handleProgress(progressStr string, taskID int64) error {
-	prgVal, err := strconv.ParseFloat(progressStr, 64)
-	if err != nil {
-		s.logger().Warn("invalid progress", zap.String("progress", progressStr))
-		return err
-	}
-	s.publishBtProgress(taskID, prgVal)
-	return s.updateBtProgress(taskID, prgVal)
-}
-
-// 更新回测任务结果
-func (s *DevServer) updateBtTaskResult(task *ormu.Task, errTask error, runtime ...time.Duration) {
-	if errTask == errBacktestNotQueued {
-		return
-	}
-	s.taskMu.Lock()
-	defer s.taskMu.Unlock()
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		s.logger().Error("get dev conn fail", zap.Error(err2))
-		return
-	}
-	defer conn.Close()
-	current, queryErr := qu.GetTask(context.Background(), task.ID)
-	if queryErr != nil || (current.Status != ormu.BtStatusRunning && current.Status != ormu.BtStatusInit) {
-		return
-	}
-	btRoot := s.BacktestDir()
-	if errTask != nil {
-		if updateErr := qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
-			Status:   int64(ormu.BtStatusFail),
-			Progress: 1,
-			Info:     report.WithBatch(current, errTask.Error()),
-			ID:       task.ID,
-		}); updateErr != nil {
-			s.logger().Error("update failed backtest task status fail", zap.Error(updateErr))
-		}
-		return
-	}
-	taskRes, err := collectBtTaskResult(btRoot, current.Path)
-	if err != nil {
-		s.logger().Error("collect backtest task failed", zap.Error(err))
-		err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
-			Status:   int64(ormu.BtStatusFail),
-			Progress: 1,
-			Info:     report.WithBatch(current, err.Error()),
-			ID:       task.ID,
-		})
-		if err != nil {
-			s.logger().Error("update task status fail", zap.Error(err))
-		}
-		return
-	}
-	if taskRes == nil {
-		taskRes = &ormu.Task{
-			Status: ormu.BtStatusFail,
-		}
-	}
-	if taskRes.Status < ormu.BtStatusDone {
-		taskRes.Status = ormu.BtStatusDone
-	}
-	info := report.WithBatch(current, taskRes.Info)
-	if len(runtime) > 0 && taskRes.Status == ormu.BtStatusDone {
-		info = withResearchRuntime(info, runtime[0])
-	}
-	err = qu.UpdateTask(context.Background(), ormu.UpdateTaskParams{
-		Status:      taskRes.Status,
-		Progress:    1,
-		OrderNum:    taskRes.OrderNum,
-		ProfitRate:  taskRes.ProfitRate,
-		WinRate:     taskRes.WinRate,
-		MaxDrawdown: taskRes.MaxDrawdown,
-		Sharpe:      taskRes.Sharpe,
-		Info:        info,
-		ID:          task.ID,
-	})
-	if err != nil {
-		s.logger().Error("update task status failed", zap.Error(err))
-	}
-}
-
-// 启动后台任务处理
-func (s *DevServer) startBtTaskScheduler() {
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		for {
-			var task *ormu.Task
-			select {
-			case <-s.ctx.Done():
-				return
-			case task = <-s.notify:
-			}
-			for {
-				s.taskMu.Lock()
-				runningCount := len(s.runningBtTasks)
-				s.taskMu.Unlock()
-				if runningCount < maxBtTasks {
-					break
-				}
-				// Keep the retry inside the owned scheduler so Stop can cancel it.
-				timer := time.NewTimer(500 * time.Millisecond)
-				select {
-				case <-s.ctx.Done():
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-			}
-
-			// 检查任务状态是否为待执行
-			if task.Status != int64(ormu.BtStatusInit) {
-				continue
-			}
-
-			s.taskMu.Lock()
-			_, exist := s.runningBtTasks[task.ID]
-			if !exist {
-				s.runningBtTasks[task.ID] = nil
-			}
-			s.taskMu.Unlock()
-
-			if exist {
-				continue
-			}
-
-			// 启动新的回测任务
-			s.wg.Add(1)
-			go s.executeBtTask(task)
-		}
-	}()
-}
-
+// collectBtResults registers report directories without a task row and drops rows whose report vanished.
 func (s *DevServer) collectBtResults() error {
-	qu, conn, err2 := s.Conn()
-	if err2 != nil {
-		return err2
+	qu, conn, err := s.Conn()
+	if err != nil {
+		return err
 	}
 	defer conn.Close()
-	tasks, err2 := qu.FindTasks(context.Background(), ormu.FindTasksParams{
-		Mode: "backtest",
-	})
-	if err2 != nil {
-		return err2
-	}
-	taskMap := make(map[string]*ormu.Task)
-	for _, t := range tasks {
-		taskMap[t.Path] = t
-	}
-
-	addNum, delNum := 0, 0
-	btRoot := s.BacktestDir()
-	err := utils2.EnsureDir(btRoot, 0755)
-	if err != nil {
-		return err
-	}
-	err = filepath.Walk(btRoot, func(fullPath string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() || fullPath == btRoot {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(btRoot, fullPath)
-		if err != nil {
-			return err
-		}
-		relPath = filepath.ToSlash(relPath)
-		if _, ok := taskMap[relPath]; ok {
-			// A registered task owns its complete output subtree. Separate
-			// policy reports live below this directory and must never be
-			// re-discovered as independent tasks.
-			delete(taskMap, relPath)
-			return filepath.SkipDir
-		}
-
-		separateDir, readErr := hasPolicyReportDirs(fullPath)
-		if readErr != nil {
-			return readErr
-		}
-		task, err := collectBtTaskResult(btRoot, relPath)
-		if err != nil || task == nil {
-			if err == nil && separateDir {
-				// Keep partial --separate output below the parent task. A
-				// policy report is not a standalone Web task.
-				return filepath.SkipDir
-			}
-			return err
-		}
-
-		_, err = qu.AddTask(context.Background(), ormu.AddTaskParams{
-			Mode:        task.Mode,
-			Path:        task.Path,
-			Strats:      task.Strats,
-			Periods:     task.Periods,
-			Pairs:       task.Pairs,
-			CreateAt:    task.CreateAt,
-			StartAt:     task.StartAt,
-			StopAt:      task.StopAt,
-			Status:      task.Status,
-			Progress:    task.Progress,
-			OrderNum:    task.OrderNum,
-			ProfitRate:  task.ProfitRate,
-			WinRate:     task.WinRate,
-			MaxDrawdown: task.MaxDrawdown,
-			Sharpe:      task.Sharpe,
-			Info:        task.Info,
-		})
-		addNum += 1
-		// A discovered report owns its complete subtree. This is required for
-		// --separate runs, where policy_1/policy_2 are reports of the parent
-		// task rather than independent tasks.
-		if err == nil {
-			return filepath.SkipDir
-		}
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if len(taskMap) > 0 {
-		delIds := make([]int64, 0, len(taskMap))
-		for _, t := range taskMap {
-			if t.Status != btStatusInterrupted && t.Status != ormu.BtStatusRunning {
-				delIds = append(delIds, t.ID)
-			}
-		}
-		if len(delIds) > 0 {
-			delNum = len(delIds)
-			err = qu.DelTasks(context.Background(), delIds)
-		}
-	}
-
-	s.logger().Info("collect backtest tasks", zap.Int("add", addNum), zap.Int("del", delNum))
-
-	return err
+	return tasks.CollectResults(context.Background(), qu, s.BacktestDir(), collectBtTaskResult, s.logger())
 }
 
-func collectBtTask(rootDir, relPath string) (*ormu.Task, error) {
-	btDir, pathErr := report.ResolveRoot(rootDir, relPath)
-	if pathErr != nil {
-		return nil, pathErr
-	}
-	fileInfo, err := os.Stat(filepath.Join(btDir, "assets.html"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	// 读取并解析 detail.json
-	detailPath := filepath.Join(btDir, "detail.json")
-	detailBytes, err := os.ReadFile(detailPath)
-	if err != nil {
-		return nil, nil // 如果detail.json不存在则跳过
-	}
-
-	var data = make(map[string]interface{})
-	if err = utils.Unmarshal(detailBytes, &data, utils.JsonNumDefault); err != nil {
-		return nil, nil
-	}
-
-	cfg, err2 := config.GetConfig(&config.CmdArgs{
-		Configs:   []string{filepath.Join(btDir, "config.yml")},
-		NoDefault: true,
-	}, false)
-	if err2 != nil {
-		return nil, err2
-	}
-
-	d := make(map[string]interface{})
-	for k := range btInfoKeys {
-		d[k] = data[k]
-	}
-	d["leverage"] = cfg.Leverage
-	// Only the base currency and the configured pegged tokens have a price without a market runtime.
-	walletTot := float64(0)
-	// The price state holds no quotes here: it only knows which codes are par with the base currency.
-	prices := com.NewPriceState()
-	prices.SetParityCurrencies(cfg.ParityCurrencies()...)
-	for code, amt := range cfg.WalletAmounts {
-		if price := prices.GetCcyPriceAt(0, code, "", com.PriceExpireMS); price > 0 {
-			walletTot += price * amt
-		}
-	}
-	d["walletAmount"] = walletTot
-	d["stakeAmount"] = cfg.StakeAmount
-	infoText, err := utils.MarshalString(d)
-	if err != nil {
-		return nil, err
-	}
-	dayMSecs := int64(utils.TFToSecs("1d") * 1000)
-	createMS := int64(utils.GetMapVal(data, "createMS", float64(0)))
-	if createMS == 0 {
-		createMS = fileInfo.ModTime().UnixMilli()
-	}
-	return &ormu.Task{
-		Mode:        "backtest",
-		Path:        relPath,
-		Strats:      strings.Join(cfg.Strats(), ","),
-		Periods:     strings.Join(cfg.RunTimeFrames(), ","),
-		Pairs:       cfg.ShowPairs(),
-		CreateAt:    createMS,
-		StartAt:     utils.AlignTfMSecs(cfg.TimeRange.StartMS, dayMSecs),
-		StopAt:      utils.AlignTfMSecs(cfg.TimeRange.EndMS, dayMSecs),
-		Status:      ormu.BtStatusDone,
-		Progress:    1,
-		OrderNum:    int64(utils.GetMapVal(data, "orderNum", float64(0))),
-		ProfitRate:  utils.GetMapVal(data, "totProfitPct", float64(0)),
-		WinRate:     utils.GetMapVal(data, "winRatePct", float64(0)),
-		MaxDrawdown: utils.GetMapVal(data, "maxDrawDownPct", float64(0)),
-		Sharpe:      utils.GetMapVal(data, "sharpeRatio", float64(0)),
-		Info:        infoText,
-	}, nil
-}
-
-// collectBtTaskResult reads either a regular report or a --separate report.
-// Separate backtests keep the task root as a metadata directory and put one
-// complete report in policy_1, policy_2, ... . We only publish the parent
-// task after every configured policy has produced a report; a partial run is
-// left for the scheduler to collect after the child process exits.
+// collectBtTaskResult reads a unified, regular or --separate report of a task directory. Separate
+// backtests keep the task root as a metadata directory with one complete report per policy_N child;
+// the parent is published only after every configured policy has produced a report.
 func collectBtTaskResult(rootDir, relPath string) (*ormu.Task, error) {
 	if unified, err := report.CollectUnifiedTask(rootDir, relPath); err != nil || unified != nil {
 		return unified, err
 	}
-	task, err := collectBtTask(rootDir, relPath)
+	task, err := tasks.CollectTask(rootDir, relPath)
 	if err != nil || task != nil {
 		return task, err
 	}
-	return collectSeparateBtTask(rootDir, relPath)
-}
-
-func collectSeparateBtTask(rootDir, relPath string) (*ormu.Task, error) {
-	btDir, pathErr := report.ResolveRoot(rootDir, relPath)
-	if pathErr != nil {
-		return nil, pathErr
-	}
-	configPath := filepath.Join(btDir, "config.yml")
-	hasPolicyDir, err := hasPolicyReportDirs(btDir)
-	if err != nil {
-		return nil, err
-	}
-	if !hasPolicyDir {
-		return nil, nil
-	}
-	cfg, cfgErr := config.GetConfig(&config.CmdArgs{
-		Configs:   []string{configPath},
-		NoDefault: true,
-	}, false)
-	if cfgErr != nil {
-		return nil, cfgErr
-	}
-	if cfg == nil || len(cfg.RunPolicy) <= 1 {
-		return nil, nil
-	}
-
-	// Require the expected contiguous policy directories. This avoids
-	// publishing a task while one policy is still running or when an old,
-	// unrelated directory happens to be present below the task root.
-	children := make([]*ormu.Task, 0, len(cfg.RunPolicy))
-	reportPaths := make([]string, 0, len(cfg.RunPolicy))
-	for i := range cfg.RunPolicy {
-		policyRel := filepath.Join(relPath, fmt.Sprintf("policy_%d", i+1))
-		child, childErr := collectBtTask(rootDir, policyRel)
-		if childErr != nil {
-			return nil, childErr
-		}
-		if child == nil {
-			return nil, nil
-		}
-		children = append(children, child)
-		reportPaths = append(reportPaths, filepath.ToSlash(policyRel))
-	}
-
-	createMS := int64(0)
-	if info, statErr := os.Stat(configPath); statErr == nil {
-		createMS = info.ModTime().UnixMilli()
-	}
-	if createMS == 0 {
-		createMS = children[0].CreateAt
-	}
-
-	// Metrics from independent policy runs do not have a mathematically
-	// correct parent aggregation (each report starts with its own wallet).
-	// Keep the order count and explicit child paths, while leaving the
-	// per-policy metrics in their own reports for consumers to inspect.
-	infoData := map[string]interface{}{
-		"separate":    true,
-		"reportPaths": reportPaths,
-		"policyCount": len(children),
-	}
-	infoText, marshalErr := utils.MarshalString(infoData)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-	orderNum := int64(0)
-	for _, child := range children {
-		orderNum += child.OrderNum
-	}
-	return &ormu.Task{
-		Mode:     "backtest",
-		Path:     relPath,
-		Strats:   strings.Join(cfg.Strats(), ","),
-		Periods:  strings.Join(cfg.RunTimeFrames(), ","),
-		Pairs:    cfg.ShowPairs(),
-		CreateAt: createMS,
-		StartAt:  utils.AlignTfMSecs(cfg.TimeRange.StartMS, int64(utils.TFToSecs("1d")*1000)),
-		StopAt:   utils.AlignTfMSecs(cfg.TimeRange.EndMS, int64(utils.TFToSecs("1d")*1000)),
-		Status:   ormu.BtStatusDone,
-		Progress: 1,
-		OrderNum: orderNum,
-		Info:     infoText,
-	}, nil
-}
-
-func hasPolicyReportDirs(dir string) (bool, error) {
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), "policy_") {
-			return true, nil
-		}
-	}
-	return false, nil
+	return tasks.CollectSeparate(rootDir, relPath)
 }
 
 // taskBaseDir resolves a task path below the configured backtest root.
@@ -688,23 +83,23 @@ func (s *DevServer) taskBaseDir(task *ormu.Task) (string, error) {
 	return dir, reportErr(err)
 }
 
-func pathWithin(path, parent string) bool {
-	rel, err := filepath.Rel(parent, path)
-	if err != nil || rel == "." || rel == ".." {
-		return err == nil && rel == "."
-	}
-	return !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
+func pathWithin(path, parent string) bool     { return tasks.PathWithin(path, parent) }
+func hasParentPathComponent(path string) bool { return tasks.HasParentPathComponent(path) }
 
-func hasParentPathComponent(path string) bool {
-	for _, part := range strings.FieldsFunc(path, func(r rune) bool {
-		return r == '/' || r == '\\'
-	}) {
-		if part == ".." {
-			return true
-		}
+// faultError maps a workspace Fault kind to the HTTP status handlers reply with.
+func faultError(err error) error {
+	var fault *sched.Fault
+	if !errors.As(err, &fault) {
+		return err
 	}
-	return false
+	switch {
+	case errors.Is(fault.Kind, sched.ErrNotFound):
+		return fiber.NewError(fiber.StatusNotFound, fault.Msg)
+	case errors.Is(fault.Kind, sched.ErrConflict):
+		return fiber.NewError(fiber.StatusConflict, fault.Msg)
+	default:
+		return fiber.NewError(fiber.StatusBadRequest, fault.Msg)
+	}
 }
 
 // taskReportDirs returns the report directories owned by a task (see report.Layout.ReportDirs).

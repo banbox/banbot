@@ -212,7 +212,7 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 	if err := os.WriteFile(path, []byte("binary"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	info := buildTaskInfo{taskCenterBuild: taskCenterBuild{OS: "linux", Arch: "arm64", Name: "bot_test"}, Target: "$/bot_test"}
+	info := buildTaskInfo{BuildSummary: tasks.BuildSummary{OS: "linux", Arch: "arm64", Name: "bot_test"}, Target: "$/bot_test"}
 	task, err := s.registerBuildTask(t.Context(), &info)
 	if err != nil {
 		t.Fatal(err)

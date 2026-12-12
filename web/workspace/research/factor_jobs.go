@@ -17,6 +17,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/workspace/fail"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,8 +38,6 @@ type FactorDeps struct {
 	Admit func() (release func(), ok bool)
 	// Context is cancelled when the server stops; it ends running jobs.
 	Context context.Context
-	// ConfigureProcess puts a job's child process in its own process group.
-	ConfigureProcess func(*exec.Cmd)
 }
 
 // FactorJobs runs factor research jobs one at a time and reads their results. It is disabled unless the
@@ -322,7 +321,7 @@ func (j *FactorJobs) command(ctx context.Context, exe, dir string) *exec.Cmd {
 		"--level", "error", "--datadir", dir, "--config", filepath.Join(dir, "config.yml"))
 	cmd.Dir = dir
 	cmd.Env = []string{"BanDataDir=" + dir, "GOMEMLIMIT=768MiB", "GOMAXPROCS=2"}
-	j.deps.ConfigureProcess(cmd)
+	sched.ConfigureProcessTree(cmd)
 	return cmd
 }
 

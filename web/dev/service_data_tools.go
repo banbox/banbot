@@ -132,7 +132,7 @@ func (s *DevServer) startDataTool(ctx context.Context, args *DataToolsArgs, save
 		defer s.wg.Done()
 		defer s.dataTools.EndTask()
 		if lease != nil {
-			defer lease.close()
+			defer lease.Close()
 		}
 		defer cancel()
 		defer cleanup()

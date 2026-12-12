@@ -276,7 +276,7 @@ func (s *Store) ConfigSnapshot(task *ormu.Task) (ConfigView, error) {
 	if err != nil {
 		return ConfigView{}, err
 	}
-	return ConfigView{Task: TaskView(task), Separate: Separate(task), Config: text}, nil
+	return ConfigView{Task: TaskView(task), Separate: report.Separate(task), Config: text}, nil
 }
 
 // TaskView is the metric subset of a task that artifact views carry.

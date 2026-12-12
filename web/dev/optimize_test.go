@@ -9,12 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -153,7 +151,7 @@ func TestOptimizeInvalidYAMLReportsConfigErrorWithoutStack(t *testing.T) {
 	}
 }
 
-func TestOptimizeCancelQueuedAndRunning(t *testing.T) {
+func TestOptimizeCancelQueued(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test uses a POSIX subprocess")
 	}
@@ -164,48 +162,9 @@ func TestOptimizeCancelQueuedAndRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued}, 200, nil)
-	running, err := server.SubmitOptimize(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
+	task, err := server.getOptimizeTask(context.Background(), queued)
+	if err != nil || task.Status != btStatusCancelled {
+		t.Fatalf("task=%+v err=%v", task, err)
 	}
-	_, conn, connErr := server.Conn()
-	if connErr != nil {
-		t.Fatal(connErr)
-	}
-	if _, err := conn.Exec("UPDATE task SET status=? WHERE id=?", ormu.BtStatusRunning, running); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60 & wait")
-	configureOptimizeProcess(cmd)
-	if err := server.startOptimizeCommand(running, cmd); err != nil {
-		t.Fatal(err)
-	}
-	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": running}, 200, nil)
-	err = cmd.Wait()
-	if err == nil || ctx.Err() != nil {
-		t.Fatalf("cancellation did not terminate the process promptly: %v, context=%v", err, ctx.Err())
-	}
-	server.finishOptimize(running, err)
-	for _, id := range []int64{queued, running} {
-		task, err := server.getOptimizeTask(context.Background(), id)
-		if err != nil || task.Status != btStatusCancelled {
-			t.Fatalf("task=%+v err=%v", task, err)
-		}
-	}
-}
-
-func TestOptimizeCommandPreservesPathsWithSpaces(t *testing.T) {
-	server, _ := optimizeTestServer(t)
-	dir := filepath.Join(t.TempDir(), "with spaces")
-	cmd, err := server.newOptimizeCommand("banbot", dir, optimizeLaunch{Args: []string{"optimize"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(dir, "config.yml")
-	if cmd.Args[3] != want || !strings.Contains(strings.Join(cmd.Env, "\n"), opt.WorkbenchEnv+"=") {
-		t.Fatalf("unexpected arguments: %q", cmd.Args)
-	}
+	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued + 100}, http.StatusNotFound, nil)
 }

@@ -1,6 +1,6 @@
 //go:build !unix
 
-package dev
+package sched
 
 import (
 	"os/exec"
@@ -8,7 +8,8 @@ import (
 	"strconv"
 )
 
-func configureOptimizeProcess(cmd *exec.Cmd) {
+// ConfigureProcessTree makes Cancel kill the whole process tree of cmd (taskkill on Windows).
+func ConfigureProcessTree(cmd *exec.Cmd) {
 	if runtime.GOOS != "windows" {
 		return
 	}

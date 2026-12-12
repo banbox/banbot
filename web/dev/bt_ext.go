@@ -149,7 +149,7 @@ func (s *DevServer) submitBtTasks(ctx context.Context, submissions []btSubmissio
 		reserved = append(reserved, absPath)
 		path := filepath.Base(absPath)
 		btPath := "$backtest/" + path
-		args, err := report.RerunArgs(item.original, btPath, report.BacktestArgs(item.spec, btPath, item.separate))
+		args, err := tasks.RerunArgs(item.original, btPath, report.BacktestArgs(item.spec, btPath, item.separate))
 		if err != nil {
 			return nil, err
 		}

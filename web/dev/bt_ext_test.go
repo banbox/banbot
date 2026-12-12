@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 
 const btExtTestConfig = `markets: {crypto: {venue: binance, type: linear}}
@@ -91,7 +92,7 @@ func TestWPCancelQueuedBacktest(t *testing.T) {
 		btExtRequest(t, s, http.MethodPost, "cancel_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	if err := s.startBtCommand(cmd, task.ID); !errors.Is(err, errBacktestNotQueued) || cmd.Process != nil {
+	if err := s.sched.Run(cmd, task); !errors.Is(err, sched.ErrNotQueued) || cmd.Process != nil {
 		t.Fatalf("cancelled queue item started: %v", err)
 	}
 	qu, conn, connErr := s.Conn()
@@ -118,12 +119,13 @@ func TestWPCancelRunningBacktest(t *testing.T) {
 			ready := filepath.Join(t.TempDir(), "ready")
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWPCancelTestProcess$")
 			cmd.Env = append(os.Environ(), "BANBOT_BT_TEST_READY="+ready, "BANBOT_BT_TEST_SIGNAL="+mode)
-			if err := s.startBtCommand(cmd, task.ID); err != nil {
-				t.Fatal(err)
-			}
 			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
-			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			go func() { done <- s.sched.Run(cmd, task) }()
+			t.Cleanup(func() {
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+			})
 			for deadline := time.Now().Add(5 * time.Second); ; {
 				if _, err := os.Stat(ready); err == nil {
 					break
@@ -137,18 +139,17 @@ func TestWPCancelRunningBacktest(t *testing.T) {
 			btExtRequest(t, s, http.MethodPost, "cancel_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 			select {
 			case err := <-done:
-				if mode == "interrupt" && (err != nil || time.Since(start) >= btCancelGrace) {
+				if mode == "interrupt" && (err != nil || time.Since(start) >= sched.CancelGrace) {
 					t.Fatalf("child did not handle interrupt: %v", err)
 				}
-				if mode == "ignore" && (err == nil || time.Since(start) < btCancelGrace) {
+				if mode == "ignore" && (err == nil || time.Since(start) < sched.CancelGrace) {
 					t.Fatalf("expected force-kill after grace interval: %v", err)
 				}
-			case <-time.After(btCancelGrace + 2*time.Second):
+			case <-time.After(sched.CancelGrace + 2*time.Second):
 				t.Fatal("cancelled child did not exit")
 			}
-			s.taskStatusCache[task.ID].forceKill.Stop()
 			// A child can handle the interrupt and exit successfully after writing files.
-			s.updateBtTaskResult(task, nil)
+			s.sched.Finish(task, nil)
 			if err := s.collectBtResults(); err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +188,7 @@ func TestWPRerunBacktestSnapshot(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	task := btExtAddTask(t, s, ormu.AddTaskParams{Path: "original", Status: ormu.BtStatusDone, Config: btExtTestConfig,
-		Args: "-separate -out $backtest/original -prg uiPrg -no-default -config $backtest/original/config.yml"})
+		Args: "--separate --out $backtest/original --prg uiPrg --no-default --config $backtest/original/config.yml"})
 	btExtRequest(t, s, http.MethodPost, "rerun_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 	select {
 	case rerun := <-s.notify:

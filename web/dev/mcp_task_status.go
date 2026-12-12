@@ -3,7 +3,6 @@ package dev
 import (
 	"context"
 	"database/sql"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,14 +14,11 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 )
 
-const (
-	mcpTaskMaxWaitMS = 5000
-	mcpTaskPollDelay = 250 * time.Millisecond
-)
+const mcpTaskMaxWaitMS = 5000
 
 type mcpTaskStatusArgs struct {
-	TaskID int64 `json:"task_id" jsonschema:"Persistent research task ID"`
-	WaitMS int64 `json:"wait_ms,omitempty" jsonschema:"Wait up to this many milliseconds (0 to 5000) when a progress token is supplied"`
+	TaskID int64 `json:"task_id" validate:"required,gt=0" jsonschema:"Persistent research task ID"`
+	WaitMS int64 `json:"wait_ms,omitempty" validate:"min=0,max=5000" jsonschema:"Wait up to this many milliseconds (0 to 5000) when a progress token is supplied"`
 }
 
 type mcpTaskRetrySuggestion struct {
@@ -32,77 +28,13 @@ type mcpTaskRetrySuggestion struct {
 	Reason  string `json:"reason"`
 }
 
-// SQLite records lifecycle writes in the same transaction as the task update,
-// including writes by workers and other server instances sharing the data dir.
-func ensureMCPTaskStatus(ctx context.Context, db *sql.DB) error {
-	var installed bool
-	err := db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'dev_mcp_task_status_update')`).Scan(&installed)
-	if err != nil || installed {
-		return err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS dev_mcp_task_status (
-		task_id INTEGER PRIMARY KEY, updated_at_ms INTEGER NOT NULL);
-	CREATE TRIGGER IF NOT EXISTS dev_mcp_task_status_insert AFTER INSERT ON task
-	WHEN NEW.status IN (1, 2) AND NEW.create_at > 0
-		AND NEW.mode IN ('backtest', 'optimize', 'data_download')
-	BEGIN
-		INSERT INTO dev_mcp_task_status (task_id, updated_at_ms) VALUES (NEW.id, NEW.create_at);
-	END;
-	CREATE TRIGGER IF NOT EXISTS dev_mcp_task_status_delete AFTER DELETE ON task
-	BEGIN
-		DELETE FROM dev_mcp_task_status WHERE task_id = OLD.id;
-	END;
-	CREATE TRIGGER IF NOT EXISTS dev_mcp_task_status_update AFTER UPDATE OF status, progress ON task
-	WHEN (OLD.status != NEW.status OR OLD.progress != NEW.progress)
-		AND NEW.mode IN ('backtest', 'optimize', 'data_download')
-	BEGIN
-		INSERT INTO dev_mcp_task_status (task_id, updated_at_ms)
-		VALUES (NEW.id, CAST(round(unixepoch('subsec') * 1000) AS INTEGER))
-		ON CONFLICT(task_id) DO UPDATE SET updated_at_ms = max(updated_at_ms, excluded.updated_at_ms);
-	END;`)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func (s *DevServer) prepareMCPTaskStatus(ctx context.Context) error {
 	_, conn, err := s.Conn()
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	return ensureMCPTaskStatus(ctx, conn.DB)
-}
-
-func loadMCPTaskStatus(ctx context.Context, db *sql.DB, id int64) (*ormu.Task, sql.NullInt64, error) {
-	var updated sql.NullInt64
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, updated, err
-	}
-	defer tx.Rollback()
-	task, err := ormu.New(tx).GetTask(ctx, id)
-	if err != nil {
-		return nil, updated, err
-	}
-	switch task.Mode {
-	case "backtest", optimizeMode, mcpDownloadMode:
-	default:
-		return nil, updated, sql.ErrNoRows
-	}
-	err = tx.QueryRowContext(ctx, `SELECT
-		(SELECT updated_at_ms FROM dev_mcp_task_status WHERE task_id = ?)`, id).Scan(&updated)
-	if err != nil {
-		return nil, updated, err
-	}
-	return task, updated, tx.Commit()
+	return tasks.EnsureStatusLog(ctx, conn.DB)
 }
 
 // Call after the submission transaction has been released. Its committed
@@ -112,67 +44,30 @@ func (s *DevServer) mcpLoadTaskView(ctx context.Context, task *ormu.Task) (any, 
 }
 
 func (s *DevServer) mcpGetTask(ctx context.Context, args mcpTaskStatusArgs, source *mcp.Source) (any, error) {
-	if args.TaskID <= 0 {
-		return nil, &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "task_id", Reason: "expected a positive task ID"}
-	}
-	if args.WaitMS < 0 || args.WaitMS > mcpTaskMaxWaitMS {
-		return nil, &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "wait_ms", Reason: "expected 0 to 5000 milliseconds"}
-	}
 	source.TaskID = &args.TaskID
 	_, conn, openErr := s.Conn()
 	if openErr != nil {
 		return nil, mcpResearchTaskError(openErr, "lookup", "task_id")
 	}
 	defer conn.Close()
-	if err := ensureMCPTaskStatus(ctx, conn.DB); err != nil {
+	if err := tasks.EnsureStatusLog(ctx, conn.DB); err != nil {
 		return nil, mcpResearchTaskError(err, "lookup", "task_id")
 	}
-	task, updated, err := loadMCPTaskStatus(ctx, conn.DB, args.TaskID)
+	task, updated, err := tasks.LoadStatus(ctx, conn.DB, args.TaskID)
 	if err != nil {
 		return nil, mcpResearchTaskError(err, "lookup", "task_id")
 	}
 	if args.WaitMS > 0 && mcp.HasProgress(ctx) {
-		task, updated, err = waitMCPTaskStatus(ctx, conn.DB, task, updated, time.Duration(args.WaitMS)*time.Millisecond)
+		task, updated, err = tasks.WaitStatus(ctx, conn.DB, task, updated, time.Duration(args.WaitMS)*time.Millisecond,
+			func(ctx context.Context, value float64, stage string) error {
+				return mcp.NotifyProgress(ctx, value, 1, stage)
+			})
 		if err != nil {
 			return nil, mcpResearchTaskError(err, "lookup", "task_id")
 		}
 	}
 	setMCPTaskSource(source, task)
 	return s.mcpTaskStatusView(task, updated), nil
-}
-
-func waitMCPTaskStatus(ctx context.Context, db *sql.DB, task *ormu.Task, updated sql.NullInt64, wait time.Duration) (*ormu.Task, sql.NullInt64, error) {
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	ticker := time.NewTicker(mcpTaskPollDelay)
-	defer ticker.Stop()
-	lastProgress := -1.0
-	for {
-		stage, terminal := mcpTaskLifecycle(task.Status)
-		if terminal {
-			return task, updated, nil
-		}
-		progress := min(1, max(0, task.Progress))
-		if !math.IsNaN(progress) && progress > lastProgress {
-			if err := mcp.NotifyProgress(waitCtx, progress, 1, stage); err != nil {
-				return task, updated, ctx.Err()
-			}
-			lastProgress = progress
-		}
-		select {
-		case <-waitCtx.Done():
-			return task, updated, ctx.Err()
-		case <-ticker.C:
-			next, nextUpdated, err := loadMCPTaskStatus(waitCtx, db, task.ID)
-			if waitCtx.Err() != nil {
-				return task, updated, ctx.Err()
-			}
-			if err != nil {
-				return nil, updated, err
-			}
-			task, updated = next, nextUpdated
-		}
-	}
 }
 
 func mcpTaskLifecycle(status int64) (stage string, terminal bool) { return tasks.Lifecycle(status) }

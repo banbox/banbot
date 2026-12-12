@@ -1,6 +1,6 @@
 //go:build unix
 
-package dev
+package sched
 
 import (
 	"errors"
@@ -9,7 +9,8 @@ import (
 	"syscall"
 )
 
-func configureOptimizeProcess(cmd *exec.Cmd) {
+// ConfigureProcessTree makes cmd lead its own process group and kill the whole group on Cancel.
+func ConfigureProcessTree(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); errors.Is(err, syscall.ESRCH) {

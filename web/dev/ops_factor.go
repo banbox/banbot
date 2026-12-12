@@ -130,7 +130,7 @@ func (s *DevServer) admitWork() (release func(), ok bool) {
 func (s *DevServer) factorJobs() *wresearch.FactorJobs {
 	s.factorResearch.once.Do(func() {
 		s.factorResearch.jobs = wresearch.NewFactorJobs(s.factorResearch.enabled, wresearch.FactorDeps{
-			DataDir: s.DataDir, Admit: s.admitWork, Context: s.ctx, ConfigureProcess: configureOptimizeProcess,
+			DataDir: s.DataDir, Admit: s.admitWork, Context: s.ctx,
 		})
 	})
 	return s.factorResearch.jobs
