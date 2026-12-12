@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/web/workspace/deploy"
 
 	"github.com/banbox/banbot/web/ui"
 	"github.com/gofiber/fiber/v2/middleware/basicauth"
@@ -129,14 +130,14 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	server.agentWrite = ag.MCPWrite
 	server.webBasic = ag.Password != ""
 	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
-	server.deployment.enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
-	if server.deployment.enabled {
-		revision, err := deployBinaryRevision()
+	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && isDeployLoopback(ag.Host)
+	if server.deployment.Enabled {
+		revision, err := deploy.BinaryRevision()
 		if err != nil {
 			server.logger().Warn("managed deployment binary revision is unavailable")
 		}
-		server.deployment.runs.Revision = revision
-		if err := server.deployment.runs.Load(server.DataDir()); err != nil {
+		server.deployment.Runs.Revision = revision
+		if err := server.deployment.Runs.Load(server.DataDir()); err != nil {
 			server.logger().Warn("managed deployment history is unavailable")
 		}
 	}

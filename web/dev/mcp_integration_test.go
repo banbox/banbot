@@ -99,9 +99,9 @@ func connectDevMCP(t *testing.T, url string, httpClient *http.Client) *protocol.
 func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
-	s.deployment.base = &config.RunSpec{}
-	s.deployment.inspect = func(context.Context, *config.RunSpec, string) []DeployCheck { return nil }
-	s.deployment.runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
+	s.deployment.Base = &config.RunSpec{}
+	s.deployment.Inspect = func(context.Context, *config.RunSpec, string) []deploy.Check { return nil }
+	s.deployment.Runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
 	for _, tc := range []struct {
 		name, password, host string
 		enabled, forwarded   bool
@@ -114,7 +114,7 @@ func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 		{name: "disabled", password: "test-password"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s.deployment.enabled = tc.enabled
+			s.deployment.Enabled = tc.enabled
 			server := httptest.NewServer(s.mcpHTTPHandler(mcp.Read, tc.password))
 			defer server.Close()
 			client := &http.Client{Transport: devMCPRoundTripper(func(req *http.Request) (*http.Response, error) {

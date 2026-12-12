@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/banbox/banbot/web/wshub"
@@ -51,7 +52,7 @@ type DevServer struct {
 	maintenance       DataToolsRunner
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
-	deployment        deploymentService
+	deployment        deploy.Paper
 	packages          pkg.Service
 	mcpWrites         mcpIdem
 
@@ -91,7 +92,7 @@ type DevDeps struct {
 	BacktestPreflight func(*config.RunSpec) error
 	InspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	DeploymentConfig  *config.RunSpec
-	InspectPaper      func(context.Context, *config.RunSpec, string) []DeployCheck
+	InspectPaper      func(context.Context, *config.RunSpec, string) []deploy.Check
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
@@ -126,9 +127,9 @@ func newDevServer(deps DevDeps) *DevServer {
 		setupArgs:   setupArgs,
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
-		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
 		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
 	s.packages.Deps = s.packageDeps()
+	s.initDeployment(deps.DeploymentConfig, deps.InspectPaper)
 	return s
 }
 
@@ -301,7 +302,7 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.deployment.runs.Close()
+	s.deployment.Runs.Close()
 	s.wsHub.Close()
 }
 func (s *DevServer) Join() {

@@ -272,7 +272,7 @@ func TestMCPDeployControlsRequireLocalAuth(t *testing.T) {
 			t.Fatalf("%s ran without local deployment auth: %+v", name, result)
 		}
 	}
-	s.deployment.enabled = true
+	s.deployment.Enabled = true
 	if result := callMCP(t, r, mcp.Run, "preview_deploy", map[string]any{"source": "x", "account": "paper", "port": 18000}); result.Error == nil || result.Error.Code == mcp.CodeForbidden && result.Error.Field != "source" {
 		// Authorization is checked first; an unconfigured base still refuses.
 		t.Logf("preview with partial deployment config: %+v", result.Error)
