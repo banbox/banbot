@@ -848,6 +848,7 @@ func (l *AccountLedger) bookTrade(out *ledgerFill, li *ledgerInst, trade executi
 		return err
 	}
 	l.ver++
+	l.emitter.ObserveFill(li.id, price)
 	if acc := trade.Accrued.InexactFloat64(); acc != 0 {
 		if trade.Side == execution.Buy {
 			acc = -acc

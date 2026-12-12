@@ -64,6 +64,7 @@ type settleInst struct {
 	settle    rule.Settlement
 	close     float64 // last observed close
 	closeMS   int64
+	fill      float64 // price of the first fill before any close was observed: the funding mark until then
 	daySettle float64 // settlement price observed for settleDay
 	settleDay int32
 	swapLong  float64
@@ -222,6 +223,15 @@ func (e *SettleEmitter) ObserveBar(id string, endMS int64, values map[string]any
 		if day, ok := si.Calendar.TradingDay(endMS - 1); ok {
 			si.daySettle, si.settleDay = s, day
 		}
+	}
+}
+
+// ObserveFill records the price of a fill. It is the funding mark of an instrument that has no observed close
+// yet (its first position opened in the bar that registered it), and is otherwise ignored: it is not a close
+// (LastPrice and valuation do not see it).
+func (e *SettleEmitter) ObserveFill(id string, price float64) {
+	if si := e.insts[id]; si != nil && price > 0 && si.close <= 0 && si.fill <= 0 {
+		si.fill = price
 	}
 }
 
@@ -665,6 +675,9 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 	switch ev.Kind {
 	case EventFunding:
 		if ev.Amount.IsZero() && !ev.Price.IsPositive() {
+			if !(last > 0) && si != nil {
+				last = si.fill
+			}
 			if !(last > 0) {
 				e.skip(ev.Kind, ev.Instrument, ev.AtMS, "no mark price")
 				return nil
