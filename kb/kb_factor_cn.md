@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *factor.XxxConfig */ }
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
-- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`RegisterModel`、`FitModel`、`RestoreModel/PublishModel/LoadModel`、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险：`EstimateCovariance(returns, shrinkage, diagonal)`、`OptimizePortfolio(OptimizationSpec)`（超限结果不可作普通目标）。
+- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`RegisterModel`、`FitModel`、`RestoreModel/PublishModel/LoadModel`、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险：`EstimateCovariance(returns, shrinkage, diagonal)`、`risk.Optimize(OptimizationSpec)`（超限结果不可作普通目标）。
 - 其它：`HACMean(values, lag)`（重叠收益用 Newey-West）、`RankAutocorrelation`、`SummarizeLifecycles`、`Attribute`、`EstimateCapacityCost`。
 
 ### 5.5 内置 `momentum-vol`
@@ -445,7 +445,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ## 8. 研究侧要点与统计工具
 
 - 不得用全样本最优参数反推历史表现。
-- `factor/statistics`：
+- `factor/stat`：
   - 标签：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
   - 交叉验证：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。
   - 降维/组合/检验：`FitPCA`、`FitFactorAnalysis`、`FactorNeutralWeights`、`HierarchicalRiskParity`、`LongOnlyMinimumVariance`、`PCARiskWeights`、`ProbabilisticSharpe`、`DeflatedSharpe`、`CombinatorialSymmetricCV`。

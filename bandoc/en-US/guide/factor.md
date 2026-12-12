@@ -228,7 +228,7 @@ portfolio:
 
 ## Writing strategies in Go: three entry points
 
-Place registration functions in a Go package imported by your project, then rebuild the robot. Import `github.com/banbox/banbot/factor`, `factor/runner` and `factor/statistics` as needed (the latter two share the banbot module prefix). Pick the engine first. All three share the same YAML and `DataSeries.Values`; they differ in how a signal becomes a position:
+Place registration functions in a Go package imported by your project, then rebuild the robot. Import `github.com/banbox/banbot/factor`, `factor/runner` and `factor/stat` as needed (the latter two share the banbot module prefix). Pick the engine first. All three share the same YAML and `DataSeries.Values`; they differ in how a signal becomes a position:
 
 | Need | Engine | Entry point |
 | --- | --- | --- |

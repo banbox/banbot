@@ -15,7 +15,7 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 :::
 
 ::: tip 统计套利与截面策略
-时序策略也可复用引擎无关的原语：`github.com/banbox/banbot/factor/statistics` 中的 `NewRollingSpread`/`NewBandTrader`（配对价差 z-score 与入场/离场/止损滞回）。全市场截面和配对策略的最短入口见[多因子与截面策略](./factor.md)。
+时序策略也可复用引擎无关的原语：`github.com/banbox/banbot/factor/stat` 中的 `NewRollingSpread`/`NewBandTrader`（配对价差 z-score 与入场/离场/止损滞回）。全市场截面和配对策略的最短入口见[多因子与截面策略](./factor.md)。
 :::
 
 ## 策略命名

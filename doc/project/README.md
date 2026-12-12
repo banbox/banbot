@@ -25,13 +25,14 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 ## 2. 分层架构
 
 ```
+研究层     lab/afml lab/chan（研究工具箱，L8；生产包禁止 import，archtest 强制）
 入口层     main → entry（Cobra 命令、Hub、回测/实盘/因子装配）   web（dev/live/base/inspect/mcp/agent/ui）
 运行态层   runtime.Process → runtime.Runtime（任务专属状态）      config（UnifiedConfig→RunSpec→Snapshot）
 交易业务层 goods（选品） strat（策略/Job） biz（Trader、订单、账本视图、换月） live（实盘外壳） opt（回测/优化）
-因子层     factor（DAG、Session、portfolio、policy、statistics） factor/expr factor/runner factor/backtest factor/research
+因子层     factor（DAG、Session、portfolio、policy） factor/stat factor/expr factor/runner factor/backtest factor/research
 执行层     execution（AccountOwner、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配、dnum）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu） derive
-市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价）
+市场事实层 exg（场所会话、MarketCtx、日历/规则转换） calendar（交易日历） rule（市场规则） pricing（债券与期权定价） quant/risk（协方差、线代、组合分配）
 基础层     core btime com utils config audit rpc internal（llm 依赖 config，位于 config 之上）
 外部       banexg（交易所） banta（技术指标）
 ```
@@ -52,7 +53,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `strat/ strat/examples/ runtime/ runtimeplan/` | 策略接口（含 `Ins`/`Rules`/`Cal`/`Exposure`/`OnEvent`/`Mapped`/`Fin`/`Option`/`Bond` 等 Job 事实与事件）、StratJob、信号意图、连续合约任务、Job 加载/轮换、Process→Runtime 所有权与启动同步、数据计划编译、内置示例策略 | [04_strategy_runtime.md](04_strategy_runtime.md) |
 | `biz/ live/ live/scriptsignal/` | Trader、各类订单管理器（本地/共享/Hub）、账户账本视图（`AccountLedger`、`BanWallets` 读视图）、连续合约换月与到期保护、检查点与接管、远程命令与审批、live 外壳与支持矩阵、脚本信号运行器 | [05_biz_orders_live.md](05_biz_orders_live.md) |
 | `execution/ execution/dnum/` | 账户级执行：单写入者 AccountOwner、VirtualLot/Plan/StoredOrder、多资产账本 `Book`（现金、持仓、保证金、期权/债券）、Hub RPC、恢复与对账、只读仪表盘状态；`dnum` 精确十进制 | [06_execution.md](06_execution.md) |
-| `factor/ factor/expr/ factor/runner/ factor/backtest/ factor/research/ factor/statistics/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测 | [07_factor_engine.md](07_factor_engine.md) |
+| `factor/ factor/expr/ factor/runner/ factor/backtest/ factor/research/ factor/stat/ quant/risk/ lab/afml/ lab/chan/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测；`factor/stat` 生产统计内核，`quant/risk` 协方差/线代/组合分配，`lab/*` 研究工具箱（不被生产包 import） | [07_factor_engine.md](07_factor_engine.md) |
 | `kb/` | `GetKB` 读取时序、因子、统计套利与脚本知识库；`ListSkills`/`GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
 | `script/ script/hosts/` | 嵌入式 JS 脚本引擎（goja）：固定槽位（research/ui/filter/signal/strategy/entry_filter/portfolio）的输入输出契约、能力绑定与沙箱、版本库与热切换、确认策略；`script/hosts` 是只读数据面 | [../../script/README.md](../../script/README.md)、[04](04_strategy_runtime.md)、[08](08_entry_opt_web_rpc.md) |
 | `entry/ opt/ opt/repro/ rpc/ llm/ main.go` | CLI 与装配、回测与超参优化、确定性结果比对（`opt/repro`）、通知与 Telegram、LLM | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |

@@ -52,7 +52,7 @@ type PairsSpec struct {
     Pairs             []Pair
     Field             string                                      // kline field, default "close"
     Window            int                                         // regression/copula/warmup window (decision bars), >= 3
-    Band              statistics.BandConfig                       // see 2.3 (Entry/Exit may be 0 when SpreadModel=="copula")
+    Band              stat.BandConfig                       // see 2.3 (Entry/Exit may be 0 when SpreadModel=="copula")
     Gross             float64                                     // base notional per pair as fraction of strategy NAV; 0 = 1/len(Pairs)
     LongOnlySpot      bool                                        // block spread entries that would short a spot leg (SpotSIDs / Valuation=="spot")
     MinBeta           float64                                     // minimum entry notional β floor (>=0), see 2.4
@@ -62,7 +62,7 @@ type PairsSpec struct {
     WeightMode        string                                      // ""/"equal" (default fixed Gross) or "inverse_vol" (1/ScaleStd risk parity)
     MaxPairGross      float64                                     // per-pair gross cap [0,1] under inverse_vol; 0 defaults to min(TotalGross, 2*Gross)
     SpreadModel       string                                      // ""/"log_ols" (default), "raw_ols", "tls", "kalman", "ratio", "return_diff", "copula"
-    Copula            statistics.CopulaConfig                     // copula family & probability thresholds for "copula" (see 3.2)
+    Copula            stat.CopulaConfig                     // copula family & probability thresholds for "copula" (see 3.2)
     KalmanDelta       float64                                     // state-transition noise ratio in (0,1) for "kalman"; 0 defaults to 1e-4
     KalmanVe          float64                                     // observation noise variance (>0) for "kalman"; 0 defaults to 1e-3
     DynamicHedge      bool                                        // default false (freeze entry β); true updates open hedge ratio online
@@ -93,7 +93,7 @@ Empty `build`/`name` → registration fails; non-empty `Params.Err()` → that e
 
 Tradability is not checked at construction time (see 2.4).
 
-### 2.3 Stateful Signal Machine: `statistics.BandConfig` / `BandTrader`
+### 2.3 Stateful Signal Machine: `stat.BandConfig` / `BandTrader`
 
 ```go
 type BandConfig struct {
@@ -132,7 +132,7 @@ Each pair holds a private `SpreadEstimator` (7 `SpreadModel` modes), `BandTrader
 - `""` / `"log_ols"` (default): rolling OLS on log prices `ln(Y) = α + β·ln(X)`, `NotionalBeta = β`.
 - `"raw_ols"`: rolling OLS on raw prices `Y = α + β_raw·X` (1 unit of Y hedged by `-β_raw` units of X), converted to dollar-notional hedge ratio `NotionalBeta = β_raw · (priceX / priceY)` with `ScaleStd = Std / priceY`.
 - `"tls"`: symmetric orthogonal (Deming / Total Least Squares) regression on log prices satisfying `β_YX · β_XY = 1` and `Z_YX = -Z_XY` when Y and X are swapped.
-- `"kalman"`: state-space random-walk filter (`statistics.KalmanPair`, `ProcessVariance = KalmanDelta/(1-KalmanDelta)`, `ObservationVariance = KalmanVe`), activated after `Window` warmup bars using pre-update one-step innovation `Z = Error / sqrt(Variance)`; supports `DynamicHedge: true` to update open hedge ratios continuously.
+- `"kalman"`: state-space random-walk filter (`stat.KalmanPair`, `ProcessVariance = KalmanDelta/(1-KalmanDelta)`, `ObservationVariance = KalmanVe`), activated after `Window` warmup bars using pre-update one-step innovation `Z = Error / sqrt(Variance)`; supports `DynamicHedge: true` to update open hedge ratios continuously.
 - `"ratio"`: rolling price ratio `R = Y/X` Bollinger z-score `(R - mean)/std` with fixed equal dollar-neutral `NotionalBeta = 1.0` (`wY = +0.5·pos·G, wX = -0.5·pos·G`).
 - `"return_diff"`: rolling cumulative return difference `(Y/Y_0) - (X/X_0)` z-score with fixed equal dollar-neutral `NotionalBeta = 1.0`.
 - `"copula"`: zero-lookahead rolling mid-rank marginals `u_t = (less + 0.5·eq)/N ∈ (0,1)` (`u` for Y, `v` for X) over `Window`, supporting `Copula.Family` in `""`/`"auto"` (default log-likelihood/AIC selection with clean fallback to `gaussian`/`frank` when `τ<=0`), `"empirical"`, `"gaussian"`, `"clayton"`, `"gumbel"`, and `"frank"`, hedged by rolling log-OLS `NotionalBeta = β`. Under reversion mode, opening long spread `+1` requires both `P(U<=u|V=v) <= LowerProb` (default `0.05`) and `P(V<=v|U=u) >= 1-LowerProb`; opening short spread `-1` requires both `P(U<=u|V=v) >= UpperProb` (default `0.95`) and `P(V<=v|U=u) <= 1-UpperProb`; open positions exit once conditional probabilities enter or cross `[0.5-ExitBand, 0.5+ExitBand]` (`ExitBand` default `0`).
@@ -223,7 +223,7 @@ type RollingPairsSpec struct {
     MinHalfLife       float64               // FitOU DiscreteHalfLife floor (>=0, in bars)
     MaxHalfLife       float64               // FitOU DiscreteHalfLife ceiling; 0 defaults to float64(FormationBars)
     Window            int                   // online RollingSpread window; 0 defaults to FormationBars (>=3)
-    Band              statistics.BandConfig // entry/exit/stop/max-hold thresholds (2.3)
+    Band              stat.BandConfig // entry/exit/stop/max-hold thresholds (2.3)
     Gross             float64               // gross notional per pair slot; 0 defaults to 1/PairCount, Gross*PairCount <= 1
     MinBeta           float64               // formation and online entry β floor (>=0)
     AllowNegativeBeta bool                  // default false (requires β > max(0, MinBeta))
@@ -232,7 +232,7 @@ type RollingPairsSpec struct {
     WeightMode         string                                      // ""/"equal" or "inverse_vol"
     MaxPairGross       float64                                     // per-pair cap [0,1] under inverse_vol; 0 defaults to min(TotalGross, 2*Gross)
     SpreadModel        string                                      // ""/"log_ols" (default), "raw_ols", "tls", "kalman", "ratio", "return_diff", "copula"
-    Copula             statistics.CopulaConfig                     // copula config when SpreadModel=="copula"
+    Copula             stat.CopulaConfig                     // copula config when SpreadModel=="copula"
     KalmanDelta        float64                                     // state-transition noise ratio in (0,1) for "kalman"; 0 defaults to 1e-4
     KalmanVe           float64                                     // observation noise variance (>0) for "kalman"; 0 defaults to 1e-3
     DynamicHedge       bool                                        // true updates open notional hedge ratios online
@@ -271,7 +271,7 @@ runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.Roll
         Window:        p.Int("window", 120),
         DriftBand:     p.Float("driftBand", 0.02),
         WeightMode:    "inverse_vol",
-        Band: statistics.BandConfig{
+        Band: stat.BandConfig{
             Entry: p.Float("entry", 2.0), Exit: p.Float("exit", 0.5),
             Stop: p.Float("stop", 4.0), MaxHold: p.Int("maxHold", 60),
         },
@@ -308,7 +308,7 @@ type BasketsSpec struct {
     Confidence           float64               // Johansen significance confidence {0.90, 0.95, 0.99}; 0 defaults to 0.95
     MinHalfLife          float64               // optional entry FitOU DiscreteHalfLife floor (>=0)
     MaxHalfLife          float64               // optional entry FitOU DiscreteHalfLife ceiling (>=0, 0 disables)
-    Band                 statistics.BandConfig // supports "reversion" and "momentum"
+    Band                 stat.BandConfig // supports "reversion" and "momentum"
     MaxHoldBars          int                   // sets Band.MaxHold when Band.MaxHold == 0 (>=0)
     DynamicWeights       bool                  // default false (freeze entry weights and evaluate exit z on frozen combination); true updates dynamically
     DriftBand            float64               // per-basket holding L1 weight drift buffer (>=0)
@@ -322,7 +322,7 @@ func RegisterBaskets(name string, spec BasketsSpec) error
 func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error
 ```
 
-- `"johansen"` uses `CointegratingVectors[0]` sign-stabilized so its first non-zero loading `beta[0] > 0`; `"multivariate_ols"` regresses centered leg `0` on centered legs `1..k-1` via `factor.LeastSquares` (with tiny ridge fallback when collinear) giving `[+1, -b_1, ..., -b_{k-1}]`.
+- `"johansen"` uses `CointegratingVectors[0]` sign-stabilized so its first non-zero loading `beta[0] > 0`; `"multivariate_ols"` regresses centered leg `0` on centered legs `1..k-1` via `risk.LeastSquares` (with tiny ridge fallback when collinear) giving `[+1, -b_1, ..., -b_{k-1}]`.
 - Per-basket multi-leg returns and turnover report into `Result.Pairs` and reconcile with `PairsGrossPnL` / `PairsNAVReturn` / `PairsResidual`; missing legs mid-run close immediately with `leg_missing`, while `UnavailableSymbols` skip gracefully.
 
 ### 2.10 Cross-Sectional PCA / Benchmark-Residual `s-score` Strategy: `runner.RegisterResidualStatArb`
@@ -355,10 +355,12 @@ func RegisterResidualStatArb(name string, spec ResidualStatArbSpec) error
 func RegisterResidualStatArbParams(name string, build func(*Params) (ResidualStatArbSpec, error)) error
 ```
 
-- **Signal Generation**: `"pca"` fits standardized `statistics.FitPCA` to form eigenportfolio returns and regresses each coin's returns via `factor.LeastSquares`; `"benchmarks"` regresses each coin's returns on benchmark returns. Cumulative residuals `X_i` over `OUWindow` are fit with `statistics.FitOU` (`sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)`) and cross-sectionally centered to form `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`.
-- **Dual-Neutral Projection and PIT**: `statistics.FactorNeutralWeights` (expanding with `Benchmarks` or passive tradable universe hedges when the active set has fewer degrees of freedom than `1 + K`) enforces `|Σ w_i| < 1e-9` (dollar neutrality) and `|B^T w| < 1e-9` (factor-beta neutrality); assets leaving `Investable` or missing prices are immediately exited while keeping remaining weights neutral.
+- **Signal Generation**: `"pca"` fits standardized `stat.FitPCA` to form eigenportfolio returns and regresses each coin's returns via `risk.LeastSquares`; `"benchmarks"` regresses each coin's returns on benchmark returns. Cumulative residuals `X_i` over `OUWindow` are fit with `stat.FitOU` (`sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)`) and cross-sectionally centered to form `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`.
+- **Dual-Neutral Projection and PIT**: `stat.FactorNeutralWeights` (expanding with `Benchmarks` or passive tradable universe hedges when the active set has fewer degrees of freedom than `1 + K`) enforces `|Σ w_i| < 1e-9` (dollar neutrality) and `|B^T w| < 1e-9` (factor-beta neutrality); assets leaving `Investable` or missing prices are immediately exited while keeping remaining weights neutral.
 
-## 3. Numerical API (`factor/statistics`)
+## 3. Numerical API (`factor/stat`)
+
+> Production kernel: `factor/stat` (pairs, Johansen, Copula, PCA, random forest); covariance/allocators: `quant/risk`. Research-only AFML/Chan/option/microstructure functions listed below live in `lab/afml` and `lab/chan` and are not importable by production packages.
 
 Conventions: observations in ascending time order; matrix rows = observations, columns = variables, with column order identical for fitting and prediction. Non-finite input, non-identifiable models, dimension mismatch, and exceeding budget all return an error.
 
@@ -605,7 +607,7 @@ AFML labels/CPCV, order flow and PIN/VPIN, VID risk pricing, HMM (`FitBinaryHMM`
 
 ### 4.3 Acceptance Order
 
-1. `go test ./factor/statistics ./factor/research ./factor/runner ./execution` and `go vet`: prove only the software contract.
+1. `go test ./factor/stat ./factor/research ./factor/runner ./execution` and `go vet`: prove only the software contract.
 2. `banbot backtest --mode weights --config runtime.yml`: confirm signals, targets, diagnostic codes, holding days, β sign, and the notional ratio of the two legs; **confirm the price stream lets non-empty targets actually fill** (2.6).
 3. `banbot backtest --mode events --config runtime.yml`: add an explicit price stream (tick or 1m), fill model, and contract units.
 4. `banbot trade --dry-run --config runtime.yml`: check visibility, diagnostics, and pre-order checks, with no real fills.
@@ -747,7 +749,7 @@ package pairs
 
 import (
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func init() {
@@ -756,7 +758,7 @@ func init() {
 			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Field:  "close",
 			Window: p.Int("window", 120),
-			Band: statistics.BandConfig{
+			Band: stat.BandConfig{
 				Entry:   p.Float("entry", 2),
 				Exit:    p.Float("exit", 0.5),
 				Stop:    p.Float("stop", 4),

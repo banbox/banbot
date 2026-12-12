@@ -52,7 +52,7 @@ type PairsSpec struct {
     Pairs             []Pair
     Field             string                                      // kline 字段，缺省 "close"
     Window            int                                         // 回归/Copula/预热窗口（决策 bar 数），>= 3
-    Band              statistics.BandConfig                       // 见 2.3（SpreadModel=="copula" 时 Entry/Exit 可留 0）
+    Band              stat.BandConfig                       // 见 2.3（SpreadModel=="copula" 时 Entry/Exit 可留 0）
     Gross             float64                                     // 单对基础总名义占策略 NAV；0 = 1/len(Pairs)
     LongOnlySpot      bool                                        // 禁止开出会做空现货腿（SpotSIDs / Valuation=="spot"）的价差仓位
     MinBeta           float64                                     // 入场最小名义 β 下限（>=0），见 2.4
@@ -62,7 +62,7 @@ type PairsSpec struct {
     WeightMode        string                                      // ""/"equal"（默认固定 Gross）或 "inverse_vol"（按 1/ScaleStd 风险平价）
     MaxPairGross      float64                                     // inverse_vol 下单对敞口上限 [0,1]；0 默认 min(TotalGross, 2*Gross)
     SpreadModel       string                                      // ""/"log_ols"（默认）、"raw_ols"、"tls"、"kalman"、"ratio"、"return_diff"、"copula"
-    Copula            statistics.CopulaConfig                     // SpreadModel=="copula" 的族与条件概率阈值（见 3.2）
+    Copula            stat.CopulaConfig                     // SpreadModel=="copula" 的族与条件概率阈值（见 3.2）
     KalmanDelta       float64                                     // SpreadModel=="kalman" 状态转移噪声比例 (0,1)，0 缺省 1e-4
     KalmanVe          float64                                     // SpreadModel=="kalman" 观测噪声方差 (>0)，0 缺省 1e-3
     DynamicHedge      bool                                        // 默认 false（入场冻结 β）；true 时持仓对冲比随当期在线估计动态更新
@@ -93,7 +93,7 @@ type PairsSpec struct {
 
 构造期不检查可交易性（见 2.4）。
 
-### 2.3 带状态信号机：`statistics.BandConfig` / `BandTrader`
+### 2.3 带状态信号机：`stat.BandConfig` / `BandTrader`
 
 ```go
 type BandConfig struct {
@@ -132,7 +132,7 @@ func (b *BandTrader) Position() int
 - `""` / `"log_ols"`（默认）：对数价格 `ln(Y) = α + β·ln(X)` 滚动窗口 OLS，名义对冲比 `NotionalBeta = β`。
 - `"raw_ols"`：原始价格 `Y = α + β_raw·X` 滚动窗口 OLS，1 股 Y 对冲 `-β_raw` 股 X，自动换算为美元名义对冲比 `NotionalBeta = β_raw · (priceX / priceY)`，`ScaleStd = Std / priceY`。
 - `"tls"`：对数价格二维正交回归（Deming / Total Least Squares），满足交换 Y/X 的倒数对称性 `β_YX · β_XY = 1` 与 `Z_YX = -Z_XY`。
-- `"kalman"`：状态空间随机游走配对（复用 `statistics.KalmanPair`，`ProcessVariance = KalmanDelta/(1-KalmanDelta)`，`ObservationVariance = KalmanVe`），预热满 `Window` 步后以更新前一步预测新息 `Z = Error / sqrt(Variance)` 作为无前视在线 Z-Score；支持 `DynamicHedge: true` 随在线斜率连续更新持仓对冲比。
+- `"kalman"`：状态空间随机游走配对（复用 `stat.KalmanPair`，`ProcessVariance = KalmanDelta/(1-KalmanDelta)`，`ObservationVariance = KalmanVe`），预热满 `Window` 步后以更新前一步预测新息 `Z = Error / sqrt(Variance)` 作为无前视在线 Z-Score；支持 `DynamicHedge: true` 随在线斜率连续更新持仓对冲比。
 - `"ratio"`：价格比值 `R = Y/X` 滚动布林带 `Z = (R - mean)/std`，固定等额美元中性 `NotionalBeta = 1.0`（`wY = +0.5·pos·G, wX = -0.5·pos·G`）。
 - `"return_diff"`：滚动窗口累计收益率差 `(Y/Y_0) - (X/X_0)` 的 Z-Score，固定等额美元中性 `NotionalBeta = 1.0`。
 - `"copula"`：滑动 `Window` 内无前视中位秩变换 `u_t = (less + 0.5·eq)/N ∈ (0,1)`（`u` 为 Y、`v` 为 X），支持 `Copula.Family` 为 `""`/`"auto"`（默认按最大对数似然/AIC 自动选族，`τ<=0` 回退 `gaussian`/`frank`）、`"empirical"`、`"gaussian"`、`"clayton"`、`"gumbel"`、`"frank"`；对冲比取同窗口对数 OLS 斜率 `NotionalBeta = β`。均值回归入场要求双向条件概率同时触发：`P(U<=u|V=v) <= LowerProb`（默认 `0.05`）且 `P(V<=v|U=u) >= 1-LowerProb` 开多价差 `+1`，`P(U<=u|V=v) >= UpperProb`（默认 `0.95`）且 `P(V<=v|U=u) <= 1-UpperProb` 开空价差 `-1`；当双向条件概率回到或穿越 `[0.5-ExitBand, 0.5+ExitBand]`（`ExitBand` 默认 `0`）时平仓。
@@ -223,7 +223,7 @@ type RollingPairsSpec struct {
     MinHalfLife       float64               // FitOU DiscreteHalfLife 下限（>=0，bar 数）
     MaxHalfLife       float64               // FitOU DiscreteHalfLife 上限；0 缺省 float64(FormationBars)
     Window            int                   // 在线 RollingSpread 窗口；0 缺省 FormationBars（>=3）
-    Band              statistics.BandConfig // 进出场与止损/最大持仓阈值（2.3）
+    Band              stat.BandConfig // 进出场与止损/最大持仓阈值（2.3）
     Gross             float64               // 单槽位名义敞口比例；0 缺省 1/PairCount，须 Gross*PairCount <= 1
     MinBeta           float64               // 形成期与在线入场 β 下限（>=0）
     AllowNegativeBeta bool                  // 默认 false（要求 β > max(0, MinBeta)）
@@ -232,7 +232,7 @@ type RollingPairsSpec struct {
     WeightMode         string                                      // ""/"equal" 或 "inverse_vol"
     MaxPairGross       float64                                     // inverse_vol 单对上限 [0,1]；0 缺省 min(TotalGross, 2*Gross)
     SpreadModel        string                                      // ""/"log_ols"（默认）、"raw_ols"、"tls"、"kalman"、"ratio"、"return_diff"、"copula"
-    Copula             statistics.CopulaConfig                     // SpreadModel=="copula" 配置
+    Copula             stat.CopulaConfig                     // SpreadModel=="copula" 配置
     KalmanDelta        float64                                     // SpreadModel=="kalman" 状态转移噪声比例 (0,1)，0 缺省 1e-4
     KalmanVe           float64                                     // SpreadModel=="kalman" 观测噪声方差 (>0)，0 缺省 1e-3
     DynamicHedge       bool                                        // true 时持仓期动态更新名义对冲比
@@ -271,7 +271,7 @@ runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.Roll
         Window:        p.Int("window", 120),
         DriftBand:     p.Float("driftBand", 0.02),
         WeightMode:    "inverse_vol",
-        Band: statistics.BandConfig{
+        Band: stat.BandConfig{
             Entry: p.Float("entry", 2.0), Exit: p.Float("exit", 0.5),
             Stop: p.Float("stop", 4.0), MaxHold: p.Int("maxHold", 60),
         },
@@ -308,7 +308,7 @@ type BasketsSpec struct {
     Confidence           float64               // Johansen 显著性置信水平 {0.90, 0.95, 0.99}，0 缺省 0.95
     MinHalfLife          float64               // 可选入场 FitOU DiscreteHalfLife 下限（>=0）
     MaxHalfLife          float64               // 可选入场 FitOU DiscreteHalfLife 上限（>=0，0 关闭）
-    Band                 statistics.BandConfig // 支持 "reversion" 与 "momentum"
+    Band                 stat.BandConfig // 支持 "reversion" 与 "momentum"
     MaxHoldBars          int                   // Band.MaxHold==0 时的最大持仓 bar 数（>=0）
     DynamicWeights       bool                  // 默认 false（入场冻结单位权重并在窗口上评估冻结组合退出 z）；true 动态更新
     DriftBand            float64               // 持仓期单篮子 L1 漂移免调仓缓冲带（>=0）
@@ -355,10 +355,12 @@ func RegisterResidualStatArb(name string, spec ResidualStatArbSpec) error
 func RegisterResidualStatArbParams(name string, build func(*Params) (ResidualStatArbSpec, error)) error
 ```
 
-- **信号生成**：`"pca"` 对标准化收益率运行 `statistics.FitPCA` 构造特征组合收益率并逐币种 OLS 提取残差；`"benchmarks"` 对显式基准收益率做多元 OLS 提取残差。在 `OUWindow` 累计残差 `X_i` 上运行 `FitOU`，计算 `sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)` 并去截面偏离均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`。
-- **双中性投影与 PIT**：经 `statistics.FactorNeutralWeights`（活跃币种不足以张成约束核空间时自动引入基准或宇宙内可交易被动对冲腿）严格满足 `|Σ w_i| < 1e-9`（美元中性）与 `|B^T w| < 1e-9`（因子 Beta 中性）；品种离开 `Investable` 或缺失数据时当轮立即清零该腿并保持其余组合双中性。
+- **信号生成**：`"pca"` 对标准化收益率运行 `stat.FitPCA` 构造特征组合收益率并逐币种 OLS 提取残差；`"benchmarks"` 对显式基准收益率做多元 OLS 提取残差。在 `OUWindow` 累计残差 `X_i` 上运行 `FitOU`，计算 `sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)` 并去截面偏离均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`。
+- **双中性投影与 PIT**：经 `stat.FactorNeutralWeights`（活跃币种不足以张成约束核空间时自动引入基准或宇宙内可交易被动对冲腿）严格满足 `|Σ w_i| < 1e-9`（美元中性）与 `|B^T w| < 1e-9`（因子 Beta 中性）；品种离开 `Investable` 或缺失数据时当轮立即清零该腿并保持其余组合双中性。
 
-## 3. 数值 API（`factor/statistics`）
+## 3. 数值 API（`factor/stat`）
+
+> 生产内核：`factor/stat`（配对、Johansen、Copula、PCA、随机森林）；协方差与组合分配：`quant/risk`。下列仅研究用的 AFML/Chan/期权/微观结构函数位于 `lab/afml`、`lab/chan`，生产包不可 import。
 
 约定：观测按时间升序；矩阵行=观测、列=变量，列序拟合与预测一致。非有限输入、不可识别、维度不符、超预算均返回 error。
 
@@ -605,7 +607,7 @@ AFML 标签/CPCV、订单流与 PIN/VPIN、VID 风险定价、HMM（`FitBinaryHM
 
 ### 4.3 验收顺序
 
-1. `go test ./factor/statistics ./factor/research ./factor/runner ./execution` 与 `go vet`：只证明软件合同。
+1. `go test ./factor/stat ./factor/research ./factor/runner ./execution` 与 `go vet`：只证明软件合同。
 2. `banbot backtest --mode weights --config runtime.yml`：确认信号、目标、诊断码、持仓天数、β 符号、两腿名义比例；**须确认价格流使非空目标真正成交**（2.6）。
 3. `banbot backtest --mode events --config runtime.yml`：加显式价格流（tick 或 1m）、成交模型与合约单位。
 4. `banbot trade --dry-run --config runtime.yml`：检查可见性、诊断与订单前检查，无真实成交。
@@ -747,7 +749,7 @@ package pairs
 
 import (
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/factor/statistics"
+	"github.com/banbox/banbot/factor/stat"
 )
 
 func init() {
@@ -756,7 +758,7 @@ func init() {
 			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Field:  "close",
 			Window: p.Int("window", 120),
-			Band: statistics.BandConfig{
+			Band: stat.BandConfig{
 				Entry:   p.Float("entry", 2),
 				Exit:    p.Float("exit", 0.5),
 				Stop:    p.Float("stop", 4),

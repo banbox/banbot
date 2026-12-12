@@ -154,13 +154,13 @@ ColumnMetrics.RankAutocorrelation compares adjacent reference sections; Decay() 
 | `VisibleTrainingRows` / `RollingWindows` | Decision-visible features, mature labels, purge/embargo and bounded rolling windows |
 | `PublishModel` / `LoadModel` | Temporary file, Sync/Rename publication and hash/PIT recovery; no automatic online training service |
 | `runner.RegisterModelPortfolioBuilder` | Published-model selection builder with its config hash in StrategyHash; no visible model skips new targets |
-| `research.EstimateCovariance` / `OptimizePortfolio` | Diagonal/shrinkage covariance, PSD checks and bounded projected optimization; reports feasibility, convergence and violations separately |
+| `risk.EstimateCovariance` / `risk.Optimize` (`quant/risk`) | Diagonal/shrinkage covariance, PSD checks and bounded projected optimization; reports feasibility, convergence and violations separately |
 | `runner.RegisterRiskPortfolioBuilder` | Frozen risk builder configuration/hash; fitted matrices require SIDs, TrainingEnd and AvailableAt |
 | `SummarizeLifecycles` / `SummarizeCapital` / `EstimateCapacityCost` / `Attribute` | Holding/exit delay, capital, cost and benchmark/stage attribution from caller-supplied verifiable events |
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | Versioned metadata, JSONL trials, separate training/out-of-sample metrics and repeatable random baselines |
 | `NewResearchCache` | Byte-budget LRU with copied reads/writes and manifest/algorithm/schema/universe/revision/window identity |
 
-Model builders produce predicted ideal portfolios. Lifecycle retain/dropout still uses the base score by default; supply matching predicted scores through PolicyContext when needed. Risk builders have no history state; turnover limits require a policy or OptimizePortfolio.Previous. Infeasible results must not become targets, and global optimality is not promised. Third-party ML/solver backends require registered extensions and are not default dependencies.
+Model builders produce predicted ideal portfolios. Lifecycle retain/dropout still uses the base score by default; supply matching predicted scores through PolicyContext when needed. Risk builders have no history state; turnover limits require a policy or risk.OptimizeSpec.Previous. Infeasible results must not become targets, and global optimality is not promised. Third-party ML/solver backends require registered extensions and are not default dependencies.
 
 Reports do not infer fill age from target admission. Do not invent BatchID attribution when aggregate lots cannot prove it. Ordinary CLI does not automatically collect complete per-batch fill reports. Trial corruption/content conflicts refuse recovery and preserve the file; multiple processes require external owner serialization. CompareTrials does not select models by sorting out-of-sample performance.
 

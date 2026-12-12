@@ -10,12 +10,12 @@
 
 | 需求 | 使用入口 | 支持范围 |
 | --- | --- | --- |
-| 检验配对、过滤价差、研究标签或模型 | [statistics 主题索引](../factor/statistics/README.md) | 原生 Go 数值与研究 API |
+| 检验配对、过滤价差、研究标签或模型 | [stat 生产内核](../factor/stat/README.md)、[lab 研究工具箱索引](../lab/README.md) | 生产内核（配对/Johansen/Copula/PCA/随机森林）与不被生产代码 import 的研究 API；协方差与组合分配见 [quant/risk](../quant/risk) |
 | 训练、参数选择、发布和恢复产物 | [研究扩展指南](factor_research_extensions.md) | 成熟标签、训练/测试隔离、内容 hash 和发布时间校验 |
 | 从 YAML 做 research / weights / events | [runner 指南](../factor/runner/README.md)、[完整配置](../bandoc/zh-CN/guide/factor.md) | 已注册 Go definition、表达式与 portfolio builder |
 | 接入有状态策略 | [definition.go](../factor/runner/definition.go) | 每次运行独立 factory；与成交提交同步的状态使用 PortfolioPolicy |
-| 期权估值与模拟 | [options.go](../factor/statistics/options.go)、[配置说明](../factor/runner/README.md#yaml-clock-settlement-and-paper-fill-choices) | 估值 API 与现金结算欧式期权 paper Events 是不同能力 |
-| 跨场所机会与模拟账本 | [机会计算](../factor/statistics/chan_crossvenue.go)、[CrossVenuePaper](../execution/crossvenue.go) | 独立 Go paper 实验，预先分配各场所现金/库存；无跨场所原子实盘保证 |
+| 期权估值与模拟 | [options.go](../lab/afml/options.go)、[配置说明](../factor/runner/README.md#yaml-clock-settlement-and-paper-fill-choices) | 估值 API 与现金结算欧式期权 paper Events 是不同能力 |
+| 跨场所机会与模拟账本 | [机会计算](../lab/chan/chan_crossvenue.go)、[CrossVenuePaper](../execution/crossvenue.go) | 独立 Go paper 实验，预先分配各场所现金/库存；无跨场所原子实盘保证 |
 | 实盘账户接入 | [live 适配器](../entry/factor_banexg_live.go)、[runner 指南](../factor/runner/README.md) | 需要真实传输、元数据、账户快照、数据版本与资金费证据 |
 
 ## 最短 Go 研究链
@@ -31,7 +31,7 @@ import (
     "fmt"
     "math"
 
-    "github.com/banbox/banbot/factor/statistics"
+    "github.com/banbox/banbot/factor/stat"
 )
 
 func main() {
@@ -41,9 +41,9 @@ func main() {
         x[i] = []float64{price}
         y[i] = 3 + 1.2*price + math.Sin(float64(i))
     }
-    hedge, test, err := statistics.EngleGranger(y, x, true, 1)
+    hedge, test, err := stat.EngleGranger(y, x, true, 1)
     if err != nil { panic(err) }
-    mean, scale, err := statistics.MeanStd(hedge.Residuals, 1)
+    mean, scale, err := stat.MeanStd(hedge.Residuals, 1)
     if err != nil { panic(err) }
     if scale <= 0 { panic("undefined spread scale") }
     // 训练产物冻结后，再读取下一次已发布的价格。
@@ -136,6 +136,6 @@ FitModel/PublishModel/LoadModel 保留特征顺序、训练窗口和发布时间
 能力及 required-stream，且仍需启动账户对账等能力证据。自定义 provider 注册名或配置
 开关不能替代这些证据，也不会自动回退到 paper。
 
-测试使用 `go test ./factor/statistics ./factor/research ./factor/runner ./execution`
+测试使用 `go test ./factor/stat ./lab/... ./quant/... ./factor/research ./factor/runner ./execution`
 及相应 `go vet`；这些测试与合成示例验证软件合同。实际成交能力、收益、容量和滑点
 需要真实场所验收及独立样本外研究。
