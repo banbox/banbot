@@ -22,13 +22,16 @@ import (
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats/corr"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -384,7 +387,7 @@ func AggBigKlines(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
 	if len(pairs) == 0 {
 		confirm := deps.Confirm
 		if confirm == nil {
-			confirm = utils.ReadConfirm
+			confirm = cliui.ReadConfirm
 		}
 		if !confirm([]string{
 			fmt.Sprintf("agg for %v symbols of market %s, input `y` to continue", len(exsMap), marketNames(scope)),
@@ -407,7 +410,7 @@ func AggBigKlines(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
 	yearMSecs := int64(utils2.TFToSecs("1y") * 1000)
 	startMS, endMS := deps.StartMS, deps.EndMS
 	firstEndMS := utils2.AlignTfMSecs(startMS+yearMSecs, yearMSecs)
-	pBar := utils.NewPrgBar(len(exsMap), "aggTf")
+	pBar := cliui.NewPrgBar(len(exsMap), "aggTf")
 	defer pBar.Close()
 	for _, exs := range exsMap {
 		pBar.Add(1)
@@ -453,7 +456,7 @@ type KlineMaintenanceDeps struct {
 	Confirm  func([]string, string, string, bool) bool
 }
 
-func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.PrgCB) *errs.Error {
+func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.PrgCB) *errs.Error {
 	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline export runtime dependencies are required")
 	}
@@ -483,7 +486,7 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.Pr
 		return errs.NewMsg(errs.CodeParamRequired, "--adj should be pre/post/none")
 	}
 	sess := deps.Queries
-	err_ := utils.EnsureDir(args.OutPath, 0755)
+	err_ := fsx.EnsureDir(args.OutPath, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -505,7 +508,7 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.Pr
 		handles[strings.Join(parts[:len(parts)-1], "_")] = true
 	}
 	tfNum := len(args.TimeFrames)
-	pBar := utils.NewPrgBar(len(args.Pairs)*tfNum, "Export")
+	pBar := cliui.NewPrgBar(len(args.Pairs)*tfNum, "Export")
 	if prg != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, prg)
 	}
@@ -530,9 +533,9 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg utils.Pr
 				return err
 			}
 			klines = orm.ApplyAdj(adjs, klines, adjVal, 0, 0)
-			csvRows := utils.KlineToStr(klines, deps.Location)
+			csvRows := fsx.KlineToStr(klines, deps.Location)
 			path := filepath.Join(args.OutPath, fmt.Sprintf("%s_%s.csv", clean, tf))
-			err = utils.WriteCsvFile(path, csvRows, true)
+			err = fsx.WriteCsvFile(path, csvRows, true)
 			if err != nil {
 				return err
 			}
@@ -595,7 +598,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	}
 	confirm := deps.Confirm
 	if confirm == nil {
-		confirm = utils.ReadConfirm
+		confirm = cliui.ReadConfirm
 	}
 	isOk := confirm([]string{
 		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(scope), args.ExgReal),
@@ -627,7 +630,7 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 	if len(args.Pairs) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "--pairs is required")
 	}
-	err_ := utils.EnsureDir(args.OutPath, 0755)
+	err_ := fsx.EnsureDir(args.OutPath, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -668,7 +671,7 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 		}
 		cleanSymbol := strings.ReplaceAll(strings.ReplaceAll(symbol, "/", "_"), ":", "_")
 		path := filepath.Join(args.OutPath, cleanSymbol+"_adj.csv")
-		err = utils.WriteCsvFile(path, rows, false)
+		err = fsx.WriteCsvFile(path, rows, false)
 		if err != nil {
 			return err
 		}
@@ -755,7 +758,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		return errs.NewMsg(core.ErrBadConfig, "correlation time range is required")
 	}
 	klineNum := args.BatchSize + 1
-	pBar := utils.NewPrgBar(int((endMS-startMs)/gapTFMSecs)+1, "Corr")
+	pBar := cliui.NewPrgBar(int((endMS-startMs)/gapTFMSecs)+1, "Corr")
 	defer pBar.Close()
 	var csvRows [][]string
 	codes := make([]string, 0, len(exsList))
@@ -826,7 +829,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 			continue
 		}
 		// Calculate the Pearson correlation matrix
-		corrMat, avgs, err_ := utils.CalcCorrMat(klineNum, dataArr, true)
+		corrMat, avgs, err_ := corr.CalcCorrMat(klineNum, dataArr, true)
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
 		}
@@ -850,11 +853,11 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 			}
 			csvRows = append(csvRows, arr)
 		} else {
-			imgData, err_ := utils.GenCorrImg(corrMat, dateStr, names, "", 0)
+			imgData, err_ := corr.GenCorrImg(corrMat, dateStr, names, "", 0)
 			if err_ != nil {
 				return errs.New(errs.CodeRunTime, err_)
 			}
-			err = utils.WriteFile(filepath.Join(args.OutPath, dateStr+".png"), imgData)
+			err = fsx.WriteFile(filepath.Join(args.OutPath, dateStr+".png"), imgData)
 			if err != nil {
 				return err
 			}
@@ -862,7 +865,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	}
 	if args.OutType == "csv" {
 		outName := fmt.Sprintf("corr_%s_every_%s.csv", tf, args.RunEveryTF)
-		return utils.WriteCsvFile(filepath.Join(args.OutPath, outName), csvRows, false)
+		return fsx.WriteCsvFile(filepath.Join(args.OutPath, outName), csvRows, false)
 	}
 	return nil
 }
@@ -1007,7 +1010,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *RuntimeDeps) *errs.Erro
 				args.OnEnvEnd(evt)
 			}
 		}
-		feeder.SubTfs(utils.KeysOfMap(args.TfWarms), true)
+		feeder.SubTfs(colls.KeysOfMap(args.TfWarms), true)
 		if runtimeDeps == nil || runtimeDeps.Markets.Len() == 0 {
 			return errs.NewMsg(core.ErrBadConfig, "historical series runtime markets are required")
 		}
@@ -1106,13 +1109,13 @@ func NewExgOrderSet(deps *RuntimeDeps, account, exgName, market string) (*ExgOrd
 		return nil, err
 	}
 	orderDir := filepath.Join(deps.Config.DataDir, "exgOrders")
-	if err := utils.EnsureDir(orderDir, 0755); err != nil {
+	if err := fsx.EnsureDir(orderDir, 0755); err != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err)
 	}
 	path := filepath.Join(orderDir, fmt.Sprintf("%s_%s_%s_%s.gob", exgName, market, account, apiKey))
 	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), path: path, exchange: exchange, logger: deps.Core.Log()}
 	if _, statErr := os.Stat(path); statErr == nil {
-		if err := utils.DecodeGobFile(path, result); err != nil {
+		if err := fsx.DecodeGobFile(path, result); err != nil {
 			return nil, err
 		}
 	} else if !os.IsNotExist(statErr) {
@@ -1279,7 +1282,7 @@ func (s *ExgOrderSet) Download(startMS, endMS int64, pairs []string, force bool)
 	// 保存到本地文件
 	if needSave {
 		gob.Register(map[string]interface{}{})
-		return utils.EncodeGob(s.path, s)
+		return fsx.EncodeGob(s.path, s)
 	}
 	return nil
 }

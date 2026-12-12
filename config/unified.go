@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	utils2 "github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/go-viper/mapstructure/v2"
@@ -210,7 +210,7 @@ func parseUnifiedLayers(raws [][]byte, paths []string, metadata ...*loadedConfig
 		if err != nil {
 			return nil, errs.New(core.ErrBadConfig, err)
 		}
-		utils2.DeepCopyMap(llmMerged, section)
+		colls.DeepCopyMap(llmMerged, section)
 		var layer map[string]any
 		if err := yaml.Unmarshal([]byte(os.ExpandEnv(string(raw))), &layer); err != nil {
 			return nil, errs.New(core.ErrBadConfig, err)
@@ -275,7 +275,7 @@ func mergeConfigLayer(merged, layer map[string]any) {
 			delete(merged, key)
 		}
 	}
-	utils2.DeepCopyMap(merged, layer)
+	colls.DeepCopyMap(merged, layer)
 }
 
 func validateV2Fields(layer map[string]any) error {

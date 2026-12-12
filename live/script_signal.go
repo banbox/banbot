@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/live/scriptsignal"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
 	"github.com/banbox/banexg/errs"
@@ -93,7 +93,7 @@ func StartScriptSignal(trader *LiveShell, opts ScriptSignalOptions) (*ScriptSign
 // tests replace them.
 type scriptSignalParts struct {
 	clock     func() int64
-	scheduler com.Scheduler
+	scheduler sched.Scheduler
 	reader    scriptsignal.BarReader
 	newData   func() script.DataReader
 }

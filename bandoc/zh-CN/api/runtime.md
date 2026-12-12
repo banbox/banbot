@@ -50,4 +50,4 @@ Process.Close 等待其任务/构造并释放共享账户和 registry；入口�
 
 进程级保留的内容：core 的 `Ctx`/`StopAll`/版本常量（运行模式只在 `core.State`，没有包级模拟时钟）、config 的数据目录与语言消息表、orm 默认存储、连接池及其默认配置与运行模式（`orm.DefaultConfig`、`orm.DefaultRun`）、策略/数据源/品种挑选器的静态注册表，以及 kill switch。
 
-见[entry](entry.md)、[biz](biz.md)、[com](com.md)、[rpc](rpc.md)、[web](web.md)及[因子](factor.md)。局部/default/race 测试不能代替真实数据库与 venue 会话验收。
+见[entry](entry.md)、[biz](biz.md)、[marketstate](marketstate.md)、[rpc](rpc.md)、[web](web.md)及[因子](factor.md)。局部/default/race 测试不能代替真实数据库与 venue 会话验收。

@@ -9,13 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/banio"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/orm/qdbx"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -498,7 +500,7 @@ order by ts`, klineSelectProjection(fam.names, false), sid, startMS*1000, endMS*
 	fromTfMSecs := int64(utils2.TFToSecs(subTF) * 1000)
 	exs := sess.symbolByID(sid)
 	var lastFinish bool
-	klines, lastFinish = utils.BuildOHLCV(klines, toTfMSecs, 0, nil, fromTfMSecs, sess.calendarOf(exs))
+	klines, lastFinish = calendar.BuildOHLCV(klines, toTfMSecs, 0, nil, fromTfMSecs, sess.calendarOf(exs))
 	if !lastFinish && len(klines) > 0 {
 		klines = klines[:len(klines)-1]
 	}
@@ -1464,7 +1466,7 @@ Check the data consistency of each kline table. If there is more low dimensional
 
 // SyncKlineTFsWithDeps synchronizes kline timeframe metadata using only the
 // supplied runtime resources.
-func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.StagedPrg) *errs.Error {
+func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline sync arguments are required")
 	}
@@ -1578,11 +1580,11 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *Catalog, symbols []
 	return exchanges, nil
 }
 
-func syncKlineInfos(sess *Queries, sids map[int32]bool, prg utils.PrgCB) *errs.Error {
+func syncKlineInfos(sess *Queries, sids map[int32]bool, prg cliui.PrgCB) *errs.Error {
 	return syncKlineInfosWithExchanges(context.Background(), sess, sids, prg, nil)
 }
 
-func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[int32]bool, prg utils.PrgCB, exchanges map[int32]banexg.BanExchange) *errs.Error {
+func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[int32]bool, prg cliui.PrgCB, exchanges map[int32]banexg.BanExchange) *errs.Error {
 	// Build sid filter for GetKlineRanges (sranges-based, avoids soft-deleted data in QuestDB).
 	sidFilter := make([]int32, 0, len(sids))
 	for sid := range sids {
@@ -1617,13 +1619,13 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[in
 	sort.Slice(sidList, func(i, j int) bool { return sidList[i] < sidList[j] })
 
 	pgTotal := max(1, len(sidList)*len(aggList))
-	pBar := utils.NewPrgBar(pgTotal, "sync tf")
+	pBar := cliui.NewPrgBar(pgTotal, "sync tf")
 	if prg != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, prg)
 	}
 	defer pBar.Close()
 
-	return utils.ParallelRun(sidList, 20, func(_ int, sid int32) *errs.Error {
+	return colls.ParallelRun(sidList, 20, func(_ int, sid int32) *errs.Error {
 		sess2, conn, err := sess.storage.Conn(ctx)
 		if err != nil {
 			return err
@@ -1739,12 +1741,12 @@ Update unfinished insertion tasks and call them when the robot starts,
 更新未完成的插入任务，在机器人启动时调用，
 */
 func (q *Queries) UpdatePendingIns() *errs.Error {
-	if utils.HasBanConn() {
-		lockVal, err := utils.GetNetLock("UpdatePendingIns", 10)
+	if banio.HasBanConn() {
+		lockVal, err := banio.GetNetLock("UpdatePendingIns", 10)
 		if err != nil {
 			return err
 		}
-		defer utils.DelNetLock("UpdatePendingIns", lockVal)
+		defer banio.DelNetLock("UpdatePendingIns", lockVal)
 	}
 	ctx := context.Background()
 	items, err_ := q.GetAllInsKlines(ctx)

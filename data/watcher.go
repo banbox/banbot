@@ -7,10 +7,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/com"
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -19,7 +19,7 @@ import (
 )
 
 type SeriesWatcher struct {
-	*utils.ClientIO
+	*banio.ClientIO
 	deps    *RuntimeDeps
 	symbols *orm.Catalog
 	jobs    map[string]map[int32]*WatchJob
@@ -27,7 +27,7 @@ type SeriesWatcher struct {
 	// idents is the spider identity (data venue id, venue market type) of every watched pair: the identity of
 	// the market that serves its instrument. An instrument (sid) belongs to one market, so it has one identity.
 	idents    map[int32][2]string
-	initMsgs  []*utils.IOMsg
+	initMsgs  []*banio.IOMsg
 	initMu    sync.RWMutex
 	OnDataMsg func(msg *SeriesMsg) // 收到爬虫K线消息
 	OnTrades  func(ins *orm.Instrument, trades []*banexg.Trade)
@@ -53,7 +53,7 @@ func NewSeriesWatcher(deps *RuntimeDeps, addr string) (*SeriesWatcher, *errs.Err
 		addr = deps.spiderAddr()
 	}
 	symbols := deps.Symbols
-	client, err := utils.NewClientIOWithState(deps.Core, addr, "", deps.context())
+	client, err := banio.NewClientIOWithState(deps.Core, addr, "", deps.context())
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func (w *SeriesWatcher) delPairCopied(pair int32) {
 	}
 }
 
-func (w *SeriesWatcher) setPrices(data []com.PricePoint) {
+func (w *SeriesWatcher) setPrices(data []marketstate.PricePoint) {
 	if w != nil && w.deps != nil {
 		if state := w.deps.priceState(); state != nil {
 			state.SetPricesAt(w.nowMS(), data, "")
@@ -489,7 +489,7 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 }
 
 func (w *SeriesWatcher) SendMsg(action string, data interface{}) *errs.Error {
-	msg := &utils.IOMsg{Action: action, Data: data}
+	msg := &banio.IOMsg{Action: action, Data: data}
 	err := w.WriteMsg(msg)
 	if err != nil {
 		return err
@@ -498,13 +498,13 @@ func (w *SeriesWatcher) SendMsg(action string, data interface{}) *errs.Error {
 	return nil
 }
 
-func (w *SeriesWatcher) addInitMsg(msg *utils.IOMsg) {
+func (w *SeriesWatcher) addInitMsg(msg *banio.IOMsg) {
 	w.initMu.Lock()
 	w.initMsgs = append(w.initMsgs, msg)
 	w.initMu.Unlock()
 }
 
-func (w *SeriesWatcher) initMsgsSnapshot() []*utils.IOMsg {
+func (w *SeriesWatcher) initMsgsSnapshot() []*banio.IOMsg {
 	w.initMu.RLock()
 	msgs := slices.Clone(w.initMsgs)
 	w.initMu.RUnlock()
@@ -549,7 +549,7 @@ func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs [
 	if len(tags) == 0 {
 		return nil
 	}
-	return w.WriteMsg(&utils.IOMsg{Action: "unsubscribe", Data: tags})
+	return w.WriteMsg(&banio.IOMsg{Action: "unsubscribe", Data: tags})
 }
 
 // sidSymbol is the symbol the spider knows an instrument by.
@@ -560,7 +560,7 @@ func (w *SeriesWatcher) sidSymbol(sid int32) string {
 	return ""
 }
 
-func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
+func (w *SeriesWatcher) onSpiderSeries(raw *banio.IOMsgRaw) {
 	if raw == nil || !w.beginCallback() {
 		return
 	}
@@ -624,7 +624,7 @@ func (w *SeriesWatcher) onSpiderSeries(raw *utils.IOMsgRaw) {
 	w.OnDataMsg(msg)
 }
 
-func (w *SeriesWatcher) onPriceUpdate(raw *utils.IOMsgRaw) {
+func (w *SeriesWatcher) onPriceUpdate(raw *banio.IOMsgRaw) {
 	if raw == nil || !w.beginCallback() {
 		return
 	}
@@ -645,16 +645,16 @@ func (w *SeriesWatcher) onPriceUpdate(raw *utils.IOMsgRaw) {
 		return
 	}
 	// the symbols of one price message belong to the venue it was sent for
-	points := make([]com.PricePoint, 0, len(msg))
+	points := make([]marketstate.PricePoint, 0, len(msg))
 	for _, pair := range slices.Sorted(maps.Keys(msg)) {
 		if ins := w.wireInstrument(exgName, market, pair); ins != nil {
-			points = append(points, com.PricePoint{Ins: ins, Price: msg[pair]})
+			points = append(points, marketstate.PricePoint{Ins: ins, Price: msg[pair]})
 		}
 	}
 	w.setPrices(points)
 }
 
-func (w *SeriesWatcher) onTrades(msg *utils.IOMsgRaw) {
+func (w *SeriesWatcher) onTrades(msg *banio.IOMsgRaw) {
 	if msg == nil || !w.beginCallback() {
 		return
 	}
@@ -689,7 +689,7 @@ func (w *SeriesWatcher) onTrades(msg *utils.IOMsgRaw) {
 	w.OnTrades(ins, trades)
 }
 
-func (w *SeriesWatcher) onBook(msg *utils.IOMsgRaw) {
+func (w *SeriesWatcher) onBook(msg *banio.IOMsgRaw) {
 	if msg == nil || !w.beginCallback() {
 		return
 	}

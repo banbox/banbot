@@ -23,6 +23,8 @@
 | `fullday.go` | `FullDay`、`FullDayID` 与 epoch 取整实现 |
 | `template.go` | `Template`/`TemplateSpec`、`ExpandTemplates`、`NewFromTemplates` |
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
+| `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`/`SessionNames`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数，原在 `btime` |
+| `tf.go` `fill.go` | `BuildOHLCV`（按 `Calendar` 分桶合成粗周期，支持额外列求和）、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（显式调用，无 `init()`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |
 | `annual.go` | 报表年化：`DaysPerYear(endMS, cals...)`（窗口常量 `AnnualWindowDays=365`；组合交易日并集的年化因子）、`PeriodsPerYear(endMS, intervalMS, cals...)`（任意 bar 周期的每年周期数）、`UnionTradingDay(date, cals...)`（日期是否为任一日历的交易日） |
 

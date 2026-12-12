@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 )
@@ -52,7 +52,7 @@ func (s *ApiSecretConfig) Options() map[string]interface{} {
 	}
 	res := make(map[string]interface{}, len(s.Extra)+5)
 	for key, value := range s.Extra {
-		if key = utils.SnakeToCamel(key); !reservedCredentialOption(key) {
+		if key = textx.SnakeToCamel(key); !reservedCredentialOption(key) {
 			res[key] = cloneConfigValue(value)
 		}
 	}
@@ -217,7 +217,7 @@ func (a *AccountConfig) checkCredentials(path string) error {
 			continue
 		}
 		for _, key := range slices.Sorted(maps.Keys(block.secret.Extra)) {
-			if reservedCredentialOption(utils.SnakeToCamel(key)) {
+			if reservedCredentialOption(textx.SnakeToCamel(key)) {
 				return fmt.Errorf("%s.%s.extra.%s: this is a credential field of the block, not an extra", path, block.key, key)
 			}
 		}

@@ -3,11 +3,11 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -45,7 +45,7 @@ type RuntimeDeps struct {
 	// Env is the runtime's shared handles. Data is read per instrument from the data venue of its market
 	// (Env.Markets): For returns the dependency view scoped to that market.
 	*rtenv.Env
-	Market     *com.MarketState
+	Market     *marketstate.MarketState
 	Strategies series.StrategyState
 	Catalog    *DataSourceCatalog
 	Dump       *orm.DumpSink
@@ -139,7 +139,7 @@ func (d *RuntimeDeps) scopedTo(market *exg.MarketCtx) *RuntimeDeps {
 
 // NewRuntimeDeps assembles the data-side dependencies of one runtime from its shared Env and the subsystem
 // handles the data package consumes. The composition root calls it once per runtime (or relay).
-func NewRuntimeDeps(env *rtenv.Env, market *com.MarketState, strategies series.StrategyState, catalog *DataSourceCatalog,
+func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies series.StrategyState, catalog *DataSourceCatalog,
 	dump *orm.DumpSink, callbacks CallbackTracker) *RuntimeDeps {
 	if env == nil {
 		env = &rtenv.Env{}
@@ -466,14 +466,14 @@ func (d *RuntimeDeps) coverage(symbol string) *config.HistoricalCoverageConfig {
 	return result
 }
 
-func (d *RuntimeDeps) priceState() *com.PriceState {
+func (d *RuntimeDeps) priceState() *marketstate.PriceState {
 	if d != nil && d.Market != nil {
 		return d.Market.Prices
 	}
 	return nil
 }
 
-func (d *RuntimeDeps) pairCopiedState() *com.PairCopiedState {
+func (d *RuntimeDeps) pairCopiedState() *marketstate.PairCopiedState {
 	if d != nil && d.Market != nil {
 		return d.Market.PairCopied
 	}

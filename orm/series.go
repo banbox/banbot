@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/stats"
 
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -378,7 +378,7 @@ func (evt *DataSeries) FloatValueNonNull(key string) (float64, bool) {
 	if num, isFloat := val.(float64); isFloat {
 		return num, true
 	}
-	num, err := utils.ToFloat64(val)
+	num, err := stats.ToFloat64(val)
 	if err != nil {
 		return 0, false
 	}
@@ -915,7 +915,7 @@ func seriesFloatValue(values map[string]any, key string) (float64, error) {
 	if num, ok := val.(float64); ok {
 		return num, nil
 	}
-	return utils.ToFloat64(val)
+	return stats.ToFloat64(val)
 }
 
 func seriesFloatValueDefault(values map[string]any, key string) (float64, bool) {
@@ -929,7 +929,7 @@ func seriesFloatValueDefault(values map[string]any, key string) (float64, bool) 
 	if num, ok := val.(float64); ok {
 		return num, true
 	}
-	num, err := utils.ToFloat64(val)
+	num, err := stats.ToFloat64(val)
 	if err != nil {
 		return 0, false
 	}
@@ -947,7 +947,7 @@ func seriesIntValueDefault(values map[string]any, key string) (int64, bool) {
 	if num, ok := val.(int64); ok {
 		return num, true
 	}
-	num, err := utils.ToInt64(val)
+	num, err := stats.ToInt64(val)
 	if err != nil {
 		return 0, false
 	}

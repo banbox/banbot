@@ -3,11 +3,11 @@ package strat
 import (
 	"slices"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -265,7 +265,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 	var accLimits accStratLimits
 	if !req.ForceAdd {
 		accLimits, _ = newAccStratLimitsForState(strategyState)
-		for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
+		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
 			jobsMap := strategyState.accJobs[acc]
 			for _, stgMap := range jobsMap {
 				if _, ok := stgMap[req.Strat.Name]; ok {
@@ -336,7 +336,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		enableAdmissionPair(admissionState, pair.ID)
 		if len(req.Strat.WsSubs) > 0 {
 			envKey := Key(pair, tf)
-			for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
+			for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
 				jobsMap := strategyState.accJobs[acc]
 				if stgMap, ok := jobsMap[envKey]; ok {
 					if job := stgMap[req.Strat.Name]; job != nil {
@@ -359,7 +359,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 			continue
 		}
 		envKey := EnvKey{Sid: pair.ID, TF: tf}
-		for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
+		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
 			accJobs := strategyState.accJobs[acc]
 			if stgMap, ok := accJobs[envKey]; ok {
 				if job, ok := stgMap[req.Strat.Name]; ok {
@@ -409,7 +409,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		if hooks.ExitOrders == nil && len(res.ExitOrders) > 0 {
 			return nil, errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
 		}
-		for acc := range utils.MapKeys(res.ExitOrders, strictBacktestFor(strategyState, admissionState)) {
+		for acc := range colls.MapKeys(res.ExitOrders, strictBacktestFor(strategyState, admissionState)) {
 			orders := res.ExitOrders[acc]
 			if len(orders) == 0 {
 				continue
@@ -473,7 +473,7 @@ func collectAllWarmsLocked(strategyState *State) Warms {
 		return all
 	}
 	strategyState.ensureMaps()
-	for acc := range utils.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, nil)) {
+	for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, nil)) {
 		accJobs := strategyState.accJobs[acc]
 		for _, stgMap := range accJobs {
 			for _, job := range stgMap {

@@ -13,7 +13,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -595,7 +596,7 @@ func CalcJobPerfs(cfg *config.StratPerfConfig, p *core.PerfSta, perfs []*core.Jo
 	for i, val := range profits {
 		profits[i] = p.Log2(val)
 	}
-	res := utils.KMeansVals(profits, 5)
+	res := stats.KMeansVals(profits, 5)
 	groups := res.Clusters
 	sort.Slice(groups, func(i, j int) bool {
 		return groups[i].Center < groups[j].Center
@@ -893,7 +894,7 @@ func formatFailOpenCounts(counts map[string]map[string]int) string {
 		}
 		b.WriteString(k)
 		b.WriteString(": ")
-		b.WriteString(utils.MapToStr(v, true, 0))
+		b.WriteString(textx.MapToStr(v, true, 0))
 	}
 	return b.String()
 }

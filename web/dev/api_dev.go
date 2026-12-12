@@ -18,9 +18,9 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -153,12 +153,12 @@ func (s *DevServer) handleFileOpCore(op fileOpArgs) error {
 		}
 
 	case "cut":
-		if err = utils.MovePath(srcPath, targetPath); err != nil {
+		if err = fsx.MovePath(srcPath, targetPath); err != nil {
 			return err
 		}
 
 	case "copy":
-		if err = utils.CopyDir(srcPath, targetPath); err != nil {
+		if err = fsx.CopyDir(srcPath, targetPath); err != nil {
 			return err
 		}
 
@@ -506,7 +506,7 @@ func loadTaskCard(reportDirs []string) (reals, used []float64) {
 	}
 	reportDir := firstReportDir(reportDirs, "assets.html")
 	assetPath := filepath.Join(reportDir, "assets.html")
-	if reportDir == "" || !utils.Exists(assetPath) {
+	if reportDir == "" || !fsx.Exists(assetPath) {
 		return nil, nil
 	}
 	reals, used, err := readAssetLines(assetPath, opt.CardPoints)
@@ -739,7 +739,7 @@ func (s *DevServer) getCompareAssets(c *fiber.Ctx) error {
 		}
 		reportDir := firstReportDir(reportDirs, "assets.html")
 		path := filepath.Join(reportDir, "assets.html")
-		if !utils.Exists(path) {
+		if !fsx.Exists(path) {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("assets.html not found for id %s, path: %s", id, path))
 		}
 		files[path] = id
@@ -804,7 +804,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 				s.logger().Error("invalid backtest task path", zap.Int64("id", id), zap.String("path", task.Path), zap.Error(pathErr))
 				continue
 			}
-			files[path] = utils.Exists(path)
+			files[path] = fsx.Exists(path)
 		}
 	}
 	for _, hash := range args.Hashes {
@@ -812,7 +812,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 		if pathErr != nil {
 			return btDeleteOut{}, fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid backtest path: %v", pathErr))
 		}
-		files[path] = utils.Exists(path)
+		files[path] = fsx.Exists(path)
 		rows, err := qu.FindTasks(context.Background(), ormu.FindTasksParams{
 			Path: hash,
 		})
@@ -831,7 +831,7 @@ func (s *DevServer) delBacktestReportsCore(args delBtReportsArgs) (btDeleteOut, 
 		if !exist {
 			continue
 		}
-		err := utils.RemovePath(path, true)
+		err := fsx.RemovePath(path, true)
 		if err != nil {
 			s.logger().Error("delete fail", zap.Error(err))
 			failNum += 1

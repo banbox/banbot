@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/utils"
+	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 )
@@ -88,14 +88,14 @@ func (s *AccountSink) RegisterExecution() error {
 }
 
 func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Quote, now int64) error {
-	if q.Price <= 0 || !utils.IsFinite(q.Price) {
+	if q.Price <= 0 || !stats.IsFinite(q.Price) {
 		return errors.New("runner: invalid account valuation price")
 	}
 	i, ok := s.Instruments[sid]
 	if !ok {
 		return fmt.Errorf("runner: missing instrument SID %d", sid)
 	}
-	spreadValid := q.Bid > 0 && q.Ask >= q.Bid && utils.IsFinite(q.Bid) && utils.IsFinite(q.Ask)
+	spreadValid := q.Bid > 0 && q.Ask >= q.Bid && stats.IsFinite(q.Bid) && stats.IsFinite(q.Ask)
 	if s.Paper != nil && (s.Paper.FillModel() == execution.PaperBidAsk || s.Paper.FillModel() == execution.PaperMidEntryMarketExit) && !spreadValid {
 		return errors.New("runner: chosen paper fill model requires an explicitly observed finite bid/ask")
 	}
@@ -241,7 +241,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 			continue
 		}
 		q, ok := quotes[sid]
-		if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !utils.IsFinite(q.Price) {
+		if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
 			return errors.New("runner: unavailable executable quote")
 		}
 		price := dnum.NewFromFloat(q.Price)
@@ -371,7 +371,7 @@ func (s *AccountSink) ObserveFunding(ctx context.Context, f backtest.Funding, no
 		return errors.New("runner: funding mark unavailable")
 	}
 	quote, visible := s.observed[i.ID]
-	if !visible || quote.AtMS < 0 || quote.AtMS > f.AtMS || quote.ReceivedMS < quote.AtMS || quote.ReceivedMS > now || f.AvailableAt < f.AtMS || !utils.IsFinite(f.Rate) {
+	if !visible || quote.AtMS < 0 || quote.AtMS > f.AtMS || quote.ReceivedMS < quote.AtMS || quote.ReceivedMS > now || f.AvailableAt < f.AtMS || !stats.IsFinite(f.Rate) {
 		return errors.New("runner: invalid funding chronology or rate")
 	}
 	_, err := s.Account.ApplyPaperFunding(ctx, execution.PaperFundingObservation{ID: f.ID, Instrument: i, Mark: mark, Rate: dnum.NewFromFloat(f.Rate), AtMS: f.AtMS, AvailableAt: f.AvailableAt}, now)

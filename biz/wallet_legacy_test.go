@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -123,7 +123,7 @@ func TestLedgerMarkKeepsLastBarPriceAndReportsMissingMark(t *testing.T) {
 			t.Fatalf("legacy=%v: total at the mark = %v, want 500 cash + 10 x 40", legacy, got)
 		}
 		// far beyond the expiry of a quoted price: the holding keeps its last bar price
-		rig.deps.Clock.AdvanceMS(com.PriceExpireMS*10 + 1)
+		rig.deps.Clock.AdvanceMS(marketstate.PriceExpireMS*10 + 1)
 		ledger.ver++
 		if got, known := wallets.equity(); !known || got != 900 {
 			t.Fatalf("legacy=%v: stale held position must keep its last bar price: got %v (known %v), want 900", legacy, got, known)

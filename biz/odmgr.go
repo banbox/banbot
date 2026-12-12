@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
@@ -12,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/sim"
@@ -457,7 +457,7 @@ func fundingApproxCost(notional, aprPct float64, holdMS int64) float64 {
 // carrying the typed code, with the order left open.
 func (o *SimBroker) localExit(od *ormo.InOutOrder, exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
-		price = o.priceSafeExp(int32(od.Sid), "", com.Day10MSecs)
+		price = o.priceSafeExp(int32(od.Sid), "", marketstate.Day10MSecs)
 		if price <= 0 {
 			if od.Enter.Average > 0 {
 				price = od.Enter.Average
@@ -536,7 +536,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 	}
 	if o.prices == nil {
 		// A manager built without runtime prices owns them; their symbol parser is that of the only market.
-		o.prices = com.NewPriceState()
+		o.prices = marketstate.NewPriceState()
 	}
 	// The manager keeps its own view of the runtime: defaults it filled in (core, clock, market) must not leak
 	// into the caller's deps, so it owns a private copy built on a derived Env.
@@ -550,7 +550,7 @@ func (o *SimBroker) bindRuntimeDeps(deps *RuntimeDeps) {
 		deps.Orders.SetLive(o.runtimeCore.IsLive())
 	}
 	if deps.Market == nil {
-		deps.Market = &com.MarketState{Prices: o.prices}
+		deps.Market = &marketstate.MarketState{Prices: o.prices}
 	} else if deps.Market.Prices == nil {
 		deps.Market.Prices = o.prices
 	}
@@ -924,7 +924,7 @@ func (o *SimBroker) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 		if resolveErr != nil || exs == nil {
 			return errs.NewMsg(errs.CodeSymbolInvalid, "%s not found", odr.Symbol)
 		}
-		price := o.priceExp(exs.ID, odr.Enter.Side, com.Day10MSecs)
+		price := o.priceExp(exs.ID, odr.Enter.Side, marketstate.Day10MSecs)
 		curTime := o.priceNow()
 		od := &ormo.InOutOrder{
 			IOrder: &ormo.IOrder{
@@ -1040,7 +1040,7 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	if req.Short {
 		odSide = banexg.OdSideSell
 	}
-	price := o.priceSafeExp(exs.ID, odSide, com.PriceExpireMS)
+	price := o.priceSafeExp(exs.ID, odSide, marketstate.PriceExpireMS)
 	if price < 0 {
 		return nil, errs.NewMsg(errs.CodeRunTime, "no valid price: %v", exs.Symbol)
 	}
@@ -1311,7 +1311,7 @@ func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.In
 		} else if req.Dirt == core.OdDirtShort {
 			odSide = banexg.OdSideBuy
 		}
-		price := o.priceExp(int32(sid), odSide, com.Day10MSecs)
+		price := o.priceExp(int32(sid), odSide, marketstate.Day10MSecs)
 		if price > 0 && (req.Limit-price)*float64(req.Dirt) > 0 {
 			isTakeProfit = true
 		}
@@ -1437,7 +1437,7 @@ func (o *SimBroker) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.In
 		} else if req.Dirt == core.OdDirtShort {
 			odSide = banexg.OdSideBuy
 		}
-		price := o.priceExp(int32(od.Sid), odSide, com.Day10MSecs)
+		price := o.priceExp(int32(od.Sid), odSide, marketstate.Day10MSecs)
 		if price > 0 && (req.Limit-price)*float64(req.Dirt) > 0 {
 			// It is a valid limit order, set to take profit
 			// 是有效的限价出场单，设置到止盈中

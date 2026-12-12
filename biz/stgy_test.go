@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -70,7 +70,7 @@ func TestStratRun(t *testing.T) {
 		}
 		panic(err)
 	}
-	prices := com.NewPriceState()
+	prices := marketstate.NewPriceState()
 	barNum := 300
 	tf := "1h"
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)

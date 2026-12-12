@@ -27,7 +27,7 @@ const modPath = "github.com/banbox/banbot"
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
-	"biz":     5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"audit":   5, "biz": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "strat": 5,
 	"factor": 4,
 	"quant":  1,
@@ -35,8 +35,9 @@ var layerOf = map[string]int{
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
-	"audit": 0, "btime": 0, "com": 0, "config": 0, "core": 0, "internal": 0, "notify": 0,
-	"kb": 0, "llm": 0, "utils": 0,
+	"marketstate": 2,
+	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
+	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).
@@ -54,14 +55,7 @@ type edge struct{ from, to string }
 
 // allowedViolations are known violating edges (UP or forbidden sideways).
 // Every entry must still exist; delete the entry once the edge is fixed.
-var allowedViolations = map[edge]string{
-	{"audit", "execution"}: "audit is business-level auditing but sits in L0; to move above execution",
-	{"audit", "factor"}:    "same as audit -> execution",
-	{"audit", "orm"}:       "same as audit -> execution",
-	{"com", "orm"}:         "price state (com/price_state.go) depends on orm types; to move into market/series",
-	{"config", "rule"}:     "market rule validation (config/market_rules.go, markets.go) references rule; to go through an upper-layer port",
-	{"utils", "calendar"}:  "tf_utils.go depends on calendar; to move the timeframe helpers up",
-}
+var allowedViolations = map[edge]string{}
 
 type listedPkg struct {
 	ImportPath string

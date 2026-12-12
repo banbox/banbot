@@ -3,6 +3,7 @@ package opt
 import (
 	"context"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/com"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -37,7 +37,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
 	}
 	if deps.Market == nil {
-		deps.Market = com.NewMarketState()
+		deps.Market = marketstate.NewMarketState()
 	}
 	if deps.Batch == nil {
 		deps.Batch = strat.NewBatchState()
