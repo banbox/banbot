@@ -47,13 +47,10 @@ func EnsureTimescaleCompressionWithStorage(ctx context.Context, storage *Storage
 	if storage == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
 	}
-	return ensureTimescaleCompressionWithPool(ctx, storage.IsQuestDB(), storage.Pool())
+	return storage.Backend().EnsureCompression(ctx)
 }
 
-func ensureTimescaleCompressionWithPool(ctx context.Context, questDB bool, db *pgxpool.Pool) *errs.Error {
-	if questDB {
-		return nil
-	}
+func ensureTimescaleCompressionWithPool(ctx context.Context, db *pgxpool.Pool) *errs.Error {
 	if db == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "database is not initialized")
 	}

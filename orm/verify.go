@@ -311,7 +311,7 @@ func (q *Queries) listSRangeSids(tables []string) ([]int32, *errs.Error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	ctx := context.Background()
-	sqlText, args := listSRangeSidsQuery(tables, q.isQuestDB())
+	sqlText, args := q.backend().SRangeSidsSQL(tables)
 	rows, err_ := q.db.Query(ctx, sqlText, args...)
 	if err_ != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err_)
@@ -328,31 +328,16 @@ func (q *Queries) listSRangeSids(tables []string) ([]int32, *errs.Error) {
 	return sids, nil
 }
 
-func listSRangeSidsQuery(tables []string, questDB bool) (string, []any) {
+// srangeSidsPredicates is the table filter of the sid listing: one regex predicate per verified table (none for
+// every table) and its arguments.
+func srangeSidsPredicates(tables []string) ([]string, []any) {
 	var predicates []string
 	args := make([]any, 0, len(tables))
-	if len(tables) > 0 {
-		for _, t := range tables {
-			args = append(args, verifyTablePrefix(t)+"_.*")
-			predicates = append(predicates, fmt.Sprintf("tbl ~ $%d", len(args)))
-		}
+	for _, t := range tables {
+		args = append(args, verifyTablePrefix(t)+"_.*")
+		predicates = append(predicates, fmt.Sprintf("tbl ~ $%d", len(args)))
 	}
-	if questDB {
-		whereClause := ""
-		if len(predicates) > 0 {
-			whereClause = "AND (" + strings.Join(predicates, " OR ") + ")"
-		}
-		return fmt.Sprintf(`SELECT DISTINCT sid FROM (
-  SELECT sid, tbl FROM (SELECT * FROM sranges_q
-  LATEST BY sid, tbl, timeframe, start_ms)
-  WHERE coalesce(is_deleted, false) = false %s
-) ORDER BY sid`, whereClause), args
-	}
-	whereClause := ""
-	if len(predicates) > 0 {
-		whereClause = " WHERE " + strings.Join(predicates, " OR ")
-	}
-	return "SELECT DISTINCT sid FROM sranges" + whereClause + " ORDER BY sid", args
+	return predicates, args
 }
 
 func PrintVerifyResults(results []*VerifyTFResult) {

@@ -13,27 +13,7 @@ import (
 // BackendQuest/BackendPg references) each non-backend file may still contain. Dialect differences belong to the
 // Backend implementations (backend*.go); the budget only shrinks. Lower a number when a branch is removed, and
 // delete the entry at zero.
-var backendBranchAllowance = map[string]int{
-	"bar_enrich_gap.go":     7,
-	"base.go":               1,
-	"db.go":                 1,
-	"kdata.go":              3,
-	"kline_physical.go":     1,
-	"kline_schema.go":       1,
-	"kline_series_store.go": 17,
-	"kline_visibility.go":   1,
-	"kline.go":              20,
-	"ohlcv_series.go":       5,
-	"pg_compression.go":     1,
-	"pub_kline_queries.go":  5,
-	"pub_meta_queries.go":   5,
-	"series_repo.go":        19,
-	"srange_query.go":       2,
-	"srange.go":             4,
-	"tools_archive.go":      7,
-	"tools.go":              3,
-	"verify.go":             1,
-}
+var backendBranchAllowance = map[string]int{}
 
 var backendBranchRe = regexp.MustCompile(`isQuestDB\(\)|IsQuestDB\(\)|Kind\(\) *[!=]=|\bBackendQuest\b|\bBackendPg\b`)
 

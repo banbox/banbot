@@ -52,6 +52,10 @@ type Dialect interface {
 type Backend interface {
 	Dialect
 	MetaOps
+	SeriesDialect
+	KlineOps
+	SRangeOps
+	SeriesOps
 
 	// DDL renders the statements that create spec's table (idempotent: CREATE ... IF NOT EXISTS).
 	DDL(spec *TableSpec) []string

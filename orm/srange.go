@@ -398,14 +398,15 @@ func overlaySRangeSpans(base, overrides []srangeSpan) []srangeSpan {
 }
 
 func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
-	if !q.isQuestDB() {
-		return q.listSRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
-	}
+	return q.backend().ListSRanges(ctx, q, sid, table, timeframe, startMs, stopMs)
+}
+
+func (q *Queries) listSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*SRange, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "ListSRanges")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "ListSRanges")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -432,9 +433,10 @@ func (q *Queries) ListSRanges(ctx context.Context, sid int32, table, timeframe s
 }
 
 func (q *Queries) getCoveredRanges(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]MSRange, error) {
-	if !q.isQuestDB() {
-		return q.getCoveredRangesPg(ctx, sid, table, timeframe, startMs, stopMs)
-	}
+	return q.backend().CoveredRanges(ctx, q, sid, table, timeframe, startMs, stopMs)
+}
+
+func (q *Queries) coveredRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]MSRange, error) {
 	rows, err := q.ListSRanges(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
 		return nil, err
@@ -482,9 +484,10 @@ func (q *Queries) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, 
 	if startMs >= stopMs {
 		return nil
 	}
-	if !q.isQuestDB() {
-		return q.UpdateSRangesWithHolesPg(ctx, sid, table, timeframe, startMs, stopMs, holes)
-	}
+	return q.backend().UpdateSRangesWithHoles(ctx, q, sid, table, timeframe, startMs, stopMs, holes)
+}
+
+func (q *Queries) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []MSRange) error {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 
@@ -610,9 +613,10 @@ func (q *Queries) UpdateSRanges(ctx context.Context, sid int32, table, timeframe
 	if startMs >= stopMs {
 		return nil
 	}
-	if !q.isQuestDB() {
-		return q.UpdateSRangesPg(ctx, sid, table, timeframe, startMs, stopMs, hasData)
-	}
+	return q.backend().UpdateSRanges(ctx, q, sid, table, timeframe, startMs, stopMs, hasData)
+}
+
+func (q *Queries) updateSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 

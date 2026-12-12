@@ -91,9 +91,10 @@ type AddInsKlineParams struct {
 }
 
 func (q *Queries) GetInsKline(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
-	if !q.isQuestDB() {
-		return q.getInsKlinePg(ctx, sid, timeframe)
-	}
+	return q.backend().GetInsKline(ctx, q, sid, timeframe)
+}
+
+func (q *Queries) getInsKlineQuest(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
 	unlock := q.LockCompactTableRead("ins_kline_q")
 	defer unlock()
 	load := func() (*InsKline, error) {
@@ -112,7 +113,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 	}
 	item, err := load()
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "GetInsKline")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "GetInsKline")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -124,9 +125,10 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 }
 
 func (q *Queries) GetAllInsKlines(ctx context.Context) ([]*InsKline, error) {
-	if !q.isQuestDB() {
-		return q.getAllInsKlinesPg(ctx)
-	}
+	return q.backend().GetAllInsKlines(ctx, q)
+}
+
+func (q *Queries) getAllInsKlinesQuest(ctx context.Context) ([]*InsKline, error) {
 	unlock := q.LockCompactTableRead("ins_kline_q")
 	defer unlock()
 	load := func() ([]*InsKline, error) {
@@ -153,7 +155,7 @@ WHERE coalesce(is_deleted, false) = false`)
 	}
 	items, err := load()
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "GetAllInsKlines")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "GetAllInsKlines")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -165,14 +167,19 @@ WHERE coalesce(is_deleted, false) = false`)
 }
 
 func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
-	if !q.isQuestDB() {
-		err := q.delInsKlinePg(ctx, sid, timeframe)
-		releaseErr := q.releaseInsertOwnership(sid, timeframe, ts)
-		if err != nil {
-			return err
-		}
-		return releaseErr
+	return q.backend().DelInsKline(ctx, q, sid, timeframe, ts)
+}
+
+func (q *Queries) delInsKlinePgOwned(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
+	err := q.delInsKlinePg(ctx, sid, timeframe)
+	releaseErr := q.releaseInsertOwnership(sid, timeframe, ts)
+	if err != nil {
+		return err
 	}
+	return releaseErr
+}
+
+func (q *Queries) delInsKlineQuest(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
 	unlock := q.LockCompactTableRead("ins_kline_q")
 	defer unlock()
 	deleteTS, versionErr := q.reserveMetadataVersions(ctx, "ins_kline_q", 1, ts)
@@ -186,7 +193,7 @@ func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, 
 	}
 	err := write()
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "DelInsKline")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "DelInsKline")
 		if repairErr != nil {
 			return repairErr
 		}
@@ -207,10 +214,7 @@ func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, 
 func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.Time, error) {
 	key := q.insertLockKey(arg.Sid, arg.Timeframe)
 	ts, held, err := q.insLocks().claim(key, func() (time.Time, error) {
-		if q.isQuestDB() {
-			return q.reserveMetadataVersions(ctx, "ins_kline_q", 1, time.Time{})
-		}
-		return time.Now().UTC(), nil
+		return q.backend().InsKlineVersion(ctx, q)
 	})
 	if err != nil || !held {
 		return time.Time{}, err
@@ -220,14 +224,22 @@ func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.
 		q.insLocks().release(key)
 		return time.Time{}, err
 	}
-	if !q.isQuestDB() {
-		claimed, err = q.tryAddInsKlinePg(ctx, arg)
-		if err != nil || !claimed {
-			_ = q.releaseInsertOwnership(arg.Sid, arg.Timeframe, ts)
-			return time.Time{}, err
-		}
-		return ts, nil
+	return q.backend().AddInsKline(ctx, q, arg, ts)
+}
+
+// addInsKlinePg records the pending insert of arg on TimescaleDB, where the row is the lease: a taken row
+// releases the file lock again.
+func (q *Queries) addInsKlinePg(ctx context.Context, arg AddInsKlineParams, ts time.Time) (time.Time, error) {
+	claimed, err := q.tryAddInsKlinePg(ctx, arg)
+	if err != nil || !claimed {
+		_ = q.releaseInsertOwnership(arg.Sid, arg.Timeframe, ts)
+		return time.Time{}, err
 	}
+	return ts, nil
+}
+
+// addInsKlineQuest appends the pending insert of arg as a new version of ins_kline_q.
+func (q *Queries) addInsKlineQuest(ctx context.Context, arg AddInsKlineParams, ts time.Time) (time.Time, error) {
 	unlock := q.LockCompactTableRead("ins_kline_q")
 	defer unlock()
 
@@ -236,9 +248,9 @@ func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.
 VALUES ($1, $2, $3, $4, $5, false)`, arg.Sid, arg.Timeframe, ts, arg.StartMs, arg.StopMs)
 		return err
 	}
-	err = write()
+	err := write()
 	if err != nil {
-		repaired, repairErr := q.tryRepairQuestDBMissingPartition(ctx, err, "AddInsKline")
+		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "AddInsKline")
 		if repairErr != nil {
 			err = repairErr
 		} else if repaired {

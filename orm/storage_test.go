@@ -36,7 +36,7 @@ func TestStorageCloseConcurrent(t *testing.T) {
 func TestStorageQueryBackendAndCoordination(t *testing.T) {
 	quest := NewStorage(nil, true, "database:first")
 	postgres := NewStorage(nil, false, "database:second")
-	if !quest.NewQueries(nil).isQuestDB() || postgres.NewQueries(nil).isQuestDB() {
+	if !quest.IsQuestDB() || postgres.IsQuestDB() {
 		t.Fatal("query backend is not storage-bound")
 	}
 	if quest.ProcessLockRoot() == postgres.ProcessLockRoot() {

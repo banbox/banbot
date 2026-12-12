@@ -4,9 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
-
-	"github.com/banbox/banbot/orm/qdbx"
 )
 
 // KlineSchemaField retains physical type and nullability information. QuestDB
@@ -40,40 +37,18 @@ func (q *Queries) ReadBarProjectionSchema(ctx context.Context, ins *Instrument, 
 		return KlineProjectionSchema{}, fmt.Errorf("kline schema has no physical table for %s", timeframe)
 	}
 	available := map[string]KlineSchemaField{}
-	timeColumn := "time"
-	if q.isQuestDB() {
-		timeColumn = "ts"
-		columns, err := qdbx.QueryColumns(ctx, q.db, table)
-		if err != nil {
-			return KlineProjectionSchema{}, err
+	be := q.backend()
+	timeColumn := be.BarTimeColumn()
+	columns, err := be.TableColumns(ctx, q, table)
+	if err != nil {
+		return KlineProjectionSchema{}, err
+	}
+	for _, column := range columns {
+		nullability := column.Nullability
+		if nullability == "" {
+			nullability = "questdb-type-specific-null"
 		}
-		for _, column := range columns {
-			available[column.Name] = KlineSchemaField{column.Name, strings.ToUpper(strings.TrimSpace(column.Type)), "questdb-type-specific-null"}
-		}
-	} else {
-		rows, err := q.db.Query(ctx, `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull
-FROM pg_catalog.pg_attribute a
-WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped
-ORDER BY a.attnum`, table)
-		if err != nil {
-			return KlineProjectionSchema{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var name, physicalType string
-			var nullable bool
-			if err := rows.Scan(&name, &physicalType, &nullable); err != nil {
-				return KlineProjectionSchema{}, err
-			}
-			nullability := "not-null"
-			if nullable {
-				nullability = "nullable"
-			}
-			available[name] = KlineSchemaField{name, strings.ToLower(strings.TrimSpace(physicalType)), nullability}
-		}
-		if err := rows.Err(); err != nil {
-			return KlineProjectionSchema{}, err
-		}
+		available[column.Name] = KlineSchemaField{column.Name, be.SchemaTypeName(column.Type), nullability}
 	}
 	selected := MergeSeriesFields([]string{"sid", timeColumn}, fam.ResolveFields(fields))
 	sort.Strings(selected)

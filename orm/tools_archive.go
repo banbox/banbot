@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
 )
@@ -49,44 +48,19 @@ func transferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf string)
 		return nil, fmt.Errorf("archive requires physical storage timeframe: %s", tf)
 	}
 	table := fam.Table(tf)
+	be := q.backend()
+	columns, err := be.TableColumns(ctx, q, table)
+	if err != nil {
+		return nil, err
+	}
 	var fields []KlineSchemaField
-	if q.isQuestDB() {
-		columns, err := qdbx.QueryColumns(ctx, q.db, table)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range columns {
-			if c.Name != "sid" && c.Name != "ts" {
-				fields = append(fields, KlineSchemaField{Name: c.Name, Type: c.Type})
-			}
-		}
-	} else {
-		rows, err := q.db.Query(ctx, `SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`, table)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var f KlineSchemaField
-			var nullable bool
-			if err := rows.Scan(&f.Name, &f.Type, &nullable); err != nil {
-				return nil, err
-			}
-			if f.Name != "sid" && f.Name != "time" {
-				if nullable {
-					f.Nullability = "nullable"
-				} else {
-					f.Nullability = "not-null"
-				}
-				fields = append(fields, f)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
+	for _, c := range columns {
+		if c.Name != "sid" && c.Name != be.BarTimeColumn() {
+			fields = append(fields, KlineSchemaField{Name: c.Name, Type: c.Type, Nullability: c.Nullability})
 		}
 	}
 	for _, f := range fields {
-		if _, err := transferColumnType(f.Type, q.isQuestDB(), q.isQuestDB()); err != nil {
+		if _, err := be.TransferColumnType(f.Type, be); err != nil {
 			return nil, err
 		}
 	}
@@ -104,48 +78,15 @@ func legacyInfoColumn() string {
 	return ""
 }
 
-func transferColumnType(typ string, sourceQuest, targetQuest bool) (string, error) {
-	t := strings.ToLower(strings.TrimSpace(typ))
-	var generic string
-	switch t {
-	case "double precision", "double":
-		generic = "float"
-	case "real", "float":
-		generic = "float"
-	case "smallint", "short", "integer", "int", "bigint", "long", "byte":
-		generic = "int"
-	case "text", "varchar", "character varying", "string", "symbol":
-		generic = "string"
-	case "boolean", "bool":
-		generic = "bool"
-	case "json", "jsonb":
-		generic = "json"
-	default:
-		return "", fmt.Errorf("unsupported archive column type %q", typ)
-	}
-	if sourceQuest == targetQuest {
-		return typ, nil
-	}
-	return seriesSQLType(generic, targetQuest), nil
-}
-
 func readTransferRows(ctx context.Context, q *Queries, job *ExportKlineJob, fields []KlineSchemaField, startMS int64, limit int) ([]*DataSeries, *errs.Error) {
 	names := make([]string, len(fields))
 	for i, f := range fields {
 		names[i] = f.Name
 	}
-	timeCol, timeExpr, startArg, stopArg := "time", quoteIdent("time"), startMS, job.StopMS
-	if q.isQuestDB() {
-		timeCol = "ts"
-		timeExpr = "cast(ts as long)/1000"
-		startArg *= 1000
-		stopArg *= 1000
-	}
-	filterCol := quoteIdent(timeCol)
-	if q.isQuestDB() {
-		filterCol = "cast(ts as long)"
-	}
-	sql := fmt.Sprintf("SELECT %s,%s FROM %s WHERE sid=$1 AND %s >= $2 AND %s < $3 ORDER BY %s LIMIT %d", timeExpr, strings.Join(quoteSeriesFields(names), ","), quoteIdent(job.BarTable(job.TimeFrame)), filterCol, filterCol, quoteIdent(timeCol), limit)
+	be := q.backend()
+	timeCol := be.BarTimeColumn()
+	startArg, stopArg := be.TimeRangeArg(startMS), be.TimeRangeArg(job.StopMS)
+	sql := fmt.Sprintf("SELECT %s,%s FROM %s WHERE sid=$1 AND %s ORDER BY %s LIMIT %d", be.TimeMSExpr(quoteIdent(timeCol)), strings.Join(quoteSeriesFields(names), ","), quoteIdent(job.BarTable(job.TimeFrame)), be.TimeRangeCond(quoteIdent(timeCol)), quoteIdent(timeCol), limit)
 	rows, err := q.db.Query(ctx, sql, job.ID, startArg, stopArg)
 	result, err := mapToSeriesFieldsWithContext(ctx, job.Instrument, job.TimeFrame, names, rows, err)
 	if err != nil {
@@ -154,8 +95,8 @@ func readTransferRows(ctx context.Context, q *Queries, job *ExportKlineJob, fiel
 	return result, nil
 }
 
-func encodeTransferBlock(block *KlineBlock, fields []KlineSchemaField, rows []*DataSeries, quest bool) error {
-	payload := transferSeries{Version: transferArchiveVersion, QuestDB: quest, Fields: fields, Rows: make([]transferRow, len(rows))}
+func encodeTransferBlock(block *KlineBlock, fields []KlineSchemaField, rows []*DataSeries, source SeriesDialect) error {
+	payload := transferSeries{Version: transferArchiveVersion, QuestDB: source.ArchiveQuestFlag(), Fields: fields, Rows: make([]transferRow, len(rows))}
 	for i, row := range rows {
 		payload.Rows[i] = transferRow{TimeMS: row.TimeMS, EndMS: row.EndMS, Values: row.Values}
 	}
@@ -252,6 +193,8 @@ func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf s
 	if len(fields) == 0 {
 		return nil
 	}
+	be := q.backend()
+	source := archiveDialect(sourceQuest)
 	existing, err := transferColumns(ctx, q, fam, tf)
 	if err != nil {
 		return err
@@ -261,7 +204,7 @@ func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf s
 		known[f.Name] = f
 	}
 	for _, f := range fields {
-		typ, err := transferColumnType(f.Type, sourceQuest, q.isQuestDB())
+		typ, err := be.TransferColumnType(f.Type, source)
 		if err != nil {
 			return err
 		}
@@ -275,7 +218,7 @@ func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf s
 			continue
 		}
 		sql := fmt.Sprintf("ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s %s", quoteIdent(fam.Table(tf)), quoteIdent(f.Name), typ)
-		if _, err := q.db.Exec(ctx, sql); err != nil && !shouldIgnoreKLineSeriesAddColumnError(err, q.isQuestDB()) {
+		if _, err := q.db.Exec(ctx, sql); err != nil && !be.IgnoreAddColumnError(err) {
 			return err
 		}
 		known[f.Name] = KlineSchemaField{Name: f.Name, Type: typ, Nullability: "nullable"}

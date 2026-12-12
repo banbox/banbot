@@ -36,7 +36,7 @@ type Queries struct {
 // Storage is the owner of this handle.
 func (q *Queries) Storage() *Storage { return q.storage }
 
-func (q *Queries) isQuestDB() bool { return q.storage.questDB }
+// isQuestDB is kept for the instrument, finance and adjustment stores, which migrate to the Backend separately.
 
 func (q *Queries) processLockRoot() string { return q.storage.ProcessLockRoot() }
 
