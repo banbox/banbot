@@ -81,6 +81,7 @@ type settleCal struct {
 	nextDay int32 // next trading day, 0 = unknown (outside the calendar's range)
 	nextMS  int64 // when nextDay begins
 	started bool
+	from    int64 // when the emitter began to follow this calendar (first Advance, or the start of the last rolled day)
 	insts   []*settleInst
 }
 
@@ -193,6 +194,7 @@ func (e *SettleEmitter) Tracked(id string) bool { _, ok := e.insts[id]; return o
 func (e *SettleEmitter) SetRolled(calendarID string, day int32) {
 	if c := e.cals[calendarID]; c != nil && day > c.day {
 		c.day, c.started, c.marked = day, true, true
+		c.from = c.midnight(day)
 		c.dayEnd = e.endOfDay(c, day)
 		e.findNext(c)
 	}
@@ -506,6 +508,9 @@ func (e *SettleEmitter) rollDay(c *settleCal, emit func(BookEvent) error) error 
 // start establishes the calendar's current trading day at the first Advance.
 func (e *SettleEmitter) start(c *settleCal, nowMS int64, emit func(BookEvent) error) error {
 	c.started = true
+	if c.from == 0 {
+		c.from = nowMS
+	}
 	day, ok := c.cal.TradingDay(nowMS)
 	if !ok {
 		// between trading days: the next roll establishes the day
@@ -646,6 +651,13 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 	}
 	if si != nil && si.terminal {
 		return nil
+	}
+	if ev.Kind == EventCoupon && si != nil {
+		// a coupon due before the emitter began to follow the account was not the account's: the lots held now
+		// did not exist at its record date (a bond issued years ago schedules its whole history)
+		if c := e.cals[si.CalendarID]; c != nil && c.from > 0 && ev.AtMS < c.from {
+			return nil
+		}
 	}
 	if !e.held(ev.Instrument) {
 		if ev.Kind == EventExpiry || ev.Kind == EventDelist {

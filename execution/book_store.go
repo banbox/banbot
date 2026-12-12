@@ -274,7 +274,7 @@ func (tx *storeTxn) bookEventStart(id, kind string) {
 
 // bookFill posts a real-account fill to the Book: buckets, basis, itemised fee, settled / unsettled cash.
 // The fill is a venue fact, so locks and bucket sizes are not enforced (Trade.Venue).
-func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, steps int64, cost, fee dnum.Dec) (TradeResult, error) {
+func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, steps int64, cost, accrued, fee dnum.Dec) (TradeResult, error) {
 	var res TradeResult
 	b, bi, err := s.txBookFor(tx, order.Intent.Instrument)
 	if err != nil {
@@ -291,7 +291,7 @@ func (s *Store) bookFill(tx *storeTxn, order StoredOrder, report FillReport, ste
 	tx.eventAt = report.AtMS
 	b.begin(tx.event, "Trade", report.AtMS)
 	trade := Trade{ID: report.EventID, Instrument: bi.ID, Side: order.Intent.Side, Offset: offset, Steps: steps, Price: report.Price,
-		Cost: cost, Fee: &fees, AtMS: report.AtMS, Venue: true}
+		Cost: cost, Accrued: accrued, Fee: &fees, AtMS: report.AtMS, Venue: true}
 	if order.Intent.Instrument.IsOption() {
 		trade.AtMS = min(trade.AtMS, order.Intent.Instrument.Option.ExpiryMS-1) // the store already validated the time
 	}
@@ -700,7 +700,10 @@ func (s *Store) bookVenueBuckets(tx *storeTxn, event AccountReconciliation) erro
 // minimum order value, and for a reduction the quantity that is sellable now (T+N lock, odd-lot rule).
 // Plain instruments are not checked here. A resting conditional reduction is checked for the grid only: it
 // may be placed while its quantity is still locked and is re-validated by the venue when it triggers.
-func (s *Store) admitByRules(tx *storeTxn, order OrderIntent) error {
+func (s *Store) admitByRules(ctx context.Context, tx *storeTxn, order OrderIntent, nowMS int64) error {
+	if err := s.admitShortOption(ctx, tx, order, nowMS); err != nil {
+		return err
+	}
 	rs := order.Instrument.Rules
 	if rs == nil {
 		return nil

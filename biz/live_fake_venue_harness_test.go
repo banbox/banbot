@@ -44,12 +44,13 @@ import (
 type fvMode int
 
 const (
-	fvFill          fvMode = iota // acknowledge and fill at the venue price
-	fvRest                        // acknowledge, leave it open until FillResting
-	fvUnknownLanded               // the order reaches the venue and fills, the answer is lost (CodeExecutionUnknown)
-	fvUnknownLost                 // the request is lost before the venue: CodeExecutionUnknown, nothing created
-	fvRefuse                      // the venue refuses the order (CodeOrderRejected)
-	fvThrottle                    // the venue answers with a rate limit (nothing created)
+	fvFill             fvMode = iota // acknowledge and fill at the venue price
+	fvRest                           // acknowledge, leave it open until FillResting
+	fvUnknownLanded                  // the order reaches the venue and fills, the answer is lost (CodeExecutionUnknown)
+	fvUnknownLost                    // the request is lost before the venue: CodeExecutionUnknown, nothing created
+	fvRefuse                         // the venue refuses the order (CodeOrderRejected)
+	fvThrottle                       // the venue answers with a rate limit (nothing created)
+	fvRefuseReduceOnly               // the venue refuses a reduction that has no position to reduce (CodeReduceOnlyRejected)
 )
 
 // fvCreate is one CreateOrder call the venue received.
@@ -97,6 +98,7 @@ type fvVenue struct {
 	quiet    bool              // no private trade reports
 	trades   chan *banexg.MyTrade
 	seq      int
+	ext      map[string]*fvExt // listed options and bonds (live_fake_venue_optbond_harness_test.go)
 }
 
 func newFVVenue(id, currency string, cash float64, now func() int64) *fvVenue {
@@ -171,6 +173,8 @@ func (v *fvVenue) CreateOrder(symbol, kind, side string, amount, price float64, 
 	switch call.Mode {
 	case fvRefuse:
 		return nil, errs.NewMsg(errs.CodeOrderRejected, "venue refused the order")
+	case fvRefuseReduceOnly:
+		return nil, errs.NewMsg(errs.CodeReduceOnlyRejected, "no position to reduce")
 	case fvThrottle:
 		return nil, errs.NewMsg(errs.CodeRateLimit, "too many requests")
 	case fvUnknownLost:
@@ -231,11 +235,14 @@ func (v *fvVenue) fillLocked(od *banexg.Order) {
 		v.changed = map[string]int64{}
 	}
 	v.changed[od.Symbol] = v.nowMS()
-	if v.cashSet[od.Symbol] {
+	fee := 0.0
+	if x := v.ext[od.Symbol]; x != nil {
+		fee = v.extFillLocked(x, od, delta, price)
+	} else if v.cashSet[od.Symbol] {
 		v.cash -= delta * price
 	}
 	od.Filled, od.Cost, od.Average, od.Status = od.Amount, od.Amount*price, price, banexg.OdStatusFilled
-	od.Fee = &banexg.Fee{Currency: v.currency}
+	od.Fee = &banexg.Fee{Currency: v.currency, Cost: fee}
 	od.LastUpdateTimestamp = v.nowMS()
 	if !v.quiet {
 		// a private stream report follows the order's answer, as it does on a real venue
@@ -366,7 +373,9 @@ func (v *fvVenue) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Orde
 func (v *fvVenue) FetchBalance(map[string]any) (*banexg.Balances, *errs.Error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return &banexg.Balances{Total: map[string]float64{v.currency: v.cash}}, nil
+	bal := &banexg.Balances{Total: map[string]float64{v.currency: v.cash}}
+	v.extBalanceLocked(bal)
+	return bal, nil
 }
 
 func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, *errs.Error) {
@@ -524,6 +533,8 @@ type fvWorld struct {
 	loc     *time.Location
 	// guard is the submit policy of every account (zero = defaults)
 	guard execution.SubmitGuardConfig
+	// us switches the world to the US equity profile (underlying, options, bond): see fvUSProfile
+	us *fvUSProfile
 }
 
 // nowMS is the simulated engine clock (the Trader sets it to the end of each bar). The world lives in 2030, ahead
@@ -726,6 +737,9 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	t.Helper()
 	fvRegisterStrategy()
 	crypto, fut, stock, dataVenue := fvVenueIDs()
+	if w.us != nil {
+		dataVenue = w.us.data
+	}
 	rt := &fvRuntime{w: w, accounts: map[string]*fvAccountRT{}, byIns: map[string]*orm.Instrument{}}
 	shfe, xshg := fvTemplates(t)
 
@@ -742,7 +756,11 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	rt.logs = logs
 
 	clock := btime.NewClockState(true, nil)
-	clock.SetTimeMS(max(w.nowMS(), w.ms("2030-03-06 08:00")))
+	startAt := "2030-03-06 08:00"
+	if w.us != nil {
+		startAt = w.us.startAt
+	}
+	clock.SetTimeMS(max(w.nowMS(), w.ms(startAt)))
 	w.clockMu.Lock()
 	w.clock = clock.TimeMS
 	w.clockMu.Unlock()
@@ -750,6 +768,10 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	symbols.Calendars().Set("SHFE", shfe)
 	symbols.Calendars().Set("XSHG", xshg)
 	inss := fvInstruments(t)
+	if w.us != nil {
+		inss = w.us.instruments(t)
+		symbols.Calendars().Set("XNYS", w.us.calendar(t))
+	}
 	mkts := map[string]*banexg.Market{}
 	for i, ins := range inss {
 		ins.ID = int32(i + 1)
@@ -764,15 +786,22 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 			Swap: ins.Kind == orm.KindPerp, Active: true, ContractSize: 1,
 			Precision: &banexg.Precision{Amount: 1e-8, Price: 1e-8, ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize}}
 	}
+	if w.us != nil {
+		w.us.patchMarkets(mkts, inss)
+	}
 	dataEx := banexg.BanExchange(&fvDataVenue{BanExchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: dataVenue, MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: mkts}}), w: w})
 	rt.symbols = symbols
 	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Settles: []string{"USDT"}, Accounts: []string{fvAccCrypt}},
-		w.venues[crypto], w.venues[crypto])
-	markets.AddMarket(&exg.MarketCtx{Label: "cnfut", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
-		dataEx, w.venues[fut])
-	markets.AddMarket(&exg.MarketCtx{Label: "cnstock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
-		dataEx, w.venues[stock])
+	if w.us != nil {
+		w.us.addMarket(markets, dataEx, w.venues[w.us.broker])
+	} else {
+		markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Settles: []string{"USDT"}, Accounts: []string{fvAccCrypt}},
+			w.venues[crypto], w.venues[crypto])
+		markets.AddMarket(&exg.MarketCtx{Label: "cnfut", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
+			dataEx, w.venues[fut])
+		markets.AddMarket(&exg.MarketCtx{Label: "cnstock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
+			dataEx, w.venues[stock])
+	}
 	rt.markets = markets
 	symbols.BindMarkets(markets)
 
@@ -781,10 +810,16 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		accounts[s.Name] = &config.AccountConfig{Venue: s.Venue, MaxOpenOrders: 60}
 	}
 	pairs := []string{"BTC/USDT:USDT", "ag888", "600000"}
+	if w.us != nil {
+		pairs = w.us.pairs
+	}
 	cfgData := &config.Config{
 		Name: "fake-venue-live", BaseCurrency: "CNY", FxRates: map[string]float64{"USDT/CNY": 7.2}, StakeAmount: 1000, OpenVolRate: 1,
 		MaxOpenOrders: 60, MaxSimulOpen: 60, Accounts: accounts, RunTimeframes: []string{fvTF}, Pairs: pairs,
 		RunPolicy: []*config.RunPolicyConfig{{Name: fvStrat}},
+	}
+	if w.us != nil {
+		cfgData.BaseCurrency, cfgData.FxRates = w.us.currency, nil
 	}
 	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
 	deps := RuntimeDeps{
@@ -808,6 +843,9 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 		deps.Orders.SetTask(s.Name, &ormo.BotTask{ID: int64(i + 1)})
 	}
 	env := &scnEnv{t: t, deps: deps, loc: w.loc, tfMS: 3600 * 1000, setup: scnSetup{Instruments: inss, TF: fvTF, TZ: fvTz, Base: "CNY"}}
+	if w.us != nil {
+		env.setup.TZ, env.setup.Base = w.us.tz, w.us.currency
+	}
 	rt.env = env
 	fvEnv = env
 	t.Cleanup(func() {
@@ -815,9 +853,17 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 			fvEnv = nil
 		}
 	})
-	for _, ins := range []*orm.Instrument{rt.byIns["BTC/USDT:USDT"], rt.byIns["ag888"], rt.byIns["600000"]} {
-		coreState.SetPairs([]int32{rt.byIns["BTC/USDT:USDT"].ID, rt.byIns["ag888"].ID, rt.byIns["600000"].ID}, nil)
-		_ = ins
+	if w.us != nil {
+		var ids []int32
+		for _, sym := range pairs {
+			ids = append(ids, rt.byIns[sym].ID)
+		}
+		coreState.SetPairs(ids, nil)
+	} else {
+		for _, ins := range []*orm.Instrument{rt.byIns["BTC/USDT:USDT"], rt.byIns["ag888"], rt.byIns["600000"]} {
+			coreState.SetPairs([]int32{rt.byIns["BTC/USDT:USDT"].ID, rt.byIns["ag888"].ID, rt.byIns["600000"].ID}, nil)
+			_ = ins
+		}
 	}
 	tfScores := map[int32]map[string]float64{}
 	var traded []*orm.Instrument
@@ -862,7 +908,11 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []execution.BanexgInstrument {
 		if cal := rt.symbols.Calendar(ins); cal == nil || cal.Is24x7() {
 			calID = ledgerFullDayCalendar
 		}
-		inst, err := execution.NewInstrument(execution.InstrumentSpec{ID: symbol, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID})
+		spec := execution.InstrumentSpec{ID: symbol, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID}
+		if rt.w.us != nil {
+			rt.w.us.patchSpec(ins, &spec)
+		}
+		inst, err := execution.NewInstrument(spec)
 		if err != nil {
 			t.Fatalf("execution unit of %s: %v", symbol, err)
 		}
@@ -908,7 +958,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base RuntimeDeps) *fvAccou
 		}
 	}
 	opts := SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter,
-		AuthoritativeSnapshot: true, Instruments: bound, SubmitGuard: w.guard}
+		AuthoritativeSnapshot: true, Instruments: bound, SubmitGuard: w.guard, Calendars: rt.calendarSource()}
 	a.registry = &execution.AccountRegistry{}
 	handle, err := a.registry.Acquire(a.key)
 	if err != nil {

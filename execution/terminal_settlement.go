@@ -438,7 +438,15 @@ func (s *Store) PositionSettled(ctx context.Context, i Instrument) (bool, error)
 	if err != nil || done {
 		return done, err
 	}
-	return s.OptionSettled(ctx, i)
+	if done, err = s.OptionSettled(ctx, i); err != nil || done {
+		return done, err
+	}
+	err = s.commit(ctx, func(tx *storeTxn) error {
+		var err error
+		done, err = s.bookClosed(tx, i)
+		return err
+	})
+	return done, err
 }
 
 func (s *Store) recordTerminalEvent(tx *storeTxn, e TerminalSettlement, id, body string) (bool, error) {

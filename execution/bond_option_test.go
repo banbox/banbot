@@ -547,8 +547,12 @@ func TestInstrumentFactsRoundTrip(t *testing.T) {
 	if option.Option.StressBounded() {
 		t.Fatal("a venue-derived option declares no stress bound")
 	}
-	if err := option.Validate(); err == nil {
-		t.Fatal("the account store requires the declared stress bound")
+	if err := option.Validate(); err != nil {
+		t.Fatalf("a venue-derived option is valid on the account store without a stress bound: %v", err)
+	}
+	// a written option without a stress bound reserves the strike notional (never the premium or zero)
+	if got := option.Collateral(-2, bd("3"), bd("1")); !got.Equal(option.Notional(2, bd("100"))) {
+		t.Fatalf("short collateral without a stress bound: %s", got)
 	}
 }
 

@@ -14,9 +14,10 @@ import (
 // conservative collateral within that contract, NOT a live solvency guarantee.
 //
 // Venue-derived options (InstrumentFromBanexgMarket) also carry the exercise style and the delivery of the
-// contract as data: "" is unknown. UnderlyingStressMax may then be zero (undeclared): the ledger Book margins a
-// short option from the rule set's option margin model and the underlying's price instead, and only the
-// account store, which reserves collateral from the stress bound, requires it.
+// contract as data: "" is unknown. UnderlyingStressMax may then be zero (undeclared): a short option is margined
+// from the venue's amount or the rule set's option margin model and the underlying's price instead (the Book's
+// shortOptionMargin, which the account store's admission gate calls too). Without a declared bound the store's
+// risk collateral of a written option is the strike notional (see Instrument.Collateral).
 type EuropeanOption struct {
 	UnderlyingID        string
 	Right               string // call or put
@@ -147,6 +148,12 @@ func (i Instrument) collateral(steps int64, mark, perpetualRate dnum.Dec) dnum.D
 	}
 	if steps >= 0 {
 		return i.Notional(steps, mark)
+	}
+	if !i.Option.StressBounded() {
+		// No declared stress scenario: the strike notional bounds the loss of a written put and stands for a
+		// written call's margin (admission uses the venue's amount or the rule set's model, never this). It is
+		// never the premium alone and never zero.
+		return i.Notional(absSteps(steps), i.Option.Strike)
 	}
 	bound := i.Option.Strike
 	if i.Option.Right == "call" {

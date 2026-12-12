@@ -13,8 +13,9 @@ import (
 //   - an order still open on a contract other than the one in effect had its roll decided but not carried out
 //     (restart between the decision and the exit, or after a deferred close): the same roll handler runs with an
 //     event rebuilt from the roll table (strat.State.RollPath), exactly as the live event would have;
-//   - an entry leg recorded by the order manager and never placed (restart between the exit and the entry leg,
-//     see HubOrderMgr.PendingRollEntries) is held again.
+//   - a manager with a roll state machine (roll_state.go) resumes its persisted records by itself on the first
+//     bar: the leg state says whether the close or the entry is still due. A manager without one holds the entry
+//     leg it recorded and never placed (see HubOrderMgr.PendingRollEntries) again.
 //
 // Both are idempotent: a roll that already ran leaves no open order on the old contract, the exit and entry
 // commands carry identities derived from the old leg (strat.RollExitCommandID / RollEntryCommandID), and the held

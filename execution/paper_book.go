@@ -128,8 +128,18 @@ func (a *PaperAdapter) bookFillLocked(order *paperOrder, event string, steps int
 		return TradeResult{}, err
 	}
 	b.orders[o.ID] = &BookOrder{ID: o.ID, Instrument: o.Instrument.ID, Side: o.Side, Filled: order.filled, FeeState: order.feeState}
+	// a bond trade pays (receives) accrued interest on top of the clean cost; a venue quoting dirty prices has
+	// it inside the price
+	accrued, err := bondTradeAccrued(o.Instrument, &a.cals, steps, nowMS)
+	if err != nil {
+		return TradeResult{}, err
+	}
+	var cost dnum.Dec
+	if accrued.IsPositive() && o.Instrument.Bond.QuoteMode == BondQuoteDirty {
+		cost = o.Instrument.Notional(steps, price).Sub(accrued)
+	}
 	res, err := b.ApplyTrade(Trade{ID: event, OrderID: o.ID, Instrument: o.Instrument.ID, Side: o.Side, Offset: o.Offset, Steps: steps,
-		Price: price, Maker: maker, AtMS: nowMS, Venue: venue})
+		Price: price, Cost: cost, Accrued: accrued, Maker: maker, AtMS: nowMS, Venue: venue})
 	if err != nil {
 		return res, err
 	}
@@ -306,7 +316,7 @@ func (a *PaperAdapter) applyBookEventLocked(ev BookEvent) error {
 // ApplyBookEvent applies a ledger event to the account and, on a simulated account, to its venue, under the
 // account's serialization: both change or neither does. See Store.ApplyBookEvent for the event kinds.
 // Expiry and delisting take the terminal-settlement path of the account (ApplyTerminalSettlement /
-// ApplyOptionExpiry); on a live account an option expiry is an *UnsupportedError.
+// ApplyOptionExpiry).
 func (b *SharedAccountBorrow) ApplyBookEvent(ev BookEvent) (bool, error) {
 	if ev.Kind == EventExpiry || ev.Kind == EventDelist {
 		return b.applyTerminalBookEvent(ev)
@@ -375,9 +385,6 @@ func (b *SharedAccountBorrow) applyTerminalBookEvent(ev BookEvent) (bool, error)
 		return false, unsupported("physical delivery at expiry", inst.ID)
 	}
 	if !simulated {
-		if inst.IsOption() {
-			return false, unsupported("option expiry on a live account", inst.ID)
-		}
 		var applied bool
 		err := b.use(func(s *SharedAccount) error {
 			return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {

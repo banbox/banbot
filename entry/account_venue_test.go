@@ -164,15 +164,14 @@ func TestHubAccountRegistrationAcceptsNonLinearInstruments(t *testing.T) {
 	}
 	option := unit("AAPL-C", execution.ValuationCashOption, "USD")
 	option.Instrument.Option = &execution.EuropeanOption{UnderlyingID: "AAPL", Right: "call", Strike: d("100"), ExpiryMS: 1781000000000, UnderlyingStressMax: d("1000")}
-	// a dry run simulates a single-leg option in the account ledger; only a real venue session refuses it, typed
+	// a single-leg option is carried by the account store on a simulated and on a real venue session alike
 	if decoded, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", option)); err != nil || len(decoded.Instruments) != 1 {
 		t.Fatalf("dry-run option: %+v, %v", decoded, err)
 	}
-	if err := ledgerSupports(option.Instrument, nil, "USD", false); !errors.Is(err, execution.ErrUnsupported) {
-		t.Fatalf("live option: %v", err)
-	}
-	if err := ledgerSupports(option.Instrument, nil, "USD", true); err != nil {
-		t.Fatalf("paper option: %v", err)
+	for _, paper := range []bool{false, true} {
+		if err := ledgerSupports(option.Instrument, nil, "USD", paper); err != nil {
+			t.Fatalf("option (paper=%v): %v", paper, err)
+		}
 	}
 	// leverage is a property of margined instruments only
 	levered := unit("AAPL", execution.ValuationSpot, "USD")

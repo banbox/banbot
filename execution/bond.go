@@ -34,7 +34,16 @@ type BondTerms struct {
 	QtyUnit string `json:",omitempty"`
 	// Zone is the IANA time zone whose civil dates the terms are in; "" is UTC.
 	Zone string `json:",omitempty"`
+	// QuoteMode is BondQuoteClean or BondQuoteDirty, what the venue's prices are (banexg.BondInfo.QuoteMode);
+	// "" means undocumented and the rule profile's convention (clean, settlement.accrued) applies.
+	QuoteMode string `json:",omitempty"`
 }
+
+// BondInfo.QuoteMode values (banexg.BondQuoteClean / BondQuoteDirty).
+const (
+	BondQuoteClean = "clean"
+	BondQuoteDirty = "dirty"
+)
 
 // Known reports whether the quantity unit was documented by the data source. A false value means the
 // profile's face-amount convention is an assumption that reports should flag.
@@ -47,6 +56,9 @@ func (t BondTerms) Validate() error {
 	}
 	if t.QtyUnit != "" && !t.Known() {
 		return fmt.Errorf("execution: bond quantity unit %q is not face or bonds", t.QtyUnit)
+	}
+	if t.QuoteMode != "" && t.QuoteMode != BondQuoteClean && t.QuoteMode != BondQuoteDirty {
+		return fmt.Errorf("execution: bond quote mode %q is not clean or dirty", t.QuoteMode)
 	}
 	return nil
 }

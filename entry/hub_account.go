@@ -22,8 +22,6 @@ import (
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // HubAccountConfig is sent privately by a robot. Hub YAML accounts are never
@@ -239,7 +237,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue 
 			if err != nil {
 				return binding, fmt.Errorf("hub: instrument %s rule override: %w", unit.Symbol, err)
 			}
-			expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override))
+			expected, err := execution.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withUnderlying(exchange, m, profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override)))
 			if err != nil {
 				if errors.Is(err, execution.ErrUnsupported) {
 					return binding, err
@@ -345,21 +343,19 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue 
 		if err := additional(ctx, request); err != nil {
 			return binding, err
 		}
-		// Day rolls and scheduled settlements of the rule-bound instruments, applied in the account's serial
-		// section. The Hub has no calendar store and its public feed carries no bar values: it ticks the
-		// always-open instruments on the wall clock.
+		// The Hub's own settlement host is the wall-clock fallback for the always-open instruments: it applies
+		// through the same path as the events the strategy processes ship (SharedAccountBorrow.ApplySettle,
+		// `/v1/settle-event`), under the same deterministic event identities, so whichever emitter is first
+		// wins and the other is a no-op. Instruments with a session calendar are emitted by the processes
+		// that have the calendars and bars; the host cannot resolve them and leaves them to those.
 		paper, _ := adapter.(*execution.PaperAdapter)
-		if host := newLedgerHost(c.Instruments, nil, paper, ledgerSink(ctx, account)); host.Tracked() > 0 || len(host.Untracked) > 0 {
-			if len(host.Untracked) > 0 {
-				log.Warn("hub: instruments with a session calendar get no day roll from this host", zap.Strings("instruments", host.Untracked))
-			}
-			if host.Tracked() > 0 {
-				host.SetSource(ledgerSource(ctx, account))
-				hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
-				hostDone := make(chan struct{})
-				go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
-				stopLedger = func() { stopHost(); <-hostDone }
-			}
+		if host := newLedgerHost(c.Instruments, nil, paper, ledgerSink(ctx, account)); host.Tracked() > 0 {
+			host.SetSource(ledgerSource(ctx, account))
+			host.SetLag(hubClockLag.Milliseconds())
+			hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
+			hostDone := make(chan struct{})
+			go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
+			stopLedger = func() { stopHost(); <-hostDone }
 		}
 		return execution.HubAccountBinding{Account: account, Shutdown: shutdown, RegisterAdditional: additional, Lifecycle: journal}, nil
 	}

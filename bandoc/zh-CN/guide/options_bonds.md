@@ -1,34 +1,37 @@
 # 期权与债券
 
-banbot 可以在**回测**中模拟场内期权与现券的交易：权利金与空头保证金、到期结算、应计利息与付息都由账户账本按品种规则处理。**实盘与实时模拟盘（`env: prod`、`env: dry_run`）不支持期权**，账户会按品种拒绝；债券的付息与到期兑付也不在实盘账户账本的处理范围内。本页说明哪些能用、哪些被拒绝以及如何配置。品种规则的通用说明见[交易规则](./trading_rules.md)，市场的写法见[多市场配置](./multi_market.md)。
+banbot 可以在**回测**中模拟场内期权与现券的交易：权利金与空头保证金、到期结算、应计利息与付息都由账户账本按品种规则处理。**实盘与实时模拟盘（`env: prod`、`env: dry_run`）支持单腿期权与债券**，同一套记账；多腿、组合保证金与反向期权不支持。本页说明哪些能用、哪些被拒绝以及如何配置。品种规则的通用说明见[交易规则](./trading_rules.md)，市场的写法见[多市场配置](./multi_market.md)。
 
 ## 支持范围
 
 | 能力 | 回测 | 实盘 / 实时模拟盘 |
 | --- | --- | --- |
-| 期权买入（单腿） | 支持：全额支付权利金，无保证金 | 拒绝（按品种） |
-| 期权卖出（单腿空头） | 支持：需要保证金模型和标的价格 | 拒绝（按品种） |
-| 期权到期现金结算 | 支持 | 拒绝 |
-| 实物交割期权 | 到期自动平仓或行权入标的（见下文） | 拒绝 |
+| 期权买入（单腿） | 支持：全额支付权利金，无保证金 | 支持 |
+| 期权卖出（单腿空头） | 支持：需要保证金模型和标的价格 | 支持：下单前按保证金准入，没有保证金模型以 `no_margin_model` 拒单 |
+| 期权到期现金结算 | 支持 | 支持（本地排期，或以场所报告为准） |
+| 实物交割期权 | 到期自动平仓或行权入标的（见下文） | 本地到期事件支持自动平仓与行权；场所到期入标的交割由场所快照（标的持仓变化 + 行权价现金）证明后入账，实盘应设 `exercise_policy: exercise`；提前行权/被指派不由快照解释，对账冻结并报类型化错误 |
 | 多腿组合、组合保证金 | 不支持 | 不支持 |
 | 反向（币本位）期权 | 不支持 | 不支持 |
-| 债券买卖（净价 + 应计利息） | 支持，需要已入库的债券条款 | 按现货类品种注册，取决于下单场所是否列出该品种 |
-| 债券付息、到期兑付 | 支持 | 账户账本不处理 |
+| 债券买卖（净价 + 应计利息） | 支持，需要已入库的债券条款 | 支持：成交现金含应计利息（按 T+N 结算日计息，需要交易日历），`quote_mode: dirty` 时成本扣除应计 |
+| 债券付息、到期兑付 | 支持 | 支持：登记日声明应收、付息日入账，到期按面值兑付 |
 | 债券卖空 | 取决于规则 profile（`bond` 为不允许） | 同左 |
 
-### 实盘如何拒绝期权
+### 实盘上的期权与债券
 
-实盘（`env: prod`）账户在启动时逐个注册品种。期权品种被账户拒绝，其它品种不受影响（`env: dry_run` 的模拟账户由账本自己撮合，接受单腿期权；`Store` 账户上的期权到期与行权事件仍是类型化未支持）：
+- **归属**：多个策略持有同一合约时，每个事件按持有 lot 的数量比例分配，每一侧只舍入一次，余额单位按最大余数确定性分给 lot，无法解释的金额进入未分配余额；平仓类事件（到期平仓、兑付、行权）对每个 lot 精确。票息在登记日按持有人声明，付息日付给登记日持有人。
+- **场所事实优先**：场所自行结算时，账户在对账前以场所快照所证明的金额，按与本地排期相同的确定事件 id 入账；之后到达的本地排期事件被识别为已完成，不会重复入账，先到的本地事件则使场所报告无需解释。可解释的：停机或运行期间场所已付的票息（账本最后切换日之后、尚未入账的付息日，金额须与持仓×每单位票息逐项相符）、债券到期兑付（含最后一期票息）、现金交割期权的到期（作废或能由现金还原为整 tick 内在价值）、实物交割期权的到期（作废，或标的持仓变化与行权价现金相符；场所不报告 fixing，取标的最近行情，不在价内则取价内一个 tick）。解释不了的情形（提前行权/被指派、数量只减少、多个期权合并差额、现金与上述不符）不入账，账户对账冻结并报类型化的现金/仓位不一致。
+- **重启**：事件 id 确定、入账幂等；重启后未付的票息应收按付息日补排，停机期间的到期/付息按上述规则对账。
+- **标的**：期权的标的由场所市场的 `underlying` 在同一场所解析为账户内的品种；场所没有列出该标的时，期权被类型化拒绝。
+- **未经真实券商验证**：保证金公式、费用与应计口径只在夹具场所上验证。
 
-- 启动日志出现告警 `instrument is not traded by this account: its orders are refused`，附带原因。
-- 原因是类型化错误 `*execution.UnsupportedError`（`errors.Is(err, execution.ErrUnsupported)` 为真），文本为 `execution: live option execution (research/paper only: single-leg options are simulated by the account ledger in back-tests and dry runs; the shared account store has no lot attribution for option expiry, exercise or short margin, and multi-leg orders and portfolio margin are not modelled) is not supported (<品种>)`。
-- 策略对该品种下单时，请求被拒绝并返回错误码 `errs.CodeNotSupport`，日志为 `order refused: the instrument is not traded by this account`；没有任何订单发往场所，账户的其它品种继续交易。
+实盘仍然按品种拒绝：多腿组合、组合保证金、反向期权，以及下列情形（均为类型化 `*execution.UnsupportedError` 或明确错误）：
 
 同样按品种拒绝的还有：
 
 | 情形 | 错误文本 |
 | --- | --- |
-| 实物交割的合约 | `physical delivery of a contract (the ledger settles contracts in cash)` |
+| 无法解析标的的期权 | `option without a resolved underlying instrument` |
+| 没有交易日历的 T+N 债券 | `the trading calendar of a bond settling on T+N is unknown`（`ErrCalendarUnknown`） |
 | 结算币与账户结算币不同的品种 | `instrument settled in X on an account whose settlement currency is Y` |
 | 品种所在市场没有下单场所（`broker`） | `market <标签> has no broker: <品种> can only be researched and backtested` |
 

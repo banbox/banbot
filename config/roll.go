@@ -30,6 +30,20 @@ const DefaultGuardDays = 1
 // DefaultCloseRetryBars is the default of RollConfig.CloseRetryBars.
 const DefaultCloseRetryBars = 5
 
+// What a live or dry-run roll does when the close of the old leg is still not done after the retry bound
+// (RollConfig.OnCloseFail). The back-test always closes at the old contract's last known price instead.
+const (
+	// OnCloseFailHold keeps the position on the old contract, reports roll_close_failed (event and alert) and stops
+	// rolling that lot automatically; the expiry guard stays the last safety net (default).
+	OnCloseFailHold = "hold"
+	// OnCloseFailRetryNextSession keeps the lot rolling: after the bound the lot is reported once and tried again,
+	// with a fresh bound, from the first bar of the next trading day.
+	OnCloseFailRetryNextSession = "retry_next_session"
+)
+
+// OnCloseFails are the accepted values of RollConfig.OnCloseFail.
+var OnCloseFails = []string{OnCloseFailHold, OnCloseFailRetryNextSession}
+
 // RollConfig is `markets.<label>.roll`.
 type RollConfig struct {
 	// Rule: lead (default), calendar or venue, see orm.RollRule.
@@ -44,13 +58,17 @@ type RollConfig struct {
 	// GuardDays is the expiry safety net: a position still open in a contract GuardDays trading days before its
 	// expiry or later is closed (never left to physical delivery). 0 = DefaultGuardDays, negative = off.
 	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days"`
-	// CloseRetryBars (back-test): the close of the old contract at a roll is matched like any exit on the old
-	// contract's raw bar at the roll bar (price limits, session and suspension apply). A close the old contract
-	// cannot take (locked at a limit, suspended, closed) stays pending and is retried on the old contract's raw bar
-	// of each following bar, at most CloseRetryBars bars after the roll bar; then the position is closed at the old
-	// contract's last known price (WARN log, EvtOrderRejected to the strategy). 0 = DefaultCloseRetryBars (5),
-	// negative = no retry (the first refusal falls back at once).
+	// CloseRetryBars: the close of the old contract at a roll is attempted on the roll bar and, while the old
+	// contract cannot take it (locked against the closing side at a price limit, suspended, outside a tradable
+	// session, or refused by the venue for a reason that can pass), on each following bar of the series' timeframe,
+	// at most CloseRetryBars bars after the roll bar. Back-test: the attempt is matched on the old contract's raw
+	// bar; when the bound is exhausted the position is closed at the old contract's last known price (WARN log,
+	// EvtOrderRejected roll_close_deferred). Live and dry-run: the attempt is sent to the venue unless the known
+	// price limits, status and session already say it cannot fill; when the bound is exhausted OnCloseFail decides.
+	// 0 = DefaultCloseRetryBars (5), negative = no retry (the first failed attempt is the last).
 	CloseRetryBars int `yaml:"close_retry_bars,omitempty" mapstructure:"close_retry_bars"`
+	// OnCloseFail (live and dry-run only): OnCloseFailHold (default) or OnCloseFailRetryNextSession.
+	OnCloseFail string `yaml:"on_close_fail,omitempty" mapstructure:"on_close_fail"`
 }
 
 // CloseRetries returns the effective number of retry bars after the roll bar.
@@ -67,10 +85,22 @@ func (r *RollConfig) Normalize(path string) error {
 	if r.Rule != "" && !slices.Contains(RollKinds, r.Rule) {
 		return fmt.Errorf("%s.rule: unknown roll rule %q, expected one of: %s", path, r.Rule, strings.Join(RollKinds, ", "))
 	}
+	r.OnCloseFail = strings.ToLower(strings.TrimSpace(r.OnCloseFail))
+	if r.OnCloseFail != "" && !slices.Contains(OnCloseFails, r.OnCloseFail) {
+		return fmt.Errorf("%s.on_close_fail: unknown value %q, expected one of: %s", path, r.OnCloseFail, strings.Join(OnCloseFails, ", "))
+	}
 	if r.Rank < 0 || r.LeadDays < 0 || r.ExpiryDays < 0 {
 		return fmt.Errorf("%s: rank, lead_days and expiry_days cannot be negative", path)
 	}
 	return nil
+}
+
+// CloseFail returns the effective terminal behaviour of a live roll close that ran out of retries.
+func (r *RollConfig) CloseFail() string {
+	if r == nil || r.OnCloseFail == "" {
+		return OnCloseFailHold
+	}
+	return r.OnCloseFail
 }
 
 // Guard returns the effective safety-net distance in trading days, 0 when it is off.

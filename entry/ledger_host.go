@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"time"
 
 	"github.com/banbox/banbot/execution"
 )
@@ -10,15 +11,24 @@ type ledgerHost = execution.SettleHost
 
 var newLedgerHost = execution.NewSettleHost
 
-// ledgerSink applies a book event to an account's store inside the account's serial section.
+// hubClockSender names the Hub's own wall-clock host in the account's settle status.
+const hubClockSender = "hub-clock"
+
+// hubClockLag is how far the Hub's wall-clock host runs behind the clock: the strategy processes that have the
+// bars (settlement prices of the daily marks) emit the day's events first, the clock only fills in when none did.
+const hubClockLag = 15 * time.Minute
+
+// ledgerSink applies a book event to an account's ledger inside the account's serial section: the same apply
+// path (SharedAccountBorrow.ApplySettle) the events of the strategy processes take through `/v1/settle-event`.
 func ledgerSink(ctx context.Context, account *execution.SharedAccount) func(execution.BookEvent) error {
 	return func(event execution.BookEvent) error {
 		borrow := account.Borrow()
 		defer borrow.Release()
-		return borrow.WithState(func(state *execution.SharedAccount) error {
-			_, err := state.Store().ApplyBookEvent(ctx, event)
+		out, err := borrow.ApplySettle(ctx, hubClockSender, event)
+		if err != nil {
 			return err
-		})
+		}
+		return out.Err()
 	}
 }
 

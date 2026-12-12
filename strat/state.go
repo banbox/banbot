@@ -48,6 +48,9 @@ type State struct {
 	mapped                map[int32]mappedContract  // continuous sid -> contract in effect
 	rollChecked           map[int32]bool            // continuous sids whose interrupted rolls were reconciled
 	rollLines             map[int32]*orm.FactorLine // continuous sid -> roll table the feeder runs on (roll_line.go)
+	contractQuotes        map[string]ContractQuote  // contract symbol -> last raw bar facts (roll_market.go)
+	rejectObsMu           sync.RWMutex
+	rejectObs             []FnRejectObserver
 	orderProcessor        FuncProcessOrders
 	orderRequestObserver  OrderRequestObserver
 	orderProcessorOwner   any

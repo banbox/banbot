@@ -214,6 +214,7 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []Instrument, qu
 			if _, ok := s.markets[i.ID]; !ok {
 				s.markets[i.ID] = accountMarket{instrument: i.Clone(), quote: quote, clock: clock}
 			}
+			s.store.setMarkQuote(i.ID, quote)
 		}
 		return nil
 	})

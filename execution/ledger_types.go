@@ -79,17 +79,18 @@ func (i Instrument) BaseNotional(steps int64, price dnum.Dec) dnum.Dec {
 	return i.inBase(i.Notional(steps, price))
 }
 
-// Validate checks the descriptor for the account store: a cash option there must declare the research stress
-// bound its collateral is computed from.
+// Validate checks the descriptor for the account store. A cash option may declare the research stress bound its
+// collateral is computed from (EuropeanOption.UnderlyingStressMax); a venue-derived option declares none and is
+// margined by the venue's amount or the rule set's option margin model (see Instrument.Collateral and the
+// admission gate of Store.PrepareOrder).
 func (i Instrument) Validate() error {
-	if err := i.validate(true); err != nil {
+	if err := i.validate(false); err != nil {
 		return err
 	}
 	return nil
 }
 
-// validateBook is Validate for the ledger Book: a short option's margin comes from the rule set's option
-// margin model (or the venue's amounts) and the underlying's price, so the stress bound is optional.
+// validateBook is Validate for the ledger Book.
 func (i Instrument) validateBook() error { return i.validate(false) }
 
 func (i Instrument) validate(needStress bool) error {
@@ -99,7 +100,7 @@ func (i Instrument) validate(needStress bool) error {
 	switch i.Valuation {
 	case ValuationCashOption:
 		if i.Option == nil || !canonicalID(i.Option.UnderlyingID) || i.Option.UnderlyingID == i.ID || (i.Option.Right != "call" && i.Option.Right != "put") || !i.Option.Strike.IsPositive() || i.Option.ExpiryMS <= 0 || i.Option.UnderlyingStressMax.IsNegative() || needStress && !i.Option.UnderlyingStressMax.IsPositive() {
-			return errors.New("execution: option requires a payoff identity and, in the account store, a declared research stress bound")
+			return errors.New("execution: option requires a payoff identity (underlying, call or put, strike, expiry)")
 		}
 		switch i.Option.Exercise {
 		case "", ExerciseEuropean, ExerciseAmerican, ExerciseBermudan:
@@ -243,6 +244,9 @@ type FillReport struct {
 	// Fees itemises Fee (commission / tax / transfer / exchange) when the source knows the components. Its
 	// Total must equal the incremental fee; otherwise the fee is recorded as commission.
 	Fees *FeeBreakdown `json:",omitempty"`
+	// Accrued is the interest of a bond fill the venue itself reported (incremental reports); zero lets the
+	// store compute it from the bond terms to the settlement date.
+	Accrued dnum.Dec `json:",omitzero"`
 }
 
 type VirtualLot struct {
@@ -254,6 +258,10 @@ type VirtualLot struct {
 	RealizedPnL dnum.Dec
 	Fees        dnum.Dec
 	Funding     dnum.Dec
+	// Accrued is the interest bought (sold) with the open quantity of a bond lot and not yet recovered by a
+	// coupon; Income is the interest income the lot realised (coupons net of it, accrued of its sales).
+	Accrued dnum.Dec `json:",omitzero"`
+	Income  dnum.Dec `json:",omitzero"`
 	// Sides is the per-direction detail of the account's actual position in a two-sided (hedged)
 	// instrument: SignedSteps is then Long − Short and CostBasis the sum of both open notionals. nil for
 	// strategy lots and for one-way instruments.

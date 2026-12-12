@@ -82,7 +82,7 @@ _ = effective
 
 场所、市场类型与计价币只在 `markets` 下声明；`markets.<label>` 下的未知键在加载时报错。凭据不嵌套在场所名下，写作 `accounts.<name>.venue` 与同级的 `prod`/`test`。
 
-`markets.<label>.roll`（`RollConfig`：`rule`（`RollKinds`：lead 默认 / calendar / venue）/`rank`/`lead_days`/`expiry_days`/`guard_days`/`close_retry_bars`，`Normalize` 校验规则名与非负值，`Guard()` 给出到期保护天数（默认 1，负数关闭），`CloseRetries()` 给出回测旧腿平仓重试 bar 数，默认 5，负数不重试）与 `run_policy[].roll`（`RollPolicies`：`auto` 默认/`manual`/`close_only`，`RollPolicyOf`）配置连续合约换月，见[连续合约](../guide/strat_custom.md#continuous)。
+`markets.<label>.roll`（`RollConfig`：`rule`（`RollKinds`：lead 默认 / calendar / venue）/`rank`/`lead_days`/`expiry_days`/`guard_days`/`close_retry_bars`，`Normalize` 校验规则名与非负值，`Guard()` 给出到期保护天数（默认 1，负数关闭），`CloseRetries()` 给出旧腿平仓重试 bar 数（回测与实盘共用），默认 5，负数不重试；`on_close_fail`（`hold` 默认/`retry_next_session`，`CloseFail()`）决定实盘重试用尽后的处理）与 `run_policy[].roll`（`RollPolicies`：`auto` 默认/`manual`/`close_only`，`RollPolicyOf`）配置连续合约换月，见[连续合约](../guide/strat_custom.md#continuous)。
 
 常用根结构包括 `DatabaseConfig`（`DbType`、`Url`、`SIDRegistryURL` 等）、`APIServerConfig`、`UserConfig`、`PairMgrConfig`、`StratPerfConfig` 和 `AccountConfig`。完整 YAML 字段以配置模板为准；凭据在根 `accounts`，不能用执行账户配置替代真实交易授权。键的含义见[配置指南](../guide/configuration.md)。`Config.LLMModels` 对应 `llm_models`，`GetLLMModel(name) (*llm.LLMModelConfig, error)` 按名读取，`GetLLMModelNames() []string` 返回升序模型名。`RPCChannels` 是类型配置映射，支持 `wework`、`mail`/`email`、`telegram`；根 `Webhook` 是消息模板。通知参数见[通知指南](../guide/notifications.md)。
 

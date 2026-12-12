@@ -59,17 +59,19 @@ func TestStoreBondAndOptionPersist(t *testing.T) {
 		}
 		buy("note", note, 100000, "99.5")
 		buy("call", option, 2, "3")
-		// a coupon with a record date before its pay date is a receivable the store does not track: typed error
+		// a coupon the pay date of which is after the record date is a receivable of the record date's holders
 		split := BookEvent{ID: "cpn-split", Kind: EventCoupon, Instrument: note.ID, AtMS: utcMS(t, "2024-07-08 00:00"), PayAtMS: utcMS(t, "2024-07-15 00:00"), PerUnit: bd("0.02")}
-		if _, err := store.ApplyBookEvent(ctx, split); !errors.Is(err, ErrUnsupported) {
-			t.Fatalf("declared coupon: %v", err)
+		if applied, err := store.ApplyBookEvent(ctx, split); err != nil || !applied {
+			t.Fatalf("declared coupon: %v %v", applied, err)
 		}
-		for _, kind := range []EventKind{EventCouponPay, EventRedeem, EventExpiryClose, EventExercise} {
-			if _, err := store.ApplyBookEvent(ctx, BookEvent{ID: "x-" + string(kind), Kind: kind, Instrument: note.ID, AtMS: 1}); !errors.Is(err, ErrUnsupported) {
-				t.Fatalf("%s on a store account: %v", kind, err)
-			}
+		if applied, err := store.ApplyBookEvent(ctx, BookEvent{ID: "cpn-split-pay", Kind: EventCouponPay, Instrument: note.ID, AtMS: utcMS(t, "2024-07-15 00:00"), Ref: split.ID}); err != nil || !applied {
+			t.Fatalf("coupon pay: %v %v", applied, err)
 		}
-		coupon := BookEvent{ID: "cpn", Kind: EventCoupon, Instrument: note.ID, AtMS: utcMS(t, "2024-07-15 00:00"), PerUnit: bd("0.02")}
+		// the book holds the note with no coupon left to declare; the paid receivable is final
+		if _, err := store.ApplyBookEvent(ctx, BookEvent{ID: "cpn-split-pay2", Kind: EventCouponPay, Instrument: note.ID, AtMS: utcMS(t, "2024-07-15 00:00"), Ref: split.ID}); err == nil {
+			t.Fatal("a coupon paid twice")
+		}
+		coupon := BookEvent{ID: "cpn", Kind: EventCoupon, Instrument: note.ID, AtMS: utcMS(t, "2024-07-16 00:00"), PerUnit: bd("0.02")}
 		if applied, err := store.ApplyBookEvent(ctx, coupon); err != nil || !applied {
 			t.Fatalf("coupon: %v %v", applied, err)
 		}
@@ -101,7 +103,7 @@ func TestStoreBondAndOptionPersist(t *testing.T) {
 			if got := b.insts[option.ID]; got.Option == nil || got.Option.Exercise != ExerciseAmerican || got.Option.Delivery != DeliveryPhysical || !got.Option.Strike.Equal(bd("100")) {
 				return fmt.Errorf("option facts lost: %+v", got.Option)
 			}
-			if !b.Position(note.ID).Income.Equal(bd("2000")) || !b.Cash("USD").Available.Equal(bd("500000").Sub(bd("99500")).Sub(bd("600")).Add(bd("2000"))) {
+			if !b.Position(note.ID).Income.Equal(bd("4000")) || !b.Cash("USD").Available.Equal(bd("500000").Sub(bd("99500")).Sub(bd("600")).Add(bd("4000"))) {
 				return fmt.Errorf("restored income %s cash %s", b.Position(note.ID).Income, b.Cash("USD").Available)
 			}
 			return nil

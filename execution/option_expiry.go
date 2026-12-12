@@ -29,7 +29,7 @@ func (e OptionExpiry) validate() error {
 	if !e.Instrument.IsOption() || e.Fixing.IsNegative() || e.FixingAtMS != e.Instrument.Option.ExpiryMS || e.PublishedMS < e.FixingAtMS || e.AtMS < e.PublishedMS {
 		return errors.New("execution: expiry requires a published exact-expiry nonnegative fixing")
 	}
-	if e.Fixing.GreaterThan(e.Instrument.Option.UnderlyingStressMax) {
+	if e.Instrument.Option.StressBounded() && e.Fixing.GreaterThan(e.Instrument.Option.UnderlyingStressMax) {
 		return errors.New("execution: fixing exceeds declared research stress scenario bound")
 	}
 	return nil
@@ -90,6 +90,9 @@ func (s *Store) OptionSettled(ctx context.Context, instrument Instrument) (bool,
 
 func (s *Store) rejectSettledOption(tx *storeTxn, instrument Instrument) error {
 	if err := s.rejectTerminalInstrument(tx, instrument); err != nil {
+		return err
+	}
+	if err := s.rejectBookClosed(tx, instrument); err != nil {
 		return err
 	}
 	if !instrument.IsOption() {

@@ -163,8 +163,13 @@ type HubOrderMgr struct {
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
 	// settle drives the ledger events of an embedded account (hub_roll.go)
-	settle     *execution.SettleHost
-	settleOnce sync.Once
+	settle       *execution.SettleHost
+	settleOnce   sync.Once
+	settleRemote *execution.RemoteSettle // remote Hub: the delivery of the host's events (hub_settle.go)
+	settleDone   chan struct{}           // closed when the remote host's retry loop has stopped
+	// rolls is the roll state machine of the account (hub_roll.go, roll_state.go); its records live in the journal
+	rolls    *rollBook
+	rollOnce sync.Once
 	// sendWake/sendDone/sendReady drive the asynchronous sender (hub_order_send.go); unknownLots marks the orders
 	// (facade ids) whose venue outcome is unknown; unknownSince/unknownNotified bound that state in time.
 	sendWake        chan struct{}
@@ -331,6 +336,7 @@ func NewHubOrderMgr(deps RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdCb
 	go m.run()
 	go m.sendLoop()
 	m.wakeSender()
+	bindSettleManager(m)
 	return m, nil
 }
 
@@ -424,7 +430,13 @@ func (m *HubOrderMgr) fail(err error) {
 }
 func (m *HubOrderMgr) LastError() error { m.mu.Lock(); defer m.mu.Unlock(); return m.lastError }
 
-func (m *HubOrderMgr) CleanUp() *errs.Error { m.cancel(); <-m.done; <-m.sendDone; return nil }
+func (m *HubOrderMgr) CleanUp() *errs.Error {
+	m.cancel()
+	<-m.done
+	<-m.sendDone
+	m.stopSettle()
+	return nil
+}
 
 func (m *HubOrderMgr) resumeCommands() error {
 	// The owner accepts a strategy's commands only with a strictly increasing

@@ -96,7 +96,8 @@ func (e *venueMinimumError) Is(target error) bool { return target == ErrVenueMin
 // orderRejectCodes is the closed set of order-entry rejection codes (*OrderRejection) a Hub reports as such:
 // every rule reason (rule.Reason.String) and the ledger's own codes. Like hubRejectCodes they are fixed strings.
 var orderRejectCodes = func() map[string]bool {
-	codes := map[string]bool{RejectInsufficientFunds: true, RejectSessionClosed: true, RejectUnknownInstrument: true, RejectPositionClosed: true, RejectExpired: true, RejectPriceOffTick: true}
+	codes := map[string]bool{RejectInsufficientFunds: true, RejectSessionClosed: true, RejectUnknownInstrument: true, RejectPositionClosed: true, RejectExpired: true, RejectPriceOffTick: true,
+		RejectNoMarginModel: true, RejectUnderlyingUnavailable: true}
 	for reason := rule.Reason(1); reason.String() != "unknown"; reason++ {
 		codes[reason.String()] = true
 	}

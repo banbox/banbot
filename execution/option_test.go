@@ -2,8 +2,8 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -343,8 +343,8 @@ func TestOptionRejectsBackdatedFillAfterSettlementAndLiveAdapter(t *testing.T) {
 	if after.Checkpoint != before.Checkpoint || !after.AccountSettledCash.Equal(before.AccountSettledCash) {
 		t.Fatal("rejected fill changed ledger")
 	}
-	if _, err := NewBanexgAdapter(ctx, nil, BanexgAdapterConfig{Instruments: []BanexgInstrument{{Instrument: i}}}); err == nil || !strings.Contains(err.Error(), "research/paper") {
-		t.Fatal("live adapter option boundary", err)
+	if _, err := NewBanexgAdapter(ctx, nil, BanexgAdapterConfig{Instruments: []BanexgInstrument{{Instrument: i}}}); err == nil || errors.Is(err, ErrUnsupported) {
+		t.Fatal("a live adapter no longer refuses options by type; it fails on its missing binding only", err)
 	}
 	i.Option = nil
 	if err := i.Validate(); err == nil {

@@ -34,9 +34,11 @@ type Store struct {
 	releaseLease func() error
 
 	boundMu sync.RWMutex
-	bound   map[string]Instrument // rule-derived descriptors by identity (BindInstruments)
-	fx      FXRates               // values other currencies in the settlement domain (SetFXRates)
-	extras  atomic.Int32          // whether per-currency attribution / receivable records exist
+	bound   map[string]Instrument                                                 // rule-derived descriptors by identity (BindInstruments)
+	fx      FXRates                                                               // values other currencies in the settlement domain (SetFXRates)
+	extras  atomic.Int32                                                          // whether per-currency attribution / receivable records exist
+	quotes  map[string]func(context.Context, string, int64) (VisibleQuote, error) // underlying marks (setMarkQuote)
+	cals    calendars                                                             // trading calendars for the settlement date of bond trades (SetCalendars)
 }
 
 type storeTxContextKey struct{}
@@ -390,7 +392,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 		if err := s.rejectSettledOption(tx, order.Instrument); err != nil {
 			return err
 		}
-		if err := s.admitByRules(tx, order); err != nil {
+		if err := s.admitByRules(ctx, tx, order, nowMS); err != nil {
 			return err
 		}
 		var planBody string
