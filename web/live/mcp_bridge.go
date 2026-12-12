@@ -24,7 +24,7 @@ func liveCoreError(err error) error {
 		if fe.Code == fiber.StatusBadRequest {
 			stage = "validation"
 		}
-		return liveToolError(stage, "", fe.Message)
+		return &mcp.ToolError{Code: mcp.CodeOfStatus(fe.Code), Stage: stage, Reason: fe.Message}
 	}
 	var failure *mcp.ToolError
 	if errors.As(err, &failure) {

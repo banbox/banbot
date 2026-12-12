@@ -85,15 +85,15 @@ func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 		return body.Items
 	}
 
-	request("source=bot&orderId=all", "acc", "", 401)
+	request("source=bot&order_id=all", "acc", "", 401)
 	request("source=position&symbol=all", "other", token, 403)
-	request("source=bot&orderId=0", "acc", token, 400)
-	request("source=bot&orderId=19", "acc", token, 404)
+	request("source=bot&order_id=0", "acc", token, 400)
+	request("source=bot&order_id=19", "acc", token, 404)
 	if exchange.calls != 0 {
 		t.Fatal("rejected queries reached exchange")
 	}
 	for _, id := range []string{"all", "18"} {
-		rows := request("source=bot&orderId="+id, "acc", token, 200)
+		rows := request("source=bot&order_id="+id, "acc", token, 200)
 		if len(rows) != 1 || rows[0].OrderID != "18" || rows[0].Quantity == nil ||
 			*rows[0].Quantity != 3 || rows[0].Notional != nil || rows[0].PnL != nil {
 			t.Fatalf("unexpected bot preview: %+v", rows)

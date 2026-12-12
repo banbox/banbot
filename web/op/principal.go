@@ -28,6 +28,9 @@ type Principal struct {
 	// SameOrigin marks a browser request that passed the same-origin check; handlers that accept
 	// browser-held secrets require it.
 	SameOrigin bool
+	// IdempotencyKey is the Idempotency-Key request header; operations that accept a key in their input
+	// fall back to it.
+	IdempotencyKey string
 }
 
 // Can reports whether the principal may use level on account. An empty account

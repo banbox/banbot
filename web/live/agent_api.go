@@ -64,21 +64,16 @@ type agentOrderIn struct {
 	ID int `json:"id" query:"id" validate:"required,gt=0,lt=9223372036854775807"`
 }
 
-type agentOrderOut struct {
-	Data any `json:"data"`
-}
-
 // agentOrderOp reads one bot order for the agent page.
 func (h *apiHandlers) agentOrderOp() op.Op {
-	return op.Operation[*apiHandlers, agentOrderIn, agentOrderOut]{
+	return op.Operation[*apiHandlers, agentOrderIn, *botOrder]{
 		Meta: op.Meta{Name: "get_agent_order", Summary: "Read one bot order for the agent page", Path: "/agent/order", Level: op.Read, Idempotent: true},
-		Handle: func(ctx context.Context, h *apiHandlers, in agentOrderIn) (agentOrderOut, error) {
+		Handle: func(ctx context.Context, h *apiHandlers, in agentOrderIn) (*botOrder, error) {
 			p, err := op.RequireAccount(ctx)
 			if err != nil {
-				return agentOrderOut{}, err
+				return nil, err
 			}
-			order, err := h.readOrderDetail(ctx, p.Account, in.ID)
-			return agentOrderOut{Data: order}, err
+			return h.readOrderDetail(ctx, p.Account, in.ID)
 		},
 	}.Bind(h)
 }

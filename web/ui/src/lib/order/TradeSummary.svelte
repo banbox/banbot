@@ -8,8 +8,12 @@
 		drawdowns: { peak_ms: number; trough_ms: number; recovery_ms: number; depth: number }[] | null;
 		holding_duration: { from_ms: number; to_ms: number; count: number }[];
 	}
-	let { request }: { request: () => Promise<{ code: number; data?: Summary; msg?: string }> } =
-		$props();
+	let {
+		request
+	}: {
+		// A bare summary (live) or one wrapped in `data` (backtest reports).
+		request: () => Promise<{ code: number; msg?: string; data?: Summary } & Partial<Summary>>;
+	} = $props();
 	let data = $state.raw<Summary>();
 	let loading = $state(false);
 	let error = $state('');
@@ -20,10 +24,11 @@
 		data = undefined;
 		try {
 			const result = await request();
-			if (result.code !== 200 || !result.data) {
+			const summary = result.data ?? (result.holding_duration ? (result as Summary) : undefined);
+			if (result.code !== 200 || !summary) {
 				error = result.msg || m.order_diagnostics_unavailable();
 			} else {
-				data = result.data;
+				data = summary;
 			}
 		} catch {
 			error = m.order_diagnostics_unavailable();

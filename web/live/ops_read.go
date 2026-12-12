@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"slices"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -54,6 +55,7 @@ func (h *apiHandlers) botAccountOps() []op.Op {
 func (h *apiHandlers) mountBotOps(api fiber.Router) {
 	op.Fiber(api, op.FiberOptions{Principal: h.requestPrincipal}, h.botInfoOps()...)
 	op.Fiber(api, op.FiberOptions{Principal: h.accountPrincipal}, h.botAccountOps()...)
+	h.mountDashboardOps(api)
 	op.Fiber(api.Group("/kline"), op.FiberOptions{Principal: h.accountPrincipal}, base.KlineSeriesOps(h.deps.DataDeps())...)
 }
 
@@ -68,7 +70,7 @@ func (h *apiHandlers) apiMounts(cfg config.LiveMCPConfig) []op.Mount {
 	return []op.Mount{
 		{Prefix: "/api", Ops: connectOps[:1]},
 		{Prefix: "/api/bot", Ops: h.botInfoOps()},
-		{Prefix: "/api/bot", Ops: append(append(append(h.botAccountOps(), h.scriptReadOps()...), h.scriptPreAuthOps()...), h.agentOrderOp()), Headers: []op.Header{accountHeader}},
+		{Prefix: "/api/bot", Ops: slices.Concat(h.botAccountOps(), h.dashboardOps(), h.toolOps(), h.dashboardOnlyOps(), h.controlOps(), h.configEditOps(), []op.Op{h.notificationTestOp()}, h.scriptReadOps(), h.scriptPreAuthOps(), []op.Op{h.agentOrderOp()}), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/bot", Ops: connectOps[1:], Headers: []op.Header{{Name: "X-Account", Description: accountHeader.Description}}},
 		{Prefix: "/api/bot/kline", Ops: base.KlineSeriesOps(h.deps.DataDeps()), Headers: []op.Header{accountHeader}},
 		{Prefix: "/api/kline", Ops: base.KlineOps(h.deps.DataDeps())},
@@ -84,4 +86,16 @@ func (h *apiHandlers) openAPIDoc(cfg config.LiveMCPConfig) []byte {
 // OpMounts lists the operation routes a live robot can serve, for the generated TypeScript types.
 func OpMounts() []op.Mount {
 	return newAPIHandlers(nil).apiMounts(config.LiveMCPConfig{})
+}
+
+// dashboardOps are the account operations of the dashboard that are also MCP tools; their REST principal
+// carries the highest level and the per-account roles (see requireAccountRole).
+func (h *apiHandlers) dashboardOps() []op.Op {
+	return slices.Concat(h.accountReadOps(), h.orderReadOps(), h.statusOps(), h.accountWriteOps())
+}
+
+// mountDashboardOps registers the dashboard operation routes on router.
+func (h *apiHandlers) mountDashboardOps(router fiber.Router) {
+	op.Fiber(router, op.FiberOptions{Principal: h.dashboardPrincipal, Before: []fiber.Handler{marketFromRequest}},
+		slices.Concat(h.dashboardOps(), h.toolOps(), h.dashboardOnlyOps(), h.controlOps(), h.configEditOps(), []op.Op{h.notificationTestOp()})...)
 }

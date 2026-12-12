@@ -166,7 +166,7 @@ func TestLiveApprovalRequesterCannotUseLegacyWrite(t *testing.T) {
 	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
 	manager := &liveMCPOrderManager{}
 	seedLiveApprovalOrders(h, manager, 1)
-	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"orderId":"1"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"order_id":"1"}`))
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trader"))
 	req.Header.Set("X-Account", "acc")
 	req.Header.Set("Content-Type", "application/json")

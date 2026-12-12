@@ -53,12 +53,14 @@
 		// 下面条件跟search无关
 		startMS: 0,
 		endMS: 0,
-		afterId: 1,
+		cursor: '',
 		page: 0,
 		pageSize: 10
 	});
 
 	let total = $state(0);
+	// Cursors of the order pages seen so far: jobCursors[n - 1] opens page n (the first is empty).
+	let jobCursors = $state.raw<string[]>(['']);
 	let tradeList = $state<InOutOrder[]>([]);
 	let pairOrders = $state<InOutOrder[]>([]);
 	let detailOrder = $state<InOutOrder | null>(null);
@@ -138,7 +140,7 @@
 			clickOrder = drawOrder = null;
 			void loadGroupStats();
 			void getAccApi('/exs_map').then((rsp) => {
-				if (active && rsp.code === 200) exsMap = rsp.data;
+				if (active && rsp.code === 200) exsMap = rsp.symbols;
 			});
 		});
 		return () => {
@@ -191,19 +193,21 @@
 
 	async function loadOrders() {
 		const rsp = await getAccApi('/orders', {
-			symbols: job.symbol,
-			source: 'bot',
+			symbol: job.symbol,
 			strategy: job.strategy,
-			enterTag: job.enterTag,
-			exitTag: job.exitTag,
-			startMs: job.startMS,
-			stopMs: job.endMS,
+			enter_tag: job.enterTag,
+			exit_tag: job.exitTag,
+			start_ms: job.startMS || undefined,
+			stop_ms: job.endMS || undefined,
 			limit: job.pageSize,
-			afterId: job.afterId
+			cursor: job.cursor || undefined
 		});
 		if (rsp.code === 200) {
-			tradeList = rsp.data ?? [];
-			total = rsp.total ?? 0;
+			tradeList = rsp.items ?? [];
+			jobCursors = [
+				...jobCursors.slice(0, Math.max(job.page, 1)),
+				...(rsp.next_cursor ? [rsp.next_cursor as string] : [])
+			];
 		} else {
 			alerts.error(rsp.msg ?? m.load_orders_failed());
 			return;
@@ -233,15 +237,19 @@
 		groupStatus = 'loading';
 		const version = ++groupRequest;
 		const rsp = await getAccApi('/group_sta', {
-			...search,
-			startTime: search.startTime.trim() ? String(start) : '',
-			endTime: search.endTime.trim() ? String(end) : ''
+			group_by: { enterTag: 'enter_tag', exitTag: 'exit_tag' }[search.groupBy] ?? (search.groupBy || undefined),
+			symbol: search.symbol || undefined,
+			strategy: search.strategy || undefined,
+			enter_tag: search.enterTag || undefined,
+			exit_tag: search.exitTag || undefined,
+			start_time: search.startTime.trim() ? String(start) : undefined,
+			end_time: search.endTime.trim() ? String(end) : undefined
 		});
 		if (version !== groupRequest) return;
 		groupStatus = rsp.code === 200 ? 'ready' : diagnosticFailure(rsp.code, rsp.msg);
 
 		if (rsp.code === 200) {
-			groupStats = rsp.data ?? [];
+			groupStats = rsp.items ?? [];
 		}
 	}
 
@@ -260,7 +268,8 @@
 		job.exitTag = search.exitTag;
 		job.startMS = stat.minTime;
 		job.endMS = stat.maxTime;
-		job.afterId = 0;
+		job.cursor = '';
+		jobCursors = [''];
 		job.page = 1;
 		loadOrders();
 	}
@@ -269,31 +278,26 @@
 		let rangeMS = gpEnd - gpStart;
 		job.startMS = Math.round(gpStart + (start / 1000) * rangeMS);
 		job.endMS = Math.round(gpStart + (end / 1000) * rangeMS);
-		job.afterId = 0;
+		job.cursor = '';
+		jobCursors = [''];
 		job.page = 1;
 		loadOrders();
 	}
 
 	function handlePageChange(newPage: number) {
 		if (newPage == job.page) return;
-		if (tradeList.length > 0) {
-			if (newPage > job.page) {
-				job.afterId = tradeList[tradeList.length - 1].id;
-			} else {
-				job.afterId = -tradeList[0].id;
-			}
-		}
-		if (newPage < job.page) {
-			// 当前为空，返回上一页
-			job.afterId = -Math.abs(job.afterId);
-		}
+		const cursor = jobCursors[newPage - 1];
+		if (cursor === undefined) return;
+		job.cursor = cursor;
 		job.page = newPage;
 		loadOrders();
 	}
 
 	function handlePageSizeChange(newSize: number) {
 		job.pageSize = newSize;
-		job.afterId = 0;
+		job.cursor = '';
+		jobCursors = [''];
+		job.page = 1;
 		loadOrders();
 	}
 
@@ -323,17 +327,16 @@
 			return;
 		}
 		getAccApi('/orders', {
-			symbols: order.symbol,
-			source: 'bot',
+			symbol: order.symbol,
 			strategy: job.strategy,
-			enterTag: job.enterTag,
-			exitTag: job.exitTag,
-			startMs: showStartMS,
-			stopMs: showEndMS,
+			enter_tag: job.enterTag,
+			exit_tag: job.exitTag,
+			start_ms: showStartMS,
+			stop_ms: showEndMS,
 			limit: 100
 		}).then((rsp) => {
 			if (rsp.code === 200) {
-				pairOrders = rsp.data ?? [];
+				pairOrders = rsp.items ?? [];
 				fireLoad();
 			} else {
 				alerts.error(rsp.msg || 'load orders failed');

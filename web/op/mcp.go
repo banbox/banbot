@@ -71,3 +71,17 @@ func Names(exposure Exposure, ops ...Op) []string {
 	}
 	return names
 }
+
+// AnnotateSource lets a handler describe the data of an MCP result (task, window, timezone) in the
+// result's source block. Over REST there is no source, so the call is a no-op.
+func AnnotateSource(ctx context.Context, fn func(*mcp.Source)) {
+	if source, _ := ctx.Value(sourceKey{}).(*mcp.Source); source != nil {
+		fn(source)
+	}
+}
+
+// IsMCP reports whether the call came through an MCP tool (its result has a source block).
+func IsMCP(ctx context.Context) bool {
+	source, _ := ctx.Value(sourceKey{}).(*mcp.Source)
+	return source != nil
+}

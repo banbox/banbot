@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -49,6 +50,9 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 		if p.Level < meta.Level {
 			return ErrHandler(c, &APIError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "level", Reason: "operation needs a higher permission level"})
 		}
+		if p.IdempotencyKey == "" {
+			p.IdempotencyKey = c.Get("Idempotency-Key")
+		}
 		ctx := WithPrincipal(c.UserContext(), p)
 		out, err := o.Call(ctx, func(dst any) error { return decodeFiber(c, meta, dst) })
 		if err != nil {
@@ -62,13 +66,26 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 }
 
 func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
-	if len(c.Context().QueryArgs().QueryString()) > 0 {
-		if err := c.QueryParser(dst); err != nil {
-			return Invalid("query", err.Error())
-		}
-	}
 	if meta.Method == http.MethodGet || meta.Method == http.MethodDelete {
+		if len(c.Context().QueryArgs().QueryString()) > 0 {
+			if err := c.QueryParser(dst); err != nil {
+				return Invalid("query", err.Error())
+			}
+		}
 		return nil
+	}
+	// Writes take their input from the JSON body only; a query string would be a second, unvalidated channel.
+	if len(c.Context().QueryArgs().QueryString()) > 0 {
+		return Invalid("query", "query parameters are not accepted; send a JSON body")
+	}
+	if body := c.Body(); len(body) > 0 {
+		// A browser form or fetch always names its content type, so only a declared non-JSON type is refused.
+		if ct := c.Get(fiber.HeaderContentType); ct != "" {
+			if mediaType, _, _ := mime.ParseMediaType(ct); mediaType != fiber.MIMEApplicationJSON {
+				return &APIError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "content_type", Reason: "application/json required",
+					Status: fiber.StatusUnsupportedMediaType}
+			}
+		}
 	}
 	return decodeJSON(bytes.NewReader(c.Body()), dst)
 }

@@ -300,8 +300,7 @@
 		const kind = curveKind;
 		const response = await getAccApi('/equity_curve', {
 			kind,
-			start: pnlRangeStart(curveRange, Date.now()),
-			stop: 0,
+			start_ms: pnlRangeStart(curveRange, Date.now()),
 			max_points: 600
 		});
 		if (request !== curveRequest || account !== curveAccount || !isCurrent()) return;

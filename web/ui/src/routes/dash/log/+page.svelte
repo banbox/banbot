@@ -21,6 +21,8 @@
 
 	let logs = $state('');
 	let logStart = $state(-1);
+	// Cursor of the page that precedes the loaded text (the response's next_cursor).
+	let logCursor = '';
 	let loadingLogs = $state(false);
 	let logStatus = $state<'loading' | 'ready' | 'disabled' | ReturnType<typeof diagnosticFailure>>(
 		'loading'
@@ -126,8 +128,7 @@
 
 	async function loadLogs(mode: 'manual' | 'older' | 'live', isCurrent = () => true) {
 		if (loadingLogs) return;
-		const end = mode === 'older' ? logStart : -1;
-		if (end === 0) {
+		if (mode === 'older' && logStart === 0) {
 			alerts.info(m.no_more_logs());
 			return;
 		}
@@ -135,7 +136,7 @@
 		const started = ++request;
 		loadingLogs = mode !== 'live';
 		const rsp = await getAccApi('/log', {
-			end,
+			cursor: mode === 'older' ? logCursor || undefined : undefined,
 			limit: 20480
 		}).finally(() => {
 			if (started === request) loadingLogs = false;
@@ -150,12 +151,13 @@
 		const result =
 			mode === 'live' && keepHistory
 				? mergeLogTail({ start: logStart, text: logs }, slice)
-				: mode === 'older' && end >= 0
+				: mode === 'older'
 					? { start: slice.start, text: slice.text + logs }
 					: slice;
 		keepHistory = result !== slice;
 		logs = result.text;
 		logStart = result.start;
+		if (result === slice || mode === 'older') logCursor = (rsp.next_cursor as string | undefined) ?? '';
 	}
 
 	onMount(() => {
@@ -167,6 +169,7 @@
 				logs = '';
 				logStatus = 'loading';
 				logStart = -1;
+				logCursor = '';
 				keepHistory = false;
 				paused = false;
 			}

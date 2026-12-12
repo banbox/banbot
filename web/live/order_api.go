@@ -9,18 +9,18 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
 
 type closePreviewArgs struct {
-	Source  string  `json:"source" query:"source"`
-	OrderID string  `json:"orderId" query:"orderId"`
-	Symbol  string  `json:"symbol" query:"symbol"`
-	Side    string  `json:"side" query:"side"`
-	Amount  float64 `json:"amount" query:"amount"`
+	Source  string  `json:"source" query:"source" validate:"required,oneof=bot position" jsonschema:"bot (bot orders) or position (exchange positions)"`
+	OrderID string  `json:"order_id,omitempty" query:"order_id" jsonschema:"For bot: an order ID or all"`
+	Symbol  string  `json:"symbol,omitempty" query:"symbol" jsonschema:"For position: the symbol to close"`
+	Side    string  `json:"side,omitempty" query:"side" validate:"omitempty,oneof=long short" jsonschema:"For position: long or short"`
+	Amount  float64 `json:"amount,omitempty" query:"amount" validate:"gte=0" jsonschema:"For position: contracts to close"`
 }
 
 type closeImpact struct {
@@ -32,28 +32,9 @@ type closeImpact struct {
 	PnL      *float64 `json:"pnl"`
 }
 
-func (h *apiHandlers) regOrderReadAPI(api fiber.Router) {
-	api.Get("/close_preview", h.getClosePreview)
-	api.Get("/order_lifecycle", h.getOrderLifecycle)
-}
-
 type closePreviewOut struct {
 	Account string        `json:"account"`
 	Items   []closeImpact `json:"items"`
-}
-
-func (h *apiHandlers) getClosePreview(c *fiber.Ctx) error {
-	var args closePreviewArgs
-	if err := base.VerifyArg(c, &args, base.ArgQuery); err != nil {
-		return err
-	}
-	return h.withStatusAccount(c, func(account string) error {
-		res, err := h.closePreviewCore(c.UserContext(), account, args)
-		if err != nil {
-			return err
-		}
-		return c.JSON(res)
-	})
 }
 
 // closePreviewCore previews what closing bot orders or an exchange position would do.
@@ -70,14 +51,14 @@ func (h *apiHandlers) closePreviewCore(_ context.Context, account string, args c
 			var parseErr error
 			id, parseErr = strconv.ParseInt(args.OrderID, 10, 64)
 			if parseErr != nil || id <= 0 {
-				return nil, fiber.NewError(fiber.StatusBadRequest, "invalid order ID")
+				return nil, op.Invalid("order_id", "expected a positive order ID or all")
 			}
 		}
 		rows, err = h.botCloseImpact(account, id)
 	case "position":
 		rows, err = h.positionCloseImpact(account, args)
 	default:
-		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid order source")
+		return nil, op.Invalid("source", "expected bot or position")
 	}
 	if err != nil {
 		return nil, err

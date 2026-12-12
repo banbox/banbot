@@ -91,6 +91,9 @@ func TestBotOpenAPI(t *testing.T) {
 	for _, mount := range h.apiMounts(config.LiveMCPConfig{}) {
 		for _, o := range mount.Ops {
 			meta := o.Meta()
+			if meta.Path == "" {
+				continue // MCP tools have no route
+			}
 			entry, ok := doc.Paths[mount.Prefix+meta.Path][strings.ToLower(meta.Method)]
 			if !ok || entry.OperationID != meta.Name {
 				t.Errorf("%s %s%s is not documented", meta.Method, mount.Prefix, meta.Path)

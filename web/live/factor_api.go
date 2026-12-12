@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
@@ -32,26 +31,6 @@ type factorDashboardState struct {
 }
 
 func (h *apiHandlers) regFactorAPI(api fiber.Router) {
-	api.Get("/factor_state", h.getFactorState)
-}
-
-func (h *apiHandlers) getFactorState(c *fiber.Ctx) error {
-	return wrapAccount(c, func(account string) error {
-		if h.deps.DefaultAccount != "" && h.deps.DefaultAccount != account {
-			return fiber.ErrForbidden
-		}
-		ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
-		defer cancel()
-		state := h.readFactorState(ctx)
-		if state.Enabled && c.Query("include_pairs") != "0" {
-			if source, ok := h.deps.Callbacks.(interface {
-				DashboardFactorPairs() []runner.DashboardStrategyPairs
-			}); ok {
-				state.PairStates = source.DashboardFactorPairs()
-			}
-		}
-		return c.JSON(state)
-	})
 }
 
 func (h *apiHandlers) factorConfigured() bool {
