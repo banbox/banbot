@@ -58,7 +58,7 @@ llm_models:
 		t.Fatalf("unexpected draft source: %+v", source)
 	}
 	for _, value := range []string{"2024-01-01T00:00:00.123Z", "2024-01-02T00:00:00.456Z",
-		"wp2_test_strategy", "BTC/USDT:USDT", optimizeDraftRedaction} {
+		"wp2_test_strategy", "BTC/USDT:USDT", wresearch.Redaction} {
 		if !strings.Contains(response.Config, value) {
 			t.Errorf("draft omitted %q", value)
 		}
@@ -83,7 +83,7 @@ llm_models:
 	var submitted optRunOut
 	const configPath = "@config.yml"
 	input := map[string]any{"source_task_id": task.ID, "paths": []string{configPath}}
-	markerStart := strings.Index(response.Config, optimizeDraftRedaction)
+	markerStart := strings.Index(response.Config, wresearch.Redaction)
 	if markerStart < 0 {
 		t.Fatal("draft has no credential marker")
 	}
@@ -105,7 +105,7 @@ llm_models:
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
-	if !strings.Contains(string(stored), "stake_amount: 25") || strings.Contains(string(stored), optimizeDraftRedaction) {
+	if !strings.Contains(string(stored), "stake_amount: 25") || strings.Contains(string(stored), wresearch.Redaction) {
 		t.Fatal("private optimization config lost the edit or retained redaction markers")
 	}
 	for _, secret := range secrets {
@@ -154,7 +154,7 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 		!strings.Contains(response.Config, "lookback: 4") {
 		t.Fatalf("unexpected trial draft: %+v", response)
 	}
-	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, backtestDraftMarker) {
+	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, "<backtest-secret:") {
 		t.Fatal("trial response did not replace the saved credential with a reference")
 	}
 	var submission runBtOut
@@ -191,7 +191,7 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		source.StartMS != args.StartMS || source.EndMS != args.EndMS || !strings.Contains(response.Config, pair) {
 		t.Fatalf("unexpected data range draft: %+v", response)
 	}
-	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, backtestDraftMarker) {
+	if strings.Contains(response.Config, secret) || !strings.Contains(response.Config, "<backtest-secret:") {
 		t.Fatal("data response did not replace the workspace credential with a reference")
 	}
 	var submission btGridOut

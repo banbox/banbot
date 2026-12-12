@@ -2,6 +2,8 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/base"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -109,13 +111,13 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 	} {
 		check(query)
 	}
-	check(strings.Repeat("数", paletteQueryRunes))
-	btExtRequest(t, s, http.MethodGet, "palette?q="+strings.Repeat("a", paletteQueryRunes+1), nil, http.StatusBadRequest, nil)
+	check(strings.Repeat("数", base.PaletteQueryRunes))
+	btExtRequest(t, s, http.MethodGet, "palette?q="+strings.Repeat("a", base.PaletteQueryRunes+1), nil, http.StatusBadRequest, nil)
 }
 
 func TestPalettePartialAndBounded(t *testing.T) {
 	root := t.TempDir()
-	for i := range paletteLimit + 2 {
+	for i := range wdata.PaletteLimit + 2 {
 		writePaletteFile(t, root, fmt.Sprintf("trend/Signal%d.go", i))
 	}
 	// The configured data directory is a regular file, so the task DB is unavailable.
@@ -127,10 +129,10 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
 	}})
 	t.Cleanup(s.Stop)
-	var got paletteResponse
+	var got base.PaletteOut
 	btExtRequest(t, s, http.MethodGet, "palette?q=signal", nil, http.StatusOK, &got)
-	if !got.Partial || len(got.Data) != paletteLimit {
-		t.Fatalf("got %+v, want %d strategies with partial=true", got, paletteLimit)
+	if !got.Partial || len(got.Data) != wdata.PaletteLimit {
+		t.Fatalf("got %+v, want %d strategies with partial=true", got, wdata.PaletteLimit)
 	}
 	for _, result := range got.Data {
 		if result.Kind != "strategy" || !strings.HasPrefix(result.Path, "trend/") {

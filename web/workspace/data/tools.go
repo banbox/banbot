@@ -2,6 +2,10 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/fail"
+	tasks "github.com/banbox/banbot/web/workspace/task"
+	"path/filepath"
+	"strings"
 
 	"github.com/banbox/banbot/core"
 	utils2 "github.com/banbox/banexg/utils"
@@ -22,6 +26,9 @@ func ToolNeedsMarket(action string) bool { return action != "export" && action !
 
 // CheckTool names the first missing or malformed argument of a data tool request, or returns "".
 func CheckTool(action, folder string, periods []string, startMs int64) string {
+	if !ValidTool(action) {
+		return "invalid action"
+	}
 	if !ToolNeedsMarket(action) {
 		if folder == "" {
 			return "folder is required"
@@ -77,4 +84,22 @@ func ToolProgress(action string) ([]string, []float64) {
 	default:
 		return []string{"syncTFs"}, []float64{1}
 	}
+}
+
+// ToolFolder resolves a maintenance folder inside the data directory.
+func ToolFolder(root, folder string) (string, error) {
+	invalid := fail.Invalid("folder", "expected a folder path inside the data directory")
+	if root == "" || strings.TrimSpace(folder) == "" || tasks.HasParentPathComponent(folder) ||
+		strings.HasPrefix(folder, "$") || strings.HasPrefix(folder, "@") {
+		return "", invalid
+	}
+	root = filepath.Clean(root)
+	path := folder
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	if path = filepath.Clean(path); path == root || !tasks.PathWithin(path, root) {
+		return "", invalid
+	}
+	return path, nil
 }

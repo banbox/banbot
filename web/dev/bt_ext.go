@@ -134,9 +134,9 @@ func (s *DevServer) handleRunBacktestGrid(ctx context.Context, args btGridIn) (b
 	if err != nil {
 		return btGridOut{}, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	resolved, err := s.draftSecrets.resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
+	resolved, err := s.draftSecrets.Resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
 	if err != nil {
-		return btGridOut{}, err
+		return btGridOut{}, httpFailure(err)
 	}
 	tempDir, paths, err := runcfg.Prepare(s.parsePath, args.Configs, args.Paths)
 	if err != nil {

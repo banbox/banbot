@@ -206,9 +206,9 @@ func (s *DevServer) btReportOps() []op.Op {
 				Summary: "Queue a backtest from editor YAML"},
 			Handle: func(ctx context.Context, s *DevServer, in runBtIn) (runBtOut, error) {
 				args := runBacktestArgs{Separate: in.Separate, Configs: in.Configs, Paths: in.Paths, DupMode: in.DupMode}
-				resolved, err := s.draftSecrets.resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
+				resolved, err := s.draftSecrets.Resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
 				if err != nil {
-					return runBtOut{}, err
+					return runBtOut{}, httpFailure(err)
 				}
 				task, err := s.submitBacktest(ctx, &args, nil)
 				if err != nil {

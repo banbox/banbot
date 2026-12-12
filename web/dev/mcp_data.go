@@ -77,66 +77,41 @@ func opsNamed(ops []op.Op, names ...string) []op.Op {
 // seriesMCPOps are the data tools of the research MCP server beyond the shared read operations.
 func (s *DevServer) seriesMCPOps() []op.Op {
 	return []op.Op{
-		op.Operation[*DevServer, seriesSchemaIn, any]{
-			Meta: op.Meta{Name: "get_series_schema", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
-				Summary: "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)"},
-			Handle: func(ctx context.Context, s *DevServer, in seriesSchemaIn) (any, error) {
-				out, err := wdata.SeriesSchema(ctx, s.Data, in.Selector, in.SID)
-				return out, workspaceError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, seriesQueryIn, *base.SeriesResult]{
-			Meta: op.Meta{Name: "query_series", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
-				Paging:  &op.Paging{Max: wdata.QueryMaxLimit, Default: wdata.QueryDefaultLimit},
-				Summary: "Read one page of raw DataSeries values, including custom fields and nulls"},
-			Handle: func(ctx context.Context, s *DevServer, in seriesQueryIn) (*base.SeriesResult, error) {
+		wsBind(s, op.Meta{Name: "get_series_schema", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+			Summary: "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)"},
+			func(ctx context.Context, s *DevServer, in seriesSchemaIn) (any, error) {
+				return wdata.SeriesSchema(ctx, s.Data, in.Selector, in.SID)
+			}),
+		wsBind(s, op.Meta{Name: "query_series", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+			Paging:  &op.Paging{Max: wdata.QueryMaxLimit, Default: wdata.QueryDefaultLimit},
+			Summary: "Read one page of raw DataSeries values, including custom fields and nulls"},
+			func(ctx context.Context, s *DevServer, in seriesQueryIn) (*base.SeriesResult, error) {
 				op.AnnotateSource(ctx, func(source *mcp.Source) { source.StartMS, source.EndMS = &in.StartMS, &in.EndMS })
 				result, next, err := wdata.QuerySeries(ctx, s.Data, in.args())
-				if err != nil {
-					return nil, workspaceError(err)
-				}
 				if next > 0 {
 					op.AnnotateSource(ctx, func(source *mcp.Source) { source.NextCursor = next })
 				}
-				return result, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, seriesDownloadIn, any]{
-			Meta: op.Meta{Name: "submit_data_download", Level: op.Run, MaxBytes: 8 << 20,
-				Summary: "Queue an idempotent K-line download and return its research task ID"},
-			Handle: func(ctx context.Context, s *DevServer, in seriesDownloadIn) (any, error) {
+				return result, err
+			}),
+		bind(s, op.Meta{Name: "submit_data_download", Level: op.Run, MaxBytes: 8 << 20,
+			Summary: "Queue an idempotent K-line download and return its research task ID"},
+			func(ctx context.Context, in seriesDownloadIn) (any, error) {
 				return s.mcpDownload(ctx, in, op.SourceFrom(ctx))
-			},
-		}.Bind(s),
+			}),
 	}
 }
 
 func (s *DevServer) registerMCPData(r *mcp.Registry) {
-	op.MCP(r, opsNamed(s.symbolOps(), "list_symbols")...)
-	op.MCP(r, s.seriesMCPOps()[:2]...)
-	op.MCP(r, opsNamed(s.dataOps(), "get_data_coverage")...)
-	op.MCP(r, s.seriesMCPOps()[2])
+	series := s.seriesMCPOps()
+	op.MCP(r, slices.Concat(opsNamed(s.symbolOps(), "list_symbols"), series[:2], opsNamed(s.dataOps(), "get_data_coverage"), series[2:])...)
 }
 
 func (s *DevServer) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
-	submission, err := newMCPSubmission(mcpDownloadMode, args.Key, args)
+	submission, tx, task, release, err := s.beginDownload(ctx, args.Key, args)
 	if err != nil {
 		return nil, err
 	}
-	_, conn, openErr := s.Conn()
-	if openErr != nil {
-		return nil, openErr
-	}
-	defer conn.Close()
-	tx, err := submission.begin(ctx, conn.DB)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	task, err := submission.lookup(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
+	defer release()
 	if task == nil {
 		// a replayed submission needs no market: only a new download selects one
 		if _, marketErr := s.market(strings.TrimSpace(args.Market), "data download"); marketErr != nil {

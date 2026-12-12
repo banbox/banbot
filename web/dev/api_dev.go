@@ -37,7 +37,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	s.regDeployAPI(api)
 	s.regPackageAPI(api)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{diagnosticGuard(), limitBody(seriesDownloadBodyLimit)}}, s.diagnosticOps()...)
-	s.mountStrict(api, s.auditOps())
+	mountStrictWith(api, s.auditOps(), diagnosticGuard())
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {

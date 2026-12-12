@@ -8,16 +8,7 @@ import (
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
 
-const (
-	paletteLimit      = wdata.PaletteLimit
-	paletteQueryRunes = base.PaletteQueryRunes
-)
-
-type paletteResult = base.PaletteItem
-
-type paletteResponse = base.PaletteOut
-
-func (s *DevServer) searchPalette(ctx context.Context, _ *DevServer, query string) (paletteResponse, error) {
+func (s *DevServer) searchPalette(ctx context.Context, _ *DevServer, query string) (base.PaletteOut, error) {
 	palette := wdata.Palette{
 		ProjectDir: s.getRootDir,
 		TaskDB: func() (*orm.TrackedDB, error) {

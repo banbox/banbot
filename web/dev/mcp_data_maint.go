@@ -3,8 +3,6 @@ package dev
 import (
 	"context"
 	"net/http"
-	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -42,53 +40,23 @@ func (in *dataMaintIn) Validate() error {
 }
 
 func (s *DevServer) dataMaintenanceOp() op.Op {
-	return op.Operation[*DevServer, dataMaintIn, any]{
-		Meta: op.Meta{Name: "run_data_maintenance", Level: op.Edit, MaxBytes: 8 << 20,
-			Summary: "Export, import, purge or correct stored market data as a persistent task. Use it for repairs the user asked for; first call without confirm to see the plan, then repeat with confirm=true. Poll get_task. Purge and import change stored data"},
-		Handle: func(ctx context.Context, s *DevServer, in dataMaintIn) (any, error) {
-			return s.mcpDataMaintenance(ctx, in)
-		},
-	}.Bind(s)
+	return bind(s, op.Meta{Name: "run_data_maintenance", Level: op.Edit, MaxBytes: 8 << 20,
+		Summary: "Export, import, purge or correct stored market data as a persistent task. Use it for repairs the user asked for; first call without confirm to see the plan, then repeat with confirm=true. Poll get_task. Purge and import change stored data"},
+		func(ctx context.Context, in dataMaintIn) (any, error) { return s.mcpDataMaintenance(ctx, in) })
 }
 
 func (s *DevServer) registerMCPDataMaintenance(r *mcp.Registry) {
 	// get_symbol_info and get_symbol_gaps: the symbol operations behind the data pages.
-	op.MCP(r, opsNamed(s.symbolOps(), "get_symbol_info", "get_symbol_gaps")...)
-	op.MCP(r, s.dataMaintenanceOp())
-}
-
-func setQuery(query url.Values, key, value string) {
-	if value != "" {
-		query.Set(key, value)
-	}
-}
-
-// mcpDataFolder resolves a maintenance folder inside the data directory.
-func (s *DevServer) mcpDataFolder(folder string) (string, error) {
-	root := s.DataDir()
-	if root == "" || strings.TrimSpace(folder) == "" || hasParentPathComponent(folder) ||
-		strings.HasPrefix(folder, "$") || strings.HasPrefix(folder, "@") {
-		return "", mcpError("validation", "folder", "expected a folder path inside the data directory")
-	}
-	root = filepath.Clean(root)
-	path := folder
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	path = filepath.Clean(path)
-	if path == root || !pathWithin(path, root) {
-		return "", mcpError("validation", "folder", "expected a folder path inside the data directory")
-	}
-	return path, nil
+	op.MCP(r, append(opsNamed(s.symbolOps(), "get_symbol_info", "get_symbol_gaps"), s.dataMaintenanceOp())...)
 }
 
 func (s *DevServer) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (any, error) {
 	dataArgs := &DataToolsArgs{Action: args.Action, Market: args.Market, Pairs: args.Pairs,
 		Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS, Concurrency: args.Concurrency}
 	if args.Action == "export" || args.Action == "import" {
-		folder, err := s.mcpDataFolder(args.Folder)
+		folder, err := wdata.ToolFolder(s.DataDir(), args.Folder)
 		if err != nil {
-			return nil, err
+			return nil, workspaceError(err)
 		}
 		dataArgs.Folder = folder
 	}

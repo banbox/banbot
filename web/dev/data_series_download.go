@@ -2,7 +2,9 @@ package dev
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"github.com/banbox/banbot/orm/ormu"
 	"time"
 
 	"github.com/banbox/banbot/data"
@@ -27,17 +29,15 @@ type seriesDownloadOut struct {
 // seriesDownloadOp queues the download of one series range. It runs behind the diagnostics guard; the
 // route is UI only (agents use submit_data_download for K-lines).
 func (s *DevServer) seriesDownloadOp() op.Op {
-	return op.Operation[*DevServer, wdata.DownloadArgs, seriesDownloadOut]{
-		Meta: op.Meta{Name: "start_data_series_download", Method: "POST", Path: "/data_series_download", Level: op.Edit, NoMCP: true,
-			Summary: "Queue the download of one series range of one instrument as a task"},
-		Handle: func(ctx context.Context, s *DevServer, in wdata.DownloadArgs) (seriesDownloadOut, error) {
+	return bind(s, op.Meta{Name: "start_data_series_download", Method: "POST", Path: "/data_series_download", Level: op.Edit, NoMCP: true,
+		Summary: "Queue the download of one series range of one instrument as a task"},
+		func(ctx context.Context, in wdata.DownloadArgs) (seriesDownloadOut, error) {
 			task, err := s.submitSeriesDownload(ctx, in)
 			if err != nil {
 				return seriesDownloadOut{}, s.downloadFailure(err)
 			}
 			return seriesDownloadOut{Data: task}, nil
-		},
-	}.Bind(s)
+		})
 }
 
 // limitBody rejects a request body above max bytes before the operation decodes it.
@@ -60,15 +60,12 @@ func (s *DevServer) downloadFailure(err error) error {
 		return httpErr
 	case errors.As(err, &dataErr):
 		return workspaceError(err)
-	case errors.As(err, &toolErr):
-		switch {
-		case toolErr.Stage == "conflict":
-			return fiber.NewError(fiber.StatusConflict, toolErr.Reason)
-		case toolErr.Stage == "lookup":
-			return fiber.NewError(fiber.StatusNotFound, "original download task was removed")
-		case toolErr.Stage == "submission" && toolErr.Reason == wdata.DownloadBusy:
-			return fiber.NewError(fiber.StatusConflict, wdata.DownloadBusy)
-		}
+	case errors.As(err, &toolErr) && toolErr.Stage == "conflict":
+		return fiber.NewError(fiber.StatusConflict, toolErr.Reason)
+	case errors.As(err, &toolErr) && toolErr.Stage == "lookup":
+		return fiber.NewError(fiber.StatusNotFound, "original download task was removed")
+	case errors.As(err, &toolErr) && toolErr.Stage == "submission" && toolErr.Reason == wdata.DownloadBusy:
+		return fiber.NewError(fiber.StatusConflict, wdata.DownloadBusy)
 	}
 	s.logger().Error("submit series download", zap.Error(err))
 	return fiber.NewError(fiber.StatusInternalServerError, "could not start download")
@@ -92,24 +89,11 @@ func (s *DevServer) submitSeriesDownload(ctx context.Context, args wdata.Downloa
 }
 
 func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.RuntimeDeps, args wdata.DownloadArgs, sub *orm.Subscription) (any, error) {
-	submission, err := newMCPSubmission(mcpDownloadMode, args.Key, args)
+	submission, tx, task, release, err := s.beginDownload(ctx, args.Key, args)
 	if err != nil {
 		return nil, err
 	}
-	_, conn, openErr := s.Conn()
-	if openErr != nil {
-		return nil, openErr
-	}
-	defer conn.Close()
-	tx, err := submission.begin(ctx, conn.DB)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	task, err := submission.lookup(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
+	defer release()
 	if task != nil {
 		return mcpTaskView(task), nil
 	}
@@ -160,4 +144,29 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 	}()
 	started = true
 	return mcpTaskView(task), nil
+}
+
+// beginDownload opens the idempotent submission of a download. The task of a replayed key is returned; else
+// the open transaction to insert the new task in. release closes both.
+func (s *DevServer) beginDownload(ctx context.Context, key string, payload any) (*mcpSubmission, *sql.Tx, *ormu.Task, func(), error) {
+	submission, err := newMCPSubmission(mcpDownloadMode, key, payload)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	_, conn, connErr := s.Conn()
+	if connErr != nil {
+		return nil, nil, nil, nil, connErr
+	}
+	tx, err := submission.begin(ctx, conn.DB)
+	if err != nil {
+		conn.Close()
+		return nil, nil, nil, nil, err
+	}
+	release := func() { tx.Rollback(); conn.Close() }
+	task, err := submission.lookup(ctx, tx)
+	if err != nil {
+		release()
+		return nil, nil, nil, nil, err
+	}
+	return submission, tx, task, release, nil
 }

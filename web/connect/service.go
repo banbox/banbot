@@ -5,6 +5,7 @@ package connect
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -170,4 +171,39 @@ func OriginOf(raw string) string {
 		return u.Scheme + "://" + u.Host
 	}
 	return raw
+}
+
+// TokenVerifier lets an MCP HTTP listener accept the API keys issued for audience; an operate key runs
+// tools, any other key only reads.
+func (s *Service) TokenVerifier(audience pairing.Audience) mcp.TokenVerifier {
+	return func(secret string) (mcp.Level, bool) {
+		store, err := s.Store()
+		if err != nil {
+			return mcp.Read, false
+		}
+		tok, err := store.Verify(secret)
+		if err != nil || tok.Audience != audience {
+			return mcp.Read, false
+		}
+		if tok.Level >= pairing.LevelOperate {
+			return mcp.Run, true
+		}
+		return mcp.Read, true
+	}
+}
+
+// WithExchange mounts POST /api/connect/exchange next to next. The exchange is unauthenticated by design:
+// the pairing code is the credential, single use, fifteen minutes, rate limited per source.
+func (s *Service) WithExchange(next http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", next)
+	mux.HandleFunc("/api/connect/exchange", func(w http.ResponseWriter, r *http.Request) {
+		store, err := s.Store()
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		store.ExchangeHandler().ServeHTTP(w, r)
+	})
+	return mux
 }

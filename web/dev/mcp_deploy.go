@@ -20,10 +20,9 @@ type mcpDeployControlArgs struct {
 func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 	op.MCP(r, s.deployOps()...)
 	op.MCP(r,
-		op.Operation[*DevServer, mcpDeployControlArgs, any]{
-			Meta: op.Meta{Name: "start_deploy", Level: op.Edit,
-				Summary: "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true"},
-			Handle: func(ctx context.Context, s *DevServer, args mcpDeployControlArgs) (any, error) {
+		bind(s, op.Meta{Name: "start_deploy", Level: op.Edit,
+			Summary: "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true"},
+			func(ctx context.Context, args mcpDeployControlArgs) (any, error) {
 				if err := s.deployReady(); err != nil {
 					return nil, err
 				}
@@ -41,20 +40,18 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 					out, err := s.deployment.Start(ctx, args.ID)
 					return out, workspaceError(err)
 				})
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, mcpDeployControlArgs, any]{
-			Meta: op.Meta{Name: "stop_deploy", Level: op.Edit,
-				Summary: "Stop a managed paper deployment run. Needs confirm=true after the user approved"},
-			Handle: func(_ context.Context, s *DevServer, args mcpDeployControlArgs) (any, error) {
+			}),
+		bind(s, op.Meta{Name: "stop_deploy", Level: op.Edit,
+			Summary: "Stop a managed paper deployment run. Needs confirm=true after the user approved"},
+			func(_ context.Context, args mcpDeployControlArgs) (any, error) {
 				if err := s.deployReady(); err != nil {
 					return nil, err
 				}
 				run, err := s.deployment.Runs.Get(args.ID)
 				if err != nil {
-					return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
+					return nil, deploymentNotFound()
 				}
-				if pending, ask := mcpNeedConfirm(args.Confirm, map[string]any{"action": "stop_deploy", "run": mcpDeploymentView(run)}); ask {
+				if pending, ask := mcpNeedConfirm(args.Confirm, map[string]any{"action": "stop_deploy", "run": run.Summary()}); ask {
 					return pending, nil
 				}
 				keyed := args
@@ -63,6 +60,5 @@ func (s *DevServer) registerMCPDeployControls(r *mcp.Registry) {
 					out, err := s.deployment.Stop(args.ID)
 					return out, workspaceError(err)
 				})
-			},
-		}.Bind(s))
+			}))
 }

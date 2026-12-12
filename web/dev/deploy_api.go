@@ -4,12 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/web/base"
-	"mime"
-	"net"
-	"net/url"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"slices"
-	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
@@ -32,25 +28,13 @@ func (s *DevServer) guardDeploy(c *fiber.Ctx) error {
 	if !s.deployment.Ready() {
 		return fiber.NewError(fiber.StatusForbidden, "deploy_local_auth_required")
 	}
-	host := string(c.Context().Host())
-	hostname, _, err := net.SplitHostPort(host)
-	if err != nil {
-		hostname = host
-	}
-	if !base.IsLoopbackHost(hostname) || !c.Context().RemoteIP().IsLoopback() {
+	switch (deploy.LocalRequest{Host: string(c.Context().Host()), RemoteLocal: c.Context().RemoteIP().IsLoopback(),
+		Origin: c.Get(fiber.HeaderOrigin), Scheme: c.Protocol(), Post: c.Method() == fiber.MethodPost,
+		ContentType: c.Get(fiber.HeaderContentType), BodyLen: len(c.Body())}).Allow() {
+	case fiber.StatusForbidden:
 		return fiber.ErrForbidden
-	}
-	if origin := c.Get(fiber.HeaderOrigin); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || u.Scheme != c.Protocol() || !strings.EqualFold(u.Host, host) {
-			return fiber.ErrForbidden
-		}
-	}
-	if c.Method() == fiber.MethodPost {
-		media, _, _ := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
-		if media != fiber.MIMEApplicationJSON || len(c.Body()) > 4096 {
-			return fiber.ErrBadRequest
-		}
+	case fiber.StatusBadRequest:
+		return fiber.ErrBadRequest
 	}
 	return c.Next()
 }
@@ -106,7 +90,7 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Requ
 		if err != nil {
 			return nil, err
 		}
-		draft, err := makeTrialBacktestDraft(input, results.Trials[index])
+		draft, err := wresearch.TrialDraft(input, results.Trials[index])
 		if err != nil {
 			return nil, err
 		}

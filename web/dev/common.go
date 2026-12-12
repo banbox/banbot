@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/web/workspace/fail"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"net"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func (s *DevServer) newScheduler() *sched.Scheduler {
 			return runcfg.Prepare(s.parsePath, configs, paths)
 		}, LoadSpec: s.loadBacktestRunSpec,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
-		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: withResearchRuntime})
+		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime})
 }
 
 // collectBtResults registers report directories without a task row and drops rows whose report vanished.

@@ -1,6 +1,7 @@
 package data
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,18 @@ func TestToolProgressStages(t *testing.T) {
 		names, weights := ToolProgress(action)
 		if len(names) == 0 || len(names) != len(weights) {
 			t.Errorf("%s: %v %v", action, names, weights)
+		}
+	}
+}
+
+func TestToolFolder(t *testing.T) {
+	root := t.TempDir()
+	if got, err := ToolFolder(root, "out"); err != nil || got != filepath.Join(root, "out") {
+		t.Fatalf("got %q %v", got, err)
+	}
+	for _, bad := range []string{"", ".", "../x", "$data/x", "@x", root, filepath.Dir(root)} {
+		if _, err := ToolFolder(root, bad); err == nil {
+			t.Fatalf("%q accepted", bad)
 		}
 	}
 }

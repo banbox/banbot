@@ -3,6 +3,7 @@ package data
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -225,4 +226,22 @@ func Markets(deps *bdata.RuntimeDeps) *exg.Markets {
 		return deps.Symbols.Markets()
 	}
 	return nil
+}
+
+// PreviewDerivedFields previews the declaration given as query fields; empty fields are ignored.
+func PreviewDerivedFields(deps *bdata.RuntimeDeps, fields map[string]string) (*DerivedResult, error) {
+	query := url.Values{}
+	for key, value := range fields {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	if len(query.Encode()) > MaxDerivedQuery {
+		return nil, fail.New(414, "derived diagnostic query is too large")
+	}
+	result, err := PreviewDerived(deps, query)
+	if err != nil {
+		return nil, fail.Invalid("query", err.Error())
+	}
+	return result, nil
 }
