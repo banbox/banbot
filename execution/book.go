@@ -62,7 +62,13 @@ type bookInst struct {
 	accrKey int64
 	accrPer dnum.Dec
 	// linear / spot fast path: the strategy choices of the trade loop, resolved once at registration
-	cashSettled, spot, inverse, option, dated, shortDefault, lifeChecked bool
+	cashSettled  bool
+	spot         bool
+	inverse      bool
+	option       bool
+	dated        bool
+	shortDefault bool
+	lifeChecked  bool
 }
 
 func (bi *bookInst) IsCashSettled() bool { return bi.cashSettled }
@@ -221,7 +227,10 @@ type bookUndo struct {
 }
 
 type bookDirty struct {
-	pos, cash, order, recv map[string]bool
+	pos   map[string]bool
+	cash  map[string]bool
+	order map[string]bool
+	recv  map[string]bool
 	days                   bool
 	loadedDays, loadedAll  bool
 }

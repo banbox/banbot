@@ -46,7 +46,11 @@ func (s *Store) Durability() Durability {
 	return Durable
 }
 
-type memoryKey struct{ account, first, second string }
+type memoryKey struct {
+	account string
+	first   string
+	second  string
+}
 type memoryState struct {
 	history                                                *memoryHistory
 	records                                                map[recordKind]map[memoryKey]memoryRecord
@@ -58,8 +62,11 @@ type memoryState struct {
 	planSequences                                          map[int64]string
 	clientOrders                                           map[string]string
 	eventCheckpoints                                       map[int64]string
-	activeLots, activeOrders                               map[memoryKey]bool
-	postingsByEvent, allocationsByIntent, internalByIntent map[memoryKey][]memoryKey
+	activeLots                                             map[memoryKey]bool
+	activeOrders                                           map[memoryKey]bool
+	postingsByEvent                                        map[memoryKey][]memoryKey
+	allocationsByIntent                                    map[memoryKey][]memoryKey
+	internalByIntent                                       map[memoryKey][]memoryKey
 	postingsByLot                                          map[memoryKey][]memoryKey
 }
 type recordConflict uint8
