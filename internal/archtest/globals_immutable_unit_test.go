@@ -21,6 +21,12 @@ var deleted = map[string]int{"a": 1}
 var sl = map[string][]string{"a": {"b"}}
 var slRead = map[string][]string{"a": {"b"}}
 var slSorted = map[string][]string{"a": {"b"}}
+var slElem = map[string][]string{"a": {"b"}}
+var slInc = map[string][]int{"a": {1}}
+var slAddr = map[string][]int{"a": {1}}
+var slRangeVal = map[string][]string{"a": {"b"}}
+var slRangeRead = map[string][]string{"a": {"b"}}
+var slValues = map[string][]string{"a": {"b"}}
 func f() (int, kind, []string, []string) {
 	n := ro["a"] + len(ro)
 	for range ro {}
@@ -29,6 +35,12 @@ func f() (int, kind, []string, []string) {
 	use(passed)
 	delete(deleted, "a")
 	slSorted["a"] = nil
+	slElem["a"][0] = "x"
+	slInc["a"][0]++
+	_ = &slAddr["a"][0]
+	for _, v := range slRangeVal { v[0] = "x" }
+	for _, v := range slRangeRead { for range v {}; _ = len(v); _ = v[0] }
+	for v := range maps.Values(slValues) { v[0] = "x" }
 	for range slRead["a"] {}
 	return n, named["a"], sl["a"], slSorted["a"]
 }
@@ -55,7 +67,7 @@ func use(map[string]int) {}
 		}
 	}
 	got := immutableMaps([]fileRec{{pkg: "", f: f}}, cands)
-	want := map[string]bool{": ro": true, ": named": true, ": viaKeys": true, ": slRead": true}
+	want := map[string]bool{": ro": true, ": named": true, ": viaKeys": true, ": slRead": true, ": slRangeRead": true}
 	for k := range cands {
 		if got[k] != want[k] {
 			t.Errorf("immutable(%s)=%v want %v", k, got[k], want[k])
