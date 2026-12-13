@@ -504,6 +504,7 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 		}
 		visible.Info["shared_event_id"] = event.ID
 		visible.Info["shared_event_fee"] = entry.Fee.String()
+		visible.Info["shared_cumulative_fee"] = lot.Fees.String()
 		kind := strat.OdChgEnterFill
 		if !isEnter {
 			kind = strat.OdChgExitFill
