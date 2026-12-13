@@ -748,7 +748,7 @@ func (b *BackTest) syncThirdPartySeriesRange() (*datasource.SeriesPlan, *errs.Er
 	seriesRuntime := b.thirdPartyRuntime()
 	var plan *datasource.SeriesPlan
 	var err error
-	plan, err = backtestBootstrapPlanWithCatalog(seriesRuntime.Catalog, jobs, b.runTimeRange())
+	plan, err = backtestBootstrapPlanWithCatalog(b.backtestSeriesContext(), seriesRuntime.Catalog, jobs, b.runTimeRange())
 	if err != nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "%v", err)
 	}
@@ -845,7 +845,7 @@ func collectBacktestJobsFromMap(state *engine.State, jobsByEnv map[strat.EnvKey]
 	return jobs
 }
 
-func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*datasource.SeriesPlan, error) {
+func backtestBootstrapPlanWithCatalog(ctx context.Context, catalog *datasource.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*datasource.SeriesPlan, error) {
 	if tr == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: time range is required")
 	}
@@ -855,7 +855,7 @@ func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, job
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return datasource.NewSeriesPlanWithCatalog(catalog, engine.DataJobs(jobs), tr.StartMS, tr.EndMS)
+	return datasource.NewSeriesPlanWithCatalog(ctx, catalog, engine.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {

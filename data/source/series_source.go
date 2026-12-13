@@ -161,12 +161,12 @@ func NewSeriesRuntime(env Env, sink DataSink) *SeriesRuntime {
 	return NewSeriesRuntimeWithCatalog(env.SourceCatalog(), sink)
 }
 
-func (r *SeriesRuntime) Plan(jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	return newSeriesPlan(r.catalog(), jobs, warmupAnchorMS, endMS)
+func (r *SeriesRuntime) Plan(ctx context.Context, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+	return newSeriesPlan(ctx, r.catalog(), jobs, warmupAnchorMS, endMS)
 }
 
 func (r *SeriesRuntime) Sync(ctx context.Context, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	plan, err := r.Plan(jobs, warmupAnchorMS, endMS)
+	plan, err := r.Plan(ctx, jobs, warmupAnchorMS, endMS)
 	if err != nil {
 		return nil, err
 	}
@@ -322,11 +322,11 @@ type SeriesPlan struct {
 
 type ThirdPartySeriesBootstrap = SeriesPlan
 
-func NewSeriesPlanWithCatalog(catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	return newSeriesPlan(catalog, jobs, warmupAnchorMS, endMS)
+func NewSeriesPlanWithCatalog(ctx context.Context, catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+	return newSeriesPlan(ctx, catalog, jobs, warmupAnchorMS, endMS)
 }
 
-func newSeriesPlan(catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
+func newSeriesPlan(ctx context.Context, catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	if warmupAnchorMS <= 0 {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: warmup anchor is required")
 	}
@@ -342,7 +342,7 @@ func newSeriesPlan(catalog *DataSourceCatalog, jobs []series.DataJob, warmupAnch
 	}
 	startMS := warmupAnchorMS
 	if len(subs) > 0 {
-		startMS, err = catalog.SubscriptionWarmupStart(context.Background(), subs, warmupAnchorMS)
+		startMS, err = catalog.SubscriptionWarmupStart(ctx, subs, warmupAnchorMS)
 		if err != nil {
 			return nil, err
 		}
