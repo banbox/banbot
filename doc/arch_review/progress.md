@@ -281,4 +281,5 @@
 | W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
 | W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
 | W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 进行中 | |
+| W13-QDBFLAKE | `TestRealDBQuestFactorFundamentals` 高负载偶发失败：测试在首次构建之后才取指纹，其间其他写入方的行（QuestDB WAL 异步可见）变为可见却不被察觉，缓存命中断言误判；改为首次构建前取指纹（行只增不减，前后一致即证明无变化）。生产代码无缺陷（`SaveFinReports` 自带可见性等待），其余真实库测试均经生产写入路径，无同类问题 | 复审 F6 | 已完成 | 无生产改动，无需改 doc/project |
 

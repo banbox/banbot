@@ -521,10 +521,6 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		}
 		return all
 	}
-	first := checkPanels("first build")
-	if first["income"].Rebuilt != 2 || first["income"].LoaderCalls != 1 {
-		t.Fatalf("first build: %+v", first["income"])
-	}
 	fingerprint := func() [2]ormFin.FinFingerprint {
 		a, err := fin.FinFingerprint(ctx, ormFin.FinIncome, 0, 0)
 		if err != nil {
@@ -536,10 +532,17 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		}
 		return [2]ormFin.FinFingerprint{a, b}
 	}
+	// Sampled before the first build: rows are append-only, so an identical fingerprint after the second call
+	// proves that no writer's rows became visible between the two builds. Sampling after the first build would
+	// miss rows of other writers that turn visible (QuestDB applies the WAL asynchronously) in between.
 	before := fingerprint()
+	first := checkPanels("first build")
+	if first["income"].Rebuilt != 2 || first["income"].LoaderCalls != 1 {
+		t.Fatalf("first build: %+v", first["income"])
+	}
 	second := checkPanels("second call")
 	// Other writers may store fundamentals on the same server meanwhile; a full hit is asserted only when the
-	// stored statements did not move at all.
+	// stored statements did not move at all since before the first build.
 	if fingerprint() == before {
 		for name, stats := range second {
 			if stats.Hits != 2 || stats.LoaderCalls != 0 {
