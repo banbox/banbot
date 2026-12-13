@@ -11,14 +11,6 @@ import (
 // 非实盘交易时账户的默认 key（回测、模拟交易）
 const DefAcc = "default"
 
-// DataDir and stratDir cache the process directories resolved from the command line or the BanDataDir /
-// BanStratDir environment variables. They are the only package-level values of this package: every other
-// setting lives in a Config owned by a Snapshot.
-var (
-	DataDir  string
-	stratDir string
-)
-
 const (
 	MinPairCronGapMS = 1800000 // 交易对刷新最小间隔半小时
 )

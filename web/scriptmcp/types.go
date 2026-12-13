@@ -8,9 +8,9 @@ package scriptmcp
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/script"
 )
 
@@ -229,14 +229,14 @@ type RunRequest struct {
 // returns its ID. web/dev supplies the implementation through Env.TaskSubmitter.
 type TaskSubmitter func(ctx context.Context, req RunRequest) (taskID string, err error)
 
-var liveEnv atomic.Pointer[Env]
+// BindLiveEnv binds (nil unbinds) the live host wiring template of one runtime (entry owns the live runtime
+// composition). Tools registered before the call start working as soon as it is bound; until then they return
+// unavailable. The template lives in the runtime's trading state, so runtimes of independent owners never see
+// each other's; the dev host holds its own Env on the DevServer.
+func BindLiveEnv(s *biz.TradingState, e *Env) { biz.SlotOf[Env](s).Store(e) }
 
-// SetLiveEnv installs the live host wiring template (entry owns the live
-// runtime composition). Tools registered before the call start working as
-// soon as it is set; until then they return unavailable. The dev host holds
-// its own Env on the DevServer instead of a process-wide slot.
-func SetLiveEnv(e *Env) { liveEnv.Store(e) }
-func LiveEnv() *Env     { return liveEnv.Load() }
+// LiveEnvOf returns the live wiring template bound to a runtime (nil when none).
+func LiveEnvOf(s *biz.TradingState) *Env { return biz.SlotOf[Env](s).Load() }
 
 // Derive returns a new Env sharing e's store, registry, providers and run log
 // but with fresh idempotency state, for hosts that bind per-handler identity

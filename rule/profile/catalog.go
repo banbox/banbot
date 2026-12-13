@@ -54,28 +54,17 @@ func parseBody(path string, body map[string]interface{}) (*rule.Patch, error) {
 	return patch, nil
 }
 
-// Catalog answers the rule questions of configuration validation (it implements config.RuleCatalog). The embedded
-// profiles are parsed on first use.
-type Catalog struct {
-	once  sync.Once
-	names []string
-}
+// Profiles lists the embedded rule profile names. The embedded profiles are parsed once, on first use.
+var Profiles = sync.OnceValue(func() []string {
+	if resolver, err := NewResolver(); err == nil {
+		return resolver.Profiles()
+	}
+	return nil
+})
 
-// NewCatalog returns a Catalog over the embedded rule profiles.
-func NewCatalog() *Catalog { return &Catalog{} }
-
-// Profiles lists the embedded rule profile names.
-func (c *Catalog) Profiles() []string {
-	c.once.Do(func() {
-		if resolver, err := NewResolver(); err == nil {
-			c.names = resolver.Profiles()
-		}
-	})
-	return c.names
-}
-
-// ValidatePatches reports the first invalid rule patch of a market.
-func (c *Catalog) ValidatePatches(path string, class map[string]interface{}, symbols map[string]map[string]interface{}) error {
+// ValidatePatches reports the first invalid rule patch of `markets.<label>.rules` (path prefixes messages);
+// configuration validation calls it.
+func ValidatePatches(path string, class map[string]interface{}, symbols map[string]map[string]interface{}) error {
 	_, _, err := ParseMarketPatches(path, class, symbols)
 	return err
 }

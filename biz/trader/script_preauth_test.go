@@ -16,6 +16,7 @@ import (
 )
 
 type preauthEnv struct {
+	kill  *core.KillSwitch
 	g     *control.ScriptPreAuthGuard
 	dir   string
 	allow *atomic.Bool
@@ -27,21 +28,18 @@ type preauthEnv struct {
 func newPreauthEnv(t *testing.T) *preauthEnv {
 	t.Helper()
 	dir := t.TempDir()
-	e := &preauthEnv{dir: dir, allow: &atomic.Bool{}, now: &atomic.Int64{}}
+	e := &preauthEnv{kill: core.NewKillSwitch(), dir: dir, allow: &atomic.Bool{}, now: &atomic.Int64{}}
 	e.allow.Store(true)
 	e.now.Store(time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC).UnixMilli())
 	e.Open(t)
-	t.Cleanup(func() {
-		core.ResetKillSwitch("test")
-		e.g.Close()
-	})
+	t.Cleanup(func() { e.g.Close() })
 	return e
 }
 
 func (e *preauthEnv) Open(t *testing.T) {
 	t.Helper()
-	core.ResetKillSwitch("test") // before opening: the guard reports kill switch changes
-	g, err := control.OpenScriptPreAuthGuard(e.dir)
+	e.kill.Reset("test") // before opening: the guard reports kill switch changes
+	g, err := control.OpenScriptPreAuthGuard(e.kill, e.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,23 +245,23 @@ func TestPreAuthGates(t *testing.T) {
 		t.Fatal("other hash blocked")
 	}
 
-	core.TripKillSwitch("test", "admin")
+	e.kill.Trip("test", "admin")
 	_, err = e.check(enter("BTC/USDT"), "hash1", 10)
 	wantCode(t, err, control.DenyKillSwitch)
 	_, err = e.check(script.Intent{Action: "exit", Symbol: "BTC/USDT"}, "hash1", 0)
 	wantCode(t, err, control.DenyKillSwitch)
 	// reset does not resume script trading
-	core.ResetKillSwitch("admin")
+	e.kill.Reset("admin")
 	_, err = e.check(enter("BTC/USDT"), "hash1", 10)
 	wantCode(t, err, control.DenyKillSwitch)
 	if !e.g.Latched() {
 		t.Fatal("must stay latched")
 	}
-	core.TripKillSwitch("again", "admin")
+	e.kill.Trip("again", "admin")
 	if e.g.Resume("admin") == nil {
 		t.Fatal("cannot resume while tripped")
 	}
-	core.ResetKillSwitch("admin")
+	e.kill.Reset("admin")
 	if err = e.g.Resume("admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +367,7 @@ func TestForgedRemoteScriptCommandsAreDenied(t *testing.T) {
 		t.Fatal("web source must not submit intents")
 	}
 	// kill switch denies even valid rules
-	core.TripKillSwitch("test", "admin")
+	e.kill.Trip("test", "admin")
 	cmd = intentCmd(control.RemoteActionScriptEnter, "BTC/USDT", "long", true)
 	cmd.Script.CommandID = "script/t/h/11/0/BTC/USDT"
 	if _, err := svc.Run(cmd); err == nil || !strings.Contains(err.Error(), "kill switch") {

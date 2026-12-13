@@ -152,6 +152,7 @@ type ScriptIntentRequest struct {
 
 // ScriptPreAuthGuard owns the rule store and the process-wide gates.
 type ScriptPreAuthGuard struct {
+	kill  *core.KillSwitch
 	store *scriptPreAuthStore
 	// AllowRealAccount mirrors api_server.mcp.allow_real_account. nil means false.
 	AllowRealAccount func() bool
@@ -180,18 +181,18 @@ func BindScriptPreAuth(s *biz.TradingState, g *ScriptPreAuthGuard) {
 
 // OpenScriptPreAuthGuard opens (creating when needed) the rule store under dataDir and subscribes the guard
 // to the kill switch (latching script trade until a human resumes it); a switch that is already tripped
-// latches immediately. The guard is bound to a runtime with BindScriptPreAuth. core.OnKillSwitch
+// latches immediately. The guard is bound to a runtime with BindScriptPreAuth. KillSwitch.Subscribe
 // has no unsubscribe, so Close makes the subscription inert.
-func OpenScriptPreAuthGuard(dataDir string) (*ScriptPreAuthGuard, error) {
+func OpenScriptPreAuthGuard(k *core.KillSwitch, dataDir string) (*ScriptPreAuthGuard, error) {
 	st, err := openScriptPreAuthStore(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	g := &ScriptPreAuthGuard{store: st, Now: time.Now, denyAt: map[string]int64{}}
-	if core.KillSwitchTripped() {
+	g := &ScriptPreAuthGuard{kill: k, store: st, Now: time.Now, denyAt: map[string]int64{}}
+	if k.Tripped() {
 		g.latched.Store(true)
 	}
-	core.OnKillSwitch(g.onKillSwitch)
+	k.Subscribe(g.onKillSwitch)
 	return g, nil
 }
 
@@ -248,7 +249,7 @@ func (g *ScriptPreAuthGuard) Latched() bool { return g != nil && g.latched.Load(
 // Resume re-enables script trading after a kill-switch trip. Only the
 // human-authenticated REST path may call it; it refuses while the switch is on.
 func (g *ScriptPreAuthGuard) Resume(by string) error {
-	if core.KillSwitchTripped() {
+	if g.kill.Tripped() {
 		return errors.New("kill switch is still tripped; reset it first")
 	}
 	g.latched.Store(false)
@@ -279,7 +280,7 @@ func (g *ScriptPreAuthGuard) gate() (code, reason string) {
 	if g.AllowRealAccount == nil || !g.AllowRealAccount() {
 		return DenyRealAccountOff, "api_server.mcp.allow_real_account is false"
 	}
-	if core.KillSwitchTripped() {
+	if g.kill.Tripped() {
 		return DenyKillSwitch, "kill switch is tripped"
 	}
 	if g.latched.Load() {
@@ -294,7 +295,7 @@ func (g *ScriptPreAuthGuard) KillSwitchPaused() string {
 	if g == nil {
 		return ""
 	}
-	if core.KillSwitchTripped() {
+	if g.kill.Tripped() {
 		return "kill switch is tripped"
 	}
 	if g.latched.Load() {

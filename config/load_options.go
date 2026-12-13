@@ -32,5 +32,4 @@ type LoadOptions struct {
 	StakePct      float64
 	BTStrict      bool
 	BTStrictSet   bool
-	Inited        bool
 }

@@ -40,15 +40,25 @@ type ScriptFilterHost interface {
 	Providers(deps *FilterContext, timeMS int64) script.Providers
 }
 
-var scriptFilterHost atomic.Pointer[ScriptFilterHost]
+// scriptFilterHostKey keys the host a runtime's instrument catalog holds (one catalog per runtime).
+type scriptFilterHostKey struct{}
 
-// SetScriptFilterHost installs (or with nil removes) the process-wide host.
-func SetScriptFilterHost(h ScriptFilterHost) {
-	if h == nil {
-		scriptFilterHost.Store(nil)
+func scriptFilterHostSlot(c *catalog.Catalog) *atomic.Pointer[ScriptFilterHost] {
+	return c.Attachment(scriptFilterHostKey{}, func() any { return new(atomic.Pointer[ScriptFilterHost]) }).(*atomic.Pointer[ScriptFilterHost])
+}
+
+// AttachScriptFilterHost binds (nil unbinds) the script host of one runtime's catalog: every ScriptFilter run
+// with a FilterContext over that catalog resolves its script and providers through h, and the binding is released
+// with the catalog. The composition root attaches the host of its process owner to each runtime it builds.
+func AttachScriptFilterHost(c *catalog.Catalog, h ScriptFilterHost) {
+	if c == nil {
 		return
 	}
-	scriptFilterHost.Store(&h)
+	if h == nil {
+		scriptFilterHostSlot(c).Store(nil)
+		return
+	}
+	scriptFilterHostSlot(c).Store(&h)
 }
 
 // ScriptFilter runs a SlotFilter script over the candidate symbols.
@@ -114,7 +124,10 @@ func (f *ScriptFilter) run(deps *FilterContext, pairs []string, timeMS int64) ([
 	if f.Script == "" {
 		return nil, fmt.Errorf("ScriptFilter requires `script`")
 	}
-	hp := scriptFilterHost.Load()
+	var hp *ScriptFilterHost
+	if deps != nil && deps.Symbols != nil {
+		hp = scriptFilterHostSlot(deps.Symbols).Load()
+	}
 	if hp == nil {
 		return nil, fmt.Errorf("script engine is not available in this process")
 	}

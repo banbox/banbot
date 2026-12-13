@@ -72,9 +72,6 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	input.Configs = slices.Clone(args.Configs)
 	input.Pairs, input.TimeFrames = slices.Clone(args.Pairs), slices.Clone(args.TimeFrames)
 	dir := ResolveDataDir(input.DataDir)
-	if dir == "" && input.Inited {
-		dir = ResolveDataDir(DataDir)
-	}
 	var paths []string
 	if !input.NoDefault {
 		if dir == "" {

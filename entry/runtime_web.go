@@ -40,22 +40,25 @@ type BacktestTask struct {
 
 // NewDevWebServer is the dev.ServerFactory of the Web workbench; parse lets its in-process executor read the
 // queued back-test tasks.
-func NewDevWebServer(parse BacktestArgsParser) dev.ServerFactory {
+func NewDevWebServer(root *Root, parse BacktestArgsParser) dev.ServerFactory {
 	return func(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
-		return newDevRuntimeServer(args, true, parse)
+		return newDevRuntimeServer(root, args, true, parse)
 	}
 }
 
 // NewDevMCPServer is the dev.ServerFactory of the MCP research server: no setup server, no in-process executor.
-func NewDevMCPServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
-	return newDevRuntimeServer(args, false, nil)
+func NewDevMCPServer(root *Root) dev.ServerFactory {
+	return func(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+		return newDevRuntimeServer(root, args, false, nil)
+	}
 }
 
-func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsParser) (*dev.DevServer, func(), error) {
+func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse BacktestArgsParser) (*dev.DevServer, func(), error) {
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "web arguments are required")
 	}
 	process := Process{
+		Root: root,
 		Load: config.LoadOptions{DataDir: config.ResolveDataDir(args.DataDir), TimeZone: args.TimeZone,
 			Configs: args.Configs, ConfigData: args.ConfigData},
 		Log: config.LogOptions{File: args.LogFile, Level: args.LogLevel},
@@ -63,6 +66,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsP
 	if process.Load.DataDir == "" {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
 	}
+	process.root() // one Root for every stage of the server (a nil root gets a private one)
 	fallback := config.NewSpecWithDirs(nil, process.Load.DataDir, os.Getenv("BanStratDir"))
 	process.Load.Configs = configPathsForSnapshot(fallback, args.Configs)
 	setup := func(snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
@@ -74,7 +78,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsP
 		}
 		return nil, nil, errors.New("MCP research runtime is unavailable")
 	}
-	spec, err := loadCommandRunSpec(&process.Load)
+	spec, err := process.loadSpec()
 	if err != nil {
 		if !allowSetup {
 			return nil, nil, errors.New("MCP research configuration is invalid")
@@ -111,12 +115,13 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsP
 	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
-	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger, parse)
+	executor, closeExecutor := newBacktestExecutor(process.Root, snapshot, session.logger, parse)
 	server, err := dev.NewDevServer(dev.DevDeps{
 		BacktestExecutor:  executor,
 		Data:              rt.BizDeps().DataDeps(),
 		ConfigPaths:       process.Load.Configs,
 		SetupArgs:         &process.Load,
+		Scripts:           process.Root.Scripts(),
 		Maintenance:       devMaintenanceRunner(exchangeFor),
 		BacktestPreflight: ValidateBacktestRunSpec,
 		InspectBacktest:   InspectBacktestRunSpec,
@@ -153,7 +158,7 @@ func newSetupDevWebServer(process Process, snapshot *config.Spec, session *expli
 		}
 		return nil, nil, err
 	}
-	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load})
+	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load, Scripts: process.Root.Scripts()})
 	if err != nil {
 		if cleanup != nil {
 			cleanup()

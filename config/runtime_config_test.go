@@ -6,19 +6,8 @@ import (
 	"testing"
 )
 
-func TestResolveDataDirIsExplicitAndDoesNotInstallGlobal(t *testing.T) {
-	oldDir := DataDir
-	oldEnv, hadEnv := os.LookupEnv("BanDataDir")
-	t.Cleanup(func() {
-		DataDir = oldDir
-		if hadEnv {
-			_ = os.Setenv("BanDataDir", oldEnv)
-		} else {
-			_ = os.Unsetenv("BanDataDir")
-		}
-	})
-	DataDir = "legacy"
-	_ = os.Setenv("BanDataDir", filepath.Join("relative", "data"))
+func TestResolveDataDirPrefersTheExplicitValueOverTheEnvironment(t *testing.T) {
+	t.Setenv("BanDataDir", filepath.Join("relative", "data"))
 
 	got := ResolveDataDir("./runtime-data")
 	want, err := filepath.Abs("./runtime-data")
@@ -27,9 +16,6 @@ func TestResolveDataDirIsExplicitAndDoesNotInstallGlobal(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("ResolveDataDir explicit = %q, want %q", got, want)
-	}
-	if DataDir != "legacy" {
-		t.Fatalf("ResolveDataDir installed global DataDir %q", DataDir)
 	}
 }
 
@@ -53,8 +39,9 @@ func TestResolveDataDirUsesEnvironmentWhenExplicitIsEmpty(t *testing.T) {
 }
 
 func TestLoadRuntimeSnapshotDoesNotInstallGlobals(t *testing.T) {
-	previousDir := DataDir
-	args := &LoadOptions{DataDir: t.TempDir(), NoDefault: true, ConfigData: `
+	previousDir := ResolveDataDir("")
+	callerDir := t.TempDir()
+	args := &LoadOptions{DataDir: callerDir, NoDefault: true, ConfigData: `
 name: isolated
 env: dry_run
 markets:
@@ -80,7 +67,7 @@ accounts:
 		view.LimitVolSecs != 10 || view.SpiderAddr != "127.0.0.1:6789" {
 		t.Fatalf("runtime configuration was not normalized: %#v", view)
 	}
-	if DataDir != previousDir || args.Inited {
+	if args.DataDir != callerDir || ResolveDataDir("") != previousDir {
 		t.Fatal("loading runtime configuration modified process or caller state")
 	}
 }

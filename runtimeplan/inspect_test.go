@@ -87,11 +87,8 @@ func TestInspectRequiresValidMarkets(t *testing.T) {
 
 func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	const strategyName = "runtime_plan_explicit_binding_fixture"
-	oldDataDir := config.DataDir
-	t.Cleanup(func() {
-		config.DataDir = oldDataDir
-	})
-	config.DataDir = "legacy-data-dir"
+	t.Setenv("BanDataDir", t.TempDir())
+	processDir := config.GetDataDirSafe()
 
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
@@ -117,7 +114,7 @@ func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	if len(output.Policies) != 1 || len(output.Policies[0].SelectedSymbols) != 1 {
 		t.Fatalf("snapshot default account max_pair was not used: %+v", output.Policies)
 	}
-	if config.DataDir != "legacy-data-dir" {
+	if config.GetDataDirSafe() != processDir {
 		t.Fatal("Inspect modified the process data directory")
 	}
 }

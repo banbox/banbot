@@ -3,7 +3,6 @@ package safeguard
 import (
 	"context"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -20,8 +19,8 @@ type killStateOut struct {
 	ResetBy string `json:"reset_by"`
 }
 
-func killStateView() killStateOut {
-	st := core.KillSwitch()
+func (h *Safeguard) killStateView() killStateOut {
+	st := h.Deps.Kill.State()
 	return killStateOut{On: st.On, Reason: st.Reason, By: st.By, AtMS: st.AtMS, ResetBy: "human admin with password (dashboard)"}
 }
 
@@ -31,7 +30,7 @@ func (h *Safeguard) RegisterKillSwitchTools(r *mcp.Registry) {
 	op.MCP(r, []op.Op{
 		common.AccountOp(h.Core, op.Meta{Name: "get_kill_switch", Level: op.Read, Idempotent: true,
 			Summary: "Read the kill switch. While on, every Agent write is refused; only a human admin can reset it"},
-			func(context.Context, string, struct{}) (killStateOut, error) { return killStateView(), nil }),
+			func(context.Context, string, struct{}) (killStateOut, error) { return h.killStateView(), nil }),
 		common.AccountOp(h.Core, op.Meta{Name: "trip_kill_switch", Level: op.Operate, Exposure: op.ExposeLocal | op.ExposeRemote | op.ExposeGatewayWrite,
 			Summary: "Stop all Agent writes immediately for self protection (for example after unexpected results). It cannot be undone by an Agent"},
 			func(ctx context.Context, account string, in tripKillIn) (killStateOut, error) {
@@ -44,7 +43,7 @@ func (h *Safeguard) RegisterKillSwitchTools(r *mcp.Registry) {
 					return killStateOut{}, op.Invalid("reason", "provide a short reason")
 				}
 				h.tripKillSwitch(reason, p.Actor, account)
-				return killStateView(), nil
+				return h.killStateView(), nil
 			}),
 	}...)
 }

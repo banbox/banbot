@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
 	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -112,11 +112,7 @@ type IOMsgRaw struct {
 	NoCompress bool `json:"no_compress"`
 }
 
-var (
-	tipRetryTimes           = make(map[string]int64)
-	tipRetryTimesLock       deadlock.Mutex
-	banConnWriteIdleTimeout = 30 * time.Second
-)
+var banConnWriteIdleTimeout = 30 * time.Second
 
 const banConnWriteChunkSize = 64 << 10
 
@@ -1084,18 +1080,7 @@ type serverConnections struct {
 	items []IBanConn
 }
 
-var (
-	banServer *ServerIO
-)
-
-func NewBanServer(addr, aesKey string) *ServerIO {
-	server := newServerIO(addr, aesKey)
-	banServer = server
-	return server
-}
-
-// NewServerIO creates a standalone server. Unlike NewBanServer, it does not
-// register itself as the legacy process-wide server.
+// NewServerIO creates a server owned by the caller; there is no process-wide server.
 func NewServerIO(addr, aesKey string) *ServerIO {
 	return newServerIO(addr, aesKey)
 }
@@ -1474,6 +1459,8 @@ type ClientIO struct {
 	BanConn
 	Addr    string
 	RunMode string
+	// dialTipMS is the earliest time the next "connect fail" log line may be written (one per 10s per client).
+	dialTipMS atomic.Int64
 }
 
 // RunForever uses the mode captured by NewClientIOWithState (or set on the
@@ -1486,10 +1473,10 @@ func (c *ClientIO) RunForever() *errs.Error {
 // observe ctx. The context is captured once at construction and is not looked
 // up dynamically on the message hot path.
 func NewClientIOWithContext(ctx context.Context, addr, aesKey string) (*ClientIO, *errs.Error) {
-	return newClientIOWithContext(ctx, addr, aesKey, true)
+	return newClientIOWithContext(ctx, addr, aesKey)
 }
 
-func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLegacy bool) (*ClientIO, *errs.Error) {
+func newClientIOWithContext(ctx context.Context, addr, aesKey string) (*ClientIO, *errs.Error) {
 	dialer := net.Dialer{}
 	conn, err_ := dialer.DialContext(ctx, "tcp", addr)
 	if err_ != nil {
@@ -1532,13 +1519,9 @@ func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLeg
 					return
 				}
 				curMS := btime.UTCStamp()
-				tipRetryTimesLock.Lock()
-				nextMS, _ := tipRetryTimes[addr]
-				if curMS > nextMS {
-					tipRetryTimes[addr] = curMS + 10000
+				if next := res.dialTipMS.Load(); curMS > next && res.dialTipMS.CompareAndSwap(next, curMS+10000) {
 					log.Error("connect fail, sleep 10s and retry..", zap.String("addr", addr))
 				}
-				tipRetryTimesLock.Unlock()
 				if !waitBanConnContext(c.context(), time.Second*10) {
 					return
 				}
@@ -1548,9 +1531,6 @@ func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLeg
 				return
 			}
 		}
-	}
-	if installLegacy {
-		banClient = res
 	}
 	return res, nil
 }
@@ -1570,7 +1550,7 @@ func NewClientIOWithState(state *core.State, addr, aesKey string, contexts ...co
 	if len(contexts) > 0 && contexts[0] != nil {
 		ctx = contexts[0]
 	}
-	client, err := newClientIOWithContext(ctx, addr, aesKey, false)
+	client, err := newClientIOWithContext(ctx, addr, aesKey)
 	if client != nil {
 		client.RunMode = runMode
 	}
@@ -1608,76 +1588,3 @@ func (c *ClientIO) SetVal(args *KeyValExpire) *errs.Error {
 	})
 }
 
-var (
-	banClient *ClientIO
-)
-
-func HasBanConn() bool {
-	return banClient != nil || banServer != nil
-}
-
-func GetServerData(key string) (string, *errs.Error) {
-	if banServer != nil {
-		data := banServer.GetVal(key)
-		return data, nil
-	}
-	if banClient == nil {
-		return "", errs.NewMsg(core.ErrRunTime, "banClient not load")
-	}
-	return banClient.GetVal(key, 0)
-}
-
-func SetServerData(args *KeyValExpire) *errs.Error {
-	if banServer != nil {
-		banServer.SetVal(args)
-		return nil
-	}
-	if banClient == nil {
-		return errs.NewMsg(core.ErrRunTime, "banClient not load")
-	}
-	return banClient.SetVal(args)
-}
-
-func GetNetLock(key string, timeout int) (int32, *errs.Error) {
-	lockKey := "lock_" + key
-	val, err := GetServerData(lockKey)
-	if err != nil {
-		return 0, err
-	}
-	lockVal := rand.Int31()
-	lockStr := fmt.Sprintf("%v", lockVal)
-	if val == "" {
-		err = SetServerData(&KeyValExpire{Key: lockKey, Val: lockStr})
-		return lockVal, err
-	}
-	if timeout == 0 {
-		timeout = 30
-	}
-	stopAt := btime.UTCTime() + float64(timeout)
-	for btime.UTCTime() < stopAt {
-		core.Sleep(time.Microsecond * 10)
-		val, err = GetServerData(lockKey)
-		if err != nil {
-			return 0, err
-		}
-		if val == "" {
-			err = SetServerData(&KeyValExpire{Key: lockKey, Val: lockStr})
-			return lockVal, err
-		}
-	}
-	return 0, errs.NewMsg(core.ErrTimeout, "GetNetLock for %s", key)
-}
-
-func DelNetLock(key string, lockVal int32) *errs.Error {
-	lockKey := "lock_" + key
-	val, err := GetServerData(lockKey)
-	if err != nil {
-		return err
-	}
-	lockStr := fmt.Sprintf("%v", lockVal)
-	if val == lockStr {
-		return SetServerData(&KeyValExpire{Key: lockKey, Val: ""})
-	}
-	log.Info("del lock fail", zap.String("val", val), zap.Int32("exp", lockVal))
-	return nil
-}

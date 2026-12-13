@@ -124,14 +124,10 @@ func TestRunSpecOriginsPathsAndWholePolicyReplacement(t *testing.T) {
 	if !reflect.DeepEqual(spec.Engines(), []string{EngineFactor}) {
 		t.Fatal("wrong engine set")
 	}
-	if args.Inited {
-		t.Fatal("load mutated caller args")
-	}
 }
 
 func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
 	args := &LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\npairs: [BTC]\nbt_strict: true\nmarkets: {crypto: {venue: binance, type: linear}}\naccounts: {default: {venue: binance, prod: {api_key: secret-key, api_secret: secret-value}}}\nrun_policy: [{name: Demo, custom: {flag: false, values: []}}]\n", ExplicitFlags: map[string]bool{"stake-amount": true, "pairs": true, "bt-strict": true}}
-	oldDir := DataDir
 	spec, err := LoadSpec(args, false)
 	if err != nil {
 		t.Fatal(err)
@@ -181,9 +177,6 @@ func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
 	second, _ := spec.Hash()
 	if first == "" || first != second {
 		t.Fatal("effective hash is unstable")
-	}
-	if DataDir != oldDir {
-		t.Fatal("unified loading installed process configuration")
 	}
 }
 

@@ -30,7 +30,6 @@ func ParseConfigs(paths []string, showLog bool) (*Config, *errs.Error) {
 }
 
 func GetConfig(args *LoadOptions, showLog bool) (*Config, *errs.Error) {
-	args.Init()
 	return timeSeriesConfig(LoadSpec(args, showLog))
 }
 

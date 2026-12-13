@@ -80,13 +80,16 @@ func DefaultProviders(rt *data.RuntimeDeps, maxRows int) script.Providers {
 	return p
 }
 
-// NewEnv is the file-backed script environment under <dataDir>/scripts of a research host; nil without a
-// data directory. Task submission and providers are those of the host's runner.
-func NewEnv(dataDir string, submit scriptmcp.TaskSubmitter, providers func(maxRows int) script.Providers) *scriptmcp.Env {
+// NewEnv is the file-backed script environment under <dataDir>/scripts of a research host, taken from the owner's
+// script set (a private one when nil); nil without a data directory. Task submission and providers are those of the host's runner.
+func NewEnv(dataDir string, scripts *script.SharedSet, submit scriptmcp.TaskSubmitter, providers func(maxRows int) script.Providers) *scriptmcp.Env {
 	if dataDir == "" {
 		return nil
 	}
-	store, reg, _ := script.Shared(filepath.Join(dataDir, "scripts"))
+	if scripts == nil {
+		scripts = script.NewSharedSet()
+	}
+	store, reg, _ := scripts.Get(filepath.Join(dataDir, "scripts"))
 	backend := scriptmcp.NewBackend(store, reg)
 	return &scriptmcp.Env{Kind: "dev", Store: backend, Registry: backend, DryRunEnv: true, TaskSubmitter: submit,
 		Providers: func(context.Context) script.Providers { return providers(0) }}

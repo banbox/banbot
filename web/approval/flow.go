@@ -10,7 +10,6 @@ import (
 
 	ctl "github.com/banbox/banbot/control"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 )
 
@@ -35,7 +34,7 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	if !ValidKey(key) {
 		return Record{}, toolErr("validation", "idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
-	if core.KillSwitchTripped() {
+	if a.kill().Tripped() {
 		return Record{}, toolErr("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 	}
 	if !a.EnvOK() || a.Blocked() {
@@ -196,7 +195,7 @@ func (a *Service) Decide(account, user, id string, admin, approve bool, authenti
 
 func (a *Service) approveAndDispatch(record Record) (Record, error) {
 	if !a.EnvOK() || a.Blocked() {
-		if core.KillSwitchTripped() {
+		if a.kill().Tripped() {
 			return Record{}, locked("kill_switch")
 		}
 		return Record{}, forbidden()

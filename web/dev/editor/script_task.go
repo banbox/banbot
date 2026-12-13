@@ -66,7 +66,7 @@ func (s *Handlers) scriptEnv() *scriptmcp.Env {
 	s.lazy.mu.Lock()
 	defer s.lazy.mu.Unlock()
 	if s.lazy.script == nil {
-		s.lazy.script = scriptrun.NewEnv(s.DataDir(), s.submitScriptTask, s.providers)
+		s.lazy.script = scriptrun.NewEnv(s.DataDir(), s.Scripts, s.submitScriptTask, s.providers)
 	}
 	return s.lazy.script
 }

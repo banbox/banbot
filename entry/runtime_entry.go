@@ -36,6 +36,9 @@ import (
 )
 
 type explicitEntrySession struct {
+	// root is the process owner the session belongs to; a session built without one gets a Root of its own
+	// (sessionRoot).
+	root        *Root
 	process     *runtime.Process
 	runSpec     *config.Spec
 	ctx         context.Context
@@ -70,8 +73,16 @@ type explicitEntrySession struct {
 	profileStop    func()
 }
 
+// sessionRoot is the session's Root, created on first use for a session assembled without one.
+func (s *explicitEntrySession) sessionRoot() *Root {
+	if s.root == nil {
+		s.root = NewRoot()
+	}
+	return s.root
+}
+
 func openExplicitEntrySession(p Process, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
-	spec, err := loadCommandRunSpec(&p.Load)
+	spec, err := p.loadSpec()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,7 +113,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, 
 	}
 	// Scripts (js: strategies, ScriptFilter) resolve from the shared registry
 	// in every command: backtest, optimize, dev server and live.
-	scripts, scriptErr := installScriptHost(snapshot.DataDir())
+	scripts, scriptErr := p.root().installScriptHost(snapshot.DataDir())
 	if scriptErr != nil {
 		return nil, nil, errs.New(core.ErrRunTime, scriptErr)
 	}
@@ -129,11 +140,10 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, 
 		return nil, nil, err
 	}
 	opened = true
-	process := runtime.NewProcess()
-	if scripts != nil {
-		process.SetScriptHost(scripts.host)
-	}
+	process := p.root().NewProcess()
+	scripts.attach(process)
 	return &explicitEntrySession{
+		root:        p.root(),
 		process:     process,
 		runSpec:     spec,
 		ctx:         ctx,
@@ -510,7 +520,7 @@ func runExplicitBackTestContext(ctx context.Context, opts RunOptions) *errs.Erro
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, specErr := loadCommandRunSpec(&opts.Load)
+	spec, specErr := opts.loadSpec()
 	if specErr != nil {
 		return specErr
 	}
@@ -671,7 +681,7 @@ func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup runti
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, err := loadCommandRunSpec(&opts.Load)
+	spec, err := opts.loadSpec()
 	if err != nil {
 		return err
 	}
@@ -716,7 +726,7 @@ func runExplicitDownData(p Process) *errs.Error {
 func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Spec, logger *zap.Logger) *errs.Error {
 	cfg := snapshot.View()
 	pairs, err := goods.RefreshPairList(&goods.FilterContext{
-		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSpec(cfg, snapshot.DataDir())},
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Kill: rt.Kill, Config: config.WrapSpec(cfg, snapshot.DataDir())},
 
 		ShowLog: true,
 	}, rt.Clock.TimeMS())

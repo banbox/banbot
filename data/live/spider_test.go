@@ -115,7 +115,6 @@ func TestWatchOhlcv(t *testing.T) {
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
 func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Error) {
 	var args config.LoadOptions
-	args.Init()
 	errs.PrintErr = textx.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
 	_ = cancel

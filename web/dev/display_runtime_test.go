@@ -18,9 +18,11 @@ import (
 )
 
 func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
-	previousDir, previousLang := config.DataDir, core.SysLang
-	config.DataDir, core.SysLang = t.TempDir(), "legacy-language"
-	t.Cleanup(func() { config.DataDir, core.SysLang = previousDir, previousLang })
+	previousLang := core.SysLang
+	t.Setenv("BanDataDir", t.TempDir())
+	processDir := config.GetDataDirSafe()
+	core.SysLang = "legacy-language"
+	t.Cleanup(func() { core.SysLang = previousLang })
 	for _, content := range []string{"first runtime", "second runtime"} {
 		directory := t.TempDir()
 		t.Cleanup(func() {
@@ -77,7 +79,7 @@ func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 				t.Fatalf("UI used another runtime's directory: %q", body)
 			}
 		}
-		if _, err := os.Stat(filepath.Join(config.DataDir, "uidist")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(processDir, "uidist")); !os.IsNotExist(err) {
 			t.Fatal("runtime UI touched legacy data directory")
 		}
 	}

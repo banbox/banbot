@@ -166,9 +166,7 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 }
 
 func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
-	oldDataDir := config.DataDir
-	config.DataDir = t.TempDir()
-	defer func() { config.DataDir = oldDataDir }()
+	t.Setenv("BanDataDir", t.TempDir())
 
 	for _, questDB := range []bool{false, true} {
 		name := "postgres"
@@ -178,7 +176,7 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			storage := storagetest.TestStorage(t, questDB)
 			db := &ormtest.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
-			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.DataDir)
+			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.GetDataDirSafe())
 
 			const count = 16
 			var wg sync.WaitGroup
@@ -189,7 +187,7 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					state := NewCatalogWithAllocator(allocator)
-					if err := BindExSymbolRecoveryDir(state, config.DataDir); err != nil {
+					if err := BindExSymbolRecoveryDir(state, config.GetDataDirSafe()); err != nil {
 						errs <- err
 						return
 					}

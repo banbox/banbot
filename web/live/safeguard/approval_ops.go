@@ -123,7 +123,7 @@ func (h *Safeguard) ApprovalOps() []op.Op {
 					return approvalListOut{}, err
 				}
 				a := h.Approvals
-				out := approvalListOut{Items: []approval.View{}, KillSwitch: core.KillSwitch(), RealAccount: a != nil && a.Real}
+				out := approvalListOut{Items: []approval.View{}, KillSwitch: h.Deps.Kill.State(), RealAccount: a != nil && a.Real}
 				if a != nil {
 					before, err := op.ParseIntCursor(in.Cursor)
 					if err != nil {
@@ -410,7 +410,7 @@ func (h *Safeguard) fileApproval(ctx context.Context, in confirmationIn, cmd con
 	}
 	a := h.Approvals
 	if a == nil {
-		if core.KillSwitchTripped() {
+		if h.Deps.Kill.Tripped() {
 			return approvalRequest{}, common.LiveToolError("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 		}
 		return approvalRequest{}, common.LiveToolError("authorization", "action", "approvals are disabled or blocked for this account")

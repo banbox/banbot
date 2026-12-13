@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/config"
@@ -17,16 +16,13 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Only RunCmd owns the process-wide fallback used by library diagnostics.
-var commandOwnsProcessDisplay atomic.Bool
-
-// OwnProcessDisplay marks the process as owned by a command-line run: the display timezone of every loaded
-// configuration then becomes the process-wide fallback of library diagnostics. Only RunCmd calls it.
-func OwnProcessDisplay() { commandOwnsProcessDisplay.Store(true) }
-
-func loadCommandRunSpec(load *config.LoadOptions) (*config.Spec, *errs.Error) {
-	spec, err := config.LoadSpec(load, false)
-	if err == nil && commandOwnsProcessDisplay.Load() {
+// loadSpec loads the configuration of a command run, first giving the run a Root when the caller supplied none.
+// Only a Root that a command line owns (see Root.OwnProcessDisplay) installs the display timezone as the
+// process-wide fallback of library diagnostics.
+func (p *Process) loadSpec() (*config.Spec, *errs.Error) {
+	root := p.root()
+	spec, err := config.LoadSpec(&p.Load, false)
+	if err == nil && root.ownsDisplay.Load() {
 		location := spec.Location()
 		log.SetDisplayLocation(location)
 		banta.SetDisplayLocation(location)

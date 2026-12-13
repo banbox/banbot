@@ -19,9 +19,7 @@ import (
 
 func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 	// the process directory is not the runtime's: the back-test must write under the runtime directory
-	oldDataDir := config.DataDir
-	t.Cleanup(func() { config.DataDir = oldDataDir })
-	config.DataDir = t.TempDir()
+	t.Setenv("BanDataDir", t.TempDir())
 	runtimeDir := t.TempDir()
 
 	coreState, err := core.NewState(nil)

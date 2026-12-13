@@ -40,6 +40,7 @@ type InProcessBacktests struct {
 	strategyDir string
 	logger      *zap.Logger
 	parse       BacktestArgsParser
+	root        *Root // the process owner the runs belong to (nil: each run gets its own)
 	idle        time.Duration
 
 	mu     sync.Mutex
@@ -92,10 +93,13 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	if opts.Load.DataDir == "" {
 		opts.Load.DataDir = e.dataDir
 	}
+	if opts.Root == nil {
+		opts.Root = e.root
+	}
 	if parsed.Mode != "" || opts.Out == "" {
 		return sched.ErrNotInProcess
 	}
-	spec, specErr := loadCommandRunSpec(&opts.Load)
+	spec, specErr := opts.loadSpec()
 	if specErr != nil {
 		return specErr
 	}
@@ -247,10 +251,11 @@ const BacktestExecutorEnv = "BANBOT_BACKTEST_EXECUTOR"
 
 // newBacktestExecutor is the scheduler executor of a workspace server and the function that closes it. A nil
 // executor keeps the child-process backend.
-func newBacktestExecutor(snapshot *config.Spec, logger *zap.Logger, parse BacktestArgsParser) (sched.Executor, func()) {
+func newBacktestExecutor(root *Root, snapshot *config.Spec, logger *zap.Logger, parse BacktestArgsParser) (sched.Executor, func()) {
 	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil || parse == nil {
 		return nil, func() {}
 	}
 	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger, parse)
+	executor.root = root
 	return executor, executor.Close
 }

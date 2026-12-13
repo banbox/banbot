@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banexg/errs"
 	"io"
 
+	"github.com/banbox/banbot/entry"
 	"github.com/spf13/cobra"
 )
 
@@ -63,6 +64,7 @@ func CommandArgs[O Options](use, short string, args cobra.PositionalArgs, opts O
 func runWith[O Options](cmd *cobra.Command, opts O, run func(ctx context.Context, opts O) error) error {
 	if rt, ok := any(opts).(Runtime); ok {
 		rt.Base().Capture(cmd.Flags())
+		rt.Base().root = entry.RootFrom(cmd.Context())
 	}
 	if err := opts.Validate(); err != nil {
 		return err

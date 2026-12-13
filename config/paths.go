@@ -8,27 +8,21 @@ import (
 	"github.com/banbox/banbot/fsx"
 )
 
+// GetDataDir returns the data directory named by the BanDataDir environment variable. It keeps no state:
+// every run resolves its own directory from its LoadOptions (ResolveDataDir) and carries it in its Spec.
 func GetDataDir() string {
-	if DataDir == "" {
-		DataDir = ResolveDataDir("")
-		if DataDir == "" {
-			panic("env `BanDataDir` or args `-datadir` is required")
-		}
+	dir := ResolveDataDir("")
+	if dir == "" {
+		panic("env `BanDataDir` or args `-datadir` is required")
 	}
-	return DataDir
+	return dir
 }
 
-func GetDataDirSafe() string {
-	if DataDir == "" {
-		DataDir = ResolveDataDir("")
-	}
-	return DataDir
-}
+// GetDataDirSafe is GetDataDir that returns "" when the environment variable is not set.
+func GetDataDirSafe() string { return ResolveDataDir("") }
 
-// ResolveDataDir returns an absolute data directory from an explicit value or
-// the BanDataDir environment variable. It does not read or mutate the legacy
-// package-level DataDir, so runtime composition can resolve directories
-// without installing process-wide configuration.
+// ResolveDataDir returns an absolute data directory from an explicit value or the BanDataDir environment
+// variable. It reads and writes no package state.
 func ResolveDataDir(explicit string) string {
 	value := strings.TrimSpace(explicit)
 	if value == "" {
@@ -53,12 +47,8 @@ func GetLogsDir() string {
 	return logDir
 }
 
-func GetStratDir() string {
-	if stratDir == "" {
-		stratDir = getEnvPath("BanStratDir")
-	}
-	return stratDir
-}
+// GetStratDir returns the strategy directory named by the BanStratDir environment variable ("" when unset).
+func GetStratDir() string { return getEnvPath("BanStratDir") }
 
 func getEnvPath(key string) string {
 	envVal := strings.TrimSpace(os.Getenv(key))

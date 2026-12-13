@@ -540,7 +540,7 @@ run_policy:
 	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
 		return plan.Bootstrap(ctx, series.NewSeriesRepo(nil))
 	}
-	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)
+	results, err := runFactorConfigs(context.Background(), nil, prepared, nil, io.Discard)
 	if err != nil {
 		t.Fatalf("runFactorConfigs: %v", err)
 	}

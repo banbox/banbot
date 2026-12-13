@@ -1,6 +1,7 @@
 package research
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/entry"
@@ -166,7 +167,7 @@ func addResearchRunCommands(parent *cobra.Command) {
 			if offline {
 				return run.AuditRunContext(cmd.Context(), args[1], fidelity, nil)
 			}
-			server, close, err := openResearchServer(args[0])
+			server, close, err := openResearchServer(cmd.Context(), args[0])
 			if err != nil {
 				return nil, err
 			}
@@ -204,12 +205,12 @@ func readResearchArgs(path string, value any) error {
 	return json.Unmarshal(raw, value)
 }
 
-func openResearchServer(dir string) (*dev.DevServer, func(), error) {
+func openResearchServer(ctx context.Context, dir string) (*dev.DevServer, func(), error) {
 	workspace, err := filepath.Abs(filepath.Join(dir, "workspace"))
 	if err != nil {
 		return nil, nil, err
 	}
-	return entry.NewDevMCPServer(&dev.CmdArgs{StrategyDir: workspace, DataDir: filepath.Join(workspace, "data")})
+	return entry.NewDevMCPServer(entry.RootFrom(ctx))(&dev.CmdArgs{StrategyDir: workspace, DataDir: filepath.Join(workspace, "data")})
 }
 
 func advanceResearchCLI(cmd *cobra.Command, run *research.Run, dir string, frozen bool) (research.Progress, error) {
@@ -217,7 +218,7 @@ func advanceResearchCLI(cmd *cobra.Command, run *research.Run, dir string, froze
 	if err := run.WorkspaceBinaryMatches(); err != nil {
 		return progress, err
 	}
-	server, close, err := openResearchServer(dir)
+	server, close, err := openResearchServer(cmd.Context(), dir)
 	if err != nil {
 		return progress, err
 	}
