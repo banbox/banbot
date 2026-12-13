@@ -1,7 +1,6 @@
 package goods
 
 import (
-	"context"
 	"strings"
 
 	"github.com/banbox/banbot/orm/catalog"
@@ -27,9 +26,9 @@ func (d *FilterContext) querySeries(exs *orm.Instrument, timeframe string, start
 	var conn *pgxpool.Conn
 	var err *errs.Error
 	if d.Storage != nil {
-		sess, conn, err = d.Storage.Conn(context.Background())
+		sess, conn, err = d.Storage.Conn(d.context())
 	} else {
-		sess, conn, err = d.Symbols.Conn(context.Background())
+		sess, conn, err = d.Symbols.Conn(d.context())
 	}
 	if err != nil {
 		return nil, nil, err

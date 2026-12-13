@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
 
@@ -66,7 +67,7 @@ func installScriptHost(dataDir string) (*scriptShared, error) {
 	if loadErr != nil {
 		// A corrupt script must not stop trading: log and continue with
 		// whatever loaded; the failing name stays inactive.
-		zap.L().Warn("script registry: some scripts failed to load", zap.Error(loadErr))
+		log.Warn("script registry: some scripts failed to load", zap.Error(loadErr))
 	}
 	backend := scriptmcp.NewBackend(store, reg)
 	stratjs.Register()

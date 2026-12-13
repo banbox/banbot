@@ -1,0 +1,137 @@
+# time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.
+# Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
+banio/banio.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+banio/wire.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+biz/account/wallet.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/hub_order_ladder.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/hub_order_mgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/hub_order_send.go 6  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/ts_order_archive.go 2  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/rolls/roll_live.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+control/killswitch_guard.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+control/script_preauth.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+core/killswitch.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+data/live/ingress_mailbox.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+data/replay/ws_loader.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+data/source/funding_rate_source.go 2  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/history_page.go 2  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/open_interest_source.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/price_kline_source.go 2  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/refseries_runner.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/refseries_sources.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/source/series_source.go 6  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/spider/spider.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+entry/engine_factor_banexg.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+entry/hub_account.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+entry/hub_registration.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+execution/account/account_report_worker.go 24  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_service_policy.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_service_reports.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_transient.go 4  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/adapter.go 3  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/order_halt.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/quote_reuse.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/settle_remote.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/submit_policy.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_contributor.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_feed.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_policy.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_policy_cancel.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_queries.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub_target_resume.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/loss_stop.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/settle_remote.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/banexg_adapter.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/banexg_funding.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/banexg_limit_price.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/market_stream.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/settle_host.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+factor/runner/hub_account_application.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+fsx/file_util.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+internal/lifecycle/journal.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+lab/afml/afml_pin.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+lab/chan/chan_garch.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+live/script_signal.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+live/scriptsignal/runner.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+opt/backtest_lifecycle.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+orm/adjust/adj_factor_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/adjust/adjust_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/bar_realdb_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/calendarstore/calendar_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/catalog/backend_catalog_pg.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/catalog/exsymbol_recovery.go 6  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/catalog/instrument_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/catalog/kline_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/catalog/pg_queries.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/download/roll_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/state.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/qdbx/visibility.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/realdb_bar_integration_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/realdb_integration_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/refdata/membership_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/series/backend_kline_pg.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/series/pub_kline_queries.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/series/series_repo.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/series/srange.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/series_repo_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/sqlitex/sqlitex.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/base.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/compact.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/ilp.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/kline_insert_lock.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/metadata_migration.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/metadata_version.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/questdb.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/storage/storage_fixture_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/symbol_state_correctness_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+research/matrix.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+research/protocol.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+research/stages.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+rpc/exc_notify.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+rpc/signal_push.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+rpc/telegram_commands.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+rpc/telegram_runtime.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+script/engine.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+script/events.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+script/store.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+strat/base.go 1  # pending cleanup: strat is being restructured, clean up after its split lands
+web/approval/dispatch.go 4  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/flow.go 5  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/policy.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/reconcile.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/store.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/view.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/dev/api_dev.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/dev/data/data_series_download.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/dev/editor/script_task.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/inspect/inspect.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/dashboard/events_ws.go 6  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/gwlink/gateway_link.go 6  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/gwlink/mcp_gateway_read.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/safeguard/approval.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/safeguard/approval_ops.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/safeguard/config_edit.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/safeguard/mcp_script_preauth.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/live/safeguard/script_preauth_ops.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/auth.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/link.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/node.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/nodeauth.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/pair.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/gateway/ws.go 6  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/mcp/pairing/store.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/scriptmcp/backend.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/scriptmcp/runlog.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/scriptmcp/types.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/deploy/deploy_process.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/deploy/paper.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/pkg/service.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/research/redact.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/scriptrun/runner.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/task/build.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/workspace/task/sched/backtest.go 4  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/wshub/fiber.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/wshub/hub.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)

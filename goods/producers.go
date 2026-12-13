@@ -378,7 +378,7 @@ func (p *futureProducer) fromVenue(deps *FilterContext, product string) ([]Contr
 			if p.mode == config.FutureModeMain {
 				return nil, "", mainErr
 			}
-			log.Warn("dominant contract unavailable", zap.String("product", product), zap.String("err", mainErr.Short()))
+			log.Warn("dominant contract unavailable", zap.String("product", product), zap.String("error", mainErr.Short()))
 		} else if mainMarket != nil {
 			main = mainMarket.Symbol
 			if !slices.ContainsFunc(chain, func(c Contract) bool { return c.Symbol == main }) {

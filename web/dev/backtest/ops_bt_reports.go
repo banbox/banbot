@@ -341,7 +341,7 @@ func (s *Handlers) setTaskNote(ctx context.Context, id int64, note string) error
 	}
 	defer conn.Close()
 	if err := qu.SetTaskNote(ctx, ormu.SetTaskNoteParams{ID: id, Note: note}); err != nil {
-		return fmt.Errorf("update task note failed: %v", err)
+		return fmt.Errorf("update task note failed: %w", err)
 	}
 	return nil
 }

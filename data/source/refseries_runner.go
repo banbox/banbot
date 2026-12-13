@@ -114,9 +114,6 @@ func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog
 	if storage == nil || catalog == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "reference sync needs a storage and an instrument catalog")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if opts.NowMS <= 0 {
 		opts.NowMS = time.Now().UnixMilli()
 	}
@@ -304,9 +301,6 @@ func (r *refSyncRun) swapRates(market *exgmarket.MarketCtx) {
 // return the current configuration. onReport receives every run's report and error; it may be nil.
 func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exgmarket.Markets,
 	opts func() RefSyncOptions, interval time.Duration, onReport func(*RefSyncReport, *errs.Error)) (stop func()) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if interval <= 0 {
 		interval = time.Hour
 	}

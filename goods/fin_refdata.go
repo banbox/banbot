@@ -1,7 +1,6 @@
 package goods
 
 import (
-	"context"
 	"runtime"
 	"slices"
 	"strings"
@@ -148,7 +147,7 @@ func (d *FilterContext) withQueries(name string, fn func(q *ormStorage.Queries) 
 	if storage == nil {
 		return errs.NewMsg(core.ErrRunTime, "pair filter %s needs the runtime storage", name)
 	}
-	q, conn, err := storage.Conn(context.Background())
+	q, conn, err := storage.Conn(d.context())
 	if err != nil {
 		return err
 	}
@@ -209,7 +208,7 @@ func (r *RefData) membership(deps *FilterContext, name string, groups []string, 
 	var idx *refdata.MembershipIndex
 	err := deps.withQueries(name, func(q *ormStorage.Queries) *errs.Error {
 		var loadErr *errs.Error
-		idx, loadErr = refdata.LoadMembershipIndex(context.Background(), q, groups...)
+		idx, loadErr = refdata.LoadMembershipIndex(deps.context(), q, groups...)
 		return loadErr
 	})
 	if err != nil {
@@ -269,7 +268,7 @@ func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int
 	backTest := deps.backTest()
 	var lines map[int32]*ormFin.FinTimeline
 	err := deps.withQueries(name, func(q *ormStorage.Queries) *errs.Error {
-		ctx := context.Background()
+		ctx := deps.context()
 		if old != nil && old.covers(&req) {
 			if backTest || absDiff(req.tMS, old.checkedMS) < refRecheckMS {
 				lines = old.lines

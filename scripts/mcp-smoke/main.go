@@ -315,7 +315,7 @@ func run(ctx context.Context, bin, path string, verbose bool) error {
 		select {
 		case err := <-done:
 			done <- err
-			return fmt.Errorf("dev web exited before MCP was ready (%v)", err)
+			return fmt.Errorf("dev web exited before MCP was ready (%w)", err)
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for dev MCP: %w", ctx.Err())
 		case <-tick.C:

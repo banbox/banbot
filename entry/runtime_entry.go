@@ -259,12 +259,12 @@ func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mod
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {
 				// Backtests and data commands normally run without API keys; the default brackets are expected there.
-				logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("error", err.Short()))
 			} else if account == "" && err.Code == errs.CodeAccKeyError {
 				// A Hub holds no account credentials (they arrive with robot registration).
-				logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("error", err.Short()))
 			} else {
-				logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("error", err.Short()))
 			}
 		}
 		if err := exgvenue.InitLeverageBrackets(exchange); err != nil {

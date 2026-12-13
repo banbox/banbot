@@ -130,7 +130,7 @@ func (f *TradedFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) 
 	}
 	res := tradedLastSession(pairs, bars)
 	if runtimeShowLog(deps) {
-		log.Info("TradedFilter", zap.String("timeframe", timeframe), zap.Int64("asof", tMS),
+		log.Info("TradedFilter", zap.String("tf", timeframe), zap.Int64("asof", tMS),
 			zap.Int("in", len(pairs)), zap.Int("out", len(res)), zap.Int("suspended_now", len(suspended)))
 	}
 	return res, nil

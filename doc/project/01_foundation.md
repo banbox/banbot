@@ -259,6 +259,15 @@ run_policy:
 - `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Spec.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。没有配置快照的进程级入口使用 `btime.DisplayLocation()`。CLI 将解析出的展示时区设为 Banexg 与 Banta 诊断日志的进程默认值。运行时 logger 使用自己的配置快照，日志前缀与结构化时间字段包含 UTC 偏移。
 - K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
+### 横切约定：错误、context、时间、日志
+
+由 `internal/archtest/xc7_test.go`（AST 扫描非测试 Go 文件）守卫；存量违规登记在 `internal/archtest/xc7_<规则>_allowlist.txt`（`文件 次数  # 理由`），次数只能下降，清理后用 `UPDATE_XC7_ALLOWLIST=1 go test ./internal/archtest/ -run TestXC7` 重新生成。
+
+- **错误**：`fmt.Errorf` 带 error 操作数时必须用 `%w`（规则 `errorf`），保证 `errors.Is/As` 可用。包内函数返回 `error`，只在 API/协议边界转换为带码的 `*errs.Error`；`*errs.Error` 不得直接赋给 `error`（`./scripts` 的 typed-nil 守卫）。
+- **context**：`context.Background()/TODO()` 只允许出现在组合根（`main.go`、`entry/`、`cmd/`、`scripts/`、测试支撑包），下层接收并传递调用方 ctx（规则 `ctxbg`）。不再写 `if ctx == nil { ctx = context.Background() }`，nil ctx 是调用方错误。运行时内的代码取 `Env.Context()`（`rtenv`，未绑定运行时状态时的唯一兜底）；必须在取消后继续的收尾写入用 `context.WithoutCancel(ctx)`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根 ctx 并在 allowlist 说明。
+- **时间**：业务/策略时间只经 `btime.ClockState`（`deps.Clock`），数据源用 `envNowMS(runtime clock)`；`time.Now()` 仅用于墙钟场景（超时、截止、看门狗、审计与日志时间戳、限流、实盘账户 hub/venue），并在 `xc7_timenow_allowlist.txt` 逐文件写明理由（规则 `timenow`）。
+- **日志**：唯一发射入口是 `github.com/banbox/banexg/log`（底层 zap）；`go.uber.org/zap` 只用于字段构造器与注入的 `*zap.Logger`，禁止 `zap.L()/zap.S()` 与标准库 `log`（规则 `logfacade`）。字段名统一：`error`（`zap.Error` 同键）、`account`、`strategy`、`symbol`、`sid`、`tf`、`pair`；不用 `err/acc/strat/sym/timeframe`。
+
 ### 6. 价格与爬虫进度
 
 - Runtime 持有 `marketstate.MarketState`，调用方经 `deps.Market.Prices` / `deps.Market.PairCopied` 直接调用 `PriceState`、`PairCopiedState` 方法（带时间戳参数，便于测试）；没有包级价格表或进度表。

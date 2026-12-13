@@ -99,7 +99,7 @@ func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments
 			defer wg.Done()
 			sess, conn, err := storage.Conn(ctx)
 			if err != nil {
-				deps.Logger().Warn("sync fundamentals: no storage connection", zap.String("err", err.Short()))
+				deps.Logger().Warn("sync fundamentals: no storage connection", zap.String("error", err.Short()))
 				for range jobs {
 				}
 				return

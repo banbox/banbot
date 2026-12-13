@@ -87,7 +87,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 	year, _ := strconv.Atoi(yearStr)
 	mar, err := exchange.MapMarket(cleanName, year)
 	if err != nil {
-		log.Warn("symbol invalid", zap.String("id", cleanName), zap.String("err", err.Short()))
+		log.Warn("symbol invalid", zap.String("id", cleanName), zap.String("error", err.Short()))
 		return nil
 	}
 	exs, err_ := orm.NewInstrument(exgName, exchange.Info(), mar)
@@ -154,7 +154,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 	timeFrame, err = ormSeries.GetDownTF(timeFrame)
 	if err != nil {
 		log.Warn("get down tf fail", zap.Int64("ms", tfMSecs), zap.String("id", exs.Symbol),
-			zap.String("path", inPath), zap.String("err", err.Short()))
+			zap.String("path", inPath), zap.String("error", err.Short()))
 		return nil
 	}
 	tfMSecs = int64(utils2.TFToSecs(timeFrame) * 1000)
@@ -166,7 +166,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 		Instruments: []*orm.Instrument{exs}, StartMS: startMS, EndMS: endMS + tfMSecs,
 	}); calErr != nil {
 		log.Warn("trading calendar does not cover the imported klines, non-trading time is not filtered",
-			zap.String("id", exs.Symbol), zap.String("err", calErr.Short()))
+			zap.String("id", exs.Symbol), zap.String("error", calErr.Short()))
 	}
 	holes := orm.ClosedRanges(exs, startMS, endMS)
 	holeNum := len(holes)

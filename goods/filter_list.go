@@ -1,7 +1,6 @@
 package goods
 
 import (
-	"context"
 	"math"
 	"math/rand"
 	"slices"
@@ -47,9 +46,9 @@ func (f *AgeFilter) Apply(deps *FilterContext, symbols []string, timeMS int64) (
 	var conn *pgxpool.Conn
 	var err *errs.Error
 	if deps.Storage != nil {
-		sess, conn, err = deps.Storage.Conn(context.Background())
+		sess, conn, err = deps.Storage.Conn(deps.context())
 	} else {
-		sess, conn, err = state.Conn(context.Background())
+		sess, conn, err = state.Conn(deps.context())
 	}
 	if err != nil {
 		return nil, err

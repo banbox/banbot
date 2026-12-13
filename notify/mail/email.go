@@ -4,13 +4,14 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
-	"github.com/banbox/banbot/textx"
 	"mime"
 	"net/smtp"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/banbox/banbot/textx"
 
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -174,18 +175,18 @@ func (ms *MailSender) getClient() (*smtp.Client, error) {
 	addr := fmt.Sprintf("%s:%d", ms.host, ms.port)
 	conn, err := tls.Dial("tcp", addr, tlsConfig)
 	if err != nil {
-		return nil, fmt.Errorf("TLS dial failed: %v", err)
+		return nil, fmt.Errorf("TLS dial failed: %w", err)
 	}
 
 	client, err := smtp.NewClient(conn, ms.host)
 	if err != nil {
-		return nil, fmt.Errorf("SMTP client creation failed: %v", err)
+		return nil, fmt.Errorf("SMTP client creation failed: %w", err)
 	}
 
 	// 认证
 	auth := smtp.PlainAuth("", ms.username, ms.password, ms.host)
 	if err = client.Auth(auth); err != nil {
-		return nil, fmt.Errorf("SMTP auth failed: %v", err)
+		return nil, fmt.Errorf("SMTP auth failed: %w", err)
 	}
 
 	ms.client = client
@@ -208,7 +209,7 @@ func (ms *MailSender) SendMail(from string, to []string, subject, body string, a
 	// 构建邮件消息
 	message, err := ms.buildMessage(from, to, subject, body, attachments, isHTML)
 	if err != nil {
-		return fmt.Errorf("failed to build message: %v", err)
+		return fmt.Errorf("failed to build message: %w", err)
 	}
 
 	// 使用同一个客户端发送多封邮件
@@ -216,23 +217,23 @@ func (ms *MailSender) SendMail(from string, to []string, subject, body string, a
 	defer ms.mu.Unlock()
 
 	if err = client.Mail(from); err != nil {
-		return fmt.Errorf("MAIL command failed: %v", err)
+		return fmt.Errorf("MAIL command failed: %w", err)
 	}
 	// 为每个收件人调用 RCPT 命令
 	for _, recipient := range to {
 		if err = client.Rcpt(recipient); err != nil {
-			return fmt.Errorf("RCPT command failed for %s: %v", recipient, err)
+			return fmt.Errorf("RCPT command failed for %s: %w", recipient, err)
 		}
 	}
 	w, err := client.Data()
 	if err != nil {
-		return fmt.Errorf("DATA command failed: %v", err)
+		return fmt.Errorf("DATA command failed: %w", err)
 	}
 	if _, err = w.Write(message); err != nil {
-		return fmt.Errorf("message writing failed: %v", err)
+		return fmt.Errorf("message writing failed: %w", err)
 	}
 	if err = w.Close(); err != nil {
-		return fmt.Errorf("message closing failed: %v", err)
+		return fmt.Errorf("message closing failed: %w", err)
 	}
 
 	return nil
@@ -281,7 +282,7 @@ func (ms *MailSender) buildMessage(from string, to []string, subject, body strin
 	// 附件部分
 	for _, att := range attachments {
 		if err := ms.writeAttachment(&builder, boundary, att); err != nil {
-			return nil, fmt.Errorf("failed to write attachment %s: %v", att.Filename, err)
+			return nil, fmt.Errorf("failed to write attachment %s: %w", att.Filename, err)
 		}
 	}
 
@@ -302,7 +303,7 @@ func (ms *MailSender) writeAttachment(builder *strings.Builder, boundary string,
 	} else if att.FilePath != "" {
 		content, err = os.ReadFile(att.FilePath)
 		if err != nil {
-			return fmt.Errorf("failed to read file %s: %v", att.FilePath, err)
+			return fmt.Errorf("failed to read file %s: %w", att.FilePath, err)
 		}
 	} else {
 		return fmt.Errorf("attachment %s has no content or file path", att.Filename)

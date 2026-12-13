@@ -145,9 +145,6 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	if startMS >= endMS {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -280,9 +277,6 @@ func finiteMetricOrNil(v float64) (any, bool) {
 func (s *OpenInterestDataSource) SubscribeLive(ctx context.Context, subs []*orm.Subscription, sink DataSink) error {
 	if len(subs) == 0 || sink == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {
