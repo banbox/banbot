@@ -137,6 +137,10 @@ func TestSharedCancelConcurrentFillRefreshesFacade(t *testing.T) {
 				if mode == "protection" {
 					price = 99
 				}
+				if mode == "expiry" {
+					// stop_bars counts observed bars of the job's feed: the deadline needs both of them
+					f.observe(t, price, 2)
+				}
 				f.observe(t, price, 3)
 			} else {
 				_, err := f.manager.ExitOpenOrders("BTC", &strat.ExitReq{Tag: mode, StratName: "legacy", OrderID: od.ID, FilledOnly: mode == "filled-only", UnFillOnly: mode == "unfilled-only"})

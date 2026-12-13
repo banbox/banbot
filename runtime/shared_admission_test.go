@@ -222,6 +222,9 @@ func TestSharedAdmissionRejectionStillAllowsExit(t *testing.T) {
 	}
 }
 
+// A second borrower of the account cannot relax the limits the first one committed: the owner keeps the most
+// restrictive of all registrants, so the relaxed borrower's entry is refused (nothing is committed). The unified
+// manager reports the refusal as a silent (nil, nil) like every admission refusal.
 func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
@@ -239,13 +242,15 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Config = config.NewSpec(&config.Config{})
-	other, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
+	relaxed := *deps.HubOrderBridge
+	relaxed.WriterID += "/relaxed"
+	other, err := orders.NewTSOrderMgr(deps, &relaxed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	od, e = other.EnterOrder(f.job.Ins, "1m", &strat.EnterReq{StratName: "legacy", Tag: "relaxed", Amount: 1})
-	if e == nil || od != nil {
-		t.Fatal("conflicting borrower relaxed committed account limits")
+	if e != nil || od != nil {
+		t.Fatal("conflicting borrower relaxed committed account limits", od, e)
 	}
 	after, err := f.rt.SharedExecution().Snapshot(context.Background())
 	if err != nil {

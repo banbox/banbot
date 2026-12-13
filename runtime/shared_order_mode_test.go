@@ -90,6 +90,10 @@ func TestSharedAccountTickDrivesProtectionAndFacade(t *testing.T) {
 	if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.manager.UpdateByDataSeries(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	od = f.view(t, od)
 	if f.steps(t) != 0 || od.Exit == nil || od.Exit.Filled != 1 {
 		t.Fatalf("account-owned protection did not hydrate facade: steps=%d exit=%+v", f.steps(t), od.Exit)
 	}

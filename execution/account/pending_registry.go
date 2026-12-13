@@ -60,7 +60,7 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 		}
 		return err
 	}
-	if s.replayPending {
+	if s.replayPending && commandPlanID == "" { // autonomous ticks only: a command persists its own revised book
 		var err error
 		if definitions, err = s.withoutFinishedPending(ctx, definitions); err != nil {
 			return err

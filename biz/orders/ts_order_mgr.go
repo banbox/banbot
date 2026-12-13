@@ -1032,6 +1032,20 @@ func (m *TSOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	if exs == nil || exs.Symbol == "" {
 		return tsBridgeError(errors.New("biz: Hub environment end requires resolved symbol"))
 	}
+	// A symbol this robot holds nothing on has nothing to close: no command is sent, so the end of an unrelated
+	// instrument neither reaches the owner nor makes it evaluate other lots' protections.
+	m.Mu.Lock()
+	holds := len(m.unknownLots) > 0
+	for _, lot := range m.Journal.Lots {
+		if lot.Record.Metadata.Symbol == exs.Symbol && !lot.Terminal {
+			holds = true
+			break
+		}
+	}
+	m.Mu.Unlock()
+	if !holds {
+		return nil
+	}
 	for name := range m.Config.Bridge.Strategies {
 		if _, err := m.exit(exs.Symbol, "", &strat.ExitReq{StratName: name, Tag: core.ExitTagEnvEnd, Dirt: core.OdDirtBoth}); err != nil {
 			return err
