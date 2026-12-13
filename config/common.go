@@ -32,18 +32,8 @@ func ExchangeProxyOption(params map[string]interface{}) string {
 	return "no"
 }
 
-var (
-	systemProxyOnce sync.Once
-	systemProxyURL  string
-)
-
-// detectSystemProxy resolves the system proxy once per process.
-func detectSystemProxy() string {
-	systemProxyOnce.Do(func() {
-		systemProxyURL = resolveSystemProxy()
-	})
-	return systemProxyURL
-}
+// detectSystemProxy resolves the system proxy once per process (it is a fact of the host environment).
+var detectSystemProxy = sync.OnceValue(resolveSystemProxy)
 
 func resolveSystemProxy() string {
 	if proxyUrl := utils.GetSystemEnvProxy(); proxyUrl != "" {

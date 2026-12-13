@@ -12,13 +12,8 @@ cli: extraCommands  # mutated
 cli: rootCommandMu  # sync.Mutex,mutated
 
 config: DataDir  # mutated
-config: configWriteLocks  # sync.Map,mutated
 config: ruleCatalog  # atomic.Pointer,mutated
 config: stratDir  # mutated
-config: systemProxyOnce  # sync.Once,mutated
-config: systemProxyURL  # mutated
-config: venueCredsCache  # map,mutated
-config: venueCredsLock  # sync.Mutex,mutated
 
 core: killMu  # sync.RWMutex,mutated
 core: killOn  # atomic.Bool,mutated
@@ -31,9 +26,6 @@ entry: scriptSharedV  # mutated
 
 execution/account: nextGeneration  # atomic.Uint64,mutated
 
-exg/venue: nameClientOrderCaps  # map,mutated
-exg/venue: nameClientOrderLock  # sync.Mutex,mutated
-
 factor/inputs: finStoreSeq  # atomic.Uint64,mutated
 
 factor/store: hashBufPool  # sync.Pool,mutated
@@ -43,21 +35,11 @@ factor/store: typeHeaders  # sync.Map,mutated
 goods: catalogRefs  # sync.Map,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
-orm/catalog: embeddedRuleResolver  # sync.OnceValues
-
 runtime: activeProcesses  # mutated
 
 script: sharedByDir  # sync.Map,mutated
 
 strat: outputStateInitMu  # sync.Mutex,mutated
-
-sysx: dockerOnce  # sync.Once,mutated
-sysx: dockerStatus  # mutated
-sysx: fgprofRouteOnce  # sync.Once,mutated
-sysx: langCache  # mutated
-sysx: langCacheMu  # sync.Mutex,mutated
-
-tools/dataio: registerConsistencyGobTypes  # sync.Once,mutated
 
 web/live/safeguard: killStop  # mutated
 web/live/safeguard: killStopMu  # sync.Mutex,mutated

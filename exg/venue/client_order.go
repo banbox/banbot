@@ -3,9 +3,9 @@ package venue
 import (
 	"fmt"
 	"math/rand"
-	"sync"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
@@ -44,10 +44,8 @@ func buildLegacyClientOrderID(_ banexg.BanExchange, _, namespace string, orderID
 	return fmt.Sprintf("%s_%d_%s", namespace, orderID, clientID)
 }
 
-var (
-	nameClientOrderLock sync.Mutex
-	nameClientOrderCaps = map[string]ClientOrderCapability{}
-)
+// nameClientOrderCaps caches the capability by exchange name; the names are the process-global banexg registry's.
+var nameClientOrderCaps = registry.New[string, ClientOrderCapability]("client order capability by name")
 
 // clientOrderCapabilityByName answers for callers that only know the exchange name (no bound instance): the
 // adapter is created once per name, offline, and kept for its formatter. Unknown names and adapters without
@@ -56,17 +54,13 @@ func clientOrderCapabilityByName(name string) ClientOrderCapability {
 	if name == "" {
 		return nil
 	}
-	nameClientOrderLock.Lock()
-	defer nameClientOrderLock.Unlock()
-	if capability, ok := nameClientOrderCaps[name]; ok {
-		return capability
-	}
-	var capability ClientOrderCapability
-	// Metadata only, no network: an explicit "no" proxy skips system detection.
-	if venue, err := bex.New(name, map[string]interface{}{banexg.OptProxy: "no"}); err == nil && venue != nil {
-		capability = banexg.GetClientOrderCapability(venue)
-	}
-	nameClientOrderCaps[name] = capability
+	capability, _ := nameClientOrderCaps.GetOrCreate(name, func() ClientOrderCapability {
+		// Metadata only, no network: an explicit "no" proxy skips system detection.
+		if venue, err := bex.New(name, map[string]interface{}{banexg.OptProxy: "no"}); err == nil && venue != nil {
+			return banexg.GetClientOrderCapability(venue)
+		}
+		return nil
+	})
 	return capability
 }
 

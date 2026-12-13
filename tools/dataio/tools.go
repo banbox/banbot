@@ -1407,7 +1407,14 @@ type KlineConsistencyDeps struct {
 	Location *time.Location
 }
 
-var registerConsistencyGobTypes sync.Once
+// registerConsistencyGobTypes registers the dump's concrete types with encoding/gob (whose registry is
+// process-global) once.
+var registerConsistencyGobTypes = sync.OnceFunc(func() {
+	gob.Register(banexg.Kline{})
+	gob.Register([]*orm.DumpRow{})
+	gob.Register(banexg.MyTrade{})
+	gob.Register(exgvenue.PutOrderRes{})
+})
 
 // TestKLineConsistency compares a dump against local stored
 // bars. It never downloads missing data: the dump check must not mutate the
@@ -1434,12 +1441,7 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 	}
 	defer file.Close()
 
-	registerConsistencyGobTypes.Do(func() {
-		gob.Register(banexg.Kline{})
-		gob.Register([]*orm.DumpRow{})
-		gob.Register(banexg.MyTrade{})
-		gob.Register(exgvenue.PutOrderRes{})
-	})
+	registerConsistencyGobTypes()
 	dec := gob.NewDecoder(file)
 	gpKlines := make(map[string][]*banexg.Kline) // map[pair_tf]klines
 	endMS := int64(0)

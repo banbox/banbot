@@ -472,21 +472,24 @@ func isRegistryNew(e ast.Expr) bool {
 	return ok && pkg.Name == "registry"
 }
 
-// onceValueBuilder returns the builder literal of `sync.OnceValue(s)(func() ...)`, nil for anything else.
+// onceValueBuilder returns the builder literal of `sync.OnceValue(s)/OnceFunc(func() ...)`; a builder that is
+// a named function (not a literal) is returned as an empty literal, nil for anything else.
 func onceValueBuilder(e ast.Expr) *ast.FuncLit {
 	call, ok := e.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
 		return nil
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || (sel.Sel.Name != "OnceValue" && sel.Sel.Name != "OnceValues") {
+	if !ok || (sel.Sel.Name != "OnceValue" && sel.Sel.Name != "OnceValues" && sel.Sel.Name != "OnceFunc") {
 		return nil
 	}
 	if pk, ok := sel.X.(*ast.Ident); !ok || pk.Name != "sync" {
 		return nil
 	}
-	fl, _ := call.Args[0].(*ast.FuncLit)
-	return fl
+	if fl, ok := call.Args[0].(*ast.FuncLit); ok {
+		return fl
+	}
+	return &ast.FuncLit{Body: &ast.BlockStmt{}}
 }
 
 // writesPackageVar reports whether the closure assigns, increments, takes the address of or mutates a
