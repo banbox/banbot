@@ -1,7 +1,6 @@
 package research
 
 import (
-	"bufio"
 	"bytes"
 	"container/list"
 	"encoding/json"
@@ -14,6 +13,8 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/internal/registry"
+	"github.com/banbox/banbot/internal/trial"
 )
 
 type FactorMetadata struct {
@@ -43,46 +44,37 @@ func RandomBaselineScores(sids []int32, seed int64) (map[int32]factor.Numeric, e
 	return scores, nil
 }
 
+// FactorRegistry holds factor metadata by name; registrations are validated and may not repeat.
 type FactorRegistry struct {
-	sync.RWMutex
-	metadata map[string]FactorMetadata
+	items *registry.Registry[string, FactorMetadata]
+}
+
+// NewFactorRegistry returns an empty registry.
+func NewFactorRegistry() *FactorRegistry {
+	return &FactorRegistry{items: registry.New[string, FactorMetadata]("research.factor")}
 }
 
 func (r *FactorRegistry) Register(meta FactorMetadata) error {
 	if meta.Name == "" || meta.Version == "" || (meta.Direction != "positive" && meta.Direction != "negative" && meta.Direction != "unsigned") {
 		return errors.New("research: invalid factor metadata")
 	}
-	r.Lock()
-	defer r.Unlock()
-	if r.metadata == nil {
-		r.metadata = map[string]FactorMetadata{}
-	}
-	if _, exists := r.metadata[meta.Name]; exists {
-		return errors.New("research: duplicate factor metadata")
-	}
 	meta.Sources = slices.Clone(meta.Sources)
 	meta.Tags = slices.Clone(meta.Tags)
-	r.metadata[meta.Name] = meta
+	if err := r.items.Register(meta.Name, meta); err != nil {
+		return errors.New("research: duplicate factor metadata")
+	}
 	return nil
 }
+
+// Snapshot returns detached copies sorted by name.
 func (r *FactorRegistry) Snapshot() []FactorMetadata {
-	r.RLock()
-	defer r.RUnlock()
 	var result []FactorMetadata
-	for _, meta := range r.metadata {
+	for _, name := range registry.Names(r.items) {
+		meta := r.items.Get(name)
 		meta.Sources = slices.Clone(meta.Sources)
 		meta.Tags = slices.Clone(meta.Tags)
 		result = append(result, meta)
 	}
-	slices.SortFunc(result, func(a, b FactorMetadata) int {
-		if a.Name < b.Name {
-			return -1
-		}
-		if a.Name > b.Name {
-			return 1
-		}
-		return 0
-	})
 	return result
 }
 
@@ -140,84 +132,73 @@ func OpenTrialLedger(path string, maximum int) (*TrialLedger, error) {
 		return nil, errors.New("research: trial ledger needs path and limit")
 	}
 	l := &TrialLedger{path: path, maximum: maximum, trials: map[string]Trial{}}
-	file, err := os.Open(path)
-	if os.IsNotExist(err) {
+	lines, err := trial.Lines(path, true)
+	if errors.Is(err, os.ErrNotExist) {
 		return l, nil
 	}
+	if errors.Is(err, trial.ErrUnterminated) {
+		return nil, errors.New("research: unterminated trial ledger record; retain file for recovery")
+	}
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	stat, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if stat.Size() > 0 {
-		tail := make([]byte, 1)
-		if _, err = file.ReadAt(tail, stat.Size()-1); err != nil {
+	for _, line := range lines {
+		var rec Trial
+		if err := json.Unmarshal(line, &rec); err != nil {
 			return nil, err
 		}
-		if tail[0] != '\n' {
-			return nil, errors.New("research: unterminated trial ledger record; retain file for recovery")
-		}
-	}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
-	for scanner.Scan() {
-		var trial Trial
-		if err := json.Unmarshal(scanner.Bytes(), &trial); err != nil {
-			return nil, err
-		}
-		trial, err = normalizeTrial(trial)
+		rec, err = normalizeTrial(rec)
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := l.trials[trial.ID]; exists {
+		if _, exists := l.trials[rec.ID]; exists {
 			return nil, errors.New("research: duplicate ledger trial")
 		}
 		if len(l.trials) >= maximum {
 			return nil, errors.New("research: trial ledger budget exceeded")
 		}
-		l.trials[trial.ID] = trial
-	}
-	if err = scanner.Err(); err != nil {
-		return nil, err
+		l.trials[rec.ID] = rec
 	}
 	return l, nil
 }
-func (l *TrialLedger) Append(trial Trial) (string, error) {
-	trial, err := normalizeTrial(trial)
+func (l *TrialLedger) Append(t Trial) (string, error) {
+	t, err := normalizeTrial(t)
 	if err != nil {
 		return "", err
-	}
-	raw, err := json.Marshal(trial)
-	if err != nil {
-		return "", err
-	}
-	if len(raw) > 1<<20 {
-		return "", errors.New("research: trial record size exceeded")
 	}
 	l.Lock()
 	defer l.Unlock()
-	if _, exists := l.trials[trial.ID]; exists {
-		return trial.ID, nil
+	if _, exists := l.trials[t.ID]; exists {
+		return t.ID, nil
 	}
 	if len(l.trials) >= l.maximum {
 		return "", errors.New("research: trial ledger budget exceeded")
 	}
-	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
+	if err = trial.Append(l.path, t, trial.AppendOptions{Sync: true}); err != nil {
 		return "", err
 	}
-	defer file.Close()
-	if _, err = file.Write(append(raw, '\n')); err != nil {
-		return "", err
+	l.trials[t.ID] = t
+	return t.ID, nil
+}
+
+// Records returns the ledger in the shared trial shape (the one opt writes to trials.jsonl), so the trials
+// views read research and optimizer trials alike. The trial window maps to start/end, metrics to Metrics.Extra.
+func (l *TrialLedger) Records() []trial.Record {
+	trials := l.Trials()
+	out := make([]trial.Record, len(trials))
+	for i, t := range trials {
+		out[i] = t.Record()
 	}
-	if err = file.Sync(); err != nil {
-		return "", err
+	return out
+}
+
+// Record converts the trial to the shared trial shape.
+func (t Trial) Record() trial.Record {
+	return trial.Record{
+		ID: t.ID, Group: t.Name, StartMS: t.TrainStart, EndMS: t.TrainEnd, Status: "ok",
+		Params: maps.Clone(t.Parameters), Metrics: &trial.Metrics{Extra: maps.Clone(t.Metrics)},
+		OutOfSample: maps.Clone(t.OutOfSample),
 	}
-	l.trials[trial.ID] = trial
-	return trial.ID, nil
 }
 func (l *TrialLedger) Trials() []Trial {
 	l.Lock()

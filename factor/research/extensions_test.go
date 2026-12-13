@@ -232,7 +232,7 @@ func TestAccumulatorIndependentHorizonChronology(t *testing.T) {
 	}
 }
 func TestFactorMetadataRegistryReturnsOwnedCopy(t *testing.T) {
-	var registry FactorRegistry
+	registry := NewFactorRegistry()
 	metadata := FactorMetadata{Name: "momentum", Version: "v1", Direction: "positive", Sources: []string{"prices"}, Tags: []string{"technical"}}
 	if err := registry.Register(metadata); err != nil {
 		t.Fatal(err)

@@ -65,6 +65,41 @@ func (r *Registry[K, V]) Lookup(key K) (V, bool) {
 	return v, ok
 }
 
+// Unregister removes a key. Missing keys are a no-op; a frozen registry rejects removal.
+func (r *Registry[K, V]) Unregister(key K) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frozen.Load() != nil {
+		return fmt.Errorf("registry %s: unregister %v: %w", r.name, key, ErrFrozen)
+	}
+	if _, ok := r.items[key]; !ok {
+		return nil
+	}
+	delete(r.items, key)
+	r.order = slices.DeleteFunc(r.order, func(k K) bool { return k == key })
+	return nil
+}
+
+// Update replaces the value of an existing key through fn, atomically with respect to other writers.
+// It fails on a missing key or a frozen registry.
+func (r *Registry[K, V]) Update(key K, fn func(V) (V, error)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frozen.Load() != nil {
+		return fmt.Errorf("registry %s: update %v: %w", r.name, key, ErrFrozen)
+	}
+	cur, ok := r.items[key]
+	if !ok {
+		return fmt.Errorf("registry %s: unknown key %v", r.name, key)
+	}
+	next, err := fn(cur)
+	if err != nil {
+		return err
+	}
+	r.items[key] = next
+	return nil
+}
+
 // Get returns the value, or the zero value when the key is missing.
 func (r *Registry[K, V]) Get(key K) V {
 	v, _ := r.Lookup(key)
