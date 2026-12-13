@@ -903,10 +903,10 @@ func (p *jobPass) registerInfoSubs(item preparedJob) {
 		}
 	}
 	hasSideInputHandler := stgy.OnData != nil ||
-		stgy.BatchInfo && stgy.OnBatchInfos != nil ||
+		stgy.OnBatchInfos != nil ||
 		(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.OnBatchJobs != nil))
 	if hasInfoSubs && !hasSideInputHandler {
-		panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `BatchInfo` + `OnBatchInfos`", stgy.Name))
+		panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `OnBatchInfos`", stgy.Name))
 	}
 	lockInfoJobsWrite(ss)
 	defer unlockInfoJobsWrite(ss)

@@ -709,8 +709,7 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 	stgy := &strat.TradeStrat{
 		Policy: &config.RunPolicyConfig{},
 		Spec: strat.Spec{
-			Name:      "batch-info",
-			BatchInfo: true,
+			Name: "batch-info",
 		},
 		Handlers: strat.Handlers{
 			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {

@@ -131,7 +131,7 @@ markets:
 
 ## Base currency, FX rates and wallets
 
-- `base_currency` is the base currency: `stake_amount`, `EnterReq.LegalCost` and other per-order amounts, wallets and account equity are expressed in it, whatever currency an instrument is priced in. The framework converts an amount into an order quantity through the FX rate, the contract multiplier, the margin and the lot.
+- `base_currency` is the base currency: `stake_amount`, `strat.Notional` and other per-order amounts, wallets and account equity are expressed in it, whatever currency an instrument is priced in. The framework converts an amount into an order quantity through the FX rate, the contract multiplier, the margin and the lot.
 - Without `base_currency` it can only be derived when the first `quote` of every market that declares one is the same currency; otherwise loading fails with `` `base_currency` is required ``. Markets priced in different currencies need it written explicitly.
 - `fx_rates` are fixed conversion rates, written `"FROM/TO": rate`: 1 FROM is worth that many TO; the opposite direction is the reciprocal. They are meant for pairs no price series covers (e.g. treating `USDT` as 1 `USD`); other pairs use the latest price of an instrument quoting the pair.
 - A missing rate is never counted as 0: the affected orders are rejected (`EvtOrderRejected`, reason `fx_unavailable`; `value_unavailable` when the account cannot be valued) and the account value is reported as unavailable.

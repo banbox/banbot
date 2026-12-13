@@ -128,7 +128,7 @@ func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				}
 				// close longs in the last 10 minutes before the close
 				if m, ok := kit.MinutesToClose(s); ok && m <= 10 {
-					if len(s.LongOrders) > 0 {
+					if s.Orders().Count(strat.Long) > 0 {
 						_ = s.Exit(strat.Tag("eod"), strat.OnSide(strat.Long))
 					}
 					return

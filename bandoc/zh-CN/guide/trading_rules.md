@@ -113,7 +113,7 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 
 ## 被拒的订单
 
-规则不允许的入场或出场不会让 `Orders().Open`/`Orders().Close` 返回错误（只有请求本身格式错误才返回错误），而是以 `strat.EvtOrderRejected` 事件投递给 `TradeStrat.OnEvent`，并按原因计数，回测报告的 `rejectCounts` 给出各原因的次数（见[报表](./reports.md)）。预热期间不下单，也没有拒单。
+规则不允许的入场或出场不会让 `Enter`/`Exit` 返回错误（只有请求本身格式错误才返回错误），而是以 `strat.EvtOrderRejected` 事件投递给 `TradeStrat.OnEvent`，并按原因计数，回测报告的 `rejectCounts` 给出各原因的次数（见[报表](./reports.md)）。预热期间不下单，也没有拒单。
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {
@@ -156,7 +156,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 账户账本在成交时刻还可能给出：`session_closed`（该时段不接受订单）、`price_off_tick`（限价不在价位网格上）、`expired`（合约已到期）、`position_closed`、`unknown_instrument`，以及期权空头的 `no_margin_model`、`underlying_unavailable`。
 
-规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`Orders().Open` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
+规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
 
 ## 调整规则
 
@@ -197,7 +197,7 @@ venues:
       linear: {taker: 0.0004, maker: 0.0002}
 ```
 
-可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）使用根配置的 `leverage` 或 `EnterReq.Leverage`；其余品种忽略杠杆设置。
+可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）使用根配置的 `leverage` 或 `strat.Leverage`；其余品种忽略杠杆设置。
 
 ### 单个品种的规则补丁
 

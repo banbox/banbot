@@ -92,7 +92,7 @@ go build -o bot
 
 In the generated `config.local.yml`, set `run_policy` to `name: ma:demo`, `engine: time_series` and `run_timeframes: [15m]`. Configure the wallet, symbols and backtest range, then run `./bot backtest --datadir /path/to/bandata`. On Windows, compile with `go build -o bot.exe` and replace `./bot` with `.\bot.exe` in PowerShell.
 
-`OnData` receives main, auxiliary and custom-series events; this example handles only main events. To handle only the main timeframe you can use `OnBar` instead. `Enter`/`Exit` (and the struct forms `Orders().Open`/`Orders().Close`) enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.
+`OnData` receives main, auxiliary and custom-series events; this example handles only main events. To handle only the main timeframe you can use `OnBar` instead. `Enter`/`Exit` enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.
 
 ## Optional agent scaffold
 

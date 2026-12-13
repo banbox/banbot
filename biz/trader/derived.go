@@ -157,7 +157,7 @@ func (t *Trader) deliverDerived(stream *derivedStream, row *orm.DataSeries) {
 		}
 		t.bindJobRuntime(job)
 		fields := deliverDataOnlyJob(job, row, sub.Symbol, strat.DataRoleDerived)
-		if fields != nil && job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
+		if fields != nil && job.Strat.OnBatchInfos != nil {
 			key := fmt.Sprintf("%s_%s_%s_derived_%d", row.TimeFrame, account, job.Strat.Name, row.EndMS)
 			symbol := fmt.Sprintf("%s:%d:%s", job.Ins.Symbol, row.Sid, job.TimeFrame)
 			tfMS := int64(utils.TFToSecs(row.TimeFrame)) * 1000

@@ -152,7 +152,7 @@ Trader.FeedDataSeries 驱动时序 jobs；共享账户桥接是 execution 投影
 
 ## 策略订单处理与账户状态
 
-策略通常只调用 `job.Orders().Open`/`Close`。它们排队请求，订单管理器负责校验、撮合或发送。显式处理使用 `engine.Of(job).ProcessRuntimeOrders()`，订单管理器按所属任务的 `TradingState` 和账户名获取。
+策略通常只调用 `job.Enter`/`job.Exit`。它们排队请求（即下面管理器方法接收的内部 `strat.EnterReq`/`strat.ExitReq` 值；预先构造的请求由引擎经 `engine.Of(job).SubmitEnter/SubmitExit` 提交），订单管理器负责校验、撮合或发送。显式处理使用 `engine.Of(job).ProcessRuntimeOrders()`，订单管理器按所属任务的 `TradingState` 和账户名获取。
 
 ```go
 // IOrderMgr method signatures:

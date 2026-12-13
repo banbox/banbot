@@ -54,8 +54,6 @@ type Spec struct {
 	MinTfScore      float64     `json:"min_tf_score,omitempty"` // Minimum time cycle quality, default 0.75 最小时间周期质量，默认0.75
 	DrawDownExit    bool        `json:"draw_down_exit,omitempty"`
 	HedgeOff        bool        `json:"hedge_off,omitempty"`         // turn off future hedge mode 关闭合约双向持仓
-	BatchInOut      bool        `json:"batch_in_out,omitempty"`      // Whether to batch execute entry/exit after the main OnData/OnBar 是否在主周期OnData/OnBar后批量执行入场/出场
-	BatchInfo       bool        `json:"batch_info,omitempty"`        // Whether to batch process after auxiliary OnData 是否在辅助周期OnData后执行批量处理
 	StakeRate       float64     `json:"stake_rate,omitempty"`        // Relative basic amount billing rate 相对基础金额开单倍率
 	StopLoss        float64     `json:"stop_loss,omitempty"`         // Default stoploss ratio of the entry price without leverage; a per-order StopLoss/StopLossDist wins 此策略默认止损比率，不带杠杆
 	TakeProfit      float64     `json:"take_profit,omitempty"`       // Default take-profit ratio of the entry price; a per-order TakeProfit/TakeProfitDist/ladder wins 此策略默认止盈比率

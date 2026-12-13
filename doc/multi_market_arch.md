@@ -192,7 +192,7 @@ run_policy:
 - 市场名即 profile：给出日历、手数、T+N、费用模板、默认复权、计价币。
 - 一个 runtime 持有多个 `MarketCtx`（数据场所、交易场所、账户、profile）；删除 `core.Market`/`core.ExgName`/`exg.Default` 等全局量及遗留双路径。
 - 策略不感知市场：
-  - `EnterReq` 金额以账户基准币表示，框架按汇率、乘数、手数换算数量；规整为 0 或规则不允许时返回明确原因。
+  - `Notional/Cost/Risk` 选项（请求字段 `LegalCost/CostRate/RiskRate`）的金额以账户基准币表示，框架按汇率、乘数、手数换算数量；规整为 0 或规则不允许时返回明确原因。
   - `job.Ins` 暴露品种规格，`job.Cal` 暴露时段；统一事件回调（开收盘、除权、换月、停复牌）。
   - 连续合约出信号、映射合约下单，换月默认由框架自动移仓。
 - 选品：producer 泛化为指数成分、合约链、主力合约、成交额排序；过滤器可引用基本面字段。

@@ -125,7 +125,7 @@
 | `biz/orders/order_notify.go` | `NewOrderMessage`：成交腿的 entry/exit 通知载荷构建，`live` 路径与 execution 路径共用 |
 | `biz/orders/ts_price_tick.go` | 时序请求的价格 tick 取整：`roundToTick`、`roundEntryLimits`、`exitTick` |
 | `biz/orders/ts_order_lock_unix.go` | journal 独占文件锁（flock / LockFileEx） |
-| `biz/orders/intent_bridge.go` | 旧式 `strat.EnterReq`/`ExitReq` 翻译为 `ledger.EligibleIntent`，数量换算与风控上限 |
+| `biz/orders/intent_bridge.go` | 引擎请求值 `strat.EnterReq`/`ExitReq`（由 `Enter/Exit` 选项构造）翻译为 `ledger.EligibleIntent`，数量换算与风控上限 |
 | `biz/orders/time_series_command_bridge.go` | 时序策略请求封装为可持久化 `account.PendingCommand` |
 | `biz/orders/odmgr_ledger.go` | `SimBroker` 与账本的接线：`bookEntry`/`bookExit` 把成交写入账本并回填订单（数量、逐项费用、已实现盈亏、币种）、`surfaceReject`（类型化拒单写入 `Info[Reject]` 与 `RejectCounts`）、`marketState`（撮合用的涨跌停/时段/停牌状态）、`loadFunding`/`settleFunding`（资金费结算点的登记与成交前结清）、`advanceLedger`/`observeClose`/`OnLedgerEvent`（事件按数量归属到订单；到期/退市/行权/到期平仓/兑付把仓位清零后，由 `settleExit` 给出订单的离场标签与单价并关闭记录：`expiry`（期权为内在价值，物理交割期权的到期平仓为期权最近价）、`exercise`（期权腿按内在价值，标的腿只在账本）、`redeem`（债券，按每 100 面值的兑付价）、`delist`）、`checkLiquidation`、近似资金费 |
 | `biz/orders/backtest_lifecycle.go` | `ObserveLocalBacktestOrders`：纯时序回测的订单生命周期采集（见「3. 订单事件」） |
@@ -314,7 +314,7 @@
 | 致命亏损熔断（`fatal_stop`） | 支持（语义变化） | 由账户 owner 按权益回落度量并持久化暂停（`ts_loss_stop.go`），不再按已平仓订单亏损求和 | 已在 execution 内；窗口与口径见 `06_execution.md` |
 | 接管策略（`take_over_strat`） | 支持（部分） | 外部接管记录经 `ts_order_takeover.go` 恢复为策略订单；不自动把交易所用户持仓生成“用户开仓”跟踪单 | owner 导入场所持仓并按接管策略分配 lot |
 | 改单 | 支持 | `ts_order_edit.go` 支持限价入场/出场、止损、止盈、追踪的改单；不直接修改交易所条件单 | 已在 execution 内 |
-| 仪表盘手动入场 | 支持 | 时序任务经 `job.Orders().Open` 和账户订单管理器提交市价或限价请求，可附止损。`NoTrade` 和无订单管理器的只读机器人拒绝 | 使用现有时序订单桥和账户准入 |
+| 仪表盘手动入场 | 支持 | 时序任务经 `engine.Of(job).SubmitEnter` 和账户订单管理器提交市价或限价请求，可附止损。`NoTrade` 和无订单管理器的只读机器人拒绝 | 使用现有时序订单桥和账户准入 |
 | 仪表盘策略任务入场控制 | 支持 | 以账户、品种、周期与任务标识定位时序任务。暂停保存当前方向限制并阻止新入场，恢复还原原限制。既有挂单、持仓退出和策略回调继续处理 | 使用现有任务开仓限制 |
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrders` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
 | 钱包快照落库 | 拒绝（不写入） | 无钱包快照表（旧版 `wallet_snapshot` 已删除）；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |

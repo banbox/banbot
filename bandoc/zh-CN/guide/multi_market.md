@@ -131,7 +131,7 @@ markets:
 
 ## 基准货币、汇率与钱包
 
-- `base_currency` 是基准货币：`stake_amount`、`EnterReq.LegalCost` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。
+- `base_currency` 是基准货币：`stake_amount`、`strat.Notional` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。
 - 省略 `base_currency` 时，只有所有声明了 `quote` 的市场的首个 `quote` 恰好是同一种货币才能自动推导，否则报 `` `base_currency` is required ``。多个市场计价币不同时必须显式填写。
 - `fx_rates` 是固定汇率，写法 `"FROM/TO": 汇率`，表示 1 FROM 折合多少 TO，反方向自动取倒数。它只用于没有行情可换算的货币对（如把 `USDT` 视作 1 `USD`）；其余货币对取报价该货币对的品种的最新价格。
 - 查不到汇率时不会按 0 计：相关订单被拒（`EvtOrderRejected`，原因 `fx_unavailable`；账户无法估值时为 `value_unavailable`），账户估值报告为不可用。

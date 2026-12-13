@@ -116,7 +116,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | `series` 契约包与全部反向边 | 已完成（W2-SERIES、W4-EDGES） |
 | `orm` | 已完成拆包（W7-ORMPKG）；测试夹具已移入 `ormtest`/`storagetest`/`catalogtest`/`adjusttest`/`seriestest`（`TestTestSupportOnlyImportedByTests` 守卫）；`*DBError` 错误码类型未引入 |
 | `execution` | 已完成（W7-EXE、W2-SIM、W2-HUB）；根包无文件 |
-| `strat` → SDK/engine/kit | 已完成。`State`/注册表/派发/轮换迁入 `strat/engine`，JS 适配器迁 `script/stratjs`；StratJob 直接方法 12 个，加值类型 facet `Orders()/Feeds()/Facts()/Wallet()`（W9-SDKFACET），引擎内核经 `internal/strathooks` 令牌门控，作者可见调用合计 43（原目标 25–30 未达到） |
+| `strat` → SDK/engine/kit | 已完成。`State`/注册表/派发/轮换迁入 `strat/engine`，JS 适配器迁 `script/stratjs`；StratJob 导出方法 13 个（含值类型 facet `Orders()/Feeds()/Facts()/Wallet()` 与 `IsWarmUp()`）、导出字段仅 `Strat/Env/DataHub/Ins/TimeFrame/Account/More`，执行状态私有并经 `strat.JobEngine` 由引擎访问（W9-SDKFACET），引擎内核经 `internal/strathooks` 令牌门控 |
 | `factor` | 已完成（W2-FACTOR、W8-FACTORPKG）。包目录名不带前缀，`RoundBarrier` 留在 core（它提交 `Session` fork） |
 | `data` | 已完成（W7-DATAPKG）。根包保留 `RuntimeDeps` 与 feeder 核心（与 `DBSeriesFeeder`/`BarWindowCache` 白盒耦合）；`tools` 移出库包 |
 | `biz` + `control` | 已完成（W7-BIZPKG）；`live` 包保留外壳/cron/`scriptsignal`，未并入 runtime |
@@ -143,7 +143,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 项 | 结果 |
 |---|---|
 | Web Operation | 已完成。`Operation` 生成 Fiber 路由、MCP 工具、OpenAPI 3.1 与 `api.gen.ts`（`web/opgen`）；`CallFiber` 删除；统一 `APIError`、游标分页、认证→同源→权限适配；`VerifyArg/ArgQuery/ArgBody` 已删除，仅 WebSocket 升级、multipart 上传、自由 JSON 的 `strat_call` 与 Agent SSE 仍为手写 handler；`web/mcp/gateway` 仍有 3 处直接 `mcp.RegisterExposed` |
-| 策略 SDK | **部分完成**。`OnData` 单一入口、`Spec`/`Handlers`、选项式 `Enter/Exit`（值类型，冲突即报错）、`strat/kit`、7 个示例策略即测试、迁移指南 `bandoc/zh-CN/guide/strat_api_migration.md`；StratJob 直接方法 12 个加 facet，作者可见调用合计 43 |
+| 策略 SDK | **部分完成**。`OnData` 单一入口、`Spec`/`Handlers`、选项式 `Enter/Exit`（值类型，冲突即报错）、`strat/kit`、7 个示例策略即测试、迁移指南 `bandoc/zh-CN/guide/strat_api_migration.md`；StratJob 导出方法 13 个（含 4 个 facet），导出字段 7 个，执行状态私有（`strat.JobEngine`）；订阅只有 `OnDataSubs`，停止钩子只有 `OnShutDown` |
 | 配置 2 层化 | 已完成（见 B） |
 | CLI 每命令 Options | 已完成（见 B） |
 | 日历 API | 已完成。`Calendar.Bind(tf) Grid`，ms 单口径，24x7 算术快路径 |
@@ -202,7 +202,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | JS 策略 | `ctx.ta` 参数错误改为可捕获的 TypeError | 脚本如依赖旧的静默行为需检查 |
 | 回测/研究 | research 与 dev 回测默认进程内执行；超参 trial 进程内并行，结果写 `trials.jsonl`（格式不变），不再解析文本日志 | 外部脚本如解析旧日志需改读 `trials.jsonl` |
 | 工具链 | `normalizeLegacyFlags` 删除（旧单横线参数不再被改写） | 命令行参数统一用 `--flag` |
-| 策略 SDK（facet） | `StratJob` 直接方法收敛为 12 个（`Enter/Exit/Data/Position/IsLive/IsBacktest/IsRealLive/NowMS` 与 `Orders()/Feeds()/Facts()/Wallet()`），其余方法移入 facet；`job.Eng()` 删除，引擎内核仅 `strat/engine` 经令牌可得；检查/规划改用 `strat.PlanJob` | 按 `strat_api_migration.md` 的 facet 对照表迁移 |
+| 策略 SDK（facet） | `StratJob` 导出方法收敛为 13 个（`Enter/Exit/Data/Position/IsLive/IsBacktest/IsRealLive/IsWarmUp/NowMS` 与 `Orders()/Feeds()/Facts()/Wallet()`），其余方法移入 facet；`job.Eng()` 删除，引擎内核仅 `strat/engine` 经令牌可得；检查/规划改用 `strat.PlanJob` | 按 `strat_api_migration.md` 的 facet 对照表迁移 |
 | 命令行与嵌入 | 命令迁入 `cli/<group>`，`config.CmdArgs` 删除；嵌入方由 `entry.AddCommand/RunCmd/RunBackTest(args)` 改为 `cli.*` 与 `entry.RunBackTest(entry.RunOptions)`；子进程改用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），不再读 `BANBOT_OPT_WORKBENCH`/`BANBOT_LIFECYCLE`/`BANBOT_BT_ORDER_LIFECYCLE` | 命令行用法不变（golden 测试锁定）；嵌入代码按编译错误迁移 |
 | Go 导入路径（第 9–10 波） | `llm` → `web/agent/model`；`live` 包删除（shell/cron/script signal → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（关闭钩子按 LIFO 执行）；orm 公开方法以 ctx 为第一参数，`InOutOrder.Save(ctx)`；orm 错误可用 `errors.Is(err, orm.ErrNotFound/ErrNotVisible/…)` 判断；`runner.Config` 拆为嵌入子结构，字面量需写出子结构名 | 按编译错误迁移 |
 | 执行库（订单 journal） | 执行 SQLite 库升级到 schema v6（OrderState 事件改紧凑二进制），旧版本程序无法读取新库 | 升级前备份执行库；不要在升级后回退到旧版本 |

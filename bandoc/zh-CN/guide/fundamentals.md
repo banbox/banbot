@@ -116,7 +116,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				fin, val := s.Feeds().Fin(income), s.Feeds().Fin(valuation)
 				growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
 				// 净利润同比增长超过 20%，市盈率低于 15，估值快照不超过 10 天
-				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
+				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && s.Orders().Count(strat.Long) == 0 {
 					s.Enter(strat.Long, strat.Tag("growth_value"))
 				}
 			},
