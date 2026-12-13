@@ -135,7 +135,7 @@
 | `combine.go` | `ComboSpec`、`ICHistory`（滚动 IC）、`Combine`（截面打分）、动量/波动因子默认计划（`MomentumVolPlan`） |
 | `labels.go` | `LabelSpec`/`Label`、`ReturnLabel`、`LabelQueue`（Schedule/Resolve/Drain） |
 | `diagnostics.go` | `Evaluate`（IC、排序相关、分位收益、换手等报告）、`Accumulator`（跨期累加） |
-| `lifecycle.go` | `SummarizeLifecycles`（`MaxDrawdown` 经 `stats.CalcMaxDrawDown` 计算，路径从 0 起）、`SummarizeCapital`、`EstimateCapacityCost`、`Attribute`、`HACMean`、`RankAutocorrelation` |
+| `lifecycle.go` | `SummarizeLifecycles`（`MaxDrawdown` 经 `stats.CalcMaxDrawDown` 计算，路径从 0 起）、`SummarizeCapital`、`EstimateCapacityCost`、`Attribute`、`HACMean` |
 | `portfolio_definition.go` | `PortfolioDefinition`：组合定义 → `PortfolioPolicyConfig`，校验与解析；`PortfolioPolicyDefinition()` 返回共享的 `defs.Definition`（名称、版本、数值旋钮的 `ParamSchema`、`Build`＝`PolicyConfig`），`WithParams` 按 schema 校验后替换旋钮，供 `ScanPortfolioTrials` 等扫描使用 |
 
 ### factor/runner（运行装配）

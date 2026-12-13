@@ -39,7 +39,7 @@ _ = effective
 | `View() *Config` | 只读配置；不得经它写入（`internal/archtest` 会拒绝） |
 | `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | 对深拷贝施加改动后得到新 Spec；`DeriveForRun` 还会去掉 `api_server`、`rpc_channels`、`mail` |
 | `Engines() []string` | 当前策略所需引擎 |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | 字段来源，包含 `Source`、`Kind`（`file`、`inline`、`cli`、`default`）与 `Env`（值来自 `${VAR}`） |
+| `Origin(field) (FieldOrigin, bool)` | 字段来源，包含 `Source`、`Kind`（`file`、`inline`、`cli`、`default`）与 `Env`（值来自 `${VAR}`） |
 | `EffectiveYAML(redact bool) ([]byte, error)` | 生效 YAML；true 时脱敏，高级路径解析为可独立加载的输出 |
 | `Hash() (string, error)` | 生效配置身份哈希 |
 | `ResolvePath(field string) (string, error)` | 按最终字段来源文件解析相对路径；`@` / `$` 依赖数据目录，`:memory:` 保留原义 |

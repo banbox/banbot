@@ -29,7 +29,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 | `execution/hub` | 进程外宿主：把账户经 RPC 提供给其他进程 | `Hub`、`HubServer`（Unix socket）/`HubClient`、`LocalHubPort`（同进程直通）、泛型路由 `hubRoute[Req,Resp]` 与全部命令声明、拒绝码线格式、深拷贝 `HubCloner`、远程结算传输 |
 | `execution/venue` | 执行适配器实现 | `BanexgAdapter`（能力证明、提交/撤单/查询/快照、私有报告流、资金费与现金恢复）、`StartBanexgMarketStream`、`FencedSender`、`PaperAdapter`（确定性模拟盘，可选持久日志）、`CrossVenuePaper`、`SettleHost` 构造器（类型在 `execution/account`）；另承载经模拟盘驱动整栈的跨层场景测试 |
 | `execution/sim` | 回测专用 OHLC 撮合核与回测记账规则；模拟盘门面 | `OHLCProfile`、`MatchPendingGuarded`、资金费/空洞/退市定价；`paper.go` 以别名/构造器向 factor 暴露 `PaperAdapter`（`NewPaperAdapter[WithFillModel]`）；撮合核不与 `PaperAdapter` 合并 |
-| `execution/testkit` | 仅测试用的真实执行栈夹具构造器 | `NewPaperAdapter`/`NewMemoryStore*`/`OpenStore`/`NewHub`/`NewHubClient`/`NewLocalHubPort`/`NewEmbeddedHub`/`ListenHubUnix`/`NewBanexgAdapter`/`NewSettleHost` 及对应类型别名；禁止非测试代码导入 |
+| `execution/testkit` | 仅测试用的真实执行栈夹具构造器 | `NewPaperAdapter`/`OpenStore`/`NewHub`/`NewHubClient`/`NewLocalHubPort`/`NewEmbeddedHub`/`ListenHubUnix`/`NewBanexgAdapter`/`NewSettleHost` 及对应类型别名；禁止非测试代码导入 |
 
 调用方直接导入需要的子包（`biz`、`runtime`、`entry`、`factor/runner`、`web/live`、`opt` 等）；`execution/` 根目录没有 Go 代码，也没有门面包。
 

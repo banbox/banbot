@@ -98,7 +98,7 @@
 | 文件 | 作用 |
 |---|---|
 | `biz/orders/backtest_signals.go` | 普通时序回测的可选信号记录。按批在分派请求前取模拟时钟和策略 bar，随后记录准入结果、拒绝原因与订单 ID。模拟成交来自本地订单事件中的正成交量，取消未成交单不会生成成交标记 |
-| `biz/orders/determinism.go` | 回测确定性：**所有**回测（`RuntimeDeps.OrderedBacktest()` / `OrderedBacktestFor`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/replay/driver_hist.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`ExecutionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `CachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
+| `biz/orders/determinism.go` | 回测确定性：**所有**回测（`RuntimeDeps.OrderedBacktest()` / `OrderedBacktestFor`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/replay/driver_hist.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`ExecutionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `CachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`RuntimeDeps.StrictBacktest`） |
 | `biz/orders/job_orders.go` | `ProcessJobOrders`：策略异步回调发起下单；绑定订单处理器与账户资金读取器 |
 | `biz/orders/ts_account_reader.go` | `HubAccountReader`：Hub 账户的只读缓存视图（仅 `Snapshot` 与 `VisibleQuote` 查询），因子-only Hub 机器人经 `BindHubAccountReader` 绑定，时序 Hub 机器人经 `HubTSAccountReader` 惰性构建 |
 | `biz/orders/odmgr.go` | 能力接口 `OrderSubmitter`（入单/出单）、`BarProcessor`（`ProcessOrders`/`UpdateByDataSeries`/`OnEnvEnd`）、`OrderCloser`（`ExitAndFill`/`CleanUp`），三者合成 `IOrderMgr`；`OrderRelayer`（`RelayOrders`）与 `SimOrderMgr`（`IOrderMgr`+`OrderRelayer`）为回测专用；`SimBroker` 的入单、出单、利润、追踪止损方法；按 `TradingState` 查询管理器的 `GetOdMgr`/`GetAllOdMgr` |
@@ -111,7 +111,7 @@
 | `biz/orders/ts_loss_stop.go` | `fatal_stop` 的 execution 路径实现：`timeSeriesLossStop` 把配置换算为 `store.LossStopPolicy`（非法条目报错，回测不启用），`applyLossStopPause` 把 owner 的暂停截止时间写入本 runtime 的 `NoEnterUntil`（不缩短已有开关）。`TSOrderMgr` 构造时登记策略，每次开仓准入前同步状态 |
 | `biz/orders/ts_order_archive.go` | 已平仓订单的只读归档：`EnsureTimeSeriesOrderTask`（实盘 runtime 创建/加载订单库任务，由 `runtime.BindFactorTSJobs` 调用，失败只告警）、`orderArchiver.archive`（把已平仓投影经 `ormo.OrderState.ArchiveOrder` 写入订单库，失败后按运行时时钟退避 30 秒重试）。只有实盘/Hub 的 `TSOrderMgr` 归档；混合回放（同步 committer）不归档，其视图不含成交均价与盈亏，不归档 |
 | `biz/orders/bar_grid.go` | 订单管理器的 bar 网格算术：轮次键、N 根 bar 之后、已交易 bar 数、bar 的真实开始/结束（时段日历感知，全天候为 epoch 公式） |
-| `biz/orders/ts_admission.go` | `timeSeriesRoundMS`（时段品种的准入轮次，写入 `TimeSeriesMetadata.RoundMS`）；`admitTimeSeriesEntry`：execution 支撑的时序管理器共用的开仓数量准入（`max_open_orders`、`max_simul_open`、策略 `MaxOpen`/`MaxSimulOpen`），`TSOrderMgr`（实盘与回放）调用它；计数状态由 journal 持久化；计数在克隆的 map 上推进，只有放行才写回，通过准入后被拒的入场不占用 bar 名额。保存的限额与配置不一致时：`SharedOrderMgr`（`admitTimeSeriesEntry`，回放确定性）报错；`TSOrderMgr`（`admitTimeSeriesEntryAdopting`）采用配置值覆盖并 WARN（旧→新），因为构造时已用 `SetAdmissionPolicy` 把配置限额推给 owner |
+| `biz/orders/ts_admission.go` | `timeSeriesRoundMS`（时段品种的准入轮次，写入 `TimeSeriesMetadata.RoundMS`）；`admitTimeSeriesEntry`：execution 支撑的时序管理器共用的开仓数量准入（`max_open_orders`、`max_simul_open`、策略 `MaxOpen`/`MaxSimulOpen`），`TSOrderMgr`（实盘与回放）调用它；计数状态由 journal 持久化；计数在克隆的 map 上推进，只有放行才写回，通过准入后被拒的入场不占用 bar 名额。保存的限额与配置不一致时采用配置值覆盖并 WARN（旧→新），因为构造时已用 `SetAdmissionPolicy` 把配置限额推给 owner |
 | `biz/orders/ts_order_mgr.go` | `TSOrderMgr`：唯一的时序订单管理器（实盘、dry_run、混合回放同一类型）：journal 持久化（经 committer）、写者租约 fencing、命令冻结与重放、入口/出口、`RelayOrders`；`NewTSOrderMgr` 按 `HubOrderBridgeConfig.Replay` 选择 committer |
 | `biz/orders/ts_committer.go` | `tsCommitter` 接口（`read/save/background/now/archives/capabilities/release/sessionID/facadeOrderID`）与两个实现：`journalCommitter`（文件 + flock + fsync + 后台协程，实盘/Hub）与 `replayCommitter`（内存、同步发送、无协程、模拟时钟、确定性 ID，混合回放）；`tsCapabilities` 是仅有的模式差异（见「统一管理器与 committer 能力」） |
 | `biz/orders/ts_replay.go` | 混合回放的驱动：`advanceReplay` 观察待成交的 feed 并以模拟发送时间推进 owner 的挂单（`ObservePendingFeed` + `AdvancePendingExecution`），不使用墙钟 |
@@ -318,7 +318,7 @@
 | 仪表盘策略任务入场控制 | 支持 | 以账户、品种、周期与任务标识定位时序任务。暂停保存当前方向限制并阻止新入场，恢复还原原限制。既有挂单、持仓退出和策略回调继续处理 | 使用现有任务开仓限制 |
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrders` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
 | 钱包快照落库 | 拒绝（不写入） | 无钱包快照表（旧版 `wallet_snapshot` 已删除）；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |
-| `--out` 实盘 dump | 拒绝 | `rejectExecutionDump` 报错 | 把 dump sink 接到 execution 的行情与命令流 |
+| `--out`（实盘结果目录） | 拒绝 | `rejectLiveOut` 报错 | 实盘不写结果目录，无对应产物 |
 
 ### 7. 熔断
 
@@ -491,7 +491,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **运行时快照**：`runtimeOrderConfig`（含 `SlippageBps/gapBars/gapMinHours/fundingApr/legacyApproxFunding/delistPenaltyBps`） 与 `RuntimeDeps.Config.View()`；biz 不读 `config` 包级变量。
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
 - **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`tools/dataio` 中其余文件无 Getenv。
-- **交易所（banexg）**：execution 适配器（`execution/venue/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。`exg/venue` 仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`exg/venue.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
+- **交易所（banexg）**：execution 适配器（`execution/venue/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。`exg/venue` 仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。
 - **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/desensitize.go` 的公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
 - **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（`cli/tool` 的 `data-server` 选项 `Listen`/`MaxMsgMB`）。

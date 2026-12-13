@@ -43,11 +43,6 @@ var (
 	ErrReconciliationPositionMismatch = store.ErrReconciliationPositionMismatch
 )
 
-// PendingBookCheckpoint packs the pending-order definitions into the checkpoint that persists them.
-func PendingBookCheckpoint(definitions []ledger.PendingDefinition) (StrategyCheckpoint, error) {
-	return store.PendingBookCheckpoint(definitions)
-}
-
 // RecordStore is the narrow persistence surface of one account the business layer may use: projection reads and
 // cursor, strategy checkpoints, settlement and the read-your-writes snapshot. *store.Store implements it.
 type RecordStore interface {

@@ -13,16 +13,16 @@ import (
 )
 
 // RefSyncRequest are the inputs of `series ref-sync`: group memberships (index constituents, sectors, flags),
-// FX rates, yield curves and overnight financing rates to bring up to date.
+// FX rates, yield curves, overnight financing rates and bond terms to bring up to date.
 type RefSyncRequest struct {
 	Groups, GroupKinds, FX, Curves []string
 	GroupParams                    map[string]string
-	Swap, Force                    bool
+	Swap, Bonds, Force             bool
 }
 
 // refSyncOptions turns the flags of ref-sync into sync options.
 func refSyncOptions(flags RefSyncRequest, nowMS int64) (datasource.RefSyncOptions, *errs.Error) {
-	opts := datasource.RefSyncOptions{NowMS: nowMS, SwapRates: flags.Swap}
+	opts := datasource.RefSyncOptions{NowMS: nowMS, SwapRates: flags.Swap, Bonds: flags.Bonds}
 	if flags.Force {
 		opts.MaxAgeMS = 1
 	}
@@ -58,8 +58,8 @@ func refSyncOptions(flags RefSyncRequest, nowMS int64) (datasource.RefSyncOption
 		}
 		opts.Curves = append(opts.Curves, datasource.RefCurve{Source: parts[0], Curve: parts[1], Currency: strings.ToUpper(parts[2])})
 	}
-	if len(opts.Groups)+len(opts.GroupKinds)+len(opts.FXPairs)+len(opts.Curves) == 0 && !opts.SwapRates {
-		return opts, errs.NewMsg(core.ErrBadConfig, "nothing to sync: give --groups, --group-kinds, --fx, --curves or --swap")
+	if len(opts.Groups)+len(opts.GroupKinds)+len(opts.FXPairs)+len(opts.Curves) == 0 && !opts.SwapRates && !opts.Bonds {
+		return opts, errs.NewMsg(core.ErrBadConfig, "nothing to sync: give --groups, --group-kinds, --fx, --curves, --swap or --bonds")
 	}
 	return opts, nil
 }

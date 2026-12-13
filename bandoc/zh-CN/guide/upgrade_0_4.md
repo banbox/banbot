@@ -257,7 +257,7 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 ### 命令行
 
 - `tool load-cal`（`load_cal`）已移除。
-- `series` 下新增 `fin-down`（下载基本面）与 `ref-sync`（同步成分、汇率、收益率曲线、隔夜利率）。
+- `series` 下新增 `fin-down`（下载基本面）与 `ref-sync`（同步成分、汇率、收益率曲线、隔夜利率、债券条款）。
 - 数据工具的 `--exchange`、`--exg-real`、`--adj` 等参数名不变。
 
 ## 行为变化 {#behaviour}

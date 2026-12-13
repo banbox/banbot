@@ -257,7 +257,7 @@ A request that needs one market answers 400 on a runtime with several markets wh
 ### Command line
 
 - `tool load-cal` (`load_cal`) is removed.
-- `series` gains `fin-down` (download fundamentals) and `ref-sync` (sync memberships, FX rates, yield curves, overnight rates).
+- `series` gains `fin-down` (download fundamentals) and `ref-sync` (sync memberships, FX rates, yield curves, overnight rates, bond terms).
 - Flag names of the data tools such as `--exchange`, `--exg-real` and `--adj` are unchanged.
 
 ## Behaviour changes {#behaviour}

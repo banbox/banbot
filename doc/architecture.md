@@ -70,6 +70,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
 | 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 54 个文件/73 处（含 `context.WithoutCancel`）、timenow 85 个文件/143 处，后两者含逐处写明原因的墙钟/生命周期根；仅用于耗时/截止算术的 `time.Now()` 由守卫结构化放行） |
 | 后台 goroutine 不静默崩溃也不静默吞没 | 非测试 goroutine 经 `internal/goroutine`（`Go`/`Detached`）启动：recover、记录名称与堆栈、上报运行属主；实盘/模拟盘取消运行并经既有有序停止返回错误（进程非零退出，先持久化再发送故重启安全），回测以错误返回；fork-join 工作者用 `Capture` 回传错误 | `TestGoroutineLauncher` + `xc7_goroutine_allowlist.txt`（只许减少，当前 4 个文件/9 处，均写明原因） |
+| 全仓 Go 代码 gofmt 干净 | 格式化差异不进入 diff 与合并 | `TestGoFilesAreGofmtClean`（跳过 `.` 开头目录、`testdata`、`vendor`） |
 | 存储双后端对等、方言集中 | 引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性/表替换的唯一实现，`Replace` 只接受 `VerifiedPlan` | `TestEngineBranchesLiveInBackends`、`qdbx` 的超时/删前验证回归测试 |
 | 纯包保持纯 | 日历、规则、定价只依赖标准库 | `TestPurePackagesImportStdlibOnly` |
 | 执行层与回测/ORM 隔离 | live 执行包不依赖 `orm` 和 `sim`；业务层经能力接口使用执行层 | `TestExecutionDoesNotDependOnORM`、`TestBizDoesNotImportExecutionInternals` |

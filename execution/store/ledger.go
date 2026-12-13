@@ -14,7 +14,6 @@ func (s *Store) RecordEvent(tx *StoreTxn, id, kind, body string) (bool, error) {
 	return s.recordEvent(tx, id, kind, body, "")
 }
 
-
 // recordEvent appends an immutable event once: a replay with the same kind and payload is a no-op, any other
 // replay is ErrEventReused. orderID, when set, is the real order the event concerns.
 func (s *Store) recordEvent(tx *StoreTxn, id, kind, body, orderID string) (bool, error) {
@@ -179,7 +178,6 @@ func (s *Store) ApplyFill(ctx context.Context, report ledger.FillReport) (bool, 
 	return applied[0], nil
 }
 
-
 // ApplyFills is the group commit of fills the owner receives in one step: every report is validated first,
 // then all apply in order inside ONE transaction (one WAL fsync) with exactly the per-report semantics of
 // ApplyFill. Later reports of the batch see the highwaters earlier ones wrote. The batch is all or nothing:
@@ -221,7 +219,6 @@ func (s *Store) ApplyFills(ctx context.Context, reports []ledger.FillReport) ([]
 	}
 	return applied, nil
 }
-
 
 // applyFillIn books one validated fill report inside the transaction of its commit.
 func (s *Store) applyFillIn(ctx context.Context, tx *StoreTxn, report ledger.FillReport, body string) (bool, error) {

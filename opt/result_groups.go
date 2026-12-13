@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
@@ -342,23 +341,6 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 		}
 	}
 	return colls.ValsOfMap(groups), nil
-}
-
-// CalcMeasureByOrders calculates order metrics using only the
-// supplied runtime's wallet prices, symbol catalog, and storage owner.
-func CalcMeasureByOrders(ods []*ormo.InOutOrder, deps *biz.RuntimeDeps) (float64, float64, *errs.Error) {
-	return calcMeasureByOrders(ods, NewReportDeps(deps))
-}
-
-func calcMeasureByOrders(ods []*ormo.InOutOrder, deps *ReportDeps) (float64, float64, *errs.Error) {
-	curve, err := orderEquityCurve(ods, deps)
-	if err != nil {
-		return 0, 0, err
-	}
-	if curve == nil {
-		return 0, 0, nil
-	}
-	return metrics.MeasuresByCurve(curve.Curve, curve.Factor)
 }
 
 // orderCurve is the daily order equity of a group of orders in the account base currency.

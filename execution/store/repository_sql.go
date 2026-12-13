@@ -513,4 +513,3 @@ func (r *sqlRepo) SetIntentRuntime(id, runtime string) error {
 func (r *sqlRepo) InsertPlanMembership(planID, intentID string) error {
 	return r.exec("INSERT INTO exec_plan_intent(account,plan_id,intent_id) VALUES(?,?,?)", r.account, planID, intentID)
 }
-

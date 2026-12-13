@@ -128,9 +128,3 @@ func (i Instrument) GuardFill(side OrderSide, opening bool, price float64, state
 	}
 	return FillAllowed, ""
 }
-
-// LiquidationDue is the rule-driven liquidation test for one account valuation: only margined positions
-// can be liquidated, and only against the maintenance margin their rule sets declare. A cash account
-// (stocks, bonds, crypto spot) has no maintenance margin and is never liquidated; an unavailable valuation
-// is an error, not a liquidation.
-func LiquidationDue(value AccountValue) (bool, error) { return value.LiquidationDue() }

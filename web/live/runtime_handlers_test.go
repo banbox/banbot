@@ -274,6 +274,6 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 
 		Accounts: rtenv.NewAccountBook(accounts),
 	}
-	deps.Data = data.NewRuntimeDeps(deps.Env, nil, nil, nil, nil, nil)
+	deps.Data = data.NewRuntimeDeps(deps.Env, nil, nil, nil, nil)
 	return deps
 }

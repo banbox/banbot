@@ -26,24 +26,24 @@
 
 ## stats：统计与指标
 
-- 收益风险：`SharpeRatioBy` / `SharpeRatioSmart` / `SharpeRatioAdv`、`SortinoRatioBy` / `SortinoRatioSmart` / `SortinoRatioAdv`，参数为 `(moReturns []float64, riskFree float64, periods int, annualize bool)`，Adv 版多一个 `smart`；每个都有 `Dec*` 的 decimal 版本。`CalcExpectancy(profits) (期望, 期望比率)`、`CalcMaxDrawDown(profits, initBalance)`（返回回撤比例、回撤额、最大值/最小值索引及两个值）、`CalcDrawDown(reals, viewNum)`、`AutoCorrPenalty(returns)`、`StdDevVolatility(data, rate)`、`NearScore(x, mid, rate)`
+- 收益风险：`SharpeRatioBy` / `SharpeRatioAdv`、`SortinoRatioBy` / `SortinoRatioAdv`，参数为 `(moReturns []float64, riskFree float64, periods int, annualize bool)`，Adv 版多一个 `smart`；每个都有 `Dec*` 的 decimal 版本。`CalcExpectancy(profits) (期望, 期望比率)`、`CalcMaxDrawDown(profits, initBalance)`（返回回撤比例、回撤额、最大值/最小值索引及两个值）、`CalcDrawDown(reals, viewNum)`、`AutoCorrPenalty(returns)`、`StdDevVolatility(data, rate)`、`NearScore(x, mid, rate)`
 - Ulcer：`UlcerAccumulator`（`Add`、`ReplaceLast`、`Performance(elapsedYears, annualRiskFree)`）、`CalcUlcerPerformance(nav, ...)`、`CalcUlcerPerformanceByReturns(returns, ...)`
-- decimal：`DecPow`、`DecArithMean`、`DecStdDev`、`DecFinaGeomMean`、`DecArrToFloats` / `FloatsToDecArr`
+- decimal：`DecPow`、`DecArithMean`、`DecStdDev`、`DecArrToFloats` / `FloatsToDecArr`
 - 数值：`IsFinite`、`NanInfTo(v, to)`、`EqualNearly(a, b)`、`EqualIn(a, b, thres)`、`NumSign`、`ToFloat64` / `ConvertFloat64`、`ToInt64` / `ConvertInt64`、`GcdInts`、`NormalizeFloat64`、`ArgSortDesc`
 - 聚类：`KMeansVals(vals, num) *ClusterRes`
-- 资产评分：`CalcAssetActivityScore`、`CalcAssetStabilityScore` / `CalcAssetStabilityScore32`、`CalcAssetLinearScore`、`CalcAssetDrawDownScore`
+- 资产评分：`CalcAssetStabilityScore`、`CalcAssetLinearScore`、`CalcAssetDrawDownScore`
 
-`stats/corr`：`CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` 计算相关矩阵；`GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` 生成热力图图片字节；`CalcEnvsCorr(envs []*ta.BarEnv, hisNum)` 对指标环境的收盘序列计算相关矩阵。
+`stats/corr`：`CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` 计算相关矩阵；`GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` 生成热力图图片字节。
 
 ## textx：文本
 
-`SplitSolid(text, sep, unique) []string`（拆分并丢弃空项）、`SplitToMap(text, sep) map[string]bool`、`SplitLines`、`SnakeToCamel`、`PadCenter(s, width, padText)`、`RandomStr(length)`、`HashToAlphaNum(s, length)`、`MD5(data) string`、`FormatWithMap(text, args map[string]interface{})`（按 `{key}` 或 `{key:格式}` 占位替换）、`PrintErr(e error) string`、`MapToStr[T]` / `ArrToStr[T]`（带浮点精度的文本化）、`MaskDBUrl(url)`（隐藏连接串中的密码）、`IsTextContent(data []byte) bool`。
+`SplitSolid(text, sep, unique) []string`（拆分并丢弃空项）、`SplitLines`、`SnakeToCamel`、`PadCenter(s, width, padText)`、`RandomStr(length)`、`HashToAlphaNum(s, length)`、`MD5(data) string`、`FormatWithMap(text, args map[string]interface{})`（按 `{key}` 或 `{key:格式}` 占位替换）、`PrintErr(e error) string`、`MapToStr[T]`（带浮点精度的文本化）、`MaskDBUrl(url)`（隐藏连接串中的密码）、`IsTextContent(data []byte) bool`。
 
 ## colls：泛型集合
 
 - 映射：`KeysOfMap`、`MapKeys(m, sorted) iter.Seq`、`ValsOfMap`、`CutMap(m, keys...)`、`DeepCopyMap(dst, src)`
-- 切片：`UnionArr(arrs...)`、`GetAddsRemoves(news, olds)`（返回新增与删除项）、`ConvertArr(arr, doMap)`、`ArrToMap(arr, doMap) map[K][]T`、`RemoveFromArr(arr, it, num)`、`UniqueItems(arr)`（返回去重结果与重复项）
-- 并发：`ParallelRun(items, concurNum, handle func(int, T) *errs.Error) *errs.Error` 以固定并发度处理切片；`ReadChanBatch(c, withNil)` 一次取出通道里已有的元素
+- 切片：`UnionArr(arrs...)`、`GetAddsRemoves(news, olds)`（返回新增与删除项）、`UniqueItems(arr)`（返回去重结果与重复项）
+- 并发：`ParallelRun(items, concurNum, handle func(int, T) *errs.Error) *errs.Error` 以固定并发度处理切片
 
 倒序请用标准库 `slices.Reverse`。
 
@@ -54,7 +54,7 @@
 ## cliui：终端交互
 
 - `ReadInput(tips []string) (string, error)`、`ReadConfirm(tips, ok, fail string, exitAny bool) bool`
-- `OpenBrowser(url)`、`OpenBrowserDelay(url, delayMS)`
+- `OpenBrowser(url)`
 - `NewPrgBar(totalNum, title) *PrgBar`（`Add`、`NewJob(num) *PrgBarJob`、`Close`）
 - `NewStagedPrg(tasks []string, weights []float64) *StagedPrg`：分阶段加权进度，`SetProgress(task, progress)`、`AddTrigger(name, cb FnTaskPrg)`、`DelTrigger`、`SetMinInterval(intvMSecs)`；`PrgCB` 为 `func(done, total int)`
 

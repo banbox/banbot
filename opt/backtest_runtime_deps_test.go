@@ -71,7 +71,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.DefaultAccount = "default"
 	}
 	if deps.Data == nil {
-		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Callbacks)
 	}
 	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)

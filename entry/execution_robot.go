@@ -167,13 +167,11 @@ func tsSubscriptions(binding *FactorLiveBinding) []*series.DataSub {
 	return binding.TS.Subscriptions
 }
 
-// rejectExecutionDump refuses --out on the execution-backed live path. The
-// kline/API dump (rt.Dump, exchange websocket dump) is consumed only by the
-// removed LiveShell series handler and LiveOrderMgr, which this path does
-// not run; accepting the flag would silently write an empty file.
-func rejectExecutionDump(opts RunOptions) error {
+// rejectLiveOut refuses --out on the execution-backed live path: live runs write no result directory, so
+// accepting the flag would silently produce nothing.
+func rejectLiveOut(opts RunOptions) error {
 	if opts.Out != "" {
-		return errors.New("--out (kline/API dump) is not supported by the execution-backed live path; remove it")
+		return errors.New("--out is not supported by the execution-backed live path; remove it")
 	}
 	return nil
 }
