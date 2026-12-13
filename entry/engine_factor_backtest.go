@@ -199,9 +199,9 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 		writer = io.MultiWriter(events, out)
 	}
 	if len(env.guests) > 0 {
-		results, err = runMixedFactorConfigs(ctx, spec, configs, env.guests, writer)
+		results, err = runMixedFactorConfigs(ctx, env.Options.Root, spec, configs, env.guests, writer)
 	} else {
-		results, err = runFactorConfigs(ctx, configs, nil, writer)
+		results, err = runFactorConfigs(ctx, env.Options.Root, configs, nil, writer)
 	}
 	if err != nil {
 		return errs.New(core.ErrRunTime, err)

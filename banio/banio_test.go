@@ -236,7 +236,7 @@ func TestBanConnStopJoinWaitsForAdmittedHandler(t *testing.T) {
 
 func TestBanServer(t *testing.T) {
 	requireManualBanIOTest(t)
-	server := NewBanServer("127.0.0.1:6789", "")
+	server := NewServerIO("127.0.0.1:6789", "")
 	go func() {
 		for {
 			time.Sleep(time.Millisecond * 300)
@@ -258,7 +258,7 @@ func TestBanServer(t *testing.T) {
 }
 
 func TestServerIOConnectionsConcurrentSnapshot(t *testing.T) {
-	server := NewBanServer("", "")
+	server := NewServerIO("", "")
 	const count = 100
 	conns := make([]IBanConn, count)
 	for i := range conns {
@@ -288,39 +288,6 @@ func TestServerIOConnectionsConcurrentSnapshot(t *testing.T) {
 	wg.Wait()
 	if got := len(server.ConnectionsSnapshot()); got != 0 {
 		t.Fatalf("connections after removal = %d", got)
-	}
-}
-
-func TestNewServerIOKeepsLegacyServerStateUntouched(t *testing.T) {
-	oldServer, oldClient := banServer, banClient
-	banServer, banClient = nil, nil
-	t.Cleanup(func() { banServer, banClient = oldServer, oldClient })
-
-	legacy := NewBanServer("", "")
-	owned := NewServerIO("", "")
-	if banServer != legacy {
-		t.Fatal("NewServerIO replaced the legacy server")
-	}
-	if !HasBanConn() {
-		t.Fatal("legacy server was not visible to legacy connection helpers")
-	}
-	lock, err := GetNetLock("owned_constructor", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if legacy.GetVal("lock_owned_constructor") == "" {
-		t.Fatal("legacy net lock was not stored on the legacy server")
-	}
-	if owned.GetVal("lock_owned_constructor") != "" {
-		t.Fatal("legacy net lock was stored on the owned server")
-	}
-	if err := DelNetLock("owned_constructor", lock); err != nil {
-		t.Fatal(err)
-	}
-
-	banServer = nil
-	if HasBanConn() {
-		t.Fatal("owned server affected legacy connection detection")
 	}
 }
 
@@ -379,26 +346,6 @@ func TestBanClient(t *testing.T) {
 		panic(err)
 	}
 	log.Info("get val of vv1", zap.String("val", val))
-	lockVal, err := GetNetLock("lk1", 5)
-	if err != nil {
-		panic(err)
-	}
-	log.Info("set lock", zap.Int32("val", lockVal))
-	val, err = client.GetVal("lock_lk1", 5)
-	if err != nil {
-		panic(err)
-	}
-	log.Info("lock real val", zap.String("val", val))
-	time.Sleep(time.Second * 3)
-	err = DelNetLock("lk1", lockVal)
-	if err != nil {
-		panic(err)
-	}
-	val, err = client.GetVal("lock_lk1", 5)
-	if err != nil {
-		panic(err)
-	}
-	log.Info("lock val after del", zap.String("val", val))
 }
 
 func requireManualBanIOTest(t *testing.T) {
@@ -426,7 +373,7 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 	// 启动服务器（使用基于时间的端口避免冲突）
 	port := 6791 + int(time.Now().UnixNano()%1000) // 基于时间的端口围6791-7790
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	server := NewBanServer(addr, "")
+	server := NewServerIO(addr, "")
 	var wg sync.WaitGroup
 
 	// 用于统计接收到的消息（每次测试重新初始化）
@@ -657,7 +604,7 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 func TestWaitResultFailsFastWhenWaitsClosed(t *testing.T) {
 	left, right := net.Pipe()
 	defer right.Close()
-	srv := NewBanServer("", "")
+	srv := NewServerIO("", "")
 	conn := srv.WrapConn(left)
 	defer conn.Close()
 	key := conn.SetWait("", 1)

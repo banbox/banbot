@@ -9,7 +9,7 @@ import (
 )
 
 func TestServerIOStopBeforeRunPreventsListener(t *testing.T) {
-	server := NewBanServer("127.0.0.1:0", "")
+	server := NewServerIO("127.0.0.1:0", "")
 	server.Stop()
 	if err := server.RunForever(0, 0); err != nil {
 		t.Fatal(err)
@@ -21,7 +21,7 @@ func TestServerIOStopBeforeRunPreventsListener(t *testing.T) {
 }
 
 func TestServerIOStopJoinsAcceptedClient(t *testing.T) {
-	server := NewBanServer("127.0.0.1:0", "")
+	server := NewServerIO("127.0.0.1:0", "")
 	done := make(chan struct{})
 	received := make(chan struct{}, 1)
 	server.InitConn = func(conn *BanConn) {

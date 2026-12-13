@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/devws"
 	"github.com/banbox/banbot/web/workspace/editor"
@@ -30,6 +31,8 @@ type Core struct {
 	WebBasic    bool
 	McpURL      string
 	BtExecutor  sched.Executor
+	// Scripts is the script store set shared with the process owner's other hosts; nil gives the server a set of its own.
+	Scripts *script.SharedSet
 
 	// Lazy holds per-server state built on first use (no process-wide caches).
 	Lazy struct {

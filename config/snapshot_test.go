@@ -76,20 +76,17 @@ func TestSnapshotOwnsMutableConfig(t *testing.T) {
 }
 
 func TestSnapshotOwnsConfigDirectories(t *testing.T) {
-	oldDataDir, oldStratDir := DataDir, stratDir
-	DataDir, stratDir = "/snapshot/data", "/snapshot/strategy"
-	t.Cleanup(func() { DataDir, stratDir = oldDataDir, oldStratDir })
+	dataDir, stratDir := "/snapshot/data", "/snapshot/strategy"
 
 	// NewSnapshot never reads the process directories: only explicit roots are owned.
 	if bare := NewSpec(&Config{}); bare.DataDir() != "" || bare.StrategyDir() != "" {
 		t.Fatalf("NewSnapshot read the process directories: %q/%q", bare.DataDir(), bare.StrategyDir())
 	}
-	snapshot := NewSpecWithDirs(&Config{}, DataDir, stratDir)
-	if snapshot.DataDir() != DataDir || snapshot.StrategyDir() != stratDir {
-		t.Fatalf("snapshot directories = %q/%q, want %q/%q", snapshot.DataDir(), snapshot.StrategyDir(), DataDir, stratDir)
+	snapshot := NewSpecWithDirs(&Config{}, dataDir, stratDir)
+	if snapshot.DataDir() != dataDir || snapshot.StrategyDir() != stratDir {
+		t.Fatalf("snapshot directories = %q/%q, want %q/%q", snapshot.DataDir(), snapshot.StrategyDir(), dataDir, stratDir)
 	}
 
-	DataDir, stratDir = "/changed/data", "/changed/strategy"
 	clone := snapshot.Clone()
 	if clone.DataDir() != "/snapshot/data" || clone.StrategyDir() != "/snapshot/strategy" {
 		t.Fatalf("cloned snapshot directories = %q/%q", clone.DataDir(), clone.StrategyDir())
@@ -97,9 +94,8 @@ func TestSnapshotOwnsConfigDirectories(t *testing.T) {
 }
 
 func TestSnapshotAcceptsExplicitDirectories(t *testing.T) {
-	oldDataDir, oldStratDir := DataDir, stratDir
-	DataDir, stratDir = "/global/data", "/global/strategy"
-	t.Cleanup(func() { DataDir, stratDir = oldDataDir, oldStratDir })
+	t.Setenv("BanDataDir", "/global/data")
+	t.Setenv("BanStratDir", "/global/strategy")
 
 	snapshot := NewSpecWithDirs(&Config{}, "/runtime/data", "/runtime/strategy")
 	if snapshot.DataDir() != "/runtime/data" || snapshot.StrategyDir() != "/runtime/strategy" {

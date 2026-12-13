@@ -51,6 +51,8 @@ type Ports interface {
 	DryRun() bool
 	CoreReady() bool
 	TripKillSwitch(reason, by, account string)
+	// Kill is the kill switch the robot's runtime shares with its owner.
+	Kill() *core.KillSwitch
 }
 
 // Options configure a Service.
@@ -112,9 +114,17 @@ func (a *Service) EnvOK() bool { return a.ports.DryRun() || a.Real && a.ports.Co
 // ResetFailures clears the consecutive dispatch failure streak (kill switch reset).
 func (a *Service) ResetFailures() { a.failStreak.Store(0) }
 
+// kill returns the robot's kill switch (nil for a nil service).
+func (a *Service) kill() *core.KillSwitch {
+	if a == nil || a.ports == nil {
+		return nil
+	}
+	return a.ports.Kill()
+}
+
 // Blocked is true while the kill switch is tripped, the config sets blocked, or the marker file exists.
 func (a *Service) Blocked() bool {
-	if a == nil || core.KillSwitchTripped() {
+	if a == nil || a.kill().Tripped() {
 		return true
 	}
 	return a.MarkerBlocked()
@@ -131,7 +141,7 @@ func (a *Service) MarkerBlocked() bool {
 
 // SyncBlockMarker links the blocked config key and the marker file to the kill switch on a real account.
 func (a *Service) SyncBlockMarker() {
-	if a == nil || !a.Real || core.KillSwitchTripped() || !a.MarkerBlocked() {
+	if a == nil || !a.Real || a.kill().Tripped() || !a.MarkerBlocked() {
 		return
 	}
 	a.ports.TripKillSwitch("approvals_blocked", "system", a.RealAccount)

@@ -29,7 +29,7 @@ func TestDevWebStartupRecovery(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "workspace")
-			server, cleanup, err := NewDevWebServer(nil)(&dev.CmdArgs{DataDir: dir, ConfigData: test.yaml, TimeZone: "UTC"})
+			server, cleanup, err := NewDevWebServer(nil, nil)(&dev.CmdArgs{DataDir: dir, ConfigData: test.yaml, TimeZone: "UTC"})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -76,7 +76,7 @@
 | `control/remote_command_job.go` | 策略任务控制：`RemoteJobID`/`RemoteJobControl`、`set_job_params`、`set_job_enabled`（`runJobControl`、`JobControls`） |
 | `control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询 |
 | `control/script_preauth.go` | 脚本预授权守卫 `ScriptPreAuthGuard`：规则存储、全局闸门、意图预留（`CheckIntent`/`ScriptReservation`）、随熔断闩锁；`ScriptPreAuthOf`/`BindScriptPreAuth` 存取运行时的守卫 |
-| `control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch`、`EnableKillSwitchPersistence`、`NotifyApproval` |
+| `control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch(k, source)`、`EnableKillSwitchPersistence(k, dataDir, notifier)`、`NotifyApproval` |
 | `control/remote_notification_test_action.go` | 设置页通知测试动作 |
 | `control/telegram_order_manager.go` | 实现 `notify.OrderManagerInterface`，Telegram 命令转 `RemoteCommandService`；`NewRuntimeWalletInfoProvider` 提供钱包端口；`runtime.newNotificationSession` 把二者装入 `rpc.Session` |
 | `control/trade_close.go` | CLI/运维平仓 `CloseOrders` 经 `RemoteCommandService` 执行；只接受已绑定 execution 账户（内嵌 `SharedExecution` 或 Hub 桥）的 runtime，否则报 `closing orders requires a bound execution account`；经账户管理器的 `ExitOrder` 平仓（`account.IdentityExiter`：Hub/Shared），不触碰交易所原始持仓 |
@@ -350,7 +350,7 @@
 #### 真实账户审批与熔断
 
 - **总开关**：`api_server.mcp.allow_real_account` 默认 `false`。`RemoteCommandService.approvalEnvOK` 对 `dry_run` 恒放行；真实账户（`RunEnv != dry_run` 或 `EnvReal`）仅在 API 层 `InitApprovals` 校验通过后调用 `SetRealAccountApprovals(true)` 才放行，并且运行时仍须恰有一个可交易账户（`DispatchApprovedMCP` 与 `checkMCPBoundary` 每次复查）。`MCP` 来源未经服务端审批仍在 `run` 入口被拒绝。
-- **统一熔断**：`core.TripKillSwitch/ResetKillSwitch` 是进程级标志。`control/killswitch_guard.go` 的 `CheckKillSwitch` 在 `RemoteCommandService.run` 入口（来源 `mcp`、`script`）与 `checkMCPBoundary` 拒绝写入，审计状态 `rejected`。来源 `web`、`telegram`、`cli` 的人工操作（含平仓）不受影响。状态由 `EnableKillSwitchPersistence(dataDir)` 写入 `<data_dir>/kill-switch.json`（0600，临时文件加 fsync 加重命名），启动时若为开则重新触发；文件损坏按触发处理（fail closed）。触发与复位经 `NotifyApproval` 发送 `approval_notify`，并以 `source=system` 写入远程审计。
+- **统一熔断**：`core.KillSwitch`（`Trip/Reset`）是进程根 `entry.Root` 持有的实例，经 `rtenv.Env.Kill` 到达其名下的每个 Runtime（`runtime.Process` 缺省自带私有开关，`WithKillSwitch` 共享）；`RemoteCommandService`、审批域（`approval.Ports.Kill()`）、`safeguard` 与 `ScriptPreAuthGuard` 都读同一个实例，两个互相独立的进程根互不影响。`control/killswitch_guard.go` 的 `CheckKillSwitch(deps.Kill, source)` 在 `RemoteCommandService.run` 入口（来源 `mcp`、`script`）与 `checkMCPBoundary` 拒绝写入，审计状态 `rejected`。来源 `web`、`telegram`、`cli` 的人工操作（含平仓）不受影响。状态由 `EnableKillSwitchPersistence(k, dataDir, n)` 写入 `<data_dir>/kill-switch.json`（0600，临时文件加 fsync 加重命名），启动时若为开则重新触发；文件损坏按触发处理（fail closed）。触发与复位经 `NotifyApproval` 发送 `approval_notify`，并以 `source=system` 写入远程审计。
 - **通知**：`NotifyApproval(notifier, event, account, text, extra)` 异步调用传入的 `notify.Notifier`（调用方传 `deps.Notifications`，nil 则丢弃），文本只含 ID、动作、申请人、币种金额和原因。消息类型 `approval_notify` 在 `rpc/webhook.go` 带内置模板，`event` 取值：`requested`、`approved`、`rejected`、`rule_limit`、`dispatch_succeeded`、`dispatch_failed`、`dispatch_partial`、`unknown`、`reconciled`、`kill_switch_tripped`、`kill_switch_reset`。审批类事件仅在真实账户发送，熔断事件总是发送。
 
 
@@ -521,7 +521,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - Hub 订单视图是重建对象而非回测中持久的同一对象：策略对 `od` 的字段直接赋值（非 `SetInfo`）会在下次投影丢失；`ProfitRate` 等按 bar 收盘价与最近视图刷新计算，浮盈精度为 bar 级；`MaxDrawDown` 沿用回测 `UpdateProfits` 的定义；重启后 `Info` 中的策略值是 JSON 形态。
 - Hub 路径的阶梯止盈/OCO 与进程内 `SharedOrderMgr` 的行为差异见「Hub 阶梯止盈与 OCO」。
 - 未成交入场终止的回调（见 §3）与回测的剩余差异：开放订单注册表保留带标签的 Delete 视图（不进入策略订单列表）；owner 隔离终止与无法判别的原因统一为 `force_exit`；策略用 `ExitRate<1` 只撤销部分未成交数量而入场继续时，其标签会作为该订单之后终止的候选原因，可能把稍后的超时误标为该标签；丢弃入场的回调为先派发后移除（崩溃于两者之间可能重复一次）。
-- `runtime.StartScriptSignal` 由 `entry/script_host.go:startScriptHost` 在 trader 与脚本注册表就绪后、`StartWebAPI` 之前调用（需要运行时绑定的 `LiveShell` 与数据目录）；运行时未绑定数据目录时脚本保持禁用，未启动运行器时 `script_*` 动作返回 "script runner is not available in this runtime"。
+- `runtime.StartScriptSignal` 由 `entry/script_host.go` 的 `(*Root).startScriptHost` 在 trader 与脚本注册表就绪后、`StartWebAPI` 之前调用（需要运行时绑定的 `LiveShell` 与数据目录）；运行时未绑定数据目录时脚本保持禁用，未启动运行器时 `script_*` 动作返回 "script runner is not available in this runtime"。
 - 信号运行器的交易意图仅支持 dry_run/paper 且需要承载策略任务；`script_enter` 的 `stopLossPct/takeProfitPct/leverage` 等 args 暂未映射，只识别 `cost/limit/stopLoss`。
 - 注册表的自动回滚回调在持有注册表锁时触发；订阅回调只做热更新，移除脚本异步完成。
 - Telegram 订单管理器固定 `Confirmed: true`，因此 `remote_command` 的二次确认对 Telegram 通道不生效。

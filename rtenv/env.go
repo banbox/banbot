@@ -36,6 +36,9 @@ type Env struct {
 	// Markets are the runtime's markets. A venue is reached from an
 	// instrument through Markets.MarketOf / Symbols.MarketFor.
 	Markets *exgmarket.Markets
+	// Kill is the kill switch of the process owner the runtime belongs to; every runtime of one owner shares it.
+	// nil is a switch nobody can trip (unbound handles in tests).
+	Kill *core.KillSwitch
 }
 
 // Context is the runtime's cancellation context: code below the composition roots takes its ctx from here (or

@@ -267,7 +267,7 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	t.Cleanup(state.Stop)
 	accounts := map[string]*config.AccountConfig{"acc": {}}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{Accounts: accounts})},
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{Accounts: accounts}), Kill: core.NewKillSwitch()},
 
 		Orders:  ormo.NewOrderState(),
 		Trading: biz.NewTradingState(),

@@ -708,7 +708,7 @@ func (w *synchronizedWriter) Write(body []byte) (int, error) {
 	return w.writer.Write(body)
 }
 
-func runFactorConfigs(ctx context.Context, configs []runner.Config, factory FactorSinkFactory, writer io.Writer) (results []runner.Result, resultErr error) {
+func runFactorConfigs(ctx context.Context, root *Root, configs []runner.Config, factory FactorSinkFactory, writer io.Writer) (results []runner.Result, resultErr error) {
 	configs = slices.Clone(configs)
 	for i, c := range configs {
 		if err := runner.ValidateReplayConfig(c, factory == nil && c.Mode == runner.Events); err != nil {
@@ -720,7 +720,7 @@ func runFactorConfigs(ctx context.Context, configs []runner.Config, factory Fact
 		}
 		configs[i] = prepared
 	}
-	process := runtimectx.NewProcess()
+	process := root.NewProcess()
 	start := int64(0)
 	if len(configs) > 0 && len(configs[0].Chunks) > 0 {
 		start = configs[0].Chunks[0].From

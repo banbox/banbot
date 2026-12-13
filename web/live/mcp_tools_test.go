@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/biz"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,17 @@ func liveMCPTestApp(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHan
 
 func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string) (*fiber.App, *apiHandlers) {
 	t.Helper()
+	return liveMCPTestAppWith(t, cfg, dataDir, nil)
+}
+
+// liveMCPTestAppWith is liveMCPTestAppInDir with a hook that binds services to the runtime before the handlers
+// (and their MCP registry) are built.
+func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, bind func(*biz.RuntimeDeps)) (*fiber.App, *apiHandlers) {
+	t.Helper()
 	deps := testHandlerDeps(t)
+	if bind != nil {
+		bind(deps)
+	}
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvDryRun)
 	deps.Market = marketstate.NewMarketState()

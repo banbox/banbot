@@ -177,7 +177,7 @@ type RulesView struct {
 // Rules builds the rules view of account.
 func (a *Service) Rules(account string, enabled bool) RulesView {
 	v := RulesView{Account: account, RealAccount: a != nil && a.Real, ApprovalsEnabled: enabled,
-		KillSwitch: core.KillSwitch(), SlippageBuffer: a.Slippage(),
+		KillSwitch: a.kill().State(), SlippageBuffer: a.Slippage(),
 		TTLSeconds: int(TTL / time.Second), WindowSeconds: int(Window / time.Second), Rules: []RuleView{}}
 	if a == nil {
 		return v

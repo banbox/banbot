@@ -217,7 +217,7 @@ func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobo
 	}
 	h.Shell = shell
 	if l.Plan.Services.Dashboard {
-		if err := startScriptHost(shell); err != nil {
+		if err := l.Session.sessionRoot().startScriptHost(shell); err != nil {
 			return err
 		}
 		// The dashboard reads this runtime's projected orders and archived history.

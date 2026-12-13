@@ -11,18 +11,6 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// Init installs the data directory of the options as the process default (config.DataDir) and marks the
-// options as initialized, so a later load with an empty DataDir falls back to it.
-func (o *LoadOptions) Init() {
-	if o.Inited {
-		return
-	}
-	if o.DataDir != "" {
-		DataDir = o.DataDir
-	}
-	o.Inited = true
-}
-
 // LogOptions describes the process logger of a command.
 type LogOptions struct {
 	File     string // log file path; empty logs to stdout only

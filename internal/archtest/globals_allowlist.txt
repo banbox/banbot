@@ -2,28 +2,6 @@
 # Format: <package>: <var>  # kinds. New globals must not be added;
 # delete an entry when the state moves into an instance.
 
-banio: banClient  # mutated
-banio: banServer  # mutated
-banio: tipRetryTimes  # map,mutated
-banio: tipRetryTimesLock  # mutated
-
-cli: commandRegistryMu  # sync.RWMutex,mutated
-cli: extraCommands  # mutated
-cli: rootCommandMu  # sync.Mutex,mutated
-
-config: DataDir  # mutated
-config: ruleCatalog  # atomic.Pointer,mutated
-config: stratDir  # mutated
-
-core: killMu  # sync.RWMutex,mutated
-core: killOn  # atomic.Bool,mutated
-core: killState  # mutated
-core: killSubs  # mutated
-
-entry: commandOwnsProcessDisplay  # atomic.Bool,mutated
-entry: scriptSharedMu  # sync.Mutex,mutated
-entry: scriptSharedV  # mutated
-
 execution/account: nextGeneration  # atomic.Uint64,mutated
 
 factor/inputs: finStoreSeq  # atomic.Uint64,mutated
@@ -31,16 +9,3 @@ factor/inputs: finStoreSeq  # atomic.Uint64,mutated
 factor/store: hashBufPool  # sync.Pool,mutated
 factor/store: recordHasherPool  # sync.Pool,mutated
 factor/store: typeHeaders  # sync.Map,mutated
-
-goods: scriptFilterHost  # atomic.Pointer,mutated
-
-runtime: activeProcesses  # mutated
-
-script: sharedByDir  # sync.Map,mutated
-
-strat: outputStateInitMu  # sync.Mutex,mutated
-
-web/live/safeguard: killStop  # mutated
-web/live/safeguard: killStopMu  # sync.Mutex,mutated
-
-web/scriptmcp: liveEnv  # atomic.Pointer,mutated

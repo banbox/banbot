@@ -13,7 +13,6 @@ import (
 
 	"github.com/banbox/banbot/control"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -328,7 +327,7 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 	if h.ApprovalDryRun() {
 		return preAuthProposal{}, common.LiveToolError("validation", "account", "this is a paper/dry_run account: scripts trade without pre-authorization")
 	}
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		return preAuthProposal{}, common.LiveToolError("authorization", "kill_switch", "the kill switch is tripped; only a human admin can reset it")
 	}
 	if strings.TrimSpace(a.IdempotencyKey) == "" {

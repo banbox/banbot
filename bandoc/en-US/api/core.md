@@ -216,7 +216,7 @@ Returns:
 ## System Control Methods
 
 ### KillSwitch
-Process-wide master switch for Agent writes. `TripKillSwitch(reason, by string) KillSwitchState` stops Agent-driven real-account writes (repeated calls keep the first reason and time), `ResetKillSwitch(by string) KillSwitchState` re-enables them, `KillSwitch() KillSwitchState` and `KillSwitchTripped() bool` read it, and `OnKillSwitch(fn func(KillSwitchState))` subscribes to changes (callbacks run synchronously and must not block). `KillSwitchState{On, Reason, By, AtMS}`.
+Master switch for Agent writes, an instance (`NewKillSwitch() *KillSwitch`) created by the process root (`entry.Root`) and handed to all its Runtimes through `rtenv.Env.Kill`: a trip from any account under one root stops every Agent write of that root, while independent roots (tests, embedded hosts) never affect each other. `(*KillSwitch).Trip(reason, by) KillSwitchState` stops Agent-driven real-account writes (repeated calls keep the first reason and time), `Reset(by)` re-enables them, `State()` and `Tripped()` read it, and `Subscribe(fn func(KillSwitchState))` subscribes to changes (callbacks run synchronously, must not block, and cannot be removed). A nil switch is never tripped. `KillSwitchState{On, Reason, By, AtMS}`.
 
 ## Related responsibilities
 

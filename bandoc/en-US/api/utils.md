@@ -63,9 +63,9 @@ Long tasks in data, opt and orm report progress through these types; pass nil to
 ## banio: encrypted connections and wire protocol
 
 - Connection: `BanConn` (implements `IBanConn`) wraps a `net.Conn` and reads/writes `IOMsg` (`Action` + data; `Marshal(aesKey)` yields the encrypted `IOMsgRaw`); it has an AES key (`SetAesKey`), per-key connection data (`SetData`/`GetData`/`PopData`), request/response waiting (`SetWait`, `WaitResult`, `SendWaitRes`), `RunForever`, the `LoopPingContext` heartbeat and `Close`/`Stop`/`Join`
-- Server: `NewBanServer(addr, aesKey) *ServerIO` (same as `NewServerIO`), `RunForever(intvSecs, timeoutSecs)`, `Broadcast(msg)`, key-value access `SetVal(*KeyValExpire)` / `GetVal(key)`, `ConnectionsSnapshot`, `Stop`/`Join`
+- Server: `NewServerIO(addr, aesKey) *ServerIO` (held by the caller; there is no process-wide server), `RunForever(intvSecs, timeoutSecs)`, `Broadcast(msg)`, key-value access `SetVal(*KeyValExpire)` / `GetVal(key)`, `ConnectionsSnapshot`, `Stop`/`Join`
 - Client: `NewClientIOWithContext(ctx, addr, aesKey) (*ClientIO, *errs.Error)`, `NewClientIOWithState(state *core.State, addr, aesKey, contexts...)`; `GetVal(key, timeout)`, `SetVal`
-- Global helpers: `HasBanConn()`, `GetServerData(key)`, `SetServerData(*KeyValExpire)`, `GetNetLock(key, timeout) (int32, *errs.Error)` and `DelNetLock(key, lockVal)` for mutual exclusion across processes (through the connection held by `core.State`)
+- There is no process-wide connection: the creator holds each client and server; the "connect fail" log line is rate-limited to one per 10 s per client
 - Binary codec: `Enc` (`U8/U16/U32/F64/Uvarint/Varint/Str/Raw/AppendValue`) and `Dec` (`NewDec(b)` with matching readers; `Err()` reports the first error)
 - Market wire protocol: `Topic`, `FrameHeader` (`Append`, `ParseFrameHeader`), `Frame`, `TopicsMsg(unsub, topics)`, `WireMsg(body)`; `ServerIO.WireTopic/WireField/WireWanted/BroadcastFrame` and `BanConn.WireReady/WireError/WirePeerVersion/WireDrops` serve topic subscription and frame broadcast
 

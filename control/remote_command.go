@@ -276,7 +276,7 @@ func (s *RemoteCommandService) validateCommand(cmd *RemoteCommand) *errs.Error {
 	if cmd.Actor == "" {
 		cmd.Actor = cmd.Source
 	}
-	if err := CheckKillSwitch(cmd.Source); err != nil {
+	if err := CheckKillSwitch(s.Deps.Kill, cmd.Source); err != nil {
 		return s.reject(*cmd, err)
 	}
 	if err := s.checkAccount(cmd.Account); err != nil {

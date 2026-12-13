@@ -14,7 +14,7 @@ import (
 // script environment before the registry was built, so nodes without the
 // script engine do not advertise tools that could only report unavailable.
 func (h *Safeguard) RegisterMCPScripts(r *mcp.Registry) {
-	if scriptmcp.LiveEnv() == nil {
+	if scriptmcp.LiveEnvOf(h.Deps.Trading) == nil {
 		return
 	}
 	scriptmcp.Register(r, h.ScriptEnv)
@@ -22,14 +22,14 @@ func (h *Safeguard) RegisterMCPScripts(r *mcp.Registry) {
 }
 
 // scriptEnv binds this handler's identity and environment flags onto the
-// store, registry and providers installed with scriptmcp.SetLiveEnv. Without
+// store, registry and providers bound with scriptmcp.BindLiveEnv. Without
 // an installed template the script tools report unavailable. Confirmation-
 // required operations become pending script approvals that only a human
 // administrator can decide (POST /script_approvals/:id/approve, password);
 // trade on a real account additionally needs a human-created pre-authorization
 // rule (see script_preauth_api.go).
 func (h *Safeguard) ScriptEnv() *scriptmcp.Env {
-	template := scriptmcp.LiveEnv()
+	template := scriptmcp.LiveEnvOf(h.Deps.Trading)
 	if template == nil {
 		return nil
 	}

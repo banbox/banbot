@@ -53,6 +53,7 @@ type sharedReplay struct {
 	markets       *exgmarket.Markets
 	u             *config.Config
 	p             *runtimepkg.Process
+	root          *Root // nil: the replay shares no script wiring
 	exchange      banexg.Venue
 	configs       []runner.Config
 	guests        []ReplayGuest
@@ -114,12 +115,12 @@ func (rp *sharedReplay) closeAll(resultErr *error) {
 
 // replayMixedEngines replays factor and time-series strategies over one shared account owner. The shared
 // execution composition drives ONE trading venue: markets must be a single market (typed error of Markets.Sole).
-func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exgmarket.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
+func replayMixedEngines(ctx context.Context, root *Root, spec *config.Spec, snapshot *config.Spec, markets *exgmarket.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
 	exchange, configs, err := planMixedReplay(markets, configs)
 	if err != nil {
 		return nil, err
 	}
-	rp := &sharedReplay{ctx: ctx, guests: guests, spec: spec, snapshot: snapshot, markets: markets, u: spec.View(), p: runtimepkg.NewProcess(), exchange: exchange, configs: configs,
+	rp := &sharedReplay{ctx: ctx, guests: guests, spec: spec, snapshot: snapshot, markets: markets, u: spec.View(), p: root.NewProcess(), root: root, exchange: exchange, configs: configs,
 		accounts: map[string]replayAccount{}, tsUnits: map[int32]ledger.Instrument{}, tsSymbols: map[int32]*orm.Instrument{}}
 	p := rp.p
 	rp.closers = append(rp.closers, func() error { p.Close(); return p.CloseError() })
@@ -138,13 +139,11 @@ func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config
 func (rp *sharedReplay) assemble() error {
 	// TS strategies in a mixed replay may be js: scripts; borrow the shared script wiring.
 	if rp.snapshot != nil {
-		scripts, scriptErr := installScriptHost(rp.snapshot.DataDir())
+		scripts, scriptErr := rp.root.installScriptHost(rp.snapshot.DataDir())
 		if scriptErr != nil {
 			return scriptErr
 		}
-		if scripts != nil {
-			rp.p.SetScriptHost(scripts.host)
-		}
+		scripts.attach(rp.p)
 	}
 	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(rp.ctx, rp.configs, func(key ledger.AccountKey, opts exacct.SharedExecutionOptions) (*exacct.SharedAccountBorrow, error) {
 		rp.accounts[key.Account] = replayAccount{key: key, opts: opts}

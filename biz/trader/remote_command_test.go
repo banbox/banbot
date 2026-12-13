@@ -216,7 +216,7 @@ func remoteServiceForTest(t testing.TB, accounts map[string]*config.AccountConfi
 	}
 	t.Cleanup(state.Stop)
 	return control.NewRemoteCommandService(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil)},
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Kill: core.NewKillSwitch()},
 
 		Accounts: rtenv.NewAccountBook(accounts),
 	})

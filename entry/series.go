@@ -38,7 +38,7 @@ func RunSeriesDown(p Process, names []string) *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "no custom series sources are registered")
 	}
 	pairs, err := goods.RefreshPairList(&goods.FilterContext{
-		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSpec(cfg, snapshot.DataDir())},
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Kill: rt.Kill, Config: config.WrapSpec(cfg, snapshot.DataDir())},
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err

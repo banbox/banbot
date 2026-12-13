@@ -14,8 +14,6 @@ import (
 )
 
 func TestLoadConfig(t *testing.T) {
-	previousDir := DataDir
-	t.Cleanup(func() { DataDir = previousDir })
 	path := migrationFixture(t, "config.yml", "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\nrun_policy: [{name: Demo}]\n")
 	args := LoadOptions{NoDefault: true, Configs: ArrString{path}, DataDir: filepath.Dir(path), ConfigData: "stake_amount: 200\n"}
 	cfg, err := GetConfig(&args, false)

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/log"
@@ -19,13 +18,8 @@ import (
 
 const downUrlTpl = "https://github.com/banbox/banbot/releases/download/{tag}/dist.zip"
 
-func ServeStatic(app *fiber.App) error {
-	return ServeStaticAt(app, config.GetDataDir(), core.SysLang)
-}
-
-// ServeStaticAt serves UI assets from a runtime-owned data directory. Callers
-// that run multiple runtimes must pass their own directory instead of using
-// the legacy configuration facade.
+// ServeStaticAt serves UI assets from a runtime-owned data directory. Each
+// caller passes the data directory of its own run.
 func ServeStaticAt(app *fiber.App, dataDir, sysLang string) error {
 	uiDistDir := filepath.Join(dataDir, "uidist")
 	indexPath := filepath.Join(uiDistDir, "index.html")

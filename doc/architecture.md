@@ -19,8 +19,8 @@
 | L4 | `factor` |
 | L3 | `data`、`execution` |
 | L2 | `derive`、`orm`、`rtenv`、`series`、`execution/dnum`、`marketstate`、`opt/metrics`、`opt/report`、`opt/tools` |
-| L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing`、`rule` |
-| L0 | `orm/sqlitex`、`banio`、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`sched`、`stats`、`sysx`、`textx`、`tools` |
+| L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing` |
+| L0 | `orm/sqlitex`、`banio`、`rule`（含 `rule/profile`：无 banbot 依赖的纯包，`config` 直接使用它校验 `markets`）、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`sched`、`stats`、`sysx`、`textx`、`tools` |
 
 跨层之外，同层内另有这些被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
@@ -37,7 +37,7 @@
 | `exg` | `venue < market`；`calendarsync`、`rulemap` 是叶子 | `TestExgLayering` |
 | `biz` | `biz/dashboard < biz/account < biz < {control, tools/dataio} < biz/rolls < biz/orders < biz/trader`；`control` 与 `orders` 互不知晓 | `bizDirection`（`TestLayerRules`） |
 | `biz` → `execution` | 业务层不得 import `execution/{store,hub,venue}`，只用 `execution/account` 的能力接口 | `TestBizDoesNotImportExecutionInternals` |
-| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`rule/profile` 只加 yaml.v3；`calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
+| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`rule/profile` 只加 yaml.v3（`rule` 与 `rule/profile` 位于 L0，被 `config` 使用）；`calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
 
 ### 目录总览
 
@@ -65,7 +65,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 原则 | 现状 | 守卫 |
 |---|---|---|
 | 依赖只向下，反向通过端口 | `series` 契约层、`notify`、`strat.Host`、`execution/account` 能力接口、窄 `source.Env` 取代了原先的反向边与全局钩子；`allowedViolations` 为空 | `TestLayerRules` 及上表各子树测试 |
-| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 29 项，分布在 14 个包；字面量只读查表与惰性常量由守卫按结构识别，不登记） |
+| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 6 项，分布在 4 个包，全部是身份计数器与性能池/类型记忆；字面量只读查表与惰性常量由守卫按结构识别，不登记） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
 | 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 125 处、timenow 266 处，后两者含逐处写明原因的墙钟/生命周期根） |
@@ -104,7 +104,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 |---|---|
 | `Env` + 窄 Deps | 已完成（W3-ENV）。`core.State` 拆分，`Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除 |
 | 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
-| 清除包级可变状态 | **基本完成**。评审时 188 个在函数内被写的包级变量，现登记 29 项（14 个包）且只许减少，均为进程唯一的外部资源（熔断开关、BanIO 连接、进程表）、启动期端口、脚本宿主跨宿主共享、命令注册、身份计数器或性能池（只读查表由守卫按结构识别、不再登记；W11-SINGLETONS）；`biz/orders`、`biz/trader`、`control`、`orm` 树已无可变全局（W10-BIZFIN、W9-ORMKIT）；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
+| 清除包级可变状态 | **基本完成**。评审时 188 个在函数内被写的包级变量，现登记 6 项（4 个包）且只许减少，均为必须跨实例唯一的身份计数器或无状态性能池/类型记忆（只读查表由守卫按结构识别、不再登记；W11-SINGLETONS）；熔断开关、进程登记、脚本宿主接线、`outputStateInitMu` 等已归显式进程根 `entry.Root`（由 `cli.App` 创建并经 cobra 上下文与 `entry.Process.Root` 向下传递）或各自实例（W11-PROCROOT）；BanIO 的进程级连接（无生产调用方）、`config.DataDir/stratDir`（只读环境变量）、`config.RuleCatalog` 端口（`config` 直接用纯包 `rule/profile`）已删除；`biz/orders`、`biz/trader`、`control`、`orm` 树已无可变全局（W10-BIZFIN、W9-ORMKIT）；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
 | 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；余下的 ctxbg/timenow 白名单项随后续清理逐步下降 |
 | `CmdArgs` | 已完成（W10-CLI）。删除；`config` 只留 `LoadOptions`（加载器覆盖项）与 `LogOptions`，每个命令在 `cli/<group>` 有自己的 `Options`（`Bind/Validate`） |
 | 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
@@ -215,7 +215,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 
 1. ~~**banexg 侧能力接口（DATA-11）**~~ **已完成**（W11-BANEXG）：banexg 删除 `BanExchange` 全接口，`Venue` 为核心（身份、市场/币种目录 `AllMarkets`/`CurrencyByCode`、精度与手续费、录制回放），其余能力是适配器按需实现的小接口，调用方类型断言（`banexg.As[T]`、`exg/venue` 的 `Capability`/`Require`）；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`、`MarketSetter` 迁入 banexg；`Venue.GetExg()` 删除；`banexg.LastPrices` 给出 tickers 回退。banbot 删除 `VenueExchange`/`BotExchange`（约 30 个转发方法）与 `GetExg()` 后门，`internal/archtest` 新增守卫禁止断言具体交易所类型。`RuleSource` 与 `calendar_id` 规则有意不迁入 banexg：`rule.Spec`/`calendar.Template` 是 banbot 类型，banexg 已以中性事实（`Market` 字段）提供，`rulemap.RuleSpec`/`CalendarRefOf` 是唯一映射层。
 2. **`TSOrderMgr` 统一（BIZ-1）**：Shared 与 Hub 两套投影已共用纯投影内核与单一 TP 阶梯，但仍是两种提交语义。若要合成一个，需要先决定：混合回放中 TP 触发时机允许改变；回放热路径是否接受 journal 写。
-3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 29 项均为进程唯一资源、启动期端口、脚本宿主共享、命令注册、身份计数器与性能池（runtime_context.md §9）。
+3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 6 项均为身份计数器与性能池/类型记忆（runtime_context.md §9）。
 
 ---
 

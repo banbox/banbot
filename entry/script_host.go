@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/goods"
@@ -44,26 +45,31 @@ type scriptShared struct {
 	allowReal atomic.Pointer[func() bool]
 }
 
-var (
-	scriptSharedMu sync.Mutex
-	scriptSharedV  *scriptShared
-)
+// attach hands the script wiring to a runtime Process: the strategy adapter host and the ScriptFilter host that
+// every Runtime it creates afterwards carries.
+func (sh *scriptShared) attach(process *runtimepkg.Process) {
+	if sh == nil || process == nil {
+		return
+	}
+	process.SetScriptHost(sh.host)
+	process.SetScriptFilterHost(scriptFilterHost{sh: sh})
+}
 
-// installScriptHost builds the shared script store (once per data dir) and
-// injects it into the strategy adapter, ScriptFilter and notifications, so
-// backtests, the dev server and live runtimes all resolve `js:` strategies and
-// ScriptFilter from the same registry. Idempotent; an empty dataDir is a no-op.
-func installScriptHost(dataDir string) (*scriptShared, error) {
-	if dataDir == "" {
+// installScriptHost builds the Root's shared script store (once per data dir) and its strategy adapter,
+// ScriptFilter and notification wiring, so backtests, the dev server and live runtimes of the Root all resolve
+// `js:` strategies and ScriptFilter from the same registry (scriptShared.attach hands it to a runtime Process).
+// Idempotent; an empty dataDir is a no-op.
+func (r *Root) installScriptHost(dataDir string) (*scriptShared, error) {
+	if r == nil || dataDir == "" {
 		return nil, nil
 	}
-	scriptSharedMu.Lock()
-	defer scriptSharedMu.Unlock()
+	r.scriptHostMu.Lock()
+	defer r.scriptHostMu.Unlock()
 	dir := filepath.Join(dataDir, "scripts")
-	if scriptSharedV != nil && scriptSharedV.dir == dir {
-		return scriptSharedV, nil
+	if r.scriptHost != nil && r.scriptHost.dir == dir {
+		return r.scriptHost, nil
 	}
-	store, reg, loadErr := script.Shared(dir)
+	store, reg, loadErr := r.scripts.Get(dir)
 	if loadErr != nil {
 		// A corrupt script must not stop trading: log and continue with
 		// whatever loaded; the failing name stays inactive.
@@ -75,9 +81,7 @@ func installScriptHost(dataDir string) (*scriptShared, error) {
 	host.SetSource(stratjs.NewRegistrySource(reg))
 	sh := &scriptShared{dir: dir, store: store, reg: reg, backend: backend, host: host}
 	host.SetNotifier(sh.stratNotifier)
-	goods.SetScriptFilterHost(scriptFilterHost{sh: sh})
-
-	scriptSharedV = sh
+	r.scriptHost = sh
 	return sh, nil
 }
 
@@ -95,19 +99,19 @@ func (sh *scriptShared) readProviders(asOfMS int64) script.Providers {
 // startScriptHost wires one live runtime: shared store, read providers and the
 // signal runner. It must run BEFORE trader.StartWebAPI so the MCP registry sees
 // the script environment. Returns a plain error (no typed nil).
-func startScriptHost(trader *runtimepkg.LiveShell) error {
+func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 	deps := trader.RuntimeDependencies()
 	if deps == nil || deps.Config == nil || deps.Config.DataDir() == "" {
 		return nil // not runtime-bound (legacy path): scripts stay disabled
 	}
-	sh, err := installScriptHost(deps.Config.DataDir())
+	sh, err := r.installScriptHost(deps.Config.DataDir())
 	if err != nil || sh == nil {
 		return err
 	}
-	if err := installScriptPreAuth(sh, deps, sh.host); err != nil {
+	if err := installScriptPreAuth(r.kill, sh, deps, sh.host); err != nil {
 		return err
 	}
-	scriptmcp.SetLiveEnv(&scriptmcp.Env{
+	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
 		Kind: "live", Store: sh.backend, Registry: sh.backend,
 		Providers: func(context.Context) script.Providers { return sh.readProviders(0) },
 	})
@@ -156,7 +160,7 @@ func (h scriptFilterHost) Providers(deps *goods.FilterContext, timeMS int64) scr
 // notifier, binds allow_real_account and injects the strategy-slot
 // authorizer. The signal-slot path reaches the same guard through the remote
 // command service.
-func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs.Host) error {
+func installScriptPreAuth(kill *core.KillSwitch, sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs.Host) error {
 	cfg := deps.Config
 	allow := func() bool {
 		v := deps.ConfigView()
@@ -171,7 +175,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 		if err != nil {
 			return err
 		}
-		if g, err = control.OpenScriptPreAuthGuard(dir); err != nil {
+		if g, err = control.OpenScriptPreAuthGuard(kill, dir); err != nil {
 			return err
 		}
 		g.AllowRealAccount = func() bool {

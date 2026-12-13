@@ -31,8 +31,8 @@ type scriptPreAuthStatus struct {
 	Paused     string               `json:"paused"`
 }
 
-func readScriptPreAuthStatus(g *control.ScriptPreAuthGuard) scriptPreAuthStatus {
-	return scriptPreAuthStatus{KillSwitch: core.KillSwitch(), Latched: g.Latched(), Paused: g.Paused()}
+func (h *Safeguard) readScriptPreAuthStatus(g *control.ScriptPreAuthGuard) scriptPreAuthStatus {
+	return scriptPreAuthStatus{KillSwitch: h.Deps.Kill.State(), Latched: g.Latched(), Paused: g.Paused()}
 }
 
 type scriptPreAuthListIn struct {
@@ -113,7 +113,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if rules == nil {
 					rules = []control.ScriptPreAuth{}
 				}
-				st := readScriptPreAuthStatus(g)
+				st := h.readScriptPreAuthStatus(g)
 				return scriptPreAuthList{Enabled: true, RealAccount: !h.ApprovalDryRun(), CanCreate: admin && !h.ApprovalDryRun(), Items: rules,
 					KillSwitch: st.KillSwitch, Latched: st.Latched, Paused: st.Paused, MaxValidHours: scriptMaxProposeHour}, nil
 			},
@@ -212,7 +212,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 					return scriptPreAuthStatus{}, conflictErr(rerr.Error())
 				}
 				h.recordScriptControl(p.Account, p.User, "script_trading", "resumed")
-				return readScriptPreAuthStatus(g), nil
+				return h.readScriptPreAuthStatus(g), nil
 			},
 		}.Bind(h),
 		op.Operation[*Safeguard, scriptApprovalsIn, scriptApprovalList]{
@@ -310,7 +310,7 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 		control.NotifyApproval(h.Deps.Notifications, "script_approval_"+status, account, "script approval "+it.ID+" "+status+": "+reason, map[string]any{"approval_id": it.ID})
 		return ScriptPending{}, &mcp.ToolError{Code: code, Stage: "state", Reason: reason}
 	}
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		return fail("stale", "the kill switch is tripped", mcp.CodeConflict)
 	}
 	if it.Kind == "preauth" {

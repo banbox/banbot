@@ -29,10 +29,10 @@ func IsAgentSource(source string) bool {
 	return source == RemoteSourceMCP || source == RemoteSourceScript
 }
 
-// CheckKillSwitch rejects Agent-driven writes while the process-wide kill switch is tripped.
-func CheckKillSwitch(source string) *errs.Error {
-	if IsAgentSource(source) && core.KillSwitchTripped() {
-		reason := core.KillSwitch().Reason
+// CheckKillSwitch rejects Agent-driven writes while the owner's kill switch k is tripped.
+func CheckKillSwitch(k *core.KillSwitch, source string) *errs.Error {
+	if IsAgentSource(source) && k.Tripped() {
+		reason := k.State().Reason
 		return errs.NewMsg(errs.CodeParamInvalid, "kill switch tripped (%s): agent writes are stopped", reason)
 	}
 	return nil
@@ -61,10 +61,10 @@ func NotifyApproval(n notify.Notifier, event, account, text string, extra map[st
 	}()
 }
 
-// killSwitchGuard persists the process-wide kill switch to one state file and reports its changes through
-// notifier. core.OnKillSwitch has no unsubscribe, so the guard subscribes once and goes inert on stop; the kill
-// switch itself is a process-level singleton (core), which is why the subscription cannot be tied to a runtime.
+// killSwitchGuard persists one kill switch to one state file and reports its changes through notifier.
+// KillSwitch.Subscribe has no unsubscribe, so the guard subscribes once and goes inert on stop.
 type killSwitchGuard struct {
+	kill     *core.KillSwitch
 	mu       sync.Mutex
 	path     string
 	notifier notify.Notifier
@@ -79,16 +79,16 @@ type killSwitchFileState struct {
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
-// EnableKillSwitchPersistence binds the kill switch to dataDir: every trip/reset is written durably and
+// EnableKillSwitchPersistence binds the kill switch k to dataDir: every trip/reset is written durably and
 // announced through n, and a previously tripped switch is restored now (fail closed on an unreadable file).
 // The returned func unbinds it.
-func EnableKillSwitchPersistence(dataDir string, n notify.Notifier) (func(), error) {
+func EnableKillSwitchPersistence(k *core.KillSwitch, dataDir string, n notify.Notifier) (func(), error) {
 	if dataDir == "" {
 		return func() {}, errors.New("kill switch persistence requires a data directory")
 	}
 	path := filepath.Join(dataDir, KillSwitchFile)
-	g := &killSwitchGuard{path: path, notifier: n}
-	core.OnKillSwitch(g.onChange)
+	g := &killSwitchGuard{kill: k, path: path, notifier: n}
+	k.Subscribe(g.onChange)
 	stop := g.Stop
 	raw, err := os.ReadFile(path)
 	switch {
@@ -118,7 +118,7 @@ func (g *killSwitchGuard) Stop() {
 func (g *killSwitchGuard) tripRestored(reason, by string) {
 	g.restore.Store(true)
 	defer g.restore.Store(false)
-	core.TripKillSwitch(reason, by)
+	g.kill.Trip(reason, by)
 }
 
 func (g *killSwitchGuard) onChange(st core.KillSwitchState) {

@@ -23,7 +23,6 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/live/safeguard"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -102,7 +101,6 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	if opts.dir == "" {
 		opts.dir = t.TempDir()
 	}
-	core.ResetKillSwitch("test setup")
 	deps := testHandlerDeps(t)
 	deps.Core.SetMode(core.ModeLive)
 	if opts.paperRuntime {
@@ -135,10 +133,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	deps.Notifications = notes
 	h := newAPIHandlers(deps)
 	h.InitApprovals(cfg)
-	t.Cleanup(func() {
-		safeguard.StopKillSwitchPersistence()
-		core.ResetKillSwitch("test cleanup")
-	})
+	t.Cleanup(h.StopKillSwitchPersistence)
 	if h.Approvals != nil && h.Approvals.Store != nil {
 		t.Cleanup(h.Approvals.Close)
 	}
@@ -596,8 +591,8 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 	if status, _, body := jsonRequest(t, app, http.MethodPost, path, "desk", map[string]any{"action": "trip", "reason": "price looks wrong"}); status != http.StatusOK {
 		t.Fatalf("operator trip returned %d %s", status, body)
 	}
-	if !core.KillSwitchTripped() || core.KillSwitch().Reason != "price looks wrong" || core.KillSwitch().By != "desk" {
-		t.Fatalf("state %+v", core.KillSwitch())
+	if !h.Deps.Kill.Tripped() || h.Deps.Kill.State().Reason != "price looks wrong" || h.Deps.Kill.State().By != "desk" {
+		t.Fatalf("state %+v", h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
 	if _, err := os.Stat(filepath.Join(dir, control.KillSwitchFile)); err != nil {
@@ -625,14 +620,14 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "reset"}); status != http.StatusBadRequest {
 		t.Fatalf("reset without password returned %d", status)
 	}
-	if !core.KillSwitchTripped() {
+	if !h.Deps.Kill.Tripped() {
 		t.Fatal("a failed reset cleared the switch")
 	}
 	if status, _, body := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusOK {
 		t.Fatalf("reset returned %d %s", status, body)
 	}
 	notes.waitFor(t, "kill_switch_reset")
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		t.Fatal("reset did not clear the switch")
 	}
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "explode"}); status != http.StatusBadRequest {
@@ -642,22 +637,20 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 
 func TestRealKillSwitchSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	_, _, _ = realApprovalApp(t, realApprovalConfig(), realOpts{dir: dir})
-	core.TripKillSwitch("overnight loss", "agent")
-	safeguard.StopKillSwitchPersistence()
-	core.ResetKillSwitch("simulated fresh process")
-	safeguard.StopKillSwitchPersistence()
-	_, h, _ := func() (*fiber.App, *apiHandlers, *approvalNoteLog) {
-		// A second boot on the same data directory; realApprovalApp would reset first, so build it by hand.
-		deps := testHandlerDeps(t)
-		h := newAPIHandlers(deps)
-		deps.Config = config.NewSpecWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
-		h.InitKillSwitch()
-		return nil, h, nil
-	}()
-	_ = h
-	if !core.KillSwitchTripped() || core.KillSwitch().Reason != "overnight loss" {
-		t.Fatalf("the restarted process forgot the kill switch: %+v", core.KillSwitch())
+	_, first, _ := realApprovalApp(t, realApprovalConfig(), realOpts{dir: dir})
+	first.Deps.Kill.Trip("overnight loss", "agent")
+	first.StopKillSwitchPersistence()
+	// A second boot on the same data directory is a fresh process: its own, untripped kill switch.
+	deps := testHandlerDeps(t)
+	h := newAPIHandlers(deps)
+	deps.Config = config.NewSpecWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
+	if deps.Kill.Tripped() {
+		t.Fatal("setup: a fresh process starts untripped")
+	}
+	h.InitKillSwitch()
+	t.Cleanup(h.StopKillSwitchPersistence)
+	if !deps.Kill.Tripped() || deps.Kill.State().Reason != "overnight loss" {
+		t.Fatalf("the restarted process forgot the kill switch: %+v", deps.Kill.State())
 	}
 }
 
@@ -665,8 +658,8 @@ func TestRealKillSwitchBlockedConfigAndMarker(t *testing.T) {
 	cfg := realApprovalConfig()
 	cfg.Approvals.Blocked = true
 	app, h, _ := realApprovalApp(t, cfg, realOpts{})
-	if !core.KillSwitchTripped() || core.KillSwitch().Reason != "approvals_blocked" {
-		t.Fatalf("blocked config must trip the switch on a real account: %+v", core.KillSwitch())
+	if !h.Deps.Kill.Tripped() || h.Deps.Kill.State().Reason != "approvals_blocked" {
+		t.Fatalf("blocked config must trip the switch on a real account: %+v", h.Deps.Kill.State())
 	}
 	// Reset is refused while the block config remains.
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusConflict {
@@ -674,14 +667,14 @@ func TestRealKillSwitchBlockedConfigAndMarker(t *testing.T) {
 	}
 
 	app, h, _ = realApprovalApp(t, realApprovalConfig(), realOpts{})
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		t.Fatal("setup")
 	}
 	if err := os.WriteFile(h.Approvals.BlockFile(), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	h.SyncBlockMarker()
-	if !core.KillSwitchTripped() {
+	if !h.Deps.Kill.Tripped() {
 		t.Fatal("marker file did not trip the kill switch")
 	}
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusConflict {
@@ -699,7 +692,7 @@ func TestRealKillSwitchTrippedMidDispatch(t *testing.T) {
 	app, h, _ := realApprovalApp(t, realApprovalConfig(), realOpts{})
 	manager := &liveMCPOrderManager{}
 	seedLiveApprovalOrders(h, manager, 1, 2, 3)
-	manager.onExit = func(*ormo.InOutOrder, *strat.ExitReq) { core.TripKillSwitch("trip during close_all", "agent") }
+	manager.onExit = func(*ormo.InOutOrder, *strat.ExitReq) { h.Deps.Kill.Trip("trip during close_all", "agent") }
 	id, raw := requestClose(t, app, "mid", 0)
 	if id == "" {
 		t.Fatal(raw)
@@ -714,7 +707,7 @@ func TestRealKillSwitchTrippedMidDispatch(t *testing.T) {
 }
 
 func TestMCPKillSwitchTools(t *testing.T) {
-	app, _, notes := realApprovalApp(t, realApprovalConfig(), realOpts{})
+	app, h, notes := realApprovalApp(t, realApprovalConfig(), realOpts{})
 	operator, ctx := liveMCPSession(t, app, "operator", "acc")
 	list, err := operator.ListTools(ctx, nil)
 	if err != nil {
@@ -732,12 +725,12 @@ func TestMCPKillSwitchTools(t *testing.T) {
 		t.Fatal(raw)
 	}
 	_, failed, raw = callLiveMCP(t, ctx, operator, "trip_kill_switch", map[string]any{"reason": ""})
-	if !failed || core.KillSwitchTripped() {
+	if !failed || h.Deps.Kill.Tripped() {
 		t.Fatalf("empty reason accepted: %s", raw)
 	}
 	_, failed, raw = callLiveMCP(t, ctx, operator, "trip_kill_switch", map[string]any{"reason": "unexpected fills"})
-	if failed || !core.KillSwitchTripped() || core.KillSwitch().By != "operator/test-client" || !strings.Contains(raw, "human admin") {
-		t.Fatalf("trip failed: %s %+v", raw, core.KillSwitch())
+	if failed || !h.Deps.Kill.Tripped() || h.Deps.Kill.State().By != "operator/test-client" || !strings.Contains(raw, "human admin") {
+		t.Fatalf("trip failed: %s %+v", raw, h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
 	reader, readerCtx := liveMCPSession(t, app, "reader", "acc")
@@ -831,7 +824,7 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	}
 	h.Approvals.AfterDispatch(record)
 	h.Approvals.AfterDispatch(record)
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		t.Fatal("tripped too early")
 	}
 	record.Status = "succeeded"
@@ -839,12 +832,12 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	record.Status = "unknown"
 	h.Approvals.AfterDispatch(record)
 	h.Approvals.AfterDispatch(record)
-	if core.KillSwitchTripped() {
+	if h.Deps.Kill.Tripped() {
 		t.Fatal("the streak was not reset by a success")
 	}
 	h.Approvals.AfterDispatch(record)
-	if !core.KillSwitchTripped() || !strings.Contains(core.KillSwitch().Reason, "3 consecutive") || core.KillSwitch().By != "system" {
-		t.Fatalf("3 consecutive failures must trip: %+v", core.KillSwitch())
+	if !h.Deps.Kill.Tripped() || !strings.Contains(h.Deps.Kill.State().Reason, "3 consecutive") || h.Deps.Kill.State().By != "system" {
+		t.Fatalf("3 consecutive failures must trip: %+v", h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
 	// Configurable limit.
@@ -852,7 +845,7 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	cfg.Approvals.MaxConsecutiveFailures = 1
 	_, h2, _ := realApprovalApp(t, cfg, realOpts{})
 	h2.Approvals.AfterDispatch(record)
-	if !core.KillSwitchTripped() {
+	if !h.Deps.Kill.Tripped() {
 		t.Fatal("max_consecutive_failures=1 did not trip")
 	}
 }

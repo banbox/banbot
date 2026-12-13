@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/config"
@@ -44,6 +45,9 @@ type DevDeps struct {
 	InspectPaper      func(context.Context, *config.Spec, string) []wdeploy.Check
 	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
 	BacktestExecutor sched.Executor
+	// Scripts is the script store set the process owner shares with its live and backtest hosts; nil gives the
+	// server a set of its own.
+	Scripts *script.SharedSet
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
@@ -55,6 +59,7 @@ func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
 
 func newDevServer(deps DevDeps) *DevServer {
 	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, devapi.CloneSetupArgs(deps.SetupArgs), deps.BacktestExecutor)
+	core.Scripts = deps.Scripts
 	s := &DevServer{Core: core}
 	s.data = ddata.New(core, deps.Maintenance)
 	s.backtest = backtest.New(core, deps.BacktestPreflight, deps.InspectBacktest)

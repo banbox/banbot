@@ -14,7 +14,7 @@ import (
 // Backtest runs the `backtest` command: the time-series and factor policies of the RunSpec replay on the
 // engine plan. mode overrides the factor execution.mode ("" keeps the YAML); out receives factor results.
 func Backtest(ctx context.Context, opts RunOptions, mode string, factory FactorSinkFactory, out io.Writer) error {
-	spec, loadErr := loadCommandRunSpec(&opts.Load)
+	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
 		return loadErr
 	}
@@ -38,7 +38,7 @@ type TradeOptions struct {
 
 // Trade runs the `trade` command: the engines of the RunSpec trade live (or replay with DryRun).
 func Trade(ctx context.Context, opts RunOptions, o TradeOptions, out io.Writer) error {
-	spec, loadErr := loadCommandRunSpec(&opts.Load)
+	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
 		return loadErr
 	}
@@ -65,7 +65,7 @@ func Trade(ctx context.Context, opts RunOptions, o TradeOptions, out io.Writer) 
 
 // Research runs the `research` command: factor policies replay with immutable historical input.
 func Research(ctx context.Context, opts RunOptions, out io.Writer) error {
-	spec, loadErr := loadCommandRunSpec(&opts.Load)
+	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
 		return loadErr
 	}
@@ -95,7 +95,7 @@ func runFactorReplayCommand(ctx context.Context, opts RunOptions, spec *config.S
 		return prepareErr
 	}
 	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-	results, err := runFactorConfigs(ctx, configs, factory, out)
+	results, err := runFactorConfigs(ctx, opts.Root, configs, factory, out)
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ package safeguard
 import (
 	"context"
 	"strings"
-	"sync"
 	"unicode"
 
 	"github.com/banbox/banbot/control"
@@ -17,43 +16,39 @@ import (
 
 const maxKillReasonRunes = 200
 
-var (
-	killStopMu sync.Mutex
-	killStop   func()
-	// killPasswordSlots bounds concurrent password checks when the approval service is not running.
-	killPasswordSlots = make(chan struct{}, 2)
-)
+// killPasswordSlots bounds concurrent password checks when the approval service is not running.
+var killPasswordSlots = make(chan struct{}, 2)
 
-// initKillSwitch binds the process-wide kill switch to this runtime: state file under the data directory,
+// InitKillSwitch binds the owner's kill switch to this runtime: state file under the data directory,
 // approval notifications through the runtime notifier, and restoration of a switch tripped before the last restart.
 func (h *Safeguard) InitKillSwitch() {
 	if h.Deps.Config == nil || h.Deps.Config.DataDir() == "" {
 		return
 	}
-	stop, err := control.EnableKillSwitchPersistence(h.Deps.Config.DataDir(), h.Deps.Notifications)
+	stop, err := control.EnableKillSwitchPersistence(h.Deps.Kill, h.Deps.Config.DataDir(), h.Deps.Notifications)
 	if err != nil {
 		log.Warn("kill switch state file problem; the switch is tripped until an admin resets it", zap.Error(err))
 	}
-	killStopMu.Lock()
-	if killStop != nil {
-		killStop()
+	h.killMu.Lock()
+	if h.killStop != nil {
+		h.killStop()
 	}
-	killStop = stop
-	killStopMu.Unlock()
+	h.killStop = stop
+	h.killMu.Unlock()
 }
 
-// stopKillSwitchPersistence unbinds the state file (tests and shutdown).
-func StopKillSwitchPersistence() {
-	killStopMu.Lock()
-	defer killStopMu.Unlock()
-	if killStop != nil {
-		killStop()
-		killStop = nil
+// StopKillSwitchPersistence unbinds the state file (tests and shutdown).
+func (h *Safeguard) StopKillSwitchPersistence() {
+	h.killMu.Lock()
+	defer h.killMu.Unlock()
+	if h.killStop != nil {
+		h.killStop()
+		h.killStop = nil
 	}
 }
 
 func (h *Safeguard) tripKillSwitch(reason, by, account string) core.KillSwitchState {
-	st := core.TripKillSwitch(reason, by)
+	st := h.Deps.Kill.Trip(reason, by)
 	h.Remote.RecordControlEvent(account, by, "kill_switch", "tripped")
 	return st
 }
@@ -100,7 +95,7 @@ type killSwitchStatus struct {
 
 func (h *Safeguard) killSwitchView(admin, writer bool) killSwitchStatus {
 	a := h.Approvals
-	st := core.KillSwitch()
+	st := h.Deps.Kill.State()
 	return killSwitchStatus{On: st.On, Reason: st.Reason, By: st.By, AtMS: st.AtMS, CanTrip: writer, CanReset: admin,
 		BlockMarker: a != nil && a.MarkerBlocked(), ApprovalsEnabled: a != nil && h.ApprovalEnvOK(), RealAccount: a != nil && a.Real}
 }
@@ -160,7 +155,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if a := h.Approvals; a != nil && a.Real && a.MarkerBlocked() {
 						return killSwitchStatus{}, fiber.NewError(fiber.StatusConflict, "remove api_server.mcp.approvals.blocked and the mcp-approvals.block marker first")
 					}
-					core.ResetKillSwitch(p.User)
+					h.Deps.Kill.Reset(p.User)
 					if a := h.Approvals; a != nil {
 						a.ResetFailures()
 					}
