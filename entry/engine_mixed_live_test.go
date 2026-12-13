@@ -517,7 +517,7 @@ func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 	// Mixed accounts reuse account quotes (ReuseRecentQuotes); the factor runner
 	// must mark its reads with its executable time so a reused quote observed
 	// earlier is refetched (account.WithQuoteNotBefore).
-	src, err := os.ReadFile("../factor/runner/account_sink.go")
+	src, err := os.ReadFile("../factor/account/account_sink.go")
 	if err != nil {
 		t.Fatal(err)
 	}
