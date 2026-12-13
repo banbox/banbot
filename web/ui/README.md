@@ -18,7 +18,7 @@ npm run preview
 
 单元测试是 `src/**/*.test.mjs`、`scripts/*.test.{mjs,ts}`，基于 `node:test`，用 `node --test <文件>` 运行。
 
-发布：后端 `web/ui/run.go` 在 `uidist/version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时从发布页下载 `dist.zip`。修改前端并重新编译打包后，需把 `core.UIVersion` 更新为新版本号；GitHub workflow 在前端文件变更后自动编译并产出 `dist.zip`。
+发布：后端 `web/ui/run.go` 在 `uidist/version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时从发布页下载 `dist.zip`。修改前端并重新编译打包后，需把 `core.UIVersion` 更新为新版本号；`.github/workflows/node.js.yml` 在前端文件变更后自动编译并上传 `dist` 构建物。
 
 ## 界面约定
 
