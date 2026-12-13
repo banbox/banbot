@@ -124,7 +124,7 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 		return groupErr
 	}
 	defer e.release(group)
-	orderLifecycle := orderLifecycleEnabled(opts)
+	orderLifecycle := opts.OrderLifecycle
 	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
 		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		for i, policy := range cfg.TimeSeriesPolicies() {

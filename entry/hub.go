@@ -81,7 +81,7 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 		}
 	}
 	feeds := newHubFeedHost()
-	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactory(root, leaseDir, session.netDisable), root), filepath.Join(root, "accounts.json"))
+	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactory(root, leaseDir, session.netDisable, session.noLifecycle), root), filepath.Join(root, "accounts.json"))
 	if hubErr != nil {
 		return errs.New(core.ErrRunTime, hubErr)
 	}

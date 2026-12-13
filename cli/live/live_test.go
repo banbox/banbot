@@ -25,3 +25,31 @@ func TestHubCommandAndSpiderCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestNoLifecycleFlagReachesProcess(t *testing.T) {
+	for name, build := range map[string]func() (*cobra.Command, func() bool){
+		"trade": func() (*cobra.Command, func() bool) {
+			o := &TradeOptions{}
+			c := &cobra.Command{Use: "trade"}
+			o.Bind(c.Flags())
+			return c, func() bool { return o.Run().Process.NoLifecycle }
+		},
+		"hub": func() (*cobra.Command, func() bool) {
+			o := &HubOptions{}
+			c := &cobra.Command{Use: "hub"}
+			o.Bind(c.Flags())
+			return c, func() bool { p := o.Process(); o.NoLifecycleFlag.Apply(&p); return p.NoLifecycle }
+		},
+	} {
+		cmd, got := build()
+		if got() {
+			t.Fatalf("%s: lifecycle disabled by default", name)
+		}
+		if err := cmd.ParseFlags([]string{"--no-lifecycle"}); err != nil {
+			t.Fatal(err)
+		}
+		if !got() {
+			t.Fatalf("%s: --no-lifecycle ignored", name)
+		}
+	}
+}

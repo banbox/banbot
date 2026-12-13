@@ -174,7 +174,7 @@ func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strat
 }
 
 func deployChildEnv(strategyDir string) []string {
-	env := []string{"BanStratDir=" + strategyDir, "BANBOT_LIFECYCLE=on"}
+	env := []string{"BanStratDir=" + strategyDir}
 	for _, key := range []string{"LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ"} {
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)

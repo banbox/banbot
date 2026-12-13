@@ -13,9 +13,9 @@
 | ENT-5 | 已完成 | W2-NOTIFY / refactor/w2-notify | 注入式 `Notifier` + 渠道注册，Telegram 拆分 |
 | ENT-6 | 已完成 | W10-CLI | 命令按 `cli/<group>` 拆子包（每命令自有 `Options`：`Bind/Validate`），`config.CmdArgs` 删除（仅留 `LoadOptions`/`LogOptions`），MCP 安装/诊断移入 `cli/mcp`；`entry` 只留组合根；golden 测试锁定 CLI 表面 |
 | ENT-7 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `trials.jsonl` 取代文本日志；`opt/search` 采样器注册表；opt 拆 `metrics/report/tools`，报告由 golden 测试保证逐字节一致 |
-| ENT-8 | 部分完成 | W1-ENTRY、W4-TRIAL | 进程内 trial 不再经环境变量；`BANBOT_LIFECYCLE`、工作台 spec 环境变量在 `entry/process_env.go` 一处读取并写入显式字段（子进程路径仍使用） |
+| ENT-8 | 已完成 | W1-ENTRY、W4-TRIAL、W10-ENTFIN | 控制面设置不再经环境变量：工作台 worker 经 `sched.OptimizeArgv` 写 `workbench.json` 并以 `--workbench-spec @path` 传入；机器人生命周期日志用隐藏 `--no-lifecycle`；订单生命周期用 `--order-lifecycle`；`entry/process_env.go` 与 `opt.WorkbenchEnv` 已删除（仅保留凭据、数据目录等外部环境变量） |
 | ENT-9 | 已完成 | W4-TRIAL | `Runtime.Fork`，仅接受纯本地基底，独立 Exec/AccountBook |
-| ENT-10 | 部分完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `LLMManager` 删除，research 默认进程内；`llm` 仍为独立根包（未并入 `web/agent/model`），但 config→llm 反向边已消除 |
+| ENT-10 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE、W10-ENTFIN | `LLMManager` 删除，research 默认进程内；根包 `llm` 并入 `web/agent/model`（无兼容包），layer 守卫同步 |
 | ENT-11 | 已完成 | W1-ENTRY、W4-WEB | `RunSpider`、`normalizeLegacyFlags` 等已删 |
 | ENT-12 | 已完成 | W1-INFRA、W8-DEFS | 扩展点统一 `internal/registry` |
 
