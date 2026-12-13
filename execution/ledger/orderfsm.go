@@ -98,93 +98,145 @@ func isTerminalState(s RealOrderState) bool {
 	return s == OrderFilled || s == OrderCanceled || s == OrderRejected
 }
 
-// orderStep is the transition function: (state, event, facts) -> (next state, effects).
+// OrderStep is the transition function: (state, event, facts) -> (next state, effects). Each event has a
+// guard helper that returns the transition or the reason it is illegal in the order's state.
 func OrderStep(from RealOrderState, ev OrderEvent, f OrderFacts) (RealOrderState, OrderEffects, error) {
-	illegal := func(reason string) (RealOrderState, OrderEffects, error) {
-		return from, OrderEffects{}, &IllegalTransitionError{From: from, Event: ev, Reason: reason}
-	}
 	known := false
 	for _, s := range orderStates {
 		known = known || s == from
 	}
 	if !known {
-		return illegal("unknown state")
+		return illegalStep(from, ev, "unknown state")
 	}
+	var (
+		next   RealOrderState
+		eff    OrderEffects
+		reason string
+	)
 	switch ev {
 	case EventSend:
-		if from == OrderPrepared {
-			return OrderSending, OrderEffects{BumpAttempt: true}, nil
-		}
-		return illegal("only a prepared order can be sent")
+		next, eff, reason = stepSend(from)
 	case EventUncertain:
-		if from == OrderPrepared {
-			return illegal("an unsent order has no uncertain outcome")
-		}
-		return OrderUnknown, OrderEffects{}, nil
+		next, eff, reason = stepUncertain(from)
 	case EventAck:
-		switch {
-		case from == OrderPrepared:
-			return illegal("an unsent order cannot be acknowledged")
-		case f.Filled == f.Total:
-			return OrderFilled, OrderEffects{}, nil
-		case isTerminalState(from):
-			return from, OrderEffects{}, nil
-		case f.Rejected:
-			return OrderRejected, OrderEffects{}, nil
-		case f.Filled > 0:
-			return OrderPartial, OrderEffects{}, nil
-		}
-		return OrderAcknowledged, OrderEffects{}, nil
+		next, eff, reason = stepAck(from, f)
 	case EventFill:
-		switch {
-		case from == OrderPrepared || from == OrderRejected:
-			return illegal("fill for unsent/rejected order")
-		case from == OrderFilled:
-			return illegal("order is already filled")
-		case f.Filled == f.Total:
-			return OrderFilled, OrderEffects{}, nil
-		case from == OrderCanceled || from == OrderCancelPending || from == OrderUnknown:
-			return from, OrderEffects{}, nil
-		}
-		return OrderPartial, OrderEffects{}, nil
+		next, eff, reason = stepFill(from, f)
 	case EventCancelLocal:
-		if from == OrderPrepared {
-			return OrderCanceled, OrderEffects{}, nil
-		}
-		return illegal("only an unsent order is cancelled locally")
+		next, eff, reason = stepCancelLocal(from)
 	case EventCancelAsk:
-		switch from {
-		case OrderFilled, OrderCanceled, OrderRejected:
-			return from, OrderEffects{Noop: true}, nil
-		case OrderAcknowledged, OrderPartial, OrderCancelPending:
-			return OrderCancelPending, OrderEffects{BumpAttempt: true}, nil
-		case OrderPrepared:
-			return illegal("an unsent order is cancelled locally")
-		}
-		return illegal("query uncertain order before cancellation")
+		next, eff, reason = stepCancelAsk(from)
 	case EventCanceled:
-		if from == OrderPrepared || from == OrderRejected || from == OrderFilled {
-			return illegal("order cannot end as cancelled from here")
-		}
-		return OrderCanceled, OrderEffects{}, nil
+		next, eff, reason = stepCanceled(from)
 	case EventRepending:
-		if from == OrderSending || from == OrderAcknowledged || from == OrderPartial || from == OrderUnknown || from == OrderCancelPending {
-			return OrderCancelPending, OrderEffects{}, nil
-		}
-		return illegal("only an open order can be restored to cancel pending")
+		next, eff, reason = stepRepending(from)
 	case EventAbsent:
-		switch from {
-		case OrderRejected:
-			return OrderRejected, OrderEffects{Noop: true}, nil
-		case OrderSending, OrderUnknown, OrderAcknowledged, OrderCancelPending:
-			return OrderRejected, OrderEffects{}, nil
-		}
-		return illegal("absence closes only a sent zero-fill order")
+		next, eff, reason = stepAbsent(from)
 	case EventReopen:
-		if from == OrderRejected {
-			return OrderUnknown, OrderEffects{}, nil
-		}
-		return illegal("only a rejected order can be reopened")
+		next, eff, reason = stepReopen(from)
+	default:
+		reason = "unknown event"
 	}
-	return illegal("unknown event")
+	if reason != "" {
+		return illegalStep(from, ev, reason)
+	}
+	return next, eff, nil
+}
+
+func illegalStep(from RealOrderState, ev OrderEvent, reason string) (RealOrderState, OrderEffects, error) {
+	return from, OrderEffects{}, &IllegalTransitionError{From: from, Event: ev, Reason: reason}
+}
+
+func stepSend(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderPrepared {
+		return OrderSending, OrderEffects{BumpAttempt: true}, ""
+	}
+	return from, OrderEffects{}, "only a prepared order can be sent"
+}
+
+func stepUncertain(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderPrepared {
+		return from, OrderEffects{}, "an unsent order has no uncertain outcome"
+	}
+	return OrderUnknown, OrderEffects{}, ""
+}
+
+func stepAck(from RealOrderState, f OrderFacts) (RealOrderState, OrderEffects, string) {
+	switch {
+	case from == OrderPrepared:
+		return from, OrderEffects{}, "an unsent order cannot be acknowledged"
+	case f.Filled == f.Total:
+		return OrderFilled, OrderEffects{}, ""
+	case isTerminalState(from):
+		return from, OrderEffects{}, ""
+	case f.Rejected:
+		return OrderRejected, OrderEffects{}, ""
+	case f.Filled > 0:
+		return OrderPartial, OrderEffects{}, ""
+	}
+	return OrderAcknowledged, OrderEffects{}, ""
+}
+
+func stepFill(from RealOrderState, f OrderFacts) (RealOrderState, OrderEffects, string) {
+	switch {
+	case from == OrderPrepared || from == OrderRejected:
+		return from, OrderEffects{}, "fill for unsent/rejected order"
+	case from == OrderFilled:
+		return from, OrderEffects{}, "order is already filled"
+	case f.Filled == f.Total:
+		return OrderFilled, OrderEffects{}, ""
+	case from == OrderCanceled || from == OrderCancelPending || from == OrderUnknown:
+		return from, OrderEffects{}, ""
+	}
+	return OrderPartial, OrderEffects{}, ""
+}
+
+func stepCancelLocal(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderPrepared {
+		return OrderCanceled, OrderEffects{}, ""
+	}
+	return from, OrderEffects{}, "only an unsent order is cancelled locally"
+}
+
+func stepCancelAsk(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	switch from {
+	case OrderFilled, OrderCanceled, OrderRejected:
+		return from, OrderEffects{Noop: true}, ""
+	case OrderAcknowledged, OrderPartial, OrderCancelPending:
+		return OrderCancelPending, OrderEffects{BumpAttempt: true}, ""
+	case OrderPrepared:
+		return from, OrderEffects{}, "an unsent order is cancelled locally"
+	}
+	return from, OrderEffects{}, "query uncertain order before cancellation"
+}
+
+func stepCanceled(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderPrepared || from == OrderRejected || from == OrderFilled {
+		return from, OrderEffects{}, "order cannot end as cancelled from here"
+	}
+	return OrderCanceled, OrderEffects{}, ""
+}
+
+func stepRepending(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderSending || from == OrderAcknowledged || from == OrderPartial || from == OrderUnknown || from == OrderCancelPending {
+		return OrderCancelPending, OrderEffects{}, ""
+	}
+	return from, OrderEffects{}, "only an open order can be restored to cancel pending"
+}
+
+func stepAbsent(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	switch from {
+	case OrderRejected:
+		return OrderRejected, OrderEffects{Noop: true}, ""
+	case OrderSending, OrderUnknown, OrderAcknowledged, OrderCancelPending:
+		return OrderRejected, OrderEffects{}, ""
+	}
+	return from, OrderEffects{}, "absence closes only a sent zero-fill order"
+}
+
+func stepReopen(from RealOrderState) (RealOrderState, OrderEffects, string) {
+	if from == OrderRejected {
+		return OrderUnknown, OrderEffects{}, ""
+	}
+	return from, OrderEffects{}, "only a rejected order can be reopened"
 }

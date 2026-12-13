@@ -270,7 +270,7 @@ func TestStoreChinaFuturesOffsetsAndDailyMark(t *testing.T) {
 			t.Fatal(orders, err)
 		}
 		a.settled("999965") // 35 commission
-		if variation, err := a.venue.MarkToMarket(inst.ID, bd("3520")); err != nil || !variation.Equal(bd("2000")) {
+		if variation, err := a.venue.MarkToMarket(context.Background(), inst.ID, bd("3520")); err != nil || !variation.Equal(bd("2000")) {
 			t.Fatal(variation, err)
 		}
 		a.event(ledger.BookEvent{ID: "mtm-0102", Kind: ledger.EventMarkToMarket, Instrument: inst.ID, Price: bd("3520")})

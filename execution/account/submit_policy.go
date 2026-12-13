@@ -160,11 +160,21 @@ type SubmitGuard struct {
 	// stores the halted state there (SharedAccount), so the halt outlives the process.
 	OnTrip func(store.OrderHalt)
 	rng    *rand.Rand
+	// Clock stamps the sends AdmitNow counts (nil: the wall clock).
+	Clock Clock
+}
+
+// AdmitNow counts one send at the guard's clock (Admit).
+func (g *SubmitGuard) AdmitNow() error {
+	if g == nil {
+		return nil
+	}
+	return g.Admit(g.Clock.Now())
 }
 
 // NewSubmitGuard builds the guard of one account.
 func NewSubmitGuard(cfg SubmitGuardConfig) *SubmitGuard {
-	return &SubmitGuard{cfg: cfg.normalized(), rng: rand.New(rand.NewSource(time.Now().UnixNano()))}
+	return &SubmitGuard{cfg: cfg.normalized(), rng: rand.New(rand.NewSource(rand.Int63()))}
 }
 
 // Config returns the effective (defaulted) configuration.

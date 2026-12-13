@@ -215,13 +215,13 @@ type paperLiquidityOperation struct {
 // SetLiquidity caps the quantity one fill of the instrument can take (0 removes the cap). An order larger
 // than the cap fills in parts: the first at submission, the rest one per later quote that reaches it (a
 // market order at the touch). Its fee state spans all parts, so a per-order minimum is charged once.
-func (a *PaperAdapter) SetLiquidity(instrument string, steps int64) error {
+func (a *PaperAdapter) SetLiquidity(ctx context.Context, instrument string, steps int64) error {
 	if !ledger.CanonicalID(instrument) || steps < 0 {
 		return errors.New("execution: invalid paper liquidity")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.mutatePaperLocked(context.Background(), paperOperation{Kind: "liquidity", Liquidity: &paperLiquidityOperation{instrument, steps}}, func(context.Context) error {
+	return a.mutatePaperLocked(ctx, paperOperation{Kind: "liquidity", Liquidity: &paperLiquidityOperation{instrument, steps}}, func(context.Context) error {
 		a.setLiquidityLocked(instrument, steps)
 		return nil
 	})
@@ -243,8 +243,8 @@ func (a *PaperAdapter) setLiquidityLocked(instrument string, steps int64) {
 
 // RollDay begins a trading day of a calendar at the venue: today's quantities become yesterday's and sell
 // locks age. The account ledger books the same day with Store.ApplyBookEvent.
-func (a *PaperAdapter) RollDay(calendar string, tradingDay int32) error {
-	_, err := a.ApplyBookEvent(context.Background(), ledger.BookEvent{ID: fmt.Sprintf("paper-roll:%s:%d", calendar, tradingDay), Kind: ledger.EventRollDay, Calendar: calendar, TradingDay: tradingDay})
+func (a *PaperAdapter) RollDay(ctx context.Context, calendar string, tradingDay int32) error {
+	_, err := a.ApplyBookEvent(ctx, ledger.BookEvent{ID: fmt.Sprintf("paper-roll:%s:%d", calendar, tradingDay), Kind: ledger.EventRollDay, Calendar: calendar, TradingDay: tradingDay})
 	return err
 }
 

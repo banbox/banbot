@@ -164,7 +164,7 @@ func TestStoreSplitRefusedWithWorkingOrder(t *testing.T) {
 		inst := aShare(t)
 		a := ruleService(t, memory, inst)
 		a.event(ledger.BookEvent{ID: "roll-0102", Kind: ledger.EventRollDay, Calendar: "cn_stock", TradingDay: 20240102})
-		if err := a.venue.SetLiquidity(inst.ID, 100); err != nil {
+		if err := a.venue.SetLiquidity(context.Background(), inst.ID, 100); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := a.target("a", inst, 300, "10"); err != nil {

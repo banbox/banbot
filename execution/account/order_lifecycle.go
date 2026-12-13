@@ -172,11 +172,13 @@ func decodeOrderStateFact(body []byte) (store.OrderStateEvent, error) {
 }
 
 func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instrument ledger.Instrument) error {
-	orderSide := make(map[string]string)
-	stateSeen := make(map[string]ledger.RealOrderState)
-	confirmed := make(map[string]bool)
-	orderFilled := make(map[string]int64)
-	var openSteps int64
+	f := lifecycleFold{
+		result: result, key: key, instrument: instrument,
+		orderSide:   make(map[string]string),
+		stateSeen:   make(map[string]ledger.RealOrderState),
+		confirmed:   make(map[string]bool),
+		orderFilled: make(map[string]int64),
+	}
 	for n := 0; rows.Next(); n++ {
 		if n == OrderLifecycleLimit {
 			return ErrOrderLifecycleLimit
@@ -187,123 +189,181 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 		if err := rows.Scan(&kind, &body, &delta, &capacity); err != nil {
 			return err
 		}
-		var event OrderLifecycleEvent
-		switch kind {
-		case "StrategyAccepted":
-			var fact store.StrategyAcceptedEvent
-			if err := json.Unmarshal(body, &fact); err != nil {
-				return err
-			}
-			switch fact.Rejected {
-			case OCOSimultaneousReason, OCOFilledSiblingReason:
-				event = OrderLifecycleEvent{Stage: "canceled", Side: "enter", Tag: fact.Rejected, Time: lifecycleTime(fact.AtMS)}
-			case "":
-				event = OrderLifecycleEvent{Stage: "accepted", Time: lifecycleTime(fact.AtMS)}
-			default:
-				continue
-			}
-		case "OrderAttempt":
-			var fact ledger.OrderAttempt
-			if err := json.Unmarshal(body, &fact); err != nil {
-				return err
-			}
-			switch {
-			case fact.Kind == ledger.SubmitAttempt && (fact.Phase == ledger.AttemptStarted || fact.Phase == ledger.AttemptImported):
-				event.Stage = "submitted"
-			case fact.Kind == ledger.CancelAttempt && fact.Phase == ledger.AttemptStarted:
-				event.Stage = "cancelRequested"
-			default:
-				continue
-			}
-			event.OrderID, event.Time = fact.OrderID, lifecycleTime(fact.AtMS)
-		case "OrderState":
-			fact, err := decodeOrderStateFact(body)
-			if err != nil {
-				return err
-			}
-			for _, allocation := range fact.Allocations {
-				if allocation.Strategy == key.Strategy && allocation.Lot == key.Lot {
-					orderSide[fact.OrderID] = lifecycleSide(key.Short, allocation.Side == ledger.Sell)
-					break
-				}
-			}
-			prior := stateSeen[fact.OrderID]
-			stateSeen[fact.OrderID] = fact.State
-			event.OrderID = fact.OrderID
-			switch {
-			case fact.State == ledger.OrderCanceled && prior != ledger.OrderCanceled:
-				event.Stage = "canceled"
-			case !confirmed[fact.OrderID] && (fact.State == ledger.OrderAcknowledged ||
-				fact.ExchangeID != "" && (fact.State == ledger.OrderPartial || fact.State == ledger.OrderFilled)):
-				event.Stage = "confirmed"
-				confirmed[fact.OrderID] = true
-			default:
-				continue
-			}
-		case "ExchangeFill", "InternalFill":
-			if delta.Int64 == 0 {
-				continue
-			}
-			event.Side = lifecycleSide(key.Short, delta.Int64 < 0)
-			steps := ledger.AbsSteps(delta.Int64)
-			event.Quantity = lifecycleNumber(instrument.QuantityStep.Mul(dnum.NewFromInt(steps)))
-			event.Stage = "fill"
-			var atMS int64
-			if kind == "ExchangeFill" {
-				var fact ledger.FillReport
-				document, err := store.EventJSON(kind, body)
-				if err != nil {
-					return err
-				}
-				if err := json.Unmarshal(document, &fact); err != nil {
-					return err
-				}
-				event.OrderID, atMS = fact.OrderID, fact.AtMS
-				orderFilled[fact.OrderID] += steps
-				if capacity.Valid && orderFilled[fact.OrderID] < capacity.Int64 {
-					event.Stage = "partialFill"
-				}
-				// A cumulative report price can be the lifetime average.
-				if !fact.Cumulative {
-					event.Prices = lifecyclePrice(fact.Price)
-				}
-			} else {
-				var fact ledger.InternalMatch
-				if err := json.Unmarshal(body, &fact); err != nil {
-					return err
-				}
-				atMS = fact.AtMS
-				if instrument.PriceTick.IsPositive() {
-					mid := fact.Quote.Bid.Add(fact.Quote.Ask).Div(dnum.NewFromInt(2))
-					ticks, _ := mid.QuoRem(instrument.PriceTick, 0)
-					event.Prices = lifecyclePrice(ticks.Mul(instrument.PriceTick))
-				}
-			}
-			event.Time = lifecycleTime(atMS)
-			if event.Side == "enter" {
-				openSteps += steps
-				if atMS > 0 && (result.EntryFillMS == 0 || atMS < result.EntryFillMS) {
-					result.EntryFillMS = atMS
-				}
-			} else {
-				openSteps -= steps
-				if openSteps > 0 {
-					event.Stage = "partialFill"
-				}
-				if atMS > result.ExitFillMS {
-					result.ExitFillMS = atMS
-				}
-			}
+		event, keep, err := f.event(kind, body, delta, capacity)
+		if err != nil {
+			return err
 		}
-		result.Events = append(result.Events, event)
+		if keep {
+			result.Events = append(result.Events, event)
+		}
 	}
 	for i := range result.Events {
 		event := &result.Events[i]
 		if event.Side == "" {
-			event.Side = orderSide[event.OrderID]
+			event.Side = f.orderSide[event.OrderID]
 		}
 	}
 	return rows.Err()
+}
+
+// lifecycleFold is the running state of one lifecycle read: the per-order facts the later rows depend on and
+// the open quantity of the lot.
+type lifecycleFold struct {
+	result      *OrderLifecycle
+	key         OrderLifecycleKey
+	instrument  ledger.Instrument
+	orderSide   map[string]string
+	stateSeen   map[string]ledger.RealOrderState
+	confirmed   map[string]bool
+	orderFilled map[string]int64
+	openSteps   int64
+}
+
+// event folds one fact row; keep is false for a fact that is no lifecycle stage.
+func (f *lifecycleFold) event(kind string, body []byte, delta, capacity sql.NullInt64) (event OrderLifecycleEvent, keep bool, err error) {
+	switch kind {
+	case "StrategyAccepted":
+		return f.accepted(body)
+	case "OrderAttempt":
+		return f.attempt(body)
+	case "OrderState":
+		return f.orderState(body)
+	case "ExchangeFill", "InternalFill":
+		return f.fill(kind, body, delta, capacity)
+	}
+	return OrderLifecycleEvent{}, true, nil
+}
+
+func (f *lifecycleFold) accepted(body []byte) (OrderLifecycleEvent, bool, error) {
+	var fact store.StrategyAcceptedEvent
+	if err := json.Unmarshal(body, &fact); err != nil {
+		return OrderLifecycleEvent{}, false, err
+	}
+	switch fact.Rejected {
+	case OCOSimultaneousReason, OCOFilledSiblingReason:
+		return OrderLifecycleEvent{Stage: "canceled", Side: "enter", Tag: fact.Rejected, Time: lifecycleTime(fact.AtMS)}, true, nil
+	case "":
+		return OrderLifecycleEvent{Stage: "accepted", Time: lifecycleTime(fact.AtMS)}, true, nil
+	}
+	return OrderLifecycleEvent{}, false, nil
+}
+
+func (f *lifecycleFold) attempt(body []byte) (event OrderLifecycleEvent, keep bool, err error) {
+	var fact ledger.OrderAttempt
+	if err := json.Unmarshal(body, &fact); err != nil {
+		return event, false, err
+	}
+	switch {
+	case fact.Kind == ledger.SubmitAttempt && (fact.Phase == ledger.AttemptStarted || fact.Phase == ledger.AttemptImported):
+		event.Stage = "submitted"
+	case fact.Kind == ledger.CancelAttempt && fact.Phase == ledger.AttemptStarted:
+		event.Stage = "cancelRequested"
+	default:
+		return event, false, nil
+	}
+	event.OrderID, event.Time = fact.OrderID, lifecycleTime(fact.AtMS)
+	return event, true, nil
+}
+
+func (f *lifecycleFold) orderState(body []byte) (event OrderLifecycleEvent, keep bool, err error) {
+	fact, err := decodeOrderStateFact(body)
+	if err != nil {
+		return event, false, err
+	}
+	for _, allocation := range fact.Allocations {
+		if allocation.Strategy == f.key.Strategy && allocation.Lot == f.key.Lot {
+			f.orderSide[fact.OrderID] = lifecycleSide(f.key.Short, allocation.Side == ledger.Sell)
+			break
+		}
+	}
+	prior := f.stateSeen[fact.OrderID]
+	f.stateSeen[fact.OrderID] = fact.State
+	event.OrderID = fact.OrderID
+	switch {
+	case fact.State == ledger.OrderCanceled && prior != ledger.OrderCanceled:
+		event.Stage = "canceled"
+	case !f.confirmed[fact.OrderID] && (fact.State == ledger.OrderAcknowledged ||
+		fact.ExchangeID != "" && (fact.State == ledger.OrderPartial || fact.State == ledger.OrderFilled)):
+		event.Stage = "confirmed"
+		f.confirmed[fact.OrderID] = true
+	default:
+		return event, false, nil
+	}
+	return event, true, nil
+}
+
+func (f *lifecycleFold) fill(kind string, body []byte, delta, capacity sql.NullInt64) (event OrderLifecycleEvent, keep bool, err error) {
+	if delta.Int64 == 0 {
+		return event, false, nil
+	}
+	event.Side = lifecycleSide(f.key.Short, delta.Int64 < 0)
+	steps := ledger.AbsSteps(delta.Int64)
+	event.Quantity = lifecycleNumber(f.instrument.QuantityStep.Mul(dnum.NewFromInt(steps)))
+	event.Stage = "fill"
+	var atMS int64
+	if kind == "ExchangeFill" {
+		atMS, err = f.exchangeFill(&event, kind, body, steps, capacity)
+	} else {
+		atMS, err = f.internalFill(&event, body)
+	}
+	if err != nil {
+		return event, false, err
+	}
+	event.Time = lifecycleTime(atMS)
+	f.applyOpenSteps(&event, steps, atMS)
+	return event, true, nil
+}
+
+func (f *lifecycleFold) exchangeFill(event *OrderLifecycleEvent, kind string, body []byte, steps int64, capacity sql.NullInt64) (int64, error) {
+	var fact ledger.FillReport
+	document, err := store.EventJSON(kind, body)
+	if err != nil {
+		return 0, err
+	}
+	if err := json.Unmarshal(document, &fact); err != nil {
+		return 0, err
+	}
+	event.OrderID = fact.OrderID
+	f.orderFilled[fact.OrderID] += steps
+	if capacity.Valid && f.orderFilled[fact.OrderID] < capacity.Int64 {
+		event.Stage = "partialFill"
+	}
+	// A cumulative report price can be the lifetime average.
+	if !fact.Cumulative {
+		event.Prices = lifecyclePrice(fact.Price)
+	}
+	return fact.AtMS, nil
+}
+
+func (f *lifecycleFold) internalFill(event *OrderLifecycleEvent, body []byte) (int64, error) {
+	var fact ledger.InternalMatch
+	if err := json.Unmarshal(body, &fact); err != nil {
+		return 0, err
+	}
+	if f.instrument.PriceTick.IsPositive() {
+		mid := fact.Quote.Bid.Add(fact.Quote.Ask).Div(dnum.NewFromInt(2))
+		ticks, _ := mid.QuoRem(f.instrument.PriceTick, 0)
+		event.Prices = lifecyclePrice(ticks.Mul(f.instrument.PriceTick))
+	}
+	return fact.AtMS, nil
+}
+
+// applyOpenSteps moves the open quantity by the fill and records the first entry / last exit fill times.
+func (f *lifecycleFold) applyOpenSteps(event *OrderLifecycleEvent, steps, atMS int64) {
+	if event.Side == "enter" {
+		f.openSteps += steps
+		if atMS > 0 && (f.result.EntryFillMS == 0 || atMS < f.result.EntryFillMS) {
+			f.result.EntryFillMS = atMS
+		}
+		return
+	}
+	f.openSteps -= steps
+	if f.openSteps > 0 {
+		event.Stage = "partialFill"
+	}
+	if atMS > f.result.ExitFillMS {
+		f.result.ExitFillMS = atMS
+	}
 }
 
 func lifecycleSide(short, sell bool) string {

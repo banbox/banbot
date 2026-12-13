@@ -71,7 +71,7 @@ func TestDurablePaperReplaysRuleBoundOrders(t *testing.T) {
 	}
 	a.event(ledger.BookEvent{ID: "roll-stock", Kind: ledger.EventRollDay, Calendar: "cn_stock", TradingDay: 20240102})
 	a.event(ledger.BookEvent{ID: "roll-future", Kind: ledger.EventRollDay, Calendar: "cn_future", TradingDay: 20240102})
-	if err := a.venue.SetLiquidity(share.ID, 100); err != nil {
+	if err := a.venue.SetLiquidity(context.Background(), share.ID, 100); err != nil {
 		t.Fatal(err)
 	}
 	// 300 shares at 10 in three fills of 100: the 5 minimum commission is charged once for the order
@@ -150,7 +150,7 @@ func TestDurablePaperReplaysRuleBoundOrders(t *testing.T) {
 	// the replayed venue goes on: next day the shares are sellable and the futures are yesterday's
 	a.event(ledger.BookEvent{ID: "roll-stock-2", Kind: ledger.EventRollDay, Calendar: "cn_stock", TradingDay: 20240103})
 	a.event(ledger.BookEvent{ID: "roll-future-2", Kind: ledger.EventRollDay, Calendar: "cn_future", TradingDay: 20240103})
-	if err := a.venue.SetLiquidity(share.ID, 0); err != nil {
+	if err := a.venue.SetLiquidity(context.Background(), share.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.target("a", share, 0, "11"); err != nil {
@@ -191,19 +191,19 @@ func TestPaperVenueBuckets(t *testing.T) {
 		}
 		return receipt
 	}
-	if err := venue.RollDay("cn_future", 20240102); err != nil {
+	if err := venue.RollDay(context.Background(), "cn_future", 20240102); err != nil {
 		t.Fatal(err)
 	}
 	if r := submit("open-1", ledger.Buy, rule.OffsetOpen, 10, "3500"); r.Rejected || !r.Fills[0].Fee.Equal(bd("35")) {
 		t.Fatalf("open %+v", r)
 	}
-	if err := venue.RollDay("cn_future", 20240103); err != nil {
+	if err := venue.RollDay(context.Background(), "cn_future", 20240103); err != nil {
 		t.Fatal(err)
 	}
-	if err := venue.RollDay("cn_future", 20240103); err != nil {
+	if err := venue.RollDay(context.Background(), "cn_future", 20240103); err != nil {
 		t.Fatalf("a repeated roll is a no-op: %v", err)
 	}
-	if err := venue.RollDay("cn_future", 20240101); err == nil {
+	if err := venue.RollDay(context.Background(), "cn_future", 20240101); err == nil {
 		t.Fatal("rolled back to an earlier trading day")
 	}
 	submit("open-2", ledger.Buy, rule.OffsetOpen, 5, "3500")

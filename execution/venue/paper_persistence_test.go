@@ -76,7 +76,7 @@ func TestDurablePaperRestartsReceiptsLimitsCashAndCosts(t *testing.T) {
 	if ok, err := p.Cancel(ctx, receipt.ExchangeID); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if err := p.ApplyCash(intentPrice("-2.50")); err != nil {
+	if err := p.ApplyCash(context.Background(), intentPrice("-2.50")); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -415,7 +415,7 @@ func TestDurablePaperUnavailableCommitProofFailsClosed(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ApplyCash(intentPrice("-100")); err == nil {
+	if err := p.ApplyCash(context.Background(), intentPrice("-100")); err == nil {
 		t.Fatal("unverifiable commit accepted")
 	}
 	if _, err := p.Query(ctx, "committed-client", ""); err == nil {

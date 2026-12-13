@@ -8,27 +8,6 @@ biz/orders/odmgr.go SimBroker.enterOrder 45  # pending cleanup: tree is being re
 biz/orders/odmgr_local.go SimBroker.FillPendingOrdersPass 57  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/odmgr_local.go SimBroker.TryFillTriggers 60  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/shared_order_mgr.go SharedOrderMgr.UpdateByDataSeries 43  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/account_service.go SharedAccount.prepareRebalanceWithCheckpoints 56  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/adapter.go OwnerExecutor.Send 49  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/order_lifecycle.go OrderLifecycle.fold 45  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/pending_controller.go SharedAccount.AdvancePendingEntries 43  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/pending_coordination.go SharedAccount.CoordinatePending 69  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/pending_oco.go SharedAccount.ResolvePendingOCO 46  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/pending_sequence.go SequenceOpposite 41  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/policy_acceptance.go SharedAccount.AcceptPolicyWithRecords 47  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/policy_acceptance.go SharedAccountBorrow.PolicyEvidenceContext 50  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/policy_reconcile.go SharedAccount.CancelPolicyEntries 41  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/risk.go ValidatePlanReservation 58  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/strategy_rebalance.go SharedAccount.PrepareStrategiesWithCheckpoints 80  # pending cleanup: tree is being restructured, split after its package work lands
 execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
-execution/ledger/intent.go EligibleIntent.Evaluate 45  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/ledger/orderfsm.go OrderStep 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/ledger/settle_emitter.go SettleEmitter.emitScheduled 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/sim/ohlc_profile.go OHLCProfile.MatchPending 45  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/store/conditional.go Store.ValidateConditionalSend 59  # pending cleanup: tree is being restructured, split after its package work lands
-execution/store/settlement.go Store.ApplyInternalMatch 60  # pending cleanup: tree is being restructured, split after its package work lands
-execution/store/store.go Store.PrepareOrder 66  # pending cleanup: tree is being restructured, split after its package work lands
-execution/store/store_events.go Store.ApplyBookEvent 53  # pending cleanup: tree is being restructured, split after its package work lands
-execution/venue/banexg_instrument.go InstrumentFromBanexgMarket 42  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/venue/market_stream.go StartBanexgMarketStream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
+execution/sim/ohlc_profile.go OHLCProfile.MatchPending 45  # per-bar match kernel (~18ns, 0 allocs): splitting into stage helpers measured +13..39% ns/op in BenchmarkMatchKernelBars (12 interleaved rounds); keep it in one function
 goods/filter_stat.go CorrelationFilter.filter 44  # backlog: sequential validation/normalisation; split into named stages when next touched

@@ -45,7 +45,7 @@ type strategyRevision struct {
 }
 
 func (b *SharedAccountBorrow) PrepareStrategy(request StrategyRebalance) (PreparedRebalance, error) {
-	return b.PrepareStrategyContext(context.Background(), request)
+	return b.PrepareStrategyContext(b.Ctx, request)
 }
 
 func (b *SharedAccountBorrow) PrepareStrategyContext(callerCtx context.Context, request StrategyRebalance) (PreparedRebalance, error) {
@@ -61,7 +61,7 @@ func (b *SharedAccountBorrow) PrepareStrategyContext(callerCtx context.Context, 
 }
 
 func (b *SharedAccountBorrow) RebalanceStrategy(request StrategyRebalance, nowMS int64) error {
-	return b.RebalanceStrategyContext(context.Background(), request, nowMS)
+	return b.RebalanceStrategyContext(b.Ctx, request, nowMS)
 }
 
 func (b *SharedAccountBorrow) RebalanceStrategyContext(callerCtx context.Context, request StrategyRebalance, nowMS int64) error {
@@ -100,28 +100,9 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 	if len(updates) == 0 {
 		return PreparedRebalance{}, errors.New("execution: strategy target batch is empty")
 	}
-	updates = append([]StrategyRebalance(nil), updates...)
-	sort.Slice(updates, func(i, j int) bool { return updates[i].Strategy < updates[j].Strategy })
-	owned := make(map[ledger.StrategyID]TargetUpdateMode)
-	for n := range updates {
-		r := &updates[n]
-		if r.Mode == "" {
-			r.Mode = StrategyTargetsFull
-		}
-		if !ledger.CanonicalID(string(r.Strategy)) || !ledger.CanonicalID(r.PlanID) || r.DecisionMS < 0 || r.ExpiresMS <= r.DecisionMS || r.Mode != StrategyTargetsFull && r.Mode != StrategyTargetsPatch || owned[r.Strategy] != "" {
-			return PreparedRebalance{}, errors.New("execution: invalid strategy target revision")
-		}
-		if r.PlanID != updates[0].PlanID || r.DecisionMS != updates[0].DecisionMS || r.ExpiresMS != updates[0].ExpiresMS {
-			return PreparedRebalance{}, errors.New("execution: strategy batch requires one plan and decision clock")
-		}
-		owned[r.Strategy] = r.Mode
-		var instruments []string
-		for _, input := range r.Requests {
-			instruments = append(instruments, input.Instrument.ID)
-		}
-		if err := s.ValidateContributorInstruments(ctx, r.Strategy, instruments); err != nil {
-			return PreparedRebalance{}, err
-		}
+	updates, owned, err := s.normalizeStrategyUpdates(ctx, updates)
+	if err != nil {
+		return PreparedRebalance{}, err
 	}
 	request := updates[0]
 	for _, checkpoint := range policyCheckpoints {
@@ -145,17 +126,7 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 	revision := strategyRevision{Hash: hex.EncodeToString(hash[:])}
 	name := "target-revision:" + request.PlanID
 	if previous, err := s.AccountStore.StrategyCheckpoint(ctx, request.Strategy, name); err == nil {
-		var accepted strategyRevision
-		if err := json.Unmarshal(previous, &accepted); err != nil {
-			return PreparedRebalance{}, err
-		}
-		if accepted.Hash != revision.Hash {
-			return PreparedRebalance{}, errors.New("execution: strategy revision identity reused")
-		}
-		if accepted.Empty {
-			return PreparedRebalance{}, nil
-		}
-		return s.restorePreparedRebalance(ctx, request.PlanID)
+		return s.replayStrategyRevision(ctx, request.PlanID, revision, previous)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return PreparedRebalance{}, err
 	}
@@ -190,65 +161,126 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 	if err != nil {
 		return PreparedRebalance{}, err
 	}
-	snapshot, err := s.AccountStore.Snapshot(ctx)
+	targets, err := s.strategyTargetBook(ctx, revoked)
 	if err != nil {
 		return PreparedRebalance{}, err
+	}
+	requests, err := mergeStrategyRequests(updates)
+	if err != nil {
+		return PreparedRebalance{}, err
+	}
+	if err := s.zeroOmittedFullTargets(ctx, targets, requests, owned, request.DecisionMS); err != nil {
+		return PreparedRebalance{}, err
+	}
+	combined := combineStrategyTargets(request, targets, requests)
+	revision.Empty = len(combined.Requests) == 0
+	data, _ := json.Marshal(revision)
+	var checkpoints []store.StrategyCheckpoint
+	checkpoints = append(checkpoints, policyCheckpoints...)
+	checkpoints = append(checkpoints, ordering...)
+	for _, update := range updates {
+		checkpoints = append(checkpoints, store.StrategyCheckpoint{Strategy: update.Strategy, Name: name, Payload: data})
+	}
+	if revision.Empty {
+		return PreparedRebalance{}, s.savePolicyCheckpoints(ctx, checkpoints)
+	}
+	return s.prepareRebalanceWithCheckpoints(combined, ctx, checkpoints)
+}
+
+// normalizeStrategyUpdates sorts a copy of the batch, defaults and validates every revision, requires one plan
+// and decision clock for the batch and the contributor declaration of every instrument; it returns the owned
+// strategies with their update mode.
+func (s *SharedAccount) normalizeStrategyUpdates(ctx context.Context, updates []StrategyRebalance) ([]StrategyRebalance, map[ledger.StrategyID]TargetUpdateMode, error) {
+	updates = append([]StrategyRebalance(nil), updates...)
+	sort.Slice(updates, func(i, j int) bool { return updates[i].Strategy < updates[j].Strategy })
+	owned := make(map[ledger.StrategyID]TargetUpdateMode)
+	for n := range updates {
+		r := &updates[n]
+		if r.Mode == "" {
+			r.Mode = StrategyTargetsFull
+		}
+		if !ledger.CanonicalID(string(r.Strategy)) || !ledger.CanonicalID(r.PlanID) || r.DecisionMS < 0 || r.ExpiresMS <= r.DecisionMS || r.Mode != StrategyTargetsFull && r.Mode != StrategyTargetsPatch || owned[r.Strategy] != "" {
+			return nil, nil, errors.New("execution: invalid strategy target revision")
+		}
+		if r.PlanID != updates[0].PlanID || r.DecisionMS != updates[0].DecisionMS || r.ExpiresMS != updates[0].ExpiresMS {
+			return nil, nil, errors.New("execution: strategy batch requires one plan and decision clock")
+		}
+		owned[r.Strategy] = r.Mode
+		var instruments []string
+		for _, input := range r.Requests {
+			instruments = append(instruments, input.Instrument.ID)
+		}
+		if err := s.ValidateContributorInstruments(ctx, r.Strategy, instruments); err != nil {
+			return nil, nil, err
+		}
+	}
+	return updates, owned, nil
+}
+
+// replayStrategyRevision answers a repeated revision identity: the frozen plan when the stored revision has
+// the same content, an error when the identity was reused for another one.
+func (s *SharedAccount) replayStrategyRevision(ctx context.Context, planID string, revision strategyRevision, previous []byte) (PreparedRebalance, error) {
+	var accepted strategyRevision
+	if err := json.Unmarshal(previous, &accepted); err != nil {
+		return PreparedRebalance{}, err
+	}
+	if accepted.Hash != revision.Hash {
+		return PreparedRebalance{}, errors.New("execution: strategy revision identity reused")
+	}
+	if accepted.Empty {
+		return PreparedRebalance{}, nil
+	}
+	return s.restorePreparedRebalance(ctx, planID)
+}
+
+type strategyTargetKey struct {
+	instrument string
+	strategy   ledger.StrategyID
+	lot        ledger.VirtualLotID
+}
+
+// strategyTargetBook collects the account's current absolute target per lot: confirmed holdings, then the
+// retained targets of the latest plan, then the targets revoked by this batch.
+func (s *SharedAccount) strategyTargetBook(ctx context.Context, revoked []ledger.ExecutableTarget) (map[strategyTargetKey]ledger.ExecutableTarget, error) {
+	snapshot, err := s.AccountStore.Snapshot(ctx)
+	if err != nil {
+		return nil, err
 	}
 	projected, _, err := ledger.ConfirmedExposure(snapshot)
 	if err != nil {
-		return PreparedRebalance{}, err
+		return nil, err
 	}
-	type targetKey struct {
-		instrument string
-		strategy   ledger.StrategyID
-		lot        ledger.VirtualLotID
-	}
-	targets := make(map[targetKey]ledger.ExecutableTarget)
+	targets := make(map[strategyTargetKey]ledger.ExecutableTarget)
 	for _, lot := range projected {
-		key := targetKey{lot.Instrument.ID, lot.Strategy, lot.ID}
+		key := strategyTargetKey{lot.Instrument.ID, lot.Strategy, lot.ID}
 		targets[key] = ledger.ExecutableTarget{Instrument: key.instrument, Strategy: key.strategy, Lot: key.lot, SignedSteps: lot.SignedSteps}
 	}
 	latest, err := s.AccountStore.LatestPlan(ctx)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return PreparedRebalance{}, err
+		return nil, err
 	}
 	latest.Targets, err = s.RetainedPlanTargets(ctx, latest, snapshot)
 	if err != nil {
-		return PreparedRebalance{}, err
+		return nil, err
 	}
 	for _, target := range latest.Targets {
-		targets[targetKey{target.Instrument, target.Strategy, target.Lot}] = target
+		targets[strategyTargetKey{target.Instrument, target.Strategy, target.Lot}] = target
 	}
 	for _, target := range revoked {
-		targets[targetKey{target.Instrument, target.Strategy, target.Lot}] = target
+		targets[strategyTargetKey{target.Instrument, target.Strategy, target.Lot}] = target
 	}
+	return targets, nil
+}
+
+// mergeStrategyRequests validates every strategy's per-instrument request and merges the requests of one
+// instrument across the batch (descriptor and quote must agree).
+func mergeStrategyRequests(updates []StrategyRebalance) (map[string]ledger.InstrumentRebalance, error) {
 	requests := make(map[string]ledger.InstrumentRebalance)
 	for _, update := range updates {
 		seenInstruments := make(map[string]bool)
 		for _, input := range update.Requests {
-			if err := input.Instrument.Validate(); err != nil {
-				return PreparedRebalance{}, err
-			}
-			if seenInstruments[input.Instrument.ID] {
-				return PreparedRebalance{}, errors.New("execution: duplicate strategy instrument")
-			}
-			seenInstruments[input.Instrument.ID] = true
-			seen := make(map[ledger.VirtualLotID]bool)
-			for _, target := range input.Targets {
-				if target.Strategy != update.Strategy || !ledger.CanonicalID(string(target.Lot)) || target.Instrument != "" && target.Instrument != input.Instrument.ID || seen[target.Lot] {
-					return PreparedRebalance{}, errors.New("execution: foreign or duplicate strategy target")
-				}
-				seen[target.Lot] = true
-			}
-			for _, constraint := range input.IntentConstraints {
-				if constraint.Strategy != update.Strategy {
-					return PreparedRebalance{}, errors.New("execution: foreign strategy contributor condition")
-				}
-			}
-			for _, reservation := range input.ConditionalReservations {
-				if reservation.Intent.Strategy != update.Strategy {
-					return PreparedRebalance{}, errors.New("execution: foreign strategy conditional reservation")
-				}
+			if err := validateStrategyInput(update, input, seenInstruments); err != nil {
+				return nil, err
 			}
 			if update.Mode == StrategyTargetsPatch && len(input.Targets) == 0 {
 				continue
@@ -259,7 +291,7 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 				quote, _ := ledger.Payload(prior.Quote)
 				incomingQuote, _ := ledger.Payload(input.Quote)
 				if descriptor != incoming || quote != incomingQuote {
-					return PreparedRebalance{}, errors.New("execution: strategy batch has inconsistent instrument or quote")
+					return nil, errors.New("execution: strategy batch has inconsistent instrument or quote")
 				}
 				prior.Targets = append(prior.Targets, input.Targets...)
 				prior.IntentConstraints = append(prior.IntentConstraints, input.IntentConstraints...)
@@ -273,6 +305,42 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 			}
 		}
 	}
+	return requests, nil
+}
+
+// validateStrategyInput checks one instrument request of a strategy: a valid, unique instrument and only the
+// strategy's own targets, contributor conditions and conditional reservations.
+func validateStrategyInput(update StrategyRebalance, input ledger.InstrumentRebalance, seenInstruments map[string]bool) error {
+	if err := input.Instrument.Validate(); err != nil {
+		return err
+	}
+	if seenInstruments[input.Instrument.ID] {
+		return errors.New("execution: duplicate strategy instrument")
+	}
+	seenInstruments[input.Instrument.ID] = true
+	seen := make(map[ledger.VirtualLotID]bool)
+	for _, target := range input.Targets {
+		if target.Strategy != update.Strategy || !ledger.CanonicalID(string(target.Lot)) || target.Instrument != "" && target.Instrument != input.Instrument.ID || seen[target.Lot] {
+			return errors.New("execution: foreign or duplicate strategy target")
+		}
+		seen[target.Lot] = true
+	}
+	for _, constraint := range input.IntentConstraints {
+		if constraint.Strategy != update.Strategy {
+			return errors.New("execution: foreign strategy contributor condition")
+		}
+	}
+	for _, reservation := range input.ConditionalReservations {
+		if reservation.Intent.Strategy != update.Strategy {
+			return errors.New("execution: foreign strategy conditional reservation")
+		}
+	}
+	return nil
+}
+
+// zeroOmittedFullTargets zeroes the targets of strategies that replace their whole book and reads the exit
+// quote of every instrument such a strategy omitted from the batch.
+func (s *SharedAccount) zeroOmittedFullTargets(ctx context.Context, targets map[strategyTargetKey]ledger.ExecutableTarget, requests map[string]ledger.InstrumentRebalance, owned map[ledger.StrategyID]TargetUpdateMode, decisionMS int64) error {
 	for key, target := range targets {
 		if owned[key.strategy] != StrategyTargetsFull {
 			continue
@@ -282,19 +350,25 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 		if _, present := requests[key.instrument]; !present {
 			market, present := s.Markets[key.instrument]
 			if !present {
-				return PreparedRebalance{}, fmt.Errorf("execution: omitted strategy exit quote missing: %s", key.instrument)
+				return fmt.Errorf("execution: omitted strategy exit quote missing: %s", key.instrument)
 			}
-			quote, err := s.ReadQuote(ctx, key.instrument, request.DecisionMS)
+			quote, err := s.ReadQuote(ctx, key.instrument, decisionMS)
 			if err != nil {
-				return PreparedRebalance{}, err
+				return err
 			}
 			requests[key.instrument] = ledger.InstrumentRebalance{Instrument: market.Instrument, Quote: quote}
 		}
 	}
+	return nil
+}
+
+// combineStrategyTargets assembles the combined rebalance: the batch's own targets override the book, and
+// every instrument's targets are listed in strategy/lot order, instruments sorted by ID.
+func combineStrategyTargets(request StrategyRebalance, targets map[strategyTargetKey]ledger.ExecutableTarget, requests map[string]ledger.InstrumentRebalance) ledger.CombinedRebalance {
 	for id, input := range requests {
 		for _, target := range input.Targets {
 			target.Instrument = id
-			targets[targetKey{id, target.Strategy, target.Lot}] = target
+			targets[strategyTargetKey{id, target.Strategy, target.Lot}] = target
 		}
 		input.Targets = nil
 		requests[id] = input
@@ -321,28 +395,7 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 		})
 		combined.Requests = append(combined.Requests, input)
 	}
-	revision.Empty = len(combined.Requests) == 0
-	data, _ := json.Marshal(revision)
-	var checkpoints []store.StrategyCheckpoint
-	checkpoints = append(checkpoints, policyCheckpoints...)
-	checkpoints = append(checkpoints, ordering...)
-	for _, update := range updates {
-		checkpoints = append(checkpoints, store.StrategyCheckpoint{Strategy: update.Strategy, Name: name, Payload: data})
-	}
-	if revision.Empty {
-		err := s.executorFor(ctx).local(func(ctx context.Context) error {
-			return s.AccountStore.Atomically(ctx, func(ctx context.Context) error {
-				for _, item := range checkpoints {
-					if err := s.AccountStore.SaveAcceptedCheckpoint(ctx, item); err != nil {
-						return err
-					}
-				}
-				return nil
-			})
-		})
-		return PreparedRebalance{}, err
-	}
-	return s.prepareRebalanceWithCheckpoints(combined, ctx, checkpoints)
+	return combined
 }
 
 func (s *SharedAccount) restorePreparedRebalance(ctx context.Context, planID string) (PreparedRebalance, error) {

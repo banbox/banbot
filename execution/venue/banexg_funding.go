@@ -59,7 +59,7 @@ func (a *BanexgAdapter) RecoverCash(ctx context.Context, account *accountpkg.Sha
 	if err != nil || since < 0 {
 		return err
 	}
-	now := time.Now().UnixMilli()
+	now := a.nowMS()
 	// The overlap tolerates delayed publication by the venue. Older late
 	// settlements still fail the existing historical attribution checks.
 	since = max(floor, since-60000)

@@ -12,8 +12,10 @@ import (
 // bindOrderHalt connects the account's guard to its store: the stored halt is restored (an unreadable record
 // fails the start: an account that cannot tell whether it was halted must not send), and a trip is stored before
 // the tripping order is refused.
-func (s *SharedAccount) BindOrderHalt() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *SharedAccount) BindOrderHalt(ctx context.Context) error {
+	// a trip is stored even when ctx has ended by then: the halt must outlive the process
+	detached := detachedPersist(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	rec, err := s.AccountStore.LoadOrderHalt(ctx)
 	if err != nil {
@@ -32,7 +34,7 @@ func (s *SharedAccount) BindOrderHalt() error {
 		if !s.Guard.State().Halted {
 			return // reset between the trip and this write
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(detached, 10*time.Second)
 		defer cancel()
 		if err := s.AccountStore.SaveOrderHalt(ctx, store.OrderHaltRecord{Halted: true, SinceMS: h.SinceMS, Sent: h.Sent, Limit: h.Limit,
 			WindowMS: h.Window.Milliseconds(), Reason: h.Reason}); err != nil {
@@ -51,7 +53,7 @@ func (s *SharedAccount) ResetOrderHalt(ctx context.Context, by string) error {
 	if !s.Guard.State().Halted {
 		return nil
 	}
-	if err := s.AccountStore.SaveOrderHalt(ctx, store.OrderHaltRecord{ResetAtMS: time.Now().UnixMilli(), ResetBy: by}); err != nil {
+	if err := s.AccountStore.SaveOrderHalt(ctx, store.OrderHaltRecord{ResetAtMS: s.Opts.Timing.Clock.NowMS(), ResetBy: by}); err != nil {
 		return err
 	}
 	s.Guard.Reset()

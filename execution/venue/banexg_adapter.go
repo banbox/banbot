@@ -71,6 +71,20 @@ type BanexgAdapterConfig struct {
 	// pagination, backend and replication failures. Generic error codes do not.
 	Absence  func(error) bool
 	QuoteTTL time.Duration
+	// NowMS is the receipt clock for venue quotes, funding windows and migration snapshots (Unix ms). Nil
+	// reads the system clock: the adapter talks to a live venue, whose timestamps are wall time.
+	NowMS func() int64
+}
+
+// wallNow is the venue package's only wall-clock read. Live venue I/O (quote freshness against venue stamps,
+// websocket refresh pacing, funding windows) is wall time by nature and never runs on the simulated clock.
+func wallNow() time.Time { return time.Now() }
+
+func (a *BanexgAdapter) nowMS() int64 {
+	if a.config.NowMS != nil {
+		return a.config.NowMS()
+	}
+	return wallNow().UnixMilli()
 }
 
 type BanexgAdapter struct {
@@ -936,7 +950,7 @@ func (a *BanexgAdapter) MigrationSnapshot(ctx context.Context) (storepkg.LegacyV
 	if err != nil {
 		return storepkg.LegacyVenueSnapshot{}, err
 	}
-	result := storepkg.LegacyVenueSnapshot{Complete: true, AccountCash: cash, AtMS: time.Now().UnixMilli()}
+	result := storepkg.LegacyVenueSnapshot{Complete: true, AccountCash: cash, AtMS: a.nowMS()}
 	seen := make(map[string]bool)
 	for _, raw := range positions {
 		if raw == nil {
@@ -1038,7 +1052,7 @@ func (a *BanexgAdapter) Observe(ctx context.Context, instrumentID string) (ledge
 	if err != nil {
 		return ledger.VisibleQuote{}, err
 	}
-	received := time.Now().UnixMilli()
+	received := a.nowMS()
 	var observed int64
 	fresh := false
 	if book != nil {
