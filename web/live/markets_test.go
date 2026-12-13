@@ -8,7 +8,7 @@ import (
 
 // bindTestMarket makes exchange the runtime's only market (label "main", data and trading venue), traded by the
 // given accounts, and publishes it on the core state and the catalog as the composition root does.
-func bindTestMarket(deps *biz.RuntimeDeps, exchange banexg.BanExchange, accounts ...string) *exgmarket.Markets {
+func bindTestMarket(deps *biz.RuntimeDeps, exchange banexg.Venue, accounts ...string) *exgmarket.Markets {
 	// a stub that embeds a nil exchange has no metadata: the market then has no venue market type
 	marketType := ""
 	func() {

@@ -18,7 +18,7 @@ import (
 
 // marketTestVenue is a fake venue session: it only has an identity and records who asks it for K-lines.
 type marketTestVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	info    *banexg.ExgInfo
 	fetches bool
 	asked   int

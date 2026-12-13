@@ -737,7 +737,7 @@ func soleMarket(markets *exgmarket.Markets) *exgmarket.MarketCtx {
 	return nil
 }
 
-func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err error) {
+func runtimeExchangeInfo(exchange banexg.Venue) (info *banexg.ExgInfo, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			info = nil

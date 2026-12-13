@@ -77,7 +77,7 @@ func (s *FundingRateDataSource) AllowHistoryDownload() bool {
 }
 
 // resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
-func (s *FundingRateDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
+func (s *FundingRateDataSource) resolveExchange(ins *orm.Instrument) banexg.Venue {
 	if env := s.runtimeEnv(); env != nil {
 		return env.DataVenue(ins)
 	}
@@ -132,7 +132,7 @@ func (s *FundingRateDataSource) FetchHistory(ctx context.Context, sub *orm.Subsc
 	return fundingRatesToDataRecords(sub.Ins.ID, rates, market, startMS, endMS, s.nominalIntervalMS()), nil
 }
 
-func fetchExchangeFundingRates(ctx context.Context, exchange banexg.BanExchange, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, error) {
+func fetchExchangeFundingRates(ctx context.Context, exchange banexg.Venue, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, error) {
 	var collected []*banexg.FundingRate
 	fetchFrom := startMS
 	archiveCutover := currentUTCMonthStartMS() - 1
@@ -145,7 +145,11 @@ func fetchExchangeFundingRates(ctx context.Context, exchange banexg.BanExchange,
 		}
 	}
 	if fetchFrom <= endMS {
-		apiRates, apiErr := exchange.FetchFundingRateHistory(symbol, fetchFrom, 0, map[string]interface{}{
+		fetcher, apiErr := exgvenue.Require[banexg.FundingFetcher](exchange)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		apiRates, apiErr := fetcher.FetchFundingRateHistory(symbol, fetchFrom, 0, map[string]interface{}{
 			banexg.ParamUntil:   endMS,
 			banexg.ParamContext: ctx,
 		})

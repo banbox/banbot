@@ -46,7 +46,7 @@ func (s *recordingScheduler) Start() {
 
 func (s *recordingScheduler) Stop() context.Context { return context.Background() }
 
-type fakeCronExchange struct{ banexg.BanExchange }
+type fakeCronExchange struct{ banexg.Venue }
 
 func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{

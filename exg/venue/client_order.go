@@ -23,7 +23,7 @@ type ClientOrderIDCapability = ClientOrderCapability
 // the adapter-owned capability when it is available and healthy (looked up by
 // exchange name when no instance is bound), otherwise the generic
 // "namespace_orderID_clientID" layout.
-func BuildClientOrderID(exchange banexg.BanExchange, exchangeName, namespace string, orderID int64, clientID string, randomize bool) string {
+func BuildClientOrderID(exchange banexg.Venue, exchangeName, namespace string, orderID int64, clientID string, randomize bool) string {
 	capability := GetClientOrderCapability(exchange)
 	if capability == nil && exchange == nil {
 		capability = clientOrderCapabilityByName(exchangeName)
@@ -37,7 +37,7 @@ func BuildClientOrderID(exchange banexg.BanExchange, exchangeName, namespace str
 }
 
 // buildLegacyClientOrderID is the layout used for adapters without ClientOrderCapability.
-func buildLegacyClientOrderID(_ banexg.BanExchange, _, namespace string, orderID int64, clientID string, randomize bool) string {
+func buildLegacyClientOrderID(_ banexg.Venue, _, namespace string, orderID int64, clientID string, randomize bool) string {
 	if randomize {
 		return fmt.Sprintf("%s_%d_%d_%s", namespace, orderID, rand.Intn(1000), clientID)
 	}
@@ -66,7 +66,7 @@ func clientOrderCapabilityByName(name string) ClientOrderCapability {
 
 // GetClientOrderCapability unwraps BotExchange and reports the optional
 // adapter-owned client-order formatter, if present.
-func GetClientOrderCapability(exchange banexg.BanExchange) ClientOrderCapability {
+func GetClientOrderCapability(exchange banexg.Venue) ClientOrderCapability {
 	capability, _ := getExchangeCapability[ClientOrderCapability](exchange)
 	return capability
 }

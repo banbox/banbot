@@ -15,7 +15,7 @@ import (
 func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 	var calls []string
 	register := func(name string) {
-		err := RegisterFactorLiveBinding(name, func(_ context.Context, _ banexg.BanExchange, _ *config.Spec, c runner.Config) (FactorLiveBinding, error) {
+		err := RegisterFactorLiveBinding(name, func(_ context.Context, _ banexg.Venue, _ *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 			calls = append(calls, name+":"+c.AccountID)
 			return FactorLiveBinding{}, nil
 		})

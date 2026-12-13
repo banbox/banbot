@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
@@ -94,7 +95,7 @@ type exchangeOrdersIn struct {
 }
 
 // exchangeAccount resolves the venue of the account for the reads that ask the exchange itself.
-func (h *Orders) exchangeAccount(account string) (banexg.BanExchange, error) {
+func (h *Orders) exchangeAccount(account string) (banexg.Venue, error) {
 	if _, _, _, remote := h.ExecutionAccount(account); remote {
 		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrHubPrivateData)
 	}
@@ -114,11 +115,15 @@ func (h *Orders) listExchangeOrders(_ context.Context, account string, in exchan
 	if err != nil {
 		return none, err
 	}
-	orders, fetchErr := exchange.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{banexg.ParamAccount: account})
+	fetcher, fetchErr := exgvenue.Require[banexg.OrderFetcher](exchange)
 	if fetchErr != nil {
 		return none, fetchErr
 	}
-	algoOrders, algoErr := exchange.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{
+	orders, fetchErr := fetcher.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{banexg.ParamAccount: account})
+	if fetchErr != nil {
+		return none, fetchErr
+	}
+	algoOrders, algoErr := fetcher.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{
 		banexg.ParamAccount: account, banexg.ParamAlgoOrder: true,
 	})
 	if algoErr != nil {
@@ -162,7 +167,11 @@ func (h *Orders) exchangePositions(_ context.Context, account string, in exchang
 	if err != nil {
 		return none, err
 	}
-	positions, fetchErr := exchange.FetchPositions(symbols, map[string]interface{}{banexg.ParamAccount: account})
+	fetcher, fetchErr := exgvenue.Require[banexg.PositionFetcher](exchange)
+	if fetchErr != nil {
+		return none, fetchErr
+	}
+	positions, fetchErr := fetcher.FetchPositions(symbols, map[string]interface{}{banexg.ParamAccount: account})
 	if fetchErr != nil {
 		return none, fetchErr
 	}
@@ -196,7 +205,11 @@ func (h *Orders) listIncomes(_ context.Context, account string, in listIncomesIn
 	if err != nil {
 		return none, err
 	}
-	items, fetchErr := exchange.FetchIncomeHistory(in.Type, in.Symbol, max(in.StartMS, from), in.Limit, map[string]interface{}{
+	fetcher, fetchErr := exgvenue.Require[banexg.IncomeFetcher](exchange)
+	if fetchErr != nil {
+		return none, fetchErr
+	}
+	items, fetchErr := fetcher.FetchIncomeHistory(in.Type, in.Symbol, max(in.StartMS, from), in.Limit, map[string]interface{}{
 		banexg.ParamAccount: account,
 	})
 	if fetchErr != nil {

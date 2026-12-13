@@ -8,25 +8,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-type BotExchange struct {
-	banexg.BanExchange
-}
-
-// UnderlyingExchange exposes SDK-owned optional capabilities to integrations.
-func (e *BotExchange) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
-
-// FetchLastPrices keeps the adapter's cheaper last price source reachable through the wrapper; adapters
-// without one are served from tickers by banexg.LastPrices.
-func (e *BotExchange) FetchLastPrices(symbols []string, params map[string]interface{}) ([]*banexg.LastPrice, *errs.Error) {
-	if capability, ok := Underlying(e.BanExchange).(banexg.LastPriceFetcher); ok {
-		return capability.FetchLastPrices(symbols, params)
-	}
-	if _, ok := Underlying(e.BanExchange).(banexg.TickerFetcher); !ok {
-		return nil, NotSupported(e.BanExchange, "FetchLastPrices")
-	}
-	return banexg.LastPrices(e.BanExchange, symbols, params)
-}
-
 // PutOrderRes is the record of one CreateOrder call as written to live dumps.
 // Nothing produces it any more; the type stays registered with gob so dumps
 // recorded by earlier versions still decode.
@@ -41,14 +22,10 @@ type PutOrderRes struct {
 	Err       *errs.Error
 }
 
-// unwrapOnce returns the object one wrapper level below exchange, nil when exchange is not a wrapper.
-func unwrapOnce(exchange any) any {
-	switch wrapper := exchange.(type) {
-	case interface{ UnderlyingExchange() banexg.BanExchange }:
-		if inner := wrapper.UnderlyingExchange(); inner != nil {
-			return inner
-		}
-	case interface{ UnderlyingVenue() banexg.Venue }:
+// unwrapOnce returns the venue one wrapper level below v, nil when v is not a wrapper. A wrapper that
+// intercepts calls (a sender fence, a recorder) exposes the venue it wraps through UnderlyingVenue.
+func unwrapOnce(v any) any {
+	if wrapper, ok := v.(interface{ UnderlyingVenue() banexg.Venue }); ok {
 		if inner := wrapper.UnderlyingVenue(); inner != nil {
 			return inner
 		}
@@ -56,9 +33,9 @@ func unwrapOnce(exchange any) any {
 	return nil
 }
 
-// Underlying returns the adapter behind the local wrappers (BotExchange, VenueExchange and any wrapper that
-// exposes UnderlyingExchange / UnderlyingVenue). Capability checks are made against it: the wrappers carry the
-// whole BanExchange method set, so asserting an interface on a wrapper proves nothing.
+// Underlying returns the adapter behind the wrappers that expose UnderlyingVenue. Capability checks are made
+// against it: a wrapper embedding banexg.Venue carries only the core methods, and one that forwards a capability
+// it does not have would prove nothing.
 func Underlying(exchange any) any {
 	for depth := 0; depth < 8 && exchange != nil; depth++ {
 		inner := unwrapOnce(exchange)
@@ -72,19 +49,19 @@ func Underlying(exchange any) any {
 
 // Capability resolves a capability of the adapter behind exchange. It is honest: a wrapper that merely carries
 // the method (and would answer "not supported") does not count.
-func Capability[T any](exchange banexg.BanExchange) (T, bool) {
+func Capability[T any](exchange banexg.Venue) (T, bool) {
 	return getExchangeCapability[T](exchange)
 }
 
 // Supports reports whether the adapter behind exchange has capability T.
-func Supports[T any](exchange banexg.BanExchange) bool {
+func Supports[T any](exchange banexg.Venue) bool {
 	_, ok := getExchangeCapability[T](exchange)
 	return ok
 }
 
 // Require is Capability with a typed "not supported by venue" error (errs.CodeNotSupport) for the callers that
 // cannot continue without it.
-func Require[T any](exchange banexg.BanExchange) (T, *errs.Error) {
+func Require[T any](exchange banexg.Venue) (T, *errs.Error) {
 	capability, ok := getExchangeCapability[T](exchange)
 	if !ok {
 		var zero T
@@ -94,7 +71,7 @@ func Require[T any](exchange banexg.BanExchange) (T, *errs.Error) {
 }
 
 // NotSupported builds the error of a capability or feature the venue behind exchange does not have.
-func NotSupported(exchange banexg.BanExchange, what string) *errs.Error {
+func NotSupported(exchange banexg.Venue, what string) *errs.Error {
 	return errs.NewMsg(errs.CodeNotSupport, "%s is not supported by venue %s", what, VenueID(exchange))
 }
 
@@ -104,7 +81,7 @@ func IsNotSupported(err *errs.Error) bool {
 }
 
 // VenueID is the id of the venue behind exchange, "" when it is nil or carries no metadata.
-func VenueID(exchange banexg.BanExchange) (id string) {
+func VenueID(exchange banexg.Venue) (id string) {
 	if exchange == nil {
 		return ""
 	}
@@ -121,22 +98,13 @@ func VenueID(exchange banexg.BanExchange) (id string) {
 
 // getExchangeCapability decides on the innermost adapter and answers with the outermost object that carries T,
 // so a wrapper that intercepts a capability (a sender fence, a recorder) stays in the call path.
-func getExchangeCapability[T any](exchange banexg.BanExchange) (T, bool) {
+func getExchangeCapability[T any](exchange banexg.Venue) (T, bool) {
 	var zero T
 	if exchange == nil {
 		return zero, false
 	}
 	inner := Underlying(exchange)
 	if _, ok := inner.(T); !ok {
-		// BotExchange derives last prices from tickers when the adapter has no cheaper source.
-		if reflect.TypeFor[T]() == reflect.TypeFor[banexg.LastPriceFetcher]() {
-			if wrapper, isBot := exchange.(*BotExchange); isBot && wrapper != nil {
-				if _, hasTickers := inner.(banexg.TickerFetcher); hasTickers {
-					capability, ok := any(wrapper).(T)
-					return capability, ok
-				}
-			}
-		}
 		return zero, false
 	}
 	for current := any(exchange); current != nil; current = unwrapOnce(current) {
@@ -147,27 +115,9 @@ func getExchangeCapability[T any](exchange banexg.BanExchange) (T, bool) {
 	return zero, false
 }
 
-func (e *BotExchange) FetchOHLCVArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) (
-	[]*banexg.Kline, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.OHLCVArchiveFetcher)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchOHLCVArchive(ctx, symbol, timeframe, startMS, endMS)
-}
-
-func (e *BotExchange) FetchPriceOHLCVArchive(ctx context.Context, priceType, symbol, timeframe string, startMS, endMS int64) (
-	[]*banexg.Kline, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.PriceOHLCVArchiveFetcher)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchPriceOHLCVArchive(ctx, priceType, symbol, timeframe, startMS, endMS)
-}
-
 // FetchPriceOHLCVArchive invokes the optional archive capability when the
 // underlying exchange adapter supports immutable mark/index/premiumIndex files.
-func FetchPriceOHLCVArchive(ctx context.Context, exchange banexg.BanExchange, priceType, symbol, timeframe string, startMS, endMS int64) (
+func FetchPriceOHLCVArchive(ctx context.Context, exchange banexg.Venue, priceType, symbol, timeframe string, startMS, endMS int64) (
 	[]*banexg.Kline, bool, *errs.Error) {
 	fetcher, ok := getExchangeCapability[banexg.PriceOHLCVArchiveFetcher](exchange)
 	if !ok {
@@ -176,18 +126,9 @@ func FetchPriceOHLCVArchive(ctx context.Context, exchange banexg.BanExchange, pr
 	return fetcher.FetchPriceOHLCVArchive(ctx, priceType, symbol, timeframe, startMS, endMS)
 }
 
-func (e *BotExchange) FetchFundingRateArchive(ctx context.Context, symbol string, startMS, endMS int64) (
-	[]*banexg.FundingRate, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.FundingRateArchiveFetcher)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
-}
-
 // FetchFundingRateArchive invokes the optional archive capability when the
 // underlying exchange adapter supports immutable historical funding files.
-func FetchFundingRateArchive(ctx context.Context, exchange banexg.BanExchange, symbol string, startMS, endMS int64) (
+func FetchFundingRateArchive(ctx context.Context, exchange banexg.Venue, symbol string, startMS, endMS int64) (
 	[]*banexg.FundingRate, bool, *errs.Error) {
 	fetcher, ok := getExchangeCapability[banexg.FundingRateArchiveFetcher](exchange)
 	if !ok {
@@ -196,18 +137,9 @@ func FetchFundingRateArchive(ctx context.Context, exchange banexg.BanExchange, s
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
 }
 
-func (e *BotExchange) FetchDerivativesMetricsArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) (
-	[]*banexg.DerivativesMetric, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.DerivativesMetricsArchiveFetcher)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchDerivativesMetricsArchive(ctx, symbol, timeframe, startMS, endMS)
-}
-
 // FetchDerivativesMetricsArchive invokes the optional archive capability when
 // the underlying exchange adapter supports historical derivatives metrics files.
-func FetchDerivativesMetricsArchive(ctx context.Context, exchange banexg.BanExchange, symbol, timeframe string, startMS, endMS int64) (
+func FetchDerivativesMetricsArchive(ctx context.Context, exchange banexg.Venue, symbol, timeframe string, startMS, endMS int64) (
 	[]*banexg.DerivativesMetric, bool, *errs.Error) {
 	fetcher, ok := getExchangeCapability[banexg.DerivativesMetricsArchiveFetcher](exchange)
 	if !ok {
@@ -216,18 +148,9 @@ func FetchDerivativesMetricsArchive(ctx context.Context, exchange banexg.BanExch
 	return fetcher.FetchDerivativesMetricsArchive(ctx, symbol, timeframe, startMS, endMS)
 }
 
-func (e *BotExchange) FetchDerivativesMetrics(ctx context.Context, symbol, timeframe string, startMS, endMS int64, limit int, params map[string]interface{}) (
-	[]*banexg.DerivativesMetric, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.DerivativesMetricsFetcher)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchDerivativesMetrics(ctx, symbol, timeframe, startMS, endMS, limit, params)
-}
-
 // FetchDerivativesMetrics invokes the optional derivatives metrics capability
 // (combining historical archives and recent REST endpoints when supported).
-func FetchDerivativesMetrics(ctx context.Context, exchange banexg.BanExchange, symbol, timeframe string, startMS, endMS int64, limit int, params map[string]interface{}) (
+func FetchDerivativesMetrics(ctx context.Context, exchange banexg.Venue, symbol, timeframe string, startMS, endMS int64, limit int, params map[string]interface{}) (
 	[]*banexg.DerivativesMetric, bool, *errs.Error) {
 	fetcher, ok := getExchangeCapability[banexg.DerivativesMetricsFetcher](exchange)
 	if !ok {
@@ -236,33 +159,8 @@ func FetchDerivativesMetrics(ctx context.Context, exchange banexg.BanExchange, s
 	return fetcher.FetchDerivativesMetrics(ctx, symbol, timeframe, startMS, endMS, limit, params)
 }
 
-// GetMarketStore returns the adapter-owned market catalog (every market type, with its locks) of a venue, or nil
-// when the venue is not backed by a banexg base Exchange.
-func GetMarketStore(exchange banexg.Venue) *banexg.MarketStore {
-	if exchange == nil {
-		return nil
-	}
-	base := exchange.GetExg()
-	if base == nil {
-		return nil
-	}
-	return &base.MarketStore
-}
-
-// AllMarkets returns the loaded markets of every market type of a venue. The map is owned by the adapter:
-// treat it as read-only.
-func AllMarkets(exchange banexg.Venue) banexg.MarketMap {
-	store := GetMarketStore(exchange)
-	if store == nil {
-		return nil
-	}
-	store.MarketsLock.Lock()
-	defer store.MarketsLock.Unlock()
-	return store.Markets
-}
-
 // InitLeverageBrackets installs the adapter's default leverage brackets; adapters without defaults are a no-op.
-func InitLeverageBrackets(exchange banexg.BanExchange) *errs.Error {
+func InitLeverageBrackets(exchange banexg.Venue) *errs.Error {
 	if capability, ok := getExchangeCapability[banexg.LeverageBracketsIniter](exchange); ok {
 		return capability.InitLeverageBrackets()
 	}
@@ -271,7 +169,7 @@ func InitLeverageBrackets(exchange banexg.BanExchange) *errs.Error {
 
 // FetchAccountAccess reports what the credentials may do. Adapters without the optional capability yield an
 // report derived from the balance payload only (usually nothing known) instead of an error.
-func FetchAccountAccess(exchange banexg.BanExchange, params map[string]interface{}) (*banexg.AccountAccess, *errs.Error) {
+func FetchAccountAccess(exchange banexg.Venue, params map[string]interface{}) (*banexg.AccountAccess, *errs.Error) {
 	if capability, ok := getExchangeCapability[banexg.AccountAccessFetcher](exchange); ok {
 		return capability.FetchAccountAccess(params)
 	}
@@ -280,15 +178,4 @@ func FetchAccountAccess(exchange banexg.BanExchange, params map[string]interface
 		banexg.FillAccountAccessFromInfo(res, balances.Info)
 	}
 	return res, nil
-}
-
-// CurrencyByCode returns the loaded currency metadata of a venue by unified code, or nil when unknown.
-func CurrencyByCode(exchange banexg.Venue, code string) *banexg.Currency {
-	store := GetMarketStore(exchange)
-	if store == nil {
-		return nil
-	}
-	store.CurrByCodeLock.Lock()
-	defer store.CurrByCodeLock.Unlock()
-	return store.CurrenciesByCode[code]
 }

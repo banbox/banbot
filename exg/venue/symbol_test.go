@@ -17,7 +17,7 @@ func (p testSplitter) Split(pair string) (string, string, string, string) {
 }
 
 type symbolMarketStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	market     *banexg.Market
 	mapErr     *errs.Error
 	panicOnMap bool
@@ -113,9 +113,9 @@ func TestResolveRuntimePriceSymbolUsesAdapterCapability(t *testing.T) {
 	}
 }
 
-func TestGetPriceSymbolCapabilityUnwrapsBotExchange(t *testing.T) {
+func TestGetPriceSymbolCapabilityUnwrapsWrappers(t *testing.T) {
 	underlying := &symbolCapabilityStub{parts: [4]string{"IF", "CNY", "CNY", "2409"}}
-	exchange := &BotExchange{BanExchange: underlying}
+	exchange := &wrapperStub{Venue: underlying}
 	capability := GetPriceSymbolCapability(exchange)
 	if capability == nil {
 		t.Fatal("wrapped exchange capability is nil")

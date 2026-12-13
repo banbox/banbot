@@ -30,7 +30,7 @@ const refDay = int64(86_400_000)
 
 // refTestVenue is a data venue with every reference capability, serving fixed data and counting requests.
 type refTestVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	id       string
 	groups   map[string][]*banexg.GroupSnapshot // group -> snapshots
 	curves   []*banexg.YieldCurve
@@ -203,7 +203,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	}
 }
 
-type refBareTestVenue struct{ banexg.BanExchange }
+type refBareTestVenue struct{ banexg.Venue }
 
 func (v *refBareTestVenue) Info() *banexg.ExgInfo { return &banexg.ExgInfo{ID: "bare"} }
 

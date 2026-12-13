@@ -11,7 +11,7 @@ import (
 )
 
 type capabilityExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	proof banexg.ExecutionProof
 }
 
@@ -19,9 +19,9 @@ func (e *capabilityExchange) VerifyExecution(context.Context, string, string) (b
 	return e.proof, nil
 }
 
-type capabilityWrapper struct{ banexg.BanExchange }
+type capabilityWrapper struct{ banexg.Venue }
 
-func (e *capabilityWrapper) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
+func (e *capabilityWrapper) UnderlyingVenue() banexg.Venue { return e.Venue }
 
 func TestBanexgTransportProofIdentityAndSynchronousCancellation(t *testing.T) {
 	key := ledger.AccountKey{VenueSessionIdentity: "session", Account: "account", SettlementDomain: "USD"}

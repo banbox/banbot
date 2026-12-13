@@ -13,7 +13,7 @@ import (
 // syncTestExchange is a venue whose whole market table is `all`; like banexg, its current markets are the
 // active ones of its market type.
 type syncTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	marketType string
 	all        banexg.MarketMap
 }
@@ -91,7 +91,7 @@ func TestLiveSyncOptionsScopeTheVenueSync(t *testing.T) {
 
 // A market table that is not the venue's live, complete table must never delist anything: no write at all.
 func TestLiveSyncOptionsSkipNonAuthoritativeTables(t *testing.T) {
-	live := func(exchange banexg.BanExchange, state *core.State, all banexg.MarketMap) bool {
+	live := func(exchange banexg.Venue, state *core.State, all banexg.MarketMap) bool {
 		_, ok := catalog.LiveSyncOptions(exchange, state, all)
 		return ok
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -819,13 +820,13 @@ func (w *VenueBalances) LastSyncMS() int64 {
 
 // balanceExchange is the trading venue of the wallet's account. An account without a broker (a data-only market)
 // yields the typed not-supported error.
-func (w *VenueBalances) balanceExchange() (banexg.BanExchange, *errs.Error) {
+func (w *VenueBalances) balanceExchange() (banexg.Venue, *errs.Error) {
 	return w.RuntimeMarkets.AccountExchange(w.Account)
 }
 
 // SyncBalancesWith fetches balances from the given exchange (the wallet's bound
 // exchange if nil), applies them to the wallet and records the sync time.
-func (w *VenueBalances) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
+func (w *VenueBalances) SyncBalancesWith(exchange banexg.Venue) (*banexg.Balances, *errs.Error) {
 	if w == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "wallet is required")
 	}
@@ -834,14 +835,18 @@ func (w *VenueBalances) SyncBalancesWith(exchange banexg.BanExchange) (*banexg.B
 	return w.syncBalancesLocked(exchange)
 }
 
-func (w *VenueBalances) syncBalancesLocked(exchange banexg.BanExchange) (*banexg.Balances, *errs.Error) {
+func (w *VenueBalances) syncBalancesLocked(exchange banexg.Venue) (*banexg.Balances, *errs.Error) {
 	if exchange == nil {
 		var err *errs.Error
 		if exchange, err = w.balanceExchange(); err != nil {
 			return nil, err
 		}
 	}
-	rsp, err := exchange.FetchBalance(map[string]interface{}{
+	fetcher, err := exgvenue.Require[banexg.BalanceFetcher](exchange)
+	if err != nil {
+		return nil, err
+	}
+	rsp, err := fetcher.FetchBalance(map[string]interface{}{
 		banexg.ParamAccount: w.Account,
 	})
 	if err != nil {
@@ -864,7 +869,7 @@ func (w *VenueBalances) RefreshIfStale(maxAgeMS int64) *errs.Error {
 
 // RefreshIfStaleWith is RefreshIfStale using the given exchange (the wallet's bound
 // exchange if nil). The caller is responsible for checking the environment is real.
-func (w *VenueBalances) RefreshIfStaleWith(exchange banexg.BanExchange, maxAgeMS int64) *errs.Error {
+func (w *VenueBalances) RefreshIfStaleWith(exchange banexg.Venue, maxAgeMS int64) *errs.Error {
 	if w == nil {
 		return nil
 	}

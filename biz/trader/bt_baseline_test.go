@@ -22,7 +22,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -169,7 +168,7 @@ func blGenBarsFor(blSymbols []string) []blBar {
 }
 
 type blExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	markets map[string]*banexg.Market
 }
 
@@ -195,8 +194,8 @@ func newBLExchangeFor(blSymbols []string, marketType string) *blExchange {
 			},
 		}
 	}
-	base := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}, MarketStore: banexg.MarketStore{Markets: markets}})
-	return &blExchange{BanExchange: base, markets: markets}
+	base := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}, MarketStore: banexg.MarketStore{Markets: markets}}
+	return &blExchange{Venue: base, markets: markets}
 }
 
 func (e *blExchange) Info() *banexg.ExgInfo {

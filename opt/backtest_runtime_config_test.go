@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
@@ -100,7 +99,7 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))},
+		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(&banexg.Exchange{})},
 	})
 	deps.Orders = nil
 	_, err := NewBackTestLite(deps, ModeTrial, nil, nil, nil)

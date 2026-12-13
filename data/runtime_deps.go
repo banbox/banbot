@@ -55,7 +55,7 @@ type RuntimeDeps struct {
 	Callbacks  CallbackTracker
 	// Exchange, ExchangeName and MarketType scope the dependencies to ONE market (its data venue). For sets
 	// them on the scoped view; a caller sets Exchange only to work on one venue directly.
-	Exchange banexg.BanExchange
+	Exchange banexg.Venue
 	// scopes caches the per-market views of For; views share it.
 	scopes *sync.Map
 	// limitGaps is the set of instruments whose traded bars lack their price band (MissingLimitSids); views
@@ -355,7 +355,7 @@ func (d *RuntimeDeps) ResolveIdentity() (string, string, error) {
 	return name, market, nil
 }
 
-func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err error) {
+func runtimeExchangeInfo(exchange banexg.Venue) (info *banexg.ExgInfo, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			info = nil
@@ -374,7 +374,7 @@ func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err
 
 // exchange returns the data venue of the scope: Exchange, else the data venue of the runtime's only market. nil
 // when the runtime has several markets and the view is not scoped (use For).
-func (d *RuntimeDeps) Venue() banexg.BanExchange {
+func (d *RuntimeDeps) Venue() banexg.Venue {
 	if d == nil {
 		return nil
 	}
@@ -491,7 +491,7 @@ func (d *RuntimeDeps) PairCopiedState() *marketstate.PairCopiedState {
 }
 
 // venueMarketType is the market type a venue session is bound to ("" when its metadata is unavailable).
-func venueMarketType(exchange banexg.BanExchange) string {
+func venueMarketType(exchange banexg.Venue) string {
 	info, err := runtimeExchangeInfo(exchange)
 	if err != nil {
 		return ""
@@ -500,7 +500,7 @@ func venueMarketType(exchange banexg.BanExchange) string {
 }
 
 // dataVenue is the venue the feeder reads: the data venue of its instrument's market.
-func (f *Feeder) dataVenue() banexg.BanExchange {
+func (f *Feeder) dataVenue() banexg.Venue {
 	if f == nil {
 		return nil
 	}
@@ -510,14 +510,14 @@ func (f *Feeder) dataVenue() banexg.BanExchange {
 // FeederDownloadVenues returns, per feeder, the venue its K-lines are downloaded from: the data venue of the
 // market of the feeder's instrument, nil when that venue serves no K-lines. canDown reports whether any feeder
 // has one. A feeder no venue serves is an error.
-func FeederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues map[int32]banexg.BanExchange, canDown bool, err *errs.Error) {
+func FeederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues map[int32]banexg.Venue, canDown bool, err *errs.Error) {
 	if len(feeders) == 0 && deps.Venue() == nil && deps.MarketSet().Len() <= 1 {
 		return nil, false, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
 	}
-	venues = make(map[int32]banexg.BanExchange, len(feeders))
+	venues = make(map[int32]banexg.Venue, len(feeders))
 	for key, feeder := range feeders {
-		var exchange banexg.BanExchange
-		if scoped, ok := any(feeder).(interface{ dataVenue() banexg.BanExchange }); ok {
+		var exchange banexg.Venue
+		if scoped, ok := any(feeder).(interface{ dataVenue() banexg.Venue }); ok {
 			exchange = scoped.dataVenue()
 		}
 		if exchange == nil {

@@ -104,7 +104,7 @@ func syncNowMS(q *storage.Queries, untilMS int64) int64 {
 // Several actions of one type on one ex-date are stored as one: dividends add up, split ratios multiply, rights
 // issues combine into one issue at the average price. Actions the venue no longer lists are not removed.
 // A venue without the capability returns errs.CodeNotSupport.
-func SyncCorpActions(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, sinceMS, untilMS int64) (*CorpActionSyncResult, *errs.Error) {
+func SyncCorpActions(ctx context.Context, q *storage.Queries, exchange banexg.Venue, ins *orm.Instrument, sinceMS, untilMS int64) (*CorpActionSyncResult, *errs.Error) {
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync corporate actions: a stored instrument is required")
 	}
@@ -165,7 +165,7 @@ func SyncCorpActions(ctx context.Context, q *storage.Queries, exchange banexg.Ba
 // from the venue's factors, or from the stored corporate actions when the venue publishes none, as described at
 // the top of this file. Run SyncCorpActions first: the share factor, and the derived price factor, only know the
 // stored actions.
-func SyncAdjFactors(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, untilMS int64) (*AdjSyncResult, *errs.Error) {
+func SyncAdjFactors(ctx context.Context, q *storage.Queries, exchange banexg.Venue, ins *orm.Instrument, untilMS int64) (*AdjSyncResult, *errs.Error) {
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync adjustment factors: a stored instrument is required")
 	}
@@ -230,7 +230,7 @@ func SyncAdjFactors(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 // SyncAdjustments downloads the corporate actions of ins from the newest stored factor point on (everything on
 // the first sync) and then extends its adjustment line. A venue without corporate actions is not an error when
 // it publishes factors.
-func SyncAdjustments(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, untilMS int64) (*AdjustmentSyncResult, *errs.Error) {
+func SyncAdjustments(ctx context.Context, q *storage.Queries, exchange banexg.Venue, ins *orm.Instrument, untilMS int64) (*AdjustmentSyncResult, *errs.Error) {
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync adjustments: a stored instrument is required")
 	}

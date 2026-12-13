@@ -95,7 +95,7 @@ func (f *ScriptFilter) LastError() string {
 	return ""
 }
 
-func (f *ScriptFilter) FilterWithSymbolState(state *catalog.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) FilterWithSymbolState(state *catalog.Catalog, exchange banexg.Venue, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
 		return f.Apply(nil, pairs, timeMS)
 	}

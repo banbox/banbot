@@ -184,7 +184,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 }
 
 type noFetchExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 func (noFetchExchange) HasApi(string, string) bool { return false }
@@ -194,7 +194,7 @@ func (noFetchExchange) Info() *banexg.ExgInfo {
 }
 
 type fetchExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 func (fetchExchange) HasApi(string, string) bool { return true }

@@ -152,8 +152,8 @@ func (state *State) CalcPairTfScores(pairs []*orm.Instrument) (map[int32]map[str
 
 // pairScoreVenue returns the venue an instrument is scored on: the data venue of the market of the instrument
 // (the runtime's only market for an instrument no market lists).
-func pairScoreVenue(strategyState *State, symbols *ormCatalog.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
-	var venue banexg.BanExchange
+func pairScoreVenue(strategyState *State, symbols *ormCatalog.Catalog, pair *orm.Instrument) (banexg.Venue, *errs.Error) {
+	var venue banexg.Venue
 	if symbols != nil {
 		venue = symbols.SIDExchange(pair.ID)
 	}
@@ -196,8 +196,8 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		symbols  []string
 		bySymbol map[string]*orm.Instrument
 	}
-	groups := map[banexg.BanExchange]*venueGroup{}
-	var venues []banexg.BanExchange
+	groups := map[banexg.Venue]*venueGroup{}
+	var venues []banexg.Venue
 	for _, pair := range pairs {
 		venue, venueErr := pairScoreVenue(strategyState, symbols, pair)
 		if venueErr != nil {
@@ -214,7 +214,7 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		}
 		group.bySymbol[pair.Symbol] = pair
 	}
-	var curVenue banexg.BanExchange
+	var curVenue banexg.Venue
 	handle := func(pair, timeFrame string, arr []*banexg.Kline, adjs []*orm.AdjInfo) {
 		ins := groups[curVenue].bySymbol[pair]
 		if ins == nil {

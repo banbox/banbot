@@ -33,14 +33,14 @@ type ToolArgs struct {
 	// runtime has one market.
 	Market string `json:"market"`
 	// Exg is the data venue of that market; the server sets it.
-	Exg         banexg.BanExchange `json:"-"`
-	Pairs       []string           `json:"pairs"`
-	Periods     []string           `json:"periods"`
-	StartMs     int64              `json:"startMs"`
-	EndMs       int64              `json:"endMs"`
-	Force       bool               `json:"force"`
-	Concurrency int                `json:"concurrency"`
-	Config      string             `json:"config"`
+	Exg         banexg.Venue `json:"-"`
+	Pairs       []string     `json:"pairs"`
+	Periods     []string     `json:"periods"`
+	StartMs     int64        `json:"startMs"`
+	EndMs       int64        `json:"endMs"`
+	Force       bool         `json:"force"`
+	Concurrency int          `json:"concurrency"`
+	Config      string       `json:"config"`
 	run         *sched.MaintenanceRun
 }
 

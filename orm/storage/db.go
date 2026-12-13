@@ -31,7 +31,7 @@ type Queries struct {
 	Store     *Storage
 	SymbolSrc orm.SymbolSource
 	Options   *KlineRuntimeOptions
-	Exchange  banexg.BanExchange
+	Exchange  banexg.Venue
 }
 
 // Storage is the owner of this handle.
@@ -83,7 +83,7 @@ func (q *Queries) WithKlineRuntimeOptions(options KlineRuntimeOptions) *Queries 
 
 // WithExchange binds the runtime-owned exchange session used by explicit
 // aggregate and market-metadata helpers.
-func (q *Queries) WithExchange(exchange banexg.BanExchange) *Queries {
+func (q *Queries) WithExchange(exchange banexg.Venue) *Queries {
 	copy := *q
 	copy.Exchange = exchange
 	return &copy

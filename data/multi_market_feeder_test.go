@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat/engine"
 
@@ -31,7 +30,7 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 
 		ExchangeName: "binance",
 		MarketType:   banexg.MarketLinear,
-		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
+		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}},
 	}
 	if err := ValidateFeederRuntimeIdentity(strictDeps, perpSym); err != nil {
 		t.Fatalf("primary linear symbol rejected: %v", err)

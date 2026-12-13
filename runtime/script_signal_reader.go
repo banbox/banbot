@@ -167,9 +167,9 @@ func (b *scriptBarReader) prune(open int64) {
 
 // exchangeRest fetches [start, end) closed bars from the REST API of the pair's data venue (venueOf: the data
 // venue of the market that serves the pair, nil when none does).
-func exchangeRest(venueOf func(pair string) banexg.BanExchange, options func() storage.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
+func exchangeRest(venueOf func(pair string) banexg.Venue, options func() storage.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
 	return func(ctx context.Context, pair, tf string, start, end int64) ([]*banexg.Kline, error) {
-		var ex banexg.BanExchange
+		var ex banexg.Venue
 		if venueOf != nil {
 			ex = venueOf(pair)
 		}

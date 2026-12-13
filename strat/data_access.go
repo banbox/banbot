@@ -170,7 +170,7 @@ func (s *StratJob) effectiveSymbols() *ormCatalog.Catalog {
 	return nil
 }
 
-func (s *StratJob) effectiveExchange() banexg.BanExchange {
+func (s *StratJob) effectiveExchange() banexg.Venue {
 	if s == nil || s.rt == nil {
 		return nil
 	}

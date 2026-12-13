@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -25,7 +26,11 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 	since := closedUntil - 5*minuteMS
 	var rows []*banexg.Kline
 	if err := a.invoke(ctx, func() error {
-		result, e := a.exchange.FetchOHLCV(entry.Symbol, "1m", since, 6, a.params(ctx))
+		fetcher, e := exgvenue.Require[banexg.OHLCVFetcher](a.exchange)
+		if e != nil {
+			return e
+		}
+		result, e := fetcher.FetchOHLCV(entry.Symbol, "1m", since, 6, a.params(ctx))
 		rows = result
 		if e != nil {
 			return e
@@ -63,7 +68,11 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 	}
 	var book *banexg.OrderBook
 	if err := a.invoke(ctx, func() error {
-		result, e := a.exchange.FetchOrderBook(entry.Symbol, 0, a.params(ctx))
+		fetcher, e := exgvenue.Require[banexg.OrderBookFetcher](a.exchange)
+		if e != nil {
+			return e
+		}
+		result, e := fetcher.FetchOrderBook(entry.Symbol, 0, a.params(ctx))
 		book = result
 		if e != nil {
 			return e

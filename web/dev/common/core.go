@@ -12,12 +12,12 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/devws"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
-	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 

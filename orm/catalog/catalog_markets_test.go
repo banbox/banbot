@@ -240,30 +240,30 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 	btc, aapl := c.Get("binance", "BTC/USDT:USDT"), c.Get("XNAS", "AAPL")
 
 	data, err := c.DataExchange(aapl)
-	if err != nil || data != banexg.BanExchange(f.feed) {
+	if err != nil || data != banexg.Venue(f.feed) {
 		t.Fatalf("data venue of AAPL = %v, %v; want feed", exgvenue.VenueID(data), err)
 	}
 	trade, err := c.TradeExchange(aapl)
-	if err != nil || trade != banexg.BanExchange(f.brk) {
+	if err != nil || trade != banexg.Venue(f.brk) {
 		t.Fatalf("trading venue of AAPL = %v, %v; want brk", exgvenue.VenueID(trade), err)
 	}
-	if c.PaperExchange(aapl) != banexg.BanExchange(f.brk) {
+	if c.PaperExchange(aapl) != banexg.Venue(f.brk) {
 		t.Fatal("simulated fills of AAPL must use the broker's rules")
 	}
-	if data, err = c.DataExchange(btc); err != nil || data != banexg.BanExchange(f.binance) {
+	if data, err = c.DataExchange(btc); err != nil || data != banexg.Venue(f.binance) {
 		t.Fatalf("data venue of BTC = %v, %v", exgvenue.VenueID(data), err)
 	}
-	if trade, err = c.TradeExchange(btc); err != nil || trade != banexg.BanExchange(f.binance) || c.PaperExchange(btc) != banexg.BanExchange(f.binance) {
+	if trade, err = c.TradeExchange(btc); err != nil || trade != banexg.Venue(f.binance) || c.PaperExchange(btc) != banexg.Venue(f.binance) {
 		t.Fatalf("trading venue of BTC = %v, %v", exgvenue.VenueID(trade), err)
 	}
-	if c.SymbolExchange("AAPL") != banexg.BanExchange(f.feed) || c.SymbolPaperExchange("AAPL") != banexg.BanExchange(f.brk) ||
+	if c.SymbolExchange("AAPL") != banexg.Venue(f.feed) || c.SymbolPaperExchange("AAPL") != banexg.Venue(f.brk) ||
 		c.SymbolExchange("GHOST") != nil || c.SymbolPaperExchange("GHOST") != nil {
 		t.Fatal("symbol venue lookup is wrong")
 	}
 
 	// outside every market: typed errors, no guessed venue, no panic
 	outside := &orm.Instrument{ID: 900, Scope: "elsewhere", Symbol: "X/USDT:USDT", Asset: banexg.AssetCrypto, Kind: orm.KindPerp, Quote: "USDT", Settle: "USDT"}
-	for name, call := range map[string]func(*orm.Instrument) (banexg.BanExchange, *errs.Error){"data": c.DataExchange, "trade": c.TradeExchange} {
+	for name, call := range map[string]func(*orm.Instrument) (banexg.Venue, *errs.Error){"data": c.DataExchange, "trade": c.TradeExchange} {
 		for _, ins := range []*orm.Instrument{outside, nil} {
 			exchange, callErr := call(ins)
 			if exchange != nil || !exgvenue.IsNotSupported(callErr) || !strings.Contains(callErr.Short(), "belongs to no market of this runtime") {
@@ -292,14 +292,14 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 	if share == nil || catalog.MarketOf(share) != research {
 		t.Fatalf("share = %+v in market %v", share, catalog.MarketOf(share))
 	}
-	if data, err = catalog.DataExchange(share); err != nil || data != banexg.BanExchange(vendor) {
+	if data, err = catalog.DataExchange(share); err != nil || data != banexg.Venue(vendor) {
 		t.Fatalf("data venue of a research market = %v, %v", data, err)
 	}
 	trade, err = catalog.TradeExchange(share)
 	if trade != nil || !exgvenue.IsNotSupported(err) || !strings.Contains(err.Short(), "market cn_stock has no broker") {
 		t.Fatalf("trading venue of a research market = %v, %v", trade, err)
 	}
-	if catalog.PaperExchange(share) != banexg.BanExchange(vendor) {
+	if catalog.PaperExchange(share) != banexg.Venue(vendor) {
 		t.Fatal("simulated fills of a research market use the data venue")
 	}
 }

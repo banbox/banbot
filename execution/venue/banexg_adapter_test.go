@@ -14,7 +14,7 @@ import (
 )
 
 type fakeBanexgSession struct {
-	banexg.BanExchange
+	banexg.Venue
 	create         func(string, string, string, float64, float64, map[string]any) (*banexg.Order, *errs.Error)
 	query          func(string, string, map[string]any) (*banexg.Order, *errs.Error)
 	cancel         func(string, string, map[string]any) (*banexg.Order, *errs.Error)
@@ -98,7 +98,7 @@ type verifiedTestTransport struct {
 	verify func(context.Context) error
 }
 
-func (p *verifiedTestTransport) Verify(ctx context.Context, _ banexg.BanExchange, _ ledger.AccountKey) (BanexgExecutionProof, error) {
+func (p *verifiedTestTransport) Verify(ctx context.Context, _ banexg.Venue, _ ledger.AccountKey) (BanexgExecutionProof, error) {
 	if p.verify != nil {
 		return p.proof, p.verify(ctx)
 	}
@@ -478,4 +478,13 @@ func TestVenueNotionalAppliesContractSize(t *testing.T) {
 	if got := venueNotional(intentPrice("20"), inst); !got.Equal(intentPrice("20")) {
 		t.Fatalf("unit contract notional: %s", got)
 	}
+}
+
+// FetchAccountPositions and FetchOrders complete banexg.PositionFetcher and banexg.OrderFetcher.
+func (e *fakeBanexgSession) FetchAccountPositions(symbols []string, params map[string]any) ([]*banexg.Position, *errs.Error) {
+	return e.FetchPositions(symbols, params)
+}
+
+func (e *fakeBanexgSession) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
+	return nil, nil
 }

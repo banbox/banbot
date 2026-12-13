@@ -18,7 +18,7 @@ import (
 // entryFakeVenue is a venue session the entry composition can create through exgmarket.MarketOptions.New: it lists a
 // market table and nothing else. Any other exchange call panics (nil interface).
 type entryFakeVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	info   *banexg.ExgInfo
 	base   *banexg.Exchange
 	table  banexg.MarketMap
@@ -300,4 +300,10 @@ func TestSingleVenueCompositionsRejectTwoTradingVenues(t *testing.T) {
 		}
 		assertSeveral(t, typed, "mixed factor backtest")
 	})
+}
+
+func (v *entryFakeVenue) AllMarkets() banexg.MarketMap { return v.GetExg().AllMarkets() }
+
+func (v *entryFakeVenue) CurrencyByCode(code string) *banexg.Currency {
+	return v.GetExg().CurrencyByCode(code)
 }

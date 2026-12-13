@@ -6,7 +6,6 @@ import (
 
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
@@ -25,9 +24,9 @@ func marketsRuntime(t *testing.T, venues ...[2]string) *data.RuntimeDeps {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var exchanges []banexg.BanExchange
+	var exchanges []banexg.Venue
 	for _, venue := range venues {
-		exchanges = append(exchanges, exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: venue[0], MarketType: venue[1]}}))
+		exchanges = append(exchanges, &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: venue[0], MarketType: venue[1]}})
 	}
 	markets := exgmarket.MarketsOf(exchanges...)
 	catalog.BindMarkets(markets)

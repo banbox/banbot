@@ -24,14 +24,10 @@ func assertVenueNotSupported(t *testing.T, err *errs.Error, what, venue string) 
 
 func TestDataOnlyVenueDegradesHonestly(t *testing.T) {
 	stub := &feedVenueStub{bareVenueStub: bareVenueStub{id: "feedonly"}}
-	wrapped := AsBanExchange(stub)
-	if _, ok := wrapped.(*VenueExchange); !ok {
-		t.Fatalf("AsBanExchange = %T, want a VenueExchange around a partial venue", wrapped)
-	}
-	// both the bare method-set adapter and the BotExchange the runtime puts around it must answer the same
-	for name, exchange := range map[string]banexg.BanExchange{
-		"VenueExchange": wrapped,
-		"BotExchange":   &BotExchange{BanExchange: wrapped},
+	// the bare adapter and a transparent wrapper around it must answer the same
+	for name, exchange := range map[string]banexg.Venue{
+		"adapter": stub,
+		"wrapper": &wrapperStub{Venue: stub},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if Underlying(exchange) != any(stub) {
@@ -40,9 +36,9 @@ func TestDataOnlyVenueDegradesHonestly(t *testing.T) {
 			if VenueID(exchange) != "feedonly" {
 				t.Fatalf("VenueID = %q", VenueID(exchange))
 			}
-			// the wrapper carries the method, the venue does not have the capability
-			if _, carries := exchange.(banexg.OrderTrader); !carries {
-				t.Fatal("test premise: the wrapper carries the OrderTrader method set")
+			// the wrapper carries only the core methods: asserting on it directly proves nothing
+			if _, carries := exchange.(banexg.OrderTrader); carries {
+				t.Fatal("test premise: nothing in the chain implements OrderTrader")
 			}
 			if Supports[banexg.OrderTrader](exchange) {
 				t.Fatal("Supports[OrderTrader] must be false for a data-only venue")
@@ -60,6 +56,9 @@ func TestDataOnlyVenueDegradesHonestly(t *testing.T) {
 				Supports[banexg.TickerFetcher](exchange), Supports[banexg.LastPriceFetcher](exchange),
 				Supports[banexg.BalanceFetcher](exchange), Supports[banexg.FundingFetcher](exchange),
 				Supports[banexg.OrderBookFetcher](exchange), Supports[banexg.OHLCVWatcher](exchange),
+				Supports[banexg.OrderFetcher](exchange), Supports[banexg.OrderEditor](exchange),
+				Supports[banexg.LeverageSetter](exchange), Supports[banexg.IncomeFetcher](exchange),
+				Supports[banexg.MyTradeWatcher](exchange), Supports[banexg.MarkPriceWatcher](exchange),
 			} {
 				if missing {
 					t.Fatal("a capability the adapter lacks was reported as supported")
@@ -67,6 +66,8 @@ func TestDataOnlyVenueDegradesHonestly(t *testing.T) {
 			}
 			_, err = Require[banexg.LeverageBrackets](exchange)
 			assertVenueNotSupported(t, err, "LeverageBrackets", "feedonly")
+			_, err = Require[banexg.BalanceFetcher](exchange)
+			assertVenueNotSupported(t, err, "BalanceFetcher", "feedonly")
 
 			// what the venue has still works through the wrappers
 			if !Supports[banexg.OHLCVFetcher](exchange) {
@@ -80,53 +81,8 @@ func TestDataOnlyVenueDegradesHonestly(t *testing.T) {
 			if bars, err := fetcher.FetchOHLCV("A", "1d", 0, 1, nil); err != nil || len(bars) != 1 || stub.ohlcvCalls != before+1 {
 				t.Fatalf("FetchOHLCV through the wrapper = %v, %v", bars, err)
 			}
-
-			// calling an unsupported method returns the typed error; nothing panics
-			_, err = exchange.CreateOrder("A", "limit", "buy", 1, 1, nil)
-			assertVenueNotSupported(t, err, "CreateOrder", "feedonly")
-			_, err = exchange.CancelOrder("1", "A", nil)
-			assertVenueNotSupported(t, err, "CancelOrder", "feedonly")
-			_, err = exchange.EditOrder("A", "1", "buy", 1, 1, nil)
-			assertVenueNotSupported(t, err, "EditOrder", "feedonly")
-			_, err = exchange.FetchAccountPositions(nil, nil)
-			assertVenueNotSupported(t, err, "FetchAccountPositions", "feedonly")
-			_, err = exchange.FetchPositions(nil, nil)
-			assertVenueNotSupported(t, err, "FetchPositions", "feedonly")
-			_, err = exchange.CalcMaintMargin("A", 100)
-			assertVenueNotSupported(t, err, "CalcMaintMargin", "feedonly")
-			assertVenueNotSupported(t, exchange.LoadLeverageBrackets(false, nil), "LoadLeverageBrackets", "feedonly")
-			_, err = exchange.SetLeverage(2, "A", nil)
-			assertVenueNotSupported(t, err, "SetLeverage", "feedonly")
-			_, err = exchange.FetchBalance(nil)
-			assertVenueNotSupported(t, err, "FetchBalance", "feedonly")
-			_, err = exchange.FetchTicker("A", nil)
-			assertVenueNotSupported(t, err, "FetchTicker", "feedonly")
-			_, err = exchange.FetchTickers(nil, nil)
-			assertVenueNotSupported(t, err, "FetchTickers", "feedonly")
-			_, err = exchange.FetchOrderBook("A", 5, nil)
-			assertVenueNotSupported(t, err, "FetchOrderBook", "feedonly")
-			_, err = exchange.FetchOrders("A", 0, 1, nil)
-			assertVenueNotSupported(t, err, "FetchOrders", "feedonly")
-			_, err = exchange.FetchFundingRate("A", nil)
-			assertVenueNotSupported(t, err, "FetchFundingRate", "feedonly")
-			_, err = exchange.FetchIncomeHistory("", "A", 0, 1, nil)
-			assertVenueNotSupported(t, err, "FetchIncomeHistory", "feedonly")
-			_, err = exchange.WatchOHLCVs(nil, nil)
-			assertVenueNotSupported(t, err, "WatchOHLCVs", "feedonly")
-			_, err = exchange.WatchMyTrades(nil)
-			assertVenueNotSupported(t, err, "WatchMyTrades", "feedonly")
-			_, err = exchange.WatchMarkPrices(nil, nil)
-			assertVenueNotSupported(t, err, "WatchMarkPrices", "feedonly")
-			if lev, maxLev := exchange.GetLeverage("A", 100, ""); lev != 0 || maxLev != 0 {
-				t.Fatalf("GetLeverage on a venue without brackets = %v/%v, want 0/0 (nothing known)", lev, maxLev)
-			}
 		})
 	}
-
-	// BotExchange adds FetchLastPrices: without tickers behind it, it is an honest not-supported too
-	bot := &BotExchange{BanExchange: wrapped}
-	_, err := bot.FetchLastPrices([]string{"A"}, nil)
-	assertVenueNotSupported(t, err, "FetchLastPrices", "feedonly")
 }
 
 // tickerVenueStub serves klines and tickers, but has no dedicated last-price endpoint.
@@ -148,35 +104,30 @@ func (v *tickerVenueStub) FetchTickers(symbols []string, _ map[string]interface{
 	return res, nil
 }
 
-func TestBotExchangeDerivesLastPricesOnlyFromRealTickers(t *testing.T) {
+func TestLastPricesFallBackToRealTickersOnly(t *testing.T) {
 	stub := &tickerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "tick"}}}
-	bare := AsBanExchange(stub)
-	if Supports[banexg.LastPriceFetcher](bare) {
-		t.Fatal("the adapter has no last-price source and no BotExchange derives one")
+	if Supports[banexg.LastPriceFetcher](stub) {
+		t.Fatal("the adapter has no last-price source of its own")
 	}
-	bot := &BotExchange{BanExchange: bare}
-	fetcher, err := Require[banexg.LastPriceFetcher](bot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fetcher != banexg.LastPriceFetcher(bot) {
-		t.Fatalf("last prices must be served by the BotExchange, got %T", fetcher)
-	}
-	prices, err := fetcher.FetchLastPrices([]string{"A"}, nil)
+	prices, err := banexg.LastPrices(stub, []string{"A"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(prices) != 1 || prices[0].Symbol != "A" || prices[0].Price != 7 || stub.tickerCalls != 1 {
 		t.Fatalf("derived last prices = %+v after %d ticker calls", prices, stub.tickerCalls)
 	}
+	// without tickers there is nothing to derive from
+	if _, err = banexg.LastPrices(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feedonly"}}, []string{"A"}, nil); err == nil || err.Code != errs.CodeNotSupport {
+		t.Fatalf("last prices without tickers = %v, want CodeNotSupport", err)
+	}
 }
 
 func TestCapabilityReturnsTheOutermostImplementer(t *testing.T) {
 	stub := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "brk"}}}
-	fence := &fenceStub{BanExchange: AsBanExchange(stub)}
-	for name, exchange := range map[string]banexg.BanExchange{
-		"fence":               fence,
-		"BotExchange > fence": &BotExchange{BanExchange: fence},
+	fence := &fenceStub{Venue: stub}
+	for name, exchange := range map[string]banexg.Venue{
+		"fence":           fence,
+		"wrapper > fence": &wrapperStub{Venue: fence},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fence.orders, stub.created = nil, nil
@@ -187,8 +138,8 @@ func TestCapabilityReturnsTheOutermostImplementer(t *testing.T) {
 			if !ok {
 				t.Fatal("a capable adapter behind an intercepting wrapper must report OrderTrader")
 			}
-			if trader != banexg.OrderTrader(exchange) {
-				t.Fatalf("Capability returned %T, want the outermost object so the wrapper stays in the call path", trader)
+			if trader != banexg.OrderTrader(fence) {
+				t.Fatalf("Capability returned %T, want the outermost implementer so the intercepting fence stays in the call path", trader)
 			}
 			if _, err := trader.CreateOrder("A", "limit", "buy", 1, 1, nil); err != nil {
 				t.Fatal(err)
@@ -203,17 +154,12 @@ func TestCapabilityReturnsTheOutermostImplementer(t *testing.T) {
 	}
 
 	// the same wrapper around a venue that cannot trade gains nothing by carrying the method
-	weak := &fenceStub{BanExchange: AsBanExchange(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feedonly"}})}
-	if Supports[banexg.OrderTrader](weak) || Supports[banexg.OrderTrader](&BotExchange{BanExchange: weak}) {
+	weak := &fenceStub{Venue: &feedVenueStub{bareVenueStub: bareVenueStub{id: "feedonly"}}}
+	if Supports[banexg.OrderTrader](weak) || Supports[banexg.OrderTrader](&wrapperStub{Venue: weak}) {
 		t.Fatal("an intercepting wrapper must not add a capability the adapter lacks")
 	}
 	_, err := Require[banexg.OrderTrader](weak)
 	assertVenueNotSupported(t, err, "OrderTrader", "feedonly")
-	_, err = weak.CreateOrder("A", "limit", "buy", 1, 1, nil)
-	assertVenueNotSupported(t, err, "CreateOrder", "feedonly")
-	if len(weak.orders) != 1 {
-		t.Fatalf("the wrapper saw %d orders, want 1", len(weak.orders))
-	}
 }
 
 func TestCapabilityHelpersHandleNilAndMetadataFreeExchanges(t *testing.T) {
@@ -224,7 +170,7 @@ func TestCapabilityHelpersHandleNilAndMetadataFreeExchanges(t *testing.T) {
 	if !IsNotSupported(err) || !strings.Contains(err.Short(), "OHLCVFetcher is not supported by venue") {
 		t.Fatalf("Require on nil = %v", err)
 	}
-	if VenueID(nil) != "" || Underlying(nil) != nil || AsBanExchange(nil) != nil {
+	if VenueID(nil) != "" || Underlying(nil) != nil {
 		t.Fatal("nil helpers must stay nil/empty")
 	}
 	// Info on a stub with a nil embedded interface panics: VenueID reports "" instead

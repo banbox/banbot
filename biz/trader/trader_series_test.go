@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
@@ -198,7 +197,7 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 		strategies := engine.NewState()
 		strategies.SetInfoJobMap(config.DefAcc, subKey, newJob())
 		trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{
-			Env:        &rtenv.Env{Symbols: symbols, Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}), banexg.MarketSpot)},
+			Env:        &rtenv.Env{Symbols: symbols, Markets: marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}, banexg.MarketSpot)},
 			Strategies: strategies,
 			// the runtime's market is the spot market of the venue the instrument is scoped to
 		})

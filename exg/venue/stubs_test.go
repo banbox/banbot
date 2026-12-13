@@ -56,13 +56,22 @@ func (v *orderOnlyVenueStub) CreateOrder(symbol, _, _ string, _, _ float64, _ ma
 
 // fenceStub is a runtime wrapper installed around a shared session: it intercepts CreateOrder.
 type fenceStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	orders []string
 }
 
-func (f *fenceStub) UnderlyingExchange() banexg.BanExchange { return f.BanExchange }
+func (f *fenceStub) UnderlyingVenue() banexg.Venue { return f.Venue }
 
 func (f *fenceStub) CreateOrder(symbol, odType, side string, amount, price float64, params map[string]interface{}) (*banexg.Order, *errs.Error) {
 	f.orders = append(f.orders, symbol)
-	return f.BanExchange.CreateOrder(symbol, odType, side, amount, price, params)
+	return f.Venue.(banexg.OrderTrader).CreateOrder(symbol, odType, side, amount, price, params)
+}
+
+// wrapperStub is a transparent wrapper (a recorder, a facade) around a venue: it carries the core methods only.
+type wrapperStub struct{ banexg.Venue }
+
+func (w *wrapperStub) UnderlyingVenue() banexg.Venue { return w.Venue }
+
+func (f *fenceStub) CancelOrder(id, symbol string, params map[string]interface{}) (*banexg.Order, *errs.Error) {
+	return f.Venue.(banexg.OrderTrader).CancelOrder(id, symbol, params)
 }

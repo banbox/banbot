@@ -14,7 +14,7 @@ type archiveTestCall struct {
 }
 
 type ArchiveTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX        *banexg.ExgInfo
 	ArchiveCalls []archiveTestCall
 	ApiCalls     []archiveTestCall

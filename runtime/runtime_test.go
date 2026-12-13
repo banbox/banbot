@@ -18,7 +18,6 @@ import (
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -138,7 +137,7 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	}
 	process := NewProcess()
 	defer process.Close()
-	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
+	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	markets := exgmarket.MarketsOf(exchange)
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
@@ -205,7 +204,7 @@ func (s *processTrackingScheduler) Stop() context.Context {
 }
 
 type processBlockingExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	entered chan struct{}
 	release chan struct{}
 	once    sync.Once

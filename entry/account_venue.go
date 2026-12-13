@@ -29,7 +29,7 @@ type accountVenue struct {
 	VenueID string
 	// Type is the venue market type of the session ("" = the venue's default).
 	Type     string
-	Exchange banexg.BanExchange
+	Exchange banexg.Venue
 	// Markets are the markets of the runtime the account trades, in label order.
 	Markets []*exgmarket.MarketCtx
 	// Paper is true when the account is simulated (dry_run): the ledger fills orders itself and never reaches

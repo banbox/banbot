@@ -31,18 +31,18 @@ func (*KlineSyncTestDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.
 }
 
 type KlineSyncFactoryExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 type AdjustmentUnavailableExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX *banexg.ExgInfo
 }
 
 func (e *AdjustmentUnavailableExchange) Info() *banexg.ExgInfo { return e.InfoX }
 
 type AdjustmentProviderExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX  *banexg.ExgInfo
 	Called bool
 }

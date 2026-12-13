@@ -16,7 +16,7 @@ import (
 )
 
 type closeToolExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	openCalls     []string
 	positionCalls []string
 	cancelCalls   []string
@@ -45,7 +45,7 @@ func (e *closeToolExchange) CreateOrder(symbol, _ string, _ string, _ float64, _
 	return &banexg.Order{Status: "filled"}, nil
 }
 
-func closeToolDeps(exchange banexg.BanExchange) *biz.RuntimeDeps {
+func closeToolDeps(exchange banexg.Venue) *biz.RuntimeDeps {
 	state := &core.State{}
 	return &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Markets: exgmarket.MarketsOf(exchange), Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},

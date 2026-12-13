@@ -68,7 +68,7 @@ func OptGreeksRecord(sid int32, g *banexg.OptionGreeks) *orm.DataRecord {
 
 // FetchOptGreeksRecords downloads the current greeks of the options from a venue with banexg.GreeksFetcher: one
 // row per option the venue answered for (matched by symbol).
-func FetchOptGreeksRecords(exchange banexg.BanExchange, options []*orm.Instrument) (map[int32]*orm.DataRecord, *errs.Error) {
+func FetchOptGreeksRecords(exchange banexg.Venue, options []*orm.Instrument) (map[int32]*orm.DataRecord, *errs.Error) {
 	fetcher, err := exgvenue.Require[banexg.GreeksFetcher](exchange)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func FetchOptGreeksRecords(exchange banexg.BanExchange, options []*orm.Instrumen
 }
 
 // SyncOptGreeks stores the current greeks of options and returns how many rows were written.
-func SyncOptGreeks(ctx context.Context, store *series.SeriesStore, exchange banexg.BanExchange, options []*orm.Instrument) (int, *errs.Error) {
+func SyncOptGreeks(ctx context.Context, store *series.SeriesStore, exchange banexg.Venue, options []*orm.Instrument) (int, *errs.Error) {
 	if store == nil {
 		return 0, errs.NewMsg(core.ErrBadConfig, "sync option greeks: a series store is required")
 	}

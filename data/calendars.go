@@ -27,7 +27,7 @@ func EnsureCalendars(deps *RuntimeDeps, instruments []*orm.Instrument) *errs.Err
 	}
 	calendars := deps.Symbols.Calendars()
 	// Group the session-calendar instruments by the venue that serves them.
-	groups := make(map[banexg.BanExchange][]*orm.Instrument)
+	groups := make(map[banexg.Venue][]*orm.Instrument)
 	for _, ins := range instruments {
 		if calendars.Ref(ins) == nil {
 			continue

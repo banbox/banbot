@@ -16,7 +16,7 @@ import (
 
 // scoringStateForTest binds a backtest strategy state whose clock is valid, so
 // K-line scoring options come only from this runtime's config.
-func scoringStateForTest(cfg *config.Config, symbols *catalog.Catalog, exchange banexg.BanExchange) *State {
+func scoringStateForTest(cfg *config.Config, symbols *catalog.Catalog, exchange banexg.Venue) *State {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	return NewStateWithEnv(&rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols, Markets: exgmarket.MarketsOf(exchange)})

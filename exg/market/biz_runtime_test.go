@@ -28,14 +28,14 @@ func TestNewMarketsUsesVenueBoundEnvironmentCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := exchange.GetExg().Accounts["default"]
+	account, _ := exchange.GetAccount("default")
 	if account == nil || account.Creds == nil {
 		t.Fatalf("runtime exchange account credentials missing: %#v", account)
 	}
 	if account.Creds.ApiKey != "runtime-test" {
 		t.Fatalf("runtime credentials = %q, want runtime-test", account.Creds.ApiKey)
 	}
-	if other := exchange.GetExg().Accounts["legacy"]; other != nil {
+	if other, _ := exchange.GetAccount("legacy"); other != nil {
 		t.Fatalf("an account bound to another venue reached the binance session: %#v", other)
 	}
 	if got := markets.Get("crypto").Accounts; len(got) != 1 || got[0] != "default" {

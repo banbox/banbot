@@ -1587,4 +1587,3 @@ func (c *ClientIO) SetVal(args *KeyValExpire) *errs.Error {
 		Data:   *args,
 	})
 }
-

@@ -137,7 +137,7 @@ func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.
 
 // identityExchange returns the data venue session of a (venue id, market type) identity with its market table
 // loaded: the session of rt's market, else a session owned by this entry session.
-func (s *explicitEntrySession) identityExchange(markets *exgmarket.Markets, parent *config.Spec, name, marketType string) (banexg.BanExchange, *errs.Error) {
+func (s *explicitEntrySession) identityExchange(markets *exgmarket.Markets, parent *config.Spec, name, marketType string) (banexg.Venue, *errs.Error) {
 	if market := marketForIdentity(markets, name, marketType); market != nil {
 		return market.DataExchange(), nil
 	}
@@ -200,7 +200,7 @@ func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) 
 	s.marketsMu.Lock()
 	defer s.marketsMu.Unlock()
 	if s.brackets == nil {
-		s.brackets = make(map[banexg.BanExchange]bool)
+		s.brackets = make(map[banexg.Venue]bool)
 	}
 	if err = initLeverageBrackets(markets, snapshot, mode, s.netDisable, s.logger, s.brackets); err != nil {
 		return nil, err
@@ -284,9 +284,9 @@ func configVenueIDs(cfg *config.Config) []string {
 
 // instrumentsByDataVenue groups instruments by the data venue session of their market. An instrument no market
 // of the runtime serves is an error: nothing can be downloaded for it.
-func instrumentsByDataVenue(symbols *ormCatalog.Catalog, items map[int32]*orm.Instrument) (map[banexg.BanExchange]map[int32]*orm.Instrument, []banexg.BanExchange, *errs.Error) {
-	groups := make(map[banexg.BanExchange]map[int32]*orm.Instrument)
-	var order []banexg.BanExchange
+func instrumentsByDataVenue(symbols *ormCatalog.Catalog, items map[int32]*orm.Instrument) (map[banexg.Venue]map[int32]*orm.Instrument, []banexg.Venue, *errs.Error) {
+	groups := make(map[banexg.Venue]map[int32]*orm.Instrument)
+	var order []banexg.Venue
 	sids := make([]int32, 0, len(items))
 	for sid := range items {
 		sids = append(sids, sid)

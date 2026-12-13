@@ -32,12 +32,12 @@ type Venue struct {
 	Key string
 	// Type is the market type the session is set to ("" = the adapter's default).
 	Type     string
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 }
 
-// Exchange is the session as the BanExchange method set banbot passes around. Having a method there does not
-// mean the venue has the capability: use Capability / Require / Supports.
-func (v *Venue) Exchange() banexg.BanExchange {
+// Exchange is the session's venue: the core Venue interface. Anything beyond it (orders, balances, streams ...) is a
+// capability the venue may lack: resolve it with exgvenue.Capability / Require / Supports.
+func (v *Venue) Exchange() banexg.Venue {
 	if v == nil {
 		return nil
 	}
@@ -87,7 +87,7 @@ func (m *MarketCtx) RulePatches(symbol string) (class, own *rule.Patch) {
 }
 
 // DataExchange is the venue klines and reference data are read from.
-func (m *MarketCtx) DataExchange() banexg.BanExchange {
+func (m *MarketCtx) DataExchange() banexg.Venue {
 	if m == nil {
 		return nil
 	}
@@ -116,7 +116,7 @@ func (m *MarketCtx) CanTrade() bool {
 }
 
 // TradeExchange is the venue orders are sent to. A market without a broker yields a typed not-supported error.
-func (m *MarketCtx) TradeExchange() (banexg.BanExchange, *errs.Error) {
+func (m *MarketCtx) TradeExchange() (banexg.Venue, *errs.Error) {
 	if m == nil {
 		return nil, errs.NewMsg(errs.CodeNotSupport, "no market context: trading is not supported")
 	}
@@ -128,7 +128,7 @@ func (m *MarketCtx) TradeExchange() (banexg.BanExchange, *errs.Error) {
 
 // PaperExchange is the venue whose instrument rules a simulated fill uses: the broker when there is one, else
 // the data venue.
-func (m *MarketCtx) PaperExchange() banexg.BanExchange {
+func (m *MarketCtx) PaperExchange() banexg.Venue {
 	if m.CanTrade() {
 		return m.Trade.exchange
 	}
@@ -271,7 +271,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 		if opts.NetDisable {
 			raw.SetNetDisable(true)
 		}
-		venue := &Venue{ID: id, Key: key, Type: market.Type, exchange: &exgvenue.BotExchange{BanExchange: exgvenue.AsBanExchange(raw)}}
+		venue := &Venue{ID: id, Key: key, Type: market.Type, exchange: raw}
 		sessions[key] = venue
 		set.venues = append(set.venues, venue)
 		return venue, nil
@@ -454,7 +454,7 @@ func venueKey(id, env string, options map[string]interface{}) string {
 // "<venue id>_<market type>" (just the venue id when it reports no type), with the exchange as both data and
 // trading venue and the paper account bound. Closing the set does not close the sessions. It serves tools that
 // work on one venue and tests with fake adapters.
-func MarketsOf(exchanges ...banexg.BanExchange) *Markets {
+func MarketsOf(exchanges ...banexg.Venue) *Markets {
 	set := &Markets{byLabel: make(map[string]*MarketCtx)}
 	for _, exchange := range exchanges {
 		if exchange == nil {
@@ -479,7 +479,7 @@ func MarketsOf(exchanges ...banexg.BanExchange) *Markets {
 // AddMarket adds a market over existing sessions (trade may be nil). Sessions are shared with the markets
 // already in the set that use the same exchange object. It is meant for composition in code; configured
 // runtimes use NewMarkets.
-func (s *Markets) AddMarket(ctx *MarketCtx, data, trade banexg.BanExchange) *MarketCtx {
+func (s *Markets) AddMarket(ctx *MarketCtx, data, trade banexg.Venue) *MarketCtx {
 	if s == nil || ctx == nil || data == nil {
 		return nil
 	}
@@ -504,7 +504,7 @@ func (s *Markets) AddMarket(ctx *MarketCtx, data, trade banexg.BanExchange) *Mar
 	return ctx
 }
 
-func (s *Markets) session(exchange banexg.BanExchange, marketType string) *Venue {
+func (s *Markets) session(exchange banexg.Venue, marketType string) *Venue {
 	for _, venue := range s.venues {
 		if sameSession(venue.exchange, exchange) {
 			return venue
@@ -650,7 +650,7 @@ func (s *Markets) OnVenue(id string) []*MarketCtx {
 // AccountExchange returns the trading venue of an account: the broker of the markets the account trades. An
 // account that trades several venues (the paper account of a multi-broker runtime) or none has no single venue
 // and yields a typed error.
-func (s *Markets) AccountExchange(account string) (banexg.BanExchange, *errs.Error) {
+func (s *Markets) AccountExchange(account string) (banexg.Venue, *errs.Error) {
 	var found *Venue
 	for _, market := range s.List() {
 		if !market.CanTrade() || !market.TradedBy(account) {
@@ -692,7 +692,7 @@ func (s *Markets) TradeMarkets(id string) []*MarketCtx {
 
 // Rebind returns a copy of the set in which every market that used session old uses exchange instead (a wrapper
 // installed by one runtime around a shared session). The copy does not own the sessions.
-func (s *Markets) Rebind(old, exchange banexg.BanExchange) *Markets {
+func (s *Markets) Rebind(old, exchange banexg.Venue) *Markets {
 	if s == nil {
 		return nil
 	}
@@ -749,7 +749,7 @@ func (s *Markets) Refs() []core.MarketRef {
 
 // sameSession reports whether two adapters are the same session object. An adapter of a non-comparable dynamic
 // type (a struct value holding a slice or map) is never the same as another: comparing it would panic.
-func sameSession(a, b banexg.BanExchange) bool {
+func sameSession(a, b banexg.Venue) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}

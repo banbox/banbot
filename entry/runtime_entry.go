@@ -62,7 +62,7 @@ type explicitEntrySession struct {
 	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
 	symbols map[string]*ormCatalog.Catalog
 	// brackets records the venue sessions whose leverage brackets are installed (once per session).
-	brackets map[banexg.BanExchange]bool
+	brackets map[banexg.Venue]bool
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
 	live *exgmarket.Markets
 	// newVenue replaces the venue constructor (exgmarket.MarketOptions.New); nil = the banexg registry.
@@ -225,7 +225,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 	s.marketsMu.Lock()
 	defer s.marketsMu.Unlock()
 	if s.brackets == nil {
-		s.brackets = make(map[banexg.BanExchange]bool)
+		s.brackets = make(map[banexg.Venue]bool)
 	}
 	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.Mode().String(), s.netDisable, s.logger, s.brackets)
 }
@@ -234,7 +234,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 // its data venue) once per venue session. A venue whose adapter has no leverage brackets, or whose session is
 // not a contract session, is skipped. Offline replays and runs on a configured market snapshot use the adapter's
 // deterministic defaults; networked runs first load the rules of the account bound to the venue.
-func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
+func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.Venue]bool) *errs.Error {
 	for _, market := range markets.List() {
 		exchange := market.PaperExchange()
 		if exchange == nil || done[exchange] {
