@@ -37,7 +37,7 @@ func TestPaperMatcherGuards(t *testing.T) {
 		return ledger.VisibleQuote{Bid: bd(price), Ask: bd(price), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 1000}
 	}
 	// limit-up lock: a buy at the upper limit does not fill, it rests; a market buy is rejected
-	if err := venue.SetMarketState(inst.ID, ledger.MarketState{LimitUp: 11, LimitDown: 9}); err != nil {
+	if err := venue.SetMarketState(t.Context(), inst.ID, ledger.MarketState{LimitUp: 11, LimitDown: 9}); err != nil {
 		t.Fatal(err)
 	}
 	receipt, err := venue.Submit(ctx, paperOrderIntent("lock-limit", inst, ledger.Buy, 100, "11", "11", day), "c1")
@@ -59,7 +59,7 @@ func TestPaperMatcherGuards(t *testing.T) {
 		t.Fatal(verdict, code)
 	}
 	// the next day's band: the resting order fills at its limit with the rule set's fees, not the flat rate
-	venue.SetMarketState(inst.ID, ledger.MarketState{LimitUp: 12.1, LimitDown: 9.9})
+	venue.SetMarketState(t.Context(), inst.ID, ledger.MarketState{LimitUp: 12.1, LimitDown: 9.9})
 	if ids, err := venue.AdvanceQuote(ctx, inst.ID, quote("10.9", day+20), day+20); err != nil || len(ids) != 1 {
 		t.Fatalf("unlocked: %v %v", ids, err)
 	}
@@ -70,18 +70,18 @@ func TestPaperMatcherGuards(t *testing.T) {
 	wantFee(t, "rule fees", *fill.Fees, "5.01", "5", "0", "0.01", "0", "0")
 
 	// suspension rejects; a closed session defers; an auction defers
-	venue.SetMarketState(inst.ID, ledger.MarketState{Status: rule.StatusSuspended})
+	venue.SetMarketState(t.Context(), inst.ID, ledger.MarketState{Status: rule.StatusSuspended})
 	if receipt, _ = venue.Submit(ctx, paperOrderIntent("suspended", inst, ledger.Buy, 100, "10", "10", day+30), "c3"); !receipt.Rejected {
 		t.Fatal("suspended instrument accepted an order")
 	}
-	venue.SetMarketState(inst.ID, ledger.MarketState{OutOfSession: true})
+	venue.SetMarketState(t.Context(), inst.ID, ledger.MarketState{OutOfSession: true})
 	if receipt, _ = venue.Submit(ctx, paperOrderIntent("closed", inst, ledger.Buy, 100, "10", "10", day+40), "c4"); receipt.Rejected || len(receipt.Fills) != 0 {
 		t.Fatalf("out of session: %+v", receipt)
 	}
 	if ids, _ := venue.AdvanceQuote(ctx, inst.ID, quote("10", day+50), day+50); len(ids) != 0 {
 		t.Fatal("filled outside the session")
 	}
-	venue.SetMarketState(inst.ID, ledger.MarketState{Session: calendar.KindRegular})
+	venue.SetMarketState(t.Context(), inst.ID, ledger.MarketState{Session: calendar.KindRegular})
 	if ids, _ := venue.AdvanceQuote(ctx, inst.ID, quote("10", day+60), day+60); len(ids) != 1 {
 		t.Fatal("regular session must fill the resting order")
 	}

@@ -230,7 +230,7 @@ type scenario struct {
 func (s *scenario) bar(symbol, at string, values map[string]any) {
 	s.w.t.Helper()
 	for _, h := range s.hosts {
-		if err := h.ObserveBar(symbol, s.w.at(at), values); err != nil {
+		if err := h.ObserveBar(s.w.t.Context(), symbol, s.w.at(at), values); err != nil {
 			s.w.t.Fatalf("bar %s %s: %v", symbol, at, err)
 		}
 	}
@@ -473,7 +473,7 @@ func TestRemoteSettleHubRestartBetweenExAndPay(t *testing.T) {
 	opts := w.a.borrow.Service().Opts
 	key := w.key()
 	_ = w.server.Close()
-	err := host.ObserveBar("600000", w.at("2024-03-11 10:00"), bar(9.6))
+	err := host.ObserveBar(t.Context(), "600000", w.at("2024-03-11 10:00"), bar(9.6))
 	if err == nil {
 		t.Fatal("a delivery to a stopped Hub reported success")
 	}
@@ -671,7 +671,7 @@ func TestRemoteSettleDegradedDeliveryRetries(t *testing.T) {
 	port.mu.Lock()
 	port.cut = true
 	port.mu.Unlock()
-	err := host.ObserveBar("600000", w.at("2024-03-05 09:31"), bar(10))
+	err := host.ObserveBar(t.Context(), "600000", w.at("2024-03-05 09:31"), bar(10))
 	if !errors.Is(err, hubpkg.ErrHubRequestFailed) {
 		t.Fatalf("err = %v", err)
 	}

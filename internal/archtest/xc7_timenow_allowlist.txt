@@ -3,7 +3,6 @@
 banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
 biz/account/wallet.go 3  # exchange balance-sync staleness (SyncMS stamp and its max-age check) of a real account; simulated accounts have no venue fetch, so no backtest time is read
 biz/orders/ts_committer.go 1  # journalCommitter.now: the live/dry-run journal committer stamps commands with wall-clock time; replayCommitter uses the simulated clock
-biz/orders/ts_order_archive.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/rolls/roll_live.go 1  # live venue snapshot: asks the venue for price limits of the last 48 wall-clock hours; the roll book is live-only
 control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
 control/script_preauth.go 1  # default of the injectable ScriptPreAuthGuard.Now; production guards run live and tests inject a clock

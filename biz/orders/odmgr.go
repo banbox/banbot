@@ -347,7 +347,7 @@ func (o *SimBroker) SymbolFundingPoints(sid int32) ([]fundingRatePoint, bool) {
 					}
 				}
 				info := orm.NewFundingRateSeriesInfo(orm.DefaultFundingRateTF)
-				if rows, qErr := repo.QuerySeriesRange(context.Background(), info, exs.ID, startMS, endMS, 0); qErr == nil && len(rows) > 0 {
+				if rows, qErr := repo.QuerySeriesRange(o.ctx(), info, exs.ID, startMS, endMS, 0); qErr == nil && len(rows) > 0 {
 					stored = make([]fundingRatePoint, 0, len(rows))
 					for _, row := range rows {
 						if row == nil {
@@ -919,19 +919,9 @@ func (o *SimBroker) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 }
 
 func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, doCheck bool) (*ormo.InOutOrder, *errs.Error) {
-	// what the instrument allows comes from its rule set: short selling, and whether leverage applies at all
-	// (a fully paid instrument has none)
-	adjustable := exs.Kind != orm.KindSpot // without a rule set: contracts have adjustable leverage
-	if o.Symbols != nil {
-		if rs, rErr := o.Symbols.RuleSet(exs.ID); rErr == nil && rs != nil {
-			adjustable = rs.Margin().Mode == "leverage"
-			if req.Short {
-				if why := rs.CanOpen(rule.Sell); why == rule.NoShort {
-					o.reportRequestRejection(exs, tf, req, why.String(), "")
-					return nil, errs.NewMsg(core.ErrRunTime, "short order rejected for %s: %s", exs.Symbol, why.String())
-				}
-			}
-		}
+	adjustable, err := o.entryLeverageAdjustable(exs, tf, req)
+	if err != nil {
+		return nil, err
 	}
 	isSpot := !adjustable // leverage is the caller's choice only where the rule set has an adjustable one
 	if doCheck {
@@ -941,27 +931,7 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 			return nil, nil
 		}
 	}
-	if isSpot {
-		req.Leverage = 1 // ignored where the rule set has no adjustable leverage
-	}
-	if req.Leverage == 0 {
-		req.Leverage = 1
-		if !isSpot {
-			exchange := o.ExchangeFor(exs)
-			if exchange != nil {
-				exInfo := exchange.Info()
-				if exInfo != nil && exInfo.FixedLvg {
-					req.Leverage = fixedLeverage(exchange, exs.Symbol, o.Account)
-				} else {
-					req.Leverage = o.accountLeverage()
-				}
-			}
-		}
-	}
-	stgVer := 0
-	if o.WalletDeps.Strategies != nil {
-		stgVer, _ = o.WalletDeps.Strategies.Version(req.StratName)
-	}
+	o.resolveEntryLeverage(exs, req, isSpot)
 	odSide := banexg.OdSideBuy
 	if req.Short {
 		odSide = banexg.OdSideSell
@@ -975,6 +945,78 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 		req.Stop = 0
 	}
 	enterPrice := EntryInitPriceWith(req.Short, req.Stop, req.Limit, price, legacyIntrabar)
+	od := o.newEntryOrder(exs, tf, req, odSide, enterPrice)
+	o.applyEntryLimitInfo(od, exs, req)
+	o.applyEntryInfo(od, req)
+	if err := applyEntryExitTriggers(od, req, enterPrice); err != nil {
+		return od, err
+	}
+	if req.ClientID != "" {
+		od.SetInfo(ormo.OdInfoClientID, req.ClientID)
+	}
+	for k, v := range req.Infos {
+		od.SetInfo(k, v)
+	}
+	err = od.Save(o.ctx())
+	if err != nil {
+		return od, err
+	}
+	o.WalletDeps.Trading.DashboardStreamFor(o.Account).Order(od, strat.OdChgEnter, "", false)
+	if o.AfterEnter != nil {
+		err = o.AfterEnter(od)
+	}
+	return od, err
+}
+
+// entryLeverageAdjustable reports whether the instrument's leverage is the caller's choice. What the instrument
+// allows comes from its rule set: short selling, and whether leverage applies at all (a fully paid instrument has
+// none). Without a rule set only contracts have adjustable leverage. A short refused by the rule set is reported
+// and returned as the error.
+func (o *SimBroker) entryLeverageAdjustable(exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, *errs.Error) {
+	adjustable := exs.Kind != orm.KindSpot
+	if o.Symbols == nil {
+		return adjustable, nil
+	}
+	rs, rErr := o.Symbols.RuleSet(exs.ID)
+	if rErr != nil || rs == nil {
+		return adjustable, nil
+	}
+	if req.Short {
+		if why := rs.CanOpen(rule.Sell); why == rule.NoShort {
+			o.reportRequestRejection(exs, tf, req, why.String(), "")
+			return false, errs.NewMsg(core.ErrRunTime, "short order rejected for %s: %s", exs.Symbol, why.String())
+		}
+	}
+	return rs.Margin().Mode == "leverage", nil
+}
+
+func (o *SimBroker) resolveEntryLeverage(exs *orm.Instrument, req *strat.EnterReq, isSpot bool) {
+	if isSpot {
+		req.Leverage = 1 // ignored where the rule set has no adjustable leverage
+	}
+	if req.Leverage != 0 {
+		return
+	}
+	req.Leverage = 1
+	if isSpot {
+		return
+	}
+	exchange := o.ExchangeFor(exs)
+	if exchange == nil {
+		return
+	}
+	if exInfo := exchange.Info(); exInfo != nil && exInfo.FixedLvg {
+		req.Leverage = fixedLeverage(exchange, exs.Symbol, o.Account)
+	} else {
+		req.Leverage = o.accountLeverage()
+	}
+}
+
+func (o *SimBroker) newEntryOrder(exs *orm.Instrument, tf string, req *strat.EnterReq, odSide string, enterPrice float64) *ormo.InOutOrder {
+	stgVer := 0
+	if o.WalletDeps.Strategies != nil {
+		stgVer, _ = o.WalletDeps.Strategies.Version(req.StratName)
+	}
 	curTimeMS := o.priceNow()
 	taskId := o.taskID()
 	od := &ormo.InOutOrder{
@@ -1013,25 +1055,34 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	if state := o.OrderState(); state != nil {
 		od.BindState(state)
 	}
+	return od
+}
+
+// applyEntryLimitInfo sets the order type and the stop-after window of a limit entry.
+func (o *SimBroker) applyEntryLimitInfo(od *ormo.InOutOrder, exs *orm.Instrument, req *strat.EnterReq) {
 	if req.Limit > 0 && req.OrderType == core.OrderTypeEmpty {
 		od.Enter.OrderType = banexg.OdTypeLimit
 	}
 	if od.Enter.OrderType == "" {
 		od.Enter.OrderType = o.orderType()
 	}
-	if req.Limit > 0 {
-		if req.Stop == 0 {
-			od.InitPrice = req.Limit
-		}
-		if req.StopBars == 0 {
-			req.StopBars = o.stopEnterBars()
-		}
-		if req.StopBars > 0 {
-			stopAfter := barsAheadEndMS(exs, od.Timeframe, o.priceNow(), req.StopBars)
-			od.SetInfo(ormo.OdInfoStopAfter, stopAfter)
-			od.SetInfo(ormo.OdInfoStopBars, req.StopBars)
-		}
+	if req.Limit <= 0 {
+		return
 	}
+	if req.Stop == 0 {
+		od.InitPrice = req.Limit
+	}
+	if req.StopBars == 0 {
+		req.StopBars = o.stopEnterBars()
+	}
+	if req.StopBars > 0 {
+		stopAfter := barsAheadEndMS(exs, od.Timeframe, o.priceNow(), req.StopBars)
+		od.SetInfo(ormo.OdInfoStopAfter, stopAfter)
+		od.SetInfo(ormo.OdInfoStopBars, req.StopBars)
+	}
+}
+
+func (o *SimBroker) applyEntryInfo(od *ormo.InOutOrder, req *strat.EnterReq) {
 	if req.OCOGroup != "" {
 		od.SetInfo(ormo.OdInfoOCOGroup, req.OCOGroup)
 	}
@@ -1048,6 +1099,9 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 			od.SetInfo(ormo.OdInfoActivePrice, req.ActivationPrice)
 		}
 	}
+}
+
+func applyEntryExitTriggers(od *ormo.InOutOrder, req *strat.EnterReq, enterPrice float64) *errs.Error {
 	if req.StopLoss > 0 {
 		err := od.SetExitTrigger(ormo.OdInfoStopLoss, &ormo.ExitTrigger{
 			Price: req.StopLoss,
@@ -1056,55 +1110,40 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 			Tag:   req.StopLossTag,
 		}, enterPrice)
 		if err != nil {
-			return od, err
+			return err
 		}
 	}
 	if len(req.TakeProfits) > 0 {
-		rungs := make([]*ormo.TPLadderRung, len(req.TakeProfits))
-		for idx, tp := range req.TakeProfits {
-			exitRate := tp.ExitRate
-			if exitRate == 0 && len(req.TakeProfits) == 1 {
-				exitRate = 1
-			}
-			rungs[idx] = &ormo.TPLadderRung{
-				Price:             tp.Price,
-				Val:               tp.Val,
-				Rate:              tp.Rate,
-				Limit:             tp.Limit,
-				ExitRate:          exitRate,
-				MoveSLToBreakeven: tp.MoveSLToBreakeven,
-				Tag:               tp.Tag,
-			}
-		}
-		od.SetTakeProfits(rungs)
+		od.SetTakeProfits(takeProfitRungs(req.TakeProfits))
 	} else if req.TakeProfit > 0 {
-		err := od.SetExitTrigger(ormo.OdInfoTakeProfit, &ormo.ExitTrigger{
+		return od.SetExitTrigger(ormo.OdInfoTakeProfit, &ormo.ExitTrigger{
 			Price: req.TakeProfit,
 			Limit: req.TakeProfitLimit,
 			Rate:  req.TakeProfitRate,
 			Tag:   req.TakeProfitTag,
 		}, enterPrice)
-		if err != nil {
-			return od, err
+	}
+	return nil
+}
+
+func takeProfitRungs(tps []strat.TakeProfitTarget) []*ormo.TPLadderRung {
+	rungs := make([]*ormo.TPLadderRung, len(tps))
+	for idx, tp := range tps {
+		exitRate := tp.ExitRate
+		if exitRate == 0 && len(tps) == 1 {
+			exitRate = 1
+		}
+		rungs[idx] = &ormo.TPLadderRung{
+			Price:             tp.Price,
+			Val:               tp.Val,
+			Rate:              tp.Rate,
+			Limit:             tp.Limit,
+			ExitRate:          exitRate,
+			MoveSLToBreakeven: tp.MoveSLToBreakeven,
+			Tag:               tp.Tag,
 		}
 	}
-	if req.ClientID != "" {
-		od.SetInfo(ormo.OdInfoClientID, req.ClientID)
-	}
-	if len(req.Infos) > 0 {
-		for k, v := range req.Infos {
-			od.SetInfo(k, v)
-		}
-	}
-	err := od.Save(o.ctx())
-	if err != nil {
-		return od, err
-	}
-	o.WalletDeps.Trading.DashboardStreamFor(o.Account).Order(od, strat.OdChgEnter, "", false)
-	if o.AfterEnter != nil {
-		err = o.AfterEnter(od)
-	}
-	return od, err
+	return rungs
 }
 
 func LegacyEntryStopAlreadyCrossedWith(short bool, stop, price float64, legacyIntrabar bool) bool {
@@ -1142,8 +1181,45 @@ func EntryInitPriceWith(short bool, stop, limit, price float64, legacyIntrabar b
 }
 
 func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
-	// Filter matching orders 筛选匹配的订单
-	var matches []*ormo.InOutOrder
+	matches, err := o.selectExitMatches(pairs, req)
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	exitAmount := exitTargetAmount(matches, req)
+	isTakeProfit, err := o.exitIsTakeProfit(matches, req)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(matches, func(a, b *ormo.InOutOrder) int {
+		return CompareExitOpenOrders(a, b, isTakeProfit || req.FilledOnly)
+	})
+	var result []*ormo.InOutOrder
+	for i, od := range matches {
+		if !req.Force && !o.canClose(od) {
+			continue
+		}
+		if exitAmount < od.Enter.Amount*0.01 {
+			if isTakeProfit {
+				// reset TakeProfit for remaining orders
+				// 剩余订单重置TakeProfit
+				err = o.resetRemainingTakeProfit(matches[i:])
+			}
+			return result, err
+		}
+		part, rate, err := o.exitMatchedOrder(od, req, exitAmount, isTakeProfit)
+		if err != nil {
+			return result, err
+		}
+		if part != nil {
+			exitAmount -= part.Enter.Amount * rate
+			result = append(result, part)
+		}
+	}
+	return result, nil
+}
+
+// selectExitMatches collects the open orders an exit request applies to.
+func (o *SimBroker) selectExitMatches(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	openOds, lock := o.OpenOrders()
 	if req.OrderID > 0 {
 		// Specify the exact order ID to exit 精确指定退出的订单ID
@@ -1154,158 +1230,137 @@ func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.In
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "req orderId not found: %d", req.OrderID)
 		}
 		req.Force = true
-		matches = append(matches, od)
-	} else {
-		parts := strings.Split(pairs, ",")
-		pairMap := make(map[string]bool)
-		for _, p := range parts {
-			if p == "" {
-				continue
-			}
+		return []*ormo.InOutOrder{od}, nil
+	}
+	pairMap := make(map[string]bool)
+	for _, p := range strings.Split(pairs, ",") {
+		if p != "" {
 			pairMap[p] = true
 		}
-		dirtBoth := req.Dirt == core.OdDirtBoth
-		isShort := req.Dirt == core.OdDirtShort
-		lock.Lock()
-		for _, od := range openOds {
-			if req.StratName != "" && od.Strategy != req.StratName {
-				continue
-			}
-			if req.SignalSid > 0 && od.SignalSid() != req.SignalSid {
-				continue
-			}
-			if len(pairMap) > 0 {
-				if _, ok := pairMap[od.Symbol]; !ok {
-					continue
-				}
-			}
-			if !dirtBoth && isShort != od.Short {
-				continue
-			}
-			if req.EnterTag != "" && od.EnterTag != req.EnterTag {
-				continue
-			}
-			if od.ExitTag != "" || (od.Exit != nil && od.Exit.Amount > 0) {
-				// Order Exited 订单已退出
-				continue
-			}
-			// A split can leave a floating point remainder between Amount and Filled: compare with AmtDust.
-			if req.UnFillOnly && od.Enter.Filled > 0 && od.Enter.Amount-od.Enter.Filled <= core.AmtDust {
-				continue
-			}
-			if req.FilledOnly && od.Enter.Filled < core.AmtDust {
-				continue
-			}
+	}
+	var matches []*ormo.InOutOrder
+	lock.Lock()
+	for _, od := range openOds {
+		if exitReqMatches(od, req, pairMap) {
 			matches = append(matches, od)
 		}
-		lock.Unlock()
 	}
-	if len(matches) == 0 {
-		return nil, nil
+	lock.Unlock()
+	return matches, nil
+}
+
+func exitReqMatches(od *ormo.InOutOrder, req *strat.ExitReq, pairMap map[string]bool) bool {
+	if req.StratName != "" && od.Strategy != req.StratName {
+		return false
 	}
-	var exitAmount float64
+	if req.SignalSid > 0 && od.SignalSid() != req.SignalSid {
+		return false
+	}
+	if len(pairMap) > 0 && !pairMap[od.Symbol] {
+		return false
+	}
+	if req.Dirt != core.OdDirtBoth && (req.Dirt == core.OdDirtShort) != od.Short {
+		return false
+	}
+	if req.EnterTag != "" && od.EnterTag != req.EnterTag {
+		return false
+	}
+	if od.ExitTag != "" || (od.Exit != nil && od.Exit.Amount > 0) {
+		// Order Exited 订单已退出
+		return false
+	}
+	// A split can leave a floating point remainder between Amount and Filled: compare with AmtDust.
+	if req.UnFillOnly && od.Enter.Filled > 0 && od.Enter.Amount-od.Enter.Filled <= core.AmtDust {
+		return false
+	}
+	return !(req.FilledOnly && od.Enter.Filled < core.AmtDust)
+}
+
+// exitTargetAmount is the amount an exit request should close across matches.
+func exitTargetAmount(matches []*ormo.InOutOrder, req *strat.ExitReq) float64 {
 	useRate := req.ExitRate > 0 && req.ExitRate < 1
-	if useRate || req.Amount <= 0 {
-		// Calculate the amount to withdraw 计算要退出的数量
-		// (summed in order-id order: the open orders come from a map, and the sum decides lot rounding)
-		SortOrdersByID(matches)
-		allAmount := float64(0)
-		for _, od := range matches {
-			allAmount += od.Enter.Amount
-			if od.Exit != nil {
-				allAmount -= od.Exit.Amount
-			}
-		}
-		exitAmount = allAmount
-		if useRate {
-			exitAmount = allAmount * req.ExitRate
-		}
-	} else {
-		exitAmount = req.Amount
+	if !useRate && req.Amount > 0 {
+		return req.Amount
 	}
-	isTakeProfit := false
-	if req.Limit > 0 && core.IsLimitOrder(req.OrderType) {
-		sid := matches[0].Sid
-		for _, od := range matches[1:] {
-			if od.Sid != sid {
-				return nil, errs.NewMsg(errs.CodeParamInvalid, "ExitReq.Limit invalid for multi pairs")
-			}
-		}
-		odSide := ""
-		if req.Dirt == core.OdDirtLong {
-			odSide = banexg.OdSideSell
-		} else if req.Dirt == core.OdDirtShort {
-			odSide = banexg.OdSideBuy
-		}
-		price := o.priceExp(int32(sid), odSide, marketstate.Day10MSecs)
-		if price > 0 && (req.Limit-price)*float64(req.Dirt) > 0 {
-			isTakeProfit = true
+	// Calculate the amount to withdraw 计算要退出的数量
+	// (summed in order-id order: the open orders come from a map, and the sum decides lot rounding)
+	SortOrdersByID(matches)
+	allAmount := float64(0)
+	for _, od := range matches {
+		allAmount += od.Enter.Amount
+		if od.Exit != nil {
+			allAmount -= od.Exit.Amount
 		}
 	}
-	slices.SortFunc(matches, func(a, b *ormo.InOutOrder) int {
-		return CompareExitOpenOrders(a, b, isTakeProfit || req.FilledOnly)
-	})
-	var result []*ormo.InOutOrder
-	var part *ormo.InOutOrder
-	var err *errs.Error
-	for i, od := range matches {
-		if !req.Force && !o.canClose(od) {
-			continue
+	if useRate {
+		return allAmount * req.ExitRate
+	}
+	return allAmount
+}
+
+// exitIsTakeProfit reports whether a limit exit lies beyond the current price, so it rests as a take-profit.
+func (o *SimBroker) exitIsTakeProfit(matches []*ormo.InOutOrder, req *strat.ExitReq) (bool, *errs.Error) {
+	if req.Limit <= 0 || !core.IsLimitOrder(req.OrderType) {
+		return false, nil
+	}
+	sid := matches[0].Sid
+	for _, od := range matches[1:] {
+		if od.Sid != sid {
+			return false, errs.NewMsg(errs.CodeParamInvalid, "ExitReq.Limit invalid for multi pairs")
 		}
-		dust := od.Enter.Amount * 0.01
-		if exitAmount < dust {
-			if isTakeProfit {
-				// reset TakeProfit for remaining orders
-				// 剩余订单重置TakeProfit
-				for _, odr := range matches[i:] {
-					err = odr.SetTakeProfit(nil)
-					if err != nil {
-						return result, err
-					}
-					_, err = o.postOrderExit(odr)
-					if err != nil {
-						return result, err
-					}
-				}
-			}
-			break
+	}
+	odSide := ""
+	if req.Dirt == core.OdDirtLong {
+		odSide = banexg.OdSideSell
+	} else if req.Dirt == core.OdDirtShort {
+		odSide = banexg.OdSideBuy
+	}
+	price := o.priceExp(int32(sid), odSide, marketstate.Day10MSecs)
+	return price > 0 && (req.Limit-price)*float64(req.Dirt) > 0, nil
+}
+
+func (o *SimBroker) resetRemainingTakeProfit(rest []*ormo.InOutOrder) *errs.Error {
+	for _, odr := range rest {
+		if err := odr.SetTakeProfit(nil); err != nil {
+			return err
 		}
-		if req.FilledOnly && od.Enter.Amount-od.Enter.Filled > core.AmtDust {
-			// Only exit the entered orders, the current order is partially entered and divided into sub-orders
-			// 只退出已入场的订单，当前订单部分入场，切分成子订单
-			cutAmt := min(exitAmount, od.Enter.Filled)
-			part = od.CutPart(cutAmt, 0)
-			err = od.Save(o.ctx())
-			if err != nil {
-				return result, err
-			}
-			od = part
+		if _, err := o.postOrderExit(odr); err != nil {
+			return err
 		}
-		q := req.Clone()
-		q.ExitRate = min(1, exitAmount/od.Enter.Amount)
-		if isTakeProfit && od.Status >= ormo.InOutStatusPartEnter {
-			err = od.SetTakeProfit(&ormo.ExitTrigger{
-				Price: q.Limit,
-				Limit: q.Limit,
-				Rate:  q.ExitRate,
-				Tag:   q.Tag,
-			})
-			if err != nil {
-				return result, err
-			}
-			part, err = o.postOrderExit(od)
-		} else {
-			part, err = o.exitOrder(od, q)
+	}
+	return nil
+}
+
+// exitMatchedOrder exits (or re-arms the take-profit of) one matched order and returns the exited part with the
+// exit rate that was applied.
+func (o *SimBroker) exitMatchedOrder(od *ormo.InOutOrder, req *strat.ExitReq, exitAmount float64, isTakeProfit bool) (*ormo.InOutOrder, float64, *errs.Error) {
+	if req.FilledOnly && od.Enter.Amount-od.Enter.Filled > core.AmtDust {
+		// Only exit the entered orders, the current order is partially entered and divided into sub-orders
+		// 只退出已入场的订单，当前订单部分入场，切分成子订单
+		cutAmt := min(exitAmount, od.Enter.Filled)
+		part := od.CutPart(cutAmt, 0)
+		if err := od.Save(o.ctx()); err != nil {
+			return nil, 0, err
 		}
+		od = part
+	}
+	q := req.Clone()
+	q.ExitRate = min(1, exitAmount/od.Enter.Amount)
+	if isTakeProfit && od.Status >= ormo.InOutStatusPartEnter {
+		err := od.SetTakeProfit(&ormo.ExitTrigger{
+			Price: q.Limit,
+			Limit: q.Limit,
+			Rate:  q.ExitRate,
+			Tag:   q.Tag,
+		})
 		if err != nil {
-			return result, err
+			return nil, 0, err
 		}
-		if part != nil {
-			exitAmount -= part.Enter.Amount * q.ExitRate
-			result = append(result, part)
-		}
+		part, err := o.postOrderExit(od)
+		return part, q.ExitRate, err
 	}
-	return result, nil
+	part, err := o.exitOrder(od, q)
+	return part, q.ExitRate, err
 }
 
 func CompareExitOpenOrders(a, b *ormo.InOutOrder, preferFilled bool) int {

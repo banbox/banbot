@@ -45,6 +45,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := orders.BoundHubAccountReader(deps)
+	freezeReaderClock(reader)
 	currency, m, backed, remote := trader.ExecutionAccountBalance(deps, "default")
 	if !backed || !remote || currency != "USDT" || !m.Valid || m.Equity != 1000 || m.Available != 1000 {
 		t.Fatalf("balance: %s %+v backed=%v remote=%v", currency, m, backed, remote)

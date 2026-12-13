@@ -77,69 +77,10 @@ func (c IntentBridgeContext) intent(kind ledger.IntentKind, side ledger.OrderSid
 var errEntrySizeRejected = errors.New("biz: entry quantity below step or above risk allowance")
 
 func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBridge, error) {
-	if req == nil {
-		return nil, errors.New("biz: nil entry request")
-	}
-	if err := c.validate(); err != nil {
+	if err := validateEntryReq(c, req); err != nil {
 		return nil, err
 	}
-	if err := validateLegacyNumbers(req); err != nil {
-		return nil, err
-	}
-	if req.StratName != "" && req.StratName != c.StrategyName {
-		return nil, errors.New("biz: entry strategy identity mismatch")
-	}
-	if req.OrderType != core.OrderTypeEmpty && req.OrderType != core.OrderTypeMarket && req.OrderType != core.OrderTypeLimit && req.OrderType != core.OrderTypeLimitMaker {
-		return nil, errors.New("biz: unsupported entry order style")
-	}
-	if core.IsLimitOrder(req.OrderType) && req.Limit <= 0 || req.StopBars < 0 || req.StopLossRate > 1 || req.TakeProfitRate > 1 ||
-		req.CallbackPct > 0 && (req.CallbackPct < 0.05 || req.CallbackPct > 50) {
-		return nil, errors.New("biz: invalid entry condition")
-	}
-	if len(req.TakeProfits) > 0 {
-		if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 {
-			return nil, errors.New("biz: TakeProfit and TakeProfits cannot be combined")
-		}
-		var sumRate float64
-		for i := range req.TakeProfits {
-			tp := &req.TakeProfits[i]
-			if err := validateLegacyNumbers(tp); err != nil {
-				return nil, err
-			}
-			if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
-				return nil, errors.New("biz: TakeProfitTarget requires Price, Val, or Rate > 0")
-			}
-			exitRate := tp.ExitRate
-			if exitRate == 0 && len(req.TakeProfits) == 1 {
-				exitRate = 1
-			}
-			if exitRate <= 0 || exitRate > 1 {
-				return nil, errors.New("biz: invalid TakeProfitTarget.ExitRate")
-			}
-			sumRate += exitRate
-		}
-		if sumRate > 1+1e-6 {
-			return nil, errors.New("biz: TakeProfits total ExitRate exceeds 1")
-		}
-	}
-	amount := dnum.NewFromFloat(req.Amount)
-	var steps int64
-	var err error
-	unitNotional := c.QuantityStep.Mul(c.ContractSize).Mul(c.ReferencePrice)
-	if amount.IsPositive() {
-		steps, err = ledger.QuantitySteps(amount, c.QuantityStep)
-	} else {
-		cost := dnum.NewFromFloat(req.LegalCost)
-		if cost.IsZero() {
-			rate := dnum.NewFromFloat(req.CostRate)
-			if rate.IsZero() {
-				rate = dnum.NewFromInt(1)
-			}
-			cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
-		}
-		units, _ := cost.QuoRem(unitNotional, 0)
-		steps, err = ledger.QuantitySteps(units, dnum.NewFromInt(1))
-	}
+	steps, unitNotional, err := entrySteps(c, req)
 	if err != nil {
 		return nil, err
 	}
@@ -152,19 +93,102 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	}
 	conditions := ledger.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, Stop: dnum.NewFromFloat(req.Stop), CreatedBar: c.Bar, StopBars: int64(req.StopBars)}
 	result := &EntryIntentBridge{Intent: c.intent(ledger.EntryIntent, side, steps, conditions), Original: *req.Clone()}
-	if req.StopLoss != 0 || req.StopLossVal != 0 || req.StopLossLimit != 0 || req.StopLossRate != 0 || req.StopLossTag != "" {
-		result.DeferredProtections = append(result.DeferredProtections, "stop_loss")
-	}
-	if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 || req.TakeProfitRate != 0 || req.TakeProfitTag != "" || len(req.TakeProfits) > 0 {
-		result.DeferredProtections = append(result.DeferredProtections, "take_profit")
-	}
-	if req.CallbackPct != 0 || req.ActivationPrice != 0 {
-		result.DeferredProtections = append(result.DeferredProtections, "trailing")
-	}
+	result.DeferredProtections = deferredEntryProtections(req)
 	if _, err := result.Intent.Evaluate(c.ReferencePrice, c.NowMS, c.Bar); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func validateEntryReq(c IntentBridgeContext, req *strat.EnterReq) error {
+	if req == nil {
+		return errors.New("biz: nil entry request")
+	}
+	if err := c.validate(); err != nil {
+		return err
+	}
+	if err := validateLegacyNumbers(req); err != nil {
+		return err
+	}
+	if req.StratName != "" && req.StratName != c.StrategyName {
+		return errors.New("biz: entry strategy identity mismatch")
+	}
+	if req.OrderType != core.OrderTypeEmpty && req.OrderType != core.OrderTypeMarket && req.OrderType != core.OrderTypeLimit && req.OrderType != core.OrderTypeLimitMaker {
+		return errors.New("biz: unsupported entry order style")
+	}
+	if core.IsLimitOrder(req.OrderType) && req.Limit <= 0 || req.StopBars < 0 || req.StopLossRate > 1 || req.TakeProfitRate > 1 ||
+		req.CallbackPct > 0 && (req.CallbackPct < 0.05 || req.CallbackPct > 50) {
+		return errors.New("biz: invalid entry condition")
+	}
+	return validateTakeProfitLadder(req)
+}
+
+func validateTakeProfitLadder(req *strat.EnterReq) error {
+	if len(req.TakeProfits) == 0 {
+		return nil
+	}
+	if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 {
+		return errors.New("biz: TakeProfit and TakeProfits cannot be combined")
+	}
+	var sumRate float64
+	for i := range req.TakeProfits {
+		tp := &req.TakeProfits[i]
+		if err := validateLegacyNumbers(tp); err != nil {
+			return err
+		}
+		if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
+			return errors.New("biz: TakeProfitTarget requires Price, Val, or Rate > 0")
+		}
+		exitRate := tp.ExitRate
+		if exitRate == 0 && len(req.TakeProfits) == 1 {
+			exitRate = 1
+		}
+		if exitRate <= 0 || exitRate > 1 {
+			return errors.New("biz: invalid TakeProfitTarget.ExitRate")
+		}
+		sumRate += exitRate
+	}
+	if sumRate > 1+1e-6 {
+		return errors.New("biz: TakeProfits total ExitRate exceeds 1")
+	}
+	return nil
+}
+
+// entrySteps sizes the entry in quantity steps from its amount, or from its cost (LegalCost, else the strategy
+// NAV share scaled by CostRate), and returns the notional of one step.
+func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, dnum.Dec, error) {
+	amount := dnum.NewFromFloat(req.Amount)
+	unitNotional := c.QuantityStep.Mul(c.ContractSize).Mul(c.ReferencePrice)
+	if amount.IsPositive() {
+		steps, err := ledger.QuantitySteps(amount, c.QuantityStep)
+		return steps, unitNotional, err
+	}
+	cost := dnum.NewFromFloat(req.LegalCost)
+	if cost.IsZero() {
+		rate := dnum.NewFromFloat(req.CostRate)
+		if rate.IsZero() {
+			rate = dnum.NewFromInt(1)
+		}
+		cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
+	}
+	units, _ := cost.QuoRem(unitNotional, 0)
+	steps, err := ledger.QuantitySteps(units, dnum.NewFromInt(1))
+	return steps, unitNotional, err
+}
+
+// deferredEntryProtections names the protections of the request that the entry intent does not carry.
+func deferredEntryProtections(req *strat.EnterReq) []string {
+	var out []string
+	if req.StopLoss != 0 || req.StopLossVal != 0 || req.StopLossLimit != 0 || req.StopLossRate != 0 || req.StopLossTag != "" {
+		out = append(out, "stop_loss")
+	}
+	if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 || req.TakeProfitRate != 0 || req.TakeProfitTag != "" || len(req.TakeProfits) > 0 {
+		out = append(out, "take_profit")
+	}
+	if req.CallbackPct != 0 || req.ActivationPrice != 0 {
+		out = append(out, "trailing")
+	}
+	return out
 }
 
 type LegacyIntentLot struct {

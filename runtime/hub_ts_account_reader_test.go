@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,22 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
+
+// readerClock is the TTL clock of a HubAccountReader under test: it only moves when the test advances it, so
+// whether a read is served from the cache never depends on how fast the machine runs.
+type readerClock struct{ ns atomic.Int64 }
+
+func freezeReaderClock(r *orders.HubAccountReader) *readerClock {
+	c := &readerClock{}
+	c.ns.Store(time.Now().UnixNano())
+	r.SetClock(func() time.Time { return time.Unix(0, c.ns.Load()) })
+	return c
+}
+
+// hubTTLStep is more than the reader's one-second TTL.
+const hubTTLStep = 1100 * time.Millisecond
+
+func (c *readerClock) advance(d time.Duration) { c.ns.Add(int64(d)) }
 
 func tsMetricsJob(rt *Runtime) *strat.StratJob {
 	job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{
@@ -40,6 +57,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	if reader == nil || reader != orders.BoundHubAccountReader(deps) {
 		t.Fatal("time-series Hub runtime has no stable cached reader")
 	}
+	clock := freezeReaderClock(reader)
 	job := tsMetricsJob(f.rt)
 	// The manager's background poll may still apply the fill (it moves the
 	// ledger cursor and legitimately refreshes the cache): wait for quiet.
@@ -90,7 +108,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	}
 	// After the TTL a new round happens even though nothing else changed.
 	base = reader.RPCRounds()
-	time.Sleep(1100 * time.Millisecond)
+	clock.advance(hubTTLStep)
 	job.Wallet().Equity()
 	if n := reader.RPCRounds(); n != base+1 {
 		t.Fatalf("rounds after TTL = %d, want %d", n, base+1)

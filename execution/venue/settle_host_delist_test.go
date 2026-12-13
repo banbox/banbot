@@ -39,12 +39,12 @@ func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
 	}
 	host.SetDelist("OTHER", at("2024-03-06 15:00")) // untracked: ignored
 	host.SetDelist("600000", 0)                     // no time: ignored
-	if err := host.ObserveBar("600000", at("2024-03-04 11:00"), map[string]any{"close": 10.0}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-04 11:00"), map[string]any{"close": 10.0}); err != nil {
 		t.Fatal(err)
 	}
 	f.fill("o1", "sh", ledger.Buy, rule.OffsetNone, "1000", "10")
 	host.SetDelist("600000", at("2024-03-06 15:00"))
-	if err := host.ObserveBar("600000", at("2024-03-05 11:00"), map[string]any{"close": 12.0}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-05 11:00"), map[string]any{"close": 12.0}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.b.Position("sh").Long.Total(); got != 1000 || delists != 0 {
@@ -52,7 +52,7 @@ func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
 	}
 	cash := f.b.Cash("CNY").Available
 	for i := 0; i < 2; i++ { // a later bar and a later tick: still one event
-		if err := host.ObserveBar("600000", at("2024-03-07 11:00"), map[string]any{"close": 12.0}); err != nil {
+		if err := host.ObserveBar(t.Context(), "600000", at("2024-03-07 11:00"), map[string]any{"close": 12.0}); err != nil {
 			t.Fatal(err)
 		}
 	}

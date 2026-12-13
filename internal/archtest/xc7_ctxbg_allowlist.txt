@@ -1,10 +1,7 @@
 # context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
 banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
-biz/orders/odmgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/shared_metrics.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/ts_account_reader.go 1  # pending cleanup
-biz/orders/ts_order_mgr.go 1  # pending cleanup
+biz/orders/ts_order_mgr.go 1  # replay manager context: context.WithoutCancel keeps the runtime ctx values but cannot be cancelled, because a cancellable ctx makes every store query arm an interrupt watcher (hot-path allocations) and no goroutine waits on a replay ctx
 biz/trader/equity_curve.go 1  # WithoutCancel: the final equity snapshot is written while the runtime stops, so it keeps the runtime ctx values but must outlive its cancellation
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
@@ -23,7 +20,6 @@ execution/store/repository_sql.go 2  # WithoutCancel: prepared statements are ca
 execution/store/storage_history.go 4  # WithoutCancel: history lookups/stats run inside a transaction that must finish consistently after the request ctx is canceled
 execution/store/storage_schema.go 1  # schema-migration boundary txn runs inside the open-time migration, which has no caller ctx (see store.go)
 execution/store/store.go 1  # OpenStoreWithLeaseDir is a synchronous constructor with no caller ctx (72 call sites incl. tests); its schema migration is a bounded local SQLite transaction at open
-execution/venue/paper.go 1  # SetMarketState: SettleHost.ObserveBar and its biz/orders hub callers carry no ctx; SetMarketStateContext is the ctx form (drop when the hub threads ctx)
 execution/venue/paper_persistence.go 2  # BindStore has no caller ctx (bind runs once at account startup); the commit-outcome recheck is WithoutCancel(ctx)+1s timeout because a commit error is not proof of absence and the head must be re-read before rolling back volatile state
 factor/runner/script_hooks.go 1  # pure script call inside the ctx-less PortfolioBuilder/EntryFilter frame callbacks: deterministic, no I/O to cancel
 opt/backtest.go 1  # backtestSeriesContext fallback of a BackTest without a bound runtime (Core ctx), library/test use only
@@ -41,7 +37,6 @@ rpc/channel.go 2  # channel lifecycle root
 rpc/session.go 2  # session lifecycle root (Start/Close bounded cancel)
 rpc/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
-runtime/exec.go 1  # pending cleanup
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root

@@ -58,7 +58,7 @@ func TestTSOrderMgrObservesExDateEvents(t *testing.T) {
 	m.Deps.Strategies.AddAdjEventSub(m.ObserveAdjEvent)
 
 	const ex, pay = int64(1_709_856_000_000), int64(1_710_115_200_000) // 2024-03-08, 2024-03-11 (UTC midnight)
-	if err := host.ObserveBar("600000", ex-3_600_000, map[string]any{"close": 11.0}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", ex-3_600_000, map[string]any{"close": 11.0}); err != nil {
 		t.Fatal(err)
 	}
 	m.Deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventCorpAction, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 0.5,

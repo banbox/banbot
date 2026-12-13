@@ -644,67 +644,81 @@ type hubFillTotal struct {
 // execution at the lifetime average price.
 func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
 	costs := map[int64]dnum.Dec{}
-	var instrument ledger.Instrument
+	instrument := m.eventInstrument(event, records)
+	if instrument.ID == "" {
+		return costs, nil
+	}
+	switch event.Kind {
+	case "InternalFill":
+		return internalFillCosts(event, instrument, costs)
+	case "TerminalSettlement", "OptionExpiry":
+		return settlementCosts(event, instrument, costs)
+	case "ExchangeFill":
+		return m.exchangeFillCosts(event, instrument, costs)
+	}
+	return costs, nil
+}
+
+// eventInstrument resolves the instrument of the first lot-carrying ledger entry that has a projection record.
+func (m *TSOrderMgr) eventInstrument(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) ledger.Instrument {
 	for _, e := range event.Ledger {
 		if e.Strategy == "" || e.Lot == "" {
 			continue
 		}
 		if r, ok := records[hubLotKey(e.Strategy, e.Lot)]; ok {
-			instrument = m.Config.Bridge.Instruments[r.Metadata.Symbol]
-			break
+			return m.Config.Bridge.Instruments[r.Metadata.Symbol]
 		}
 	}
-	if instrument.ID == "" {
-		return costs, nil
+	return ledger.Instrument{}
+}
+
+func absQty(n int64) int64 {
+	if n < 0 {
+		return -n
 	}
-	if event.Kind == "InternalFill" {
-		var match ledger.InternalMatch
-		if err := json.Unmarshal(event.Payload, &match); err != nil {
+	return n
+}
+
+func internalFillCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
+	var match ledger.InternalMatch
+	if err := json.Unmarshal(event.Payload, &match); err != nil {
+		return nil, err
+	}
+	units, _ := match.Quote.Bid.Add(match.Quote.Ask).Div(dnum.NewFromInt(2)).QuoRem(instrument.PriceTick, 0)
+	price := units.Mul(instrument.PriceTick)
+	for _, e := range event.Ledger {
+		if e.Strategy == "" || e.Lot == "" {
+			continue
+		}
+		costs[e.ID] = instrument.Notional(absQty(e.QuantityDelta), price)
+	}
+	return costs, nil
+}
+
+func settlementCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
+	var price dnum.Dec
+	if event.Kind == "TerminalSettlement" {
+		var e exacct.TerminalSettlement
+		if err := json.Unmarshal(event.Payload, &e); err != nil {
 			return nil, err
 		}
-		units, _ := match.Quote.Bid.Add(match.Quote.Ask).Div(dnum.NewFromInt(2)).QuoRem(instrument.PriceTick, 0)
-		price := units.Mul(instrument.PriceTick)
-		for _, e := range event.Ledger {
-			if e.Strategy == "" || e.Lot == "" {
-				continue
-			}
-			n := e.QuantityDelta
-			if n < 0 {
-				n = -n
-			}
-			costs[e.ID] = instrument.Notional(n, price)
+		price = e.CashValue
+	} else {
+		var e exacct.OptionExpiry
+		if err := json.Unmarshal(event.Payload, &e); err != nil {
+			return nil, err
 		}
-		return costs, nil
+		price = instrument.OptionPayoff(e.Fixing)
 	}
-	if event.Kind == "TerminalSettlement" || event.Kind == "OptionExpiry" {
-		var price dnum.Dec
-		if event.Kind == "TerminalSettlement" {
-			var e exacct.TerminalSettlement
-			if err := json.Unmarshal(event.Payload, &e); err != nil {
-				return nil, err
-			}
-			price = e.CashValue
-		} else {
-			var e exacct.OptionExpiry
-			if err := json.Unmarshal(event.Payload, &e); err != nil {
-				return nil, err
-			}
-			price = instrument.OptionPayoff(e.Fixing)
+	for _, e := range event.Ledger {
+		if e.Strategy != "" && e.Lot != "" {
+			costs[e.ID] = instrument.Notional(absQty(e.QuantityDelta), price)
 		}
-		for _, e := range event.Ledger {
-			if e.Strategy != "" && e.Lot != "" {
-				n := e.QuantityDelta
-				if n < 0 {
-					n = -n
-				}
-				costs[e.ID] = instrument.Notional(n, price)
-			}
-		}
-		return costs, nil
 	}
-	if event.Kind != "ExchangeFill" {
-		return costs, nil
-	}
+	return costs, nil
+}
+
+func (m *TSOrderMgr) exchangeFillCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
 	var fill ledger.FillReport
 	if err := json.Unmarshal(event.Payload, &fill); err != nil {
 		return nil, err
@@ -722,28 +736,27 @@ func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[s
 	}
 	var steps int64
 	for _, e := range event.Ledger {
-		if e.Strategy == "" || e.Lot == "" {
-			continue
+		if e.Strategy != "" && e.Lot != "" {
+			steps += absQty(e.QuantityDelta)
 		}
-		n := e.QuantityDelta
-		if n < 0 {
-			n = -n
-		}
-		steps += n
 	}
 	if steps == 0 {
 		return costs, nil
 	}
+	allocateFillCost(event, instrument, cost, steps, costs)
+	return costs, nil
+}
+
+// allocateFillCost splits cost over the lot entries by quantity at the money scale; the rounding residual is
+// handed out one unit at a time in ledger order and the remainder lands on the last entry.
+func allocateFillCost(event exacct.CommittedEvent, instrument ledger.Instrument, cost dnum.Dec, steps int64, costs map[int64]dnum.Dec) {
 	residual := cost
 	last := int64(0)
 	for _, e := range event.Ledger {
 		if e.Strategy == "" || e.Lot == "" {
 			continue
 		}
-		n := e.QuantityDelta
-		if n < 0 {
-			n = -n
-		}
+		n := absQty(e.QuantityDelta)
 		if n == 0 {
 			continue
 		}
@@ -754,10 +767,7 @@ func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[s
 	}
 	unit := dnum.New(1, -instrument.MoneyScale)
 	for _, e := range event.Ledger {
-		if e.Strategy == "" || e.Lot == "" {
-			continue
-		}
-		if e.QuantityDelta == 0 {
+		if e.Strategy == "" || e.Lot == "" || e.QuantityDelta == 0 {
 			continue
 		}
 		if residual.GreaterThanOrEqual(unit) {
@@ -768,7 +778,6 @@ func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[s
 			costs[e.ID] = costs[e.ID].Add(residual)
 		}
 	}
-	return costs, nil
 }
 
 type hubOrderDelivery struct {

@@ -40,7 +40,7 @@ func TestSettleHostCorpActionsReachTheBook(t *testing.T) {
 		}
 		return v.UnixMilli()
 	}
-	if err := host.ObserveBar("600000", at("2024-03-04 11:00"), map[string]any{"close": 10.0}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-04 11:00"), map[string]any{"close": 10.0}); err != nil {
 		t.Fatal(err)
 	}
 	f.fill("o1", "sh", ledger.Buy, rule.OffsetNone, "1000", "10")
@@ -59,17 +59,17 @@ func TestSettleHostCorpActionsReachTheBook(t *testing.T) {
 		t.Fatalf("last close offered = %v, want 10", lastSeen)
 	}
 	cash := f.b.Cash("CNY")
-	if err := host.ObserveBar("600000", at("2024-03-08 11:00"), map[string]any{"close": 9.5}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-08 11:00"), map[string]any{"close": 9.5}); err != nil {
 		t.Fatal(err)
 	}
 	wantDec(t, "receivable at the ex time", f.b.Cash("CNY").Receivable, "500")
 	wantDec(t, "cash at the ex time", f.b.Cash("CNY").Available, cash.Available.String())
-	if err := host.ObserveBar("600000", at("2024-03-11 11:00"), map[string]any{"close": 9.5}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-11 11:00"), map[string]any{"close": 9.5}); err != nil {
 		t.Fatal(err)
 	}
 	wantDec(t, "receivable after the pay time", f.b.Cash("CNY").Receivable, "0")
 	wantDec(t, "cash paid once", f.b.Cash("CNY").Available.Sub(cash.Available), "500")
-	if err := host.ObserveBar("600000", at("2024-03-12 11:00"), map[string]any{"close": 4.75}); err != nil {
+	if err := host.ObserveBar(t.Context(), "600000", at("2024-03-12 11:00"), map[string]any{"close": 4.75}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.b.Position("sh").Long.Total(); got != 2000 {

@@ -60,7 +60,7 @@ func TestLedgerHostAppliesDayRollsThroughTheAccountSink(t *testing.T) {
 		t.Fatalf("a failing sink must surface its error so the event stays due: %v", err)
 	}
 	failing = false
-	if err := host.ObserveBar(f.usdtPerp, start+2*day+60000, map[string]any{"close": 100.0}); err != nil {
+	if err := host.ObserveBar(t.Context(), f.usdtPerp, start+2*day+60000, map[string]any{"close": 100.0}); err != nil {
 		t.Fatal(err)
 	}
 	rolls, seen := 0, map[string]bool{}
@@ -77,7 +77,7 @@ func TestLedgerHostAppliesDayRollsThroughTheAccountSink(t *testing.T) {
 		t.Fatalf("no day roll reached the account sink after two days: %+v", events)
 	}
 	// a bar of an instrument the host does not track is ignored
-	if err := host.ObserveBar("PLAIN", start+3*day, nil); err != nil {
+	if err := host.ObserveBar(t.Context(), "PLAIN", start+3*day, nil); err != nil {
 		t.Fatal(err)
 	}
 }
