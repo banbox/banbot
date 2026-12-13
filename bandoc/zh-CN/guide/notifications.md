@@ -98,6 +98,25 @@ signal_push:
 - 消息进入容量 1024 的队列（满则丢最旧），由后台独立连接发送；发送失败按退避重试，重连后重发。每个腿有稳定的 `local_id`（`<订单标识>#enter`、`<订单标识>#exit#<出场时间>`，订单标识含品种、sid、策略、方向、入场标签与入场时间），重发是幂等的。重启后会重发未平仓订单的入场腿。
 - 只推送完全成交的腿，不推送入场的部分成交。
 
+### 消息格式 {#signal_format}
+
+每条消息是一个 JSON 对象（`signal_version` 为 2）。字段只追加不改名：第一组是版本 1 的字段，第二组是版本 2 追加的品种身份字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `secret`、`local_id`、`order_id`、`entry_local_id` | 密钥、腿的稳定 id、交易所订单号、出场腿对应的入场腿 id |
+| `symbol` | 品种的规范代码（目录里的 `Instrument.Symbol`，如 `BTC/USDT:USDT`、`600000.SH`）。它只在同一 `scope` 内唯一：多市场下同一代码可以是不同品种，接收方必须用 `sid` 或 `(scope, symbol)` 识别品种，不能只用 `symbol` |
+| `timeframe`、`side`、`is_short`、`leverage`、`margin_mode`、`strategy`、`tag`、`max_delay_secs` | 周期、该腿方向（buy/sell）、是否做空、杠杆、保证金模式、策略、标签、最大跟单延迟 |
+| `price`、`amount`、`filled`、`average`、`cost`、`fee`、`fee_asset`、`status`、`traded_at` | 价格、数量、成交量、均价、成本（`filled*average`）、手续费与币种、状态、成交时间（毫秒） |
+| `sid` | 品种稳定 id，必有 |
+| `market` | 服务该品种的运行时市场标签；没有市场服务时为空串 |
+| `venue` | 该市场的交易场所 id；市场无经纪账户时为空串 |
+| `asset`、`kind`、`scope` | 资产类别（`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`）、品种类型（`spot`/`perp`/`future`/`option`）、归属范围（上市 MIC 或场所 id） |
+| `base`、`quote`、`multiplier` | 基础货币、计价货币、合约乘数 |
+| `signal_version` | 消息版本，当前为 2；没有此字段的消息是版本 1 |
+
+品种目录不认识该 `sid` 时，`market`、`venue`、`asset`、`kind`、`scope`、`base`、`quote` 为空，`multiplier` 为 0，`sid` 与 `signal_version` 仍有值。
+
 ## 脚本通知（script_notify）
 
 信号脚本（`slot: signal`）调用 `ctx.notify` 时发送类型为 `script_notify` 的消息，内容带脚本名、版本、哈希前 8 位、品种、周期与级别。未配置 `webhook.script_notify` 时使用内置模板；渠道设置了 `msg_types` 白名单时需加入 `script_notify`。同一脚本、同一品种默认 60 秒内只发一条，被抑制的条数附在下一条消息末尾。启用含交易能力的脚本需要确认时，也会发一条同类型预览消息，提示到 Web 或 MCP 确认。
