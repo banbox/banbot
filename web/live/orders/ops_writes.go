@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/live/common"
+	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -31,7 +32,7 @@ func (h *Orders) AccountWriteOps() []op.Op {
 	return []op.Op{
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "refresh_wallet", Path: "/refresh_wallet", Method: "POST", Level: op.Operate,
 			Summary: "Re-read the account wallet balances from the exchange and return them. Use it when get_balance looks stale; it does not trade"},
-			func(ctx context.Context, account string, _ struct{}) (map[string]any, error) {
+			func(ctx context.Context, account string, _ struct{}) (*portfolio.BalancePayload, error) {
 				return h.refreshWalletCore(ctx, account)
 			}),
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "start_trade_download", Path: "/start_trade_download", Method: "POST", Level: op.Operate,

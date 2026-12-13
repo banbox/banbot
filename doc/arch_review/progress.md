@@ -296,8 +296,9 @@
 | W14-REPORT | 信号消息多市场字段（仅追加）；回测 detail 按市场/资产/结算币分组与组合 per-policy/per-market 贡献；statarb 默认注册表与稳定 import 集合 | #1 #5 #9 | 完成（分支 refactor/w14-report） | `SignalOrderMsg` 追加 sid/market/venue/asset/kind/scope/base/quote/multiplier/signal_version（版本 2，旧字段 JSON 不变，golden 固定）；detail.json 增 `schema_version`(1)、`marketGrps/assetGrps/settleGrps/policyGrps`（含 `profitShare`）与 pairGrps 行的 market/asset/settle，报告期聚合一次、未碰逐成交记账；statarb 注册表即 `runner.Default()`，文档/注释/kb 同步；SDK 稳定 import 集合入 bandoc 并由 `TestSDKImportSetSurface` 快照守卫 |
 | W14-CATALOG | 只读目录/覆盖 CLI（symbols/markets/calendar/ranges --json，含搜索/游标）与轻量读模型包；sid 导出/校验工具；品种显示名评估 | #4 #13 #17 | 已完成（#17 仅设计） | `orm/readmodel`（无 RuntimeDeps，两个后端真库测试 + 黄金测试）；`tool symbols/markets/calendar/ranges/sid`；顺带修 QuestDB `ListSeriesRangeSummaries` 的 `OFFSET` 与直连会话的 bool 编码；#17 设计写入 doc/project/02 §15，阻塞于 banexg `Market.Names`（独立仓库），本波不落地；Storage 级只读打开待 W14-DBSAFE 合并后替换 `Connect` 内部 |
 
-## 第 15 波（bansite 请求收尾与遗留清理）
+## 第 15 波（bansite 对接请求：后续项）
 
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
+| W15-DASH | Dashboard/统计载荷版本化与文档；单因子分析结构化输出；模拟盘能力矩阵 | #12 #18 #20 | 完成 | 登录与 9 个账户/统计接口改类型化结构体并带 `schema_version`（常量 `web/live/common/schema.go`，golden 固定，`api.gen.ts` 重新生成，`UIVersion` 不变）；`tool factor-analysis --json`（`research.Analysis`，复用 `Accumulator`，`evaluation` 事件加 `StrategyID`）；能力矩阵核对出纸面不执行时段/涨跌停守卫、永续资金费为 0 等差异并改正 `06_execution.md`/`trading_rules.md` 的过期描述 |
 | W15-NAMES | `readmodel.Connect` 改经 `storage.OpenStorage(..., ReadOnly())` 打开（删除重复的 URL/db_type/exec 模式/bool 编码/只读参数逻辑与 `storage.UseQuestBoolCodec`，`ConnectError` 稳定码与不含 URL 保持）；品种中英文显示名：banexg `Market.Names` + 14 个适配器填写，banbot 侧表 `instrument_name`（`catalog.NameSpec`，两个后端同一 TableSpec，`NameSchemaStep` 登记进 `schemas.RefSteps`）在市场同步时写入变化的名称，读模型/`tool symbols` 暴露 `names` 且 `--q` 匹配名称 | #4 #17 | 已完成 | 分支 refactor/w15-names（banexg 分支 refactor/w15-names，需先合并进 banexg bridge）；两个后端真库测试；未做 `import-names` 导入命令；schema_version 仍为 1（仅新增字段） |

@@ -1,0 +1,182 @@
+{
+  "quantiles": 5,
+  "schema_version": 1,
+  "strategies": [
+    {
+      "columns": [
+        {
+          "column": "momentum",
+          "labels": [
+            {
+              "ic_ir": null,
+              "label": "r10",
+              "mean_ic": 1,
+              "mean_rank_ic": 1,
+              "quantile_means": [
+                0.015,
+                0.035,
+                0.055,
+                0.075,
+                0.095
+              ],
+              "rank_ic_ir": null,
+              "sections": 3,
+              "series": [
+                {
+                  "as_of": 110,
+                  "decision_time": 100,
+                  "ic": 1,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 210,
+                  "decision_time": 200,
+                  "ic": 1,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 310,
+                  "decision_time": 300,
+                  "ic": 1,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                }
+              ]
+            }
+          ],
+          "mean_coverage": 1,
+          "mean_rank_autocorrelation": 1,
+          "top_quantile_turnover": {
+            "mean": 0,
+            "series": [
+              {
+                "decision_time": 200,
+                "value": 0
+              },
+              {
+                "decision_time": 300,
+                "value": 0
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": 3,
+      "strategy_id": "s1"
+    },
+    {
+      "columns": [
+        {
+          "column": "momentum",
+          "labels": [
+            {
+              "ic_ir": 0.288675135,
+              "label": "r10",
+              "mean_ic": 0.333333333,
+              "mean_rank_ic": 0.333333333,
+              "quantile_means": [
+                0.041666667,
+                0.048333333,
+                0.055,
+                0.061666667,
+                0.068333333
+              ],
+              "rank_ic_ir": 0.288675135,
+              "sections": 3,
+              "series": [
+                {
+                  "as_of": 110,
+                  "decision_time": 100,
+                  "ic": 1,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 210,
+                  "decision_time": 200,
+                  "ic": 1,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 310,
+                  "decision_time": 300,
+                  "ic": -1,
+                  "monotonicity": -1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.095,
+                    0.075,
+                    0.055,
+                    0.035,
+                    0.015
+                  ],
+                  "rank_ic": -1
+                }
+              ]
+            }
+          ],
+          "mean_coverage": 1,
+          "mean_rank_autocorrelation": 0,
+          "top_quantile_turnover": {
+            "mean": 0.5,
+            "series": [
+              {
+                "decision_time": 200,
+                "value": 0
+              },
+              {
+                "decision_time": 300,
+                "value": 1
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": 3,
+      "strategy_id": "s2"
+    }
+  ]
+}

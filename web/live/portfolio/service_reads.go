@@ -269,30 +269,30 @@ func (h *Portfolio) markBotOrder(od *ormo.InOutOrder, scoped bool) (float64, err
 	return price, nil
 }
 
-func executionBalanceData(currency string, metrics strat.AccountMetrics) (map[string]any, error) {
+func executionBalanceData(currency string, metrics strat.AccountMetrics) (*BalancePayload, error) {
 	if !metrics.Valid {
 		return nil, errs.NewMsg(core.ErrRunTime, "execution account balance is unavailable")
 	}
-	return map[string]any{
-		"items": []map[string]interface{}{{
-			"symbol":     currency,
-			"total":      metrics.Equity,
-			"upol":       0.0,
-			"free":       metrics.Available,
-			"used":       metrics.Equity - metrics.Available,
-			"total_fiat": metrics.Equity,
+	return &BalancePayload{
+		SchemaVersion: common.SchemaBalance,
+		Items: []BalanceItem{{
+			Symbol:    currency,
+			Total:     metrics.Equity,
+			Free:      metrics.Available,
+			Used:      metrics.Equity - metrics.Available,
+			TotalFiat: metrics.Equity,
 		}},
-		"total": metrics.Equity,
+		Total: metrics.Equity,
 	}, nil
 }
 
-func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string]any, error) {
+func (h *Portfolio) ReadBalance(ctx context.Context, account string) (*BalancePayload, error) {
 	if h.GatewayRead {
 		ledger := h.ReadDashboardLedger(ctx, true)
 		if ledger.Mode != "" {
 			data, err := executionBalanceData(ledger.Currency, h.GatewayExecutionMetrics(ledger.Snapshot))
 			if err == nil && ledger.Snapshot != nil {
-				data["items"] = executionCashItems(data, exacct.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
+				data.Items = executionCashItems(data, exacct.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
 			}
 			return data, err
 		}
@@ -309,7 +309,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 		}
 		// per-currency cash of the execution ledger; the settlement row stays when the ledger is unreadable
 		if snapshot, snapErr := h.readAccountSnapshot(ctx, account); snapErr == nil {
-			data["items"] = executionCashItems(data, snapshot.AccountView, metrics)
+			data.Items = executionCashItems(data, snapshot.AccountView, metrics)
 		} else {
 			log.Warn("execution account cash unavailable", zap.String("account", account), zap.Error(snapErr))
 		}
@@ -331,29 +331,26 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 
 // executionCashItems are the balance items of an execution account: one per currency of its ledger, or the
 // settlement row of data when the ledger holds no cash.
-func executionCashItems(data map[string]any, view ledger.AccountView, metrics strat.AccountMetrics) any {
+func executionCashItems(data *BalancePayload, view ledger.AccountView, metrics strat.AccountMetrics) []BalanceItem {
 	if metrics.Valid {
 		impliedBaseMargin(&view, metrics.Available)
 	}
 	if items := balanceItems(view); len(items) > 0 {
 		return items
 	}
-	return data["items"]
+	return data.Items
 }
 
-func (h *Portfolio) WalletBalance(wallet *acct.VenueBalances) map[string]any {
+func (h *Portfolio) WalletBalance(wallet *acct.VenueBalances) *BalancePayload {
 	if view := wallet.AccountView(); view != nil {
 		// a simulated account: per-currency cash straight from its ledger
 		total := wallet.FiatValue(true)
 		if view.Equity != nil {
 			total = *view.Equity
 		}
-		return map[string]any{"items": balanceItems(*view), "total": total}
+		return &BalancePayload{SchemaVersion: common.SchemaBalance, Items: balanceItems(*view), Total: total}
 	}
-	return map[string]any{
-		"items": h.walletItems(wallet),
-		"total": wallet.FiatValue(true),
-	}
+	return &BalancePayload{SchemaVersion: common.SchemaBalance, Items: h.walletItems(wallet), Total: wallet.FiatValue(true)}
 }
 
 func (h *Portfolio) ReadConfig() ([]byte, error) {
@@ -381,8 +378,9 @@ type stratJobItem struct {
 
 // stratJobs are the strategy tasks of an account with the loaded strategy versions.
 type stratJobs struct {
-	Jobs   []*stratJobItem `json:"jobs"`
-	Strats map[string]int  `json:"strats"`
+	SchemaVersion int             `json:"schema_version"`
+	Jobs          []*stratJobItem `json:"jobs"`
+	Strats        map[string]int  `json:"strats"`
 }
 
 func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, error) {
@@ -439,20 +437,21 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 	if h.GatewayRead {
 		versions = accountVersions
 	}
-	return &stratJobs{Jobs: items, Strats: versions}, nil
+	return &stratJobs{SchemaVersion: common.SchemaStratJobs, Jobs: items, Strats: versions}, nil
 }
 
 // performance is the closed-order profit grouped by the requested key, with the entry and exit tag groups.
 type performance struct {
-	Items  []*GroupItem `json:"items"`
-	Enters []*GroupItem `json:"enters"`
-	Exits  []*GroupItem `json:"exits"`
+	SchemaVersion int          `json:"schema_version"`
+	Items         []*GroupItem `json:"items"`
+	Enters        []*GroupItem `json:"enters"`
+	Exits         []*GroupItem `json:"exits"`
 }
 
 func (h *Portfolio) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (*performance, error) {
 	taskID := h.TaskID(acc)
 	if requireTask && taskID <= 0 {
-		return &performance{Items: []*GroupItem{}, Enters: []*GroupItem{}, Exits: []*GroupItem{}}, nil
+		return &performance{SchemaVersion: common.SchemaPerformance, Items: []*GroupItem{}, Enters: []*GroupItem{}, Exits: []*GroupItem{}}, nil
 	}
 	sess, conn, err := h.OrderReadConn(ctx)
 	if err != nil {
@@ -519,11 +518,12 @@ func (h *Portfolio) ReadLog(limit, end int64) ([]byte, int64, error) {
 
 // botInfo is the process load and trading-entry state of the robot.
 type botInfo struct {
-	CPUPct       float64 `json:"cpuPct"`
-	RAMPct       float64 `json:"ramPct"`
-	LastProcess  int64   `json:"lastProcess"`
-	Env          string  `json:"env"`
-	AllowTradeAt int64   `json:"allowTradeAt"`
+	SchemaVersion int     `json:"schema_version"`
+	CPUPct        float64 `json:"cpuPct"`
+	RAMPct        float64 `json:"ramPct"`
+	LastProcess   int64   `json:"lastProcess"`
+	Env           string  `json:"env"`
+	AllowTradeAt  int64   `json:"allowTradeAt"`
 }
 
 func (h *Portfolio) readBotInfo(ctx context.Context, account string) (*botInfo, error) {
@@ -535,6 +535,6 @@ func (h *Portfolio) readBotInfo(ctx context.Context, account string) (*botInfo, 
 	if err != nil {
 		return nil, err
 	}
-	return &botInfo{CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: h.LastProcessMS(), Env: h.RunEnv(),
+	return &botInfo{SchemaVersion: common.SchemaBotInfo, CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: h.LastProcessMS(), Env: h.RunEnv(),
 		AllowTradeAt: h.NoEnterUntil(account)}, nil
 }

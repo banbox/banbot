@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "running": true,
+  "dayDoneNum": 3,
+  "dayDonePft": 12.5,
+  "dayOpenNum": 2,
+  "dayOpenPft": -1.25,
+  "fxUnavailable": [
+    "EUR"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "key": "BTC/USDT",
+      "holdHours": 2.5,
+      "totalCost": 100,
+      "profitSum": 5,
+      "profitPct": 0.05,
+      "closeNum": 2,
+      "winNum": 1,
+      "nums": [
+        1,
+        2
+      ],
+      "minTime": 1700000000000,
+      "maxTime": 1700086400000
+    }
+  ]
+}

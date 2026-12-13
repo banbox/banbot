@@ -8,6 +8,7 @@
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
+| [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
 | [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
 | [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
 | [致命错误行](#致命错误行) | `--error-format json` | stderr | 1 |
@@ -92,6 +93,37 @@
 
 `bt_feature_level` 为 `core.BtFeatureLevel`（回测能力级别，见[回测指南](./backtest.md)）；`wire_version` 为 BanIO 线协议版本（版本不同的两端互相拒绝）；`exec_schema` 为本构建读写的执行库 schema 版本；`migrations.*.versions` 为内嵌 PostgreSQL/TimescaleDB 与 QuestDB 迁移脚本的 `-- version N` 段。`build` 为 Go 工具链嵌入的 VCS 信息；`go run` 或无 VCS 信息的构建中这些字段为空/false。
 
+## `bot tool factor-analysis --json`
+
+`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子回测运行目录（`RUN_DIR` 或 `RUN_DIR/run`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "quantiles":5,
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+    "column":"momentum","mean_coverage":1,
+    "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
+    "mean_rank_autocorrelation":1,
+    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+      "quantile_means":[0.015,0.035,0.055,0.075,0.095],
+      "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `quantiles` | 分位数，当前恒为 5（五分位） |
+| `strategies[].strategy_id`、`evaluations` | 策略 id；该策略的评估截面数 |
+| `columns[].column` | 因子列（计划输出，或 `score` 组合分） |
+| `mean_coverage` | 评估宇宙中因子值有效的平均占比，0–1 |
+| `top_quantile_turnover` | 最高分位（因子值最高 20%）相邻决策间的换手：`0` 为成员不变，`1` 为全换；`series` 从第二个决策起，`mean` 在没有前一决策时为 `null` |
+| `mean_rank_autocorrelation` | 相邻决策因子值排名的平均相关；无则 `null` |
+| `labels[].label`、`sections` | 标签（收益期限）名；有效 IC 截面数 |
+| `mean_ic`、`mean_rank_ic`、`ic_ir`、`rank_ic_ir` | IC 与 Rank IC 的均值，及均值/标准差（至少 2 个截面且方差非零，否则 `null`） |
+| `quantile_means` | 长度 5，各分位标签收益在各截面上的均值；第 1 项为因子值最低的分位 |
+| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`monotonicity`（分位收益与分位序号的相关） |
+
+不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策没有截面。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。组合层面的换手与成本在 `evaluation` 事件的 `Performance` 里，不在本输出内。
 ## 目录与覆盖查询
 
 `bot tool symbols`、`markets`、`calendar`、`ranges`、`sid export`、`sid verify` 的 `--json` 输出（实现为 `orm/readmodel`，兼容承诺见[数据库](./database.md#只读目录与覆盖)）。`data` 都带 `schema_version`（1）与 `backend`（`questdb`/`timescale`），列表永远是数组；顺序与游标（取上一页的 `next`，空串为末页）属于契约。查询错误码：`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`、超范围的 `--limit`）、`invalid_config`、`database_unavailable`、`database_read_failed`、`not_found`、`output_failed`，均不含连接串。
