@@ -28,7 +28,7 @@ func (p *plan) rewriteArchtest() error {
 	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
-	lit := regexp.MustCompile(`"` + p.pathAlt() + `((?:/[\w.-]+)*)"`)
+	lit := regexp.MustCompile(`"(\./)?` + p.pathAlt() + `((?:/[\w.-]+)*)"`)
 	line := regexp.MustCompile(`(^|\| )` + p.pathAlt() + `((?:/[\w.-]+)*)([:\s]|$)`)
 	total := 0
 	err := p.walkArchtest(func(rel string, data []byte) error {
@@ -69,8 +69,8 @@ func (p *plan) walkArchtest(fn func(rel string, data []byte) error) error {
 func (p *plan) rewriteTableLiterals(re *regexp.Regexp, text string) string {
 	return re.ReplaceAllStringFunc(text, func(hit string) string {
 		sub := re.FindStringSubmatch(hit)
-		mapped, _ := p.mapPath(sub[1] + sub[2])
-		return `"` + mapped + `"`
+		mapped, _ := p.mapPath(sub[2] + sub[3])
+		return `"` + sub[1] + mapped + `"`
 	})
 }
 

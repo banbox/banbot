@@ -96,7 +96,7 @@ func (p *plan) git(args ...string) error {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = p.Root
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func (p *plan) renamePackage(m move) error {
 		return nil
 	}
 	files, _ := filepath.Glob(filepath.Join(p.Root, m.New, "*.go"))
-	clause := regexp.MustCompile(`(?m)^package\s+\w+?(_test)?\s*$`)
+	clause := regexp.MustCompile(`(?m)^package[ \t]+\w+?(_test)?[ \t]*$`)
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
