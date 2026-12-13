@@ -18,6 +18,24 @@ While the AI assistant is very convenient, it can still make mistakes. You must 
 Time-series strategies can also reuse engine-independent primitives: `NewRollingSpread`/`NewBandTrader` in `github.com/banbox/banbot/factor/stat` (pair-spread z-score with entry/exit/stop hysteresis). For the shortest path to cross-sectional and pairs strategies, see [Multi-factor strategies](./factor.md).
 :::
 
+## Stable import set {#sdk_imports}
+
+A strategy project should depend on these packages only. Their exported names are pinned by `TestSDKImportSetSurface` in `internal/archtest` (snapshot `internal/archtest/testdata/sdk_import_set.txt`): a change has to be deliberate and must update [Strategy API migration](./strat_api_migration.md).
+
+| Package | Use |
+| --- | --- |
+| `github.com/banbox/banbot/strat` | Time-series strategies: `TradeStrat`, `Spec`, `Handlers`, `StratJob`, `DataEvent`, order options, `AddStratGroup` |
+| `github.com/banbox/banbot/strat/kit` | Job and session helpers of time-series strategies |
+| `github.com/banbox/banbot/config` | `RunPolicyConfig` only (the argument of a strategy function) |
+| `github.com/banbox/banbot/cli` | `RunCmd` only (the `main.go` entry) |
+| `github.com/banbox/banbot/factor/core` | Factor graph and session (alias `fcore`) |
+| `github.com/banbox/banbot/factor/runner` | Factor strategy registry and params: `Default()`, `Registry`, `Params`, `Config` |
+| `github.com/banbox/banbot/factor/stat` | Engine-independent statistics: spreads, hysteresis bands |
+| `github.com/banbox/banbot/factor/strategies/statarb` | Registration of pairs, baskets and residual stat-arb (alias `fstatarb`); pass `runner.Default()` first |
+| `github.com/banbox/banta` | Indicator library (a separate module, pinned by `go.mod`) |
+
+Every other package (`biz`, `orm`, `execution`, `runtime`, `opt`, ...) is engine internals without a compatibility promise; a strategy that uses them has to adapt on upgrades.
+
 ## Strategy Naming
 The recommended naming format is `folder:strategy_name`. You may have many different categories of trading strategies. For easy long-term maintenance, it is recommended to put similar strategies in the same folder. The depth is not limited.
 

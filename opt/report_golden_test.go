@@ -83,6 +83,9 @@ func goldenResult(t *testing.T) *BTResult {
 	if err := r.groupByExits(orders); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.groupByDims(orders); err != nil {
+		t.Fatal(err)
+	}
 	r.EntLabels = []string{"d1", "d2", "d3"}
 	r.EntDatasets = []*report.ChartDs{{Label: "demo:ma_up", Data: []float64{0, 12.5, 20.25}}, {Label: "demo:brk", Data: []float64{0, -6, -5.5}}}
 	r.DrawDowns = []*core.TimeValueRange{{StartMS: base, StopMS: base + 5*hour, StartValue: 1012.5, StopValue: 1008.25, ValueChg: -4.25}}

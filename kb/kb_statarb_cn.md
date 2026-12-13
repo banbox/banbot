@@ -34,7 +34,7 @@
 ### 2.1 签名与类型
 
 ```go
-func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error
+func RegisterPairs(rg *runner.Registry, name string, build func(*Params) (PairsSpec, error)) error
 type Pair struct{ Y, X string }          // 与运行 SIDMap 中符号完全一致，如 "ETH/USDT:USDT" 或现货 "BTC/USDT"
 type PairFilterContext struct {
     DecisionTime      int64
@@ -207,7 +207,7 @@ run_policy:
 无需在 Go 代码硬编码交易对字面量，直接以运行宇宙（YAML `pairs`）为候选池，按“形成期 + 交易期”周期性无前视重选配对。占用定义名 `<name>` 与组合工厂名 `<name>-rolling-pairs-v1`。
 
 ```go
-func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, error)) error
+func RegisterRollingPairs(rg *runner.Registry, name string, build func(*Params) (RollingPairsSpec, error)) error
 type RollingPairsSpec struct {
     Candidates        []string              // 可选候选子集；为空时默认使用 Universe.Investable 全部品种
     Field             string                // kline 字段，缺省 "close"
@@ -318,8 +318,8 @@ type BasketsSpec struct {
 }
 func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, error)
 func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpec, error)) (Registration, error)
-func RegisterBaskets(name string, spec BasketsSpec) error
-func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error
+func RegisterBaskets(rg *runner.Registry, name string, spec BasketsSpec) error
+func RegisterBasketsParams(rg *runner.Registry, name string, build func(*Params) (BasketsSpec, error)) error
 ```
 
 - `"johansen"` 取首协整向量 `CointegratingVectors[0]` 并固定符号使首个非零分量 `beta[0] > 0`；`"multivariate_ols"` 将第 0 腿对 `[1, leg_1..leg_{k-1}]` 中心化最小二乘回归（秩亏时启用微幅岭回归回退），系数取 `[+1, -b_1, ..., -b_{k-1}]`。
@@ -351,8 +351,8 @@ type ResidualStatArbSpec struct {
 }
 func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Registration, error)
 func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (ResidualStatArbSpec, error)) (Registration, error)
-func RegisterResidualStatArb(name string, spec ResidualStatArbSpec) error
-func RegisterResidualStatArbParams(name string, build func(*Params) (ResidualStatArbSpec, error)) error
+func RegisterResidualStatArb(rg *runner.Registry, name string, spec ResidualStatArbSpec) error
+func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*Params) (ResidualStatArbSpec, error)) error
 ```
 
 - **信号生成**：`"pca"` 对标准化收益率运行 `stat.FitPCA` 构造特征组合收益率并逐币种 OLS 提取残差；`"benchmarks"` 对显式基准收益率做多元 OLS 提取残差。在 `OUWindow` 累计残差 `X_i` 上运行 `FitOU`，计算 `sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)` 并去截面偏离均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`。

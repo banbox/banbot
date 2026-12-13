@@ -1,6 +1,16 @@
 package notify
 
-// SignalOrderMsg mirrors bansite biz.SignalOrderMsg (JSON field names are the protocol).
+// SignalVersion is the signal_version of the current SignalOrderMsg shape. Version 1 (no signal_version field)
+// carried only the fields up to traded_at; version 2 appended the instrument identity fields.
+const SignalVersion = 2
+
+// SignalOrderMsg mirrors bansite biz.SignalOrderMsg (JSON field names are the protocol). Fields are only ever
+// appended; the first block (secret .. traded_at) is the frozen version 1 shape.
+//
+// symbol is the instrument's canonical symbol (orm.Instrument.Symbol, e.g. "BTC/USDT:USDT" or "600000.SH"): it is
+// unique only inside one scope, so with several markets the same symbol can name different instruments. The
+// receiver must identify an instrument by sid (stable across the runtime catalog) or by (scope, symbol), never by
+// symbol alone; market is the runtime market label that served it.
 type SignalOrderMsg struct {
 	Secret       string  `json:"secret"`
 	LocalID      string  `json:"local_id"`
@@ -24,4 +34,16 @@ type SignalOrderMsg struct {
 	FeeAsset     string  `json:"fee_asset"`
 	Status       int32   `json:"status"`
 	TradedAt     int64   `json:"traded_at"`
+
+	// Appended in signal_version 2. Instrument fields are empty/zero when the catalog does not know the sid.
+	Sid           int64   `json:"sid"`            // stable instrument id, always set
+	Market        string  `json:"market"`         // runtime market label serving the instrument; "" when none
+	Venue         string  `json:"venue"`          // trading venue id of that market ("" without a broker)
+	Asset         string  `json:"asset"`          // crypto / stock / etf / index / future / forex / cfd / bond
+	Kind          string  `json:"kind"`           // spot / perp / future / option
+	Scope         string  `json:"scope"`          // listing MIC or venue id; identity is (scope, symbol)
+	Base          string  `json:"base"`           // base currency
+	Quote         string  `json:"quote"`          // quote currency
+	Multiplier    float64 `json:"multiplier"`     // contract multiplier
+	SignalVersion int32   `json:"signal_version"` // notify.SignalVersion
 }
