@@ -21,10 +21,7 @@ var configWriteLocks = registry.New[string, *sync.Mutex]("config write lock")
 
 func normalizedConfigPath(path string) (string, error) {
 	if strings.HasPrefix(path, "$") || strings.HasPrefix(path, "@") {
-		dir := DataDir
-		if dir == "" {
-			dir = ResolveDataDir("")
-		}
+		dir := ResolveDataDir("")
 		if dir == "" {
 			return "", fmt.Errorf("DataDir is required to resolve %s", path)
 		}

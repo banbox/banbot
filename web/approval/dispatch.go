@@ -45,7 +45,7 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 		switch {
 		case time.Now().UnixMilli() >= record.ExpiresAtMS:
 			reason = "approval_expired"
-		case core.KillSwitchTripped():
+		case a.kill().Tripped():
 			reason = "kill_switch"
 		case !a.EnvOK() || blocked || rule == nil:
 			reason = "authorization_changed"
@@ -217,7 +217,7 @@ func (a *Service) AfterDispatch(r Record) {
 		return
 	}
 	n := int(a.failStreak.Add(1))
-	if limit := a.Policy.FailureTripLimit(a.Real); limit > 0 && n >= limit && !core.KillSwitchTripped() {
+	if limit := a.Policy.FailureTripLimit(a.Real); limit > 0 && n >= limit && !a.kill().Tripped() {
 		log.Warn("consecutive approval dispatch failures tripped the kill switch", zap.Int("failures", n))
 		a.ports.TripKillSwitch(fmt.Sprintf("%d consecutive dispatch failures", n), "system", r.Account)
 	}

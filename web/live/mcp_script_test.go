@@ -6,10 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/banbox/banbot/web/scriptmcp"
+	"github.com/gofiber/fiber/v2"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -20,14 +22,24 @@ function onBar(ctx) {}`
 function onBar(ctx) {}`
 )
 
-func installLiveScriptEnv(t *testing.T) *[]scriptmcp.AuditEvent {
+// liveScriptEnv is the script wiring template of a test; app builds a dashboard whose runtime it is bound to.
+type liveScriptEnv struct {
+	env    *scriptmcp.Env
+	events *[]scriptmcp.AuditEvent
+}
+
+func installLiveScriptEnv(t *testing.T) *liveScriptEnv {
 	t.Helper()
 	backend := scriptmcp.NewBackend(script.NewFileStore(t.TempDir()), nil)
 	var events []scriptmcp.AuditEvent
-	scriptmcp.SetLiveEnv(&scriptmcp.Env{Kind: "live", Store: backend, Registry: backend,
-		Audit: func(_ context.Context, ev scriptmcp.AuditEvent) { events = append(events, ev) }})
-	t.Cleanup(func() { scriptmcp.SetLiveEnv(nil) })
-	return &events
+	env := &scriptmcp.Env{Kind: "live", Store: backend, Registry: backend,
+		Audit: func(_ context.Context, ev scriptmcp.AuditEvent) { events = append(events, ev) }}
+	return &liveScriptEnv{env: env, events: &events}
+}
+
+func (e *liveScriptEnv) app(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHandlers) {
+	t.Helper()
+	return liveMCPTestAppWith(t, cfg, t.TempDir(), func(deps *biz.RuntimeDeps) { scriptmcp.BindLiveEnv(deps.Trading, e.env) })
 }
 
 func liveToolNames(t *testing.T, ctx context.Context, session *protocol.ClientSession) []string {
@@ -44,7 +56,7 @@ func liveToolNames(t *testing.T, ctx context.Context, session *protocol.ClientSe
 }
 
 func TestLiveMCPScriptToolsFollowLevel(t *testing.T) {
-	installLiveScriptEnv(t)
+	scripts := installLiveScriptEnv(t)
 	for _, tc := range []struct {
 		user string
 		want []string
@@ -54,7 +66,7 @@ func TestLiveMCPScriptToolsFollowLevel(t *testing.T) {
 		{"trader", scriptmcp.ToolNames()},
 	} {
 		t.Run(tc.user, func(t *testing.T) {
-			app, _ := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+			app, _ := scripts.app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
 			session, ctx := liveMCPSession(t, app, tc.user, "acc")
 			var got []string
 			for _, name := range liveToolNames(t, ctx, session) {
@@ -87,8 +99,9 @@ func TestLiveMCPScriptsAbsentWithoutEnvironment(t *testing.T) {
 }
 
 func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
-	events := installLiveScriptEnv(t)
-	app, _ := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	scripts := installLiveScriptEnv(t)
+	app, _ := scripts.app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	events := scripts.events
 	session, ctx := liveMCPSession(t, app, "trader", "acc")
 
 	_, failed, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "alert", "source": liveAlertSrc, "idempotency_key": "p1"})

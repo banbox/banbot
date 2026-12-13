@@ -157,6 +157,8 @@ func (p approvalPorts) DryRun() bool { return p.h.ApprovalDryRun() }
 
 func (p approvalPorts) CoreReady() bool { return p.h.Deps.Core != nil }
 
+func (p approvalPorts) Kill() *core.KillSwitch { return p.h.Deps.Kill }
+
 func (p approvalPorts) TripKillSwitch(reason, by, account string) {
 	p.h.tripKillSwitch(reason, by, account)
 }

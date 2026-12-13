@@ -122,7 +122,7 @@
 
 ### 派生订阅
 
-- `Feeds().Derive` 和 `strat.NewDeriveSub` 声明表达式。注册任务时解析腿并发布派生订阅快照。轮换清除退出任务的派生注册及仅用于计算的腿订阅。采集专用腿不触发辅助回调。只有实际的腿进入数据订阅计划，`runtimeplan` 为它们输出 `derived_leg` 需求。
+- `Feeds().Derive` 和 `strat.NewDeriveSub` 声明表达式（语法由与因子表达式共用的前端 `pkg/exprlang` 解析；腿引用、标量函数目录与严格 NaN 语义由 `derive` 定义）。注册任务时解析腿并发布派生订阅快照。轮换清除退出任务的派生注册及仅用于计算的腿订阅。采集专用腿不触发辅助回调。只有实际的腿进入数据订阅计划，`runtimeplan` 为它们输出 `derived_leg` 需求。
 - Trader 在普通行情回调之后把闭合腿交给派生 hub，经 K 线流键索引分发。hub 按规格共享求值并保留仍有订阅者的状态。回测由 feeder drain 边界处理缺腿，实盘和 dry_run 由所属 Runtime 的时钟推进。结果先写入任务的 DataHub，再触发 `OnData` 的 Derived 分支。
 - `BatchInfo` 可将派生行送入 `OnBatchInfos`，`JobEnv.Data` 为字段视图，OHLC 模式另外提供 `JobEnv.Env`。派生回调的交易意图沿用辅助数据的显式订单处理方式。
 

@@ -304,6 +304,8 @@ For Go strategies register `runner.RegisterDefinition(name, builder)`, where bui
 
 ### Expression operator reference
 
+Factor expressions and strategy derived series (`Feeds().Derive`) share one parsing front end and one syntax. The factor language implements only the operators below; `^ == != && || !` and quoted symbols such as `"X".close` belong to the derived-series language and are rejected with a "not supported" error in factor expressions (use `pow` for powers). Functions common to both give identical results on finite data; factor expressions use the validity model (Missing/Null/NonFinite) and skip invalid observations inside windows, while derived series propagate NaN strictly.
+
 | Family | Operators |
 | --- | --- |
 | Pointwise | `+ - * /`, comparisons `> >= < <=` (or `gt/ge/lt/le`; true is 1, false is 0), `where(cond,a,b)` (alias `if_else`; when `cond` is valid only the chosen branch must be valid), `sign`, `clip(x,lo,hi)`, `positive`, `abs`, `log`, `sqrt`, `pow`, `min`, `max` |

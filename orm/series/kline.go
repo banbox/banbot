@@ -11,7 +11,6 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/cliui"
@@ -1757,13 +1756,6 @@ Update unfinished insertion tasks and call them when the robot starts,
 更新未完成的插入任务，在机器人启动时调用，
 */
 func (q Store) UpdatePendingIns(ctx context.Context) *errs.Error {
-	if banio.HasBanConn() {
-		lockVal, err := banio.GetNetLock("UpdatePendingIns", 10)
-		if err != nil {
-			return err
-		}
-		defer banio.DelNetLock("UpdatePendingIns", lockVal)
-	}
 	items, err_ := q.GetAllInsKlines(ctx)
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)

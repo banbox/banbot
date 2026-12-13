@@ -94,7 +94,7 @@ func (s *RemoteCommandService) checkMCPBoundary(cmd RemoteCommand, state RemoteM
 	if !s.approvalEnvOK() {
 		return errs.NewMsg(errs.CodeParamInvalid, "dry-run server approval required")
 	}
-	if err := CheckKillSwitch(cmd.Source); err != nil {
+	if err := CheckKillSwitch(s.Deps.Kill, cmd.Source); err != nil {
 		return err
 	}
 	if err := s.checkAccount(cmd.Account); err != nil {

@@ -30,7 +30,6 @@ import (
 // it; the exchange is owned by the caller, not by a package global.
 func initApp() (banexg.Venue, *ormStorage.Storage, *errs.Error) {
 	var args config.LoadOptions
-	args.Init()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}

@@ -59,7 +59,7 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *datasource.DataSourceCatalo
 		return nil
 	}
 	return &data.RuntimeDeps{
-		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Config: deps.Config, Symbols: deps.Symbols, Storage: deps.Storage, Markets: deps.Markets},
+		Env: &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Config: deps.Config, Symbols: deps.Symbols, Storage: deps.Storage, Markets: deps.Markets, Kill: deps.Kill},
 
 		Market: deps.Market, Strategies: deps.Strategies,
 		Catalog: catalog, Callbacks: nil,

@@ -6,12 +6,16 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/script"
 )
 
 type fakeScriptHost struct {
 	mu    sync.Mutex
 	progs map[string]*script.Program
+	// deps is a FilterContext over a catalog this host is attached to.
+	deps *FilterContext
 }
 
 func (h *fakeScriptHost) Program(name string) (*script.Program, bool) {
@@ -46,8 +50,8 @@ func newScriptFilter(t *testing.T, items map[string]any, allowEmpty bool) *Scrip
 func withHost(t *testing.T) *fakeScriptHost {
 	t.Helper()
 	h := &fakeScriptHost{progs: map[string]*script.Program{}}
-	SetScriptFilterHost(h)
-	t.Cleanup(func() { SetScriptFilterHost(nil) })
+	h.deps = &FilterContext{Env: &rtenv.Env{Symbols: catalog.NewCatalog()}}
+	AttachScriptFilterHost(h.deps.Symbols, h)
 	return h
 }
 
@@ -58,19 +62,19 @@ func TestScriptFilterScoreTopNAndHotSwap(t *testing.T) {
 	h.set(t, "rank", `const meta = {name:'rank', slot:'filter', params:{base:1}};
 function filter(ctx){ return ctx.symbols.map((s,i)=>({symbol:s, score: (i%2) * ctx.params.base})); }`)
 	f := newScriptFilter(t, map[string]any{"script": "rank", "top_n": 2, "params": map[string]any{"base": 5}}, false)
-	got, err := f.Apply(nil, scriptFilterPairs, 1000)
+	got, err := f.Apply(h.deps, scriptFilterPairs, 1000)
 	if err != nil || !slices.Equal(got, []string{"BBB/USDT", "DDD/USDT"}) {
 		t.Fatalf("got %v err=%v lastErr=%q", got, err, f.LastError())
 	}
 	// Same timeMS is deterministic.
-	again, _ := f.Apply(nil, scriptFilterPairs, 1000)
+	again, _ := f.Apply(h.deps, scriptFilterPairs, 1000)
 	if !slices.Equal(got, again) {
 		t.Fatalf("not deterministic: %v vs %v", got, again)
 	}
 	// Activating a new version takes effect on the next run without rebuilding the filter.
 	h.set(t, "rank", `const meta = {name:'rank', slot:'filter'};
 function filter(ctx){ return ['CCC/USDT','NOT/CANDIDATE','CCC/USDT']; }`)
-	got, _ = f.Apply(nil, scriptFilterPairs, 1000)
+	got, _ = f.Apply(h.deps, scriptFilterPairs, 1000)
 	if !slices.Equal(got, []string{"CCC/USDT"}) {
 		t.Fatalf("hot swap/candidate-only/dedupe failed: %v", got)
 	}
@@ -81,22 +85,22 @@ func TestScriptFilterFailureNeverClearsPairs(t *testing.T) {
 	h.set(t, "bad", `const meta = {name:'bad', slot:'filter'};
 function filter(ctx){ throw new Error('boom'); }`)
 	f := newScriptFilter(t, map[string]any{"script": "bad", "on_error": "empty"}, false)
-	got, err := f.Apply(nil, scriptFilterPairs, 1)
+	got, err := f.Apply(h.deps, scriptFilterPairs, 1)
 	if err != nil || !slices.Equal(got, scriptFilterPairs) || f.LastError() == "" {
 		t.Fatalf("want passthrough + recorded error, got %v err=%v last=%q", got, err, f.LastError())
 	}
 	// Explicit empty is honoured only with allow_empty.
 	f = newScriptFilter(t, map[string]any{"script": "bad", "on_error": "empty"}, true)
-	if got, _ = f.Apply(nil, scriptFilterPairs, 1); len(got) != 0 {
+	if got, _ = f.Apply(h.deps, scriptFilterPairs, 1); len(got) != 0 {
 		t.Fatalf("want empty with allow_empty, got %v", got)
 	}
 	// Missing script and missing host also pass through.
 	f = newScriptFilter(t, map[string]any{"script": "nope"}, false)
-	if got, _ = f.Apply(nil, scriptFilterPairs, 1); !slices.Equal(got, scriptFilterPairs) {
+	if got, _ = f.Apply(h.deps, scriptFilterPairs, 1); !slices.Equal(got, scriptFilterPairs) {
 		t.Fatalf("missing script: %v", got)
 	}
-	SetScriptFilterHost(nil)
-	if got, _ = f.Apply(nil, scriptFilterPairs, 1); !slices.Equal(got, scriptFilterPairs) {
+	AttachScriptFilterHost(h.deps.Symbols, nil)
+	if got, _ = f.Apply(h.deps, scriptFilterPairs, 1); !slices.Equal(got, scriptFilterPairs) {
 		t.Fatalf("missing host: %v", got)
 	}
 }

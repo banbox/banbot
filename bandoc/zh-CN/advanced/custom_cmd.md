@@ -17,8 +17,9 @@ import (
 )
 
 func main() {
-    cli.AddGroup("custom", "custom tools")
-    cli.AddCommandFactory("custom", func() *cobra.Command {
+    app := cli.NewApp()
+    app.AddGroup("custom", "custom tools")
+    app.AddCommandFactory("custom", func() *cobra.Command {
         var greeting string
         cmd := &cobra.Command{
             Use:   "hello",
@@ -32,7 +33,7 @@ func main() {
         cmd.Flags().StringVar(&greeting, "greeting", "hello", "greeting text")
         return cmd
     })
-    cli.RunCmd()
+    app.RunCmd()
 }
 ```
 
@@ -42,7 +43,7 @@ go build -o bot
 ./bot custom hello --help
 ```
 
-父命令组为空字符串时注册到根；新组须先调用 `cli.AddGroup`。`AddCommand(parent, *cobra.Command)` 适合仅构造一棵命令树的应用。重复或并发构造 `cli.NewRootCommand()` 时使用 `AddCommandFactory`，每次返回全新命令和参数变量；同一个 Cobra 命令不能挂到两棵树。
+命令注册在 `cli.App` 上，没有进程级注册表：`cli.NewApp()` 创建一个独立的命令行（含它自己的进程根对象），再在其上注册。父命令组为空字符串时注册到根；新组须先调用 `app.AddGroup`。`app.AddCommand(parent, *cobra.Command)` 适合仅构造一棵命令树的应用。重复或并发构造 `app.NewRootCommand()` 时使用 `app.AddCommandFactory`，每次返回全新命令和参数变量；同一个 Cobra 命令不能挂到两棵树。
 
 自定义命令不会自动获得内置配置参数。需要 YAML 时自行声明 `--config` / `--datadir` 等并调用 `config.LoadSpec`，不要把未解析的参数当成已生效配置，也不要为了单个命令参数改写配置全局变量。使用 `cmd.Context()` 传递取消，返回错误交由入口处理。
 

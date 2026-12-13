@@ -14,6 +14,9 @@ type Process struct {
 	NoLifecycle bool // do not record robot lifecycle journals (trade, hub)
 	CPUProfile  bool
 	MemProfile  bool
+	// Root is the process owner the run belongs to (kill switch, process registry, script wiring). nil makes the
+	// run create a Root of its own: it then shares nothing with other runs.
+	Root *Root
 }
 
 // RunOptions are the inputs of the back-test / trade / research family: the process plus the output and

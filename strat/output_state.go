@@ -1,6 +1,10 @@
 package strat
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+	"unsafe"
+)
 
 // tradeStratOutputState owns synchronization for the public Outputs slice.
 // Strategy plugins keep the field for compatibility, while runtime/report
@@ -9,23 +13,23 @@ type tradeStratOutputState struct {
 	mu sync.Mutex
 }
 
-var outputStateInitMu sync.Mutex
-
+// outputStateOwner returns the strategy's output state, publishing it on first use. External strategies may be
+// built with a struct literal and TradeStrat is copied by value (CloneTradeStrat and compatibility helpers), so
+// the field can neither embed a lock nor an atomic value (both forbid copying). It is a plain pointer published
+// with compare-and-swap: concurrent first callers agree on one state without any shared lock.
 func (s *TradeStrat) outputStateOwner() *tradeStratOutputState {
 	if s == nil {
 		return nil
 	}
-	// External strategies may construct TradeStrat with a struct literal. The
-	// global lock makes pointer publication race-free without adding a lock
-	// value to the exported strategy struct (which is copied by compatibility
-	// helpers). Output is a low-frequency side channel.
-	outputStateInitMu.Lock()
-	if s.outputState == nil {
-		s.outputState = &tradeStratOutputState{}
+	slot := (*unsafe.Pointer)(unsafe.Pointer(&s.outputState))
+	if p := atomic.LoadPointer(slot); p != nil {
+		return (*tradeStratOutputState)(p)
 	}
-	state := s.outputState
-	outputStateInitMu.Unlock()
-	return state
+	fresh := &tradeStratOutputState{}
+	if atomic.CompareAndSwapPointer(slot, nil, unsafe.Pointer(fresh)) {
+		return fresh
+	}
+	return (*tradeStratOutputState)(atomic.LoadPointer(slot))
 }
 
 // SnapshotOutputs returns a copy of pending output lines. If reset is true,

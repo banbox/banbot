@@ -17,11 +17,12 @@ function onBar(ctx) {}`
 // resolvable as a js: strategy, and be idempotent per data dir.
 func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 	dir := t.TempDir()
-	sh, err := installScriptHost(dir)
+	root := NewRoot()
+	sh, err := root.installScriptHost(dir)
 	if err != nil || sh == nil {
 		t.Fatalf("installScriptHost: %v %v", sh, err)
 	}
-	again, err := installScriptHost(dir)
+	again, err := root.installScriptHost(dir)
 	if err != nil || again != sh {
 		t.Fatalf("installScriptHost must be idempotent per dir: %v %v", again, err)
 	}
@@ -47,7 +48,7 @@ func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 	if p := sh.reg.Get("wire_t"); p == nil || p.Meta.Slot != script.SlotStrategy {
 		t.Fatalf("registry lost the active program: %+v", p)
 	}
-	if empty, err := installScriptHost(""); err != nil || empty != nil {
+	if empty, err := root.installScriptHost(""); err != nil || empty != nil {
 		t.Fatalf("empty data dir must be a no-op: %v %v", empty, err)
 	}
 }

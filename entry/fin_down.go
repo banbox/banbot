@@ -67,7 +67,7 @@ func RunFinDown(ctx context.Context, p Process, req FinDownRequest, out io.Write
 	}
 	defer func() { rt.Shutdown() }()
 	pairs, err := goods.RefreshPairList(&goods.FilterContext{
-		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: snapshot},
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Kill: rt.Kill, Config: snapshot},
 	}, rt.Clock.TimeMS())
 	if err != nil {
 		return err

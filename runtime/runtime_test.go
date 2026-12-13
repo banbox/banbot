@@ -172,7 +172,7 @@ func TestStopAndWaitProcessesJoinsRuntimeOwners(t *testing.T) {
 	joined := make(chan struct{})
 	rt.OnCloseWait(func() { close(joined) })
 
-	StopAndWaitProcesses()
+	process.set.StopAndWait()
 
 	select {
 	case <-joined:
@@ -645,9 +645,7 @@ func TestRuntimeDefaultAccountUsesEffectiveEnvironment(t *testing.T) {
 }
 
 func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
-	oldDataDir := config.DataDir
-	config.DataDir = "/legacy/data"
-	t.Cleanup(func() { config.DataDir = oldDataDir })
+	t.Setenv("BanDataDir", "/legacy/data")
 
 	rt, err := NewProcess().NewRuntime(Options{
 		Config:      &config.Config{ConcurNum: 4, Pairs: []string{"CFG/USDT"}},
@@ -666,7 +664,7 @@ func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
 		t.Fatalf("runtime snapshot lost config values: %#v", rt.Config.View())
 	}
 
-	config.DataDir = "/changed/data"
+	t.Setenv("BanDataDir", "/changed/data")
 	if rt.Config.DataDir() != "/runtime/data" || rt.Config.StrategyDir() != "/runtime/strategy" {
 		t.Fatalf("runtime snapshot changed with legacy directory: %q/%q", rt.Config.DataDir(), rt.Config.StrategyDir())
 	}
@@ -691,9 +689,7 @@ func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
 }
 
 func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
-	oldDataDir := config.DataDir
-	config.DataDir = t.TempDir()
-	t.Cleanup(func() { config.DataDir = oldDataDir })
+	t.Setenv("BanDataDir", t.TempDir())
 	runtimeDataDir := t.TempDir()
 
 	process := NewProcess()
@@ -703,9 +699,9 @@ func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
 	}
 	t.Cleanup(rt.Close)
 
-	config.DataDir = t.TempDir()
-	if err := ormCatalog.BindExSymbolRecoveryDir(rt.Symbols, config.DataDir); err == nil {
-		t.Fatal("runtime symbol recovery root followed legacy config.DataDir")
+	t.Setenv("BanDataDir", t.TempDir())
+	if err := ormCatalog.BindExSymbolRecoveryDir(rt.Symbols, config.ResolveDataDir("")); err == nil {
+		t.Fatal("runtime symbol recovery root followed the process data directory")
 	}
 	second, err := process.NewRuntime(Options{DataDir: runtimeDataDir})
 	if err != nil {
@@ -715,9 +711,7 @@ func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
 }
 
 func TestExplicitRuntimeWithoutDataDirDoesNotUseLegacyRecoveryRoot(t *testing.T) {
-	oldDataDir := config.DataDir
-	config.DataDir = t.TempDir()
-	t.Cleanup(func() { config.DataDir = oldDataDir })
+	t.Setenv("BanDataDir", t.TempDir())
 
 	rt, err := NewProcess().NewRuntime(Options{Markets: bareMarkets("test", banexg.MarketSpot)})
 	if err != nil {

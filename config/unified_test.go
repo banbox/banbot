@@ -169,18 +169,12 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 func TestUnifiedDataDirPathDoesNotInstallGlobalDirectory(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BanDataDir", dir)
-	previous := DataDir
-	DataDir = ""
-	t.Cleanup(func() { DataDir = previous })
 	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte("run_policy: [{name: Demo}]\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"$/config.yml", "@/config.yml"} {
 		if _, err := ParseSpecFiles([]string{path}, false); err != nil {
 			t.Fatal(err)
-		}
-		if DataDir != "" {
-			t.Fatal("pure config load installed the global DataDir")
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/marketstate"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
@@ -375,7 +376,7 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 		ID:                id,
 		Env: &rtenv.Env{
 			Core: coreState, Config: rb.snapshot, Clock: clock, Symbols: symbols,
-			Storage: opts.Storage, Markets: opts.Markets,
+			Storage: opts.Storage, Markets: opts.Markets, Kill: p.kill,
 		},
 		Market:            market,
 		Batch:             engine.NewBatchState(),
@@ -393,6 +394,9 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 		schedulerBorrowed: opts.SchedulerBorrowed,
 		symbolsSynced:     opts.SharedSymbols != nil,
 		built:             *opts,
+	}
+	if hp := p.filterHost.Load(); hp != nil {
+		goods.AttachScriptFilterHost(symbols, *hp)
 	}
 	runtime.symbolsShared.Store(opts.SharedSymbols != nil || opts.KeepSymbols)
 	runtime.Orders.SetLive(coreState.IsLive())

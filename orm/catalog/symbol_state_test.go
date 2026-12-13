@@ -6,15 +6,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestExplicitSymbolStateAllocatorDoesNotReadLegacyConfig(t *testing.T) {
-	previousDataDir := config.DataDir
-	config.DataDir = t.TempDir()
-	t.Cleanup(func() { config.DataDir = previousDataDir })
+	t.Setenv("BanDataDir", t.TempDir())
 
 	state := NewCatalogForVenue("runtime")
 	allocator := state.SidAllocator()

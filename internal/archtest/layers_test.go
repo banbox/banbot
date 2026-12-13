@@ -22,6 +22,9 @@ const modPath = "github.com/banbox/banbot"
 // Longest-prefix match applies, so "web/live" falls back to the "web" entry
 // unless listed explicitly.
 //
+// rule and rule/profile are layer-0 pure packages (stdlib and the YAML parser only): config validates the
+// markets section through them directly, so they must not sit above config.
+//
 //	L0 foundation  L1 market facts  L2 data base  L3 data/execution
 //	L4 factor      L5 trading biz   L6 runtime    L7 cli/entry/web
 //	L8 lab (research toolbox, never imported by production packages)
@@ -36,10 +39,10 @@ var layerOf = map[string]int{
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
-	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1, "rule": 1,
+	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1,
 	"marketstate": 2,
-	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
-	"kb": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
+	"banio":       0, "rule": 0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
+	"kb": 0, "pkg/exprlang": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).

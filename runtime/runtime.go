@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/goods"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -62,6 +64,12 @@ type Process struct {
 	nextID          atomic.Uint64
 	// scripts is the script wiring every Runtime of the process hands to its engine.State.
 	scripts atomic.Pointer[stratjs.Host]
+	// filterHost is the ScriptFilter wiring attached to the catalog of every Runtime of the process.
+	filterHost atomic.Pointer[goods.ScriptFilterHost]
+	// kill is the kill switch every Runtime of the Process carries in its Env; set is the registry it joins
+	// while it holds runtimes.
+	kill *core.KillSwitch
+	set  *ProcessSet
 
 	runtimeMu           sync.Mutex
 	runtimes            []*Runtime
@@ -95,61 +103,73 @@ type schedulerClaim struct {
 	refs      int
 }
 
-// activeProcesses is a low-frequency lifecycle registry used by process
-// signal handling. It contains Process owners with active runtimes or retained
-// account services; dependencies remain owned by the Process itself.
-var activeProcesses = struct {
-	sync.Mutex
+// ProcessSet is the registry of Process owners that hold active runtimes or retained account services. A
+// process owner (entry.Root) hands one set to every Process it creates so signal handling and panic paths can
+// stop and join them all; Processes of different sets never see each other. Registration is low frequency.
+type ProcessSet struct {
+	mu    sync.Mutex
 	items map[*Process]struct{}
-}{items: make(map[*Process]struct{})}
+}
+
+// NewProcessSet returns an empty set.
+func NewProcessSet() *ProcessSet { return &ProcessSet{items: make(map[*Process]struct{})} }
+
+func (s *ProcessSet) add(process *Process) {
+	s.mu.Lock()
+	s.items[process] = struct{}{}
+	s.mu.Unlock()
+}
+
+func (s *ProcessSet) remove(process *Process) {
+	s.mu.Lock()
+	delete(s.items, process)
+	s.mu.Unlock()
+}
+
+func (s *ProcessSet) has(process *Process) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.items[process]
+	return ok
+}
+
+func (s *ProcessSet) snapshot() []*Process {
+	s.mu.Lock()
+	processes := make([]*Process, 0, len(s.items))
+	for process := range s.items {
+		processes = append(processes, process)
+	}
+	s.mu.Unlock()
+	return processes
+}
+
+// Stop publishes cancellation to every Process of the set. The snapshot keeps registry locking out of Runtime
+// stop hooks and preserves isolation between Runtime instances.
+func (s *ProcessSet) Stop() {
+	for _, process := range s.snapshot() {
+		process.Stop()
+	}
+}
+
+// StopAndWait publishes cancellation and waits for every Process owner to finish its Runtime cleanup. Callers
+// use this at process shutdown; ordinary cancellation should continue to use Stop when the caller owns the
+// subsequent Close/Join boundary.
+func (s *ProcessSet) StopAndWait() {
+	for _, process := range s.snapshot() {
+		process.Stop()
+		process.Close()
+	}
+}
 
 func registerActiveProcess(process *Process) {
-	if process == nil {
-		return
+	if process != nil {
+		process.set.add(process)
 	}
-	activeProcesses.Lock()
-	activeProcesses.items[process] = struct{}{}
-	activeProcesses.Unlock()
 }
 
 func unregisterActiveProcess(process *Process) {
-	if process == nil {
-		return
-	}
-	activeProcesses.Lock()
-	delete(activeProcesses.items, process)
-	activeProcesses.Unlock()
-}
-
-// StopProcesses publishes cancellation to every active Process. The snapshot
-// keeps registry locking out of Runtime stop hooks and preserves isolation
-// between Runtime instances.
-func StopProcesses() {
-	activeProcesses.Lock()
-	processes := make([]*Process, 0, len(activeProcesses.items))
-	for process := range activeProcesses.items {
-		processes = append(processes, process)
-	}
-	activeProcesses.Unlock()
-	for _, process := range processes {
-		process.Stop()
-	}
-}
-
-// StopAndWaitProcesses publishes cancellation and waits for every active
-// process owner to finish its Runtime cleanup. Callers use this at process
-// shutdown; ordinary cancellation should continue to use StopProcesses when
-// the caller owns the subsequent Close/Join boundary.
-func StopAndWaitProcesses() {
-	activeProcesses.Lock()
-	processes := make([]*Process, 0, len(activeProcesses.items))
-	for process := range activeProcesses.items {
-		processes = append(processes, process)
-	}
-	activeProcesses.Unlock()
-	for _, process := range processes {
-		process.Stop()
-		process.Close()
+	if process != nil {
+		process.set.remove(process)
 	}
 }
 
@@ -162,10 +182,51 @@ func (p *Process) SetScriptHost(h *stratjs.Host) {
 	}
 }
 
-func NewProcess() *Process {
+// ProcessOption configures NewProcess.
+type ProcessOption func(*Process)
+
+// WithKillSwitch makes every Runtime of the Process share k with the other Processes of its owner. Without it
+// the Process owns a private switch.
+func WithKillSwitch(k *core.KillSwitch) ProcessOption {
+	return func(p *Process) {
+		if k != nil {
+			p.kill = k
+		}
+	}
+}
+
+// WithProcessSet registers the Process in set while it holds runtimes. Without it the Process has a private set.
+func WithProcessSet(set *ProcessSet) ProcessOption {
+	return func(p *Process) {
+		if set != nil {
+			p.set = set
+		}
+	}
+}
+
+// NewProcess creates a Process owner. Independent Processes share no state unless options say so.
+// SetScriptFilterHost sets the ScriptFilter wiring that Runtimes created afterwards attach to their instrument
+// catalog. A nil host leaves them without it (ScriptFilter then passes the candidates through).
+func (p *Process) SetScriptFilterHost(h goods.ScriptFilterHost) {
+	if p == nil {
+		return
+	}
+	if h == nil {
+		p.filterHost.Store(nil)
+		return
+	}
+	p.filterHost.Store(&h)
+}
+
+func NewProcess(opts ...ProcessOption) *Process {
 	process := &Process{
+		kill:             core.NewKillSwitch(),
+		set:              NewProcessSet(),
 		symbolAllocators: make(map[string]*ormCatalog.SIDAllocator),
 		sidRegistries:    make(map[string]*ormCatalog.SymbolSIDRegistry),
+	}
+	for _, opt := range opts {
+		opt(process)
 	}
 	process.runtimeCond = sync.NewCond(&process.runtimeMu)
 	return process
@@ -1009,3 +1070,6 @@ func (r *Runtime) finishClose() {
 	}
 	r.schedulerClaim = nil
 }
+
+// KillSwitch is the kill switch every Runtime of the Process carries.
+func (p *Process) KillSwitch() *core.KillSwitch { return p.kill }

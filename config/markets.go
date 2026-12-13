@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
@@ -219,13 +220,8 @@ func venueKnown(name string) bool {
 	return bex.Supports[banexg.Venue](name)
 }
 
-// ruleProfileNames lists the embedded rule profiles of the registered RuleCatalog.
-func ruleProfileNames() []string {
-	if c := currentRuleCatalog(); c != nil {
-		return c.Profiles()
-	}
-	return nil
-}
+// ruleProfileNames lists the embedded rule profiles.
+func ruleProfileNames() []string { return profile.Profiles() }
 
 func normalizeCodes(field string, values []string, upper bool, allowed []string) ([]string, error) {
 	if len(values) == 0 {
@@ -272,11 +268,7 @@ func (c *Config) normalizeMarkets() error {
 	if len(c.Markets) == 0 {
 		return fmt.Errorf("`markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}`")
 	}
-	catalog := currentRuleCatalog()
-	if catalog == nil {
-		return errNoRuleCatalog
-	}
-	profiles := catalog.Profiles()
+	profiles := profile.Profiles()
 	for _, label := range c.MarketLabels() {
 		market := c.Markets[label]
 		path := "markets." + label
@@ -325,7 +317,7 @@ func (c *Config) normalizeMarkets() error {
 			return fmt.Errorf("%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
 		}
 		class, symbols := market.Rules.Raw()
-		if err := catalog.ValidatePatches(path+".rules", class, symbols); err != nil {
+		if err := profile.ValidatePatches(path+".rules", class, symbols); err != nil {
 			return err
 		}
 		market.Type = strings.ToLower(strings.TrimSpace(market.Type))

@@ -47,9 +47,7 @@ func TestRuntimeBorrowsSameAccountOwner(t *testing.T) {
 	second.Close()
 	// A new borrower must find the retained Process-owned service even with no
 	// runtime borrowers; signals must still find its Process lifecycle owner.
-	activeProcesses.Lock()
-	_, registered := activeProcesses.items[p]
-	activeProcesses.Unlock()
+	registered := p.set.has(p)
 	if !registered {
 		t.Fatal("process owner disappeared after borrowers closed")
 	}

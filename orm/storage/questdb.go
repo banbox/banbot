@@ -53,9 +53,12 @@ func qdbInstallPath() string {
 // ensureQuestDB tries to start QuestDB if it is installed, or download and
 // install it natively (no Docker) when it is missing.  Supports Linux, macOS
 // and Windows.
-func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16) *errs.Error {
+func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16, runDataDir string) *errs.Error {
+	if runDataDir == "" {
+		return errs.NewMsg(core.ErrBadConfig, "a data directory (--datadir or BanDataDir) is required to auto-start QuestDB")
+	}
 	// 1. Try to start if already installed.
-	bin, dataDir := qdbPaths()
+	bin, dataDir := qdbPaths(runDataDir)
 	if bin != "" {
 		return startAndWait(bin, dataDir, port, dbCfg)
 	}
@@ -77,7 +80,7 @@ func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16) *errs.Error {
 		return err
 	}
 
-	bin, dataDir = qdbPaths()
+	bin, dataDir = qdbPaths(runDataDir)
 	if bin == "" {
 		return errs.NewMsg(core.ErrDbConnFail, "QuestDB installed but binary not found")
 	}
@@ -86,8 +89,8 @@ func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16) *errs.Error {
 
 // qdbPaths returns the QuestDB binary path and data directory if QuestDB is
 // installed, or ("", "") otherwise.
-func qdbPaths() (bin string, dataDir string) {
-	dataDir = filepath.Join(config.GetDataDir(), "qdbdata")
+func qdbPaths(runDataDir string) (bin string, dataDir string) {
+	dataDir = filepath.Join(runDataDir, "qdbdata")
 	switch runtime.GOOS {
 	case "darwin":
 		// Homebrew

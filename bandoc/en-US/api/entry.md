@@ -8,15 +8,14 @@ These functions live in package `github.com/banbox/banbot/cli` (commands are def
 
 | API | Purpose |
 | --- | --- |
-| `RunCmd()` | Process entry: arguments, signals, and error exit handling |
-| `ExecuteContext(ctx context.Context, args []string) error` | Embedded execution; arguments exclude the executable name, and errors return to the caller |
-| `Execute(args []string) error` | Embedded execution without a cancellation context |
-| `NewRootCommand() *cobra.Command` | Build a fresh Cobra tree |
-| `AddGroup(name, help string)` | Register a parent group |
-| `AddCommand(parent string, command *cobra.Command)` | Register a command; empty parent means root |
-| `AddCommandFactory(parent string, factory CommandFactory)` | Create fresh commands for repeated/concurrent tree construction |
+| `RunCmd()` | Process entry (`NewApp().RunCmd()`): arguments, signals, and error exit handling |
+| `NewApp() *App` | Create an independent command line with its own process root (`entry.Root`: kill switch, process registry, script wiring) and command registry; there is no package-level default |
+| `(*App).RunCmd()` / `ExecuteContext(ctx, args)` / `Execute(args)` / `NewRootCommand()` | Run on that App; `ExecuteContext` takes arguments without the executable name and returns errors, and commands reach the App's process root through the context; the package-level functions of the same names each use a new App |
+| `(*App).AddGroup(name, help string)` | Register a parent group |
+| `(*App).AddCommand(parent string, command *cobra.Command)` | Register a command; empty parent means root |
+| `(*App).AddCommandFactory(parent string, factory CommandFactory)` | Create fresh commands for repeated/concurrent tree construction |
 
-`type CommandFactory func() *cobra.Command`. Register groups and commands before creating a root or calling `RunCmd`. Each command owns its flags and local variables. Reusing one `*cobra.Command` for a second tree fails; use a factory instead.
+`type CommandFactory func() *cobra.Command`. Register groups and commands on the App before creating a root or calling `RunCmd`. Each command owns its flags and local variables. Reusing one `*cobra.Command` for a second tree fails; use a factory instead. Different Apps share no kill switch, process registry or script registry.
 
 `ExecuteContext` accepts canonical double-dash long options and normalizes legacy single-dash long options. No subcommand starts development Web; passing only ordinary options may also select implicit Web. Integrations should specify a subcommand, such as `[]string{"backtest", "--datadir", dataDir}`, and check the returned error. Unhandled parameter-constraint errors (`*config.BadParamError`) are converted into the returned error; other panics propagate unchanged. `RunCmd` writes errors to stderr as `Error: <msg>` and exits with code 1.
 

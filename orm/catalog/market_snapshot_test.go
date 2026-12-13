@@ -267,3 +267,25 @@ func TestLeverageBracketLoadingPreservesNormalFallback(t *testing.T) {
 		t.Fatalf("fallback load calls = %d, init calls = %d; want 1, 1", fallback.LoadCalls, fallback.InitCalls)
 	}
 }
+
+// noSetterVenue hides MarketSetter: embedding the interface promotes only the Venue methods.
+type noSetterVenue struct{ banexg.Venue }
+
+func TestMergeHistoricalMarketSnapshotWithoutSetterLeavesMarkets(t *testing.T) {
+	live := &banexg.Market{ID: "BTCUSDT", Symbol: "BTC/USDT:USDT", Linear: true,
+		Precision: &banexg.Precision{Price: 1}}
+	markets := banexg.MarketMap{live.Symbol: live}
+	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
+	_, err := mergeHistoricalMarketSnapshot(info, noSetterVenue{&banexg.Exchange{}}, markets, &historicalMarketSnapshot{
+		Exchange: "binance", MarketType: banexg.MarketLinear,
+		Markets: banexg.MarketMap{"ETH/USDT:USDT": {
+			ID: "ETHUSDT", Symbol: "ETH/USDT:USDT", Linear: true, Precision: &banexg.Precision{Price: 1},
+		}},
+	})
+	if err == nil {
+		t.Fatal("venue without MarketSetter accepted a snapshot")
+	}
+	if len(markets) != 1 || markets[live.Symbol] != live {
+		t.Fatalf("rejected snapshot rewrote the caller's markets: %#v", markets)
+	}
+}

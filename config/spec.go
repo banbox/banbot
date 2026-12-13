@@ -545,10 +545,7 @@ func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
 	resolved := make([]string, len(paths))
 	for i, path := range paths {
 		if strings.HasPrefix(path, "$") || strings.HasPrefix(path, "@") {
-			dataDir := DataDir
-			if dataDir == "" {
-				dataDir = ResolveDataDir("")
-			}
+			dataDir := ResolveDataDir("")
 			if dataDir == "" {
 				return nil, errs.NewMsg(core.ErrBadConfig, "DataDir is required to resolve %s", path)
 			}
@@ -592,7 +589,7 @@ func LoadRuntimeSpec(args *LoadOptions) (*Spec, *errs.Error) {
 	for _, path := range args.Configs {
 		input.Configs = append(input.Configs, base.ParsePath(path))
 	}
-	input.NoDefault, input.Inited = true, true
+	input.NoDefault = true
 	spec, err := LoadSpec(&input, false)
 	if err != nil {
 		return nil, err

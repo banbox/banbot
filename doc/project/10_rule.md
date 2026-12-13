@@ -20,7 +20,7 @@
 | `ruleset.go` | `RuleSet` 编译：`build` = 解析（`resolveDef`：合并分层并严格解码）→ 校验（`validate`：非负、枚举、阶梯）→ 展开（`expand`：网格、tick 阶梯、保证金率与阶梯）→ 冻结（`freeze`：编译费用组件）四个纯函数；数量/价格规整、名义价值、保证金、盈亏、可交易性、平仓拆分 |
 | `fee.go` | 费用组件编译与逐笔计算（`Fill`、`FeeState`、`FeeResult`） |
 | `profile/profile.go` | `rule/profile`：YAML 文档解码（`ParseDoc`，已知键严格）为 `ProfileDoc`、`Load(resolver, yaml)`、`NewResolver`（内嵌 profile）、`ParsePatch`（YAML/JSON 补丁） |
-| `profile/catalog.go` | `ParseMarketPatches`（`markets.<label>.rules` 的 class/symbol 补丁解析与校验）与 `Catalog`（`config.RuleCatalog` 的实现：内嵌 profile 名与补丁校验，首次使用时解析） |
+| `profile/catalog.go` | `ParseMarketPatches`（`markets.<label>.rules` 的 class/symbol 补丁解析与校验）与 `Profiles()`（内嵌 profile 名，`sync.OnceValue` 首次使用时解析）、`ValidatePatches`（补丁校验）：`config` 的 `NormalizeMarkets` 直接调用，`rule` 与 `rule/profile` 因此位于 L0 |
 | `profile/profiles/*.yml` | 内嵌 profile：`crypto`、`us_stock`、`hk_stock`、`cn_stock`、`cn_future`、`us_future`、`forex`、`bond` |
 
 ## 输入：`Spec`
@@ -83,7 +83,7 @@
 
 ### 配置覆盖：`markets.<label>.rules`
 
-- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets` 经 `RuleCatalog.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
+- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets` 经 `profile.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
 - `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
 - 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。

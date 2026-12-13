@@ -70,7 +70,7 @@ func IntegrationConn(ctx context.Context) (*ormStorage.Queries, *pgxpool.Conn, *
 
 // integrationMarketLoad is the MarketLoad of the integration configuration.
 func IntegrationMarketLoad() catalog.MarketLoad {
-	return catalog.MarketLoad{Config: storagetest.IntegrationConfig(), DataDir: config.GetDataDirSafe(), Core: &core.State{}}
+	return catalog.MarketLoad{Config: storagetest.IntegrationConfig(), DataDir: config.ResolveDataDir(""), Core: &core.State{}}
 }
 
 // loadIntegrationSymbols reads every stored exchange's symbols into
@@ -98,7 +98,7 @@ func LoadIntegrationSymbols() *errs.Error {
 // exchange from the same configuration.
 func InitApp() *errs.Error {
 	var args config.LoadOptions
-	dataDir := config.GetDataDirSafe()
+	dataDir := config.ResolveDataDir("")
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 		dataDir = dir

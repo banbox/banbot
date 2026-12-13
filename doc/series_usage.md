@@ -166,6 +166,7 @@ strategy := &strat.TradeStrat{
 }
 ```
 
+- 表达式与因子表达式共用同一个解析前端（`pkg/exprlang`）：数字、括号、`+ - * / ^`（`^` 右结合且高于一元号）、比较 `> >= < <= == !=`、逻辑 `&& || !`（结果为 1/0）、一元 `+ -`、`name(args)` 调用；腿写作别名或品种名、`name.field`（如 `BTC.volume`），含 `/` 等字符的品种用 `"ETH/USDT".close`。滚动窗口（`lag delta ret ma ema std zscore highest lowest tsum corr beta` 的最后一个实参）必须是整数字面量（可带一元 `+`/`-`，范围 1..100000）；函数名不带 `ts.` 前缀，`pow(a,b)` 等价 `a^b`，`sum_n` 等价 `tsum`。与因子语言重叠的函数在有限数据上数值一致（属性测试 `factor/expr/derive_overlap_test.go` 逐点对拍）；NaN 语义不同：派生序列严格传播 NaN，滚动窗口须整窗有效，`std` 为总体标准差，`ema` 遇 NaN 重新播种。
 - 每条腿订阅相同周期的 K 线，按 `TimeMS` 对齐，仅使用已闭合 bar。同一 Runtime 内，等价的已解析规格在所有订阅任务和账户间共享计算状态和行。名称用于显示，虚拟 SID 为负数，派生行在内存中生成。
 - 同一时刻的腿到齐时立即推送；回测在该可见时间的 feeder 全部完成后处理缺腿，实盘和 dry_run 在 bar 结束后等待 `MaxWaitMS`（默认 3000 毫秒，并有约 100 毫秒轮询粒度）。收到更新时刻的腿也会结束上一待处理时刻。迟到的旧 bar 被忽略。
 - 默认 `derive.FillFFill` 使用缺腿最后一根闭合 bar 的字段，`stale` 是填充腿数。缺腿从未到达时跳过该行。`derive.FillSkip` 跳过任何缺腿时刻。所有腿都没有 bar 时不会生成一行。滚动窗口消费已生成的行。

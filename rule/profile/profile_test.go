@@ -15,7 +15,7 @@ func TestEmbeddedProfilesLoad(t *testing.T) {
 	if got := strings.Join(r.Profiles(), ","); got != "bond,cn_future,cn_stock,crypto,forex,hk_stock,us_future,us_stock" {
 		t.Fatalf("profiles = %s", got)
 	}
-	if got := strings.Join(NewCatalog().Profiles(), ","); got != strings.Join(r.Profiles(), ",") {
+	if got := strings.Join(Profiles(), ","); got != strings.Join(r.Profiles(), ",") {
 		t.Fatalf("catalog profiles = %s", got)
 	}
 }

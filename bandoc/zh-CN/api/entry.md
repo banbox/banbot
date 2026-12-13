@@ -8,19 +8,18 @@
 
 | API | 用途 |
 | --- | --- |
-| `RunCmd()` | 程序入口：解析进程参数、处理信号及错误退出 |
-| `ExecuteContext(ctx context.Context, args []string) error` | 嵌入式执行；传入不含可执行文件名的参数并接收错误 |
-| `Execute(args []string) error` | 不带取消上下文的嵌入式执行 |
-| `NewRootCommand() *cobra.Command` | 创建新的 Cobra 命令树 |
-| `AddGroup(name, help string)` | 注册父命令组 |
-| `AddCommand(parent string, command *cobra.Command)` | 注册命令；空 parent 表示根 |
-| `AddCommandFactory(parent string, factory CommandFactory)` | 为每棵命令树创建新命令，适合重复/并发构树 |
+| `RunCmd()` | 程序入口（`NewApp().RunCmd()`）：解析进程参数、处理信号及错误退出 |
+| `NewApp() *App` | 创建一个独立的命令行：自带进程根对象（`entry.Root`：熔断开关、进程登记、脚本接线）与命令注册表；没有包级默认实例 |
+| `(*App).RunCmd()` / `ExecuteContext(ctx, args)` / `Execute(args)` / `NewRootCommand()` | 在该 App 上运行；`ExecuteContext` 传入不含可执行文件名的参数并接收错误，命令经上下文取得 App 的进程根；包级同名函数各用一个新 App |
+| `(*App).AddGroup(name, help string)` | 注册父命令组 |
+| `(*App).AddCommand(parent string, command *cobra.Command)` | 注册命令；空 parent 表示根 |
+| `(*App).AddCommandFactory(parent string, factory CommandFactory)` | 为每棵命令树创建新命令，适合重复/并发构树 |
 
-`type CommandFactory func() *cobra.Command`。先注册组和命令，再创建根命令或调用 `RunCmd`；自定义参数由命令自己的 `Flags()` 和局部变量持有。复用同一 `*cobra.Command` 构造第二棵树会报错，改用工厂。
+`type CommandFactory func() *cobra.Command`。先在 App 上注册组和命令，再创建根命令或调用 `RunCmd`；自定义参数由命令自己的 `Flags()` 和局部变量持有。复用同一 `*cobra.Command` 构造第二棵树会报错，改用工厂。不同 App 互不共享熔断开关、进程登记和脚本注册表。
 
 `ExecuteContext` 接受规范的双横线长参数，并兼容旧单横线长参数。无子命令时启动开发 Web；只传普通选项也可能进入隐式 Web 分支。工具集成应显式提供子命令，如 `[]string{"backtest", "--datadir", dataDir}`，并检查返回错误。未被命令处理的参数约束错误（`*config.BadParamError`）会转换为返回的错误，其他 panic 原样抛出。`RunCmd` 将错误以 `Error: <msg>` 写入 stderr 并以退出码 1 结束。
 
-`RunBackTest(RunOptions)`、`RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`、`RunHub(Process, socket)`、`RunDownData(Process)`、`RunSeriesDown(Process, names)` 等函数接收类型化的 `entry.Process`（`config.LoadOptions` + `config.LogOptions` + 进程开关）与各自的选项/请求结构，宿主可直接运行对应任务。
+`RunBackTest(RunOptions)`、`RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`、`RunHub(Process, socket)`、`RunDownData(Process)`、`RunSeriesDown(Process, names)` 等函数接收类型化的 `entry.Process`（`config.LoadOptions` + `config.LogOptions` + 进程开关 + `Root`：所属进程根对象，为空时该次运行自建一个）与各自的选项/请求结构，宿主可直接运行对应任务。
 
 ## 统一策略分派
 

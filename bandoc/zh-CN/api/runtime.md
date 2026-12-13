@@ -40,7 +40,7 @@ func RunTask(opts botruntime.Options, run func(*botruntime.Runtime) error) error
 
 ## 停止、关闭与等待
 
-`Stop` 只关闭接纳并传播取消，不执行完整资源关闭；`(*Process).Stop()` 对其全部 Runtime 如此，包级 `StopProcesses()` 对全部活动 Process 如此，`StopAndWaitProcesses()` 另外等待其清理完成（用于进程退出）。资源所有者调用 `Close` 请求关闭，再调用 `Join` 等待关闭完成；没有请求 `Close` 时，`Join` 是 no-op。回调内调用 `Close` 会异步完成关闭，须由外部 owner 调用 `Join`，避免等待自身。`Close` 协调 stop、已注册工作等待、reset 与借用释放；`OnClose` 注册 stop，`OnCloseWait` 注册 join。自建 goroutine 只有接入 callback/lifecycle 才在此范围内。Web/RPC server 的 Stop/Join 是各自组件生命周期，不能套用为 Runtime 的关闭顺序。
+`Stop` 只关闭接纳并传播取消，不执行完整资源关闭；`(*Process).Stop()` 对其全部 Runtime 如此，`ProcessSet`（进程根 `entry.Root` 创建 Process 时经 `WithProcessSet` 交给它们，`NewProcess` 缺省各用私有集合）的 `Stop()` 对集合内全部活动 Process 如此，`StopAndWait()` 另外等待其清理完成（用于进程退出）；`WithKillSwitch` 让同一进程根的 Process 共享熔断开关。没有包级 Process 登记。资源所有者调用 `Close` 请求关闭，再调用 `Join` 等待关闭完成；没有请求 `Close` 时，`Join` 是 no-op。回调内调用 `Close` 会异步完成关闭，须由外部 owner 调用 `Join`，避免等待自身。`Close` 协调 stop、已注册工作等待、reset 与借用释放；`OnClose` 注册 stop，`OnCloseWait` 注册 join。自建 goroutine 只有接入 callback/lifecycle 才在此范围内。Web/RPC server 的 Stop/Join 是各自组件生命周期，不能套用为 Runtime 的关闭顺序。
 
 Process.Close 等待其任务/构造并释放共享账户和 registry；入口随后关闭自己创建的 Storage 和场所会话（`Markets.Close()`）。borrowed scheduler 不 Stop，owned scheduler 的唯一 claim 防止多 owner 双重关闭。共享账户 borrower 退出不能关闭其他策略仍使用的物理账户。
 

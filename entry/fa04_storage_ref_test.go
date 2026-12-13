@@ -159,7 +159,7 @@ run_policy:
 		}
 	}
 
-	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)
+	results, err := runFactorConfigs(context.Background(), nil, prepared, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

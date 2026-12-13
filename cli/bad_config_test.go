@@ -54,14 +54,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		strat.UnregisterStrategy(runtimeStrat)
 	})
 
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		extraCommands = extraCommands[:before]
-		commandRegistryMu.Unlock()
-	})
+	app := NewApp()
 
 	runJobLoad := func(pol *config.RunPolicyConfig, directNew bool) error {
 		runtimeCore, err := core.NewState(nil)
@@ -102,7 +95,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		return nil
 	}
 
-	AddCommandFactory("", func() *cobra.Command {
+	app.AddCommandFactory("", func() *cobra.Command {
 		var stratName string
 		var direct bool
 		cmd := &cobra.Command{
@@ -130,12 +123,12 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		case "runtime_bug":
 			os.Args = []string{"banbot", "ts08-probe", "--strat", runtimeStrat, "--direct=false"}
 		}
-		RunCmd()
+		app.RunCmd()
 		return
 	}
 
 	for _, direct := range []bool{false, true} {
-		err := ExecuteContext(context.Background(), []string{"ts08-probe", "--strat", requireStrat, "--direct=" + boolText(direct)})
+		err := app.ExecuteContext(context.Background(), []string{"ts08-probe", "--strat", requireStrat, "--direct=" + boolText(direct)})
 		if err == nil {
 			t.Fatalf("ExecuteContext(direct=%v) succeeded on violated Require", direct)
 		}
@@ -154,7 +147,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		var recovered any
 		func() {
 			defer func() { recovered = recover() }()
-			_ = ExecuteContext(context.Background(), []string{"ts08-probe", "--strat", runtimeStrat, "--direct=" + boolText(direct)})
+			_ = app.ExecuteContext(context.Background(), []string{"ts08-probe", "--strat", runtimeStrat, "--direct=" + boolText(direct)})
 		}()
 		if recovered == nil {
 			t.Fatalf("ExecuteContext(direct=%v) swallowed runtime nil-pointer panic", direct)

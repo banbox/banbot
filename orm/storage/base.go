@@ -103,7 +103,7 @@ func execMultiSQLTx(ctx context.Context, tx pgx.Tx, sqlText string) error {
 	return mrr.Close()
 }
 
-func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pgxpool.Pool, bool, *errs.Error) {
+func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir string) (*pgxpool.Pool, bool, *errs.Error) {
 	if dbCfg == nil {
 		return nil, false, errs.NewMsg(core.ErrBadConfig, "database config is missing!")
 	}
@@ -155,7 +155,7 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 	if err_ = dbPool.Ping(pingCtx); err_ != nil {
 		dbPool.Close()
 		if questDB {
-			if ensureErr := ensureQuestDB(dbCfg, port); ensureErr != nil {
+			if ensureErr := ensureQuestDB(dbCfg, port, dataDir); ensureErr != nil {
 				return nil, false, ensureErr
 			}
 		} else {

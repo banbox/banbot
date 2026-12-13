@@ -45,6 +45,8 @@ type Common struct {
 
 	explicit map[string]bool
 	btStrict bool
+	// root is the process owner the running command belongs to (runWith binds it from the command context).
+	root *entry.Root
 }
 
 // Base lets a command embedding Common satisfy Runtime.
@@ -89,6 +91,7 @@ func (c *Common) Process() entry.Process {
 		NetOff:     c.NetOff,
 		CPUProfile: c.CPUProfile,
 		MemProfile: c.MemProfile,
+		Root:       c.root,
 	}
 }
 

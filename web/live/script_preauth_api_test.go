@@ -30,20 +30,16 @@ type preAuthEnv struct {
 // pre-authorization store. No exchange or order manager is involved.
 func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 	t.Helper()
-	installLiveScriptEnv(t)
-	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	app, h := installLiveScriptEnv(t).app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
 	h.Deps.Core.SetMode(core.ModeLive)
 	h.Deps.Core.SetEnv(core.EnvProd)
-	g, err := control.OpenScriptPreAuthGuard(t.TempDir())
+	g, err := control.OpenScriptPreAuthGuard(h.Deps.Kill, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return allowReal }
 	control.BindScriptPreAuth(h.Deps.Trading, g)
-	t.Cleanup(func() {
-		core.ResetKillSwitch("test")
-		g.Close()
-	})
+	t.Cleanup(func() { g.Close() })
 	return &preAuthEnv{t: t, app: app, h: h, guard: g}
 }
 
@@ -255,12 +251,12 @@ func TestScriptPreAuthRealAccountSwitchAndKillSwitch(t *testing.T) {
 		t.Fatalf("allow_real_account=false must block: %s", raw)
 	}
 	e.guard.AllowRealAccount = func() bool { return true }
-	core.TripKillSwitch("test", "approver")
+	e.h.Deps.Kill.Trip("test", "approver")
 	_, failed, raw = callLiveMCP(t, ctx, session, "propose_script_preauth", proposeArgs("s4", hash))
 	if !failed || !strings.Contains(raw, "kill switch") {
 		t.Fatalf("propose under kill switch: %s", raw)
 	}
-	core.ResetKillSwitch("approver")
+	e.h.Deps.Kill.Reset("approver")
 	if !e.guard.Latched() {
 		t.Fatal("script trading must stay paused after a reset")
 	}

@@ -6,7 +6,7 @@
 
 | 包 | 职责 |
 | --- | --- |
-| `cli` | 命令行前端：Cobra 命令树、命令注册表（`AddGroup`/`AddCommand`/`AddCommandFactory`）、进程入口 `RunCmd`/`ExecuteContext`。每个命令组一个子包（`cli/data`、`cli/kline`、`cli/series`、`cli/tick`、`cli/instrument`、`cli/tool`、`cli/live`、`cli/opt`、`cli/research`、`cli/mcp`），命令各自定义 `Options` 结构（`Bind(*pflag.FlagSet)`、`Validate()`），公共 flag 组在 `cli/cmdkit`。`cli` 位于 `entry` 之上：`cli` 导入 `entry`，`entry` 与 `web` 导入 `cli` 都由 `internal/archtest` 禁止。 |
+| `cli` | 命令行前端：Cobra 命令树、命令注册表（`App.AddGroup`/`AddCommand`/`AddCommandFactory`）、进程入口 `RunCmd`/`ExecuteContext`；`cli.App`（`NewApp`）拥有命令注册表与进程根 `entry.Root`，包级 `RunCmd/Execute/ExecuteContext/NewRootCommand` 各用一个新 App，没有包级注册表或默认 Process。每个命令组一个子包（`cli/data`、`cli/kline`、`cli/series`、`cli/tick`、`cli/instrument`、`cli/tool`、`cli/live`、`cli/opt`、`cli/research`、`cli/mcp`），命令各自定义 `Options` 结构（`Bind(*pflag.FlagSet)`、`Validate()`），公共 flag 组在 `cli/cmdkit`。`cli` 位于 `entry` 之上：`cli` 导入 `entry`，`entry` 与 `web` 导入 `cli` 都由 `internal/archtest` 禁止。 |
 | `entry` | 组合根：显式会话装配（`explicitEntrySession` 持有 Process/Runtime/存储/交易所）、按 `run_policy.engine` 把请求分派到时序或因子路径、Hub 守护进程、因子与混合策略的回测/实盘装配。对外接收类型化的 `Process`/`RunOptions` 与各工具的请求结构；不读 flag，也没有全局参数结构。 |
 | `opt` | 回测引擎 `BackTest` / `BackTestLite`、超参优化（bayes / goptuna 系列）、滚动优化（bt-opt）、回测报告 `BTResult`、工具命令（订单对比、bt-factor、资产报告合并、回放）。 |
 | `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket、HTTP 守卫）；`web/wshub` 泛型 WebSocket Hub；`web/op` 操作层与 OpenAPI；`web/mcp` MCP 注册表与传输；`web/dev/{common,data,editor,backtest,research,tasks,deploy}` 开发 Web UI（领域包共享 `common.Core`）；`web/live/{common,access,safeguard,portfolio,orders,dashboard,gwlink}` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/workspace/*` 与传输无关的工作区业务包；`web/approval` 实盘审批；`web/agent`（含 `model`）浏览器助手；`web/scriptmcp` 脚本 MCP 工具；`web/inspect` 巡检；`web/ui` 前端静态资源下载与服务。 |
@@ -25,7 +25,7 @@
 | 包 | 文件 | 作用 |
 | --- | --- | --- |
 | `cli` | `cli.go` | `RunCmd`（进程入口：信号处理、panic 分类、退出码）、`Execute`/`ExecuteContext`、隐式 web 判断、`NewRootCommand`、`registerBuiltInCommands`（命令表）。命令行只接受 `--flag` 形式（隐式 web 调用要求首个参数以 `--` 开头）。 |
-| | `registry.go` | 命令组与扩展命令注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`（供嵌入应用）。 |
+| | `registry.go` | `App`（`NewApp`）：命令组与扩展命令注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`（`App` 方法，供嵌入应用）与它的 `entry.Root`。 |
 | `cli/cmdkit` | `common.go`、`groups.go`、`command.go` | `Options`（`Bind`/`Validate`）、`Common`（进程级 flag：`--datadir`/`--config`/`--no-default`/`--config-data`/`--logfile`/`--level`/`--tz`/`--max-pool-size`/`--cpu-profile`/`--mem-profile`/`--net-off`，`Process()` 产出 `entry.Process`，`Capture` 记录显式给出的 flag）、`Deadlock`（`--dlock`）、可嵌入的 flag 组（`TimeRangeFlags`、`PairFlags`、`TimeFrameFlags`、`StakeFlags`、`BTStrictFlag`、`MarketFlag`、`InputFlag`、`OutputFlag`、`NoLifecycleFlag`、`ProgressFlag`、`ConcurFlag`、`ParallelFlag`，带 `Apply` 的组把覆盖项写入 `config.LoadOptions`）、`Build`、泛型命令构造 `Command`/`CommandOut`/`CommandArgs`、`Err`（`*errs.Error` → `error` 的 nil 安全转换）。 |
 | | `jsonquery.go`、`marketquery.go` | CLI JSON v1 输出（`AddJSONQuery`、`QueryError`/`Fail`、`QueryExit`、`ExitError`、`SetJSONQueryInvocation`）；只读元数据查询 `QueryMarket`（直连数据库，不触发运行时装配）。 |
 | `cli/data` | `data.go`、`archive.go`、`archive_types.go` | `data export`/`import`/`archive`（归档字段类型恢复）。 |
@@ -256,7 +256,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 ### 4.1 CLI 启动与分派
 1. `cli/cli.go` `RunCmd` 安装信号处理，调用 `ExecuteContext`。命令返回错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`）或未捕获的 `*config.BadParamError` 统一经 `writeCommandError` 向 `os.Stderr` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`）并以退出码 1 结束；真正的运行时 panic 则输出 `banbot panic raw stack:`。`ExecuteContext` 仅将未捕获的 `*config.BadParamError` 转为 `*errs.Error` 返回，其余 panic（含 `runtime.Error`）保持原样抛出。
 2. 若首参数是非帮助/版本的 `-xxx`，`isImplicitWebInvocation` 把请求交给 `web.NewDevCommandWithFactory(NewDevWebServer)`，即默认启动开发 Web。
-3. `NewRootCommand`先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`cli/cli.go`）和 `registerExtraCommands` 挂载命令。`cli.AddCommand`/`AddCommandFactory`（`cli/registry.go`）供外部嵌入注册。
+3. `NewRootCommand`先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`cli/cli.go`）和 `registerExtraCommands` 挂载命令。`App.AddCommand`/`AddCommandFactory`（`cli/registry.go`）供外部嵌入注册；`ExecuteContext` 把 App 的 `entry.Root` 放进 cobra 上下文，`cmdkit` 取出后经 `Common.Process()` 写入 `entry.Process.Root`。
 4. 长参数一律使用双横线（`--datadir`）；单横线长参数不再被改写。Web 工作区持久化的回测任务参数（`task.Args`）也是双横线形式，旧版本写入的单横线行在服务启动恢复时由 `task.MigrateLegacyArgs` 一次性改写。
 
 #### CLI 查询的 JSON 契约
@@ -811,13 +811,13 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
 - `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `web/agent/model` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `cli/tool/inspect.go` 使用，`config` 不依赖它。
-- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器、`cli` 的命令组（`extraGroups`，`cli/registry.go`；`extraCommands` 是无键列表，由 `commandRegistryMu` 保护）与 `entry` 的 `factorLiveBindings`。`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，不再是包级变量；`scriptShared` 本身按数据目录进程内单例。
+- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器与 `entry` 的 `factorLiveBindings`。命令组/命令属于 `cli.App`，熔断开关、进程登记、脚本注册表（`script.SharedSet`，同一 `Root` 内按数据目录共享）属于 `entry.Root`；`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，由 `Root` 持有，不再是包级变量。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
 
 ### 7.1 新增 CLI 命令
-- 在 `cli/<group>` 中定义命令的 `Options`（嵌入 `cmdkit.Common` 与所需 flag 组，实现 `Bind`/`Validate`），用 `cmdkit.Command` 构造命令，再在 `registerBuiltInCommands`（`cli/cli.go`）中挂载；或在嵌入场景用 `cli.AddCommand`/`AddCommandFactory`。
+- 在 `cli/<group>` 中定义命令的 `Options`（嵌入 `cmdkit.Common` 与所需 flag 组，实现 `Bind`/`Validate`），用 `cmdkit.Command` 构造命令，再在 `registerBuiltInCommands`（`cli/cli.go`）中挂载；或在嵌入场景用 `App.AddCommand`/`AddCommandFactory`。
 - 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Spec`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
 - 别名直接设置 `cobra.Command.Aliases`。注意 `cmp_orders`、`collect_opt` 等别名挂在 `tool` 组下，不会出现在根命令。
 - 若 Web 工作区要回放某命令的参数，须按 `--flag value` 写入任务记录，并同步更新 `cli/cli_test.go` 的“工作区任务参数可被 cobra 解析”测试（`TestWorkspaceTaskArgsParseAsCobraFlags`）。
@@ -976,7 +976,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`cli` 的 `extraGroups`/`extraCommands` 与 `entry` 的 `factorLiveBindings`（命令组与绑定为 `internal/registry`）。
+- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表与 `entry` 的 `factorLiveBindings`（`internal/registry`）；命令注册表属于 `cli.App`，熔断开关、进程登记与脚本接线属于 `entry.Root`（`entry/root.go`）。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/engine_factor_hub.go` 绑定只读的 `orders.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/common/runtime.go` 的 `Core.UnboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `ErrNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `ErrNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/common`、`web/live/portfolio`，`trader.ExecutionAccountBalance` 判定）：

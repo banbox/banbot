@@ -29,7 +29,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
-	runtimectx "github.com/banbox/banbot/runtime"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
@@ -39,15 +38,18 @@ import (
 	"go.uber.org/zap"
 )
 
-// RunCmd is the main function of the banbot binary: it sets the process up, executes the command line and
-// exits with the command's status.
-func RunCmd() {
+// RunCmd is the main function of the banbot binary: it creates the App, sets the process up, executes the
+// command line and exits with the command's status.
+func RunCmd() { NewApp().RunCmd() }
+
+// RunCmd sets the process up, executes the command line and exits with the command's status.
+func (a *App) RunCmd() {
 	entry.SetupProcess()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if badParam, ok := config.AsBadParamError(recovered); ok {
 				writeCommandError(os.Stderr, badParam.BanError())
-				runtimectx.StopAndWaitProcesses()
+				a.root.StopAndWaitProcesses()
 				os.Exit(1)
 			}
 			_, _ = fmt.Fprintf(os.Stderr, "banbot panic raw stack:\n%s", debug.Stack())
@@ -56,20 +58,20 @@ func RunCmd() {
 			} else {
 				log.Error("banbot panic", zap.Any("error", recovered), zap.Stack("stack"))
 			}
-			runtimectx.StopAndWaitProcesses()
+			a.root.StopAndWaitProcesses()
 			os.Exit(1)
 		}
-		runtimectx.StopAndWaitProcesses()
+		a.root.StopAndWaitProcesses()
 	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stopSignals := installSignalHandler(cancel)
+	stopSignals := a.installSignalHandler(cancel)
 	defer stopSignals()
 	deadlock.Opts.Disable = true
-	entry.OwnProcessDisplay()
+	a.root.OwnProcessDisplay()
 	cobra.MousetrapHelpText = ""
-	if err := ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
+	if err := a.ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
 		var exit cmdkit.ExitError
 		var jsonExit cmdkit.QueryExit
@@ -83,7 +85,7 @@ func RunCmd() {
 		} else {
 			writeCommandError(os.Stderr, err)
 		}
-		runtimectx.StopAndWaitProcesses()
+		a.root.StopAndWaitProcesses()
 		os.Exit(code)
 	}
 }
@@ -97,13 +99,21 @@ func writeCommandError(w io.Writer, err error) {
 
 // Execute runs banbot with an explicit argument list. It is separated from
 // RunCmd so callers and tests can execute the Cobra command tree without exits.
-func Execute(args []string) error {
-	return ExecuteContext(context.Background(), args)
+func Execute(args []string) error { return NewApp().Execute(args) }
+
+// Execute runs the App with an explicit argument list.
+func (a *App) Execute(args []string) error {
+	return a.ExecuteContext(context.Background(), args)
 }
 
 // ExecuteContext carries caller cancellation to explicit task/session owners,
 // including archive-only tasks that never register a database Runtime.
-func ExecuteContext(ctx context.Context, args []string) (execErr error) {
+func ExecuteContext(ctx context.Context, args []string) error {
+	return NewApp().ExecuteContext(ctx, args)
+}
+
+// ExecuteContext runs the App with an explicit argument list; every command sees the App's Root in its context.
+func (a *App) ExecuteContext(ctx context.Context, args []string) (execErr error) {
 	if ctx == nil {
 		return fmt.Errorf("command context is required")
 	}
@@ -119,9 +129,10 @@ func ExecuteContext(ctx context.Context, args []string) (execErr error) {
 			panic(recovered)
 		}
 	}()
-	command := NewRootCommand()
+	ctx = entry.WithRoot(ctx, a.root)
+	command := a.NewRootCommand()
 	if isImplicitWebInvocation(args) {
-		command = newWebCommand()
+		command = a.newWebCommand()
 		command.SilenceErrors = true
 		command.SilenceUsage = true
 	}
@@ -144,14 +155,18 @@ func isImplicitWebInvocation(args []string) bool {
 
 // newWebCommand is `web`: the Web workbench, whose in-process executor replays queued back-tests through the
 // `backtest` command's flag parser.
-func newWebCommand() *cobra.Command {
-	return web.NewDevCommandWithFactory(entry.NewDevWebServer(cliresearch.ParseBacktestTask))
+func (a *App) newWebCommand() *cobra.Command {
+	return web.NewDevCommandWithFactory(entry.NewDevWebServer(a.root, cliresearch.ParseBacktestTask))
 }
 
-// NewRootCommand builds the complete Cobra command tree.
-func NewRootCommand() *cobra.Command {
-	rootCommandMu.Lock()
-	defer rootCommandMu.Unlock()
+// NewRootCommand builds the complete Cobra command tree of a fresh App.
+func NewRootCommand() *cobra.Command { return NewApp().NewRootCommand() }
+
+// NewRootCommand builds the complete Cobra command tree of the App. The App's Root is the command tree's
+// context, so a tree run with plain Execute carries it as well as one run through ExecuteContext.
+func (a *App) NewRootCommand() *cobra.Command {
+	a.treeMu.Lock()
+	defer a.treeMu.Unlock()
 	root := &cobra.Command{
 		Use:           "banbot",
 		Short:         "Banbot quantitative trading and data tools",
@@ -159,12 +174,12 @@ func NewRootCommand() *cobra.Command {
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		RunE:          func(command *cobra.Command, _ []string) error { return runDefaultWeb(command.Context()) },
+		RunE:          func(command *cobra.Command, _ []string) error { return a.runDefaultWeb(command.Context()) },
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetVersionTemplate("banbot {{.Version}}\n")
 
-	extraGroups, extraCommands := commandRegistrySnapshot()
+	extraGroups, extraCommands := a.registrySnapshot()
 	groups := make(map[string]*cobra.Command, len(commandGroups)+len(extraGroups))
 	allGroups := append(append([]commandGroup{}, commandGroups...), extraGroups...)
 	for _, group := range allGroups {
@@ -180,18 +195,19 @@ func NewRootCommand() *cobra.Command {
 		root.AddCommand(command)
 	}
 
-	registerBuiltInCommands(root, groups)
+	root.SetContext(entry.WithRoot(context.Background(), a.root))
+	a.registerBuiltInCommands(root, groups)
 	registerExtraCommands(root, groups, extraCommands)
 	return root
 }
 
-func runDefaultWeb(ctx context.Context) error {
-	command := newWebCommand()
+func (a *App) runDefaultWeb(ctx context.Context) error {
+	command := a.newWebCommand()
 	command.SetArgs([]string{})
 	return command.ExecuteContext(ctx)
 }
 
-func installSignalHandler(cancel context.CancelFunc) func() {
+func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
@@ -206,13 +222,13 @@ func installSignalHandler(cancel context.CancelFunc) func() {
 		// join callbacks and flush state before the command returns; os.Exit
 		// would bypass the entry/session defers that close storage and exchange
 		// resources.
-		runtimectx.StopAndWaitProcesses()
+		a.root.StopAndWaitProcesses()
 	}()
 	return func() { signal.Stop(sigChan); close(done) }
 }
 
 // registerBuiltInCommands is the command table: the group each command belongs to ("" is the root).
-func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Command) {
+func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Command) {
 	add := func(parent string, command *cobra.Command) {
 		if parent == "" {
 			root.AddCommand(command)
@@ -237,8 +253,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("", cliopt.NewOptimize())
 	add("", clitool.NewInit())
 	add("", cliopt.NewBtOpt())
-	add("", newWebCommand())
-	add("", climcp.NewCommand(entry.NewDevMCPServer))
+	add("", a.newWebCommand())
+	add("", climcp.NewCommand(entry.NewDevMCPServer(a.root)))
 	add("", clitool.NewInspect())
 
 	add("data", clidata.NewExport())

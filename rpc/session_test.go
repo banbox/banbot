@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -34,7 +33,6 @@ func TestDashboardClientUsesSessionState(t *testing.T) {
 	}
 	state.SetMode(core.ModeBacktest)
 	session := &Session{Core: state}
-	legacyClientPresent := banio.HasBanConn()
 	defer func() {
 		state.Close()
 	}()
@@ -52,9 +50,6 @@ func TestDashboardClientUsesSessionState(t *testing.T) {
 
 	if client.RunMode != core.RunModeBackTest {
 		t.Fatalf("dashboard client run mode = %q, want %q", client.RunMode, core.RunModeBackTest)
-	}
-	if banio.HasBanConn() != legacyClientPresent {
-		t.Fatal("explicit dashboard client installed the legacy global client")
 	}
 
 	tg := &Telegram{session: session, dashboard: client, chatId: 42}

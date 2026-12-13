@@ -120,13 +120,14 @@ func TestEntryLoggerDisplaysConfiguredOffset(t *testing.T) {
 func TestCommandDisplayTimezoneAppliesToExistingGlobalLogger(t *testing.T) {
 	encoder := log.NewTextEncoderByConfig(&log.Config{})
 	previous := log.DisplayLocation()
-	commandOwnsProcessDisplay.Store(true)
 	t.Cleanup(func() {
-		commandOwnsProcessDisplay.Store(false)
 		log.SetDisplayLocation(previous)
 		banta.SetDisplayLocation(nil)
 	})
-	_, err := loadCommandRunSpec(&config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai", ConfigData: "display_timezone: UTC\ntime_start: '20261129'\ntime_end: '20261130'\n"})
+	root := NewRoot()
+	root.OwnProcessDisplay()
+	process := Process{Root: root, Load: config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai", ConfigData: "display_timezone: UTC\ntime_start: '20261129'\ntime_end: '20261130'\n"}}
+	_, err := process.loadSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

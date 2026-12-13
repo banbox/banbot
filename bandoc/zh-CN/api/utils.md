@@ -63,9 +63,9 @@ data、opt、orm 中的长任务通过这些进度类型汇报进度，传 nil �
 ## banio：加密连接与线协议
 
 - 连接：`BanConn`（实现 `IBanConn`）包装一个 `net.Conn`，读写 `IOMsg`（`Action` + 数据，`Marshal(aesKey)` 得到加密的 `IOMsgRaw`）；带 AES 密钥（`SetAesKey`）、按 key 保存的连接数据（`SetData`/`GetData`/`PopData`）、请求应答等待（`SetWait`、`WaitResult`、`SendWaitRes`）、`RunForever`、`LoopPingContext` 心跳与 `Close`/`Stop`/`Join`
-- 服务端：`NewBanServer(addr, aesKey) *ServerIO`（同 `NewServerIO`），`RunForever(intvSecs, timeoutSecs)`、`Broadcast(msg)`、`SetVal(*KeyValExpire)` / `GetVal(key)` 键值存取、`ConnectionsSnapshot`、`Stop`/`Join`
+- 服务端：`NewServerIO(addr, aesKey) *ServerIO`（调用方持有，没有进程级服务端），`RunForever(intvSecs, timeoutSecs)`、`Broadcast(msg)`、`SetVal(*KeyValExpire)` / `GetVal(key)` 键值存取、`ConnectionsSnapshot`、`Stop`/`Join`
 - 客户端：`NewClientIOWithContext(ctx, addr, aesKey) (*ClientIO, *errs.Error)`、`NewClientIOWithState(state *core.State, addr, aesKey, contexts...)`；`GetVal(key, timeout)`、`SetVal`
-- 全局辅助：`HasBanConn()`、`GetServerData(key)`、`SetServerData(*KeyValExpire)`、`GetNetLock(key, timeout) (int32, *errs.Error)` 与 `DelNetLock(key, lockVal)`，用于多进程间互斥（经 `core.State` 的连接）
+- 没有进程级连接：客户端与服务端都由创建者持有；连接失败的提示日志每个客户端每 10 秒一条
 - 二进制编解码：`Enc`（`U8/U16/U32/F64/Uvarint/Varint/Str/Raw/AppendValue`）与 `Dec`（`NewDec(b)` 及对应读取方法，`Err()` 报告首个错误）
 - 行情线协议：`Topic`、`FrameHeader`（`Append`、`ParseFrameHeader`）、`Frame`、`TopicsMsg(unsub, topics)`、`WireMsg(body)`；`ServerIO.WireTopic/WireField/WireWanted/BroadcastFrame` 与 `BanConn.WireReady/WireError/WirePeerVersion/WireDrops` 用于按主题订阅和帧广播
 

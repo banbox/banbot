@@ -1,4 +1,6 @@
-// Package derive compiles scalar expressions and evaluates them over aligned bars.
+// Package derive compiles scalar expressions and evaluates them over aligned bars. Source text is parsed by
+// the shared front end (pkg/exprlang); this package owns the leg/field reference rules, the scalar function
+// catalogue (strict NaN propagation, full-window rolling statistics) and the per-bar evaluator.
 package derive
 
 import (
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/banbox/banbot/pkg/exprlang"
 )
 
 type FillPolicy uint8
@@ -136,7 +140,7 @@ type compiler struct {
 	legIndex    map[Leg]int
 	outputIndex map[string]int
 	outputNames map[string]bool
-	interned    map[string]int
+	interned    map[opKey]int
 	windowSum   int
 	ohlc        bool
 }
@@ -150,11 +154,11 @@ func Compile(spec *Spec) (*Program, error) {
 	}
 	p := &Program{}
 	c := compiler{p, spec.Legs, make(map[Leg]int), make(map[string]int),
-		make(map[string]bool), make(map[string]int), 0, spec.OHLC}
+		make(map[string]bool), make(map[opKey]int), 0, spec.OHLC}
 	for _, out := range spec.Outputs {
 		_, function := functions[out.Name]
 		_, alias := spec.Legs[out.Name]
-		if !identifier(out.Name) || out.Name == "stale" || alias || function || c.outputNames[out.Name] ||
+		if !exprlang.IsIdent(out.Name) || out.Name == "stale" || alias || function || c.outputNames[out.Name] ||
 			spec.OHLC && (out.Name == "open" || out.Name == "high" || out.Name == "low" ||
 				out.Name == "close" || out.Name == "volume") {
 			return nil, fmt.Errorf("invalid, reserved or duplicate derived output %q", out.Name)
@@ -165,14 +169,13 @@ func Compile(spec *Spec) (*Program, error) {
 		if len(out.Expr) > maxExpression {
 			return nil, fmt.Errorf("derived output %q exceeds expression size limit", out.Name)
 		}
-		parser := expressionParser{compiler: &c, remaining: out.Expr}
-		parser.next()
-		slot := parser.expression(1, 0)
-		if parser.err == nil && parser.token.kind != "" {
-			parser.fail("unexpected %q", parser.token.text)
+		tree, err := exprlang.Parse(out.Expr, exprlang.Limits{MaxBytes: maxExpression, MaxNodes: maxExpression, MaxDepth: maxDepth}, nil)
+		var slot int
+		if err == nil {
+			slot, err = c.lower(tree)
 		}
-		if parser.err != nil {
-			return nil, fmt.Errorf("derived output %q: %w", out.Name, parser.err)
+		if err != nil {
+			return nil, fmt.Errorf("derived output %q: %w", out.Name, err)
 		}
 		p.results = append(p.results, slot)
 		p.names = append(p.names, out.Name)
@@ -214,22 +217,21 @@ func (c *compiler) field(leg int, name string) int {
 	return len(fields)
 }
 
-func (p *expressionParser) reference(name, field string, quoted bool) int {
-	c := p.compiler
+func (c *compiler) reference(n *exprlang.Node, name, field string, quoted bool) (int, error) {
 	if !quoted {
 		if _, function := functions[name]; function {
-			return p.fail("%q is a function name", name)
+			return 0, exprlang.Errorf(n, "%q is a function name", name)
 		}
 		if c.outputNames[name] {
 			slot, ok := c.outputIndex[name]
 			if !ok || field != "" {
-				return p.fail("invalid reference to output %q", name)
+				return 0, exprlang.Errorf(n, "invalid reference to output %q", name)
 			}
-			return slot
+			return slot, nil
 		}
 	}
 	if c.ohlc && field != "" {
-		return p.fail("the first OHLC output cannot use explicit fields")
+		return 0, exprlang.Errorf(n, "the first OHLC output cannot use explicit fields")
 	}
 	leg, ok := c.aliases[name]
 	if !ok || quoted {
@@ -239,7 +241,7 @@ func (p *expressionParser) reference(name, field string, quoted bool) int {
 	leg.Exchange = strings.TrimSpace(leg.Exchange)
 	leg.Market = strings.TrimSpace(leg.Market)
 	if leg.Symbol == "" {
-		return p.fail("empty symbol for leg %q", name)
+		return 0, exprlang.Errorf(n, "empty symbol for leg %q", name)
 	}
 	if field == "" {
 		field = strings.TrimSpace(leg.Field)
@@ -252,20 +254,18 @@ func (p *expressionParser) reference(name, field string, quoted bool) int {
 	if !ok {
 		idx = len(c.program.legs)
 		if idx == maxLegs {
-			return p.fail("too many legs")
+			return 0, exprlang.Errorf(n, "too many legs")
 		}
 		c.legIndex[leg] = idx
 		c.program.legs = append(c.program.legs, programLeg{Leg: leg})
 	}
 	ref := input{idx, c.field(idx, field)}
-	for i, existing := range c.program.inputs {
-		if existing == ref {
-			return p.add(instruction{Op: "read", Input: i})
-		}
+	i := slices.Index(c.program.inputs, ref)
+	if i < 0 {
+		i = len(c.program.inputs)
+		c.program.inputs = append(c.program.inputs, ref)
 	}
-	i := len(c.program.inputs)
-	c.program.inputs = append(c.program.inputs, ref)
-	return p.add(instruction{Op: "read", Input: i})
+	return c.add(n, instruction{Op: "read", Input: i})
 }
 
 type arity struct{ min, max, series int }
@@ -281,250 +281,131 @@ var functions = map[string]arity{
 	"corr": {3, 3, 2}, "beta": {3, 3, 2},
 }
 
-type token struct {
-	kind, text string
-	pos        int
-}
-
-type expressionParser struct {
-	compiler  *compiler
-	remaining string
-	offset    int
-	token     token
-	err       error
-}
-
-func (p *expressionParser) fail(format string, args ...any) int {
-	if p.err == nil {
-		p.err = fmt.Errorf("byte %d: %s", p.token.pos+1, fmt.Sprintf(format, args...))
-	}
-	return 0
-}
-
-func digit(b byte) bool  { return b >= '0' && b <= '9' }
-func letter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' }
-
-func identifier(s string) bool {
-	if len(s) == 0 || !letter(s[0]) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if !letter(s[i]) && !digit(s[i]) {
-			return false
+// lower compiles one AST node (operands first) and returns the slot holding its value.
+func (c *compiler) lower(n *exprlang.Node) (int, error) {
+	switch n.Kind {
+	case exprlang.Num:
+		return c.add(n, instruction{Op: "number", Number: n.Value})
+	case exprlang.Str:
+		return c.reference(n, n.Name, "", true)
+	case exprlang.Ref:
+		if n.Quoted {
+			return c.reference(n, n.Name, n.Field, true)
 		}
-	}
-	return true
-}
-
-func (p *expressionParser) next() {
-	s := strings.TrimLeft(p.remaining, " \t\r\n")
-	p.offset += len(p.remaining) - len(s)
-	p.token = token{pos: p.offset}
-	if s == "" {
-		return
-	}
-	n, kind := 1, s[:1]
-	switch {
-	case letter(s[0]):
-		kind = "identifier"
-		for n < len(s) && (letter(s[n]) || digit(s[n])) {
-			n++
+		name, field, _ := strings.Cut(n.Name, ".")
+		if strings.Contains(field, ".") {
+			return 0, exprlang.Errorf(n, "invalid reference %q: expected name or name.field", n.Name)
 		}
-	case digit(s[0]) || s[0] == '.' && len(s) > 1 && digit(s[1]):
-		kind = "number"
-		n = 0
-		for n < len(s) && digit(s[n]) {
-			n++
+		return c.reference(n, name, field, false)
+	case exprlang.Unary:
+		slot, err := c.lower(n.Args[0])
+		switch {
+		case err != nil || n.Op == "+":
+			return slot, err
+		case n.Op == "-":
+			return c.add(n, instruction{Op: "neg", Args: []int{slot}})
 		}
-		if n < len(s) && s[n] == '.' {
-			n++
-			for n < len(s) && digit(s[n]) {
-				n++
-			}
-		}
-		if n < len(s) && (s[n] == 'e' || s[n] == 'E') {
-			n++
-			if n < len(s) && (s[n] == '-' || s[n] == '+') {
-				n++
-			}
-			for n < len(s) && digit(s[n]) {
-				n++
-			}
-		}
-	case s[0] == '"':
-		kind = "symbol"
-		for n < len(s) {
-			ch := s[n]
-			n++
-			if ch == '"' {
-				break
-			}
-			if ch == '\\' && n < len(s) {
-				n++
-			}
-		}
-	default:
-		if len(s) > 1 {
-			switch s[:2] {
-			case ">=", "<=", "==", "!=", "&&", "||":
-				n, kind = 2, s[:2]
-			}
-		}
-	}
-	p.token.kind, p.token.text = kind, s[:n]
-	p.remaining = s[n:]
-	p.offset += n
-}
-
-var precedence = map[string]int{
-	"||": 1, "&&": 2, "==": 3, "!=": 3, ">": 4, ">=": 4, "<": 4, "<=": 4,
-	"+": 5, "-": 5, "*": 6, "/": 6, "^": 8,
-}
-
-func (p *expressionParser) expression(minPrec, depth int) int {
-	if depth >= maxDepth {
-		return p.fail("expression nesting exceeds limit")
-	}
-	left := p.prefix(depth)
-	for p.err == nil {
-		op := p.token.kind
-		prec := precedence[op]
-		if prec < minPrec {
-			break
-		}
-		p.next()
-		nextPrec := prec + 1
-		if op == "^" {
-			nextPrec = prec
-		}
-		right := p.expression(nextPrec, depth+1)
-		left = p.add(instruction{Op: op, Args: []int{left, right}})
-	}
-	return left
-}
-
-func (p *expressionParser) prefix(depth int) int {
-	t := p.token
-	p.next()
-	switch t.kind {
-	case "number":
-		value, err := strconv.ParseFloat(t.text, 64)
-		if err != nil {
-			return p.fail("invalid number %q", t.text)
-		}
-		return p.add(instruction{Op: "number", Number: value})
-	case "-", "!":
-		op := t.kind
-		if op == "-" {
-			op = "neg"
-		}
-		return p.add(instruction{Op: op, Args: []int{p.expression(7, depth+1)}})
-	case "(":
-		slot := p.expression(1, depth+1)
-		p.consume(")")
-		return slot
-	case "identifier", "symbol":
-		if p.token.kind == "(" && t.kind == "identifier" {
-			return p.call(t.text, depth)
-		}
-		name := t.text
-		if t.kind == "symbol" {
-			var err error
-			name, err = strconv.Unquote(name)
+		return c.add(n, instruction{Op: n.Op, Args: []int{slot}})
+	case exprlang.Binary:
+		args := make([]int, 2)
+		for i, operand := range n.Args {
+			slot, err := c.lower(operand)
 			if err != nil {
-				return p.fail("invalid quoted symbol %q", t.text)
+				return 0, err
 			}
+			args[i] = slot
 		}
-		field := ""
-		if p.token.kind == "." {
-			p.next()
-			field = p.token.text
-			p.consume("identifier")
-		}
-		return p.reference(name, field, t.kind == "symbol")
+		return c.add(n, instruction{Op: n.Op, Args: args})
 	default:
-		return p.fail("expected expression, got %q", t.text)
+		return c.call(n)
 	}
 }
 
-func (p *expressionParser) consume(kind string) {
-	if p.err == nil && p.token.kind != kind {
-		p.fail("expected %q, got %q", kind, p.token.text)
-		return
-	}
-	p.next()
-}
-
-func (p *expressionParser) call(name string, depth int) int {
-	function, ok := functions[name]
+func (c *compiler) call(n *exprlang.Node) (int, error) {
+	function, ok := functions[n.Name]
 	if !ok {
-		return p.fail("unknown function %q", name)
+		return 0, exprlang.Errorf(n, "unknown function %q", n.Name)
 	}
-	p.next()
-	var args []int
-	if p.token.kind != ")" {
-		for p.err == nil {
-			args = append(args, p.expression(1, depth+1))
-			if p.token.kind != "," {
-				break
-			}
-			p.next()
-		}
+	if err := exprlang.ArgCount(n, function.min, function.max); err != nil {
+		return 0, err
 	}
-	p.consume(")")
-	if p.err != nil {
-		return 0
-	}
-	if len(args) < function.min || len(args) > function.max {
-		return p.fail("wrong number of arguments to %s", name)
-	}
-	window := 0
+	// the trailing window argument of a rolling function is a compile-time constant, not an operand
+	operands, window := n.Args, 0
 	if function.series > 0 {
-		if p.compiler.ohlc {
-			return p.fail("the first OHLC output cannot use rolling functions")
+		if c.ohlc {
+			return 0, exprlang.Errorf(n, "the first OHLC output cannot use rolling functions")
 		}
-		constant := p.compiler.program.ops[args[function.series]]
-		if constant.code != opNumber || constant.Number < 1 || constant.Number > maxWindow ||
-			math.Trunc(constant.Number) != constant.Number {
-			return p.fail("%s window must be a constant integer from 1 to %d", name, maxWindow)
+		w, ok := exprlang.ConstInt(n.Args[function.series], 1, maxWindow, nil)
+		if !ok {
+			return 0, exprlang.Errorf(n.Args[function.series], "%s window must be a constant integer from 1 to %d", n.Name, maxWindow)
 		}
-		window = int(constant.Number)
-		args = args[:function.series]
+		operands, window = n.Args[:function.series], w
 	}
+	args := make([]int, len(operands))
+	for i, operand := range operands {
+		slot, err := c.lower(operand)
+		if err != nil {
+			return 0, err
+		}
+		args[i] = slot
+	}
+	if function.series > 0 {
+		// The window literal stays a number op of the program (never an operand): ops are part of the
+		// program identity, which names the stored series.
+		if _, err := c.lower(n.Args[function.series]); err != nil {
+			return 0, err
+		}
+	}
+	name := n.Name
 	switch name {
 	case "pow":
 		name = "^"
 	case "sum_n":
 		name = "tsum"
 	}
-	return p.add(instruction{Op: name, Args: args, Window: window})
+	return c.add(n, instruction{Op: name, Args: args, Window: window})
 }
 
-func (p *expressionParser) add(op instruction) int {
-	if p.err != nil {
-		return 0
+// opKey is the CSE identity of an instruction; arguments beyond the third (variadic min/max/mean/sum)
+// are folded into rest.
+type opKey struct {
+	code          opcode
+	num           uint64
+	input, window int
+	n             int
+	a             [3]int
+	rest          string
+}
+
+func keyOf(op *instruction) opKey {
+	k := opKey{code: op.code, num: math.Float64bits(op.Number), input: op.Input, window: op.Window, n: len(op.Args)}
+	copy(k.a[:], op.Args)
+	if len(op.Args) > len(k.a) {
+		var rest []byte
+		for _, arg := range op.Args[len(k.a):] {
+			rest = strconv.AppendInt(append(rest, ':'), int64(arg), 10)
+		}
+		k.rest = string(rest)
 	}
-	c := p.compiler
-	var key strings.Builder
-	fmt.Fprintf(&key, "%s:%x:%d:%d", op.Op, math.Float64bits(op.Number), op.Input, op.Window)
-	for _, arg := range op.Args {
-		fmt.Fprintf(&key, ":%d", arg)
-	}
-	canonical := key.String()
+	return k
+}
+
+func (c *compiler) add(at *exprlang.Node, op instruction) (int, error) {
 	op.code = opcodeByName[op.Op]
 	if op.code == opInvalid {
-		return p.fail("unknown operation %q", op.Op)
+		return 0, exprlang.Errorf(at, "unknown operation %q", op.Op)
 	}
-	if i, ok := c.interned[canonical]; ok {
-		return i
+	key := keyOf(&op)
+	if i, ok := c.interned[key]; ok {
+		return i, nil
 	}
 	i := len(c.program.ops)
 	c.windowSum += op.Window
 	if i == maxNodes || c.windowSum > maxWindowSum {
-		return p.fail("compiled expression exceeds resource limits")
+		return 0, exprlang.Errorf(at, "compiled expression exceeds resource limits")
 	}
-	c.interned[canonical] = i
+	c.interned[key] = i
 	c.program.maxWindow = max(c.program.maxWindow, op.Window)
 	c.program.ops = append(c.program.ops, op)
-	return i
+	return i, nil
 }

@@ -45,30 +45,25 @@ func (c *killCapture) wait(t *testing.T, event string) {
 	t.Fatalf("event %q not sent, got %v", event, c.events)
 }
 
-func isolateKillSwitch(t *testing.T) *killCapture {
-	t.Helper()
-	capture := &killCapture{}
-	core.ResetKillSwitch("test")
-	t.Cleanup(func() { core.ResetKillSwitch("test") })
-	return capture
-}
+// newKillCapture returns the notifier of a test; every test owns its kill switch, nothing is shared.
+func newKillCapture() *killCapture { return &killCapture{} }
 
 func TestKillSwitchBlocksAgentSourcesOnly(t *testing.T) {
-	isolateKillSwitch(t)
 	svc := remoteServiceForTest(t, map[string]*config.AccountConfig{"acc": {}})
+	k := svc.Deps.Kill
 	closeCmd := func(source, key string) control.RemoteCommand {
 		return control.RemoteCommand{Source: source, Actor: "u", Principal: "u", Account: "acc", Action: control.RemoteActionCloseOrder,
 			OrderID: 7, Idempotency: key, Confirmed: true,
 			ExecClose: func() (int, int, *errs.Error) { return 1, 0, nil }}
 	}
-	core.TripKillSwitch("test trip", "tester")
+	k.Trip("test trip", "tester")
 	// Agent sources are refused before anything runs, including the server-approval check for MCP.
 	for _, source := range []string{control.RemoteSourceScript} {
 		if _, err := svc.Run(closeCmd(source, "a-"+source)); err == nil || !strings.Contains(err.Error(), "kill switch") {
 			t.Fatalf("%s write was not refused: %v", source, err)
 		}
 	}
-	if err := control.CheckKillSwitch(control.RemoteSourceMCP); err == nil {
+	if err := control.CheckKillSwitch(k, control.RemoteSourceMCP); err == nil {
 		t.Fatal("mcp writes must be refused while tripped")
 	}
 	// A human reducing risk through the dashboard, Telegram or the CLI keeps working.
@@ -78,20 +73,20 @@ func TestKillSwitchBlocksAgentSourcesOnly(t *testing.T) {
 			t.Fatalf("%s close was blocked by the kill switch: %+v %v", source, res, err)
 		}
 	}
-	core.ResetKillSwitch("tester")
-	if err := control.CheckKillSwitch(control.RemoteSourceMCP); err != nil {
+	k.Reset("tester")
+	if err := control.CheckKillSwitch(k, control.RemoteSourceMCP); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
-	capture := isolateKillSwitch(t)
+	capture, k := newKillCapture(), core.NewKillSwitch()
 	dir := t.TempDir()
-	stop, err := control.EnableKillSwitchPersistence(dir, capture)
+	stop, err := control.EnableKillSwitchPersistence(k, dir, capture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	core.TripKillSwitch("drawdown", "agent")
+	k.Trip("drawdown", "agent")
 	capture.wait(t, "kill_switch_tripped")
 	info, err := os.Stat(filepath.Join(dir, control.KillSwitchFile))
 	if err != nil || info.Mode().Perm() != 0600 {
@@ -99,34 +94,34 @@ func TestKillSwitchPersistsAcrossRestart(t *testing.T) {
 	}
 	// Simulated restart: a fresh process has an untripped in-memory switch.
 	stop()
-	core.ResetKillSwitch("fresh process")
-	if core.KillSwitchTripped() {
+	k.Reset("fresh process")
+	if k.Tripped() {
 		t.Fatal("setup")
 	}
-	stop, err = control.EnableKillSwitchPersistence(dir, capture)
-	if err != nil || !core.KillSwitchTripped() || core.KillSwitch().Reason != "drawdown" || core.KillSwitch().By != "agent" {
-		t.Fatalf("restart did not restore the switch: %v %+v", err, core.KillSwitch())
+	stop, err = control.EnableKillSwitchPersistence(k, dir, capture)
+	if err != nil || !k.Tripped() || k.State().Reason != "drawdown" || k.State().By != "agent" {
+		t.Fatalf("restart did not restore the switch: %v %+v", err, k.State())
 	}
-	core.ResetKillSwitch("admin")
+	k.Reset("admin")
 	capture.wait(t, "kill_switch_reset")
 	stop()
-	core.ResetKillSwitch("fresh process")
-	stop, _ = control.EnableKillSwitchPersistence(dir, capture)
+	k.Reset("fresh process")
+	stop, _ = control.EnableKillSwitchPersistence(k, dir, capture)
 	defer stop()
-	if core.KillSwitchTripped() {
+	if k.Tripped() {
 		t.Fatal("a reset switch must stay reset after restart")
 	}
 }
 
 func TestKillSwitchCorruptStateFailsClosed(t *testing.T) {
-	capture := isolateKillSwitch(t)
+	capture, k := newKillCapture(), core.NewKillSwitch()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, control.KillSwitchFile), []byte("{not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	stop, err := control.EnableKillSwitchPersistence(dir, capture)
+	stop, err := control.EnableKillSwitchPersistence(k, dir, capture)
 	defer stop()
-	if err == nil || !core.KillSwitchTripped() {
-		t.Fatalf("corrupt state must trip the switch: %v %+v", err, core.KillSwitch())
+	if err == nil || !k.Tripped() {
+		t.Fatalf("corrupt state must trip the switch: %v %+v", err, k.State())
 	}
 }
