@@ -51,14 +51,14 @@ entry: rootCommandMu  # sync.Mutex,mutated
 entry: scriptSharedMu  # sync.Mutex,mutated
 entry: scriptSharedV  # mutated
 
+execution/account: HubRejectCodes  # map
+execution/account: nextGeneration  # atomic.Uint64,mutated
+execution/account: rollCloseFailFast  # map
+execution/account: venueRejectCodes  # map
+
 execution/dnum: pow10f  # mutated
 execution/dnum: pow10i  # mutated
 execution/dnum: pow10u  # mutated
-
-execution: hubRejectCodes  # map
-execution: nextGeneration  # atomic.Uint64,mutated
-execution: rollCloseFailFast  # map
-execution: venueRejectCodes  # map
 
 exg: calendarBarKinds  # map
 exg: calendarKinds  # map

@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banexg"
 )
 
@@ -14,22 +15,22 @@ import (
 // Instruments maps venue-independent symbols to the execution instrument IDs
 // used by the supplied ledger. File presence does not prove venue completeness.
 type FundingSnapshot struct {
-	Account     execution.AccountKey `json:"account"`
+	Account     ledger.AccountKey    `json:"account"`
 	StartMS     int64                `json:"start_ms"`
 	StopMS      int64                `json:"stop_ms"`
 	Instruments map[string]string    `json:"instruments"`
 	Rows        []banexg.FundingCash `json:"rows"`
 }
 type FundingLedgerSnapshot struct {
-	Account execution.AccountKey       `json:"account"`
-	Events  []execution.CommittedEvent `json:"events"`
+	Account ledger.AccountKey      `json:"account"`
+	Events  []store.CommittedEvent `json:"events"`
 }
 type FundingConflict struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
 }
 type FundingReport struct {
-	Account    execution.AccountKey `json:"account"`
+	Account    ledger.AccountKey    `json:"account"`
 	StartMS    int64                `json:"start_ms"`
 	StopMS     int64                `json:"stop_ms"`
 	Matched    int                  `json:"matched"`
@@ -48,12 +49,12 @@ func AuditFunding(venue FundingSnapshot, ledger FundingLedgerSnapshot) (FundingR
 	if venue.Account != ledger.Account || venue.StartMS < 0 || venue.StopMS <= venue.StartMS {
 		return report, fmt.Errorf("audit: funding account/window mismatch")
 	}
-	booked := map[string]execution.FundingSettlement{}
+	booked := map[string]store.FundingSettlement{}
 	for _, event := range ledger.Events {
 		if event.Kind != "Funding" {
 			continue
 		}
-		var funding execution.FundingSettlement
+		var funding store.FundingSettlement
 		if err := json.Unmarshal(event.Payload, &funding); err != nil {
 			return report, err
 		}

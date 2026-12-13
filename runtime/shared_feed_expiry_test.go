@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -15,7 +15,7 @@ import (
 
 type feedRevisionAdapter struct{ *partialRuntimeAdapter }
 
-func (a feedRevisionAdapter) Query(ctx context.Context, client, id string) (execution.QueryResult, error) {
+func (a feedRevisionAdapter) Query(ctx context.Context, client, id string) (ledger.QueryResult, error) {
 	q, err := a.partialRuntimeAdapter.Query(ctx, client, id)
 	for index := range q.Receipt.Fills {
 		q.Receipt.Fills[index].EventID += fmt.Sprintf("/%d", q.Receipt.Fills[index].Steps)
@@ -25,12 +25,12 @@ func (a feedRevisionAdapter) Query(ctx context.Context, client, id string) (exec
 
 func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return &feedRevisionAdapter{adapter}
 	})
 	original := f.bridge.Quote
-	f.bridge.Quote = func(id string, now int64) (execution.VisibleQuote, error) {
+	f.bridge.Quote = func(id string, now int64) (ledger.VisibleQuote, error) {
 		q, err := original(id, now)
 		q.Bar = 0
 		return q, err

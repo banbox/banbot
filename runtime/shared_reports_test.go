@@ -3,8 +3,10 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
 	"sync/atomic"
@@ -14,15 +16,15 @@ import (
 
 type reportRuntimeAdapter struct {
 	*runner.PaperAdapter
-	input  chan execution.BanexgStreamReport
+	input  chan accountpkg.BanexgStreamReport
 	joined chan struct{}
 	starts atomic.Int64
 	closed atomic.Bool
 }
 
-func (a *reportRuntimeAdapter) Reports(ctx context.Context) (<-chan execution.BanexgStreamReport, error) {
+func (a *reportRuntimeAdapter) Reports(ctx context.Context) (<-chan accountpkg.BanexgStreamReport, error) {
 	a.starts.Add(1)
-	output := make(chan execution.BanexgStreamReport, 4)
+	output := make(chan accountpkg.BanexgStreamReport, 4)
 	go func() {
 		defer close(output)
 		defer close(a.joined)
@@ -53,14 +55,14 @@ func (a *reportRuntimeAdapter) Close() error {
 
 func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	var adapter *reportRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan execution.BanexgStreamReport, 4), joined: make(chan struct{})}
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}
 		return adapter
 	})
 	f.entry(t, &strat.EnterReq{Tag: "funding", Amount: 1})
 	account := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
-	event := execution.FundingSettlement{ID: "settlement", Instrument: i, Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.RequireFromString("-1.2"), AtMS: 101}
+	event := store.FundingSettlement{ID: "settlement", Instrument: i, Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.RequireFromString("-1.2"), AtMS: 101}
 	if applied, err := account.ApplyFunding(event); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
@@ -71,7 +73,7 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	if applied, err := account.ApplyFunding(event); err != nil || applied {
 		t.Fatal("funding duplicated", applied, err)
 	}
-	external := execution.ExternalPositionEvent{ID: "manual", Kind: execution.ExternalCashChange, Instrument: i, Side: execution.Buy, Steps: 2, Price: dnum.NewFromInt(100), AtMS: 102}
+	external := store.ExternalPositionEvent{ID: "manual", Kind: ledger.ExternalCashChange, Instrument: i, Side: ledger.Buy, Steps: 2, Price: dnum.NewFromInt(100), AtMS: 102}
 	if applied, err := account.ApplyExternalPosition(external); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
@@ -84,8 +86,8 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 		t.Fatal("late settlement used changed actual ownership")
 	}
 	external.ID = "forced"
-	external.Kind = execution.Liquidation
-	external.Side = execution.Sell
+	external.Kind = ledger.Liquidation
+	external.Side = ledger.Sell
 	external.Steps = 1
 	external.AtMS = 103
 	if _, err := account.ApplyExternalPosition(external); err != nil {
@@ -105,7 +107,7 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter.input <- execution.BanexgStreamReport{UnassignedExchangeID: "venue-manual", Err: errors.New("unmatched identity")}
+	adapter.input <- accountpkg.BanexgStreamReport{UnassignedExchangeID: "venue-manual", Err: errors.New("unmatched identity")}
 	select {
 	case err := <-failures:
 		if err == nil {
@@ -121,7 +123,7 @@ func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	if !adapter.closed.Load() {
 		t.Fatal("source and report worker were not joined before adapter close")
 	}
-	if err := account.CashEvent(execution.CashEvent{ID: "after-close", Kind: execution.ExternalCashChange}); err == nil {
+	if err := account.CashEvent(ledger.CashEvent{ID: "after-close", Kind: ledger.ExternalCashChange}); err == nil {
 		t.Fatal("account mutated after process close")
 	}
 }

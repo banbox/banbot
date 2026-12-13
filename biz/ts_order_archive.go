@@ -3,7 +3,7 @@ package biz
 import (
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -32,7 +32,7 @@ func EnsureTimeSeriesOrderTask(deps *RuntimeDeps) {
 	}
 }
 
-func timeSeriesArchiveKey(account execution.AccountKey, strategy execution.StrategyID, lot execution.VirtualLotID) string {
+func timeSeriesArchiveKey(account ledger.AccountKey, strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
 	return account.VenueSessionIdentity + "|" + account.Account + "|" + account.SettlementDomain + "|" + string(strategy) + "|" + string(lot)
 }
 

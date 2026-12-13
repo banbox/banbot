@@ -3,8 +3,8 @@ package runtime
 import (
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -19,21 +19,21 @@ func TestHubLadderShortTwoRungsAndBreakeven(t *testing.T) {
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
-	if got := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection); !got.Level.Equal(dnum.NewFromInt(95)) {
+	if got := hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection); !got.Level.Equal(dnum.NewFromInt(95)) {
 		t.Fatalf("first short rung: %+v", got)
 	}
 	hubSettle(t, f, 94, "rung 1 and rung 2 install", func() bool {
-		return hubHeld(t, f) == -5 && hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection).Level.Equal(dnum.NewFromInt(90))
+		return hubHeld(t, f) == -5 && hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection).Level.Equal(dnum.NewFromInt(90))
 	})
 	var sl dnum.Dec
 	hubSettle(t, f, 94, "stop at break-even", func() bool {
-		sl = hubSpec(hubPendingOf(t, f, od), execution.StopLossProtection).Level
+		sl = hubSpec(hubPendingOf(t, f, od), ledger.StopLossProtection).Level
 		return sl.Equal(dnum.NewFromInt(100))
 	})
 	// The stop must move DOWN to the average and never loosen again.
 	for _, price := range []int64{98, 96, 99} {
 		hubSettle(t, f, price, "idle", func() bool { return true })
-		if got := hubSpec(hubPendingOf(t, f, od), execution.StopLossProtection).Level; got.GreaterThan(dnum.NewFromInt(100)) || hubHeld(t, f) != -5 {
+		if got := hubSpec(hubPendingOf(t, f, od), ledger.StopLossProtection).Level; got.GreaterThan(dnum.NewFromInt(100)) || hubHeld(t, f) != -5 {
 			t.Fatalf("stop loosened or lot closed at %d: %s held %d", price, got, hubHeld(t, f))
 		}
 	}
@@ -57,7 +57,7 @@ func TestHubLadderTinyRungKeepsTakeProfit(t *testing.T) {
 	}
 	// 10 steps held: 0.05 -> 0 steps. The 110 rung must take over with the whole position.
 	hubSettle(t, f, 100, "second rung installed", func() bool {
-		tp := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection)
+		tp := hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection)
 		return tp.Level.Equal(dnum.NewFromInt(110)) && tp.Rate.Equal(dnum.NewFromInt(1))
 	})
 	hubSettle(t, f, 111, "closed at the merged rung", func() bool { return hubHeld(t, f) == 0 })

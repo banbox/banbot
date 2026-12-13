@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/orm"
@@ -22,7 +22,7 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	i := c.Execution.Instruments[1]
 	i.Valuation = "cash_european_option"
 	i.QuantityStep = dnum.NewFromInt(1)
-	i.Option = &execution.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: dnum.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: dnum.NewFromInt(200)}
+	i.Option = &ledger.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: dnum.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: dnum.NewFromInt(200)}
 	c.Execution.Instruments[1] = i
 	sink, done, err := NewPaperSink(ctx, c)
 	if err != nil {

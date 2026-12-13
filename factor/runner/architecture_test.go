@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
@@ -422,7 +422,7 @@ func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if sink.Account.Service().Store().Durability() != execution.MemoryOnly {
+	if sink.Account.Service().Store().Durability() != store.MemoryOnly {
 		t.Fatal("default paper sink created durable storage")
 	}
 }

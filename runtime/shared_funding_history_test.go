@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -15,10 +16,10 @@ import (
 // semanticMigrationAdapter records the intents submitted to the paper venue.
 type semanticMigrationAdapter struct {
 	*runner.PaperAdapter
-	submits []execution.OrderIntent
+	submits []ledger.OrderIntent
 }
 
-func (a *semanticMigrationAdapter) Submit(ctx context.Context, o execution.OrderIntent, client string) (execution.SubmitReceipt, error) {
+func (a *semanticMigrationAdapter) Submit(ctx context.Context, o ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	a.submits = append(a.submits, o)
 	return a.PaperAdapter.Submit(ctx, o, client)
 }
@@ -27,7 +28,7 @@ func TestSharedDelayedFundingExternalActivityAndFeeOnlyBoundaries(t *testing.T) 
 	for _, activity := range []string{"external-ETH", "external-BTC", "fee-only-BTC"} {
 		t.Run(activity, func(t *testing.T) {
 			var adapter *semanticMigrationAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &semanticMigrationAdapter{PaperAdapter: p}
 				return adapter
 			})
@@ -36,7 +37,7 @@ func TestSharedDelayedFundingExternalActivityAndFeeOnlyBoundaries(t *testing.T) 
 			btc := f.bridge.Instruments["BTC"]
 			if activity == "fee-only-BTC" {
 				order := adapter.submits[0]
-				report := execution.FillReport{EventID: "after-cutoff-fee-only", OrderID: order.ID, Steps: order.Steps, Price: dnum.NewFromInt(100), Cost: dnum.NewFromInt(100), Fee: dnum.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
+				report := ledger.FillReport{EventID: "after-cutoff-fee-only", OrderID: order.ID, Steps: order.Steps, Price: dnum.NewFromInt(100), Cost: dnum.NewFromInt(100), Fee: dnum.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
 				if err := account.ApplyTrade(report); err != nil {
 					t.Fatal(err)
 				}
@@ -46,11 +47,11 @@ func TestSharedDelayedFundingExternalActivityAndFeeOnlyBoundaries(t *testing.T) 
 				if activity == "external-ETH" {
 					instrument.ID = "ETH"
 				}
-				if _, err := account.ApplyExternalPosition(execution.ExternalPositionEvent{ID: "after-cutoff-external", Kind: execution.ExternalCashChange, Instrument: instrument, Side: execution.Buy, Steps: 2, Price: dnum.NewFromInt(100), AtMS: 102}); err != nil {
+				if _, err := account.ApplyExternalPosition(store.ExternalPositionEvent{ID: "after-cutoff-external", Kind: ledger.ExternalCashChange, Instrument: instrument, Side: ledger.Buy, Steps: 2, Price: dnum.NewFromInt(100), AtMS: 102}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			funding := execution.FundingSettlement{ID: "boundary-delayed-funding", Instrument: btc, Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.NewFromInt(-1), AtMS: 101}
+			funding := store.FundingSettlement{ID: "boundary-delayed-funding", Instrument: btc, Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.NewFromInt(-1), AtMS: 101}
 			applied, err := account.ApplyFunding(funding)
 			if activity == "external-BTC" {
 				if applied || err == nil {
@@ -80,7 +81,7 @@ func TestSharedDelayedFundingClassifiesNativeInstrumentHistory(t *testing.T) {
 			eth := f.bridge.Instruments["BTC"]
 			eth.ID = "ETH"
 			f.bridge.Instruments["ETH"] = eth
-			if err := f.rt.SharedExecution().RegisterAccountQuotes([]execution.Instrument{eth}, func(_ context.Context, id string, now int64) (execution.VisibleQuote, error) {
+			if err := f.rt.SharedExecution().RegisterAccountQuotes([]ledger.Instrument{eth}, func(_ context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 				return f.bridge.Quote(id, now)
 			}, f.rt.Clock.TimeMS); err != nil {
 				t.Fatal(err)
@@ -97,7 +98,7 @@ func TestSharedDelayedFundingClassifiesNativeInstrumentHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			account := f.rt.SharedExecution()
-			funding := execution.FundingSettlement{ID: "delayed-btc-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.NewFromInt(-1), AtMS: 101}
+			funding := store.FundingSettlement{ID: "delayed-btc-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.01"), AccountAmount: dnum.NewFromInt(-1), AtMS: 101}
 			applied, err := account.ApplyFunding(funding)
 			if changed == "BTC" {
 				if applied || err == nil {
@@ -111,7 +112,7 @@ func TestSharedDelayedFundingClassifiesNativeInstrumentHistory(t *testing.T) {
 			}
 			f.adapter.ApplyCash(funding.AccountAmount)
 			check := func(account interface {
-				Snapshot(context.Context) (execution.AccountSnapshot, error)
+				Snapshot(context.Context) (ledger.AccountSnapshot, error)
 			}) {
 				state, err := account.Snapshot(context.Background())
 				if err != nil || state.RiskFrozen || !state.AccountSettledCash.Equal(dnum.NewFromInt(999)) || !state.SyntheticStrategyCash["ts"].Equal(dnum.NewFromInt(999)) || !state.UnassignedCash.IsZero() || len(state.Lots) != 2 {

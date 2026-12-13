@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor"
 )
 
@@ -91,7 +91,7 @@ func TestBookPolicyAcceptanceRejectsWithoutAdvancingAndRetriesExactly(t *testing
 		t.Fatal("state-only traded", err)
 	}
 	stateOnly.AcceptanceID = "stale"
-	if _, err = b.AcceptProposal(stateOnly, e.StateVersion, e.LedgerCursor, nil, 11, 0, 0); !errors.Is(err, execution.ErrPolicyEvidenceChanged) {
+	if _, err = b.AcceptProposal(stateOnly, e.StateVersion, e.LedgerCursor, nil, 11, 0, 0); !errors.Is(err, account.ErrPolicyEvidenceChanged) {
 		t.Fatal("stale state accepted", err)
 	}
 }

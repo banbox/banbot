@@ -3,8 +3,8 @@ package biz
 import (
 	"errors"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -32,7 +32,7 @@ type ledgerLeg struct {
 	Entry bool
 }
 
-func legOf(e execution.LedgerEntry, short bool) ledgerLeg {
+func legOf(e ledger.LedgerEntry, short bool) ledgerLeg {
 	steps := e.QuantityDelta
 	if steps < 0 {
 		steps = -steps
@@ -42,12 +42,12 @@ func legOf(e execution.LedgerEntry, short bool) ledgerLeg {
 
 // fold adds one posting of the lot. feeKind is the intent kind of the order that produced a quantity-less
 // FeeCorrection posting (see feeKindOf); it decides whether that late fee belongs to the entry or the exit.
-func (t *lotTotals) fold(e execution.LedgerEntry, short bool, feeKind execution.IntentKind) ledgerLeg {
+func (t *lotTotals) fold(e ledger.LedgerEntry, short bool, feeKind ledger.IntentKind) ledgerLeg {
 	t.Fees = t.Fees.Add(e.Fee)
 	leg := legOf(e, short)
 	switch {
 	case leg.Steps == 0:
-		if e.Kind == "FeeCorrection" && feeKind == execution.ExitIntent {
+		if e.Kind == "FeeCorrection" && feeKind == ledger.ExitIntent {
 			t.ExitFees = t.ExitFees.Add(e.Fee)
 		}
 	case leg.Entry:
@@ -61,12 +61,12 @@ func (t *lotTotals) fold(e execution.LedgerEntry, short bool, feeKind execution.
 
 // feeKindOf resolves the intent kind a fee correction posting of (strategy, lot) belongs to from the allocations
 // of the order it corrects. ok is false when the allocations are ambiguous or do not name the lot.
-func feeKindOf(allocations []execution.FillAllocation, order execution.OrderIntent, strategy execution.StrategyID, lot execution.VirtualLotID) (side execution.OrderSide, kind execution.IntentKind, err error) {
+func feeKindOf(allocations []ledger.FillAllocation, order ledger.OrderIntent, strategy ledger.StrategyID, lot ledger.VirtualLotID) (side ledger.OrderSide, kind ledger.IntentKind, err error) {
 	for _, a := range allocations {
 		if a.Strategy != strategy || a.Lot != lot {
 			continue
 		}
-		if a.Side != order.Side || a.Kind != execution.EntryIntent && a.Kind != execution.ExitIntent {
+		if a.Side != order.Side || a.Kind != ledger.EntryIntent && a.Kind != ledger.ExitIntent {
 			return "", "", errInvalidFeeCorrection
 		}
 		if kind != "" && kind != a.Kind {
@@ -89,7 +89,7 @@ type unreadDelta struct {
 }
 
 // add accumulates a posting; feeSide is the order side of a quantity-less fee correction ("" otherwise).
-func (d *unreadDelta) add(e execution.LedgerEntry, feeSide execution.OrderSide) {
+func (d *unreadDelta) add(e ledger.LedgerEntry, feeSide ledger.OrderSide) {
 	d.held += e.QuantityDelta
 	d.fees = d.fees.Add(e.Fee)
 	switch {
@@ -99,9 +99,9 @@ func (d *unreadDelta) add(e execution.LedgerEntry, feeSide execution.OrderSide) 
 	case e.QuantityDelta < 0:
 		d.sell -= e.QuantityDelta
 		d.sellFees = d.sellFees.Add(e.Fee)
-	case feeSide == execution.Buy:
+	case feeSide == ledger.Buy:
 		d.buyFees = d.buyFees.Add(e.Fee)
-	case feeSide == execution.Sell:
+	case feeSide == ledger.Sell:
 		d.sellFees = d.sellFees.Add(e.Fee)
 	}
 }
@@ -154,7 +154,7 @@ func exitProgress(entered, exited int64) (status, exitStatus int64, ok bool) {
 // protectionInfo builds the stop-loss / take-profit trigger views of an order: the entry request, the active
 // take-profit ladder rung when the request itself carries no take-profit, and, when owner is given (the latest
 // view), the protections the owner currently holds.
-func protectionInfo(req *strat.EnterReq, ladder *tpLadder, owner *execution.PendingOrder) map[string]*ormo.TriggerState {
+func protectionInfo(req *strat.EnterReq, ladder *tpLadder, owner *ledger.PendingOrder) map[string]*ormo.TriggerState {
 	out := make(map[string]*ormo.TriggerState, 2)
 	for _, kind := range []string{"stop_loss", "take_profit"} {
 		price, limit, rate, tag, key := req.StopLoss, req.StopLossLimit, req.StopLossRate, req.StopLossTag, ormo.OdInfoStopLoss

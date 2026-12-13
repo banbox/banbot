@@ -4,7 +4,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -144,13 +144,13 @@ func (o *SimBroker) rollDeferReason(od *ormo.InOutOrder, raw *orm.DataSeries) st
 		return rollReasonUnfilled
 	}
 	state := marketState(li, raw)
-	state.LimitUp, state.LimitDown = execution.BarLimits(raw.Values)
+	state.LimitUp, state.LimitDown = ledger.BarLimits(raw.Values)
 	price, _ := raw.FloatValue("open")
-	side := execution.Sell
+	side := ledger.Sell
 	if od.Short {
-		side = execution.Buy
+		side = ledger.Buy
 	}
-	if verdict, code := li.inst.GuardFill(side, false, price, state); verdict != execution.FillAllowed {
+	if verdict, code := li.inst.GuardFill(side, false, price, state); verdict != ledger.FillAllowed {
 		return code
 	}
 	return rollReasonUnfilled

@@ -3,8 +3,8 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 )
@@ -32,7 +32,7 @@ func (s *AccountSink) ObserveTerminalSettlementRecord(ctx context.Context, r fac
 	if !ok || s.Paper == nil {
 		return errors.New("runner: terminal settlement needs declared paper instrument")
 	}
-	_, err = s.Account.ApplyTerminalSettlement(execution.TerminalSettlement{Source: e.Source, SourceVersion: e.SourceVersion, Instrument: i, CashValue: e.CashValue, EventMS: e.EventMS, PublishedMS: e.PublishedMS, ReceivedMS: e.ReceivedMS, AtMS: now})
+	_, err = s.Account.ApplyTerminalSettlement(store.TerminalSettlement{Source: e.Source, SourceVersion: e.SourceVersion, Instrument: i, CashValue: e.CashValue, EventMS: e.EventMS, PublishedMS: e.PublishedMS, ReceivedMS: e.ReceivedMS, AtMS: now})
 	return err
 }
 func terminalQuoteExempt(ctx context.Context, sink Sink, book *backtest.Book, sid int32, zero bool) (bool, error) {

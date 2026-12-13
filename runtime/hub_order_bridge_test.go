@@ -11,8 +11,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -23,11 +25,11 @@ import (
 type hubTSFixture struct {
 	owner   *sharedTriggerFixture
 	rt      *Runtime
-	client  *execution.HubClient
+	client  *hubpkg.HubClient
 	bridge  *biz.HubOrderBridgeConfig
 	manager *biz.HubOrderMgr
-	hub     *execution.Hub
-	server  *execution.HubServer
+	hub     *hubpkg.Hub
+	server  *hubpkg.HubServer
 }
 
 func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
@@ -38,10 +40,10 @@ func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
 func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Logger) *hubTSFixture {
 	t.Helper()
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		var service *execution.SharedAccount
-		err := owner.rt.SharedExecution().WithState(func(s *execution.SharedAccount) error { service = s; return nil })
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		var service *account.SharedAccount
+		err := owner.rt.SharedExecution().WithState(func(s *account.SharedAccount) error { service = s; return nil })
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -51,14 +53,14 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	server, err := execution.ListenHubUnix(filepath.Join(dir, "s"), hub)
+	server, err := hubpkg.ListenHubUnix(filepath.Join(dir, "s"), hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Close() })
-	client := execution.NewHubClient(filepath.Join(dir, "s"))
+	client := hubpkg.NewHubClient(filepath.Join(dir, "s"))
 	t.Cleanup(func() { client.Close() })
-	if err = client.Register(context.Background(), execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err = client.Register(context.Background(), hubpkg.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
@@ -200,10 +202,10 @@ func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 	t.Helper()
 	now := time.Now().UnixMilli()
 	p := dnum.NewFromInt(price)
-	if err := f.owner.rt.SharedExecution().WithState(func(*execution.SharedAccount) error { f.owner.price = p; return nil }); err != nil {
+	if err := f.owner.rt.SharedExecution().WithState(func(*account.SharedAccount) error { f.owner.price = p; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	q := execution.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}
+	q := ledger.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}
 	if err := f.owner.rt.SharedExecution().AdvancePaperQuote(context.Background(), "BTC", q, now); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +215,7 @@ func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 }
 func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hubpkg.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2, StopLoss: 80})
 	if e != nil || od == nil {
@@ -249,7 +251,7 @@ func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 		t.Fatal(e)
 	}
 	for i := int64(1); i <= 2; i++ {
-		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), execution.PendingFeedObservation{Feed: "1/1m", EndMS: time.Now().UnixMilli() + i*60000, Closed: true}); err != nil {
+		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), account.PendingFeedObservation{Feed: "1/1m", EndMS: time.Now().UnixMilli() + i*60000, Closed: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.owner.rt.SharedExecution().AdvancePendingExecution(context.Background(), time.Now().UnixMilli()); err != nil {
@@ -330,7 +332,7 @@ func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
 				if err := f.rt.Context().Err(); err != nil {
 					t.Fatalf("robot stopped after Hub disconnect: %v (Hub error: %v)", err, f.manager.LastError())
 				}
-				return logs.FilterMessage(tc.warning).FilterField(zap.Error(execution.ErrHubRequestFailed)).Len() >= 2
+				return logs.FilterMessage(tc.warning).FilterField(zap.Error(hubpkg.ErrHubRequestFailed)).Len() >= 2
 			})
 			if err := f.manager.LastError(); err != nil {
 				t.Fatalf("Hub disconnect recorded as a fatal error: %v", err)

@@ -5,7 +5,7 @@ package biz
 // Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
 // its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
 // orders against the next bar and books every fill, fee and settlement event in the account ledger
-// (AccountLedger over execution.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
+// (AccountLedger over ledger.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (

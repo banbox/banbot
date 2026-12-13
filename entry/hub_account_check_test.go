@@ -6,7 +6,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -28,10 +29,10 @@ func (f *accountCheckFake) FetchAccountAccess(map[string]interface{}) (*banexg.A
 	return f.access, f.accessErr
 }
 
-func accountCheckRequest(env string) execution.HubAccountRegistration {
-	return execution.HubAccountRegistration{
+func accountCheckRequest(env string) hub.HubAccountRegistration {
+	return hub.HubAccountRegistration{
 		Env:     env,
-		Account: execution.AccountKey{VenueSessionIdentity: "binance/linear/" + env, Account: "acc", SettlementDomain: "USDT"},
+		Account: ledger.AccountKey{VenueSessionIdentity: "binance/linear/" + env, Account: "acc", SettlementDomain: "USDT"},
 	}
 }
 

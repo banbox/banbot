@@ -9,24 +9,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	ctx := context.Background()
 	request, initial := hubConfigFixture()
-	registry := &execution.AccountRegistry{}
+	registry := &account.AccountRegistry{}
 	owner, err := registry.Acquire(request.Account)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	paper, err := execution.NewPaperAdapter(initial.PaperCash, initial.PaperFee, initial.PaperSlippage)
+	paper, err := venue.NewPaperAdapter(initial.PaperCash, initial.PaperFee, initial.PaperSlippage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
+	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +42,8 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	if err := borrow.BootstrapCapital(ctx, initial.Capital, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.RegisterAccountQuotes([]execution.Instrument{initial.Instruments[0].Instrument}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+	if err := borrow.RegisterAccountQuotes([]ledger.Instrument{initial.Instruments[0].Instrument}, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}, func() int64 { return time.Now().UnixMilli() }); err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +51,9 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := 0
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		created++
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }, RegisterAdditional: hubAdditionalRegistration(service, initial)}, nil
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }, RegisterAdditional: hubAdditionalRegistration(service, initial)}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +65,12 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	}
 	defer os.RemoveAll(directory)
 	socket := filepath.Join(directory, "hub.sock")
-	server, err := execution.ListenHubUnix(socket, hub)
+	server, err := hubpkg.ListenHubUnix(socket, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	first, second := execution.NewHubClient(socket), execution.NewHubClient(socket)
+	first, second := hubpkg.NewHubClient(socket), hubpkg.NewHubClient(socket)
 	defer first.Close()
 	defer second.Close()
 	// Both robots use the ordinary full registration RPC.
@@ -76,8 +79,8 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	additional := initial
-	additional.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
-	additional.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
+	additional.Capital = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
+	additional.Risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
 	request.Configuration, _ = json.Marshal(additional)
 	if err := second.Register(ctx, request); err != nil {
 		t.Fatal(err)
@@ -97,7 +100,7 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 		"account-risk": func(c *HubAccountConfig) { c.Risk.MaxVirtualGross = dnum.NewFromInt(2000) },
 		"paper-cash":   func(c *HubAccountConfig) { c.PaperCash = dnum.NewFromInt(2000) },
 		"capital": func(c *HubAccountConfig) {
-			c.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(201)}
+			c.Capital = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(201)}
 		},
 		"universe": func(c *HubAccountConfig) {
 			c.Instruments = slicesCloneHubUnits(c.Instruments)
@@ -115,6 +118,6 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	}
 }
 
-func slicesCloneHubUnits(units []execution.BanexgInstrument) []execution.BanexgInstrument {
-	return append([]execution.BanexgInstrument(nil), units...)
+func slicesCloneHubUnits(units []venue.BanexgInstrument) []venue.BanexgInstrument {
+	return append([]venue.BanexgInstrument(nil), units...)
 }

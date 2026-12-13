@@ -11,8 +11,10 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -22,26 +24,26 @@ const sharedProjectionPage = 512
 
 // sharedFeeAllocation is the side and intent kind a fee-only posting belongs to.
 type sharedFeeAllocation struct {
-	side execution.OrderSide
-	kind execution.IntentKind
+	side ledger.OrderSide
+	kind ledger.IntentKind
 }
 
 // sharedProjectionCorrections resolves one bounded page of fee-only rows from the immutable native order
 // allocations. The page is discarded after replay, rather than retaining a correction map for the entire pending
 // history.
-func sharedProjectionCorrections(store *execution.Store, page []execution.CommittedEvent, through int64) (map[int64]sharedFeeAllocation, error) {
+func sharedProjectionCorrections(store *store.Store, page []store.CommittedEvent, through int64) (map[int64]sharedFeeAllocation, error) {
 	corrections := map[int64]sharedFeeAllocation{}
 	for _, event := range page {
 		if event.Checkpoint > through {
 			break
 		}
-		var order *execution.StoredOrder
+		var order *ledger.StoredOrder
 		for _, entry := range event.Ledger {
 			if entry.Kind != "FeeCorrection" {
 				continue
 			}
 			if order == nil {
-				var report execution.FillReport
+				var report ledger.FillReport
 				if err := json.Unmarshal(event.Payload, &report); err != nil {
 					return nil, err
 				}
@@ -104,7 +106,7 @@ func (m *SharedOrderMgr) project(restore bool) error {
 type sharedView struct {
 	od     *ormo.InOutOrder
 	lot    string
-	strat  execution.StrategyID
+	strat  ledger.StrategyID
 	step   dnum.Dec
 	totals lotTotals // folded forward while pages are replayed
 	// finalExitFees is the exit fee of the relayed source exit at the snapshot; only set for orders that carry one.
@@ -120,7 +122,7 @@ type sharedProjectionPass struct {
 	orderID    int64
 	name       string
 	state      sharedTSCheckpoint
-	snapshot   execution.AccountSnapshot
+	snapshot   ledger.AccountSnapshot
 	start      int64
 	reconciled bool
 	unread     map[[2]string]unreadDelta
@@ -141,7 +143,7 @@ func (m *SharedOrderMgr) projectionName() string {
 func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
 	p := &sharedProjectionPass{m: m, restore: restore, orderID: orderID, name: m.projectionName(), unread: map[[2]string]unreadDelta{}}
 	facadeKeys := m.openFacadeKeys(orderID)
-	if err := m.account.WithState(func(s *execution.SharedAccount) error { return p.capture(s, facadeKeys) }); err != nil {
+	if err := m.account.WithState(func(s *account.SharedAccount) error { return p.capture(s, facadeKeys) }); err != nil {
 		return err
 	}
 	p.publish()
@@ -183,7 +185,7 @@ func (m *SharedOrderMgr) openFacadeKeys(orderID int64) []string {
 }
 
 // capture reads the checkpoint, snapshot and unread-event baseline under account admission and builds the views.
-func (p *sharedProjectionPass) capture(s *execution.SharedAccount, facadeKeys []string) error {
+func (p *sharedProjectionPass) capture(s *account.SharedAccount, facadeKeys []string) error {
 	m := p.m
 	p.reconciled = s.Reconciled()
 	var err error
@@ -236,7 +238,7 @@ func (p *sharedProjectionPass) capture(s *execution.SharedAccount, facadeKeys []
 
 // scanUnread sums the postings after the projection cursor per lot, retaining one page and the per-lot deltas
 // only. The captured checkpoint bounds both this pass and the replay.
-func (p *sharedProjectionPass) scanUnread(s *execution.SharedAccount) error {
+func (p *sharedProjectionPass) scanUnread(s *account.SharedAccount) error {
 	cursor := p.start
 	for cursor < p.snapshot.Checkpoint {
 		page, err := s.Store().EventsAfter(context.Background(), cursor, sharedProjectionPage)
@@ -270,11 +272,11 @@ func (p *sharedProjectionPass) scanUnread(s *execution.SharedAccount) error {
 }
 
 // buildView renders the facade order of one checkpoint record from the lot it owns.
-func (p *sharedProjectionPass) buildView(s *execution.SharedAccount, record *sharedTSOrder) (*sharedView, error) {
+func (p *sharedProjectionPass) buildView(s *account.SharedAccount, record *sharedTSOrder) (*sharedView, error) {
 	m := p.m
 	lot, err := s.Store().Lot(context.Background(), record.Strategy, record.Lot)
 	if errors.Is(err, sql.ErrNoRows) {
-		lot = execution.VirtualLot{Instrument: m.config.Instruments[record.Symbol]}
+		lot = ledger.VirtualLot{Instrument: m.config.Instruments[record.Symbol]}
 	} else if err != nil {
 		return nil, err
 	}
@@ -334,7 +336,7 @@ func (p *sharedProjectionPass) buildView(s *execution.SharedAccount, record *sha
 		if exit.FeeType == "" || exit.FeeType == lot.Instrument.SettlementCurrency {
 			exit.Fee = dnum.NewFromFloat(exit.Fee).Add(feeDelta).InexactFloat64()
 		}
-		if record.Exit != nil && record.Exit.State == execution.Canceled || exit.Filled >= exit.Amount {
+		if record.Exit != nil && record.Exit.State == ledger.Canceled || exit.Filled >= exit.Amount {
 			exit.Status = ormo.OdStatusClosed
 		}
 		od.Exit = &exit
@@ -346,7 +348,7 @@ func (p *sharedProjectionPass) buildView(s *execution.SharedAccount, record *sha
 }
 
 // applyEntryEnd sets the exit side of an order whose entry was cancelled or already carries an exit definition.
-func (p *sharedProjectionPass) applyEntryEnd(od *ormo.InOutOrder, record *sharedTSOrder, lot execution.VirtualLot, amount, quantity float64, entered, filled int64) {
+func (p *sharedProjectionPass) applyEntryEnd(od *ormo.InOutOrder, record *sharedTSOrder, lot ledger.VirtualLot, amount, quantity float64, entered, filled int64) {
 	step := lot.Instrument.QuantityStep
 	if record.Canceled && filled < entered {
 		od.Status = ormo.InOutStatusPartExit
@@ -441,9 +443,9 @@ func (p *sharedProjectionPass) replay() error {
 	dashboard := m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
 	cursor := p.start
 	for !p.restore && cursor < p.snapshot.Checkpoint {
-		var page []execution.CommittedEvent
+		var page []store.CommittedEvent
 		var corrections map[int64]sharedFeeAllocation
-		err := m.account.WithState(func(s *execution.SharedAccount) error {
+		err := m.account.WithState(func(s *account.SharedAccount) error {
 			var err error
 			if page, err = s.Store().EventsAfter(context.Background(), cursor, sharedProjectionPage); err != nil {
 				return err
@@ -476,16 +478,16 @@ func (p *sharedProjectionPass) replay() error {
 	return nil
 }
 
-func (p *sharedProjectionPass) dispatchEvent(event execution.CommittedEvent, corrections map[int64]sharedFeeAllocation) error {
+func (p *sharedProjectionPass) dispatchEvent(event store.CommittedEvent, corrections map[int64]sharedFeeAllocation) error {
 	switch event.Kind {
 	case "StrategyAccepted":
-		var accepted execution.StrategyAcceptedEvent
+		var accepted store.StrategyAcceptedEvent
 		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
 			return err
 		}
 		p.onAccepted(event, accepted)
 	case "OrderState":
-		var changed execution.OrderStateEvent
+		var changed store.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &changed); err != nil {
 			return err
 		}
@@ -503,7 +505,7 @@ func (p *sharedProjectionPass) dispatchEvent(event execution.CommittedEvent, cor
 	return nil
 }
 
-func (p *sharedProjectionPass) onAccepted(event execution.CommittedEvent, accepted execution.StrategyAcceptedEvent) {
+func (p *sharedProjectionPass) onAccepted(event store.CommittedEvent, accepted store.StrategyAcceptedEvent) {
 	for _, v := range p.views {
 		if accepted.Strategy != v.strat || string(accepted.Lot) != v.lot {
 			continue
@@ -517,15 +519,15 @@ func (p *sharedProjectionPass) onAccepted(event execution.CommittedEvent, accept
 			visible.Status = ormo.InOutStatusInit
 		}
 		kind := strat.OdChgEnter
-		if accepted.Kind == execution.ExitIntent {
+		if accepted.Kind == ledger.ExitIntent {
 			kind = strat.OdChgExit
 		}
 		p.m.dispatchOrderEvent(visible, kind, event.ID)
 	}
 }
 
-func (p *sharedProjectionPass) onOrderState(event execution.CommittedEvent, changed execution.OrderStateEvent) {
-	if changed.State != execution.OrderAcknowledged && changed.State != execution.OrderPartial && changed.State != execution.OrderCanceled && changed.State != execution.OrderRejected {
+func (p *sharedProjectionPass) onOrderState(event store.CommittedEvent, changed store.OrderStateEvent) {
+	if changed.State != ledger.OrderAcknowledged && changed.State != ledger.OrderPartial && changed.State != ledger.OrderCanceled && changed.State != ledger.OrderRejected {
 		return
 	}
 	seen := map[int64]bool{}
@@ -545,7 +547,7 @@ func (p *sharedProjectionPass) onOrderState(event execution.CommittedEvent, chan
 }
 
 // onFill folds one fill posting of a view's lot, then notifies the callbacks with the order as the posting left it.
-func (p *sharedProjectionPass) onFill(event execution.CommittedEvent, entry execution.LedgerEntry, v *sharedView, fee sharedFeeAllocation) {
+func (p *sharedProjectionPass) onFill(event store.CommittedEvent, entry ledger.LedgerEntry, v *sharedView, fee sharedFeeAllocation) {
 	od := v.od
 	leg := v.totals.fold(entry, od.Short, fee.kind)
 	if leg.Steps == 0 {

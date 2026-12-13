@@ -5,7 +5,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"go.uber.org/zap"
 )
 
@@ -112,7 +113,7 @@ func (m *HubOrderMgr) sendPending() {
 		switch {
 		case err == nil, errors.Is(err, errSharedEntryRejected):
 			next.sendFails, next.retryAt = 0, time.Time{}
-			if next.Rejected && next.Pending != nil && next.Pending.Action == execution.PendingCreate && next.prevAdmission != nil {
+			if next.Rejected && next.Pending != nil && next.Pending.Action == account.PendingCreate && next.prevAdmission != nil {
 				// the owner refused the entry before committing anything: it must not use up this bar's
 				// open-order capacity
 				m.journal.Admission = *next.prevAdmission
@@ -185,7 +186,7 @@ func (m *HubOrderMgr) submitStateLocked(orderID int64) string {
 		if command.Done {
 			continue
 		}
-		if command.OrderID == orderID && command.Pending != nil && command.Pending.Action == execution.PendingCreate ||
+		if command.OrderID == orderID && command.Pending != nil && command.Pending.Action == account.PendingCreate ||
 			command.Exit != nil && command.Exit.OrderID == orderID {
 			return SubmitStatePending
 		}
@@ -196,15 +197,15 @@ func (m *HubOrderMgr) submitStateLocked(orderID int64) string {
 // trackUnknownLocked keeps the unknown-outcome state of the orders the owner holds (m.mu held): the order views of
 // the lots on an instrument with an unknown order are marked "unknown", and an order that stays unknown past the
 // deadline (order_guard.unknown_deadline_secs) is reported once to the strategy as a typed failure
-// (execution.RejectVenueUnknownDeadline). The order itself is never resent: the owner keeps reconciling it by client
+// (account.RejectVenueUnknownDeadline). The order itself is never resent: the owner keeps reconciling it by client
 // order id, and the account stays closed to ordinary submission while it is unknown.
-func (m *HubOrderMgr) trackUnknownLocked(snapshot execution.AccountSnapshot) {
+func (m *HubOrderMgr) trackUnknownLocked(snapshot ledger.AccountSnapshot) {
 	now := time.Now().UnixMilli()
 	deadline := UnknownDeadlineOf(m.deps.Config.View()).Milliseconds()
 	current := map[string]bool{}
 	byInstrument := map[string]string{} // instrument id -> unknown order id
 	for _, order := range snapshot.Orders {
-		if order.State != execution.OrderUnknown {
+		if order.State != ledger.OrderUnknown {
 			continue
 		}
 		id := order.Intent.ID
@@ -233,7 +234,7 @@ func (m *HubOrderMgr) trackUnknownLocked(snapshot execution.AccountSnapshot) {
 			m.unknownNotified[id] = true
 			m.deps.Logger().Error("hub: the outcome of an order is still unknown past the deadline; it stays reconciled by client order id and is not resent",
 				zap.String("order", id), zap.Int64("order_id", od.ID), zap.String("symbol", od.Symbol))
-			m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, execution.RejectVenueUnknownDeadline, od.Enter != nil && od.Enter.Filled == 0)
+			m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, account.RejectVenueUnknownDeadline, od.Enter != nil && od.Enter.Filled == 0)
 		}
 	}
 	for id := range m.unknownSince {

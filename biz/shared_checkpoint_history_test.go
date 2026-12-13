@@ -9,8 +9,11 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/runtime"
@@ -20,28 +23,28 @@ import (
 func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	p := runtime.NewProcess()
 	defer p.Close()
-	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	quote := func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
+	i := ledger.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	quote := func(_ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
 	}
-	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
-	adapter, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	adapter, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := execution.AccountKey{VenueSessionIdentity: "checkpoint-test", Account: "default", SettlementDomain: "USD"}
-	opts := execution.SharedExecutionOptions{Memory: true, HistoryPath: filepath.Join(t.TempDir(), "history.sqlite"), Adapter: adapter, AuthoritativeSnapshot: true}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
+	key := ledger.AccountKey{VenueSessionIdentity: "checkpoint-test", Account: "default", SettlementDomain: "USD"}
+	opts := account.SharedExecutionOptions{Memory: true, HistoryPath: filepath.Join(t.TempDir(), "history.sqlite"), Adapter: adapter, AuthoritativeSnapshot: true}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, Quote: quote, IntentTTLMS: 1000}
 	rt, err := p.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &opts, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Clock.SetTimeMS(100)
 	a := rt.SharedExecution()
-	if err := a.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
+	if err := a.CashEvent(ledger.CashEvent{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
+	if err := a.CashEvent(ledger.CashEvent{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Reconcile("startup", 100); err != nil {
@@ -55,7 +58,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	m := biz.GetOdMgr(rt.Trading, "default")
 	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	var first *ormo.InOutOrder
-	var midpoint execution.MemoryHistoryStats
+	var midpoint store.MemoryHistoryStats
 	for n := 0; n < 130; n++ {
 		rt.Clock.SetTimeMS(int64(101 + n*2))
 		od, err := m.EnterOrder(symbol, "1m", &strat.EnterReq{StratName: "legacy", CommandID: fmt.Sprintf("entry-%d", n), Amount: 1})
@@ -70,7 +73,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 			t.Fatal(err)
 		}
 		if n == 64 {
-			if err := a.WithState(func(s *execution.SharedAccount) error {
+			if err := a.WithState(func(s *account.SharedAccount) error {
 				var e error
 				midpoint, e = s.Store().MemoryHistoryStats(context.Background())
 				return e
@@ -118,7 +121,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 		t.Fatalf("retry changed account or callbacks: %v %d %d", err, callbacks, count)
 	}
 	var raw json.RawMessage
-	if err := a.WithState(func(s *execution.SharedAccount) error {
+	if err := a.WithState(func(s *account.SharedAccount) error {
 		var e error
 		raw, e = s.Store().StrategyCheckpoint(context.Background(), "__legacy_bridge", "legacy-ts")
 		return e
@@ -135,8 +138,8 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	if len(saved.Orders) > 1 || len(saved.Commands) != 0 {
 		t.Fatalf("historical facts remain in wide checkpoint: orders=%d commands=%d", len(saved.Orders), len(saved.Commands))
 	}
-	var final execution.MemoryHistoryStats
-	if err := a.WithState(func(s *execution.SharedAccount) error {
+	var final store.MemoryHistoryStats
+	if err := a.WithState(func(s *account.SharedAccount) error {
 		var e error
 		final, e = s.Store().MemoryHistoryStats(context.Background())
 		return e

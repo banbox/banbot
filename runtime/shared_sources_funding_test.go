@@ -10,8 +10,8 @@ import (
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -82,7 +82,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	unit := f.bridge.Instruments["BTC"]
 	factorUnit := unit
 	factorUnit.ID = "factor-only"
-	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]execution.Instrument{2: factorUnit}, FundingInstruments: map[int32]execution.Instrument{1: unit}, AuthoritativeFunding: true}
+	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
 	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
