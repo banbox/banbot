@@ -27,7 +27,7 @@ func (h *apiHandlers) searchPalette(ctx context.Context, _ *apiHandlers, query s
 	}
 	account := p.Account
 	privatePages := h.runEnv() != core.RunEnvDryRun && !h.hubCredentialsRequired()
-	if privatePages && h.deps.SharedExecution == nil {
+	if privatePages && !h.dashboardLedgerBinding(false).HasOwner() {
 		privatePages = !h.unboundAccount(account)
 	}
 	return base.PaletteOut{

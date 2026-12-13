@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"github.com/banbox/banbot/biz"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +43,8 @@ func (h *apiHandlers) factorConfigured() bool {
 
 func (h *apiHandlers) readFactorState(ctx context.Context) factorDashboardState {
 	configured := h.factorConfigured()
-	remote := h.deps.SharedExecution == nil && h.deps.HubOrderBridge != nil
+	ledger0 := h.dashboardLedgerBinding(false)
+	remote := !ledger0.HasOwner() && ledger0.Mode == biz.LedgerHub && !ledger0.FactorOnly
 	if remote && !configured {
 		state := factorStateFromLedger(false, nil, nil)
 		state.Hub = true
@@ -50,26 +52,12 @@ func (h *apiHandlers) readFactorState(ctx context.Context) factorDashboardState 
 	}
 	ledger := h.readDashboardLedger(ctx, true)
 	state := factorStateFromLedger(configured || ledger.FactorOnly, h.readDashboardTargets(ctx, ledger), ledger.Snapshot)
-	state.Hub = ledger.Mode == "hub"
+	state.Hub = ledger.Mode == biz.LedgerHub
 	return state
 }
 
 func (h *apiHandlers) readDashboardTargets(ctx context.Context, ledger dashboardLedger) *execution.DashboardTargetPlan {
-	if ledger.Mode == "embedded" {
-		if view, err := h.deps.SharedExecution.LatestPlan(ctx); err == nil {
-			return &execution.DashboardTargetPlan{
-				DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets,
-			}
-		}
-	}
-	if hub, ok := ledger.Hub.(interface {
-		DashboardTargets(context.Context, execution.AccountKey) (*execution.DashboardTargetPlan, error)
-	}); ok {
-		if plan, err := hub.DashboardTargets(ctx, ledger.Account); err == nil {
-			return plan
-		}
-	}
-	return nil
+	return ledger.Targets(ctx)
 }
 
 func factorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan, snapshot *execution.AccountSnapshot) factorDashboardState {

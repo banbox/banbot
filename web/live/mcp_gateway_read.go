@@ -197,10 +197,7 @@ func (h *apiHandlers) gatewayExecutionMetrics(snapshot *execution.AccountSnapsho
 		len(snapshot.ActualPositions) == 0 && len(snapshot.Lots) == 0 {
 		return strat.AccountMetrics{}
 	}
-	bridge := h.deps.SharedOrderBridge
-	if bridge == nil && h.deps.HubOrderBridge != nil {
-		bridge = &h.deps.HubOrderBridge.Bridge
-	}
+	bridge := h.deps.LedgerBridge()
 	marginRate := dnum.NewFromInt(1)
 	if bridge != nil && bridge.Risk.MarginRate.IsPositive() {
 		marginRate = bridge.Risk.MarginRate

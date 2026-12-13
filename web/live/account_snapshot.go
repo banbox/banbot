@@ -56,9 +56,10 @@ func (h *apiHandlers) readAccountSnapshot(ctx context.Context, account string) (
 		mark := h.dashboardLocalMark(symbols, execution.Instrument{ID: id})
 		return mark, mark.IsPositive()
 	})
+	owner := h.dashboardLedgerBinding(false)
 	switch {
-	case !h.gatewayRead && h.deps.SharedExecution != nil:
-		view, err := h.deps.SharedExecution.AccountView(ctx, localMarks)
+	case !h.gatewayRead && owner.HasOwner():
+		view, _, err := owner.AccountView(ctx, localMarks)
 		if err != nil {
 			return nil, errs.New(core.ErrRunTime, err)
 		}
@@ -88,7 +89,7 @@ func (h *apiHandlers) readAccountSnapshot(ctx context.Context, account string) (
 			}
 		}
 		payload.Source, payload.PositionsAvailable = accountSourceHub, true
-		if h.deps.SharedExecution != nil {
+		if ledger.HasOwner() {
 			payload.Source = accountSourceExecution
 		}
 		payload.AccountView = execution.SnapshotAccountView(*ledger.Snapshot, marks)

@@ -111,14 +111,8 @@ type riskSummary struct {
 	EntryUntilMS    int64               `json:"entry_until_ms"`
 }
 
-type dashboardLedger struct {
-	Mode, Currency string
-	Account        execution.AccountKey
-	Hub            biz.HubDashboardReader
-	FactorOnly     bool
-	Snapshot       *execution.AccountSnapshot
-	SnapshotError  error
-}
+// dashboardLedger is the execution ledger the dashboard reads (see biz.DashboardLedger).
+type dashboardLedger = biz.DashboardLedger
 
 type dashboardMarket struct {
 	lastMS  atomic.Int64
@@ -168,46 +162,11 @@ func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
 }
 
 func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLedger {
-	var ledger dashboardLedger
-	switch {
-	case h.deps.SharedExecution != nil:
-		account := h.deps.SharedExecution
-		ledger.Mode, ledger.Account = "embedded", account.AccountKey()
-	case h.deps.HubOrderBridge != nil:
-		bridge := h.deps.HubOrderBridge
-		ledger.Mode, ledger.Account, ledger.Hub = "hub", bridge.Account, bridge.Client
-	default:
-		reader := biz.BoundHubAccountReader(h.deps)
-		if reader == nil {
-			return ledger
-		}
-		ledger.Mode, ledger.Currency, ledger.FactorOnly = "hub", reader.Currency(), true
-		if !includeFactorOnly {
-			return ledger
-		}
-		ledger.Account, ledger.Hub = reader.DashboardAccount()
-	}
-	return ledger
+	return h.deps.DashboardLedger(includeFactorOnly)
 }
 
 func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly bool) dashboardLedger {
-	ledger := h.dashboardLedgerBinding(includeFactorOnly)
-	var snapshot execution.AccountSnapshot
-	var err error
-	switch {
-	case ledger.Mode == "embedded":
-		snapshot, err = h.deps.SharedExecution.Snapshot(ctx)
-	case ledger.Hub != nil:
-		snapshot, err = ledger.Hub.Snapshot(ctx, ledger.Account)
-	default:
-		return ledger
-	}
-	ledger.Currency = ledger.Account.SettlementDomain
-	ledger.SnapshotError = err
-	if err == nil {
-		ledger.Snapshot = &snapshot
-	}
-	return ledger
+	return h.dashboardLedgerBinding(includeFactorOnly).Read(ctx)
 }
 
 func (h *apiHandlers) dashboardRuntimeHealth(now int64, market *dashboardMarket) dashboardHealth {
@@ -313,11 +272,11 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 	switch {
 	case snapshot != nil || metrics.Valid:
 		result.Health.Connection = dashboardSignal{"normal", now}
-	case ledger.Hub != nil || ledger.Mode == "embedded":
+	case ledger.Hub != nil || ledger.HasOwner():
 		result.Health.Connection = dashboardSignal{"error", now}
 	}
-	if ledger.Mode == "embedded" && snapshot != nil {
-		if state, err := h.deps.SharedExecution.DashboardStatus(ctx, snapshot.Checkpoint, 0); err == nil {
+	if ledger.HasOwner() && snapshot != nil {
+		if state, owned, err := ledger.OwnerStatus(ctx, snapshot.Checkpoint, 0); owned && err == nil {
 			result.applyAccountStatus(state)
 			if state.Ready {
 				result.Recovery = "active"
@@ -465,9 +424,9 @@ func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account st
 		enabled = false
 		result.EntryEnabled = &enabled
 	}
-	if owner := h.deps.SharedExecution; owner != nil {
+	if ledger.HasOwner() {
 		dayStart := time.UnixMilli(now).UTC().Truncate(24 * time.Hour).UnixMilli()
-		if state, err := owner.DashboardStatus(ctx, 0, dayStart); err == nil {
+		if state, _, err := ledger.OwnerStatus(ctx, 0, dayStart); err == nil {
 			result.EntryUntilMS = max(result.EntryUntilMS, state.PausedUntilMS)
 			enabled = enabled && result.EntryUntilMS <= now
 			result.EntryEnabled = &enabled
@@ -499,11 +458,7 @@ func (h *apiHandlers) dashboardMetrics(account string, snapshot *execution.Accou
 
 func (h *apiHandlers) dashboardInstrumentSymbols() map[string]string {
 	instrumentSymbols := make(map[string]string)
-	bridge := h.deps.SharedOrderBridge
-	if bridge == nil && h.deps.HubOrderBridge != nil {
-		bridge = &h.deps.HubOrderBridge.Bridge
-	}
-	if bridge != nil {
+	if bridge := h.deps.LedgerBridge(); bridge != nil {
 		for symbol, instrument := range bridge.Instruments {
 			instrumentSymbols[instrument.ID] = symbol
 		}

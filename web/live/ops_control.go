@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -62,18 +61,9 @@ func (h *apiHandlers) controlOps() []op.Op {
 				dctx, cancel := h.dashboardContext()
 				defer cancel()
 				ledger := h.dashboardLedgerBinding(false)
-				var err error
-				switch {
-				case h.deps.SharedExecution != nil:
-					err = h.deps.SharedExecution.Service().ResetOrderHalt(dctx, by)
-				default:
-					hub, ok := ledger.Hub.(interface {
-						ResetOrderHalt(context.Context, execution.AccountKey, string) error
-					})
-					if !ok {
-						return op.Ack{}, fiber.NewError(fiber.StatusNotFound, "no execution account is bound")
-					}
-					err = hub.ResetOrderHalt(dctx, ledger.Account, by)
+				bound, err := ledger.ResetOrderHalt(dctx, by)
+				if !bound {
+					return op.Ack{}, fiber.NewError(fiber.StatusNotFound, "no execution account is bound")
 				}
 				if err != nil {
 					return op.Ack{}, fiber.NewError(fiber.StatusBadGateway, "order halt reset failed: "+err.Error())

@@ -329,7 +329,7 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 
 func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 	if h.gatewayRead {
-		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(h.deps) != nil
+		return h.deps.ExecutionBacked()
 	}
 	_, _, backed, _ := h.executionAccount(account)
 	return backed

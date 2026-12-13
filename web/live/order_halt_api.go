@@ -22,15 +22,8 @@ func orderHaltOf(halt execution.OrderHalt) *orderHaltStatus {
 // readOrderHalt reads the order halt of the account the dashboard shows: the embedded account directly, a Hub
 // account through the Hub RPC. nil = no execution account is bound or the Hub does not answer.
 func (h *apiHandlers) readOrderHalt(ctx context.Context, ledger dashboardLedger) *orderHaltStatus {
-	if h.deps.SharedExecution != nil {
-		return orderHaltOf(h.deps.SharedExecution.Service().OrderHalt())
-	}
-	if hub, ok := ledger.Hub.(interface {
-		OrderHaltStatus(context.Context, execution.AccountKey) (execution.OrderHalt, error)
-	}); ok {
-		if halt, err := hub.OrderHaltStatus(ctx, ledger.Account); err == nil {
-			return orderHaltOf(halt)
-		}
+	if halt, ok := ledger.OrderHalt(ctx); ok {
+		return orderHaltOf(halt)
 	}
 	return nil
 }
