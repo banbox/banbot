@@ -140,7 +140,7 @@ func EnsureDir(dir string, perm os.FileMode) error {
 	}
 
 	if err := os.MkdirAll(dir, perm); err != nil {
-		return fmt.Errorf("failed to create directory: '%s', error: '%s'", dir, err.Error())
+		return fmt.Errorf("failed to create directory: '%s', error: '%w'", dir, err)
 	}
 
 	return nil
@@ -468,11 +468,11 @@ func ReadFileObjRange(file *os.File, size int64, offset int64) ([]byte, int64, e
 
 		_, err = file.Seek(pos, 0)
 		if err != nil {
-			return nil, 0, fmt.Errorf("seek file failed: %v", err)
+			return nil, 0, fmt.Errorf("seek file failed: %w", err)
 		}
 		n, err := file.Read(buffer[:bufferSize])
 		if err != nil && err != io.EOF {
-			return nil, 0, fmt.Errorf("read file failed: %v", err)
+			return nil, 0, fmt.Errorf("read file failed: %w", err)
 		}
 
 		newData := buffer[:n]

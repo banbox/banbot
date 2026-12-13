@@ -82,11 +82,11 @@ func (s *Service) TaskDir(ctx context.Context, taskID int64) (string, error) {
 func ReadResult(path string) (*opt.BTResult, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read file failed: %v", err)
+		return nil, fmt.Errorf("read file failed: %w", err)
 	}
 	res := new(opt.BTResult)
 	if err := utils2.Unmarshal(data, res, utils2.JsonNumAuto); err != nil {
-		return nil, fmt.Errorf("unmarshal json failed: %v", err)
+		return nil, fmt.Errorf("unmarshal json failed: %w", err)
 	}
 	return res, nil
 }
@@ -146,7 +146,7 @@ func (s *Service) appendCard(task *ormu.Task, row map[string]any) {
 func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[string]any, error) {
 	task, err := s.Task(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("query task failed: %v", err)
+		return nil, fmt.Errorf("query task failed: %w", err)
 	}
 	layout := s.Layout()
 	basePath, err := layout.BaseDir(task)
@@ -192,7 +192,7 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	source := ""
 	if fsx.Exists(detailPath) {
 		if detail, err = ReadResult(detailPath); err != nil {
-			return nil, fmt.Errorf("parse backtest result failed: %v", err)
+			return nil, fmt.Errorf("parse backtest result failed: %w", err)
 		}
 		source = "detail.json"
 	} else if cfg != nil && cfg.TimeRange != nil {
@@ -226,7 +226,7 @@ type OrdersRequest struct {
 func (s *Service) filteredOrders(ctx context.Context, id int64, q OrderQuery, indexed bool) ([]*ormo.InOutOrder, map[*ormo.InOutOrder]int, error) {
 	task, err := s.Task(ctx, id)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query task failed: %v", err)
+		return nil, nil, fmt.Errorf("query task failed: %w", err)
 	}
 	dirs, err := s.Layout().ReportDirs(task)
 	if err != nil {
@@ -271,12 +271,12 @@ func (s *Service) ConfigText(ctx context.Context, id int64) (string, error) {
 	layout := s.Layout()
 	btPath, err := s.TaskDir(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("get backtest path failed: %v", err)
+		return "", fmt.Errorf("get backtest path failed: %w", err)
 	}
 	configPath := filepath.Join(btPath, "config.yml")
 	if !fsx.Exists(configPath) {
 		if btPath, err = s.ReportDir(ctx, id, "config.yml"); err != nil {
-			return "", fmt.Errorf("get backtest path failed: %v", err)
+			return "", fmt.Errorf("get backtest path failed: %w", err)
 		}
 		configPath = filepath.Join(btPath, "config.yml")
 	}
@@ -290,7 +290,7 @@ func (s *Service) ConfigText(ctx context.Context, id int64) (string, error) {
 	}
 	content, err := ReadSnapshot(baseDir, rel)
 	if err != nil {
-		return "", fmt.Errorf("read config file failed: %v", err)
+		return "", fmt.Errorf("read config file failed: %w", err)
 	}
 	return string(content), nil
 }
@@ -307,7 +307,7 @@ type FileNode struct {
 func (s *Service) StratTree(ctx context.Context, id int64) ([]FileNode, error) {
 	btPath, err := s.ReportDir(ctx, id, "detail.json")
 	if err != nil {
-		return nil, fmt.Errorf("get backtest path failed: %v", err)
+		return nil, fmt.Errorf("get backtest path failed: %w", err)
 	}
 	files := []FileNode{}
 	err = filepath.Walk(btPath, func(path string, info os.FileInfo, err error) error {
@@ -336,7 +336,7 @@ func (s *Service) StratTree(ctx context.Context, id int64) ([]FileNode, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("walk directory failed: %v", err)
+		return nil, fmt.Errorf("walk directory failed: %w", err)
 	}
 	return files, nil
 }
@@ -425,11 +425,11 @@ func (s *Service) OpenHTML(ctx context.Context, id int64, kind string) (*os.File
 	}
 	dir, err := s.ReportDir(ctx, id, name)
 	if err != nil {
-		return nil, fmt.Errorf("get backtest path failed: %v", err)
+		return nil, fmt.Errorf("get backtest path failed: %w", err)
 	}
 	file, err := s.Layout().OpenReportFile(filepath.Join(dir, name))
 	if err != nil {
-		return nil, fmt.Errorf("read html file failed: %v", err)
+		return nil, fmt.Errorf("read html file failed: %w", err)
 	}
 	return file, nil
 }
@@ -440,7 +440,7 @@ func (s *Service) MergedAssets(ctx context.Context, ids []int64) ([]byte, error)
 	for _, id := range ids {
 		task, err := s.Task(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("query task %v failed: %v", id, err)
+			return nil, fmt.Errorf("query task %v failed: %w", id, err)
 		}
 		if task.Path == "" {
 			continue

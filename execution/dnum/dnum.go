@@ -923,7 +923,7 @@ func (d *Dec) UnmarshalJSON(data []byte) error {
 	v, err := NewFromString(s)
 	*d = v
 	if err != nil {
-		return fmt.Errorf("error decoding string '%s': %s", string(data), err)
+		return fmt.Errorf("error decoding string '%s': %w", string(data), err)
 	}
 	return nil
 }
@@ -936,7 +936,7 @@ func (d *Dec) UnmarshalText(text []byte) error {
 	v, err := NewFromString(string(text))
 	*d = v
 	if err != nil {
-		return fmt.Errorf("error decoding string '%s': %s", string(text), err)
+		return fmt.Errorf("error decoding string '%s': %w", string(text), err)
 	}
 	return nil
 }
