@@ -128,7 +128,7 @@ func WsTopics() []wshub.Desc { return []wshub.Desc{TopicEvents.Desc()} }
 // serveDashboardEvents admits the socket to the events hub: every event is queued to the client's
 // own bounded queue and written by its writer goroutine, so a stalled browser only loses its events.
 func (h *Dashboard) serveDashboardEvents(conn *websocket.Conn) {
-	h.Events.Serve(wshub.FiberConn{Conn: conn}, func(client *wshub.Client[string]) {
+	h.Events.Serve(wshub.NewFiberConn(conn), func(client *wshub.Client[string]) {
 		h.runDashboardEvents(conn, client)
 	})
 }

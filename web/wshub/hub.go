@@ -69,6 +69,7 @@ type Client[K comparable] struct {
 
 	queue      chan []byte
 	stop       chan struct{}
+	done       chan struct{} // closed when the writer goroutine has returned
 	closeOnce  sync.Once
 	closed     atomic.Bool
 	overflowAt atomic.Int64 // unix nano when the queue started overflowing; 0 when healthy
@@ -77,7 +78,7 @@ type Client[K comparable] struct {
 // Admit registers a client and starts its writer; false when the hub is closed.
 func (h *Hub[K]) Admit(conn Conn) (*Client[K], bool) {
 	c := &Client[K]{hub: h, conn: conn, subs: make(map[K]bool),
-		queue: make(chan []byte, h.opts.Queue), stop: make(chan struct{})}
+		queue: make(chan []byte, h.opts.Queue), stop: make(chan struct{}), done: make(chan struct{})}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -87,13 +88,16 @@ func (h *Hub[K]) Admit(conn Conn) (*Client[K], bool) {
 	h.active.Add(1)
 	go func() {
 		defer h.active.Done()
+		defer close(c.done)
 		c.writeLoop()
 	}()
 	return c, true
 }
 
 // Serve admits conn and runs handler (the read loop) for the client, closing the client when it
-// returns. The connection is closed right away when the hub is closed. Join waits for the handler.
+// returns and waits for the client's writer goroutine to exit, so conn is never used after Serve
+// returns (fiber reuses the connection once its handler returns). The connection is closed right away
+// when the hub is closed. Join waits for the handler.
 func (h *Hub[K]) Serve(conn Conn, handler func(*Client[K])) {
 	c, ok := h.Admit(conn)
 	if !ok {
@@ -103,7 +107,12 @@ func (h *Hub[K]) Serve(conn Conn, handler func(*Client[K])) {
 	// The writer's count is still held, so this Add cannot race Join.
 	h.active.Add(1)
 	defer h.active.Done()
-	defer c.Close()
+	// The socket belongs to the server handler only until it returns (fiber recycles it afterwards),
+	// so the writer must have stopped before Serve returns.
+	defer func() {
+		c.Close()
+		<-c.done
+	}()
 	handler(c)
 }
 
@@ -264,6 +273,9 @@ func (c *Client[K]) writeLoop() {
 		case <-c.stop:
 			return
 		case frame := <-c.queue:
+			if c.closed.Load() {
+				return
+			}
 			if err := c.conn.WriteText(frame, c.hub.opts.WriteTimeout); err != nil {
 				c.Close()
 				return
