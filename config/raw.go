@@ -40,6 +40,7 @@ type Raw struct {
 	parseOnly            bool // ParseRaw: no command line, so no time range is required or resolved
 	lenient              bool // stored snapshot: removed and unknown keys become warnings
 	warnings             []string
+	issues               []Issue // non-fatal findings of the layers (secret_in_user_config)
 }
 
 // Origins returns the origin of every key (path syntax: a.b[0].c).
@@ -94,7 +95,15 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	if input.ConfigData != "" {
 		inline, names = [][]byte{[]byte(input.ConfigData)}, []string{"ConfigData"}
 	}
-	raw, err := readRaw(paths, inline, names, showLog, lenient)
+	var userLevel []bool
+	if input.UserLevel {
+		// the default files are worker-level; every --config file and the inline document are user-level
+		userLevel = make([]bool, len(paths)+len(inline))
+		for i := len(paths) - len(input.Configs); i < len(userLevel); i++ {
+			userLevel[i] = true
+		}
+	}
+	raw, err := readRaw(paths, inline, names, userLevel, showLog, lenient)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +113,7 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 
 // ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution).
 func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
-	raw, err := parseRawLayers(raws, paths, false)
+	raw, err := parseRawLayers(raws, paths, nil, false)
 	if raw != nil {
 		raw.parseOnly = true
 	}
@@ -112,7 +121,7 @@ func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 }
 
 // readRaw reads the files (resolving symlinks) and parses them with the inline documents appended.
-func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog, lenient bool) (*Raw, *errs.Error) {
+func readRaw(paths []string, inline [][]byte, inlineNames []string, userLevel []bool, showLog, lenient bool) (*Raw, *errs.Error) {
 	raws := make([][]byte, len(paths))
 	names := make([]string, len(paths))
 	for i, path := range paths {
@@ -129,7 +138,7 @@ func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog, len
 			log.Info("Using " + resolved)
 		}
 	}
-	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), lenient)
+	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), userLevel, lenient)
 }
 
 // configDocument checks the document shape: one YAML document, a mapping root, no duplicate keys and no
@@ -204,8 +213,10 @@ func configVersionIsV2(raw []byte) bool {
 	return version != nil && version.Value == "2"
 }
 
-func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Error) {
+// userLevel[i] marks layer i as a user-level file, which must not carry literal credentials.
+func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient bool) (*Raw, *errs.Error) {
 	var warnings []string
+	var issues []Issue
 	merged := make(map[string]any)
 	llmMerged := make(map[string]any)
 	origins := make(map[string]FieldOrigin)
@@ -220,19 +231,19 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 			}
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
-		section, err := extractLLMSection(raw)
+		layer, envPaths, envWarnings, err := expandLayerEnv(raw, lenient)
 		if err != nil {
-			return nil, errs.New(core.ErrBadConfig, err)
-		}
-		colls.DeepCopyMap(llmMerged, section)
-		var layer map[string]any
-		expanded := os.ExpandEnv(string(raw))
-		if err := yaml.Unmarshal([]byte(expanded), &layer); err != nil {
+			if len(IssuesOf(err)) > 0 {
+				return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
+			}
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
-		var envPaths map[string]bool
-		if expanded != string(raw) {
-			envPaths = envExpandedPaths(raw, layer)
+		for _, w := range envWarnings {
+			warnings = append(warnings, paths[i]+": "+w)
+		}
+		colls.DeepCopyMap(llmMerged, extractLLMSection(layer))
+		if i < len(userLevel) && userLevel[i] {
+			issues = append(issues, userLevelSecrets(layer, envPaths, paths[i])...)
 		}
 		if accounts, ok := layer["accounts"].(map[string]any); ok {
 			for name := range accounts {
@@ -263,42 +274,7 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeAccountUnknown, "execution.accounts."+name, "execution.accounts.%s refers to an unknown account", name))
 		}
 	}
-	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings}, nil
-}
-
-// envExpandedPaths lists the leaf paths whose text differs between the file as written and after ${VAR}
-// expansion, so the origin of an environment-supplied value is recorded.
-func envExpandedPaths(raw []byte, expanded map[string]any) map[string]bool {
-	var written map[string]any
-	if yaml.Unmarshal(raw, &written) != nil {
-		return nil
-	}
-	res := make(map[string]bool)
-	var walk func(path string, a, b any)
-	walk = func(path string, a, b any) {
-		switch av := a.(type) {
-		case map[string]any:
-			bv, _ := b.(map[string]any)
-			for key, child := range av {
-				walk(joinPath(path, key), child, bv[key])
-			}
-		case []any:
-			bv, _ := b.([]any)
-			for i, child := range av {
-				var other any
-				if i < len(bv) {
-					other = bv[i]
-				}
-				walk(fmt.Sprintf("%s[%d]", path, i), child, other)
-			}
-		default:
-			if fmt.Sprint(a) != fmt.Sprint(b) {
-				res[path] = true
-			}
-		}
-	}
-	walk("", written, expanded)
-	return res
+	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings, issues: issues}, nil
 }
 
 func joinPath(parent, key string) string {

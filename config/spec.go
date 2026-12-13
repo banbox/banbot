@@ -42,6 +42,7 @@ type Spec struct {
 	hashErr  error
 
 	warnings []string // stored snapshots: what the lenient parse tolerated
+	issues   []Issue  // non-fatal findings of the source layers, see LayerIssues
 }
 
 // Warnings lists the removed or unknown keys and out-of-range values a lenient parse of a stored snapshot
@@ -51,6 +52,15 @@ func (s *Spec) Warnings() []string {
 		return nil
 	}
 	return slices.Clone(s.warnings)
+}
+
+// LayerIssues lists the non-fatal findings of the source layers: a literal credential in a user-level file
+// (LoadOptions.UserLevel) is reported as warning secret_in_user_config. The messages never contain a value.
+func (s *Spec) LayerIssues() []Issue {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.issues)
 }
 
 // NewSpec freezes a copy of cfg without filesystem roots.
@@ -187,7 +197,7 @@ func (s *Spec) WithStrategyDir(strategyDir string) *Spec {
 func (s *Spec) with(cfg *Config) *Spec {
 	return &Spec{
 		cfg: cfg, effective: cloneStringMap(s.effective), origins: maps.Clone(s.origins), args: s.args,
-		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime,
+		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime, issues: s.issues,
 	}
 }
 
@@ -516,7 +526,7 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 		}
 		r.warnings = append(r.warnings, verr.Error())
 	}
-	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location, warnings: slices.Clone(r.warnings)}, nil
+	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location, warnings: slices.Clone(r.warnings), issues: slices.Clone(r.issues)}, nil
 }
 
 // LoadSpec loads, merges, validates and freezes the configuration named by args: the read-only entry boundary
@@ -553,7 +563,7 @@ func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
 		}
 		resolved[i] = path
 	}
-	raw, err := readRaw(resolved, nil, nil, showLog, false)
+	raw, err := readRaw(resolved, nil, nil, nil, showLog, false)
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +678,7 @@ func (r *Raw) SpecLenient() (*Spec, []string, *errs.Error) {
 // ParseStored parses one stored snapshot document leniently (see Raw.SpecLenient).
 func ParseStored(data []byte, path string) (*Spec, []string, *errs.Error) {
 	raws, names := [][]byte{data}, []string{path}
-	raw, err := parseRawLayers(raws, names, true)
+	raw, err := parseRawLayers(raws, names, nil, true)
 	if err != nil {
 		return nil, nil, err
 	}

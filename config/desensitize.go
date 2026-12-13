@@ -2,8 +2,6 @@ package config
 
 import (
 	"strings"
-
-	"github.com/banbox/banexg/utils"
 )
 
 /*
@@ -24,6 +22,9 @@ func (c *Config) Desensitize() *Config {
 		if account != nil {
 			account.Prod, account.Test = nil, nil
 			account.APIServer = nil
+			for _, channel := range account.RPCChannels {
+				redactChannel(channel)
+			}
 		}
 	}
 	res.Venues = nil
@@ -36,18 +37,7 @@ func (c *Config) Desensitize() *Config {
 		res.Database.Url = ""
 	}
 	for name, channel := range res.RPCChannels {
-		chlType := utils.GetMapVal(channel, "type", "")
-		for key := range channel {
-			if strings.Contains(strings.ToLower(key), "secret") {
-				delete(channel, key)
-			}
-		}
-		if chlType == "wework" {
-			delete(channel, "corp_id")
-		} else if chlType == "telegram" {
-			delete(channel, "token")
-			delete(channel, "chat_id")
-		}
+		redactChannel(channel)
 		res.RPCChannels[name] = channel
 	}
 	res.Mail = nil
@@ -71,4 +61,19 @@ func (c *Config) Desensitize() *Config {
 		}
 	}
 	return res
+}
+
+// redactChannel drops the credential and recipient keys of one notification channel: every key that names a
+// secret, token, password or key, a URL or proxy (which may embed one), and the recipient ids.
+func redactChannel(channel map[string]interface{}) {
+	for key := range channel {
+		switch strings.ToLower(key) {
+		case "corp_id", "chat_id", "agent_id", "url", "proxy", "touser", "webhook", "key":
+			delete(channel, key)
+		default:
+			if secretKeyName(key) {
+				delete(channel, key)
+			}
+		}
+	}
 }

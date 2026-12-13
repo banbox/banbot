@@ -35,6 +35,8 @@ func ValidateConfig(load *config.LoadOptions, skipStrategyNames bool) *ValidateC
 		res.Problems = loadProblems(err)
 		return res
 	}
+	// Layer findings (secret_in_user_config) are warnings: they ride along with whatever else is found.
+	defer func() { res.Problems = append(res.Problems, spec.LayerIssues()...) }()
 	// The configuration rules run first, on a copy: they need no strategy and report every field they reject.
 	// An archive-only factor run declares no markets, so the market rules apply when markets or a time-series
 	// policy are present.
@@ -86,6 +88,7 @@ func NewValidateConfig() *cobra.Command {
 	var skipNames bool
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
+	cmd.Flags().BoolVar(&load.UserLevel, "user-level", false, "treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them")
 	cmd.Flags().BoolVar(&skipNames, "skip-strategy-names", false, "do not require the strategies to be compiled into this binary")
 	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
