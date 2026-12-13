@@ -226,7 +226,7 @@
 | W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 已合并 | refactor/w10-entfin 3f8c1b57；子进程改用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），删除 `entry/process_env.go` 与环境变量通道（argv 往返测试）；`llm` → `web/agent/model`，无 shim；bandoc ai 页同步 |
 | W10-CLONES | XC-12 克隆族逐对核对：用 dupl/AST 指纹扫描全仓，合并语义一致的重复实现，语义不同的注明原因；新增克隆检测守卫（阈值只许收紧） | XC-12(续) | 已合并 | refactor/w10-clones 834372d3；AST 指纹克隆扫描 + `TestCloneFamilies`（白名单只许减少）；21 族中合并 8 族（data/source 轮询、statarb 注水/校验、DeepCopy、live 版本记录、限价穿越价），热路径 limitCrossPrice 内联零分配；余 13 族在 orm/execution/store，orm 部分转交 W10-ORMFIN |
 | W10-FAKES | XC-11：只为取数/存元数据而依赖真实 PG/QuestDB 的单元测试改用消费方小接口的内存假实现，真库测试只保留后端契约/WAL/端到端；统计迁移前后无库可跑的测试数 | XC-11(续) | 进行中 | |
-| W10-DOCAUDIT | doc/project 与 bandoc 逐章对照当前代码（包路径、类型名、命令/配置键、守卫列表）；bandoc 站点构建与死链检查 | 文档 | 进行中 | |
+| W10-DOCAUDIT | doc/project 与 bandoc 逐章对照当前代码（包路径、类型名、命令/配置键、守卫列表）；bandoc 站点构建与死链检查 | 文档 | 已合并 | refactor/w10-docaudit 232e2dca；doc/ 约 525 处、bandoc 约 120 处陈旧引用修正，bandoc vitepress 构建通过无死链；仅核对符号存在、未核实的行为描述清单见该分支报告 |
 | W10-STORECLONE | execution/store 剩余两族克隆（期权到期 / 终结结算对）合并或注明原因；FND-13 收尾：`runtime/lifecycle.go` 的 `OnCloseWait` 汇合列表并入 `internal/shutdown.Stack` | XC-12, FND-13(续) | 进行中 | |
 | W10-FLAKES | 负载敏感测试根因修复：`TestSeriesDownloadQueuesKlineTask`（1s 超时）、`TestGatewayPerformanceRowLimit`、`TestKlineToolsActOnTheSelectedMarketRealDB`（共享库争用）、`TestInProcessBacktestMatchesStandaloneRun/questdb`（插入标记争用）；真库测试按测试隔离命名空间 | 测试 | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
