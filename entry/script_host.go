@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/script/stratjs"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,7 @@ type scriptShared struct {
 	reg     *script.Registry
 	backend *scriptmcp.Backend
 	// host is the strategy-side wiring every Runtime of the process borrows (Process.SetScriptHost).
-	host *strat.ScriptHost
+	host *stratjs.Host
 	// preauth is the pre-authorization store of the data dir, opened by the first live runtime and bound
 	// to every runtime's TradingState (nil until then). Guarded by scriptPreAuthMu.
 	preauth *biz.ScriptPreAuthGuard
@@ -66,8 +67,9 @@ func installScriptHost(dataDir string) (*scriptShared, error) {
 		zap.L().Warn("script registry: some scripts failed to load", zap.Error(loadErr))
 	}
 	backend := scriptmcp.NewBackend(store, reg)
-	host := strat.NewScriptHost()
-	host.SetSource(strat.NewScriptRegistrySource(reg))
+	stratjs.Register()
+	host := stratjs.NewHost()
+	host.SetSource(stratjs.NewRegistrySource(reg))
 	host.SetNotifier(scriptStratNotifier)
 	sh := &scriptShared{dir: dir, store: store, reg: reg, backend: backend, host: host}
 	goods.SetScriptFilterHost(scriptFilterHost{reg: reg})
@@ -163,7 +165,7 @@ var scriptAllowRealAccount atomic.Pointer[func() bool]
 // notifier, binds allow_real_account and injects the strategy-slot
 // authorizer. The signal-slot path reaches the same guard through the remote
 // command service.
-func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *strat.ScriptHost) error {
+func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs.Host) error {
 	cfg := deps.Config
 	allow := func() bool {
 		v := deps.ConfigView()
@@ -198,8 +200,8 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *strat.S
 // scriptTradeAuthorizer is the strategy-slot entry of the guard's intent check.
 // Paper and dry_run accounts only honor the kill-switch pause; a refusal is
 // an error the strategy adapter logs without counting a script failure.
-func scriptTradeAuthorizer(g *biz.ScriptPreAuthGuard) func(strat.ScriptTradeRequest) (func(), error) {
-	return func(req strat.ScriptTradeRequest) (func(), error) {
+func scriptTradeAuthorizer(g *biz.ScriptPreAuthGuard) func(stratjs.TradeRequest) (func(), error) {
+	return func(req stratjs.TradeRequest) (func(), error) {
 		if !req.Real {
 			if why := g.KillSwitchPaused(); why != "" {
 				return nil, errors.New("script trade paused: " + why)

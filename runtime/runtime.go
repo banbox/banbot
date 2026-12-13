@@ -28,6 +28,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -57,7 +58,7 @@ type Process struct {
 	schedulerInitMu sync.Mutex
 	nextID          atomic.Uint64
 	// scripts is the script wiring every Runtime of the process hands to its strat.State.
-	scripts atomic.Pointer[strat.ScriptHost]
+	scripts atomic.Pointer[stratjs.Host]
 
 	runtimeMu           sync.Mutex
 	runtimes            []*Runtime
@@ -151,8 +152,9 @@ func StopAndWaitProcesses() {
 
 // SetScriptHost sets the script wiring ("js:" strategies, ctx.notify, trade authorization) that Runtimes created
 // afterwards attach to their strategy state. A nil host leaves them without scripts.
-func (p *Process) SetScriptHost(h *strat.ScriptHost) {
+func (p *Process) SetScriptHost(h *stratjs.Host) {
 	if p != nil {
+		stratjs.Register()
 		p.scripts.Store(h)
 	}
 }
@@ -844,7 +846,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
 	strategies := strat.NewState()
-	strategies.SetScriptHost(p.scripts.Load())
+	stratjs.Attach(strategies, p.scripts.Load())
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
 		Process:           p,

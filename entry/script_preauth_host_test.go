@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/script/stratjs"
 	"strings"
 	"testing"
 	"time"
@@ -8,7 +9,6 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/script"
-	"github.com/banbox/banbot/strat"
 )
 
 func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
@@ -20,7 +20,7 @@ func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
 	t.Cleanup(func() { core.ResetKillSwitch("test"); g.Close() })
 	scriptTradeAuthorizer := scriptTradeAuthorizer(g)
 
-	req := strat.ScriptTradeRequest{Script: "s", Hash: "h", Account: "acc", Symbol: "BTC/USDT", Carrier: "js:s", Real: true, Notional: 40,
+	req := stratjs.TradeRequest{Script: "s", Hash: "h", Account: "acc", Symbol: "BTC/USDT", Carrier: "js:s", Real: true, Notional: 40,
 		Intent: script.Intent{Action: "enter", Side: "long"}}
 	if _, err := scriptTradeAuthorizer(req); err == nil || !strings.Contains(err.Error(), "no_rule") {
 		t.Fatalf("no rule must deny: %v", err)

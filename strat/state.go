@@ -122,8 +122,8 @@ type State struct {
 	rejects    rejectBook
 	eventIdxMu sync.Mutex
 	eventIdx   *jobIndex
-	// scriptHost is the script wiring of "js:" strategies (see ScriptHost).
-	scriptHost atomic.Pointer[ScriptHost]
+	// ext holds per-State wiring owned by packages strat does not import (see Ext).
+	ext sync.Map
 	// bridge is the account view the runtime binds (see AccountBridge).
 	bridge atomic.Pointer[bridgeBox]
 }

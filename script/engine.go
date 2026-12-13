@@ -37,9 +37,6 @@ const (
 
 var nameRe = regexp.MustCompile(`^[a-z0-9_\-]{1,64}$`)
 
-// strategyEntries are the callbacks of the strategy slot.
-var strategyEntries = []string{"onBar", "onData", "onOrder", "onCheckExit", "onInfoBar", "migrate"}
-
 // programImpl is the immutable compiled state plus the runtime pool.
 type programImpl struct {
 	prog       *goja.Program
@@ -92,7 +89,7 @@ func metaErr(src, msg, hint string) *ScriptError {
 
 func entryCandidates(spec SlotSpec) []string {
 	if spec.Slot == SlotStrategy {
-		return strategyEntries
+		return StrategyEntries()
 	}
 	return []string{spec.Entry}
 }

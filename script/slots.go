@@ -36,6 +36,12 @@ const ctxCommonDoc = `通用 ctx 字段（所有 slot）：
 - kv：ctx.kv.get(key) / set(key,value) / delete(key)，每个脚本独立持久化；调用成功后才真正写入。
 `
 
+// StrategyEntries returns the callbacks of the strategy slot, the single list of entry names: the engine looks
+// them up in a program and the strategy adapter (script/stratjs) binds the ones a program defines.
+func StrategyEntries() []string {
+	return []string{"onData", "onBar", "onInfoBar", "onCheckExit", "onOrder", "migrate"}
+}
+
 var slotSpecs = buildSlotSpecs()
 
 func buildSlotSpecs() map[Slot]SlotSpec {

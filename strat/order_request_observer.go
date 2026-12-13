@@ -14,6 +14,6 @@ func (s *State) SetOrderRequestObserver(observer OrderRequestObserver) {
 
 func (s *StratJob) observeOrderRequest(entry *EnterReq, exit *ExitReq, orders []*ormo.InOutOrder, rejection string) {
 	if s.jobState() != nil && s.jobState().orderRequestObserver != nil && !s.IsWarmUpState() {
-		s.jobState().orderRequestObserver(s, s.runtimeTimeMS(), entry, exit, orders, rejection)
+		s.jobState().orderRequestObserver(s, s.NowMS(), entry, exit, orders, rejection)
 	}
 }

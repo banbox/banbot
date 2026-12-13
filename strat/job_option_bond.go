@@ -95,7 +95,7 @@ func (s *StratJob) OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, er
 		}
 	}
 	if q.AtMS == 0 {
-		q.AtMS = s.runtimeTimeMS()
+		q.AtMS = s.NowMS()
 	}
 	return symbols.OptionChain(q)
 }
@@ -231,7 +231,7 @@ func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {
 // linear interpolation between tenors: curve.AtTenor("7Y"), curve.At(years).
 func (s *StratJob) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error) {
 	if atMS == 0 {
-		atMS = s.runtimeTimeMS()
+		atMS = s.NowMS()
 	}
 	curve, _, err := orm.LoadYieldCurve(context.Background(), s.seriesStore(), ins, atMS)
 	return curve, err

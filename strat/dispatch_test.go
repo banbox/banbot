@@ -142,29 +142,3 @@ func TestInspectionJobSkipsFinBindingAtConstruction(t *testing.T) {
 		t.Fatal("real jobs carry no inspection hook")
 	}
 }
-
-// Two states resolve "js:" strategies through their own script hosts.
-func TestScriptHostIsPerState(t *testing.T) {
-	srcA := &fakeScriptSource{}
-	srcB := &fakeScriptSource{}
-	a, b := NewState(), NewState()
-	a.SetScriptSource(srcA)
-	b.SetScriptSource(srcB)
-	if a.scriptSource() != srcA || b.scriptSource() != srcB {
-		t.Fatal("script source leaked across states")
-	}
-	shared := NewScriptHost()
-	a.SetScriptHost(shared)
-	b.SetScriptHost(shared)
-	shared.SetSource(srcA)
-	if a.scriptSource() != srcA || b.scriptSource() != srcA {
-		t.Fatal("a shared host must be seen by every state it is attached to")
-	}
-	var nilState *State
-	if nilState.scriptSource() != nil {
-		t.Fatal("nil state has no script source")
-	}
-	if _, ok := GetStrategyFactory(ScriptStratPrefix + "x"); ok {
-		t.Fatal("the process-wide table must not resolve js: names")
-	}
-}

@@ -377,7 +377,7 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		return
 	}
 	s.observeIntradayEnvBar()
-	checkMS := s.runtimeTimeMS()
+	checkMS := s.NowMS()
 	lastBarMS := s.Env.TimeStop
 	state := s.executionState()
 	state.mu.Lock()
@@ -395,11 +395,11 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		s.LongOrders = nil
 		s.ShortOrders = nil
 		state.mu.Unlock()
-	} else if orderNum > 0 || s.runtimeLive() {
+	} else if orderNum > 0 || s.IsLive() {
 		// 针对实盘，重启后OrderNum状态重置，本地未平仓订单无法更新到StratJob中，这里每次都检查
 		s.UpdateOrders(curOrders)
 	}
-	if s.runtimeLive() && !isWarmUp {
+	if s.IsLive() && !isWarmUp {
 		// print warning before clear
 		enters, exits := s.DrainOrderRequests()
 		for i, q := range enters {

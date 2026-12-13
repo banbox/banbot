@@ -156,14 +156,15 @@ runtime: signalPush  # map,mutated
 runtime: signalPushMu  # sync.Mutex,mutated
 runtime: signalPushSink  # map,mutated
 
+script/stratjs: odChgNames  # map
+script/stratjs: scriptTAFuncs  # map,mutated
+script/stratjs: scriptTAMu  # sync.RWMutex,mutated
+
 script: capByName  # map
 script: resultProtocolKeys  # map
 script: sharedByDir  # sync.Map,mutated
 
-strat: odChgNames  # map
 strat: outputStateInitMu  # sync.Mutex,mutated
-strat: scriptTAFuncs  # map,mutated
-strat: scriptTAMu  # sync.RWMutex,mutated
 strat: stratFactories  # map,mutated
 strat: stratMakeMu  # sync.RWMutex,mutated
 strat: stratResolvers  # map,mutated

@@ -396,6 +396,6 @@ func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64,
 	if state := s.jobState(); state != nil {
 		state.rejects.add(s.Ins.Symbol, reason)
 	}
-	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.runtimeTimeMS(), Reject: &Rejection{Reason: reason, Enter: true,
+	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.NowMS(), Reject: &Rejection{Reason: reason, Enter: true,
 		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: qty, Price: price, Msg: msg}})
 }

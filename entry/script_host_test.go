@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/script/stratjs"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -24,7 +25,7 @@ func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 		t.Fatalf("installScriptHost must be idempotent per dir: %v %v", again, err)
 	}
 	state := strat.NewState()
-	state.SetScriptHost(sh.host)
+	stratjs.Attach(state, sh.host)
 	resolves := func() bool {
 		_, bad := state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:wire_t"})
 		return bad == nil
