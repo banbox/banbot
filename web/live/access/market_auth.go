@@ -12,25 +12,25 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func (h *Access) requireLegacyWriteRole(required string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		cfg := h.ConfigView()
-		if cfg == nil || cfg.APIServer == nil || !cfg.APIServer.EnforceLegacyWriteRoles {
-			return c.Next()
-		}
-		roles, authenticated := c.Locals("accounts").(map[string]string)
-		if !authenticated && c.Locals("user") == nil {
-			// RegisterBotAPI delegates authorization to its caller.
-			return c.Next()
-		}
-		return common.WrapAccount(c, func(account string) error {
-			role := roles[account]
-			if !strings.EqualFold(role, "admin") && !strings.EqualFold(role, required) {
-				return fiber.NewError(fiber.StatusForbidden, required+" or admin account role required")
-			}
-			return c.Next()
-		})
+// requireAnyWriteRole guards the chart routes that write into the robot's data directory without naming an
+// account (the CSV upload): the login must hold grants, and when the server enforces account roles at least one
+// write role (operate, trade or admin) on some account. A request that never passed the authentication
+// middleware carries no grants and is refused.
+func (h *Access) requireAnyWriteRole(c *fiber.Ctx) error {
+	roles, authenticated := c.Locals("accounts").(map[string]string)
+	if !authenticated {
+		return fiber.ErrUnauthorized
 	}
+	if cfg := h.ConfigView(); cfg == nil || cfg.APIServer == nil || !cfg.APIServer.EnforceLegacyWriteRoles {
+		return c.Next()
+	}
+	for _, role := range roles {
+		switch strings.ToLower(role) {
+		case "admin", "trade", "operate":
+			return c.Next()
+		}
+	}
+	return fiber.NewError(fiber.StatusForbidden, "operate, trade or admin account role required")
 }
 
 func (h *Access) RegChartAPI(app *fiber.App, auth fiber.Handler, cfg *config.APIServerConfig) *base.WsHub {
@@ -41,7 +41,12 @@ func (h *Access) RegChartAPI(app *fiber.App, auth fiber.Handler, cfg *config.API
 	}
 	dataDeps := h.Deps.DataDeps()
 	base.RegApiKline(kline, *dataDeps, op.FiberOptions{})
-	base.RegApiCsvAt(kline, h.Deps.Config.DataDir(), op.FiberOptions{})
+	// the upload needs a login even when the chart reads are open
+	uploadGuards := []fiber.Handler{h.requireAnyWriteRole}
+	if cfg.AllowUnauthenticatedChartAPI {
+		uploadGuards = []fiber.Handler{auth, h.requireAnyWriteRole}
+	}
+	base.RegApiCsvAt(kline, h.Deps.Config.DataDir(), op.FiberOptions{}, uploadGuards...)
 	hub := base.NewWsHub(dataDeps)
 	base.RegApiWebsocketWithHub(ws, hub)
 	return hub

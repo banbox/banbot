@@ -23,10 +23,11 @@ type csvRow struct {
 }
 
 // RegApiCsvAt registers CSV endpoints against one explicit runtime data root.
-func RegApiCsvAt(api fiber.Router, dataDir string, opts op.FiberOptions) {
+// The upload writes into the data directory: uploadGuards run ahead of it, on top of whatever guards api carries.
+func RegApiCsvAt(api fiber.Router, dataDir string, opts op.FiberOptions, uploadGuards ...fiber.Handler) {
 	h := csvHandlers{dataDir: dataDir}
 	// the upload is a multipart form, which the JSON operation adapter cannot decode
-	api.Post("/csv/upload", h.postCsvUpload)
+	api.Post("/csv/upload", append(uploadGuards, h.postCsvUpload)...)
 	op.Fiber(api, opts, h.csvOps()...)
 }
 
