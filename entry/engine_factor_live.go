@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
@@ -19,7 +21,6 @@ import (
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )

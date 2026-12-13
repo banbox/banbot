@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ctl "github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -30,7 +31,7 @@ func tooMany(reason string) *mcp.ToolError {
 
 // Request files an approval request for cmd on behalf of who, or returns the earlier request filed with the
 // same idempotency key. Nothing is dispatched: an administrator must approve it.
-func (a *Service) Request(who Identity, key string, cmd biz.RemoteCommand) (Record, error) {
+func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Record, error) {
 	if !ValidKey(key) {
 		return Record{}, toolErr("validation", "idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
@@ -49,22 +50,22 @@ func (a *Service) Request(who Identity, key string, cmd biz.RemoteCommand) (Reco
 		Applicant: who.User, Actor: who.Actor, IdempotencyKey: key, Status: "pending",
 		Action: cmd.Action, CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(TTL).UnixMilli()}
 	switch cmd.Action {
-	case biz.RemoteActionCloseOrder:
+	case ctl.RemoteActionCloseOrder:
 		record.Command = Command{OrderID: cmd.OrderID, All: cmd.All}
 		if cmd.All {
 			record.Action = "close_all_orders"
 		}
-	case biz.RemoteActionForceEnter:
+	case ctl.RemoteActionForceEnter:
 		record.Command = Command{Job: &cmd.Job, Entry: &cmd.Entry}
-	case biz.RemoteActionSetJobParams:
+	case ctl.RemoteActionSetJobParams:
 		record.Command = Command{Job: &cmd.Job, Params: cmd.Params}
-	case biz.RemoteActionSetJobEnabled:
+	case ctl.RemoteActionSetJobEnabled:
 		record.Command = Command{Job: &cmd.Job, Enable: cmd.Enable}
 		record.Action = "disable_job"
 		if cmd.Enable {
 			record.Action = "enable_job"
 		}
-	case biz.RemoteActionSetEntryPause:
+	case ctl.RemoteActionSetEntryPause:
 		record.Command = Command{Enable: cmd.Enable, DisableHours: cmd.DisableHours}
 		record.Action = "pause_entries"
 		if cmd.Enable {

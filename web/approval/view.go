@@ -4,18 +4,20 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 )
 
 // ResultView is the dispatch result of a record as clients see it.
 type ResultView struct {
-	Submitted    bool                     `json:"submitted"`
-	CloseCount   int                      `json:"close_count"`
-	FailedCount  int                      `json:"failed_count"`
-	EntryUntilMS *int64                   `json:"entry_until_ms,omitempty"`
-	Targets      []biz.RemoteCloseOutcome `json:"targets,omitempty"`
+	Submitted    bool                         `json:"submitted"`
+	CloseCount   int                          `json:"close_count"`
+	FailedCount  int                          `json:"failed_count"`
+	EntryUntilMS *int64                       `json:"entry_until_ms,omitempty"`
+	Targets      []control.RemoteCloseOutcome `json:"targets,omitempty"`
 }
 
 // DailyLimit is the matched rule's daily cap.
@@ -27,27 +29,27 @@ type DailyLimit struct {
 // View is the client view of an approval: the record with its effective status and, in the detailed form,
 // the matched rule, the principal's daily usage and the order evidence of an unresolved dispatch.
 type View struct {
-	ID             string                       `json:"id"`
-	Node           string                       `json:"node"`
-	Account        string                       `json:"account"`
-	Action         string                       `json:"action"`
-	Applicant      string                       `json:"applicant"`
-	Status         string                       `json:"status"`
-	CreatedAtMS    int64                        `json:"created_at_ms"`
-	ExpiresAtMS    int64                        `json:"expires_at_ms"`
-	Preview        Preview                      `json:"preview"`
-	Approver       string                       `json:"approver,omitempty"`
-	Reason         string                       `json:"reason,omitempty"`
-	ReasonCode     string                       `json:"reason_code,omitempty"`
-	ApprovedAtMS   int64                        `json:"approved_at_ms,omitempty"`
-	DispatchedAtMS int64                        `json:"dispatched_at_ms,omitempty"`
-	CompletedAtMS  int64                        `json:"completed_at_ms,omitempty"`
-	Result         *ResultView                  `json:"result,omitempty"`
-	Reconciliation *Reconciliation              `json:"reconciliation,omitempty"`
-	Evidence       []biz.RemoteApprovalEvidence `json:"evidence,omitempty"`
-	RuleRef        *string                      `json:"rule_ref"`
-	DailyLimit     *DailyLimit                  `json:"daily_limit"`
-	DailyUsed      Usage                        `json:"daily_used"`
+	ID             string                        `json:"id"`
+	Node           string                        `json:"node"`
+	Account        string                        `json:"account"`
+	Action         string                        `json:"action"`
+	Applicant      string                        `json:"applicant"`
+	Status         string                        `json:"status"`
+	CreatedAtMS    int64                         `json:"created_at_ms"`
+	ExpiresAtMS    int64                         `json:"expires_at_ms"`
+	Preview        Preview                       `json:"preview"`
+	Approver       string                        `json:"approver,omitempty"`
+	Reason         string                        `json:"reason,omitempty"`
+	ReasonCode     string                        `json:"reason_code,omitempty"`
+	ApprovedAtMS   int64                         `json:"approved_at_ms,omitempty"`
+	DispatchedAtMS int64                         `json:"dispatched_at_ms,omitempty"`
+	CompletedAtMS  int64                         `json:"completed_at_ms,omitempty"`
+	Result         *ResultView                   `json:"result,omitempty"`
+	Reconciliation *Reconciliation               `json:"reconciliation,omitempty"`
+	Evidence       []acct.RemoteApprovalEvidence `json:"evidence,omitempty"`
+	RuleRef        *string                       `json:"rule_ref"`
+	DailyLimit     *DailyLimit                   `json:"daily_limit"`
+	DailyUsed      Usage                         `json:"daily_used"`
 }
 
 // Settled returns r, re-read from the store when it says "dispatching" although no dispatch goroutine is
@@ -140,11 +142,11 @@ func (a *Service) Detail(r Record) View {
 }
 
 // OrderEvidence collects the order manager's evidence of an approval's targets.
-func (a *Service) OrderEvidence(r Record) []biz.RemoteApprovalEvidence {
+func (a *Service) OrderEvidence(r Record) []acct.RemoteApprovalEvidence {
 	if !ValidID(r.ID) {
 		return nil
 	}
-	var evidence []biz.RemoteApprovalEvidence
+	var evidence []acct.RemoteApprovalEvidence
 	for _, target := range r.Preview.Targets {
 		id := "approval/" + r.ID
 		if target.OrderID > 0 {

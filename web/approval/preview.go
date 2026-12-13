@@ -8,7 +8,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/mcp"
 )
@@ -20,7 +21,7 @@ func (a *Service) ReadPreview(r Record) (Preview, *mcp.ToolError) {
 		return p, toolErr("authorization", "account", "account cannot operate")
 	}
 	switch cmd.Action {
-	case biz.RemoteActionCloseOrder:
+	case control.RemoteActionCloseOrder:
 		orders, lock := a.ports.OpenOrders(r.Account)
 		if lock == nil {
 			return p, toolErr("execution", "account", "runtime orders unavailable")
@@ -42,16 +43,16 @@ func (a *Service) ReadPreview(r Record) (Preview, *mcp.ToolError) {
 			return p, toolErr("validation", "orders", "no eligible open orders")
 		}
 		slices.SortFunc(p.Targets, func(a, b Target) int { return cmp.Compare(a.OrderID, b.OrderID) })
-	case biz.RemoteActionSetEntryPause:
+	case control.RemoteActionSetEntryPause:
 		p.Targets = append(p.Targets, Target{State: fmt.Sprintf("%d", a.ports.Remote().EntryPauseUntil(r.Account))})
 	default:
 		job, ok := a.ports.Remote().MCPApprovalJobState(r.Account, cmd.Job)
-		if !ok || cmd.Action == biz.RemoteActionSetJobEnabled && !job.CanToggle ||
-			cmd.Action == biz.RemoteActionSetJobParams && !ValidJobParams(cmd.Params, job) {
+		if !ok || cmd.Action == control.RemoteActionSetJobEnabled && !job.CanToggle ||
+			cmd.Action == control.RemoteActionSetJobParams && !ValidJobParams(cmd.Params, job) {
 			return p, toolErr("validation", "job", "strategy task or parameters unavailable")
 		}
 		until := int64(0)
-		if cmd.Action == biz.RemoteActionForceEnter {
+		if cmd.Action == control.RemoteActionForceEnter {
 			until = a.ports.Remote().EntryPauseUntil(r.Account)
 			if !job.Enabled || until > a.ports.NowMS() || !PositiveFinite(cmd.Entry.Cost) {
 				return p, toolErr("validation", "job", "strategy task or account is paused")
@@ -61,7 +62,7 @@ func (a *Service) ReadPreview(r Record) (Preview, *mcp.ToolError) {
 		if !ok {
 			return p, toolErr("validation", "job", "strategy task state unavailable")
 		}
-		if cmd.Action == biz.RemoteActionForceEnter {
+		if cmd.Action == control.RemoteActionForceEnter {
 			// The notional is priced with a slippage buffer, and the pair must have a live price to
 			// re-check against at dispatch time.
 			if a.Real && !PositiveFinite(a.ports.Price(cmd.Job.Pair)) {
@@ -77,26 +78,26 @@ func (a *Service) ReadPreview(r Record) (Preview, *mcp.ToolError) {
 	return p, nil
 }
 
-func JobTarget(cmd biz.RemoteCommand, job biz.RemoteJobControl, until int64) (Target, bool) {
+func JobTarget(cmd control.RemoteCommand, job control.RemoteJobControl, until int64) (Target, bool) {
 	value, err := json.Marshal(job)
 	if err != nil {
 		return Target{}, false
 	}
 	t := Target{Pair: cmd.Job.Pair, Strategy: cmd.Job.Strategy, Timeframe: cmd.Job.TF,
 		State: fmt.Sprintf("%x", sha256.Sum256(value))}
-	if cmd.Action == biz.RemoteActionForceEnter {
+	if cmd.Action == control.RemoteActionForceEnter {
 		t.State = fmt.Sprintf("%s/%d", t.State, until)
 		t.Currency, t.Notional = "legal", cmd.Entry.Cost
 	}
 	return t, true
 }
 
-func ValidJobParams(params map[string]float64, job biz.RemoteJobControl) bool {
+func ValidJobParams(params map[string]float64, job control.RemoteJobControl) bool {
 	if !job.CanEdit || len(params) == 0 || len(params) > 64 {
 		return false
 	}
 	for name, value := range params {
-		i := slices.IndexFunc(job.Params, func(def biz.RemoteJobParam) bool { return def.Name == name })
+		i := slices.IndexFunc(job.Params, func(def control.RemoteJobParam) bool { return def.Name == name })
 		if i < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 			return false
 		}

@@ -3,13 +3,15 @@ package live
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ctl "github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -36,7 +38,7 @@ type sigEnv struct {
 	mu    sync.Mutex
 	msgs  []map[string]interface{}
 	sig   *ScriptSignal
-	svc   *biz.RemoteCommandService
+	svc   *ctl.RemoteCommandService
 	deps  *biz.RuntimeDeps
 }
 
@@ -66,7 +68,7 @@ func (e *sigEnv) start() {
 		e.t.Fatal(err)
 	}
 	e.sig = sig
-	e.svc = biz.NewRemoteCommandService(e.deps)
+	e.svc = ctl.NewRemoteCommandService(e.deps)
 }
 
 // put stores a version and returns its compiled program hash (what the
@@ -82,8 +84,8 @@ func (e *sigEnv) put(src string) string {
 	return p.Hash
 }
 
-func (e *sigEnv) run(action string, sc biz.RemoteScript) error {
-	_, err := e.svc.Run(biz.RemoteCommand{Source: biz.RemoteSourceWeb, Actor: "agent", Account: "acc", Action: action, Script: &sc})
+func (e *sigEnv) run(action string, sc ctl.RemoteScript) error {
+	_, err := e.svc.Run(ctl.RemoteCommand{Source: ctl.RemoteSourceWeb, Actor: "agent", Account: "acc", Action: action, Script: &sc})
 	if err != nil {
 		return err
 	}
@@ -139,15 +141,15 @@ function onBar(ctx){ ctx.notify('info','beta '+ctx.symbol); }`
 const sigSrcBad = `const meta={name:'sig',slot:'signal',version:3,capabilities:['notify']};
 function onBar(ctx){ throw new Error('boom'); }`
 
-func activateReq(hash string) biz.RemoteScript {
-	return biz.RemoteScript{ID: "sig", Hash: hash, Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1h"}}
+func activateReq(hash string) ctl.RemoteScript {
+	return ctl.RemoteScript{ID: "sig", Hash: hash, Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1h"}}
 }
 
 func TestScriptSignalLifecycle(t *testing.T) {
 	e := newSigEnv(t)
 	defer func() { e.sig.Stop() }()
 	hashA := e.put(sigSrcA)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
 		t.Fatal(err)
 	}
 	e.waitText("alpha BTC/USDT 1h")
@@ -161,7 +163,7 @@ func TestScriptSignalLifecycle(t *testing.T) {
 	// hot update to B while running: no stop, same entry, new behaviour
 	hashB := e.put(sigSrcB)
 	time.Sleep(110 * time.Millisecond) // per-script control gap
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashB)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashB)); err != nil {
 		t.Fatal(err)
 	}
 	e.waitHash(hashB)
@@ -169,7 +171,7 @@ func TestScriptSignalLifecycle(t *testing.T) {
 
 	// rollback goes back to A
 	time.Sleep(110 * time.Millisecond) // per-script control gap
-	if err := e.run(biz.RemoteActionScriptRollback, biz.RemoteScript{ID: "sig"}); err != nil {
+	if err := e.run(ctl.RemoteActionScriptRollback, ctl.RemoteScript{ID: "sig"}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitHash(hashA)
@@ -195,13 +197,13 @@ func TestScriptSignalAutoRollbackFollowsRegistry(t *testing.T) {
 	e := newSigEnv(t)
 	defer func() { e.sig.Stop() }()
 	hashA := e.put(sigSrcA)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
 		t.Fatal(err)
 	}
 	e.waitText("alpha")
 	hashBad := e.put(sigSrcBad)
 	time.Sleep(110 * time.Millisecond)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashBad)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashBad)); err != nil {
 		t.Fatal(err)
 	}
 	// MaxFailures=2 consecutive failures -> registry rolls back -> runner follows
@@ -229,7 +231,7 @@ func TestScriptSignalAutoRollbackFollowsRegistry(t *testing.T) {
 func TestScriptSignalRestoresAfterRestart(t *testing.T) {
 	e := newSigEnv(t)
 	hashA := e.put(sigSrcA)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
 		t.Fatal(err)
 	}
 	e.sig.Stop()
@@ -248,17 +250,17 @@ func TestScriptSignalRejectsBadActivations(t *testing.T) {
 	req := activateReq(hashA)
 	req.Capabilities = []script.Capability{script.CapNotify, script.CapTrade}
 	req.Carrier, req.MaxCost = "s", 5
-	if err := e.run(biz.RemoteActionScriptActivate, req); err == nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, req); err == nil {
 		t.Fatal("a capability that meta does not declare must be rejected")
 	}
 	time.Sleep(110 * time.Millisecond)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashR)); err == nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashR)); err == nil {
 		t.Fatal("a non-signal script must be rejected")
 	}
 	time.Sleep(110 * time.Millisecond)
 	bad := activateReq(hashA)
 	bad.TimeFrames = []string{"7x"}
-	if err := e.run(biz.RemoteActionScriptActivate, bad); err == nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, bad); err == nil {
 		t.Fatal("invalid timeframe must be rejected")
 	}
 	if len(e.sig.runner.Status()) != 0 || e.reg.Get("sig") != nil || len(e.sig.acts.All()) != 0 {
@@ -270,7 +272,7 @@ func TestScriptSignalStopLeavesNoGoroutines(t *testing.T) {
 	base := runtime.NumGoroutine()
 	e := newSigEnv(t)
 	hashA := e.put(sigSrcA)
-	if err := e.run(biz.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
+	if err := e.run(ctl.RemoteActionScriptActivate, activateReq(hashA)); err != nil {
 		t.Fatal(err)
 	}
 	e.waitText("alpha")

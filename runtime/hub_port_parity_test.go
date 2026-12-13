@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -58,7 +60,7 @@ func newPortFixture(t *testing.T, local bool) *portFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := biz.NewHubOrderMgr(rt.BizDeps(), bridge, nil)
+	manager, err := orders.NewHubOrderMgr(rt.BizDeps(), bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func TestHubPortParityEntryExitRestart(t *testing.T) {
 		if e = f.manager.CleanUp(); e != nil {
 			t.Fatal(e)
 		}
-		restarted, e2 := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+		restarted, e2 := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 		if e2 != nil {
 			t.Fatal(e2)
 		}

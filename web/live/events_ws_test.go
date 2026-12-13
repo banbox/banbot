@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/live/access"
@@ -102,7 +104,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 
 	wallet := biz.InitFakeWallets(deps)
 	update := func(value float64) {
-		biz.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{Assets: map[string]*banexg.Asset{
+		acct.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{Assets: map[string]*banexg.Asset{
 			"USD": {Free: value, Total: value},
 		}})
 	}

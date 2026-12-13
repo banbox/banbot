@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -158,7 +159,7 @@ func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 	}
 	// A restart replays nothing.
 	f.manager.CleanUp()
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestHubEntryEndDeliveryIsDurableUntilJobsBound(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestHubOCOLoserDeliversOCOCancelTag(t *testing.T) {
 	}
 	hubSettle(t, f, 85, "winner fills", func() bool { return hubTSOrder(t, f, first.ID).Enter.Filled == 1 })
 	got := hubWaitExitFill(t, f, ends, second.ID)
-	if got.Status != ormo.InOutStatusDelete || got.Tag != biz.ExitTagOCOCancel {
+	if got.Status != ormo.InOutStatusDelete || got.Tag != orders.ExitTagOCOCancel {
 		t.Fatalf("OCO loser must be tagged oco_cancel: %+v", got)
 	}
 	for i := 0; i < 3; i++ {
@@ -326,7 +327,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 		t.Fatal(od, err)
 	}
 	f.manager.CleanUp()
-	restarted, rerr := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, rerr := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
@@ -379,7 +380,7 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 	deps := f.rt.BizDeps()
 	var mu sync.Mutex
 	var reentered int
-	mgr, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +436,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 	f := newHubMinimumFixture(t, 10)
 	f.manager.CleanUp()
 	deps := f.rt.BizDeps()
-	mgr, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

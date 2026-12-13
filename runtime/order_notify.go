@@ -6,7 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"go.uber.org/zap"
@@ -182,7 +183,7 @@ func (r *Runtime) Notifier() *Notifier {
 // OrderNotifyCallback returns the order manager callback that sends the legacy
 // entry/exit message for fills. It only builds the payload and enqueues it, so
 // it is safe under the managers' locks and never fails the order path.
-func (r *Runtime) OrderNotifyCallback() biz.FnOdCb {
+func (r *Runtime) OrderNotifyCallback() ords.FnOdCb {
 	if r == nil {
 		return nil
 	}
@@ -192,7 +193,7 @@ func (r *Runtime) OrderNotifyCallback() biz.FnOdCb {
 		// Score update for strat_perf: inert unless enabled for the job.
 		r.observeClosedOrder(od, isEnter)
 		r.pushSignalOrder(od, isEnter, account)
-		msg, ok := biz.NewOrderMessage(od, isEnter, account)
+		msg, ok := ords.NewOrderMessage(od, isEnter, account)
 		if !ok {
 			return
 		}

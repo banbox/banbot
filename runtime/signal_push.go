@@ -4,7 +4,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
@@ -74,7 +75,7 @@ func (r *Runtime) signalMaxDelay(od *ormo.InOutOrder, cfg *config.SignalPushConf
 			stratSecs = stgy.SignalMaxDelaySecs
 		}
 	}
-	return biz.ResolveSignalMaxDelay(od, stratSecs, cfg.MaxDelaySecs)
+	return ords.ResolveSignalMaxDelay(od, stratSecs, cfg.MaxDelaySecs)
 }
 
 // buildSignalMsg returns the message to push for a filled leg, or nil.
@@ -85,7 +86,7 @@ func (r *Runtime) buildSignalMsg(od *ormo.InOutOrder, isEnter bool, cfg *config.
 	if len(cfg.Strategies) > 0 && !slices.Contains(cfg.Strategies, od.Strategy) {
 		return nil
 	}
-	msg, ok := biz.NewSignalOrderMsg(od, isEnter, cfg.Secret, r.signalMaxDelay(od, cfg), true)
+	msg, ok := ords.NewSignalOrderMsg(od, isEnter, cfg.Secret, r.signalMaxDelay(od, cfg), true)
 	if !ok {
 		return nil
 	}

@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormo"
@@ -132,10 +133,10 @@ type btSignalsIn struct {
 }
 
 type backtestSignalPage struct {
-	Available  bool                       `json:"available"`
-	Version    int                        `json:"version,omitempty"`
-	Items      []biz.BacktestSignalRecord `json:"items"`
-	NextCursor string                     `json:"next_cursor,omitempty"`
+	Available  bool                        `json:"available"`
+	Version    int                         `json:"version,omitempty"`
+	Items      []ords.BacktestSignalRecord `json:"items"`
+	NextCursor string                      `json:"next_cursor,omitempty"`
 }
 
 // Next lets the MCP adapter report the continuation cursor.

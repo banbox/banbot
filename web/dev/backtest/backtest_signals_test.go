@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	wtask "github.com/banbox/banbot/web/workspace/task"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -25,7 +26,7 @@ func writeSignalsReport(t *testing.T, s *Handlers, dir, contents string) {
 	if err := os.MkdirAll(path, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, biz.BacktestSignalsFile), []byte(contents), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(path, orders.BacktestSignalsFile), []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
 }

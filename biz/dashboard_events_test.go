@@ -1,11 +1,13 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
+	"github.com/banbox/banbot/biz/account"
+	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -15,12 +17,12 @@ func TestDashboardChangesWithoutSubscribers(t *testing.T) {
 	_, unsubscribe := runtime.SubscribeDashboardChanges("acc", true, true)
 	unsubscribe()
 	unsubscribe()
-	if got := runtime.dashboard.count.Load(); got != 0 {
+	if got := runtime.dashboard.Count.Load(); got != 0 {
 		t.Fatalf("dashboard streams after unsubscribe = %d", got)
 	}
 	order := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9}}
 	if allocs := testing.AllocsPerRun(100, func() {
-		runtime.dashboardStreamFor("acc").order(order, strat.OdChgEnter, "", false)
+		runtime.DashboardStreamFor("acc").Order(order, strat.OdChgEnter, "", false)
 	}); allocs != 0 {
 		t.Fatalf("allocations per inactive notification = %v", allocs)
 	}
@@ -37,11 +39,11 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 	other, stopOtherRuntime := otherRuntime.SubscribeDashboardChanges("acc", true, true)
 	defer stopOtherRuntime()
 
-	stream := runtime.dashboardStreamFor("acc")
+	stream := runtime.DashboardStreamFor("acc")
 	order := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9}}
-	stream.order(order, strat.OdChgEnter, "accepted", false)
-	stream.order(order, strat.OdChgEnter, "accepted", false)
-	stream.order(order, strat.OdChgEnterFill, "filled", true)
+	stream.Order(order, strat.OdChgEnter, "accepted", false)
+	stream.Order(order, strat.OdChgEnter, "accepted", false)
+	stream.Order(order, strat.OdChgEnterFill, "filled", true)
 	for _, kind := range []int{strat.OdChgEnter, strat.OdChgEnterFill} {
 		select {
 		case change := <-orders:
@@ -60,7 +62,7 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 	default:
 		t.Fatal("balance change missing")
 	}
-	for _, updates := range []<-chan DashboardChange{orders, balance, otherAccount, other} {
+	for _, updates := range []<-chan dashboardpkg.Change{orders, balance, otherAccount, other} {
 		select {
 		case got := <-updates:
 			t.Fatal("unexpected change", got)
@@ -68,7 +70,7 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 		}
 	}
 	for i := 0; i <= cap(orders); i++ {
-		stream.order(order, strat.OdChgExit, "", false)
+		stream.Order(order, strat.OdChgExit, "", false)
 	}
 	for i := 0; i < cap(orders); i++ {
 		if _, open := <-orders; !open {
@@ -78,7 +80,7 @@ func TestDashboardChangesIsolationDeduplicationAndOverflow(t *testing.T) {
 	if _, open := <-orders; open {
 		t.Fatal("overflowed subscription stayed open")
 	}
-	stream.publish(DashboardChange{Balance: true}, "")
+	stream.Publish(dashboardpkg.Change{Balance: true}, "")
 	if got := <-balance; !got.Balance {
 		t.Fatal(got)
 	}
@@ -98,7 +100,7 @@ func TestDashboardWalletPublishesOnlyChangedBalances(t *testing.T) {
 		{Total: 100, Free: 90, Used: 10},
 		{Total: 100, Free: 100},
 	} {
-		UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{Assets: map[string]*banexg.Asset{"USD": &asset}})
+		account.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{Assets: map[string]*banexg.Asset{"USD": &asset}})
 	}
 	if got := len(events); got != 3 {
 		t.Fatalf("balance notifications = %d, want 3", got)

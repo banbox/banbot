@@ -1,9 +1,9 @@
 syntax = "proto3";
-option go_package = "../biz";
+option go_package = "../data/feaserver";
 
 /**
 生成go代码：
-protoc --go_out=../biz --go_opt=paths=source_relative --go-grpc_out=../biz --go-grpc_opt=paths=source_relative aifea.proto
+protoc --go_out=../data/feaserver --go_opt=paths=source_relative --go-grpc_out=../data/feaserver --go-grpc_opt=paths=source_relative aifea.proto
 
 生成python代码
 python -m grpc_tools.protoc -I. --python_out=. --pyi_out=. --grpc_python_out=. aifea.proto

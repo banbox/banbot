@@ -2,6 +2,7 @@ package common
 
 import (
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/wshub"
 )
@@ -14,5 +15,5 @@ func NewCore(deps *biz.RuntimeDeps) *Core {
 			Env: &rtenv.Env{},
 		}
 	}
-	return &Core{Deps: deps, Events: wshub.New[string](wshub.Options{}), Remote: biz.NewRemoteCommandService(deps)}
+	return &Core{Deps: deps, Events: wshub.New[string](wshub.Options{}), Remote: control.NewRemoteCommandService(deps)}
 }

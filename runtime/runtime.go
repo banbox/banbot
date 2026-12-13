@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -629,7 +631,7 @@ type Runtime struct {
 	schedulerBorrowed bool
 	// exec is the execution composition (local, shared account or Hub); set once at construction.
 	exec               Exec
-	factorLegacyTrader *biz.Trader
+	factorLegacyTrader *trader.Trader
 	factorLegacySubs   []*series.DataSub
 	factorDashboard    atomic.Pointer[FactorLiveSubscription]
 	// symbolsShared: the catalog is owned beyond this runtime (a Fork source or derived runtime, a cached
@@ -913,7 +915,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		schedulerClaimReleased = true
 		return nil, execErr
 	}
-	if bindErr := biz.BindRuntimeDeps(runtime.BizDeps()); bindErr != nil {
+	if bindErr := trader.BindRuntimeDeps(runtime.BizDeps()); bindErr != nil {
 		runtime.Close()
 		runtime.Join()
 		schedulerClaimReleased = true

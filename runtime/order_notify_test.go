@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -83,7 +85,7 @@ func TestHubFillSendsOneEntryAndOneExitMessage(t *testing.T) {
 		t.Fatalf("exit payload: %v", x)
 	}
 	// The payload is the one the legacy path builds.
-	want, ok := biz.NewOrderMessage(closedOd, false, "default")
+	want, ok := ords.NewOrderMessage(closedOd, false, "default")
 	if !ok || fmt.Sprint(want["action"]) != "Close Long" {
 		t.Fatalf("builder: %v %v", want, ok)
 	}
@@ -170,7 +172,7 @@ func TestNotifyStartedAndShutdownMessages(t *testing.T) {
 // projections of the shared open-order registry.
 func TestHubTelegramOrderManagerListsAndClosesProjectedOrders(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	mgr := biz.NewTelegramOrderManager(f.rt.BizDeps())
+	mgr := control.NewTelegramOrderManager(f.rt.BizDeps())
 	od, err := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"})
 	if err != nil || od == nil {
 		t.Fatal(od, err)
@@ -201,7 +203,7 @@ func TestHubTelegramOrderManagerListsAndClosesProjectedOrders(t *testing.T) {
 		t.Fatal(second, enterErr)
 	}
 	// The remote command service rate-limits repeated commands; a fresh manager has its own limiter.
-	closedNum, failNum, allErr := biz.NewTelegramOrderManager(f.rt.BizDeps()).CloseAllOrders("default")
+	closedNum, failNum, allErr := control.NewTelegramOrderManager(f.rt.BizDeps()).CloseAllOrders("default")
 	if allErr != nil || failNum != 0 {
 		t.Fatalf("close all: closed=%d failed=%d err=%v", closedNum, failNum, allErr)
 	}

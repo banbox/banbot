@@ -6,7 +6,8 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
@@ -29,7 +30,7 @@ func (h *Safeguard) InitKillSwitch() {
 	if h.Deps.Config == nil || h.Deps.Config.DataDir() == "" {
 		return
 	}
-	stop, err := biz.EnableKillSwitchPersistence(h.Deps.Config.DataDir(), h.Deps.Notifications)
+	stop, err := control.EnableKillSwitchPersistence(h.Deps.Config.DataDir(), h.Deps.Notifications)
 	if err != nil {
 		log.Warn("kill switch state file problem; the switch is tripped until an admin resets it", zap.Error(err))
 	}

@@ -5,6 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banexg/errs"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -12,14 +17,11 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
 type testRuntimeLifecycle struct {
@@ -86,10 +88,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 // constructor.
 func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 	deps = completeLiveShellDepsForTest(deps)
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
-	traderState, err := biz.NewTrader(deps)
+	traderState, err := trd.NewTrader(deps)
 	if err != nil {
 		panic(err)
 	}
@@ -100,7 +102,7 @@ func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 }
 
 func newBareLiveShellForTest() *LiveShell {
-	return &LiveShell{Trader: biz.Trader{}}
+	return &LiveShell{Trader: trd.Trader{}}
 }
 
 func newBoundLiveShellForTest(lifecycle RuntimeLifecycle) *LiveShell {
