@@ -102,7 +102,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		st.store = &state.fin
 		fromMS := tMS
 		if fromMS <= 0 {
-			fromMS = s.runtimeTimeMS()
+			fromMS = s.NowMS()
 		}
 		var ctx context.Context
 		if state.Core != nil {

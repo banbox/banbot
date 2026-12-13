@@ -73,7 +73,7 @@ OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
     }
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(job *strat.StratJob, d strat.DataEvent) {
+    Custom: func(job *strat.StratJob, d *strat.DataEvent) {
         switch d.Source {
         case orm.SeriesSourceFundingRate:
             rate := d.Float64("rate")
@@ -84,7 +84,7 @@ OnData: strat.RouteData(strat.DataHandlers{
             }
         }
     },
-    Main: func(job *strat.StratJob, _ strat.DataEvent) { /* 主 K 线逻辑 */ },
+    Main: func(job *strat.StratJob, _ *strat.DataEvent) { /* 主 K 线逻辑 */ },
 }),
 ```
 
@@ -155,36 +155,40 @@ target := items[0] // target.ID 即 sid；之后 store.Write(ctx, info, target, 
 func init() {
 	strat.RegisterStrategy("metric_demo", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			Name: "metric_demo",
-			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{
-					Source:       "my_metric",
-					Ins:          job.Ins,
-					TimeFrame:    "8h",
-					WarmupNum:    30,
-					Fields:       []string{"value"},
-					SeriesFields: []string{"value"},
-				}}
+			Spec: strat.Spec{
+				Name: "metric_demo",
 			},
-			OnData: strat.RouteData(strat.DataHandlers{
-				Custom: func(job *strat.StratJob, data strat.DataEvent) {
-					if data.Source != "my_metric" {
-						return
-					}
-					value := data.Float64("value")
-					if !job.DataHub.AllReady() {
-						return
-					}
-					latest := job.DataHub.Get(data.TimeFrame, data.Source, data.Sid)
-					_, _ = value, latest
+			Handlers: strat.Handlers{
+				OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{{
+						Source:       "my_metric",
+						Ins:          job.Ins,
+						TimeFrame:    "8h",
+						WarmupNum:    30,
+						Fields:       []string{"value"},
+						SeriesFields: []string{"value"},
+					}}
 				},
-			}),
+				OnData: strat.RouteData(strat.DataHandlers{
+					Custom: func(job *strat.StratJob, data *strat.DataEvent) {
+						if data.Source != "my_metric" {
+							return
+						}
+						value := data.Float64("value")
+						if !job.DataHub.AllReady() {
+							return
+						}
+						latest := job.DataHub.Get(data.TimeFrame, data.Source, data.Sid)
+						_, _ = value, latest
+					},
+				}),
+			},
 		}
 	})
 }
 ```
 
-`DataEvent` 嵌入了 `*DataFields`，所以可直接使用 `Series`、`Float64` 等原有字段方法。没有辅助或自定义订阅时可直接赋值 `OnData`；需要过滤或分别处理主周期、辅助 K 线和自定义时序时，使用 `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ...})`。`OnData` 不能与 `OnBar` 或 `OnInfoBar` 同时配置；策略构建会直接报错，避免主 K 线逻辑被静默跳过或重复执行。
+`DataEvent` 嵌入了 `*DataFields`，所以可直接使用 `Series`、`Float64` 等原有字段方法。没有辅助或自定义订阅时可直接赋值 `OnData`；需要过滤或分别处理主周期、辅助 K 线和自定义时序时，使用 `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ...})`。`OnData` 可与 `OnBar` 同时配置：主周期 K 线事件交给 `OnBar`，其余事件交给 `OnData`，主 K 线逻辑不会被执行两次。逐笔、盘口和实时 K 线推送以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入 `OnData`。
 
 `TimeFrame` 必须与数据源的 `SeriesInfo` 一致。规则周期使用 FrequencyBar；不规则流可声明 `TimeFrame: "event"`、`Frequency: orm.FrequencyEvent`，但仍需可用 reader。event 的 WarmupNum 表示观测条数，source 必须实现 `ObservationWarmupSource.WarmupStart` 解析真实历史起点；缺少此能力会失败，不能用虚构的事件周期补齐。启动时 banbot 会按 `(source, sid, timeframe)` 合并重复订阅，合并字段列表，并采用最大的 `WarmupNum`。回测会先回填再按时间顺序将数据与 K 线一起回放；实盘会先补齐历史，再激活实时订阅。未注册 source、周期不一致或声明订阅却未提供 `OnData`/兼容回调都会导致启动失败。
 

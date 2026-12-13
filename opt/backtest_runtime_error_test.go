@@ -120,9 +120,16 @@ func TestHistoricalReferenceCutoffPreservesNextPrimaryBatchTimestamp(t *testing.
 	bt.SetTimeMS(previousClose)
 	deps.Batch.SetLastBatchMS(previousClose)
 	var decisions []int64
-	strategy := &strat.TradeStrat{Name: "cutoff", OnBatchJobs: func([]*strat.StratJob) {
-		decisions = append(decisions, bt.TimeMS())
-	}}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "cutoff",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) {
+				decisions = append(decisions, bt.TimeMS())
+			},
+		},
+	}
 	job := &strat.StratJob{Strat: strategy, Ins: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Env: &ta.BarEnv{}}
 	add := func(closeMS int64) {
 		deps.Batch.AddTask("1m_default_cutoff", "primary", &strat.JobEnv{Job: job}, 60_000, closeMS+core.DelayBatchMS)
@@ -248,7 +255,11 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	}
 	bt.SetTimeMS(initialTime)
 	bt.setCheckWallets(true)
-	strategy := &strat.TradeStrat{Name: "causal"}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "causal",
+		},
+	}
 	job := &strat.StratJob{Ins: spot, Strat: strategy, DataHub: strat.NewDataHub()}
 	env, envErr := ta.NewBarEnv(spot.Scope, "", spot.Symbol, "1m")
 	if envErr != nil {
@@ -259,7 +270,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	deps.Strategies.SetEnv(strat.Key(spot, "1m"), env)
 	deps.Strategies.SetInfoJobMap(deps.DefaultAccount, series.DataSubKey(orm.SeriesSourceKline, spot.ID, "1m"), job)
 	var order []string
-	strategy.OnData = func(*strat.StratJob, strat.DataEvent) { order = append(order, "reference") }
+	strategy.OnData = func(*strat.StratJob, *strat.DataEvent) { order = append(order, "reference") }
 	strategy.OnBatchJobs = func([]*strat.StratJob) {
 		if bt.TimeMS() != initialTime {
 			t.Fatalf("trade batch timestamp = %d, want %d", bt.TimeMS(), initialTime)

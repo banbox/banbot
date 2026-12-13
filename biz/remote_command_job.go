@@ -154,7 +154,7 @@ func (s *RemoteCommandService) JobControls(account string) []RemoteJobControl {
 			id := RemoteJobID{Pair: job.Ins.Symbol, Sid: job.Ins.ID, TF: job.TimeFrame, Strategy: name}
 			state := s.jobControlState(account, id, job)
 			state.mu.Lock()
-			snap := job.ExecutionSnapshot()
+			snap := job.Eng().ExecutionSnapshot()
 			enabled := !state.paused && (snap.MaxOpenLong >= 0 || snap.MaxOpenShort >= 0) && !snap.PairRemovalPending
 			params := remoteJobParams(job, state.params)
 			controls = append(controls, RemoteJobControl{
@@ -180,7 +180,7 @@ func (s *RemoteCommandService) runJobControl(cmd RemoteCommand) (*RemoteCommandR
 		return nil, err
 	}
 	defer state.mu.Unlock()
-	if s.remoteJob(cmd.Account, cmd.Job) != job || job.PairRemovalPending() {
+	if s.remoteJob(cmd.Account, cmd.Job) != job || job.Eng().PairRemovalPending() {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is no longer active")
 	}
 	if cmd.Action == RemoteActionSetJobParams {
@@ -195,17 +195,17 @@ func (s *RemoteCommandService) runJobControl(cmd RemoteCommand) (*RemoteCommandR
 		}
 	}
 	if cmd.Enable && state.paused {
-		job.SetOpenLimits(state.long, state.short)
+		job.Eng().SetOpenLimits(state.long, state.short)
 		state.paused = false
 	} else if !cmd.Enable && !state.paused {
-		snap := job.ExecutionSnapshot()
+		snap := job.Eng().ExecutionSnapshot()
 		if snap.MaxOpenLong < 0 && snap.MaxOpenShort < 0 {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is disabled by its runtime policy")
 		}
 		state.long, state.short, state.paused = snap.MaxOpenLong, snap.MaxOpenShort, true
-		job.SetOpenLimits(-1, -1)
+		job.Eng().SetOpenLimits(-1, -1)
 	} else if cmd.Enable {
-		snap := job.ExecutionSnapshot()
+		snap := job.Eng().ExecutionSnapshot()
 		if snap.MaxOpenLong < 0 && snap.MaxOpenShort < 0 {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task is disabled by its runtime policy")
 		}

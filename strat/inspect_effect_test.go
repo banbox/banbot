@@ -14,8 +14,8 @@ func TestInspectionEffectHookInterceptsOrderMutationAPIs(t *testing.T) {
 	_ = job.CloseOrders(nil)
 	_ = job.SetAllStopLoss(0, nil)
 	_ = job.SetAllTakeProfit(0, nil)
-	job.UpdateOrders([]*ormo.InOutOrder{{}})
-	job.InitBar(nil)
+	job.Eng().UpdateOrders([]*ormo.InOutOrder{{}})
+	job.Eng().InitBar(nil)
 	want := []string{"OpenOrder", "CloseOrders", "SetAllStopLoss", "SetAllTakeProfit", "UpdateOrders", "InitBar"}
 	if !slices.Equal(effects, want) {
 		t.Fatalf("inspection effects = %v, want %v", effects, want)

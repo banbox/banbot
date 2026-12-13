@@ -101,7 +101,7 @@ run_policy:
 - **Relative multiple (integer)**: Such as `4`. It means that the `run_timeframes` period is divided into N equal parts. For example, if `run_timeframes` is `1h` and `refine_tf` is `4`, the matching timeframe is `15m`.
 - **Relative multiple range (string)**: Such as `"3-6"`. The program will automatically select a common timeframe within the range. For example, if `run_timeframes` is `1d` and `refine_tf` is `"3-6"`, it will choose `4h` (24h / 6) as the matching timeframe.
 
-`refine_tf` in `run_policy` takes precedence; when unset, the strategy's own `TradeStrat.RefineTF` (same formats) is used. A `1m` run timeframe is not refined. An unparsable value logs an error and falls back to the main timeframe.
+`refine_tf` in `run_policy` takes precedence; when unset, the strategy's own `Spec.RefineTF` (`strat.RefineTo("5m")`, `RefineSplit(4)`, `RefineRange(3, 6)`; same meanings) is used. A `1m` run timeframe is not refined. An unparsable value logs an error and falls back to the main timeframe.
 
 Notes:
 

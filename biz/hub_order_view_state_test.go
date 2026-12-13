@@ -259,7 +259,11 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	defer client.Close()
 	m.config.Client = client
 	var exitFill *ormo.InOutOrder
-	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{Name: "ts"}, TimeFrame: "ws"}
+	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "ts",
+		},
+	}, TimeFrame: "ws"}
 	job.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
 		if kind == strat.OdChgExitFill {
 			exitFill = od

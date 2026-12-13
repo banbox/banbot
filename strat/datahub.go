@@ -718,7 +718,8 @@ func newJobDataHub(job *StratJob) *DataHub {
 // SetData feeds one event into the job's data hub and returns the updated field view. Everything that depends
 // on configuration (the hub's cache floor, the subscriptions, the fundamentals binding, the flags) is settled
 // once by bindData on the first event; the steady state is the hub update plus the fin advance.
-func (s *StratJob) SetData(evt *orm.DataSeries) *DataFields {
+func (e JobEngine) SetData(evt *orm.DataSeries) *DataFields {
+	s := e.job
 	if s == nil || evt == nil {
 		return nil
 	}

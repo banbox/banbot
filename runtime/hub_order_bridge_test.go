@@ -314,7 +314,11 @@ func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
 			logCore, logs := observer.New(zap.WarnLevel)
 			f := newHubTSFixtureWithLogger(t, nil, zap.New(logCore))
 			if tc.bindJobs {
-				job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws"}
+				job := &strat.StratJob{Strat: &strat.TradeStrat{
+					Spec: strat.Spec{
+						Name: "legacy",
+					},
+				}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws"}
 				if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 					t.Fatal(err)
 				}
@@ -364,16 +368,23 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 	if before != 0 {
 		t.Fatal("restart ACKed offline fills before binding jobs", before)
 	}
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy", OnOrderChange: func(_ *strat.StratJob, view *ormo.InOutOrder, kind int) {
-		if kind == strat.OdChgEnterFill {
-			mu.Lock()
-			jobFills++
-			mu.Unlock()
-			if view.ID != od.ID || view.Enter.Filled != 1 || view.Enter.Average != 85 {
-				t.Error("offline fill projection lost event values")
-			}
-		}
-	}}, Ins: symbol, TimeFrame: "ws"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: func(_ *strat.StratJob, view *ormo.InOutOrder, kind int) {
+				if kind == strat.OdChgEnterFill {
+					mu.Lock()
+					jobFills++
+					mu.Unlock()
+					if view.ID != od.ID || view.Enter.Filled != 1 || view.Enter.Average != 85 {
+						t.Error("offline fill projection lost event values")
+					}
+				}
+			},
+		},
+	}, Ins: symbol, TimeFrame: "ws"}
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,16 +437,23 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 	if err = json.Unmarshal(journal["PendingDeliveries"], &pending); err != nil || len(pending) != 1 {
 		t.Fatal("constructor consumed callback outbox before BindJobs", len(pending), err)
 	}
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy", OnOrderChange: func(_ *strat.StratJob, view *ormo.InOutOrder, kind int) {
-		if kind == strat.OdChgEnterFill {
-			mu.Lock()
-			calls++
-			mu.Unlock()
-			if view.GetStopLoss() == nil || view.GetStopLoss().Price != 90 {
-				t.Error("restored callback lost typed trigger state")
-			}
-		}
-	}}, Ins: symbol, TimeFrame: "ws"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: func(_ *strat.StratJob, view *ormo.InOutOrder, kind int) {
+				if kind == strat.OdChgEnterFill {
+					mu.Lock()
+					calls++
+					mu.Unlock()
+					if view.GetStopLoss() == nil || view.GetStopLoss().Price != 90 {
+						t.Error("restored callback lost typed trigger state")
+					}
+				}
+			},
+		},
+	}, Ins: symbol, TimeFrame: "ws"}
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}

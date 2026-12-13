@@ -43,44 +43,48 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 		strat.AddStratGroup("test_basis_sub", map[string]strat.FuncMakeStrat{
 			"v1": func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 				return &strat.TradeStrat{
-					WarmupNum: 1,
-					OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
-						return []*series.DataSub{
-							{
-								Source:    orm.SeriesSourcePremiumKline,
-								Ins:       j.Ins,
-								TimeFrame: "1h",
-								WarmupNum: 1,
-							},
-							{
-								Source:    orm.SeriesSourceIndexKline,
-								Ins:       j.Ins,
-								TimeFrame: "1h",
-								WarmupNum: 1,
-							},
-						}
+					Spec: strat.Spec{
+						WarmupNum: 1,
 					},
-					OnData: strat.RouteData(strat.DataHandlers{
-						Custom: func(j *strat.StratJob, evt strat.DataEvent) {
-							if j.IsWarmUp || evt.IsWarmUp {
-								return
+					Handlers: strat.Handlers{
+						OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
+							return []*series.DataSub{
+								{
+									Source:    orm.SeriesSourcePremiumKline,
+									Ins:       j.Ins,
+									TimeFrame: "1h",
+									WarmupNum: 1,
+								},
+								{
+									Source:    orm.SeriesSourceIndexKline,
+									Ins:       j.Ins,
+									TimeFrame: "1h",
+									WarmupNum: 1,
+								},
 							}
-							var prevC float64
-							if s := evt.Series("close"); s != nil {
-								prevC = s.Get(1)
-							}
-							priceKlineCaptureMu.Lock()
-							priceKlineCaptured = append(priceKlineCaptured, priceKlineSignalCapture{
-								source:    evt.Source,
-								open:      evt.Float64("open"),
-								high:      evt.Float64("high"),
-								low:       evt.Float64("low"),
-								close:     evt.Float64("close"),
-								prevClose: prevC,
-							})
-							priceKlineCaptureMu.Unlock()
 						},
-					}),
+						OnData: strat.RouteData(strat.DataHandlers{
+							Custom: func(j *strat.StratJob, evt *strat.DataEvent) {
+								if j.IsWarmUp || evt.IsWarmUp {
+									return
+								}
+								var prevC float64
+								if s := evt.Series("close"); s != nil {
+									prevC = s.Get(1)
+								}
+								priceKlineCaptureMu.Lock()
+								priceKlineCaptured = append(priceKlineCaptured, priceKlineSignalCapture{
+									source:    evt.Source,
+									open:      evt.Float64("open"),
+									high:      evt.Float64("high"),
+									low:       evt.Float64("low"),
+									close:     evt.Float64("close"),
+									prevClose: prevC,
+								})
+								priceKlineCaptureMu.Unlock()
+							},
+						}),
+					},
 				}
 			},
 		})

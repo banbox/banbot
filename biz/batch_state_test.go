@@ -62,8 +62,22 @@ func TestBatchStatesAreIsolated(t *testing.T) {
 	deps := batchTestDeps()
 	first, second := strat.NewBatchState(), strat.NewBatchState()
 	var firstCalls, secondCalls int
-	firstStrategy := &strat.TradeStrat{Name: "first", OnBatchJobs: func([]*strat.StratJob) { firstCalls++ }}
-	secondStrategy := &strat.TradeStrat{Name: "second", OnBatchJobs: func([]*strat.StratJob) { secondCalls++ }}
+	firstStrategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "first",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) { firstCalls++ },
+		},
+	}
+	secondStrategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "second",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) { secondCalls++ },
+		},
+	}
 	AddBatchJob(deps, first, "default", "1m", batchTestJob(firstStrategy, "BTC/USDT"), nil)
 	AddBatchJob(deps, second, "default", "1m", batchTestJob(secondStrategy, "ETH/USDT"), nil)
 
@@ -82,7 +96,11 @@ func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100_000)
 	state := strat.NewBatchState()
-	strategy := &strat.TradeStrat{Name: "runtime-clock"}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "runtime-clock",
+		},
+	}
 	AddBatchJob(&RuntimeDeps{
 		Env: &rtenv.Env{Clock: clock},
 	}, state, "default", "1m",
@@ -133,7 +151,14 @@ func TestTraderZeroValueBatchStateInitializesOnceConcurrently(t *testing.T) {
 // queue behind it.
 func TestTypedBatchAPIsIgnoreNilBatchState(t *testing.T) {
 	fired := 0
-	strategy := &strat.TradeStrat{Name: "typed-nil", OnBatchJobs: func([]*strat.StratJob) { fired++ }}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "typed-nil",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) { fired++ },
+		},
+	}
 	job := batchTestJob(strategy, "BTC/USDT")
 
 	deps := batchTestDeps()
@@ -155,7 +180,14 @@ func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
 		Trading:        trading,
 		DefaultAccount: "typed-account",
 	}
-	strategy := &strat.TradeStrat{Name: "typed-runtime-batch", OnBatchJobs: func([]*strat.StratJob) {}}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "typed-runtime-batch",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) {},
+		},
+	}
 	AddBatchJob(deps, state, "typed-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 
 	TryFireBatches(deps, state, fireAllBatchMS, false)
@@ -169,8 +201,12 @@ func TestRuntimeBatchPathDoesNotFallbackWhenTypedStateIsIncomplete(t *testing.T)
 	state := strat.NewBatchState()
 	var callbackCalls int
 	strategy := &strat.TradeStrat{
-		Name:        "incomplete-runtime-batch",
-		OnBatchJobs: func([]*strat.StratJob) { callbackCalls++ },
+		Spec: strat.Spec{
+			Name: "incomplete-runtime-batch",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) { callbackCalls++ },
+		},
 	}
 	AddBatchJob(batchTestDeps(), state, "other-account", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 
@@ -191,9 +227,16 @@ func TestBatchStateConcurrentAdd(t *testing.T) {
 	deps := batchTestDeps()
 	state := strat.NewBatchState()
 	var fired atomic.Int64
-	strategy := &strat.TradeStrat{Name: "concurrent", OnBatchJobs: func(jobs []*strat.StratJob) {
-		fired.Add(int64(len(jobs)))
-	}}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "concurrent",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func(jobs []*strat.StratJob) {
+				fired.Add(int64(len(jobs)))
+			},
+		},
+	}
 	const jobCount = 100
 	var wg sync.WaitGroup
 	for i := 0; i < jobCount; i++ {
@@ -214,8 +257,19 @@ func TestBatchCallbackCanReenterSameState(t *testing.T) {
 	deps := batchTestDeps()
 	state := strat.NewBatchState()
 	reentered := make(chan struct{})
-	nextStrategy := &strat.TradeStrat{Name: "next", OnBatchJobs: func([]*strat.StratJob) {}}
-	strategy := &strat.TradeStrat{Name: "reenter"}
+	nextStrategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "next",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) {},
+		},
+	}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "reenter",
+		},
+	}
 	strategy.OnBatchJobs = func([]*strat.StratJob) {
 		AddBatchJob(deps, state, "default", "1m", batchTestJob(nextStrategy, "ETH/USDT"), nil)
 		close(reentered)
@@ -245,7 +299,14 @@ func TestBatchCallbackCanReenterSameState(t *testing.T) {
 // process-wide clock or batch queue to fall back to.
 func TestBatchAdmissionRequiresRuntimeClock(t *testing.T) {
 	state := strat.NewBatchState()
-	strategy := &strat.TradeStrat{Name: "no-runtime", OnBatchJobs: func([]*strat.StratJob) {}}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "no-runtime",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func([]*strat.StratJob) {},
+		},
+	}
 	AddBatchJob(nil, state, "default", "1m", batchTestJob(strategy, "BTC/USDT"), nil)
 	AddBatchJob(&RuntimeDeps{
 		Env: &rtenv.Env{},

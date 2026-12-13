@@ -4,9 +4,9 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/kit"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -50,56 +50,61 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		return st
 	}
 	return &strat.TradeStrat{
-		WarmupNum:    1,
-		EachMaxLong:  1,
-		EachMaxShort: -1,
-		OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{valuation}
+		Spec: strat.Spec{
+			WarmupNum:    1,
+			EachMaxLong:  1,
+			EachMaxShort: -1,
 		},
-		OnBar: func(s *strat.StratJob) {
-			st := stateOf(s)
-			view := s.Fin(valuation)
-			roe, pe := view.Float("roe"), view.Float("pe_ttm")
-			good := view.OK() && !math.IsNaN(roe) && !math.IsNaN(pe) && roe >= minROE && pe > 0 && pe <= maxPE
-			toClose, hasClose := s.MinutesToClose()
-			closing := hasClose && toClose <= exitBefore
+		Handlers: strat.Handlers{
+			OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{valuation}
+			},
+			OnBar: func(s *strat.StratJob) {
+				st := stateOf(s)
+				view := s.Fin(valuation)
+				roe, pe := view.Float("roe"), view.Float("pe_ttm")
+				good := view.OK() && !math.IsNaN(roe) && !math.IsNaN(pe) && roe >= minROE && pe > 0 && pe <= maxPE
+				toClose, hasClose := kit.MinutesToClose(s)
+				closing := hasClose && toClose <= exitBefore
 
-			if x, ok := s.Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
-				req := &strat.ExitReq{Tag: "quality_lost", Dirt: core.OdDirtLong}
-				if closing {
-					req.Tag = "pre_close"
+				if x, ok := s.Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
+					tag := "quality_lost"
+					if closing {
+						tag = "pre_close"
+					}
+					opts := []strat.Opt{strat.Tag(tag), strat.OnSide(strat.Long)}
+					if x.Long.Sellable < x.Long.Qty { // part of it is locked by T+N
+						opts = append(opts, strat.Amount(x.Long.Sellable))
+					}
+					_ = s.Exit(opts...)
+					return
 				}
-				if x.Long.Sellable < x.Long.Qty { // part of it is locked by T+N
-					req.Amount = x.Long.Sellable
+				if !good || closing || st.triedToday || len(s.LongOrders) > 0 {
+					return
 				}
-				_ = s.CloseOrders(req)
-				return
-			}
-			if !good || closing || st.triedToday || len(s.LongOrders) > 0 {
-				return
-			}
-			if since, ok := s.MinutesSinceOpen(); ok && since < skipOpen {
-				return
-			}
-			st.triedToday = true
-			_ = s.OpenOrder(&strat.EnterReq{Tag: "quality", LegalCost: stake})
-		},
-		OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-			st := stateOf(s)
-			switch evt.Kind {
-			case strat.EvtDayRoll:
-				st.day, st.triedToday = evt.Day, false
-			case strat.EvtCorpAction:
-				st.corpEvents++
-				log.Info("corporate action", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol))
-			case strat.EvtOrderRejected:
-				st.rejects[evt.Reject.Reason]++
-				if evt.Reject.Enter {
-					st.triedToday = true
+				if since, ok := kit.MinutesSinceOpen(s); ok && since < skipOpen {
+					return
 				}
-				log.Warn("order rejected", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol),
-					zap.String("reason", evt.Reject.Reason), zap.Bool("enter", evt.Reject.Enter))
-			}
+				st.triedToday = true
+				_ = s.Enter(strat.Long, strat.Tag("quality"), strat.Notional(stake))
+			},
+			OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+				st := stateOf(s)
+				switch evt.Kind {
+				case strat.EvtDayRoll:
+					st.day, st.triedToday = evt.Day, false
+				case strat.EvtCorpAction:
+					st.corpEvents++
+					log.Info("corporate action", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol))
+				case strat.EvtOrderRejected:
+					st.rejects[evt.Reject.Reason]++
+					if evt.Reject.Enter {
+						st.triedToday = true
+					}
+					log.Warn("order rejected", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol),
+						zap.String("reason", evt.Reject.Reason), zap.Bool("enter", evt.Reject.Enter))
+				}
+			},
 		},
 	}
 }

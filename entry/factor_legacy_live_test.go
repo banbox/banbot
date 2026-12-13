@@ -224,9 +224,13 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		t.Fatal(err)
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
-	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
@@ -308,8 +312,12 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		callbacks := 0
 		warmupCallbacks := 0
 		completed := false
-		liveJob := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
-		liveJob.Strat.OnData = func(s *strat.StratJob, event strat.DataEvent) {
+		liveJob := &strat.StratJob{Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+		}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+		liveJob.Strat.OnData = func(s *strat.StratJob, event *strat.DataEvent) {
 			if s.IsWarmUp {
 				warmupCallbacks++
 				if event.Raw("nullable") != nil || event.Raw("integer") != int64(symbol.ID) {

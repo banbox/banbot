@@ -49,7 +49,8 @@ export default defineConfig({
                         { text: '连续合约与换月', link: '/zh-CN/guide/continuous_futures' },
                         { text: '期权与债券', link: '/zh-CN/guide/options_bonds' },
                         { text: '报告口径', link: '/zh-CN/guide/reports' },
-                        { text: '从 0.3 升级到 0.4', link: '/zh-CN/guide/upgrade_0_4' }
+                        { text: '从 0.3 升级到 0.4', link: '/zh-CN/guide/upgrade_0_4' },
+                        { text: '策略 API 迁移（SDK 与引擎拆分）', link: '/zh-CN/guide/strat_api_migration' }
                     ]
                 },{
                     text: '进阶',

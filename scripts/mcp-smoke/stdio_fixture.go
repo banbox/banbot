@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"github.com/banbox/banbot/rtenv"
+	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/banbox/banbot/btime"
@@ -121,5 +123,7 @@ func listFixtureStrategies(args []string) error {
 	strat.RegisterStrategy(stdioFixtureStrategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{}
 	})
-	return strat.ListStrats([]string{})
+	names := slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))
+	fmt.Println(strings.Join(names, "\n"))
+	return nil
 }

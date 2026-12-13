@@ -44,42 +44,46 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		strat.AddStratGroup("test_oi_sub", map[string]strat.FuncMakeStrat{
 			"v1": func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 				return &strat.TradeStrat{
-					WarmupNum: 1,
-					OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
-						return []*series.DataSub{{
-							Source:    orm.SeriesSourceOpenInterest,
-							Ins:       j.Ins,
-							TimeFrame: "1h",
-							WarmupNum: 1,
-						}}
+					Spec: strat.Spec{
+						WarmupNum: 1,
 					},
-					OnData: strat.RouteData(strat.DataHandlers{
-						Custom: func(j *strat.StratJob, evt strat.DataEvent) {
-							if j.IsWarmUp || evt.IsWarmUp {
-								return
-							}
-							rawTaker, hasTaker := evt.RawValue(orm.FieldTakerLSVolRatio)
-							var prevOI float64
-							if s := evt.Series(orm.FieldOpenInterest); s != nil {
-								prevOI = s.Get(1)
-							}
-							var takerS float64
-							if s := evt.Series(orm.FieldTakerLSVolRatio); s != nil {
-								takerS = s.Get(0)
-							}
-							oiSubCaptureMu.Lock()
-							oiSubCaptured = append(oiSubCaptured, oiSignalCapture{
-								oi:            evt.Float64(orm.FieldOpenInterest),
-								oiValue:       evt.Float64(orm.FieldOpenInterestValue),
-								topLSPosRatio: evt.Float64(orm.FieldTopLSPosRatio),
-								oiSeriesPrev:  prevOI,
-								takerHas:      hasTaker,
-								takerRaw:      rawTaker,
-								takerSeries:   takerS,
-							})
-							oiSubCaptureMu.Unlock()
+					Handlers: strat.Handlers{
+						OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
+							return []*series.DataSub{{
+								Source:    orm.SeriesSourceOpenInterest,
+								Ins:       j.Ins,
+								TimeFrame: "1h",
+								WarmupNum: 1,
+							}}
 						},
-					}),
+						OnData: strat.RouteData(strat.DataHandlers{
+							Custom: func(j *strat.StratJob, evt *strat.DataEvent) {
+								if j.IsWarmUp || evt.IsWarmUp {
+									return
+								}
+								rawTaker, hasTaker := evt.RawValue(orm.FieldTakerLSVolRatio)
+								var prevOI float64
+								if s := evt.Series(orm.FieldOpenInterest); s != nil {
+									prevOI = s.Get(1)
+								}
+								var takerS float64
+								if s := evt.Series(orm.FieldTakerLSVolRatio); s != nil {
+									takerS = s.Get(0)
+								}
+								oiSubCaptureMu.Lock()
+								oiSubCaptured = append(oiSubCaptured, oiSignalCapture{
+									oi:            evt.Float64(orm.FieldOpenInterest),
+									oiValue:       evt.Float64(orm.FieldOpenInterestValue),
+									topLSPosRatio: evt.Float64(orm.FieldTopLSPosRatio),
+									oiSeriesPrev:  prevOI,
+									takerHas:      hasTaker,
+									takerRaw:      rawTaker,
+									takerSeries:   takerS,
+								})
+								oiSubCaptureMu.Unlock()
+							},
+						}),
+					},
 				}
 			},
 		})

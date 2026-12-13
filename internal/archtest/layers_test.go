@@ -28,7 +28,7 @@ var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
 	"audit":   5, "biz": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
-	"script": 5, "strat": 5,
+	"script": 5, "script/stratjs": 5, "strat": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
 	"lab":    8,
@@ -50,6 +50,7 @@ var sidewaysForbidden = map[edge]bool{
 	{"data", "strat"}:           true,
 	{"execution", "strat"}:      true,
 	{"factor/runner", "script"}: true,
+	{"strat", "script"}:         true, // the JS strategy adapter lives in script/stratjs and registers itself with strat
 }
 
 type edge struct{ from, to string }

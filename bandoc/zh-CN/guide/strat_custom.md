@@ -67,7 +67,9 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     atrLen2 := pol.Def("atrLen2", 9, core.PNormF(3, 20, 12, 1))
     atrLen3 := pol.Def("atrLen3", 9, core.PUniform(3, 20))
     return &strat.TradeStrat{
-        WarmupNum: max(int(atrLen), int(atrLen1), int(atrLen2), int(atrLen3)),
+        Spec: strat.Spec{
+            WarmupNum: max(int(atrLen), int(atrLen1), int(atrLen2), int(atrLen3)),
+        },
     }
 }
 ```
@@ -101,68 +103,79 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     fast := pol.DefInt("fast", 10, core.PNorm(5, 30))
     slow := pol.DefInt("slow", 30, core.PNorm(20, 100))
     pol.Require(fast < slow, "require fast < slow")
-    return &strat.TradeStrat{WarmupNum: slow * 3}
+    return &strat.TradeStrat{
+    	Spec: strat.Spec{
+    		WarmupNum: slow * 3,
+    	},
+    }
 }
 ```
 
 ## strat.TradeStrat 策略对象
 
-`TradeStrat`提供了丰富的属性配置和回调函数。新策略推荐使用 `OnData`；`OnBar` 仍是可用的 K 线兼容回调。
+`TradeStrat`由声明式的`Spec`（配置，可序列化）和`Handlers`（回调）两部分组成。`OnData`是单一数据入口，接收主/辅周期K线、自定义与派生序列、逐笔、盘口和实时K线；`OnBar`是主周期K线的语法糖，两者可同时设置（主周期事件交给`OnBar`，其余进`OnData`）。
 
 下面是 `TradeStrat` 常用的公开字段（省略其他配置字段）：
 ```go
 type TradeStrat struct {
+	Spec     // 声明式配置：可序列化、无函数、无 interface{}
+	Handlers // 回调
+	Policy *config.RunPolicyConfig // 运行时配置
+}
+
+type Spec struct {
 	Name          string // 策略名称，无需设置，会自动设置为注册时的名称
-	Version       int // 策略版本号
-	WarmupNum     int // K线预热的长度
-	OdBarMax      int // 回测查找未完成持仓最多向前模拟的bar数，默认500；run_policy.order_bar_max优先
+	Version       int    // 策略版本号
+	WarmupNum     int    // K线预热的长度
+	OdBarMax      int    // 回测查找未完成持仓最多向前模拟的bar数，默认500；run_policy.order_bar_max优先
 	MinTfScore    float64 // 最小时间周期质量，默认0.75
-    WsSubs        map[string]string    // websocket订阅: core.WsSubKLine, core.WsSubTrade, core.WsSubDepth
-	DrawDownExit  bool // 是否启用回撤止损（即跟踪止损）
-    HedgeOff      bool    // 关闭合约双向持仓
-	BatchInOut    bool    // 是否在主周期OnData(RoleMain)/OnBar后批量执行入场/出场
-	BatchInfo     bool    // 是否在辅助周期OnData(RoleInfo)/OnInfoBar后执行批量处理
+	WsSubs        []WsSub // websocket推送订阅：WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}，空Pairs为当前品种；推送进入OnData
+	DrawDownExit  bool    // 是否启用回撤止损（即跟踪止损）
+	HedgeOff      bool    // 关闭合约双向持仓
+	BatchInOut    bool    // 是否在主周期事件后批量执行入场/出场（OnBatchJobs）
+	BatchInfo     bool    // 是否在辅助周期OnData(RoleInfo)后执行批量处理（OnBatchInfos）
 	StakeRate     float64 // 相对基础金额开单倍率
-	SignalMaxDelaySecs int32 // 信号推送：此策略信号的最大跟单延迟（秒），0 用 signal_push.max_delay_secs；单个订单可用 EnterReq.Infos["max_delay_secs"] 覆盖
-    StopLoss      float64 // 此策略打开所有订单的默认止损比率（不带杠杆）
-	StopEnterBars int // 限价单如果超过给定K线仍未入场则取消
+	SignalMaxDelaySecs int32 // 信号推送：此策略信号的最大跟单延迟（秒），0 用 signal_push.max_delay_secs；单个订单可用 strat.Info("max_delay_secs", …) 覆盖
+	StopLoss      float64 // 此策略打开所有订单的默认止损比率（不带杠杆）
+	StopEnterBars int     // 限价单如果超过给定K线仍未入场则取消
 	OrderOnRotation string // 品种被轮换移出后的旧任务：open表示有订单时仍允许继续开单；平仓与否见pairmgr.pos_on_rotation
 	EachMaxLong   int      // 单个品种最大同时开多数量，默认0不限制
 	EachMaxShort  int      // 单个品种最大同时开空数量，默认0不限制
-	RunTimeFrames []string // 允许运行的时间周期，不提供时使用当前 Runtime 配置快照中的默认周期
-	RefineTF      interface{} // 策略默认的订单撮合周期，如"5m"、12、"3-6"；run_policy.refine_tf显式配置时优先
+	RunTimeFrames []Timeframe // 允许运行的时间周期，不提供时使用当前 Runtime 配置快照中的默认周期
+	RefineTF      Refine   // 策略默认的订单撮合周期：strat.RefineTo("5m")、RefineSplit(12)、RefineRange(3, 6)；run_policy.refine_tf显式配置时优先
 	Outputs       []string // 策略输出的文本文件内容，每个字符串是一行
-	Policy        *config.RunPolicyConfig // 运行时配置
+}
 
+type Handlers struct {
 	OnDataSubs          func(s *StratJob) []*DataSub
-	OnData              func(s *StratJob, data DataEvent)
-	OnWsData            func(s *StratJob, evt *orm.DataSeries)
+	OnData              func(s *StratJob, ev *DataEvent) // 单一数据入口：主/辅周期K线、自定义/派生序列、逐笔、盘口、实时K线，ev.Role区分
+	OnBar               func(s *StratJob)                // 主周期K线的语法糖；设置后主周期事件交给它，其余事件仍进OnData
 	OnSymbols           func(items []string) []string
 	OnPostApi           FnOnPostApi
 	OnPairInfos         func(s *StratJob) []*PairSub // 策略额外需要的品种或其他周期的数据
-	OnStartUp           func(s *StratJob) // 启动时回调。初次执行前调用
-	OnBar               func(s *StratJob) // 每个K线的回调函数
-	OnInfoBar           func(s *StratJob, e *ta.BarEnv, pair, tf string)   // 其他依赖的bar数据
-	OnWsTrades          func(s *StratJob, pair string, trades []*banexg.Trade) // 逐笔交易数据
-    OnWsDepth           func(s *StratJob, dep *banexg.OrderBook)               // 推送深度信息
-    OnWsKline           func(s *StratJob, pair string, k *banexg.Kline)        // Websocket推送的实时K线(可能未完成)
-	OnBatchJobs         func(jobs []*StratJob)                             // 当前时间所有标的job，用于批量开单/平仓
-	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)            // 当前时间所有info标的job，用于批量处理（其中的开平仓不会自动提交）
+	OnStartUp           func(s *StratJob)            // 启动时回调。初次执行前调用
+	OnBatchJobs         func(jobs []*StratJob)                              // 当前时间所有标的job，用于批量开单/平仓
+	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // 当前时间所有info标的job，用于批量处理（其中的开平仓不会自动提交）
 	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // 自定义订单退出逻辑
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // 订单更新回调
-	GetDrawDownExitRate CalcDDExitRate                                     // 计算跟踪止盈回撤退出的比率
-	PickTimeFrame       PickTimeFrameFunc                                  // 为指定币选择适合的交易周期
-	OnShutDown          func(s *StratJob)                                  // 每个策略任务停止时回调
-	OnStratExit         func()                                             // 策略配置退出时回调，在所有OnShutDown之后执行
+	OnEvent             func(s *StratJob, evt *Event)                       // 交易日/时段/除权/换月/停复牌/拒单事件
+	GetDrawDownExitRate CalcDDExitRate                                      // 计算跟踪止盈回撤退出的比率
+	PickTimeFrame       PickTimeFrameFunc                                   // 为指定币选择适合的交易周期
+	OnShutDown          func(s *StratJob)                                   // 每个策略任务停止时回调
+	OnStratExit         func()                                              // 策略配置退出时回调，在所有OnShutDown之后执行
 }
 ```
+:::tip 并发约定
+同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。
+:::
+
 :::tip tip
 `MinTfScore`是针对每个品种在指定周期k线通过价格变动、bar实体占比等计算的分数，用于淘汰变动太小，波动不足的交易对；或计算交易对的最佳周期。阈值默认取0.75，小于此阈值的品种将会被过滤，如需禁用，可设为非零较小值0.0001
 :::
 
 ## 简单策略示例
 
-新策略使用统一回调，下面是可直接注册为 `data:demo` 的完整示例。`OnData` 不能与 `OnBar` 或 `OnInfoBar` 同时设置，否则构造时 panic；本页后续 OnBar 示例仍可单独使用。辅助或自定义事件请用 RouteData 分流。
+新策略使用统一回调，下面是可直接注册为 `data:demo` 的完整示例。`OnData` 与 `OnBar` 可同时设置：主周期事件交给 `OnBar`，其余事件进入 `OnData`。辅助或自定义事件请用 RouteData 分流。
 
 ```go
 package dataexample
@@ -177,19 +190,23 @@ func init() { strat.RegisterStrategy("data:demo", Demo) }
 
 func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 100,
-        OnData: strat.RouteData(strat.DataHandlers{
-            Main: func(s *strat.StratJob, data strat.DataEvent) {
-                fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
-                cross := ta.Cross(fast, slow)
-                if s.IsWarmUpState() { return }
-                if cross == 1 {
-                    _ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", Log: true})
-                } else if cross == -1 {
-                    _ = s.CloseOrders(&strat.ExitReq{Tag: "cross_down", Log: true})
-                }
-            },
-        }),
+        Spec: strat.Spec{
+            WarmupNum: 100,
+        },
+        Handlers: strat.Handlers{
+            OnData: strat.RouteData(strat.DataHandlers{
+                Main: func(s *strat.StratJob, data *strat.DataEvent) {
+                    fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
+                    cross := ta.Cross(fast, slow)
+                    if s.IsWarmUpState() { return }
+                    if cross == 1 {
+                        _ = s.Enter(strat.Long, strat.Tag("cross_up"))
+                    } else if cross == -1 {
+                        _ = s.Exit(strat.Tag("cross_down"))
+                    }
+                },
+            }),
+        },
     }
 }
 ```
@@ -217,18 +234,22 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	smlLen := int(pol.Def("smlLen", 5, core.PNorm(3, 10)))
 	bigLen := int(pol.Def("bigLen", 20, core.PNorm(10, 40)))
 	return &strat.TradeStrat{
-		WarmupNum: 100,
-		OnBar: func(s *strat.StratJob) {
-			e := s.Env
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			maCrx := ta.Cross(ma5, ma20)
+		Spec: strat.Spec{
+			WarmupNum: 100,
+		},
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+				e := s.Env
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				maCrx := ta.Cross(ma5, ma20)
 
-			if maCrx == 1 {
-				s.OpenOrder(&strat.EnterReq{Tag: "open"})
-			} else if maCrx == -1 {
-				s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-			}
+				if maCrx == 1 {
+					s.Enter(strat.Long, strat.Tag("open"))
+				} else if maCrx == -1 {
+					s.Exit(strat.Tag("exit"))
+				}
+			},
 		},
 	}
 }
@@ -362,7 +383,7 @@ func Sum(obj *ta.Series, period int) *ta.Series {
 
 ## 使用其他周期/品种K线 {#info_bar}
 
-您的策略可能不仅仅需要单个品种单个周期，有时候可能需要其他周期K线，或其他品种的K线，您可通过`OnPairInfos`和`OnInfoBar`订阅并使用。
+您的策略可能不仅仅需要单个品种单个周期，有时候可能需要其他周期K线，或其他品种的K线，您可通过`OnPairInfos`（或`OnDataSubs`）订阅，在`OnData`中以`ev.Role == strat.DataRoleInfo`接收。
 ```go
 package ma
 
@@ -381,33 +402,41 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	smlLen := int(pol.Def("smlLen", 5, core.PNorm(3, 10)))
 	bigLen := int(pol.Def("bigLen", 20, core.PNorm(10, 40)))
 	return &strat.TradeStrat{
-		WarmupNum: 100,
-		OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-			return []*strat.PairSub{
-				{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
-			}
+		Spec: strat.Spec{
+			WarmupNum: 100,
 		},
-		OnStartUp: func(s *strat.StratJob) {
-			s.More = &Demo2Sta{}
-		},
-		OnBar: func(s *strat.StratJob) {
-			e := s.Env
-			m, _ := s.More.(*Demo2Sta)
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			maCrx := ta.Cross(ma5, ma20)
+		Handlers: strat.Handlers{
+			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
+				return []*strat.PairSub{
+					{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
+				}
+			},
+			OnStartUp: func(s *strat.StratJob) {
+				s.More = &Demo2Sta{}
+			},
+			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
+				if ev.Role != strat.DataRoleInfo {
+					return
+				}
+				e := ev.Env
+				m, _ := s.More.(*Demo2Sta)
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				m.bigDirt = ta.Cross(ma5, ma20)
+			},
+			OnBar: func(s *strat.StratJob) {
+				e := s.Env
+				m, _ := s.More.(*Demo2Sta)
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				maCrx := ta.Cross(ma5, ma20)
 
-			if maCrx == 1 && m.bigDirt > 0 {
-				s.OpenOrder(&strat.EnterReq{Tag: "open"})
-			} else if maCrx == -1 {
-				s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-			}
-		},
-		OnInfoBar: func(s *strat.StratJob, e *ta.BarEnv, pair, tf string) {
-			m, _ := s.More.(*Demo2Sta)
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			m.bigDirt = ta.Cross(ma5, ma20)
+				if maCrx == 1 && m.bigDirt > 0 {
+					s.Enter(strat.Long, strat.Tag("open"))
+				} else if maCrx == -1 {
+					s.Exit(strat.Tag("exit"))
+				}
+			},
 		},
 	}
 }
@@ -417,7 +446,7 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 此策略可在yml配置中指定运行在`5m`小周期，同时策略内部指定了订阅`1h`大周期的数据。`OnPairInfos`中`_cur_`表示当前品种，如需要其他品种，可硬编码替换此处的值。`PairSub.Market` 可指定市场标签，`Pair` 也可写 `label@symbol`；不指定时先在当前品种所属市场中解析，再在运行实例的其他市场中查找（同名歧义会报错并要求写标签）。找不到的品种，该订阅会被静默跳过。
 
 ::: tip 注意
-`OnInfoBar`仅用于额外K线消费，请勿在此函数中执行开平仓或更新止损等逻辑。
+辅助K线事件仅用于消费额外K线，请勿在`DataRoleInfo`分支中执行开平仓或更新止损等逻辑。
 :::
 
 ## 参考行情：其他品种或周期 {#ref_kline}
@@ -437,22 +466,26 @@ type refState struct{ btcUp bool }
 
 func RefDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 100,
-        OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
-        OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-            return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
+        Spec: strat.Spec{
+            WarmupNum: 100,
         },
-        OnData: strat.RouteData(strat.DataHandlers{
-            Info: func(s *strat.StratJob, d strat.DataEvent) {
-                env := s.RefEnv("BTC/USDT:USDT", "1h")
-                if env == nil { return }
-                s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
+        Handlers: strat.Handlers{
+            OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
+            OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+                return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
             },
-            Main: func(s *strat.StratJob, d strat.DataEvent) {
-                if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
-                _ = s.OpenOrder(&strat.EnterReq{Tag: "btc_trend", Log: true})
-            },
-        }),
+            OnData: strat.RouteData(strat.DataHandlers{
+                Info: func(s *strat.StratJob, d *strat.DataEvent) {
+                    env := s.RefEnv("BTC/USDT:USDT", "1h")
+                    if env == nil { return }
+                    s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
+                },
+                Main: func(s *strat.StratJob, d *strat.DataEvent) {
+                    if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
+                    _ = s.Enter(strat.Long, strat.Tag("btc_trend"))
+                },
+            }),
+        },
     }
 }
 ```
@@ -469,41 +502,41 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     }
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(s *strat.StratJob, d strat.DataEvent) {
+    Custom: func(s *strat.StratJob, d *strat.DataEvent) {
         if d.Source == orm.SeriesSourceFundingRate { s.More.(*derivState).funding = d.Float64("rate") }
     },
-    Main: func(s *strat.StratJob, d strat.DataEvent) { /* ... */ },
+    Main: func(s *strat.StratJob, d *strat.DataEvent) { /* ... */ },
 }),
 ```
 各数据源的字段、默认周期、下载与回测语义见[自定义时序数据](./custom_data)，完整策略见 [banstrats/examples/tsfeatures](https://github.com/banbox/banstrats/tree/main/examples/tsfeatures) 的`derivatives.go`。
 
 ## 日内时段工具 {#intraday}
 
-`StratJob`内置了一组无未来函数的日内/时段统计，状态按任务（品种）独立保存。锚点参数均为UTC当日分钟数（`0`~`1439`，自动取模），`btime`包提供常用锚点，如`btime.NewYorkOpenMinutes`（13:30 UTC）、`btime.LondonCashOpenMinutes`（08:00 UTC）、`btime.AsiaCloseMinutes`（08:00 UTC）。
+`strat/kit`包提供一组无未来函数的日内/时段统计纯函数（`kit.OpeningRange(s, ...)`，首参为`*strat.StratJob`），状态按任务（品种）独立保存，引擎为每个任务记录每根K线，所以第一次调用时会从记录重建。锚点参数均为UTC当日分钟数（`0`~`1439`，自动取模），`btime`包提供常用锚点，如`btime.NewYorkOpenMinutes`（13:30 UTC）、`btime.LondonCashOpenMinutes`（08:00 UTC）、`btime.AsiaCloseMinutes`（08:00 UTC）。
 
 | 方法 | 说明 |
 | --- | --- |
-| `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` | 开盘区间：`[锚点, 锚点+rangeMinutes)`内的`Open/High/Low/Close/Mid/Width/Volume` |
-| `OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot` | 同上；`AllowSingleBarFallback`允许周期粗于区间时退化为单根K线（`DegradedSingleBar=true`） |
-| `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot` | 循环时段区间（可跨午夜，如22:00-02:00），字段含`Completed/JustCompleted/InSession/InPostSession` |
-| `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)` | 前一个完整交易日的`Open/High/Low/Close/Pivot/Range/Volume` |
-| `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` | 最近`nDays`（1~366）个完整交易日的`HH/HC/LC/LL/AvgRange/DualThrustRange/History`等统计 |
-| `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)` | Dual Thrust上下轨：`dayOpen ± k × Range` |
-| `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)` / `RBreakerLevelsBy(anchorMinutesUTC int, f1, f2, f3 float64)` | R-Breaker六个价位及当日已出现的开盘/最高/最低价 |
+| `kit.OpeningRange(s *strat.StratJob, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` | 开盘区间：`[锚点, 锚点+rangeMinutes)`内的`Open/High/Low/Close/Mid/Width/Volume` |
+| `kit.OpeningRangeWithOpts(s *strat.StratJob, anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot` | 同上；`AllowSingleBarFallback`允许周期粗于区间时退化为单根K线（`DegradedSingleBar=true`） |
+| `kit.SessionRange(s *strat.StratJob, startMinUTC, endMinUTC int) SessionRangeSnapshot` | 循环时段区间（可跨午夜，如22:00-02:00），字段含`Completed/JustCompleted/InSession/InPostSession` |
+| `kit.PrevDayOHLC(s *strat.StratJob, anchorMinutesUTC int) (PrevOHLC, bool)` | 前一个完整交易日的`Open/High/Low/Close/Pivot/Range/Volume` |
+| `kit.PrevNDaysStats(s *strat.StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` | 最近`nDays`（1~366）个完整交易日的`HH/HC/LC/LL/AvgRange/DualThrustRange/History`等统计 |
+| `kit.DualThrustBands(s *strat.StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)` | Dual Thrust上下轨：`dayOpen ± k × Range` |
+| `kit.RBreakerLevels(s *strat.StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)` / `kit.RBreakerLevelsBy(s, anchorMinutesUTC int, f1, f2, f3 float64)` | R-Breaker六个价位及当日已出现的开盘/最高/最低价 |
 
 使用要点：
 - 区间快照在`Ready`（`SessionRange`为`Completed`）之前，`High/Low`等值为0，不会提前泄露未完成区间；`Applicable=false`表示当前周期不适用（周期为1d及以上、区间与周期未对齐，或周期粗于区间且未开启单根退化），此时不会有结果。
-- `PrevDayOHLC`等方法在锚点不是0点时，开头不完整的交易日不会被当作前一日；预热长度应覆盖至少一个完整交易日，且`ok`为`false`时不要交易。
-- 在主回调里每根K线都调用，状态才会随K线推进；对同一根K线重复调用结果一致。
+- `kit.PrevDayOHLC`等函数在锚点不是0点时，开头不完整的交易日不会被当作前一日；预热长度应覆盖至少一个完整交易日，且`ok`为`false`时不要交易。
+- 不必每根K线都调用：首次调用时按已记录的K线重建；对同一根K线重复调用结果一致。
 - 无环境（`s.Env==nil`）时返回零值和`false`。
 
 ```go
-Main: func(s *strat.StratJob, _ strat.DataEvent) {
-    orb := s.OpeningRange(btime.NewYorkOpenMinutes, 30) // 每根K线都调用
+Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+    orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // 每根K线都调用
     if !orb.Ready || !orb.InPostRange || s.GetOrderNum(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // 止损放在区间中点，按风险比例定仓
-        _ = s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, TakeProfitVal: orb.Width * 2, RiskRate: 0.005})
+        _ = s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.TakeProfitDist(orb.Width * 2), strat.Risk(0.005))
     }
 },
 ```
@@ -516,10 +549,10 @@ Main: func(s *strat.StratJob, _ strat.DataEvent) {
 - **品种**：`s.Ins`（`*orm.Instrument`）是当前品种，`s.Ins.ID` 是 sid；同一代码出现在两个市场是两个品种、两个任务。配置里用 `label@symbol`（如 `us_stock@AAPL`）指定市场；策略代码里用 `Catalog.Lookup(symbol, market...)` 查找，同名品种存在于多个市场且未给市场标签时返回"ambiguous"错误。
 - **金额是基础货币**：`EnterReq.LegalCost/CostRate/RiskRate` 与 `stake_amount` 都是账户 `base_currency` 的金额，不论品种用什么货币计价；框架按汇率、乘数、保证金和手数换算数量。最小下单量由品种规则集决定（A股100股一手，加密货币看步长与最小名义金额），不足时订单被拒（`below_lot` 等），没有全局最小金额。`Amount` 直接给数量，仍须落在手数/步长上。`Leverage` 只对可调杠杆的品种（`s.Rules().AdjustableLeverage`）有效。
 - **规则**：`s.Rules()` 给出 `ShortAllowed`、`SellLockDays`、`Lot`、`MinNotional` 等；只在 `s.Rules().ShortAllowed` 为真时开空。
-- **日历与时段**：`s.Cal()`、`s.TradingDay()`、`s.IsOpen()`、`s.MinutesSinceOpen()`、`s.MinutesToClose()`（全天候市场 `ok=false`），例如开盘后30分钟内不入场、收盘前10分钟了结：
+- **日历与时段**：`s.Cal()`、`s.TradingDay()`、`s.IsOpen()`、`kit.MinutesSinceOpen(s)`、`kit.MinutesToClose(s)`（全天候市场 `ok=false`），例如开盘后30分钟内不入场、收盘前10分钟了结：
   ```go
-  if m, ok := s.MinutesSinceOpen(); ok && m < 30 { return }
-  if m, ok := s.MinutesToClose(); ok && m <= 10 { /* 平仓 */ }
+  if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 { return }
+  if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* 平仓 */ }
   ```
 - **持仓**：`s.Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`LongOrders/GetOrders` 是策略订单视角。
 - **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `OpenOrder`/`CloseOrders` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
@@ -533,24 +566,30 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
     slow := pol.DefInt("slow", 20, core.PNorm(15, 60))
     stake := pol.Def("stake", 0, nil) // 基础货币金额，0 = 配置的 stake_amount
     return &strat.TradeStrat{
-        WarmupNum: slow + 2, EachMaxLong: 1, EachMaxShort: 1,
-        OnBar: func(s *strat.StratJob) {
-            fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
-            // 状态式退出：被拒的平仓（如 A 股 T+1）下一根 bar 自动重试
-            if fastMA.Get(0) < slowMA.Get(0) && len(s.LongOrders) > 0 {
-                _ = s.CloseOrders(&strat.ExitReq{Tag: "ma_down", Dirt: core.OdDirtLong})
-            }
-            switch ta.Cross(fastMA, slowMA) {
-            case 1:
-                if len(s.LongOrders) == 0 { _ = s.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: stake}) }
-            case -1:
-                if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
-                    _ = s.OpenOrder(&strat.EnterReq{Tag: "ma_down", Short: true, LegalCost: stake})
-                }
-            }
+        Spec: strat.Spec{
+            WarmupNum: slow + 2,
+            EachMaxLong: 1,
+            EachMaxShort: 1,
         },
-        OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-            if evt.Kind == strat.EvtOrderRejected { log.Warn("order rejected", zap.String("reason", evt.Reject.Reason)) }
+        Handlers: strat.Handlers{
+            OnBar: func(s *strat.StratJob) {
+                fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
+                // 状态式退出：被拒的平仓（如 A 股 T+1）下一根 bar 自动重试
+                if fastMA.Get(0) < slowMA.Get(0) && len(s.LongOrders) > 0 {
+                    _ = s.Exit(strat.Tag("ma_down"), strat.OnSide(strat.Long))
+                }
+                switch ta.Cross(fastMA, slowMA) {
+                case 1:
+                    if len(s.LongOrders) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
+                case -1:
+                    if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+                        _ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
+                    }
+                }
+            },
+            OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+                if evt.Kind == strat.EvtOrderRejected { log.Warn("order rejected", zap.String("reason", evt.Reject.Reason)) }
+            },
         },
     }
 }

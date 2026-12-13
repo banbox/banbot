@@ -71,7 +71,7 @@ func (s *State) ApplyAdjEvent(evt *orm.AdjEvent) {
 		if job.Ins == nil || job.Ins.ID != evt.Sid {
 			continue
 		}
-		job.RescaleLevels(ratio)
+		job.Eng().RescaleLevels(ratio)
 		// the Hub's poller replaces these lists on its own goroutine: read them under the job's order lock
 		long, short := job.OrderLists()
 		rescale(long)
@@ -107,7 +107,8 @@ func (s *State) ApplyAdjEvent(evt *orm.AdjEvent) {
 // RescaleLevels multiplies the price levels the job holds by ratio: the default stop-loss and take-profit
 // prices, the best prices tracked per order (TPMaxs) and the prices of entry and exit requests not yet handed
 // to the order manager. Distances (StopLossVal, TakeProfitVal, ladder Val) scale too; rates do not.
-func (s *StratJob) RescaleLevels(ratio float64) {
+func (e JobEngine) RescaleLevels(ratio float64) {
+	s := e.job
 	if s == nil || ratio <= 0 || ratio == 1 {
 		return
 	}

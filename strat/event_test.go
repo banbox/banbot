@@ -30,12 +30,19 @@ func feedEvents(t *testing.T, live bool) []string {
 	t.Helper()
 	_, stock, at := sessionHubCalendar(t)
 	var log []string
-	st := &TradeStrat{Name: "ev", OnEvent: func(s *StratJob, e *Event) {
-		if e.Warmup {
-			t.Errorf("event %s delivered with Warmup set", e.Kind)
-		}
-		log = append(log, evLabel(e))
-	}}
+	st := &TradeStrat{
+		Spec: Spec{
+			Name: "ev",
+		},
+		Handlers: Handlers{
+			OnEvent: func(s *StratJob, e *Event) {
+				if e.Warmup {
+					t.Errorf("event %s delivered with Warmup set", e.Kind)
+				}
+				log = append(log, evLabel(e))
+			},
+		},
+	}
 	coreState, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -55,9 +62,9 @@ func feedEvents(t *testing.T, live bool) []string {
 			b.Values["status"] = status
 		}
 		job.Env.TimeStop = b.EndMS
-		job.BeforeBar(b)
+		job.Eng().BeforeBar(b)
 		log = append(log, "bar@"+start[len(start)-5:])
-		job.AfterBar(b)
+		job.Eng().AfterBar(b)
 	}
 	bar("2024-03-07 14:30", "2024-03-07 15:00", "", true)
 	bar("2024-03-08 09:30", "2024-03-08 10:00", "", false)
@@ -91,15 +98,22 @@ func TestBarEventsAreDeliveredInOrderAndNeverForWarmup(t *testing.T) {
 
 func TestRoundTheClockMarketHasDayRollsOnly(t *testing.T) {
 	var log []string
-	job := &StratJob{Strat: &TradeStrat{Name: "ev", OnEvent: func(_ *StratJob, e *Event) { log = append(log, evLabel(e)) }},
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "ev",
+		},
+		Handlers: Handlers{
+			OnEvent: func(_ *StratJob, e *Event) { log = append(log, evLabel(e)) },
+		},
+	},
 		Ins: &orm.Instrument{ID: 12, Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
 	hour := int64(3600_000)
 	midnight := time.Date(2024, 3, 8, 0, 0, 0, 0, time.UTC).UnixMilli()
 	for i := int64(-2); i < 3; i++ {
 		b := &orm.DataSeries{Sid: 12, TimeMS: midnight + i*hour, EndMS: midnight + (i+1)*hour, Values: map[string]any{}}
 		job.Env.TimeStop = b.EndMS
-		job.BeforeBar(b)
-		job.AfterBar(b)
+		job.Eng().BeforeBar(b)
+		job.Eng().AfterBar(b)
 	}
 	if want := []string{"day_roll:20240307", "day_roll:20240308"}; !reflect.DeepEqual(log, want) {
 		t.Fatalf("events %v, want %v", log, want)
@@ -107,9 +121,13 @@ func TestRoundTheClockMarketHasDayRollsOnly(t *testing.T) {
 }
 
 func TestNoEventCallbackCostsNothing(t *testing.T) {
-	job := &StratJob{Strat: &TradeStrat{Name: "ev"}, Ins: &orm.Instrument{ID: 12, Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "ev",
+		},
+	}, Ins: &orm.Instrument{ID: 12, Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
 	b := &orm.DataSeries{Sid: 12, TimeMS: 0, EndMS: 60_000, Values: map[string]any{}}
-	job.BeforeBar(b)
+	job.Eng().BeforeBar(b)
 	job.queueEvent(&Event{Kind: EvtOrderRejected})
 	if len(job.ev.queue) != 0 {
 		t.Fatal("a job without OnEvent must not queue events")
@@ -124,10 +142,17 @@ func TestApplyAdjEventDeliversCorpActionAndRollAfterRescale(t *testing.T) {
 	var seen []string
 	var slAtEvent float64
 	mk := func(ins *orm.Instrument) *StratJob {
-		return &StratJob{Strat: &TradeStrat{Name: "s", OnEvent: func(s *StratJob, e *Event) {
-			seen = append(seen, ins.Symbol+"/"+evLabel(e))
-			slAtEvent = s.LongSLPrice
-		}}, Ins: ins, TimeFrame: "1m", Account: "acc", LongSLPrice: 90}
+		return &StratJob{Strat: &TradeStrat{
+			Spec: Spec{
+				Name: "s",
+			},
+			Handlers: Handlers{
+				OnEvent: func(s *StratJob, e *Event) {
+					seen = append(seen, ins.Symbol+"/"+evLabel(e))
+					slAtEvent = s.LongSLPrice
+				},
+			},
+		}, Ins: ins, TimeFrame: "1m", Account: "acc", LongSLPrice: 90}
 	}
 	jobA, jobB := mk(insA), mk(insB)
 	state.SetJobMap("acc", Key(insA, "1m"), map[string]*StratJob{"s": jobA})
@@ -153,11 +178,18 @@ func TestRejectionsAreCountedByReasonAndQueuedForTheJob(t *testing.T) {
 	state.EnsureAccount("acc")
 	ins := &orm.Instrument{ID: 7, Symbol: "AAA", Scope: "test"}
 	var seen []*Rejection
-	job := &StratJob{Strat: &TradeStrat{Name: "s", OnEvent: func(_ *StratJob, e *Event) {
-		if e.Kind == EvtOrderRejected {
-			seen = append(seen, e.Reject)
-		}
-	}}, Ins: ins, TimeFrame: "1d", Account: "acc", Env: &ta.BarEnv{}}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "s",
+		},
+		Handlers: Handlers{
+			OnEvent: func(_ *StratJob, e *Event) {
+				if e.Kind == EvtOrderRejected {
+					seen = append(seen, e.Reject)
+				}
+			},
+		},
+	}, Ins: ins, TimeFrame: "1d", Account: "acc", Env: &ta.BarEnv{}}
 	state.SetJobMap("acc", Key(ins, "1d"), map[string]*StratJob{"s": job})
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 5, Sid: 7, Symbol: "AAA", Timeframe: "1d", Strategy: "s", EnterTag: "buy", Short: true},
 		Enter: &ormo.ExOrder{Amount: 3}, Info: map[string]interface{}{ormo.OdInfoLegalCost: 250.0}}
@@ -169,7 +201,7 @@ func TestRejectionsAreCountedByReasonAndQueuedForTheJob(t *testing.T) {
 	if len(seen) != 0 {
 		t.Fatal("rejections are delivered at the next bar, not inside the order manager")
 	}
-	job.BeforeBar(&orm.DataSeries{Sid: 7, TimeMS: 0, EndMS: 86400_000, Values: map[string]any{}})
+	job.Eng().BeforeBar(&orm.DataSeries{Sid: 7, TimeMS: 0, EndMS: 86400_000, Values: map[string]any{}})
 	if len(seen) != 3 || seen[0].Reason != "no_short" || seen[2].Reason != "insufficient_funds" || seen[0].OrderID != 5 ||
 		!seen[0].Short || seen[0].Cost != 250 || seen[0].Tag != "buy" {
 		t.Fatalf("delivered %+v", seen)

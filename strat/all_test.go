@@ -20,8 +20,10 @@ func TestStratJob_DrawDownExit(t *testing.T) {
 	job := &StratJob{
 		Env: env,
 		Strat: &TradeStrat{
-			GetDrawDownExitRate: func(s *StratJob, od *ormo.InOutOrder, maxChg float64) float64 {
-				return 0.5
+			Handlers: Handlers{
+				GetDrawDownExitRate: func(s *StratJob, od *ormo.InOutOrder, maxChg float64) float64 {
+					return 0.5
+				},
 			},
 		},
 		TPMaxs: make(map[int64]float64),

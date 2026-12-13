@@ -517,9 +517,13 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 		exs := &orm.Instrument{ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 		return &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{field}}}
-			}},
+			Strat: &strat.TradeStrat{
+				Handlers: strat.Handlers{
+					OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{field}}}
+					},
+				},
+			},
 		}
 	}
 
@@ -600,8 +604,10 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+				},
 			},
 		},
 	}
@@ -690,19 +696,23 @@ func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {
 	jobs := []*strat.StratJob{
 		{
 			Strat: &strat.TradeStrat{
-				OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
-				},
-				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+				Handlers: strat.Handlers{
+					OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
+						return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
+					},
+					OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+					},
 				},
 			},
 			Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		},
 		{
 			Strat: &strat.TradeStrat{
-				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 9}}
+				Handlers: strat.Handlers{
+					OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 9}}
+					},
 				},
 			},
 			Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -751,8 +761,10 @@ func TestCollectRuntimeDataSubsRejectsMalformedSubs(t *testing.T) {
 	catalog := NewDataSourceCatalog()
 	jobs := []*strat.StratJob{{
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: "macro", Ins: &orm.Instrument{ID: 0}, TimeFrame: "1d"}}
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: &orm.Instrument{ID: 0}, TimeFrame: "1d"}}
+				},
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -790,17 +802,25 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 		state := strat.NewState()
 		seriesJob := &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{sourceField}}}
-			}},
+			Strat: &strat.TradeStrat{
+				Handlers: strat.Handlers{
+					OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{Source: sourceName, Ins: exs, TimeFrame: "1d", Fields: []string{sourceField}}}
+					},
+				},
+			},
 		}
 		state.SetJobMap("default", strat.Key(exs, "primary"), map[string]*strat.StratJob{"series": seriesJob})
 
 		klineJob := &strat.StratJob{
 			Ins: exs,
-			Strat: &strat.TradeStrat{OnDataSubs: func(*strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: tf, Fields: []string{klineField}}}
-			}},
+			Strat: &strat.TradeStrat{
+				Handlers: strat.Handlers{
+					OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+						return []*series.DataSub{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: tf, Fields: []string{klineField}}}
+					},
+				},
+			},
 		}
 		state.SetInfoJobMap("default", series.DataSubKey(orm.SeriesSourceKline, sid, tf), klineJob)
 		return state
@@ -867,8 +887,10 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {
 	jobs := []*strat.StratJob{{
 		Strat: &strat.TradeStrat{
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+				},
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -942,12 +964,20 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{
-		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
-		{Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
+		{Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
+		{Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		}, Ins: &orm.Instrument{ID: int32(now % 1_000_000), Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 	}
 
 	repo := &stubSeriesRepo{}
@@ -975,9 +1005,13 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 func TestEnsureThirdPartySeriesRangeUnknownSource(t *testing.T) {
 	catalog := resetDataSourcesForTest(t)
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: "missing_source", Ins: s.Ins, TimeFrame: "1d"}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "missing_source", Ins: s.Ins, TimeFrame: "1d"}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 42, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
@@ -999,9 +1033,13 @@ func TestEnsureThirdPartySeriesRangePropagatesFetchFailure(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 77, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 	repo := &stubSeriesRepo{}
@@ -1033,9 +1071,13 @@ func TestEnsureRuntimeSeriesRangeUsesInjectedRepositoryCoverage(t *testing.T) {
 	}
 	repo := &stubSeriesRepo{missing: []orm.MSRange{{Start: 300, Stop: 400}}}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 55, Scope: orm.ScopeCustom, Asset: "index", Symbol: "CPI_US"},
 	}}
 
@@ -1064,9 +1106,13 @@ func TestEnsureRuntimeSeriesRangeMarksEmptyFetchAsHole(t *testing.T) {
 	}
 	repo := &stubSeriesRepo{missing: []orm.MSRange{{Start: 300, Stop: 400}}}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 56, Scope: orm.ScopeCustom, Asset: "index", Symbol: "PMI_CN"},
 	}}
 
@@ -1090,9 +1136,13 @@ func TestEnsureThirdPartySeriesRangeRejectsSourceMetadataMismatch(t *testing.T) 
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: "4h"}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: "4h"}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 88, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
@@ -1113,9 +1163,13 @@ func TestEnsureThirdPartySeriesRangePropagatesRepoFailure(t *testing.T) {
 		t.Fatalf("RegisterDataSource failed: %v", err)
 	}
 	jobs := []*strat.StratJob{{
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: src.info.Name, Ins: s.Ins, TimeFrame: src.info.TimeFrame}}
+				},
+			},
+		},
 		Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 	src.rows = []*orm.DataRecord{{TimeMS: 100, EndMS: 200, Values: map[string]any{"value": 1.0}}}

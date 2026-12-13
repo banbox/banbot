@@ -12,7 +12,11 @@ var envKey = EnvKey{Sid: 2, TF: "1h"}
 
 func TestStateLookupJobUsesStateRegistry(t *testing.T) {
 	state := NewState()
-	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}, Env: &ta.BarEnv{}}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "strategy",
+		},
+	}, Env: &ta.BarEnv{}}
 	state.SetJobMap("account", btc1m, map[string]*StratJob{"strategy": job})
 	if got := state.LookupJob("account", btc1m, "strategy"); got != job {
 		t.Fatalf("LookupJob() = %p, want %p", got, job)
@@ -24,7 +28,11 @@ func TestStateLookupJobUsesStateRegistry(t *testing.T) {
 
 func TestStateJobSnapshotsDoNotExposeMutableRegistries(t *testing.T) {
 	state := NewState()
-	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}, Env: &ta.BarEnv{}}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "strategy",
+		},
+	}, Env: &ta.BarEnv{}}
 	state.SetJobMap("account", btc1m, map[string]*StratJob{"strategy": job})
 	state.SetInfoJobMap("account", "custom", job)
 
@@ -95,7 +103,11 @@ func TestStateRegistrySettersOwnMembershipAndInvalidateViews(t *testing.T) {
 	state.EnsureAccount("account")
 	before := state.JobMapsView("account")
 	infoBefore := state.InfoJobMapView("account")
-	job := &StratJob{Strat: &TradeStrat{Name: "strategy"}}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "strategy",
+		},
+	}}
 	members := map[string]*StratJob{"strategy": job}
 	infoMembers := []*StratJob{job}
 	state.SetJobMap("account", envKey, members)
@@ -113,7 +125,11 @@ func TestStateRegistrySettersOwnMembershipAndInvalidateViews(t *testing.T) {
 func TestPublishedRegistryReadsDoNotAllocate(t *testing.T) {
 	state := NewState()
 	state.SetJobMap("account", envKey, map[string]*StratJob{"job": {}})
-	state.SetInfoJobMap("account", "subscription", &StratJob{Strat: &TradeStrat{Name: "job"}})
+	state.SetInfoJobMap("account", "subscription", &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "job",
+		},
+	}})
 	_ = state.JobMapView("account", envKey)
 	_ = state.InfoJobMapView("account")
 	allocations := testing.AllocsPerRun(1000, func() {

@@ -174,7 +174,8 @@ func dayBounds(cal *calendar.Calendar, date int32) (openMS, closeMS int64, ok bo
 // for every main bar of the job, warm-up bars included: those only advance the tracker. It delivers, in
 // order, the rejections queued since the last bar, EvtDayRoll and EvtSessionOpen when the bar starts a new
 // trading day, and EvtSuspend / EvtResume when the instrument status of the bar changed.
-func (s *StratJob) BeforeBar(bar *orm.DataSeries) {
+func (e JobEngine) BeforeBar(bar *orm.DataSeries) {
+	s := e.job
 	if s == nil || bar == nil {
 		return
 	}
@@ -221,7 +222,8 @@ func (s *StratJob) BeforeBar(bar *orm.DataSeries) {
 
 // AfterBar is the delivery point after the job's main bar callback: EvtSessionClose once the bar reaches the
 // close of the trading day.
-func (s *StratJob) AfterBar(bar *orm.DataSeries) {
+func (e JobEngine) AfterBar(bar *orm.DataSeries) {
+	s := e.job
 	if !s.wantsEvents() || bar == nil {
 		return
 	}
@@ -396,6 +398,6 @@ func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64,
 	if state := s.jobState(); state != nil {
 		state.rejects.add(s.Ins.Symbol, reason)
 	}
-	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.runtimeTimeMS(), Reject: &Rejection{Reason: reason, Enter: true,
+	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.NowMS(), Reject: &Rejection{Reason: reason, Enter: true,
 		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: qty, Price: price, Msg: msg}})
 }

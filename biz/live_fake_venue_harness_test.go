@@ -648,27 +648,31 @@ func fvRegisterStrategy() {
 	fvRegister.Do(func() {
 		strat.RegisterStrategy(fvStrat, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:    1,
-				EachMaxLong:  10,
-				EachMaxShort: 10,
-				OnBar: func(s *strat.StratJob) {
-					if cur := fvEnv; cur != nil && cur.script != nil {
-						cur.script(s)
-					}
+				Spec: strat.Spec{
+					WarmupNum:    1,
+					EachMaxLong:  10,
+					EachMaxShort: 10,
 				},
-				OnEvent: func(_ *strat.StratJob, evt *strat.Event) {
-					if cur := fvEnv; cur != nil {
-						fvEnvMu.Lock()
-						cur.events = append(cur.events, *evt)
-						fvEnvMu.Unlock()
-					}
-				},
-				OnOrderChange: func(_ *strat.StratJob, od *ormo.InOutOrder, chgType int) {
-					if cur := fvEnv; cur != nil {
-						fvEnvMu.Lock()
-						cur.changes = append(cur.changes, scnChange{od: od, kind: chgType})
-						fvEnvMu.Unlock()
-					}
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if cur := fvEnv; cur != nil && cur.script != nil {
+							cur.script(s)
+						}
+					},
+					OnEvent: func(_ *strat.StratJob, evt *strat.Event) {
+						if cur := fvEnv; cur != nil {
+							fvEnvMu.Lock()
+							cur.events = append(cur.events, *evt)
+							fvEnvMu.Unlock()
+						}
+					},
+					OnOrderChange: func(_ *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+						if cur := fvEnv; cur != nil {
+							fvEnvMu.Lock()
+							cur.changes = append(cur.changes, scnChange{od: od, kind: chgType})
+							fvEnvMu.Unlock()
+						}
+					},
 				},
 			}
 		})

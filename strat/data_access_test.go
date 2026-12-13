@@ -199,14 +199,16 @@ func ExampleNewDataSub() {
 	sub.SeriesFields = []string{"value"}
 	sub.WarmupNum = 10
 	strategy := &TradeStrat{
-		OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} },
-		OnData: func(job *StratJob, _ DataEvent) {
-			fmt.Println(job.Data(sub).Float64("value"))
+		Handlers: Handlers{
+			OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} },
+			OnData: func(job *StratJob, _ *DataEvent) {
+				fmt.Println(job.Data(sub).Float64("value"))
+			},
 		},
 	}
 	job := &StratJob{Strat: strategy, Ins: &orm.Instrument{ID: 1}, DataHub: NewDataHub()}
-	fields := job.SetData(&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]any{"value": 1.0}})
-	strategy.OnData(job, DataEvent{DataFields: fields, Role: DataRoleCustom, Symbol: job.Ins})
+	fields := job.Eng().SetData(&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]any{"value": 1.0}})
+	strategy.OnData(job, &DataEvent{DataFields: fields, Role: DataRoleCustom, Symbol: job.Ins})
 	// Output:
 	// 1
 }

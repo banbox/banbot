@@ -60,29 +60,34 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 		Outputs: []derive.Output{{Name: "value", Expr: "BTC-ETH"}}})
 	var orderID int64
 	var callbacks int
-	strategy := &strat.TradeStrat{Name: tag,
-		OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
-		OnData: strat.RouteData(strat.DataHandlers{
-			Derived: func(job *strat.StratJob, event strat.DataEvent) {
-				callbacks++
-				if event.DoneMS != closeMS || event.Float64("value") != 25 || lite.TimeMS() != closeMS {
-					t.Fatalf("derived event at %d with value %v, backtest clock %d",
-						event.DoneMS, event.Float64("value"), lite.TimeMS())
-				}
-				if err := job.OpenOrder(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
-					t.Fatal(err)
-				}
-				entered, exited, err := biz.ProcessJobOrders(job)
-				if err != nil || len(entered) != 1 || len(exited) != 0 {
-					t.Fatalf("processing derived entry returned %d entries, %d exits, %v", len(entered), len(exited), err)
-				}
-				orderID = entered[0].ID
-			},
-		}),
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: tag,
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
+			OnData: strat.RouteData(strat.DataHandlers{
+				Derived: func(job *strat.StratJob, event *strat.DataEvent) {
+					callbacks++
+					if event.DoneMS != closeMS || event.Float64("value") != 25 || lite.TimeMS() != closeMS {
+						t.Fatalf("derived event at %d with value %v, backtest clock %d",
+							event.DoneMS, event.Float64("value"), lite.TimeMS())
+					}
+					if err := job.OpenOrder(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
+						t.Fatal(err)
+					}
+					entered, exited, err := biz.ProcessJobOrders(job)
+					if err != nil || len(entered) != 1 || len(exited) != 0 {
+						t.Fatalf("processing derived entry returned %d entries, %d exits, %v", len(entered), len(exited), err)
+					}
+					orderID = entered[0].ID
+				},
+			}),
+		},
 	}
 	job := &strat.StratJob{Account: deps.DefaultAccount, TimeFrame: tf, Ins: a, Strat: strategy,
 		Env: env, DataHub: strat.NewDataHub()}
-	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	subs := strat.CollectDataSubsWithSymbolState(symbols, job)
 	job.DataHub.Configure(subs)
 	if err := deps.Strategies.ConfigureDerivedJob(job.Account, job, subs); err != nil {

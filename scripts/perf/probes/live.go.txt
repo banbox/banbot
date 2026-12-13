@@ -69,14 +69,14 @@ func newPerfLive(tb testing.TB) *perfLive {
 	check(symbols.CacheExSymbolChecked(f.symbol))
 	const strategy = "perf-paper"
 	strat.RegisterStrategy(strategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{perfBarTF}, OnBar: func(job *strat.StratJob) {
+		return &strat.TradeStrat{Spec: strat.Spec{RunTimeFrames: []string{perfBarTF}}, Handlers: strat.Handlers{OnBar: func(job *strat.StratJob) {
 			f.callbacks++
 			if f.index%4 == 1 {
-				if err := job.OpenOrder(&strat.EnterReq{Tag: "perf-entry", Amount: 1}); err != nil {
+				if err := job.Enter(strat.Long, strat.Tag("perf-entry"), strat.Amount(1)); err != nil {
 					tb.Fatal(err)
 				}
 			}
-		}}
+		}}}
 	})
 	initial := decimal.NewFromInt(100_000)
 	unit := decimal.NewFromInt(1)

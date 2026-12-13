@@ -178,8 +178,10 @@ import (
 
 func %s(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum:   100,
-		OnBar: func(s *strat.StratJob) {
+		Spec: strat.Spec{WarmupNum: 100},
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+			},
 		},
 	}
 }

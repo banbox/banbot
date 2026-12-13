@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
@@ -54,7 +55,7 @@ func ValidateBacktestRunSpec(spec *config.RunSpec) error {
 func validateBacktestStrategyNames(spec *config.RunSpec) error {
 	// Script strategies resolve against the active workspace store at runtime.
 	missing := spec.Config().UnregisteredTimeSeries(func(name string) bool {
-		if strings.HasPrefix(name, strat.ScriptStratPrefix) {
+		if strings.HasPrefix(name, stratjs.Prefix) {
 			return true
 		}
 		_, ok := strat.GetStrategyFactory(name)

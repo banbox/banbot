@@ -126,7 +126,7 @@ func collectDataSubs(symbols *orm.Catalog, job *StratJob, fin *[]*DataSub) []*Da
 					out = append(out, sub) // policy timeframe discovery has no trading symbol
 					continue
 				}
-				bound, legs, err := job.ExpandDerivedSub(sub)
+				bound, legs, err := job.Eng().ExpandDerivedSub(sub)
 				if err != nil {
 					panic(err)
 				}

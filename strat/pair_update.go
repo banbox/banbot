@@ -213,7 +213,7 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 				if job == nil {
 					continue
 				}
-				snapshot := job.ExecutionSnapshot()
+				snapshot := job.Eng().ExecutionSnapshot()
 				if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
 					return nil, errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
 				}
@@ -364,11 +364,11 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 			if stgMap, ok := accJobs[envKey]; ok {
 				if job, ok := stgMap[req.Strat.Name]; ok {
 					if req.CloseOnRemove {
-						job.SetOpenLimits(-1, -1)
+						job.Eng().SetOpenLimits(-1, -1)
 						// Keep a disabled job routable until every outstanding order
 						// reaches a terminal state. Live order events can arrive after
 						// this method returns.
-						job.SetPairRemovalPending(true)
+						job.Eng().SetPairRemovalPending(true)
 						shutdownJobs = append(shutdownJobs, job)
 						for msgType, pairs := range unRegWsJobLocked(strategyState, job) {
 							pendingUnwatches[msgType] = append(pendingUnwatches[msgType], pairs...)
@@ -380,13 +380,13 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 							pair:    pair,
 							job:     job,
 						})
-						snapshot := job.ExecutionSnapshot()
+						snapshot := job.Eng().ExecutionSnapshot()
 						if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
 							res.ExitOrders[acc] = append(res.ExitOrders[acc], snapshot.LongOrders...)
 							res.ExitOrders[acc] = append(res.ExitOrders[acc], snapshot.ShortOrders...)
 						}
 					} else {
-						job.SetOpenLimits(-1, -1)
+						job.Eng().SetOpenLimits(-1, -1)
 					}
 				}
 			}

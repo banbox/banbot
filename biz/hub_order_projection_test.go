@@ -118,7 +118,11 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	m.config.Client = client
 	var callbacks []*ormo.InOutOrder
 	m.callback = func(od *ormo.InOutOrder, _ bool) { callbacks = append(callbacks, od) }
-	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{Name: "ts"}, TimeFrame: "1m"}
+	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "ts",
+		},
+	}, TimeFrame: "1m"}
 	var accepted *ormo.InOutOrder
 	job.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
 		if kind == strat.OdChgExit {

@@ -66,29 +66,33 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 	deps := rt.BizDeps()
 	runner := &r1BacktestRunner{runtime: rt, symbol: symbol}
 	strategy := &strat.TradeStrat{
-		Name: "r1-" + id,
-		OnData: func(_ *strat.StratJob, event strat.DataEvent) {
-			if event.DataFields == nil {
-				t.Fatalf("runtime %s callback received no data fields", id)
-			}
-			runner.result.times = append(runner.result.times, event.TimeMS)
-			price := event.Float64("close")
-			rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, price)
-			runner.result.prices = append(runner.result.prices,
-				rt.Market.Prices.GetLastBarPriceAt(symbol.ID))
-			orderID := int64(len(runner.result.times))
-			rt.Orders.AddHistoricalOrder(&ormo.InOutOrder{
-				IOrder: &ormo.IOrder{ID: orderID, Symbol: symbol.Symbol},
-				Enter:  &ormo.ExOrder{Filled: 1},
-			})
-			runner.result.orderIDs = append(runner.result.orderIDs, orderID)
-			rt.Trading.Wallet("default").SetWallets(map[string]float64{
-				"USDT": 1_000 + float64(orderID),
-			})
-			rt.Core.AddTfPairHits("1m", symbol.ID, 1)
-			if runner.hook != nil {
-				runner.hook(runner)
-			}
+		Spec: strat.Spec{
+			Name: "r1-" + id,
+		},
+		Handlers: strat.Handlers{
+			OnData: func(_ *strat.StratJob, event *strat.DataEvent) {
+				if event.DataFields == nil {
+					t.Fatalf("runtime %s callback received no data fields", id)
+				}
+				runner.result.times = append(runner.result.times, event.TimeMS)
+				price := event.Float64("close")
+				rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, price)
+				runner.result.prices = append(runner.result.prices,
+					rt.Market.Prices.GetLastBarPriceAt(symbol.ID))
+				orderID := int64(len(runner.result.times))
+				rt.Orders.AddHistoricalOrder(&ormo.InOutOrder{
+					IOrder: &ormo.IOrder{ID: orderID, Symbol: symbol.Symbol},
+					Enter:  &ormo.ExOrder{Filled: 1},
+				})
+				runner.result.orderIDs = append(runner.result.orderIDs, orderID)
+				rt.Trading.Wallet("default").SetWallets(map[string]float64{
+					"USDT": 1_000 + float64(orderID),
+				})
+				rt.Core.AddTfPairHits("1m", symbol.ID, 1)
+				if runner.hook != nil {
+					runner.hook(runner)
+				}
+			},
 		},
 	}
 	job := &strat.StratJob{

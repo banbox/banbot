@@ -130,22 +130,26 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 		strat.AddStratGroup("test_funding_sub", map[string]strat.FuncMakeStrat{
 			"v1": func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 				return &strat.TradeStrat{
-					WarmupNum: 1,
-					OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
-						return []*series.DataSub{{
-							Source:    orm.SeriesSourceFundingRate,
-							Ins:       j.Ins,
-							TimeFrame: "8h",
-						}}
+					Spec: strat.Spec{
+						WarmupNum: 1,
 					},
-					OnData: func(j *strat.StratJob, evt strat.DataEvent) {
-						if !j.IsWarmUp {
-							if _, ok := evt.RawValue("rate"); ok {
-								fundingSubObservedMu.Lock()
-								fundingSubObservedRates = append(fundingSubObservedRates, evt.Float64("rate"))
-								fundingSubObservedMu.Unlock()
+					Handlers: strat.Handlers{
+						OnDataSubs: func(j *strat.StratJob) []*series.DataSub {
+							return []*series.DataSub{{
+								Source:    orm.SeriesSourceFundingRate,
+								Ins:       j.Ins,
+								TimeFrame: "8h",
+							}}
+						},
+						OnData: func(j *strat.StratJob, evt *strat.DataEvent) {
+							if !j.IsWarmUp {
+								if _, ok := evt.RawValue("rate"); ok {
+									fundingSubObservedMu.Lock()
+									fundingSubObservedRates = append(fundingSubObservedRates, evt.Float64("rate"))
+									fundingSubObservedMu.Unlock()
+								}
 							}
-						}
+						},
 					},
 				}
 			},

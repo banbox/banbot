@@ -40,9 +40,13 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
-			Name: "stg",
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			Spec: strat.Spec{
+				Name: "stg",
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+				},
 			},
 		},
 	}
@@ -104,8 +108,13 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 		})},
 	})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
-		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
+		Spec: strat.Spec{
+			Name: "macro",
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3}}
+			},
 		},
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
@@ -133,8 +142,13 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 		})},
 	})
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 5, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
-		Name: "macro", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
+		Spec: strat.Spec{
+			Name: "macro",
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
+			},
 		},
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
@@ -188,9 +202,13 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 101, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: sourceName, Ins: s.Ins, TimeFrame: "1d"}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: sourceName, Ins: s.Ins, TimeFrame: "1d"}}
+				},
+			},
+		},
 	}
 	plan, err := backtestBootstrapPlanWithCatalog(catalog, []*strat.StratJob{job}, &config.TimeTuple{StartMS: 100, EndMS: 200})
 	if err != nil {
@@ -225,9 +243,13 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	deps := trader.RuntimeDependencies()
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 102, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-		Strat: &strat.TradeStrat{OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: "opt_runtime_missing_catalog_test", Ins: s.Ins, TimeFrame: "1d"}}
-		}},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: "opt_runtime_missing_catalog_test", Ins: s.Ins, TimeFrame: "1d"}}
+				},
+			},
+		},
 	}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"test": job})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
@@ -251,15 +273,19 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 13, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
-			Name: "mixed",
-			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-				return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
+			Spec: strat.Spec{
+				Name: "mixed",
 			},
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{
-					{Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: "4h", WarmupNum: 2},
-					{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3},
-				}
+			Handlers: strat.Handlers{
+				OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
+					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
+				},
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{
+						{Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: "4h", WarmupNum: 2},
+						{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3},
+					}
+				},
 			},
 		},
 	}
@@ -281,12 +307,26 @@ func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 			TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
-	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "a", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-		return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
-	}}}
-	job2 := &strat.StratJob{Ins: &orm.Instrument{ID: 22, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}, Strat: &strat.TradeStrat{Name: "b", OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-		return []*series.DataSub{{Source: "flow", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
-	}}}
+	job1 := &strat.StratJob{Ins: &orm.Instrument{ID: 21, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "a",
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 1}}
+			},
+		},
+	}}
+	job2 := &strat.StratJob{Ins: &orm.Instrument{ID: 22, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}, Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "b",
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+				return []*series.DataSub{{Source: "flow", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 2}}
+			},
+		},
+	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job1.Ins, "1h"), map[string]*strat.StratJob{"a": job1})
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job2.Ins, "1h"), map[string]*strat.StratJob{"b": job2})
 

@@ -73,7 +73,7 @@ OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
     }
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(job *strat.StratJob, d strat.DataEvent) {
+    Custom: func(job *strat.StratJob, d *strat.DataEvent) {
         switch d.Source {
         case orm.SeriesSourceFundingRate:
             rate := d.Float64("rate")
@@ -84,7 +84,7 @@ OnData: strat.RouteData(strat.DataHandlers{
             }
         }
     },
-    Main: func(job *strat.StratJob, _ strat.DataEvent) { /* main K-line logic */ },
+    Main: func(job *strat.StratJob, _ *strat.DataEvent) { /* main K-line logic */ },
 }),
 ```
 
@@ -155,36 +155,40 @@ Return subscriptions from `OnDataSubs` and process the fields in `OnData`:
 func init() {
 	strat.RegisterStrategy("metric_demo", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			Name: "metric_demo",
-			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{{
-					Source:       "my_metric",
-					Ins:          job.Ins,
-					TimeFrame:    "8h",
-					WarmupNum:    30,
-					Fields:       []string{"value"},
-					SeriesFields: []string{"value"},
-				}}
+			Spec: strat.Spec{
+				Name: "metric_demo",
 			},
-			OnData: strat.RouteData(strat.DataHandlers{
-				Custom: func(job *strat.StratJob, data strat.DataEvent) {
-					if data.Source != "my_metric" {
-						return
-					}
-					value := data.Float64("value")
-					if !job.DataHub.AllReady() {
-						return
-					}
-					latest := job.DataHub.Get(data.TimeFrame, data.Source, data.Sid)
-					_, _ = value, latest
+			Handlers: strat.Handlers{
+				OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{{
+						Source:       "my_metric",
+						Ins:          job.Ins,
+						TimeFrame:    "8h",
+						WarmupNum:    30,
+						Fields:       []string{"value"},
+						SeriesFields: []string{"value"},
+					}}
 				},
-			}),
+				OnData: strat.RouteData(strat.DataHandlers{
+					Custom: func(job *strat.StratJob, data *strat.DataEvent) {
+						if data.Source != "my_metric" {
+							return
+						}
+						value := data.Float64("value")
+						if !job.DataHub.AllReady() {
+							return
+						}
+						latest := job.DataHub.Get(data.TimeFrame, data.Source, data.Sid)
+						_, _ = value, latest
+					},
+				}),
+			},
 		}
 	})
 }
 ```
 
-`DataEvent` embeds `*DataFields`, so existing field methods such as `Series` and `Float64` remain directly available. Assign `OnData` directly when the strategy has no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ...})` to filter or handle each event class separately. `OnData` cannot be configured together with `OnBar` or `OnInfoBar`; strategy construction fails immediately so primary K-line logic cannot be silently skipped or executed twice.
+`DataEvent` embeds `*DataFields`, so existing field methods such as `Series` and `Float64` remain directly available. Assign `OnData` directly when the strategy has no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ...})` to filter or handle each event class separately. `OnData` may be set together with `OnBar`: main K-line events go to `OnBar` and every other event to `OnData`, so primary K-line logic is never executed twice. Pushed trades, order books and live K-lines reach `OnData` as `DataRoleTrades/DataRoleDepth/DataRoleLive`.
 
 `TimeFrame` must match the source's `SeriesInfo`. Regular periods use FrequencyBar; irregular streams may declare `TimeFrame: "event"` and `Frequency: orm.FrequencyEvent`, but still need a capable reader. Event WarmupNum counts observations: the source must implement `ObservationWarmupSource.WarmupStart` to resolve a real history start. Missing capability fails instead of backfilling with an invented event interval. At startup, banbot merges duplicate subscriptions by `(source, sid, timeframe)`, merges their field lists, and uses the largest `WarmupNum`. During backtesting, it fills history first, then replays data together with K-lines in time order. During live trading, it fills history first and then activates live subscriptions. An unregistered source, a mismatched timeframe, or a declared subscription without `OnData` or a compatible callback causes startup to fail.
 

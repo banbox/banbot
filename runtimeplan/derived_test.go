@@ -14,13 +14,17 @@ func TestInspectExpandsDerivedLegs(t *testing.T) {
 	const name = "runtime_plan_derived_fixture"
 	strat.RegisterStrategy(name, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"15m"},
-			OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
-				sub := job.DeriveSub("1h", "zscore(ma(BTC.close-ETH.volume,4),8)")
-				sub.WarmupNum = 10
-				return []*series.DataSub{sub}
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"15m"},
 			},
-			OnData: func(*strat.StratJob, strat.DataEvent) {},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
+					sub := job.DeriveSub("1h", "zscore(ma(BTC.close-ETH.volume,4),8)")
+					sub.WarmupNum = 10
+					return []*series.DataSub{sub}
+				},
+				OnData: func(*strat.StratJob, *strat.DataEvent) {},
+			},
 		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(name) })

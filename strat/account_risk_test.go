@@ -108,8 +108,13 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
 	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: orm.NewCatalog()})
-	zeroJob := &StratJob{Strat: &TradeStrat{Name: "zero", runtimeExplicit: true}, Account: "default"}
-	zeroJob.BindRuntimeState(emptyState, emptyCore, emptyClock)
+	zeroJob := &StratJob{Strat: &TradeStrat{
+		runtimeExplicit: true,
+		Spec: Spec{
+			Name: "zero",
+		},
+	}, Account: "default"}
+	zeroJob.Eng().BindRuntimeState(emptyState, emptyCore, emptyClock)
 	if got := zeroJob.AccountEquity(); got != core.AmtDust {
 		t.Fatalf("zero-config AccountEquity() = %v, want %v", got, core.AmtDust)
 	}
@@ -129,10 +134,16 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	}
 	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgWithWallet, ""), Symbols: orm.NewCatalog()})
 	job := &StratJob{
-		Strat:   &TradeStrat{Name: "wallet_fb", runtimeConfig: cfgWithWallet, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgWithWallet,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "wallet_fb",
+			},
+		},
 		Account: "default",
 	}
-	job.BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
+	job.Eng().BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
 	if got := job.AccountEquity(); got != 10000 {
 		t.Fatalf("uninitialized wallet AccountEquity() = %v, want 10000", got)
 	}
@@ -147,10 +158,16 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	}
 	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgStakeOnly, ""), Symbols: orm.NewCatalog()})
 	stakeJob := &StratJob{
-		Strat:   &TradeStrat{Name: "stake_fb", runtimeConfig: cfgStakeOnly, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgStakeOnly,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "stake_fb",
+			},
+		},
 		Account: "default",
 	}
-	stakeJob.BindRuntimeState(stateStake, emptyCore, emptyClock)
+	stakeJob.Eng().BindRuntimeState(stateStake, emptyCore, emptyClock)
 	if got := stakeJob.AccountEquity(); got != 350 {
 		t.Fatalf("stake fallback AccountEquity() = %v, want 350", got)
 	}
@@ -170,11 +187,11 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 
 	// Warmup must not overwrite HWM or expose live drift; returns fallback equity and 0 drawdown.
 	current = AccountMetrics{Equity: 50000, Available: 50000, Valid: true}
-	job.SetWarmUp(true)
+	job.Eng().SetWarmUp(true)
 	if eq, dd := job.AccountEquity(), job.AccountDrawdown(); eq != 10000 || dd != 0 {
 		t.Fatalf("warmup metrics = (%v, %v), want (10000, 0)", eq, dd)
 	}
-	job.SetWarmUp(false)
+	job.Eng().SetWarmUp(false)
 
 	// Peak rises to 12500.
 	current = AccountMetrics{Equity: 12500, Available: 9500, Valid: true}
@@ -190,10 +207,16 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 
 	// Another job on the same runtime & account shares the same High-Water Mark.
 	peerJob := &StratJob{
-		Strat:   &TradeStrat{Name: "peer", runtimeConfig: cfgWithWallet, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgWithWallet,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "peer",
+			},
+		},
 		Account: "default",
 	}
-	peerJob.BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
+	peerJob.Eng().BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
 	if dd := peerJob.AccountDrawdown(); math.Abs(dd-0.20) > 1e-12 {
 		t.Fatalf("peer job AccountDrawdown() = %.12f, want 0.20", dd)
 	}
@@ -260,11 +283,13 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 	}
 
 	stgy := &TradeStrat{
-		Name:            "test:risk",
 		runtimeConfig:   cfg,
 		runtimeCore:     coreState,
 		runtimeClock:    clock,
 		runtimeExplicit: true,
+		Spec: Spec{
+			Name: "test:risk",
+		},
 	}
 	job := &StratJob{rt: &jobRuntime{symbols: symbols},
 		Strat:         stgy,
@@ -278,8 +303,8 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		ExgStopLoss:   true,
 		ExgTakeProfit: true,
 	}
-	job.BindRuntimeState(state, coreState, clock)
-	job.BindRuntimeMarket(prices, clock)
+	job.Eng().BindRuntimeState(state, coreState, clock)
+	job.Eng().BindRuntimeMarket(prices, clock)
 	return job, metrics
 }
 
@@ -418,8 +443,8 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	if err := tinyJob.OpenOrder(&EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err != nil {
 		t.Fatalf("a typed refusal is not an error: %v", err.Short())
 	}
-	if tinyJob.PendingEntryCount() != 0 || tinyJob.jobState().RejectCounts()["below_min_notional"] != 1 {
-		t.Fatalf("tiny risk-sized cost: pending=%d counts=%v", tinyJob.PendingEntryCount(), tinyJob.jobState().RejectCounts())
+	if tinyJob.Eng().PendingEntryCount() != 0 || tinyJob.jobState().RejectCounts()["below_min_notional"] != 1 {
+		t.Fatalf("tiny risk-sized cost: pending=%d counts=%v", tinyJob.Eng().PendingEntryCount(), tinyJob.jobState().RejectCounts())
 	}
 
 	// 12) Invalid RiskRate and invalid stop-loss direction rejected.

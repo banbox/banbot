@@ -41,7 +41,8 @@ func (s *State) OrderProcessorBindingsMatch(owner any, account string) bool {
 
 // ProcessRuntimeOrders reports whether this job belongs to an explicit runtime.
 // Runtime jobs never fall back to a process-wide account with the same name.
-func (s *StratJob) ProcessRuntimeOrders() ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error, bool) {
+func (e JobEngine) ProcessRuntimeOrders() ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error, bool) {
+	s := e.job
 	if s == nil {
 		return nil, nil, nil, false
 	}
@@ -93,12 +94,14 @@ type executionStateMu struct {
 	callbackEvent   string
 	callbackOrdinal int
 	peakEquity      float64
-	intraday        atomic.Pointer[intradayJobState]
+	bars            atomic.Pointer[BarHistory]
+	locals          sync.Map
 }
 
 // WithOrderEvent supplies stable provenance for actions queued by a callback.
 // The manager serializes callbacks; user code runs outside the queue mutex.
-func (s *StratJob) WithOrderEvent(eventID string, callback func()) {
+func (e JobEngine) WithOrderEvent(eventID string, callback func()) {
+	s := e.job
 	state := s.executionState()
 	state.mu.Lock()
 	previous, ordinal := state.callbackEvent, state.callbackOrdinal
@@ -143,7 +146,8 @@ func (s *StratJob) LastBarEndMS() int64 {
 // ExecutionSnapshot returns a coherent copy of the job's mutable execution
 // state. Returned order/request slices are independent from the job slice
 // headers, while their elements remain owned by the order manager/strategy.
-func (s *StratJob) ExecutionSnapshot() ExecutionSnapshot {
+func (e JobEngine) ExecutionSnapshot() ExecutionSnapshot {
+	s := e.job
 	if s == nil {
 		return ExecutionSnapshot{}
 	}
@@ -165,7 +169,8 @@ func (s *StratJob) ExecutionSnapshot() ExecutionSnapshot {
 	return snapshot
 }
 
-func (s *StratJob) SetWarmUp(value bool) {
+func (e JobEngine) SetWarmUp(value bool) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -186,7 +191,8 @@ func (s *StratJob) IsWarmUpState() bool {
 	return warmup
 }
 
-func (s *StratJob) PendingEntryCount() int {
+func (e JobEngine) PendingEntryCount() int {
+	s := e.job
 	if s == nil {
 		return 0
 	}
@@ -208,7 +214,8 @@ func (s *StratJob) OrderCounts() (orderNum, enteredNum int) {
 	return orderNum, enteredNum
 }
 
-func (s *StratJob) SetOpenLimits(long, short int) {
+func (e JobEngine) SetOpenLimits(long, short int) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -218,7 +225,8 @@ func (s *StratJob) SetOpenLimits(long, short int) {
 	state.mu.Unlock()
 }
 
-func (s *StratJob) SetPairRemovalPending(value bool) {
+func (e JobEngine) SetPairRemovalPending(value bool) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -228,7 +236,8 @@ func (s *StratJob) SetPairRemovalPending(value bool) {
 	state.mu.Unlock()
 }
 
-func (s *StratJob) PairRemovalPending() bool {
+func (e JobEngine) PairRemovalPending() bool {
+	s := e.job
 	if s == nil {
 		return false
 	}
@@ -239,7 +248,8 @@ func (s *StratJob) PairRemovalPending() bool {
 	return pending
 }
 
-func (s *StratJob) SetOrderCounts(orderNum, enteredNum int) {
+func (e JobEngine) SetOrderCounts(orderNum, enteredNum int) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -251,7 +261,8 @@ func (s *StratJob) SetOrderCounts(orderNum, enteredNum int) {
 
 // SetProjectedOrders publishes shared-ledger compatibility membership under
 // the same lock used by callback snapshots and request admission.
-func (s *StratJob) SetProjectedOrders(long, short []*ormo.InOutOrder) {
+func (e JobEngine) SetProjectedOrders(long, short []*ormo.InOutOrder) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -269,7 +280,8 @@ func (s *StratJob) SetProjectedOrders(long, short []*ormo.InOutOrder) {
 	}
 }
 
-func (s *StratJob) AddOrderCount(delta int) {
+func (e JobEngine) AddOrderCount(delta int) {
+	s := e.job
 	if s == nil || delta == 0 {
 		return
 	}
@@ -323,7 +335,8 @@ func (s *StratJob) enqueueExit(req *ExitReq) bool {
 // DrainOrderRequests atomically takes pending requests. Processing and
 // callbacks happen after the lock is released, so a callback can safely queue
 // another request for the next loop iteration.
-func (s *StratJob) DrainOrderRequests() ([]*EnterReq, []*ExitReq) {
+func (e JobEngine) DrainOrderRequests() ([]*EnterReq, []*ExitReq) {
+	s := e.job
 	if s == nil {
 		return nil, nil
 	}
@@ -335,7 +348,8 @@ func (s *StratJob) DrainOrderRequests() ([]*EnterReq, []*ExitReq) {
 	return enters, exits
 }
 
-func (s *StratJob) DropEntryRequests() []*EnterReq {
+func (e JobEngine) DropEntryRequests() []*EnterReq {
+	s := e.job
 	if s == nil {
 		return nil
 	}
@@ -370,7 +384,8 @@ func (s *StratJob) beginOrderProcessing() bool {
 // order-manager implementations in the biz package; a false result means a
 // concurrent/recursive caller should let the active drain loop pick up any
 // newly queued requests.
-func (s *StratJob) BeginOrderProcessing() bool {
+func (e JobEngine) BeginOrderProcessing() bool {
+	s := e.job
 	return s.beginOrderProcessing()
 }
 
@@ -386,7 +401,8 @@ func (s *StratJob) endOrderProcessing() {
 
 // EndOrderProcessing releases the job-owned order drain started by
 // BeginOrderProcessing.
-func (s *StratJob) EndOrderProcessing() {
+func (e JobEngine) EndOrderProcessing() {
+	s := e.job
 	s.endOrderProcessing()
 }
 
@@ -413,6 +429,7 @@ func (s *StratJob) finishOrderProcessing() bool {
 // FinishOrderProcessing releases the active order drain if the queue is
 // empty. It returns false when a producer queued more work and the owner must
 // continue draining. This is exported for the biz order-manager package.
-func (s *StratJob) FinishOrderProcessing() bool {
+func (e JobEngine) FinishOrderProcessing() bool {
+	s := e.job
 	return s.finishOrderProcessing()
 }

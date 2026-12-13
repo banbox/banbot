@@ -49,9 +49,13 @@ func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {
 	for _, tf := range []string{"1m", "5m"} {
 		primary := &series.DataSub{Source: source, Ins: symbol, TimeFrame: tf, Fields: []string{"custom"}}
 		subs = append(subs, primary)
-		job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: tf, Strat: &strat.TradeStrat{Name: "legacy"}}
+		job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: tf, Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+		}}
 		job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{primary, reference} }
-		job.Strat.OnData = func(j *strat.StratJob, event strat.DataEvent) {
+		job.Strat.OnData = func(j *strat.StratJob, event *strat.DataEvent) {
 			if event.Raw("custom") != int64(7) {
 				t.Error("shared arbitrary type changed")
 			}

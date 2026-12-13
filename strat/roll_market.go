@@ -36,7 +36,8 @@ const (
 
 // NotifyRollClose queues EvtRollClose for the job; the strategy gets it with the next delivery point of the job,
 // in the order it happened relative to the other queued events.
-func (s *StratJob) NotifyRollClose(roll *RollClose) {
+func (e JobEngine) NotifyRollClose(roll *RollClose) {
+	s := e.job
 	if s == nil || roll == nil {
 		return
 	}
@@ -128,4 +129,4 @@ func valueFloat(v any) float64 {
 
 // FlushEvents delivers the events queued for the job (rejections, roll close steps) now; the bar loop does the
 // same at its delivery points.
-func (s *StratJob) FlushEvents() { s.flushEvents() }
+func (e JobEngine) FlushEvents() { s := e.job; s.flushEvents() }

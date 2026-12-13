@@ -13,7 +13,11 @@ import (
 func TestInspectResolvesSymbolsThroughConfiguredMarkets(t *testing.T) {
 	const strategyName = "runtime_plan_markets_fixture"
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)

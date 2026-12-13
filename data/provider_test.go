@@ -574,18 +574,10 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 				release := make(chan struct{})
 				var calls atomic.Int32
 				strategy := &strat.TradeStrat{}
-				if msgType == core.WsSubTrade {
-					strategy.OnWsTrades = func(*strat.StratJob, string, []*banexg.Trade) {
-						calls.Add(1)
-						close(entered)
-						<-release
-					}
-				} else {
-					strategy.OnWsDepth = func(*strat.StratJob, *banexg.OrderBook) {
-						calls.Add(1)
-						close(entered)
-						<-release
-					}
+				strategy.OnData = func(*strat.StratJob, *strat.DataEvent) {
+					calls.Add(1)
+					close(entered)
+					<-release
 				}
 				job := &strat.StratJob{Strat: strategy}
 				strategies := strat.NewState()
@@ -732,16 +724,12 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 
 func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 	var callbacks atomic.Int32
-	job := &strat.StratJob{Strat: &strat.TradeStrat{
-		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) {
+	job := &strat.StratJob{Strat: &strat.TradeStrat{Handlers: strat.Handlers{
+		OnData: func(*strat.StratJob, *strat.DataEvent) {
 			callbacks.Add(1)
 			runtime.Gosched()
 		},
-		OnWsDepth: func(*strat.StratJob, *banexg.OrderBook) {
-			callbacks.Add(1)
-			runtime.Gosched()
-		},
-	}}
+	}}}
 	strategies := strat.NewState()
 	registry := strategies.WsJobs(nil)
 	setJobs := func(pair int32) {
@@ -789,12 +777,12 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 
 	var callsA, callsB atomic.Int32
-	jobA := &strat.StratJob{Strat: &strat.TradeStrat{
-		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) { callsA.Add(1) },
-	}}
-	jobB := &strat.StratJob{Strat: &strat.TradeStrat{
-		OnWsTrades: func(*strat.StratJob, string, []*banexg.Trade) { callsB.Add(1) },
-	}}
+	jobA := &strat.StratJob{Strat: &strat.TradeStrat{Handlers: strat.Handlers{
+		OnData: func(*strat.StratJob, *strat.DataEvent) { callsA.Add(1) },
+	}}}
+	jobB := &strat.StratJob{Strat: &strat.TradeStrat{Handlers: strat.Handlers{
+		OnData: func(*strat.StratJob, *strat.DataEvent) { callsB.Add(1) },
+	}}}
 	newRegistry := func(job *strat.StratJob) series.WsJobs {
 		strategies := strat.NewState()
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{

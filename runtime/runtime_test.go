@@ -959,8 +959,16 @@ func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 	if secondTraderErr != nil {
 		t.Fatal(secondTraderErr)
 	}
-	firstTask := &strat.JobEnv{Job: &strat.StratJob{Strat: &strat.TradeStrat{Name: "first"}}}
-	secondTask := &strat.JobEnv{Job: &strat.StratJob{Strat: &strat.TradeStrat{Name: "second"}}}
+	firstTask := &strat.JobEnv{Job: &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "first",
+		},
+	}}}
+	secondTask := &strat.JobEnv{Job: &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "second",
+		},
+	}}}
 	firstTrader.BatchState().AddTask("1m_default_first", "BTC/USDT_main", firstTask, 60_000, 100)
 	secondTrader.BatchState().AddTask("1m_default_second", "ETH/USDT_main", secondTask, 60_000, 200)
 	firstTrader.BatchState().SetLastBatchMS(101)

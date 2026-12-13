@@ -44,8 +44,8 @@ func (p *flushProbe) count() int {
 
 func hubFlushJob(f *hubTSFixture, stg *strat.TradeStrat) *strat.StratJob {
 	job := &strat.StratJob{Strat: stg, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
-	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	return job
 }
 
@@ -64,7 +64,14 @@ func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
 	probe := &flushProbe{}
-	job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+	job := hubFlushJob(f, &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: probe.hook(t, 120),
+		},
+	})
 	if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +91,7 @@ func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	if limit != 120 {
 		t.Fatalf("exit queued in OnOrderChange was not flushed promptly: limit %v", limit)
 	}
-	if r := job.ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
+	if r := job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
 		t.Fatal("requests left queued", r)
 	}
 	// Further polls must neither redeliver nor resubmit.
@@ -136,7 +143,14 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+		job := hubFlushJob(f, &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+			Handlers: strat.Handlers{
+				OnOrderChange: probe.hook(t, 120),
+			},
+		})
 		if err = m.BindJobs([]*strat.StratJob{job}); err != nil {
 			m.CleanUp()
 			t.Fatal(err)
@@ -176,14 +190,21 @@ func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	}
 	defer m.CleanUp()
 	probe := &flushProbe{}
-	job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+	job := hubFlushJob(f, &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: probe.hook(t, 120),
+		},
+	})
 	if err = m.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
 	if probe.count() != 0 {
 		t.Fatal("historical fill reached the strategy", probe.count())
 	}
-	if r := job.ExecutionSnapshot(); len(r.Exits) != 0 {
+	if r := job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 {
 		t.Fatal("historical replay queued requests")
 	}
 	if limit, _ := hubExitLimit(t, f, view); limit != 0 {
@@ -209,7 +230,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if r := job.ExecutionSnapshot().Exits; len(r) == 1 {
+		if r := job.Eng().ExecutionSnapshot().Exits; len(r) == 1 {
 			generated = r[0].Clone()
 		}
 	}
@@ -227,7 +248,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	if got := f.steps(t); got != 5 {
 		t.Fatal("exit queued in OnOrderChange was not flushed without another bar", got)
 	}
-	if r := f.job.ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
+	if r := f.job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
 		t.Fatal("requests left queued", r)
 	}
 	// Redelivery of the event regenerates the same command: no second exit.
@@ -266,7 +287,12 @@ func TestHubHedgeOffClosesOppositeSideOnEntryFill(t *testing.T) {
 	for _, hedgeOff := range []bool{false, true} {
 		f := newHubTSFixture(t, nil)
 		f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-		job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", HedgeOff: hedgeOff})
+		job := hubFlushJob(f, &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name:     "legacy",
+				HedgeOff: hedgeOff,
+			},
+		})
 		if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 			t.Fatal(err)
 		}

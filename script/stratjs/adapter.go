@@ -1,4 +1,4 @@
-package strat
+package stratjs
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
@@ -21,52 +22,50 @@ import (
 
 // Script strategies ("js:<name>") adapt a script.SlotStrategy program to a
 // time_series TradeStrat. The TradeStrat callbacks are FIXED closures; the
-// script version is resolved through ScriptSource on every call, so one
+// script version is resolved through Source on every call, so one
 // TradeStrat shared by many StratJobs can hot-switch logic without data races
 // on its function fields. Subscriptions, timeframes, warmup and the set of
 // callbacks are pinned at construction and cannot be hot-swapped.
 
 const (
-	// ScriptStratPrefix is the run_policy name prefix of script strategies.
-	ScriptStratPrefix = "js:"
-	// ScriptHashKey is the RunPolicyConfig.More key stamped with the active script
+	// Prefix is the run_policy name prefix of script strategies.
+	Prefix = "js:"
+	// HashKey is the RunPolicyConfig.More key stamped with the active script
 	// hash so that pol.ID()+pol.ToYaml() (the strategy cache key and the research
 	// fingerprint input) changes with the script content. It never changes pol.ID().
-	ScriptHashKey = "script_hash"
+	HashKey = "script_hash"
 )
 
-// ScriptVersion is one immutable script version as seen by the adapter.
-type ScriptVersion struct {
+// Version is one immutable script version as seen by the adapter.
+type Version struct {
 	Meta    script.Meta
 	Hash    string
 	Source  string
 	Entries map[string]bool // defined entry functions; nil derives onData/onBar/onOrder from Source
-	prog    *script.Program // set by NewScriptVersion; used for failure attribution
+	prog    *script.Program // set by NewVersion; used for failure attribution
 	Call    func(ctx context.Context, in script.CallInput) (*script.Result, error)
 }
 
-// NewScriptVersion wraps a compiled program. If the program exposes
+// NewVersion wraps a compiled program. If the program exposes
 // HasEntry(string) bool it is used, otherwise entries are derived from source.
-func NewScriptVersion(p *script.Program) *ScriptVersion {
+func NewVersion(p *script.Program) *Version {
 	if p == nil {
 		return nil
 	}
-	v := &ScriptVersion{Meta: p.Meta, Hash: p.Hash, Source: p.Source, prog: p,
+	v := &Version{Meta: p.Meta, Hash: p.Hash, Source: p.Source, prog: p,
 		Call: func(ctx context.Context, in script.CallInput) (*script.Result, error) {
 			return p.Call(ctx, in, false)
 		}}
 	if he, ok := any(p).(interface{ HasEntry(string) bool }); ok {
 		v.Entries = map[string]bool{}
-		for _, n := range scriptEntryNames {
+		for _, n := range script.StrategyEntries() {
 			v.Entries[n] = he.HasEntry(n)
 		}
 	}
 	return v
 }
 
-var scriptEntryNames = []string{"onData", "onBar", "onInfoBar", "onCheckExit", "onOrder", "migrate"}
-
-func (v *ScriptVersion) has(entry string) bool {
+func (v *Version) has(entry string) bool {
 	if v == nil {
 		return false
 	}
@@ -83,28 +82,28 @@ func (v *ScriptVersion) has(entry string) bool {
 	return re.MatchString(v.Source)
 }
 
-// ScriptSource is the live script version table (script.Registry adapts to it).
-type ScriptSource interface {
+// Source is the live script version table (script.Registry adapts to it).
+type Source interface {
 	// Active returns the live version of a script name (without the js: prefix).
-	Active(name string) (*ScriptVersion, bool)
+	Active(name string) (*Version, bool)
 	// ReportFailure is called for every failed call; the source decides when N
 	// consecutive failures roll the script back.
 	ReportFailure(name, hash string, err error)
 }
 
-// ScriptSuccessReporter is optionally implemented by a ScriptSource to reset
+// SuccessReporter is optionally implemented by a Source to reset
 // its consecutive failure counter.
-type ScriptSuccessReporter interface {
+type SuccessReporter interface {
 	ReportSuccess(name, hash string)
 }
 
-// ScriptNotifier delivers ctx.notify messages. It is injected by the host
+// Notifier delivers ctx.notify messages. It is injected by the host
 // (e.g. a closure over rpc.SendMsg); strat must not import biz/rpc.
-type ScriptNotifier func(ctx context.Context, scriptName string, job *StratJob, n script.Notice) error
+type Notifier func(ctx context.Context, scriptName string, job *strat.StratJob, n script.Notice) error
 
-// ScriptTradeRequest is one trade intent awaiting authorization.
-type ScriptTradeRequest struct {
-	Job     *StratJob
+// TradeRequest is one trade intent awaiting authorization.
+type TradeRequest struct {
+	Job     *strat.StratJob
 	Script  string
 	Hash    string
 	Intent  script.Intent
@@ -117,33 +116,33 @@ type ScriptTradeRequest struct {
 	Notional float64
 }
 
-// ScriptTradeAuthorizer decides whether one trade intent may be queued. A
+// TradeAuthorizer decides whether one trade intent may be queued. A
 // nil error allows it; the optional release function returns reserved quota
 // when the order is then not queued. A refusal is never a script failure.
-type ScriptTradeAuthorizer func(req ScriptTradeRequest) (release func(), err error)
+type TradeAuthorizer func(req TradeRequest) (release func(), err error)
 
-// ScriptHost is the script wiring one strat.State resolves "js:" strategies through: the version source, the
+// Host is the script wiring one strat.State resolves "js:" strategies through: the version source, the
 // ctx.notify delivery and the trade pre-authorization. A host is shared by reference, so every State it is
 // attached to (State.SetScriptHost) sees later setter calls; two States with different hosts are fully isolated.
-type ScriptHost struct {
+type Host struct {
 	mu         sync.RWMutex
-	src        ScriptSource
-	notifier   ScriptNotifier
-	authorizer ScriptTradeAuthorizer
+	src        Source
+	notifier   Notifier
+	authorizer TradeAuthorizer
 }
 
-// NewScriptHost creates an empty host; without a source no "js:" strategy resolves.
-func NewScriptHost() *ScriptHost { return &ScriptHost{} }
+// NewHost creates an empty host; without a source no "js:" strategy resolves.
+func NewHost() *Host { return &Host{} }
 
 // SetSource installs the script version source.
-func (h *ScriptHost) SetSource(src ScriptSource) {
+func (h *Host) SetSource(src Source) {
 	h.mu.Lock()
 	h.src = src
 	h.mu.Unlock()
 }
 
 // SetNotifier injects the ctx.notify delivery function.
-func (h *ScriptHost) SetNotifier(fn ScriptNotifier) {
+func (h *Host) SetNotifier(fn Notifier) {
 	h.mu.Lock()
 	h.notifier = fn
 	h.mu.Unlock()
@@ -151,13 +150,13 @@ func (h *ScriptHost) SetNotifier(fn ScriptNotifier) {
 
 // SetTradeAuthorizer injects the pre-authorization check. Without one, script trade intents are rejected on
 // real-money live accounts (decision D1) and allowed in backtest, paper/dry_run.
-func (h *ScriptHost) SetTradeAuthorizer(fn ScriptTradeAuthorizer) {
+func (h *Host) SetTradeAuthorizer(fn TradeAuthorizer) {
 	h.mu.Lock()
 	h.authorizer = fn
 	h.mu.Unlock()
 }
 
-func (h *ScriptHost) source() ScriptSource {
+func (h *Host) source() Source {
 	if h == nil {
 		return nil
 	}
@@ -166,7 +165,7 @@ func (h *ScriptHost) source() ScriptSource {
 	return h.src
 }
 
-func (h *ScriptHost) notify() ScriptNotifier {
+func (h *Host) notify() Notifier {
 	if h == nil {
 		return nil
 	}
@@ -175,7 +174,7 @@ func (h *ScriptHost) notify() ScriptNotifier {
 	return h.notifier
 }
 
-func (h *ScriptHost) authorize() ScriptTradeAuthorizer {
+func (h *Host) authorize() TradeAuthorizer {
 	if h == nil {
 		return nil
 	}
@@ -184,80 +183,89 @@ func (h *ScriptHost) authorize() ScriptTradeAuthorizer {
 	return h.authorizer
 }
 
-// SetScriptHost attaches the script wiring of this State (nil detaches it).
-func (s *State) SetScriptHost(h *ScriptHost) {
-	if s == nil {
-		return
+type hostKey struct{}
+
+// Attach binds a host to a State (nil detaches it).
+func Attach(s *strat.State, h *Host) {
+	if s != nil {
+		s.SetExt(hostKey{}, h)
 	}
-	s.scriptHost.Store(h)
 }
 
-// ScriptHost returns the host attached to the State, creating an empty one on first use.
-func (s *State) ScriptHost() *ScriptHost {
+// HostOf returns the host attached to the State, creating an empty one on first use.
+func HostOf(s *strat.State) *Host {
 	if s == nil {
 		return nil
 	}
-	if h := s.scriptHost.Load(); h != nil {
+	if h, _ := s.Ext(hostKey{}).(*Host); h != nil {
 		return h
 	}
-	s.scriptHost.CompareAndSwap(nil, NewScriptHost())
-	return s.scriptHost.Load()
+	h, _ := s.LoadOrStoreExt(hostKey{}, NewHost()).(*Host)
+	return h
 }
 
-// SetScriptSource installs the script version source of this State.
-func (s *State) SetScriptSource(src ScriptSource) { s.ScriptHost().SetSource(src) }
-
-// SetScriptNotifier injects the ctx.notify delivery function of this State.
-func (s *State) SetScriptNotifier(fn ScriptNotifier) { s.ScriptHost().SetNotifier(fn) }
-
-// SetScriptTradeAuthorizer injects the pre-authorization check of this State.
-func (s *State) SetScriptTradeAuthorizer(fn ScriptTradeAuthorizer) {
-	s.ScriptHost().SetTradeAuthorizer(fn)
-}
-
-func (s *State) scriptSource() ScriptSource {
+// hostOrNil is the attached script wiring (nil when none; its readers are nil-safe).
+func hostOrNil(s *strat.State) *Host {
 	if s == nil {
 		return nil
 	}
-	return s.scriptHostOrNil().source()
+	h, _ := s.Ext(hostKey{}).(*Host)
+	return h
 }
 
-func init() {
-	// The "js:" resolver is static; the script table it consults belongs to the State asking.
-	RegisterStrategyResolver(ScriptStratPrefix, StrategyResolver{
+// SetSource installs the script version source of a State.
+func SetSource(s *strat.State, src Source) { HostOf(s).SetSource(src) }
+
+// SetNotifier injects the ctx.notify delivery function of a State.
+func SetNotifier(s *strat.State, fn Notifier) { HostOf(s).SetNotifier(fn) }
+
+// SetTradeAuthorizer injects the pre-authorization check of a State.
+func SetTradeAuthorizer(s *strat.State, fn TradeAuthorizer) { HostOf(s).SetTradeAuthorizer(fn) }
+
+func sourceOf(s *strat.State) Source {
+	if s == nil {
+		return nil
+	}
+	return hostOrNil(s).source()
+}
+
+// Register installs the "js:" strategy resolver in the process-wide strategy table. Registering again replaces the same entry; the entry
+// point and Runtime call it, the table the resolver consults belongs to the State asking.
+func Register() {
+	strat.RegisterStrategyResolver(Prefix, strat.StrategyResolver{
 		Resolve: resolveScriptStrategy,
 		Prepare: prepareScriptPolicy,
 	})
 }
 
-func resolveScriptStrategy(state *State, name string) (FuncMakeStrat, bool) {
-	src := state.scriptSource()
+func resolveScriptStrategy(state *strat.State, name string) (strat.FuncMakeStrat, bool) {
+	src := sourceOf(state)
 	if src == nil {
 		return nil, false
 	}
-	sname := strings.TrimPrefix(name, ScriptStratPrefix)
+	sname := strings.TrimPrefix(name, Prefix)
 	if _, ok := src.Active(sname); !ok {
 		return nil, false
 	}
 	return newScriptStratFactory(state, sname), true
 }
 
-func prepareScriptPolicy(state *State, pol *config.RunPolicyConfig) {
-	src := state.scriptSource()
+func prepareScriptPolicy(state *strat.State, pol *config.RunPolicyConfig) {
+	src := sourceOf(state)
 	if src == nil {
 		return
 	}
-	v, ok := src.Active(strings.TrimPrefix(pol.Name, ScriptStratPrefix))
+	v, ok := src.Active(strings.TrimPrefix(pol.Name, Prefix))
 	if !ok || v == nil {
 		return
 	}
-	if cur, _ := pol.More[ScriptHashKey].(string); cur == v.Hash {
+	if cur, _ := pol.More[HashKey].(string); cur == v.Hash {
 		return
 	}
 	if pol.More == nil {
 		pol.More = make(map[string]interface{})
 	}
-	pol.More[ScriptHashKey] = v.Hash
+	pol.More[HashKey] = v.Hash
 }
 
 type scriptParamSpec struct {
@@ -317,15 +325,15 @@ func parseScriptParam(raw any) scriptParamSpec {
 
 // scriptStrat is the per-TradeStrat adapter state shared by all its jobs.
 type scriptStrat struct {
-	state  *State
+	state  *strat.State
 	name   string
 	pol    *config.RunPolicyConfig
-	pinned *ScriptVersion
-	cur    atomic.Pointer[ScriptVersion]
+	pinned *Version
+	cur    atomic.Pointer[Version]
 	warned sync.Map // hash -> struct{}, rejected hot updates already logged
 
 	mu   sync.Mutex
-	jobs map[*StratJob]*scriptJobState
+	jobs map[*strat.StratJob]*scriptJobState
 
 	params atomic.Pointer[scriptParamCache]
 }
@@ -344,7 +352,7 @@ type scriptJobState struct {
 
 // scriptIncompatible reports why next cannot replace pinned in a running
 // TradeStrat. Empty means hot-swappable (logic and params only).
-func scriptIncompatible(pinned, next *ScriptVersion) string {
+func scriptIncompatible(pinned, next *Version) string {
 	pm, nm := pinned.Meta, next.Meta
 	if strings.Join(pm.TimeFrames, ",") != strings.Join(nm.TimeFrames, ",") {
 		return fmt.Sprintf("timeframes changed %v -> %v", pm.TimeFrames, nm.TimeFrames)
@@ -355,7 +363,7 @@ func scriptIncompatible(pinned, next *ScriptVersion) string {
 	if fmt.Sprint(pm.Subs) != fmt.Sprint(nm.Subs) {
 		return "subs changed"
 	}
-	for _, e := range scriptEntryNames {
+	for _, e := range script.StrategyEntries() {
 		if e == "migrate" {
 			continue
 		}
@@ -366,9 +374,9 @@ func scriptIncompatible(pinned, next *ScriptVersion) string {
 	return ""
 }
 
-func newScriptStratFactory(state *State, sname string) FuncMakeStrat {
-	return func(pol *config.RunPolicyConfig) *TradeStrat {
-		src := state.scriptSource()
+func newScriptStratFactory(state *strat.State, sname string) strat.FuncMakeStrat {
+	return func(pol *config.RunPolicyConfig) *strat.TradeStrat {
+		src := sourceOf(state)
 		pol.Require(src != nil, "script source is not configured")
 		v, ok := src.Active(sname)
 		pol.Requiref(ok && v != nil, "script strategy %q is not active", sname)
@@ -376,7 +384,7 @@ func newScriptStratFactory(state *State, sname string) FuncMakeStrat {
 		hasData, hasBar := v.has("onData"), v.has("onBar")
 		pol.Requiref(!(hasData && hasBar), "script %q defines both onData and onBar; they are mutually exclusive", sname)
 		pol.Requiref(hasData || hasBar, "script %q needs onData(ctx) or onBar(ctx)", sname)
-		h := &scriptStrat{state: state, name: sname, pol: pol, pinned: v, jobs: make(map[*StratJob]*scriptJobState)}
+		h := &scriptStrat{state: state, name: sname, pol: pol, pinned: v, jobs: make(map[*strat.StratJob]*scriptJobState)}
 		for k, raw := range v.Meta.Params {
 			sp := parseScriptParam(raw)
 			if !sp.hasRange {
@@ -394,25 +402,29 @@ func newScriptStratFactory(state *State, sname string) FuncMakeStrat {
 				pol.Def(k, sp.def, p)
 			}
 		}
-		ts := &TradeStrat{
-			Version:    v.Meta.Version,
-			WarmupNum:  v.Meta.Warmup,
-			TimeFrames: strings.Join(v.Meta.TimeFrames, ","),
-			OnShutDown: h.onShutDown,
+		ts := &strat.TradeStrat{
+			Spec: strat.Spec{
+				Version:    v.Meta.Version,
+				WarmupNum:  v.Meta.Warmup,
+				TimeFrames: strings.Join(v.Meta.TimeFrames, ","),
+			},
+			Handlers: strat.Handlers{
+				OnShutDown: h.onShutDown,
+			},
 		}
 		if len(v.Meta.Subs) > 0 {
-			subs := make([]*PairSub, 0, len(v.Meta.Subs))
+			subs := make([]*strat.PairSub, 0, len(v.Meta.Subs))
 			for _, s := range v.Meta.Subs {
-				subs = append(subs, &PairSub{Pair: s.Pair, TimeFrame: s.TimeFrame, WarmupNum: s.Warmup})
+				subs = append(subs, &strat.PairSub{Pair: s.Pair, TimeFrame: s.TimeFrame, WarmupNum: s.Warmup})
 			}
-			ts.OnPairInfos = func(*StratJob) []*PairSub { return subs }
+			ts.OnPairInfos = func(*strat.StratJob) []*strat.PairSub { return subs }
 		}
 		if hasData {
 			ts.OnData = h.onData
 		} else {
 			ts.OnBar = h.onBar
 			if len(v.Meta.Subs) > 0 && v.has("onInfoBar") {
-				ts.OnInfoBar = h.onInfoBar
+				ts.OnData = h.onInfoData
 			}
 		}
 		if v.has("onCheckExit") {
@@ -427,8 +439,8 @@ func newScriptStratFactory(state *State, sname string) FuncMakeStrat {
 
 // resolve returns the version to run now: the registry's active version when
 // it is hot-swappable against the pinned one, otherwise the pinned version.
-func (h *scriptStrat) resolve() *ScriptVersion {
-	src := h.state.scriptSource()
+func (h *scriptStrat) resolve() *Version {
+	src := sourceOf(h.state)
 	if src == nil {
 		return h.pinned
 	}
@@ -450,7 +462,7 @@ func (h *scriptStrat) resolve() *ScriptVersion {
 	return v
 }
 
-func (h *scriptStrat) paramsFor(v *ScriptVersion) map[string]any {
+func (h *scriptStrat) paramsFor(v *Version) map[string]any {
 	if c := h.params.Load(); c != nil && c.hash == v.Hash {
 		return c.vals
 	}
@@ -474,7 +486,7 @@ func (h *scriptStrat) paramsFor(v *ScriptVersion) map[string]any {
 	return vals
 }
 
-func (h *scriptStrat) jobState(job *StratJob) *scriptJobState {
+func (h *scriptStrat) jobState(job *strat.StratJob) *scriptJobState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := h.jobs[job]
@@ -485,7 +497,7 @@ func (h *scriptStrat) jobState(job *StratJob) *scriptJobState {
 	return st
 }
 
-func (h *scriptStrat) onShutDown(job *StratJob) {
+func (h *scriptStrat) onShutDown(job *strat.StratJob) {
 	h.mu.Lock()
 	delete(h.jobs, job)
 	h.mu.Unlock()
@@ -499,22 +511,22 @@ func scriptSeed(parts ...any) int64 {
 	return int64(hh.Sum64() >> 1)
 }
 
-func jobSymbol(job *StratJob) string {
+func jobSymbol(job *strat.StratJob) string {
 	if job != nil && job.Ins != nil {
 		return job.Ins.Symbol
 	}
 	return ""
 }
 
-func (h *scriptStrat) baseInput(job *StratJob, env *ta.BarEnv, tf string) map[string]any {
+func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) map[string]any {
 	in := map[string]any{
 		"symbol":    jobSymbol(job),
 		"tf":        tf,
 		"timeframe": tf,
 		"account":   job.Account,
 		"warmup":    job.IsWarmUpState(),
-		"backtest":  job.runtimeBacktest(),
-		"live":      job.runtimeLive(),
+		"backtest":  job.IsBacktest(),
+		"live":      job.IsLive(),
 		"position": map[string]any{
 			"long":  job.GetOrderNum(1),
 			"short": job.GetOrderNum(-1),
@@ -524,7 +536,7 @@ func (h *scriptStrat) baseInput(job *StratJob, env *ta.BarEnv, tf string) map[st
 	return in
 }
 
-func (h *scriptStrat) onData(job *StratJob, ev DataEvent) {
+func (h *scriptStrat) onData(job *strat.StratJob, ev *strat.DataEvent) {
 	env := ev.BarEnv()
 	if env == nil {
 		env = job.Env
@@ -547,7 +559,7 @@ func (h *scriptStrat) onData(job *StratJob, ev DataEvent) {
 	}
 	in := h.baseInput(job, env, tf)
 	in["bar"] = values
-	role := map[DataRole]string{DataRoleMain: "main", DataRoleInfo: "info", DataRoleCustom: "custom", DataRoleDerived: "derived"}[ev.Role]
+	role := map[strat.DataRole]string{strat.DataRoleMain: "main", strat.DataRoleInfo: "info", strat.DataRoleCustom: "custom", strat.DataRoleDerived: "derived"}[ev.Role]
 	src := ""
 	if ev.DataFields != nil {
 		src = ev.Source
@@ -569,7 +581,7 @@ func scriptBarValues(env *ta.BarEnv) map[string]any {
 	}
 }
 
-func (h *scriptStrat) onBar(job *StratJob) {
+func (h *scriptStrat) onBar(job *strat.StratJob) {
 	in := h.baseInput(job, job.Env, job.TimeFrame)
 	in["bar"] = scriptBarValues(job.Env)
 	in["orders"] = scriptOrders(job)
@@ -581,7 +593,19 @@ func (h *scriptStrat) onBar(job *StratJob) {
 	h.invoke(job, "onBar", in, evKey, asOf, nil)
 }
 
-func (h *scriptStrat) onInfoBar(job *StratJob, e *ta.BarEnv, pair, tf string) {
+// onInfoData routes the auxiliary K-line events of an onBar script to its onInfoBar entry.
+func (h *scriptStrat) onInfoData(job *strat.StratJob, ev *strat.DataEvent) {
+	if ev.Role != strat.DataRoleInfo || ev.Env == nil || ev.Symbol == nil {
+		return
+	}
+	tf := ev.Env.TimeFrame
+	if ev.DataFields != nil && ev.DataFields.TimeFrame != "" {
+		tf = ev.DataFields.TimeFrame
+	}
+	h.onInfoBar(job, ev.Env, ev.Symbol.Symbol, tf)
+}
+
+func (h *scriptStrat) onInfoBar(job *strat.StratJob, e *ta.BarEnv, pair, tf string) {
 	in := h.baseInput(job, e, tf)
 	in["bar"] = scriptBarValues(e)
 	in["pair"] = pair
@@ -612,7 +636,7 @@ func scriptOrderMap(od *ormo.InOutOrder) map[string]any {
 	return m
 }
 
-func scriptOrders(job *StratJob) []any {
+func scriptOrders(job *strat.StratJob) []any {
 	ods := job.GetOrders(0)
 	res := make([]any, 0, len(ods))
 	for _, od := range ods {
@@ -623,15 +647,15 @@ func scriptOrders(job *StratJob) []any {
 	return res
 }
 
-var odChgNames = map[int]string{OdChgNew: "new", OdChgEnter: "enter", OdChgEnterFill: "enter_fill",
-	OdChgExit: "exit", OdChgExitFill: "exit_fill", OdChgOrderChanged: "changed"}
+var odChgNames = map[int]string{strat.OdChgNew: "new", strat.OdChgEnter: "enter", strat.OdChgEnterFill: "enter_fill",
+	strat.OdChgExit: "exit", strat.OdChgExitFill: "exit_fill", strat.OdChgOrderChanged: "changed"}
 
-func (h *scriptStrat) onOrderChange(job *StratJob, od *ormo.InOutOrder, chgType int) {
+func (h *scriptStrat) onOrderChange(job *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 	env := job.Env
 	in := h.baseInput(job, env, job.TimeFrame)
 	in["order"] = scriptOrderMap(od)
 	in["change"] = odChgNames[chgType]
-	asOf := job.runtimeTimeMS()
+	asOf := job.NowMS()
 	var id int64
 	if od != nil && od.IOrder != nil {
 		id = od.ID
@@ -643,7 +667,7 @@ func (h *scriptStrat) onOrderChange(job *StratJob, od *ormo.InOutOrder, chgType 
 // failure returns nil so the order falls back to the default stop-loss/exit rules.
 // Output: falsy -> keep; true -> exit; string -> exit with tag; object
 // {exit?, tag?, rate?, force?, limit?} -> exit.
-func (h *scriptStrat) onCheckExit(job *StratJob, od *ormo.InOutOrder) *ExitReq {
+func (h *scriptStrat) onCheckExit(job *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
 	in := h.baseInput(job, job.Env, job.TimeFrame)
 	in["order"] = scriptOrderMap(od)
 	var asOf int64
@@ -665,8 +689,8 @@ func odID(od *ormo.InOutOrder) int64 {
 	return od.ID
 }
 
-func exitReqFromOutput(out any, od *ormo.InOutOrder) *ExitReq {
-	req := &ExitReq{Tag: "script_exit", OrderID: odID(od)}
+func exitReqFromOutput(out any, od *ormo.InOutOrder) *strat.ExitReq {
+	req := &strat.ExitReq{Tag: "script_exit", OrderID: odID(od)}
 	switch x := out.(type) {
 	case nil:
 		return nil
@@ -700,7 +724,7 @@ func exitReqFromOutput(out any, od *ormo.InOutOrder) *ExitReq {
 }
 
 // invoke runs one script entry for job. It reports whether the call succeeded.
-func (h *scriptStrat) invoke(job *StratJob, entry string, input map[string]any, evKey string, asOf int64, onOK func(*script.Result)) (ok bool) {
+func (h *scriptStrat) invoke(job *strat.StratJob, entry string, input map[string]any, evKey string, asOf int64, onOK func(*script.Result)) (ok bool) {
 	v := h.resolve()
 	if v == nil || v.Call == nil {
 		return false
@@ -728,12 +752,12 @@ func (h *scriptStrat) invoke(job *StratJob, entry string, input map[string]any, 
 	return true
 }
 
-func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input map[string]any, st *scriptJobState,
+func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input map[string]any, st *scriptJobState,
 	asOf int64, evKey string, effects bool) (res *script.Result, err error) {
 	in := script.CallInput{
 		Slot: script.SlotStrategy, Entry: entry, Input: input, State: st.state, Params: h.paramsFor(v),
 		AsOfMS: asOf, Seed: scriptSeed(h.name, jobSymbol(job), job.TimeFrame, asOf, entry),
-		Backtest: job.runtimeBacktest(), Granted: []script.Capability{script.CapTrade, script.CapNotify},
+		Backtest: job.IsBacktest(), Granted: []script.Capability{script.CapTrade, script.CapNotify},
 	}
 	if effects {
 		in.Providers = script.Providers{
@@ -748,7 +772,7 @@ func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input 
 		if err != nil {
 			log.Warn(fmt.Sprintf("script strategy call failed: %v", err), zap.String("script", h.name),
 				zap.String("hash", v.Hash), zap.String("entry", entry), zap.String("pair", jobSymbol(job)))
-			if job.runtimeBacktest() {
+			if job.IsBacktest() {
 				// A backtest must be reproducible: a broken script fails the run
 				// (like a panicking Go strategy) instead of silently producing no
 				// signals, and it never reports to the registry, so the active
@@ -756,20 +780,20 @@ func (h *scriptStrat) call(job *StratJob, v *ScriptVersion, entry string, input 
 				panic(fmt.Errorf("script %s (hash %.12s) failed in backtest at %s %s: %w",
 					h.name, v.Hash, jobSymbol(job), job.TimeFrame, err))
 			}
-			if src := h.state.scriptSource(); src != nil {
+			if src := sourceOf(h.state); src != nil {
 				src.ReportFailure(h.name, v.Hash, err)
 			}
-		} else if src, okSrc := h.state.scriptSource().(ScriptSuccessReporter); okSrc {
+		} else if src, okSrc := sourceOf(h.state).(SuccessReporter); okSrc {
 			src.ReportSuccess(h.name, v.Hash)
 		}
 	}()
 	return v.Call(context.Background(), in)
 }
 
-// scriptNotifySink forwards ctx.notify to the injected ScriptNotifier.
+// scriptNotifySink forwards ctx.notify to the injected Notifier.
 type scriptNotifySink struct {
-	state  *State
-	job    *StratJob
+	state  *strat.State
+	job    *strat.StratJob
 	name   string
 	warmup bool
 }
@@ -778,7 +802,7 @@ func (n *scriptNotifySink) Notify(ctx context.Context, msg script.Notice) error 
 	if n.warmup {
 		return nil
 	}
-	if fn := n.state.scriptHostOrNil().notify(); fn != nil {
+	if fn := hostOrNil(n.state).notify(); fn != nil {
 		return fn(ctx, n.name, n.job, msg)
 	}
 	log.Info("script notify", zap.String("script", n.name), zap.String("level", msg.Level), zap.String("msg", msg.Message))
@@ -790,7 +814,7 @@ func (n *scriptNotifySink) Notify(ctx context.Context, msg script.Notice) error 
 // must not trigger auto-rollback); rejections are logged.
 type scriptIntentSink struct {
 	h      *scriptStrat
-	job    *StratJob
+	job    *strat.StratJob
 	hash   string
 	evKey  string
 	warmup bool
@@ -812,10 +836,10 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 	}
 	real := scriptRealLive(job)
 	var release func()
-	if auth := k.h.state.scriptHostOrNil().authorize(); auth != nil {
-		fn, err := auth(ScriptTradeRequest{
+	if auth := hostOrNil(k.h.state).authorize(); auth != nil {
+		fn, err := auth(TradeRequest{
 			Job: job, Script: k.h.name, Hash: k.hash, Intent: in, Account: job.Account, Symbol: jobSymbol(job),
-			Carrier: ScriptStratPrefix + k.h.name, Real: real, Notional: scriptNotional(job, in),
+			Carrier: Prefix + k.h.name, Real: real, Notional: scriptNotional(job, in),
 		})
 		if err != nil {
 			return reject("not authorized: " + err.Error())
@@ -860,7 +884,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 
 // scriptNotional bounds the notional of an entry intent: legalCost, else
 // amount*price, scaled by leverage. 0 means the intent does not bound it.
-func scriptNotional(job *StratJob, in script.Intent) float64 {
+func scriptNotional(job *strat.StratJob, in script.Intent) float64 {
 	if in.Action != "enter" {
 		return 0
 	}
@@ -892,16 +916,8 @@ func shortHash(h string) string {
 	return h
 }
 
-// scriptHostOrNil is the attached script wiring (nil when none; its readers are nil-safe).
-func (s *State) scriptHostOrNil() *ScriptHost {
-	if s == nil {
-		return nil
-	}
-	return s.scriptHost.Load()
-}
-
-func scriptRealLive(job *StratJob) bool {
-	return job != nil && job.rtCore() != nil && job.rtCore().IsLive() && job.rtCore().IsReal()
+func scriptRealLive(job *strat.StratJob) bool {
+	return job.IsRealLive()
 }
 
 func argFloat(args map[string]any, key string) float64 {
@@ -909,8 +925,8 @@ func argFloat(args map[string]any, key string) float64 {
 	return f
 }
 
-func scriptEnterReq(job *StratJob, in script.Intent) (*EnterReq, error) {
-	req := &EnterReq{Tag: in.Tag, Log: true}
+func scriptEnterReq(job *strat.StratJob, in script.Intent) (*strat.EnterReq, error) {
+	req := &strat.EnterReq{Tag: in.Tag, Log: true}
 	if req.Tag == "" {
 		req.Tag = "script"
 	}
@@ -944,8 +960,8 @@ func scriptEnterReq(job *StratJob, in script.Intent) (*EnterReq, error) {
 	return req, nil
 }
 
-func scriptExitReq(in script.Intent) (*ExitReq, error) {
-	req := &ExitReq{Tag: in.Tag, Dirt: core.OdDirtBoth, Log: true}
+func scriptExitReq(in script.Intent) (*strat.ExitReq, error) {
+	req := &strat.ExitReq{Tag: in.Tag, Dirt: core.OdDirtBoth, Log: true}
 	if req.Tag == "" {
 		req.Tag = "script_exit"
 	}
@@ -967,18 +983,18 @@ func scriptExitReq(in script.Intent) (*ExitReq, error) {
 
 // ---- ctx.ta ---------------------------------------------------------------
 
-// ScriptTAFunc computes one indicator on env. Return float64/bool/string/map/slice.
-type ScriptTAFunc func(env *ta.BarEnv, args []any) (any, error)
+// TAFunc computes one indicator on env. Return float64/bool/string/map/slice.
+type TAFunc func(env *ta.BarEnv, args []any) (any, error)
 
 var (
 	scriptTAMu    sync.RWMutex
-	scriptTAFuncs = map[string]ScriptTAFunc{}
+	scriptTAFuncs = map[string]TAFunc{}
 )
 
-// RegisterScriptTA exposes an indicator to scripts as ctx.ta.<name>(...args).
+// RegisterTA exposes an indicator to scripts as ctx.ta.<name>(...args).
 // Indicator state lives in the job's ta.BarEnv, so the same call each bar is
 // incremental. Extend by registering more banta wrappers; names are global.
-func RegisterScriptTA(name string, fn ScriptTAFunc) {
+func RegisterTA(name string, fn TAFunc) {
 	scriptTAMu.Lock()
 	scriptTAFuncs[name] = fn
 	scriptTAMu.Unlock()
@@ -1118,7 +1134,7 @@ func taSeriesOf(env *ta.BarEnv, name string, args []any) (*ta.Series, error) {
 func init() {
 	for _, name := range []string{"sma", "ema", "rma", "wma", "rsi", "highest", "lowest", "atr"} {
 		name := name
-		RegisterScriptTA(name, func(env *ta.BarEnv, args []any) (any, error) {
+		RegisterTA(name, func(env *ta.BarEnv, args []any) (any, error) {
 			s, err := taSeriesOf(env, name, args)
 			if err != nil {
 				return nil, err
@@ -1126,7 +1142,7 @@ func init() {
 			return s.Get(0), nil
 		})
 	}
-	RegisterScriptTA("get", func(env *ta.BarEnv, args []any) (any, error) { // get(field, back=0)
+	RegisterTA("get", func(env *ta.BarEnv, args []any) (any, error) { // get(field, back=0)
 		s, err := taField(env, taStr(args, 0))
 		if err != nil {
 			return nil, err
@@ -1137,7 +1153,7 @@ func init() {
 		}
 		return s.Get(int(back)), nil
 	})
-	RegisterScriptTA("macd", func(env *ta.BarEnv, args []any) (any, error) { // macd(fast=12, slow=26, signal=9, field)
+	RegisterTA("macd", func(env *ta.BarEnv, args []any) (any, error) { // macd(fast=12, slow=26, signal=9, field)
 		fast, err := taInt(args, 0, 12)
 		if err != nil {
 			return nil, err
@@ -1157,7 +1173,7 @@ func init() {
 		m, s := ta.MACD(src, fast, slow, sig)
 		return map[string]any{"macd": m.Get(0), "signal": s.Get(0), "hist": m.Get(0) - s.Get(0)}, nil
 	})
-	RegisterScriptTA("boll", func(env *ta.BarEnv, args []any) (any, error) { // boll(period=20, std=2, field)
+	RegisterTA("boll", func(env *ta.BarEnv, args []any) (any, error) { // boll(period=20, std=2, field)
 		period, err := taInt(args, 0, 20)
 		if err != nil {
 			return nil, err
@@ -1175,7 +1191,7 @@ func init() {
 	})
 	// cross(a, b): 1 when a crosses above b on this bar, -1 below, 0 otherwise;
 	// a is a series spec (["sma",5] or "close"), b a series spec or a number.
-	RegisterScriptTA("cross", func(env *ta.BarEnv, args []any) (any, error) {
+	RegisterTA("cross", func(env *ta.BarEnv, args []any) (any, error) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("cross(a, b) needs 2 arguments")
 		}
@@ -1195,40 +1211,40 @@ func init() {
 	})
 }
 
-// ScriptRegistrySource adapts script.Registry to ScriptSource (with automatic
+// RegistrySource adapts script.Registry to Source (with automatic
 // rollback through Registry.ReportFailureFor). Use
-// strat.SetScriptSource(strat.NewScriptRegistrySource(reg)).
-type ScriptRegistrySource struct {
+// strat.SetScriptSource(strat.NewRegistrySource(reg)).
+type RegistrySource struct {
 	reg   *script.Registry
-	cache sync.Map // name -> *ScriptVersion
+	cache sync.Map // name -> *Version
 }
 
-func NewScriptRegistrySource(reg *script.Registry) *ScriptRegistrySource {
-	return &ScriptRegistrySource{reg: reg}
+func NewRegistrySource(reg *script.Registry) *RegistrySource {
+	return &RegistrySource{reg: reg}
 }
 
-func (r *ScriptRegistrySource) Active(name string) (*ScriptVersion, bool) {
+func (r *RegistrySource) Active(name string) (*Version, bool) {
 	p := r.reg.Get(name)
 	if p == nil {
 		return nil, false
 	}
 	if c, ok := r.cache.Load(name); ok {
-		if v := c.(*ScriptVersion); v.prog == p {
+		if v := c.(*Version); v.prog == p {
 			return v, true
 		}
 	}
-	v := NewScriptVersion(p)
+	v := NewVersion(p)
 	r.cache.Store(name, v)
 	return v, true
 }
 
-func (r *ScriptRegistrySource) ReportFailure(name, hash string, _ error) {
+func (r *RegistrySource) ReportFailure(name, hash string, _ error) {
 	if p := r.reg.Get(name); p != nil && p.Hash == hash {
 		r.reg.ReportFailureFor(name, p)
 	}
 }
 
-func (r *ScriptRegistrySource) ReportSuccess(name, hash string) {
+func (r *RegistrySource) ReportSuccess(name, hash string) {
 	if p := r.reg.Get(name); p != nil && p.Hash == hash {
 		r.reg.ReportSuccess(name)
 	}

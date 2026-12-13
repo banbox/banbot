@@ -25,9 +25,13 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	warm, live := 0, 0
 	var entered []*ormo.InOutOrder
 	sub := &series.DataSub{Source: "kline", Ins: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
-	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{Name: "legacy"}}
+	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
-	job.Strat.OnData = func(job *strat.StratJob, event strat.DataEvent) {
+	job.Strat.OnData = func(job *strat.StratJob, event *strat.DataEvent) {
 		if event.IsWarmUp {
 			warm++
 			return

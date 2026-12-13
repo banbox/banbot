@@ -77,10 +77,10 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
 	state := strat.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
 	job := strat.NewInspectionJob(nil, nil, symbol, spec.TimeFrame, "", func(string) {})
-	job.BindRuntimeState(state, nil, nil)
+	job.Eng().BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)
 	sub.WarmupNum = 10
-	bound, legs, err := job.ExpandDerivedSub(sub)
+	bound, legs, err := job.Eng().ExpandDerivedSub(sub)
 	if err != nil {
 		t.Fatal(err)
 	}

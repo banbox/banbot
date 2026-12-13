@@ -1,6 +1,7 @@
-package strat
+package kit
 
 import (
+	"github.com/banbox/banbot/strat"
 	"math"
 	"sync"
 	"testing"
@@ -22,30 +23,34 @@ func assertAlmostEqual(t *testing.T, name string, got, want float64) {
 	}
 }
 
-func makeTestJob(t *testing.T, stgy *TradeStrat, symbol, tf string, sid int32) *StratJob {
+func makeTestJob(t *testing.T, stgy *strat.TradeStrat, symbol, tf string, sid int32) *strat.StratJob {
 	t.Helper()
 	env, err := ta.NewBarEnv("binance", "linear", symbol, tf)
 	if err != nil {
 		t.Fatalf("NewBarEnv(%s, %s): %v", symbol, tf, err)
 	}
-	return &StratJob{
+	return &strat.StratJob{
 		Strat:     stgy,
 		Env:       env,
-		DataHub:   NewDataHub(),
+		DataHub:   strat.NewDataHub(),
 		Ins:       &orm.Instrument{ID: sid, Symbol: symbol, Kind: orm.KindPerp},
 		TimeFrame: tf,
 		Account:   "default",
 	}
 }
 
-func feedJobBar(job *StratJob, startMS, tfMS int64, o, h, l, c, v float64, warmup bool) {
-	job.SetWarmUp(warmup)
+func feedJobBar(job *strat.StratJob, startMS, tfMS int64, o, h, l, c, v float64, warmup bool) {
+	job.Eng().SetWarmUp(warmup)
 	job.Env.OnBar2(startMS, startMS+tfMS, o, h, l, c, v, c*v, v*0.5, 10)
-	job.InitBar(nil)
+	job.Eng().InitBar(nil)
 }
 
 func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:orb"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:orb",
+		},
+	}
 
 	// 1) 5m bars with 13:30 UTC (810m) anchor, 30m ORB (6 bars: 13:30..14:00)
 	t.Run("5m_NY_1330_30m", func(t *testing.T) {
@@ -57,7 +62,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 		// Pre-open bars 13:20-13:25, 13:25-13:30 (belong to previous NY session day, 0 ORB bars seen)
 		for i := 0; i < 2; i++ {
 			feedJobBar(job, base+int64(i)*tfMS, tfMS, 50000, 50999, 49001, 50100, 100, false)
-			orb := job.OpeningRange(anchor, 30)
+			orb := OpeningRange(job, anchor, 30)
 			if !orb.Applicable || orb.Ready {
 				t.Fatalf("pre-open bar %d: Applicable=%v Ready=%v, want Applicable=true Ready=false", i, orb.Applicable, orb.Ready)
 			}
@@ -75,7 +80,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 		openStart := testUTCMS(2025, 4, 10, 13, 30)
 		for i, b := range orbBars {
 			feedJobBar(job, openStart+int64(i)*tfMS, tfMS, b[0], b[1], b[2], b[3], b[4], false)
-			orb := job.OpeningRange(anchor, 30)
+			orb := OpeningRange(job, anchor, 30)
 			if i < 5 {
 				if orb.Ready || !orb.Forming {
 					t.Fatalf("forming bar %d: Ready=%v Forming=%v, want Ready=false Forming=true", i, orb.Ready, orb.Forming)
@@ -89,7 +94,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 					t.Fatalf("completion bar: %+v", orb)
 				}
 				// Idempotent second call on same bar preserves JustCompleted=true and Volume=100
-				orbDup := job.OpeningRange(anchor, 30)
+				orbDup := OpeningRange(job, anchor, 30)
 				if orbDup != orb {
 					t.Fatalf("duplicate call on same bar mutated snapshot: %+v vs %+v", orbDup, orb)
 				}
@@ -106,7 +111,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 
 		// Post-ORB bar 14:00-14:05 makes new extremes -> locked ORB must NOT change!
 		feedJobBar(job, openStart+6*tfMS, tfMS, 60420, 62000, 58000, 61500, 999, false)
-		post := job.OpeningRange(anchor, 30)
+		post := OpeningRange(job, anchor, 30)
 		if !post.Ready || post.JustCompleted || !post.InPostRange {
 			t.Fatalf("post-range bar flags wrong: %+v", post)
 		}
@@ -129,7 +134,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 		}
 		for i, b := range bars {
 			feedJobBar(job, start+int64(i)*tfMS, tfMS, b[0], b[1], b[2], b[3], b[4], false)
-			orb := job.OpeningRange(anchor, 60)
+			orb := OpeningRange(job, anchor, 60)
 			if i < 3 {
 				if orb.Ready {
 					t.Fatalf("cross-midnight bar %d prematurely Ready", i)
@@ -148,7 +153,7 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 		// Next day's 23:45-24:00 resets Ready to false!
 		nextDayStart := start + calendar.DayMS
 		feedJobBar(job, nextDayStart, tfMS, 105, 108, 104, 107, 15, false)
-		resetOrb := job.OpeningRange(anchor, 60)
+		resetOrb := OpeningRange(job, anchor, 60)
 		if resetOrb.Ready || !resetOrb.Forming {
 			t.Fatalf("next session rollover failed to reset Ready: %+v", resetOrb)
 		}
@@ -163,14 +168,14 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 			hi := 1000.0 + float64(h*10)
 			lo := 990.0 - float64(h*5)
 			feedJobBar(job, dayStart+int64(h)*tfMS, tfMS, 995, hi, lo, 998, 50, false)
-			orb0 := job.OpeningRange(0, 60)
+			orb0 := OpeningRange(job, 0, 60)
 			if !orb0.Ready {
 				t.Fatalf("hour %d: 00:00 60m ORB on 1h bar should be Ready after first bar", h)
 			}
 			assertAlmostEqual(t, "orb0.High", orb0.High, 1000)
 			assertAlmostEqual(t, "orb0.Low", orb0.Low, 990)
 
-			orb8 := job.OpeningRange((8 * 60), 60) // 08:00 UTC
+			orb8 := OpeningRange(job, (8 * 60), 60) // 08:00 UTC
 			if h < 8 {
 				if orb8.Ready {
 					t.Fatalf("hour %d: 08:00 ORB must not be Ready before 09:00 close", h)
@@ -187,15 +192,19 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 }
 
 func TestOpeningRangeIncompatibleTimeframeProtection(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:orb_guard"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:orb_guard",
+		},
+	}
 
 	// 1d timeframe -> always Applicable=false, Ready=false (even with AllowSingleBarFallback=true)
 	job1d := makeTestJob(t, stgy, "BTC/USDT:USDT", "1d", 1)
 	feedJobBar(job1d, testUTCMS(2025, 4, 10, 0, 0), calendar.DayMS, 60000, 62000, 59000, 61000, 1000, false)
-	if orb := job1d.OpeningRange(0, 60); orb.Applicable || orb.Ready {
+	if orb := OpeningRange(job1d, 0, 60); orb.Applicable || orb.Ready {
 		t.Fatalf("1d OpeningRange must return Applicable=false Ready=false, got %+v", orb)
 	}
-	if orb := job1d.OpeningRangeWithOpts(0, 60, OpeningRangeOptions{AllowSingleBarFallback: true}); orb.Applicable || orb.Ready {
+	if orb := OpeningRangeWithOpts(job1d, 0, 60, OpeningRangeOptions{AllowSingleBarFallback: true}); orb.Applicable || orb.Ready {
 		t.Fatalf("1d OpeningRangeWithOpts must still return Applicable=false Ready=false, got %+v", orb)
 	}
 
@@ -203,13 +212,13 @@ func TestOpeningRangeIncompatibleTimeframeProtection(t *testing.T) {
 	job4h := makeTestJob(t, stgy, "BTC/USDT:USDT", "4h", 1)
 	feedJobBar(job4h, testUTCMS(2025, 4, 10, 0, 0), 4*calendar.HourMS, 60000, 61500, 59500, 61000, 500, false)
 	for _, mins := range []int{15, 30, 60} {
-		orb := job4h.OpeningRange(0, mins)
+		orb := OpeningRange(job4h, 0, mins)
 		if orb.Applicable || orb.Ready {
 			t.Fatalf("4h OpeningRange(%dm) must return Applicable=false Ready=false, got %+v", mins, orb)
 		}
 	}
 	// Opt-in single-bar fallback on 4h widens EffectiveRangeMinutes to 240 with DegradedSingleBar=true
-	orbFallback := job4h.OpeningRangeWithOpts(0, 30, OpeningRangeOptions{AllowSingleBarFallback: true})
+	orbFallback := OpeningRangeWithOpts(job4h, 0, 30, OpeningRangeOptions{AllowSingleBarFallback: true})
 	if !orbFallback.Applicable || !orbFallback.Ready || !orbFallback.DegradedSingleBar || orbFallback.EffectiveRangeMinutes != 240 {
 		t.Fatalf("4h fallback unexpected snapshot: %+v", orbFallback)
 	}
@@ -218,13 +227,17 @@ func TestOpeningRangeIncompatibleTimeframeProtection(t *testing.T) {
 	job1h := makeTestJob(t, stgy, "BTC/USDT:USDT", "1h", 1)
 	feedJobBar(job1h, testUTCMS(2025, 4, 10, 13, 0), calendar.HourMS, 60000, 61000, 59000, 60500, 200, false)
 	feedJobBar(job1h, testUTCMS(2025, 4, 10, 14, 0), calendar.HourMS, 60500, 61200, 60100, 61000, 200, false)
-	if orb := job1h.OpeningRange((13*60 + 30), 60); orb.Applicable || orb.Ready {
+	if orb := OpeningRange(job1h, (13*60 + 30), 60); orb.Applicable || orb.Ready {
 		t.Fatalf("1h with 13:30 anchor must return Applicable=false Ready=false, got %+v", orb)
 	}
 }
 
 func TestSessionRangeAsianSweepAndCrossMidnight(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:asian_sweep"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:asian_sweep",
+		},
+	}
 	job := makeTestJob(t, stgy, "ETH/USDT:USDT", "1h", 2)
 	dayStart := testUTCMS(2025, 5, 1, 0, 0)
 
@@ -243,7 +256,7 @@ func TestSessionRangeAsianSweepAndCrossMidnight(t *testing.T) {
 			lo = 1850.0
 		}
 		feedJobBar(job, dayStart+int64(h)*calendar.HourMS, calendar.HourMS, o, hi, lo, c, 10, false)
-		asia := job.SessionRange(0, (8 * 60))
+		asia := SessionRange(job, 0, (8 * 60))
 		if h < 7 {
 			if !asia.InSession || asia.Completed {
 				t.Fatalf("hour %d: expected InSession=true Completed=false, got %+v", h, asia)
@@ -266,14 +279,18 @@ func TestSessionRangeAsianSweepAndCrossMidnight(t *testing.T) {
 
 	// Next day 00:00-01:00 resets Completed=false while Day 2 Asian range forms
 	feedJobBar(job, dayStart+24*calendar.HourMS, calendar.HourMS, 2060, 2070, 2050, 2065, 10, false)
-	asiaDay2 := job.SessionRange(0, (8 * 60))
+	asiaDay2 := SessionRange(job, 0, (8 * 60))
 	if asiaDay2.Completed || !asiaDay2.InSession {
 		t.Fatalf("Day 2 00:00-01:00 must reset Completed=false, got %+v", asiaDay2)
 	}
 }
 
 func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:dt_rb"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:dt_rb",
+		},
+	}
 	job := makeTestJob(t, stgy, "BTC/USDT:USDT", "1h", 1)
 
 	// Construct 3 complete days (24x1h bars each) with known exact daily (O, H, L, C, V):
@@ -309,14 +326,14 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 			feedJobBar(job, day0+int64(d)*calendar.DayMS+int64(h)*calendar.HourMS, calendar.HourMS, bo, bhi, blo, bc, sp.barVol, isWarm)
 
 			if d == 0 {
-				if _, ok := job.PrevDayOHLC(0); ok {
+				if _, ok := PrevDayOHLC(job, 0); ok {
 					t.Fatalf("Day 1 hour %d must have no PrevDayOHLC yet", h)
 				}
 			}
 			if d == 2 {
 				// Throughout ALL 24 hours of Day 3 (including h=23 closing at 24:00!),
 				// PrevDayOHLC(0) MUST remain constant at Day 2's exact OHLC!
-				prev, ok := job.PrevDayOHLC(0)
+				prev, ok := PrevDayOHLC(job, 0)
 				if !ok {
 					t.Fatalf("Day 3 hour %d expected PrevDayOHLC ok=true", h)
 				}
@@ -333,7 +350,7 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 	feedJobBar(job, day0+3*calendar.DayMS, calendar.HourMS, 125, 128, 122, 126, 50, false)
 
 	// 1) Verify PrevDayOHLC(0) == Day 3 (O=130, H=140, L=115, C=120, V=720)
-	prev, ok := job.PrevDayOHLC(0)
+	prev, ok := PrevDayOHLC(job, 0)
 	if !ok {
 		t.Fatal("Day 4 PrevDayOHLC failed")
 	}
@@ -353,7 +370,7 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 	//   HC - LL = 130 - 90  = 40
 	//   Range = max(30, 40) = 40
 	//   dayOpen = 125 -> upper = 125 + 0.6*40 = 149, lower = 125 - 0.4*40 = 109
-	stats, ok := job.PrevNDaysStats(0, 3)
+	stats, ok := PrevNDaysStats(job, 0, 3)
 	if !ok {
 		t.Fatal("PrevNDaysStats(0, 3) failed (warmup replay should have recovered Days 1..2)")
 	}
@@ -364,7 +381,7 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 	assertAlmostEqual(t, "DualThrustRange", stats.DualThrustRange, 40)
 	assertAlmostEqual(t, "AvgRange", stats.AvgRange, (30.0+30.0+25.0)/3.0)
 
-	upper, lower, dayOpen, ok := job.DualThrustBands(0, 3, 0.6, 0.4)
+	upper, lower, dayOpen, ok := DualThrustBands(job, 0, 3, 0.6, 0.4)
 	if !ok {
 		t.Fatal("DualThrustBands failed")
 	}
@@ -374,7 +391,7 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 
 	// Feed a second bar on Day 4 with extreme prices -> DualThrust bands & dayOpen must NOT drift!
 	feedJobBar(job, day0+3*calendar.DayMS+calendar.HourMS, calendar.HourMS, 126, 160, 100, 155, 50, false)
-	upper2, lower2, dayOpen2, ok := job.DualThrustBands(0, 3, 0.6, 0.4)
+	upper2, lower2, dayOpen2, ok := DualThrustBands(job, 0, 3, 0.6, 0.4)
 	if !ok {
 		t.Fatal("DualThrustBands bar 2 failed")
 	}
@@ -390,7 +407,7 @@ func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
 	//   BEnter = 2*125 - 140         = 110
 	//   BSetup = 125 - (140 - 115)   = 100
 	//   SBreak = 115 - 2*(140 - 125) = 85
-	rb, ok := job.RBreakerLevels(0)
+	rb, ok := RBreakerLevels(job, 0)
 	if !ok {
 		t.Fatal("RBreakerLevels failed")
 	}
@@ -414,13 +431,17 @@ func TestPartialInitialDayFragmentRejectedForNonZeroAnchor(t *testing.T) {
 	// Stream starts at 00:00 UTC, anchor = 08:00 UTC (480m).
 	// Hours 00:00..08:00 are only an 8-hour tail of yesterday's 08:00 session and
 	// MUST NOT be treated as a full completed day at 08:00 UTC!
-	stgy := &TradeStrat{Name: "test:partial_init"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:partial_init",
+		},
+	}
 	job := makeTestJob(t, stgy, "BTC/USDT:USDT", "1h", 1)
 	day0 := testUTCMS(2025, 6, 1, 0, 0)
 
 	for h := 0; h < 36; h++ {
 		feedJobBar(job, day0+int64(h)*calendar.HourMS, calendar.HourMS, 100+float64(h), 105+float64(h), 95+float64(h), 102+float64(h), 10, false)
-		_, ok := job.PrevDayOHLC((8 * 60))
+		_, ok := PrevDayOHLC(job, (8 * 60))
 		if h < 32 {
 			// First full 08:00-anchored day is h=8..31 (Day 1 08:00 .. Day 2 08:00);
 			// PrevDayOHLC(480) must stay false until h=32 (Day 2 08:00-09:00)!
@@ -437,7 +458,11 @@ func TestPartialInitialDayFragmentRejectedForNonZeroAnchor(t *testing.T) {
 
 func TestMultiSymbolJobIsolationConcurrentAndInterleaved(t *testing.T) {
 	// Shared TradeStrat between BTC (~60000) and ETH (~2500) jobs!
-	sharedStrat := &TradeStrat{Name: "shared:intraday"}
+	sharedStrat := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "shared:intraday",
+		},
+	}
 	jobBTC := makeTestJob(t, sharedStrat, "BTC/USDT:USDT", "15m", 1)
 	jobETH := makeTestJob(t, sharedStrat, "ETH/USDT:USDT", "15m", 2)
 
@@ -450,12 +475,12 @@ func TestMultiSymbolJobIsolationConcurrentAndInterleaved(t *testing.T) {
 		ts := day0 + int64(i)*tfMS
 		feedJobBar(jobBTC, ts, tfMS, 60000, 61000, 59000, 60500, 100, false)
 		feedJobBar(jobETH, ts, tfMS, 2500, 2600, 2400, 2550, 50, false)
-		_ = jobBTC.OpeningRange(0, 30)
-		_ = jobETH.OpeningRange(0, 30)
-		_, _, _, _ = jobBTC.DualThrustBands(0, 1, 0.5, 0.5)
-		_, _, _, _ = jobETH.DualThrustBands(0, 1, 0.5, 0.5)
-		_, _ = jobBTC.RBreakerLevels(0)
-		_, _ = jobETH.RBreakerLevels(0)
+		_ = OpeningRange(jobBTC, 0, 30)
+		_ = OpeningRange(jobETH, 0, 30)
+		_, _, _, _ = DualThrustBands(jobBTC, 0, 1, 0.5, 0.5)
+		_, _, _, _ = DualThrustBands(jobETH, 0, 1, 0.5, 0.5)
+		_, _ = RBreakerLevels(jobBTC, 0)
+		_, _ = RBreakerLevels(jobETH, 0)
 	}
 
 	var wg sync.WaitGroup
@@ -467,19 +492,19 @@ func TestMultiSymbolJobIsolationConcurrentAndInterleaved(t *testing.T) {
 		for i := 96 * 2; i < totalBars; i++ {
 			ts := day0 + int64(i)*tfMS
 			feedJobBar(jobBTC, ts, tfMS, 62000, 62500, 61800, 62100, 120, false)
-			orb := jobBTC.OpeningRange(0, 30)
+			orb := OpeningRange(jobBTC, 0, 30)
 			if i%96 >= 1 && (!orb.Ready || orb.High != 62500 || orb.Low != 61800) {
 				errCh <- "BTC ORB contaminated"
 				return
 			}
-			up, lo, dOpen, ok := jobBTC.DualThrustBands(0, 2, 0.5, 0.5)
+			up, lo, dOpen, ok := DualThrustBands(jobBTC, 0, 2, 0.5, 0.5)
 			// Days 1&2 BTC: HH=61000, HC=60500, LC=60500, LL=59000 -> Range = max(500, 1500) = 1500
 			// Day 3 dOpen=62000 -> up=62750, lo=61250
 			if !ok || dOpen != 62000 || up != 62750 || lo != 61250 {
 				errCh <- "BTC DualThrust contaminated"
 				return
 			}
-			rb, ok := jobBTC.RBreakerLevels(0)
+			rb, ok := RBreakerLevels(jobBTC, 0)
 			if !ok || rb.Prev.High != 61000 || rb.Prev.Low != 59000 {
 				errCh <- "BTC RBreaker contaminated"
 				return
@@ -492,19 +517,19 @@ func TestMultiSymbolJobIsolationConcurrentAndInterleaved(t *testing.T) {
 		for i := 96 * 2; i < totalBars; i++ {
 			ts := day0 + int64(i)*tfMS
 			feedJobBar(jobETH, ts, tfMS, 2700, 2750, 2680, 2720, 60, false)
-			orb := jobETH.OpeningRange(0, 30)
+			orb := OpeningRange(jobETH, 0, 30)
 			if i%96 >= 1 && (!orb.Ready || orb.High != 2750 || orb.Low != 2680) {
 				errCh <- "ETH ORB contaminated"
 				return
 			}
-			up, lo, dOpen, ok := jobETH.DualThrustBands(0, 2, 0.5, 0.5)
+			up, lo, dOpen, ok := DualThrustBands(jobETH, 0, 2, 0.5, 0.5)
 			// Days 1&2 ETH: HH=2600, HC=2550, LC=2550, LL=2400 -> Range = max(50, 150) = 150
 			// Day 3 dOpen=2700 -> up=2775, lo=2625
 			if !ok || dOpen != 2700 || up != 2775 || lo != 2625 {
 				errCh <- "ETH DualThrust contaminated"
 				return
 			}
-			rb, ok := jobETH.RBreakerLevels(0)
+			rb, ok := RBreakerLevels(jobETH, 0)
 			if !ok || rb.Prev.High != 2600 || rb.Prev.Low != 2400 {
 				errCh <- "ETH RBreaker contaminated"
 				return

@@ -9,7 +9,12 @@ import (
 )
 
 func TestUpdatePairsMissingHooksExplainsUnavailable(t *testing.T) {
-	stg := &TradeStrat{Name: "test", Policy: &config.RunPolicyConfig{}}
+	stg := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "test",
+		},
+	}
 	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
 	if err == nil {
 		t.Fatal("expected error when hooks are not set")

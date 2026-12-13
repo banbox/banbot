@@ -81,15 +81,15 @@ func TestOpenOrderSizingChecksAndTypedRejections(t *testing.T) {
 			}
 			job.flushEvents()
 			if tc.wantReason == "" {
-				if len(*events) != 0 || job.PendingEntryCount() != 1 {
-					t.Fatalf("accepted request: events=%v pending=%d", *events, job.PendingEntryCount())
+				if len(*events) != 0 || job.Eng().PendingEntryCount() != 1 {
+					t.Fatalf("accepted request: events=%v pending=%d", *events, job.Eng().PendingEntryCount())
 				}
 				if req.LegalCost != tc.wantCost {
 					t.Fatalf("LegalCost %v, want %v", req.LegalCost, tc.wantCost)
 				}
 				return
 			}
-			if job.PendingEntryCount() != 0 {
+			if job.Eng().PendingEntryCount() != 0 {
 				t.Fatal("a refused request must not be queued")
 			}
 			if len(*events) != 1 || (*events)[0].Kind != EvtOrderRejected || (*events)[0].Reject.Reason != tc.wantReason ||
@@ -124,8 +124,8 @@ func TestNoGlobalMinimumStake(t *testing.T) {
 		t.Fatalf("tiny stake: %v", err.Short())
 	}
 	job.flushEvents()
-	if job.PendingEntryCount() != 1 || len(*events) != 0 {
-		t.Fatalf("pending=%d events=%v", job.PendingEntryCount(), *events)
+	if job.Eng().PendingEntryCount() != 1 || len(*events) != 0 {
+		t.Fatalf("pending=%d events=%v", job.Eng().PendingEntryCount(), *events)
 	}
 }
 
@@ -186,8 +186,8 @@ func TestZeroStakeRoundsToZero(t *testing.T) {
 		t.Fatal(err.Short())
 	}
 	job.flushEvents()
-	if len(got) != 1 || got[0].Reject.Reason != RejectRoundsToZero || job.PendingEntryCount() != 0 {
-		t.Fatalf("events %+v pending %d", got, job.PendingEntryCount())
+	if len(got) != 1 || got[0].Reject.Reason != RejectRoundsToZero || job.Eng().PendingEntryCount() != 0 {
+		t.Fatalf("events %+v pending %d", got, job.Eng().PendingEntryCount())
 	}
 	if n := job.jobState().RejectCounts()[RejectRoundsToZero]; n != 1 {
 		t.Fatalf("counts %v", job.jobState().RejectCounts())

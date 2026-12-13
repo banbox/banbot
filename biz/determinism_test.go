@@ -123,11 +123,18 @@ func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 	for shift := 0; shift < 3; shift++ {
 		state := strat.NewBatchState()
 		var got []string
-		strategy := &strat.TradeStrat{Name: "demo", OnBatchJobs: func(jobs []*strat.StratJob) {
-			for _, job := range jobs {
-				got = append(got, job.Ins.Symbol)
-			}
-		}}
+		strategy := &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "demo",
+			},
+			Handlers: strat.Handlers{
+				OnBatchJobs: func(jobs []*strat.StratJob) {
+					for _, job := range jobs {
+						got = append(got, job.Ins.Symbol)
+					}
+				},
+			},
+		}
 		keys := []string{"z_main", "a_main", "m_main"}
 		symbols := map[string]string{"z_main": "z", "a_main": "a", "m_main": "m"}
 		for offset := range keys {
@@ -147,9 +154,16 @@ func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
 	deps.Orders, deps.Trading = ormo.NewOrderState(), NewTradingState()
 	state := strat.NewBatchState()
 	var got []*strat.StratJob
-	strategy := &strat.TradeStrat{Name: "demo", OnBatchJobs: func(jobs []*strat.StratJob) {
-		got = append(got, jobs...)
-	}}
+	strategy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "demo",
+		},
+		Handlers: strat.Handlers{
+			OnBatchJobs: func(jobs []*strat.StratJob) {
+				got = append(got, jobs...)
+			},
+		},
+	}
 	first := &strat.StratJob{
 		Strat: strategy,
 		Env:   &ta.BarEnv{},
@@ -183,9 +197,16 @@ func TestDataOnlySeriesUsesStableAccountAndJobOrderWhenDeterministic(t *testing.
 		for _, key := range []string{"z", "a"} {
 			label := account + key
 			jobs = append(jobs, &strat.StratJob{
-				Strat: &strat.TradeStrat{Name: key, OnData: func(job *strat.StratJob, _ strat.DataEvent) {
-					got = append(got, job.More.(string))
-				}},
+				Strat: &strat.TradeStrat{
+					Spec: strat.Spec{
+						Name: key,
+					},
+					Handlers: strat.Handlers{
+						OnData: func(job *strat.StratJob, _ *strat.DataEvent) {
+							got = append(got, job.More.(string))
+						},
+					},
+				},
 				DataHub: strat.NewDataHub(), Ins: &orm.Instrument{ID: 1, Symbol: "macro"}, More: label,
 			})
 		}

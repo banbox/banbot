@@ -92,30 +92,52 @@ func (f stateFundamentals) LoadFundamentals(ctx context.Context, jobs []series.D
 	return loadStateFundamentals(ctx, f.state, list, startMS, endMS)
 }
 
-// OnWsTrades delivers pushed trades to the strategy.
+// OnWsTrades delivers pushed trades to the strategy. The websocket pushes run on the feed goroutines, not on the
+// goroutine of the job's bar events, so each push gets its own event (the job's reusable event belongs to the bar
+// path); strategy state touched by both a push and a bar callback needs the strategy's own synchronization.
 func (j *StratJob) OnWsTrades(symbol string, trades []*banexg.Trade) {
+	if j.Strat.OnData == nil {
+		return
+	}
 	num1, num2 := GetJobInOutNum(j)
-	j.Strat.OnWsTrades(j, symbol, trades)
+	ev := &DataEvent{Role: DataRoleTrades, Symbol: j.wsInstrument(symbol), Trades: trades}
+	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsTrades", num1, num2)
+}
+
+// wsInstrument resolves the pushed symbol of a trade batch: the job's own instrument unless it names another.
+func (j *StratJob) wsInstrument(symbol string) *orm.Instrument {
+	if j.Ins != nil && (symbol == "" || j.Ins.Symbol == symbol) {
+		return j.Ins
+	}
+	if st := j.jobState(); st != nil {
+		if ins, err := st.refInstrument(j.Ins, symbol, ""); err == nil {
+			return ins
+		}
+	}
+	return j.Ins
 }
 
 // OnWsDepth delivers a pushed order book to the strategy.
 func (j *StratJob) OnWsDepth(dep *banexg.OrderBook) {
+	if j.Strat.OnData == nil {
+		return
+	}
 	num1, num2 := GetJobInOutNum(j)
-	j.Strat.OnWsDepth(j, dep)
+	ev := &DataEvent{Role: DataRoleDepth, Symbol: j.Ins, Depth: dep}
+	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsDepth", num1, num2)
 }
 
 // OnWsSeries delivers a pushed kline row to the strategy.
 func (j *StratJob) OnWsSeries(exs *orm.Instrument, row *orm.DataSeries, view *orm.SeriesOHLCV) {
-	num1, num2 := GetJobInOutNum(j)
-	if j.Strat.OnWsData != nil {
-		j.Strat.OnWsData(j, row)
-		CheckJobInOutNum(j, "OnWsData", num1, num2)
-	} else {
-		j.Strat.OnWsKline(j, exs.Symbol, view.Bar())
-		CheckJobInOutNum(j, "OnWsKline", num1, num2)
+	if j.Strat.OnData == nil {
+		return
 	}
+	num1, num2 := GetJobInOutNum(j)
+	ev := &DataEvent{Role: DataRoleLive, Symbol: exs, Row: row, View: view}
+	j.Strat.OnData(j, ev)
+	CheckJobInOutNum(j, "OnWsSeries", num1, num2)
 }
 
 // DataJobs views jobs as the data layer's series.DataJob list.

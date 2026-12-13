@@ -292,7 +292,11 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 		VerifyFunding: func(context.Context, string) (string, error) { return "verified-required-stream", nil },
 		Legacy: &FactorLegacyLiveBinding{
 			Bridge: bridge, capital: map[execution.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
-			Jobs:          []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{Name: "ts-fixture"}}},
+			Jobs: []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{
+				Spec: strat.Spec{
+					Name: "ts-fixture",
+				},
+			}}},
 			Subscriptions: []*series.DataSub{{Source: "startup-fixture", Ins: symbol, TimeFrame: "event"}},
 		},
 	}

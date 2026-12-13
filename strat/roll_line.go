@@ -105,7 +105,8 @@ func RollEntryRequest(strategy string, orderID int64, tag string, short bool, qt
 
 // HoldRollEntry holds an entry built by RollEntryRequest like RollEntry does, unless the job already holds one
 // with the same command identity.
-func (s *StratJob) HoldRollEntry(req *EnterReq) {
+func (e JobEngine) HoldRollEntry(req *EnterReq) {
+	s := e.job
 	if s == nil || req == nil {
 		return
 	}

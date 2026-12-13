@@ -14,13 +14,17 @@ func TestInspectResolvesRefKlineSubOutsideInitialTradingPairs(t *testing.T) {
 	const strategyName = "runtime_plan_ref_kline_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:     80,
-			RunTimeFrames: []string{"15m"},
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{
-					s.RefKlineSub("BTC", "1d"),
-					s.RefKlineSub("", "4h", 30),
-				}
+			Spec: strat.Spec{
+				WarmupNum:     80,
+				RunTimeFrames: []string{"15m"},
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{
+						s.RefKlineSub("BTC", "1d"),
+						s.RefKlineSub("", "4h", 30),
+					}
+				},
 			},
 		}
 	})
@@ -61,10 +65,14 @@ func TestInspectReportsRefKlineSubOutsideMarketUniverse(t *testing.T) {
 	const strategyName = "runtime_plan_ref_kline_outside_universe"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:     20,
-			RunTimeFrames: []string{"1h"},
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{s.RefKlineSub("SOL", "1d")}
+			Spec: strat.Spec{
+				WarmupNum:     20,
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{s.RefKlineSub("SOL", "1d")}
+				},
 			},
 		}
 	})

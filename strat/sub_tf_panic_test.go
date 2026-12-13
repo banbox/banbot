@@ -20,7 +20,11 @@ func infoJobsLockFree(t *testing.T, st *State) {
 
 func pruneFixture(subKey string) (*State, map[string]map[string]map[JobKey]*StratJob) {
 	st := NewState()
-	job := &StratJob{Strat: &TradeStrat{Name: "s"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"}
+	job := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "s",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"}
 	st.accInfoJobs = map[string]map[string]map[JobKey]*StratJob{"acc": {subKey: {job.JobKey(): job}}}
 	return st, st.accInfoJobs
 }

@@ -149,7 +149,11 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		}
 	}
 
-	stgy := &strat.TradeStrat{Name: "test:caps"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:caps",
+		},
+	}
 	job := &strat.StratJob{
 		Strat:         stgy,
 		Env:           env,
@@ -162,8 +166,8 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		ExgStopLoss:   true,
 		ExgTakeProfit: true,
 	}
-	job.BindRuntimeState(deps.Strategies, coreState, clock)
-	job.BindRuntimeMarket(deps.Market.Prices, clock)
+	job.Eng().BindRuntimeState(deps.Strategies, coreState, clock)
+	job.Eng().BindRuntimeMarket(deps.Market.Prices, clock)
 	return mgr, exs, job
 }
 

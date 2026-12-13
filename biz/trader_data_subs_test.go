@@ -25,12 +25,14 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 	var gotWarmups []bool
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnData: func(s *strat.StratJob, data strat.DataEvent) {
-				got = append(got, data.DataFields)
-				gotWarmups = append(gotWarmups, data.IsWarmUp)
-				if data.Source != "macro" {
-					t.Fatalf("unexpected source: %s", data.Source)
-				}
+			Handlers: strat.Handlers{
+				OnData: func(s *strat.StratJob, data *strat.DataEvent) {
+					got = append(got, data.DataFields)
+					gotWarmups = append(gotWarmups, data.IsWarmUp)
+					if data.Source != "macro" {
+						t.Fatalf("unexpected source: %s", data.Source)
+					}
+				},
 			},
 		},
 		DataHub: strat.NewDataHub(),
@@ -107,7 +109,7 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 	}
 }
 
-func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
+func TestFeedSeriesDeliversInfoKlineToOnData(t *testing.T) {
 	oldAccounts := testAccounts
 	testAccounts = map[string]*config.AccountConfig{
 		config.DefAcc: {},
@@ -130,12 +132,12 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 	called := 0
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnInfoBar: func(s *strat.StratJob, e *ta.BarEnv, pair, tf string) {
+			Handlers: strat.Handlers{OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				called++
-				if pair != exs.Symbol || tf != "5m" {
-					t.Fatalf("unexpected info callback args: %s %s", pair, tf)
+				if ev.Role != strat.DataRoleInfo || ev.Env != env || ev.Symbol.Symbol != exs.Symbol || ev.TimeFrame != "5m" {
+					t.Fatalf("unexpected info event: %v %v %s", ev.Role, ev.Symbol, ev.TimeFrame)
 				}
-			},
+			}},
 		},
 		DataHub: strat.NewDataHub(),
 		Ins:     &orm.Instrument{ID: 99, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -163,7 +165,7 @@ func TestFeedSeriesFallsBackToOnInfoBarForLegacyKlineSubs(t *testing.T) {
 		t.Fatalf("FeedSeries returned error: %v", err)
 	}
 	if called != 1 {
-		t.Fatalf("expected OnInfoBar called once, got %d", called)
+		t.Fatalf("expected OnData(info) called once, got %d", called)
 	}
 }
 
@@ -180,11 +182,13 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 	macroEvents := 0
 	macroJob := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnData: func(s *strat.StratJob, data strat.DataEvent) {
-				macroEvents++
-				if data.Source != "macro" || data.Sid != 12 || data.TimeFrame != "1d" {
-					t.Fatalf("unexpected macro routing identity: %+v", data)
-				}
+			Handlers: strat.Handlers{
+				OnData: func(s *strat.StratJob, data *strat.DataEvent) {
+					macroEvents++
+					if data.Source != "macro" || data.Sid != 12 || data.TimeFrame != "1d" {
+						t.Fatalf("unexpected macro routing identity: %+v", data)
+					}
+				},
 			},
 		},
 		DataHub: strat.NewDataHub(),
@@ -210,12 +214,12 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 	legacyCalls := 0
 	legacyJob := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnInfoBar: func(s *strat.StratJob, e *ta.BarEnv, pair, tf string) {
+			Handlers: strat.Handlers{OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				legacyCalls++
-				if pair != exs.Symbol || tf != "5m" {
-					t.Fatalf("unexpected legacy callback args: %s %s", pair, tf)
+				if ev.Role != strat.DataRoleInfo || ev.Symbol.Symbol != exs.Symbol || ev.TimeFrame != "5m" {
+					t.Fatalf("unexpected info event: %v %v %s", ev.Role, ev.Symbol, ev.TimeFrame)
 				}
-			},
+			}},
 		},
 		DataHub: strat.NewDataHub(),
 		Ins:     &orm.Instrument{ID: 99, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -224,17 +228,16 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 	infoCalls := 0
 	modernJob := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnData: func(_ *strat.StratJob, data strat.DataEvent) {
-				infoCalls++
-				if data.Role != strat.DataRoleInfo || !data.IsKline() || data.IsMain() {
-					t.Fatalf("unexpected info data role: %v", data.Role)
-				}
-				if data.Symbol == nil || data.Symbol.ID != exs.ID {
-					t.Fatalf("unexpected info data symbol: %+v", data.Symbol)
-				}
-			},
-			OnInfoBar: func(_ *strat.StratJob, _ *ta.BarEnv, _, _ string) {
-				t.Fatal("OnInfoBar must not run when OnData is set")
+			Handlers: strat.Handlers{
+				OnData: func(_ *strat.StratJob, data *strat.DataEvent) {
+					infoCalls++
+					if data.Role != strat.DataRoleInfo || !data.IsKline() || data.IsMain() {
+						t.Fatalf("unexpected info data role: %v", data.Role)
+					}
+					if data.Symbol == nil || data.Symbol.ID != exs.ID {
+						t.Fatalf("unexpected info data symbol: %+v", data.Symbol)
+					}
+				},
 			},
 		},
 		DataHub: strat.NewDataHub(),
@@ -279,7 +282,7 @@ func TestFeedSeriesCoexistsForThirdPartyAndLegacyInfoSubs(t *testing.T) {
 		t.Fatalf("expected macro OnData once, got %d", macroEvents)
 	}
 	if legacyCalls != 1 {
-		t.Fatalf("expected legacy OnInfoBar once, got %d", legacyCalls)
+		t.Fatalf("expected first info OnData once, got %d", legacyCalls)
 	}
 	if infoCalls != 1 {
 		t.Fatalf("expected modern info OnData once, got %d", infoCalls)

@@ -164,21 +164,29 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 			}
 			callbacks, fills := 0, 0
 			strat.RegisterStrategy("outside-factor-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
-				return &strat.TradeStrat{TimeFrames: "5m", OnBar: func(job *strat.StratJob) {
-					callbacks++
-					if job.Ins.ID != 3 {
-						t.Fatal("TS pair policy was ignored")
-					}
-					if job.Env.BarNum == 2 {
-						if err := job.OpenOrder(&strat.EnterReq{Tag: "outside", Amount: 1}); err != nil {
-							t.Error(err)
-						}
-					}
-				}, OnOrderChange: func(_ *strat.StratJob, _ *ormo.InOutOrder, kind int) {
-					if kind == strat.OdChgEnterFill {
-						fills++
-					}
-				}}
+				return &strat.TradeStrat{
+					Spec: strat.Spec{
+						TimeFrames: "5m",
+					},
+					Handlers: strat.Handlers{
+						OnBar: func(job *strat.StratJob) {
+							callbacks++
+							if job.Ins.ID != 3 {
+								t.Fatal("TS pair policy was ignored")
+							}
+							if job.Env.BarNum == 2 {
+								if err := job.OpenOrder(&strat.EnterReq{Tag: "outside", Amount: 1}); err != nil {
+									t.Error(err)
+								}
+							}
+						},
+						OnOrderChange: func(_ *strat.StratJob, _ *ormo.InOutOrder, kind int) {
+							if kind == strat.OdChgEnterFill {
+								fills++
+							}
+						},
+					},
+				}
 			})
 			t.Cleanup(func() { strat.UnregisterStrategy("outside-factor-ts") })
 			results, err := replayMixedEngines(context.Background(), spec, snapshot, fakeAccountMarkets(&mixedReplayExchange{}, banexg.MarketLinear, config.DefAcc), configs, []ReplayGuest{timeSeriesEngine{}}, io.Discard)
@@ -320,18 +328,20 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	var callbacks, fills int
 	strat.RegisterStrategy("mixed-fixture-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			OnBar: func(job *strat.StratJob) {
-				callbacks++
-				if job.Ins.ID == 1 && job.Env.BarNum == 2 {
-					if err := job.OpenOrder(&strat.EnterReq{Tag: "fixture", Amount: 1}); err != nil {
-						t.Error(err)
+			Handlers: strat.Handlers{
+				OnBar: func(job *strat.StratJob) {
+					callbacks++
+					if job.Ins.ID == 1 && job.Env.BarNum == 2 {
+						if err := job.OpenOrder(&strat.EnterReq{Tag: "fixture", Amount: 1}); err != nil {
+							t.Error(err)
+						}
 					}
-				}
-			},
-			OnOrderChange: func(_ *strat.StratJob, _ *ormo.InOutOrder, kind int) {
-				if kind == strat.OdChgEnterFill {
-					fills++
-				}
+				},
+				OnOrderChange: func(_ *strat.StratJob, _ *ormo.InOutOrder, kind int) {
+					if kind == strat.OdChgEnterFill {
+						fills++
+					}
+				},
 			},
 		}
 	})

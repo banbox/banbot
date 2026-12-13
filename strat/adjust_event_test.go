@@ -40,14 +40,22 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 	open[1], open[2], open[3] = held, orphan, other
 	lock.Unlock()
 
-	jobA := &StratJob{Strat: &TradeStrat{Name: "s"}, Ins: insA, TimeFrame: "1m", Account: "acc",
+	jobA := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "s",
+		},
+	}, Ins: insA, TimeFrame: "1m", Account: "acc",
 		LongSLPrice: 90, ShortSLPrice: 110, LongTPPrice: 120, ShortTPPrice: 80, TPMaxs: map[int64]float64{1: 104},
 		LongOrders: []*ormo.InOutOrder{held},
 		Entrys: []*EnterReq{{Limit: 99, Stop: 101, StopLoss: 95, StopLossVal: 4, StopLossLimit: 94, TakeProfit: 110,
 			TakeProfitVal: 11, TakeProfitLimit: 111, ActivationPrice: 105, Amount: 3, LegalCost: 300, StopLossRate: 0.5,
 			TakeProfits: []TakeProfitTarget{{Price: 108, Val: 9, Limit: 107, Rate: 0.02, ExitRate: 0.5}}}},
 		Exits: []*ExitReq{{Limit: 130, Amount: 2}}}
-	jobB := &StratJob{Strat: &TradeStrat{Name: "s"}, Ins: insB, TimeFrame: "1m", Account: "acc",
+	jobB := &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "s",
+		},
+	}, Ins: insB, TimeFrame: "1m", Account: "acc",
 		LongSLPrice: 90, LongTPPrice: 120, ShortOrders: []*ormo.InOutOrder{other}}
 	// jobB also watches AAA on another timeframe (an informative subscription)
 	for _, ms := range []int64{0, 60_000} {

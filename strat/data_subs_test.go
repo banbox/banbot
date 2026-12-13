@@ -8,7 +8,6 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
 )
 
 func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
@@ -26,14 +25,16 @@ func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
 	job := &StratJob{
 		Ins: legacyMain,
 		Strat: &TradeStrat{
-			OnPairInfos: func(*StratJob) []*PairSub {
-				return []*PairSub{
-					{Pair: "_cur_", TimeFrame: "5m"},
-					{Pair: "ETH/USDT", TimeFrame: "1h"},
-				}
-			},
-			OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: "macro", Ins: legacySide, TimeFrame: "1d"}}
+			Handlers: Handlers{
+				OnPairInfos: func(*StratJob) []*PairSub {
+					return []*PairSub{
+						{Pair: "_cur_", TimeFrame: "5m"},
+						{Pair: "ETH/USDT", TimeFrame: "1h"},
+					}
+				},
+				OnDataSubs: func(*StratJob) []*DataSub {
+					return []*DataSub{{Source: "macro", Ins: legacySide, TimeFrame: "1d"}}
+				},
 			},
 		},
 	}
@@ -60,14 +61,16 @@ func TestCollectDataSubsExplicitStateSkipsMismatchedSymbols(t *testing.T) {
 	job := &StratJob{
 		Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &TradeStrat{
-			OnPairInfos: func(*StratJob) []*PairSub {
-				return []*PairSub{{Pair: "_cur_", TimeFrame: "5m"}}
-			},
-			OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{
-					{Source: "kline", Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
-					{Source: "kline", Ins: &orm.Instrument{ID: 1, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
-				}
+			Handlers: Handlers{
+				OnPairInfos: func(*StratJob) []*PairSub {
+					return []*PairSub{{Pair: "_cur_", TimeFrame: "5m"}}
+				},
+				OnDataSubs: func(*StratJob) []*DataSub {
+					return []*DataSub{
+						{Source: "kline", Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
+						{Source: "kline", Ins: &orm.Instrument{ID: 1, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
+					}
+				},
 			},
 		},
 	}
@@ -81,11 +84,13 @@ func TestCollectDataSubsNilStateKeepsLegacySymbols(t *testing.T) {
 	job := &StratJob{
 		Ins: legacy,
 		Strat: &TradeStrat{
-			OnPairInfos: func(*StratJob) []*PairSub {
-				return []*PairSub{{Pair: "_cur_", TimeFrame: "1d"}}
-			},
-			OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: "macro", Ins: legacy, TimeFrame: "1d"}}
+			Handlers: Handlers{
+				OnPairInfos: func(*StratJob) []*PairSub {
+					return []*PairSub{{Pair: "_cur_", TimeFrame: "1d"}}
+				},
+				OnDataSubs: func(*StratJob) []*DataSub {
+					return []*DataSub{{Source: "macro", Ins: legacy, TimeFrame: "1d"}}
+				},
 			},
 		},
 	}
@@ -215,8 +220,10 @@ func TestRegisterWsJobPublishesRuntimeRegistry(t *testing.T) {
 	job := &StratJob{
 		Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &TradeStrat{
-			WsSubs:     map[string]string{core.WsSubTrade: "_cur_"},
-			OnWsTrades: func(*StratJob, string, []*banexg.Trade) {},
+			Spec: Spec{
+				WsSubs: []WsSub{{Kind: WsTrade}},
+			},
+			Handlers: Handlers{OnData: func(*StratJob, *DataEvent) {}},
 		},
 	}
 	if err := RegisterWsJob(state, job); err != nil {

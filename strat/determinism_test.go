@@ -13,8 +13,13 @@ import (
 )
 
 func TestPickTimeFrameUsesExactScoreAndNameTieBreak(t *testing.T) {
-	strategy := &TradeStrat{Policy: &config.RunPolicyConfig{}, MinTfScore: -1,
-		runtimeConfig: &config.Config{RunTimeframes: []string{"1m", "3m", "5m"}}}
+	strategy := &TradeStrat{
+		Policy:        &config.RunPolicyConfig{},
+		runtimeConfig: &config.Config{RunTimeframes: []string{"1m", "3m", "5m"}},
+		Spec: Spec{
+			MinTfScore: -1,
+		},
+	}
 	scores := map[string]float64{"5m": 0.1008, "3m": 0.1004, "1m": 0.1004}
 
 	for range 32 {
@@ -57,8 +62,13 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 
 	btc := &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	job := &StratJob{
-		Strat: &TradeStrat{Name: "rotation", OrderOnRotation: "open"},
-		Env:   &ta.BarEnv{}, Ins: btc, TimeFrame: "1m", OrderNum: 6,
+		Strat: &TradeStrat{
+			Spec: Spec{
+				Name:            "rotation",
+				OrderOnRotation: "open",
+			},
+		},
+		Env: &ta.BarEnv{}, Ins: btc, TimeFrame: "1m", OrderNum: 6,
 	}
 	strategies.SetJobMap("default", Key(btc, "1m"), map[string]*StratJob{"rotation": job})
 	strategies.resetJobs(state, orders)

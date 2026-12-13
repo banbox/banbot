@@ -417,7 +417,7 @@ func (p *sharedProjectionPass) bindJobs() {
 				}
 			}
 		}
-		job.SetProjectedOrders(long, short)
+		job.Eng().SetProjectedOrders(long, short)
 	}
 }
 

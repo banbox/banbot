@@ -298,7 +298,7 @@ func TestRollPositionsAskTheManagerForBothLegs(t *testing.T) {
 	if fake.process != 0 {
 		t.Fatalf("the new leg was placed before the new contract had a price")
 	}
-	if !job.TakeRollEntries() || len(job.Entrys) != 1 || job.Entrys[0].Amount != 2 || job.Entrys[0].Tag != "long" || !job.Entrys[0].Rolled {
+	if !job.Eng().TakeRollEntries() || len(job.Entrys) != 1 || job.Entrys[0].Amount != 2 || job.Entrys[0].Tag != "long" || !job.Entrys[0].Rolled {
 		t.Fatalf("held entry: %+v", job.Entrys)
 	}
 	// a warm-up event moves nothing

@@ -1465,7 +1465,7 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 		}
 	}
 	if job != nil {
-		job.WithOrderEvent(eventID, dispatch)
+		job.Eng().WithOrderEvent(eventID, dispatch)
 		// Flush requests queued by the callback now; their command IDs derive
 		// from eventID, so replay before AdvanceProjection stays idempotent.
 		flushCallbackOrders(m.deps, job, m.ProcessOrders)
@@ -1475,13 +1475,13 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 }
 
 func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.BeginOrderProcessing() {
+	if job == nil || !job.Eng().BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
 	defer func() {
 		if !finished {
-			job.EndOrderProcessing()
+			job.Eng().EndOrderProcessing()
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
@@ -1491,9 +1491,9 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 	}
 	var entries, exits []*ormo.InOutOrder
 	for {
-		entReqs, exitReqs := job.DrainOrderRequests()
+		entReqs, exitReqs := job.Eng().DrainOrderRequests()
 		if len(entReqs) == 0 && len(exitReqs) == 0 {
-			if job.FinishOrderProcessing() {
+			if job.Eng().FinishOrderProcessing() {
 				finished = true
 				break
 			}

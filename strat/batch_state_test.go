@@ -46,7 +46,11 @@ func TestBatchStateTakeReadyNoReadyPathAllocations(t *testing.T) {
 			state := NewBatchState()
 			if tc.pending {
 				state.AddTask("1m_default_alloc", "pair_main", &JobEnv{
-					Job: &StratJob{Strat: &TradeStrat{Name: "alloc"}},
+					Job: &StratJob{Strat: &TradeStrat{
+						Spec: Spec{
+							Name: "alloc",
+						},
+					}},
 				}, 60_000, maxInt64)
 			}
 			allocs := testing.AllocsPerRun(100, func() {
@@ -64,7 +68,11 @@ func TestBatchStateTakeReadyNoReadyPathAllocations(t *testing.T) {
 
 func BenchmarkBatchStateTakeReadyNonDeterministic(b *testing.B) {
 	state := NewBatchState()
-	state.AddTask("1m_default_bench", "pair_main", &JobEnv{Job: &StratJob{Strat: &TradeStrat{Name: "bench"}}}, 60_000, int64(^uint64(0)>>1))
+	state.AddTask("1m_default_bench", "pair_main", &JobEnv{Job: &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "bench",
+		},
+	}}}, 60_000, int64(^uint64(0)>>1))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -74,7 +82,11 @@ func BenchmarkBatchStateTakeReadyNonDeterministic(b *testing.B) {
 
 func BenchmarkBatchStateTakeReadyDeterministic(b *testing.B) {
 	state := NewBatchState()
-	state.AddTask("1m_default_bench", "pair_main", &JobEnv{Job: &StratJob{Strat: &TradeStrat{Name: "bench"}}}, 60_000, int64(^uint64(0)>>1))
+	state.AddTask("1m_default_bench", "pair_main", &JobEnv{Job: &StratJob{Strat: &TradeStrat{
+		Spec: Spec{
+			Name: "bench",
+		},
+	}}}, 60_000, int64(^uint64(0)>>1))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

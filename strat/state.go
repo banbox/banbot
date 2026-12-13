@@ -122,8 +122,8 @@ type State struct {
 	rejects    rejectBook
 	eventIdxMu sync.Mutex
 	eventIdx   *jobIndex
-	// scriptHost is the script wiring of "js:" strategies (see ScriptHost).
-	scriptHost atomic.Pointer[ScriptHost]
+	// ext holds per-State wiring owned by packages strat does not import (see Ext).
+	ext sync.Map
 	// bridge is the account view the runtime binds (see AccountBridge).
 	bridge atomic.Pointer[bridgeBox]
 }
@@ -906,8 +906,8 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 		if stgy != nil {
 			if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
 				state.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
-			} else if stgy.RefineTF != nil {
-				state.setStrategyRefineDefault(stgy.Name, stgy.RefineTF)
+			} else if !stgy.RefineTF.IsZero() {
+				state.setStrategyRefineDefault(stgy.Name, stgy.RefineTF.Selector())
 			}
 		}
 		return stgy, nil
@@ -925,15 +925,14 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 	}
 	stgy := cloneTradeStrat(raw, localPol)
 	stgy.Name = localPol.ID()
-	validateDataCallbacks(stgy)
 	if stgy.MinTfScore == 0 {
 		stgy.MinTfScore = 0.75
 	}
 	if localPol.MinTfScore != nil {
 		stgy.MinTfScore = *localPol.MinTfScore
 	}
-	if localPol.RefineTF == nil && stgy.RefineTF != nil {
-		localPol.RefineTF = stgy.RefineTF
+	if localPol.RefineTF == nil && !stgy.RefineTF.IsZero() {
+		localPol.RefineTF = stgy.RefineTF.Selector()
 	}
 	stgy.Policy = localPol
 	if localPol.RefineTF != nil {
@@ -998,8 +997,7 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*TradeStrat, *conf
 func cloneTradeStrat(stgy *TradeStrat, pol *config.RunPolicyConfig) *TradeStrat {
 	copy := *stgy
 	copy.Policy = pol
-	copy.WsSubs = maps.Clone(stgy.WsSubs)
-	copy.RunTimeFrames = append([]string(nil), stgy.RunTimeFrames...)
+	copy.Spec = stgy.Spec.Clone()
 	copy.Outputs = stgy.SnapshotOutputs(false)
 	copy.outputState = &tradeStratOutputState{}
 	return &copy

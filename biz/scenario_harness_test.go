@@ -141,24 +141,28 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	scnRegister.Do(func() {
 		strat.RegisterStrategy(scnStrat, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:     1,
-				EachMaxLong:   10,
-				EachMaxShort:  10,
-				RunTimeFrames: nil,
-				OnBar: func(s *strat.StratJob) {
-					if scnCur != nil && scnCur.script != nil {
-						scnCur.script(s)
-					}
+				Spec: strat.Spec{
+					WarmupNum:     1,
+					EachMaxLong:   10,
+					EachMaxShort:  10,
+					RunTimeFrames: nil,
 				},
-				OnEvent: func(_ *strat.StratJob, evt *strat.Event) {
-					if scnCur != nil {
-						scnCur.events = append(scnCur.events, *evt)
-					}
-				},
-				OnOrderChange: func(_ *strat.StratJob, od *ormo.InOutOrder, chgType int) {
-					if scnCur != nil {
-						scnCur.changes = append(scnCur.changes, scnChange{od: od, kind: chgType})
-					}
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if scnCur != nil && scnCur.script != nil {
+							scnCur.script(s)
+						}
+					},
+					OnEvent: func(_ *strat.StratJob, evt *strat.Event) {
+						if scnCur != nil {
+							scnCur.events = append(scnCur.events, *evt)
+						}
+					},
+					OnOrderChange: func(_ *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+						if scnCur != nil {
+							scnCur.changes = append(scnCur.changes, scnChange{od: od, kind: chgType})
+						}
+					},
 				},
 			}
 		})

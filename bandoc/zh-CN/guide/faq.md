@@ -40,7 +40,7 @@ Go 策略与 Banbot 一起编译成单个可执行文件。您可使用示例策
 
 ## 可以开空头仓位或限制订单数吗？
 
-在支持做空的合约市场使用 `s.OpenOrder(&strat.EnterReq{Tag: "short", Short: true})`。现货路径不允许开空。
+在支持做空的合约市场使用 `s.Enter(strat.Short, strat.Tag("short"))`。现货路径不允许开空。
 
 开单受余额、`max_open_orders`、账户限制及策略的 `EachMaxLong`/`EachMaxShort` 等约束，并非无限制。请求返回成功只表示已接受信号；订单是否成交由订单管理器与交易所决定。
 

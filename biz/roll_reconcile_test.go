@@ -48,7 +48,7 @@ func TestReconcileRollsAfterRestart(t *testing.T) {
 	// the entry the manager recorded for the same leg is the one the roll holds
 	mgr.pending = []*strat.EnterReq{strat.RollEntryRequest(job.Strat.Name, od.ID, od.EnterTag, od.Short, 2, 0, 0, 0, 1)}
 	reconcileRolls(st, mgrOf, inss[0].ID, zap.NewNop())
-	if !job.TakeRollEntries() || len(job.Entrys) != 1 {
+	if !job.Eng().TakeRollEntries() || len(job.Entrys) != 1 {
 		t.Fatalf("held entries: %+v", job.Entrys)
 	}
 	if job.Entrys[0].CommandID != strat.RollEntryCommandID(od.ID) {

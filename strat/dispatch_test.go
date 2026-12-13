@@ -106,13 +106,20 @@ func TestJobDispatchConcurrentReadWrite(t *testing.T) {
 
 func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 	ins := &orm.Instrument{ID: 1, Symbol: "AAA/USDT"}
-	job := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{WarmupNum: 3000, OnEvent: func(*StratJob, *Event) {}}}
+	job := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{
+		Spec: Spec{
+			WarmupNum: 3000,
+		},
+		Handlers: Handlers{
+			OnEvent: func(*StratJob, *Event) {},
+		},
+	}}
 	evt := &orm.DataSeries{Source: "kline", Sid: 1, Ins: ins, TimeFrame: "1h", TimeMS: 3600000, EndMS: 7200000,
 		Values: map[string]any{"close": 1.0}}
 	if f := job.flags.Load(); f != 0 {
 		t.Fatalf("flags before bind = %b", f)
 	}
-	job.SetData(evt)
+	job.Eng().SetData(evt)
 	if f := job.flags.Load(); f&jobFlagBound == 0 || f&jobFlagEvents == 0 {
 		t.Fatalf("flags after bind = %b", f)
 	}
@@ -120,12 +127,12 @@ func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 		t.Fatalf("hub cache floor not raised at bind: %+v", job.DataHub)
 	}
 	hub := job.DataHub
-	job.SetData(evt)
+	job.Eng().SetData(evt)
 	if job.DataHub != hub || !job.wantsEvents() {
 		t.Fatal("steady-state SetData rebound the job")
 	}
 	plain := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{}}
-	plain.SetData(evt)
+	plain.Eng().SetData(evt)
 	if plain.wantsEvents() || plain.flags.Load()&jobFlagBound == 0 {
 		t.Fatalf("plain job flags = %b", plain.flags.Load())
 	}
@@ -140,31 +147,5 @@ func TestInspectionJobSkipsFinBindingAtConstruction(t *testing.T) {
 	real := &StratJob{}
 	if real.inspect != nil {
 		t.Fatal("real jobs carry no inspection hook")
-	}
-}
-
-// Two states resolve "js:" strategies through their own script hosts.
-func TestScriptHostIsPerState(t *testing.T) {
-	srcA := &fakeScriptSource{}
-	srcB := &fakeScriptSource{}
-	a, b := NewState(), NewState()
-	a.SetScriptSource(srcA)
-	b.SetScriptSource(srcB)
-	if a.scriptSource() != srcA || b.scriptSource() != srcB {
-		t.Fatal("script source leaked across states")
-	}
-	shared := NewScriptHost()
-	a.SetScriptHost(shared)
-	b.SetScriptHost(shared)
-	shared.SetSource(srcA)
-	if a.scriptSource() != srcA || b.scriptSource() != srcA {
-		t.Fatal("a shared host must be seen by every state it is attached to")
-	}
-	var nilState *State
-	if nilState.scriptSource() != nil {
-		t.Fatal("nil state has no script source")
-	}
-	if _, ok := GetStrategyFactory(ScriptStratPrefix + "x"); ok {
-		t.Fatal("the process-wide table must not resolve js: names")
 	}
 }

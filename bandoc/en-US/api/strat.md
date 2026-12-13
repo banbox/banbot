@@ -13,11 +13,11 @@ Public fields:
 - `WarmupNum int` - Number of candlesticks needed for warmup
 - `OdBarMax int` - Max bars a backtest simulates forward to find unfinished positions, default 500; `run_policy.order_bar_max` takes precedence
 - `MinTfScore float64` - Minimum time frame quality, default 0.75
-- `WsSubs map[string]string` - WsSubs        map[string]string    // websocket subscription: core.WsSubKLine, core.WsSubTrade, core.WsSubDepth
+- `WsSubs []WsSub` - websocket push subscriptions: `WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}`; empty `Pairs` is the current symbol; pushes arrive in `OnData` (`DataRoleLive/Trades/Depth`)
 - `DrawDownExit bool` - Whether to enable drawdown exit
 - `HedgeOff bool` - turn off future hedge mode
 - `BatchInOut bool` - Whether to batch execute entry/exit after main `OnData(RoleMain)`/`OnBar`
-- `BatchInfo bool` - Whether to batch process after auxiliary `OnData(RoleInfo)`/`OnInfoBar`
+- `BatchInfo bool` - Whether to batch process after auxiliary `OnData(RoleInfo)`
 - `StakeRate float64` - Relative basic amount billing rate
 - `StopLoss float64` - Stop loss rate for all orders opened by this strategy (without leverage)
 - `StopEnterBars int` - Timeout candlestick number for limit entry orders
@@ -25,16 +25,16 @@ Public fields:
 - `EachMaxLong int` - Maximum number of long orders per trading pair, -1 to disable
 - `EachMaxShort int` - Maximum number of short orders per trading pair, -1 to disable
 - `TimeFrames string` - Comma-separated time periods; split into the allowed running periods when `RunTimeFrames` is empty
-- `RunTimeFrames []string` - Allowed running time periods; when omitted, the default comes from the current Runtime configuration snapshot
-- `RefineTF interface{}` - Strategy default order-matching timeframe, e.g. `"5m"`, `12`, `"3-6"`; an explicit `run_policy[].refine_tf` takes precedence
+- `RunTimeFrames []Timeframe` - Allowed running time periods; when omitted, the default comes from the current Runtime configuration snapshot
+- `RefineTF Refine` - Strategy default order-matching timeframe: `strat.RefineTo("5m")`, `RefineSplit(12)`, `RefineRange(3, 6)`; an explicit `run_policy[].refine_tf` takes precedence
 - `Outputs []string` - Content of the text file output by the strategy, where each string is one line
 - `Policy *config.RunPolicyConfig` - Strategy running configuration
 - `SignalMaxDelaySecs int32` - Max follow delay in seconds of this strategy's pushed signals, 0 uses `signal_push.max_delay_secs`; one order overrides it with `EnterReq.Infos["max_delay_secs"]`
 - `OnDataSubs` - Declares K-line extension columns or custom time-series subscriptions
-- `OnData` - Receives a unified `strat.DataEvent{*DataFields, Role, Symbol}`, which embeds updated Series/latest values from `*strat.DataFields`; `Role` is `DataRoleMain` (primary timeframe), `DataRoleInfo` (auxiliary K-lines), `DataRoleCustom` (custom time-series) or `DataRoleDerived` (derived expression series)
-- `OnWsData` - Receives websocket time-series events
+- `OnData`: the single data entry `func(s *StratJob, ev *DataEvent)`, with `DataEvent{*DataFields, Role, Symbol, Env, Trades, Depth, Row, View}`; `Role` is `DataRoleMain` (primary timeframe), `DataRoleInfo` (auxiliary K-line), `DataRoleCustom` (custom series), `DataRoleDerived` (derived expression series), `DataRoleTrades`, `DataRoleDepth` or `DataRoleLive` (live K-line, may be unclosed); the event is reused by the job and valid only during the callback
+- `OnBar`: sugar for the main-timeframe K-line; when set, main events go to it and everything else still reaches `OnData`
 
-Assign `OnData` directly when there are no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{...})` to handle events per role when filtering is required. `OnData` cannot be configured together with `OnBar` or `OnInfoBar`.
+Assign `OnData` directly when there are no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{...})` to handle events per role when filtering is required. `OnData` and `OnBar` may be set together. `TradeStrat` embeds `Spec` (declarative, serializable configuration) and `Handlers` (callbacks); write literals as `TradeStrat{Spec: strat.Spec{...}, Handlers: strat.Handlers{...}}`. All callbacks of one `StratJob` run serially on one goroutine; different jobs may run in parallel.
 
 ### StratJob
 Strategy task instance, responsible for executing specific trading operations.
@@ -84,11 +84,12 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `Data(sub *DataSub) *DataFields`: subscription data view; a nil `sub.Ins` means the current symbol
 - `DeriveSub(tf, expression string, aliases ...Legs) *DataSub`: declares a derived expression series subscription (`Legs` is a `map[string]string` mapping aliases of the expression to instruments)
 - `Continuous() bool`, `ContractSymbols() []string`, `OrdersOn(symbol string) []*ormo.InOutOrder`, `RollPolicy() string`, `RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs.Error`: the real contracts of a continuous-instrument job, the orders on each contract, the roll policy (`auto`/`manual`/`close_only`) and the manual roll entry
-- `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`, `OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot`, `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot`
-- `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)`, `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` (`nDays` is 1-366)
-- `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
-- `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)`, `RBreakerLevelsBy(anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
-- `ProcessRuntimeOrders()`, `ExecutionSnapshot()`, `IsWarmUpState() bool`, `OrderCounts() (orderNum, enteredNum int)`, `PendingEntryCount() int`
+- `kit.OpeningRange(s *StratJob, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`, `kit.OpeningRangeWithOpts(s *StratJob, anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot`, `kit.SessionRange(s *StratJob, startMinUTC, endMinUTC int) SessionRangeSnapshot` (the session algorithms live in `strat/kit` as pure functions of the `*StratJob`)
+- `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`, `kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` (`nDays` is 1-366)
+- `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
+- `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`, `kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
+- `IsWarmUpState() bool`, `OrderCounts() (orderNum, enteredNum int)`
+- Engine-side methods (`ProcessRuntimeOrders`, `ExecutionSnapshot`, `PendingEntryCount`, `SetData`, `InitBar`, `BeginOrderProcessing`, ...) are not on `StratJob`; biz and runtime call them through `job.Eng()` and strategies must not use them
 
 Intraday methods take anchors as UTC minutes of the day; state is kept per job and has no lookahead: range values such as `High/Low` are 0 before `Ready`/`Completed`, and `Applicable=false` means the timeframe does not fit (1d or coarser, not aligned to the range, or coarser than the range without `AllowSingleBarFallback`).
 
@@ -377,14 +378,14 @@ TradeStrat is time-series; factor graphs and combination live in factor/runner.
 ```go
 OnStartUp     func(s *StratJob)
 OnDataSubs    func(s *StratJob) []*DataSub
-OnData        func(s *StratJob, data DataEvent)
+OnData        func(s *StratJob, ev *DataEvent)
+OnBar         func(s *StratJob)
 OnSymbols     func(items []string) []string
 OnCheckExit   func(s *StratJob, od *ormo.InOutOrder) *ExitReq
 OnOrderChange func(s *StratJob, od *ormo.InOutOrder, chgType int)
 OnEvent       func(s *StratJob, evt *Event)
 OnBatchJobs   func(jobs []*StratJob)
 OnBatchInfos  func(tf string, jobs map[int32]*JobEnv)
-OnWsData      func(s *StratJob, evt *orm.DataSeries)
 OnPostApi     FnOnPostApi
 OnShutDown    func(s *StratJob)
 OnStratExit   func()
@@ -396,13 +397,13 @@ The `chgType` of `OnOrderChange` is `OdChgNew`, `OdChgEnter`, `OdChgEnterFill`, 
 
 **Orders that end without a fill**: `OpenOrder` returning `nil` means the order was created; if it then ends unfilled, `OnOrderChange` receives `OdChgExitFill` (`od.Enter.Filled == 0`, `od.ExitTag` is the reason), and a ledger refusal is still delivered as `EvtOrderRejected` too, so both arrive. Reason tags: ledger refusal at fill (`insufficient_funds` gives `force_exit`, others such as `below_lot`, `below_min_notional`, `limit_up`, `suspended` give `fatal_err`; `od.Reject()` holds the code), limit-entry timeout `ent_expire`, OCO loser `oco_cancel`, and the request's `ExitReq.Tag` when the strategy cancels its own unfilled entry. The live Hub path behaves the same (entries dropped, refused by the owner or expired fire only `OdChgExitFill`); the shared-account path fires `OdChgOrderChanged` for a real order that was canceled or rejected. A strategy that tracks a pending flag must therefore clear it on both `OdChgEnterFill` and `OdChgExitFill`.
 
-Compatibility callbacks: `OnBar func(s *StratJob)`, `OnInfoBar func(s *StratJob, e *ta.BarEnv, pair, tf string)`, `OnPairInfos func(s *StratJob) []*PairSub`, `OnWsTrades`, `OnWsDepth`, `OnWsKline`; also `GetDrawDownExitRate CalcDDExitRate` and `PickTimeFrame PickTimeFrameFunc`.
+Other callbacks: `OnPairInfos func(s *StratJob) []*PairSub`; also `GetDrawDownExitRate CalcDDExitRate` and `PickTimeFrame PickTimeFrameFunc`.
 
-These are callback field signatures; other configuration fields are omitted. `OnData` cannot coexist with `OnBar`/`OnInfoBar`: construction panics. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ..., Derived: ...})` to route events whose `DataFields` are already updated. `DataSub` aliases `orm.Subscription`.
+These are callback field signatures; other configuration fields are omitted. `OnData` and `OnBar` may be set together. Use `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ..., Derived: ...})` to route events whose `DataFields` are already updated. `DataSub` aliases `orm.Subscription`.
 
 `job.Data(sub)` returns a subscription view; `DataHub.Get(tf, source, sid)` addresses the same identity. Check for nil before data arrives. `RawValue(name) (any, bool)` distinguishes missing from explicit NULL; `Series(name)` provides numeric indicator windows. Preserve custom field types instead of converting everything to float64.
 
-`job.OpenOrder(req)`, `CloseOrders(req)`, `SetAllStopLoss(dirt, trigger)` and `SetAllTakeProfit(dirt, trigger)` return `*errs.Error`. `ProcessRuntimeOrders()` returns `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)` and handles only this job; bound=false means no explicit Runtime is bound. Do not append to Entrys/Exits directly. `ExecutionSnapshot()` supports reads across event boundaries; its order pointers remain borrowed.
+`job.Enter(side, opts...)`, `Exit(opts...)` (option-style orders with value-type options: `Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`; at most one size option, conflicts return a parameter error), `job.OpenOrder(req)`, `CloseOrders(req)` (struct form), `SetAllStopLoss(dirt, trigger)` and `SetAllTakeProfit(dirt, trigger)` return `*errs.Error`. `ProcessRuntimeOrders()` returns `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)` and handles only this job; bound=false means no explicit Runtime is bound. Do not append to Entrys/Exits directly. `ExecutionSnapshot()` supports reads across event boundaries; its order pointers remain borrowed.
 
 Open/close requests made in `OnBatchJobs` are submitted automatically by the framework after the callback (except during warmup); requests made in `OnBatchInfos` are not submitted automatically and only log a WARN.
 

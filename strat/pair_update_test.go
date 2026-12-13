@@ -72,7 +72,12 @@ func newPairUpdateRuntime(t *testing.T) (*core.State, *State) {
 }
 
 func TestUpdatePairs_NoHooks(t *testing.T) {
-	stg := &TradeStrat{Name: "test", Policy: &config.RunPolicyConfig{}}
+	stg := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "test",
+		},
+	}
 	_, err := stg.UpdatePairs(PairUpdateReq{Add: []string{"BTC/USDT"}})
 	if err == nil {
 		t.Fatalf("expected error when hooks are not set")
@@ -164,10 +169,12 @@ func TestUpdatePairs_AddCreatesJobs(t *testing.T) {
 	coreState, state := newPairUpdateRuntime(t)
 	coreState.SetPairs([]int32{pairID("BTC/USDT")}, nil)
 	stg := &TradeStrat{
-		Name:       "stg",
-		WarmupNum:  50,
-		MinTfScore: 0.1,
-		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Spec: Spec{
+			Name:       "stg",
+			WarmupNum:  50,
+			MinTfScore: 0.1,
+		},
 	}
 	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"BTC/USDT"}})
 	if err != nil {
@@ -196,10 +203,12 @@ func TestUpdatePairsRuntimeAdmissionIsIsolated(t *testing.T) {
 	second.SetPairs([]int32{pairID("SECOND/USDT")}, nil)
 
 	stg := &TradeStrat{
-		Name:       "isolated",
-		WarmupNum:  1,
-		MinTfScore: 0.1,
-		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Spec: Spec{
+			Name:       "isolated",
+			WarmupNum:  1,
+			MinTfScore: 0.1,
+		},
 	}
 	res, updateErr := stg.UpdatePairs(PairUpdateReq{
 		StrategyState: firstStrategies,
@@ -266,9 +275,11 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	first.SetPairUpdateHooks(hooks)
 
 	stg := &TradeStrat{
-		Name:       "explicit-state-pair-update",
-		MinTfScore: 0.1,
-		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Spec: Spec{
+			Name:       "explicit-state-pair-update",
+			MinTfScore: 0.1,
+		},
 	}
 	res, updateErr := stg.UpdatePairs(PairUpdateReq{
 		Strat:         stg,
@@ -299,8 +310,10 @@ func TestUpdatePairsStrategyStateRequiresItsOwnHooks(t *testing.T) {
 	NewState().SetPairUpdateHooks(testPairUpdateHooks())
 	state := NewState()
 	stg := &TradeStrat{
-		Name:   "explicit-hooks-required",
 		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Spec: Spec{
+			Name: "explicit-hooks-required",
+		},
 	}
 	_, updateErr := stg.UpdatePairs(PairUpdateReq{
 		Strat:         stg,
@@ -324,10 +337,12 @@ func TestUpdatePairsExplicitRuntimeRequiresExchange(t *testing.T) {
 	strategyState.SetPairUpdateHooks(testPairUpdateHooks())
 
 	stg := &TradeStrat{
-		Name:       "missing-exchange",
-		WarmupNum:  1,
-		MinTfScore: 0.1,
-		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+		Spec: Spec{
+			Name:       "missing-exchange",
+			WarmupNum:  1,
+			MinTfScore: 0.1,
+		},
 	}
 	_, updateErr := stg.UpdatePairs(PairUpdateReq{
 		StrategyState: strategyState,
@@ -356,9 +371,13 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 	symbols.Cache(&orm.Instrument{ID: 1, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BASE/USDT", Base: "BASE", Quote: "USDT"})
 	symbols.Cache(&orm.Instrument{ID: 2, Scope: "runtime", Kind: orm.KindSpot, Symbol: "ADDED/USDT", Base: "ADDED", Quote: "USDT"})
 	stg := &TradeStrat{
-		Name: "runtime-symbols",
-		OnSymbols: func(pairs []string) []string {
-			return append(append([]string(nil), pairs...), "ADDED/USDT")
+		Spec: Spec{
+			Name: "runtime-symbols",
+		},
+		Handlers: Handlers{
+			OnSymbols: func(pairs []string) []string {
+				return append(append([]string(nil), pairs...), "ADDED/USDT")
+			},
 		},
 	}
 
@@ -425,16 +444,21 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 		},
 	})
 	strategy := &TradeStrat{
-		Name: "ambiguous_ref", Policy: &config.RunPolicyConfig{RunTimeframes: []string{tf}},
-		OnStartUp:  func(job *StratJob) { started = append(started, job.Ins.Symbol) },
-		OnShutDown: func(job *StratJob) { stopped = append(stopped, job.Ins.Symbol) },
-		OnDataSubs: func(job *StratJob) []*DataSub {
-			if job.Ins.Symbol != invalid {
-				return nil
-			}
-			return []*DataSub{{Source: orm.SeriesSourceKline, Ins: ref, TimeFrame: tf}}
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{tf}},
+		Spec: Spec{
+			Name: "ambiguous_ref",
 		},
-		OnData: func(*StratJob, DataEvent) {},
+		Handlers: Handlers{
+			OnStartUp:  func(job *StratJob) { started = append(started, job.Ins.Symbol) },
+			OnShutDown: func(job *StratJob) { stopped = append(stopped, job.Ins.Symbol) },
+			OnDataSubs: func(job *StratJob) []*DataSub {
+				if job.Ins.Symbol != invalid {
+					return nil
+				}
+				return []*DataSub{{Source: orm.SeriesSourceKline, Ins: ref, TimeFrame: tf}}
+			},
+			OnData: func(*StratJob, *DataEvent) {},
+		},
 	}
 	result, updateErr := strategy.UpdatePairs(PairUpdateReq{
 		Core: state, StrategyState: strategies, ForceAdd: true, Add: []string{valid, invalid},
@@ -468,10 +492,12 @@ func TestUpdatePairs_AddIgnoresPolicyPairs(t *testing.T) {
 	coreState, state := newPairUpdateRuntime(t)
 	coreState.SetPairs([]int32{pairID("ETH/USDT")}, nil)
 	stg := &TradeStrat{
-		Name:       "stg",
-		WarmupNum:  50,
-		MinTfScore: 0.1,
-		Policy:     &config.RunPolicyConfig{RunTimeframes: []string{"1s"}, Pairs: []string{"ETH/USDT"}},
+		Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}, Pairs: []string{"ETH/USDT"}},
+		Spec: Spec{
+			Name:       "stg",
+			WarmupNum:  50,
+			MinTfScore: 0.1,
+		},
 	}
 	res, err := stg.UpdatePairs(PairUpdateReq{StrategyState: state, Core: coreState, Add: []string{"BTC/USDT"}})
 	if err != nil {
@@ -489,7 +515,13 @@ func TestUpdatePairs_AddIgnoresPolicyPairs(t *testing.T) {
 
 func seedJobWithOrder(coreState *core.State, state *State, pair, tf, stratName string, entered bool) {
 	exs := pairIns(pair)
-	stg := &TradeStrat{Name: stratName, WarmupNum: 10, Policy: &config.RunPolicyConfig{}}
+	stg := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name:      stratName,
+			WarmupNum: 10,
+		},
+	}
 	job := &StratJob{
 		Strat:     stg,
 		Ins:       exs,
@@ -549,7 +581,12 @@ func TestUpdatePairs_RemoveClose(t *testing.T) {
 
 func TestFinalizePairRotationKeepsPendingOrderRoutable(t *testing.T) {
 	state := NewState()
-	stg := &TradeStrat{Name: "stg", Policy: &config.RunPolicyConfig{}}
+	stg := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "stg",
+		},
+	}
 	job := &StratJob{
 		Strat:     stg,
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -622,16 +659,20 @@ func TestUpdatePairs_RebuildsWarmsFromCurrentDataSubs(t *testing.T) {
 
 	job := &StratJob{
 		Strat: &TradeStrat{
-			Name:      "stg",
-			WarmupNum: 20,
-			Policy:    &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
-			OnData: func(s *StratJob, data DataEvent) {
+			Policy: &config.RunPolicyConfig{RunTimeframes: []string{"1s"}},
+			Spec: Spec{
+				Name:      "stg",
+				WarmupNum: 20,
 			},
-			OnDataSubs: func(s *StratJob) []*DataSub {
-				return []*DataSub{
-					{Source: "kline", TimeFrame: "15m", WarmupNum: 9},
-					{Source: "macro", TimeFrame: "1d", WarmupNum: 3},
-				}
+			Handlers: Handlers{
+				OnData: func(s *StratJob, data *DataEvent) {
+				},
+				OnDataSubs: func(s *StratJob) []*DataSub {
+					return []*DataSub{
+						{Source: "kline", TimeFrame: "15m", WarmupNum: 9},
+						{Source: "macro", TimeFrame: "1d", WarmupNum: 3},
+					}
+				},
 			},
 		},
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -667,13 +708,17 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 		t.Fatalf("create bar env: %v", err)
 	}
 	stgy := &TradeStrat{
-		Name:      "batch-info",
-		BatchInfo: true,
-		Policy:    &config.RunPolicyConfig{},
-		OnPairInfos: func(s *StratJob) []*PairSub {
-			return []*PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name:      "batch-info",
+			BatchInfo: true,
 		},
-		OnBatchInfos: func(string, map[int32]*JobEnv) {},
+		Handlers: Handlers{
+			OnPairInfos: func(s *StratJob) []*PairSub {
+				return []*PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
+			},
+			OnBatchInfos: func(string, map[int32]*JobEnv) {},
+		},
 	}
 
 	state.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth, func(int32, string, int) {}, accStratLimits{})
@@ -709,7 +754,12 @@ func TestEnsureStratJobWithRuntimeStateUsesBoundCore(t *testing.T) {
 	if envErr != nil {
 		t.Fatal(envErr)
 	}
-	stgy := &TradeStrat{Name: "runtime-match", Policy: &config.RunPolicyConfig{}}
+	stgy := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "runtime-match",
+		},
+	}
 	strategyState.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth,
 		func(int32, string, int) {}, accStratLimits{})
 
@@ -737,7 +787,12 @@ func TestEnsureStratJobWithRuntimeStateWithoutCoreTouchesNoCoreState(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	stgy := &TradeStrat{Name: "runtime-without-core", Policy: &config.RunPolicyConfig{}}
+	stgy := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "runtime-without-core",
+		},
+	}
 	strategyState.ensureJob(stgy, "15m", exs, env, core.OdDirtBoth,
 		func(int32, string, int) {}, accStratLimits{})
 
@@ -767,7 +822,12 @@ func TestFinalizePairRotationUsesBoundCoreAndDoesNotTouchOtherCore(t *testing.T)
 	runtimeCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
 	runtimeCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
 	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore})
-	stgy := &TradeStrat{Name: "runtime", Policy: &config.RunPolicyConfig{}}
+	stgy := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "runtime",
+		},
+	}
 	job := &StratJob{
 		Strat:              stgy,
 		Ins:                &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -804,7 +864,12 @@ func TestFinalizePairRotationWithoutCoreTouchesNoCoreState(t *testing.T) {
 	otherCore.SetPairs([]int32{pairID("BTC/USDT")}, nil)
 	otherCore.SetStrategyTimeFrame("runtime", pairID("BTC/USDT"), "1s")
 	strategyState := NewState()
-	stgy := &TradeStrat{Name: "runtime", Policy: &config.RunPolicyConfig{}}
+	stgy := &TradeStrat{
+		Policy: &config.RunPolicyConfig{},
+		Spec: Spec{
+			Name: "runtime",
+		},
+	}
 	job := &StratJob{
 		Strat:              stgy,
 		Ins:                &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},

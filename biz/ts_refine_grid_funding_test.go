@@ -152,108 +152,112 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 
 	strat.RegisterStrategy(stratKey, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:     2,
-			RunTimeFrames: []string{"1h"},
-			RefineTF:      "5m", // strategy-level opt-in default (YAML refine_tf is nil)
-			EachMaxLong:   0,
-			EachMaxShort:  0,
-			OnData: strat.RouteData(strat.DataHandlers{
-				Main: func(s *strat.StratJob, _ strat.DataEvent) {
-					if s.IsWarmUp || s.Env.TimeStop != baseHour+hourMS {
-						return
-					}
-					// Submit outer rung (98) BEFORE inner rung (99) to verify intrabar chronological fill ordering (99 must fill before 98).
-					if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_98", Limit: 98.0, Amount: 1}); err != nil {
-						t.Errorf("open grid_buy_98: %v", err)
-					}
-					if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_99", Limit: 99.0, Amount: 1}); err != nil {
-						t.Errorf("open grid_buy_99: %v", err)
-					}
-					if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_101", Short: true, Limit: 101.0, Amount: 1}); err != nil {
-						t.Errorf("open grid_sell_101: %v", err)
-					}
-					if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_102", Short: true, Limit: 102.0, Amount: 1}); err != nil {
-						t.Errorf("open grid_sell_102: %v", err)
+			Spec: strat.Spec{
+				WarmupNum:     2,
+				RunTimeFrames: []string{"1h"},
+				RefineTF:      strat.RefineTo("5m"),
+				EachMaxLong:   0,
+				EachMaxShort:  0,
+			},
+			Handlers: strat.Handlers{
+				OnData: strat.RouteData(strat.DataHandlers{
+					Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+						if s.IsWarmUp || s.Env.TimeStop != baseHour+hourMS {
+							return
+						}
+						// Submit outer rung (98) BEFORE inner rung (99) to verify intrabar chronological fill ordering (99 must fill before 98).
+						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_98", Limit: 98.0, Amount: 1}); err != nil {
+							t.Errorf("open grid_buy_98: %v", err)
+						}
+						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_99", Limit: 99.0, Amount: 1}); err != nil {
+							t.Errorf("open grid_buy_99: %v", err)
+						}
+						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_101", Short: true, Limit: 101.0, Amount: 1}); err != nil {
+							t.Errorf("open grid_sell_101: %v", err)
+						}
+						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_102", Short: true, Limit: 102.0, Amount: 1}); err != nil {
+							t.Errorf("open grid_sell_102: %v", err)
+						}
+					},
+				}),
+				OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+					if chgType == strat.OdChgEnterFill {
+						mu.Lock()
+						events = append(events, fillEvent{
+							kind: chgType, tag: od.EnterTag, short: od.Short,
+							price: od.Enter.Average, atMS: od.Enter.UpdateAt, createMS: od.Enter.CreateAt,
+						})
+						mu.Unlock()
+
+						// StratJob snapshot must already include this filled order so CloseOrders does not drop the exit!
+						dir := 1.0
+						if od.Short {
+							dir = -1.0
+						}
+						if s.GetOrderNum(dir) == 0 {
+							t.Errorf("OnOrderChange(OdChgEnterFill) for %s saw GetOrderNum(%v)=0; expected refreshed snapshot", od.EnterTag, dir)
+						}
+
+						switch od.EnterTag {
+						case "grid_buy_99":
+							if err := s.CloseOrders(&strat.ExitReq{
+								Tag: "tp_from_99", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.5,
+							}); err != nil {
+								t.Errorf("queue tp_from_99: %v", err)
+							}
+						case "grid_buy_98":
+							// Also place an opposite sell-limit order at 100.0 to test strict intrabar causality on sub-bar #2
+							// (sub-bar #2 had High=100.4 BEFORE Low=97.5; this counter-order MUST NOT fill on sub-bar #2!).
+							if err := s.CloseOrders(&strat.ExitReq{
+								Tag: "tp_from_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.0,
+							}); err != nil {
+								t.Errorf("queue tp_from_98: %v", err)
+							}
+							if err := s.OpenOrder(&strat.EnterReq{
+								Tag: "counter_short_100", Short: true, Limit: 100.0, Amount: 1,
+							}); err != nil {
+								t.Errorf("queue counter_short_100: %v", err)
+							}
+						case "counter_short_100":
+							if err := s.CloseOrders(&strat.ExitReq{
+								Tag: "tp_counter_short_98_5", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 98.5,
+							}); err != nil {
+								t.Errorf("queue tp_counter_short_98_5: %v", err)
+							}
+						case "grid_sell_101":
+							if err := s.CloseOrders(&strat.ExitReq{
+								Tag: "tp_from_101", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 99.0,
+							}); err != nil {
+								t.Errorf("queue tp_from_101: %v", err)
+							}
+						case "grid_re_buy_98":
+							if err := s.CloseOrders(&strat.ExitReq{
+								Tag: "tp_from_re_buy_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 101.0,
+							}); err != nil {
+								t.Errorf("queue tp_from_re_buy_98: %v", err)
+							}
+						}
+					} else if chgType == strat.OdChgExitFill {
+						mu.Lock()
+						events = append(events, fillEvent{
+							kind: chgType, tag: od.EnterTag, exitTag: od.ExitTag, short: od.Short,
+							price: od.Exit.Average, atMS: od.Exit.UpdateAt, createMS: od.Exit.CreateAt,
+						})
+						shouldReplenish := od.ExitTag == "tp_from_98" && reBuyCount == 0
+						if shouldReplenish {
+							reBuyCount++
+						}
+						mu.Unlock()
+						if shouldReplenish {
+							// Replenish buy-98 rung after tp_from_98 fills during the mid-hour rally!
+							if err := s.OpenOrder(&strat.EnterReq{
+								Tag: "grid_re_buy_98", Limit: 98.0, Amount: 1,
+							}); err != nil {
+								t.Errorf("replenish grid_re_buy_98: %v", err)
+							}
+						}
 					}
 				},
-			}),
-			OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
-				if chgType == strat.OdChgEnterFill {
-					mu.Lock()
-					events = append(events, fillEvent{
-						kind: chgType, tag: od.EnterTag, short: od.Short,
-						price: od.Enter.Average, atMS: od.Enter.UpdateAt, createMS: od.Enter.CreateAt,
-					})
-					mu.Unlock()
-
-					// StratJob snapshot must already include this filled order so CloseOrders does not drop the exit!
-					dir := 1.0
-					if od.Short {
-						dir = -1.0
-					}
-					if s.GetOrderNum(dir) == 0 {
-						t.Errorf("OnOrderChange(OdChgEnterFill) for %s saw GetOrderNum(%v)=0; expected refreshed snapshot", od.EnterTag, dir)
-					}
-
-					switch od.EnterTag {
-					case "grid_buy_99":
-						if err := s.CloseOrders(&strat.ExitReq{
-							Tag: "tp_from_99", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.5,
-						}); err != nil {
-							t.Errorf("queue tp_from_99: %v", err)
-						}
-					case "grid_buy_98":
-						// Also place an opposite sell-limit order at 100.0 to test strict intrabar causality on sub-bar #2
-						// (sub-bar #2 had High=100.4 BEFORE Low=97.5; this counter-order MUST NOT fill on sub-bar #2!).
-						if err := s.CloseOrders(&strat.ExitReq{
-							Tag: "tp_from_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.0,
-						}); err != nil {
-							t.Errorf("queue tp_from_98: %v", err)
-						}
-						if err := s.OpenOrder(&strat.EnterReq{
-							Tag: "counter_short_100", Short: true, Limit: 100.0, Amount: 1,
-						}); err != nil {
-							t.Errorf("queue counter_short_100: %v", err)
-						}
-					case "counter_short_100":
-						if err := s.CloseOrders(&strat.ExitReq{
-							Tag: "tp_counter_short_98_5", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 98.5,
-						}); err != nil {
-							t.Errorf("queue tp_counter_short_98_5: %v", err)
-						}
-					case "grid_sell_101":
-						if err := s.CloseOrders(&strat.ExitReq{
-							Tag: "tp_from_101", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 99.0,
-						}); err != nil {
-							t.Errorf("queue tp_from_101: %v", err)
-						}
-					case "grid_re_buy_98":
-						if err := s.CloseOrders(&strat.ExitReq{
-							Tag: "tp_from_re_buy_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 101.0,
-						}); err != nil {
-							t.Errorf("queue tp_from_re_buy_98: %v", err)
-						}
-					}
-				} else if chgType == strat.OdChgExitFill {
-					mu.Lock()
-					events = append(events, fillEvent{
-						kind: chgType, tag: od.EnterTag, exitTag: od.ExitTag, short: od.Short,
-						price: od.Exit.Average, atMS: od.Exit.UpdateAt, createMS: od.Exit.CreateAt,
-					})
-					shouldReplenish := od.ExitTag == "tp_from_98" && reBuyCount == 0
-					if shouldReplenish {
-						reBuyCount++
-					}
-					mu.Unlock()
-					if shouldReplenish {
-						// Replenish buy-98 rung after tp_from_98 fills during the mid-hour rally!
-						if err := s.OpenOrder(&strat.EnterReq{
-							Tag: "grid_re_buy_98", Limit: 98.0, Amount: 1,
-						}); err != nil {
-							t.Errorf("replenish grid_re_buy_98: %v", err)
-						}
-					}
-				}
 			},
 		}
 	})
@@ -498,16 +502,20 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 	)
 	strat.RegisterStrategy(stratKey, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:     1,
-			RunTimeFrames: []string{"1h"},
-			RefineTF:      "15m",
-			OnData: strat.RouteData(strat.DataHandlers{
-				Main: func(s *strat.StratJob, _ strat.DataEvent) {
-					if !s.IsWarmUp && s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "coarse_lim", Limit: 98.0, TakeProfit: 102.0, Amount: 1})
-					}
-				},
-			}),
+			Spec: strat.Spec{
+				WarmupNum:     1,
+				RunTimeFrames: []string{"1h"},
+				RefineTF:      strat.RefineTo("15m"),
+			},
+			Handlers: strat.Handlers{
+				OnData: strat.RouteData(strat.DataHandlers{
+					Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+						if !s.IsWarmUp && s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "coarse_lim", Limit: 98.0, TakeProfit: 102.0, Amount: 1})
+						}
+					},
+				}),
+			},
 		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })

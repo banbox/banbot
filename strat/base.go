@@ -106,15 +106,23 @@ func runtimeStakeAmount(cfg *config.Config, book *rtenv.AccountBook, account str
 	return amount
 }
 
-func (s *StratJob) runtimeLive() bool {
+// IsLive reports whether the job runs in a live (non-backtest) runtime.
+func (s *StratJob) IsLive() bool {
 	return s != nil && s.rtCore() != nil && s.rtCore().IsLive()
 }
 
-func (s *StratJob) runtimeBacktest() bool {
+// IsBacktest reports whether the job runs in a backtest runtime.
+func (s *StratJob) IsBacktest() bool {
 	return s != nil && s.rtCore() != nil && s.rtCore().IsBacktest()
 }
 
-func (s *StratJob) runtimeTimeMS() int64 {
+// IsRealLive reports whether the job runs on a real-money live account runtime.
+func (s *StratJob) IsRealLive() bool {
+	return s != nil && s.rtCore() != nil && s.rtCore().IsLive() && s.rtCore().IsReal()
+}
+
+// NowMS is the runtime clock time in milliseconds (0 without a bound clock).
+func (s *StratJob) NowMS() int64 {
 	if s != nil && s.rtClock() != nil {
 		return s.rtClock().TimeMS()
 	}
@@ -130,7 +138,7 @@ func (s *StratJob) addFailOpen(tag string) {
 
 func (s *StratJob) currentPrice(side string) float64 {
 	if s != nil && s.rtPrices() != nil {
-		price := s.rtPrices().GetPriceSafeExpAt(s.runtimeTimeMS(), s.Ins.ID, side, marketstate.PriceExpireMS)
+		price := s.rtPrices().GetPriceSafeExpAt(s.NowMS(), s.Ins.ID, side, marketstate.PriceExpireMS)
 		if price >= 0 {
 			return price
 		}
@@ -273,7 +281,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "tag is Required")
 	}
 	req.StratName = s.Strat.Name
-	isLiveMode := s.runtimeLive()
+	isLiveMode := s.IsLive()
 	symbol := s.Ins.Symbol
 	var dirType = core.OdDirtLong
 	if req.Short {
@@ -368,7 +376,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		if s.Strat.runtimeConfig != nil {
 			legacyIntrabar = s.Strat.runtimeConfig.BTLegacyIntrabar
 		}
-		enterPrice = normalizeEntryStop(req, curPrice, isLimit, s.runtimeBacktest(), legacyIntrabar)
+		enterPrice = normalizeEntryStop(req, curPrice, isLimit, s.IsBacktest(), legacyIntrabar)
 	}
 	curSLPrice := s.resolveStopLossPrice(req, enterPrice, dirFlag)
 	if req.Amount == 0 && req.LegalCost == 0 {
@@ -672,7 +680,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		if !core.IsLimitOrder(req.OrderType) {
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "`ExitReq.Limit` is invalid for Market order")
 		}
-		snapshot := s.ExecutionSnapshot()
+		snapshot := s.Eng().ExecutionSnapshot()
 		hasLong := len(snapshot.LongOrders) > 0
 		hasShort := len(snapshot.ShortOrders) > 0
 		if req.Dirt == core.OdDirtBoth {
@@ -728,7 +736,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		}
 	}
 	if s.enqueueExit(req) {
-		if s.runtimeLive() {
+		if s.IsLive() {
 			s.rtCore().Log().Info("CloseOrders", req.GetZapFields(s)...)
 		}
 	}
@@ -923,7 +931,7 @@ func (s *StratJob) PositionAvgPrice(dirt float64, enterTag string) float64 {
 }
 
 func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt < 0 {
 		return snapshot.ShortOrders
 	} else if dirt > 0 {
@@ -937,7 +945,7 @@ func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
 }
 
 func (s *StratJob) GetOrderNum(dirt float64) int {
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt > 0 {
 		return len(snapshot.LongOrders)
 	} else if dirt < 0 {
@@ -1016,7 +1024,7 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 	if s.GetOrderNum(dirt) == 0 {
 		return nil
 	}
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt == 0 && len(snapshot.LongOrders) > 0 && len(snapshot.ShortOrders) > 0 {
 		panic(fmt.Sprintf("%v SetAll%s.dirt should be 1/-1 when both long/short orders exists!", s.Strat.Name, key))
 	}

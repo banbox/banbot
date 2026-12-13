@@ -283,8 +283,8 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Ca
 			continue
 		}
 		baseAllowed := allowedTimeframes(base, cfg.RunTimeframes)
-		if policy.RefineTF == nil && base.RefineTF != nil {
-			policy.RefineTF = base.RefineTF
+		if policy.RefineTF == nil && !base.RefineTF.IsZero() {
+			policy.RefineTF = base.RefineTF.Selector()
 		}
 		if len(policy.Filters) > 0 {
 			plan.Unsupported = append(plan.Unsupported, unsupported("policy_filters_require_runtime_data", policyID, "", "", "run_policy filters cannot be evaluated without runtime market data"))
@@ -466,14 +466,14 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 		func(name string) {
 			effects = append(effects, name)
 		})
-	job.BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
+	job.Eng().BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
 	addRequirement(plan, RequirementV1{
 		PolicyID: policyID, JobExchange: symbol.Scope, JobMarket: universe.label(symbol), JobSymbol: symbol.Symbol, JobTimeframe: tf,
 		Source: orm.SeriesSourceKline, TargetExchange: symbol.Scope, TargetMarket: universe.label(symbol), TargetSymbol: symbol.Symbol,
 		Timeframe: tf, WarmupBars: max(0, strategy.WarmupNum), Fields: orm.DefaultKlineFields(), SeriesFields: []string{}, Reason: "primary",
 	})
-	if strategy.Policy.RefineTF == nil && strategy.RefineTF != nil {
-		strategy.Policy.RefineTF = strategy.RefineTF
+	if strategy.Policy.RefineTF == nil && !strategy.RefineTF.IsZero() {
+		strategy.Policy.RefineTF = strategy.RefineTF.Selector()
 	}
 	matchTF, panicText := refineTimeframe(strategyState, strategy.Name, tf)
 	if panicText != "" {
@@ -537,7 +537,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, "derived subscriptions require OnData"))
 						continue
 					}
-					_, legs, err := job.ExpandDerivedSub(sub)
+					_, legs, err := job.Eng().ExpandDerivedSub(sub)
 					if err != nil {
 						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, err.Error()))
 						continue
@@ -591,7 +591,7 @@ func inspectionOrderEffect(job *strat.StratJob, effects []string, callback strin
 	if len(effects) > 0 {
 		return callback + " invoked forbidden order API: " + strings.Join(stableUniqueStrings(effects), ",")
 	}
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	if len(snapshot.Entrys) > 0 || len(snapshot.Exits) > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 || snapshot.OrderNum != 0 || snapshot.EnteredNum != 0 {
 		return callback + " directly changed order lifecycle state"
 	}

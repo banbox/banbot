@@ -29,7 +29,13 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 
 	makeBatchOrder := func(barMS int64, seed uint64, inputOrder []string) []string {
 		cfg := &config.Config{BTBarOrderSeed: seed}
-		strategy := &TradeStrat{Name: "batch_cta", runtimeConfig: cfg, runtimeExplicit: true}
+		strategy := &TradeStrat{
+			runtimeConfig:   cfg,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "batch_cta",
+			},
+		}
 		state := NewBatchState()
 		for _, sym := range inputOrder {
 			env := &ta.BarEnv{Symbol: sym, TimeFrame: "1h", TFMSecs: 3_600_000, TimeStart: barMS - 3_600_000, TimeStop: barMS}
@@ -109,7 +115,13 @@ func TestBatchStateNeutralBarPriorityOrderAndSeed(t *testing.T) {
 		t.Fatalf("BarOrderSeed() = (%d, %v), want (42, true)", gotSeed, ok)
 	}
 	cfgZero := &config.Config{BTBarOrderSeed: 0}
-	stgZero := &TradeStrat{Name: "batch_override", runtimeConfig: cfgZero, runtimeExplicit: true}
+	stgZero := &TradeStrat{
+		runtimeConfig:   cfgZero,
+		runtimeExplicit: true,
+		Spec: Spec{
+			Name: "batch_override",
+		},
+	}
 	for _, sym := range reversed {
 		env := &ta.BarEnv{Symbol: sym, TimeFrame: "1h", TFMSecs: 3_600_000, TimeStop: bar0}
 		job := &StratJob{Strat: stgZero, Env: env, Ins: &orm.Instrument{Symbol: sym}, TimeFrame: "1h", Account: "default"}
@@ -194,12 +206,14 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 
 	stgy := &TradeStrat{
-		Name:            "test:batch_rebalance",
-		BatchInOut:      true,
 		runtimeConfig:   cfg,
 		runtimeCore:     coreState,
 		runtimeClock:    clock,
 		runtimeExplicit: true,
+		Spec: Spec{
+			Name:       "test:batch_rebalance",
+			BatchInOut: true,
+		},
 	}
 
 	jobsBySym := make(map[string]*StratJob, len(specs))
@@ -236,8 +250,8 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			ExgTakeProfit: true,
 			LastBarMS:     barStopMS,
 		}
-		job.BindRuntimeState(stratState, coreState, clock)
-		job.BindRuntimeMarket(prices, clock)
+		job.Eng().BindRuntimeState(stratState, coreState, clock)
+		job.Eng().BindRuntimeMarket(prices, clock)
 		jobsBySym[sp.symbol] = job
 		jobs = append(jobs, job)
 	}
@@ -304,7 +318,7 @@ func (h *rebalanceTestHarness) setPrice(symbol string, newPrice float64) {
 func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 	t.Helper()
 	for _, job := range h.jobs {
-		enters, exits := job.DrainOrderRequests()
+		enters, exits := job.Eng().DrainOrderRequests()
 		px := job.Env.Close.Get(0)
 		var curOrders []*ormo.InOutOrder
 		curOrders = append(curOrders, job.GetOrders(core.OdDirtLong)...)
@@ -372,7 +386,7 @@ func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 			h.nextOdID++
 			curOrders = append(curOrders, od)
 		}
-		job.UpdateOrders(curOrders)
+		job.Eng().UpdateOrders(curOrders)
 	}
 }
 

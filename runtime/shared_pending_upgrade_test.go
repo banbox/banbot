@@ -48,9 +48,13 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	before := f.adapter.Metrics().Fills
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr)
-	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
-	f.job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	f.job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	f.job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	f.job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	orders := f.job.ExecutionSnapshot().LongOrders
+	orders := f.job.Eng().ExecutionSnapshot().LongOrders
 	if len(orders) != 1 || orders[0].Enter.Filled != 1 || f.adapter.Metrics().Fills != before {
 		t.Fatalf("upgrade must restore without sending: orders=%+v fills=%+v", orders, f.adapter.Metrics())
 	}
@@ -94,7 +98,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	if f.steps(t) != 0 || restored.Exit == nil || restored.Exit.Filled != 1 || f.adapter.Metrics().Fills != before+1 {
 		t.Fatalf("account tick did not execute/project upgraded protection: steps=%d exit=%+v fills=%+v", f.steps(t), restored.Exit, f.adapter.Metrics())
 	}
-	if len(f.job.ExecutionSnapshot().LongOrders) != 0 {
+	if len(f.job.Eng().ExecutionSnapshot().LongOrders) != 0 {
 		t.Fatal("account tick left closed protected lot in strategy projection")
 	}
 }

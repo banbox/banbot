@@ -3,17 +3,15 @@ package strat
 import (
 	"errors"
 	"fmt"
-	"math"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/stats"
+	jobperf "github.com/banbox/banbot/strat/perf"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -46,8 +44,8 @@ func CheckPolicy(pol *config.RunPolicyConfig) *errs.Error {
 		if stgy.Policy != nil && stgy.Policy != pol {
 			pol.MergeDefsFrom(stgy.Policy)
 		}
-		if pol.RefineTF == nil && stgy.RefineTF != nil {
-			pol.RefineTF = stgy.RefineTF
+		if pol.RefineTF == nil && !stgy.RefineTF.IsZero() {
+			pol.RefineTF = stgy.RefineTF.Selector()
 		}
 	}
 	return nil
@@ -337,7 +335,8 @@ func (q *ExitReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	return fields
 }
 
-func (s *StratJob) UpdateOrders(curOrders []*ormo.InOutOrder) {
+func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
+	s := e.job
 	if s.recordInspectEffect("UpdateOrders") {
 		return
 	}
@@ -372,12 +371,13 @@ func (s *StratJob) UpdateOrders(curOrders []*ormo.InOutOrder) {
 	s.EnteredNum = enteredNum
 }
 
-func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
+func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
+	s := e.job
 	if s.recordInspectEffect("InitBar") {
 		return
 	}
-	s.observeIntradayEnvBar()
-	checkMS := s.runtimeTimeMS()
+	s.observeBars()
+	checkMS := s.NowMS()
 	lastBarMS := s.Env.TimeStop
 	state := s.executionState()
 	state.mu.Lock()
@@ -395,13 +395,13 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		s.LongOrders = nil
 		s.ShortOrders = nil
 		state.mu.Unlock()
-	} else if orderNum > 0 || s.runtimeLive() {
+	} else if orderNum > 0 || s.IsLive() {
 		// 针对实盘，重启后OrderNum状态重置，本地未平仓订单无法更新到StratJob中，这里每次都检查
-		s.UpdateOrders(curOrders)
+		s.Eng().UpdateOrders(curOrders)
 	}
-	if s.runtimeLive() && !isWarmUp {
+	if s.IsLive() && !isWarmUp {
 		// print warning before clear
-		enters, exits := s.DrainOrderRequests()
+		enters, exits := s.Eng().DrainOrderRequests()
 		for i, q := range enters {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
@@ -413,7 +413,7 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 			s.rtCore().Log().Warn("ignore unhandle Exit", fields...)
 		}
 	} else {
-		_, _ = s.DrainOrderRequests()
+		_, _ = s.Eng().DrainOrderRequests()
 	}
 }
 
@@ -550,111 +550,9 @@ func (strategyState *State) CalcJobScores(orderState *ormo.OrderState,
 				prefs = append(prefs, item)
 			}
 		}
-		perf.Score = defaultCalcJobScore(cfg, sta, perf, prefs)
+		perf.Score = jobperf.Score(cfg, sta, perf, prefs)
 	})
 	return nil
-}
-
-func defaultCalcJobScore(cfg *config.StratPerfConfig, sta *core.PerfSta, p *core.JobPerf, perfs []*core.JobPerf) float64 {
-	if len(perfs) < cfg.MinJobNum {
-		return 1
-	}
-	// 按Job总利润分组5档
-	if sta.Splits == nil || sta.OdNum-sta.LastGpAt >= len(perfs) {
-		// 按总收益率KMeans分组
-		perfs = append(perfs, p)
-		CalcJobPerfs(cfg, sta, perfs)
-		return p.Score
-	}
-	// 聚类结果依然有效，查找最接近的pref，使用相同的Score
-	var near *core.JobPerf
-	var minDist = 0.0
-	for _, pf := range perfs {
-		dist := math.Abs(p.TotProfit - pf.TotProfit)
-		if near == nil || dist < minDist {
-			near = pf
-			minDist = dist
-		}
-	}
-	p.Score = near.Score
-	return p.Score
-}
-
-func CalcJobPerfs(cfg *config.StratPerfConfig, p *core.PerfSta, perfs []*core.JobPerf) {
-	sumProfit := 0.0
-	var profits = make([]float64, 0, len(perfs))
-	for _, pf := range perfs {
-		profits = append(profits, pf.TotProfit)
-		sumProfit += math.Abs(pf.TotProfit)
-	}
-	//Logarithmic processing of returns to make clustering more accurate
-	//Map the average positive rate of return to x=9 in log2, ensuring that the logarithmic processing results in an appropriate distribution divergence
-	// 对收益率对数处理，使聚类更准确
-	// 将平均正收益率固定映射为log2的x=9，确保对数处理后能在合适的分布散度
-	avgProfit := sumProfit / float64(len(profits))
-	p.Delta = 9 / avgProfit
-	for i, val := range profits {
-		profits[i] = p.Log2(val)
-	}
-	res := stats.KMeansVals(profits, 5)
-	groups := res.Clusters
-	sort.Slice(groups, func(i, j int) bool {
-		return groups[i].Center < groups[j].Center
-	})
-	var maxList = make([]float64, 0, len(groups))
-	for _, gp := range groups {
-		if len(gp.Items) > 0 {
-			maxList = append(maxList, slices.Max(gp.Items))
-		}
-	}
-	// K-means may yield fewer than 5 non-empty clusters when there are few jobs;
-	// skip updating splits rather than indexing out of range.
-	// 当job较少时K-means可能产生少于5个非空簇，此时跳过更新而不是越界访问
-	if len(maxList) < 4 {
-		return
-	}
-	// Calculate the upper and lower bounds of the rate of return for each group
-	// 计算每组的收益率上下界
-	p.Splits = &[4]float64{maxList[0], maxList[1], maxList[2], maxList[3]}
-	p.LastGpAt = p.OdNum
-	// Recalculate the weight of each job
-	// 重新计算每个job的权重
-	idxList := make([]int, 0, len(perfs))
-	var totalAdd, goodNum, bestNum = 0.0, 0, 0
-	for i, profit := range profits {
-		pf := perfs[i]
-		gid := p.FindGID(profit)
-		if gid == 0 {
-			pf.Score = core.PrefMinRate
-			totalAdd += 1
-		} else if gid == 1 {
-			pf.Score = cfg.BadWeight
-			totalAdd += 1 - cfg.BadWeight
-		} else if gid == 2 {
-			pf.Score = cfg.MidWeight
-			totalAdd += 1 - cfg.MidWeight
-		} else if gid == 3 {
-			pf.Score = 1
-			goodNum += 1
-		} else if gid == 4 {
-			pf.Score = 1
-			bestNum += 1
-		}
-		idxList = append(idxList, gid)
-	}
-	if totalAdd > 0 {
-		// Overlay the weight of losses onto profitable jobs
-		// 将亏损的权重，叠加到盈利的job上
-		totalWeight := float64(goodNum) + float64(bestNum)*2
-		unitAdd := totalAdd / totalWeight
-		for i, gid := range idxList {
-			if gid < 3 {
-				continue
-			}
-			pf := perfs[i]
-			pf.Score += unitAdd * (float64(gid) - 2)
-		}
-	}
 }
 
 // FireOdChange dispatches an order event through one runtime's
@@ -989,13 +887,13 @@ func (strategyState *State) PrintStratGroups() {
 }
 
 func GetJobInOutNum(job *StratJob) (int, int) {
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	return len(snapshot.Entrys), len(snapshot.Exits)
 }
 
 func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	msg := "not support, please call `biz.ProcessJobOrders(s)` manually"
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	if len(snapshot.Entrys) > inNum {
 		log.Warn("OpenOrder "+msg, zap.String("method", tag))
 	}

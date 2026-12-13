@@ -44,6 +44,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - options_bonds.md: 期权与债券：仅回测与因子 dry-run 回放支持，账户路径（实盘与 dry_run）类型化拒绝；规则数据与限制。
 - reports.md: 报告口径：交易日、基准货币换算与年化。
 - upgrade_0_4.md: 从 0.3.x 升级到 0.4.x：配置、策略 API、数据库表、载荷与命令行的变化。
+- strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 job.Eng()、JS 适配器移到 script/stratjs）。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。

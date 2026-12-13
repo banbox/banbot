@@ -101,7 +101,7 @@ run_policy:
 - **相对倍数 (整数)**: 如 `4`。表示将 `run_timeframes` 周期进行 N 等分。例如，`run_timeframes` 为 `1h`，`refine_tf` 为 `4`，则撮合周期为 `15m`。
 - **相对倍数范围 (字符串)**: 如 `"3-6"`。程序会自动在范围内选择一个常见的周期。例如，`run_timeframes` 为 `1d`，`refine_tf` 为 `"3-6"`，则会选择 `4h` (24h / 6) 作为撮合周期。
 
-`run_policy` 中的 `refine_tf` 优先；未设置时使用策略自身声明的 `TradeStrat.RefineTF`（格式相同）。运行周期为 `1m` 时不细化。无法解析的值会记录错误并回退到主周期。
+`run_policy` 中的 `refine_tf` 优先；未设置时使用策略自身声明的 `Spec.RefineTF`（`strat.RefineTo("5m")`、`RefineSplit(4)`、`RefineRange(3, 6)`，含义相同）。运行周期为 `1m` 时不细化。无法解析的值会记录错误并回退到主周期。
 
 使用要点：
 

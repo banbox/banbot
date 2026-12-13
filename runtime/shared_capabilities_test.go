@@ -460,7 +460,7 @@ func TestSharedCallbackActionsReceiveStableEventCommands(t *testing.T) {
 		if err := job.CloseOrders(&strat.ExitReq{Tag: "callback-exit", ExitRate: .5}); err != nil {
 			t.Error(err)
 		}
-		_, requests := job.DrainOrderRequests()
+		_, requests := job.Eng().DrainOrderRequests()
 		if len(requests) != 1 {
 			t.Error("callback action missing")
 			return

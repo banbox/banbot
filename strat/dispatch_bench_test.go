@@ -24,7 +24,14 @@ func dispatchBenchState(b testing.TB, sids int, withEvents bool) (*State, []*Str
 			b.Fatal(err)
 		}
 		env.MaxCache = 512
-		strat := &TradeStrat{Name: "bench", OnData: func(*StratJob, DataEvent) {}}
+		strat := &TradeStrat{
+			Spec: Spec{
+				Name: "bench",
+			},
+			Handlers: Handlers{
+				OnData: func(*StratJob, *DataEvent) {},
+			},
+		}
 		if withEvents {
 			strat.OnEvent = func(*StratJob, *Event) {}
 		}
@@ -54,9 +61,9 @@ func BenchmarkBarDispatch(b *testing.B) {
 				n++
 				jobs := state.JobMapView("default", EnvKey{Sid: evt.Sid, TF: evt.TimeFrame})
 				for _, job := range jobs {
-					job.SetData(evt)
-					job.BeforeBar(evt)
-					job.AfterBar(evt)
+					job.Eng().SetData(evt)
+					job.Eng().BeforeBar(evt)
+					job.Eng().AfterBar(evt)
 				}
 			}
 		})

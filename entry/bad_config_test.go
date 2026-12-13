@@ -30,12 +30,20 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		fast := pol.DefInt("fast", 10, nil)
 		slow := pol.DefInt("slow", 30, nil)
 		pol.Require(fast < slow, "fast must be less than slow")
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	strat.RegisterStrategy(runtimeStrat, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		var ptr *int
 		_ = *ptr
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() {
 		strat.UnregisterStrategy(requireStrat)

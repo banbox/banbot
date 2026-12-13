@@ -46,9 +46,13 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	f.manager = manager
 	var jobs []*strat.StratJob
 	for _, tf := range []string{"1m", "5m"} {
-		job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
-		job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-		job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+		job := &strat.StratJob{Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+		}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
+		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 		job.Strat.OnOrderChange = func(job *strat.StratJob, od *ormo.InOutOrder, kind int) {
 			if kind != strat.OdChgEnterFill && kind != strat.OdChgExitFill {
 				return
@@ -163,8 +167,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
 	manager = biz.GetOdMgr(f.rt.Trading, "default").(*biz.SharedOrderMgr)
 	for _, job := range jobs {
-		job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-		job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	}
 	if err := manager.BindJobs(jobs); err != nil {
 		t.Fatal(err)

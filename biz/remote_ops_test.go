@@ -26,7 +26,7 @@ type remoteTestManager struct {
 }
 
 func (m *remoteTestManager) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	entries, _ := job.DrainOrderRequests()
+	entries, _ := job.Eng().DrainOrderRequests()
 	m.entries.Add(int32(len(entries)))
 	if m.fail {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "connection closed after dispatch")
@@ -56,11 +56,16 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 	policy := &config.RunPolicyConfig{}
 	policy.DefInt("period", 5, &core.Param{Min: 1, Max: 20})
 	job := &strat.StratJob{
-		Strat: &strat.TradeStrat{Name: jobID.Strategy, Policy: policy}, TimeFrame: jobID.TF, Env: env,
+		Strat: &strat.TradeStrat{
+			Policy: policy,
+			Spec: strat.Spec{
+				Name: jobID.Strategy,
+			},
+		}, TimeFrame: jobID.TF, Env: env,
 		Ins: &orm.Instrument{ID: jobID.Sid, Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
 	}
-	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
-	job.SetOpenLimits(3, -1)
+	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	job.Eng().SetOpenLimits(3, -1)
 	deps.Strategies.SetJobMap("acc", strat.Key(job.Ins, jobID.TF), map[string]*strat.StratJob{jobID.Strategy: job})
 	manager := &remoteTestManager{}
 	deps.Trading.SetOrderManager("acc", manager)

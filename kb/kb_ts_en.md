@@ -305,7 +305,20 @@ All standard recursive and sliding-window indicators are O(1)/O(W) incremental s
 The Chan-theory graph structures in `chanlun.go` (CGraph/CPoint/CPen/CSeg/CCentre/CTrend) are not numeric indicators and are not expanded here.
 
 ## 3. Strategy Structure and Callbacks
-### 3.1 TradeStrat
+### 3.1 TradeStrat (Spec + Handlers)
+
+`TradeStrat` embeds two parts: `Spec` (serializable declarative config, no functions, no `interface{}`) and `Handlers` (callbacks). Literal form:
+
+```go
+return &strat.TradeStrat{
+	Spec:     strat.Spec{WarmupNum: 100, EachMaxLong: 1, RefineTF: strat.RefineTo("5m")},
+	Handlers: strat.Handlers{OnBar: func(s *strat.StratJob) { /* ... */ }},
+}
+```
+
+One strategy is shared by the jobs of all its symbols. All callbacks of one job run serially on one goroutine; different jobs may run in parallel (`ParallelOnBar`); live websocket pushes (`DataRoleTrades/Depth/Live`) run on feed goroutines concurrently with the job's bar callbacks, so state they share must be locked. So callbacks read and write only their own `StratJob` (`s.More`, request queues) and never the `TradeStrat`/`Spec` or shared package variables.
+
+#### Spec
 
 - `Name` (string): written by the framework
 - `Version` (int): written to the order's `StgVer`
@@ -321,22 +334,24 @@ The Chan-theory graph structures in `chanlun.go` (CGraph/CPoint/CPen/CSeg/CCentr
 - `OrderOnRotation` (string): for the old job when a symbol is rotated out: `close` close positions / `hold` keep holding without opening new orders / `open` allow both opening and holding
 - `EachMaxLong`/`EachMaxShort` (int): max same-direction orders per symbol; 0 unlimited, -1 forbids that direction
 - `TimeFrames` (string): legacy form: comma-separated timeframes
-- `RunTimeFrames` ([]string): allowed timeframes (if empty use `run_policy.run_timeframes`, then `TimeFrames`, then root config)
-- `RefineTF` (interface{}): strategy-level default sub-bar matching timeframe (e.g. `"5m"`, `"1m"`, `12`, `"3-6"`; takes effect automatically when YAML `run_policy[].refine_tf` is unset, and overridden when explicitly configured)
-- `WsSubs` (map[string]string): live Ws subscription config (required by `OnWs*`)
+- `RunTimeFrames` ([]Timeframe): allowed timeframes (if empty use `run_policy.run_timeframes`, then `TimeFrames`, then root config)
+- `RefineTF` (`strat.Refine`): strategy-level default sub-bar matching timeframe, built with `strat.RefineTo("5m")` (fixed timeframe), `strat.RefineSplit(12)` (equal parts of the run timeframe) or `strat.RefineRange(3, 6)` (range of parts); takes effect when YAML `run_policy[].refine_tf` is unset, which overrides it when set
+- `WsSubs` ([]`strat.WsSub{Kind, Pairs}`): live websocket push subscriptions; `Kind` is `strat.WsTrade/WsDepth/WsKline`, empty `Pairs` means the current symbol (`_cur_` is the same); pushes arrive in `OnData` as `DataRoleTrades/DataRoleDepth/DataRoleLive`
 - `Outputs` ([]string): strategy output text
+
+#### Handlers
 - `OnStartUp` (`func(*StratJob)`): called once when each job is created; initialize `s.More` here
 - `OnDataSubs` (`func(*StratJob) []*DataSub`): declare extra subscriptions (auxiliary timeframes, other symbols, custom series)
 - `OnSymbols` (`func([]string) []string`): rewrite the symbol list
-- `OnData` (`FnOnData`): **main callback** `func(s *StratJob, data DataEvent)`, used with `RouteData`
-- `OnBar`/`OnInfoBar`/`OnPairInfos` (legacy interfaces): compatibility only; **must not be set together with OnData** (build panic)
+- `OnData` (`FnOnData`): **the single data entry** `func(s *StratJob, ev *DataEvent)`: main/auxiliary K-lines, custom and derived series, pushed trades, order books and live K-lines all arrive here (`ev.Role` tells them apart); used with `RouteData`. The event belongs to the job and is reused: valid only during the callback
+- `OnBar` (`func(*StratJob)`): sugar for the closed main-timeframe K-line; when set, main events go to `OnBar` and all other events still go to `OnData` (both may be set)
+- `OnPairInfos` (`func(*StratJob) []*PairSub`): declare K-line subscriptions of other symbols/timeframes (`OnDataSubs` can do the same)
 - `OnCheckExit` (`func(*StratJob,*ormo.InOutOrder) *ExitReq`): called on every main bar (non-warmup) for each fully-entered order with `CanClose()`; a non-nil return closes it, and the framework forcibly sets the returned `OrderID` = that order and `Dirt` = that order's direction
 - `GetDrawDownExitRate` (`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`): drawdown ratio r; `>0` is used, `0` means not set, `<0`/callback unset uses the default table
 - `OnOrderChange` (`func(*StratJob,*ormo.InOutOrder,chgType int)`): §3.7
 - `OnEvent` (`func(*StratJob, *Event)`): trading-day/session/corporate-action/contract-roll/suspension/rejection events, §3.7
 - `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (requires `BatchInOut`; ordered in deterministic backtests by neutral `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
 - `OnBatchInfos` (`func(tf string, jobs map[int32]*JobEnv)`): all auxiliary jobs at the same timestamp (requires `BatchInfo`); keyed by sid, `JobEnv{Job, Env, Sid, Symbol, Data}`
-- `OnWsTrades(s,pair,[]*banexg.Trade)`/`OnWsDepth(s,*banexg.OrderBook)`/`OnWsKline(s,pair,*banexg.Kline)`/`OnWsData(s,*orm.DataSeries)` (live): tick trades, order book, real-time bars (may be unclosed), generic time-series events
 - `PickTimeFrame` (`func(symbol string, tfScores []*core.TfScore) string`): choose a timeframe for a symbol (default: the first with Score≥MinTfScore)
 - `OnPostApi` (`func(*core.ApiClient, map[string]interface{}, jobs) error`): PostAPI callback
 - `OnShutDown` (`func(*StratJob)`): called when a job is removed; `OnStratExit` (`func()`): called once when the strategy exits
@@ -350,7 +365,7 @@ Registration: `strat.RegisterStrategy(name, fn)`, `strat.AddStratGroup(group, ma
 4. At the end of a main-bar event (non-warmup): `OnCheckExit` and drawdown exits → process the request queue (backtest matching / live submission).
 5. Batch: jobs at the same timestamp are collected and then `OnBatchJobs`/`OnBatchInfos` are called together (live has a `DelayBatchMS`=3000ms wait window), then requests are processed.
 6. `OnOrderChange(job, od, chg)`: triggered on order creation/entry/exit/real-order changes.
-7. Live `OnWs*` are independent of bar driving.
+7. Live websocket pushes (`DataRoleTrades/Depth/Live`) are independent of bar driving and also enter `OnData`.
 8. Stop: `OnShutDown(job)` (job removed), `OnStratExit()` (strategy exit).
 
 - A request is valid only **within the event that triggered it**: it is processed at the end of this event after being enqueued; unprocessed ones are discarded at the next `InitBar` (live WARN `ignore unhandle Entry/Exit`).
@@ -391,22 +406,32 @@ Methods:
 - `AccountDrawdown() float64`: current drawdown ratio in `[0, 1]` relative to the account's run-to-date peak equity (High-Water Mark; 0 when no drawdown)
 - `GetStakeAmount`: `s.Strat.GetStakeAmount(s)` base stake amount (base currency); `OrderCounts() (orderNum, enteredNum int)` same as OrderNum/EnteredNum
 - `Rules() strat.Rules`: read-only view of the instrument rules: `Known`, `ShortAllowed`, `SellLockDays` (T+N), `Lot`, `QtyStep`, `MinQty`, `MinNotional`, `Tick`, `Multiplier`, `Inverse`, `Fractional`, `AdjustableLeverage`, `Margined`, `MaxLeverage`, `PriceLimit`, `LimitUpPct/LimitDownPct`. Sizing, rounding and admission are done by the framework; a strategy only adapts to it (e.g. pre-filter by `MinNotional`). In a backtest it returns the rule version in force at the current bar's time (historical minimum order size etc.), not today's.
-- `Cal() *calendar.Calendar`, `TradingDay() (int32, bool)`, `IsOpen() bool`, `MinutesSinceOpen()/MinutesToClose() (float64, bool)`: trading calendar and sessions of the instrument (around-the-clock markets: `IsOpen` is always true, the minute helpers return `ok=false`); `Exposure() (strat.Exposure, bool)`: ledger position (`Long/Short.Qty/Sellable`, `Net()`; `ok=false` for a real account without a ledger).
-- **No-Lookahead Intraday Session & Previous-Day Range Components (automatically isolated per `StratJob` with automatic warmup replay, zero cross-symbol contamination)**:
-  - `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` (and `OpeningRangeWithOpts(..., OpeningRangeOptions{AllowSingleBarFallback})`): tracks the opening `rangeMinutes` ORB (`Open/High/Low/Close/Mid/Width/Volume/BarCount`) of each anchor-aligned day. While forming, `Forming=true, Ready=false`; `Ready=true` ONLY when `TimeStop >= RangeEndMS` and `BarCount >= 1` (`JustCompleted=true` on the completion bar, `InPostRange=true` on subsequent bars); safely returns `Applicable=false, Ready=false` when `TFMSecs >= 1d`, `TFMSecs > rangeMinutes*60000`, or the grid is misaligned with the anchor.
-  - `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot`: tracks recurring UTC session windows (e.g. `0, 480` Asian Range `00:00–08:00 UTC`, or cross-midnight `1320, 120`); `InSession=true, Completed=false` during the window, then locks `High/Low/Open/Close/Mid/Width/Volume` with `Completed=true` until the next cycle's window starts.
-  - `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)`: returns the previous **fully completed** anchor-aligned trading day's `Open/High/Low/Close/Pivot/Range/Volume` (PDO/PDH/PDL/PDC — Fairy Four Prices), constant throughout the active day with zero lookahead; partial initial day fragments on non-zero anchors are automatically discarded.
-  - `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`: rolling statistics (`HH, HC, LC, LL, DualThrustRange, AvgRange(ADR), TotalVolume, AvgVolume, History`) over the past `nDays` completed trading days.
-  - `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`: computes `Range = max(HH-LC, HC-LL)` over the past `nDays` completed trading days and outputs today's `dayOpen`, `dayOpen + k1*Range`, `dayOpen - k2*Range` (`<1d` timeframes only).
-  - `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)` (and parameterized `RBreakerLevelsBy(anchor, f1, f2, f3)`): outputs the six standard R-Breaker levels `BBreak > SSetup > SEnter > Pivot > BEnter > BSetup > SBreak` from yesterday's completed `(H, L, C)` plus today's running `TodayOpen/TodayHigh/TodayLow` (`<1d` timeframes only). Standalone `NewOpeningRangeTracker` / `NewSessionRangeTracker` / `NewPrevPeriodTracker` are also exported.
+- `Cal() *calendar.Calendar`, `TradingDay() (int32, bool)`, `IsOpen() bool`, `kit.MinutesSinceOpen(s)/kit.MinutesToClose(s) (float64, bool)` (`strat/kit`): trading calendar and sessions of the instrument (around-the-clock markets: `IsOpen` is always true, the minute helpers return `ok=false`); `Exposure() (strat.Exposure, bool)`: ledger position (`Long/Short.Qty/Sellable`, `Net()`; `ok=false` for a real account without a ledger).
+- **No-lookahead intraday ranges and previous-day extremes (pure functions of `strat/kit`, first argument is the `*StratJob`; state is isolated per job and replays warmup history automatically, no cross-symbol bleed)**:
+  - `kit.OpeningRange(s, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` (and `OpeningRangeWithOpts(..., OpeningRangeOptions{AllowSingleBarFallback})`): tracks the opening `rangeMinutes` ORB (`Open/High/Low/Close/Mid/Width/Volume/BarCount`) of each anchor-aligned day. While forming, `Forming=true, Ready=false`; `Ready=true` ONLY when `TimeStop >= RangeEndMS` and `BarCount >= 1` (`JustCompleted=true` on the completion bar, `InPostRange=true` on subsequent bars); safely returns `Applicable=false, Ready=false` when `TFMSecs >= 1d`, `TFMSecs > rangeMinutes*60000`, or the grid is misaligned with the anchor.
+  - `kit.SessionRange(s, startMinUTC, endMinUTC int) SessionRangeSnapshot`: tracks recurring UTC session windows (e.g. `0, 480` Asian Range `00:00–08:00 UTC`, or cross-midnight `1320, 120`); `InSession=true, Completed=false` during the window, then locks `High/Low/Open/Close/Mid/Width/Volume` with `Completed=true` until the next cycle's window starts.
+  - `kit.PrevDayOHLC(s, anchorMinutesUTC int) (PrevOHLC, bool)`: returns the previous **fully completed** anchor-aligned trading day's `Open/High/Low/Close/Pivot/Range/Volume` (PDO/PDH/PDL/PDC — Fairy Four Prices), constant throughout the active day with zero lookahead; partial initial day fragments on non-zero anchors are automatically discarded.
+  - `kit.PrevNDaysStats(s, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`: rolling statistics (`HH, HC, LC, LL, DualThrustRange, AvgRange(ADR), TotalVolume, AvgVolume, History`) over the past `nDays` completed trading days.
+  - `kit.DualThrustBands(s, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`: computes `Range = max(HH-LC, HC-LL)` over the past `nDays` completed trading days and outputs today's `dayOpen`, `dayOpen + k1*Range`, `dayOpen - k2*Range` (`<1d` timeframes only).
+  - `kit.RBreakerLevels(s, anchorMinutesUTC int) (RBreakerSnap, bool)` (and parameterized `RBreakerLevelsBy(anchor, f1, f2, f3)`): outputs the six standard R-Breaker levels `BBreak > SSetup > SEnter > Pivot > BEnter > BSetup > SBreak` from yesterday's completed `(H, L, C)` plus today's running `TodayOpen/TodayHigh/TodayLow` (`<1d` timeframes only). Standalone `NewOpeningRangeTracker` / `NewSessionRangeTracker` / `NewPrevPeriodTracker` are also exported.
 
 ### 3.4 DataEvent / DataFields / DataHub / DataSub
 ```go
-type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3, DataRoleDerived=4
-type DataEvent struct { *DataFields; Role DataRole; Symbol *orm.Instrument }
-func (e DataEvent) IsMain() bool   // main bar
-func (e DataEvent) IsKline() bool  // main or auxiliary bar
-type DataHandlers struct { Main, Info, Custom, Derived FnOnData }
+type DataRole uint8 // DataRoleMain=1, Info=2, Custom=3, Derived=4, Trades=5, Depth=6, Live=7
+type DataEvent struct {
+	*DataFields                 // series fields of K-line/custom/derived events
+	Role   DataRole
+	Symbol *orm.Instrument
+	Env    *ta.BarEnv           // K-line events: the BarEnv of that symbol/timeframe
+	Trades []*banexg.Trade      // DataRoleTrades
+	Depth  *banexg.OrderBook    // DataRoleDepth
+	Row    *orm.DataSeries      // DataRoleLive: pushed row (may be unclosed); View is its OHLCV projection, ev.LiveBar() gives *banexg.Kline
+	View   *orm.SeriesOHLCV
+}
+func (e *DataEvent) IsMain() bool   // main bar
+func (e *DataEvent) IsKline() bool  // main or auxiliary bar
+func (e *DataEvent) IsPush() bool   // pushed trades/order book/live bar
+type DataHandlers struct { Main, Info, Custom, Derived, Trades, Depth, Live FnOnData }
 func RouteData(h DataHandlers) FnOnData // at most one handler is called per event
 ```
 
@@ -429,7 +454,20 @@ func RouteData(h DataHandlers) FnOnData // at most one handler is called per eve
 - `s.DataHub.Get(tf, source, sid)` gets a view; `DataHub.SetMaxCache(limit)` adjusts retained history; `DataHub.AllReady()` checks whether all subscriptions have advanced to the current time.
 - Auxiliary-bar signals should be based on `Closed==true` (live WebSocket data may be unclosed).
 
-### 3.5 EnterReq (open request)
+### 3.5 EnterReq (open request) and option-style orders
+
+Prefer the option form `Enter/Exit` (value-type options: no allocation at the call site beyond the request itself):
+
+```go
+s.Enter(strat.Long, strat.Tag("ma_up"), strat.Cost(1.5), strat.StopLoss(p), strat.TakeProfitDist(atr*3))
+s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat.Tag("trim"))
+```
+
+- Entry options: `Tag` (required), size `Amount/Cost/Notional/Risk` (**at most one**), `Leverage`, `Limit/Stop/OCO/StopBars`, protection `StopLoss|StopLossDist` (one of), `TakeProfit|TakeProfitDist` (one of), `StopLossLimit/StopLossRate/StopLossTag`, `TakeProfitLimit/TakeProfitRate/TakeProfitTag/TakeProfitLadder`, `Trail(activation, callbackPct)`, `ClientID/Info/OrderType/CommandID/Quiet`.
+- Exit options: `Tag`, `OnSide(strat.Long|Short|Both)`, `EnterTag`, `Rate`, `Amount`, `OrderID`, `UnfilledOnly/FilledOnly/Force`, `Limit/OrderType/CommandID/Quiet`.
+- A misplaced option (`Rate` on an entry), mutually exclusive options given together (`Cost` and `Notional`) or `Both` as an entry side return a parameter error before anything is queued.
+- `OpenOrder(*EnterReq)`/`CloseOrders(*ExitReq)` is the struct form of the same request (the options build it) and what the biz order managers consume; its fields follow.
+
 - `Tag string`: **required**, entry signal name
 - `Short bool`: true to short, default long
 - `OrderType int`: `core.OrderType*`; automatically a limit order when `Limit>0` and unspecified
@@ -514,7 +552,7 @@ Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.
 - Trailing stop for shorts: `s.SetAllStopLoss(core.OdDirtShort, &ormo.ExitTrigger{Price: s.Env.Close.Get(0)+1.5*atr})`.
 
 ### 3.9 Cross-Symbol Target-Weight Rebalancing & Inverse-Volatility Sizing (`OnBatchJobs`)
-Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `TradeStrat{BatchInOut: true, OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
+Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `Spec{BatchInOut: true}` + `Handlers{OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
 
 - **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**:
   - `targetWeights`: `sid (job.Ins.ID) -> signed target notional fraction of AccountEquity()` (e.g. `0.4` = 40% long notional, `-0.3` = 30% short notional, `0` or omitted = flat).
@@ -534,13 +572,13 @@ Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-
 
 ### 3.10 Coarse-Timeframe K-Line Grid & Two-Sided Limit Strategies (`RefineTF` + Causal `OnOrderChange` Replenishment)
 Designed for K-line grid, range-reversion, and multi-rung limit ladder strategies on coarse timeframes (`1h`/`4h`/`1d`) that maintain simultaneous buy/sell limit orders and replenish counter-orders immediately upon intrabar fills:
-- **Sub-bar matching declaration**: Set `RefineTF: "5m"` (or `"1m"` / integer divisor such as `12`; YAML `run_policy[].refine_tf` overrides when set) on `TradeStrat`, keep `EachMaxLong: 0, EachMaxShort: 0` (or set to the grid rung cap), and ensure `max_open_orders` / `max_simul_open` accommodate all resting rungs.
+- **Sub-bar matching declaration**: Set `RefineTF: strat.RefineTo("5m")` (or `strat.RefineTo("1m")` / divisor `strat.RefineSplit(12)`; YAML `run_policy[].refine_tf` overrides when set) on `TradeStrat`, keep `EachMaxLong: 0, EachMaxShort: 0` (or set to the grid rung cap), and ensure `max_open_orders` / `max_simul_open` accommodate all resting rungs.
 - **Chronological sub-bar progression & `OnOrderChange` replenishment**: Resting `Limit`, `Stop-Limit`, and TP/SL orders submitted in `OnData(Main)` advance sub-bar by sub-bar (`5m`/`1m`) in backtests; multiple rungs triggered within the same sub-bar fill in chronological intrabar timestamp order and fire `OnOrderChange(s, od, strat.OdChgEnterFill)` / `OdChgExitFill`.
 - **Synchronized order snapshots & strict causality**: `s.GetOrders`, `s.GetOrderNum`, and `s.Position` are refreshed before `OnOrderChange` runs; counter-orders queued via `s.OpenOrder` or `s.CloseOrders` (e.g. `OrderID: od.ID, Limit: tpPrice`) inside `OnOrderChange` are drained immediately and matched strictly after `fillTime + bt_net_cost` on the remaining sub-bar path and subsequent sub-bars (zero lookahead into pre-fill highs/lows).
 - **Bilateral symmetric approximate funding**: On linear perpetual contracts without a loaded `funding_rate` series, `bt_funding_apr` settles symmetrically (under a positive baseline rate, longs pay `+cost` and shorts receive `-cost`, yielding zero net funding drift on equal-notional 1:1 long+short hedges).
 
 ```go
-// Set RefineTF: "5m", EachMaxLong: 0, EachMaxShort: 0 on TradeStrat:
+// Set RefineTF: strat.RefineTo("5m"), EachMaxLong: 0, EachMaxShort: 0 on TradeStrat:
 // 1) OnData(Main) posts multi-level buy/sell limit rungs on 1h closes (or attaches TakeProfit: buyPx + step);
 // 2) OnOrderChange immediately submits a counter limit exit / replenishment order when a 5m sub-bar fills a rung:
 OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
@@ -614,8 +652,8 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     return []*strat.DataSub{sub}
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(s *strat.StratJob, d strat.DataEvent) { /* d.Float64("rate") / d.Series("rate") */ },
-    Main:   func(s *strat.StratJob, d strat.DataEvent) { /* read state from s.More */ },
+    Custom: func(s *strat.StratJob, d *strat.DataEvent) { /* d.Float64("rate") / d.Series("rate") */ },
+    Main:   func(s *strat.StratJob, d *strat.DataEvent) { /* read state from s.More */ },
 }),
 ```
 - Custom events go only to `Custom`; `s.Env` does not correspond to them.
@@ -634,7 +672,7 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     return []*strat.DataSub{sub}
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Derived: func(s *strat.StratJob, d strat.DataEvent) {
+    Derived: func(s *strat.StratJob, d *strat.DataEvent) {
         z := d.Float64("value")
         if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.OrderNum != 0 {
             return
@@ -661,7 +699,7 @@ With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple sym
 - After a live restart, unfinished orders are re-synced into `LongOrders/ShortOrders`; `OnStartUp` runs again and `More` is rebuilt; for state across restarts, write to order `Info` or external storage.
 
 ## 7. Key Rules and Common Pitfalls
-1. **OnData and OnBar/OnInfoBar cannot be set together** (build panic); new strategies use only `OnData`+`RouteData`; do not simply rename `OnBar` to `OnData` (Main and Info must be distinguished).
+1. **`OnBar` only receives the main-timeframe K-line; all other data (auxiliary timeframes, custom/derived series, pushed trades/order books/live bars) must go through `OnData` and be told apart by `ev.Role`**; `ev` is an event the job reuses, never keep its pointer. With only `OnData`, distinguish Main from Info with `RouteData` or `ev.Role`..
 2. **Compute indicators unconditionally on every bar** and then use `if` to judge (putting them inside a branch misaligns the cached series).
 3. **Use `Series.To` for derived series**; do not repeatedly `NewSeries` in callbacks, otherwise the series count grows and triggers the fatal error `series too many … try replace NewSeries with Series.To` and stops the bot.
 4. Use `== 1` / `== -1` for `Cross` events (`CrossUp()`/`CrossDown()` is persistent state, see §2.2).
@@ -707,23 +745,21 @@ func MaAtr(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	slMul := pol.Def("slMul", 2, core.PNorm(1, 4))
 	tpMul := pol.Def("tpMul", 4, core.PNorm(2, 8))
 	return &strat.TradeStrat{
-		WarmupNum:    slow * 3,
-		EachMaxLong:  1,
-		EachMaxShort: 1,
-		OnData: strat.RouteData(strat.DataHandlers{
-			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+		Spec: strat.Spec{WarmupNum: slow * 3, EachMaxLong: 1, EachMaxShort: 1},
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
 				e := s.Env
 				cross := ta.EMA(e.Close, fast).Cross(ta.EMA(e.Close, slow)) // ==1 only for the golden cross on this bar
 				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
 				if cross == 1 {
-					s.CloseOrders(&strat.ExitReq{Tag: "golden_close_short", Dirt: core.OdDirtShort})
-					s.OpenOrder(&strat.EnterReq{Tag: "golden_long", StopLossVal: atr * slMul, TakeProfitVal: atr * tpMul})
+					s.Exit(strat.Tag("golden_close_short"), strat.OnSide(strat.Short))
+					s.Enter(strat.Long, strat.Tag("golden_long"), strat.StopLossDist(atr*slMul), strat.TakeProfitDist(atr*tpMul))
 				} else if cross == -1 {
-					s.CloseOrders(&strat.ExitReq{Tag: "death_close_long", Dirt: core.OdDirtLong})
-					s.OpenOrder(&strat.EnterReq{Tag: "death_short", Short: true, StopLossVal: atr * slMul, TakeProfitVal: atr * tpMul})
+					s.Exit(strat.Tag("death_close_long"), strat.OnSide(strat.Long))
+					s.Enter(strat.Short, strat.Tag("death_short"), strat.StopLossDist(atr*slMul), strat.TakeProfitDist(atr*tpMul))
 				}
 			},
-		}),
+		},
 	}
 }
 ```
@@ -746,54 +782,54 @@ Example A, `MyMax` in §2.1, and the §5 code have passed `go vet`; the rest are
 
 ```go
 // 1) US Cash ORB (30m opening range from 13:30 UTC, EOD flatten at 20:00 UTC)
-orb := s.OpeningRange(13*60+30, 30)
+orb := kit.OpeningRange(s, 13*60+30, 30)
 if calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, 20*60) {
-	s.CloseOrders(&strat.ExitReq{Tag: "ny_eod"})
+	s.Exit(strat.Tag("ny_eod"))
 	return
 }
 usCash, _ := calendar.NamedSession("USCash")
 if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
 	if c := e.Close.Get(0); c > orb.High {
-		s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, RiskRate: 0.01})
+		s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.Risk(0.01))
 	} else if c < orb.Low {
-		s.OpenOrder(&strat.EnterReq{Tag: "orb_short", Short: true, StopLoss: orb.Mid, RiskRate: 0.01})
+		s.Enter(strat.Short, strat.Tag("orb_short"), strat.StopLoss(orb.Mid), strat.Risk(0.01))
 	}
 }
 
 // 2) Asian Range (00:00–08:00 UTC) London Killzone (08:00–10:00 UTC) Breakout
-asia := s.SessionRange(0, 8*60)
+asia := kit.SessionRange(s, 0, 8*60)
 if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.GetOrderNum(0) == 0 {
 	if e.Close.Get(0) > asia.High {
-		s.OpenOrder(&strat.EnterReq{Tag: "ldn_brk_long", StopLoss: asia.Low})
+		s.Enter(strat.Long, strat.Tag("ldn_brk_long"), strat.StopLoss(asia.Low))
 	}
 }
 
 // 3) Dual Thrust (00:00 UTC rollover, 4 completed days for Range)
-if upper, lower, _, ok := s.DualThrustBands(0, 4, 0.5, 0.5); ok {
+if upper, lower, _, ok := kit.DualThrustBands(s, 0, 4, 0.5, 0.5); ok {
 	if c := e.Close.Get(0); c > upper && s.GetOrderNum(1) == 0 {
-		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_short", Dirt: core.OdDirtShort})
-		s.OpenOrder(&strat.EnterReq{Tag: "dt_long", StopLoss: lower})
+		s.Exit(strat.Tag("dt_rev_short"), strat.OnSide(strat.Short))
+		s.Enter(strat.Long, strat.Tag("dt_long"), strat.StopLoss(lower))
 	} else if c < lower && s.GetOrderNum(-1) == 0 {
-		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_long", Dirt: core.OdDirtLong})
-		s.OpenOrder(&strat.EnterReq{Tag: "dt_short", Short: true, StopLoss: upper})
+		s.Exit(strat.Tag("dt_rev_long"), strat.OnSide(strat.Long))
+		s.Enter(strat.Short, strat.Tag("dt_short"), strat.StopLoss(upper))
 	}
 }
 
 // 4) R-Breaker Six-Level Trend Breakout + Intraday Setup Reversal
-if rb, ok := s.RBreakerLevels(0); ok {
+if rb, ok := kit.RBreakerLevels(s, 0); ok {
 	c := e.Close.Get(0)
 	if s.GetOrderNum(0) == 0 {
 		if c > rb.BBreak {
-			s.OpenOrder(&strat.EnterReq{Tag: "rb_trend_long", StopLoss: rb.Pivot})
+			s.Enter(strat.Long, strat.Tag("rb_trend_long"), strat.StopLoss(rb.Pivot))
 		} else if c < rb.SBreak {
-			s.OpenOrder(&strat.EnterReq{Tag: "rb_trend_short", Short: true, StopLoss: rb.Pivot})
+			s.Enter(strat.Short, strat.Tag("rb_trend_short"), strat.StopLoss(rb.Pivot))
 		}
 	} else if s.GetOrderNum(1) > 0 && rb.TodayHigh >= rb.SSetup && c < rb.SEnter {
-		s.CloseOrders(&strat.ExitReq{Tag: "rb_rev_to_short", Dirt: core.OdDirtLong})
-		s.OpenOrder(&strat.EnterReq{Tag: "rb_rev_short", Short: true, StopLoss: rb.BBreak})
+		s.Exit(strat.Tag("rb_rev_to_short"), strat.OnSide(strat.Long))
+		s.Enter(strat.Short, strat.Tag("rb_rev_short"), strat.StopLoss(rb.BBreak))
 	} else if s.GetOrderNum(-1) > 0 && rb.TodayLow <= rb.BSetup && c > rb.BEnter {
-		s.CloseOrders(&strat.ExitReq{Tag: "rb_rev_to_long", Dirt: core.OdDirtShort})
-		s.OpenOrder(&strat.EnterReq{Tag: "rb_rev_long", StopLoss: rb.SBreak})
+		s.Exit(strat.Tag("rb_rev_to_long"), strat.OnSide(strat.Short))
+		s.Enter(strat.Long, strat.Tag("rb_rev_long"), strat.StopLoss(rb.SBreak))
 	}
 }
 
@@ -801,7 +837,7 @@ if rb, ok := s.RBreakerLevels(0); ok {
 prevMS := st.prevMS
 st.prevMS = e.TimeStart
 if !s.IsWarmUp && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
-	s.OpenOrder(&strat.EnterReq{Tag: "monthly_dca_halloween"})
+	s.Enter(strat.Long, strat.Tag("monthly_dca_halloween"))
 }
 ```
 
@@ -845,10 +881,21 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 | config `exchange.name`, `market_type`, `contract_type`, `extra_markets`, `stake_currency`, `accounts.<acc>.<exchange>.<env>` | `markets.<label>.{venue,type,kind,quote}`, `venues.<id>`, `base_currency`, `accounts.<acc>.venue` + `prod/test`; the old keys fail at load |
 | `stake_amount`/`LegalCost` in the quote currency | in `base_currency`; the framework converts by FX rate, multiplier and lot |
 
-### 10.2 Legacy Interface Migration (OnBar → OnData)
-- Legacy `OnBar(s)`: change to `OnData: strat.RouteData(strat.DataHandlers{Main: func(s, _ strat.DataEvent){…}})`.
-- Legacy `OnInfoBar(s, e, pair, tf)`: move into the `Info` handler, use `data.Series("close")` etc. instead of `e.Close`, and declare `{Source:"kline", TimeFrame: tf}` in `OnDataSubs`.
-- Legacy `OnPairInfos`: change to `OnDataSubs` (nil `Ins` = current instrument).
+### 10.2 Migrating from the old interface
+- `OnBar(s)` stays as sugar for the main-timeframe K-line; it can also become `OnData: strat.RouteData(strat.DataHandlers{Main: func(s, _ *strat.DataEvent){…}})`.
+- Old `OnInfoBar(s, e, pair, tf)` (removed): move into the `Info` handler of `OnData`; `ev.Env` is the old `e`, `ev.Symbol.Symbol` the `pair`, `ev.TimeFrame` the `tf`; declare `{Source:"kline", TimeFrame: tf}` in `OnDataSubs`.
+- Old `OnWsTrades/OnWsDepth/OnWsKline/OnWsData` (removed): declare `Spec.WsSubs` and read `DataRoleTrades/DataRoleDepth/DataRoleLive` (`ev.Trades`/`ev.Depth`/`ev.Row`) in `OnData`.
+- Flat `TradeStrat{
+	Spec: Spec{
+		Name:…,
+	},
+	Handlers: Handlers{
+		OnBar:…,
+	},
+}` literals (removed): write `TradeStrat{Spec: strat.Spec{…}, Handlers: strat.Handlers{…}}`; `RefineTF: "5m"` becomes `strat.RefineTo("5m")`, `WsSubs` becomes `[]strat.WsSub`.
+- `s.OpenOrder(&strat.EnterReq{…})`/`s.CloseOrders(&strat.ExitReq{…})` still work; prefer `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`/`s.Exit(strat.OnSide(strat.Long), strat.Tag("y"))` (at most one size option of `Amount/Cost/Notional/Risk`; conflicts return a parameter error).
+- `s.OpeningRange(…)` and the other session methods (removed): use `kit.OpeningRange(s, …)` from `strat/kit`.
+- `OnPairInfos` remains for declaring other symbols/timeframes; `OnDataSubs` does the same (nil `Ins` = current instrument).
 - Legacy `ta.Cross(a, b)`: change to `a.Cross(b)`.
 
 ## 11. Script strategies (`js:<name>`, JavaScript, no recompilation)

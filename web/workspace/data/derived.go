@@ -187,14 +187,14 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 	state := strat.NewStateWithEnv(&rtenv.Env{Config: deps.Config, Symbols: symbols, Markets: markets})
 	// A non-nil inspection effect hook disables symbol creation and loading on cache misses.
 	job := strat.NewInspectionJob(nil, nil, jobSymbol, spec.TimeFrame, "", func(string) {})
-	job.BindRuntimeState(state, nil, nil)
+	job.Eng().BindRuntimeState(state, nil, nil)
 	// Leg resolution is timeframe independent. Expansion validates subscriptions
 	// through a global timeframe cache, so use a fixed interval for catalog binding.
 	bindingSpec := *spec
 	bindingSpec.TimeFrame = "1m"
 	sub := strat.NewDeriveSub(&bindingSpec)
 	sub.WarmupNum = warmup
-	_, legs, err := job.ExpandDerivedSub(sub)
+	_, legs, err := job.Eng().ExpandDerivedSub(sub)
 	if err != nil {
 		result.BindingError = err.Error()
 		return
