@@ -51,21 +51,21 @@ type dbSeriesRepo struct {
 }
 
 func (r *dbSeriesRepo) conn(ctx context.Context) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
-	if r == nil || r.storage == nil {
+	if r.storage == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "series repository storage is required")
 	}
 	return r.storage.Conn(ctx)
 }
 
 func (r *dbSeriesRepo) readLock(ctx context.Context, table string) (func(), error) {
-	if r == nil || r.storage == nil {
+	if r.storage == nil {
 		return func() {}, nil
 	}
 	return r.storage.LockTableRead(ctx, table)
 }
 
 func (r *dbSeriesRepo) writeLock(table string) (func(), bool, error) {
-	if r == nil || r.storage == nil {
+	if r.storage == nil {
 		return func() {}, false, nil
 	}
 	return r.storage.TryLockTableWrite(table)

@@ -112,9 +112,6 @@ func (c *Calendars) bindStore(store calendarsync.CalendarStore) {
 
 // BindStore sets the store calendars are read from and synced into. Lookups that failed before are retried.
 func (c *Calendars) BindStore(store calendarsync.CalendarStore) {
-	if c == nil {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.bindStore(store)
@@ -123,9 +120,6 @@ func (c *Calendars) BindStore(store calendarsync.CalendarStore) {
 
 // Registry returns the id -> calendar table the service fills.
 func (c *Calendars) Registry() *calendar.Registry {
-	if c == nil {
-		return nil
-	}
 	return c.registry
 }
 
@@ -378,9 +372,6 @@ func (c *Calendars) loadStored(ctx context.Context, store calendarsync.CalendarS
 // CalendarLiveHorizon ahead. Calling it again later extends the horizon; it does nothing while the loaded
 // horizon still reaches half of CalendarLiveHorizon past nowMS, so it is cheap to call on a timer.
 func (c *Calendars) EnsureLive(ctx context.Context, need CalendarNeed, nowMS int64) *errs.Error {
-	if c == nil {
-		return nil
-	}
 	need.StartMS, need.EndMS = nowMS-CalendarLiveLookback, nowMS+CalendarLiveHorizon
 	c.mu.Lock()
 	fresh := c.live.untilMS-nowMS > CalendarLiveHorizon/2

@@ -478,8 +478,11 @@ func (o *SimBroker) LocalExit(od *ormo.InOutOrder, exitAt int64, tag string, pri
 	if msg != "" {
 		od.SetInfo(ormo.KeyStatusMsg, msg)
 	}
-	return od.Save()
+	return od.Save(o.ctx())
 }
+
+// ctx is the runtime's context the broker was bound to; order saves and local exits run under it.
+func (o *SimBroker) ctx() context.Context { return o.RuntimeCore.Context() }
 
 func (o *SimBroker) BindRuntimeDeps(deps *biz.RuntimeDeps) {
 	o.RuntimeCore = deps.Core
@@ -897,7 +900,7 @@ func (o *SimBroker) RelayOrders(orders []*ormo.InOutOrder) *errs.Error {
 		if len(odr.Info) > 0 {
 			maps.Copy(od.Info, odr.Info)
 		}
-		err := od.Save()
+		err := od.Save(o.ctx())
 		if err == nil {
 			if o.AfterEnter != nil {
 				err = o.AfterEnter(od)
@@ -1092,7 +1095,7 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 			od.SetInfo(k, v)
 		}
 	}
-	err := od.Save()
+	err := od.Save(o.ctx())
 	if err != nil {
 		return od, err
 	}
@@ -1271,7 +1274,7 @@ func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.In
 			// 只退出已入场的订单，当前订单部分入场，切分成子订单
 			cutAmt := min(exitAmount, od.Enter.Filled)
 			part = od.CutPart(cutAmt, 0)
-			err = od.Save()
+			err = od.Save(o.ctx())
 			if err != nil {
 				return result, err
 			}
@@ -1393,7 +1396,7 @@ func (o *SimBroker) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.In
 			return nil, nil
 		}
 		req.ExitRate = 1
-		err := od.Save()
+		err := od.Save(o.ctx())
 		if err != nil {
 			o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
 		}
@@ -1413,7 +1416,7 @@ func (o *SimBroker) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.In
 }
 
 func (o *SimBroker) postOrderExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *errs.Error) {
-	err := od.Save()
+	err := od.Save(o.ctx())
 	if err != nil {
 		return od, err
 	}
@@ -1531,7 +1534,7 @@ It will be saved internally to the database during the actual trading.
 */
 func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
 	od.UpdateProfits(0)
-	err := od.Save()
+	err := od.Save(o.ctx())
 	if o != nil {
 		account := o.WalletDeps.DefaultAccount
 		if account == "" {

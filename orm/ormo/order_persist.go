@@ -14,7 +14,9 @@ func (i *InOutOrder) IsDirty() bool {
 	return i.DirtyExit || i.DirtyMain || i.DirtyEnter || i.DirtyInfo
 }
 
-func (i *InOutOrder) Save() *errs.Error {
+// Save persists the order. In live mode the rows are written under ctx's values but not its cancellation: an
+// order row is written before the order is sent and must not be abandoned half way.
+func (i *InOutOrder) Save(ctx context.Context) *errs.Error {
 	state := i.orderState()
 	if state == nil {
 		return errs.NewMsg(core.ErrRunTime, "order %s is not bound to an order state", i.Key())
@@ -37,7 +39,7 @@ func (i *InOutOrder) Save() *errs.Error {
 		}
 		lock.Unlock()
 		oldId := i.ID
-		err := i.saveToDb()
+		err := i.saveToDb(ctx)
 		if i.ID != oldId && i.Status < InOutStatusFullExit {
 			lock.Lock()
 			delete(openOds, oldId)
@@ -192,13 +194,11 @@ func (i *InOutOrder) writeOrderRow(ctx context.Context, sess *Queries, op orderR
 	return i.Exit.saveUpdate(ctx, sess)
 }
 
-func (i *InOutOrder) saveToDb() *errs.Error {
+func (i *InOutOrder) saveToDb(ctx context.Context) *errs.Error {
 	if i.Status == InOutStatusDelete && i.ID == 0 {
 		return nil
 	}
-	// Order rows are written before the order is sent and must not be abandoned half way: Save has no caller
-	// context (strategy and execution code call it), so the write runs to completion on its own.
-	ctx := context.Background()
+	ctx = context.WithoutCancel(ctx)
 	dirtyInfo := i.DirtyInfo
 	var err *errs.Error
 	_, err = i.GetInfoText()

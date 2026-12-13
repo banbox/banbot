@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"context"
 	"math"
 	"strings"
 	"testing"
@@ -150,7 +151,7 @@ func TestBacktestBaselineCleanupUsesExplicitCutoff(t *testing.T) {
 	orders.SetTask(mgr.Account, &ormo.BotTask{ID: 1})
 	od.TaskID = 1
 	od.BindState(orders)
-	if err := od.Save(); err != nil {
+	if err := od.Save(context.Background()); err != nil {
 		t.Fatalf("save baseline order: %v", err)
 	}
 	seedLedgerOrdersForTest(t, mgr, od)

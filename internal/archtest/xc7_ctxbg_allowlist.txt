@@ -35,9 +35,8 @@ factor/runner/script_hooks.go 1  # pure script call inside the ctx-less Portfoli
 notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
 opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
 opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)
-orm/calendars.go 1  # lazy calendar load runs from the synchronous Calendar handle accessors (hot path, no ctx at the call sites); one bounded read per id
-orm/download/kdata.go 1  # downloadContext: options built without a runtime core (library/test callers) bind no DownloadContext and download uncancellable; NewKlineRuntimeOptions binds the core's
-orm/ormo/order_persist.go 1  # InOutOrder.Save has no ctx and ~12 callers in biz/orders and orm/ormo state (execution/store is W10-ORDERSTATE's); an order row is persisted before the order is sent and must run to completion, so saveToDb owns its write context
+orm/calendars.go 1  # lazy calendar load runs from the synchronous CalRef accessors (per-bar hot path, no ctx at the call sites) of a Calendars the catalog builds lazily and the catalog owns no lifecycle ctx; one bounded read per id
+orm/download/kdata.go 1  # downloadContext: every production caller builds options with NewKlineRuntimeOptions(core) which binds the core ctx; only literal options (tests, tools without a core) leave DownloadContext nil and download uncancellable
 research/assessment.go 2  # ctx-less convenience wrappers; the *Context variants take the caller ctx
 research/run.go 1  # local sqlite cache transaction, no caller ctx
 rpc/channel.go 2  # channel lifecycle root

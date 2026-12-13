@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"math"
 
 	"github.com/banbox/banbot/core"
@@ -195,7 +196,7 @@ When calling this function on a real drive, it will be saved to the database
 在本地强制退出订单，立刻生效，无需等到下一个bar。这里不涉及钱包更新，钱包需要自行更新。
 实盘时调用此函数会持久化存储
 */
-func (i *InOutOrder) LocalExit(exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
+func (i *InOutOrder) LocalExit(ctx context.Context, exitAt int64, tag string, price float64, msg, odType string) *errs.Error {
 	if price == 0 {
 		newPrice := i.runtimePrice("", marketstate.Day10MSecs)
 		if newPrice > 0 {
@@ -234,7 +235,7 @@ func (i *InOutOrder) LocalExit(exitAt int64, tag string, price float64, msg, odT
 	if msg != "" {
 		i.SetInfo(KeyStatusMsg, msg)
 	}
-	return i.Save()
+	return i.Save(ctx)
 }
 
 /*
