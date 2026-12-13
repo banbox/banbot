@@ -131,7 +131,7 @@ Factor rounds freeze the Universe and currently visible data, distinguish refere
 
 `orm.DataSeries.Values` carries standard K-line fields and arbitrary extension fields together. Types, missing fields and explicit NULL remain distinct; numerical indicator views do not replace original values.
 
-New strategies can use `OnData(s, event)` and route main, auxiliary and custom events using `event.IsMain()` or the role. Legacy `OnBar`/`OnInfoBar` callbacks remain supported but cannot coexist with `OnData`. Warmup computes indicators without submitting trades. See [Custom strategy](./strat_custom.md) and [Custom data](./custom_data.md).
+New strategies can use `OnData(s, event)` and route main, auxiliary and custom events using `event.IsMain()` or the role. `OnBar` is sugar for the main-timeframe K-line and may be set together with `OnData` (main events go to `OnBar`, the rest to `OnData`); place orders with options such as `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5))`. Warmup computes indicators without submitting trades. See [Custom strategy](./strat_custom.md) and [Custom data](./custom_data.md).
 
 ## From data to orders
 

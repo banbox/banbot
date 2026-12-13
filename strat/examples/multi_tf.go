@@ -11,7 +11,7 @@ type multiTFState struct{ trendUp bool }
 
 // MultiTF trades the main timeframe in the direction of a higher timeframe of the same instrument.
 //
-// OnPairInfos subscribes the higher timeframe as a side input; its closed bars arrive in OnData with
+// OnDataSubs subscribes the higher timeframe (RefKlineSub) as a side input; its closed bars arrive in OnData with
 // Role == strat.DataRoleInfo and the environment of that timeframe in ev.Env, while OnBar keeps handling the main
 // timeframe. The side input is evaluated on its own bar close, so the main timeframe never sees a bar of the higher
 // timeframe that has not closed (no lookahead).
@@ -25,8 +25,8 @@ func MultiTF(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
 		Spec: strat.Spec{WarmupNum: slow + 2, EachMaxLong: 1, EachMaxShort: -1},
 		Handlers: strat.Handlers{
-			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-				return []*strat.PairSub{{Pair: s.Ins.Symbol, TimeFrame: htf, WarmupNum: 10}}
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{s.RefKlineSub(s.Ins.Symbol, htf, 10)}
 			},
 			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				if ev.Role != strat.DataRoleInfo || ev.TimeFrame != htf {

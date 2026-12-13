@@ -124,21 +124,25 @@ database:
 ```go
 func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 30,
-        OnBar: func(job *strat.StratJob) {
-            // 指标与信号基于连续合约（拼接、已复权）的 K 线
-            if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
-                job.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: 20000})
-            }
+        Spec: strat.Spec{
+            WarmupNum: 30,
         },
-        OnEvent: func(job *strat.StratJob, evt *strat.Event) {
-            switch evt.Kind {
-            case strat.EvtContractRoll:
-                // evt.Corp.PrevSubIns / SubIns 是旧、新合约；job.Mapped() 已是新合约
-                // auto 下框架已平旧开新；manual 下应在此自行移仓
-            case strat.EvtOrderRejected:
-                // 新合约一侧被拒（手数/价格限制/资金）：旧合约已平，此时空仓；evt.Reject.Tag 是入场标签
-            }
+        Handlers: strat.Handlers{
+            OnBar: func(job *strat.StratJob) {
+                // 指标与信号基于连续合约（拼接、已复权）的 K 线
+                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+                    job.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(20000))
+                }
+            },
+            OnEvent: func(job *strat.StratJob, evt *strat.Event) {
+                switch evt.Kind {
+                case strat.EvtContractRoll:
+                    // evt.Corp.PrevSubIns / SubIns 是旧、新合约；job.Mapped() 已是新合约
+                    // auto 下框架已平旧开新；manual 下应在此自行移仓
+                case strat.EvtOrderRejected:
+                    // 新合约一侧被拒（手数/价格限制/资金）：旧合约已平，此时空仓；evt.Reject.Tag 是入场标签
+                }
+            },
         },
     }
 }
@@ -154,7 +158,7 @@ OnBar: func(job *strat.StratJob) {
     }
     for _, od := range job.LongOrders {
         if od.Symbol != m.Symbol { // 持仓仍在旧合约上
-            job.CloseOrders(&strat.ExitReq{Tag: "my_roll"})
+            job.Exit(strat.Tag("my_roll"))
             return
         }
     }

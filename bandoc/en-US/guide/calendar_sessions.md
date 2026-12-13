@@ -99,8 +99,8 @@ Strategy code reads the calendar through the job and needs no market checks; an 
 | `s.Cal() *calendar.Calendar` | The trading calendar of the instrument; `calendar.FullDay` around the clock |
 | `s.TradingDay() (int32, bool)` | The trading day (`YYYYMMDD`) the current bar belongs to; `ok=false` between trading days |
 | `s.IsOpen() bool` | Whether the market is inside a bar-forming session at the end of the current bar; always `true` around the clock |
-| `s.MinutesSinceOpen() (float64, bool)` | Wall-clock minutes from the open of the trading day to the end of the current bar; `ok=false` around the clock and outside trading days |
-| `s.MinutesToClose() (float64, bool)` | Minutes from the end of the current bar to the last close of the trading day (the early close on a half day), 0 on the closing bar; `ok=false` around the clock and outside trading days |
+| `kit.MinutesSinceOpen(s) (float64, bool)` | Wall-clock minutes from the open of the trading day to the end of the current bar; `ok=false` around the clock and outside trading days |
+| `kit.MinutesToClose(s) (float64, bool)` | Minutes from the end of the current bar to the last close of the trading day (the early close on a half day), 0 on the closing bar; `ok=false` around the clock and outside trading days |
 
 The calendar returned by `s.Cal()` can also be queried directly: `Is24x7()`, `Zone()`, `IsOpen(ts)`, `TradingDay(ts)`, `NextOpen(ts)`, `PrevClose(ts)`, `Day(date)` (with the session list and `HalfDay`), `Covers(ts)`, `HolidaysKnown()`. Time arguments and results are UTC milliseconds.
 
@@ -117,28 +117,32 @@ On one bar the order is `EvtDayRoll`, `EvtSessionOpen`, then the bar callback (`
 ```go
 func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 30,
-		OnBar: func(s *strat.StratJob) {
-			// no entries in the first 30 minutes after the open
-			if m, ok := s.MinutesSinceOpen(); ok && m < 30 {
-				return
-			}
-			// close longs in the last 10 minutes before the close
-			if m, ok := s.MinutesToClose(); ok && m <= 10 {
-				if len(s.LongOrders) > 0 {
-					_ = s.CloseOrders(&strat.ExitReq{Tag: "eod", Dirt: core.OdDirtLong})
-				}
-				return
-			}
-			// ... entry logic
+		Spec: strat.Spec{
+			WarmupNum: 30,
 		},
-		OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-			switch evt.Kind {
-			case strat.EvtDayRoll:
-				// evt.Day is the new trading day (YYYYMMDD): reset per-day state
-			case strat.EvtSessionClose:
-				// the trading day closed
-			}
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+				// no entries in the first 30 minutes after the open
+				if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 {
+					return
+				}
+				// close longs in the last 10 minutes before the close
+				if m, ok := kit.MinutesToClose(s); ok && m <= 10 {
+					if len(s.LongOrders) > 0 {
+						_ = s.Exit(strat.Tag("eod"), strat.OnSide(strat.Long))
+					}
+					return
+				}
+				// ... entry logic
+			},
+			OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+				switch evt.Kind {
+				case strat.EvtDayRoll:
+					// evt.Day is the new trading day (YYYYMMDD): reset per-day state
+				case strat.EvtSessionClose:
+					// the trading day closed
+				}
+			},
 		},
 	}
 }

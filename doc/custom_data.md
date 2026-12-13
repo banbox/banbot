@@ -221,25 +221,16 @@ func normalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
 
 > `Kline` 现在是内置 OHLCV 适配层，而不是统一数据抽象。
 
-### 3.6 策略兼容边界已收敛到 `TradeStrat` / `StratJob`
+### 3.6 策略入口：`OnData` 是唯一的数据入口
 
-当前策略层同时支持新旧两套接口，但旧接口只保留在策略兼容层：
+策略层只有一个数据入口 `OnData(job, *DataEvent)`：
 
-#### 新接口
+- 主周期与辅助周期 K 线、自定义与派生序列、逐笔、盘口、实时 K 线都经它投递，`ev.Role` 区分（`DataRoleMain/Info/Custom/Derived/Trades/Depth/Live`）。
+- `OnBar` 是主周期 K 线的语法糖：设置后主周期事件交给它，其余事件仍进 `OnData`。
+- `OnDataSubs`、`OnPairInfos` 声明订阅，`DataHub` 是任务内的数据视图。
+- 旧接口 `OnInfoBar`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`、`OnWsData` 已删除，迁移见 bandoc 升级说明。
 
-- `OnData`
-- `OnWsData`
-- `OnDataSubs`
-- `DataHub`
-
-#### 兼容旧接口
-
-- `OnBar`
-- `OnInfoBar`
-- `OnWsKline`
-- `OnPairInfos`
-
-内部主链路的新实现统一围绕 `DataSeries`；旧 Kline 接口只用于兼容未迁移完成的策略代码。
+内部主链路统一围绕 `DataSeries`。
 
 ---
 
@@ -365,7 +356,7 @@ type DataSeries struct {
 - `buy_volume`
 - `trade_num`
 
-这使得一条 `DataSeries` 既能作为通用数据进入 `OnData`，也能在需要时落到旧版 `OnBar` / `OnInfoBar` / 订单撮合逻辑。
+这使得一条 `DataSeries` 既能作为通用数据进入 `OnData`，也能在需要时落到 `OnBar` / 订单撮合逻辑。
 
 ---
 
@@ -536,7 +527,7 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 因此：
 
 - **纯通用数据**：进入 `OnData` + `DataHub`
-- **内置 kline 且有 OHLCV**：进入主/辅助 K 线角色，按配置消费 OnData 或兼容 OnBar / OnInfoBar；自定义源即使有 OHLCV 形态仍走 Custom
+- **内置 kline 且有 OHLCV**：进入主/辅助 K 线角色，主周期交给 `OnBar`（若设置）或 `OnData`，辅助周期交给 `OnData`；自定义源即使有 OHLCV 形态仍走 Custom
 
 ### 6.3 新旧策略回调优先级
 
@@ -544,17 +535,13 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 
 #### 闭合主序列 / 闭合 side-input
 
-- OnData 不能与 OnBar/OnInfoBar 同时配置，策略构建时拒绝冲突
-- 未配置 OnData 的兼容策略，仅在内置 kline 角色消费 OnBar/OnInfoBar；自定义订阅应配置 OnData
+- 主周期事件：设置了 `OnBar` 时只调用 `OnBar`，否则调用 `OnData(Role=Main)`；同一事件不会调用两个回调
+- 辅助周期、自定义与派生事件：只调用 `OnData`，自定义订阅必须配置 `OnData`
 
 #### websocket 数据
 
-- 若策略实现了 `OnWsData`，优先调用 `OnWsData`
-- WebSocket K 线可回落到 OnWsKline；逐笔与盘口仍分别使用 OnWsTrades/OnWsDepth，不是 OnWsData 的通用回退
-
-也就是说：
-
-> 新接口优先，旧接口只做兼容兜底。
+- `Spec.WsSubs` 声明订阅；逐笔、盘口、实时 K 线分别以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入 `OnData`（`ev.Trades`、`ev.Depth`、`ev.Row`）
+- 没有 `OnData` 的策略不会注册 ws 订阅
 
 ### 6.4 `DataHub` 作为统一运行时缓存
 
@@ -599,7 +586,6 @@ func (d *DataFields) Has(name string) bool
 推荐使用：
 
 - `OnData`
-- `OnWsData`
 - `OnDataSubs`
 - `job.DataHub`
 
@@ -609,69 +595,63 @@ func (d *DataFields) Has(name string) bool
 func init() {
 	strat.RegisterStrategy("macro_demo", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			Name: "macro_demo",
-			OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{
-					{
-						Source:       "macro_cpi",
-						Ins:          job.Ins,
-						TimeFrame:    "1d",
-						WarmupNum:    30,
-						Fields:       []string{"value", "revision"},
-						SeriesFields: []string{"value"},
-					},
-				}
+			Spec: strat.Spec{
+				Name: "macro_demo",
 			},
-			OnData: strat.RouteData(strat.DataHandlers{
-				Custom: func(job *strat.StratJob, data strat.DataEvent) {
-					if data.Source != "macro_cpi" {
-						return
+			Handlers: strat.Handlers{
+				OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{
+						{
+							Source:       "macro_cpi",
+							Ins:          job.Ins,
+							TimeFrame:    "1d",
+							WarmupNum:    30,
+							Fields:       []string{"value", "revision"},
+							SeriesFields: []string{"value"},
+						},
 					}
-					value := data.Series("value")
-					revision := data.Int64("revision")
-					if !job.DataHub.AllReady() {
-						return
-					}
-					latest := job.DataHub.Get("1d", "macro_cpi", data.Sid)
-					_, _, _ = value, revision, latest
 				},
-			}),
+				OnData: strat.RouteData(strat.DataHandlers{
+					Custom: func(job *strat.StratJob, data *strat.DataEvent) {
+						if data.Source != "macro_cpi" {
+							return
+						}
+						value := data.Series("value")
+						revision := data.Int64("revision")
+						if !job.DataHub.AllReady() {
+							return
+						}
+						latest := job.DataHub.Get("1d", "macro_cpi", data.Sid)
+						_, _, _ = value, revision, latest
+					},
+				}),
+			},
 		}
 	})
 }
 ```
 
-`DataEvent` 嵌入了 `*DataFields`，因此字段读取方式不变；同时提供 `Role`、`Symbol`、`IsMain()` 和 `IsKline()`。没有辅助或自定义订阅的策略可直接赋值 `OnData`，无需包装。需要过滤或分别处理主周期、辅助 K 线和自定义数据时，使用：
+`DataEvent` 嵌入了 `*DataFields`，因此字段读取方式不变；同时提供 `Role`、`Symbol`、`Env`、`IsMain()` 和 `IsKline()`；事件由任务复用，仅在回调内有效。没有辅助或自定义订阅的策略可直接赋值 `OnData`，无需包装。需要过滤或分别处理主周期、辅助 K 线和自定义数据时，使用：
 
 ```go
 OnData: strat.RouteData(strat.DataHandlers{
-    Main: func(job *strat.StratJob, data strat.DataEvent) {
-        // 原 OnBar 逻辑
+    Main: func(job *strat.StratJob, data *strat.DataEvent) {
+        // 主周期逻辑（也可直接写 OnBar）
     },
-    Info: func(job *strat.StratJob, data strat.DataEvent) {
-        // 原 OnInfoBar 逻辑
+    Info: func(job *strat.StratJob, data *strat.DataEvent) {
+        // 辅助周期逻辑：data.Env 是该品种/周期的 BarEnv
     },
-    Custom: func(job *strat.StratJob, data strat.DataEvent) {
+    Custom: func(job *strat.StratJob, data *strat.DataEvent) {
         // 自定义时序逻辑
     },
 })
 ```
 
-### 7.2 旧策略兼容边界
+### 7.2 已删除的旧接口
 
-以下接口保留，仅用于兼容老策略：
-
-- `OnBar`
-- `OnInfoBar`
-- `OnWsKline`
-- `OnPairInfos`
-
-其中：
-
-- `OnPairInfos` 会在内部桥接为 `DataSub{Source: "kline", ...}`
-- `OnInfoBar` 仅在 side-input 能适配成 kline 且策略未实现 `OnData` 时触发
-- `OnBar` 仅在主 kline 事件且策略未实现 `OnData` 时触发；同一事件不会同时调用两个回调
-- `OnData` 不能与 `OnBar` 或 `OnInfoBar` 同时配置；策略构建会直接报错，请把旧回调逻辑迁移到 `RouteData` 的 `Main` / `Info` 处理器
+- `OnInfoBar`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`、`OnWsData` 已删除；改用 `OnData` 的 `Info` 角色与 `Spec.WsSubs`。
+- `OnPairInfos` 保留，内部桥接为 `DataSub{Source: "kline", ...}`；辅助 K 线以 `DataRoleInfo` 进入 `OnData`。
+- `OnBar` 保留为主周期语法糖，同一事件不会同时调用 `OnBar` 与 `OnData`。
 
 ### 7.3 新代码不要再把 Kline 当作通用自定义数据契约
 
@@ -679,7 +659,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 - 通用数据 -> `DataSeries`
 - OHLCV 兼容 -> `AsKline`
-- 旧策略接口 -> 仅兼容层使用
+- 旧 Kline 接口已删除
 
 不要再新增以固定 `kline` 字段命名的通用数据接口、存储契约或回调。
 
@@ -702,15 +682,14 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 - 闭合 kline 仍通过内置 OHLCV 适配器进入 `FeedDataSeries`
 - 有 kline 扩展字段订阅时，缺字段的闭合行按并集回读并合并到 DataSeries.Values；已有键（包括显式 NULL）不覆盖
-- websocket 闭合/未闭合事件优先走 `OnWsData`
-- 旧 `OnWsKline` 仅作为兼容回退
+- websocket 闭合/未闭合行以 `DataRoleLive` 进入 `OnData`
 
 ### 8.3 策略编译与回测验证位置
 
 策略编译和回测仍应在 `../banstrats` 侧完成，以确保：
 
 - 策略代码和 banbot 接口同步编译
-- 兼容层（`OnBar` / `OnInfoBar` / `OnPairInfos`）与新接口同时得到验证
+- `OnBar` / `OnPairInfos` 与 `OnData` 的各角色同时得到验证
 - 回测报表对比基于真实策略项目，而不是只跑 banbot 单仓库单元测试
 
 ---

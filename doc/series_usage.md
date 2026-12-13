@@ -65,20 +65,22 @@ ratesSub.Fields = []string{"rate", "revision", "note"}
 ratesSub.SeriesFields = []string{"rate"}
 
 strategy := &strat.TradeStrat{
-    OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
-        return []*strat.DataSub{ratesSub}
-    },
-    OnData: func(job *strat.StratJob, event strat.DataEvent) {
-        if !event.IsMain() {
-            return
-        }
-        latest := job.Data(ratesSub)
-        if latest == nil || latest.DoneMS == 0 {
-            return // 订阅可能已配置，但第一条记录尚未到达。
-        }
-        rateHistory := latest.Series("rate")
-        revision, present := latest.RawValue("revision")
-        _, _, _ = rateHistory, revision, present
+    Handlers: strat.Handlers{
+        OnDataSubs: func(job *strat.StratJob) []*strat.DataSub {
+            return []*strat.DataSub{ratesSub}
+        },
+        OnData: func(job *strat.StratJob, event *strat.DataEvent) {
+            if !event.IsMain() {
+                return
+            }
+            latest := job.Data(ratesSub)
+            if latest == nil || latest.DoneMS == 0 {
+                return // 订阅可能已配置，但第一条记录尚未到达。
+            }
+            rateHistory := latest.Series("rate")
+            revision, present := latest.RawValue("revision")
+            _, _, _ = rateHistory, revision, present
+        },
     },
 }
 _ = strategy
@@ -126,7 +128,7 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 
 因子 VersionRecord/VersionStore/Snapshot 提供事件、可见、接收时间和修订版本的 PIT 流程；普通最新值 SeriesStore 不能据 K 线时间推导这些证据。使用数据库最新值进行因子回测必须明确 static-approximation；需要严格 PIT 时提供有版本和可见性证据的历史输入。TS DataHub 是事件驱动的最近值/数值历史视图，不是任意源的 as-of join。基本面是例外的专用路径：它按发布时间存储，策略通过时点视图读取（见 §9），不经过数据源与 feeder。
 
-实时逐笔成交和盘口仍提供 `OnWsTrades` / `OnWsDepth` 专门回调；`OnWsData` 当前主要用于 WebSocket K 线事件，不能把它当成自动接管所有实时数据的入口。
+实时逐笔成交、盘口和 WebSocket K 线经 `Spec.WsSubs` 订阅后，以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入同一个 `OnData`；它们不是自定义时序数据源的通用回退。
 
 需要这些能力时，应先明确事件时间、可用时间、修订版本和聚合语义，再扩展现有链路。自定义聚合使用 `orm.RegisterAggRule` 与 `Instrument.AggRules`，未配置扩展列默认 last；first/last 保留所选原始值，数值规则有转换/NULL 校验。feeder 复权在 bar 进入时执行（`markets.<label>.adjust`：none/pre/post，默认 pre 动态前复权，最新 bar 为原始价）：被调整的行是拷贝，价格类字段乘价格比、数量类字段按股本因子换算、金额类与其余字段保持原值，字段类别来自表族列定义与 `orm.RegisterFieldAdjRule`，`Values["factor"]` 为已应用的价格比（缺省即 1）。不要丢弃非 OHLCV 字段或把 map 收窄为固定 K 线模型。
 
@@ -151,14 +153,16 @@ sub := strat.NewDeriveSub(&derive.Spec{
 sub.WarmupNum = 200
 
 strategy := &strat.TradeStrat{
-    OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} },
-    OnData: strat.RouteData(strat.DataHandlers{
-        Derived: func(s *strat.StratJob, d strat.DataEvent) {
-            z := d.Float64("z")
-            history := s.Data(sub).Series("spread")
-            _, _ = z, history
-        },
-    }),
+    Handlers: strat.Handlers{
+        OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{sub} },
+        OnData: strat.RouteData(strat.DataHandlers{
+            Derived: func(s *strat.StratJob, d *strat.DataEvent) {
+                z := d.Float64("z")
+                history := s.Data(sub).Series("spread")
+                _, _ = z, history
+            },
+        }),
+    },
 }
 ```
 
@@ -185,17 +189,21 @@ var (
 
 func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 30,
-		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-			return []*strat.DataSub{income, valuation}
+		Spec: strat.Spec{
+			WarmupNum: 30,
 		},
-		OnBar: func(s *strat.StratJob) {
-			fin, val := s.Fin(income), s.Fin(valuation)
-			// 净利润同比增长超过 20%，市盈率低于 15，且估值快照不超过 10 天
-			growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
-			if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
-				s.OpenOrder(&strat.EnterReq{Tag: "growth_value"})
-			}
+		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{income, valuation}
+			},
+			OnBar: func(s *strat.StratJob) {
+				fin, val := s.Fin(income), s.Fin(valuation)
+				// 净利润同比增长超过 20%，市盈率低于 15，且估值快照不超过 10 天
+				growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
+				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
+					s.Enter(strat.Long, strat.Tag("growth_value"))
+				}
+			},
 		},
 	}
 }

@@ -305,7 +305,20 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 `chanlun.go` 的缠论图结构（CGraph/CPoint/CPen/CSeg/CCentre/CTrend）非数值指标，不展开。
 
 ## 3. 策略结构与回调
-### 3.1 TradeStrat
+### 3.1 TradeStrat（Spec + Handlers）
+
+`TradeStrat` 内嵌两部分：`Spec`（可序列化的声明式配置，无函数、无 `interface{}`）与 `Handlers`（回调）。字面量写法：
+
+```go
+return &strat.TradeStrat{
+	Spec:     strat.Spec{WarmupNum: 100, EachMaxLong: 1, RefineTF: strat.RefineTo("5m")},
+	Handlers: strat.Handlers{OnBar: func(s *strat.StratJob) { /* ... */ }},
+}
+```
+
+策略由其全部品种的 job 共用；每个 job 的所有回调在同一 goroutine 内串行执行，不同 job 可并行（`ParallelOnBar`）。因此回调里只读写自己的 `StratJob`（`s.More`、订单队列），不要写 `TradeStrat`/`Spec` 或共享包级变量。
+
+#### Spec
 
 - `Name`（string）：框架写入
 - `Version`（int）：写入订单 `StgVer`
@@ -321,22 +334,24 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 - `OrderOnRotation`（string）：品种切换时旧 job：`close` 平仓 / `hold` 持有不开新单 / `open` 允许开单与持有
 - `EachMaxLong`/`EachMaxShort`（int）：单品种同向最大订单数；0 不限，-1 禁止该向
 - `TimeFrames`（string）：旧写法：逗号分隔周期
-- `RunTimeFrames`（[]string）：允许的周期（空则取 `run_policy.run_timeframes`，再 `TimeFrames`，再根配置）
-- `RefineTF`（interface{}）：策略默认子周期撮合粒度（如 `"5m"`、`"1m"`、`12`、`"3-6"`；YAML `run_policy[].refine_tf` 未设置时自动生效，显式配置优先覆盖）
-- `WsSubs`（map[string]string）：实盘 Ws 订阅配置（`OnWs*` 需要）
+- `RunTimeFrames`（[]Timeframe）：允许的周期（空则取 `run_policy.run_timeframes`，再 `TimeFrames`，再根配置）
+- `RefineTF`（`strat.Refine`）：策略默认子周期撮合粒度，用 `strat.RefineTo("5m")`（固定周期）、`strat.RefineSplit(12)`（主周期等分数）、`strat.RefineRange(3, 6)`（等分范围）构造；YAML `run_policy[].refine_tf` 未设置时自动生效，显式配置优先覆盖
+- `WsSubs`（[]`strat.WsSub{Kind, Pairs}`）：实盘 Ws 推送订阅，`Kind` 为 `strat.WsTrade/WsDepth/WsKline`，`Pairs` 为空表示当前品种（`_cur_` 同义）；推送以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 事件进入 `OnData`
 - `Outputs`（[]string）：策略输出文本
+
+#### Handlers
 - `OnStartUp`（`func(*StratJob)`）：每个 job 创建时调用一次；在此初始化 `s.More`
 - `OnDataSubs`（`func(*StratJob) []*DataSub`）：声明额外订阅（辅助周期、其他品种、自定义序列）
 - `OnSymbols`（`func([]string) []string`）：改写品种列表
-- `OnData`（`FnOnData`）：**主回调** `func(s *StratJob, data DataEvent)`，配 `RouteData`
-- `OnBar`/`OnInfoBar`/`OnPairInfos`（旧接口）：仅兼容；**不得与 OnData 同时设置**（构建 panic）
+- `OnData`（`FnOnData`）：**单一数据入口** `func(s *StratJob, ev *DataEvent)`：主/辅周期 K 线、自定义/派生序列、逐笔、盘口、实时 K 线都经它（`ev.Role` 区分），配 `RouteData`。`ev` 归 job 所有并被复用，仅在回调内有效
+- `OnBar`（`func(*StratJob)`）：主周期已收盘 K 线的语法糖；设置后主周期事件交给 `OnBar`，其余事件仍进 `OnData`（两者可同时设置）
+- `OnPairInfos`（`func(*StratJob) []*PairSub`）：声明其他品种/周期 K 线订阅（也可用 `OnDataSubs`）
 - `OnCheckExit`（`func(*StratJob,*ormo.InOutOrder) *ExitReq`）：每根主K线（非预热）对每个已完全入场且 `CanClose()` 的订单调用；返回非 nil 即平仓，框架强制把返回值的 `OrderID`=该订单、`Dirt`=该订单方向
 - `GetDrawDownExitRate`（`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`）：回撤比例 r；`>0` 采用，`0` 不设置，`<0`/未设回调用默认表
 - `OnOrderChange`（`func(*StratJob,*ormo.InOutOrder,chgType int)`）：§3.7
 - `OnEvent`（`func(*StratJob, *Event)`）：交易日/时段/除权/换月/停复牌/拒单事件，§3.7
 - `OnBatchJobs`（`func([]*StratJob)`）：同一时间戳所有主周期 job（需 `BatchInOut`；确定性回测下按 `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` 中性哈希序排列，不偏向字母靠前品种）
 - `OnBatchInfos`（`func(tf string, jobs map[int32]*JobEnv)`）：同一时间戳所有辅助 job（需 `BatchInfo`）；键为 sid，`JobEnv{Job, Env, Sid, Symbol, Data}`
-- `OnWsTrades(s,pair,[]*banexg.Trade)`/`OnWsDepth(s,*banexg.OrderBook)`/`OnWsKline(s,pair,*banexg.Kline)`/`OnWsData(s,*orm.DataSeries)`（实盘）：逐笔、盘口、实时K线（可能未收盘）、通用时序事件
 - `PickTimeFrame`（`func(symbol string, tfScores []*core.TfScore) string`）：为品种选周期（默认取第一个 Score≥MinTfScore 的）
 - `OnPostApi`（`func(*core.ApiClient, map[string]interface{}, jobs) error`）：PostAPI 回调
 - `OnShutDown`（`func(*StratJob)`）：job 被移除时调用；`OnStratExit`（`func()`）：策略退出时调用一次
@@ -350,7 +365,7 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 4. 主K线事件末（非预热）：`OnCheckExit` 与回撤平仓 → 处理请求队列（回测撮合/实盘提交）。
 5. 批量：同时间戳 job 收集后统一调 `OnBatchJobs`/`OnBatchInfos`（实盘有 `DelayBatchMS`=3000ms 等待窗口），再处理请求。
 6. `OnOrderChange(job, od, chg)`：订单创建/入场/出场/真实订单变化时触发。
-7. 实盘 `OnWs*` 独立于 bar 驱动。
+7. 实盘 Ws 推送（`DataRoleTrades/Depth/Live`）独立于 bar 驱动，同样进入 `OnData`。
 8. 停止：`OnShutDown(job)`（job 移除）、`OnStratExit()`（策略退出）。
 
 - 请求只在**触发它的事件内**有效：入队后本事件末处理，未处理的下一根 `InitBar` 丢弃（实盘 WARN `ignore unhandle Entry/Exit`）。
@@ -391,22 +406,32 @@ type Series struct { ID int; Env *BarEnv; Data []float64; Cols []*Series; Time i
 - `AccountDrawdown() float64`：当前账户净值相对运行以来峰值净值（High-Water Mark）的回撤比例 `[0, 1]`（无回撤为 0）
 - `GetStakeAmount`：`s.Strat.GetStakeAmount(s)` 单笔基准金额（基础货币）；`OrderCounts() (orderNum, enteredNum int)` 同 OrderNum/EnteredNum
 - `Rules() strat.Rules`：品种规则只读视图：`Known`、`ShortAllowed`、`SellLockDays`（T+N）、`Lot`、`QtyStep`、`MinQty`、`MinNotional`、`Tick`、`Multiplier`、`Inverse`、`Fractional`、`AdjustableLeverage`、`Margined`、`MaxLeverage`、`PriceLimit`、`LimitUpPct/LimitDownPct`。数量换算、取整与准入由框架完成，策略只用它做自适应（如按 `MinNotional` 预先过滤）。回测中返回当前 bar 时间生效的规则版本（历史最小下单额等），不是今天的值。
-- `Cal() *calendar.Calendar`、`TradingDay() (int32, bool)`、`IsOpen() bool`、`MinutesSinceOpen()/MinutesToClose() (float64, bool)`：品种交易日历与时段（7×24 市场 `IsOpen` 恒真、分钟函数 `ok=false`）；`Exposure() (strat.Exposure, bool)`：账本持仓（`Long/Short.Qty/Sellable`、`Net()`；无账本的真实账户 `ok=false`）。
-- **无前视日内区间与前日极值组件（按 `StratJob` 自动隔离、自动回放预热期历史，多品种零串味）**：
-  - `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`（及 `OpeningRangeWithOpts(..., OpeningRangeOptions{AllowSingleBarFallback})`）：跟踪锚点交易日开盘前 `rangeMinutes` 分钟 ORB（`Open/High/Low/Close/Mid/Width/Volume/BarCount`）。形成过程中 `Forming=true, Ready=false`；仅当 `TimeStop >= RangeEndMS` 且至少有 1 根有效 bar 时 `Ready=true`（首次完成当根 `JustCompleted=true`，区间外后续 bar `InPostRange=true`）；`TFMSecs >= 1d`、`TFMSecs > rangeMinutes*60000` 或网格与锚点不对齐时安全返回 `Applicable=false, Ready=false`。
-  - `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot`：统计周期性 UTC 会话窗口（如 `0, 480` 亚盘 `00:00–08:00 UTC`，或跨午夜窗口 `1320, 120`）完整高低点；窗口内 `InSession=true, Completed=false`，窗口收盘后锁定 `High/Low/Open/Close/Mid/Width/Volume` 且 `Completed=true` 直至下一周期窗口开启。
-  - `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)`：返回上一**完整结束**锚点交易日的 `Open/High/Low/Close/Pivot/Range/Volume`（PDO/PDH/PDL/PDC 菲阿里四价），当日全程恒定无前视；非零锚点下的首日残缺片段自动丢弃。
-  - `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`：滚动汇总过去 `nDays` 个完整交易日的 `HH, HC, LC, LL, DualThrustRange, AvgRange(ADR), TotalVolume, AvgVolume, History`。
-  - `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`：`Range = max(HH-LC, HC-LL)`，输出今日锚点开盘价 `dayOpen` 及 `dayOpen + k1*Range`、`dayOpen - k2*Range`（仅 `<1d` 周期生效）。
-  - `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)`（及参数化版 `RBreakerLevelsBy(anchor, f1, f2, f3)`）：基于昨日完整 `(H, L, C)` 输出六档价位 `BBreak > SSetup > SEnter > Pivot > BEnter > BSetup > SBreak` 及今日盘中已走出的 `TodayOpen/TodayHigh/TodayLow`（仅 `<1d` 周期生效）。也可独立实例化 `NewOpeningRangeTracker` / `NewSessionRangeTracker` / `NewPrevPeriodTracker`。
+- `Cal() *calendar.Calendar`、`TradingDay() (int32, bool)`、`IsOpen() bool`、`kit.MinutesSinceOpen(s)/kit.MinutesToClose(s) (float64, bool)`（`strat/kit`）：品种交易日历与时段（7×24 市场 `IsOpen` 恒真、分钟函数 `ok=false`）；`Exposure() (strat.Exposure, bool)`：账本持仓（`Long/Short.Qty/Sellable`、`Net()`；无账本的真实账户 `ok=false`）。
+- **无前视日内区间与前日极值组件（`strat/kit` 纯函数，首参为 `*StratJob`；状态按 job 隔离、自动回放预热期历史，多品种零串味）**：
+  - `kit.OpeningRange(s, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`（及 `OpeningRangeWithOpts(..., OpeningRangeOptions{AllowSingleBarFallback})`）：跟踪锚点交易日开盘前 `rangeMinutes` 分钟 ORB（`Open/High/Low/Close/Mid/Width/Volume/BarCount`）。形成过程中 `Forming=true, Ready=false`；仅当 `TimeStop >= RangeEndMS` 且至少有 1 根有效 bar 时 `Ready=true`（首次完成当根 `JustCompleted=true`，区间外后续 bar `InPostRange=true`）；`TFMSecs >= 1d`、`TFMSecs > rangeMinutes*60000` 或网格与锚点不对齐时安全返回 `Applicable=false, Ready=false`。
+  - `kit.SessionRange(s, startMinUTC, endMinUTC int) SessionRangeSnapshot`：统计周期性 UTC 会话窗口（如 `0, 480` 亚盘 `00:00–08:00 UTC`，或跨午夜窗口 `1320, 120`）完整高低点；窗口内 `InSession=true, Completed=false`，窗口收盘后锁定 `High/Low/Open/Close/Mid/Width/Volume` 且 `Completed=true` 直至下一周期窗口开启。
+  - `kit.PrevDayOHLC(s, anchorMinutesUTC int) (PrevOHLC, bool)`：返回上一**完整结束**锚点交易日的 `Open/High/Low/Close/Pivot/Range/Volume`（PDO/PDH/PDL/PDC 菲阿里四价），当日全程恒定无前视；非零锚点下的首日残缺片段自动丢弃。
+  - `kit.PrevNDaysStats(s, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`：滚动汇总过去 `nDays` 个完整交易日的 `HH, HC, LC, LL, DualThrustRange, AvgRange(ADR), TotalVolume, AvgVolume, History`。
+  - `kit.DualThrustBands(s, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`：`Range = max(HH-LC, HC-LL)`，输出今日锚点开盘价 `dayOpen` 及 `dayOpen + k1*Range`、`dayOpen - k2*Range`（仅 `<1d` 周期生效）。
+  - `kit.RBreakerLevels(s, anchorMinutesUTC int) (RBreakerSnap, bool)`（及参数化版 `RBreakerLevelsBy(anchor, f1, f2, f3)`）：基于昨日完整 `(H, L, C)` 输出六档价位 `BBreak > SSetup > SEnter > Pivot > BEnter > BSetup > SBreak` 及今日盘中已走出的 `TodayOpen/TodayHigh/TodayLow`（仅 `<1d` 周期生效）。也可独立实例化 `NewOpeningRangeTracker` / `NewSessionRangeTracker` / `NewPrevPeriodTracker`。
 
 ### 3.4 DataEvent / DataFields / DataHub / DataSub
 ```go
-type DataRole uint8 // DataRoleMain=1, DataRoleInfo=2, DataRoleCustom=3, DataRoleDerived=4
-type DataEvent struct { *DataFields; Role DataRole; Symbol *orm.Instrument }
-func (e DataEvent) IsMain() bool   // 主K线
-func (e DataEvent) IsKline() bool  // 主或辅助K线
-type DataHandlers struct { Main, Info, Custom, Derived FnOnData }
+type DataRole uint8 // DataRoleMain=1, Info=2, Custom=3, Derived=4, Trades=5, Depth=6, Live=7
+type DataEvent struct {
+	*DataFields                 // K线/自定义/派生事件的序列字段
+	Role   DataRole
+	Symbol *orm.Instrument
+	Env    *ta.BarEnv           // K线事件：该品种/周期的 BarEnv
+	Trades []*banexg.Trade      // DataRoleTrades
+	Depth  *banexg.OrderBook    // DataRoleDepth
+	Row    *orm.DataSeries      // DataRoleLive：推送行（可能未收盘）；View 为其 OHLCV 投影，ev.LiveBar() 得 *banexg.Kline
+	View   *orm.SeriesOHLCV
+}
+func (e *DataEvent) IsMain() bool   // 主K线
+func (e *DataEvent) IsKline() bool  // 主或辅助K线
+func (e *DataEvent) IsPush() bool   // 逐笔/盘口/实时K线推送
+type DataHandlers struct { Main, Info, Custom, Derived, Trades, Depth, Live FnOnData }
 func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handler
 ```
 
@@ -429,7 +454,20 @@ func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handle
 - `s.DataHub.Get(tf, source, sid)` 取视图；`DataHub.SetMaxCache(limit)` 调整保留上限；`DataHub.AllReady()` 判断所有订阅是否推进到当前时间。
 - 辅助K线信号应基于 `Closed==true`（实盘 WebSocket 数据可能未收盘）。
 
-### 3.5 EnterReq（开仓请求）
+### 3.5 EnterReq（开仓请求）与选项式下单
+
+推荐用选项式 `Enter/Exit`（值类型选项，调用点无额外分配，只分配请求本身）：
+
+```go
+s.Enter(strat.Long, strat.Tag("ma_up"), strat.Cost(1.5), strat.StopLoss(p), strat.TakeProfitDist(atr*3))
+s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat.Tag("trim"))
+```
+
+- 入场选项：`Tag`（必填）、尺寸 `Amount/Cost/Notional/Risk`（**至多一个**）、`Leverage`、`Limit/Stop/OCO/StopBars`、保护 `StopLoss|StopLossDist`（二选一）、`TakeProfit|TakeProfitDist`（二选一）、`StopLossLimit/StopLossRate/StopLossTag`、`TakeProfitLimit/TakeProfitRate/TakeProfitTag/TakeProfitLadder`、`Trail(activation, callbackPct)`、`ClientID/Info/OrderType/CommandID/Quiet`。
+- 出场选项：`Tag`、`OnSide(strat.Long|Short|Both)`、`EnterTag`、`Rate`、`Amount`、`OrderID`、`UnfilledOnly/FilledOnly/Force`、`Limit/OrderType/CommandID/Quiet`。
+- 选项放错（入场用了 `Rate`）、互斥选项同时给出（`Cost` 与 `Notional`）、`Both` 作入场方向，都会在入队前返回参数错误。
+- `OpenOrder(*EnterReq)`/`CloseOrders(*ExitReq)` 是同一请求的结构体形式（选项最终生成它），biz 订单管理器消费的也是它；字段说明如下。
+
 - `Tag string`：**必填**，入场信号名
 - `Short bool`：true 做空，默认做多
 - `OrderType int`：`core.OrderType*`；`Limit>0` 且未指定时自动为限价
@@ -514,7 +552,7 @@ func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handle
 - 空单移动止损：`s.SetAllStopLoss(core.OdDirtShort, &ormo.ExitTrigger{Price: s.Env.Close.Get(0)+1.5*atr})`。
 
 ### 3.9 批量截面目标权重调仓与波动率倒数配权（`OnBatchJobs` 专用）
-适用于多品种趋势风险平价 CTA、横截面强弱选币 + 个币止损混血、龙头（如 BTC）突破带动滞涨高 Beta 山寨币（Lead-Lag）等需在 `TradeStrat{BatchInOut: true, OnBatchJobs: ...}` 中统一分配账户总权益名义权重的策略（注意：若需支持同向分批补仓，请保持 `EachMaxLong: 0, EachMaxShort: 0` 不限同向单数）：
+适用于多品种趋势风险平价 CTA、横截面强弱选币 + 个币止损混血、龙头（如 BTC）突破带动滞涨高 Beta 山寨币（Lead-Lag）等需在 `Spec{BatchInOut: true}` + `Handlers{OnBatchJobs: ...}` 中统一分配账户总权益名义权重的策略（注意：若需支持同向分批补仓，请保持 `EachMaxLong: 0, EachMaxShort: 0` 不限同向单数）：
 
 - **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**：
   - `targetWeights`：`sid（job.Ins.ID）-> 目标有符号名义权重`（相对 `AccountEquity()` 的比例，如 `0.4` 做多 40% 名义敞口，`-0.3` 做空 30%，`0` 或未出现表示清仓）。
@@ -535,13 +573,13 @@ func RouteData(h DataHandlers) FnOnData // 每个事件至多调用一个 handle
 
 ### 3.10 粗周期 K 线网格与双边限价做市（`RefineTF` + `OnOrderChange` 因果补单）
 适用于 `1h`/`4h`/`1d` 等中粗周期上同时挂多层买/卖限价单（网格、通道回归、ATR 阶梯挂单）并在某档成交后立刻挂出反向止盈/补单的策略：
-- **声明子周期撮合**：在 `TradeStrat` 设置 `RefineTF: "5m"`（或 `"1m"` / 整数等分倍数如 `12`；YAML `run_policy[].refine_tf` 可覆盖），并保持 `EachMaxLong: 0, EachMaxShort: 0`（或设为网格档位数上限），同时确保全局 `max_open_orders` / `max_simul_open` 足够容纳挂单档位数。
+- **声明子周期撮合**：在 `TradeStrat` 设置 `RefineTF: strat.RefineTo("5m")`（或 `strat.RefineTo("1m")` / 等分倍数 `strat.RefineSplit(12)`；YAML `run_policy[].refine_tf` 可覆盖），并保持 `EachMaxLong: 0, EachMaxShort: 0`（或设为网格档位数上限），同时确保全局 `max_open_orders` / `max_simul_open` 足够容纳挂单档位数。
 - **子 K 线时序推进与 `OnOrderChange` 即时补单**：主周期 `OnData(Main)` 挂出的多档 `Limit` / `Stop-Limit` / 止盈止损单在回测中按 `RefineTF` 子 K 线逐根推进，同一子 K 线内触发的多档挂单按模拟成交时间先后顺序依次成交并触发 `OnOrderChange(s, od, strat.OdChgEnterFill)` / `OdChgExitFill`。
 - **快照同步与严格无前视**：进入 `OnOrderChange` 前框架已同步刷新 `s.GetOrders` / `s.GetOrderNum` / `s.Position`；在 `OnOrderChange` 内调用 `s.OpenOrder`（反向对冲限价单或下一档补单）或 `s.CloseOrders`（如指定 `OrderID: od.ID, Limit: tpPrice` 挂限价平仓单）会被立即排空激活，且严格从当前成交时刻 + `bt_net_cost` 之后的剩余子 K 线及后续子 K 线开始匹配（绝不回看成交前的历史极值）。
 - **回测近似资金费对称结算**：线性永续合约在未加载历史 `funding_rate` 序列时，`bt_funding_apr` 双边对称计费（正费率下多头支付 `+cost`、空头获得 `-cost` 补贴，1:1 多空对冲净资金费为 `0`）。
 
 ```go
-// TradeStrat 设 RefineTF: "5m", EachMaxLong: 0, EachMaxShort: 0：
+// TradeStrat 设 RefineTF: strat.RefineTo("5m"), EachMaxLong: 0, EachMaxShort: 0：
 // 1) OnData(Main) 在 1h 收盘按中枢布设上下网格限价单（或直接给每笔买单附带 TakeProfit: buyPx + step）；
 // 2) OnOrderChange 在 5m 子 K 线某档买单成交时立即补挂高一档限价平仓/反向单，同一小时内后续 5m 子 K 线冲高即可成交：
 OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
@@ -615,8 +653,8 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     return []*strat.DataSub{sub}
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(s *strat.StratJob, d strat.DataEvent) { /* d.Float64("rate") / d.Series("rate") */ },
-    Main:   func(s *strat.StratJob, d strat.DataEvent) { /* 读取 s.More 中的状态 */ },
+    Custom: func(s *strat.StratJob, d *strat.DataEvent) { /* d.Float64("rate") / d.Series("rate") */ },
+    Main:   func(s *strat.StratJob, d *strat.DataEvent) { /* 读取 s.More 中的状态 */ },
 }),
 ```
 - 自定义事件只进入 `Custom`；`s.Env` 不对应它。
@@ -635,7 +673,7 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     return []*strat.DataSub{sub}
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Derived: func(s *strat.StratJob, d strat.DataEvent) {
+    Derived: func(s *strat.StratJob, d *strat.DataEvent) {
         z := d.Float64("value")
         if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.OrderNum != 0 {
             return
@@ -662,7 +700,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 - 实盘重启后未完成订单重新同步到 `LongOrders/ShortOrders`；`OnStartUp` 重新执行、`More` 重建，跨重启状态写订单 `Info` 或外部存储。
 
 ## 7. 关键规则与常见坑
-1. **OnData 与 OnBar/OnInfoBar 不能同时设置**（构建 panic）；新策略只用 `OnData`+`RouteData`，别把 `OnBar` 直接改名为 `OnData`（须区分 Main 与 Info）。
+1. **`OnBar` 只接主周期 K 线，其余数据（辅助周期、自定义/派生序列、逐笔/盘口/实时K线）必须走 `OnData` 并按 `ev.Role` 区分**；`ev` 是 job 复用的事件，不要保存指针。只用 `OnData` 时 Main 与 Info 必须用 `RouteData` 或 `ev.Role` 区分。
 2. **指标每根K线无条件计算**再用 `if` 判断（放进分支会使缓存序列错位）。
 3. **派生序列用 `Series.To`**，别在回调反复 `NewSeries`，否则序列数增长触发致命错误 `series too many … try replace NewSeries with Series.To` 并停机。
 4. `Cross` 交叉事件判断用 `== 1` / `== -1`（`CrossUp()`/`CrossDown()` 为方向持续状态，见 §2.2）。
@@ -708,23 +746,21 @@ func MaAtr(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	slMul := pol.Def("slMul", 2, core.PNorm(1, 4))
 	tpMul := pol.Def("tpMul", 4, core.PNorm(2, 8))
 	return &strat.TradeStrat{
-		WarmupNum:    slow * 3,
-		EachMaxLong:  1,
-		EachMaxShort: 1,
-		OnData: strat.RouteData(strat.DataHandlers{
-			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+		Spec: strat.Spec{WarmupNum: slow * 3, EachMaxLong: 1, EachMaxShort: 1},
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
 				e := s.Env
 				cross := ta.EMA(e.Close, fast).Cross(ta.EMA(e.Close, slow)) // ==1 仅本根K线金叉
 				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
 				if cross == 1 {
-					s.CloseOrders(&strat.ExitReq{Tag: "golden_close_short", Dirt: core.OdDirtShort})
-					s.OpenOrder(&strat.EnterReq{Tag: "golden_long", StopLossVal: atr * slMul, TakeProfitVal: atr * tpMul})
+					s.Exit(strat.Tag("golden_close_short"), strat.OnSide(strat.Short))
+					s.Enter(strat.Long, strat.Tag("golden_long"), strat.StopLossDist(atr*slMul), strat.TakeProfitDist(atr*tpMul))
 				} else if cross == -1 {
-					s.CloseOrders(&strat.ExitReq{Tag: "death_close_long", Dirt: core.OdDirtLong})
-					s.OpenOrder(&strat.EnterReq{Tag: "death_short", Short: true, StopLossVal: atr * slMul, TakeProfitVal: atr * tpMul})
+					s.Exit(strat.Tag("death_close_long"), strat.OnSide(strat.Long))
+					s.Enter(strat.Short, strat.Tag("death_short"), strat.StopLossDist(atr*slMul), strat.TakeProfitDist(atr*tpMul))
 				}
 			},
-		}),
+		},
 	}
 }
 ```
@@ -747,54 +783,54 @@ run_policy:
 
 ```go
 // 1) ORB 美股开盘区间突破（13:30 UTC 前 30m 锁定区间，20:00 UTC 日终平仓）
-orb := s.OpeningRange(13*60+30, 30)
+orb := kit.OpeningRange(s, 13*60+30, 30)
 if calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, 20*60) {
-	s.CloseOrders(&strat.ExitReq{Tag: "ny_eod"})
+	s.Exit(strat.Tag("ny_eod"))
 	return
 }
 usCash, _ := calendar.NamedSession("USCash")
 if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.GetOrderNum(0) == 0 {
 	if c := e.Close.Get(0); c > orb.High {
-		s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, RiskRate: 0.01})
+		s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.Risk(0.01))
 	} else if c < orb.Low {
-		s.OpenOrder(&strat.EnterReq{Tag: "orb_short", Short: true, StopLoss: orb.Mid, RiskRate: 0.01})
+		s.Enter(strat.Short, strat.Tag("orb_short"), strat.StopLoss(orb.Mid), strat.Risk(0.01))
 	}
 }
 
 // 2) Asian Range（00:00–08:00 UTC）伦敦 Killzone（08:00–10:00 UTC）突破
-asia := s.SessionRange(0, 8*60)
+asia := kit.SessionRange(s, 0, 8*60)
 if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.GetOrderNum(0) == 0 {
 	if e.Close.Get(0) > asia.High {
-		s.OpenOrder(&strat.EnterReq{Tag: "ldn_brk_long", StopLoss: asia.Low})
+		s.Enter(strat.Long, strat.Tag("ldn_brk_long"), strat.StopLoss(asia.Low))
 	}
 }
 
 // 3) Dual Thrust（00:00 UTC 日切，过去 4 个完整日计算 Range）
-if upper, lower, _, ok := s.DualThrustBands(0, 4, 0.5, 0.5); ok {
+if upper, lower, _, ok := kit.DualThrustBands(s, 0, 4, 0.5, 0.5); ok {
 	if c := e.Close.Get(0); c > upper && s.GetOrderNum(1) == 0 {
-		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_short", Dirt: core.OdDirtShort})
-		s.OpenOrder(&strat.EnterReq{Tag: "dt_long", StopLoss: lower})
+		s.Exit(strat.Tag("dt_rev_short"), strat.OnSide(strat.Short))
+		s.Enter(strat.Long, strat.Tag("dt_long"), strat.StopLoss(lower))
 	} else if c < lower && s.GetOrderNum(-1) == 0 {
-		s.CloseOrders(&strat.ExitReq{Tag: "dt_rev_long", Dirt: core.OdDirtLong})
-		s.OpenOrder(&strat.EnterReq{Tag: "dt_short", Short: true, StopLoss: upper})
+		s.Exit(strat.Tag("dt_rev_long"), strat.OnSide(strat.Long))
+		s.Enter(strat.Short, strat.Tag("dt_short"), strat.StopLoss(upper))
 	}
 }
 
 // 4) R-Breaker 六档趋势突破 + 日内观察位反转
-if rb, ok := s.RBreakerLevels(0); ok {
+if rb, ok := kit.RBreakerLevels(s, 0); ok {
 	c := e.Close.Get(0)
 	if s.GetOrderNum(0) == 0 {
 		if c > rb.BBreak {
-			s.OpenOrder(&strat.EnterReq{Tag: "rb_trend_long", StopLoss: rb.Pivot})
+			s.Enter(strat.Long, strat.Tag("rb_trend_long"), strat.StopLoss(rb.Pivot))
 		} else if c < rb.SBreak {
-			s.OpenOrder(&strat.EnterReq{Tag: "rb_trend_short", Short: true, StopLoss: rb.Pivot})
+			s.Enter(strat.Short, strat.Tag("rb_trend_short"), strat.StopLoss(rb.Pivot))
 		}
 	} else if s.GetOrderNum(1) > 0 && rb.TodayHigh >= rb.SSetup && c < rb.SEnter {
-		s.CloseOrders(&strat.ExitReq{Tag: "rb_rev_to_short", Dirt: core.OdDirtLong})
-		s.OpenOrder(&strat.EnterReq{Tag: "rb_rev_short", Short: true, StopLoss: rb.BBreak})
+		s.Exit(strat.Tag("rb_rev_to_short"), strat.OnSide(strat.Long))
+		s.Enter(strat.Short, strat.Tag("rb_rev_short"), strat.StopLoss(rb.BBreak))
 	} else if s.GetOrderNum(-1) > 0 && rb.TodayLow <= rb.BSetup && c > rb.BEnter {
-		s.CloseOrders(&strat.ExitReq{Tag: "rb_rev_to_long", Dirt: core.OdDirtShort})
-		s.OpenOrder(&strat.EnterReq{Tag: "rb_rev_long", StopLoss: rb.SBreak})
+		s.Exit(strat.Tag("rb_rev_to_long"), strat.OnSide(strat.Short))
+		s.Enter(strat.Long, strat.Tag("rb_rev_long"), strat.StopLoss(rb.SBreak))
 	}
 }
 
@@ -802,7 +838,7 @@ if rb, ok := s.RBreakerLevels(0); ok {
 prevMS := st.prevMS
 st.prevMS = e.TimeStart
 if !s.IsWarmUp && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
-	s.OpenOrder(&strat.EnterReq{Tag: "monthly_dca_halloween"})
+	s.Enter(strat.Long, strat.Tag("monthly_dca_halloween"))
 }
 ```
 
@@ -846,9 +882,20 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 | 配置 `exchange.name`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`、`accounts.<acc>.<exchange>.<env>` | `markets.<标签>.{venue,type,kind,quote}`、`venues.<id>`、`base_currency`、`accounts.<acc>.venue` + `prod/test`；旧键加载即报错 |
 | `stake_amount`/`LegalCost` 为计价币金额 | 为 `base_currency` 金额，框架按汇率、乘数、手数换算数量 |
 
-### 10.2 旧接口迁移（OnBar → OnData）
-- 旧 `OnBar(s)`：改为 `OnData: strat.RouteData(strat.DataHandlers{Main: func(s, _ strat.DataEvent){…}})`。
-- 旧 `OnInfoBar(s, e, pair, tf)`：放入 `Info` 处理器，用 `data.Series("close")` 等替代 `e.Close`，并在 `OnDataSubs` 声明 `{Source:"kline", TimeFrame: tf}`。
+### 10.2 旧接口迁移
+- `OnBar(s)` 保留，是主周期 K 线的语法糖；也可改为 `OnData: strat.RouteData(strat.DataHandlers{Main: func(s, _ *strat.DataEvent){…}})`。
+- 旧 `OnInfoBar(s, e, pair, tf)`（已删除）：放入 `OnData` 的 `Info` 处理器，`ev.Env` 即原 `e`，`ev.Symbol.Symbol` 即 `pair`，`ev.TimeFrame` 即 `tf`；并在 `OnDataSubs` 声明 `{Source:"kline", TimeFrame: tf}`。
+- 旧 `OnWsTrades/OnWsDepth/OnWsKline/OnWsData`（已删除）：改用 `Spec.WsSubs` 声明订阅，`OnData` 里按 `ev.Role` 取 `DataRoleTrades/DataRoleDepth/DataRoleLive`（`ev.Trades`/`ev.Depth`/`ev.Row`）。
+- `TradeStrat{
+	Spec: Spec{
+		Name:…,
+	},
+	Handlers: Handlers{
+		OnBar:…,
+	},
+}` 平铺字面量（已删除）：改写为 `TradeStrat{Spec: strat.Spec{…}, Handlers: strat.Handlers{…}}`；`RefineTF: "5m"` 改为 `strat.RefineTo("5m")`，`WsSubs` 改为 `[]strat.WsSub`。
+- `s.OpenOrder(&strat.EnterReq{…})`/`s.CloseOrders(&strat.ExitReq{…})` 仍可用；推荐 `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`/`s.Exit(strat.OnSide(strat.Long), strat.Tag("y"))`（尺寸选项 `Amount/Cost/Notional/Risk` 至多一个，冲突直接返回参数错误）。
+- `s.OpeningRange(…)` 等会话方法（已删除）：改用 `kit.OpeningRange(s, …)`（`strat/kit`）。
 - 旧 `OnPairInfos`：改为 `OnDataSubs`（`Ins` 为 nil=当前品种）。
 - 旧 `ta.Cross(a, b)`：改为 `a.Cross(b)`。
 

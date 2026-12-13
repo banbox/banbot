@@ -11,9 +11,11 @@ func init() {
 
 func newStrategy(_ *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 1,
-		OnData: strat.RouteData(strat.DataHandlers{
-			Main: func(_ *strat.StratJob, _ strat.DataEvent) {},
-		}),
+		Spec: strat.Spec{WarmupNum: 1},
+		Handlers: strat.Handlers{
+			OnData: strat.RouteData(strat.DataHandlers{
+				Main: func(_ *strat.StratJob, _ *strat.DataEvent) {},
+			}),
+		},
 	}
 }

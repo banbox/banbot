@@ -40,7 +40,7 @@ A failing command writes `Error: <message>` to stderr and exits with code 1; par
 
 ## Can I open shorts or limit order counts?
 
-Use `s.OpenOrder(&strat.EnterReq{Tag: "short", Short: true})` on a contract market that supports shorts. The spot path rejects short entries.
+Use `s.Enter(strat.Short, strat.Tag("short"))` on a contract market that supports shorts. The spot path rejects short entries.
 
 Orders are constrained by available funds, `max_open_orders`, account limits and strategy `EachMaxLong`/`EachMaxShort` settings. Accepting a signal does not mean the order has filled; the order manager and exchange determine execution.
 

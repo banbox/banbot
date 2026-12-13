@@ -13,11 +13,11 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `WarmupNum int` - 预热所需的K线数量
 - `OdBarMax int` - 回测查找未完成持仓最多向前模拟的bar数，默认500；`run_policy.order_bar_max`优先
 - `MinTfScore float64` - 最小时间周期质量，默认0.75
-- `WsSubs map[string]string` - websocket订阅: core.WsSubKLine, core.WsSubTrade, core.WsSubDepth
+- `WsSubs []WsSub` - websocket 推送订阅：`WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}`，`Pairs` 为空表示当前品种；推送进入 `OnData`（`DataRoleLive/Trades/Depth`）
 - `DrawDownExit bool` - 是否启用回撤退出
 - `HedgeOff bool` -关闭合约双向持仓
 - `BatchInOut bool` - 是否在主周期 `OnData(RoleMain)`/`OnBar` 后批量执行入场/出场
-- `BatchInfo bool` - 是否在辅助周期 `OnData(RoleInfo)`/`OnInfoBar` 后执行批量处理
+- `BatchInfo bool` - 是否在辅助周期 `OnData(RoleInfo)` 后执行批量处理
 - `StakeRate float64` - 相对基础金额开单倍率
 - `StopLoss float64` - 此策略打开所有订单的默认止损比率（不带杠杆）
 - `StopEnterBars int` - 限价入场单超时K线数
@@ -25,16 +25,16 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `EachMaxLong int` - 每个交易对最大做多订单数，-1表示禁用
 - `EachMaxShort int` - 每个交易对最大做空订单数，-1表示禁用
 - `TimeFrames string` - 逗号分隔的时间周期；`RunTimeFrames` 为空时拆分后作为允许运行的周期
-- `RunTimeFrames []string` - 允许运行的时间周期；未提供时使用当前 Runtime 配置快照中的默认周期
-- `RefineTF interface{}` - 策略默认的订单撮合周期，如`"5m"`、`12`、`"3-6"`；`run_policy[].refine_tf`显式配置时优先
+- `RunTimeFrames []Timeframe` - 允许运行的时间周期；未提供时使用当前 Runtime 配置快照中的默认周期
+- `RefineTF Refine` - 策略默认的订单撮合周期：`strat.RefineTo("5m")`、`RefineSplit(12)`、`RefineRange(3, 6)`；`run_policy[].refine_tf`显式配置时优先
 - `Outputs []string` - 策略输出的文本文件内容，每个字符串是一行
 - `Policy *config.RunPolicyConfig` - 策略运行配置
 - `SignalMaxDelaySecs int32` - 此策略推送信号的最大跟单延迟秒数，0 使用 `signal_push.max_delay_secs`；单个订单可用 `EnterReq.Infos["max_delay_secs"]` 覆盖
 - `OnDataSubs`: 声明 K 线扩展列或自定义时序数据订阅
-- `OnData`: 接收统一的 `strat.DataEvent{*DataFields, Role, Symbol}`；事件嵌入已更新 Series/最新值的 `*strat.DataFields`，`Role` 为 `DataRoleMain`（主周期）、`DataRoleInfo`（辅助 K 线）、`DataRoleCustom`（自定义时序）或 `DataRoleDerived`（派生表达式序列）
-- `OnWsData`: 接收 websocket 时序事件
+- `OnData`: 单一数据入口 `func(s *StratJob, ev *DataEvent)`，`DataEvent{*DataFields, Role, Symbol, Env, Trades, Depth, Row, View}`；`Role` 为 `DataRoleMain`（主周期）、`DataRoleInfo`（辅助 K 线）、`DataRoleCustom`（自定义时序）、`DataRoleDerived`（派生表达式序列）、`DataRoleTrades`（逐笔）、`DataRoleDepth`（盘口）或 `DataRoleLive`（实时 K 线，可能未收盘）；事件由任务复用，仅在回调内有效
+- `OnBar`: 主周期 K 线的语法糖；设置后主周期事件交给它，其余事件仍进 `OnData`
 
-没有辅助或自定义订阅时直接赋值 `OnData`。需要过滤时使用 `RouteData(DataHandlers{...})` 按角色分别处理事件。`OnData` 不能与 `OnBar` 或 `OnInfoBar` 同时配置。
+没有辅助或自定义订阅时直接赋值 `OnData`。需要过滤时使用 `RouteData(DataHandlers{...})` 按角色分别处理事件。`OnData` 与 `OnBar` 可同时配置。`TradeStrat` 由 `Spec`（声明式配置，可序列化）与 `Handlers`（回调）内嵌组成，字面量写作 `TradeStrat{Spec: strat.Spec{...}, Handlers: strat.Handlers{...}}`。同一个 `StratJob` 的回调在同一 goroutine 内串行，不同任务可并行。
 
 ### StratJob
 策略任务实例，负责执行具体的交易操作。
@@ -84,10 +84,10 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `Data(sub *DataSub) *DataFields`：订阅数据视图，`sub.Ins`为空时取当前品种
 - `DeriveSub(tf, expression string, aliases ...Legs) *DataSub`：声明派生表达式序列订阅（`Legs` 为 `map[string]string`，把表达式中的别名映射到品种）
 - `Continuous() bool`、`ContractSymbols() []string`、`OrdersOn(symbol string) []*ormo.InOutOrder`、`RollPolicy() string`、`RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs.Error`：连续合约任务的真实合约、各合约上的订单、换月策略（`auto`/`manual`/`close_only`）与手动移仓入场
-- `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`、`OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot`、`SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot`
-- `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)`、`PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`（`nDays`为1~366）
-- `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
-- `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)`、`RBreakerLevelsBy(anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
+- `kit.OpeningRange(s *StratJob, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`、`kit.OpeningRangeWithOpts(s *StratJob, anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot`、`kit.SessionRange(s *StratJob, startMinUTC, endMinUTC int) SessionRangeSnapshot` —— 以上会话算法在 `strat/kit` 包中，是以`*StratJob`为首参的纯函数
+- `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`、`kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`（`nDays`为1~366）
+- `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
+- `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`、`kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
 - `ProcessRuntimeOrders()`、`ExecutionSnapshot()`、`IsWarmUpState() bool`、`OrderCounts() (orderNum, enteredNum int)`、`PendingEntryCount() int`
 
 日内方法的锚点为UTC当日分钟数，状态按任务独立、无未来函数：区间在`Ready`/`Completed`之前`High/Low`等为0；`Applicable=false`表示周期不适用（1d及以上、与区间未对齐，或周期粗于区间且未开启`AllowSingleBarFallback`）。
@@ -377,14 +377,14 @@ TradeStrat 是时序域，因子图和组合在 factor/runner。
 ```go
 OnStartUp     func(s *StratJob)
 OnDataSubs    func(s *StratJob) []*DataSub
-OnData        func(s *StratJob, data DataEvent)
+OnData        func(s *StratJob, ev *DataEvent)
+OnBar         func(s *StratJob)
 OnSymbols     func(items []string) []string
 OnCheckExit   func(s *StratJob, od *ormo.InOutOrder) *ExitReq
 OnOrderChange func(s *StratJob, od *ormo.InOutOrder, chgType int)
 OnEvent       func(s *StratJob, evt *Event)
 OnBatchJobs   func(jobs []*StratJob)
 OnBatchInfos  func(tf string, jobs map[int32]*JobEnv)
-OnWsData      func(s *StratJob, evt *orm.DataSeries)
 OnPostApi     FnOnPostApi
 OnShutDown    func(s *StratJob)
 OnStratExit   func()
@@ -396,13 +396,13 @@ OnStratExit   func()
 
 **未成交即终止的订单**：`OpenOrder` 返回 `nil` 表示订单已创建；之后若它未成交就结束，`OnOrderChange` 会收到 `OdChgExitFill`（`od.Enter.Filled == 0`，`od.ExitTag` 为原因），同时账本拒绝仍以 `EvtOrderRejected` 投递，两者都会送达。原因标签：成交时账本拒绝（`insufficient_funds` 为 `force_exit`，其余如 `below_lot`、`below_min_notional`、`limit_up`、`suspended` 为 `fatal_err`；`od.Reject()` 为拒绝码）、限价入场超时 `ent_expire`、OCO 败者 `oco_cancel`、策略自己撤销未成交入场则为其 `ExitReq.Tag`。实盘 Hub 路径对齐（Hub 丢弃/被 owner 拒绝/超时撤销的入场同样只触发 `OdChgExitFill`），共享账户路径的真实订单撤销/拒绝触发 `OdChgOrderChanged`。因此用“待成交标志”的策略应在 `OdChgEnterFill` 与 `OdChgExitFill` 两种事件上清除标志。
 
-兼容回调：`OnBar func(s *StratJob)`、`OnInfoBar func(s *StratJob, e *ta.BarEnv, pair, tf string)`、`OnPairInfos func(s *StratJob) []*PairSub`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`；另有`GetDrawDownExitRate CalcDDExitRate`和`PickTimeFrame PickTimeFrameFunc`。
+其他回调：`OnPairInfos func(s *StratJob) []*PairSub`；另有`GetDrawDownExitRate CalcDDExitRate`和`PickTimeFrame PickTimeFrameFunc`。
 
-以上为回调字段签名，省略其他配置字段。`OnData` 与 `OnBar`/`OnInfoBar` 互斥，混用会 panic。用 `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ..., Derived: ...})` 区分事件；事件的 `DataFields` 已更新。`DataSub` 是 `orm.Subscription` 的别名。
+以上为回调字段签名，省略其他配置字段。`OnData` 与 `OnBar` 可同时设置。用 `RouteData(DataHandlers{Main: ..., Info: ..., Custom: ..., Derived: ...})` 区分事件；事件的 `DataFields` 已更新。`DataSub` 是 `orm.Subscription` 的别名。
 
 `job.Data(sub)` 返回订阅视图，`DataHub.Get(tf, source, sid)` 返回相同身份的数据；未到达时应检查 nil。`RawValue(name) (any, bool)` 区分缺失与显式 NULL，`Series(name)` 提供数值指标窗口。不要把自定义字段统一转成 float64。
 
-`job.OpenOrder(req)`、`CloseOrders(req)`、`SetAllStopLoss(dirt, trigger)`、`SetAllTakeProfit(dirt, trigger)` 均返回 `*errs.Error`。`ProcessRuntimeOrders()` 返回 `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)`，只处理当前 job 的请求；bound=false 表示未绑定显式 Runtime。不要直接追加 Entrys/Exits。跨事件读取执行状态可用 `ExecutionSnapshot()`，其中订单指针仍是借用。
+`job.Enter(side, opts...)`、`Exit(opts...)`（选项式下单，选项为值类型：`Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`，尺寸选项至多一个，冲突返回参数错误）、`job.OpenOrder(req)`、`CloseOrders(req)`（结构体形式）、`SetAllStopLoss(dirt, trigger)`、`SetAllTakeProfit(dirt, trigger)` 均返回 `*errs.Error`。`ProcessRuntimeOrders()` 返回 `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)`，只处理当前 job 的请求；bound=false 表示未绑定显式 Runtime。不要直接追加 Entrys/Exits。跨事件读取执行状态可用 `ExecutionSnapshot()`，其中订单指针仍是借用。
 
 `OnBatchJobs` 中的开平仓请求在回调后由框架自动提交（预热期除外）；`OnBatchInfos` 中的开平仓请求不会自动提交，只记录WARN。
 

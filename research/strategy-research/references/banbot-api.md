@@ -19,7 +19,7 @@ OnDataSubs: func(j *strat.StratJob) []*strat.DataSub {
     return []*strat.DataSub{j.RefKlineSub("ETH/USDT:USDT", "1h", 60)}
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Main: func(j *strat.StratJob, _ strat.DataEvent) {
+    Main: func(j *strat.StratJob, _ *strat.DataEvent) {
         ref := j.RefEnv("ETH/USDT:USDT", "1h")
         if ref == nil || ref.TimeStop > j.Env.TimeStop ||
             ref.Close.Len() < 60 || j.Env.TimeStop-ref.TimeStop >= 3600000 {
@@ -37,7 +37,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 `env.TimeStart` / `env.TimeStop` 为 bar 开闭时间戳。固定 UTC 时段用 `btime`，明确依据开盘还是闭合归日。开盘区间只能在完整区间关闭后使用：
 
 ```go
-orb := job.OpeningRange(13*60+30, 30)
+orb := kit.OpeningRange(job, 13*60+30, 30)
 if orb.Applicable && orb.InPostRange && orb.BarCount == 6 &&
     job.Env.Close.Get(0) > orb.High {
     // 5m 示例。另用每 job 会话状态限制每日只进场一次。

@@ -67,7 +67,9 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     atrLen2 := pol.Def("atrLen2", 9, core.PNormF(3, 20, 12, 1))
     atrLen3 := pol.Def("atrLen3", 9, core.PUniform(3, 20))
     return &strat.TradeStrat{
-        WarmupNum: max(int(atrLen), int(atrLen1), int(atrLen2), int(atrLen3)),
+        Spec: strat.Spec{
+            WarmupNum: max(int(atrLen), int(atrLen1), int(atrLen2), int(atrLen3)),
+        },
     }
 }
 ```
@@ -101,68 +103,79 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     fast := pol.DefInt("fast", 10, core.PNorm(5, 30))
     slow := pol.DefInt("slow", 30, core.PNorm(20, 100))
     pol.Require(fast < slow, "require fast < slow")
-    return &strat.TradeStrat{WarmupNum: slow * 3}
+    return &strat.TradeStrat{
+    	Spec: strat.Spec{
+    		WarmupNum: slow * 3,
+    	},
+    }
 }
 ```
 
 ## strat.TradeStrat Strategy Object
 
-`TradeStrat` provides a wealth of property configurations and callback functions. Use `OnData` for new strategies; `OnBar` remains a supported K-line compatibility callback.
+`TradeStrat` has two parts: a declarative, serializable `Spec` (configuration) and `Handlers` (callbacks). `OnData` is the single data entry: main and auxiliary K-lines, custom and derived series, pushed trades, order books and live K-lines all arrive there. `OnBar` is sugar for the main K-line; both may be set (main events go to `OnBar`, the rest to `OnData`).
 
 Common public fields of `TradeStrat` (other configuration fields omitted):
 ```go
 type TradeStrat struct {
-	Name          string  // The strategy name does not need to be set and will be automatically set to the name used during registration
-	Version       int     
-	WarmupNum     int     // candle preheating length
-	OdBarMax      int     // Max bars a backtest simulates forward to find unfinished positions, default 500; run_policy.order_bar_max takes precedence
-	MinTfScore    float64 // Minimum time cycle quality, default 0.75
-    WsSubs        map[string]string    // websocket subscription: core.WsSubKLine, core.WsSubTrade, core.WsSubDepth
-	DrawDownExit  bool    // Whether to enable retracement stop loss (i.e. trailing stop loss)
-    HedgeOff      bool    // turn off future hedge mode
-	BatchInOut    bool    // Whether to batch execute entry/exit after main OnData(RoleMain)/OnBar
-	BatchInfo     bool    // Whether to batch process after auxiliary OnData(RoleInfo)/OnInfoBar
-	StakeRate     float64 // Relative basic amount billing rate
-	SignalMaxDelaySecs int32 // signal_push: max follow delay (seconds) of this strategy's signals, 0 = use signal_push.max_delay_secs; one order overrides it with EnterReq.Infos["max_delay_secs"]
-    StopLoss      float64 // Default stop loss rate for all orders opened by this strategy (without leverage).
-	StopEnterBars int     // If the limit order exceeds the given K line and still does not enter the market, it will be cancelled
-	OrderOnRotation string // Old job after its symbol is rotated out: "open" keeps allowing new orders while it holds orders; whether positions are closed is set by pairmgr.pos_on_rotation
-	EachMaxLong   int      // max number of long open orders for one pair
-	EachMaxShort  int      // max number of short open orders for one pair
-	RunTimeFrames []string // Allowed running periods; when omitted, use the current Runtime configuration snapshot default
-	RefineTF      interface{} // Strategy default order-matching timeframe, e.g. "5m", 12, "3-6"; an explicit run_policy.refine_tf takes precedence
-	Outputs       []string // The content of the text file output by the strategy, where each string is one line
-	Policy        *config.RunPolicyConfig
+	Spec     // declarative, serializable config: no functions, no interface{}
+	Handlers // callbacks
+	Policy *config.RunPolicyConfig // runtime config
+}
 
+type Spec struct {
+	Name          string // strategy name, set automatically at registration
+	Version       int    // strategy version
+	WarmupNum     int    // warm-up bars
+	OdBarMax      int    // max bars simulated to find unfinished positions in backtest, default 500; run_policy.order_bar_max wins
+	MinTfScore    float64 // minimum timeframe quality, default 0.75
+	WsSubs        []WsSub // websocket pushes: WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}, empty Pairs = current symbol; pushes arrive in OnData
+	DrawDownExit  bool    // enable drawdown exit (trailing)
+	HedgeOff      bool    // turn off futures hedge mode
+	BatchInOut    bool    // batch entries/exits after the main event (OnBatchJobs)
+	BatchInfo     bool    // batch processing after auxiliary OnData(RoleInfo) (OnBatchInfos)
+	StakeRate     float64 // relative stake multiplier
+	SignalMaxDelaySecs int32 // signal push: max follow delay in seconds, 0 = signal_push.max_delay_secs; one order overrides it with strat.Info("max_delay_secs", …)
+	StopLoss      float64 // default stop-loss ratio without leverage
+	StopEnterBars int     // cancel a limit entry unfilled after this many bars
+	OrderOnRotation string // old job after its symbol rotated out: open keeps entries allowed; closing follows pairmgr.pos_on_rotation
+	EachMaxLong   int      // max concurrent long orders per symbol, 0 = unlimited
+	EachMaxShort  int      // max concurrent short orders per symbol, 0 = unlimited
+	RunTimeFrames []Timeframe // allowed run timeframes, default from the runtime config snapshot
+	RefineTF      Refine   // default order matching timeframe: strat.RefineTo("5m"), RefineSplit(12), RefineRange(3, 6); run_policy.refine_tf wins when set
+	Outputs       []string // text file lines output by the strategy
+}
+
+type Handlers struct {
 	OnDataSubs          func(s *StratJob) []*DataSub
-	OnData              func(s *StratJob, data DataEvent)
-	OnWsData            func(s *StratJob, evt *orm.DataSeries)
+	OnData              func(s *StratJob, ev *DataEvent) // the single data entry: main/auxiliary K-lines, custom/derived series, trades, order books, live K-lines; ev.Role tells them apart
+	OnBar               func(s *StratJob)                // sugar for the main K-line; when set, main events go to it and the rest still reach OnData
 	OnSymbols           func(items []string) []string
 	OnPostApi           FnOnPostApi
-	OnPairInfos         func(s *StratJob) []*PairSub                        // The strategy requires additional data on other types or periods
-	OnStartUp           func(s *StratJob)                                   // Callback at startup. Called before the first execution
-	OnBar               func(s *StratJob)                                   // Callback function for each K line
-	OnInfoBar           func(s *StratJob, e *ta.BarEnv, pair, tf string)   // Other dependent bar data
-    OnWsTrades          func(s *StratJob, pair string, trades []*banexg.Trade) // Websocket public trade data
-    OnWsDepth           func(s *StratJob, dep *banexg.OrderBook)               // Websocket order book
-    OnWsKline           func(s *StratJob, pair string, k *banexg.Kline)        // websocket real-time kline(may unfinish)
-	OnBatchJobs         func(jobs []*StratJob)                             // All target jobs at the current time, used for bulk opening/closing of orders
-	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)            // All info marked jobs at the current time, used for batch processing (open/close requests here are not submitted automatically)
-	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // Custom order exit logic
-	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // Order update callback
-	GetDrawDownExitRate CalcDDExitRate                                     // Calculate the ratio of tracking profit taking, drawdown, and exit
-	PickTimeFrame       PickTimeFrameFunc                                  // Choose a suitable trading cycle for the specified currency
-	OnShutDown          func(s *StratJob)                                  // Callback when each strategy task stops
-	OnStratExit         func()                                             // Callback when strategy config exits, executed after all OnShutDown
+	OnPairInfos         func(s *StratJob) []*PairSub // extra symbols or timeframes the strategy needs
+	OnStartUp           func(s *StratJob)            // called before the first run
+	OnBatchJobs         func(jobs []*StratJob)                              // all jobs at this time, for batch entries/exits
+	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // all info jobs at this time, for batch processing (orders in it are not submitted automatically)
+	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // custom order exit logic
+	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // order update callback
+	OnEvent             func(s *StratJob, evt *Event)                       // session/day/corporate action/contract roll/suspension/rejection events
+	GetDrawDownExitRate CalcDDExitRate                                      // drawdown exit ratio
+	PickTimeFrame       PickTimeFrameFunc                                   // pick a trading timeframe for a symbol
+	OnShutDown          func(s *StratJob)                                   // called when a job stops
+	OnStratExit         func()                                              // called when the strategy exits, after all OnShutDown
 }
 ```
+:::tip Concurrency contract
+All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback.
+:::
+
 :::tip tip
 `MinTfScore` is a score calculated for each trading pair over a specified period of k-line data, based on factors such as price movement and the proportion of the bar's real body. It is used to filter out trading pairs with insufficient movement or volatility, or to determine the optimal trading period for a pair. The default threshold is set to 0.75, and trading pairs with scores below this threshold will be filtered out. To disable this filter, set the threshold to a very small non-zero value such as 0.0001.
 :::
 
 ## Simple strategy example
 
-Use the unified callback for new strategies. This complete example registers as `data:demo`. Setting OnData together with OnBar or OnInfoBar panics during construction; later OnBar examples remain valid when used separately. Route auxiliary and custom events with RouteData.
+Use the unified callback for new strategies. This complete example registers as `data:demo`. OnData and OnBar may be set together: main events go to OnBar, everything else to OnData. Route auxiliary and custom events with RouteData.
 
 ```go
 package dataexample
@@ -177,19 +190,23 @@ func init() { strat.RegisterStrategy("data:demo", Demo) }
 
 func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 100,
-        OnData: strat.RouteData(strat.DataHandlers{
-            Main: func(s *strat.StratJob, data strat.DataEvent) {
-                fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
-                cross := ta.Cross(fast, slow)
-                if s.IsWarmUpState() { return }
-                if cross == 1 {
-                    _ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", Log: true})
-                } else if cross == -1 {
-                    _ = s.CloseOrders(&strat.ExitReq{Tag: "cross_down", Log: true})
-                }
-            },
-        }),
+        Spec: strat.Spec{
+            WarmupNum: 100,
+        },
+        Handlers: strat.Handlers{
+            OnData: strat.RouteData(strat.DataHandlers{
+                Main: func(s *strat.StratJob, data *strat.DataEvent) {
+                    fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
+                    cross := ta.Cross(fast, slow)
+                    if s.IsWarmUpState() { return }
+                    if cross == 1 {
+                        _ = s.Enter(strat.Long, strat.Tag("cross_up"))
+                    } else if cross == -1 {
+                        _ = s.Exit(strat.Tag("cross_down"))
+                    }
+                },
+            }),
+        },
     }
 }
 ```
@@ -217,18 +234,22 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	smlLen := int(pol.Def("smlLen", 5, core.PNorm(3, 10)))
 	bigLen := int(pol.Def("bigLen", 20, core.PNorm(10, 40)))
 	return &strat.TradeStrat{
-		WarmupNum: 100,
-		OnBar: func(s *strat.StratJob) {
-			e := s.Env
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			maCrx := ta.Cross(ma5, ma20)
+		Spec: strat.Spec{
+			WarmupNum: 100,
+		},
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+				e := s.Env
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				maCrx := ta.Cross(ma5, ma20)
 
-			if maCrx == 1 {
-				s.OpenOrder(&strat.EnterReq{Tag: "open"})
-			} else if maCrx == -1 {
-				s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-			}
+				if maCrx == 1 {
+					s.Enter(strat.Long, strat.Tag("open"))
+				} else if maCrx == -1 {
+					s.Exit(strat.Tag("exit"))
+				}
+			},
 		},
 	}
 }
@@ -362,7 +383,7 @@ The above additional subscription is for the `1h` period candle of the current s
 
 ## Use CandleSticks of other periods/symbols {#info_bar}
 
-Your strategy may not only require a single symbol and a single period, but sometimes you may need candlesticks of other periods or other symbols. You can subscribe and use them through `OnPairInfos` and `OnInfoBar`.
+Your strategy may not only require a single symbol and a single period, but sometimes you may need candlesticks of other periods or other symbols. Subscribe through `OnPairInfos` (or `OnDataSubs`) and receive them in `OnData` with `ev.Role == strat.DataRoleInfo`.
 
 ```go
 package ma
@@ -382,33 +403,41 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	smlLen := int(pol.Def("smlLen", 5, core.PNorm(3, 10)))
 	bigLen := int(pol.Def("bigLen", 20, core.PNorm(10, 40)))
 	return &strat.TradeStrat{
-		WarmupNum: 100,
-		OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-			return []*strat.PairSub{
-				{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
-			}
+		Spec: strat.Spec{
+			WarmupNum: 100,
 		},
-		OnStartUp: func(s *strat.StratJob) {
-			s.More = &Demo2Sta{}
-		},
-		OnBar: func(s *strat.StratJob) {
-			e := s.Env
-			m, _ := s.More.(*Demo2Sta)
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			maCrx := ta.Cross(ma5, ma20)
+		Handlers: strat.Handlers{
+			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
+				return []*strat.PairSub{
+					{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
+				}
+			},
+			OnStartUp: func(s *strat.StratJob) {
+				s.More = &Demo2Sta{}
+			},
+			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
+				if ev.Role != strat.DataRoleInfo {
+					return
+				}
+				e := ev.Env
+				m, _ := s.More.(*Demo2Sta)
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				m.bigDirt = ta.Cross(ma5, ma20)
+			},
+			OnBar: func(s *strat.StratJob) {
+				e := s.Env
+				m, _ := s.More.(*Demo2Sta)
+				ma5 := ta.SMA(e.Close, smlLen)
+				ma20 := ta.SMA(e.Close, bigLen)
+				maCrx := ta.Cross(ma5, ma20)
 
-			if maCrx == 1 && m.bigDirt > 0 {
-				s.OpenOrder(&strat.EnterReq{Tag: "open"})
-			} else if maCrx == -1 {
-				s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-			}
-		},
-		OnInfoBar: func(s *strat.StratJob, e *ta.BarEnv, pair, tf string) {
-			m, _ := s.More.(*Demo2Sta)
-			ma5 := ta.SMA(e.Close, smlLen)
-			ma20 := ta.SMA(e.Close, bigLen)
-			m.bigDirt = ta.Cross(ma5, ma20)
+				if maCrx == 1 && m.bigDirt > 0 {
+					s.Enter(strat.Long, strat.Tag("open"))
+				} else if maCrx == -1 {
+					s.Exit(strat.Tag("exit"))
+				}
+			},
 		},
 	}
 }
@@ -418,7 +447,7 @@ The above is a moving average crossover strategy that combines both large and sm
 This strategy can be configured in the YML file to run on a `5m` small timeframe, while internally it specifies the subscription to `1h` large timeframe data. In `OnPairInfos`, `_cur_` represents the current trading pair. If other trading pairs are needed, you can hardcode the value in this section. `PairSub.Market` may name a market label and `Pair` may be written as `label@symbol`; without a label the symbol is resolved in the market of the current instrument first and then in the other markets of the runtime (an ambiguous name is an error that asks for the label). A symbol that cannot be found is skipped silently.
 
 ::: tip Tip
-`OnInfoBar` is solely intended for the consumption of additional candlestick data. Please refrain from executing logic related to opening/closing positions or updating stop-loss orders within this function.
+The auxiliary K-line event is solely intended for consuming additional candlestick data. Please refrain from opening/closing positions or updating stop-loss orders in the `DataRoleInfo` branch.
 :::
 
 ## Reference data: other symbols or timeframes {#ref_kline}
@@ -438,22 +467,26 @@ type refState struct{ btcUp bool }
 
 func RefDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 100,
-        OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
-        OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-            return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
+        Spec: strat.Spec{
+            WarmupNum: 100,
         },
-        OnData: strat.RouteData(strat.DataHandlers{
-            Info: func(s *strat.StratJob, d strat.DataEvent) {
-                env := s.RefEnv("BTC/USDT:USDT", "1h")
-                if env == nil { return }
-                s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
+        Handlers: strat.Handlers{
+            OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
+            OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+                return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
             },
-            Main: func(s *strat.StratJob, d strat.DataEvent) {
-                if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
-                _ = s.OpenOrder(&strat.EnterReq{Tag: "btc_trend", Log: true})
-            },
-        }),
+            OnData: strat.RouteData(strat.DataHandlers{
+                Info: func(s *strat.StratJob, d *strat.DataEvent) {
+                    env := s.RefEnv("BTC/USDT:USDT", "1h")
+                    if env == nil { return }
+                    s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
+                },
+                Main: func(s *strat.StratJob, d *strat.DataEvent) {
+                    if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
+                    _ = s.Enter(strat.Long, strat.Tag("btc_trend"))
+                },
+            }),
+        },
     }
 }
 ```
@@ -470,41 +503,41 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
     }
 },
 OnData: strat.RouteData(strat.DataHandlers{
-    Custom: func(s *strat.StratJob, d strat.DataEvent) {
+    Custom: func(s *strat.StratJob, d *strat.DataEvent) {
         if d.Source == orm.SeriesSourceFundingRate { s.More.(*derivState).funding = d.Float64("rate") }
     },
-    Main: func(s *strat.StratJob, d strat.DataEvent) { /* ... */ },
+    Main: func(s *strat.StratJob, d *strat.DataEvent) { /* ... */ },
 }),
 ```
 Fields, default timeframes, downloading and backtest semantics of each source are covered in [Custom time-series data](./custom_data); a complete strategy is `derivatives.go` in [banstrats/examples/tsfeatures](https://github.com/banbox/banstrats/tree/main/examples/tsfeatures).
 
 ## Intraday session helpers {#intraday}
 
-`StratJob` has built-in intraday/session statistics without lookahead; their state is kept per job (symbol). Anchor arguments are UTC minutes of the day (`0`-`1439`, taken modulo 1440); the `btime` package provides common anchors such as `btime.NewYorkOpenMinutes` (13:30 UTC), `btime.LondonCashOpenMinutes` (08:00 UTC) and `btime.AsiaCloseMinutes` (08:00 UTC).
+The `strat/kit` package provides intraday/session statistics without lookahead as pure functions (`kit.OpeningRange(s, ...)`, first argument the `*strat.StratJob`); their state is kept per job (symbol). The engine records every bar of every job, so the first call rebuilds from that record. Anchor arguments are UTC minutes of the day (`0`-`1439`, taken modulo 1440); the `btime` package provides common anchors such as `btime.NewYorkOpenMinutes` (13:30 UTC), `btime.LondonCashOpenMinutes` (08:00 UTC) and `btime.AsiaCloseMinutes` (08:00 UTC).
 
 | Method | Description |
 | --- | --- |
-| `OpeningRange(anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` | Opening range over `[anchor, anchor+rangeMinutes)`: `Open/High/Low/Close/Mid/Width/Volume` |
-| `OpeningRangeWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot` | Same; `AllowSingleBarFallback` lets a timeframe coarser than the range fall back to a single bar (`DegradedSingleBar=true`) |
-| `SessionRange(startMinUTC, endMinUTC int) SessionRangeSnapshot` | Range of a recurring session window (may cross midnight, e.g. 22:00-02:00); fields include `Completed/JustCompleted/InSession/InPostSession` |
-| `PrevDayOHLC(anchorMinutesUTC int) (PrevOHLC, bool)` | `Open/High/Low/Close/Pivot/Range/Volume` of the previous complete trading day |
-| `PrevNDaysStats(anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` | Statistics over the last `nDays` (1-366) complete trading days: `HH/HC/LC/LL/AvgRange/DualThrustRange/History`, etc. |
-| `DualThrustBands(anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)` | Dual Thrust bands: `dayOpen +/- k x Range` |
-| `RBreakerLevels(anchorMinutesUTC int) (RBreakerSnap, bool)` / `RBreakerLevelsBy(anchorMinutesUTC int, f1, f2, f3 float64)` | The six R-Breaker levels plus today's running open/high/low |
+| `kit.OpeningRange(s *strat.StratJob, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot` | Opening range over `[anchor, anchor+rangeMinutes)`: `Open/High/Low/Close/Mid/Width/Volume` |
+| `kit.OpeningRangeWithOpts(s *strat.StratJob, anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions) OpeningRangeSnapshot` | Same; `AllowSingleBarFallback` lets a timeframe coarser than the range fall back to a single bar (`DegradedSingleBar=true`) |
+| `kit.SessionRange(s *strat.StratJob, startMinUTC, endMinUTC int) SessionRangeSnapshot` | Range of a recurring session window (may cross midnight, e.g. 22:00-02:00); fields include `Completed/JustCompleted/InSession/InPostSession` |
+| `kit.PrevDayOHLC(s *strat.StratJob, anchorMinutesUTC int) (PrevOHLC, bool)` | `Open/High/Low/Close/Pivot/Range/Volume` of the previous complete trading day |
+| `kit.PrevNDaysStats(s *strat.StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` | Statistics over the last `nDays` (1-366) complete trading days: `HH/HC/LC/LL/AvgRange/DualThrustRange/History`, etc. |
+| `kit.DualThrustBands(s *strat.StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)` | Dual Thrust bands: `dayOpen +/- k x Range` |
+| `kit.RBreakerLevels(s *strat.StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)` / `kit.RBreakerLevelsBy(s, anchorMinutesUTC int, f1, f2, f3 float64)` | The six R-Breaker levels plus today's running open/high/low |
 
 Notes:
 - Before `Ready` (`Completed` for `SessionRange`) the range values such as `High/Low` are 0, so an unfinished range never leaks; `Applicable=false` means the current timeframe does not fit (1d or coarser, range not aligned to the timeframe, or timeframe coarser than the range without single-bar fallback), and no result will appear.
 - With a non-zero anchor, `PrevDayOHLC` and related methods do not treat an incomplete leading day as the previous day; warmup should cover at least one full trading day, and do not trade while `ok` is `false`.
-- Call them on every bar in the main callback so their state advances with the bars; repeated calls within one bar return the same result.
+- You need not call them on every bar: the first call rebuilds from the recorded bars; repeated calls within one bar return the same result.
 - Without an environment (`s.Env==nil`) they return zero values and `false`.
 
 ```go
-Main: func(s *strat.StratJob, _ strat.DataEvent) {
-    orb := s.OpeningRange(btime.NewYorkOpenMinutes, 30) // call on every bar
+Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+    orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // call on every bar
     if !orb.Ready || !orb.InPostRange || s.GetOrderNum(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // Stop at the range midpoint, size by risk rate
-        _ = s.OpenOrder(&strat.EnterReq{Tag: "orb_long", StopLoss: orb.Mid, TakeProfitVal: orb.Width * 2, RiskRate: 0.005})
+        _ = s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.TakeProfitDist(orb.Width * 2), strat.Risk(0.005))
     }
 },
 ```
@@ -517,10 +550,10 @@ One strategy source can run on crypto, US stocks, A-shares and futures: the mark
 - **Instrument**: `s.Ins` (`*orm.Instrument`) is the current instrument and `s.Ins.ID` its sid; the same symbol in two markets is two instruments and two jobs. In the configuration `label@symbol` (e.g. `us_stock@AAPL`) names the market; in code use `Catalog.Lookup(symbol, market...)`, which returns an "ambiguous" error when several markets list the symbol and no label was given.
 - **Amounts are in the base currency**: `EnterReq.LegalCost/CostRate/RiskRate` and `stake_amount` are amounts in the account `base_currency`, whatever the instrument is quoted in; the framework converts them with the FX rates, multiplier, margin and lot rules into a quantity. The minimum order is decided by the rule set of the instrument (100-share board lot for A-shares, step and minimum notional for crypto); a request below it is rejected (`below_lot`, ...), there is no global minimum amount. `Amount` is a quantity and must still lie on the lot/step grid. `Leverage` only matters for instruments with adjustable leverage (`s.Rules().AdjustableLeverage`).
 - **Rules**: `s.Rules()` gives `ShortAllowed`, `SellLockDays`, `Lot`, `MinNotional`, ...; open a short only when `s.Rules().ShortAllowed` is true.
-- **Calendar and session**: `s.Cal()`, `s.TradingDay()`, `s.IsOpen()`, `s.MinutesSinceOpen()`, `s.MinutesToClose()` (`ok=false` around the clock), e.g. no entry in the first 30 minutes after the open and flat in the last 10:
+- **Calendar and session**: `s.Cal()`, `s.TradingDay()`, `s.IsOpen()`, `kit.MinutesSinceOpen(s)`, `kit.MinutesToClose(s)` (`ok=false` around the clock), e.g. no entry in the first 30 minutes after the open and flat in the last 10:
   ```go
-  if m, ok := s.MinutesSinceOpen(); ok && m < 30 { return }
-  if m, ok := s.MinutesToClose(); ok && m <= 10 { /* close */ }
+  if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 { return }
+  if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* close */ }
   ```
 - **Position**: `s.Exposure()` reads long/short quantity, `Sellable` (T+1 lock and working orders deducted), today/yesterday quantity, average cost and open profit (settlement and base currency) from the account ledger; `LongOrders/GetOrders` are the strategy's order view.
 - **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`. A refusal (`evt.Reject.Reason`: `below_lot`, `no_short`, `not_sellable`, `suspended`, `limit_up`, `fx_unavailable`, `insufficient_funds`, `rounds_to_zero`, ...) does not make `OpenOrder`/`CloseOrders` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
@@ -534,24 +567,30 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
     slow := pol.DefInt("slow", 20, core.PNorm(15, 60))
     stake := pol.Def("stake", 0, nil) // base-currency amount, 0 = the configured stake_amount
     return &strat.TradeStrat{
-        WarmupNum: slow + 2, EachMaxLong: 1, EachMaxShort: 1,
-        OnBar: func(s *strat.StratJob) {
-            fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
-            // state-based exit: a refused close (e.g. A-share T+1) is retried on the next bar
-            if fastMA.Get(0) < slowMA.Get(0) && len(s.LongOrders) > 0 {
-                _ = s.CloseOrders(&strat.ExitReq{Tag: "ma_down", Dirt: core.OdDirtLong})
-            }
-            switch ta.Cross(fastMA, slowMA) {
-            case 1:
-                if len(s.LongOrders) == 0 { _ = s.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: stake}) }
-            case -1:
-                if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
-                    _ = s.OpenOrder(&strat.EnterReq{Tag: "ma_down", Short: true, LegalCost: stake})
-                }
-            }
+        Spec: strat.Spec{
+            WarmupNum: slow + 2,
+            EachMaxLong: 1,
+            EachMaxShort: 1,
         },
-        OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-            if evt.Kind == strat.EvtOrderRejected { log.Warn("order rejected", zap.String("reason", evt.Reject.Reason)) }
+        Handlers: strat.Handlers{
+            OnBar: func(s *strat.StratJob) {
+                fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
+                // state-based exit: a refused close (e.g. A-share T+1) is retried on the next bar
+                if fastMA.Get(0) < slowMA.Get(0) && len(s.LongOrders) > 0 {
+                    _ = s.Exit(strat.Tag("ma_down"), strat.OnSide(strat.Long))
+                }
+                switch ta.Cross(fastMA, slowMA) {
+                case 1:
+                    if len(s.LongOrders) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
+                case -1:
+                    if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+                        _ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
+                    }
+                }
+            },
+            OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+                if evt.Kind == strat.EvtOrderRejected { log.Warn("order rejected", zap.String("reason", evt.Reject.Reason)) }
+            },
         },
     }
 }

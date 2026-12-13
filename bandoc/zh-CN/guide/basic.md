@@ -131,7 +131,7 @@ run_policy:
 
 `orm.DataSeries.Values` 同时传递标准 K 线字段和任意扩展字段。自定义字段保留类型、缺失与显式 NULL；指标使用的数值视图不代替原始数据。
 
-新策略可使用 `OnData(s, event)`，按 `event.IsMain()` 或角色区分主周期、辅助周期和自定义序列。兼容回调 `OnBar`/`OnInfoBar` 仍保留，但不能和 `OnData` 同时设置。预热阶段可计算指标，不提交交易。详见[自定义策略](./strat_custom.md)和[自定义数据](./custom_data.md)。
+新策略可使用 `OnData(s, event)`，按 `event.IsMain()` 或角色区分主周期、辅助周期和自定义序列。`OnBar` 是主周期 K 线的语法糖，可与 `OnData` 同时设置（主周期交给 `OnBar`，其余进 `OnData`）；下单可用选项式 `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5))`。预热阶段可计算指标，不提交交易。详见[自定义策略](./strat_custom.md)和[自定义数据](./custom_data.md)。
 
 ## 从数据到订单
 

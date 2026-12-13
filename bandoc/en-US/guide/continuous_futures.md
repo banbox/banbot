@@ -124,21 +124,25 @@ Markets, venues and accounts are described in [Multi-Market Configuration](./mul
 ```go
 func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     return &strat.TradeStrat{
-        WarmupNum: 30,
-        OnBar: func(job *strat.StratJob) {
-            // indicators and signals use the bars of the continuous contract (stitched, adjusted)
-            if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
-                job.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: 20000})
-            }
+        Spec: strat.Spec{
+            WarmupNum: 30,
         },
-        OnEvent: func(job *strat.StratJob, evt *strat.Event) {
-            switch evt.Kind {
-            case strat.EvtContractRoll:
-                // evt.Corp.PrevSubIns / SubIns are the old and new contracts; job.Mapped() is already the new one
-                // auto: the framework closed the old leg and opened the new one; manual: move the position yourself
-            case strat.EvtOrderRejected:
-                // the new leg was refused (lot / price limit / funds): the old contract is closed, the job is flat; evt.Reject.Tag is the entry tag
-            }
+        Handlers: strat.Handlers{
+            OnBar: func(job *strat.StratJob) {
+                // indicators and signals use the bars of the continuous contract (stitched, adjusted)
+                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+                    job.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(20000))
+                }
+            },
+            OnEvent: func(job *strat.StratJob, evt *strat.Event) {
+                switch evt.Kind {
+                case strat.EvtContractRoll:
+                    // evt.Corp.PrevSubIns / SubIns are the old and new contracts; job.Mapped() is already the new one
+                    // auto: the framework closed the old leg and opened the new one; manual: move the position yourself
+                case strat.EvtOrderRejected:
+                    // the new leg was refused (lot / price limit / funds): the old contract is closed, the job is flat; evt.Reject.Tag is the entry tag
+                }
+            },
         },
     }
 }
@@ -154,7 +158,7 @@ OnBar: func(job *strat.StratJob) {
     }
     for _, od := range job.LongOrders {
         if od.Symbol != m.Symbol { // the position is still on the old contract
-            job.CloseOrders(&strat.ExitReq{Tag: "my_roll"})
+            job.Exit(strat.Tag("my_roll"))
             return
         }
     }

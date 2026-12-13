@@ -158,7 +158,7 @@ OnBar: func(s *strat.StratJob) {
 	}
 	greeks := opt.Greeks(spot, iv, 0.03, 0, now)
 	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && len(s.LongOrders) == 0 {
-		_ = s.OpenOrder(&strat.EnterReq{Tag: "low_delta"})
+		_ = s.Enter(strat.Long, strat.Tag("low_delta"))
 	}
 },
 ```
@@ -259,7 +259,7 @@ OnBar: func(s *strat.StratJob) {
 		return
 	}
 	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && len(s.LongOrders) == 0 {
-		_ = s.OpenOrder(&strat.EnterReq{Tag: "high_yield"})
+		_ = s.Enter(strat.Long, strat.Tag("high_yield"))
 	}
 },
 ```

@@ -99,8 +99,8 @@
 | `s.Cal() *calendar.Calendar` | 当前品种的交易日历；全天候品种返回 `calendar.FullDay` |
 | `s.TradingDay() (int32, bool)` | 当前 bar 所属交易日（`YYYYMMDD`）；不在任何交易日内时 `ok=false` |
 | `s.IsOpen() bool` | 当前 bar 结束时市场是否在成 bar 时段内；全天候恒为 `true` |
-| `s.MinutesSinceOpen() (float64, bool)` | 当日开盘到当前 bar 结束的墙上时间分钟数；全天候与非交易日 `ok=false` |
-| `s.MinutesToClose() (float64, bool)` | 当前 bar 结束到当日最后收盘的分钟数（半日市为提前收盘时刻），收盘那根 bar 为 0；全天候与非交易日 `ok=false` |
+| `kit.MinutesSinceOpen(s) (float64, bool)` | 当日开盘到当前 bar 结束的墙上时间分钟数；全天候与非交易日 `ok=false` |
+| `kit.MinutesToClose(s) (float64, bool)` | 当前 bar 结束到当日最后收盘的分钟数（半日市为提前收盘时刻），收盘那根 bar 为 0；全天候与非交易日 `ok=false` |
 
 `s.Cal()` 返回的日历还可以直接查询：`Is24x7()`、`Zone()`、`IsOpen(ts)`、`TradingDay(ts)`、`NextOpen(ts)`、`PrevClose(ts)`、`Day(date)`（含时段列表与 `HalfDay`）、`Covers(ts)`、`HolidaysKnown()`。时间参数与返回值都是 UTC 毫秒。
 
@@ -117,28 +117,32 @@
 ```go
 func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 30,
-		OnBar: func(s *strat.StratJob) {
-			// 开盘后 30 分钟内不入场
-			if m, ok := s.MinutesSinceOpen(); ok && m < 30 {
-				return
-			}
-			// 收盘前 10 分钟平掉多头
-			if m, ok := s.MinutesToClose(); ok && m <= 10 {
-				if len(s.LongOrders) > 0 {
-					_ = s.CloseOrders(&strat.ExitReq{Tag: "eod", Dirt: core.OdDirtLong})
-				}
-				return
-			}
-			// ... 入场逻辑
+		Spec: strat.Spec{
+			WarmupNum: 30,
 		},
-		OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-			switch evt.Kind {
-			case strat.EvtDayRoll:
-				// evt.Day 是新交易日（YYYYMMDD）：重置每日状态
-			case strat.EvtSessionClose:
-				// 当日收盘
-			}
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+				// 开盘后 30 分钟内不入场
+				if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 {
+					return
+				}
+				// 收盘前 10 分钟平掉多头
+				if m, ok := kit.MinutesToClose(s); ok && m <= 10 {
+					if len(s.LongOrders) > 0 {
+						_ = s.Exit(strat.Tag("eod"), strat.OnSide(strat.Long))
+					}
+					return
+				}
+				// ... 入场逻辑
+			},
+			OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+				switch evt.Kind {
+				case strat.EvtDayRoll:
+					// evt.Day 是新交易日（YYYYMMDD）：重置每日状态
+				case strat.EvtSessionClose:
+					// 当日收盘
+				}
+			},
 		},
 	}
 }

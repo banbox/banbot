@@ -38,21 +38,25 @@ func init() {
 
 func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 100,
-		OnData: func(s *strat.StratJob, event strat.DataEvent) {
-			if !event.IsMain() {
-				return
-			}
-			e := s.Env
-			ma5 := ta.SMA(e.Close, 5)
-			ma20 := ta.SMA(e.Close, 20)
-			maCrx := ta.Cross(ma5, ma20)
+		Spec: strat.Spec{
+			WarmupNum: 100,
+		},
+		Handlers: strat.Handlers{
+			OnData: func(s *strat.StratJob, event *strat.DataEvent) {
+				if !event.IsMain() {
+					return
+				}
+				e := s.Env
+				ma5 := ta.SMA(e.Close, 5)
+				ma20 := ta.SMA(e.Close, 20)
+				maCrx := ta.Cross(ma5, ma20)
 
-			if maCrx == 1 {
-				s.OpenOrder(&strat.EnterReq{Tag: "open"})
-			} else if maCrx == -1 {
-				s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-			}
+				if maCrx == 1 {
+					s.Enter(strat.Long, strat.Tag("open"))
+				} else if maCrx == -1 {
+					s.Exit(strat.Tag("exit"))
+				}
+			},
 		},
 	}
 }
@@ -88,7 +92,7 @@ go build -o bot
 
 In the generated `config.local.yml`, set `run_policy` to `name: ma:demo`, `engine: time_series` and `run_timeframes: [15m]`. Configure the wallet, symbols and backtest range, then run `./bot backtest --datadir /path/to/bandata`. On Windows, compile with `go build -o bot.exe` and replace `./bot` with `.\bot.exe` in PowerShell.
 
-`OnData` receives main, auxiliary and custom-series events; this example handles only main events. Do not also set `OnBar` or `OnInfoBar`. `OpenOrder`/`CloseOrders` enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.
+`OnData` receives main, auxiliary and custom-series events; this example handles only main events. To handle only the main timeframe you can use `OnBar` instead. `Enter`/`Exit` (and the struct forms `OpenOrder`/`CloseOrders`) enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.
 
 ## Optional agent scaffold
 
