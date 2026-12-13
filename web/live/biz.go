@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
 
-	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/log"
@@ -822,7 +822,7 @@ func (h *apiHandlers) groupStaCore(_ context.Context, acc string, data groupStat
 	})
 	staList := make([]*GroupSta, 0, len(groups))
 	for _, g := range groups {
-		odNums, minTime, maxTime := opt.SampleOdNums(g.Orders, 300)
+		odNums, minTime, maxTime := metrics.SampleOdNums(g.Orders, 300)
 		staList = append(staList, &GroupSta{
 			GroupItem: g,
 			Nums:      odNums,

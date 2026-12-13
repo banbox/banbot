@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -20,6 +19,7 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
@@ -101,16 +101,12 @@ type BTResult struct {
 	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
 	RejectCounts map[string]int       `json:"rejectCounts,omitempty"`
 	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
-	DailyEquity  [][2]float64         `json:"dailyEquity,omitempty"` // 052: [UTC day end ms, equity], every day, never decimated
-	ulcerDaily   stats.UlcerAccumulator
-	ulcerDay     int64
-	ulcerPending float64
-	ulcerLastMS  int64
-	ulcerTail    bool       // DailyEquity's last row is the provisional open-day row appended by collectUlcer
-	stateMu      sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
-	CalcDiff     float64    `json:"calcDiff"`
-	Stability    float64    `json:"stability"`
-	HitSlTp      int        `json:"hitSlTp"`
+	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
+	metrics.DailyUlcer
+	stateMu   sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
+	CalcDiff  float64    `json:"calcDiff"`
+	Stability float64    `json:"stability"`
+	HitSlTp   int        `json:"hitSlTp"`
 	// Liquidation contract (BtFeatureLevel 10): present only when the account was liquidated (wallet BOMB with
 	// charge_on_bomb off). Equity is 0 from LiquidatedAtMS to the end of the run window.
 	Liquidated       bool   `json:"liquidated,omitempty"`
@@ -834,7 +830,7 @@ func (r *BTResult) collect() *errs.Error {
 	r.TfHits = tfHits
 	r.FXUnavailable = fxMissing
 	r.obsCals = rdeps.orderCalendars(orders)
-	r.AnnualDays = AnnualFactor(r.EndMS, r.obsCals...)
+	r.AnnualDays = metrics.AnnualFactor(r.EndMS, r.obsCals...)
 	r.RejectCounts = r.rejectCounts(orders)
 	r.TotProfit = sumProfit
 	r.TotCost = stats.NanInfTo(sumCost, 0)
@@ -848,12 +844,7 @@ func (r *BTResult) collect() *errs.Error {
 	if r.MinReal > r.MaxReal {
 		r.MinReal = r.MaxReal
 	}
-	sort.Slice(r.DrawDowns, func(i, j int) bool {
-		return r.DrawDowns[i].ValueChg < r.DrawDowns[j].ValueChg
-	})
-	if len(r.DrawDowns) > 10 {
-		r.DrawDowns = r.DrawDowns[:10]
-	}
+	r.DrawDowns = metrics.TopDrawdowns(r.DrawDowns, 10)
 	// Calculate the maximum drawdown on the chart
 	// 计算图表上的最大回撤
 	ddRate, ddVal := stats.CalcDrawDown(r.Plots.Real, 0)
@@ -887,7 +878,7 @@ func (r *BTResult) collect() *errs.Error {
 		}
 	}
 	rangeSecs := (r.EndMS - r.StartMS) / 1000
-	sharpe, sortino, err := CalcMeasuresByReal(r.Plots.Real, rangeSecs, "1d", factorPeriods(r.AnnualDays), 0)
+	sharpe, sortino, err := metrics.CalcMeasuresByReal(r.Plots.Real, rangeSecs, "1d", metrics.FactorPeriods(r.AnnualDays), 0)
 	if err != nil {
 		return err
 	} else {
@@ -1198,7 +1189,7 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 			} else if curveErr != nil {
 				err = curveErr
 			} else {
-				sharpe, sortino, err = measuresByOrderCurve(curve, factor)
+				sharpe, sortino, err = metrics.MeasuresByCurve(curve, factor)
 			}
 			if err != nil {
 				return nil, err
@@ -1232,21 +1223,7 @@ func calcMeasureByOrders(ods []*ormo.InOutOrder, deps *ReportDeps) (float64, flo
 	if curve == nil {
 		return 0, 0, nil
 	}
-	return measuresByOrderCurve(curve.Curve, curve.Factor)
-}
-
-// measuresByOrderCurve annualises the Sharpe / Sortino of a daily curve with factor observations per year.
-func measuresByOrderCurve(cumRets []float64, factor float64) (float64, float64, *errs.Error) {
-	if len(cumRets) == 0 {
-		return 0, 0, nil
-	}
-	lastRet := cumRets[0]
-	retRates := make([]float64, len(cumRets))
-	for i, ret := range cumRets {
-		retRates[i] = (ret - lastRet) / lastRet
-		lastRet = ret
-	}
-	return calcMeasures(retRates, factorPeriods(factor), 0)
+	return metrics.MeasuresByCurve(curve.Curve, curve.Factor)
 }
 
 // orderCurve is the daily order equity of a group of orders in the account base currency.
@@ -1310,23 +1287,8 @@ func orderEquityCurve(ods []*ormo.InOutOrder, deps *ReportDeps) (*orderCurve, *e
 	}
 	return &orderCurve{
 		Curve: cumRets, Stake: initStake, Years: float64(endMS-startMS) / (stats.UlcerYearDays * 86400000),
-		Factor: AnnualFactor(endMS, deps.orderCalendars(ods)...), FXMissing: fxMissing,
+		Factor: metrics.AnnualFactor(endMS, deps.orderCalendars(ods)...), FXMissing: fxMissing,
 	}, nil
-}
-
-func calcMeasures(returns []float64, periods int, riskFree float64) (float64, float64, *errs.Error) {
-	sharpeFlt, err := stats.SharpeRatioBy(returns, riskFree, periods, true)
-	if err != nil {
-		return 0, 0, errs.New(errs.CodeRunTime, err)
-	}
-	sortineFlt, err := stats.SortinoRatioBy(returns, riskFree, periods, true)
-	if err != nil {
-		if !errors.Is(err, stats.ErrNoNegativeResults) {
-			return sharpeFlt, 0, errs.New(errs.CodeRunTime, err)
-		}
-		sortineFlt = math.Inf(1)
-	}
-	return sharpeFlt, sortineFlt, nil
 }
 
 // DumpOrdersCSV uses the run's timezone and configuration, so
@@ -1457,7 +1419,7 @@ func (r *BTResult) DumpCharts() {
 }
 
 func (r *BTResult) Score() float64 {
-	return CalcBtScore(r.TotProfitPct, r.ShowDrawDownPct)
+	return metrics.CalcBtScore(r.TotProfitPct, r.ShowDrawDownPct)
 }
 
 // dumpDetail writes detail.json (outPath "" = OutDir/detail.json). The file is written whole or not at all (temp file +
@@ -1493,72 +1455,14 @@ func (r *BTResult) DelBigObjects() {
 	}
 }
 
-// Daily UTC closes are collected before chart decimation. TotalLegal already
-// includes withdrawn capital, so withdrawals do not create drawdowns.
+// recordUlcer feeds the daily Ulcer recorder (daily UTC closes, collected before chart decimation).
 func (r *BTResult) recordUlcer(timeMS int64, equity float64) {
-	r.dropUlcerTail()
-	if r.ulcerDaily.Count() == 0 {
-		if r.TotalInvest <= 0 {
-			return
-		}
-		r.ulcerDaily.Add(r.TotalInvest)
-		baselineMS := r.StartMS
-		if baselineMS == 0 {
-			baselineMS = timeMS
-		}
-		r.ulcerDay = baselineMS / 86400000
-		r.ulcerPending = r.TotalInvest
-		r.DailyEquity = append(r.DailyEquity, [2]float64{float64(r.ulcerDay * 86400000), r.TotalInvest})
-	}
-	if timeMS < r.ulcerLastMS {
-		return
-	}
-	day := timeMS / 86400000
-	// A mark exactly at midnight is the close of the preceding day.
-	if timeMS > r.StartMS && timeMS%86400000 == 0 {
-		day--
-	}
-	for r.ulcerDay < day {
-		r.ulcerDaily.Add(r.ulcerPending)
-		r.DailyEquity = append(r.DailyEquity, [2]float64{float64((r.ulcerDay + 1) * 86400000), r.ulcerPending})
-		r.ulcerDay++
-	}
-	r.ulcerPending, r.ulcerLastMS = equity, timeMS
+	r.Record(timeMS, equity, r.StartMS, r.TotalInvest)
 }
 
-// calendarUlcer rebuilds the Ulcer accumulator on the observation days of the portfolio: the UTC-day closes of
-// DailyEquity (and the open day's pending equity) kept only where the UTC date is a trading day of at least one
-// traded market (calendar.UnionTradingDay). The starting equity is always the first observation. A UTC date on
-// which no market trades (weekend, holiday) repeats the previous close, so counting it would dilute the index.
+// calendarUlcer is the Ulcer accumulator on the observation days of the traded portfolio.
 func (r *BTResult) calendarUlcer() stats.UlcerAccumulator {
-	var a stats.UlcerAccumulator
-	if r.Liquidated {
-		a.AllowZero()
-	}
-	dateOf := func(ms int64) int32 {
-		t := time.UnixMilli(ms).UTC()
-		return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
-	}
-	for i, row := range r.DailyEquity {
-		if i == 0 || calendar.UnionTradingDay(dateOf(int64(row[0])-1), r.obsCals...) {
-			a.Add(row[1])
-		}
-	}
-	if calendar.UnionTradingDay(dateOf((r.ulcerDay+1)*86400000-1), r.obsCals...) {
-		a.Add(r.ulcerPending)
-	}
-	return a
-}
-
-// dropUlcerTail removes the provisional open-day row of an earlier collectUlcer, so that it is replaced by the real
-// close (same key) instead of being repeated, and a repeated collectUlcer does not stack rows.
-func (r *BTResult) dropUlcerTail() {
-	if r.ulcerTail {
-		if n := len(r.DailyEquity); n > 0 {
-			r.DailyEquity = r.DailyEquity[:n-1]
-		}
-		r.ulcerTail = false
-	}
+	return r.CalendarAccumulator(r.obsCals, r.Liquidated)
 }
 
 // applyLiquidation turns the state after a liquidation into the reported result: equity 0 from the liquidation to the
@@ -1569,19 +1473,7 @@ func (r *BTResult) applyLiquidation(wallets *biz.VenueBalances, atMS int64, symb
 	defer r.stateMu.Unlock()
 	r.Liquidated, r.LiquidatedAtMS, r.LiquidatedSymbol, r.LiquidatedReason = true, atMS, symbol, reason
 	r.LiquidatedCause = cause
-	if r.ulcerDaily.Invalid() || r.ulcerPending < 0 {
-		// a daily close <= 0 before the liquidation (the bankruptcy bar itself, or a stale cached unrealized profit) made
-		// the Ulcer metrics undefined (UPI stored as 0). The account is at 0 from here on: count such closes as 0.
-		var a stats.UlcerAccumulator
-		a.AllowZero()
-		for i := range r.DailyEquity {
-			r.DailyEquity[i][1] = max(r.DailyEquity[i][1], 0)
-			a.Add(r.DailyEquity[i][1])
-		}
-		r.ulcerDaily = a
-		r.ulcerPending = max(r.ulcerPending, 0)
-	}
-	r.ulcerDaily.AllowZero()
+	r.ClampForLiquidation()
 	plotMS := max(atMS, r.lastPlotMS)
 	r.logPlot(wallets, plotMS, -1, 0)
 	if n := len(r.Plots.Real); n > 0 {
@@ -1623,24 +1515,10 @@ func (r *BTResult) applyLiquidation(wallets *biz.VenueBalances, atMS int64, symb
 }
 
 func (r *BTResult) collectUlcer() {
-	years := float64(r.EndMS-r.StartMS) / (stats.UlcerYearDays * 86400000)
-	if r.ulcerDaily.Count() > 0 {
-		a := r.ulcerDaily
-		a.Add(r.ulcerPending)
-		r.dropUlcerTail()
-		if hasCalendarDays(r.obsCals) {
-			a = r.calendarUlcer()
-		}
-		tailKey := float64((r.ulcerDay + 1) * 86400000)
-		if n := len(r.DailyEquity); n == 0 || r.DailyEquity[n-1][0] < tailKey {
-			r.DailyEquity = append(r.DailyEquity, [2]float64{tailKey, r.ulcerPending})
-			r.ulcerTail = true
-		}
-		r.UlcerIndex, r.UlcerPerformanceIndex, _ = a.Performance(years, 0)
+	if index, performance, ok := r.Summary(r.StartMS, r.EndMS, r.obsCals, r.Liquidated); ok {
+		r.UlcerIndex, r.UlcerPerformanceIndex = index, performance
 		r.UlcerSource = "daily_equity"
-		return
 	}
-	// Historical chart samples cannot recover drawdowns lost to decimation.
 }
 
 // freshEquity: the logged equity is read from the open orders (default; off only with bt_fresh_equity: false, see config.Config.FreshEquity).
@@ -1818,70 +1696,6 @@ func (r *BTResult) logPlot(wallets *biz.VenueBalances, timeMS int64, odNum int, 
 	r.Plots.WithDraw = append(r.Plots.WithDraw, drawLegal)
 }
 
-// CalcMeasuresByReal real & rangeSecs are required. tf is the period of the annualisation (1d) and factor the number
-// of such periods per year, AnnualFactor of the portfolio's calendars (365 for 24x7 markets); an empty tf means
-// tf=1d, factor=calendar.AnnualWindowDays (a 24x7 portfolio: a caller with a session calendar passes its own
-// AnnualFactor). riskFree=0
-func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, riskFree float64) (float64, float64, *errs.Error) {
-	inLen := len(real)
-	if inLen <= 1 {
-		return 0, 0, nil
-	}
-	if tf == "" {
-		tf, factor = "1d", calendar.AnnualWindowDays
-	}
-	tfSecs := utils2.TFToSecs(tf)
-	yearSecs := utils2.TFToSecs("1y")
-	// 期望数量=时间范围/年*年内周期数
-	expNum := int(float64(rangeSecs) / float64(yearSecs) * float64(factor))
-	rate := float64(inLen) / float64(expNum)
-	step, smpNum := 1, 0
-	if rate < 0.7 {
-		// 输入数量远小于给定时间周期，使用输入数量对应周期
-		smpNum = inLen
-		tfSecs = int(float64(tfSecs) / rate)
-	} else {
-		// 输入数量远多于给定周期，计算采样步长
-		// A range shorter than one period gives an infinite rate, whose
-		// integer conversion is platform dependent. Sample every input then.
-		if expNum > 0 {
-			step = max(1, int(math.Round(rate)))
-		}
-		smpNum = inLen / step
-		if smpNum <= 0 {
-			return 0, 0, nil
-		}
-		tfSecs = int(rangeSecs) / smpNum
-	}
-	if tfSecs <= 0 {
-		return 0, 0, nil
-	}
-	factor = yearSecs / tfSecs
-	prevVal := real[0]
-	inReturns := make([]float64, 0, smpNum+1)
-	cumRets := make([]float64, 0, smpNum+1)
-	for i := step; i < inLen; i += step {
-		curVal := real[i]
-		retVal := (curVal - prevVal) / prevVal
-		if math.IsInf(retVal, 0) || math.IsNaN(retVal) {
-			retVal = 0
-		}
-		inReturns = append(inReturns, retVal)
-		prevVal = curVal
-		cumRets = append(cumRets, curVal)
-	}
-	if len(inReturns) <= 1 {
-		return 0, 0, nil
-	}
-	sharpe, sortino, err := calcMeasures(inReturns, factor, riskFree)
-	if err != nil {
-		return 0, 0, err
-	}
-	sharpe = stats.NanInfTo(sharpe, 0)
-	sortino = stats.NanInfTo(sortino, 0)
-	return sharpe, sortino, nil
-}
-
 func selectPairs(r *BTResult, name string) []string {
 	fn, ok := GetPairPicker(name)
 	if !ok {
@@ -1902,17 +1716,6 @@ func ParseBtResult(path string) (*BTResult, *errs.Error) {
 		return nil, errs.New(errs.CodeUnmarshalFail, err_)
 	}
 	return &res, nil
-}
-
-func CalcBtScore(profitPct, drawDownPct float64) float64 {
-	var score float64
-	if profitPct <= 0 {
-		score = profitPct
-	} else {
-		// 盈利时返回无回撤收益率
-		score = profitPct * math.Pow(1-drawDownPct/100, 1.5)
-	}
-	return stats.NanInfTo(score, 0)
 }
 
 /*
@@ -2128,7 +1931,7 @@ func calcCumCurveFX(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int6
 	}
 	conv := deps.baseConv(allOrders)
 	var grid *ormo.DayGrid
-	if tfMSecs == dayMS && hasCalendarDays(cals) {
+	if tfMSecs == dayMS && metrics.HasCalendarDays(cals) {
 		grid = ormo.NewDayGrid(startMS, endMS-1, cals...)
 	}
 	var fxMissing []string
@@ -2498,40 +2301,6 @@ func calcPairStats(pairOrders map[int32][]*ormo.InOutOrder, startMS, endMS int64
 type TimeVal struct {
 	Time  int64
 	Value float64
-}
-
-/*
-SampleOdNums
-对一系列订单在整个时间范围的每个时间节点采样计算
-*/
-func SampleOdNums(odList []*ormo.InOutOrder, num int) ([]int, int64, int64) {
-	if len(odList) == 0 {
-		return make([]int, num), 0, 0
-	}
-	sort.Slice(odList, func(i, j int) bool {
-		return odList[i].RealEnterMS() < odList[j].RealEnterMS()
-	})
-	nums := make([]int, num)
-	minTimeMS, maxTimeMS := odList[0].RealEnterMS(), int64(0)
-	for _, od := range odList {
-		maxTimeMS = max(od.RealExitMS(), maxTimeMS)
-	}
-	gapMS := (maxTimeMS - minTimeMS) / int64(num)
-	if gapMS == 0 {
-		return make([]int, num), 0, 0
-	}
-	for _, od := range odList {
-		startIdx := int((od.RealEnterMS() - minTimeMS) / gapMS)
-		endPos := len(nums)
-		if od.RealExitMS() > 0 {
-			endPos = int(math.Ceil(float64(od.RealExitMS()-minTimeMS)/float64(gapMS))) + 1
-			endPos = min(len(nums), endPos)
-		}
-		for i := startIdx; i < endPos; i++ {
-			nums[i] += 1
-		}
-	}
-	return nums, minTimeMS, maxTimeMS
 }
 
 // dumpOrdersCSV writes orders.csv with the dates formatted in the run's timezone.

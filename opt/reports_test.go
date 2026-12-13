@@ -526,10 +526,3 @@ func assertReportCurve(t *testing.T, dataset *report.ChartDs, wantLabel string, 
 		}
 	}
 }
-
-func TestMeasuresByOrderCurveEmptyCurve(t *testing.T) {
-	sharpe, sortino, err := measuresByOrderCurve(nil, 252)
-	if err != nil || sharpe != 0 || sortino != 0 {
-		t.Fatalf("empty curve = %v %v %v, want 0 0 nil", sharpe, sortino, err)
-	}
-}

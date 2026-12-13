@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/stats"
 )
@@ -39,36 +40,36 @@ func reportUS(t testing.TB) *calendar.Calendar {
 
 func TestAnnualFactorByMarket(t *testing.T) {
 	end := int64(1735603200000) // 2024-12-31
-	if f := AnnualFactor(end, calendar.FullDay); f != 365 {
+	if f := metrics.AnnualFactor(end, calendar.FullDay); f != 365 {
 		t.Fatalf("crypto must stay 365, got %v", f)
 	}
-	if f := AnnualFactor(end); f != 365 {
+	if f := metrics.AnnualFactor(end); f != 365 {
 		t.Fatalf("no calendar = 365, got %v", f)
 	}
-	us := AnnualFactor(end, reportUS(t))
-	cn := AnnualFactor(end, reportAShare(t))
+	us := metrics.AnnualFactor(end, reportUS(t))
+	cn := metrics.AnnualFactor(end, reportAShare(t))
 	if us != 252 {
 		t.Fatalf("US trading days per year = %v", us)
 	}
 	if cn < 238 || cn > 246 {
 		t.Fatalf("A-share trading days per year = %v", cn)
 	}
-	mixed := AnnualFactor(end, reportUS(t), reportAShare(t))
+	mixed := metrics.AnnualFactor(end, reportUS(t), reportAShare(t))
 	if mixed <= max(us, cn) || mixed > 365 {
 		t.Fatalf("union of US and A-share dates must exceed both: %v (us %v, cn %v)", mixed, us, cn)
 	}
-	if f := AnnualFactor(end, reportUS(t), calendar.FullDay); f != 365 {
+	if f := metrics.AnnualFactor(end, reportUS(t), calendar.FullDay); f != 365 {
 		t.Fatalf("a 24x7 member keeps 365: %v", f)
 	}
 }
 
 func TestMeasuresByOrderCurveUsesFactor(t *testing.T) {
 	curve := []float64{100, 101, 100, 103, 104, 102, 106}
-	s365, _, err := measuresByOrderCurve(curve, 365)
+	s365, _, err := metrics.MeasuresByCurve(curve, 365)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s252, _, err := measuresByOrderCurve(curve, 252)
+	s252, _, err := metrics.MeasuresByCurve(curve, 252)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +86,11 @@ func TestCalcMeasuresByRealFactor(t *testing.T) {
 		real = append(real, v)
 	}
 	rangeSecs := int64(365 * 86400)
-	a, _, err := CalcMeasuresByReal(real, rangeSecs, "", 0, 0)
+	a, _, err := metrics.CalcMeasuresByReal(real, rangeSecs, "", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _, err := CalcMeasuresByReal(real, rangeSecs, "1d", 365, 0)
+	b, _, err := metrics.CalcMeasuresByReal(real, rangeSecs, "1d", 365, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +107,7 @@ func TestCalendarUlcerUsesTradingDays(t *testing.T) {
 		r.DailyEquity = [][2]float64{
 			{float64(start), 100}, {float64(start + dayMS), 100}, {float64(start + 2*dayMS), 100}, {float64(start + 3*dayMS), 100},
 		}
-		r.ulcerDay = start/dayMS + 3 // Monday is open
-		r.ulcerPending = 90
+		r.SetOpenDay(start/dayMS+3, 90) // Monday is open
 		return r
 	}
 	cn := mk(reportAShare(t)).calendarUlcer()
