@@ -1,0 +1,37 @@
+name: Setup banbot toolchain
+description: >
+  Installs the Go version pinned by go.mod and, while go.mod still carries a
+  local-path `replace github.com/banbox/banexg => /abs/path` (kept during the
+  architecture refactor until banexg is tagged), clones banexg next to the
+  repository and repoints the replace there. The rewrite happens on the CI
+  checkout only; the committed go.mod is never changed.
+
+# The banexg branch/tag comes from the BANEXG_REF environment variable of the
+# calling workflow (default `main`).
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: go.sum
+    - name: Resolve local banexg replace
+      shell: bash
+      run: |
+        set -euo pipefail
+        ref="${BANEXG_REF:-main}"
+        # A replace target without a version is a filesystem path.
+        target="$(go mod edit -json | jq -r '.Replace[]? | select(.Old.Path=="github.com/banbox/banexg") | select(.New.Version==null or .New.Version=="") | .New.Path')"
+        if [ -z "$target" ]; then
+          echo "banexg is not replaced by a local path; nothing to do"
+          exit 0
+        fi
+        echo "go.mod replaces banexg with local path $target; cloning banexg@$ref"
+        dest="$(cd "$GITHUB_WORKSPACE/.." && pwd)/banexg"
+        rm -rf "$dest"
+        git clone --depth 1 --branch "$ref" https://github.com/banbox/banexg.git "$dest"
+        go mod edit -replace "github.com/banbox/banexg=$dest"
+        # The banexg branch may need dependency versions this go.sum lacks.
+        go mod tidy
+        go mod download
