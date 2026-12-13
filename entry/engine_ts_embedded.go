@@ -337,7 +337,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	}
 	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
 	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
-	// The order facade is always orders.HubOrderMgr over an in-process Hub port.
+	// The order facade is always orders.TSOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
@@ -349,7 +349,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 		borrow.Release()
 		return nil, err
 	}
-	// Closed after the runtime: the HubOrderMgr no longer polls the port.
+	// Closed after the runtime: the TSOrderMgr no longer polls the port.
 	asm.release = func() error { err := embedded.Close(); borrow.Release(); return err }
 	hubBridge, err := tsHubLocalBridge(snapshot, binding.Account, asm.bridge, embedded.Port())
 	if err != nil {
@@ -420,7 +420,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 	return account.StartObservedReports(ctx, journal)
 }
 
-// waitTimeSeriesEmbedded ends with the context, the runtime (a failed HubOrderMgr), the account's report worker
+// waitTimeSeriesEmbedded ends with the context, the runtime (a failed TSOrderMgr), the account's report worker
 // or the market data subscription; a failed order manager or source freezes the account.
 //
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
@@ -433,7 +433,7 @@ func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.TSOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

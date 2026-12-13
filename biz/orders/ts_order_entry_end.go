@@ -36,7 +36,7 @@ func hubDropTag(code string) string {
 // captureEntryEndLocked records why an unfilled lot ended when the event that
 // ended it is replayed (the owner's pending definition alone cannot tell
 // cancel, OCO and isolation apart, and may be dropped afterwards).
-func (m *HubOrderMgr) captureEntryEndLocked(lot *HubProjectedLot, accepted exacct.StrategyAcceptedEvent) {
+func (m *TSOrderMgr) captureEntryEndLocked(lot *HubProjectedLot, accepted exacct.StrategyAcceptedEvent) {
 	if lot.Entered != 0 || lot.Exited != 0 || lot.EndNotified {
 		return
 	}
@@ -70,7 +70,7 @@ func (m *HubOrderMgr) captureEntryEndLocked(lot *HubProjectedLot, accepted exacc
 
 // entryEndedLocked reports whether the lot's entry is over without any fill,
 // judged on the latest owner definition (k is the lot key).
-func (m *HubOrderMgr) EntryEndedLocked(k string, lot *HubProjectedLot, held int64) bool {
+func (m *TSOrderMgr) EntryEndedLocked(k string, lot *HubProjectedLot, held int64) bool {
 	if lot.Provisional || lot.Entered != 0 || lot.Exited != 0 || held != 0 {
 		return false
 	}
@@ -84,7 +84,7 @@ func (m *HubOrderMgr) EntryEndedLocked(k string, lot *HubProjectedLot, held int6
 
 // markEntryEndLocked resolves the cause the first time the lot is seen ended
 // and sets EndNotified; it returns true exactly once per lot.
-func (m *HubOrderMgr) MarkEntryEndLocked(k string, lot *HubProjectedLot, held int64) bool {
+func (m *TSOrderMgr) MarkEntryEndLocked(k string, lot *HubProjectedLot, held int64) bool {
 	if lot.EndNotified || !m.EntryEndedLocked(k, lot, held) {
 		return false
 	}
@@ -115,7 +115,7 @@ func (m *HubOrderMgr) MarkEntryEndLocked(k string, lot *HubProjectedLot, held in
 
 // applyEntryEndLocked labels the Delete view of an ended lot like the backtest
 // order (exit tag, an unfilled exit leg, status message).
-func (m *HubOrderMgr) applyEntryEndLocked(lot *HubProjectedLot, od *ormo.InOutOrder) {
+func (m *TSOrderMgr) applyEntryEndLocked(lot *HubProjectedLot, od *ormo.InOutOrder) {
 	if od.Status != ormo.InOutStatusDelete || lot.EndTag == "" {
 		return
 	}
@@ -136,7 +136,7 @@ func (m *HubOrderMgr) applyEntryEndLocked(lot *HubProjectedLot, od *ormo.InOutOr
 
 // dropOrderLocked builds the Delete-status order shown to the strategy for an
 // entry request the manager dropped: the request's identity and requested size.
-func (m *HubOrderMgr) dropOrderLocked(strategy, symbol, tf string, sid int32, req *strat.EnterReq, orderID, atMS int64, initPrice float64, code, msg string) *ormo.InOutOrder {
+func (m *TSOrderMgr) dropOrderLocked(strategy, symbol, tf string, sid int32, req *strat.EnterReq, orderID, atMS int64, initPrice float64, code, msg string) *ormo.InOutOrder {
 	if atMS == 0 && m.Deps.Clock != nil {
 		atMS = m.Deps.Clock.TimeMS()
 	}
@@ -166,7 +166,7 @@ func (m *HubOrderMgr) dropOrderLocked(strategy, symbol, tf string, sid int32, re
 	return od
 }
 
-func (m *HubOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
+func (m *TSOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 	for _, d := range m.Journal.EntryDrops {
 		if d.ID == id {
 			return
@@ -182,7 +182,7 @@ func (m *HubOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 // queueRequestDropLocked records the drop of an entry request that never became
 // a frozen command and persists it. The id is the request's stable command ID
 // when it has one, so a replayed request queues one callback.
-func (m *HubOrderMgr) queueRequestDropLocked(strategy, symbol, tf string, sid int32, req *strat.EnterReq, orderID int64, code, msg string) error {
+func (m *TSOrderMgr) queueRequestDropLocked(strategy, symbol, tf string, sid int32, req *strat.EnterReq, orderID int64, code, msg string) error {
 	id := req.CommandID
 	if id == "" {
 		id, _ = hubRandomID()
@@ -193,7 +193,7 @@ func (m *HubOrderMgr) queueRequestDropLocked(strategy, symbol, tf string, sid in
 
 // queueCommandDropLocked records the drop of a frozen entry command the owner
 // refused (the caller persists the journal right after).
-func (m *HubOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code string) {
+func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code string) {
 	if command == nil || command.Pending == nil || command.Pending.Action != exacct.PendingCreate || command.Pending.Metadata == nil {
 		return
 	}
@@ -218,10 +218,22 @@ func (m *HubOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code str
 // the running poll or drain and then drains what is left, so its own drop was
 // delivered when it returns. Drains never nest: a drop raised from inside a
 // drop callback is appended and picked up by the running drain.
-func (m *HubOrderMgr) deliverDrops() {
+func (m *TSOrderMgr) deliverDrops() {
 	if m.acquireDelivery() != nil {
 		return
 	}
+	m.deliverDropsOwned()
+}
+
+// deliverDropsIfFree is deliverDrops for a caller that must not wait for another goroutine's delivery: what it
+// leaves queued is delivered by the running or the next drain.
+func (m *TSOrderMgr) deliverDropsIfFree() {
+	if m.tryAcquireDelivery() {
+		m.deliverDropsOwned()
+	}
+}
+
+func (m *TSOrderMgr) deliverDropsOwned() {
 	defer m.releaseDelivery()
 	m.Mu.Lock()
 	if m.delivery.draining {

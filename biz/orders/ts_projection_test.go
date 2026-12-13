@@ -1,7 +1,6 @@
 package orders
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -139,39 +138,6 @@ func TestFeeKindOfRejectsAmbiguousAllocations(t *testing.T) {
 	wrong := []ledger.FillAllocation{{Strategy: "s", Lot: "l", Side: ledger.Buy, Kind: ledger.ExitIntent}}
 	if _, _, err := feeKindOf(wrong, order, "s", "l"); err == nil {
 		t.Fatal("side mismatch accepted")
-	}
-}
-
-// One ladder plan drives both managers: the shared path resolves it from the lot's fill price through
-// sharedProtectionSpecsForOrder, the Hub path journals the same tpLadder. Their take-profit spec sequence must match.
-func TestTPLadderPlanIsSharedBetweenManagers(t *testing.T) {
-	for _, short := range []bool{false, true} {
-		t.Run(fmt.Sprintf("short=%v", short), func(t *testing.T) {
-			req := strat.EnterReq{Short: short, TakeProfits: []strat.TakeProfitTarget{
-				{Rate: 0.10, ExitRate: 0.5, Tag: "tp2"}, {Val: 5, ExitRate: 0.25, Tag: "tp1"}, {Price: 130, ExitRate: 0.25, Tag: "tp3"}}}
-			od := &sharedTSOrder{Request: req}
-			hub, err := NewTPLadder(&req, 100)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for i := 0; i < 3; i++ {
-				got := protectionSpec(sharedProtectionSpecsForOrder(od, 100), ledger.TakeProfitProtection)
-				want := hub.TpSpec()
-				if !sameTPSpec(got, want) {
-					t.Fatalf("rung %d: shared %+v hub %+v", i, got, want)
-				}
-				rung, ok := od.activeRung()
-				if !ok || rung.Tag != hub.Rungs[hub.Index].Tag {
-					t.Fatalf("rung %d: active %v %v vs %v", i, rung, ok, hub.Rungs[hub.Index])
-				}
-				od.Ladder.Remaining = max(0, od.Ladder.Remaining-rung.ExitRate)
-				od.Ladder.Index++
-				hub.Advance()
-			}
-			if _, ok := od.activeRung(); ok {
-				t.Fatal("ladder must be exhausted")
-			}
-		})
 	}
 }
 

@@ -21,7 +21,7 @@ func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	return deps
 }
 
-func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *orders.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
+func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *orders.TSOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
 	t.Helper()
 	deps = hubCloseDeps(deps)
 	od, e := manager.EnterOrder(symbol, tf, &strat.EnterReq{CommandID: "cli-open", Tag: "cli"})
@@ -52,7 +52,7 @@ func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *orders.HubOr
 	}
 }
 
-func TestCliCloseThroughRemoteHubOrderMgr(t *testing.T) {
+func TestCliCloseThroughRemoteTSOrderMgr(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	deps := f.rt.BizDeps()
 	if deps.SharedExecution != nil || deps.HubOrderBridge == nil {
@@ -61,7 +61,7 @@ func TestCliCloseThroughRemoteHubOrderMgr(t *testing.T) {
 	checkHubCliClose(t, deps, f.manager, f.rt, &orm.Instrument{ID: 1, Symbol: "BTC"}, "ws")
 }
 
-func TestCliCloseThroughLocalAccountHubOrderMgr(t *testing.T) {
+func TestCliCloseThroughLocalAccountTSOrderMgr(t *testing.T) {
 	f := newEmbeddedHubFixture(t, nil)
 	deps := f.rt.BizDeps()
 	if deps.SharedExecution == nil || deps.HubOrderBridge == nil {

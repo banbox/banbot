@@ -203,7 +203,7 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	if h.Deps.Trading == nil {
 		return none, missing
 	}
-	manager, ok := h.Deps.Trading.OrderManager(account).(*orders.HubOrderMgr)
+	manager, ok := h.Deps.Trading.OrderManager(account).(*orders.TSOrderMgr)
 	if !ok || manager == nil {
 		return none, missing
 	}

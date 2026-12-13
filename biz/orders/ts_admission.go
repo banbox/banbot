@@ -18,7 +18,7 @@ import (
 
 // timeSeriesJobPolicies returns the run policies of the jobs bound to one
 // symbol and timeframe, keyed by strategy name. The caller guards jobs.
-func timeSeriesJobPolicies(jobs map[SharedJobIdentity]*strat.StratJob, symbol, tf string) map[string]*config.RunPolicyConfig {
+func timeSeriesJobPolicies(jobs map[TSJobIdentity]*strat.StratJob, symbol, tf string) map[string]*config.RunPolicyConfig {
 	policies := make(map[string]*config.RunPolicyConfig)
 	for key, job := range jobs {
 		if key.Symbol == symbol && key.TimeFrame == tf && job.Strat != nil && job.Strat.Policy != nil {
@@ -36,7 +36,7 @@ func timeSeriesJobPolicies(jobs map[SharedJobIdentity]*strat.StratJob, symbol, t
 // jobPolicies are the policies of the bound jobs for this symbol and timeframe.
 // The limits saved in state must equal the configured ones (replay determinism
 // of the backtest manager); a change is an error.
-func admitTimeSeriesEntry(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntry(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, false)
 }
 
@@ -44,11 +44,11 @@ func admitTimeSeriesEntry(deps *biz.RuntimeDeps, jobPolicies map[string]*config.
 // path: a configured limit that differs from the saved one replaces it (WARN
 // once the new limits are persisted), because the Hub manager pushes the
 // configured limits to the owner at start and nothing else could update them.
-func admitTimeSeriesEntryAdopting(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
+func admitTimeSeriesEntryAdopting(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, true)
 }
 
-func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
+func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
 	// Admission state is staged with the request checkpoint and serialized by
 	// the account owner. Rejected or failed requests do not spend bar capacity.
 	counts := make(map[string]int)
@@ -78,7 +78,7 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	previous := state.Admission
 	gate := newEntryGate(deps, deps.DefaultAccount)
 	gate.BarMS, gate.simulOpen, gate.simulOpenSt = previous.BarMS, previous.SimulOpen, maps.Clone(previous.Strategies)
-	limits := sharedEntryLimits{MaxOpen: gate.maxOpenOrders(), MaxSimul: gate.maxSimulOpen()}
+	limits := tsEntryLimits{MaxOpen: gate.maxOpenOrders(), MaxSimul: gate.maxSimulOpen()}
 	if previous.AccountLimits != nil && *previous.AccountLimits != limits {
 		if !adopt {
 			return false, errors.New("biz: shared account TS admission limits changed; explicit policy update required")
@@ -90,7 +90,7 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	// Cloned: a rejected entry must leave the journal's maps untouched.
 	policyLimits := maps.Clone(previous.PolicyLimits)
 	if policyLimits == nil {
-		policyLimits = make(map[string]sharedEntryLimits)
+		policyLimits = make(map[string]tsEntryLimits)
 	}
 	declared := policies[req.StratName]
 	if declared == nil && deps.Strategies != nil {
@@ -99,19 +99,19 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 		}
 	}
 	if saved, exists := policyLimits[req.StratName]; exists {
-		if declared != nil && saved != (sharedEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}) {
+		if declared != nil && saved != (tsEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}) {
 			if !adopt {
 				return false, errors.New("biz: shared strategy TS admission limits changed; explicit policy update required")
 			}
 			deps.Logger().Warn("strategy admission limits changed; adopting the configured limits", zap.String("strategy", req.StratName),
 				zap.Int("old_max_open", saved.MaxOpen), zap.Int("old_max_simul", saved.MaxSimul),
 				zap.Int("new_max_open", declared.MaxOpen), zap.Int("new_max_simul", declared.MaxSimulOpen))
-			saved = sharedEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}
+			saved = tsEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}
 			policyLimits[req.StratName] = saved
 		}
 		policies[req.StratName] = &config.RunPolicyConfig{MaxOpen: saved.MaxOpen, MaxSimulOpen: saved.MaxSimul}
 	} else if declared != nil {
-		policyLimits[req.StratName] = sharedEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}
+		policyLimits[req.StratName] = tsEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}
 	}
 	if gate.simulOpenSt == nil {
 		gate.simulOpenSt = make(map[string]int)
@@ -130,7 +130,7 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	if len(allowed) == 0 {
 		return false, nil
 	}
-	state.Admission = sharedEntryAdmission{BarMS: gate.BarMS, SimulOpen: gate.simulOpen, Strategies: gate.simulOpenSt, AccountLimits: &limits, PolicyLimits: policyLimits}
+	state.Admission = tsEntryAdmission{BarMS: gate.BarMS, SimulOpen: gate.simulOpen, Strategies: gate.simulOpenSt, AccountLimits: &limits, PolicyLimits: policyLimits}
 	return true, nil
 }
 

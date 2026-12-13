@@ -61,7 +61,21 @@ type Hub struct {
 	closed        bool
 	closeOnce     sync.Once
 	closeErr      error
+	// clock is the owner's time source in milliseconds; nil is the wall clock. A replay Hub (backtest) is driven by
+	// the simulated clock so every owner decision stays on the replay timeline.
+	clock func() int64
 }
+
+// nowMS is the owner's current time.
+func (h *Hub) nowMS() int64 {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now().UnixMilli()
+}
+
+// SetClock replaces the wall clock with the replay clock. Call it before the first command.
+func (h *Hub) SetClock(clock func() int64) { h.clock = clock }
 
 func NewHub(factory HubAccountFactory) (*Hub, error) {
 	if factory == nil {
@@ -266,7 +280,7 @@ func (h *Hub) RebalanceStrategy(ctx context.Context, key ledger.AccountKey, requ
 					return errors.New("execution: hub target identity reused with a different command")
 				}
 			case errors.Is(err, sql.ErrNoRows):
-				now := time.Now().UnixMilli()
+				now := h.nowMS()
 				if request.DecisionMS > now || request.ExpiresMS <= now {
 					return errors.New("execution: hub target decision is future or expired")
 				}
@@ -277,7 +291,7 @@ func (h *Hub) RebalanceStrategy(ctx context.Context, key ledger.AccountKey, requ
 						return err
 					}
 				}
-				request.DecisionMS = time.Now().UnixMilli()
+				request.DecisionMS = h.nowMS()
 				revision = hubTargetRevision{Hash: hash, Request: request}
 			default:
 				return err
@@ -293,7 +307,7 @@ func (h *Hub) RebalanceStrategy(ctx context.Context, key ledger.AccountKey, requ
 			if err != nil {
 				return err
 			}
-			return service.SendPrepared(prepared, time.Now().UnixMilli(), ctx)
+			return service.SendPrepared(prepared, h.nowMS(), ctx)
 		})
 	})
 }
@@ -356,7 +370,7 @@ func (h *Hub) ApplyTimeSeriesExit(ctx context.Context, key ledger.AccountKey, co
 	var result []accountpkg.TimeSeriesExitResult
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
 		var err error
-		result, err = account.ApplyTimeSeriesExit(ctx, command, time.Now().UnixMilli())
+		result, err = account.ApplyTimeSeriesExit(ctx, command, h.nowMS())
 		return err
 	})
 	return result, err

@@ -54,7 +54,7 @@ func assertSurvivesAndRestarts(t *testing.T, f *hubTSFixture, symbol *orm.Instru
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, rerr := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, rerr := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if rerr != nil {
 		t.Fatalf("restart with a rejected command in the journal failed: %v", rerr)
 	}

@@ -36,7 +36,7 @@ func hubSystemInfoKey(key string) bool {
 // It runs on the strategy's goroutine and only takes infoMu (never m.mu), so it
 // is safe inside callbacks and while the manager is busy. Values that cannot be
 // journaled are skipped with a single warning.
-func (m *HubOrderMgr) infoHook(orderID int64) func(*ormo.InOutOrder, string, interface{}) {
+func (m *TSOrderMgr) infoHook(orderID int64) func(*ormo.InOutOrder, string, interface{}) {
 	return func(od *ormo.InOutOrder, key string, val interface{}) {
 		if hubSystemInfoKey(key) {
 			return
@@ -80,7 +80,7 @@ func (m *HubOrderMgr) infoHook(orderID int64) func(*ormo.InOutOrder, string, int
 
 // drainStratInfoLocked moves staged strategy writes into the lot (journaled by
 // the next saveLocked).
-func (m *HubOrderMgr) drainStratInfoLocked(lot *HubProjectedLot, orderID int64, source map[string]any) {
+func (m *TSOrderMgr) drainStratInfoLocked(lot *HubProjectedLot, orderID int64, source map[string]any) {
 	m.infoMu.Lock()
 	staged := m.infoStage[orderID]
 	delete(m.infoStage, orderID)
@@ -138,12 +138,26 @@ func cloneJSONValue(v any) any {
 
 // markPriceLocked is the latest price this manager has for a symbol: the last
 // bar it was driven with, else the runtime's last bar price. 0 means unknown.
-func (m *HubOrderMgr) markPriceLocked(symbol string) float64 {
+// symbolSidLocked resolves a symbol's sid once: the catalog is fixed while the manager runs, and an unknown
+// symbol (sid 0) would otherwise build a lookup error on every view.
+func (m *TSOrderMgr) symbolSidLocked(symbol string) int32 {
+	if sid, ok := m.sids[symbol]; ok {
+		return sid
+	}
+	if m.sids == nil {
+		m.sids = map[string]int32{}
+	}
+	sid := m.Deps.SymbolSid(symbol)
+	m.sids[symbol] = sid
+	return sid
+}
+
+func (m *TSOrderMgr) markPriceLocked(symbol string) float64 {
 	if p := m.marks[symbol]; p > 0 {
 		return p
 	}
 	if m.Deps.Market != nil && m.Deps.Market.Prices != nil {
-		if p := m.Deps.Market.Prices.GetLastBarPriceAt(m.Deps.SymbolSid(symbol)); p > 0 {
+		if p := m.Deps.Market.Prices.GetLastBarPriceAt(m.symbolSidLocked(symbol)); p > 0 {
 			return p
 		}
 	}
@@ -161,7 +175,7 @@ func (m *HubOrderMgr) markPriceLocked(symbol string) float64 {
 // ProfitRate is Profit / (Enter.Average * Enter.Filled) like the archive row.
 // MaxPftRate / MaxDrawDown are running extremes kept on the lot, updated with
 // UpdateProfits' own rules.
-func (m *HubOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrder, instrument ledger.Instrument) {
+func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrder, instrument ledger.Instrument) {
 	od.MaxPftRate, od.MaxDrawDown = lot.MaxPftRate, lot.MaxDrawDown
 	if lot.Entered <= 0 || od.Status == ormo.InOutStatusDelete || od.Enter == nil || od.Enter.Average <= 0 || od.Enter.Filled <= 0 {
 		return
@@ -201,7 +215,7 @@ func (m *HubOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrd
 // up in the lot metadata, whether it covered the whole position held at that
 // moment. The metadata keeps the command's size after it filled, so the fact
 // cannot be re-derived later from held quantity.
-func (m *HubOrderMgr) captureExitScopeLocked(lot *HubProjectedLot) {
+func (m *TSOrderMgr) captureExitScopeLocked(lot *HubProjectedLot) {
 	md := lot.Record.Metadata
 	if md.ExitQuantitySteps <= 0 {
 		return

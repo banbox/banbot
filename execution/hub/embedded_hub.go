@@ -21,7 +21,7 @@ import (
 // Two duties of a Hub host are replaced here because no market stream or feed
 // host exists in this composition:
 //   - pending-feed admission always succeeds: the robot's own runtime observes
-//     the public feeds and forwards closed bars (biz.HubOrderMgr with
+//     the public feeds and forwards closed bars (biz.TSOrderMgr with
 //     LocalAccount);
 //   - a ticker advances pending execution (resting entries and protections) on
 //     the account's registered quotes, like the market-stream worker does.

@@ -19,7 +19,7 @@ const settleRetryEvery = 5 * time.Second
 
 // settleHost builds the settlement host once. nil for an account without rule-bound instruments, and for a remote
 // Hub port without the settle transport (a test double: warned about once).
-func (m *HubOrderMgr) SettleHost() *exacct.SettleHost {
+func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 	remote := !m.Config.LocalAccount
 	if !remote && m.Deps.SharedExecution == nil {
 		return nil
@@ -104,7 +104,7 @@ func (m *HubOrderMgr) SettleHost() *exacct.SettleHost {
 // (exacct.ErrSettleUnsupported, exacct.ErrSettleProtocol): the account's ledger would otherwise silently
 // miss every day roll and corporate action. A Hub that cannot be reached right now is not an error here: the
 // delivery degrades visibly and retries (SettleHealth).
-func (m *HubOrderMgr) checkSettleTransport() error {
+func (m *TSOrderMgr) checkSettleTransport() error {
 	if m.Config.LocalAccount || m.SettleHost() == nil || m.settleRemote == nil {
 		return nil
 	}
@@ -120,7 +120,7 @@ func (m *HubOrderMgr) checkSettleTransport() error {
 
 // warnSettlementUnsupported says that an ex-date of an instrument cannot be applied to the account ledger: the
 // account tracks no rule-bound instrument of that symbol (or the Hub port has no settle transport).
-func (m *HubOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.AdjEvent) {
+func (m *TSOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.AdjEvent) {
 	m.Mu.Lock()
 	if m.takeoverWarned == nil {
 		m.takeoverWarned = map[string]bool{}
@@ -142,7 +142,7 @@ func (m *HubOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.Ad
 // marks, corporate-action cash from the bar rows of the live stream. On an embedded account a failing event fails
 // the bar; on a remote Hub it makes the host degraded and is retried (the strategy keeps running, the status
 // endpoints and the log say that the ledger lacks the event).
-func (m *HubOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
+func (m *TSOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 	if evt == nil || !evt.Closed || evt.IsWarmUp {
 		return nil
 	}
@@ -162,7 +162,7 @@ func (m *HubOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 }
 
 // SettleHealth is the delivery state of this account's settlement events (zero value: healthy or untracked).
-func (m *HubOrderMgr) SettleHealth() exacct.SettleHealth {
+func (m *TSOrderMgr) SettleHealth() exacct.SettleHealth {
 	if host := m.SettleHost(); host != nil {
 		return host.Health()
 	}
@@ -174,26 +174,26 @@ func BoundSettleHealth(deps *biz.RuntimeDeps) (exacct.SettleHealth, bool) {
 	if deps.Trading == nil {
 		return exacct.SettleHealth{}, false
 	}
-	m := biz.SlotOf[HubOrderMgr](deps.Trading).Load()
+	m := biz.SlotOf[TSOrderMgr](deps.Trading).Load()
 	if m == nil {
 		return exacct.SettleHealth{}, false
 	}
 	return m.SettleHealth(), true
 }
 
-func bindSettleManager(m *HubOrderMgr) {
+func bindSettleManager(m *TSOrderMgr) {
 	if m.Deps.Trading != nil {
-		biz.SlotOf[HubOrderMgr](m.Deps.Trading).Store(m)
+		biz.SlotOf[TSOrderMgr](m.Deps.Trading).Store(m)
 	}
 }
 
 // stopSettle joins the remote host's retry loop (m.ctx is already cancelled) and unbinds the manager.
-func (m *HubOrderMgr) stopSettle() {
+func (m *TSOrderMgr) stopSettle() {
 	m.settleOnce.Do(func() {}) // waits for a build in progress; none starts after this
 	if m.settleDone != nil {
 		<-m.settleDone
 	}
 	if m.Deps.Trading != nil {
-		biz.SlotOf[HubOrderMgr](m.Deps.Trading).CompareAndSwap(m, nil)
+		biz.SlotOf[TSOrderMgr](m.Deps.Trading).CompareAndSwap(m, nil)
 	}
 }

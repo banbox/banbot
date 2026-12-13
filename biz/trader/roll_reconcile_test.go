@@ -67,7 +67,7 @@ func TestHubRollIntentJournal(t *testing.T) {
 	job := rollJob(env)
 	m := reviewMgr(t)
 	m.Deps = env.deps
-	m.Jobs = map[orders.SharedJobIdentity]*strat.StratJob{{Strategy: job.Strat.Name, Symbol: job.Ins.Symbol, TimeFrame: job.TimeFrame}: job}
+	m.Jobs = map[orders.TSJobIdentity]*strat.StratJob{{Strategy: job.Strat.Name, Symbol: job.Ins.Symbol, TimeFrame: job.TimeFrame}: job}
 	// the order lives on ag2404 and was signalled by ag888
 	od.SetSignal(job.Ins.ID, job.Ins.Symbol)
 	if err := m.NoteRollExits([]*ormo.InOutOrder{od}); err != nil {

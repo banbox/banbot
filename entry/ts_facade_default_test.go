@@ -13,7 +13,7 @@ import (
 
 // The embedded production time-series account always builds the Hub order
 // manager; there is no configuration that selects another facade.
-func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
+func TestTimeSeriesExecutionAccountAlwaysBuildsTSOrderMgr(t *testing.T) {
 	session, snapshot, c, binding, _ := timeSeriesAccountStartupFixture(t)
 	var manager acct.IOrderMgr
 	stop := context.Canceled
@@ -24,7 +24,7 @@ func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
 	if !errors.Is(err, stop) {
 		t.Fatalf("startup not reached: %v", err)
 	}
-	if _, ok := manager.(*orders.HubOrderMgr); !ok {
-		t.Fatalf("built %T, want *orders.HubOrderMgr", manager)
+	if _, ok := manager.(*orders.TSOrderMgr); !ok {
+		t.Fatalf("built %T, want *orders.TSOrderMgr", manager)
 	}
 }

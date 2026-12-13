@@ -21,7 +21,7 @@ const (
 const hubSendRetryMax = 30 * time.Second
 
 // wakeSender asks the sender to look for unsent frozen commands.
-func (m *HubOrderMgr) wakeSender() {
+func (m *TSOrderMgr) wakeSender() {
 	select {
 	case m.sendWake <- struct{}{}:
 	default:
@@ -30,7 +30,7 @@ func (m *HubOrderMgr) wakeSender() {
 
 // submitLocked sends a frozen command: through the sender once it runs (the strategy never waits for the venue),
 // directly during start-up.
-func (m *HubOrderMgr) submitLocked(command *HubFrozenCommand) error {
+func (m *TSOrderMgr) submitLocked(command *HubFrozenCommand) error {
 	if !m.sendReady || m.Config.SyncSend {
 		return m.sendLocked(command)
 	}
@@ -39,14 +39,14 @@ func (m *HubOrderMgr) submitLocked(command *HubFrozenCommand) error {
 }
 
 // dispatchLocked hands a frozen command to the sender (m.mu held). It never touches the network.
-func (m *HubOrderMgr) dispatchLocked(command *HubFrozenCommand) {
+func (m *TSOrderMgr) dispatchLocked(command *HubFrozenCommand) {
 	if command != nil && !command.Done {
 		m.wakeSender()
 	}
 }
 
 // pendingCommandsLocked lists the frozen commands the owner has not taken yet, in sequence order.
-func (m *HubOrderMgr) pendingCommandsLocked() []*HubFrozenCommand {
+func (m *TSOrderMgr) pendingCommandsLocked() []*HubFrozenCommand {
 	var pending []*HubFrozenCommand
 	for _, command := range m.Journal.Commands {
 		if !command.Done && !command.inflight {
@@ -58,7 +58,7 @@ func (m *HubOrderMgr) pendingCommandsLocked() []*HubFrozenCommand {
 }
 
 // sendLoop is the sender goroutine.
-func (m *HubOrderMgr) sendLoop() {
+func (m *TSOrderMgr) sendLoop() {
 	defer close(m.sendDone)
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -75,7 +75,7 @@ func (m *HubOrderMgr) sendLoop() {
 
 // sendPending offers every due frozen command to the owner once, in sequence order. A command the owner could not
 // take stops the pass (the owner needs strictly increasing sequences) and is offered again after a growing wait.
-func (m *HubOrderMgr) sendPending() {
+func (m *TSOrderMgr) sendPending() {
 	if m.Config.SyncSend {
 		// the strategy call already waited for the owner's answer; a second sender would offer a refused command
 		// again behind its back (an extra owner refusal), so a synchronous harness has no sender
@@ -92,7 +92,7 @@ func (m *HubOrderMgr) sendPending() {
 			next = command
 			break
 		}
-		if next == nil || time.Now().Before(next.retryAt) {
+		if next == nil || m.committer().now().Before(next.retryAt) {
 			m.Mu.Unlock()
 			return
 		}
@@ -105,7 +105,7 @@ func (m *HubOrderMgr) sendPending() {
 		next.inflight = false
 		err = m.finishSendLocked(next, results, err)
 		switch {
-		case err == nil, errors.Is(err, errSharedEntryRejected):
+		case err == nil, errors.Is(err, errTSEntryRejected):
 			next.sendFails, next.retryAt = 0, time.Time{}
 			if next.Rejected && next.Pending != nil && next.Pending.Action == exacct.PendingCreate && next.prevAdmission != nil {
 				// the owner refused the entry before committing anything: it must not use up this bar's
@@ -118,11 +118,11 @@ func (m *HubOrderMgr) sendPending() {
 			next.prevAdmission = nil
 		case errors.Is(err, errHubEditUnconfirmed):
 			next.sendFails++
-			next.retryAt = time.Now().Add(min(time.Duration(next.sendFails)*time.Second, hubSendRetryMax))
+			next.retryAt = m.committer().now().Add(min(time.Duration(next.sendFails)*time.Second, hubSendRetryMax))
 		default:
 			next.sendFails++
 			wait := min(HubRetryBase<<min(next.sendFails, 6), hubSendRetryMax)
-			next.retryAt = time.Now().Add(wait)
+			next.retryAt = m.committer().now().Add(wait)
 			m.Deps.Logger().Warn("hub: a frozen command could not be applied; it is offered again", zap.Int64("order_id", next.OrderID),
 				zap.Bool("exit", next.Exit != nil), zap.Duration("wait", wait), zap.Error(err))
 		}
@@ -131,7 +131,7 @@ func (m *HubOrderMgr) sendPending() {
 		if err := m.Poll(false); err != nil && m.Ctx.Err() == nil && !hubRetryable(err) {
 			m.Deps.Logger().Warn("hub: projection after a send failed", zap.Error(err))
 		}
-		if err != nil && !errors.Is(err, errSharedEntryRejected) {
+		if err != nil && !errors.Is(err, errTSEntryRejected) {
 			return
 		}
 	}
@@ -139,7 +139,7 @@ func (m *HubOrderMgr) sendPending() {
 
 // FlushSends waits until the sender has offered every frozen command that is not waiting for a retry, or the
 // timeout passes. Tests and shutdown use it; strategies never need to.
-func (m *HubOrderMgr) FlushSends(timeout time.Duration) bool {
+func (m *TSOrderMgr) FlushSends(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
 		m.Mu.Lock()
@@ -166,13 +166,13 @@ func (m *HubOrderMgr) FlushSends(timeout time.Duration) bool {
 // command is frozen but the owner has not accepted it, SubmitStateUnknown while the venue's answer to one of its
 // orders is unknown (reconciled by client order id, never resent), "" otherwise. Order objects are shared with
 // strategy code and are never mutated by the sender, so the state is read here, under the manager's lock.
-func (m *HubOrderMgr) SubmitState(orderID int64) string {
+func (m *TSOrderMgr) SubmitState(orderID int64) string {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 	return m.submitStateLocked(orderID)
 }
 
-func (m *HubOrderMgr) submitStateLocked(orderID int64) string {
+func (m *TSOrderMgr) submitStateLocked(orderID int64) string {
 	if m.unknownLots[orderID] {
 		return SubmitStateUnknown
 	}
@@ -193,8 +193,8 @@ func (m *HubOrderMgr) submitStateLocked(orderID int64) string {
 // deadline (order_guard.unknown_deadline_secs) is reported once to the strategy as a typed failure
 // (exacct.RejectVenueUnknownDeadline). The order itself is never resent: the owner keeps reconciling it by client
 // order id, and the account stays closed to ordinary submission while it is unknown.
-func (m *HubOrderMgr) trackUnknownLocked(snapshot ledger.AccountSnapshot) {
-	now := time.Now().UnixMilli()
+func (m *TSOrderMgr) trackUnknownLocked(snapshot ledger.AccountSnapshot) {
+	now := m.committer().now().UnixMilli()
 	deadline := UnknownDeadlineOf(m.Deps.Config.View()).Milliseconds()
 	current := map[string]bool{}
 	byInstrument := map[string]string{} // instrument id -> unknown order id

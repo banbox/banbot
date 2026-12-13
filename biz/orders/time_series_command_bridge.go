@@ -57,7 +57,7 @@ func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.Instrument, ti
 	}
 	create := &account.PendingCreateSpec{Instrument: c.Instrument, Side: bridged.Intent.Side, QuantitySteps: bridged.Intent.QuantitySteps, Conditions: conditions, Policy: policy, Protections: protections, OCOGroup: req.OCOGroup}
 	if req.StopBars > 0 {
-		create.Feed = ledger.PendingFeedID(sharedFeedKey(exs.ID, timeframe))
+		create.Feed = ledger.PendingFeedID(tsFeedKey(exs.ID, timeframe))
 		create.StopBars = int64(req.StopBars)
 	}
 	command = account.PendingCommand{

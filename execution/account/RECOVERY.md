@@ -52,8 +52,8 @@ reservation, in the same commit as the plan that excludes it
 checkpoint and a `StrategyAcceptedEvent` carrying `Rejected`. This is not an
 exchange `Rejected` order: nothing was sent, no fill can contradict it, and no
 repair or account freeze follows. Unclassified errors, errors after commit,
-reductions, and entries that never passed owner admission (the backtest-only
-`SharedOrderMgr` writes its pending book directly) are not isolated; they fail
+reductions, and entries that never passed owner admission (the former backtest-only
+`SharedOrderMgr`, now removed, wrote its pending book directly) are not isolated; they fail
 the private report step and the account stays frozen until reconciled.
 
 Transient venue read failures (network, timeout, rate limit, temporary ban,

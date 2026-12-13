@@ -15,7 +15,7 @@ import (
 // the end of a projection page, so without this a callback that queues
 // CloseOrders for the order that just filled would see an empty list and the
 // request would be dropped. It takes no manager mutex.
-func (m *HubOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InOutOrder) {
+func (m *TSOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InOutOrder) {
 	if job == nil || job.Strat == nil || job.Ins == nil || event == nil {
 		return
 	}

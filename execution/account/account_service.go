@@ -103,6 +103,7 @@ type SharedAccount struct {
 	Executor             *OwnerExecutor         `json:"-"`
 	Opts                 SharedExecutionOptions `json:"-"`
 	Ready                bool                   `json:"-"`
+	replayPending        bool                   // replay: see SetReplay
 	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error

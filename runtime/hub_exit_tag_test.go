@@ -196,7 +196,7 @@ func TestHubExitTagSurvivesRestartBeforeArchive(t *testing.T) {
 		t.Fatal(e)
 	}
 	r.bind(t)
-	restarted, err := ords.NewHubOrderMgr(r.f.rt.BizDeps(), r.f.bridge, nil)
+	restarted, err := ords.NewTSOrderMgr(r.f.rt.BizDeps(), r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -181,7 +180,7 @@ func (h *Hub) applyPendingWithFeedAdmission(caller context.Context, account *acc
 				}
 			}
 			var err error
-			revision, err = service.ApplyPendingCommand(ctx, owned, sha256.Sum256(body), time.Now().UnixMilli())
+			revision, err = service.ApplyPendingCommand(ctx, owned, sha256.Sum256(body), h.nowMS())
 			return err
 		})
 	}

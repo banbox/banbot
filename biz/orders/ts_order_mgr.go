@@ -11,13 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/biz"
@@ -54,7 +54,7 @@ type HubFrozenCommand struct {
 	inflight      bool
 	sendFails     int
 	retryAt       time.Time
-	prevAdmission *sharedEntryAdmission
+	prevAdmission *tsEntryAdmission
 }
 
 type HubOrderJournal struct {
@@ -66,7 +66,7 @@ type HubOrderJournal struct {
 	// whose already-ended unfilled lots were seen once (see poll).
 	EntryDrops    []hubOrderDelivery `json:",omitempty"`
 	EndNotifyInit bool               `json:",omitempty"`
-	Admission     sharedEntryAdmission
+	Admission     tsEntryAdmission
 
 	Version           string
 	Account           ledger.AccountKey
@@ -85,13 +85,13 @@ type HubOrderJournal struct {
 	RollIntents map[string]*HubRollIntent `json:",omitempty"`
 }
 
-type HubOrderMgr struct {
+type TSOrderMgr struct {
 	Deps     *biz.RuntimeDeps
 	Config   biz.HubOrderBridgeConfig
 	callback FnOdCb
 	Mu       sync.Mutex
 	Journal  HubOrderJournal
-	Jobs     map[SharedJobIdentity]*strat.StratJob
+	Jobs     map[TSJobIdentity]*strat.StratJob
 	archiver orderArchiver
 	Pending  map[string]ledger.PendingDefinition
 	Backoff  map[string]*hubBackoff // per-lot follow-up retry state, memory only
@@ -102,6 +102,7 @@ type HubOrderMgr struct {
 	// staging area of strategy SetInfo writes (see hub_order_view_state.go); it is
 	// never held together with, or waited for under, mu.
 	marks      map[string]float64
+	sids       map[string]int32
 	infoMu     sync.Mutex
 	infoStage  map[int64]map[string]hubInfoWrite
 	infoWarned map[string]bool
@@ -110,7 +111,7 @@ type HubOrderMgr struct {
 	Ctx        context.Context
 	cancel     context.CancelFunc
 	done       chan struct{}
-	lockFile   *os.File
+	commit     tsCommitter
 	// delivery is the single ownership under which the journal is folded and
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
@@ -140,45 +141,51 @@ func hubRandomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func NewHubOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
+func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb) (*TSOrderMgr, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	// A local-account bridge reads the same account the runtime borrows; any
 	// other SharedExecution/SharedOrderBridge would mean a second facade.
 	localOwner := cfg.LocalAccount && deps.SharedExecution != nil && deps.SharedExecution.AccountKey() == cfg.Account
-	if (deps.SharedExecution != nil && !localOwner) || deps.SharedOrderBridge != nil || deps.Core == nil || deps.Core.IsBacktest() || deps.Orders == nil || deps.Trading == nil || deps.Clock == nil {
-		return nil, errors.New("biz: Hub bridge requires isolated live/dry-run runtime dependencies")
+	replay := cfg.Replay
+	if (deps.SharedExecution != nil && !localOwner) || (!replay && deps.SharedOrderBridge != nil) || deps.Core == nil || deps.Core.IsBacktest() != replay || deps.Orders == nil || deps.Trading == nil || deps.Clock == nil {
+		return nil, errors.New("biz: Hub bridge requires isolated live/dry-run runtime dependencies (replay bridge: a backtest borrowing the bridged account)")
 	}
 	c := *cfg
 	c.Bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return c.Client.VisibleQuote(ctx, c.Account, id)
 	}
-	c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side ledger.OrderSide, secs int) (float64, error) {
-		return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
+	if !replay { // a replay keeps the declaration's own price callback (none: the quote's passive side)
+		c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side ledger.OrderSide, secs int) (float64, error) {
+			return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
+		}
+	}
+	var commit tsCommitter
+	if replay {
+		if err := deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { s.SetReplay(true); return nil }); err != nil {
+			return nil, err
+		}
+		c.SyncSend = true
+		commit = replayCommitter{clock: deps.Clock.TimeMS}
+	} else {
+		jc, err := newJournalCommitter(&c)
+		if err != nil {
+			return nil, err
+		}
+		commit = jc
 	}
 	ctx, cancel := context.WithCancel(deps.Core.Context())
-	m := &HubOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[SharedJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}}
-	if err := os.MkdirAll(filepath.Dir(c.StatePath), 0700); err != nil {
-		cancel()
-		return nil, err
+	if replay {
+		// No goroutine waits on this context in a replay, and a cancellable one makes every store query arm an
+		// interrupt watcher (allocations on the hot path): the replay's calls carry a context that cannot be cancelled.
+		ctx, cancel = context.WithoutCancel(deps.Core.Context()), func() {}
 	}
-	lock, err := os.OpenFile(c.StatePath+".lock", os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if err = lockHubJournal(lock); err != nil {
-		lock.Close()
-		cancel()
-		return nil, fmt.Errorf("biz: Hub robot journal already in use: %w", err)
-	}
-	m.lockFile = lock
+	m := &TSOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[TSJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}, commit: commit}
 	success := false
 	defer func() {
 		if !success {
-			unlockHubJournal(lock)
-			lock.Close()
+			commit.release()
 		}
 	}()
 	fresh, err := m.loadJournal(ctx)
@@ -220,32 +227,37 @@ func NewHubOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callba
 	m.Mu.Lock()
 	m.sendReady = true
 	m.Mu.Unlock()
-	go m.RunWithBotClose()
-	go m.sendLoop()
-	m.wakeSender()
+	if commit.background() {
+		go m.RunWithBotClose()
+		go m.sendLoop()
+		m.wakeSender()
+	} else {
+		// inline commit: every public call sends and polls itself, no goroutine runs
+		close(m.done)
+		close(m.sendDone)
+	}
 	bindSettleManager(m)
 	return m, nil
 }
 
 // loadJournal reads the robot journal, or creates it with the writers' expected epochs on a first start. It
 // reports whether the journal is new (its history is then replayed from the first event, without callbacks).
-func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
+func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 	c := m.Config
-	body, err := os.ReadFile(c.StatePath)
-	fresh := errors.Is(err, os.ErrNotExist)
-	if err == nil && (bytes.Contains(body, []byte(`"Imported":true`)) || bytes.Contains(body, []byte(`"Migrated":`))) {
+	body, found, err := m.committer().read()
+	fresh := !found
+	if err == nil && found && (bytes.Contains(body, []byte(`"Imported":true`)) || bytes.Contains(body, []byte(`"Migrated":`))) {
 		// Journals seeded by the removed SharedOrderMgr checkpoint import: flatten the account and delete the journal.
 		err = errors.New("biz: Hub robot journal was imported from a legacy shared checkpoint, which is no longer supported: flatten the account (close positions, cancel pending orders) and remove the journal")
 	}
-	if err == nil {
+	if err == nil && found {
 		err = json.Unmarshal(body, &m.Journal)
 		if err == nil && (m.Journal.Version != c.Bridge.Version || m.Journal.Account != c.Account || m.Journal.WriterID != c.WriterID || m.Journal.Session == "" || m.Journal.Writers == nil || m.Journal.Commands == nil || m.Journal.Lots == nil) {
 			err = errors.New("biz: Hub robot journal identity mismatch")
 		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		session, e := hubRandomID()
-		err = e
-		m.Journal = HubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[ledger.StrategyID]*hubWriter{}, Commands: map[string]*HubFrozenCommand{}, Lots: map[string]*HubProjectedLot{}}
+	} else if err == nil {
+		m.Journal = HubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, EndNotifyInit: true, Writers: map[ledger.StrategyID]*hubWriter{}, Commands: map[string]*HubFrozenCommand{}, Lots: map[string]*HubProjectedLot{}}
+		var first ledger.StrategyID
 		for _, b := range c.Bridge.Strategies {
 			expected, explicit := c.ExpectedEpoch[b.ID]
 			if !explicit {
@@ -256,7 +268,12 @@ func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 				expected = current.Epoch
 			}
 			m.Journal.Writers[b.ID] = &hubWriter{Expected: expected}
+			if first == "" || b.ID < first {
+				first = b.ID
+			}
 		}
+		session, e := m.committer().sessionID(m.Journal.Writers[first].Expected)
+		m.Journal.Session, err = session, e
 		if err == nil {
 			err = m.saveLocked()
 		}
@@ -269,7 +286,7 @@ func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 
 // claimWriters claims every strategy's writer lease and checks it against what the journal remembers: a fenced
 // writer or a lease that lost commands stops the robot.
-func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
+func (m *TSOrderMgr) claimWriters(ctx context.Context) error {
 	c := m.Config
 	for _, b := range c.Bridge.Strategies {
 		writer := m.Journal.Writers[b.ID]
@@ -296,7 +313,7 @@ func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
 }
 
 // registerPolicies hands the owner this robot's loss-stop and admission policies.
-func (m *HubOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDeps) error {
+func (m *TSOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDeps) error {
 	c := m.Config
 	if policy, active, e := timeSeriesLossStop(deps); e != nil {
 		return e
@@ -314,52 +331,12 @@ func (m *HubOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDep
 	return nil
 }
 
-func (m *HubOrderMgr) saveLocked() error {
-	body, err := json.Marshal(m.Journal)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(m.Config.StatePath), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(m.Config.StatePath), ".hub-robot-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(body)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, m.Config.StatePath)
-	}
-	if err == nil {
-		var dir *os.File
-		dir, err = os.Open(filepath.Dir(name))
-		if err == nil {
-			err = dir.Sync()
-			dir.Close()
-		}
-	}
-	return err
-}
+// saveLocked makes the journal durable through the committer: the persist point before every send.
+func (m *TSOrderMgr) saveLocked() error { return m.committer().save(&m.Journal) }
 
-func (m *HubOrderMgr) RunWithBotClose() {
+func (m *TSOrderMgr) RunWithBotClose() {
 	defer close(m.done)
-	defer func() {
-		if m.lockFile != nil {
-			unlockHubJournal(m.lockFile)
-			m.lockFile.Close()
-		}
-	}()
+	defer m.committer().release()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -395,7 +372,7 @@ func (m *HubOrderMgr) RunWithBotClose() {
 	}
 }
 
-func (m *HubOrderMgr) fail(err error) {
+func (m *TSOrderMgr) fail(err error) {
 	m.Mu.Lock()
 	m.lastError = err
 	m.Mu.Unlock()
@@ -405,17 +382,18 @@ func (m *HubOrderMgr) fail(err error) {
 	}
 }
 
-func (m *HubOrderMgr) LastError() error { m.Mu.Lock(); defer m.Mu.Unlock(); return m.lastError }
+func (m *TSOrderMgr) LastError() error { m.Mu.Lock(); defer m.Mu.Unlock(); return m.lastError }
 
-func (m *HubOrderMgr) CleanUp() *errs.Error {
+func (m *TSOrderMgr) CleanUp() *errs.Error {
 	m.cancel()
 	<-m.done
 	<-m.sendDone
+	m.committer().release()
 	m.stopSettle()
 	return nil
 }
 
-func (m *HubOrderMgr) ResumeCommands() error {
+func (m *TSOrderMgr) ResumeCommands() error {
 	// The owner accepts a strategy's commands only with a strictly increasing
 	// sequence, so unsent frozen commands are resent in sequence order (several
 	// can be pending after exits were frozen without sending).
@@ -428,7 +406,7 @@ func (m *HubOrderMgr) ResumeCommands() error {
 	sort.SliceStable(pending, func(i, j int) bool { return hubCommandSequence(pending[i]) < hubCommandSequence(pending[j]) })
 	for _, command := range pending {
 		m.logResend(command)
-		if err := m.sendLocked(command); err != nil && !errors.Is(err, errSharedEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+		if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
 			return err
 		}
 	}
@@ -448,14 +426,14 @@ func hubCommandSequence(c *HubFrozenCommand) uint64 {
 // logResend records that a restart or retry resends a frozen command, so a late
 // fill from an old attempt is traceable. Age is measured from the time-series
 // signal time (metadata CreatedMS); it is omitted when the command carries none.
-func (m *HubOrderMgr) logResend(command *HubFrozenCommand) {
+func (m *TSOrderMgr) logResend(command *HubFrozenCommand) {
 	fields := []zap.Field{zap.Int64("order_id", command.OrderID)}
 	kind := "exit"
 	if command.Pending != nil {
 		kind = string(command.Pending.Action)
 		fields = append(fields, zap.String("lot", string(command.Pending.Lot)))
 		if md := command.Pending.Metadata; md != nil && md.CreatedMS > 0 {
-			nowMS := time.Now().UnixMilli()
+			nowMS := m.committer().now().UnixMilli()
 			if m.Deps.Clock != nil {
 				nowMS = m.Deps.Clock.TimeMS()
 			}
@@ -468,7 +446,7 @@ func (m *HubOrderMgr) logResend(command *HubFrozenCommand) {
 	m.Deps.Logger().Info("hub resends a frozen command", fields...)
 }
 
-func (m *HubOrderMgr) sendLocked(command *HubFrozenCommand) error {
+func (m *TSOrderMgr) sendLocked(command *HubFrozenCommand) error {
 	results, err := m.callHub(command)
 	return m.finishSendLocked(command, results, err)
 }
@@ -477,7 +455,7 @@ func (m *HubOrderMgr) sendLocked(command *HubFrozenCommand) error {
 // command keeps its CommandID/sequence, so a resend is idempotent. Edits are advisory and bounded by
 // hubEditAttempts instead. It reads only the immutable command body, so the asynchronous sender runs it without
 // m.mu.
-func (m *HubOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExitResult, error) {
 	var err error
 	var results []exacct.TimeSeriesExitResult
 	advisory := command.Pending != nil && command.Pending.Action != exacct.PendingCreate
@@ -497,7 +475,7 @@ func (m *HubOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExi
 
 // finishSendLocked records the owner's answer of one send (m.mu held): done, refused for good, or left for a later
 // send.
-func (m *HubOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacct.TimeSeriesExitResult, err error) error {
+func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacct.TimeSeriesExitResult, err error) error {
 	if command.Exit != nil && err == nil {
 		command.Results = results
 	}
@@ -508,7 +486,7 @@ func (m *HubOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exac
 		if saveErr := m.saveLocked(); saveErr != nil {
 			return saveErr
 		}
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	// Only a NEW entry is dropped for the other refusals (risk/exposure/margin,
 	// price tick, spot short, self-cross): the owner refused it before committing
@@ -521,7 +499,7 @@ func (m *HubOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exac
 		if saveErr := m.saveLocked(); saveErr != nil {
 			return saveErr
 		}
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	if err != nil && command.Pending != nil && command.Pending.Action != exacct.PendingCreate && m.Ctx.Err() == nil {
 		// An edit is advisory: the owner refused it (typed rejection, or a stale
@@ -536,7 +514,7 @@ func (m *HubOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exac
 			if saveErr := m.saveLocked(); saveErr != nil {
 				return saveErr
 			}
-			return errSharedEntryRejected
+			return errTSEntryRejected
 		}
 		if saveErr := m.saveLocked(); saveErr != nil {
 			return saveErr
@@ -561,11 +539,11 @@ func hubRetryable(err error) bool {
 
 // retryHub runs op, retrying transient hub failures with capped backoff until it
 // succeeds, fails permanently or the manager stops. Skipped when once is set.
-func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
+func (m *TSOrderMgr) retryHub(what string, once bool, op func() error) error {
 	delay := HubRetryBase
 	for attempt := 1; ; attempt++ {
 		err := op()
-		if err == nil || once || !hubRetryable(err) || m.Ctx.Err() != nil {
+		if err == nil || once || !hubRetryable(err) || m.Ctx.Err() != nil || m.committer().capabilities().FailFast {
 			return err
 		}
 		m.Deps.Logger().Warn("hub operation failed, retrying", zap.String("op", what), zap.Int("attempt", attempt), zap.Duration("wait", delay), zap.Error(err))
@@ -578,14 +556,14 @@ func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
 	}
 }
 
-func (m *HubOrderMgr) nextLocked(strategy ledger.StrategyID) (string, uint64, uint64, error) {
+func (m *TSOrderMgr) nextLocked(strategy ledger.StrategyID) (string, uint64, uint64, error) {
 	return m.nextSeqLocked(strategy, true)
 }
 
 // nextSeqLocked allocates the next command id and sequence. With resume it
 // first retries unacknowledged frozen commands (a lost acknowledgement blocks
 // newer commands); without it the caller only journals and sends nothing.
-func (m *HubOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (string, uint64, uint64, error) {
+func (m *TSOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (string, uint64, uint64, error) {
 	w := m.Journal.Writers[strategy]
 	if w == nil || w.Sequence == ^uint64(0) {
 		return "", 0, 0, errors.New("biz: Hub writer sequence unavailable")
@@ -601,7 +579,7 @@ func (m *HubOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (st
 	return fmt.Sprintf("ts/%s/%d", m.Journal.Session, m.Journal.Serial), w.Lease.Epoch, w.Sequence, nil
 }
 
-func (m *HubOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, error) {
+func (m *TSOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, error) {
 	if name == "" && len(m.Config.Bridge.Strategies) == 1 {
 		for n := range m.Config.Bridge.Strategies {
 			name = n
@@ -618,7 +596,7 @@ func (m *HubOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, 
 // (Catalog.MarketOf) must have a broker and be traded by the account, and the account must not have refused the
 // instrument when it registered its units. The refusal is typed and concerns this order only; the account and
 // its other instruments keep trading.
-func (m *HubOrderMgr) RouteLocked(exs *orm.Instrument) error {
+func (m *TSOrderMgr) RouteLocked(exs *orm.Instrument) error {
 	if refusal := m.Config.Refused[exs.Symbol]; refusal != nil {
 		return refusal
 	}
@@ -642,24 +620,24 @@ func (m *HubOrderMgr) RouteLocked(exs *orm.Instrument) error {
 	return nil
 }
 
-func (m *HubOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
-	return m.enter(exs, tf, req, nil)
+func (m *TSOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+	return m.enter(exs, tf, req, nil, false)
 }
 
-func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
-		return nil, sharedBridgeError(errors.New("biz: missing Hub entry"))
+		return nil, tsBridgeError(errors.New("biz: missing Hub entry"))
 	}
 	m.Mu.Lock()
 	m.started = true
-	id, err := m.enterLocked(exs, tf, req, source)
+	id, err := m.enterLocked(exs, tf, req, source, relay)
 	m.MarkRollDoneLocked(req, err)
 	m.Mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
 	// resent on the way) run here, outside m.mu; requests they queue are flushed
 	// by deliver, or by the enclosing ProcessOrders drain.
-	m.deliverDrops()
-	if errors.Is(err, errSharedEntryRejected) {
+	m.deliverDropsIfFree()
+	if errors.Is(err, errTSEntryRejected) {
 		return nil, nil
 	}
 	if refusal := hubRouteRefusal(err); refusal != nil {
@@ -668,10 +646,10 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 		return nil, refusal
 	}
 	if err == nil {
-		err = m.Poll(false)
+		err = m.pollIfFree()
 	}
 	if err != nil {
-		return nil, sharedBridgeError(err)
+		return nil, tsBridgeError(err)
 	}
 	od := m.Order(id)
 	if od == nil {
@@ -685,7 +663,17 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 					m.Journal.Lots[k] = lot
 				}
 
-				od, err = m.viewLocked(lot, true)
+				// The returned view is transient: the journal lot is left to the event fold (it would count the
+				// fill twice), and shows what the owner holds for the lot now.
+				view := *lot
+				if snapshot, e := m.Config.Client.Snapshot(m.Ctx, m.Config.Account); e == nil && view.Entered == 0 {
+					for _, held := range snapshot.Lots {
+						if held.Strategy == lot.Record.Strategy && held.ID == lot.Record.Lot && held.SignedSteps != 0 {
+							view.Entered, view.EntryCost, view.EntryMS = ledger.AbsSteps(held.SignedSteps), held.CostBasis.Abs(), m.committer().now().UnixMilli()
+						}
+					}
+				}
+				od, err = m.viewLocked(&view, true)
 				if err == nil {
 					orders, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 					lock.Lock()
@@ -698,31 +686,31 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 		m.Mu.Unlock()
 	}
 	if err != nil {
-		return nil, sharedBridgeError(err)
+		return nil, tsBridgeError(err)
 	}
 	return od, nil
 }
 
-func (m *HubOrderMgr) Order(id int64) *ormo.InOutOrder {
+func (m *TSOrderMgr) Order(id int64) *ormo.InOutOrder {
 	ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 	lock.Lock()
 	defer lock.Unlock()
 	return ods[id]
 }
 
-func (m *HubOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	return m.exit(pairs, "", req)
 }
 
-func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	if req == nil {
-		return nil, sharedBridgeError(errors.New("biz: missing Hub exit"))
+		return nil, tsBridgeError(errors.New("biz: missing Hub exit"))
 	}
 	m.Mu.Lock()
 	m.started = true
 	results, err := m.exitLocked(pairs, tf, req)
 	m.Mu.Unlock()
-	if errors.Is(err, errSharedEntryRejected) {
+	if errors.Is(err, errTSEntryRejected) {
 		// The owner refused the reduction (below the venue minimum): the
 		// position is unchanged and no order view is returned.
 		return nil, nil
@@ -731,7 +719,7 @@ func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutO
 		err = m.Poll(false)
 	}
 	if err != nil {
-		return nil, sharedBridgeError(err)
+		return nil, tsBridgeError(err)
 	}
 	var ods []*ormo.InOutOrder
 	for _, r := range results {
@@ -747,7 +735,7 @@ func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutO
 }
 
 // exitTargets lists the open order views an exit request names (an order id, or symbols and a direction).
-func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOutOrder {
+func (m *TSOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOutOrder {
 	symbols := map[string]bool{}
 	for _, symbol := range strings.Split(pairs, ",") {
 		if symbol = strings.TrimSpace(symbol); symbol != "" {
@@ -772,14 +760,14 @@ func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOu
 	return out
 }
 
-func (m *HubOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]exacct.TimeSeriesExitResult, error) {
 	return m.exitLockedMode(pairs, tf, req, true)
 }
 
 // exitLockedMode is exitLocked; with send=false the exit is only frozen into the
 // journal (same key, hash, CommandID and sequence as the normal path) so a
 // restart resends it. A duplicate with the same hash is not frozen twice.
-func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]exacct.TimeSeriesExitResult, error) {
 	// A stopped robot or an unsendable older frozen command must not lose this
 	// exit: it is still journaled (not sent) and the cause is returned.
 	var deferred error
@@ -841,6 +829,9 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 			copy.Limit = roundToTick(copy.Limit, tick)
 		}
 	}
+	if err = m.exitDefaultStyleLocked(pairs, &copy); err != nil {
+		return nil, err
+	}
 	command, err := BridgeTimeSeriesExitCommand(b.ID, name, pairs, tf, &copy)
 	if err != nil {
 		return nil, err
@@ -857,9 +848,73 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	return frozen.Results, err
 }
 
-func (m *HubOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+// exitDefaultStyleLocked gives an exit that names no order type the configured default style (order_type), as the
+// entry gets it. A limit style without a price takes the passive side of the quote (or the configured volume
+// price) of the instrument the exit closes; an exit that spans instruments or sides has no single price and
+// stays a market exit.
+func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) error {
+	defaults := MakeRuntimeOrderConfig(m.Deps, m.Deps.DefaultAccount)
+	if req.OrderType != core.OrderTypeEmpty || defaults.orderType == "" {
+		return nil
+	}
+	style := slices.Index(core.OrderTypeEnums, defaults.orderType)
+	if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
+		return errors.New("biz: unsupported configured Hub exit style")
+	}
+	if !core.IsLimitOrder(style) || req.Limit != 0 {
+		if !core.IsLimitOrder(style) || req.Limit > 0 {
+			req.OrderType = style
+		}
+		return nil
+	}
+	targets := m.exitTargets(pairs, req)
+	if len(targets) == 0 {
+		return nil
+	}
+	short, symbol := targets[0].Short, targets[0].Symbol
+	for _, od := range targets[1:] {
+		if od.Short != short || od.Symbol != symbol {
+			return nil
+		}
+	}
+	instrument, ok := m.Config.Bridge.Instruments[symbol]
+	if !ok {
+		return nil
+	}
+	quote, err := m.Config.Client.VisibleQuote(m.Ctx, m.Config.Account, instrument.ID)
+	if err != nil {
+		return err
+	}
+	price := quote.Ask
+	if short {
+		price = quote.Bid
+	}
+	if m.Config.Bridge.DefaultLimitPrice != nil {
+		side := ledger.Sell
+		if short {
+			side = ledger.Buy
+		}
+		value, err := m.Config.Bridge.DefaultLimitPrice(m.Ctx, instrument.ID, side, defaults.limitVolSecs)
+		if err != nil {
+			return err
+		}
+		if value <= 0 {
+			return errors.New("biz: execution default exit limit price unavailable")
+		}
+		price = dnum.NewFromFloat(value)
+	}
+	if tick, ok := exitTick(m.Config.Bridge.Instruments, pairs, symbol); ok {
+		req.Limit = roundToTick(price.InexactFloat64(), tick)
+	} else {
+		req.Limit = price.InexactFloat64()
+	}
+	req.OrderType = style
+	return nil
+}
+
+func (m *TSOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	if od == nil || req == nil {
-		return nil, sharedBridgeError(errors.New("biz: missing Hub exit order"))
+		return nil, tsBridgeError(errors.New("biz: missing Hub exit order"))
 	}
 	copy := *req
 	copy.OrderID = od.ID
@@ -871,12 +926,12 @@ func (m *HubOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.
 	return nil, err
 }
 
-func (m *HubOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
+func (m *TSOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
 	rollExit := req != nil && (req.Tag == core.ExitTagRoll || req.Tag == core.ExitTagExpiryGuard)
 	if req != nil && req.Tag == core.ExitTagRoll {
 		// the entry leg that follows is recorded before the old leg is sent
 		if err := m.NoteRollExits(ods); err != nil {
-			return sharedBridgeError(err)
+			return tsBridgeError(err)
 		}
 	}
 	for _, od := range ods {
@@ -895,16 +950,64 @@ func (m *HubOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *e
 	return nil
 }
 
-func (m *HubOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
-	if len(ods) > 0 {
-		return sharedBridgeError(errors.New("biz: Hub relay requires explicit execution takeover policy"))
+// RelayOrders re-enters the unfinished remainder of each order as a fresh entry with a new identity. Only a
+// committer with the Relay capability (replay) allows it; a live owner needs an explicit takeover policy.
+func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
+	if len(ods) > 0 && !m.committer().capabilities().Relay {
+		return tsBridgeError(errors.New("biz: Hub relay requires explicit execution takeover policy"))
+	}
+	for _, source := range ods {
+		if source == nil || source.IOrder == nil || source.Enter == nil {
+			return tsBridgeError(errors.New("biz: incomplete relay source"))
+		}
+		amount := source.Enter.Amount
+		if source.Exit != nil {
+			amount -= source.Exit.Filled
+		}
+		if amount <= 0 {
+			continue
+		}
+		style := slices.Index(core.OrderTypeEnums, source.Enter.OrderType)
+		if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
+			return tsBridgeError(errors.New("biz: unsupported relay order style"))
+		}
+		req := &strat.EnterReq{CommandID: fmt.Sprintf("relay/%d/%d", source.TaskID, source.ID), Tag: source.EnterTag, StratName: source.Strategy, Short: source.Short, Amount: amount, Leverage: source.Leverage, OrderType: style, Stop: source.Stop, OCOGroup: source.OCOGroup}
+		if core.IsLimitOrder(style) {
+			req.Limit = source.Enter.Price
+		}
+		if trigger := source.GetStopLoss(); trigger != nil && trigger.ExitTrigger != nil {
+			req.StopLoss, req.StopLossLimit, req.StopLossRate, req.StopLossTag = trigger.Price, trigger.Limit, trigger.Rate, trigger.Tag
+		}
+		if ladder := source.GetTakeProfits(); ladder != nil && len(ladder.Rungs) > 0 {
+			for _, r := range ladder.Rungs {
+				if r == nil || r.Done {
+					continue
+				}
+				req.TakeProfits = append(req.TakeProfits, strat.TakeProfitTarget{
+					Price: r.Price, Val: r.Val, Rate: r.Rate, Limit: r.Limit,
+					ExitRate: r.ExitRate, MoveSLToBreakeven: r.MoveSLToBreakeven, Tag: r.Tag,
+				})
+			}
+		} else if trigger := source.GetTakeProfit(); trigger != nil && trigger.ExitTrigger != nil {
+			req.TakeProfit, req.TakeProfitLimit, req.TakeProfitRate, req.TakeProfitTag = trigger.Price, trigger.Limit, trigger.Rate, trigger.Tag
+		}
+		req.CallbackPct, req.ActivationPrice = source.GetInfoFloat64(ormo.OdInfoCallbackPct), source.GetInfoFloat64(ormo.OdInfoActivePrice)
+		info := map[string]any{}
+		for key, value := range source.Info {
+			if !strings.HasPrefix(key, "shared_") {
+				info[key] = value
+			}
+		}
+		if _, err := m.enter(&orm.Instrument{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
 	if err := m.observeLedgerBar(evt); err != nil {
-		return sharedBridgeError(err)
+		return tsBridgeError(err)
 	}
 	m.Mu.Lock()
 	m.started = true
@@ -918,32 +1021,50 @@ func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeri
 		}
 	}
 	m.Mu.Unlock()
-	if m.Config.LocalAccount && evt != nil && evt.Closed && !evt.IsWarmUp {
+	if m.Config.Replay && evt != nil {
+		if err := m.advanceReplay(evt); err != nil {
+			return tsBridgeError(err)
+		}
+	} else if m.Config.LocalAccount && evt != nil && evt.Closed && !evt.IsWarmUp {
 		// No Hub host observes this robot's feeds: persist the closed bar so
-		// StopBars expiry advances, as SharedOrderMgr does for its account.
+		// StopBars expiry advances (a replay account is advanced by the simulated clock instead).
 		if observer, ok := m.Config.Client.(interface {
 			ObservePendingFeed(context.Context, ledger.AccountKey, exacct.PendingFeedObservation) (bool, error)
 		}); ok {
 			if _, err := observer.ObservePendingFeed(m.Ctx, m.Config.Account, exacct.PendingFeedObservation{
-				Feed: ledger.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: true,
+				Feed: ledger.PendingFeedID(tsFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: true,
 			}); err != nil {
-				return sharedBridgeError(err)
+				return tsBridgeError(err)
 			}
 		}
 	}
 	if err := m.Poll(false); err != nil {
-		return sharedBridgeError(err)
+		return tsBridgeError(err)
 	}
 	return nil
 }
 
-func (m *HubOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
+func (m *TSOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	if row == nil || row.IsWarmUp {
 		return nil
 	}
 	exs := orm.ResolveSeriesExSymbolWithSymbolState(m.Deps.Symbols, row)
 	if exs == nil || exs.Symbol == "" {
-		return sharedBridgeError(errors.New("biz: Hub environment end requires resolved symbol"))
+		return tsBridgeError(errors.New("biz: Hub environment end requires resolved symbol"))
+	}
+	// A symbol this robot holds nothing on has nothing to close: no command is sent, so the end of an unrelated
+	// instrument neither reaches the owner nor makes it evaluate other lots' protections.
+	m.Mu.Lock()
+	holds := len(m.unknownLots) > 0
+	for _, lot := range m.Journal.Lots {
+		if lot.Record.Metadata.Symbol == exs.Symbol && !lot.Terminal {
+			holds = true
+			break
+		}
+	}
+	m.Mu.Unlock()
+	if !holds {
+		return nil
 	}
 	for name := range m.Config.Bridge.Strategies {
 		if _, err := m.exit(exs.Symbol, "", &strat.ExitReq{StratName: name, Tag: core.ExitTagEnvEnd, Dirt: core.OdDirtBoth}); err != nil {
@@ -953,11 +1074,11 @@ func (m *HubOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	return nil
 }
 
-func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
+func (m *TSOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	if err := m.CheckContinuous(jobs); err != nil {
 		return err
 	}
-	pending := map[SharedJobIdentity]*strat.StratJob{}
+	pending := map[TSJobIdentity]*strat.StratJob{}
 	for _, j := range jobs {
 		if j == nil || j.Strat == nil || j.Ins == nil || j.TimeFrame == "" {
 			return errors.New("biz: incomplete Hub job")
@@ -965,7 +1086,7 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 		if _, ok := m.Config.Bridge.Strategies[j.Strat.Name]; !ok {
 			return errors.New("biz: unknown Hub job strategy")
 		}
-		key := SharedJobIdentity{j.Strat.Name, j.Ins.Symbol, j.TimeFrame}
+		key := TSJobIdentity{j.Strat.Name, j.Ins.Symbol, j.TimeFrame}
 		if pending[key] != nil {
 			return errors.New("biz: duplicate Hub job")
 		}
@@ -981,7 +1102,7 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	return m.Poll(false)
 }
 
-func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
@@ -993,12 +1114,12 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 	}()
 	if job.Strat != nil && job.Ins != nil {
 		m.Mu.Lock()
-		m.Jobs[SharedJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
+		m.Jobs[TSJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
 		m.started = true
 		m.Mu.Unlock()
 		if err := m.Poll(false); err != nil {
 			m.salvageQueued(job, nil, nil)
-			return nil, nil, sharedBridgeError(err)
+			return nil, nil, tsBridgeError(err)
 		}
 	}
 	var entries, exits []*ormo.InOutOrder
@@ -1023,7 +1144,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			od, err := m.enter(exs, job.TimeFrame, &copy, source)
+			od, err := m.enter(exs, job.TimeFrame, &copy, source, false)
 			if err != nil {
 				m.salvageQueued(job, ent[i+1:], ext)
 				return entries, exits, err
@@ -1054,7 +1175,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 // anything still queued) was already acknowledged to the strategy, so exits are
 // frozen into the journal without sending and a restart resends them. Entries
 // are dropped with a warning: a fresh entry after a failure would be stale.
-func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
+func (m *TSOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
 	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
 	for _, r := range ent {

@@ -73,7 +73,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 		}
 	})
 	manager := biz.GetOdMgr(rt.Trading, "default")
-	if _, ok := manager.(*ords.SharedOrderMgr); !ok {
+	if _, ok := manager.(*ords.TSOrderMgr); !ok {
 		t.Fatal("legacy callback installed independent local manager")
 	}
 	if err := account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {

@@ -72,7 +72,7 @@ func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, e2 := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e2 := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e2 != nil {
 		t.Fatal(e2)
 	}

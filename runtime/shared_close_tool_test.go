@@ -35,6 +35,7 @@ func TestSharedCloseToolUsesAttributedExecutionOrders(t *testing.T) {
 	if err != nil || result.Closed != 2 || result.Failed != 0 || f.steps(t) != 0 {
 		t.Fatal("shared close did not cancel pending and close filled orders", result, err)
 	}
+	filled = f.view(t, filled)
 	if filled.ExitTag != core.ExitTagCli {
 		t.Fatal("CLI exit attribution was lost", filled.ExitTag)
 	}

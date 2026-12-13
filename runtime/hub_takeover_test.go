@@ -86,7 +86,7 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 
 // robot starts a Hub robot runtime + manager + bound job; takeover is the
 // robot's take_over_strat and strategy the strategy name of its job.
-func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *ords.HubOrderMgr, *strat.StratJob) {
+func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *ords.TSOrderMgr, *strat.StratJob) {
 	t.Helper()
 	rt, err := f.proc.NewRuntime(Options{Config: &config.Config{TakeOverStrat: takeover}, Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: f.bridge})
 	if err != nil {
@@ -94,7 +94,7 @@ func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Ru
 	}
 	rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	ords.EnsureTimeSeriesOrderTask(rt.BizDeps())
-	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), f.bridge, nil)
+	manager, err := ords.NewTSOrderMgr(rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	}, true)
 	var managerEvents, jobEvents []*ormo.InOutOrder
 	deps := f.rt.BizDeps()
-	manager, err := ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, entry bool) {
+	manager, err := ords.NewTSOrderMgr(deps, deps.HubOrderBridge, func(od *ormo.InOutOrder, entry bool) {
 		if !entry {
 			t.Error("entry callback marked exit")
 		}
@@ -126,7 +126,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 		t.Fatal(err)
 	}
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.TSOrderMgr)
 	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {

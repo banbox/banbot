@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -30,7 +29,7 @@ func (h *Hub) DefaultLimitPrice(ctx context.Context, key ledger.AccountKey, inst
 			if _, paper := accountpkg.AsSimulated(s.Opts.Adapter); !paper {
 				return errors.New("execution: owner limit-price provider unavailable")
 			}
-			now := time.Now().UnixMilli()
+			now := h.nowMS()
 			quote, err := s.ReadQuote(ctx, instrument, now)
 			if err != nil {
 				return err
@@ -59,7 +58,7 @@ func (h *Hub) AccountRisk(ctx context.Context, key ledger.AccountKey) (ledger.Po
 	var risk ledger.PortfolioRisk
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
 		var err error
-		risk, err = account.AccountRisk(ctx, time.Now().UnixMilli())
+		risk, err = account.AccountRisk(ctx, h.nowMS())
 		return err
 	})
 	return risk, err
@@ -82,7 +81,7 @@ func (h *Hub) VisibleQuote(ctx context.Context, key ledger.AccountKey, instrumen
 	var quote ledger.VisibleQuote
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
 		var err error
-		quote, err = account.VisibleQuote(ctx, instrument, time.Now().UnixMilli())
+		quote, err = account.VisibleQuote(ctx, instrument, h.nowMS())
 		return err
 	})
 	return quote, err
