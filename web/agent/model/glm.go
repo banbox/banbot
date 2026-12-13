@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -364,13 +366,13 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 	}
 
 	reader, writer := schema.Pipe[*schema.Message](32)
-	go func() {
+	goroutine.Go(ctx, "model.GLMChatModel.Stream", func() {
 		defer func() {
 			_ = resp.Body.Close()
 			writer.Close()
 		}()
 		streamGLMEvents(resp.Body, writer, impl)
-	}()
+	})
 	return reader, nil
 }
 

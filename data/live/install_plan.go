@@ -3,9 +3,11 @@ package live
 import (
 	"context"
 	"fmt"
+
 	"slices"
 
 	"github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -133,7 +135,7 @@ func prepareLivePlan(ctx context.Context, c *source.DataSourceCatalog, plan *sou
 			}
 		}
 	}
-	go func() { <-ownedCtx.Done(); installation.Stop() }()
+	goroutine.Go(ownedCtx, "live.prepareLivePlan", func() { <-ownedCtx.Done(); installation.Stop() })
 	installation.begin()
 	for _, name := range source.SortedSourceNames(groups) {
 		group := installation.groups[name]
@@ -169,14 +171,14 @@ func prepareLivePlan(ctx context.Context, c *source.DataSourceCatalog, plan *sou
 	}
 	installation.producers.Add(len(legacy))
 	for _, name := range legacy {
-		go func() {
+		goroutine.Go(ctx, "live.prepareLivePlan#2", func() {
 			defer installation.producers.Done()
 			group := installation.groups[name]
 			err := c.GetDataSource(name).SubscribeLive(group.ctx, groups[name], group)
 			if err != nil && group.ctx.Err() == nil {
 				installation.reportGroup(group, fmt.Errorf("source %s subscription: %w", name, err))
 			}
-		}()
+		})
 	}
 	return installation, nil
 }

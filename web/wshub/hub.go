@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 // Conn is the socket as the hub sees it. WriteText is only ever called by the client's writer
@@ -86,11 +88,11 @@ func (h *Hub[K]) Admit(conn Conn) (*Client[K], bool) {
 	}
 	h.clients[c] = true
 	h.active.Add(1)
-	go func() {
+	goroutine.Detached("wshub.Hub[K].Admit", func() {
 		defer h.active.Done()
 		defer close(c.done)
 		c.writeLoop()
-	}()
+	})
 	return c, true
 }
 
@@ -197,7 +199,7 @@ func (h *Hub[K]) Broadcast(frame []byte) {
 
 func closeAll[K comparable](slow []*Client[K]) {
 	for _, c := range slow {
-		go c.Close()
+		goroutine.Detached("wshub.closeAll", func() { c.Close() })
 	}
 }
 
@@ -235,7 +237,7 @@ func (c *Client[K]) Send(frame []byte) bool {
 		return false
 	}
 	if !c.offer(frame, time.Now()) {
-		go c.Close()
+		goroutine.Detached("wshub.Client[K].Send", func() { c.Close() })
 		return false
 	}
 	return true

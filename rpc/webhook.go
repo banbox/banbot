@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banexg"
@@ -285,7 +287,7 @@ func (h *WebHook) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	go h.ConsumeForever()
+	goroutine.Detached("rpc.WebHook.Start", func() { h.ConsumeForever() })
 	return nil
 }
 
@@ -298,10 +300,10 @@ func (h *WebHook) Close(ctx context.Context) error {
 // waitJoin runs join and waits for it until ctx is done.
 func waitJoin(ctx context.Context, join func()) error {
 	done := make(chan struct{})
-	go func() {
+	goroutine.Detached("rpc.waitJoin", func() {
 		join()
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 		return nil

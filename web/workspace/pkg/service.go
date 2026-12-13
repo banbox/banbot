@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/workspace/fail"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
@@ -428,7 +430,7 @@ func (p *Service) Create(req Request) (CreateOut, error) {
 		center = p.Journal.Start(ctx, req, fileName)
 	}
 	p.running.Add(1)
-	go p.run(ctx, cancel, t, req, generated, dir, fileName, center, now)
+	goroutine.Detached("pkg.Service.Create", func() { p.run(ctx, cancel, t, req, generated, dir, fileName, center, now) })
 	return CreateOut{TaskID: id, Access: Access{Username: req.Username, Key: key, AddressHint: address, ConnectionCode: code}}, nil
 }
 

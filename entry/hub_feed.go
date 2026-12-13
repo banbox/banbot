@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/log"
 	exutils "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -184,7 +186,7 @@ func (f *hubFeedHost) start(parent context.Context, spider *dataspider.LiveSpide
 	f.pin = spider.PinClosedFeed
 	f.mu.Unlock()
 
-	go func() {
+	goroutine.Go(ctx, "entry.hubFeedHost.start", func() {
 		defer close(f.done)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -203,7 +205,7 @@ func (f *hubFeedHost) start(parent context.Context, spider *dataspider.LiveSpide
 			case <-f.wake:
 			}
 		}
-	}()
+	})
 	return nil
 }
 

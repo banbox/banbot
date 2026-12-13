@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -384,7 +386,7 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *datalive.LiveProvider, opts
 	if rec := opts.equity; rec != nil {
 		// Record once right away, and once more while shutting down. The final
 		// record skips wallet sync so it cannot delay the stop.
-		go rec.RecordAll(true)
+		goroutine.Go(deps.Context(), "runtime.StartExecutionRobotCrons", func() { rec.RecordAll(true) })
 		trader.registerShutdownStop(func() { rec.RecordAll(false) })
 	}
 	return nil

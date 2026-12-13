@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"maps"
 	"slices"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 // Live consumes provider records and flushes completed decision barriers using
@@ -805,14 +807,14 @@ func (l *Live) Join(ctx context.Context) error {
 		return errors.New("runner: Join requires stopped intake")
 	}
 	l.joinOnce.Do(func() {
-		go func() {
+		goroutine.Go(ctx, "runner.Live.Join", func() {
 			l.work.Wait()
 			l.workMu.Lock()
 			l.workMu.Unlock()
 			l.barrier.Join()
 			l.engine.close()
 			close(l.joined)
-		}()
+		})
 	})
 	select {
 	case <-ctx.Done():

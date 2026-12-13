@@ -3,6 +3,7 @@ package opt
 import (
 	"errors"
 	"fmt"
+
 	"io/fs"
 	"maps"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/internal/defs"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
@@ -584,13 +586,13 @@ func (o *optRun) evaluate(jobs []trialJob, snapshot *config.Spec, detailDir stri
 	for i := range jobs {
 		o.slots <- struct{}{}
 		wg.Add(1)
-		go func() {
+		goroutine.Detached("opt.optRun.evaluate", func() {
 			defer func() {
 				<-o.slots
 				wg.Done()
 			}()
 			one(i)
-		}()
+		})
 	}
 	wg.Wait()
 	return outcomes

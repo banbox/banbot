@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"math/rand"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -272,7 +274,7 @@ func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 	s.workers.mu.Unlock()
 
 	tick := s.compactWorkerTick()
-	go func() {
+	goroutine.Go(ctx, "storage.Storage.startCompactWorker", func() {
 		defer close(done)
 		ticker := time.NewTicker(tick)
 		defer ticker.Stop()
@@ -284,7 +286,7 @@ func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 				s.runCompactMaintenance(ctx, db, now)
 			}
 		}
-	}()
+	})
 }
 
 // StopCompactWorker stops the compact worker and waits for its current round to end.

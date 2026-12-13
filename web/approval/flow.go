@@ -4,12 +4,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+
 	"net/http"
 	"strings"
 	"time"
 
 	ctl "github.com/banbox/banbot/control"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 )
 
@@ -245,7 +247,7 @@ func (a *Service) approveAndDispatch(record Record) (Record, error) {
 	}
 	a.Notify("approved", record, "approved by "+record.Approver+", dispatching")
 	a.workers.Add(1)
-	go a.dispatch(record, guard)
+	goroutine.Detached("approval.Service.approveAndDispatch", func() { a.dispatch(record, guard) })
 	claimed, err := a.Store.Get(record.Node, record.Account, record.ID)
 	if err != nil {
 		return Record{}, ToolError(err)

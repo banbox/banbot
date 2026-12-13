@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"io"
 	"math"
 	"sort"
@@ -14,6 +15,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -436,7 +438,7 @@ func (s *StorageInput) startAhead(ctx context.Context, cursor *storageCursor, en
 	cursor.ahead = ch
 	sub, offset, limit, query, pctx, sem := cursor.stream.Subscription, cursor.offset, s.factory.Options.PageRows, s.factory.Options.QueryPage, s.pctx, s.factory.psem
 	s.pwg.Add(1)
-	go func() {
+	goroutine.Go(pctx, "finput.StorageInput.startAhead", func() {
 		defer s.pwg.Done()
 		select {
 		case sem <- struct{}{}:
@@ -447,7 +449,7 @@ func (s *StorageInput) startAhead(ctx context.Context, cursor *storageCursor, en
 		}
 		rows, err := query(pctx, sub, offset, end, limit)
 		ch <- pageRead{rows: rows, err: err}
-	}()
+	})
 }
 func (s *StorageInput) checkBound() error {
 	count := s.retained + s.unread

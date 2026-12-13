@@ -3,11 +3,13 @@ package rpc
 import (
 	"context"
 	"fmt"
+
 	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -97,7 +99,7 @@ func newTelegram(name string, item map[string]interface{}, session *Session) (*T
 			return nil, fmt.Errorf("rpc_channels.%s: %w", name, err)
 		}
 	}
-	go res.loopSend()
+	goroutine.Detached("rpc.newTelegram", func() { res.loopSend() })
 	return res, nil
 }
 

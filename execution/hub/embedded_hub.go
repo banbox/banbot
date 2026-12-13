@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"sync"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -54,7 +56,7 @@ func NewEmbeddedHub(parent context.Context, account *accountpkg.SharedAccount, t
 	}
 	ctx, cancel := context.WithCancel(parent)
 	e := &EmbeddedHub{hub: hub, port: NewLocalHubPort(hub), cancel: cancel, done: make(chan struct{})}
-	go e.run(ctx, account, tick)
+	goroutine.Go(ctx, "hub.NewEmbeddedHub", func() { e.run(ctx, account, tick) })
 	return e, nil
 }
 
