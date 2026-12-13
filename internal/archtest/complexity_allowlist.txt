@@ -91,8 +91,8 @@ lab/chan/chan_nn.go FitNeuralNetwork 67  # backlog: sequential validation/normal
 lab/chan/chan_orderbook.go ReconstructChanOrderBook 51  # backlog: sequential validation/normalisation; split into named stages when next touched
 lab/chan/chan_svm.go FitSVM 61  # backlog: sequential validation/normalisation; split into named stages when next touched
 lab/chan/factor_analysis.go FitFactorAnalysis 50  # backlog: sequential validation/normalisation; split into named stages when next touched
-llm/glm.go GLMChatModel.Generate 59  # backlog: sequential validation/normalisation; split into named stages when next touched
-llm/glm.go GLMChatModel.Stream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
+web/agent/model/glm.go GLMChatModel.Generate 59  # backlog: sequential validation/normalisation; split into named stages when next touched
+web/agent/model/glm.go GLMChatModel.Stream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/curves.go calcBtResultWithDeps 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_btfactors.go btFactorsWithReportDeps 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_compare_orders.go compareExgBTOrders 49  # backlog: sequential validation/normalisation; split into named stages when next touched

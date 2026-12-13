@@ -275,24 +275,8 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	if spec.Gross == 0 {
 		spec.Gross = 1 / float64(spec.PairCount)
 	}
-	if !stats.IsFinite(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(spec.PairCount) > 1+1e-9 {
-		return spec, errors.New("runner: rolling pairs gross per pair must be positive and keep total gross within 1")
-	}
-	if !stats.IsFinite(spec.MinBeta) || spec.MinBeta < 0 {
-		return spec, errors.New("runner: rolling pairs min beta must be finite and non-negative")
-	}
-	if !stats.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
-		return spec, errors.New("runner: rolling pairs drift band must be finite and non-negative")
-	}
-	switch spec.WeightMode {
-	case "", "equal":
-		spec.WeightMode = "equal"
-	case "inverse_vol":
-	default:
-		return spec, fmt.Errorf("runner: unknown rolling pairs weight mode %q", spec.WeightMode)
-	}
-	if !stats.IsFinite(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
-		return spec, errors.New("runner: rolling pairs max pair gross must be in [0, 1]")
+	if err := validatePairSlotSpec("rolling pairs", spec.Gross, float64(spec.PairCount), spec.MinBeta, spec.DriftBand, &spec.WeightMode, spec.MaxPairGross); err != nil {
+		return spec, err
 	}
 	if spec.OnlineHalfLifeGate && spec.Window < 4 {
 		return spec, errors.New("runner: rolling pairs window must be at least 4 when online half-life gate is enabled")

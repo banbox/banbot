@@ -8,11 +8,12 @@ import (
 // explicit overrides), how the process logs and which diagnostics it starts. The command line (package cli) and
 // embedding hosts build it; entry never reads flags or a global argument struct.
 type Process struct {
-	Load       config.LoadOptions
-	Log        config.LogOptions
-	NetOff     bool // refuse network requests
-	CPUProfile bool
-	MemProfile bool
+	Load        config.LoadOptions
+	Log         config.LogOptions
+	NetOff      bool // refuse network requests
+	NoLifecycle bool // do not record robot lifecycle journals (trade, hub)
+	CPUProfile  bool
+	MemProfile  bool
 }
 
 // RunOptions are the inputs of the back-test / trade / research family: the process plus the output and

@@ -17,8 +17,6 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
-	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/log"
 	"github.com/go-viper/mapstructure/v2"
 	"go.uber.org/zap"
@@ -88,20 +86,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 	binding.Account = ledger.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	binding.Symbols = symbols
 	binding.venue, binding.refused, binding.units = venue, refused, units
-	binding.Record = func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
-		if series == nil || series.TimeMS < 0 || received < 0 {
-			return fstore.VersionRecord{}, errors.New("factor: invalid live observation")
-		}
-		event := series.EndMS
-		if event == 0 || series.TimeFrame == "event" {
-			event = series.TimeMS
-		}
-		version := c.Snapshot.SourceVersions[series.Source]
-		if version == "" || event > received {
-			return fstore.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
-		}
-		return fstore.CloneVersionRecord(fstore.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
-	}
+	binding.Record = liveVersionRecorder(c.Snapshot.SourceVersions)
 	return binding, ctx.Err()
 }
 

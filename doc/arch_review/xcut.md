@@ -17,7 +17,7 @@
 | XC-9 | 已完成 | W5-FLEDGER | `execution.Ledger` 接口 + float64 Sleeve（见 FAC-7） |
 | XC-10 | 已完成 | W3-BACKEND、W4-ORM | `Backend` + `VersionedTable`；ormo/ormu db.go 样板并入 `sqlitex` |
 | XC-11 | 部分完成 | W1-INFRA、W8-BOUNDARY | archtest 守卫与消费方小接口已建；仍有测试依赖真实库（需 PG/QuestDB 的集成测试） |
-| XC-12 | 部分完成 | 随 XC-4/XC-10 | 克隆族随拆包顺带合并，未单独核对每一对 |
+| XC-12 | 大部分完成 | W10-CLONES | `TestCloneFamilies` AST 指纹守卫（`internal/archtest/clone_test.go`）；非 orm/execution-store 的族已合并（`colls.DeepCopy`、`source.subscribeLiveByPolling`、statarb 注水分配/校验、`limitCrossPrice`、`liveVersionRecorder`）；余 13 族登记在 `clone_allowlist.txt`，均在 orm 与 execution/store 范围，待其合并后删除 |
 
 范围：仓库 `/Volumes/Ti600/orca/workspaces/banbot/bridge`，分支 `bridge`，61 个 Go 包，源码约 33 万行（不含 `web/ui`、`tmp`），2377 个 .go 文件（含测试）。只读评审，原始产物在 `（评审时的临时分析目录，未入库）`（metrics.md、violations.txt、edges.txt、bigfuncs.txt、cyc.txt、structs.txt、mutglobals.txt、dupl.txt、tool/、tool2/ 为分析脚本）。
 

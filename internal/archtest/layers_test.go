@@ -39,12 +39,11 @@ var layerOf = map[string]int{
 	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1, "rule": 1,
 	"marketstate": 2,
 	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
-	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
+	"kb": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).
 var sidewaysForbidden = map[edge]bool{
-	{"config", "llm"}:           true, // config types must not depend on the LLM package
 	{"entry", "cli"}:            true, // the command line sits above the composition root: cli imports entry, never the reverse
 	{"web", "cli"}:              true, // the Web server is started by the command line, it never reaches back into it
 	{"biz", "rpc"}:              true, // business layer goes through a notify port

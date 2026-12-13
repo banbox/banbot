@@ -45,7 +45,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 	t.Setenv("BANBOT_DEPLOY_TEST_SECRET", "parent-only")
 	t.Setenv("BanDataDir", "parent-data")
 	t.Setenv("BanStratDir", "parent-strategies")
-	t.Setenv("BANBOT_LIFECYCLE", "off")
+	t.Setenv("BANBOT_LIFECYCLE", "off") // a stale parent setting must not reach the child
 	t.Setenv("LC_MESSAGES", "C")
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -284,7 +284,7 @@ func TestDeployProcessChild(t *testing.T) {
 			os.Exit(10)
 		}
 	}
-	if os.Getenv("BanStratDir") != os.Args[4] || os.Getenv("BANBOT_LIFECYCLE") != "on" {
+	if os.Getenv("BanStratDir") != os.Args[4] || os.Getenv("BANBOT_LIFECYCLE") != "" {
 		os.Exit(8)
 	}
 	if os.Getenv("LC_MESSAGES") != "C" || os.Getenv("BanDataDir") != "" || os.Getenv("BANBOT_DEPLOY_TEST_SECRET") != "" {
