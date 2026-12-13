@@ -15,7 +15,7 @@
 | 从 YAML 做 research / weights / events | [runner 指南](../factor/runner/README.md)、[完整配置](../bandoc/zh-CN/guide/factor.md) | 已注册 Go definition、表达式与 portfolio builder |
 | 接入有状态策略 | [definition.go](../factor/runner/definition.go) | 每次运行独立 factory；与成交提交同步的状态使用 PortfolioPolicy |
 | 期权估值与模拟 | [options.go](../lab/afml/options.go)、[配置说明](../factor/runner/README.md#yaml-clock-settlement-and-paper-fill-choices) | 估值 API 与现金结算欧式期权 paper Events 是不同能力 |
-| 跨场所机会与模拟账本 | [机会计算](../lab/chan/chan_crossvenue.go)、[CrossVenuePaper](../execution/crossvenue.go) | 独立 Go paper 实验，预先分配各场所现金/库存；无跨场所原子实盘保证 |
+| 跨场所机会与模拟账本 | [机会计算](../lab/chan/chan_crossvenue.go)、[CrossVenuePaper](../execution/venue/crossvenue.go) | 独立 Go paper 实验，预先分配各场所现金/库存；无跨场所原子实盘保证 |
 | 实盘账户接入 | [live 适配器](../entry/engine_factor_banexg.go)、[runner 指南](../factor/runner/README.md) | 需要真实传输、元数据、账户快照、数据版本与资金费证据 |
 
 ## 最短 Go 研究链

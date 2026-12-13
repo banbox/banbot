@@ -1,5 +1,25 @@
 # 架构评审：strat / runtime / runtimeplan / script / config / core / btime / com / utils / audit / internal
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| FND-1 | 已完成 | W3-ENV | `rtenv.Env` 取代 5 处依赖袋 |
+| FND-2 | 部分完成 | W5-SDK、W7-STRATENGINE；W9-SDKFACET 进行中 | `State`/注册表/轮换迁入 `strat/engine`（`strat` 不得 import engine）；StratJob 导出方法 142→45，未到 25–30，facet 重组由 W9-SDKFACET 做 |
+| FND-3 | 已完成 | W3-ENV、W3-BACKEND | `With*`/`AtRoot`/`ForBackend` 后缀移除 |
+| FND-4 | 已完成 | W4-EXEC | `runtime.Exec`(local/shared/hub) + `lifecycle`；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
+| FND-5 | 已完成 | W1-STRAT | StratJob 派发快速路径 |
+| FND-6 | 已完成 | W3-ENV | `core.Mode` 枚举，`core.State` 拆分 |
+| FND-7 | 部分完成 | W1-STRAT、W2-NOTIFY、W8-DEFS | `scriptHost` 等已入 Runtime；`runtime` 中 `liveHooks/notifiers/perfTrackers/signalPush` 仍为以 Runtime 为键的进程级 map（见 `globals_allowlist.txt`，共 144 项） |
+| FND-8 | 已完成 | W6-CONFIG / refactor/w6-config | `Raw → Spec` 两层；`CmdArgs` 留在 config；历史快照只读宽松解析 |
+| FND-9 | 已完成 | W4-EDGES | `utils` 解散为 banio/stats/fsx/textx/colls/sysx/cliui/notify/mail |
+| FND-10 | 部分完成 | W5-SDK；W9-SDKFACET 进行中 | `OnData`、`Spec/Handlers`、选项式 `Enter/Exit`、7 个示例策略即测试；facet 化作者面未完成 |
+| FND-11 | 已完成 | W5-SDK、W8-SCRIPT | JS 适配器迁 `script/stratjs`；预编译 Callable，JS/原生比约 15×→4× |
+| FND-12 | 部分完成 | W1-STRAT | 热路径不再读检查标志；独立 `PlanJob` 未做（`NewInspectionJob` 仍复用 `StratJob`） |
+| FND-13 | 部分完成 | W4-EDGES | btime 会话原语并入 calendar，`com` 拆为 `marketstate`/`sched`，audit 上移；`internal/lifecycle` 与 `core.State.OnExit` 未统一 |
+
 范围规模（非测试 LOC）：strat 15.8k、runtime 4.8k、runtimeplan 1.0k、script 3.6k、config 6.5k、core 2.1k、utils 5.7k、btime 0.9k、com 0.6k、audit 0.3k。
 基线：最近提交已移除进程级运行模式与全局时钟。本文按用户更新后的口径撰写：不考虑兼容与改动大小，每条给出理想终态。硬约束：`DataSeries.Values map[string]any` 不变；banbot 不写交易所特判；状态走显式依赖；性能损失 ≤10%（目标 ≤5%，优先收益）。
 

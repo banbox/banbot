@@ -368,7 +368,7 @@ run_policy:
 
 实盘沿用同一 Plan/ComboSpec，通过实盘回合屏障等待所需资产和源的数据就绪，构建冻结快照并生成目标组合。表达式或 Go definition 本身不负责连接交易所。
 
-实盘入口默认提供 `banexg` binding，消费 SDK 的统一执行和资金费能力；当前支持生产环境的线性永续、单向净持仓。自定义账户/数据集成仍可通过 `entry.RegisterFactorLiveBinding(name, factory)` 注册，签名和返回结构见 [factor_live.go](../entry/factor_live.go)。交易所适配继续由 banexg 提供统一接口，策略不编写交易所独有分支。
+实盘入口默认提供 `banexg` binding，消费 SDK 的统一执行和资金费能力；当前支持生产环境的线性永续、单向净持仓。自定义账户/数据集成仍可通过 `entry.RegisterFactorLiveBinding(name, factory)` 注册，签名和返回结构见 [engine_factor_live.go](../entry/engine_factor_live.go)。交易所适配继续由 banexg 提供统一接口，策略不编写交易所独有分支。
 
 配置、资金分配、订单恢复和小额实盘验收见 [factor_live_trading.md](factor_live_trading.md)。`ValidateLiveConfig` 是纯配置检查，不能替代 transport、账户快照和恢复能力的运行验证；SDK 能力缺失或账户核对失败时禁止启动交易。
 
