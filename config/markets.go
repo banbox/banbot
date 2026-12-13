@@ -25,46 +25,46 @@ import (
 type MarketConfig struct {
 	// Profile names the rule profile (calendar, lot, T+N, fee template). It defaults to the label when the label
 	// is an embedded profile, and is required otherwise.
-	Profile string `yaml:"profile,omitempty" mapstructure:"profile"`
+	Profile string `yaml:"profile,omitempty" mapstructure:"profile" doc:"Rule profile (trading calendar, lot, T+N, fee template); defaults to the label when the label is an embedded profile." doc_zh:"规则 profile（交易日历、手数、T+N、费用模板）；标签本身是内置 profile 时可省略"`
 	// Venue is shorthand for data == broker.
-	Venue string `yaml:"venue,omitempty" mapstructure:"venue"`
+	Venue string `yaml:"venue,omitempty" mapstructure:"venue" doc:"Venue id (banexg registered name); shorthand for data == broker, never together with data/broker." doc_zh:"场所 id（banexg 注册名）；行情与交易同一场所的简写，不能与 data/broker 同时写"`
 	// Data is the venue klines and reference data are read from.
-	Data string `yaml:"data,omitempty" mapstructure:"data"`
+	Data string `yaml:"data,omitempty" mapstructure:"data" doc:"Venue klines and reference data are read from; must provide klines." doc_zh:"行情与参考数据场所，须能提供 K 线"`
 	// Broker is the venue orders are sent to. Empty = the market can only be researched and backtested.
-	Broker string `yaml:"broker,omitempty" mapstructure:"broker"`
+	Broker string `yaml:"broker,omitempty" mapstructure:"broker" doc:"Venue orders are sent to; empty = research and backtest only." doc_zh:"下单场所；省略 = 只能研究和回测"`
 
 	// Type is the venue's market type (banexg: spot / margin / linear / inverse / option). Empty = the venue's
 	// default. It selects the venue's instruments and is passed to the venue with every request.
-	Type string `yaml:"type,omitempty" mapstructure:"type"`
+	Type string `yaml:"type,omitempty" mapstructure:"type" schema:"enum=spot|margin|linear|inverse|option hint" doc:"Venue market type; empty = the venue default. It selects the venue instruments and is sent with every request." doc_zh:"场所的市场类型；省略使用场所默认值，随每个请求传给场所"`
 	// Asset, Kind, Quote and Settle filter the venue's instruments; empty = no restriction.
 	// Asset: crypto / stock / etf / index / future / forex / cfd / bond. Kind: spot / perp / future / option.
-	Asset  []string `yaml:"asset,omitempty,flow" mapstructure:"asset"`
-	Kind   []string `yaml:"kind,omitempty,flow" mapstructure:"kind"`
-	Quote  []string `yaml:"quote,omitempty,flow" mapstructure:"quote"`
-	Settle []string `yaml:"settle,omitempty,flow" mapstructure:"settle"`
+	Asset  []string `yaml:"asset,omitempty,flow" mapstructure:"asset" doc:"Asset class filter: crypto stock etf index future forex cfd bond; empty = no filter." doc_zh:"资产类别过滤；为空不限制"`
+	Kind   []string `yaml:"kind,omitempty,flow" mapstructure:"kind" doc:"Contract form filter: spot perp future option; empty = no filter." doc_zh:"合约形态过滤：spot perp future option；为空不限制"`
+	Quote  []string `yaml:"quote,omitempty,flow" mapstructure:"quote" doc:"Quote currency filter and the preference order when short symbol names expand; empty = no filter." doc_zh:"计价币过滤，同时是简写品种名展开时的计价币优先顺序"`
+	Settle []string `yaml:"settle,omitempty,flow" mapstructure:"settle" doc:"Settlement currency filter; empty = no filter." doc_zh:"结算币过滤；为空不限制"`
 
 	// MarginMode overrides margin_mode (cross | isolated) of the account for the contracts of this market. Empty =
 	// the account's / the root setting. Fully paid (spot-like) instruments ignore it.
-	MarginMode string `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"`
+	MarginMode string `yaml:"margin_mode,omitempty" mapstructure:"margin_mode" doc:"Overrides margin_mode (cross | isolated) for the contracts of this market." doc_zh:"覆盖本市场合约的 margin_mode"`
 
 	// Adjust is the price adjustment of the market's bars at read time: none / pre / post. Empty = pre (dynamic
 	// forward adjustment: the newest bar is the raw, tradable price). Bars are always stored raw.
-	Adjust string `yaml:"adjust,omitempty" mapstructure:"adjust"`
+	Adjust string `yaml:"adjust,omitempty" mapstructure:"adjust" schema:"enum=none|pre|post hint" doc:"Price adjustment of the market bars at read time; empty = pre. Bars are always stored raw." doc_zh:"K 线读取时的复权方式；省略为 pre，库中始终存原始价"`
 
 	// Rules are the user's own rule patches for this market: `class` for every instrument, `symbols` per
 	// instrument, applied above the profile and the venue facts (see MarketRules).
-	Rules *MarketRules `yaml:"rules,omitempty" mapstructure:"rules"`
+	Rules *MarketRules `yaml:"rules,omitempty" mapstructure:"rules" doc:"Rule patches of this market: class for every instrument, symbols per instrument." doc_zh:"本市场的规则补丁：class 对全部品种，symbols 按品种"`
 
 	// Options are passed to the venue's adapters on top of `venues.<id>` (proxy, fees, timeouts ...).
-	Options map[string]interface{} `yaml:"options,omitempty" mapstructure:"options"`
+	Options map[string]interface{} `yaml:"options,omitempty" mapstructure:"options" doc:"Options passed to the venue adapters on top of venues.<id> (proxy, fees, timeouts ...)." doc_zh:"仅对本市场生效的场所参数，覆盖在 venues.<id> 之上"`
 
 	// Roll configures the continuous futures of this market: how the roll table (which contract a continuous
 	// instrument trades from when) is derived and when a position in a contract is closed before expiry.
-	Roll *RollConfig `yaml:"roll,omitempty" mapstructure:"roll"`
+	Roll *RollConfig `yaml:"roll,omitempty" mapstructure:"roll" doc:"Continuous futures roll settings of this market." doc_zh:"本市场连续合约的换月规则"`
 
 	// Universe chooses the instruments of this market for every policy that names no pairs or universe of its
 	// own (see UniverseConfig).
-	Universe *UniverseConfig `yaml:"universe,omitempty" mapstructure:"universe"`
+	Universe *UniverseConfig `yaml:"universe,omitempty" mapstructure:"universe" doc:"Instruments of this market for every policy that names no pairs or universe of its own." doc_zh:"本市场的默认品种池"`
 }
 
 // MarketKinds are the contract forms an instrument filter may name (orm.Kind*).

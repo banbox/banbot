@@ -23,6 +23,7 @@ import (
 // enum=...  the value must be one of the |-separated choices (empty stays valid unless required)
 // min/max   inclusive numeric bounds on a set value
 // default=  value applied when the field is zero (recorded as a "default" origin)
+// hint      the enum is documentation only (the normalizer of the key enforces it and accepts spelling variants)
 // init      a nil struct pointer is allocated when a Runtime normalizes the configuration, so defaults inside
 //           it apply (a loaded Spec keeps it nil)
 
@@ -38,6 +39,7 @@ type fieldInfo struct {
 	Enum     []string
 	Min, Max *float64
 	Default  string
+	Hint     bool // enum is documentation only: a normalizer that accepts spelling variants enforces it
 }
 
 // structInfo lists the keys of a struct type. Open is set when an inline map (`inline` / `,remain`) accepts
@@ -78,6 +80,8 @@ func infoOf(t reflect.Type) *structInfo {
 				fi.Required = true
 			case "init":
 				fi.Init = true
+			case "hint":
+				fi.Hint = true
 			case "enum":
 				fi.Enum = strings.Split(value, "|")
 			case "min", "max":
@@ -408,7 +412,7 @@ func checkScalar(field reflect.Value, f fieldInfo, path string) error {
 	var number float64
 	switch field.Kind() {
 	case reflect.String:
-		if len(f.Enum) > 0 && !slices.Contains(f.Enum, field.String()) {
+		if len(f.Enum) > 0 && !f.Hint && !slices.Contains(f.Enum, field.String()) {
 			return fmt.Errorf("%s must be one of %s, got %q", path, strings.Join(f.Enum, ", "), field.String())
 		}
 		return nil
@@ -431,4 +435,56 @@ func checkScalar(field reflect.Value, f fieldInfo, path string) error {
 		return fmt.Errorf("%s must be <= %v, got %v", path, *f.Max, number)
 	}
 	return nil
+}
+
+// FieldDecl is the declaration of one configuration key as the struct tags state it.
+type FieldDecl struct {
+	Key      string
+	Kind     string // string, bool, number, integer, list, map
+	Enum     []string
+	Min, Max *float64
+	Default  string
+	Doc      string
+	Required bool
+}
+
+// LookupField resolves a dotted configuration path (`database.max_pool_size`, `markets.<label>.type`,
+// `accounts.<name>.prod.api_key`) to its declaration. Map entries and list items use any placeholder segment.
+func LookupField(path string) (FieldDecl, bool) {
+	t := reflect.TypeFor[Config]()
+	var f fieldInfo
+	found := false
+	for _, segment := range strings.Split(path, ".") {
+		if found {
+			// descend through pointers, maps and slices to the next struct
+			for {
+				for t.Kind() == reflect.Pointer {
+					t = t.Elem()
+				}
+				if t.Kind() == reflect.Map || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+					t = t.Elem()
+					continue
+				}
+				break
+			}
+			if t.Kind() != reflect.Struct {
+				return FieldDecl{}, false
+			}
+		}
+		segment = strings.TrimSuffix(segment, "[]")
+		info := infoOf(t)
+		next, ok := info.byKey[segment]
+		if !ok {
+			if found && (strings.HasPrefix(segment, "<") || segment == "*") {
+				continue // map key placeholder: stay on the same type
+			}
+			return FieldDecl{}, false
+		}
+		f, found = *next, true
+		t = f.Type
+	}
+	if !found {
+		return FieldDecl{}, false
+	}
+	return FieldDecl{Key: f.Key, Kind: typeName(f.Type), Enum: f.Enum, Min: f.Min, Max: f.Max, Default: f.Default, Doc: f.Doc, Required: f.Required}, true
 }
