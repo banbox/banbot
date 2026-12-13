@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
@@ -16,7 +18,6 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
-	"time"
 )
 
 // SeriesDownloadBodyLimit bounds the JSON body of a series download request.

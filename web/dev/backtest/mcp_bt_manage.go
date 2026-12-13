@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/fail"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
 )
 
 const mcpMaxDeleted = 50

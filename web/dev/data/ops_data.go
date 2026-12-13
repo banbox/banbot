@@ -2,11 +2,12 @@ package data
 
 import (
 	"context"
+	"net/http"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
-	"net/http"
 )
 
 // seriesRangesIn selects a page of stored series coverage.

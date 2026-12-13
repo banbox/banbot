@@ -1,9 +1,10 @@
 package editor
 
 import (
+	"slices"
+
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/scriptmcp"
-	"slices"
 )
 
 // ScriptOps are the script management page's routes under /api/dev/script. They share the MCP implementation

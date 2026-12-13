@@ -2,15 +2,16 @@ package data
 
 import (
 	"context"
+	"net/http"
+	"slices"
+	"strings"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
-	"net/http"
-	"slices"
-	"strings"
 )
 
 // seriesSchemaIn adds the instrument whose K-line table is described: bars are stored per bar family, so the

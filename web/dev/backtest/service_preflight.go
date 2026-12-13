@@ -3,13 +3,14 @@ package backtest
 import (
 	"context"
 	"errors"
+	"os"
+	"slices"
+	"sort"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/runcfg"
-	"os"
-	"slices"
-	"sort"
 )
 
 var errPreflightUnavailable = errors.New("static preflight is not configured")

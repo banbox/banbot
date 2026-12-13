@@ -4,8 +4,9 @@ package deploy
 
 import (
 	"context"
-	"github.com/banbox/banbot/config"
 	"sync"
+
+	"github.com/banbox/banbot/config"
 
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/dev/backtest"

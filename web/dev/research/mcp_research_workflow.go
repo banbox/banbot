@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"

@@ -2,10 +2,11 @@ package dev
 
 import (
 	"context"
+	"strings"
+
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
-	"strings"
 )
 
 type strategyResearchGuideArgs struct {

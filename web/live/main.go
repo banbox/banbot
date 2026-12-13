@@ -8,14 +8,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/sysx"
-
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banexg/utils"
-
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	dataspider "github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/common"
@@ -24,6 +21,7 @@ import (
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/recover"
@@ -245,7 +243,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	return server, nil
 }
 
-func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
+func (s *apiServer) PublishSeries(msg *dataspider.SeriesMsg) {
 	if s != nil {
 		s.marketFeed.Observe(msg)
 	}

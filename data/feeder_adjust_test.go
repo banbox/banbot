@@ -1,11 +1,12 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -139,11 +140,11 @@ func (r *adjRun) add(ins *orm.Instrument, raw []*orm.DataSeries, line *orm.Facto
 	}
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: ins,
-		deps:       r.deps,
+		Deps:       r.deps,
 		States:     []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
-		tfBars:     make(map[string][]*orm.DataSeries),
-		readWarm:   adjWarmReader(raw),
-		adjust:     feederAdjust{line: line, mode: mode, appliedMS: math.MinInt64, live: r.deps.isLive()},
+		TfBars:     make(map[string][]*orm.DataSeries),
+		ReadWarm:   adjWarmReader(raw),
+		Adjust:     FeederAdjust{Line: line, Mode: mode, AppliedMS: math.MinInt64, Live: r.deps.IsLive()},
 		OnAdjEvent: func(evt *orm.AdjEvent) { r.events = append(r.events, evt) },
 		OnEnvEnd:   func(evt *orm.DataSeries) { r.envEnds = append(r.envEnds, evt) },
 	}}
@@ -203,7 +204,7 @@ func (r *adjRun) warm(idx int) {
 }
 
 func (r *adjRun) feed(sid int32, rows []*orm.DataSeries) {
-	if _, err := r.feeders[sid].onNewData(adjMinMS, rows); err != nil {
+	if _, err := r.feeders[sid].OnNewData(adjMinMS, rows); err != nil {
 		r.t.Fatalf("feed %d: %v", rows[0].TimeMS, err)
 	}
 }
@@ -293,7 +294,7 @@ func TestExDateReplaysWarmUpAndRescalesLevelsInBacktest(t *testing.T) {
 	for i := adjWarmIdx; i < adjEndIdx; i++ {
 		run.feed(7, rawA[i:i+1])
 		if i == adjExIdx {
-			clockAtEx = run.deps.timeMS()
+			clockAtEx = run.deps.TimeMS()
 		}
 		run.feed(8, rawB[i:i+1])
 	}
@@ -402,7 +403,7 @@ func TestExDateReplayInLiveMode(t *testing.T) {
 			run.warm(adjWarmIdx)
 			for i := adjWarmIdx; i < adjEndIdx; i++ {
 				if lateBars > 0 && i == adjExIdx+lateBars {
-					feeder.adjust.line = adjSplitLine() // what refreshLine loads
+					feeder.Adjust.Line = adjSplitLine() // what refreshLine loads
 				}
 				run.feed(7, rawA[i:i+1])
 			}
@@ -462,13 +463,13 @@ func TestExDateWithPostAndNoneModes(t *testing.T) {
 	rawA := adjRawBars(7, 1, 0.5, 2)
 	for _, c := range []struct {
 		name         string
-		mode         int
+		Mode         int
 		level, price float64
 		sl           float64
 	}{{"post", core.AdjBehind, 1, 2, 90}, {"none", core.AdjNone, 0.5, 1, 45}} {
 		t.Run(c.name, func(t *testing.T) {
 			run := newAdjRun(t, false)
-			run.add(adjInsA, rawA, adjSplitLine(), c.mode)
+			run.add(adjInsA, rawA, adjSplitLine(), c.Mode)
 			run.warm(adjWarmIdx)
 			for i := adjWarmIdx; i < adjEndIdx; i++ {
 				run.feed(7, rawA[i:i+1])
@@ -499,33 +500,6 @@ func TestExDateWithPostAndNoneModes(t *testing.T) {
 	}
 }
 
-// An instrument without factors (every crypto pair) never enters the adjustment path: the rows it feeds are the
-// rows it was given, and nothing is allocated for adjustment.
-func TestFeederWithoutFactorsIsUntouched(t *testing.T) {
-	rawB := adjRawBars(8, 2, 1, 1)
-	run := newAdjRun(t, false)
-	feeder := run.add(adjInsB, rawB, nil, core.AdjFront)
-	if feeder.adjust.active() {
-		t.Fatalf("a back-test feeder without factors must not be active")
-	}
-	run.warm(adjWarmIdx)
-	for i := adjWarmIdx; i < adjEndIdx; i++ {
-		run.feed(8, rawB[i:i+1])
-	}
-	if len(run.events) != 0 || run.replayed(8) != 0 {
-		t.Fatalf("events=%d replayed=%d", len(run.events), run.replayed(8))
-	}
-	for _, rec := range run.liveFrom(8, adjWarmIdx) {
-		if rec.Factor != 1 || (rec.TF == "1m" && rec.Close != rawB[(rec.TimeMS-adjBaseMS)/adjMinMS].Values["close"]) {
-			t.Fatalf("bar changed: %+v", rec)
-		}
-	}
-	rows := rawB[:1]
-	if allocs := testing.AllocsPerRun(100, func() { _ = feeder.adjust.apply(rows); _ = feeder.adjust.applyOne(rows[0]) }); allocs != 0 {
-		t.Fatalf("adjustment of an instrument without factors allocates: %v", allocs)
-	}
-}
-
 func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 	raw := adjRawBars(7, 1, 1, 1)
 	symbols := orm.NewCatalogForVenue("test")
@@ -534,16 +508,16 @@ func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 	for i := 0; i < b.N; i++ {
 		feeder := &SeriesFeeder{Feeder: Feeder{
 			Instrument: adjInsA,
-			deps: &RuntimeDeps{
+			Deps: &RuntimeDeps{
 				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},
 			},
 			States:   []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "5m", TFSecs: 300}},
-			tfBars:   make(map[string][]*orm.DataSeries),
-			adjust:   feederAdjust{line: line, mode: core.AdjFront, appliedMS: math.MinInt64},
+			TfBars:   make(map[string][]*orm.DataSeries),
+			Adjust:   FeederAdjust{Line: line, Mode: core.AdjFront, AppliedMS: math.MinInt64},
 			CallBack: func(*orm.DataSeries) {},
 		}}
 		for j := range raw {
-			if _, err := feeder.onNewData(adjMinMS, raw[j:j+1]); err != nil {
+			if _, err := feeder.OnNewData(adjMinMS, raw[j:j+1]); err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -2,6 +2,10 @@ package deploy
 
 import (
 	"context"
+	"mime"
+	"net/http"
+	"os"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -9,9 +13,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/pkg"
 	"github.com/gofiber/fiber/v2"
-	"mime"
-	"net/http"
-	"os"
 )
 
 // packageDeps connects the package builder to this server: configuration merge, the build admission shared

@@ -1,8 +1,9 @@
 package goods
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -33,7 +34,7 @@ func TestOptionChainProducerIsPointInTime(t *testing.T) {
 	bars := &fakeBars{bars: map[string][]*banexg.Kline{"AAPL": dailyBars(30, 10, 1_000, 10, 100)}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{"us_stock": {Venue: "feed"}},
 		Policies: []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}}
-	deps := &RuntimeDeps{
+	deps := &FilterContext{
 		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		Refs: NewRefData(), LoadBars: bars.load}
 	underlying, err := catalog.Resolve("AAPL")

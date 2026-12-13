@@ -55,29 +55,29 @@ func TestFundamentalFilterRangeHasNoLookAhead(t *testing.T) {
 	big := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "market_cap", "min": 5e9})
 
-	got, err := big.FilterRuntime(deps, all, 89*refDay)
+	got, err := big.Apply(deps, all, 89*refDay)
 	wantPairs(t, "before any snapshot", got, err)
 	// one millisecond before A's 10e9 snapshot is published, A still has the 1e9 one
-	got, err = big.FilterRuntime(deps, all, 100*refDay-1)
+	got, err = big.Apply(deps, all, 100*refDay-1)
 	wantPairs(t, "before the publication", got, err, "C.SH", "B.SH")
-	got, err = big.FilterRuntime(deps, all, 100*refDay)
+	got, err = big.Apply(deps, all, 100*refDay)
 	wantPairs(t, "at the publication", got, err, "C.SH", "B.SH", "A.SH")
 
 	capped := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "period": "daily", "field": "market_cap", "min": 5e9, "max": 9e9})
-	got, err = capped.FilterRuntime(deps, all, 100*refDay)
+	got, err = capped.Apply(deps, all, 100*refDay)
 	wantPairs(t, "range with both bounds", got, err, "C.SH", "B.SH")
 
 	// a written bound of zero is a bound: losses (negative P/E) are out, zero is in
 	pe := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "pe_ttm", "min": 0, "max": 40})
-	got, err = pe.FilterRuntime(deps, all, 99*refDay)
+	got, err = pe.Apply(deps, all, 99*refDay)
 	wantPairs(t, "P/E range before day 100", got, err, "D.SH", "C.SH", "A.SH")
-	got, err = pe.FilterRuntime(deps, all, 100*refDay)
+	got, err = pe.Apply(deps, all, 100*refDay)
 	wantPairs(t, "P/E range at day 100", got, err, "D.SH", "C.SH", "A.SH")
 	negative := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "pe_ttm", "max": 0})
-	got, err = negative.FilterRuntime(deps, all, 99*refDay)
+	got, err = negative.Apply(deps, all, 99*refDay)
 	wantPairs(t, "max 0", got, err, "C.SH", "B.SH")
 }
 
@@ -93,36 +93,36 @@ func TestFundamentalFilterStaleAndMissing(t *testing.T) {
 	}
 	// C's only snapshot was published at day 90: at day 101 it is 11 days old
 	fresh := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, items(map[string]interface{}{"max_age": "10d"}))
-	got, err := fresh.FilterRuntime(deps, all, 100*refDay)
+	got, err := fresh.Apply(deps, all, 100*refDay)
 	wantPairs(t, "inside max_age", got, err, "A.SH", "B.SH", "C.SH")
-	got, err = fresh.FilterRuntime(deps, all, 100*refDay+1)
+	got, err = fresh.Apply(deps, all, 100*refDay+1)
 	wantPairs(t, "one ms past max_age", got, err, "A.SH", "B.SH")
 	noLimit := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, items(nil))
 	// daily snapshots without max_age are usable for 45 days
-	got, err = noLimit.FilterRuntime(deps, all, 135*refDay)
+	got, err = noLimit.Apply(deps, all, 135*refDay)
 	wantPairs(t, "inside the default age of a daily view", got, err, "A.SH", "B.SH", "C.SH")
-	got, err = noLimit.FilterRuntime(deps, all, 135*refDay+1)
+	got, err = noLimit.Apply(deps, all, 135*refDay+1)
 	wantPairs(t, "past the default age of a daily view", got, err, "A.SH", "B.SH")
 
 	// default: an instrument without a usable figure never passes a range (D: field not stated, E: no report)
-	got, err = noLimit.FilterRuntime(deps, all, 100*refDay)
+	got, err = noLimit.Apply(deps, all, 100*refDay)
 	wantPairs(t, "missing dropped", got, err, "A.SH", "B.SH", "C.SH")
 	keep := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, items(map[string]interface{}{"missing": "keep", "max": 9e9}))
-	got, err = keep.FilterRuntime(deps, all, 100*refDay)
+	got, err = keep.Apply(deps, all, 100*refDay)
 	wantPairs(t, "missing kept in input order", got, err, "B.SH", "C.SH", "D.SH", "E.SH")
 	// a stale figure is a missing one
 	keepFresh := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, items(map[string]interface{}{"missing": "keep", "max_age": "10d"}))
-	got, err = keepFresh.FilterRuntime(deps, all, 101*refDay)
+	got, err = keepFresh.Apply(deps, all, 101*refDay)
 	wantPairs(t, "stale kept as missing", got, err, "A.SH", "B.SH", "C.SH", "D.SH", "E.SH")
 	// a field no report carries is missing for everybody
 	typo := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{"statement": "valuation", "field": "market_capp"})
-	got, err = typo.FilterRuntime(deps, all, 100*refDay)
+	got, err = typo.Apply(deps, all, 100*refDay)
 	wantPairs(t, "unknown field", got, err)
 
-	if _, err = noLimit.FilterRuntime(deps, []string{"A.SH", "GHOST"}, 100*refDay); err == nil || err.Code != core.ErrInvalidSymbol {
+	if _, err = noLimit.Apply(deps, []string{"A.SH", "GHOST"}, 100*refDay); err == nil || err.Code != core.ErrInvalidSymbol {
 		t.Fatalf("unknown symbol = %v, want ErrInvalidSymbol", err)
 	}
-	if _, err = noLimit.FilterRuntime(deps, all, 0); err == nil || err.Code != core.ErrRunTime {
+	if _, err = noLimit.Apply(deps, all, 0); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("refresh without a time = %v", err)
 	}
 }
@@ -152,17 +152,17 @@ func TestFundamentalFilterTopNIsDeterministic(t *testing.T) {
 	for round := 0; round < 20; round++ {
 		in := slices.Clone(all)
 		rnd.Shuffle(len(in), func(i, j int) { in[i], in[j] = in[j], in[i] })
-		got, err := top.FilterRuntime(deps, in, 95*refDay)
+		got, err := top.Apply(deps, in, 95*refDay)
 		wantPairs(t, "top 6 by market cap", got, err, want...)
 	}
 	bottom := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "market_cap", "sort": "asc", "limit": 5, "min": 1e9})
-	got, err := bottom.FilterRuntime(deps, all, 95*refDay)
+	got, err := bottom.Apply(deps, all, 95*refDay)
 	wantPairs(t, "smallest above the minimum", got, err, "A4.SH", "A5.SH", "A6.SH", "A7.SH", "A8.SH")
 	// kept instruments without a figure rank after every ranked one
 	keep := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "market_cap", "sort": "desc", "min": 9e9, "missing": "keep"})
-	got, err = keep.FilterRuntime(deps, all, 95*refDay)
+	got, err = keep.Apply(deps, all, 95*refDay)
 	wantPairs(t, "ranked then unknown", got, err, "D6.SH", "D7.SH", "D8.SH", "D9.SH")
 }
 
@@ -183,9 +183,9 @@ func TestFundamentalFilterGrowthView(t *testing.T) {
 	all := []string{"A.SH", "B.SH", "C.SH"}
 	growth := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "income", "period": "ttm", "field": "net_income@yoy_growth", "min": 0.1})
-	got, err := growth.FilterRuntime(deps, all, 400*refDay+year-1)
+	got, err := growth.Apply(deps, all, 400*refDay+year-1)
 	wantPairs(t, "before the second report", got, err)
-	got, err = growth.FilterRuntime(deps, all, 400*refDay+year)
+	got, err = growth.Apply(deps, all, 400*refDay+year)
 	wantPairs(t, "growth above 10%", got, err, "A.SH")
 }
 
@@ -225,11 +225,11 @@ func TestFundamentalFilterConfigErrors(t *testing.T) {
 		}
 	}
 	flt := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{"statement": "valuation", "field": "pe"})
-	if _, err := flt.Filter([]string{"A"}, 1); err == nil {
+	if _, err := flt.Apply(nil, []string{"A"}, 1); err == nil {
 		t.Fatal("Filter without runtime dependencies must fail")
 	}
 	// without pinned data and without a storage the filter fails instead of passing everything
-	if _, err := flt.FilterRuntime(refDeps(refCatalog(t, capSids), nil), []string{"A.SH"}, refDay); err == nil || err.Code != core.ErrRunTime {
+	if _, err := flt.Apply(refDeps(refCatalog(t, capSids), nil), []string{"A.SH"}, refDay); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("filter without storage = %v", err)
 	}
 }

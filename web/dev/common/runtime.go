@@ -2,6 +2,10 @@ package common
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -15,9 +19,6 @@ import (
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
-	"path/filepath"
-	"slices"
-	"strings"
 )
 
 func (s *Core) PubDBPath() string {

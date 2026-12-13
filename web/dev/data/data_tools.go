@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	wdata "github.com/banbox/banbot/web/workspace/data"

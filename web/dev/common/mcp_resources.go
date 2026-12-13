@@ -1,9 +1,10 @@
 package common
 
 import (
-	"github.com/banbox/banbot/web/mcp"
 	"strconv"
 	"strings"
+
+	"github.com/banbox/banbot/web/mcp"
 )
 
 const (

@@ -1,10 +1,11 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"

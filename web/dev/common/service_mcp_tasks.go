@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	tasks "github.com/banbox/banbot/web/workspace/task"
-	"strings"
 )
 
 // mcpSubmission is the MCP view of an idempotent submission; the key store lives in the workspace.

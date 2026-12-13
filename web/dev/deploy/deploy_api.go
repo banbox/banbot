@@ -3,6 +3,8 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"slices"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/gofiber/fiber/v2"
-	"slices"
 )
 
 // deployDeps connects the paper deployment service to this server's data directory, the paper check of the

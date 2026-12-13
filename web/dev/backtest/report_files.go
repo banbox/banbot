@@ -1,13 +1,14 @@
 package backtest
 
 import (
+	"mime"
+	"path/filepath"
+	"strings"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
-	"mime"
-	"path/filepath"
-	"strings"
 )
 
 // GetBtHtml serves the assets or enters page of a backtest report.

@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/web/dev/common"
-	"github.com/banbox/banbot/web/mcp"
-	"go.uber.org/zap"
 	"io"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/mcp"
+	"go.uber.org/zap"
 )
 
 func mcpLevel(write bool) mcp.Level {

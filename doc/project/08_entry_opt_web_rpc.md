@@ -42,7 +42,7 @@
 | | `engine_ts_facade.go` | 内嵌时序机器人（恒用 Hub 订单管理器）的装配：`tsHubLocalBridge`（构造 `LocalAccount` 的 `HubOrderBridgeConfig`，journal 为 `<数据目录>/execution/robots/ts-local-<hash>.json`，hash 取（会话身份/账户/结算域/排序后策略 ID））。`take_over_strat` 受支持（`HubOrderMgr` 渲染接管 lot，`biz/hub_order_takeover.go`）。 |
 | | `engine_ts_hub.go` | 时序机器人经 Hub 的账户级运行（`timeSeriesUsesHub`、`runTimeSeriesHubAccount`）。 |
 | | `series.go` | `series down` / `series list`，第三方时序覆盖范围补齐。 |
-| | `fin_down.go` | `series fin-down`（别名 `sync-fin`）：下载配置品种或 `--pairs` 的基本面，`--statements`、`--since`、`--force`，输出按报表汇总（`data.DownFundamentals`）。 |
+| | `fin_down.go` | `series fin-down`（别名 `sync-fin`）：下载配置品种或 `--pairs` 的基本面，`--statements`、`--since`、`--force`，输出按报表汇总（`fundamentals.DownFundamentals`）。 |
 | 因子路径 | `factor_config.go` | Spec → `[]runner.Config`（`buildFactorConfigs`），含 archive 身份推导、价格推导、账户权重。 |
 | 因子引擎 | `engine_factor.go` | `factorEngine`：计划（回测解析 `[]runner.Config`，实盘取因子账户）、回测、实盘（`PrepareLive` 校验并决定拓扑、`BindLive` 内嵌绑定或 Hub 注册、`Live`）；混合回放的 `ReplayHost`。 |
 | | `engine_factor_backtest.go` | 因子回测统一入口（`unifiedFactorBacktestOutputContext`，可带 `ReplayGuest`），输出 `config.yml`、`resolved.json`、`events.jsonl`、`run.json`；`ValidateBacktestRunSpec`（`Engine.Plan` + 策略名检查）。 |
@@ -207,7 +207,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册。 |
 | `DevServer` | `web/dev/runtime.go` | 开发 Web 组装根：内嵌共享 `common.Core`（状态、`WsHub`、数据工具闸门 `Tools`）并持有六个领域 `Handlers`（`data`/`editor`/`backtest`/`research`/`tasks`/`deploy`）。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
-| `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*data.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
+| `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*spider.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
 | `wshub.Hub[K]` / `Client[K]` / `Topic[M]` | `web/wshub` | 泛型 WebSocket 扇出，见「WebSocket Hub」。 |
 | `portfolio.AccountSnapshotPayload` | `web/live/portfolio/account_snapshot.go` | `GET /account_snapshot` 与 MCP `get_account_snapshot` 的响应：按账本来源（模拟账本/内嵌 execution/Hub 快照/场所余额）给出每币种现金与每品种持仓，`instruments`（持仓品种在 catalog 中的 `base.SymbolView` 事实：asset、kind、market 标签、venue，按持仓的 `instrument` 键；`web/live/portfolio/account_facts.go`，品种不在 catalog 时缺省），`balanceItems` 把现金行渲染为 `/balance` 的 `items`。 |
 | `apiHandlers` | `web/live/gwlink/regapi.go` | 实盘 API 处理器，绑定 `biz.RuntimeDeps`（钱包、订单、策略任务、配置）。 |
@@ -353,7 +353,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 1. `runHubWith`（`hub.go`）→ `openExplicitEntrySession` → `publicHubSnapshot`：仅允许 prod/dry_run，要求配置了 `markets`，清空 `accounts`、`venues`、各市场的 `options` 与 `run_policy`。
 2. 以 Data 模式创建公共 Runtime，`identityRuntime` 把“场所 id + 市场类型”映射到该 Runtime 的市场视图或派生的子数据 Runtime。
 3. `execution.NewHubWithRecovery` 恢复账户状态（`accounts.json`），`ListenHubUnix` 监听私有 socket（默认 `<datadir>/execution/hub.sock`），`feeds.start` 接入 spider 的闭合 K 线事件。
-4. `data.RunLiveSpider` 对外提供行情（默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept，运行时 context 取消（`entry/main.go:installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
+4. `spider.RunLiveSpider` 对外提供行情（默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept，运行时 context 取消（`entry/main.go:installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
 
 ### 4.5 超参优化 `optimize` / `bt-opt`
 1. `RunOptimize`（`optimize.go`）先由 `newOptSettings` 把命令参数解析为 `optSettings{workbench, seed}`（工作台设置来自 `--workbench-spec`，入口层在缺省时从 `BANBOT_OPT_WORKBENCH` 取一次），再 `runOptimize`：`TrialRunner.Prepare` 开一个基础运行时（同步一次市场），建立 `BarWindowCache`，并以数据计划预取历史（`BackTest.PrepareData`，不回放）。

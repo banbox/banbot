@@ -2,11 +2,12 @@ package backtest
 
 import (
 	"fmt"
+	"slices"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/runcfg"
 	"github.com/banbox/banexg/errs"
-	"slices"
 )
 
 func (s *Handlers) loadBacktestRunSpec(paths []string) (*config.Spec, *config.Config, []byte, error) {

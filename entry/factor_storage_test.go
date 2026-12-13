@@ -3,7 +3,6 @@ package entry
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strconv"
 	"strings"
@@ -12,10 +11,11 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 )
@@ -67,7 +67,7 @@ func TestStorageEntryPageByteBudgetReachesInjectedQueryAndReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := prepared[0].HistoricalInput.(*factorStorageInput)
-	report := input.InputBudgetReport().(data.SubscriptionBudgetReport)
+	report := input.InputBudgetReport().(datasource.SubscriptionBudgetReport)
 	if report.PageBytes != 1000 || report.StreamCount != 2 || report.ActivePageBytesEstimate != 2000 {
 		t.Fatalf("compiled budget report missing: %+v", report)
 	}
@@ -139,7 +139,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	sourceInfo := orm.NewSeriesInfo("ts_only", "event", []orm.SeriesField{{Name: "custom", Type: "int"}, {Name: "nullable", Type: "string"}})
 	fetches := 0
 	var fetchedEnd int64
-	source, err := data.NewFuncDataSource(sourceInfo, func(_ context.Context, _ *orm.Subscription, _, to int64) ([]*orm.DataRecord, error) {
+	source, err := datasource.NewFuncDataSource(sourceInfo, func(_ context.Context, _ *orm.Subscription, _, to int64) ([]*orm.DataRecord, error) {
 		fetches++
 		fetchedEnd = to
 		return nil, nil
@@ -194,7 +194,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	if prepared[0].HistoricalInput.Identity() == initialIdentity || prepared[0].Snapshot.Schemas["ts_only"] == "" {
 		t.Fatal("TS requirements absent from union identity")
 	}
-	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *data.SubscriptionPlan) error {
+	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
 		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
 	}
 	gotTS := false
@@ -229,7 +229,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	}
 	previousCalls := calls
 	failure := errors.New("source bootstrap failed")
-	failedInput := &factorStorageInput{HistoricalInputFactory: input, plan: input.(*factorStorageInput).plan, assembly: &factorStorageAssembly{runtime: task, bootstrap: func(context.Context, *data.SubscriptionPlan) error { return failure }}}
+	failedInput := &factorStorageInput{HistoricalInputFactory: input, plan: input.(*factorStorageInput).plan, assembly: &factorStorageAssembly{runtime: task, bootstrap: func(context.Context, *datasource.SubscriptionPlan) error { return failure }}}
 	if reader, err := failedInput.Open(context.Background(), prepared[0], input.Ranges()[0]); !errors.Is(err, failure) || reader != nil || calls != previousCalls {
 		t.Fatalf("source bootstrap failure allowed storage reader: reader=%v err=%v calls=%d/%d", reader != nil, err, calls, previousCalls)
 	}
@@ -273,12 +273,12 @@ func TestKlineSchemaHashDescribesInstrumentBarFamily(t *testing.T) {
 	assembly := &factorStorageAssembly{runtime: &runtimectx.Runtime{Env: &rtenv.Env{}}}
 	hash := func(instruments ...*orm.Instrument) string {
 		t.Helper()
-		requests := make([]data.SubscriptionRequest, 0, len(instruments))
+		requests := make([]datasource.SubscriptionRequest, 0, len(instruments))
 		for _, ins := range instruments {
-			requests = append(requests, data.SubscriptionRequest{Consumer: "test", Required: true,
+			requests = append(requests, datasource.SubscriptionRequest{Consumer: "test", Required: true,
 				Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: "1h", Ins: ins}})
 		}
-		plan, err := data.NewDataSourceCatalog().CompileSubscriptionPlan(context.Background(), requests, data.SubscriptionPlanOptions{Namespace: "ns"})
+		plan, err := datasource.NewDataSourceCatalog().CompileSubscriptionPlan(context.Background(), requests, datasource.SubscriptionPlanOptions{Namespace: "ns"})
 		if err != nil {
 			t.Fatal(err)
 		}

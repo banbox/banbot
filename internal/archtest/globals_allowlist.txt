@@ -38,8 +38,8 @@ core: killOn  # atomic.Bool,mutated
 core: killState  # mutated
 core: killSubs  # mutated
 
-data: refSeriesSynced  # sync.Map,mutated
-data: sourceDefinitions  # mutated
+data/source: refSeriesSynced  # sync.Map,mutated
+data/source: sourceDefinitions  # mutated
 
 derive: functions  # map
 derive: opcodeByName  # map

@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -461,7 +461,7 @@ func (rp *sharedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssem
 // Every factor reader consumes the immutable union stream. Its execution sink must recognize TS quotes/funding,
 // while its DAG universe stays intact.
 func (rp *sharedReplay) wireExecution() error {
-	var storageCatalog *data.DataSourceCatalog
+	var storageCatalog *datasource.DataSourceCatalog
 	for _, c := range rp.configs {
 		if input, ok := c.HistoricalInput.(*factorStorageInput); ok && input.assembly != nil && input.assembly.runtime != nil {
 			storageCatalog = input.assembly.runtime.Catalog

@@ -2,9 +2,6 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg/errs"
 	"strings"
 	"testing"
 
@@ -13,12 +10,16 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 type testRuntimeLifecycle struct {
@@ -246,7 +247,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
 	symbols := orm.NewCatalog()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols},

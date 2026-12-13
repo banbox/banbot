@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/wshub"
 )
 
-func testSeriesMsg(sid int32, ts int64) *data.SeriesMsg {
-	return &data.SeriesMsg{NotifySeries: data.NotifySeries{TFSecs: 60, Interval: 5, Rows: []*orm.DataSeries{
+func testSeriesMsg(sid int32, ts int64) *dataspider.SeriesMsg {
+	return &dataspider.SeriesMsg{NotifySeries: dataspider.NotifySeries{TFSecs: 60, Interval: 5, Rows: []*orm.DataSeries{
 		{Sid: sid, TimeMS: ts, Values: map[string]any{"open": 1.5, "custom": "x"}},
 	}}}
 }

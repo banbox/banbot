@@ -164,7 +164,7 @@ type part struct {
 // A market choosing explicit names never switches another market to explicit names: every market decides for
 // itself. A name that no market of the policy lists is an error, as is a wrong name in a universe `symbols`.
 // The refresh changes no runtime state besides registering the selected instruments in the catalog.
-func RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error) {
+func RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required for pair refresh")
 	}
@@ -178,9 +178,9 @@ func RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime core state is required for pair refresh")
 	}
 	cfg := deps.ConfigView()
-	var scopes []*RuntimeDeps
+	var scopes []*FilterContext
 	if deps.scoped() {
-		scopes = []*RuntimeDeps{deps}
+		scopes = []*FilterContext{deps}
 	} else {
 		markets, err := deps.marketList()
 		if err != nil {
@@ -212,8 +212,8 @@ func RefreshSelection(deps *RuntimeDeps, timeMS int64) (*Selection, *errs.Error)
 }
 
 type selectionRun struct {
-	deps   *RuntimeDeps
-	scopes []*RuntimeDeps
+	deps   *FilterContext
+	scopes []*FilterContext
 	timeMS int64
 	parts  map[string]*part
 	sel    *Selection
@@ -295,16 +295,16 @@ func (r *selectionRun) policy(policy *config.RunPolicyConfig) *errs.Error {
 }
 
 // policyScopes picks the markets a policy runs on out of the selection's markets.
-func (r *selectionRun) policyScopes(labels []string) ([]*RuntimeDeps, *errs.Error) {
+func (r *selectionRun) policyScopes(labels []string) ([]*FilterContext, *errs.Error) {
 	if len(labels) == 0 || r.deps.scoped() {
 		if r.deps.scoped() && len(labels) > 0 && r.deps.Market != nil && !slices.Contains(labels, r.deps.Market.Label) {
 			return nil, nil // the policy does not run on the market the caller scoped the refresh to
 		}
 		return r.scopes, nil
 	}
-	res := make([]*RuntimeDeps, 0, len(labels))
+	res := make([]*FilterContext, 0, len(labels))
 	for _, label := range labels {
-		if !slices.ContainsFunc(r.scopes, func(s *RuntimeDeps) bool { return marketLabelOf(s) == label }) {
+		if !slices.ContainsFunc(r.scopes, func(s *FilterContext) bool { return marketLabelOf(s) == label }) {
 			return nil, errs.NewMsg(core.ErrBadConfig, "market %s is not part of this pair selection", label)
 		}
 	}
@@ -318,7 +318,7 @@ func (r *selectionRun) policyScopes(labels []string) ([]*RuntimeDeps, *errs.Erro
 
 // groupNames resolves the configured names inside the policy's markets and groups the canonical symbols by market
 // label. A name no market lists is an error.
-func (r *selectionRun) groupNames(names, labels []string, scopes []*RuntimeDeps) (map[string][]string, *errs.Error) {
+func (r *selectionRun) groupNames(names, labels []string, scopes []*FilterContext) (map[string][]string, *errs.Error) {
 	res := make(map[string][]string)
 	if len(names) == 0 || len(scopes) == 0 {
 		return res, nil
@@ -335,8 +335,8 @@ func (r *selectionRun) groupNames(names, labels []string, scopes []*RuntimeDeps)
 			return nil, err
 		}
 		for _, ref := range refs {
-			if !slices.ContainsFunc(scopes, func(s *RuntimeDeps) bool { return marketLabelOf(s) == ref.Market.Label }) {
-				if !slices.ContainsFunc(r.scopes, func(s *RuntimeDeps) bool { return marketLabelOf(s) == ref.Market.Label }) {
+			if !slices.ContainsFunc(scopes, func(s *FilterContext) bool { return marketLabelOf(s) == ref.Market.Label }) {
+				if !slices.ContainsFunc(r.scopes, func(s *FilterContext) bool { return marketLabelOf(s) == ref.Market.Label }) {
 					return nil, errs.NewMsg(core.ErrInvalidSymbol, "%s belongs to market %s, which is not part of this pair selection", name, ref.Market.Label)
 				}
 				continue // a market this policy does not run on
@@ -350,7 +350,7 @@ func (r *selectionRun) groupNames(names, labels []string, scopes []*RuntimeDeps)
 }
 
 // explicit selects the named instruments of a market.
-func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *errs.Error) {
+func (r *selectionRun) explicit(scope *FilterContext, symbols []string) (*part, *errs.Error) {
 	cfg := r.deps.ConfigView()
 	scope = scopeCopy(scope)
 	pairs, _, err := selectExplicit(scope, symbols, r.timeMS)
@@ -374,7 +374,7 @@ func (r *selectionRun) explicit(scope *RuntimeDeps, symbols []string) (*part, *e
 }
 
 // universe produces the instruments of a configured universe.
-func (r *selectionRun) universe(scope *RuntimeDeps, cfg *config.UniverseConfig) (*part, *errs.Error) {
+func (r *selectionRun) universe(scope *FilterContext, cfg *config.UniverseConfig) (*part, *errs.Error) {
 	uni, err := NewUniverse(cfg, r.deps.ConfigView())
 	if err != nil {
 		return nil, err
@@ -388,7 +388,7 @@ func (r *selectionRun) universe(scope *RuntimeDeps, cfg *config.UniverseConfig) 
 }
 
 // pairlists produces the instruments of the default universe, the top-level `pairlists`.
-func (r *selectionRun) pairlists(scope *RuntimeDeps) (*part, *errs.Error) {
+func (r *selectionRun) pairlists(scope *FilterContext) (*part, *errs.Error) {
 	uni, err := pairlistsUniverse(r.deps.ConfigView())
 	if err != nil {
 		return nil, err
@@ -401,7 +401,7 @@ func (r *selectionRun) pairlists(scope *RuntimeDeps) (*part, *errs.Error) {
 	return &part{pairs: applyPairMgr(r.deps.ConfigView(), prod.Symbols), contracts: prod.Contracts, skipped: scope.SkippedPairs}, nil
 }
 
-func scopeCopy(d *RuntimeDeps) *RuntimeDeps {
+func scopeCopy(d *FilterContext) *FilterContext {
 	res := *d
 	res.SkippedPairs = nil
 	return &res
@@ -429,7 +429,7 @@ func applyPairMgr(cfg *config.Config, pairs []string) []string {
 // selectExplicit registers the named instruments of one market (deps is scoped to it) and drops those whose
 // minimum order cost exceeds the stake. skipped lists the pool members left out for lack of stored data
 // (AllowRetiredPairs); deps.SkippedPairs carries the same list.
-func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, []orm.SkippedPair, *errs.Error) {
+func selectExplicit(deps *FilterContext, pairs []string, timeMS int64) ([]string, []orm.SkippedPair, *errs.Error) {
 	cfg := deps.ConfigView()
 	if len(pairs) == 0 {
 		return nil, nil, nil

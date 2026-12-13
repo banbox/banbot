@@ -1,12 +1,13 @@
 package dev
 
 import (
+	"slices"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/base"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/op"
-	"slices"
 )
 
 // readOps are the read operations mounted under /api/dev.

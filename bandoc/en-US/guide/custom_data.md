@@ -111,7 +111,7 @@ func init() {
     info := orm.NewSeriesInfo("my_metric", "8h", []orm.SeriesField{
         {Name: "value", Type: "float", Role: "value"},
     })
-    err := data.RegisterFuncDataSource(info,
+    err := source.RegisterFuncDataSource(info,
         func(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
             return fetchMetricRecords(ctx, sub, startMS, endMS)
         },
@@ -125,7 +125,7 @@ func init() {
 
 The adapter must query `[startMS,endMS)` and return real intervals, millisecond timestamps, `Closed`, and `Values`. The framework fills a zero Sid. Return an error for provider failures; return empty rows with nil only for genuinely queried intervals with no observations. Otherwise failures may be recorded as confirmed no-data coverage and prevent later backfill. Implement `PagedHistorySource` to bound fetches for large ranges.
 
-`RegisterFuncDataSource` registers a factory automatically. For complex sources, use `data.RegisterDataSourceFactory(name, factory)` and return an independent instance each time. A shared instance alone cannot serve independent runtimes. Live sources need a real subscription function that responds to ctx cancellation and calls `sink.Emit(sub, rows)`. Omitting it does not poll the provider and cannot satisfy installations requiring managed live handles.
+`RegisterFuncDataSource` registers a factory automatically. For complex sources, use `source.RegisterDataSourceFactory(name, factory)` and return an independent instance each time. A shared instance alone cannot serve independent runtimes. Live sources need a real subscription function that responds to ctx cancellation and calls `sink.Emit(sub, rows)`. Omitting it does not poll the provider and cannot satisfy installations requiring managed live handles.
 
 Historical data is automatically filled and written to the database by banbot. A live data source must call `sink.Emit(sub, rows)` for every received subscription; do not bypass this entry point to send data directly to strategies. Registration occurs while the strategy package is initialized, so the strategy package containing the registration code must be compiled into the executable before starting the bot.
 

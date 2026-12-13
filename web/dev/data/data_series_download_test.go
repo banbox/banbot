@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/web/dev/common"
-	"github.com/banbox/banbot/web/op"
-	wdata "github.com/banbox/banbot/web/workspace/data"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/op"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -39,7 +39,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	s.Data.Clock = btime.NewClockState(false, time.UTC)
 	s.Data.Core = &core.State{}
 	s.Data.Storage = orm.NewStorage(nil, false, "download-test")
-	s.Data.Catalog = data.NewDataSourceCatalog()
+	s.Data.Catalog = datasource.NewDataSourceCatalog()
 	s.Data.Symbols = orm.NewCatalog()
 	if err := s.Data.Symbols.SetInstruments([]*orm.Instrument{
 		{ID: 7, Scope: "fixture", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -165,8 +165,8 @@ func TestSeriesDownloadQueuesKlineTask(t *testing.T) {
 
 func TestSeriesDownloadCatalogCapability(t *testing.T) {
 	s, _ := newSeriesDownloadTestServer(t)
-	for _, src := range []data.DataSource{
-		data.NewOpenInterestDataSource(s.Data), data.NewFundingRateDataSource(s.Data), data.NewPremiumKlineDataSource(s.Data),
+	for _, src := range []datasource.DataSource{
+		datasource.NewOpenInterestDataSource(s.Data), datasource.NewFundingRateDataSource(s.Data), datasource.NewPremiumKlineDataSource(s.Data),
 	} {
 		if err := s.Data.Catalog.RegisterDataSource(src); err != nil {
 			t.Fatal(err)

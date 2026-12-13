@@ -2,10 +2,11 @@ package editor
 
 import (
 	"context"
+	"path/filepath"
+
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
-	"path/filepath"
 )
 
 func (s *Handlers) RegisterMCPScript(r *mcp.Registry) {

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
@@ -51,7 +52,7 @@ func (h *WsHub) Join()  { h.hub.Join() }
 // Publish retains the complete DataSeries payload, including custom fields. The frame is built once
 // and offered to each subscriber's own queue; a client that cannot keep up misses updates and
 // reloads history through the HTTP series endpoint.
-func (h *WsHub) Publish(msg *data.SeriesMsg) {
+func (h *WsHub) Publish(msg *dataspider.SeriesMsg) {
 	if msg == nil || len(msg.Rows) == 0 {
 		return
 	}
