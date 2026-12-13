@@ -215,7 +215,7 @@
 | W9-DOCS | `architecture_refactor_plan.md` 改写为 [architecture.md](../architecture.md)“当前架构与结果”、各模块评审条目标注状态、README §3 补全与死链修复 | 文档 | 已完成（待合并） | refactor/w9-docs |
 | W10-GLOBALS | 剩余包级可变状态（allowlist 144 条，含 runtime 以 *Runtime 为键的 map）归入所有者；bandoc `api/utils.md`、`api/exg.md` 改写为当前包 | XC-5(续), 文档 | 已合并 | refactor/w10-globals 2fd500d0；全局白名单 144→123，runtime 以 *Runtime 为键的 map 收为 `Runtime.svc` 随关闭清理、web/live 访问限流/PoW 归 `Access`、`RefSyncMemo`、删除从未运行的进程级邮件队列；剩余项及原因见 doc/runtime_context.md §9；bandoc utils/exg API 页改写 |
 | W10-WSRACE | 修复 `web/wshub` `FiberConn.WriteText` 与 gofiber websocket `releaseConn` 的数据竞争（`TestDashboardWebSocketAuthenticationSubscriptionAndShutdown` 在 -race 全包运行时复现），加确定性回归测试 | 缺陷 | 已合并 | refactor/w10-wsrace 1bc0ee29；根因：`Hub.Serve` 在 handler 返回后未等 writer 协程退出，fiber 回收连接时仍在写；Serve 现关闭并等待 writer、关闭后的 FiberConn 拒写；kline/dashboard events/dev build 三个端点共用；确定性回归测试 |
-| W10-FACTORLIVE | 因子引擎 Live 与回放共用同一回合步进核（Live=推送源+屏障），消除两套循环；逐位一致（parity/摘要/opt repro） | FAC-4(续) | 进行中 | |
+| W10-FACTORLIVE | 因子引擎 Live 与回放共用同一回合步进核（Live=推送源+屏障），消除两套循环；逐位一致（parity/摘要/opt repro） | FAC-4(续) | 已合并 | refactor/w10-factorlive；`factor/runner/step.go` `roundStep` 回合步进核，回放/实盘共用；基准持平，allocs 不增 |
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 进行中 | |
 | W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 进行中 | |
 | W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | |
