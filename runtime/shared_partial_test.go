@@ -343,7 +343,10 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	}
 	rows, lock := rt.Orders.GetOpenODs("default")
 	lock.Lock()
-	filled := rows[1].Enter.Filled
+	var filled float64
+	for _, row := range rows { // facade IDs are random, not sequential
+		filled += row.Enter.Filled
+	}
 	lock.Unlock()
 	if filled != 2 {
 		t.Fatal("restore snapshot did not include old completed fill", filled)
