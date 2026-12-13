@@ -52,7 +52,7 @@ func runArchitectureDualMA(t testing.TB, assets, hours, consumers int) (uint64, 
 				t.Fatal(err)
 			}
 			for _, job := range consumers {
-				fields := job.SetData(event)
+				fields := job.Eng().SetData(event)
 				job.Strat.OnData(job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: job.Ins})
 				if bar == hours {
 					big, ok := fields.RawValue("integer")

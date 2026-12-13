@@ -337,7 +337,8 @@ func (q *ExitReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	return fields
 }
 
-func (s *StratJob) UpdateOrders(curOrders []*ormo.InOutOrder) {
+func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
+	s := e.job
 	if s.recordInspectEffect("UpdateOrders") {
 		return
 	}
@@ -372,7 +373,8 @@ func (s *StratJob) UpdateOrders(curOrders []*ormo.InOutOrder) {
 	s.EnteredNum = enteredNum
 }
 
-func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
+func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
+	s := e.job
 	if s.recordInspectEffect("InitBar") {
 		return
 	}
@@ -397,11 +399,11 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 		state.mu.Unlock()
 	} else if orderNum > 0 || s.IsLive() {
 		// 针对实盘，重启后OrderNum状态重置，本地未平仓订单无法更新到StratJob中，这里每次都检查
-		s.UpdateOrders(curOrders)
+		s.Eng().UpdateOrders(curOrders)
 	}
 	if s.IsLive() && !isWarmUp {
 		// print warning before clear
-		enters, exits := s.DrainOrderRequests()
+		enters, exits := s.Eng().DrainOrderRequests()
 		for i, q := range enters {
 			fields := q.GetZapFields(s)
 			fields = append(fields, zap.Int("i", i))
@@ -413,7 +415,7 @@ func (s *StratJob) InitBar(curOrders []*ormo.InOutOrder) {
 			s.rtCore().Log().Warn("ignore unhandle Exit", fields...)
 		}
 	} else {
-		_, _ = s.DrainOrderRequests()
+		_, _ = s.Eng().DrainOrderRequests()
 	}
 }
 
@@ -989,13 +991,13 @@ func (strategyState *State) PrintStratGroups() {
 }
 
 func GetJobInOutNum(job *StratJob) (int, int) {
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	return len(snapshot.Entrys), len(snapshot.Exits)
 }
 
 func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	msg := "not support, please call `biz.ProcessJobOrders(s)` manually"
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	if len(snapshot.Entrys) > inNum {
 		log.Warn("OpenOrder "+msg, zap.String("method", tag))
 	}

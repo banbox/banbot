@@ -83,8 +83,8 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	t.Cleanup(func() { mgr.CleanUp() })
 	f.manager = mgr
 	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
-	job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -152,10 +152,10 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 		t.Fatal("first exit not frozen as pending", r.exits(t))
 	}
 	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b", Tag: "t"})
-	if !r.job.BeginOrderProcessing() {
+	if !r.job.Eng().BeginOrderProcessing() {
 		t.Fatal("processing flag held")
 	}
-	r.job.EndOrderProcessing()
+	r.job.Eng().EndOrderProcessing()
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("ProcessOrders must return the original error")
 	}
@@ -163,10 +163,10 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 	if done, ok := got["x-b"]; !ok || done {
 		t.Fatal("queued exit lost", got)
 	}
-	if len(r.job.Exits) != 0 || !r.job.BeginOrderProcessing() {
+	if len(r.job.Exits) != 0 || !r.job.Eng().BeginOrderProcessing() {
 		t.Fatal("job queue or processing state inconsistent")
 	}
-	r.job.EndOrderProcessing()
+	r.job.Eng().EndOrderProcessing()
 
 	healthy := r.restart(t, r.f.client)
 	if got = r.exits(t); !got["x-a"] || !got["x-b"] {
@@ -218,7 +218,7 @@ func TestHubProcessOrdersFailureDropsQueuedEntry(t *testing.T) {
 	if !found {
 		t.Fatal("dropped entry was not logged")
 	}
-	if len(r.job.Entrys) != 0 || !r.job.BeginOrderProcessing() {
+	if len(r.job.Entrys) != 0 || !r.job.Eng().BeginOrderProcessing() {
 		t.Fatal("job state inconsistent")
 	}
 }

@@ -101,7 +101,7 @@ func (r *rollRig) bar(i int) *orm.DataSeries {
 }
 
 func (r *rollRig) seq() []string {
-	r.job.FlushEvents()
+	r.job.Eng().FlushEvents()
 	return rollSeq(r.env.events)
 }
 

@@ -17,8 +17,8 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	jobs := func() (*strat.StratJob, *strat.StratJob) {
 		build := func(tf string) *strat.StratJob {
 			j := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
-			j.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-			j.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+			j.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+			j.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 			j.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
 				if kind != strat.OdChgEnterFill && kind != strat.OdChgExitFill {
 					return
@@ -52,7 +52,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	enter(slow, &strat.EnterReq{Tag: "slow", Amount: 1})
 	check := func(j *strat.StratJob, want int) {
 		t.Helper()
-		snapshot := j.ExecutionSnapshot()
+		snapshot := j.Eng().ExecutionSnapshot()
 		if len(snapshot.LongOrders) != want {
 			t.Fatalf("%s projection count=%d want%d", j.TimeFrame, len(snapshot.LongOrders), want)
 		}

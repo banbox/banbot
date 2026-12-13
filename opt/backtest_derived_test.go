@@ -82,7 +82,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	}
 	job := &strat.StratJob{Account: deps.DefaultAccount, TimeFrame: tf, Ins: a, Strat: strategy,
 		Env: env, DataHub: strat.NewDataHub()}
-	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	subs := strat.CollectDataSubsWithSymbolState(symbols, job)
 	job.DataHub.Configure(subs)
 	if err := deps.Strategies.ConfigureDerivedJob(job.Account, job, subs); err != nil {

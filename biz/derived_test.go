@@ -83,7 +83,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 				}
 			}}
 			job := &strat.StratJob{Account: account, TimeFrame: tf, Strat: tradeStrat, Ins: legs[3], Env: envs[4], DataHub: strat.NewDataHub()}
-			job.BindRuntimeState(deps.Strategies, state, clock)
+			job.Eng().BindRuntimeState(deps.Strategies, state, clock)
 			tradeStrat.OnData = strat.RouteData(strat.DataHandlers{
 				Main: func(_ *strat.StratJob, _ strat.DataEvent) { order = append(order, "main:"+account) },
 				Info: func(_ *strat.StratJob, evt strat.DataEvent) {
@@ -244,7 +244,7 @@ func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string
 	env, _ := deps.Strategies.Env(envKey)
 	job := &strat.StratJob{Account: account, TimeFrame: "1m", Ins: symbol, Env: env, DataHub: strat.NewDataHub(),
 		Strat: &strat.TradeStrat{Name: name, OnData: onData, OnDataSubs: func(*strat.StratJob) []*series.DataSub { return subs }}}
-	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	resolved := strat.CollectDataSubsWithSymbolState(deps.Symbols, job)
 	job.DataHub.Configure(resolved)
 	if err := deps.Strategies.ConfigureDerivedJob(account, job, resolved); err != nil {
@@ -415,7 +415,7 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	}
 
 	deps := trader.RuntimeDependencies()
-	hidden.SetPairRemovalPending(true)
+	hidden.Eng().SetPairRemovalPending(true)
 	strat.FinalizePairRotation(deps.Strategies, deps.Core)
 	if jobs := deps.Strategies.JobMapView("default", strat.Key(legs[2], "1m")); jobs["hidden"] != nil {
 		t.Fatal("rotation did not remove the job")

@@ -108,7 +108,8 @@ func (s *State) inlineDerivedDeclaration(key string, spec *derive.Spec) *derived
 
 // ExpandDerivedSub returns the runtime stream and the K-line dependencies.
 // Inspection uses the same expansion with its frozen symbol catalog.
-func (s *StratJob) ExpandDerivedSub(sub *DataSub) (*DataSub, []*DataSub, error) {
+func (e JobEngine) ExpandDerivedSub(sub *DataSub) (*DataSub, []*DataSub, error) {
+	s := e.job
 	decl, ok := sub.Derived.(*derivedDeclaration)
 	if !ok {
 		return nil, nil, fmt.Errorf("derived subscription requires NewDeriveSub or DeriveSub")
@@ -177,12 +178,13 @@ func (s *StratJob) resolveDerivedLeg(leg derive.Leg) (*orm.Instrument, error) {
 }
 
 // HiddenDataSub reports whether a K-line was requested only for evaluation.
-func (s *StratJob) HiddenDataSub(key string) bool {
+func (e JobEngine) HiddenDataSub(key string) bool {
+	s := e.job
 	view := s.derivedSubs.Load()
 	return view != nil && view.hidden[key]
 }
 
-func (s *StratJob) HasDerivedSubscriptions() bool { return s.derivedSubs.Load() != nil }
+func (e JobEngine) HasDerivedSubscriptions() bool { s := e.job; return s.derivedSubs.Load() != nil }
 
 func (s *State) removeDerivedJob(account string, job *StratJob) {
 	if job.derivedSubs.Load() == nil {
@@ -191,7 +193,7 @@ func (s *State) removeDerivedJob(account string, job *StratJob) {
 	lockInfoJobsWrite(s)
 	defer unlockInfoJobsWrite(s)
 	for key, jobs := range s.accInfoJobs[account] {
-		if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") && !job.HiddenDataSub(key) {
+		if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") && !job.Eng().HiddenDataSub(key) {
 			continue
 		}
 		for name, registered := range jobs {

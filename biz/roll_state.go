@@ -615,7 +615,7 @@ func (b *rollBook) emitClose(job *strat.StratJob, od *ormo.InOutOrder, leg rollL
 	if job == nil {
 		return
 	}
-	job.NotifyRollClose(&strat.RollClose{Stage: stage, Reason: reason, Try: leg.Tries, Bars: retries, OrderID: leg.From,
+	job.Eng().NotifyRollClose(&strat.RollClose{Stage: stage, Reason: reason, Try: leg.Tries, Bars: retries, OrderID: leg.From,
 		From: leg.FromSymbol, To: leg.ToSymbol, Tag: leg.Tag, Short: leg.Short, Qty: max(leg.Qty-leg.ClosedQty, 0)})
 }
 
@@ -652,8 +652,8 @@ func (b *rollBook) release(leg rollLeg, job *strat.StratJob, bar *orm.DataSeries
 		ratio = 1
 	}
 	req := strat.RollEntryRequest(leg.Strategy, leg.From, leg.Tag, leg.Short, leg.ClosedQty, leg.Leverage, leg.StopLoss, leg.TakeProfit, ratio)
-	job.HoldRollEntry(req)
-	if !job.TakeRollEntries() {
+	job.Eng().HoldRollEntry(req)
+	if !job.Eng().TakeRollEntries() {
 		return
 	}
 	ents, _, err := mgr.ProcessOrders(job)

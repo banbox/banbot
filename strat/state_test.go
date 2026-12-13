@@ -54,7 +54,7 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 }
 
 func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
-	if _, ok := (&StratJob{Account: "account"}).OpenOrdersSnapshot(); ok {
+	if _, ok := (&StratJob{Account: "account"}).Eng().OpenOrdersSnapshot(); ok {
 		t.Fatal("unbound job exposed an authoritative order snapshot")
 	}
 	makeState := func() (*State, *ormo.OrderState, *core.State) {
@@ -84,17 +84,17 @@ func TestStratJobOpenOrdersSnapshotIsRuntimeAndAccountScoped(t *testing.T) {
 	addOrder(secondOrders, "first", 3)
 
 	firstJob := &StratJob{rt: &jobRuntime{state: first}, Account: "first"}
-	firstSnapshot, ok := firstJob.OpenOrdersSnapshot()
+	firstSnapshot, ok := firstJob.Eng().OpenOrdersSnapshot()
 	if !ok || len(firstSnapshot) != 1 || firstSnapshot[0].ID != 1 {
 		t.Fatalf("first snapshot = %#v, ok=%v", firstSnapshot, ok)
 	}
 	firstSnapshot[0].ID = 99
-	check, ok := firstJob.OpenOrdersSnapshot()
+	check, ok := firstJob.Eng().OpenOrdersSnapshot()
 	if !ok || check[0].ID != 1 {
 		t.Fatalf("snapshot mutated runtime state: %#v, ok=%v", check, ok)
 	}
 	secondJob := &StratJob{rt: &jobRuntime{state: second}, Account: "first"}
-	secondSnapshot, ok := secondJob.OpenOrdersSnapshot()
+	secondSnapshot, ok := secondJob.Eng().OpenOrdersSnapshot()
 	if !ok || len(secondSnapshot) != 1 || secondSnapshot[0].ID != 3 {
 		t.Fatalf("second runtime snapshot = %#v, ok=%v", secondSnapshot, ok)
 	}
@@ -111,11 +111,11 @@ func TestStratJobOpenOrdersSnapshotRequiresLiveSync(t *testing.T) {
 	orders := ormo.NewOrderState()
 	state.BindRuntimeOrders(orders)
 	job := &StratJob{rt: &jobRuntime{state: state}, Account: "live"}
-	if _, ok := job.OpenOrdersSnapshot(); ok {
+	if _, ok := job.Eng().OpenOrdersSnapshot(); ok {
 		t.Fatal("unsynchronized live state was treated as authoritative")
 	}
 	orders.SetSyncStamp("live", 1)
-	if snapshot, ok := job.OpenOrdersSnapshot(); !ok || len(snapshot) != 0 {
+	if snapshot, ok := job.Eng().OpenOrdersSnapshot(); !ok || len(snapshot) != 0 {
 		t.Fatalf("synced live snapshot = %#v, ok=%v", snapshot, ok)
 	}
 }

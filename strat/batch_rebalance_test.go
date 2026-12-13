@@ -236,8 +236,8 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			ExgTakeProfit: true,
 			LastBarMS:     barStopMS,
 		}
-		job.BindRuntimeState(stratState, coreState, clock)
-		job.BindRuntimeMarket(prices, clock)
+		job.Eng().BindRuntimeState(stratState, coreState, clock)
+		job.Eng().BindRuntimeMarket(prices, clock)
 		jobsBySym[sp.symbol] = job
 		jobs = append(jobs, job)
 	}
@@ -304,7 +304,7 @@ func (h *rebalanceTestHarness) setPrice(symbol string, newPrice float64) {
 func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 	t.Helper()
 	for _, job := range h.jobs {
-		enters, exits := job.DrainOrderRequests()
+		enters, exits := job.Eng().DrainOrderRequests()
 		px := job.Env.Close.Get(0)
 		var curOrders []*ormo.InOutOrder
 		curOrders = append(curOrders, job.GetOrders(core.OdDirtLong)...)
@@ -372,7 +372,7 @@ func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 			h.nextOdID++
 			curOrders = append(curOrders, od)
 		}
-		job.UpdateOrders(curOrders)
+		job.Eng().UpdateOrders(curOrders)
 	}
 }
 

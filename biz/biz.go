@@ -164,7 +164,7 @@ func InitOdSubs(deps *RuntimeDeps) {
 					log.Warn("refresh latest price fail", zap.String("pair", job.Ins.Symbol), zap.Error(err))
 				}
 			}
-			pending := job.PendingEntryCount()
+			pending := job.Eng().PendingEntryCount()
 			if deps.Orders != nil {
 				openOds, lock := deps.Orders.GetOpenODs(account)
 				lock.Lock()
@@ -175,12 +175,12 @@ func InitOdSubs(deps *RuntimeDeps) {
 					curOpens = executionOpenOrders(openOds, deps)
 				}
 				lock.Unlock()
-				job.UpdateOrders(curOpens)
+				job.Eng().UpdateOrders(curOpens)
 			} else {
-				job.UpdateOrders(nil)
+				job.Eng().UpdateOrders(nil)
 			}
 			if pending > 0 {
-				job.AddOrderCount(pending)
+				job.Eng().AddOrderCount(pending)
 			}
 			if stgy.HedgeOff && evt == strat.OdChgEnterFill {
 				closeSideOrders(job, !od.Short)
@@ -188,7 +188,7 @@ func InitOdSubs(deps *RuntimeDeps) {
 			if stgy.OnOrderChange != nil {
 				stgy.OnOrderChange(job, od, evt)
 			}
-			requests := job.ExecutionSnapshot()
+			requests := job.Eng().ExecutionSnapshot()
 			if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
 				mgr := GetOdMgr(deps.Trading, account)
 				if mgr != nil {
@@ -222,19 +222,19 @@ func flushCallbackOrders(deps *RuntimeDeps, job *strat.StratJob, process func(*s
 	if job == nil || process == nil {
 		return
 	}
-	requests := job.ExecutionSnapshot()
+	requests := job.Eng().ExecutionSnapshot()
 	if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
 		if _, _, err := process(job); err != nil {
 			log.Error("process orders fail", zap.Error(err))
 		}
 	}
-	if deps != nil && job.PairRemovalPending() {
+	if deps != nil && job.Eng().PairRemovalPending() {
 		strat.FinalizePairRotation(deps.Strategies, deps.Core)
 	}
 }
 
 func closeSideOrders(s *strat.StratJob, isShort bool) {
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	var closeList = snapshot.LongOrders
 	if isShort {
 		closeList = snapshot.ShortOrders
@@ -315,7 +315,7 @@ func tryFireBatches(state *strat.BatchState, currMS int64, isWarmUp bool,
 		lock.Unlock()
 		for _, job := range item.MainJobs {
 			bindBatchJobRuntime(job, deps)
-			job.InitBar(allOrders)
+			job.Eng().InitBar(allOrders)
 		}
 		if len(item.InfoJobs) > 0 {
 			num1, num2 := 0, 0
@@ -373,7 +373,7 @@ func bindBatchJobRuntime(job *strat.StratJob, deps *RuntimeDeps) {
 	if deps.Market != nil {
 		prices = deps.Market.Prices
 	}
-	job.BindRuntimeMarket(prices, deps.Clock)
+	job.Eng().BindRuntimeMarket(prices, deps.Clock)
 }
 
 // InitDataDirAt creates the developer data layout at an explicit directory.

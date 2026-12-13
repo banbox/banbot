@@ -112,7 +112,7 @@ func placeRollEntries(strategies *strat.State, mgrOf func(account string) IOrder
 		if mgr == nil || rollBookOf(mgr) != nil {
 			continue
 		}
-		if !job.TakeRollEntries() {
+		if !job.Eng().TakeRollEntries() {
 			continue
 		}
 		if _, _, err := mgr.ProcessOrders(job); err != nil {

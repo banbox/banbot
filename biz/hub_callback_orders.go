@@ -38,5 +38,5 @@ func (m *HubOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InO
 			}
 		}
 	}
-	job.SetProjectedOrders(long, short)
+	job.Eng().SetProjectedOrders(long, short)
 }

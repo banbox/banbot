@@ -1571,7 +1571,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			}
 			if strategyJobs := jobs[strat.EnvKey{Sid: int32(order.Sid), TF: order.Timeframe}]; strategyJobs != nil {
 				if job := strategyJobs[order.Strategy]; job != nil {
-					job.AddOrderCount(1)
+					job.Eng().AddOrderCount(1)
 					allowed = append(allowed, order)
 				}
 			}

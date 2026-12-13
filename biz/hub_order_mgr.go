@@ -1234,13 +1234,13 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 }
 
 func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.BeginOrderProcessing() {
+	if job == nil || !job.Eng().BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
 	defer func() {
 		if !finished {
-			job.EndOrderProcessing()
+			job.Eng().EndOrderProcessing()
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
@@ -1258,9 +1258,9 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 	// for it and exits on every contract it holds (hub_roll.go).
 	exs, source, pairs := hubJobTarget(job)
 	for {
-		ent, ext := job.DrainOrderRequests()
+		ent, ext := job.Eng().DrainOrderRequests()
 		if len(ent) == 0 && len(ext) == 0 {
-			if job.FinishOrderProcessing() {
+			if job.Eng().FinishOrderProcessing() {
 				finished = true
 				break
 			}
@@ -1307,7 +1307,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 // frozen into the journal without sending and a restart resends them. Entries
 // are dropped with a warning: a fresh entry after a failure would be stale.
 func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
-	qe, qx := job.DrainOrderRequests()
+	qe, qx := job.Eng().DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
 	for _, r := range ent {
 		if r == nil {

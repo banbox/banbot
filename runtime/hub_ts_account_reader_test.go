@@ -16,7 +16,7 @@ import (
 
 func tsMetricsJob(rt *Runtime) *strat.StratJob {
 	job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "ts-metrics"}}
-	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	return job
 }
 

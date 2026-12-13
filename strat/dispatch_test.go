@@ -112,7 +112,7 @@ func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 	if f := job.flags.Load(); f != 0 {
 		t.Fatalf("flags before bind = %b", f)
 	}
-	job.SetData(evt)
+	job.Eng().SetData(evt)
 	if f := job.flags.Load(); f&jobFlagBound == 0 || f&jobFlagEvents == 0 {
 		t.Fatalf("flags after bind = %b", f)
 	}
@@ -120,12 +120,12 @@ func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 		t.Fatalf("hub cache floor not raised at bind: %+v", job.DataHub)
 	}
 	hub := job.DataHub
-	job.SetData(evt)
+	job.Eng().SetData(evt)
 	if job.DataHub != hub || !job.wantsEvents() {
 		t.Fatal("steady-state SetData rebound the job")
 	}
 	plain := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{}}
-	plain.SetData(evt)
+	plain.Eng().SetData(evt)
 	if plain.wantsEvents() || plain.flags.Load()&jobFlagBound == 0 {
 		t.Fatalf("plain job flags = %b", plain.flags.Load())
 	}

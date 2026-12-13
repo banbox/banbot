@@ -52,7 +52,7 @@ func reconcileRolls(strategies *strat.State, mgrOf func(account string) IOrderMg
 		if store, ok := mgr.(rollIntentStore); ok {
 			for _, req := range store.PendingRollEntries(job, strategies) {
 				log.Warn("resuming a roll entry interrupted by a restart", zap.String("pair", job.Ins.Symbol), zap.String("command", req.CommandID))
-				job.HoldRollEntry(req)
+				job.Eng().HoldRollEntry(req)
 			}
 		}
 		done := map[string]bool{}

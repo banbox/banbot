@@ -366,7 +366,7 @@ func (t *Trader) bindJobRuntime(job *strat.StratJob) {
 	if t.runtime.Market != nil {
 		prices = t.runtime.Market.Prices
 	}
-	job.BindRuntimeMarket(prices, t.runtime.Clock)
+	job.Eng().BindRuntimeMarket(prices, t.runtime.Clock)
 }
 
 func (t *Trader) TimeMS() int64 {
@@ -715,8 +715,8 @@ func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.Instr
 	if job.Strat.OnData == nil {
 		return nil
 	}
-	fields := job.SetData(evt)
-	job.SetWarmUp(evt.IsWarmUp)
+	fields := job.Eng().SetData(evt)
+	job.Eng().SetWarmUp(evt.IsWarmUp)
 	num1, num2 := strat.GetJobInOutNum(job)
 	job.Strat.OnData(job, strat.DataEvent{DataFields: fields, Role: role, Symbol: exs})
 	strat.CheckJobInOutNum(job, "OnData", num1, num2)
@@ -1134,10 +1134,10 @@ func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt 
 		}
 		var fields *strat.DataFields
 		if job.Strat.OnData != nil {
-			fields = job.SetData(evt)
+			fields = job.Eng().SetData(evt)
 		}
-		job.SetWarmUp(isWarmup)
-		job.InitBar(curOrders)
+		job.Eng().SetWarmUp(isWarmup)
+		job.Eng().InitBar(curOrders)
 		if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
 			return err
 		}
@@ -1152,11 +1152,11 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	key := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	for job := range executionInfoJobs(infoJobs, t.runtime) {
 		t.bindJobRuntime(job)
-		if handledJobs[job] || job.HiddenDataSub(key) {
+		if handledJobs[job] || job.Eng().HiddenDataSub(key) {
 			continue
 		}
-		fields := job.SetData(evt)
-		job.SetWarmUp(isWarmup)
+		fields := job.Eng().SetData(evt)
+		job.Eng().SetWarmUp(isWarmup)
 		num1, num2 := strat.GetJobInOutNum(job)
 		if job.Strat.OnData != nil {
 			job.Strat.OnData(job, strat.DataEvent{
@@ -1244,10 +1244,10 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		}
 		var fields *strat.DataFields
 		if job.Strat.OnData != nil {
-			fields = job.SetData(evt)
+			fields = job.Eng().SetData(evt)
 		}
-		job.SetWarmUp(isWarmup)
-		job.InitBar(curOrders)
+		job.Eng().SetWarmUp(isWarmup)
+		job.Eng().InitBar(curOrders)
 		if !parallelOnBar {
 			if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
 				return err
@@ -1270,12 +1270,12 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		}
 	}
 	for job := range executionInfoJobs(infoJobs, t.runtime) {
-		if handledJobs[job] || job.HiddenDataSub(subKey) {
+		if handledJobs[job] || job.Eng().HiddenDataSub(subKey) {
 			continue
 		}
 		t.bindJobRuntime(job)
-		fields := job.SetData(evt)
-		job.SetWarmUp(isWarmup)
+		fields := job.Eng().SetData(evt)
+		job.Eng().SetWarmUp(isWarmup)
 		num1, num2 := strat.GetJobInOutNum(job)
 		if job.Strat.OnData != nil {
 			job.Strat.OnData(job, strat.DataEvent{
@@ -1319,7 +1319,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
-	job.BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
+	job.Eng().BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
 	if job.Strat.OnData != nil {
 		job.Strat.OnData(job, strat.DataEvent{
 			DataFields: fields,
@@ -1329,7 +1329,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 	} else if job.Strat.OnBar != nil {
 		job.Strat.OnBar(job)
 	}
-	job.AfterBar(evt) // session close
+	job.Eng().AfterBar(evt) // session close
 	isWarmup := job.IsWarmUpState()
 	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
 	if !barExpired {
@@ -1337,7 +1337,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
 		}
 	} else {
-		entryNum := job.PendingEntryCount()
+		entryNum := job.Eng().PendingEntryCount()
 		if t.liveMode() && !isWarmup && entryNum > 0 {
 			t.Logger().Info("skip open orders by bar expired", zap.String("acc", account),
 				zap.String("pair", t.seriesSymbol(evt)), zap.String("tf", evt.TimeFrame),
@@ -1345,7 +1345,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 			if strategyState := t.strategyState(); strategyState != nil {
 				strategyState.AddAccFailOpens(account, strat.FailOpenBarTooLate, entryNum)
 			}
-			_ = job.DropEntryRequests()
+			_ = job.Eng().DropEntryRequests()
 		}
 	}
 	if !isWarmup {

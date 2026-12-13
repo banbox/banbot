@@ -122,8 +122,8 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	}
 	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
 	manager = biz.GetOdMgr(f.rt.Trading, "default").(*biz.SharedOrderMgr)
-	f.job.BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	f.job.BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {
 		t.Fatal(err)
 	}

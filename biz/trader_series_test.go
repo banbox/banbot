@@ -84,7 +84,7 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 	evt.Values["signal"] = 2.5
 
 	trader := &Trader{}
-	fields := job.SetData(evt)
+	fields := job.Eng().SetData(evt)
 	if err := trader.onAccountDataSeriesJob(nil, job, evt, fields, false); err != nil {
 		t.Fatalf("onAccountDataSeriesJob returned error: %v", err)
 	}

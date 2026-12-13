@@ -1,8 +1,8 @@
 package factor
 
 import (
-	"github.com/banbox/banbot/series"
 	"fmt"
+	"github.com/banbox/banbot/series"
 	"math"
 	"os"
 	"runtime"
@@ -120,7 +120,7 @@ func BenchmarkArchitectureHotPath(b *testing.B) {
 								values[sid] = fields
 								event := testRecord(sid, int64(bar)*3600000, fields).Series
 								for _, job := range jobs[i] {
-									job.SetData(&event)
+									job.Eng().SetData(&event)
 									job.Strat.OnBar(job)
 								}
 								if bar == hours && len(jobs[i]) > 0 {

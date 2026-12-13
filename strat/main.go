@@ -134,7 +134,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 			codes := make([]string, 0, len(exsList)/2)
 			for _, jobs := range accJobs {
 				if job, ok := jobs[polID]; ok {
-					snapshot := job.ExecutionSnapshot()
+					snapshot := job.Eng().ExecutionSnapshot()
 					if snapshot.MaxOpenLong >= 0 || snapshot.MaxOpenShort >= 0 {
 						holdNum += 1
 						oldAddPairs[job.Ins.ID] = true
@@ -242,7 +242,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 			resJobs := make(map[string]*StratJob)
 			for name := range colls.MapKeys(envJobs, strict) {
 				job := envJobs[name]
-				snapshot := job.ExecutionSnapshot()
+				snapshot := job.Eng().ExecutionSnapshot()
 				if snapshot.MaxOpenLong == -1 && snapshot.MaxOpenShort == -1 {
 					// disable open order
 					if snapshot.EnteredNum > 0 && holdPosition {
@@ -257,7 +257,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 						exitJobs[job] = true
 						exitPairs[job.Ins.ID] = true
 						if jobHasOutstandingOrders(job) || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
-							job.SetPairRemovalPending(true)
+							job.Eng().SetPairRemovalPending(true)
 							resJobs[name] = job
 							exitOds = append(exitOds, snapshot.LongOrders...)
 							exitOds = append(exitOds, snapshot.ShortOrders...)
@@ -278,7 +278,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 				}
 				for name := range colls.MapKeys(resJobs, strict) {
 					j := resJobs[name]
-					if j.PairRemovalPending() {
+					if j.Eng().PairRemovalPending() {
 						continue
 					}
 					hasLiveJob = true
@@ -622,7 +622,7 @@ func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, d
 				zap.String("strat", polID))
 			continue
 		}
-		snapshot := job.ExecutionSnapshot()
+		snapshot := job.Eng().ExecutionSnapshot()
 		if snapshot.MaxOpenShort >= 0 || snapshot.MaxOpenLong >= 0 {
 			// 已事先允许，跳过避免重复计数
 			continue
@@ -635,7 +635,7 @@ func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, d
 			} else if dirt == core.OdDirtLong {
 				maxShort = -1
 			}
-			job.SetOpenLimits(maxLong, maxShort)
+			job.Eng().SetOpenLimits(maxLong, maxShort)
 		}
 	}
 	return newAdd, nil
@@ -732,13 +732,13 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 		}
 		var subs []*DataSub
 		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
-			limits := job.ExecutionSnapshot()
+			limits := job.Eng().ExecutionSnapshot()
 			if allowOpen {
-				job.SetOpenLimits(maxLong, maxShort)
+				job.Eng().SetOpenLimits(maxLong, maxShort)
 			}
 			subs = CollectDataSubs(job)
 			if ok && allowOpen {
-				job.SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
+				job.Eng().SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
 			}
 		}
 		if err := checkHistoricalReferenceSubscriptions(jobRT.core, symbols, subs); err != nil {
@@ -781,7 +781,7 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 			}
 			envJobs[stgy.Name] = job
 			if item.allowOpen {
-				job.SetOpenLimits(maxLong, maxShort)
+				job.Eng().SetOpenLimits(maxLong, maxShort)
 			}
 			// Load subscription information for other targets
 			// 加载订阅其他标的信息
@@ -812,7 +812,7 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 					jobKey := JobKey{Strat: stgy.Name, Sid: exs.ID, TF: tf}
 					if job.derivedSubs.Load() != nil {
 						for key, items := range infoJobs {
-							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || job.HiddenDataSub(key) {
+							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || job.Eng().HiddenDataSub(key) {
 								if items[jobKey] == job {
 									delete(items, jobKey)
 								}
@@ -899,10 +899,10 @@ func (strategyState *State) resetJobsLocked(state *core.State, orderState *ormo.
 			jobs := accJobs[envKey]
 			for name := range colls.MapKeys(jobs, strict) {
 				job := jobs[name]
-				job.InitBar(odList)
-				snapshot := job.ExecutionSnapshot()
+				job.Eng().InitBar(odList)
+				snapshot := job.Eng().ExecutionSnapshot()
 				if job.Strat.OrderOnRotation != "open" || snapshot.OrderNum == 0 {
-					job.SetOpenLimits(-1, -1)
+					job.Eng().SetOpenLimits(-1, -1)
 				} else {
 					enableAdmissionPair(state, job.Ins.ID)
 				}
@@ -915,7 +915,7 @@ func jobHasOutstandingOrders(job *StratJob) bool {
 	if job == nil {
 		return false
 	}
-	snapshot := job.ExecutionSnapshot()
+	snapshot := job.Eng().ExecutionSnapshot()
 	if snapshot.EnteredNum > 0 {
 		return true
 	}
@@ -971,7 +971,7 @@ func FinalizePairRotation(strategyState *State, coreStates ...*core.State) {
 	for account, jobs := range strategyState.accJobs {
 		for envKey, envJobs := range jobs {
 			for name, job := range envJobs {
-				if job == nil || !job.PairRemovalPending() || jobHasOutstandingOrders(job) {
+				if job == nil || !job.Eng().PairRemovalPending() || jobHasOutstandingOrders(job) {
 					continue
 				}
 				strategyState.removeDerivedJob(account, job)
@@ -1022,7 +1022,7 @@ func (s *State) hasPendingPairRemoval() bool {
 	for _, jobs := range s.accJobs {
 		for _, envJobs := range jobs {
 			for _, job := range envJobs {
-				if job != nil && job.PairRemovalPending() {
+				if job != nil && job.Eng().PairRemovalPending() {
 					return true
 				}
 			}

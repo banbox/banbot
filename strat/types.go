@@ -228,7 +228,8 @@ func (s *StratJob) rtSymbols() *orm.Catalog {
 
 // BindRuntimeMarket attaches the runtime's price state and market clock to a
 // job. Strategy callbacks keep using direct receiver fields.
-func (s *StratJob) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
+func (e JobEngine) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -246,7 +247,8 @@ func (s *StratJob) BindRuntimeMarket(prices *marketstate.PriceState, clock *btim
 }
 
 // BindRuntimeState attaches the explicit state used by strategy callbacks.
-func (s *StratJob) BindRuntimeState(state *State, coreState *core.State, clock *btime.ClockState) {
+func (e JobEngine) BindRuntimeState(state *State, coreState *core.State, clock *btime.ClockState) {
+	s := e.job
 	if s == nil {
 		return
 	}
@@ -274,7 +276,8 @@ func (s *StratJob) BindRuntimeState(state *State, coreState *core.State, clock *
 }
 
 // OpenOrdersSnapshot returns this job account's runtime-owned order view.
-func (s *StratJob) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
+func (e JobEngine) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
+	s := e.job
 	if s == nil || s.jobState() == nil {
 		return nil, false
 	}

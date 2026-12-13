@@ -129,7 +129,7 @@ func feedBar(t testing.TB, job *strat.StratJob, bar int) {
 	if err := job.Env.OnBar(at, price, price+1, price-1, price, 100, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	fields := job.SetData(event)
+	fields := job.Eng().SetData(event)
 	job.Strat.OnData(job, strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: job.Ins})
 }
 
@@ -535,7 +535,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	cs := core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
-	job.BindRuntimeState(env.state, cs, nil)
+	job.Eng().BindRuntimeState(env.state, cs, nil)
 	h := &scriptStrat{state: env.state, name: "fake"}
 	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: "e"}
 	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
@@ -607,7 +607,7 @@ function onData(ctx){ throw new Error('boom'); }`
 	}
 	recordIntents(env.state, &intentRec{})
 	job := newScriptJob(t, ts, "BTC/USDT")
-	job.BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeBacktest)), nil)
+	job.Eng().BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeBacktest)), nil)
 	var msg string
 	func() {
 		defer func() {
@@ -644,7 +644,7 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	job.Account = "acc"
-	job.BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd)), nil)
+	job.Eng().BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd)), nil)
 	var got TradeRequest
 	released := 0
 	var denyErr error

@@ -100,7 +100,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 	sma1800 := math.NaN()
 	for i := 1; i <= 1850; i++ {
 		ts := int64(i) * stepMS
-		updated := job.SetData(&orm.DataSeries{
+		updated := job.Eng().SetData(&orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
 			Ins:       exs,
@@ -293,7 +293,7 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 
 	// 4. After feeding BTC 1d kline into job, RefEnv works with "BTC" and "BTC/USDT:USDT" (no spot-to-contract rewriting).
 	btcExs := btcSub.Ins
-	job.SetData(&orm.DataSeries{
+	job.Eng().SetData(&orm.DataSeries{
 		Source:    orm.SeriesSourceKline,
 		Sid:       btcExs.ID,
 		Ins:       btcExs,

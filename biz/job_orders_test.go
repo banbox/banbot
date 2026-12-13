@@ -30,7 +30,7 @@ func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 		manager := &jobOrderProcessorStub{err: errs.NewMsg(core.ErrBadConfig, "sentinel")}
 		deps.Trading.SetOrderManager("same", manager)
 		job := &strat.StratJob{Account: "same", LongOrders: []*ormo.InOutOrder{{}}}
-		job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 		entered, _, err := ProcessJobOrders(job)
 		if err != manager.err || len(entered) != 1 || len(manager.jobs) != 1 || manager.jobs[0] != job {
 			t.Fatalf("runtime %d did not use its manager", i)
@@ -49,13 +49,13 @@ func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
 	})
 	for _, state := range []*strat.State{deps.Strategies, strat.NewState()} {
 		job := &strat.StratJob{Account: "same"}
-		job.BindRuntimeState(state, deps.Core, deps.Clock)
+		job.Eng().BindRuntimeState(state, deps.Core, deps.Clock)
 		if _, _, err := ProcessJobOrders(job); err == nil {
 			t.Fatal("incomplete runtime accepted order processing")
 		}
 	}
 	partial := &strat.StratJob{Account: "same"}
-	partial.BindRuntimeMarket(deps.Market.Prices, deps.Clock)
+	partial.Eng().BindRuntimeMarket(deps.Market.Prices, deps.Clock)
 	if _, _, err := ProcessJobOrders(partial); err == nil {
 		t.Fatal("partially bound runtime accepted order processing")
 	}
@@ -86,7 +86,7 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 		t.Fatalf("completing a previously missing registry failed: %v", err)
 	}
 	job := &strat.StratJob{Account: "same"}
-	job.BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	if _, _, err := ProcessJobOrders(job); err != nil || len(manager.jobs) != 1 {
 		t.Fatalf("completed runtime did not process the job: %v", err)
 	}

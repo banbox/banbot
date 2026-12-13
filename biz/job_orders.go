@@ -13,7 +13,7 @@ func ProcessJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrd
 	if job == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job is required")
 	}
-	if entered, exited, err, bound := job.ProcessRuntimeOrders(); bound {
+	if entered, exited, err, bound := job.Eng().ProcessRuntimeOrders(); bound {
 		return entered, exited, err
 	}
 	return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job of account %s is not bound to a runtime order processor", job.Account)

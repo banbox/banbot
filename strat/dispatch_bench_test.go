@@ -54,9 +54,9 @@ func BenchmarkBarDispatch(b *testing.B) {
 				n++
 				jobs := state.JobMapView("default", EnvKey{Sid: evt.Sid, TF: evt.TimeFrame})
 				for _, job := range jobs {
-					job.SetData(evt)
-					job.BeforeBar(evt)
-					job.AfterBar(evt)
+					job.Eng().SetData(evt)
+					job.Eng().BeforeBar(evt)
+					job.Eng().AfterBar(evt)
 				}
 			}
 		})

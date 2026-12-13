@@ -149,7 +149,7 @@ func (t *Trader) deliverDerived(stream *derivedStream, row *orm.DataSeries) {
 	accounts := executionAccountConfigs(t.runtime)
 	for _, consumer := range stream.Consumers {
 		account, job := consumer.Account, consumer.Job
-		if cfg := accounts[account]; cfg != nil && cfg.NoTrade || job.PairRemovalPending() {
+		if cfg := accounts[account]; cfg != nil && cfg.NoTrade || job.Eng().PairRemovalPending() {
 			continue
 		}
 		t.bindJobRuntime(job)

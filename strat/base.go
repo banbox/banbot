@@ -680,7 +680,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		if !core.IsLimitOrder(req.OrderType) {
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "`ExitReq.Limit` is invalid for Market order")
 		}
-		snapshot := s.ExecutionSnapshot()
+		snapshot := s.Eng().ExecutionSnapshot()
 		hasLong := len(snapshot.LongOrders) > 0
 		hasShort := len(snapshot.ShortOrders) > 0
 		if req.Dirt == core.OdDirtBoth {
@@ -931,7 +931,7 @@ func (s *StratJob) PositionAvgPrice(dirt float64, enterTag string) float64 {
 }
 
 func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt < 0 {
 		return snapshot.ShortOrders
 	} else if dirt > 0 {
@@ -945,7 +945,7 @@ func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
 }
 
 func (s *StratJob) GetOrderNum(dirt float64) int {
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt > 0 {
 		return len(snapshot.LongOrders)
 	} else if dirt < 0 {
@@ -1024,7 +1024,7 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 	if s.GetOrderNum(dirt) == 0 {
 		return nil
 	}
-	snapshot := s.ExecutionSnapshot()
+	snapshot := s.Eng().ExecutionSnapshot()
 	if dirt == 0 && len(snapshot.LongOrders) > 0 && len(snapshot.ShortOrders) > 0 {
 		panic(fmt.Sprintf("%v SetAll%s.dirt should be 1/-1 when both long/short orders exists!", s.Strat.Name, key))
 	}

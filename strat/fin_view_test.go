@@ -119,8 +119,8 @@ func finBar(ins *orm.Instrument, startMS int64, warm bool) *orm.DataSeries {
 func (h *finHarness) feed(from, to int64, warm bool) {
 	for ts := from; ts <= to; ts += finTestDay {
 		evt := finBar(h.job.Ins, ts, warm)
-		fields := h.job.SetData(evt)
-		h.job.SetWarmUp(evt.IsWarmUp)
+		fields := h.job.Eng().SetData(evt)
+		h.job.Eng().SetWarmUp(evt.IsWarmUp)
 		h.job.Strat.OnData(h.job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: evt.Ins})
 	}
 }
@@ -345,7 +345,7 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	}}
 	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: own, TimeFrame: "1d"}
 	job.DataHub = newJobDataHub(job)
-	step := func(day int64) { job.SetData(finBar(own, day, false)) }
+	step := func(day int64) { job.Eng().SetData(finBar(own, day, false)) }
 
 	step(finDate(2023, 1, 31)) // ends 02-01 00:00
 	if v := job.Fin(subTTM); v.Float("revenue") != 460 || v.Period() != orm.FinPeriodTTM || v.PeriodEnd() != finQ4y22 {
@@ -413,8 +413,8 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 	job.DataHub = newJobDataHub(job)
 	bar := func(day int64, warm bool) float64 {
 		job.Env.TimeStop = day + finTestDay
-		job.SetWarmUp(warm)
-		job.InitBar(nil)
+		job.Eng().SetWarmUp(warm)
+		job.Eng().InitBar(nil)
 		return job.Fin(sub).Float("revenue")
 	}
 	if got := bar(finDate(2022, 7, 19), true); got != 100 {
@@ -465,7 +465,7 @@ func TestFinSubsAreNotFeedSubscriptions(t *testing.T) {
 	// a job without a State has empty views instead of failing
 	stgy.OnDataSubs = func(*StratJob) []*DataSub { return []*DataSub{fin, ref} }
 	job.DataHub = newJobDataHub(job)
-	job.SetData(finBar(ins, finDate(2023, 1, 2), false))
+	job.Eng().SetData(finBar(ins, finDate(2023, 1, 2), false))
 	if v := job.Fin(fin); v == nil || v.OK() || !math.IsNaN(v.Float("revenue")) || v.Field("revenue") != 0 {
 		t.Fatalf("stateless view")
 	}
@@ -516,7 +516,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		t.Fatalf("sync demands: %+v", synced)
 	}
 	for _, job := range []*StratJob{jobA1, jobA2, jobB} {
-		job.SetData(finBar(job.Ins, finDate(2022, 8, 1), false))
+		job.Eng().SetData(finBar(job.Ins, finDate(2022, 8, 1), false))
 	}
 	if len(store.calls) != 1 {
 		t.Fatalf("the first events must not load again: %d", len(store.calls))
@@ -531,7 +531,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	}
 	// a job added later (pair refresh) loads only its own instrument; an instrument without rows is empty
 	jobC, subC := newJob(c, "acc1", "revenue")
-	jobC.SetData(finBar(c, finDate(2022, 8, 2), false))
+	jobC.Eng().SetData(finBar(c, finDate(2022, 8, 2), false))
 	if len(store.calls) != 2 || !slices.Equal(store.calls[1].Sids, []int32{113}) || len(synced) != 2 || synced[1][0].Ins != c {
 		t.Fatalf("incremental load: %+v", store.calls)
 	}
@@ -540,12 +540,12 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	}
 	// a view that needs another field reloads the statement view; the other jobs move to the new timeline
 	jobA3, subA3 := newJob(a, "acc3", "net_income")
-	jobA3.SetData(finBar(a, finDate(2022, 8, 2), false))
+	jobA3.Eng().SetData(finBar(a, finDate(2022, 8, 2), false))
 	if len(store.calls) != 3 || !slices.Equal(store.calls[2].Sids, []int32{111, 112, 113}) ||
 		!slices.Equal(store.calls[2].Fields, []string{"revenue", "net_income"}) || len(synced) != 2 {
 		t.Fatalf("field growth: %+v", store.calls[len(store.calls)-1])
 	}
-	jobA1.SetData(finBar(a, finDate(2022, 8, 2), false))
+	jobA1.Eng().SetData(finBar(a, finDate(2022, 8, 2), false))
 	if next := state.FinTimeline("fin_income", a.ID); next == tlA || jobA1.Fin(subA1).tl != next || jobA3.Fin(subA3).tl != next ||
 		jobA1.Fin(subA1).Float("revenue") != 110 || jobA3.Fin(subA3).Float("net_income") != 11 ||
 		!math.IsNaN(jobA1.Fin(subA1).Float("net_income")) {
@@ -567,16 +567,16 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 				t.Fatalf("a back-test must not run without the fundamentals it declared")
 			}
 		}()
-		jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 2), false))
+		jobD.Eng().SetData(finBar(jobD.Ins, finDate(2022, 8, 2), false))
 	}()
 	if _, err := state.RefreshFundamentals(context.Background()); err == nil || state.FinTimeline("fin_income", a.ID) == nil {
 		t.Fatalf("a failed refresh keeps the loaded timelines")
 	}
 	// live retries on the next event instead
 	state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
-	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 3), false))
+	jobD.Eng().SetData(finBar(jobD.Ins, finDate(2022, 8, 3), false))
 	store.err = nil
-	jobD.SetData(finBar(jobD.Ins, finDate(2022, 8, 4), false))
+	jobD.Eng().SetData(finBar(jobD.Ins, finDate(2022, 8, 4), false))
 	if jobD.fin == nil || len(jobD.fin.views) != 1 {
 		t.Fatalf("live must bind once the storage answers again")
 	}
@@ -630,10 +630,10 @@ func TestFinViewAdvanceDoesNotAllocate(t *testing.T) {
 		t.Fatalf("a job without fundamentals must share the empty state")
 	}
 	evt := finBar(plain.Ins, now, false)
-	plain.SetData(evt)
+	plain.Eng().SetData(evt)
 	base := testing.AllocsPerRun(200, func() { evt.TimeMS += finTestDay; evt.EndMS += finTestDay; plain.DataHub.Set(evt) })
 	evt.TimeMS, evt.EndMS = evt.TimeMS+finTestDay, evt.EndMS+finTestDay
-	if allocs := testing.AllocsPerRun(200, func() { evt.TimeMS += finTestDay; evt.EndMS += finTestDay; plain.SetData(evt) }); allocs > base {
+	if allocs := testing.AllocsPerRun(200, func() { evt.TimeMS += finTestDay; evt.EndMS += finTestDay; plain.Eng().SetData(evt) }); allocs > base {
 		t.Fatalf("SetData of a job without fundamentals allocates %v, the hub alone %v", allocs, base)
 	}
 }

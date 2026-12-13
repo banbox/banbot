@@ -75,8 +75,8 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
-	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	job.ExgStopLoss = true
 	rt.Market.Prices.SetBarPriceAt(100, job.Ins, 100)
 	job.Strat.OnBar = func(s *strat.StratJob) {

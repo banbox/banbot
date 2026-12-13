@@ -226,8 +226,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	}
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
-	job.BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
@@ -320,7 +320,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				return
 			}
 			callbacks++
-			orders, ok := s.OpenOrdersSnapshot()
+			orders, ok := s.Eng().OpenOrdersSnapshot()
 			var held, waiting *ormo.InOutOrder
 			for _, od := range orders {
 				if od.ID == entries[0].ID {

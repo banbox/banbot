@@ -49,8 +49,8 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 		if symbol == nil || symbol.Symbol != job.Ins.Symbol {
 			return errors.New("runtime: legacy job symbol not bound")
 		}
-		job.BindRuntimeState(r.Strategies, r.Core, r.Clock)
-		job.BindRuntimeMarket(r.Market.Prices, r.Clock)
+		job.Eng().BindRuntimeState(r.Strategies, r.Core, r.Clock)
+		job.Eng().BindRuntimeMarket(r.Market.Prices, r.Clock)
 		key := strat.Key(job.Ins, job.TimeFrame)
 		if groups[key] == nil {
 			groups[key] = map[string]*strat.StratJob{}
@@ -74,18 +74,18 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 					expanded = append(expanded, sub)
 					continue
 				}
-				bound, legs, err := job.ExpandDerivedSub(sub)
+				bound, legs, err := job.Eng().ExpandDerivedSub(sub)
 				if err != nil {
 					return err
 				}
-				if !job.HasDerivedSubscriptions() {
+				if !job.Eng().HasDerivedSubscriptions() {
 					subs = append(subs, legs...)
 				}
 				expanded = append(expanded, bound)
 			}
 			jobSubs = expanded
 		}
-		if !job.HasDerivedSubscriptions() {
+		if !job.Eng().HasDerivedSubscriptions() {
 			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, job, jobSubs); err != nil {
 				return err
 			}

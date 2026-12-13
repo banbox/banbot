@@ -150,13 +150,14 @@ func (s *StratJob) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs
 	if tp := od.GetTakeProfit(); tp != nil && tp.Price > 0 && priceRatio > 0 {
 		req.TakeProfit = tp.Price * priceRatio
 	}
-	s.HoldRollEntry(req)
+	s.Eng().HoldRollEntry(req)
 	return nil
 }
 
 // TakeRollEntries moves the held roll entries into the job's entry requests and reports whether there were any;
 // the order manager then places them with ProcessOrders.
-func (s *StratJob) TakeRollEntries() bool {
+func (e JobEngine) TakeRollEntries() bool {
+	s := e.job
 	if s == nil {
 		return false
 	}
