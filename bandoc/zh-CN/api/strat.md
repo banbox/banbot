@@ -88,7 +88,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`、`kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`（`nDays`为1~366）
 - `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
 - `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`、`kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
-- `ProcessRuntimeOrders()`、`ExecutionSnapshot()`、`IsWarmUpState() bool`、`OrderCounts() (orderNum, enteredNum int)`、`PendingEntryCount() int`
+- `IsWarmUpState() bool`、`OrderCounts() (orderNum, enteredNum int)`
+- 引擎侧方法（`ProcessRuntimeOrders`、`ExecutionSnapshot`、`PendingEntryCount`、`SetData`、`InitBar`、`BeginOrderProcessing` 等）不在 `StratJob` 上，由 biz/runtime 通过 `job.Eng()` 调用，策略不应使用
 
 日内方法的锚点为UTC当日分钟数，状态按任务独立、无未来函数：区间在`Ready`/`Completed`之前`High/Low`等为0；`Applicable=false`表示周期不适用（1d及以上、与区间未对齐，或周期粗于区间且未开启`AllowSingleBarFallback`）。
 

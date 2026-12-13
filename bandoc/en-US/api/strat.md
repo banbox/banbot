@@ -88,7 +88,8 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`, `kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` (`nDays` is 1-366)
 - `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
 - `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`, `kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
-- `ProcessRuntimeOrders()`, `ExecutionSnapshot()`, `IsWarmUpState() bool`, `OrderCounts() (orderNum, enteredNum int)`, `PendingEntryCount() int`
+- `IsWarmUpState() bool`, `OrderCounts() (orderNum, enteredNum int)`
+- Engine-side methods (`ProcessRuntimeOrders`, `ExecutionSnapshot`, `PendingEntryCount`, `SetData`, `InitBar`, `BeginOrderProcessing`, ...) are not on `StratJob`; biz and runtime call them through `job.Eng()` and strategies must not use them
 
 Intraday methods take anchors as UTC minutes of the day; state is kept per job and has no lookahead: range values such as `High/Low` are 0 before `Ready`/`Completed`, and `Applicable=false` means the timeframe does not fit (1d or coarser, not aligned to the range, or coarser than the range without `AllowSingleBarFallback`).
 

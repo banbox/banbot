@@ -58,7 +58,7 @@ exitErr := job.CloseOrders(&strat.ExitReq{
 })
 ```
 
-`OpenOrder` 成功表示请求入队。使用 `OnOrderChange`、实际订单快照及订单 tag 识别成交/撤单。结合 `OnCheckExit` 做自定义逐仓退出，`SetAllStopLoss` 更新保护。入场 `Stop`、`Limit` 可组成 stop-limit，`OCOGroup` 控制同组挂单互斥，`TakeProfits` 支持分级止盈。按单位区分 `Amount`、`LegalCost`、`RiskRate` 与价格距离。止损不保证按触发价成交。用 `AccountEquity()` 和 `AvailableBalance()` 做风险限制。仓位对象与撮合状态由运行时管理。
+`OpenOrder`/`Enter` 成功表示请求入队（`job.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` 是选项式写法，尺寸选项 Amount/Cost/Notional/Risk 至多一个）。使用 `OnOrderChange`、实际订单快照及订单 tag 识别成交/撤单。结合 `OnCheckExit` 做自定义逐仓退出，`SetAllStopLoss` 更新保护。入场 `Stop`、`Limit` 可组成 stop-limit，`OCOGroup` 控制同组挂单互斥，`TakeProfits` 支持分级止盈。按单位区分 `Amount`、`LegalCost`、`RiskRate` 与价格距离。止损不保证按触发价成交。用 `AccountEquity()` 和 `AvailableBalance()` 做风险限制。仓位对象与撮合状态由运行时管理。
 
 ```go
 BatchInOut: true,
@@ -95,4 +95,4 @@ v0.9 研究侧的观察入口见 `biz/backtest_signals.go`、`opt/backtest_lifec
 - 粗周期更新保护。短跑先[核对同刻撮合顺序](lookahead.md#同刻保护单)，用 `verify_fills.py RUN_DIR --primary PROBE_ID --fill-tf 1m` 抽查实际成交时刻的物理 1m 价域。若只有粗周期撮合支持该成交，查细粒度覆盖，启用适用的 `refine_tf: 1m` 后用相同冻结输入重跑 probe，保留前后成交对照。
 - 保护首次激活或收紧时，短跑加入收盘已越过新价的一笔。按冻结源码的订单类型和语义处理：已满足收盘退出条件的，从当前闭合事件提交市价退出。需要保留固定限价的，核对原冻结价、挂单接受和挂单后首个可成交事件。保护可见性以实际生效时点为准。源规则按真实入场价计算保护距离时，逐单关联入场成交和保护生效价。
 - 挂单到期。按实际订单类型核对短跑中的超时路径。时间序列回放的纯 stop 入场需单独验证 `StopBars`。发现自动到期未生效时，按源时钟在当根撮合后定向撤销尚未成交的订单，再按规则刷新。保留按订单 ID 对齐的准入、到期撤销、同根已成交对照和后续不再成交的证据。
-- 保护状态。`GetOrders` 和 `OpenOrdersSnapshot` 返回观测快照。更新保护走运行时支持的委托接口，或在引擎提供真实订单的回调中处理。短跑对照变更后的实际生效价，分批退出后仍须能关联原入场及其已冻结的风险尺度。
+- 保护状态。`GetOrders` 返回观测快照。更新保护走运行时支持的委托接口，或在引擎提供真实订单的回调中处理。短跑对照变更后的实际生效价，分批退出后仍须能关联原入场及其已冻结的风险尺度。
