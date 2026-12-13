@@ -52,8 +52,11 @@ func migrateExecutionSchema(tx *sql.Tx) error {
 		if err := tx.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil {
 			return err
 		}
-		if version != 1 && version != 2 && version != 3 && version != 4 {
+		if version < 1 || version > schemaVersion {
 			return errors.New("execution: unsupported ledger schema version")
+		}
+		if err := ensureEventOrderColumn(tx); err != nil {
+			return err
 		}
 		if version == 1 {
 			for _, check := range []struct{ name, query string }{
@@ -93,7 +96,14 @@ func migrateExecutionSchema(tx *sql.Tx) error {
 			if err := migrateCheckpoints(tx); err != nil {
 				return err
 			}
-			if _, err := tx.Exec("DELETE FROM exec_schema; INSERT INTO exec_schema VALUES(4)"); err != nil {
+		}
+		if version < 5 {
+			if err := migrateCompactPayloads(tx); err != nil {
+				return err
+			}
+		}
+		if version < schemaVersion {
+			if _, err := tx.Exec("DELETE FROM exec_schema; INSERT INTO exec_schema VALUES(" + strconv.Itoa(schemaVersion) + ")"); err != nil {
 				return err
 			}
 		}
@@ -119,8 +129,8 @@ func verifyLegacyFillMirrors(tx *sql.Tx) error {
 		if err := rows.Scan(&account, &eventID, &orderID, &steps, &feeBody, &body); err != nil {
 			return err
 		}
-		var report ledger.FillReport
-		if err := json.Unmarshal([]byte(body), &report); err != nil {
+		report, err := decodeFillReport(body)
+		if err != nil {
 			return err
 		}
 		fee, err := dnum.NewFromString(feeBody)
@@ -279,3 +289,103 @@ func migrateOrderAttempts(tx *sql.Tx) error {
 	_, err = tx.Exec("DROP TABLE exec_attempt")
 	return err
 }
+
+
+// ensureEventOrderColumn adds exec_event.order_id to a store created before it existed.
+func ensureEventOrderColumn(tx *sql.Tx) error {
+	present, err := tableExists(tx, "exec_event")
+	if err != nil || !present {
+		return err
+	}
+	var has int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('exec_event') WHERE name='order_id'").Scan(&has); err != nil || has != 0 {
+		return err
+	}
+	_, err = tx.Exec("ALTER TABLE exec_event ADD COLUMN order_id TEXT NOT NULL DEFAULT ''")
+	return err
+}
+
+
+// migrateCompactPayloads rewrites the JSON order definitions and ExchangeFill events of a store older than
+// schema 5 into the compact form (payload_codec.go) and fills exec_event.order_id of the fills. It runs inside
+// the schema transaction, so a crash leaves the old store untouched. A row is rewritten only when decoding the
+// compact form reproduces the original document exactly (for events: byte for byte, so archives and readers
+// see the same JSON); a row that does not round-trip stays JSON, which every reader still understands.
+func migrateCompactPayloads(tx *sql.Tx) error {
+	if _, err := tx.Exec("UPDATE exec_event SET order_id=json_extract(payload,'$.OrderID') WHERE kind='ExchangeFill' AND order_id='' AND json_valid(payload)"); err != nil {
+		return err
+	}
+	type rewrite struct{ account, id, payload string }
+	page := func(query string, after [2]string, fn func(account, id, payload string) (string, bool, error), update string) error {
+		for {
+			rows, err := tx.Query(query, after[0], after[1], migrationPage)
+			if err != nil {
+				return err
+			}
+			var batch []rewrite
+			var last [2]string
+			for rows.Next() {
+				var account, id, payload string
+				if err := rows.Scan(&account, &id, &payload); err != nil {
+					rows.Close()
+					return err
+				}
+				last = [2]string{account, id}
+				if next, ok, err := fn(account, id, payload); err != nil {
+					rows.Close()
+					return err
+				} else if ok {
+					batch = append(batch, rewrite{account, id, next})
+				}
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			for _, r := range batch {
+				if _, err := tx.Exec(update, []byte(r.payload), r.account, r.id); err != nil {
+					return err
+				}
+			}
+			if last == ([2]string{}) {
+				return nil
+			}
+			after = last
+		}
+	}
+	if err := page("SELECT account,id,payload FROM exec_order WHERE typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", [2]string{},
+		func(_, _, payload string) (string, bool, error) {
+			order, err := decodeOrderIntent(payload)
+			if err != nil {
+				return "", false, nil
+			}
+			compact, err := encodeOrderIntent(order)
+			if err != nil {
+				return "", false, nil
+			}
+			back, err := decodeOrderIntent(compact)
+			if err != nil {
+				return "", false, nil
+			}
+			want, _ := json.Marshal(order)
+			have, _ := json.Marshal(back)
+			return compact, string(want) == string(have), nil
+		}, "UPDATE exec_order SET payload=? WHERE account=? AND id=?"); err != nil {
+		return err
+	}
+	return page("SELECT account,id,payload FROM exec_event WHERE kind='ExchangeFill' AND typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", [2]string{},
+		func(_, _, payload string) (string, bool, error) {
+			report, err := decodeFillReport(payload)
+			if err != nil {
+				return "", false, nil
+			}
+			compact := encodeFillReport(report)
+			document, err := EventJSON("ExchangeFill", []byte(compact))
+			return compact, err == nil && string(document) == payload, nil
+		}, "UPDATE exec_event SET payload=? WHERE account=? AND id=?")
+}
+
+
+// migrationPage bounds the rows one schema-migration read pages through.
+const migrationPage = 500

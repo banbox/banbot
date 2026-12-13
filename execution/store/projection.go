@@ -46,7 +46,11 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 			return err
 		}
 		for _, r := range rows {
-			events = append(events, CommittedEvent{ID: r.ID, Kind: r.Kind, Checkpoint: r.Checkpoint, Payload: json.RawMessage(r.Payload)})
+			payload, err := EventJSON(r.Kind, []byte(r.Payload))
+			if err != nil {
+				return err
+			}
+			events = append(events, CommittedEvent{ID: r.ID, Kind: r.Kind, Checkpoint: r.Checkpoint, Payload: json.RawMessage(payload)})
 		}
 		for n := range events {
 			postings, err := tx.Repo.EventPostings(events[n].ID)

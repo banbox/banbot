@@ -12,9 +12,16 @@ import (
 
 
 func (s *Store) RecordEvent(tx *StoreTxn, id, kind, body string) (bool, error) {
+	return s.recordEvent(tx, id, kind, body, "")
+}
+
+
+// recordEvent appends an immutable event once: a replay with the same kind and payload is a no-op, any other
+// replay is ErrEventReused. orderID, when set, is the real order the event concerns.
+func (s *Store) recordEvent(tx *StoreTxn, id, kind, body, orderID string) (bool, error) {
 	oldKind, oldBody, err := tx.Repo.Event(id)
 	if err == nil {
-		if kind != oldKind || body != oldBody {
+		if kind != oldKind || !sameEventPayload(kind, oldBody, body) {
 			return false, ledger.ErrEventReused
 		}
 		return false, nil
@@ -22,7 +29,7 @@ func (s *Store) RecordEvent(tx *StoreTxn, id, kind, body string) (bool, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	if err = tx.Repo.InsertEvent(id, kind, body); err != nil {
+	if err = tx.Repo.InsertOrderEvent(id, kind, body, orderID); err != nil {
 		return false, err
 	}
 	tx.bk.start(id, kind)
@@ -199,11 +206,15 @@ func (s *Store) ApplyFills(ctx context.Context, reports []ledger.FillReport) ([]
 		if !ledger.CanonicalID(report.EventID) || !ledger.CanonicalID(report.OrderID) || report.Steps <= 0 || !report.Price.IsPositive() || report.AtMS < 0 || report.Cost.IsNegative() || report.AuthoritativeSnapshot && (!report.Cumulative || !report.Cost.IsPositive()) {
 			return nil, errors.New("execution: invalid fill report")
 		}
-		body, err := ledger.Payload(report)
-		if err != nil {
-			return nil, err
+		if s.Memory != nil {
+			body, err := ledger.Payload(report)
+			if err != nil {
+				return nil, err
+			}
+			bodies[i] = body
+		} else {
+			bodies[i] = encodeFillReport(report)
 		}
-		bodies[i] = body
 	}
 	applied := make([]bool, len(reports))
 	err := s.Commit(ctx, func(tx *StoreTxn) error {
@@ -227,7 +238,7 @@ func (s *Store) ApplyFills(ctx context.Context, reports []ledger.FillReport) ([]
 func (s *Store) applyFillIn(ctx context.Context, tx *StoreTxn, report ledger.FillReport, body string) (bool, error) {
 	applied := false
 	err := func() error {
-		fresh, err := s.RecordEvent(tx, report.EventID, "ExchangeFill", body)
+		fresh, err := s.recordEvent(tx, report.EventID, "ExchangeFill", body, report.OrderID)
 		if err != nil || !fresh {
 			return err
 		}

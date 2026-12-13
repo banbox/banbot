@@ -61,9 +61,12 @@ func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) 
 }
 
 
+// schemaVersion is the execution ledger schema this code reads and writes; OpenStore migrates older stores to it.
+const schemaVersion = 5
+
 const executionSchema = `
 CREATE TABLE IF NOT EXISTS exec_schema(version INTEGER PRIMARY KEY);
-INSERT OR IGNORE INTO exec_schema VALUES(4);
+INSERT OR IGNORE INTO exec_schema VALUES(5);
 CREATE TABLE IF NOT EXISTS exec_account(account TEXT PRIMARY KEY,key_json TEXT NOT NULL,cash TEXT NOT NULL DEFAULT '0',unassigned TEXT NOT NULL DEFAULT '0',pnl_reclassification TEXT NOT NULL DEFAULT '0',frozen INTEGER NOT NULL DEFAULT 0,checkpoint INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS exec_strategy(account TEXT NOT NULL,strategy TEXT NOT NULL,cash TEXT NOT NULL,fees TEXT NOT NULL DEFAULT '0',funding TEXT NOT NULL DEFAULT '0',PRIMARY KEY(account,strategy));
 CREATE TABLE IF NOT EXISTS exec_plan(account TEXT NOT NULL,id TEXT NOT NULL,sequence INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id),UNIQUE(account,sequence));
@@ -82,7 +85,7 @@ CREATE INDEX IF NOT EXISTS exec_lot_active ON exec_lot(account,quantity) WHERE q
 CREATE INDEX IF NOT EXISTS exec_lot_active_order ON exec_lot(account,strategy,id) WHERE quantity<>0;
 CREATE TABLE IF NOT EXISTS exec_position(account TEXT NOT NULL,instrument TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,instrument));
 CREATE TABLE IF NOT EXISTS exec_external_position(account TEXT NOT NULL,instrument TEXT NOT NULL,quantity INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,instrument));
-CREATE TABLE IF NOT EXISTS exec_event(account TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,checkpoint INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,id));
+CREATE TABLE IF NOT EXISTS exec_event(account TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,checkpoint INTEGER NOT NULL DEFAULT 0,order_id TEXT NOT NULL DEFAULT '',PRIMARY KEY(account,id));
 CREATE UNIQUE INDEX IF NOT EXISTS exec_event_checkpoint ON exec_event(account,checkpoint) WHERE checkpoint>0;
 CREATE INDEX IF NOT EXISTS exec_event_tail ON exec_event(account,checkpoint);
 ` + checkpointSchema + `
@@ -139,7 +142,7 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 		if err := tx.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil {
 			return err
 		}
-		if version != 4 {
+		if version != schemaVersion {
 			return errors.New("execution: unsupported ledger schema version")
 		}
 		_, err := tx.Exec("INSERT OR IGNORE INTO exec_account(account,key_json) VALUES(?,?)", s.AccountID, string(body))
@@ -412,7 +415,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 		return errors.New("execution: allocation quantity must equal real order")
 	}
 	s.rememberInstrument(order.Instrument)
-	body, err := ledger.Payload(order)
+	body, err := s.orderDefinitionPayload(order)
 	if err != nil {
 		return err
 	}
@@ -421,7 +424,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 	return s.Commit(ctx, func(tx *StoreTxn) error {
 		existing, err := tx.Repo.OrderDefinition(order.ID)
 		if err == nil {
-			if existing != body {
+			if !sameOrderDefinition(existing, body) {
 				return errors.New("execution: frozen order identity reused")
 			}
 			return nil
@@ -517,6 +520,16 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 }
 
 
+// orderDefinitionPayload is the stored form of a frozen order: compact binary on a durable store, JSON on the
+// memory store (whose records are archived as JSON documents).
+func (s *Store) orderDefinitionPayload(order ledger.OrderIntent) (string, error) {
+	if s.Memory != nil {
+		return ledger.Payload(order)
+	}
+	return encodeOrderIntent(order)
+}
+
+
 func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	var plan ledger.Plan
 	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
@@ -541,8 +554,21 @@ func (s *Store) ReadOrder(ctx context.Context, db *StoreTxn, id string) (ledger.
 	}
 	o.ClientID, o.ExchangeID, o.State, o.FilledSteps = row.ClientID, row.ExchangeID, row.State, row.Filled
 	o.ReportedFee, o.ReportedCost, o.Attempt, o.Generation = row.Fee, row.Cost, row.Attempt, row.Generation
-	if err := json.Unmarshal([]byte(row.Payload), &o.Intent); err != nil {
-		return o, err
+	if def, ok := db.defs[id]; ok {
+		o.Intent = def
+		o.Intent.Allocations = append([]ledger.FillAllocation(nil), def.Allocations...)
+		o.Intent.RequiresFilled = append([]string(nil), def.RequiresFilled...)
+	} else {
+		if o.Intent, err = decodeOrderIntent(row.Payload); err != nil {
+			return o, err
+		}
+		if db.defs == nil {
+			db.defs = make(map[string]ledger.OrderIntent)
+		}
+		def = o.Intent
+		def.Allocations = append([]ledger.FillAllocation(nil), o.Intent.Allocations...)
+		def.RequiresFilled = append([]string(nil), o.Intent.RequiresFilled...)
+		db.defs[id] = def
 	}
 	// the stored descriptor carries no rule set: re-bind it, or refuse a rule-derived one that is unbound
 	if o.Intent.Instrument, err = s.BoundInstrument(o.Intent.Instrument); err != nil {

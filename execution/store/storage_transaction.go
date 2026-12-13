@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 
@@ -13,6 +15,9 @@ type StoreTxn struct {
 	Repo repository `json:"-"`
 	ctx  context.Context
 	bk   bookSession
+	// defs caches the decoded frozen order definitions this transaction has read: a definition is immutable, and a
+	// fill touches the same order several times (fill, state event, booking). The cache dies with the transaction.
+	defs map[string]ledger.OrderIntent
 }
 
 

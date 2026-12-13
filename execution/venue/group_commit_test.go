@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
 )
@@ -109,5 +110,52 @@ func TestGroupCommitIsAtomicAndReplaySafe(t *testing.T) {
 	}
 	if stored, _ = s.Order(ctx, order.ID); stored.FilledSteps != 3 {
 		t.Fatal(stored.FilledSteps)
+	}
+}
+
+// TestReadsDoNotWaitForTheWriter: a snapshot reader neither blocks behind an open write transaction nor sees
+// its uncommitted rows, and sees them as soon as the commit returned.
+func TestReadsDoNotWaitForTheWriter(t *testing.T) {
+	s, _, _, _ := testStore(t)
+	ctx := context.Background()
+	fundStrategies(t, s)
+	before, err := s.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release, committed := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		committed <- s.Atomically(ctx, func(ctx context.Context) error {
+			if _, err := s.ApplyCashEvent(ctx, ledger.CashEvent{ID: "held-write", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "a", Amount: intentPrice("-10")}, {Strategy: "b", Amount: intentPrice("10")}}}); err != nil {
+				return err
+			}
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+	read := make(chan error, 1)
+	var during ledger.AccountSnapshot
+	go func() {
+		var err error
+		during, err = s.Snapshot(ctx)
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		if err != nil || during.Checkpoint != before.Checkpoint {
+			t.Fatal("reader saw uncommitted state", during.Checkpoint, before.Checkpoint, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("snapshot read blocked behind the open write transaction")
+	}
+	close(release)
+	if err := <-committed; err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Snapshot(ctx)
+	if err != nil || after.Checkpoint <= before.Checkpoint {
+		t.Fatal("committed write invisible to the next read", after.Checkpoint, before.Checkpoint, err)
 	}
 }
