@@ -1,15 +1,2 @@
 # Remaining clone families (see clone_test.go). Format: <file>:<Func> | <file>:<Func> [| ...]  # reason
 # The list may only shrink; merge a family into one helper and delete its line.
-config/historical_coverage.go:normalizeHistoricalCoverageRanges | orm/series/historical_coverage.go:historicalCoverageIntervalsWithOptions | orm/series/historical_coverage.go:historicalPhysicalCoverageBoundsWithListingPrefixWithOptions  # sort+merge of coverage intervals in config and orm/series; merge into one config helper when ORMFIN lands orm/series
-orm/series/kline.go:Store.queryUnfinishQuest | orm/series/pg_queries.go:Store.queryUnfinishPg  # QuestDB vs Timescale unfinished-bar query: backend-specific SQL, belongs in Backend (ORMFIN)
-execution/store/option_expiry.go:Store.OptionSettled | execution/store/terminal_settlement.go:Store.TerminalSettled  # option expiry vs terminal settlement flow; execution/store owned by ORDERSTATE, merge via settleLeg there
-orm/catalog/symbol_state.go:SIDAllocator.reserveSIDBatchState | orm/catalog/symbol_state.go:reserveCachedSIDOnMaps  # SID reservation on state vs maps; orm owned by ORMFIN
-orm/ormu/ui_query.sql.go:Queries.AddTask | orm/ormu/ui_query.sql.go:Queries.GetTask  # hand-maintained SQLite query boilerplate (sqlc-shaped); orm owned by ORMFIN
-orm/qdbx/columns.go:decodeColumnPositionally | orm/qdbx/columns.go:decodeColumnPositionally  # positional column decode per type family; orm owned by ORMFIN
-orm/series/pg_srange.go:Store.UpdateSRangesPg | orm/series/srange.go:planSRangesUpdate  # QuestDB vs Timescale srange update plan: backend-specific, belongs in Backend (ORMFIN)
-orm/series.go:ResampleSeriesRecords | orm/series.go:resampleSeriesWithSources  # resample variants; orm owned by ORMFIN
-execution/store/option_expiry.go:Store.ApplyOptionExpiry | execution/store/terminal_settlement.go:Store.ApplyTerminalSettlement  # option expiry vs terminal settlement flow; execution/store owned by ORDERSTATE, merge via settleLeg there
-orm/catalog/exsymbol_recovery.go:removePendingExSymbolMarkerRows | orm/catalog/exsymbol_recovery.go:removeSharedSIDReservations  # recovery marker/reservation cleanup; QuestDB WAL verification paths, orm owned by ORMFIN
-orm/series/kline_series_store.go:scanKLineSeriesRecord | orm/series/series_repo.go:scanSeriesRecord  # row scan for two series tables; orm owned by ORMFIN
-data/runtime_deps.go:RuntimeDeps.Coverage | orm/series/historical_coverage.go:HistoricalCoverageForQueryWithOptions  # per-symbol coverage projection duplicated in orm/series; share one config method when ORMFIN lands orm/series
-orm/refdata/opt_greeks.go:SyncOptGreeks | orm/refdata/refseries_series.go:SyncSwapRates  # refdata sync template; orm owned by ORMFIN

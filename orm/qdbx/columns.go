@@ -169,113 +169,68 @@ func decodeColumn(values []any, indexes map[string]int) (Column, error) {
 	return column, nil
 }
 
-func decodeColumnPositionally(values []any, fieldCount int) (Column, error) {
-	var column Column
-	read := func(index int, target any) error {
-		return assignColumnValue(target, values[index])
-	}
-	var err error
-	if err = read(0, &column.Name); err != nil {
-		return column, fmt.Errorf("decode QuestDB table_columns name: %w", err)
-	}
-	if err = read(1, &column.Type); err != nil {
-		return column, fmt.Errorf("decode QuestDB table_columns type: %w", err)
-	}
+// columnSlot places one table_columns field: the result column index and the Column member it fills.
+type columnSlot struct {
+	index int
+	dst   func(*Column) any
+}
+
+func slotIndexed(i int) columnSlot { return columnSlot{i, func(c *Column) any { return &c.Indexed }} }
+func slotIdxBlock(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.IndexBlockCapacity }}
+}
+func slotSymCached(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.SymbolCached }}
+}
+func slotSymCap(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.SymbolCapacity }}
+}
+func slotDesignated(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.Designated }}
+}
+func slotUpsert(i int) columnSlot { return columnSlot{i, func(c *Column) any { return &c.UpsertKey }} }
+func slotIdxType(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.IndexType }}
+}
+func slotIdxInclude(i int) columnSlot {
+	return columnSlot{i, func(c *Column) any { return &c.IndexInclude }}
+}
+
+// columnLayout maps the field count of a table_columns row (the name and type lead every layout) to its
+// remaining fields; the 4-field layout predates the index properties.
+func columnLayout(fieldCount int) (propertiesKnown bool, slots []columnSlot, ok bool) {
 	switch fieldCount {
 	case 4:
-		err = read(2, &column.Designated)
-		if err == nil {
-			err = read(3, &column.UpsertKey)
-		}
+		return false, []columnSlot{slotDesignated(2), slotUpsert(3)}, true
 	case 8:
-		column.columnPropertiesKnown = true
-		err = read(2, &column.Indexed)
-		if err == nil {
-			err = read(3, &column.IndexBlockCapacity)
-		}
-		if err == nil {
-			err = read(4, &column.SymbolCached)
-		}
-		if err == nil {
-			err = read(5, &column.SymbolCapacity)
-		}
-		if err == nil {
-			err = read(6, &column.Designated)
-		}
-		if err == nil {
-			err = read(7, &column.UpsertKey)
-		}
+		return true, []columnSlot{slotIndexed(2), slotIdxBlock(3), slotSymCached(4), slotSymCap(5), slotDesignated(6), slotUpsert(7)}, true
 	case 9:
-		column.columnPropertiesKnown = true
-		err = read(2, &column.Indexed)
-		if err == nil {
-			err = read(3, &column.IndexBlockCapacity)
-		}
-		if err == nil {
-			err = read(4, &column.SymbolCached)
-		}
-		if err == nil {
-			err = read(5, &column.SymbolCapacity)
-		}
-		if err == nil {
-			err = read(7, &column.Designated)
-		}
-		if err == nil {
-			err = read(8, &column.UpsertKey)
-		}
+		return true, []columnSlot{slotIndexed(2), slotIdxBlock(3), slotSymCached(4), slotSymCap(5), slotDesignated(7), slotUpsert(8)}, true
 	case 10:
-		column.columnPropertiesKnown = true
-		err = read(2, &column.Indexed)
-		if err == nil {
-			err = read(3, &column.IndexBlockCapacity)
-		}
-		if err == nil {
-			err = read(4, &column.SymbolCached)
-		}
-		if err == nil {
-			err = read(5, &column.SymbolCapacity)
-		}
-		if err == nil {
-			err = read(6, &column.Designated)
-		}
-		if err == nil {
-			err = read(7, &column.UpsertKey)
-		}
-		if err == nil {
-			err = read(8, &column.IndexType)
-		}
-		if err == nil {
-			err = read(9, &column.IndexInclude)
-		}
+		return true, []columnSlot{slotIndexed(2), slotIdxBlock(3), slotSymCached(4), slotSymCap(5), slotDesignated(6), slotUpsert(7), slotIdxType(8), slotIdxInclude(9)}, true
 	case 11:
-		column.columnPropertiesKnown = true
-		err = read(2, &column.Indexed)
-		if err == nil {
-			err = read(3, &column.IndexBlockCapacity)
-		}
-		if err == nil {
-			err = read(4, &column.SymbolCached)
-		}
-		if err == nil {
-			err = read(5, &column.SymbolCapacity)
-		}
-		if err == nil {
-			err = read(7, &column.Designated)
-		}
-		if err == nil {
-			err = read(8, &column.UpsertKey)
-		}
-		if err == nil {
-			err = read(9, &column.IndexType)
-		}
-		if err == nil {
-			err = read(10, &column.IndexInclude)
-		}
-	default:
+		return true, []columnSlot{slotIndexed(2), slotIdxBlock(3), slotSymCached(4), slotSymCap(5), slotDesignated(7), slotUpsert(8), slotIdxType(9), slotIdxInclude(10)}, true
+	}
+	return false, nil, false
+}
+
+func decodeColumnPositionally(values []any, fieldCount int) (Column, error) {
+	var column Column
+	if err := assignColumnValue(&column.Name, values[0]); err != nil {
+		return column, fmt.Errorf("decode QuestDB table_columns name: %w", err)
+	}
+	if err := assignColumnValue(&column.Type, values[1]); err != nil {
+		return column, fmt.Errorf("decode QuestDB table_columns type: %w", err)
+	}
+	known, slots, ok := columnLayout(fieldCount)
+	if !ok {
 		return column, fmt.Errorf("questdb table_columns returned unsupported field count %d", fieldCount)
 	}
-	if err != nil {
-		return column, fmt.Errorf("decode QuestDB table_columns row: %w", err)
+	column.columnPropertiesKnown = known
+	for _, slot := range slots {
+		if err := assignColumnValue(slot.dst(&column), values[slot.index]); err != nil {
+			return column, fmt.Errorf("decode QuestDB table_columns row: %w", err)
+		}
 	}
 	return column, nil
 }

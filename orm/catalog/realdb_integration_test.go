@@ -63,7 +63,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 		wants = append(wants, ins.Clone())
 	}
 	c, cq := newCatalog(scope)
-	if err := c.EnsureInstruments(adds); err != nil {
+	if err := c.EnsureInstruments(context.Background(), adds); err != nil {
 		t.Fatalf("EnsureInstruments: %v", err)
 	}
 	sids := make(map[int32]string)
@@ -112,7 +112,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 	}
 	// ensuring a stored identity again returns its sid and writes nothing
 	again := []*orm.Instrument{{Scope: scope, Symbol: wants[0].Symbol}}
-	if err := fresh.EnsureInstruments(again); err != nil || again[0].ID != c.Get(scope, wants[0].Symbol).ID {
+	if err := fresh.EnsureInstruments(context.Background(), again); err != nil || again[0].ID != c.Get(scope, wants[0].Symbol).ID {
 		t.Fatalf("stored identity ensured again = %+v err=%v", again[0], err)
 	}
 

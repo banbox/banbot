@@ -16,7 +16,7 @@ const (
 	DefaultOrderMaxRows = 5000
 )
 
-// OrdersFunc reads orders; the default host binds ormo.Queries.GetOrdersContext.
+// OrdersFunc reads orders; the default host binds ormo.Queries.GetOrders.
 type OrdersFunc func(ctx context.Context, args ormo.GetOrdersArgs) ([]*ormo.InOutOrder, *errs.Error)
 
 // AccountSource is the minimal live-side face for positions and balances.

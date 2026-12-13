@@ -424,6 +424,24 @@ func (s *State) OnExitCtx(call shutdown.Hook) {
 	s.logExit(s.exit.Add(call))
 }
 
+// TryOnExitWait registers a join hook (a wait for goroutines) that Join runs after every OnExit hook. It reports
+// false, without running call, once the join phase has finished.
+func (s *State) TryOnExitWait(call shutdown.Hook) bool {
+	if s == nil || call == nil {
+		return true
+	}
+	return s.exit.TryAddJoin(call)
+}
+
+// JoinExit runs the join hooks of the exit stack, LIFO and once, until none are left and drained (the
+// scheduler's completion signal, nil for none) is closed. Hooks get the shutdown context; errors are logged.
+func (s *State) JoinExit(drained <-chan struct{}) {
+	if s == nil {
+		return
+	}
+	s.logExit(s.exit.Join(s.exitCtx(), drained))
+}
+
 func (s *State) logExit(err error) {
 	if err != nil {
 		log.Warn("shutdown hook failed", zap.Error(err))
@@ -1119,6 +1137,9 @@ func (s *State) exitCtx() context.Context {
 	}
 	return context.WithoutCancel(s.ctx)
 }
+
+// ExitContext is the context shutdown and join hooks run on.
+func (s *State) ExitContext() context.Context { return s.exitCtx() }
 
 func (s *State) Close() {
 	if s == nil {

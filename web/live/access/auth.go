@@ -350,7 +350,7 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 		// 只返回有交易历史的账户
 		var accRoles = make(map[string]string)
 		for acc, role := range u.AccRoles {
-			isShow, err := h.accountToShow(nil, acc)
+			isShow, err := h.accountToShow(ctx, nil, acc)
 			if err != nil {
 				return loginOut{}, err
 			}
@@ -370,7 +370,7 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 	return loginOut{}, fiber.NewError(fiber.StatusUnauthorized, "invalid username or password")
 }
 
-func (h *Access) accountToShow(sess *ormo.Queries, account string) (bool, error) {
+func (h *Access) accountToShow(ctx context.Context, sess *ormo.Queries, account string) (bool, error) {
 	cfg := h.ConfigView()
 	if cfg == nil {
 		return false, errs.NewMsg(core.ErrBadConfig, "runtime configuration is required")
@@ -413,7 +413,7 @@ func (h *Access) accountToShow(sess *ormo.Queries, account string) (bool, error)
 	if taskID <= 0 {
 		return false, nil
 	}
-	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 		TaskID: taskID,
 		Status: 2, // 已完成订单
 		Limit:  1,

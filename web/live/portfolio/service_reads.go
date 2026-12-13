@@ -174,7 +174,7 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		}
 		defer conn.Close()
 		var err *errs.Error
-		orders, err = sess.GetOrdersContext(ctx, query)
+		orders, err = sess.GetOrders(ctx, query)
 		if err != nil {
 			return nil, err
 		}
@@ -469,7 +469,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 	if h.GatewayRead {
 		query.MaxRows = gateway.MaxPerformanceRows
 	}
-	orders, err := sess.GetOrdersContext(ctx, query)
+	orders, err := sess.GetOrders(ctx, query)
 	if err != nil {
 		if errors.Is(err, ormo.ErrOrderReadLimit) {
 			return nil, gateway.PerformanceRowLimitError()

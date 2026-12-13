@@ -468,6 +468,41 @@ func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all b
 	}}, true
 }
 
+// venueSyncPlan is what syncMarketVenue does with a venue's market table on a storage-backed catalog.
+type venueSyncPlan struct {
+	// Live: the table is the venue's live one, so the master is refreshed through SyncVenue with Sync; false =
+	// only read what the master knows.
+	Live bool
+	Sync SyncOptions
+	// Listed counts the table's instruments this market accepts (set on a live plan).
+	Listed int
+}
+
+// planVenueSync decides, purely, whether and how the master of a venue is refreshed: a configured historical
+// snapshot (snapshot) is never live; a live table is narrowed to the instruments the market accepts; keepFacts
+// follows !authority (a non-authoritative venue never overwrites facts), keepCalendar and nowMS pass through.
+func planVenueSync(sync SyncOptions, live, snapshot bool, accepts func(*banexg.Market) bool,
+	marketAccepts func(*orm.Instrument) bool, authority, keepCalendar bool, nowMS int64) venueSyncPlan {
+	if snapshot {
+		sync.MarketSnapshot = true
+		return venueSyncPlan{Sync: sync}
+	}
+	if !live {
+		return venueSyncPlan{Sync: sync}
+	}
+	scoped := make(banexg.MarketMap, len(sync.Markets))
+	for symbol, mar := range sync.Markets {
+		if accepts(mar) {
+			scoped[symbol] = mar
+		}
+	}
+	covers := sync.Covers
+	sync.Markets = scoped
+	sync.Covers = func(ins *orm.Instrument) bool { return covers(ins) && marketAccepts(ins) }
+	sync.KeepFacts, sync.KeepCalendar, sync.NowMS = !authority, keepCalendar, nowMS
+	return venueSyncPlan{Live: true, Sync: sync, Listed: len(scoped)}
+}
+
 func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketCtx, venue *exgmarket.Venue, role string,
 	authority, keepCalendar bool, opts MarketSyncOptions,
 ) (*MarketSyncReport, *errs.Error) {
@@ -489,47 +524,40 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 		}
 		return ins, market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
 	}
-	if s.Storage() != nil {
-		sync, live := LiveSyncOptions(exchange, opts.Core, all)
-		if hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core) {
-			live = false
-			sync.MarketSnapshot = true
-		}
-		if !live {
-			if err := s.loadVenueMaster(ctx, venue.ID); err != nil {
-				return nil, err
-			}
-		} else {
-			scoped := make(banexg.MarketMap, len(sync.Markets))
-			for symbol, mar := range sync.Markets {
-				if _, ok := accepts(mar); ok {
-					scoped[symbol] = mar
-				}
-			}
-			covers := sync.Covers
-			sync.Markets = scoped
-			sync.Covers = func(ins *orm.Instrument) bool {
-				return covers(ins) && market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
-			}
-			sync.KeepFacts, sync.KeepCalendar, sync.NowMS = !authority, keepCalendar, opts.NowMS
-			report.Listed = len(scoped)
-			if len(scoped) == 0 {
-				return report, nil
-			}
-			done, syncErr := s.SyncVenue(ctx, exchange, sync)
-			if syncErr != nil {
-				return nil, errs.NewMsg(syncErr.Code, "market %s: sync instruments from %s venue %s: %s", market.Label, role, venue.ID, syncErr.Short())
-			}
-			report.SyncReport, report.Persisted = *done, true
-		}
-		// what the master lacks is filled in every run mode: unknown instruments (not on a live run, SyncVenue
-		// added them) and instruments stored without facts
-		if err := s.completeVenueMaster(ctx, market, venue.ID, exchange, all, !live, report); err != nil {
-			return nil, errs.NewMsg(err.Code, "market %s: complete instruments from %s venue %s: %s", market.Label, role, venue.ID, err.Short())
-		}
-		return report, nil
+	if s.Storage() == nil {
+		return s.syncMarketVenueMemory(venue.ID, all, accepts, authority, keepCalendar, report)
 	}
-	// no storage: register the venue's instruments of this market in memory
+	sync, live := LiveSyncOptions(exchange, opts.Core, all)
+	plan := planVenueSync(sync, live, hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core),
+		func(mar *banexg.Market) bool { _, ok := accepts(mar); return ok },
+		func(ins *orm.Instrument) bool { return market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) },
+		authority, keepCalendar, opts.NowMS)
+	if !plan.Live {
+		if err := s.loadVenueMaster(ctx, venue.ID); err != nil {
+			return nil, err
+		}
+	} else {
+		report.Listed = plan.Listed
+		if plan.Listed == 0 {
+			return report, nil
+		}
+		done, syncErr := s.SyncVenue(ctx, exchange, plan.Sync)
+		if syncErr != nil {
+			return nil, errs.NewMsg(syncErr.Code, "market %s: sync instruments from %s venue %s: %s", market.Label, role, venue.ID, syncErr.Short())
+		}
+		report.SyncReport, report.Persisted = *done, true
+	}
+	// what the master lacks is filled in every run mode: unknown instruments (not on a live run, SyncVenue
+	// added them) and instruments stored without facts
+	if err := s.completeVenueMaster(ctx, market, venue.ID, exchange, all, !plan.Live, report); err != nil {
+		return nil, errs.NewMsg(err.Code, "market %s: complete instruments from %s venue %s: %s", market.Label, role, venue.ID, err.Short())
+	}
+	return report, nil
+}
+
+// syncMarketVenueMemory registers the venue's instruments of this market in a catalog without storage.
+func (s *Catalog) syncMarketVenueMemory(venueID string, all banexg.MarketMap, accepts func(*banexg.Market) (*orm.Instrument, bool),
+	authority, keepCalendar bool, report *MarketSyncReport) (*MarketSyncReport, *errs.Error) {
 	symbols := make([]string, 0, len(all))
 	for symbol := range all {
 		symbols = append(symbols, symbol)
@@ -543,7 +571,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 		report.Listed++
 		cur := s.Get(want.Scope, want.Symbol)
 		if cur == nil {
-			cur = s.ByAlias(venue.ID, want.Symbol)
+			cur = s.ByAlias(venueID, want.Symbol)
 		}
 		if cur == nil {
 			// another runtime of the process may already have reserved a sid for this identity
@@ -577,7 +605,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 		if cur == nil {
 			return nil, errs.NewMsg(core.ErrRunTime, "instrument %s was not registered", want.Key())
 		}
-		alias := &orm.SymbolAlias{Sid: cur.ID, Source: venue.ID, RawID: want.Symbol}
+		alias := &orm.SymbolAlias{Sid: cur.ID, Source: venueID, RawID: want.Symbol}
 		if !s.hasAlias(alias) {
 			s.CacheAlias(alias)
 			report.Aliased++

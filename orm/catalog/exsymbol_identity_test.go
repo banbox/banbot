@@ -1,6 +1,7 @@
 package catalog_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func TestEnsureInstrumentsReusesIdentity(t *testing.T) {
 		{Scope: exchange, Symbol: "CPI_US"},
 		{Scope: exchange, Symbol: "CPI_US"},
 	}
-	if err := catalogtest.IntegrationSymbols.EnsureInstruments(items); err != nil {
+	if err := catalogtest.IntegrationSymbols.EnsureInstruments(context.Background(), items); err != nil {
 		t.Fatalf("EnsureSymbols failed: %v", err)
 	}
 	if items[0].ID == 0 || items[1].ID == 0 {

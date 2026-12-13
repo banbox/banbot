@@ -2,12 +2,10 @@ package storage
 
 import (
 	"context"
+	"github.com/banbox/banbot/orm"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg/errs"
 )
 
 // questBackend is the QuestDB Backend. Versioned tables are append-only WAL tables read with LATEST BY; every
@@ -53,7 +51,7 @@ func (b *QuestBackend) BeginWrite(ctx context.Context, q *Queries, spec *TableSp
 func (b *QuestBackend) AwaitVersion(ctx context.Context, q *Queries, spec *TableSpec, scopeCol string, scope any, want time.Time) error {
 	return WaitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+spec.Quest+" WHERE "+scopeCol+" = $1", []any{scope}, want,
 		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=%s %s=%v", spec.Quest, scopeCol, scope)
+			return orm.NotVisibleError("questdb row version not visible before timeout: table=%s %s=%v", spec.Quest, scopeCol, scope)
 		})
 }
 

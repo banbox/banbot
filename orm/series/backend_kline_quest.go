@@ -302,7 +302,7 @@ func (questSeries) AwaitBarColumns(ctx context.Context, q *storage.Queries, chec
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout, "questdb bar column update not visible before timeout: table=%s sid=%d start=%d end=%d",
+		return orm.NotVisibleTimeoutErr("questdb bar column update not visible before timeout: table=%s sid=%d start=%d end=%d",
 			table, sid, fromMS, toMS)
 	}
 	return nil
@@ -354,7 +354,9 @@ func (questSeries) BarTableRanges(ctx context.Context, q *storage.Queries, sids 
 	return On(q).barTableRangesQuest(ctx, sids, table, tf)
 }
 
-func (questSeries) SRangeLock(q *storage.Queries) func() { return q.LockCompactTableRead("sranges_q") }
+func (questSeries) SRangeLock(ctx context.Context, q *storage.Queries) (func(), error) {
+	return q.Store.LockCompactTableRead(ctx, "sranges_q")
+}
 
 func (questSeries) SRangeWritten(q *storage.Queries, sid int32, table, tf string) bool {
 	return len(On(q).cachedSRanges(sid, table, tf)) > 0

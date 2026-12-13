@@ -94,7 +94,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 	if err_ != nil {
 		return errs.New(core.ErrInvalidSymbol, err_)
 	}
-	err = deps.Symbols.EnsureInstruments([]*orm.Instrument{exs})
+	err = deps.Symbols.EnsureInstruments(deps.Context, []*orm.Instrument{exs})
 	if err != nil {
 		return err
 	}

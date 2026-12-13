@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm/qdbx"
-	"github.com/jackc/pgx/v5"
 )
 
 // reserveMetadataVersions reserves a contiguous microsecond range before any
@@ -48,7 +47,7 @@ func (q *Queries) ReserveMetadataVersionsAtRoot(ctx context.Context, root, table
 		sql := fmt.Sprintf("SELECT coalesce(cast(max(ts) as long), 0) FROM %s", QuoteIdent(table))
 		// QuestDB answers max() over the designated timestamp of an empty table with no row at all
 		// (not a NULL row). The WAL is fully applied here, so that means there is no version yet.
-		if err := q.DB.QueryRow(ctx, sql).Scan(&micros); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := q.DB.QueryRow(ctx, sql).Scan(&micros); err != nil && !IsNotFound(err) {
 			return time.Time{}, fmt.Errorf("seed metadata version for %s: %w", table, err)
 		}
 		return time.UnixMicro(micros).UTC(), nil

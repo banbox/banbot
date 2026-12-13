@@ -352,7 +352,9 @@ func (pgSeries) BarTableRanges(ctx context.Context, q *storage.Queries, sids []i
 	return On(q).getKlineRangesPg(ctx, sids, table, tf)
 }
 
-func (pgSeries) SRangeLock(*storage.Queries) func() { return func() {} }
+func (pgSeries) SRangeLock(context.Context, *storage.Queries) (func(), error) {
+	return func() {}, nil
+}
 
 func (pgSeries) SRangeWritten(*storage.Queries, int32, string, string) bool { return false }
 

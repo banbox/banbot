@@ -23,13 +23,6 @@ type readerContextDB struct {
 	ctx context.Context
 }
 
-func (q *Queries) SeriesReadContext() context.Context {
-	if reader, ok := q.DB.(*readerContextDB); ok {
-		return reader.ctx
-	}
-	return context.Background()
-}
-
 func (d *readerContextDB) Query(_ context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
 	return d.DBTX.Query(d.ctx, sql, args...)
 }

@@ -257,7 +257,7 @@ func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InO
 		return
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrdersContext(ctx, ormo.GetOrdersArgs{
+	rows, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 		TaskID: taskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		TimeFrame: od.Timeframe, Limit: limit, OrderBy: "id desc",
 	})

@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/banbox/banbot/core"
@@ -12,7 +11,6 @@ import (
 	"github.com/banbox/banexg/errs"
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5"
 )
 
 func questKlineWindowVisible(ctx context.Context, q *storage.Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
@@ -113,7 +111,7 @@ func waitForQuestKlineWindowVisible(ctx context.Context, q *storage.Queries, sid
 	visible, err := q.WaitRead(ctx, func() (bool, error) {
 		ok, err := questKlineWindowVisible(ctx, q, sid, timeframe, startMS, endMS)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -124,7 +122,7 @@ func waitForQuestKlineWindowVisible(ctx context.Context, q *storage.Queries, sid
 		return false, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !visible {
-		return false, errs.NewMsg(core.ErrTimeout,
+		return false, orm.NotVisibleTimeoutErr(
 			"questdb kline window not visible before timeout: sid=%d timeframe=%s start=%d end=%d",
 			sid, timeframe, startMS, endMS)
 	}
@@ -132,7 +130,10 @@ func waitForQuestKlineWindowVisible(ctx context.Context, q *storage.Queries, sid
 }
 
 func questKlineCoverageVisible(ctx context.Context, q *storage.Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, On(q).BarTable(sid, timeframe), timeframe, startMS, endMS)
 	if err != nil {
@@ -177,7 +178,7 @@ func waitForQuestKlineCoverageVisible(ctx context.Context, q *storage.Queries, s
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
 		visible, err := questKlineCoverageVisible(ctx, q, sid, timeframe, startMS, endMS)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -188,7 +189,7 @@ func waitForQuestKlineCoverageVisible(ctx context.Context, q *storage.Queries, s
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout,
+		return orm.NotVisibleTimeoutErr(
 			"questdb kline coverage not visible before timeout: sid=%d timeframe=%s start=%d end=%d",
 			sid, timeframe, startMS, endMS)
 	}
@@ -221,11 +222,14 @@ func awaitSeriesCoverageQuest(ctx context.Context, db *dbSeriesRepo, info *orm.S
 func waitForQuestSeriesCoverageVisible(ctx context.Context, q *storage.Queries, info *orm.SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
 	binding := orm.NormalizedSeriesBinding(info.Binding)
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
-		unlock := q.LockCompactTableRead("sranges_q")
+		unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+		if lockErr != nil {
+			return false, lockErr
+		}
 		defer unlock()
 		spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, binding.Table, info.TimeFrame, startMS, endMS)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -240,7 +244,7 @@ func waitForQuestSeriesCoverageVisible(ctx context.Context, q *storage.Queries, 
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout,
+		return orm.NotVisibleTimeoutErr(
 			"questdb series coverage not visible before timeout: table=%s sid=%d timeframe=%s start=%d end=%d",
 			binding.Table, sid, info.TimeFrame, startMS, endMS)
 	}
@@ -256,7 +260,7 @@ func waitForQuestKlineTimestampVisible(ctx context.Context, q *storage.Queries, 
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
 		var visible bool
 		if err := q.DB.QueryRow(ctx, sqlText, sid, timeMS*1000).Scan(&visible); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -270,12 +274,12 @@ func waitForQuestKlineTimestampVisible(ctx context.Context, q *storage.Queries, 
 		// A suspended WAL table accepts inserts but never applies them: waiting longer or
 		// restarting cannot help, so name the state instead of reporting a plain timeout.
 		if _, _, suspended, walErr := storage.QueryCompactWalFallback(ctx, q.DB, tblName); walErr == nil && suspended {
-			return errs.NewMsg(core.ErrDbReadFail,
+			return orm.DBErrorf(orm.ErrBackend, core.ErrDbReadFail,
 				"questdb WAL table %s is suspended, written rows stay invisible: sid=%d timeframe=%s time=%d; "+
 					"fix the cause in the QuestDB log, then run: ALTER TABLE %s RESUME WAL",
 				tblName, sid, timeframe, timeMS, tblName)
 		}
-		return errs.NewMsg(core.ErrTimeout,
+		return orm.NotVisibleTimeoutErr(
 			"questdb kline row not visible before timeout: sid=%d timeframe=%s time=%d", sid, timeframe, timeMS)
 	}
 	return nil
@@ -289,7 +293,7 @@ func waitForQuestKlineRangeVisible(ctx context.Context, q *storage.Queries, sid 
 		return 0, 0, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !visible {
-		return 0, 0, errs.NewMsg(core.ErrTimeout,
+		return 0, 0, orm.NotVisibleTimeoutErr(
 			"questdb kline range not visible before timeout: sid=%d timeframe=%s start=%d end=%d",
 			sid, timeframe, wantStart, wantEnd)
 	}

@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -369,7 +368,7 @@ func getUnFinish(ctx context.Context, sess *storage.Queries, sid int32, timeFram
 
 	// 1) Read cached unfinish (kline_un) first. Only recompute when expired.
 	cached, cachedStop, cachedExpire, err := On(sess).queryUnfinish(ctx, sid, timeFrame, startMS)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !storage.IsNotFound(err) {
 		return nil, 0, err
 	}
 	if cached != nil && cachedExpire != nil && *cachedExpire > nowMS {
@@ -407,7 +406,10 @@ func (q Store) queryUnfinish(ctx context.Context, sid int32, timeFrame string, b
 }
 
 func (q Store) queryUnfinishQuest(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	unlock := q.LockCompactTableRead("kline_un_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "kline_un_q")
+	if lockErr != nil {
+		return nil, 0, nil, lockErr
+	}
 	defer unlock()
 	row := q.DB.QueryRow(ctx, `SELECT cast(coalesce(bar_ts, ts) as long)/1000, open, high, low, close, volume, quote, buy_volume, trade_num, stop_ms, expire_ms
 FROM (SELECT * FROM kline_un_q
@@ -416,29 +418,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false
   AND cast(coalesce(bar_ts, ts) as long)/1000 >= $3`,
 		sid, timeFrame, barStartMS,
 	)
-	var (
-		startMs                    int64
-		open, high, low            float64
-		closeP, vol, quote, buyVol float64
-		tradeNum                   int64
-		stopMs                     int64
-		expireMsVal                int64
-	)
-	if err := row.Scan(&startMs, &open, &high, &low, &closeP, &vol, &quote, &buyVol, &tradeNum, &stopMs, &expireMsVal); err != nil {
-		return nil, 0, nil, err
-	}
-	bar := &banexg.Kline{
-		Time:      startMs,
-		Open:      open,
-		High:      high,
-		Low:       low,
-		Close:     closeP,
-		Volume:    vol,
-		Quote:     quote,
-		BuyVolume: buyVol,
-		TradeNum:  tradeNum,
-	}
-	return bar, stopMs, &expireMsVal, nil
+	return scanUnfinishBar(row)
 }
 
 func unfinishChain(timeFrame string) []string {
@@ -531,7 +511,7 @@ func calcUnfinishFromSubs(ctx context.Context, sess *storage.Queries, sid int32,
 	unStart := cal.Bind(smallMSecs).Align(nowMS)
 	if unStart >= curStart && unStart < endMS {
 		unbar, unTo, _, err := On(sess).queryUnfinish(ctx, sid, smallTF, unStart)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !storage.IsNotFound(err) {
 			return nil, 0, err
 		}
 		if unbar != nil && unbar.Volume > 0 && unTo > unStart {
@@ -573,7 +553,10 @@ func (q Store) SetUnfinish(ctx context.Context, sid int32, tf string, endMS int6
 }
 
 func (q Store) setUnfinishQuest(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
-	unlock := q.LockCompactTableRead("kline_un_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "kline_un_q")
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
 	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
@@ -1383,7 +1366,10 @@ func (q Store) FixKInfoZeros(ctx context.Context) *errs.Error {
 
 // fixKInfoZerosFor is FixKInfoZeros limited to the sids of only (nil = every stored sid).
 func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
-	unlock := q.SeriesBackend().SRangeLock(q.Queries)
+	unlock, lockErr := q.SeriesBackend().SRangeLock(ctx, q.Queries)
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	locked := true
 	defer func() {
 		if locked {
@@ -1743,7 +1729,7 @@ func (q Store) recoverPendingInsPg(ctx context.Context, i *orm.InsKline) (keep b
 func (q Store) recoverPendingInsQuest(ctx context.Context, i *orm.InsKline) (keep bool, err *errs.Error) {
 	start, end, waitErr := waitForQuestKlineRangeVisible(ctx, q.Queries, i.Sid, i.Timeframe, i.StartMs, i.StopMs)
 	if waitErr != nil {
-		if waitErr.Code != core.ErrTimeout {
+		if !storage.IsNotVisible(waitErr) {
 			return false, waitErr
 		}
 		// QuestDB WAL visibility can lag without indicating a

@@ -112,18 +112,10 @@ func cacheExgSymbolsForState(state *Catalog, exsList []*orm.Instrument) error {
 	return nil
 }
 
-// EnsureSymbols resolves and persists symbols using this runtime's symbol
+// EnsureInstruments resolves and persists symbols using this runtime's symbol
 // indexes. The database handle is bound to the same state for every cache
 // update made by this operation.
-//
-// EnsureInstruments is the ctx-less form kept for callers that have no context to pass yet; it only
-// delegates to EnsureInstrumentsContext.
-func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...string) *errs.Error {
-	return s.EnsureInstrumentsContext(context.Background(), symbols, exchanges...)
-}
-
-// EnsureInstrumentsContext is EnsureInstruments bound to the caller's ctx.
-func (s *Catalog) EnsureInstrumentsContext(ctx context.Context, symbols []*orm.Instrument, exchanges ...string) *errs.Error {
+func (s *Catalog) EnsureInstruments(ctx context.Context, symbols []*orm.Instrument, exchanges ...string) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}

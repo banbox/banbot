@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -473,5 +475,35 @@ func TestRuntimeConcurrentCloseReturnsWhileCallbackLeaseIsActive(t *testing.T) {
 	}
 	if got := rt.Batch.LastBatchMS(); got != 0 {
 		t.Fatalf("runtime state after concurrent close = %d, want 0", got)
+	}
+}
+
+func TestRuntimeCloseWaitRunsAfterCloseHooksLIFOOnce(t *testing.T) {
+	rt, err := NewProcess().NewRuntime(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var order []string
+	add := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	rt.OnCloseWait(func() { add("wait1") })
+	rt.OnClose(func() { add("close1") })
+	rt.OnCloseWaitCtx(func(context.Context) error { add("wait2"); return errors.New("boom") })
+	rt.OnClose(func() { add("close2") })
+	rt.Shutdown()
+	rt.Close()
+	rt.Join()
+	want := []string{"close2", "close1", "wait2", "wait1"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+	// registered after the join phase finished: runs immediately, exactly once
+	rt.OnCloseWait(func() { add("late") })
+	if len(order) != 5 || order[4] != "late" {
+		t.Fatalf("late wait hook order = %v", order)
 	}
 }

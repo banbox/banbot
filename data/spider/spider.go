@@ -548,7 +548,7 @@ func (m *Miner) SubPairs(jobType string, pairs ...string) *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "spider miner requires a runtime symbol state")
 	}
 	// register the venue's markets as instruments (facts and the venue's aliases included)
-	if err := download.EnsureCurSymbolsWithRuntimeConfig(m.Deps.Symbols, m.exchange, valids, m.Deps.CfgView(), m.Deps.DataDirPath(), m.Deps.Core); err != nil {
+	if err := download.EnsureCurSymbolsWithRuntimeConfig(m.Deps.Context(), m.Deps.Symbols, m.exchange, valids, m.Deps.CfgView(), m.Deps.DataDirPath(), m.Deps.Core); err != nil {
 		return err
 	}
 	if jobType == core.WsSubDepth {

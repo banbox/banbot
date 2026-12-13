@@ -23,7 +23,7 @@ func (db cancelOrderRows) QueryContext(ctx context.Context, query string, args .
 	return rows, err
 }
 
-func TestGetOrdersContextRejectsInterruptedRows(t *testing.T) {
+func TestGetOrdersRejectsInterruptedRows(t *testing.T) {
 	state := NewOrderState()
 	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	if err := InitLiveTasksWithState(context.Background(), state, []string{"default"}, "runtime", false); err != nil {
@@ -44,7 +44,7 @@ func TestGetOrdersContextRejectsInterruptedRows(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			sess := New(cancelOrderRows{DBTX: conn, table: table, cancel: cancel})
-			rows, err := sess.GetOrdersContext(ctx, GetOrdersArgs{TaskID: taskID, Status: 2})
+			rows, err := sess.GetOrders(ctx, GetOrdersArgs{TaskID: taskID, Status: 2})
 			if rows != nil || !errors.Is(err, context.Canceled) {
 				t.Fatalf("expected canceled read without partial rows, got %v, %v", rows, err)
 			}

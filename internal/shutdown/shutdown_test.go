@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestRunIsLIFO(t *testing.T) {
@@ -89,5 +90,78 @@ func TestConcurrentRunRunsOnce(t *testing.T) {
 	wg.Wait()
 	if n != 8 {
 		t.Fatalf("hooks ran %d times, want 8", n)
+	}
+}
+
+func TestJoinRunsAfterCloseHooksLIFOOnceAndJoinsErrors(t *testing.T) {
+	var s Stack
+	var order []string
+	_ = s.AddJoin(func(context.Context) error { order = append(order, "j1"); return errors.New("e1") })
+	_ = s.AddFunc(func() { order = append(order, "c1") })
+	_ = s.AddJoin(func(context.Context) error { order = append(order, "j2"); return errors.New("e2") })
+	_ = s.AddFunc(func() { order = append(order, "c2") })
+	if err := s.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Join(context.Background(), nil)
+	if !slices.Equal(order, []string{"c2", "c1", "j2", "j1"}) {
+		t.Fatalf("order = %v", order)
+	}
+	if err == nil || !errors.Is(err, err) || len(err.(interface{ Unwrap() []error }).Unwrap()) != 2 {
+		t.Fatalf("errors not joined: %v", err)
+	}
+	if s.Join(context.Background(), nil) != nil || s.Run(context.Background()) != nil || len(order) != 4 {
+		t.Fatalf("hooks ran twice: %v", order)
+	}
+}
+
+func TestJoinPicksUpHooksAddedWhileDrainingAndLateHookRunsNow(t *testing.T) {
+	var s Stack
+	drained := make(chan struct{})
+	ran := make(chan string, 4)
+	done := make(chan error, 1)
+	_ = s.Run(context.Background())
+	go func() { done <- s.Join(context.Background(), drained) }()
+	for {
+		s.mu.Lock()
+		running := s.joinState == joinRunning
+		s.mu.Unlock()
+		if running {
+			break
+		}
+	}
+	_ = s.AddJoin(func(context.Context) error { ran <- "added"; return nil })
+	if got := <-ran; got != "added" {
+		t.Fatal(got)
+	}
+	select {
+	case <-done:
+		t.Fatal("Join returned before drained closed")
+	default:
+	}
+	close(drained)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if s.TryAddJoin(func(context.Context) error { return nil }) {
+		t.Fatal("TryAddJoin accepted a hook after Join finished")
+	}
+	if err := s.AddJoin(func(context.Context) error { return errors.New("late") }); err == nil {
+		t.Fatal("late join hook error lost")
+	}
+}
+
+func TestJoinContextBoundsDrainWait(t *testing.T) {
+	var s Stack
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	var gotCtx context.Context
+	_ = s.AddJoin(func(c context.Context) error { gotCtx = c; return nil })
+	err := s.Join(ctx, make(chan struct{})) // never drained
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want deadline exceeded", err)
+	}
+	if gotCtx != ctx {
+		t.Fatal("join hook did not receive the bounding ctx")
 	}
 }

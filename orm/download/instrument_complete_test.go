@@ -1,6 +1,7 @@
 package download
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -37,7 +38,7 @@ func TestDelistedCarriedOverInstrumentResolvesForBacktest(t *testing.T) {
 			return 0, 0, nil
 		}
 		writes := db.InsWrites
-		skipped, ensErr := EnsureCurSymbolsSkippingUnavailable(run.Catalog, run.Venue, cfg.Pairs, cfg, "", ormtest.BacktestCore())
+		skipped, ensErr := EnsureCurSymbolsSkippingUnavailable(context.Background(), run.Catalog, run.Venue, cfg.Pairs, cfg, "", ormtest.BacktestCore())
 		if ensErr != nil || len(skipped) != 0 {
 			t.Fatalf("retired registration = %v, %v", skipped, ensErr)
 		}

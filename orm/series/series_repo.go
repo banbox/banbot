@@ -2,9 +2,7 @@ package series
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -19,7 +17,6 @@ import (
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -774,7 +771,7 @@ func (p *questSeriesVisibility) probe(ctx context.Context, q *ormStorage.Queries
 	if len(p.expected) == 1 {
 		for timeMS, want := range p.expected {
 			rec, scanErr := scanSeriesRecord(q.DB.QueryRow(ctx, p.sqlText, p.args...), fields)
-			if errors.Is(scanErr, pgx.ErrNoRows) {
+			if ormStorage.IsNotFound(scanErr) {
 				return false, nil
 			}
 			if scanErr != nil {
@@ -785,7 +782,7 @@ func (p *questSeriesVisibility) probe(ctx context.Context, q *ormStorage.Queries
 		}
 	}
 	dbRows, queryErr := q.DB.Query(ctx, p.sqlText, p.args...)
-	if errors.Is(queryErr, pgx.ErrNoRows) {
+	if ormStorage.IsNotFound(queryErr) {
 		return false, nil
 	}
 	if queryErr != nil {
@@ -795,7 +792,7 @@ func (p *questSeriesVisibility) probe(ctx context.Context, q *ormStorage.Queries
 	seen := make(map[int64]struct{}, len(p.expected))
 	for dbRows.Next() {
 		rec, scanErr := scanSeriesRecord(dbRows, fields)
-		if errors.Is(scanErr, pgx.ErrNoRows) {
+		if ormStorage.IsNotFound(scanErr) {
 			return false, nil
 		}
 		if scanErr != nil {
@@ -823,7 +820,7 @@ func waitQuestSeriesWalApplied(ctx context.Context, q *ormStorage.Queries, bindi
 		var sequencerTxn, writerTxn int64
 		err := q.DB.QueryRow(ctx, `SELECT sequencerTxn, writerTxn FROM wal_tables() WHERE name = $1`,
 			binding.Table).Scan(&sequencerTxn, &writerTxn)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if ormStorage.IsNotFound(err) {
 			return false, nil
 		}
 		return writerTxn >= sequencerTxn, err
@@ -832,7 +829,7 @@ func waitQuestSeriesWalApplied(ctx context.Context, q *ormStorage.Queries, bindi
 		return ormStorage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !applied {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb series WAL not applied in time: table=%s", binding.Table)
+		return orm.NotVisibleErr("questdb series WAL not applied in time: table=%s", binding.Table)
 	}
 	return nil
 }
@@ -859,7 +856,7 @@ func waitForQuestSeriesVisible(ctx context.Context, q *ormStorage.Queries, info 
 	if ok {
 		return nil
 	}
-	return errs.NewMsg(core.ErrDbReadFail, "questdb series rows not visible in time: table=%s sid=%d time_ms=%d",
+	return orm.NotVisibleErr("questdb series rows not visible in time: table=%s sid=%d time_ms=%d",
 		binding.Table, sid, wantTimeMS)
 }
 
@@ -873,7 +870,7 @@ func waitForQuestSeriesKeyVisible(ctx context.Context, q *ormStorage.Queries, bi
 	ok, err := q.WaitSeries(ctx, func() (bool, error) {
 		var visibleTime *int64
 		if err := q.DB.QueryRow(ctx, sqlText, sid, time.UnixMilli(wantTimeMS).UTC()).Scan(&visibleTime); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if ormStorage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -886,7 +883,7 @@ func waitForQuestSeriesKeyVisible(ctx context.Context, q *ormStorage.Queries, bi
 	if ok {
 		return nil
 	}
-	return errs.NewMsg(core.ErrDbReadFail, "questdb series rows not visible in time: table=%s sid=%d time_ms=%d",
+	return orm.NotVisibleErr("questdb series rows not visible in time: table=%s sid=%d time_ms=%d",
 		binding.Table, sid, wantTimeMS)
 }
 
@@ -895,7 +892,7 @@ func waitForQuestSeriesCoverageDeletedWithQueries(ctx context.Context, q *ormSto
 	ok, err := q.WaitSeries(ctx, func() (bool, error) {
 		deleted, queryErr := questSeriesDeleteMarkerVisible(ctx, q, binding.Table, info.TimeFrame, sid, startMS, endMS)
 		if queryErr != nil {
-			if errors.Is(queryErr, pgx.ErrNoRows) {
+			if ormStorage.IsNotFound(queryErr) {
 				return false, nil
 			}
 			return false, queryErr
@@ -905,7 +902,7 @@ func waitForQuestSeriesCoverageDeletedWithQueries(ctx context.Context, q *ormSto
 		}
 		covered, queryErr := questSeriesCoveredRangesFromDB(ctx, q, binding.Table, info.TimeFrame, sid, startMS, endMS)
 		if queryErr != nil {
-			if errors.Is(queryErr, pgx.ErrNoRows) {
+			if ormStorage.IsNotFound(queryErr) {
 				return false, nil
 			}
 			return false, queryErr
@@ -918,12 +915,15 @@ func waitForQuestSeriesCoverageDeletedWithQueries(ctx context.Context, q *ormSto
 	if ok {
 		return nil
 	}
-	return errs.NewMsg(core.ErrDbReadFail, "questdb series delete coverage not visible in time: table=%s sid=%d range=[%d,%d)",
+	return orm.NotVisibleErr("questdb series delete coverage not visible in time: table=%s sid=%d range=[%d,%d)",
 		binding.Table, sid, startMS, endMS)
 }
 
 func questSeriesCoveredRangesFromDB(ctx context.Context, q *ormStorage.Queries, table, timeframe string, sid int32, startMS, endMS int64) ([]orm.MSRange, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, table, timeframe, startMS, endMS)
 	if err != nil {
@@ -939,7 +939,10 @@ func questSeriesCoveredRangesFromDB(ctx context.Context, q *ormStorage.Queries, 
 }
 
 func questSeriesDeleteMarkerVisible(ctx context.Context, q *ormStorage.Queries, table, timeframe string, sid int32, startMS, endMS int64) (bool, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, lockErr
+	}
 	defer unlock()
 	rows, err := q.DB.Query(ctx, `SELECT start_ms, stop_ms, has_data
 FROM (
@@ -1007,53 +1010,10 @@ func seriesRangeArgs(d SeriesDialect, sid int32, startMS, endMS int64, limit int
 
 func scanSeriesRecord(rows orm.RowScanner, fields []orm.SeriesField) (*orm.DataRecord, error) {
 	rec := &orm.DataRecord{Values: make(map[string]any, len(fields))}
-	targets := make([]any, 0, 3+len(fields))
-	targets = append(targets, &rec.Sid, &rec.TimeMS, &rec.EndMS)
-	fieldTargets := make([]any, len(fields))
-	for i, field := range fields {
-		switch field.Type {
-		case "float":
-			var val sql.NullFloat64
-			fieldTargets[i] = &val
-		case "int":
-			var val sql.NullInt64
-			fieldTargets[i] = &val
-		case "string", "json":
-			var val sql.NullString
-			fieldTargets[i] = &val
-		case "bool":
-			var val sql.NullBool
-			fieldTargets[i] = &val
-		default:
-			return nil, fmt.Errorf("unsupported series field type %q", field.Type)
-		}
-		targets = append(targets, fieldTargets[i])
-	}
-	if err := rows.Scan(targets...); err != nil {
+	if err := scanRecordFields(rows, rec, []any{&rec.Sid, &rec.TimeMS, &rec.EndMS}, fields); err != nil {
 		return nil, err
 	}
 	rec.Closed = true
-	for i, field := range fields {
-		rec.Values[field.Name] = nil
-		switch field.Type {
-		case "float":
-			if val := fieldTargets[i].(*sql.NullFloat64); val.Valid {
-				rec.Values[field.Name] = val.Float64
-			}
-		case "int":
-			if val := fieldTargets[i].(*sql.NullInt64); val.Valid {
-				rec.Values[field.Name] = val.Int64
-			}
-		case "string", "json":
-			if val := fieldTargets[i].(*sql.NullString); val.Valid {
-				rec.Values[field.Name] = val.String
-			}
-		case "bool":
-			if val := fieldTargets[i].(*sql.NullBool); val.Valid {
-				rec.Values[field.Name] = val.Bool
-			}
-		}
-	}
 	return rec, nil
 }
 
