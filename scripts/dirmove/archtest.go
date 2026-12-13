@@ -36,6 +36,7 @@ func (p *plan) rewriteArchtest() error {
 		if strings.HasSuffix(rel, ".go") {
 			out = p.rewriteTableLiterals(lit, string(data))
 			out = p.importRewriter()(out)
+			out = p.rewriteModPathConcat(out)
 			out = p.forgetEntries(out)
 		} else {
 			out = p.rewriteAllowlistLines(line, string(data))
@@ -102,4 +103,14 @@ func (p *plan) rewriteAllowlistLines(re *regexp.Regexp, text string) string {
 		out.WriteString(l + "\n")
 	}
 	return out.String()
+}
+
+// rewriteModPathConcat rewrites `modPath + "/<old>"` expressions (the pure-package import table).
+func (p *plan) rewriteModPathConcat(text string) string {
+	re := regexp.MustCompile(`(modPath\s*\+\s*")/` + p.pathAlt() + `((?:/[\w.-]+)*)"`)
+	return re.ReplaceAllStringFunc(text, func(hit string) string {
+		sub := re.FindStringSubmatch(hit)
+		mapped, _ := p.mapPath(sub[2] + sub[3])
+		return sub[1] + "/" + mapped + `"`
+	})
 }
