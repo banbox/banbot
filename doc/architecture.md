@@ -94,7 +94,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `tpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
 | 账本 | 已完成（方案调整）。`execution.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离/组提交（EXE-11）由 W8-STORE 进行中 |
-| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；**回放 `Run` 与实盘 `Live` 的 Round 步进核没有合并**（仍是两个循环，`Config` 也保持单一结构，因其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
+| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
 | 运行模式分叉 | **未做**（BIZ-8）：`biz/trader` 仍有 `backtestMode()/liveMode()` 分支和串行/并行两条分发，`BarPolicy` 未引入 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 
@@ -232,7 +232,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | [web](arch_review/web.md)（WEB，12 条） | 9 | 3 | 0 | 0 |
 | [横切](arch_review/xcut.md)（XC，12 条） | 7 | 5 | 0 | 0 |
 
-“有意不做”的决策没有单独占一行：它们体现在“部分完成”的说明里（撮合分离、`TSOrderMgr` 未合并、保留内存存储后端、`CmdArgs` 留在 config、因子 `Run`/`Live` 步进核未合并）。
+“有意不做”的决策没有单独占一行：它们体现在“部分完成”的说明里（撮合分离、`TSOrderMgr` 未合并、保留内存存储后端、`CmdArgs` 留在 config）。
 
 ---
 
