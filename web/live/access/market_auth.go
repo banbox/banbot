@@ -13,16 +13,13 @@ import (
 )
 
 // requireAnyWriteRole guards the chart routes that write into the robot's data directory without naming an
-// account (the CSV upload): the login must hold grants, and when the server enforces account roles at least one
+// account (the CSV upload): the login must hold grants and at least one
 // write role (operate, trade or admin) on some account. A request that never passed the authentication
 // middleware carries no grants and is refused.
 func (h *Access) requireAnyWriteRole(c *fiber.Ctx) error {
 	roles, authenticated := c.Locals("accounts").(map[string]string)
 	if !authenticated {
 		return fiber.ErrUnauthorized
-	}
-	if cfg := h.ConfigView(); cfg == nil || cfg.APIServer == nil || !cfg.APIServer.EnforceLegacyWriteRoles {
-		return c.Next()
 	}
 	for _, role := range roles {
 		switch strings.ToLower(role) {

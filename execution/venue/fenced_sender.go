@@ -13,11 +13,11 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// LegacySender preserves the established TS settlement/recovery implementation
-// while fencing its SDK writes with the physical account's owner and OS lease.
+// FencedSender fences the in-process (non-hub) strategy path's SDK writes with the physical account's owner and OS
+// lease, which is how that path keeps a single writer per account.
 // Invoke joins the actual synchronous SDK call. It does not promise transport
 // interruption: shutdown can wait for SDK retries/semaphore/network timeouts.
-type LegacySender struct {
+type FencedSender struct {
 	owner   *account.AccountHandle
 	mu      sync.Mutex
 	closed  bool
@@ -27,9 +27,9 @@ type LegacySender struct {
 	err     error
 }
 
-func NewLegacySender(owner *account.AccountHandle, domains []string, leaseDir string) (*LegacySender, error) {
+func NewFencedSender(owner *account.AccountHandle, domains []string, leaseDir string) (*FencedSender, error) {
 	if owner == nil || len(domains) == 0 {
-		return nil, errors.New("execution: legacy sender requires owner and declared settlement domains")
+		return nil, errors.New("execution: fenced sender requires owner and declared settlement domains")
 	}
 	if err := owner.Token().Key.Validate(); err != nil {
 		return nil, err
@@ -38,12 +38,12 @@ func NewLegacySender(owner *account.AccountHandle, domains []string, leaseDir st
 	if err != nil {
 		return nil, err
 	}
-	return &LegacySender{owner: owner, release: release}, nil
+	return &FencedSender{owner: owner, release: release}, nil
 }
 
-func (s *LegacySender) Invoke(ctx context.Context, call func() error) error {
+func (s *FencedSender) Invoke(ctx context.Context, call func() error) error {
 	if s == nil || call == nil {
-		return errors.New("execution: legacy sender/call is required")
+		return errors.New("execution: fenced sender/call is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -67,7 +67,7 @@ func (s *LegacySender) Invoke(ctx context.Context, call func() error) error {
 	})
 }
 
-func (s *LegacySender) Close() error {
+func (s *FencedSender) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
@@ -79,14 +79,15 @@ func (s *LegacySender) Close() error {
 	return s.err
 }
 
-// LegacyExchange gates every SDK operation (written against v0.2.64) that can write venue state.
+// FencedExchange gates every banexg operation that can write venue state through the account's FencedSender: the
+// in-process strategy path calls the SDK directly, not through an execution adapter.
 // Call is gated too because dynamically named APIs may change account state.
 // Read methods retain the supplied exchange's existing implementation.
-type LegacyExchange struct {
+type FencedExchange struct {
 	banexg.Venue
 	ctx            context.Context
 	defaultAccount string
-	senders        map[string]*LegacySender
+	senders        map[string]*FencedSender
 	mu             sync.Mutex
 	stopped        bool
 	work           sync.WaitGroup
@@ -94,33 +95,33 @@ type LegacyExchange struct {
 
 // Stop seals this runtime's admission. It leaves sibling runtimes and the
 // process-owned sender alive. Join waits for this facade's actual SDK calls.
-func (e *LegacyExchange) Stop() {
+func (e *FencedExchange) Stop() {
 	e.mu.Lock()
 	e.stopped = true
 	e.mu.Unlock()
 }
 
-func (e *LegacyExchange) Join() { e.work.Wait() }
+func (e *FencedExchange) Join() { e.work.Wait() }
 
-func NewLegacyExchange(ctx context.Context, exchange banexg.Venue, defaultAccount string, senders map[string]*LegacySender) (*LegacyExchange, error) {
+func NewFencedExchange(ctx context.Context, exchange banexg.Venue, defaultAccount string, senders map[string]*FencedSender) (*FencedExchange, error) {
 	// defaultAccount "" = no default: every write on this venue must name its account (a venue session of a
 	// runtime whose default account trades elsewhere)
 	if ctx == nil || exchange == nil || len(senders) == 0 || defaultAccount != "" && senders[defaultAccount] == nil {
-		return nil, errors.New("execution: legacy exchange requires a resolved default sender")
+		return nil, errors.New("execution: fenced exchange requires a resolved default sender")
 	}
-	owned := make(map[string]*LegacySender, len(senders))
+	owned := make(map[string]*FencedSender, len(senders))
 	for account, sender := range senders {
 		if !ledger.CanonicalID(account) || sender == nil || sender.owner.Token().Key.Account != account {
-			return nil, errors.New("execution: legacy exchange account/sender mismatch")
+			return nil, errors.New("execution: fenced exchange account/sender mismatch")
 		}
 		owned[account] = sender
 	}
-	return &LegacyExchange{Venue: exchange, ctx: ctx, defaultAccount: defaultAccount, senders: owned}, nil
+	return &FencedExchange{Venue: exchange, ctx: ctx, defaultAccount: defaultAccount, senders: owned}, nil
 }
 
-func (e *LegacyExchange) UnderlyingVenue() banexg.Venue { return e.Venue }
+func (e *FencedExchange) UnderlyingVenue() banexg.Venue { return e.Venue }
 
-func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) ([]*banexg.Kline, bool, *errs.Error) {
+func (e *FencedExchange) FetchOHLCVArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) ([]*banexg.Kline, bool, *errs.Error) {
 	fetcher, ok := e.Venue.(banexg.OHLCVArchiveFetcher)
 	if !ok {
 		return nil, false, nil
@@ -128,7 +129,7 @@ func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timefram
 	return fetcher.FetchOHLCVArchive(ctx, symbol, timeframe, startMS, endMS)
 }
 
-func (e *LegacyExchange) FetchFundingRateArchive(ctx context.Context, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, bool, *errs.Error) {
+func (e *FencedExchange) FetchFundingRateArchive(ctx context.Context, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, bool, *errs.Error) {
 	fetcher, ok := e.Venue.(banexg.FundingRateArchiveFetcher)
 	if !ok {
 		return nil, false, nil
@@ -136,12 +137,12 @@ func (e *LegacyExchange) FetchFundingRateArchive(ctx context.Context, symbol str
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
 }
 
-func IsLegacyExchange(exchange banexg.Venue) bool {
-	_, ok := exchange.(*LegacyExchange)
+func IsFencedExchange(exchange banexg.Venue) bool {
+	_, ok := exchange.(*FencedExchange)
 	return ok
 }
 
-func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any) error) *errs.Error {
+func (e *FencedExchange) invoke(params map[string]any, call func(map[string]any) error) *errs.Error {
 	e.mu.Lock()
 	if e.stopped || e.ctx.Err() != nil {
 		e.mu.Unlock()
@@ -159,12 +160,12 @@ func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any)
 		}
 	}
 	if account == "" {
-		return errs.NewMsg(errs.CodeParamInvalid, "execution: an account is required: the runtime's default account does not trade on venue %s", legacyVenueID(e.Venue))
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: an account is required: the runtime's default account does not trade on venue %s", fencedVenueID(e.Venue))
 	}
 	sender := e.senders[account]
 	if sender == nil {
 		// the account is bound to another broker (accounts.<name>.venue): it has no sender on this venue
-		return errs.NewMsg(errs.CodeParamInvalid, "execution: account %s has no owned sender on venue %s", account, legacyVenueID(e.Venue))
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: account %s has no owned sender on venue %s", account, fencedVenueID(e.Venue))
 	}
 	args := make(map[string]any, len(params)+1)
 	for key, value := range params {
@@ -181,7 +182,7 @@ func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any)
 	return nil
 }
 
-func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
+func (e *FencedExchange) CreateOrder(symbol, kind, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
@@ -201,7 +202,7 @@ func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price fl
 	return result, err
 }
 
-func (e *LegacyExchange) CancelOrder(id, symbol string, params map[string]any) (*banexg.Order, *errs.Error) {
+func (e *FencedExchange) CancelOrder(id, symbol string, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
@@ -218,7 +219,7 @@ func (e *LegacyExchange) CancelOrder(id, symbol string, params map[string]any) (
 	return result, err
 }
 
-func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
+func (e *FencedExchange) EditOrder(symbol, id, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
@@ -238,7 +239,7 @@ func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float6
 	return result, err
 }
 
-func (e *LegacyExchange) SetLeverage(leverage float64, symbol string, params map[string]any) (map[string]any, *errs.Error) {
+func (e *FencedExchange) SetLeverage(leverage float64, symbol string, params map[string]any) (map[string]any, *errs.Error) {
 	var result map[string]any
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
@@ -255,7 +256,7 @@ func (e *LegacyExchange) SetLeverage(leverage float64, symbol string, params map
 	return result, err
 }
 
-func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.HttpRes, *errs.Error) {
+func (e *FencedExchange) Call(method string, params map[string]any) (*banexg.HttpRes, *errs.Error) {
 	var result *banexg.HttpRes
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
@@ -268,7 +269,7 @@ func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.Htt
 	return result, err
 }
 
-func legacyVenueID(exchange banexg.Venue) (id string) {
+func fencedVenueID(exchange banexg.Venue) (id string) {
 	defer func() { _ = recover() }()
 	if info := exchange.Info(); info != nil {
 		id = info.ID

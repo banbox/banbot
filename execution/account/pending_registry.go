@@ -14,12 +14,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// SeedPendingBook upgrades an attributed facade checkpoint exactly once. It
-// neither replaces a newer execution book nor prepares/sends exchange orders.
-func (s *SharedAccount) SeedPendingBook(ctx context.Context, definitions []ledger.PendingDefinition) error {
-	return s.SeedPendingBookWithFeeds(ctx, definitions, nil, nil)
-}
-
 // AdvancePendingExecution is an account-owned tick. Quotes, risk admission,
 // trigger checkpoints, and sends remain available after facade borrowers leave.
 func (b *SharedAccountBorrow) AdvancePendingExecution(callerCtx context.Context, now int64) error {

@@ -26,7 +26,6 @@ type repository interface {
 	eventRepo
 	checkpointRepo
 	planRepo
-	migrationRepo
 }
 
 type accountRepo interface {
@@ -149,14 +148,6 @@ type planRepo interface {
 	InsertPlanMembership(planID, intentID string) error
 }
 
-type migrationRepo interface {
-	// TableExists reports whether an optional legacy-migration table is present.
-	TableExists(name string) (bool, error)
-	Migration(id string) (migrationRow, error)
-	CountPendingMigrations() (int64, error)
-	LegacySource(strategy ledger.StrategyID, lot ledger.VirtualLotID) (string, error)
-}
-
 type accountRow struct {
 	Cash, Unassigned, PnLReclassification dnum.Dec
 	Frozen                                bool
@@ -200,12 +191,6 @@ type PostingRow struct {
 }
 
 type checkpointRow struct{ Name, Payload string }
-
-type migrationRow struct {
-	ID, SourceHash, SourceVersion string
-	SchemaVersion                 int64
-	State                         string
-}
 
 // paperArchive is the memory repository's cold archive of settled paper orders (paper_history.go).
 type PaperArchive interface {

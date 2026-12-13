@@ -292,12 +292,11 @@ func BuildConfig(merged string, p ConfigParams) (*ConfigResult, error) {
 		roles[name] = req.Role
 	}
 	api := map[string]any{
-		"enable":                     true,
-		"bind_ip":                    "0.0.0.0",
-		"port":                       req.Port,
-		"jwt_secret_key":             p.JWTSecret,
-		"CORS_origins":               packageCORS(req.ServerHost, req.Port),
-		"enforce_legacy_write_roles": true,
+		"enable":         true,
+		"bind_ip":        "0.0.0.0",
+		"port":           req.Port,
+		"jwt_secret_key": p.JWTSecret,
+		"CORS_origins":   packageCORS(req.ServerHost, req.Port),
 		"users": []any{map[string]any{
 			"user": req.Username, "pwd_hash": p.PasswordHash, "acc_roles": roles,
 		}},

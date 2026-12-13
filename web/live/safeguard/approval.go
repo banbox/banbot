@@ -29,11 +29,6 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 			return
 		}
 	}
-	view := h.ConfigView()
-	if view == nil || view.APIServer == nil || !view.APIServer.EnforceLegacyWriteRoles {
-		log.Warn("live approvals require api_server.enforce_legacy_write_roles")
-		return
-	}
 	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: h.Deps.Config.DataDir(),
 		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
 	if err != nil {

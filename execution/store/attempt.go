@@ -14,10 +14,6 @@ func (s *Store) attemptIdentity(orderID string, number int64, phase ledger.Attem
 	return "attempt-" + ledger.RebalanceID(s.AccountID, "/", orderID, "/", number, "/", phase)
 }
 
-func (s *Store) LegacyAttemptIdentity(orderID string, number int64, phase ledger.AttemptPhase) string {
-	return "attempt-" + LegacyRebalanceID(s.AccountID, "/", orderID, "/", number, "/", phase)
-}
-
 func (s *Store) RecordOrderAttempt(tx *StoreTxn, attempt ledger.OrderAttempt) error {
 	if !ledger.CanonicalID(attempt.OrderID) || attempt.Number <= 0 || attempt.AtMS < 0 || attempt.Kind != ledger.SubmitAttempt && attempt.Kind != ledger.CancelAttempt && attempt.Kind != ledger.RecoveryAttempt || attempt.Phase != ledger.AttemptStarted && attempt.Phase != ledger.AttemptResult && attempt.Phase != ledger.AttemptImported {
 		return errors.New("execution: invalid order attempt audit")
@@ -30,18 +26,6 @@ func (s *Store) RecordOrderAttempt(tx *StoreTxn, attempt ledger.OrderAttempt) er
 	if attempt.Phase == ledger.AttemptResult {
 		id += "-" + ledger.RebalanceID(body)
 	}
-	legacyID := s.LegacyAttemptIdentity(attempt.OrderID, attempt.Number, attempt.Phase)
-	if attempt.Phase == ledger.AttemptResult {
-		legacyID += "-" + LegacyRebalanceID(body)
-	}
-	if oldKind, oldBody, err := tx.Repo.Event(legacyID); err == nil {
-		if oldKind != "OrderAttempt" || oldBody != body {
-			return errors.New("execution: legacy attempt identity reused with different fact")
-		}
-		id = legacyID
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 	fresh, err := s.RecordEvent(tx, id, "OrderAttempt", body)
 	if err != nil || !fresh {
 		return err
@@ -52,9 +36,6 @@ func (s *Store) RecordOrderAttempt(tx *StoreTxn, attempt ledger.OrderAttempt) er
 func (s *Store) readAttempt(tx *StoreTxn, orderID string, number int64, phase ledger.AttemptPhase) (ledger.OrderAttempt, error) {
 	var attempt ledger.OrderAttempt
 	kind, body, err := tx.Repo.Event(s.attemptIdentity(orderID, number, phase))
-	if errors.Is(err, sql.ErrNoRows) {
-		kind, body, err = tx.Repo.Event(s.LegacyAttemptIdentity(orderID, number, phase))
-	}
 	if err != nil {
 		return attempt, err
 	}
@@ -81,8 +62,8 @@ func (s *Store) RecordAttemptResult(tx *StoreTxn, orderID string, number int64, 
 		attempt, err = s.readAttempt(tx, orderID, number, ledger.AttemptImported)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		// Legacy genesis may contain an attempt highwater without old audit rows.
-		// Preserve that gap explicitly rather than inventing a submit timestamp.
+		// An attempt highwater can exist without audit rows. Preserve that gap explicitly rather than inventing a
+		// submit timestamp.
 		attempt = ledger.OrderAttempt{OrderID: orderID, Number: number, Kind: ledger.RecoveryAttempt, Generation: order.Generation}
 	} else if err != nil {
 		return err

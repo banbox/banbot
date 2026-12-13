@@ -47,7 +47,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "link-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
-			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: true,
+			JWTSecretKey: liveMCPSecret, MCP: cfg,
 			Users: []*config.UserConfig{
 				{Username: "gateway:agent", MCPLevel: "trade", AccRoles: roles},
 				{Username: "approver", Password: liveApprovalPassword, AccRoles: map[string]string{"acc": "admin"}},

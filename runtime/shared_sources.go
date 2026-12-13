@@ -69,7 +69,7 @@ func (s *factorLiveSourceSink) flushAt(grids []int64, received int64) error {
 	return nil
 }
 
-// CompileFactorLivePlan collects factor, execution, funding and legacy needs
+// CompileFactorLivePlan collects factor, execution, funding and TS needs
 // into one normalized plan before installing any source or warming a feeder.
 func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]datasource.SubscriptionRequest, error) {
 	if r == nil || engine == nil || r.Catalog == nil || r.Symbols == nil || r.Clock == nil || cfg.DecisionInterval <= 0 {
@@ -129,15 +129,15 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 			requests = append(requests, datasource.SubscriptionRequest{Subscription: datasource.Subscription{Source: input.Source, TimeFrame: input.TimeFrame, Ins: symbol, WarmupNum: input.WarmupLength, Fields: input.Fields}, Consumer: scope.consumer, Required: true, MaxAgeMS: input.MaxAge})
 		}
 	}
-	for _, legacy := range r.FactorLegacySubscriptions() {
-		if legacy == nil || legacy.Ins == nil {
-			return nil, errors.New("runtime: legacy live subscription requires symbol")
+	for _, ts := range r.FactorTSSubscriptions() {
+		if ts == nil || ts.Ins == nil {
+			return nil, errors.New("runtime: TS live subscription requires symbol")
 		}
-		symbol := r.Symbols.BySID(legacy.Ins.ID)
-		if symbol == nil || symbol != legacy.Ins && !symbol.SameFacts(legacy.Ins) {
-			return nil, fmt.Errorf("runtime: legacy live SID %d identity mismatch", legacy.Ins.ID)
+		symbol := r.Symbols.BySID(ts.Ins.ID)
+		if symbol == nil || symbol != ts.Ins && !symbol.SameFacts(ts.Ins) {
+			return nil, fmt.Errorf("runtime: TS live SID %d identity mismatch", ts.Ins.ID)
 		}
-		requests = append(requests, datasource.SubscriptionRequest{Subscription: *legacy, Consumer: "legacy-time-series", Required: true})
+		requests = append(requests, datasource.SubscriptionRequest{Subscription: *ts, Consumer: "time-series", Required: true})
 	}
 	return requests, nil
 }
@@ -181,14 +181,14 @@ func (r *Runtime) SubscribeFactorLive(provider *datalive.LiveProvider, engine *r
 }
 
 type factorsLiveSourceSink struct {
-	runtime    *Runtime
-	consumers  []*factorLiveSourceSink
-	skipLegacy bool
-	legacyEmit func(*orm.Subscription, []*orm.DataSeries, int64) error
+	runtime   *Runtime
+	consumers []*factorLiveSourceSink
+	skipTS    bool
+	tsEmit    func(*orm.Subscription, []*orm.DataSeries, int64) error
 }
 
 func (s *factorsLiveSourceSink) WarmupReady(anchorMS int64) error {
-	if trader := s.runtime.factorLegacyTrader; trader != nil && !s.skipLegacy {
+	if trader := s.runtime.factorTSTrader; trader != nil && !s.skipTS {
 		if err := trader.FlushDerived(anchorMS, false); err != nil {
 			return err
 		}
@@ -262,9 +262,9 @@ func (s *factorsLiveSourceSink) WarmupSeries(sub *series.DataSub, rows []*orm.Da
 			}
 		}
 	}
-	if !s.skipLegacy {
+	if !s.skipTS {
 		for _, raw := range rows {
-			if err := s.runtime.feedFactorLegacy(raw); err != nil {
+			if err := s.runtime.feedFactorTS(raw); err != nil {
 				return err
 			}
 		}
@@ -298,13 +298,13 @@ func (s *factorsLiveSourceSink) EmitSeries(sub *series.DataSub, rows []*orm.Data
 			return err
 		}
 	}
-	if s.legacyEmit != nil {
-		if err := s.legacyEmit(sub, rows, received); err != nil {
+	if s.tsEmit != nil {
+		if err := s.tsEmit(sub, rows, received); err != nil {
 			return err
 		}
-	} else if !s.skipLegacy {
+	} else if !s.skipTS {
 		for _, raw := range rows {
-			if err := s.runtime.feedFactorLegacy(raw); err != nil {
+			if err := s.runtime.feedFactorTS(raw); err != nil {
 				return err
 			}
 		}

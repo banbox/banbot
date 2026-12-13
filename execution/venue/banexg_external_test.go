@@ -200,7 +200,6 @@ func TestBanexgExternalCompletedOrderBatchIsAtomicAndReplaySafe(t *testing.T) {
 		value    any
 	}{
 		{"live-capital-bootstrap-v1", string(ledger.Reconciliation), ledger.CashEvent{AtMS: 20}},
-		{"migration-baseline", "LegacyMigration", store.LegacyMigration{VenueSnapshot: store.LegacyVenueSnapshot{AtMS: 30}}},
 	} {
 		body, err := json.Marshal(baseline.value)
 		if err != nil {
@@ -227,12 +226,7 @@ func TestBanexgExternalCompletedOrderBatchIsAtomicAndReplaySafe(t *testing.T) {
 			raw.ID = "older-unseen"
 			for _, trade := range raw.Trades {
 				trade.Order = raw.ID
-				trade.Timestamp += 10 // after bootstrap, before migration
-			}
-			if baseline.kind != "LegacyMigration" {
-				for _, trade := range raw.Trades {
-					trade.Timestamp -= 10
-				}
+				trade.Timestamp -= 10 // before the bootstrap baseline
 			}
 			return raw, nil
 		}

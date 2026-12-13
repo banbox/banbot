@@ -57,15 +57,15 @@ func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *con
 	}
 	options := s.liveRuntimeOptions(ctx, snapshot, cfg, venue, catalog, sourceOptions)
 	options.Mode, options.HubMarketData = core.RunModeData, true
-	if binding.Legacy != nil {
+	if binding.TS != nil {
 		if options.HubOrderBridge, err = robotTSHubBridge(snapshot, *binding, client); err != nil {
 			return LiveRobot{}, err
 		}
 		options.Mode = core.RunModeLive
 	}
 	robot := LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: options, Symbols: binding.Symbols, Journal: journal,
-		LifecycleOwner: client.LifecycleReader(binding.Account), Startup: startup, BindJobs: legacyJobsBinder(binding)}
-	if binding.Legacy == nil {
+		LifecycleOwner: client.LifecycleReader(binding.Account), Startup: startup, BindJobs: tsJobsBinder(binding)}
+	if binding.TS == nil {
 		// Factor-only robot: no time-series order manager, so give metrics and
 		// the dashboard a read-only (cached) view of the Hub account.
 		risk := ledger.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross}
@@ -165,7 +165,7 @@ func runFactorHubEngines(ctx context.Context, launcher *Launcher, handle *LiveHa
 	if cfg.APIServer != nil && cfg.APIServer.Enable {
 		installation.ExposeDashboard()
 	}
-	launcher.StartCrons(handle, provider, legacySubscriptions(binding))
+	launcher.StartCrons(handle, provider, tsSubscriptions(binding))
 	defer journal.BeginStop()
 	select {
 	case <-ctx.Done():

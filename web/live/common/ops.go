@@ -42,14 +42,10 @@ func (h *Core) DashboardPrincipal(c *fiber.Ctx) (op.Principal, error) {
 	return p, err
 }
 
-// requireAccountRole enforces the per-account role of a dashboard write when the server enforces roles.
+// requireAccountRole enforces the per-account role of a dashboard write.
 // Callers without roles (MCP, whose level was checked by the adapter, and embedding callers that delegate
 // authorization) pass.
 func (h *Core) requireAccountRole(ctx context.Context, required string) error {
-	cfg := h.ConfigView()
-	if cfg == nil || cfg.APIServer == nil || !cfg.APIServer.EnforceLegacyWriteRoles {
-		return nil
-	}
 	p, ok := op.PrincipalFrom(ctx)
 	if !ok || p.Roles == nil {
 		return nil

@@ -75,7 +75,7 @@ func BridgeTimeSeriesExitCommand(strategy ledger.StrategyID, strategyName, pairs
 	if strategy == "" || strategyName == "" || req == nil || req.CommandID == "" || req.StratName != "" && req.StratName != strategyName {
 		return command, errors.New("biz: time-series exit requires an unambiguous strategy and stable command ID")
 	}
-	if err := validateLegacyNumbers(req); err != nil {
+	if err := validateRequestNumbers(req); err != nil {
 		return command, err
 	}
 	if req.OrderID < 0 || req.ExitRate > 1 || req.UnFillOnly && req.FilledOnly || req.OrderType != core.OrderTypeEmpty && req.OrderType != core.OrderTypeMarket && req.OrderType != core.OrderTypeLimit && req.OrderType != core.OrderTypeLimitMaker || core.IsLimitOrder(req.OrderType) && req.Limit <= 0 {

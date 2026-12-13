@@ -691,7 +691,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	requests := slices.Clone(a.requests)
 	for _, sub := range extra {
 		if sub != nil {
-			requests = append(requests, datasource.SubscriptionRequest{Subscription: *sub, Consumer: "legacy-time-series", Required: true})
+			requests = append(requests, datasource.SubscriptionRequest{Subscription: *sub, Consumer: "time-series", Required: true})
 		}
 	}
 	namespace := a.runtime.ID

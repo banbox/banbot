@@ -94,15 +94,15 @@ func (e *unknownWriteExchange) EditOrder(_, _, _ string, _, _ float64, p map[str
 	return nil, errs.NewMsg(errs.CodeExecutionUnknown, "timeout")
 }
 
-// The legacy sender sends a create / edit once whatever retry count the caller asks for, and returns the typed
+// The fenced sender sends a create / edit once whatever retry count the caller asks for, and returns the typed
 // unknown outcome unchanged so the caller reconciles by client order id.
-func TestLegacyExchangeNeverResendsATradingRequest(t *testing.T) {
+func TestFencedExchangeNeverResendsATradingRequest(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
-	sender, registry := legacySenderForTest(t, key, t.TempDir())
+	sender, registry := fencedSenderForTest(t, key, t.TempDir())
 	defer registry.Close()
 	defer sender.Close()
 	raw := &unknownWriteExchange{}
-	e, err := NewLegacyExchange(context.Background(), raw, key.Account, map[string]*LegacySender{key.Account: sender})
+	e, err := NewFencedExchange(context.Background(), raw, key.Account, map[string]*FencedSender{key.Account: sender})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestLegacyExchangeNeverResendsATradingRequest(t *testing.T) {
 		t.Fatalf("creates=%d edits=%d retries=%v caller params=%v", raw.creates, raw.edits, raw.retries, params)
 	}
 	// a venue session whose default account trades elsewhere requires the account to be named
-	scoped, err := NewLegacyExchange(context.Background(), raw, "", map[string]*LegacySender{key.Account: sender})
+	scoped, err := NewFencedExchange(context.Background(), raw, "", map[string]*FencedSender{key.Account: sender})
 	if err != nil {
 		t.Fatal(err)
 	}

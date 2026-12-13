@@ -316,16 +316,16 @@ func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot 
 	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir(), StrategyDir: snapshot.StrategyDir(), Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 }
 
-// legacyJobsBinder binds the time-series jobs of a binding to a runtime (nil without legacy jobs).
-func legacyJobsBinder(binding *FactorLiveBinding) func(*runtimepkg.Runtime) error {
-	if binding.Legacy == nil {
+// tsJobsBinder binds the time-series jobs of a binding to a runtime (nil without TS jobs).
+func tsJobsBinder(binding *FactorLiveBinding) func(*runtimepkg.Runtime) error {
+	if binding.TS == nil {
 		return nil
 	}
 	return func(rt *runtimepkg.Runtime) error {
-		if binding.Legacy.automatic {
+		if binding.TS.automatic {
 			return loadMixedLiveJobs(rt, binding)
 		}
-		return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
+		return rt.BindFactorTSJobs(binding.TS.Jobs, binding.TS.Subscriptions)
 	}
 }
 

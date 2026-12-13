@@ -25,7 +25,7 @@ const (
 	classUser
 	// classAccount needs a login whose grants include the X-Account (or `account` query) of the request.
 	classAccount
-	// classAccountWrite is classAccount plus a per-account write role, enforced when api_server.enforce_legacy_write_roles is on.
+	// classAccountWrite is classAccount plus a per-account write role, always enforced.
 	classAccountWrite
 	// classAccountSelf is classAccount where the handler itself decides by role or admin password; a dedicated test proves it.
 	classAccountSelf
@@ -107,7 +107,7 @@ func classOf(method, path string) (routeClass, bool) {
 func newRouteAuditApp(t *testing.T) *fiber.App {
 	t.Helper()
 	deps := testHandlerDeps(t)
-	cfg := &config.APIServerConfig{JWTSecretKey: wp12Secret, EnforceLegacyWriteRoles: true,
+	cfg := &config.APIServerConfig{JWTSecretKey: wp12Secret,
 		MCP: config.LiveMCPConfig{Enable: true, Level: "trade"},
 		Users: []*config.UserConfig{
 			{Username: "reader", Password: "p", AccRoles: map[string]string{"acc": "read"}, MCPLevel: "read"},

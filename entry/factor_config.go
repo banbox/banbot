@@ -497,7 +497,7 @@ func validateFactorConfig(mode runner.Mode, policy *config.RunPolicyConfig, c *r
 		return nil
 	}
 	// Live drafts have a different label/capital contract. Reuse live
-	// rejection of replay-only capabilities before the legacy assembly.
+	// rejection of replay-only capabilities before the assembly.
 	replayOnly := c.SourceEventDecisions || c.OptionExpirySource != "" || c.TerminalSettlementSource != "" || c.Execution.PaperFillModel != ""
 	for _, instrument := range c.Execution.Instruments {
 		replayOnly = replayOnly || instrument.IsOption() || instrument.Option != nil || instrument.IsSpot()

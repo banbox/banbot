@@ -33,17 +33,17 @@ func timeSeriesUsesHub(spec *config.Spec, accounts []string) bool {
 }
 
 func robotTSHubBridge(snapshot *config.Spec, binding FactorLiveBinding, client *hub.HubClient) (*biz.HubOrderBridgeConfig, error) {
-	if snapshot == nil || client == nil || binding.Legacy == nil || binding.Legacy.Bridge == nil {
+	if snapshot == nil || client == nil || binding.TS == nil || binding.TS.Bridge == nil {
 		return nil, errors.New("time-series execution: Hub client and explicit strategy bridge required")
 	}
 	var strategies []string
-	for _, strategy := range binding.Legacy.Bridge.Strategies {
+	for _, strategy := range binding.TS.Bridge.Strategies {
 		strategies = append(strategies, string(strategy.ID))
 	}
 	slices.Sort(strategies)
 	identity := fmt.Sprintf("%s/%s/%s/%q", binding.Account.VenueSessionIdentity, binding.Account.Account, binding.Account.SettlementDomain, strategies)
 	path := filepath.Join(snapshot.DataDir(), "execution", "robots", fmt.Sprintf("ts-%x.json", sha256.Sum256([]byte(identity))))
-	return &biz.HubOrderBridgeConfig{Client: client, Account: binding.Account, Bridge: *binding.Legacy.Bridge, Refused: binding.refused, WriterID: fmt.Sprintf("ts-%x", sha256.Sum256([]byte(path))), StatePath: path}, nil
+	return &biz.HubOrderBridgeConfig{Client: client, Account: binding.Account, Bridge: *binding.TS.Bridge, Refused: binding.refused, WriterID: fmt.Sprintf("ts-%x", sha256.Sum256([]byte(path))), StatePath: path}, nil
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
@@ -102,7 +102,7 @@ func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot 
 	options := s.liveRuntimeOptions(ctx, snapshot, cfg, venue, catalog, sourceOptions)
 	options.HubMarketData, options.HubOrderBridge = true, bridge
 	return LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: options, Symbols: binding.Symbols, Journal: journal,
-		LifecycleOwner: client.LifecycleReader(binding.Account), Startup: startup, BindJobs: legacyJobsBinder(binding)}, nil
+		LifecycleOwner: client.LifecycleReader(binding.Account), Startup: startup, BindJobs: tsJobsBinder(binding)}, nil
 }
 
 // installTimeSeriesData starts the market data of a started time-series robot: the live provider, its
@@ -120,7 +120,7 @@ func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *Fact
 	if err != nil {
 		return nil, err
 	}
-	launcher.StartCrons(handle, provider, binding.Legacy.Subscriptions)
+	launcher.StartCrons(handle, provider, binding.TS.Subscriptions)
 	return installation, nil
 }
 

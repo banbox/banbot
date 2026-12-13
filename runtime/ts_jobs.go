@@ -15,21 +15,21 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 )
 
-func (r *Runtime) FactorLegacySubscriptions() []*series.DataSub {
-	return append([]*series.DataSub(nil), r.factorLegacySubs...)
+func (r *Runtime) FactorTSSubscriptions() []*series.DataSub {
+	return append([]*series.DataSub(nil), r.factorTSSubs...)
 }
 
-// BindFactorLegacyJobs restores the real TS facade and publishes configured
+// BindFactorTSJobs restores the real TS facade and publishes configured
 // jobs into the same Trader registry used by ordinary runtime callbacks.
-func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.DataSub) error {
+func (r *Runtime) BindFactorTSJobs(jobs []*strat.StratJob, subs []*series.DataSub) error {
 	bridge := r.execBridge()
 	if bridge == nil || len(jobs) == 0 || len(subs) == 0 {
-		return errors.New("runtime: explicit legacy bridge/jobs/subscriptions required")
+		return errors.New("runtime: explicit TS bridge/jobs/subscriptions required")
 	}
 	subs = slices.Clone(subs)
 	for _, sub := range subs {
 		if sub == nil || sub.Ins == nil || sub.TimeFrame == "" {
-			return errors.New("runtime: invalid legacy live subscription")
+			return errors.New("runtime: invalid TS live subscription")
 		}
 		if sub.Source == "" {
 			sub.Source = orm.SeriesSourceKline
@@ -38,7 +38,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	groups := map[strat.EnvKey]map[string]*strat.StratJob{}
 	infos := map[string]map[strat.JobKey]*strat.StratJob{}
 	for _, job := range jobs {
-		if err := r.checkLegacyJob(job, subs, bridge); err != nil {
+		if err := r.checkTSJob(job, subs, bridge); err != nil {
 			return err
 		}
 		engine.Of(job).BindRuntimeState(r.Strategies, r.Core, r.Clock)
@@ -48,7 +48,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 			groups[key] = map[string]*strat.StratJob{}
 		}
 		if groups[key][job.Strat.Name] != nil {
-			return errors.New("runtime: duplicate legacy job")
+			return errors.New("runtime: duplicate TS job")
 		}
 		groups[key][job.Strat.Name] = job
 		if job.Env != nil {
@@ -60,7 +60,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 		jobSubs := subs
 		if job.Strat.OnDataSubs != nil {
 			var err error
-			if jobSubs, err = expandLegacyJobSubs(job, &subs); err != nil {
+			if jobSubs, err = expandTSJobSubs(job, &subs); err != nil {
 				return err
 			}
 		}
@@ -70,7 +70,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 			}
 		}
 		job.DataHub.Configure(jobSubs)
-		if err := registerLegacyJobSubs(infos, job, jobSubs, subs); err != nil {
+		if err := registerTSJobSubs(infos, job, jobSubs, subs); err != nil {
 			return err
 		}
 	}
@@ -80,32 +80,32 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	for key, jobs := range infos {
 		r.Strategies.SetInfoJobMap(r.defaultAccount, key, slices.Collect(maps.Values(jobs))...)
 	}
-	return r.activateLegacyManager(jobs, subs)
+	return r.activateTSManager(jobs, subs)
 }
 
-// checkLegacyJob validates one configured job against the runtime, its bridge and the live subscriptions.
-func (r *Runtime) checkLegacyJob(job *strat.StratJob, subs []*series.DataSub, bridge *biz.SharedOrderBridgeConfig) error {
+// checkTSJob validates one configured job against the runtime, its bridge and the live subscriptions.
+func (r *Runtime) checkTSJob(job *strat.StratJob, subs []*series.DataSub, bridge *biz.SharedOrderBridgeConfig) error {
 	if job == nil || job.Strat == nil || job.Ins == nil || job.Account != r.defaultAccount || job.TimeFrame == "" {
-		return errors.New("runtime: incomplete legacy live job")
+		return errors.New("runtime: incomplete TS live job")
 	}
 	for _, sub := range subs {
 		if sub.Source == orm.SeriesSourceKline && sub.Ins.ID == job.Ins.ID && sub.TimeFrame == job.TimeFrame && job.Strat.OnBar != nil && job.Env == nil {
-			return errors.New("runtime: primary legacy kline job requires configured environment")
+			return errors.New("runtime: primary TS kline job requires configured environment")
 		}
 	}
 	if _, ok := bridge.Strategies[job.Strat.Name]; !ok {
-		return errors.New("runtime: unknown legacy strategy binding")
+		return errors.New("runtime: unknown TS strategy binding")
 	}
 	symbol := r.Symbols.BySID(job.Ins.ID)
 	if symbol == nil || symbol.Symbol != job.Ins.Symbol {
-		return errors.New("runtime: legacy job symbol not bound")
+		return errors.New("runtime: TS job symbol not bound")
 	}
 	return nil
 }
 
-// expandLegacyJobSubs asks the strategy for its data subscriptions and binds derived ones; the legs of a
+// expandTSJobSubs asks the strategy for its data subscriptions and binds derived ones; the legs of a
 // derived subscription are appended to the shared live subscriptions until the job holds derived ones.
-func expandLegacyJobSubs(job *strat.StratJob, subs *[]*series.DataSub) ([]*series.DataSub, error) {
+func expandTSJobSubs(job *strat.StratJob, subs *[]*series.DataSub) ([]*series.DataSub, error) {
 	var expanded []*series.DataSub
 	for _, sub := range job.Strat.OnDataSubs(job) {
 		if sub == nil || sub.Source != orm.SeriesSourceDerived {
@@ -124,12 +124,12 @@ func expandLegacyJobSubs(job *strat.StratJob, subs *[]*series.DataSub) ([]*serie
 	return expanded, nil
 }
 
-// registerLegacyJobSubs checks that each visible job subscription is part of the live binding and
+// registerTSJobSubs checks that each visible job subscription is part of the live binding and
 // registers the job as a consumer of it.
-func registerLegacyJobSubs(infos map[string]map[strat.JobKey]*strat.StratJob, job *strat.StratJob, jobSubs, live []*series.DataSub) error {
+func registerTSJobSubs(infos map[string]map[strat.JobKey]*strat.StratJob, job *strat.StratJob, jobSubs, live []*series.DataSub) error {
 	for _, sub := range jobSubs {
 		if sub == nil || sub.Ins == nil || sub.TimeFrame == "" {
-			return errors.New("runtime: invalid legacy job subscription")
+			return errors.New("runtime: invalid TS job subscription")
 		}
 		if sub.Source == orm.SeriesSourceDerived || sub.Hidden {
 			continue
@@ -138,7 +138,7 @@ func registerLegacyJobSubs(infos map[string]map[strat.JobKey]*strat.StratJob, jo
 			return orm.NormalizeSeriesSource(l.Source) == orm.NormalizeSeriesSource(sub.Source) && l.Ins.ID == sub.Ins.ID && l.TimeFrame == sub.TimeFrame
 		})
 		if !declared {
-			return errors.New("runtime: legacy job subscription omitted from live binding")
+			return errors.New("runtime: TS job subscription omitted from live binding")
 		}
 		key := series.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)
 		if infos[key] == nil {
@@ -151,17 +151,17 @@ func registerLegacyJobSubs(infos map[string]map[strat.JobKey]*strat.StratJob, jo
 	return nil
 }
 
-// activateLegacyManager starts the order task and bridge order manager and binds the jobs to it.
-func (r *Runtime) activateLegacyManager(jobs []*strat.StratJob, subs []*series.DataSub) error {
+// activateTSManager starts the order task and bridge order manager and binds the jobs to it.
+func (r *Runtime) activateTSManager(jobs []*strat.StratJob, subs []*series.DataSub) error {
 	orders.EnsureTimeSeriesOrderTask(r.BizDeps())
 	// Fill notifications (rpc_channels) for execution-backed robots; the callback
 	// only enqueues, see Runtime.OrderNotifyCallback.
 	orders.InitBridgeOrderMgr(r.BizDeps(), r.OrderNotifyCallback())
 	manager, ok := biz.GetOdMgr(r.Trading, r.defaultAccount).(interface{ BindJobs([]*strat.StratJob) error })
 	if !ok {
-		return errors.New("runtime: legacy shared facade unavailable")
+		return errors.New("runtime: TS shared facade unavailable")
 	}
-	if remote, ok := manager.(*orders.TSOrderMgr); ok && r.factorLegacyTrader == nil {
+	if remote, ok := manager.(*orders.TSOrderMgr); ok && r.factorTSTrader == nil {
 		r.OnCloseWait(func() { _ = remote.CleanUp() })
 	}
 	if err := manager.BindJobs(jobs); err != nil {
@@ -171,18 +171,18 @@ func (r *Runtime) activateLegacyManager(jobs []*strat.StratJob, subs []*series.D
 	if err != nil {
 		return err
 	}
-	r.factorLegacyTrader = &trader
-	r.factorLegacySubs = append([]*series.DataSub(nil), subs...)
+	r.factorTSTrader = &trader
+	r.factorTSSubs = append([]*series.DataSub(nil), subs...)
 	r.bindLiveHooks(jobs)
 	return nil
 }
 
-func (r *Runtime) feedFactorLegacy(row *orm.DataSeries) error {
-	if r.factorLegacyTrader == nil || row == nil {
+func (r *Runtime) feedFactorTS(row *orm.DataSeries) error {
+	if r.factorTSTrader == nil || row == nil {
 		return nil
 	}
 	var matched *series.DataSub
-	for _, sub := range r.factorLegacySubs {
+	for _, sub := range r.factorTSSubs {
 		if sub.Source == row.Source && sub.Ins.ID == row.Sid && sub.TimeFrame == row.TimeFrame {
 			matched = sub
 			break
@@ -206,7 +206,7 @@ func (r *Runtime) feedFactorLegacy(row *orm.DataSeries) error {
 			return err
 		}
 	}
-	if err := r.factorLegacyTrader.FeedDataSeries(row); err != nil {
+	if err := r.factorTSTrader.FeedDataSeries(row); err != nil {
 		return err
 	}
 	if !row.IsWarmUp && row.Closed && r.Strategies.DerivedSubscriptions() != nil {

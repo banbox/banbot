@@ -130,7 +130,7 @@ func mixedPairList(cfgPairs []string, policies []*config.RunPolicyConfig, bound 
 	return pairs
 }
 
-// prepareMixedLiveBinding: leverage gate -> custom legacy bridge verification, or an automatic bridge
+// prepareMixedLiveBinding: leverage gate -> custom TS bridge verification, or an automatic bridge
 // built from the account's instruments and TS policies.
 func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
 	capital := map[ledger.StrategyID]dnum.Dec{}
@@ -146,8 +146,8 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 			return nil, fmt.Errorf("mixed live: account %s declared leverage is applied by the Hub account owner; embedded execution providers do not support it", c.AccountID)
 		}
 	}
-	if binding.Legacy != nil {
-		return s.verifyCustomLegacy(u, c, binding)
+	if binding.TS != nil {
+		return s.verifyCustomTS(u, c, binding)
 	}
 	e := c.Execution
 	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
@@ -164,22 +164,22 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 	if err := bindMixedStrategies(u, cfg, c, bridge, capital); err != nil {
 		return nil, err
 	}
-	binding.Legacy = &FactorLegacyLiveBinding{Bridge: bridge, automatic: true, capital: capital}
+	binding.TS = &FactorTSLiveBinding{Bridge: bridge, automatic: true, capital: capital}
 	return capital, nil
 }
 
-// verifyCustomLegacy checks that a caller-supplied legacy bridge covers every configured TS policy of the
+// verifyCustomTS checks that a caller-supplied TS bridge covers every configured TS policy of the
 // account and returns each policy's capital.
-func (s *explicitEntrySession) verifyCustomLegacy(u *config.Config, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
+func (s *explicitEntrySession) verifyCustomTS(u *config.Config, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
 	capital := map[ledger.StrategyID]dnum.Dec{}
-	if binding.Legacy.Bridge != nil {
-		binding.Legacy.Bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
+	if binding.TS.Bridge != nil {
+		binding.TS.Bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
 	}
-	if binding.Legacy.automatic {
-		return binding.Legacy.capital, nil
+	if binding.TS.automatic {
+		return binding.TS.capital, nil
 	}
-	if binding.Legacy.Bridge == nil {
-		return nil, fmt.Errorf("mixed live: custom legacy bridge is missing")
+	if binding.TS.Bridge == nil {
+		return nil, fmt.Errorf("mixed live: custom TS bridge is missing")
 	}
 	for _, policy := range u.Policies {
 		if policy.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, policy, c.AccountID) {
@@ -189,15 +189,15 @@ func (s *explicitEntrySession) verifyCustomLegacy(u *config.Config, c runner.Con
 		if id == "" {
 			id = policy.ID()
 		}
-		bound, ok := binding.Legacy.Bridge.Strategies[policy.ID()]
+		bound, ok := binding.TS.Bridge.Strategies[policy.ID()]
 		found := false
-		for _, job := range binding.Legacy.Jobs {
+		for _, job := range binding.TS.Jobs {
 			if job != nil && job.Strat != nil && job.Strat.Name == policy.ID() {
 				found = true
 			}
 		}
 		if !ok || bound.ID != ledger.StrategyID(id) || !found {
-			return nil, fmt.Errorf("mixed live: custom legacy binding omits configured TS policy %s", id)
+			return nil, fmt.Errorf("mixed live: custom TS binding omits configured TS policy %s", id)
 		}
 		capital[bound.ID] = dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, policy, c.AccountID))
 	}
@@ -298,20 +298,20 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
-	binding.Legacy.Jobs = rt.Strategies.CollectJobs()
-	for _, job := range binding.Legacy.Jobs {
+	binding.TS.Jobs = rt.Strategies.CollectJobs()
+	for _, job := range binding.TS.Jobs {
 		binding.Symbols[job.Ins.ID] = job.Ins
-		binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, &series.DataSub{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
+		binding.TS.Subscriptions = append(binding.TS.Subscriptions, &series.DataSub{Source: orm.SeriesSourceKline, Ins: job.Ins, TimeFrame: job.TimeFrame, WarmupNum: job.Strat.WarmupNum})
 		for _, sub := range strat.CollectDataSubsWithSymbolState(rt.Symbols, job) {
 			if sub.Source != orm.SeriesSourceDerived {
-				binding.Legacy.Subscriptions = append(binding.Legacy.Subscriptions, sub)
+				binding.TS.Subscriptions = append(binding.TS.Subscriptions, sub)
 			}
 		}
 	}
-	for _, sub := range binding.Legacy.Subscriptions {
+	for _, sub := range binding.TS.Subscriptions {
 		if sub.Ins != nil {
 			binding.Symbols[sub.Ins.ID] = sub.Ins
 		}
 	}
-	return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
+	return rt.BindFactorTSJobs(binding.TS.Jobs, binding.TS.Subscriptions)
 }

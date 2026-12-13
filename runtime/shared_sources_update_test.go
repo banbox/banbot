@@ -802,11 +802,11 @@ func TestLiveSubscriptionUpdateRejectsSharedLegacyBeforeCandidateStartup(t *test
 	registerReplacementSources(t, f, oldSource, nextSource, price)
 	oldCfg := replacementConfig(t, f, oldSource.name, []int32{1}, []int32{1})
 	owner := installReplacement(t, f, oldCfg, replacementEngine(t, f, oldCfg, &closedGridSink{}), replacementMapper)
-	f.rt.factorLegacySubs = []*series.DataSub{{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2}}
+	f.rt.factorTSSubs = []*series.DataSub{{Source: oldSource.name, TimeFrame: "event", Ins: f.rt.Symbols.BySID(1), WarmupNum: 2}}
 	nextCfg := replacementConfig(t, f, nextSource.name, []int32{2}, []int32{1, 2})
 	next := replacementEngine(t, f, nextCfg, &closedGridSink{})
 	defer next.Stop()
-	if committed, err := updateReplacement(owner, context.Background(), nextCfg, next); committed || err == nil || !strings.Contains(err.Error(), "fixed legacy") {
+	if committed, err := updateReplacement(owner, context.Background(), nextCfg, next); committed || err == nil || !strings.Contains(err.Error(), "fixed TS") {
 		t.Fatalf("shared legacy candidate accepted: %v %v", committed, err)
 	}
 	if nextSource.latest() != nil || oldSource.latest().handle.stopped.Load() {
@@ -906,7 +906,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 					live++
 				}
 			}
-			if err := f.rt.BindFactorLegacyJobs([]*strat.StratJob{f.job}, []*series.DataSub{legacySub}); err != nil {
+			if err := f.rt.BindFactorTSJobs([]*strat.StratJob{f.job}, []*series.DataSub{legacySub}); err != nil {
 				t.Fatal(err)
 			}
 			oldSource.history = func(_ context.Context, sub *orm.Subscription, _, to int64) ([]*orm.DataRecord, error) {

@@ -11,9 +11,9 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 )
 
-// The legacy-only execution profile has no shared-account cold history reader.
+// A pure time-series execution profile has no shared-account cold history reader.
 // Reject an enabled output rather than silently accepting an ineffective key.
-func validateLegacyHistory(spec *config.Spec) error {
+func validateNoColdHistory(spec *config.Spec) error {
 	u := spec.View()
 	for _, policy := range u.Policies {
 		path, err := accountHistoryPath(spec, policyAccount(u, policy))

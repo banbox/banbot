@@ -86,7 +86,7 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !venue.IsLegacyExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
+			if !venue.IsFencedExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
 				t.Fatal("entry passed an unfenced exchange")
 			}
 			if _, err := senderEntryVenue(t, rt).(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
@@ -147,7 +147,7 @@ func TestEntryProductionConstructorRejectsExistingSharedSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := senderEntryRuntime(session, snapshot, core.RunModeLive); err == nil {
-		t.Fatal("legacy entry admitted beside shared sender")
+		t.Fatal("fenced entry admitted beside shared sender")
 	}
 }
 
@@ -199,7 +199,7 @@ func TestEntryHistoricalDataAndDryRunDoNotLeaseSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if venue.IsLegacyExchange(senderEntryVenue(t, rt)) {
+			if venue.IsFencedExchange(senderEntryVenue(t, rt)) {
 				t.Fatal("nonproduction sender fenced")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "execution", "leases")); !os.IsNotExist(err) {

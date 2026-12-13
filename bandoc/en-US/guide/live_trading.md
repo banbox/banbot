@@ -150,7 +150,7 @@ A protective exit (stop-loss / take-profit trigger) refused by the venue fires a
 
 The halted state (trip time and reason) is written to the account store before the tripping order is refused, so a process restart, crash loop or deploy leaves the account halted; `restored: true` marks a halt that came from an earlier process. If the stored state cannot be read the account fails to start instead of assuming it may send. Only an explicit reset resumes sending: an administrator calls `POST /api/bot/order_halt` (body `{"action":"reset"}`; `GET /api/bot/order_halt` reads the state), a Hub account uses the Hub protocol route `/v1/reset-order-halt` (`HubClient.ResetOrderHalt`). The reset writes the store first and then resumes sending, and is recorded in the remote audit (`order_halt`/`reset`). The throttle backoff (`throttle_*`) and the send-window count are not stored: a backoff is a wait of at most `throttle_total_ms` inside one submit, the venue created nothing, and after a restart the order is either still Prepared (sent again with a fresh budget) or already Sending/Unknown (never resent, reconciled by client order id); the window only counts the last `window_secs` of sends and the halted state itself is stored. A memory account (simulation without a store path) keeps its halt for the process only.
 
-Config key `order_guard` (all fields optional, defaults apply): `max_orders` (orders per window before the account halts, default 300, negative disables), `window_secs` (60), `throttle_attempts` (4), `throttle_base_ms` (250), `throttle_cap_ms` (4000), `throttle_total_ms` (10000), `protection_retry_secs` (60), `protection_attempts` (3), `unknown_deadline_secs` (900). The legacy sender (`legacy_sender.go`) never retries (`retry=0`) and is outside the rate guard.
+Config key `order_guard` (all fields optional, defaults apply): `max_orders` (orders per window before the account halts, default 300, negative disables), `window_secs` (60), `throttle_attempts` (4), `throttle_base_ms` (250), `throttle_cap_ms` (4000), `throttle_total_ms` (10000), `protection_retry_secs` (60), `protection_attempts` (3), `unknown_deadline_secs` (900). The legacy sender (`fenced_sender.go`) never retries (`retry=0`) and is outside the rate guard.
 
 ## Live capability support matrix
 
@@ -247,12 +247,11 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 
 1. **Rehearse fully on paper (`env: dry_run`) first**: configure rules, let the AI request, approve it yourself, confirm it executes, then try the kill switch and a reset. Do not go live without this rehearsal.
 2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it).
-3. Under `api_server` set `enforce_legacy_write_roles: true`, `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
+3. Under `api_server` set `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
 4. Example rule (shrink the amounts to fit your capital):
 
 ```yaml
 api_server:
-  enforce_legacy_write_roles: true
   mcp:
     enable: true
     level: operate            # start with operate (close, pause entries); add trade only if you need it
@@ -330,7 +329,7 @@ chmod +x /ban/check_bot.sh
 
 ### Scheduled inspections
 
-`banbot inspect` runs separately and reads market, strategy, reconciliation, circuit breaker, order, audit and log status for configured bot accounts. Create a dedicated dashboard user with access to the monitored account. Enable `api_server.enforce_legacy_write_roles: true` on the robot and restrict the user's account role and MCP access to `read`. Inject the user's JWT through an environment variable and rotate it before expiry. Use the browser-accessible HTTPS origin for a remote node or a literal loopback IP for local HTTP.
+`banbot inspect` runs separately and reads market, strategy, reconciliation, circuit breaker, order, audit and log status for configured bot accounts. Create a dedicated dashboard user with access to the monitored account. Restrict the user's account role and MCP access to `read`. Inject the user's JWT through an environment variable and rotate it before expiry. Use the browser-accessible HTTPS origin for a remote node or a literal loopback IP for local HTTP.
 
 ```yaml
 # inspect.yml

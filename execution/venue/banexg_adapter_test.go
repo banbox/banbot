@@ -400,27 +400,12 @@ func TestBanexgZeroFillAbsenceProofAndPrivateRecoveryHints(t *testing.T) {
 	}
 }
 
-func TestBanexgMigrationSnapshotExactBasisAndNoFloatTruncation(t *testing.T) {
-	_, _, exchange, _, config := banexgFixture(t)
-	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exchange.positions = []*banexg.Position{{Symbol: "BTC/USDT:USDT", Side: banexg.PosSideLong, Contracts: 0.3, ContractSize: 1, EntryPrice: 100}}
-	exchange.orders = []*banexg.Order{{ID: "old-order", ClientOrderID: "old-client", Symbol: "BTC/USDT:USDT", Side: banexg.OdSideSell, Amount: 0.2, Filled: 0.1, Cost: 10, Fee: &banexg.Fee{Currency: "USDT", Cost: 0.01}, Status: banexg.OdStatusPartFilled}}
-	snapshot, err := adapter.MigrationSnapshot(context.Background())
-	if err != nil || !snapshot.Complete || len(snapshot.Positions) != 1 || snapshot.Positions[0].SignedSteps != 3 || !snapshot.Positions[0].CostBasis.Equal(intentPrice("30")) || len(snapshot.OpenOrders) != 1 || snapshot.OpenOrders[0].FilledSteps != 1 || !snapshot.OpenOrders[0].Fee.Equal(intentPrice("0.01")) {
-		t.Fatal(snapshot, err)
-	}
+func TestBanexgQuantityConversionIsExact(t *testing.T) {
 	if _, err := floatBoundary(intentPrice("9007199254740993")); err == nil {
 		t.Fatal("exact quantity silently rounded across float API")
 	}
 	if _, err := quantitySteps(0.15, ledgerInstrument()); err == nil {
 		t.Fatal("off-step fill silently truncated")
-	}
-	exchange.positions[0].ContractSize = 2
-	if _, err := adapter.MigrationSnapshot(context.Background()); err == nil {
-		t.Fatal("wrong actual position units accepted")
 	}
 }
 

@@ -38,8 +38,8 @@ func (p *Process) BorrowAccount(key ledger.AccountKey, opts account.SharedExecut
 func (p *Process) acquireSharedAccount(key ledger.AccountKey, opts account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 	p.sharedAccountMu.Lock()
 	defer p.sharedAccountMu.Unlock()
-	if p.legacySenders[store.SenderIdentity(key)] != nil {
-		return nil, fmt.Errorf("runtime: physical account already has a legacy TS sender")
+	if p.fencedSenders[store.SenderIdentity(key)] != nil {
+		return nil, fmt.Errorf("runtime: physical account already has a TS TS sender")
 	}
 	for existingKey := range p.sharedAccounts {
 		if existingKey != key && store.SenderIdentity(existingKey) == store.SenderIdentity(key) {
@@ -71,15 +71,15 @@ func (p *Process) acquireSharedAccount(key ledger.AccountKey, opts account.Share
 func (p *Process) closeSharedAccounts() error {
 	p.sharedAccountMu.Lock()
 	services := p.sharedAccounts
-	legacy := p.legacySenders
+	ts := p.fencedSenders
 	p.sharedAccounts = nil
-	p.legacySenders = nil
+	p.fencedSenders = nil
 	p.sharedAccountMu.Unlock()
 	var result error
 	for _, service := range services {
 		result = errors.Join(result, service.Close())
 	}
-	for _, binding := range legacy {
+	for _, binding := range ts {
 		result = errors.Join(result, binding.sender.Close())
 	}
 	return result

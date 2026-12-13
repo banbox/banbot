@@ -23,7 +23,7 @@ type Process struct {
 // replay controls those commands share.
 type RunOptions struct {
 	Process
-	Out            string // back-test result directory; the kline/API dump of the legacy live path (rejected by execution-backed runs)
+	Out            string // back-test result directory; the kline/API dump of live runs (rejected by execution-backed runs)
 	Progress       string // prefix of the progress lines a back-test prints; empty prints none
 	Separate       bool   // back-test every time-series policy separately
 	OrderLifecycle bool   // write order-lifecycle.jsonl next to a time-series back-test report

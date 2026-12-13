@@ -22,7 +22,6 @@ accounts:
       pwd_hash: account-hash
       role: trade
 api_server:
-  enforce_legacy_write_roles: true
   allow_unauthenticated_chart_api: true
   users:
     - user: old
@@ -35,7 +34,7 @@ api_server:
 	}
 	cfg := spec.View()
 	server := cfg.APIServer
-	if server == nil || !server.EnforceLegacyWriteRoles || !server.AllowUnauthenticatedChartAPI ||
+	if server == nil || !server.AllowUnauthenticatedChartAPI ||
 		server.Users[0].Password != "123" || server.Users[1].PasswordHash != "user-hash" ||
 		cfg.Accounts["acc"].APIServer.PasswordHash != "account-hash" {
 		t.Fatal("API credential and compatibility settings failed to decode")

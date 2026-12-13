@@ -47,7 +47,7 @@ type runtimeBuild struct {
 }
 
 // NewRuntime builds one runtime. Stages: options -> storage namespace -> pairs -> core/clock -> symbol
-// catalog -> scheduler -> accounts -> assemble -> legacy venues -> execution composition -> register.
+// catalog -> scheduler -> accounts -> assemble -> fenced venues -> execution composition -> register.
 // A failed construction releases the shared dependencies it acquired (see cleanup).
 func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	if p == nil {
@@ -122,8 +122,8 @@ func (rb *runtimeBuild) build(opts Options) (*Runtime, error) {
 	}
 	defaultAccount, runtimeAccounts := resolveRuntimeAccounts(opts, rb.snapshotConfig)
 	runtime := rb.assemble(coreState, clock, symbols, scheduler, defaultAccount, runtimeAccounts)
-	if opts.LegacyExecution != nil {
-		finishBinding, err := rb.bindLegacy(runtime, symbols)
+	if opts.FencedExecution != nil {
+		finishBinding, err := rb.bindFenced(runtime, symbols)
 		if err != nil {
 			return rb.abort(runtime, err)
 		}
@@ -337,7 +337,7 @@ func (rb *runtimeBuild) acquireScheduler() (sched.Scheduler, error) {
 }
 
 // resolveRuntimeAccounts picks the default account and the execution account set. Only live runs bind
-// real accounts (legacy EnvReal = live && env != dry_run): a backtest/data run from a config with
+// real accounts (EnvReal = live && env != dry_run): a backtest/data run from a config with
 // env: prod must not require a tradable account.
 func resolveRuntimeAccounts(opts Options, snapshotConfig *config.Config) (string, map[string]*config.AccountConfig) {
 	configuredAccounts := map[string]*config.AccountConfig(nil)
@@ -404,11 +404,11 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 	return runtime
 }
 
-// bindLegacy fences every trading venue session of the markets for this runtime only: each account
+// bindFenced fences every trading venue session of the markets for this runtime only: each account
 // writes through the session of its own broker.
-func (rb *runtimeBuild) bindLegacy(runtime *Runtime, symbols *ormCatalog.Catalog) (func(bool), error) {
+func (rb *runtimeBuild) bindFenced(runtime *Runtime, symbols *ormCatalog.Catalog) (func(bool), error) {
 	opts := &rb.opts
-	view, wrappers, finishBinding, err := rb.p.bindLegacyVenues(runtime, opts.Markets, *opts.LegacyExecution)
+	view, wrappers, finishBinding, err := rb.p.bindFencedVenues(runtime, opts.Markets, *opts.FencedExecution)
 	if err != nil {
 		return nil, err
 	}

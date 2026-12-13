@@ -215,7 +215,7 @@ llm_models:
 
 ## 模拟交易审批
 
-实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实交易账户启用前须另行验收。开放申请时，将 `api_server.mcp.enable`、`api_server.mcp.approvals.enable` 和 `api_server.enforce_legacy_write_roles` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
+实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实交易账户启用前须另行验收。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
 
 在 `api_server.mcp.approvals.rules` 中，每个 `account` 和 `principal` 组合须配置且仅配置一条规则。`principal` 是申请人的 API 登录用户名。申请人的所有可访问账户均应使用 `guest` 等只读仪表盘角色。将用户的 `mcp_level` 和服务器的 `api_server.mcp.level` 都设为所需动作的级别或更高。另配置一个具有同账户 `admin` 角色的仪表盘登录用户处理审批。
 

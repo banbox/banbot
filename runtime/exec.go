@@ -102,7 +102,7 @@ var (
 )
 
 // validateExecOptions rejects execution options that do not form one legal composition. Each composition
-// (Hub bridge, Hub public data, legacy, shared) is checked by its own rule in a fixed order.
+// (Hub bridge, Hub public data, fenced, shared) is checked by its own rule in a fixed order.
 func validateExecOptions(opts *Options, hasMarkets bool) error {
 	if err := validateHubBridgeOptions(opts); err != nil {
 		return err
@@ -113,7 +113,7 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 	if opts.SharedExecution != nil && opts.AccountOwnerKey == nil {
 		return fmt.Errorf("runtime: shared execution requires AccountOwnerKey")
 	}
-	if err := validateLegacyExecOptions(opts, hasMarkets); err != nil {
+	if err := validateFencedExecOptions(opts, hasMarkets); err != nil {
 		return err
 	}
 	if opts.SharedExecution != nil {
@@ -136,14 +136,14 @@ func validateHubBridgeOptions(opts *Options) error {
 		// production robot whose Hub is an in-process port onto the very account
 		// this runtime borrows (ords.TSOrderMgr over hub.EmbeddedHub). Nothing else may differ.
 		bridge := opts.HubOrderBridge
-		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
+		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
 			return fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
 		}
 		if err := bridge.Validate(); err != nil {
 			return err
 		}
 	} else if opts.HubOrderBridge != nil {
-		if opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData {
+		if opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData {
 			return fmt.Errorf("runtime: Hub bridge requires live/dry-run remote execution without local owner")
 		}
 		if err := opts.HubOrderBridge.Validate(); err != nil {
@@ -154,18 +154,18 @@ func validateHubBridgeOptions(opts *Options) error {
 }
 
 func validateHubMarketDataOptions(opts *Options, hasMarkets bool) error {
-	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
+	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
 		return fmt.Errorf("runtime: Hub public market data requires remote live/dry-run composition without local execution")
 	}
 	return nil
 }
 
-func validateLegacyExecOptions(opts *Options, hasMarkets bool) error {
-	if opts.LegacyExecution != nil {
+func validateFencedExecOptions(opts *Options, hasMarkets bool) error {
+	if opts.FencedExecution != nil {
 		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
-			return fmt.Errorf("runtime: legacy execution requires one production TS exchange and no shared ledger")
+			return fmt.Errorf("runtime: fenced execution requires one production TS exchange and no shared ledger")
 		}
-		if err := opts.LegacyExecution.Validate(); err != nil {
+		if err := opts.FencedExecution.Validate(); err != nil {
 			return err
 		}
 	}
@@ -175,7 +175,7 @@ func validateLegacyExecOptions(opts *Options, hasMarkets bool) error {
 func validateSharedBridgeOptions(opts *Options) error {
 	if opts.SharedOrderBridge != nil {
 		if opts.SharedExecution == nil {
-			return fmt.Errorf("runtime: shared legacy bridge requires shared execution")
+			return fmt.Errorf("runtime: shared fenced bridge requires shared execution")
 		}
 		// ords.TSOrderMgr is the backtest order manager. Live and dry-run
 		// accounts trade through ords.TSOrderMgr (HubOrderBridge).
@@ -219,7 +219,7 @@ func (p *Process) composeExec(runtime *Runtime, opts *Options) (Exec, error) {
 		return hub, err
 	}
 	if opts.AccountOwnerKey == nil {
-		return &localExec{fenced: opts.LegacyExecution != nil}, nil
+		return &localExec{fenced: opts.FencedExecution != nil}, nil
 	}
 	acct, err := p.acquireOwnedAccount(runtime, opts, opts.SharedOrderBridge)
 	return &acct, err

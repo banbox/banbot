@@ -105,8 +105,8 @@ func BindRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 	return nil
 }
 
-// RuntimeDependencies reports the explicit dependencies, or nil for legacy
-// and zero-value traders.
+// RuntimeDependencies reports the explicit dependencies, or nil for
+// zero-value traders.
 func (t *Trader) RuntimeDependencies() *biz.RuntimeDeps {
 	if t == nil {
 		return nil

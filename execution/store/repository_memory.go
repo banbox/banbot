@@ -753,19 +753,6 @@ func (m *memRepo) InsertPlanMembership(planID, intentID string) error {
 
 // ---- migrations
 
-// A memory store never holds legacy-import records: those tables only exist in durable stores written by
-// earlier releases, so every read reports them absent.
-
-func (m *memRepo) TableExists(string) (bool, error) { return false, nil }
-
-func (m *memRepo) Migration(string) (migrationRow, error) { return migrationRow{}, sql.ErrNoRows }
-
-func (m *memRepo) CountPendingMigrations() (int64, error) { return 0, nil }
-
-func (m *memRepo) LegacySource(ledger.StrategyID, ledger.VirtualLotID) (string, error) {
-	return "", sql.ErrNoRows
-}
-
 // ---- paper archive (memory history only)
 
 func (m *memRepo) ArchivePaperOrder(id, clientID, payload string) error {

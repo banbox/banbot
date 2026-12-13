@@ -38,7 +38,7 @@ func (timeSeriesEngine) Plan(spec *config.Spec, cmd Command) (EnginePlan, error)
 	switch cmd {
 	case CommandBacktest:
 		if standalone {
-			if err := validateLegacyHistory(spec); err != nil {
+			if err := validateNoColdHistory(spec); err != nil {
 				return plan, err
 			}
 		}
@@ -66,14 +66,14 @@ func (timeSeriesEngine) Plan(spec *config.Spec, cmd Command) (EnginePlan, error)
 }
 
 // timeSeriesLiveRoute is the rule of a time-series-only live run: prod and dry_run with explicit execution
-// declarations (the legacy live sender is gone).
+// declarations (the former live sender is gone).
 func timeSeriesLiveRoute(u *config.Config) error {
 	live := u.Env == core.RunEnvProd || u.Env == core.RunEnvDryRun
 	switch {
 	case live && (len(u.Execution) > 0 || len(u.AccountExecution) > 0):
 		return nil
 	case live:
-		return errors.New("time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the legacy live sender is disabled")
+		return errors.New("time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled")
 	default:
 		return errors.New(config.UnsupportedLiveEnvMessage(u.Env))
 	}

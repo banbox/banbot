@@ -17,50 +17,50 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-type legacyWriteExchange struct {
+type fencedWriteExchange struct {
 	banexg.Venue
 	calls    []string
 	accounts []string
 }
 
-func (e *legacyWriteExchange) record(method string, p map[string]any) {
+func (e *fencedWriteExchange) record(method string, p map[string]any) {
 	e.calls = append(e.calls, method)
 	e.accounts = append(e.accounts, p[banexg.ParamAccount].(string))
 }
 
-func (e *legacyWriteExchange) CreateOrder(_, _, _ string, _, _ float64, p map[string]any) (*banexg.Order, *errs.Error) {
+func (e *fencedWriteExchange) CreateOrder(_, _, _ string, _, _ float64, p map[string]any) (*banexg.Order, *errs.Error) {
 	e.record("create", p)
 	return &banexg.Order{ID: "ack"}, nil
 }
 
-func (e *legacyWriteExchange) CancelOrder(_, _ string, p map[string]any) (*banexg.Order, *errs.Error) {
+func (e *fencedWriteExchange) CancelOrder(_, _ string, p map[string]any) (*banexg.Order, *errs.Error) {
 	e.record("cancel", p)
 	return nil, nil
 }
 
-func (e *legacyWriteExchange) EditOrder(_, _, _ string, _, _ float64, p map[string]any) (*banexg.Order, *errs.Error) {
+func (e *fencedWriteExchange) EditOrder(_, _, _ string, _, _ float64, p map[string]any) (*banexg.Order, *errs.Error) {
 	e.record("edit", p)
 	return nil, nil
 }
 
-func (e *legacyWriteExchange) SetLeverage(_ float64, _ string, p map[string]any) (map[string]any, *errs.Error) {
+func (e *fencedWriteExchange) SetLeverage(_ float64, _ string, p map[string]any) (map[string]any, *errs.Error) {
 	e.record("leverage", p)
 	return nil, nil
 }
 
-func (e *legacyWriteExchange) Call(_ string, p map[string]any) (*banexg.HttpRes, *errs.Error) {
+func (e *fencedWriteExchange) Call(_ string, p map[string]any) (*banexg.HttpRes, *errs.Error) {
 	e.record("call", p)
 	return nil, nil
 }
 
-func legacySenderForTest(t *testing.T, key ledger.AccountKey, dir string) (*LegacySender, *account.AccountRegistry) {
+func fencedSenderForTest(t *testing.T, key ledger.AccountKey, dir string) (*FencedSender, *account.AccountRegistry) {
 	t.Helper()
 	registry := &account.AccountRegistry{}
 	owner, err := registry.Acquire(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender, err := NewLegacySender(owner, []string{key.SettlementDomain}, dir)
+	sender, err := NewFencedSender(owner, []string{key.SettlementDomain}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +68,10 @@ func legacySenderForTest(t *testing.T, key ledger.AccountKey, dir string) (*Lega
 	return sender, registry
 }
 
-func TestLegacySenderPhysicalAndUpgradeLeases(t *testing.T) {
+func TestFencedSenderPhysicalAndUpgradeLeases(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
 	dir := t.TempDir()
-	sender, registry := legacySenderForTest(t, key, dir)
+	sender, registry := fencedSenderForTest(t, key, dir)
 	other := key
 	other.SettlementDomain = "USD"
 	if _, err := store.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "other.db"), other, dir); err == nil {
@@ -96,11 +96,11 @@ func TestLegacySenderPhysicalAndUpgradeLeases(t *testing.T) {
 	store.Close()
 }
 
-func TestLegacyExchangeGatesEveryWriteAndResolvesAccounts(t *testing.T) {
+func TestFencedExchangeGatesEveryWriteAndResolvesAccounts(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
-	sender, registry := legacySenderForTest(t, key, t.TempDir())
-	raw := &legacyWriteExchange{}
-	e, err := NewLegacyExchange(context.Background(), raw, key.Account, map[string]*LegacySender{key.Account: sender})
+	sender, registry := fencedSenderForTest(t, key, t.TempDir())
+	raw := &fencedWriteExchange{}
+	e, err := NewFencedExchange(context.Background(), raw, key.Account, map[string]*FencedSender{key.Account: sender})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,9 +147,9 @@ func TestLegacyExchangeGatesEveryWriteAndResolvesAccounts(t *testing.T) {
 	}
 }
 
-func TestLegacySenderJoinsSynchronousAcknowledgment(t *testing.T) {
+func TestFencedSenderJoinsSynchronousAcknowledgment(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
-	sender, _ := legacySenderForTest(t, key, t.TempDir())
+	sender, _ := fencedSenderForTest(t, key, t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	release := make(chan struct{})

@@ -15,7 +15,7 @@ const shutdownNotifyWait = 3 * time.Second
 // attachRuntimeNotifications wires the notification session of an
 // execution-backed robot runtime: it starts the rpc channels in the background
 // (so Telegram commands work from startup) and adds the exception-alert log
-// core to the runtime logger, as configureRuntimeLogger does on the legacy
+// core to the runtime logger, as configureRuntimeLogger does on the
 // paths. The returned function sends the shutdown status message (bounded wait)
 // and must be deferred after the runtime's Close/Join defer so it runs first.
 // Nothing here can fail the robot.

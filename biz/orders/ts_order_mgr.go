@@ -248,7 +248,7 @@ func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 	fresh := !found
 	if err == nil && found && (bytes.Contains(body, []byte(`"Imported":true`)) || bytes.Contains(body, []byte(`"Migrated":`))) {
 		// Journals seeded by the removed SharedOrderMgr checkpoint import: flatten the account and delete the journal.
-		err = errors.New("biz: Hub robot journal was imported from a legacy shared checkpoint, which is no longer supported: flatten the account (close positions, cancel pending orders) and remove the journal")
+		err = errors.New("biz: Hub robot journal was imported from a shared checkpoint, which is no longer supported: flatten the account (close positions, cancel pending orders) and remove the journal")
 	}
 	if err == nil && found {
 		err = json.Unmarshal(body, &m.Journal)

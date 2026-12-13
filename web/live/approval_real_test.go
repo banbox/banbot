@@ -76,7 +76,6 @@ func (n *approvalNoteLog) waitFor(t *testing.T, event string) {
 
 type realOpts struct {
 	dir             string
-	noEnforceRoles  bool
 	extraTradable   bool
 	paperRuntime    bool
 	skipApprovalsOn bool
@@ -117,7 +116,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "mcp-real-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
-			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: !opts.noEnforceRoles,
+			JWTSecretKey: liveMCPSecret, MCP: cfg,
 			Users: []*config.UserConfig{
 				{Username: "reader", Password: "private-password", AccRoles: roles},
 				{Username: "operator", MCPLevel: "operate", AccRoles: roles},
@@ -233,11 +232,10 @@ func TestRealApprovalsPrerequisites(t *testing.T) {
 		cfg  func(*config.LiveMCPConfig)
 		opts realOpts
 	}{
-		"legacy roles not enforced": {func(*config.LiveMCPConfig) {}, realOpts{noEnforceRoles: true}},
-		"second tradable account":   {func(*config.LiveMCPConfig) {}, realOpts{extraTradable: true}},
-		"approvals disabled":        {func(c *config.LiveMCPConfig) { c.Approvals.Enable = false }, realOpts{}},
-		"mcp disabled":              {func(c *config.LiveMCPConfig) { c.Enable = false }, realOpts{}},
-		"bad node":                  {func(c *config.LiveMCPConfig) { c.Approvals.Node = "bad node!" }, realOpts{}},
+		"second tradable account": {func(*config.LiveMCPConfig) {}, realOpts{extraTradable: true}},
+		"approvals disabled":      {func(c *config.LiveMCPConfig) { c.Approvals.Enable = false }, realOpts{}},
+		"mcp disabled":            {func(c *config.LiveMCPConfig) { c.Enable = false }, realOpts{}},
+		"bad node":                {func(c *config.LiveMCPConfig) { c.Approvals.Node = "bad node!" }, realOpts{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := realApprovalConfig()

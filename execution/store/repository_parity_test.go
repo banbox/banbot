@@ -233,17 +233,6 @@ func runParityScript(t *testing.T, r repository, l *parityLog) {
 	l.add("Projection", pack2(r.Projection("p")))
 	w("PutProjection", r.PutProjection("p", 4))
 	l.add("Projection", pack2(r.Projection("p")))
-
-	// legacy-import tables exist only in stores written by earlier releases
-	// (callers read them only after TableExists, so a fresh store must report them absent and is not queried)
-	present, err := r.TableExists("exec_migration")
-	l.add("TableExists", []any{present, err})
-	for _, name := range []string{"Migration", "CountPendingMigrations", "LegacySource"} {
-		if present {
-			t.Fatalf("fresh store reports legacy table %s present", name)
-		}
-		l.add(name, []any{"skipped"})
-	}
 }
 
 func pack2[A any](a A, err error) []any { return []any{a, err} }

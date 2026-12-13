@@ -224,7 +224,6 @@ type APIServerConfig struct {
 	CORSOrigins                  []string        `yaml:"CORS_origins,flow" mapstructure:"CORS_origins" doc:"Origins allowed to access the API (banweb address)." doc_zh:"允许访问的来源（banweb 地址）"` // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
 	Users                        []*UserConfig   `yaml:"users" mapstructure:"users" doc:"Login users." doc_zh:"登录用户"`                                                                         // Login user 登录用户
 	MCP                          LiveMCPConfig   `yaml:"mcp,omitempty" mapstructure:"mcp" doc:"MCP settings of the API server." doc_zh:"MCP 设置"`
-	EnforceLegacyWriteRoles      bool            `yaml:"enforce_legacy_write_roles,omitempty" mapstructure:"enforce_legacy_write_roles" doc:"Enforce roles on the legacy write APIs." doc_zh:"对旧版写接口强制角色"`
 	AllowUnauthenticatedChartAPI bool            `yaml:"allow_unauthenticated_chart_api,omitempty" mapstructure:"allow_unauthenticated_chart_api" doc:"Allow the chart API without login." doc_zh:"允许未登录访问图表接口"`
 	Turnstile                    TurnstileConfig `yaml:"turnstile,omitempty" mapstructure:"turnstile" doc:"Cloudflare Turnstile on the login endpoint." doc_zh:"登录接口的 Cloudflare Turnstile"`
 	// PowCaptcha is the built-in proof-of-work login captcha (no registration, no third-party service); mutually exclusive with Turnstile.
@@ -269,9 +268,9 @@ type LiveMCPConfig struct {
 	Enable bool   `yaml:"enable" mapstructure:"enable"`
 	Level  string `yaml:"level,omitempty" mapstructure:"level"`
 	// AllowRealAccount lets approvals operate a real (non dry_run) account. Default false. It only takes effect when
-	// approvals.enable, api_server.enforce_legacy_write_roles and a single tradable account are all satisfied, and every
+	// approvals.enable and a single tradable account are all satisfied, and every
 	// rule carries the hard limits checked by LiveMCPApprovalRule.ValidateReal.
-	// 允许审批流操作真实账户，默认关闭；还需 approvals.enable、enforce_legacy_write_roles、单账户同时满足。
+	// 允许审批流操作真实账户，默认关闭；还需 approvals.enable 与单账户同时满足。
 	AllowRealAccount bool                  `yaml:"allow_real_account,omitempty" mapstructure:"allow_real_account"`
 	Approvals        LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals"`
 	GatewayRead      *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read"`

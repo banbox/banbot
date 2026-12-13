@@ -182,7 +182,7 @@ func (r *Runtime) Notifier() *Notifier {
 	return n
 }
 
-// OrderNotifyCallback returns the order manager callback that sends the legacy
+// OrderNotifyCallback returns the order manager callback that sends the
 // entry/exit message for fills. It only builds the payload and enqueues it, so
 // it is safe under the managers' locks and never fails the order path.
 func (r *Runtime) OrderNotifyCallback() ords.FnOdCb {
@@ -225,8 +225,7 @@ func (r *Runtime) openOrderCount() int {
 	return len(odMap)
 }
 
-// NotifyStarted sends the startup status message (same wording as the legacy
-// order-sync message of live.LiveShell).
+// NotifyStarted sends the startup status message (the order-sync wording).
 func (r *Runtime) NotifyStarted() {
 	n := r.Notifier()
 	if n == nil {

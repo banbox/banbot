@@ -35,7 +35,7 @@ type ForkOptions struct {
 //
 // The fork does not run the instrument sync again: SyncMarkets on it only resolves the instrument names of its own
 // configuration against the shared catalog. Only plain runtimes without a local account owner, Hub bridge or
-// legacy sender can be forked. The caller owns the fork's Shutdown; r must outlive its forks.
+// fenced sender can be forked. The caller owns the fork's Shutdown; r must outlive its forks.
 func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	if r == nil || r.Process == nil {
 		return nil, fmt.Errorf("runtime: nil runtime cannot be forked")
@@ -46,9 +46,9 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	// only a plain local composition can be forked: the fork composes its own localExec and AccountBook from the
 	// options, it never shares the account owner, borrowed account, Hub port or fenced senders of the base
 	if r.exec != nil && (r.exec.owner() != nil || r.exec.borrow() != nil || r.exec.bridge() != nil || r.exec.liveData() ||
-		r.exec.holdsAccounts()) || r.built.LegacyExecution != nil || r.built.HubOrderBridge != nil ||
+		r.exec.holdsAccounts()) || r.built.FencedExecution != nil || r.built.HubOrderBridge != nil ||
 		r.built.HubMarketData || r.built.AccountOwnerKey != nil || r.built.SharedExecution != nil {
-		return nil, fmt.Errorf("runtime: a runtime with an account owner, Hub bridge or legacy sender cannot be forked")
+		return nil, fmt.Errorf("runtime: a runtime with an account owner, Hub bridge or fenced sender cannot be forked")
 	}
 	if r.Markets.Len() > 0 && !r.symbolsSynced {
 		return nil, fmt.Errorf("runtime: fork requires the markets to be synced first (SyncMarkets)")

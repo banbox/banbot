@@ -150,7 +150,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 熔断状态（含跳闸时间与原因）在拒绝触发订单之前写入账户存储，进程重启、崩溃重启或部署后账户仍处于熔断，`restored: true` 标出它来自上一个进程；存储读不出来时账户启动失败，不会默认可发送。只有显式重置才恢复发送：管理员调用 `POST /api/bot/order_halt`（请求体 `{"action":"reset"}`，`GET /api/bot/order_halt` 读取状态），Hub 账户用 Hub 协议的 `/v1/reset-order-halt`（`HubClient.ResetOrderHalt`）；重置先写存储、再恢复发送，并记入远程审计（`order_halt`/`reset`）。限流退避（`throttle_*`）与发送窗口计数不落盘：退避只是一次提交内至多 `throttle_total_ms` 的等待，场所未创建订单，重启后订单要么仍是 Prepared（以全新预算重发）、要么已是 Sending/Unknown（永不重发，按 client order id 对账）；窗口只统计最近 `window_secs` 的发送，熔断状态本身已落盘。内存账户（模拟、无存储路径）的熔断只在进程内有效。
 
-配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`legacy_sender.go`）不重试（`retry=0`），也不在速率保护之内。
+配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`fenced_sender.go`）不重试（`retry=0`），也不在速率保护之内。
 
 ## 实盘能力支持矩阵
 
@@ -246,12 +246,11 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 
 1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
 2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效）。
-3. 在配置文件 `api_server` 下开启：`enforce_legacy_write_roles: true`、`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
+3. 在配置文件 `api_server` 下开启：`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
 4. 规则示例（金额请按你的资金自行缩小）：
 
 ```yaml
 api_server:
-  enforce_legacy_write_roles: true
   mcp:
     enable: true
     level: operate            # 先只给 operate（平仓、暂停开仓），确有需要再开 trade
@@ -329,7 +328,7 @@ chmod +x /ban/check_bot.sh
 
 ### 定时巡检
 
-`banbot inspect` 从独立进程读取指定节点和账户的行情、策略、对账、熔断、订单、审计和日志状态。为每个目标使用专用仪表盘用户，仅授权待巡检账户，并在节点配置 `api_server.enforce_legacy_write_roles: true`，将该用户的账户角色和 MCP 权限限制为 `read`。通过环境变量传入该用户的 JWT，在过期前轮换。远程节点填写可从浏览器访问的 HTTPS origin，本机 HTTP 使用字面回环地址。
+`banbot inspect` 从独立进程读取指定节点和账户的行情、策略、对账、熔断、订单、审计和日志状态。为每个目标使用专用仪表盘用户，仅授权待巡检账户，并将该用户的账户角色和 MCP 权限限制为 `read`。通过环境变量传入该用户的 JWT，在过期前轮换。远程节点填写可从浏览器访问的 HTTPS origin，本机 HTTP 使用字面回环地址。
 
 ```yaml
 # inspect.yml

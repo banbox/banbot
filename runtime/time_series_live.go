@@ -13,11 +13,11 @@ import (
 // InstallTimeSeriesLive runs the shared TS facade without a synthetic factor
 // engine. The subscription installation owns bounded warmup and stop/join.
 func (r *Runtime) InstallTimeSeriesLive(provider *datalive.LiveProvider) (*datalive.SubscriptionInstallation, error) {
-	if r == nil || provider == nil || r.execBridge() == nil || r.factorLegacyTrader == nil || len(r.factorLegacySubs) == 0 {
+	if r == nil || provider == nil || r.execBridge() == nil || r.factorTSTrader == nil || len(r.factorTSSubs) == 0 {
 		return nil, errors.New("runtime: bound shared time-series jobs and subscriptions required")
 	}
 	var requests []datasource.SubscriptionRequest
-	for _, sub := range r.factorLegacySubs {
+	for _, sub := range r.factorTSSubs {
 		if sub == nil || sub.Ins == nil {
 			return nil, errors.New("runtime: time-series live subscription requires symbol")
 		}

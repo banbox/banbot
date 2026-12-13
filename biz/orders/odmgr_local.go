@@ -1263,7 +1263,7 @@ func (o *SimBroker) CleanUpAt(atMS int64) *errs.Error {
 }
 
 // CloseBacktestOrdersAt closes typed-runtime positions at a
-// historical boundary without consulting the legacy order-manager registry.
+// historical boundary without consulting the order-manager registry.
 func CloseBacktestOrdersAt(state *biz.TradingState, account string, atMS int64) *errs.Error {
 	return closeBacktestOrdersAt(state, account, atMS)
 }

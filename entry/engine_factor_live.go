@@ -37,7 +37,7 @@ type FactorLiveBinding struct {
 	Absence            func(error) bool
 	Record             func(*orm.DataSeries, int64) (fstore.VersionRecord, error)
 	AccountInstruments []venue.BanexgInstrument
-	Legacy             *FactorLegacyLiveBinding
+	TS                 *FactorTSLiveBinding
 	// VerifyFunding proves either authoritative cash settlement metadata or
 	// absence of funding obligations for the supplied policy and instruments.
 	VerifyFunding func(context.Context, string) (string, error)
@@ -56,7 +56,7 @@ type FactorLiveBinding struct {
 	Close func() error
 }
 
-type FactorLegacyLiveBinding struct {
+type FactorTSLiveBinding struct {
 	Bridge        *biz.SharedOrderBridgeConfig
 	Jobs          []*strat.StratJob
 	Subscriptions []*series.DataSub
