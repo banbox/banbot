@@ -13,7 +13,7 @@
 | ENT-5 | 已完成 | W2-NOTIFY / refactor/w2-notify | 注入式 `Notifier` + 渠道注册，Telegram 拆分 |
 | ENT-6 | 已完成 | W10-CLI | 命令按 `cli/<group>` 拆子包（每命令自有 `Options`：`Bind/Validate`），`config.CmdArgs` 删除（仅留 `LoadOptions`/`LogOptions`），MCP 安装/诊断移入 `cli/mcp`；`entry` 只留组合根；golden 测试锁定 CLI 表面 |
 | ENT-7 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `trials.jsonl` 取代文本日志；`opt/search` 采样器注册表；opt 拆 `metrics/report/tools`，报告由 golden 测试保证逐字节一致 |
-| ENT-8 | 已完成 | W1-ENTRY、W4-TRIAL、W10-ENTFIN | 控制面设置不再经环境变量：工作台 worker 经 `sched.OptimizeArgv` 写 `workbench.json` 并以 `--workbench-spec @path` 传入；机器人生命周期日志用隐藏 `--no-lifecycle`；订单生命周期用 `--order-lifecycle`；`entry/process_env.go` 与 `opt.WorkbenchEnv` 已删除（仅保留凭据、数据目录等外部环境变量） |
+| ENT-8 | 已完成 | W1-ENTRY、W4-TRIAL、W10-ENTFIN | 控制面设置不再经环境变量：工作台 worker 经 `sched.OptimizeArgv` 写 `workbench.json` 并以 `--workbench-spec @path` 传入；机器人生命周期日志用隐藏 `--no-lifecycle`；订单生命周期用 `--order-lifecycle`；环境变量读取文件与 `opt.WorkbenchEnv` 已删除（仅保留凭据、数据目录等外部环境变量） |
 | ENT-9 | 已完成 | W4-TRIAL | `Runtime.Fork`，仅接受纯本地基底，独立 Exec/AccountBook |
 | ENT-10 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE、W10-ENTFIN | `LLMManager` 删除，research 默认进程内；根包 `llm` 并入 `web/agent/model`（无兼容包），layer 守卫同步 |
 | ENT-11 | 已完成 | W1-ENTRY、W4-WEB | `RunSpider`、`normalizeLegacyFlags` 等已删 |
@@ -33,12 +33,12 @@
 
 **证据**
 - `entry/runtime_entry.go:730-751` `backtestFactory`：每个 trial 都执行 `newRuntime`（`marketsFor`、`composeRuntime`、`syncRuntime`）、`configureRuntimeLogger`、`NewBackTestWithRuntimeDeps`，再 `rt.Close/Join`。
-- `opt/hyper_opt.go:919` `runBTOnce` 每次调用 `factory(...)`，随后 `bt.Run()`。
-- `opt/hyper_opt.go:938-1050`：`runBayes` 固定 `WithParallel(1)`，`goptuna` 的 `study.Optimize` 也是串行。同一 policy 内的 trial 完全不并行。
-- 并行只发生在 policy 组之间（`hyper_opt.go:396-455`）：每组 `os.Executable()` 重新 exec 自身子进程。每个子进程重新做进程启动、配置解析和数据库连接池。
+- `opt/common.go:919` `runBTOnce` 每次调用 `factory(...)`，随后 `bt.Run()`。
+- 原 `hyper_opt` 文件（已删除）中的 `runBayes` 固定 `WithParallel(1)`，`goptuna` 的 `study.Optimize` 也是串行。同一 policy 内的 trial 完全不并行。
+- 并行只发生在 policy 组之间（原 `hyper_opt` 文件，已删除）：每组 `os.Executable()` 重新 exec 自身子进程。每个子进程重新做进程启动、配置解析和数据库连接池。
 - `runOptimize` 的并行分支还要用 `time.Sleep` 随机错峰启动（`core.Sleep(... rand ...)`）。
-- `prepareOptimizeData`（`hyper_opt.go:583`）为了预热数据整跑一遍完整回测，并用环境变量 `BANBOT_OPT_DATA_PREPARED` 通知子进程跳过。
-- 数据层 `data.HistProvider`（`data/provider.go:364`）没有跨 trial 的 K 线缓存，每个 trial 都重新读库。`opt/backtest.go:1444` 的 `newRelayRuntime` 手工复制 `core.State` 的十几个字段，说明"派生 Runtime"缺少一等 API。
+- `prepareOptimizeData`（原 `hyper_opt` 文件，已删除）为了预热数据整跑一遍完整回测，并用环境变量 `BANBOT_OPT_DATA_PREPARED` 通知子进程跳过。
+- 数据层 `data.HistProvider`（`data/replay/hist_provider.go:364`）没有跨 trial 的 K 线缓存，每个 trial 都重新读库。`opt/backtest.go:1444` 的 `newRelayRuntime` 手工复制 `core.State` 的十几个字段，说明"派生 Runtime"缺少一等 API。
 
 **问题**
 - 一次优化 N 个 trial，就付出 N 次 Runtime 组装、N 次 DB 读 K 线和 N 次日志器配置的成本。
@@ -50,7 +50,7 @@
 2. 每个 trial 只调用 `Fork(params)`，得到轻量 `TrialRuntime`，只含策略、订单、钱包、时钟这些可变状态。`runtime.Runtime` 增加 `Fork()`（把 `newRelayRuntime` 的手工拷贝收进 runtime 包）。
 3. 行情用只读的 `BarWindowCache`，按 (sid, tf, range) 缓存已解码的 `[]DataSeries`。`Values map[string]any` 原样保留，不引入 typed OHLCV 路径。缓存里的 `DataSeries` 必须是不可变的，回调里若要改 `Values` 须写时复制。需要核对 `FeedDataSeries`、复权、聚合是否原地修改 `Values`。
 4. 采样器抽象成 `Sampler` 接口（ask/tell），实现 bayes、tpe、cmaes、random、grid，用注册表选择。trial 调度器 `ParallelTrials(k)` 在进程内用 goroutine 池并行（批量 ask，批量 tell）。`runGOptuna` 里 `panic("invalid sampler")` 改为返回错误，seed 可配置（现在硬编码 0）。
-5. 去掉 policy 组的子进程 fork 和 `optDataPreparedEnv`。组间并行也用同一 goroutine 池。数据预热改为 `Prepare` 里按 data plan 预取（复用 `runtime_plan.go` 的 inspect-data-plan），不再跑完整回测。
+5. 去掉 policy 组的子进程 fork 和 `optDataPreparedEnv`。组间并行也用同一 goroutine 池。数据预热改为 `Prepare` 里按 data plan 预取（复用 inspect-data-plan），不再跑完整回测。
 6. `--separate`（`runExplicitBackTestSpecContext` 里的串行循环）复用同一个 runner，可并行。
 
 **收益**：吞吐大幅提升。单 policy 并行度从 1 变为 min(k, cores)，每 trial 的启动成本和库读取成本从 O(trials) 降到 O(1)。内存占用从 M 个子进程降到一份共享行情。
@@ -64,11 +64,11 @@
 
 **证据**
 - 同一段"建 Runtime → `defer rt.Close/Join` → `attachRuntimeNotifications` → `rt.Core.LogFile` → `warnIgnoredExecutionConfig` → `verifyEmbeddedAccounts` → `CacheChecked` 循环 → `syncRuntime` → `startExecutionRobotCrons`"出现在：
-  - `entry/time_series_execution.go:339-446`
-  - `entry/time_series_hub.go:160-213`
-  - `entry/factor_live.go:683-866`
-  - `entry/factor_hub.go:171-275`
-  - 还有 `mixed_factor_live.go`
+  - `entry/engine_ts_embedded.go:339-446`
+  - `entry/engine_ts_hub.go:160-213`
+  - `entry/engine_factor_live.go:683-866`
+  - `entry/engine_factor_hub.go:171-275`
+  - 还有 `engine_mixed_live.go`
   - 各路径之间只有细微差别，如 hub 路径少了 verify。
 - `startProfiles` 在 7 处调用，`ensureVenues` 在 4 处，`rt.Close(); rt.Join()` 在非测试代码里出现 34 次。
 - backtest 一侧同样重复：`runExplicitBackTestOnce`、`backtestFactory`、`runExplicitReport`、`runExplicitFactors`（`runtime_entry.go:553/730/777/795`）和 `factor_storage.go:234`，都是"取 `TimeRange.StartMS` → `newRuntime` → `defer Close` → 用 `rt.BizDeps()`"，`startMS` 的提取代码出现 9 处。
@@ -92,16 +92,16 @@
 ## ENT-3 巨型函数把计划、校验、装配、运行混在一起（P1，M）
 
 **证据（≥100 行的函数）**
-- `entry/mixed_factor_backtest.go:108` `replayMixedEngines` 497 行
-- `entry/factor_live.go:497` `runFactorsLiveWithStartup` 421 行
+- `entry/engine_mixed_replay.go:108` `replayMixedEngines` 497 行
+- `entry/engine_factor_embedded.go:497` `runFactorsLiveWithStartup` 421 行
 - `entry/factor_config.go:105` `buildFactorConfigsWithArchiveInspection` 283 行
 - `entry/factor_storage.go:308` `assembleFactorStorageInputs` 249 行
-- `entry/time_series_execution.go:243` `runTimeSeriesExecutionAccount` 232 行
+- `entry/engine_ts_embedded.go:243` `runTimeSeriesExecutionAccount` 232 行
 - `entry/hub_account.go:151` `newHubAccountFactoryWith` 211 行
-- `entry/factor_live.go:192` `runFactorLiveSpecWithArgs` 181 行
-- `opt/hyper_opt.go:1093` `collectOptLogWithRuntime` 280 行
-- `opt/reports.go:2537` `calcBtResultWithDeps` 205 行，以及 `opt/tools.go:80` 218 行、`:887` 191 行
-- 业务规则泄漏进 entry：`factor_live.go:192-260` 里在入口函数内校验"dry_run Hub 需要 `funding_policy: explicit-zero`"、"dry_run 禁止内嵌 live 适配器"、TS 策略是否已注册等。这些是运行计划的合法性规则，不属于组装根。
+- `entry/engine_factor_live.go:192` `runFactorLiveSpecWithArgs` 181 行
+- `opt/collect.go:1093` `collectOptLogWithRuntime` 280 行
+- `web/dev/common/reports.go:2537` `calcBtResultWithDeps` 205 行，以及 原 `opt` 工具文件（已删除）中 218 行与 191 行的两个函数
+- 业务规则泄漏进 entry：`engine_factor_live.go:192-260` 里在入口函数内校验"dry_run Hub 需要 `funding_policy: explicit-zero`"、"dry_run 禁止内嵌 live 适配器"、TS 策略是否已注册等。这些是运行计划的合法性规则，不属于组装根。
 
 **目标态**
 - 每条路径拆成三段：
@@ -120,9 +120,9 @@
 ## ENT-4 引擎分派：time-series、factor、mixed 三套并列，缺 Engine 抽象（P1，L）
 
 **证据**
-- `runExplicitBackTestSpecContext`（`runtime_entry.go:462`）用 `slices.Contains(engines, EngineFactor)` 判断后走 `unifiedFactorBacktestContext`，混合回放另有 `mixed_factor_backtest.go`（713 行），live 侧另有 `mixed_factor_live.go`（321 行）。
+- `runExplicitBackTestSpecContext`（`runtime_entry.go:462`）用 `slices.Contains(engines, EngineFactor)` 判断后走 `unifiedFactorBacktestContext`，混合回放另有 `engine_mixed_replay.go`（713 行），live 侧另有 `engine_mixed_live.go`（321 行）。
 - 文件命名反映出路径矩阵：`time_series_{execution,facade,hub}.go`、`factor_{live,hub,banexg_live}.go`、`mixed_factor_{backtest,live}.go`。
-- `strategy_commands.go` 里的 `backtest`/`trade`/`research` 靠 RunSpec 分派。
+- 原命令分派文件（已删除）里的 `backtest`/`trade`/`research` 靠 RunSpec 分派。
 
 **目标态**
 - `Engine` 接口：`Plan(spec) (EnginePlan, error)`、`Backtest(ctx, env)`、`Live(ctx, env, account)`。用 `RegisterEngine(name, Engine)` 注册，与现有 `RegisterFactorLiveBinding` 风格一致。
@@ -139,9 +139,9 @@
 ## ENT-5 rpc：包级全局与 Session 两套体系并存，渠道类型硬编码（P1，M）
 
 **证据**
-- `rpc/notify.go:18-30` 包级状态 `channels`、`rpcReady`、`rpcClosed`、`rpcGeneration`、`rpcName`、`rpcWebhook`、`defaultCfg`，由 `channelsMu`、`rpcInitMu` 保护。
+- 原 rpc 通知文件（已删除）中的包级状态 `channels`、`rpcReady`、`rpcClosed`、`rpcGeneration`、`rpcName`、`rpcWebhook`、`defaultCfg`，由 `channelsMu`、`rpcInitMu` 保护。
 - `rpc/session.go` 的 `Session` 是另一套：`Session.SendMsg` 与包级 `SendMsg`（`notify.go:230`）各自实现一遍"取账户名 → 套模板 → 渲染 payload → 分发渠道"。
-- 包级 `SendMsg` 仍有生产调用方：`biz/killswitch_guard.go:72`、`biz/script_preauth.go:185`、`entry/script_host.go:128`。它们绕过了显式依赖。
+- 包级 `SendMsg` 仍有生产调用方：`control/killswitch_guard.go:72`、`control/script_preauth.go:185`、`entry/script_host.go:128`。它们绕过了显式依赖。
 - `buildChannels`（`notify.go:136`）用 `switch chlType` 硬编码 wework/email/telegram。`Session.Start` 里用类型断言 `channel.(*Email)` 给 email 注入 sender。Telegram 通过构造回调注入 session，说明渠道缺工厂依赖参数。
 - 消息是 `map[string]interface{}`，字段名全靠约定（`type`、`account`、`name`）。
 - `IWebHook` 同时承担发送和 `ConsumeForever` 消费循环，`Stop/Join` 通过可选接口 `rpcStopper/rpcJoiner` 探测，生命周期契约不明确。
@@ -163,8 +163,8 @@
 ## ENT-6 entry 包职责过载：MCP 工具链、查询命令与组装根混住；CmdArgs 是上帝结构（P1，M）
 
 **证据**
-- `entry/mcp*.go`（connect/install/doctor/gateway/skills/config，共 3104 行）是外部客户端配置安装与诊断工具，与"装配 Runtime"无关，却占 entry 近 20%。另有 `query_*.go`、`json_query.go`、`research_workflow.go`、`fin_down.go`、`series.go` 等也都在 entry 里。
-- `entry/common.go` 里有约 30 个 `bindXxx(args, flags)`，每个一行，把 flag 写进 `config.CmdArgs`。`registerBuiltInCommands`（`common.go:122-219`）是一张 100 行的命令表，其中 `newRuntimeConfigCommand(..., bindOut, bindOptRounds, bindSampler, ...)` 的 flag 组合靠手工拼装。
+- `entry/mcp*.go`（connect/install/doctor/gateway/skills/config，共 3104 行）是外部客户端配置安装与诊断工具，与"装配 Runtime"无关，却占 entry 近 20%。另有 `query_*.go`、`cli/cmdkit/jsonquery.go`、`research_workflow.go`、`fin_down.go`、`series.go` 等也都在 entry 里。
+- 原 entry 命令公共文件（已删除）里有约 30 个 `bindXxx(args, flags)`，每个一行，把 flag 写进 `config.CmdArgs`。`registerBuiltInCommands`（现位于 `cli/cli.go`）是一张 100 行的命令表，其中 `newRuntimeConfigCommand(..., bindOut, bindOptRounds, bindSampler, ...)` 的 flag 组合靠手工拼装。
 - `optimize`/`bt-opt`/`test-pickers` 各自写一份 `func(args) { return runExplicitOptimization(args, opt.XXX) }` 的闭包。
 - `BanDataDir` 环境变量在 `main.go:338`、`entry.go:335`、`mcp_config.go:64`、`mcp_connect.go:746` 四处各读一遍。
 
@@ -183,7 +183,7 @@
 ## ENT-7 opt：文本日志当存储格式，采样器 if-else 链，reports/tools 巨型混装（P1，M-L）
 
 **证据**
-- `hyper_opt.go:1093-1372` `collectOptLogWithRuntime` 280 行，`parseOptLine`、`parseOptParams`、`parseOptMetrics`、`parseSectionTitle`、`parsePolID`（`:1433-1530`）靠解析 `flog.WriteString(line)` 写出的文本行恢复 trial 结果。子进程间通信也依赖这些文本文件。同时 `web_trials.go` 已有结构化的 trial 输出（`recordWorkbenchTrial`），两套并存。
+- `opt/collect.go:1093-1372` `collectOptLogWithRuntime` 280 行，`parseOptLine`、`parseOptParams`、`parseOptMetrics`、`parseSectionTitle`、`parsePolID`（`:1433-1530`）靠解析 `flog.WriteString(line)` 写出的文本行恢复 trial 结果。子进程间通信也依赖这些文本文件。同时 `web_trials.go` 已有结构化的 trial 输出（`recordWorkbenchTrial`），两套并存。
 - `reports.go` 2873 行：`BTResult` 指标计算、Ulcer/回撤、HTML 图表（内嵌 `barStat.html`、`lines.html`）、`PairPicker` 注册表、detail.json 序列化、报表交易日辅助全在一个包里。`tools.go` 1375 行：订单对比、bt-factor、zip、资产合并、`CutOrdersInRange` 五个不相关工具。
 - `BackTest` 嵌 `BackTestLite` 嵌 `biz.Trader`（`backtest.go:43-63`），"Lite"用于优化而完整版用于正式回测，两者共享的状态很多，`isOpt` 标志在多处分叉行为。
 - 优化器选择用字符串 `method` + `if/else`（`optForPol:~887`），`picker`、`pairPicker` 另有注册表，风格不一致。
@@ -204,7 +204,7 @@
 
 **证据**
 - `opt/web_trials.go:68` `workbenchOptions()` 每次调用都 `os.Getenv(WorkbenchEnv)` 并反序列化 JSON，`optForPol`、`workbenchRollingDir` 等多处调用。
-- `optDataPreparedEnv`（`hyper_opt.go:369`）、`backtestLifecycleEnv`（`backtest_lifecycle.go:41`）、`BANBOT_LIFECYCLE`（`hub_account.go:298`、`lifecycle.go:16`）也是隐式开关。
+- `optDataPreparedEnv`（原 `hyper_opt` 文件，已删除）、`backtestLifecycleEnv`（`backtest_lifecycle.go:41`）、`BANBOT_LIFECYCLE`（`hub_account.go:298`、`lifecycle.go:16`）也是隐式开关。
 
 **目标态**：把它们变成 `OptimizeSpec`/`RunOptions` 的显式字段，由 web/dev 在提交任务时写进配置或 spec 文件，在 `RunPlan` 里解析一次。ENT-1 去掉子进程后这些环境变量自然消失。
 **收益**：行为可见、可测，避免 env 在进程树里的意外继承。
@@ -228,7 +228,7 @@
 ## ENT-10 llm 与 research 的归属与耦合（P2，S-M）
 
 **证据**
-- `llm`：非测试代码里没有任何地方调用 `NewLLMManager`/`LLMManager.Call`（文档也写明"外部嵌入预留"）。实际使用者是 `web/agent` 与 `config`、`entry/inspect.go`，用的只是配置类型、`tool_model.go` 和 `glm.go`。`manager.go` 有进程级 `modelCache`。
+- `llm`：非测试代码里没有任何地方调用 `NewLLMManager`/`LLMManager.Call`（文档也写明"外部嵌入预留"）。实际使用者是 `web/agent` 与 `config`、`cli/tool/inspect.go`，用的只是配置类型、`tool_model.go` 和 `glm.go`。原 llm 管理器文件（已删除）有进程级 `modelCache`。
 - `research`（4.2k）通过 `runningBinary`（`research/run.go:173`）`os.Executable()` 起子进程跑回测，并有 `BacktestBackend` 接口。它只被 entry 和 web/dev 的 MCP 研究流程使用。
 
 **目标态**
@@ -246,7 +246,7 @@
 - `entry/entry.go:213-221` `RunSpider`/`RunSpiderWith`：全仓库非测试代码没有调用方（文档也写"已不可达"）。`entry.go` 的 `RunBackTest`、`RunTradeWith`、`RunDownData` 是对 `runExplicit*` 的薄包装。
 - `runExplicitFactors`（`runtime_entry.go:795`）用手写循环解析 raw 参数里的 `--config`，绕开了 cobra 的 flag 绑定。
 - 包级可替换函数变量 `verifyEmbeddedAccounts`，`SignalTokenFetcher`（`rpc/signal_push.go:64`），`scriptProvider`（`rpc/telegram_script.go:44`）：测试缝隙以全局形式存在。
-- `entry/main.go` 里 `normalizeLegacyFlags`（单横线长参数转双横线）属于兼容层。
+- 原 entry 入口文件（已删除）里 `normalizeLegacyFlags`（单横线长参数转双横线）属于兼容层。
 
 **目标态**：直接删除这些入口和兼容层，把测试缝隙改为构造参数。
 **收益**：减少表面积。**性能影响**：无。**工作量**：S。**优先级**：P2

@@ -55,17 +55,13 @@ func CalendarBarrierLabels(times []int64, close []float64, requests []CalendarBa
 		if math.IsNaN(r.Target) || r.Target <= minRet {
 			continue
 		}
-		if !stats.IsFinite(r.Target) || r.TargetAvailableMS <= 0 || r.TargetAvailableMS > times[r.Start] || r.TargetReceivedMS < r.TargetAvailableMS || r.TargetReceivedMS > times[r.Start] || r.SideAvailableMS <= 0 || r.SideAvailableMS > times[r.Start] || r.SideReceivedMS < r.SideAvailableMS || r.SideReceivedMS > times[r.Start] || (r.Side != 1 && r.Side != -1) || !stats.IsFinite(r.ProfitFactor) || r.ProfitFactor < 0 || !stats.IsFinite(r.StopFactor) || r.StopFactor < 0 || !r.Meta && r.ProfitFactor != r.StopFactor {
+		if !calendarRequestValid(r, times[r.Start]) {
 			return nil, errors.New("afml: invalid or future calendar barrier target/side")
 		}
 		last := len(times) - 1
-		if r.HorizonMS > 0 {
-			expiry := times[r.Start] + r.HorizonMS
-			vertical := sort.Search(len(times), func(j int) bool { return times[j] >= expiry })
-			if vertical < len(times) {
-				out[i].Vertical = vertical
-				last = vertical
-			}
+		if vertical, ok := calendarVerticalIndex(times, r); ok {
+			out[i].Vertical = vertical
+			last = vertical
 		}
 		work += uint64(last - r.Start + 1)
 		if work > maxPathReads {
@@ -87,6 +83,38 @@ func CalendarBarrierLabels(times []int64, close []float64, requests []CalendarBa
 		}
 	}
 	return out, nil
+}
+
+// calendarVerticalIndex finds the first observation at or after the calendar
+// expiry; ok is false when the barrier is disabled or expires beyond the data.
+func calendarVerticalIndex(times []int64, r CalendarBarrierRequest) (int, bool) {
+	if r.HorizonMS <= 0 {
+		return -1, false
+	}
+	expiry := times[r.Start] + r.HorizonMS
+	vertical := sort.Search(len(times), func(j int) bool { return times[j] >= expiry })
+	return vertical, vertical < len(times)
+}
+
+// calendarRequestValid checks a qualifying request's availability stamps (all
+// no later than the start observation), side, and barrier factors.
+func calendarRequestValid(r CalendarBarrierRequest, startMS int64) bool {
+	if !stats.IsFinite(r.Target) {
+		return false
+	}
+	if r.TargetAvailableMS <= 0 || r.TargetAvailableMS > startMS || r.TargetReceivedMS < r.TargetAvailableMS || r.TargetReceivedMS > startMS {
+		return false
+	}
+	if r.SideAvailableMS <= 0 || r.SideAvailableMS > startMS || r.SideReceivedMS < r.SideAvailableMS || r.SideReceivedMS > startMS {
+		return false
+	}
+	if r.Side != 1 && r.Side != -1 {
+		return false
+	}
+	if !stats.IsFinite(r.ProfitFactor) || r.ProfitFactor < 0 || !stats.IsFinite(r.StopFactor) || r.StopFactor < 0 {
+		return false
+	}
+	return r.Meta || r.ProfitFactor == r.StopFactor
 }
 
 // ExponentialUniquenessDecay is chapter4's requested exponential alternative.

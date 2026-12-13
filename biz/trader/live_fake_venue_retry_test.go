@@ -198,7 +198,7 @@ func TestLiveFakeVenueRollOldLegRefusedIsNotResentInALoop(t *testing.T) {
 // before the submission can still be applied after it. Such a page shows no pending definition for the lot, which
 // must not read as an ended entry (it would end the order with a generic cause and hide the typed refusal).
 func TestHubProvisionalLotIsNotAnEndedEntry(t *testing.T) {
-	m := &orders.HubOrderMgr{Pending: map[string]ledger.PendingDefinition{}}
+	m := &orders.TSOrderMgr{Pending: map[string]ledger.PendingDefinition{}}
 	lot := &orders.HubProjectedLot{Provisional: true}
 	if m.EntryEndedLocked("k", lot, 0) || m.MarkEntryEndLocked("k", lot, 0) || lot.EndNotified {
 		t.Fatalf("a provisional lot was reported ended: %+v", lot)

@@ -80,23 +80,23 @@ func researchRunCommand(use, summary string, args cobra.PositionalArgs, action r
 }
 
 func addResearchRunCommands(parent *cobra.Command) {
-	read := func(use, desc string, action func(*research.Run) (any, error)) *cobra.Command {
-		return researchRunCommand(use, desc, cobra.ExactArgs(1), func(_ *cobra.Command, run *research.Run, _ []string) (any, error) {
-			return action(run)
+	read := func(use, desc string, action func(context.Context, *research.Run) (any, error)) *cobra.Command {
+		return researchRunCommand(use, desc, cobra.ExactArgs(1), func(cmd *cobra.Command, run *research.Run, _ []string) (any, error) {
+			return action(cmd.Context(), run)
 		})
 	}
 	parent.AddCommand(
-		read("status RUN_DIR", "read stage state and history", func(run *research.Run) (any, error) { return run.Stages() }),
-		read("protocol RUN_DIR", "read protocol, deviations and revision history", func(run *research.Run) (any, error) { return run.Protocol() }),
-		read("check RUN_DIR", "independently verify run evidence offline", func(run *research.Run) (any, error) { return run.Check() }),
-		read("register-metrics RUN_DIR", "verify and register trial metrics and rating", func(run *research.Run) (any, error) { return run.RegisterMetrics() }),
+		read("status RUN_DIR", "read stage state and history", func(_ context.Context, run *research.Run) (any, error) { return run.Stages() }),
+		read("protocol RUN_DIR", "read protocol, deviations and revision history", func(_ context.Context, run *research.Run) (any, error) { return run.Protocol() }),
+		read("check RUN_DIR", "independently verify run evidence offline", func(ctx context.Context, run *research.Run) (any, error) { return run.Check(ctx) }),
+		read("register-metrics RUN_DIR", "verify and register trial metrics and rating", func(ctx context.Context, run *research.Run) (any, error) { return run.RegisterMetrics(ctx) }),
 		researchRunCommand("plan RUN_DIR PLAN.json", "append matrix rows or withdraw an unsubmitted trial with a reason", cobra.ExactArgs(2),
-			func(_ *cobra.Command, run *research.Run, args []string) (any, error) {
+			func(cmd *cobra.Command, run *research.Run, args []string) (any, error) {
 				var plan research.MatrixPlan
 				if err := readResearchArgs(args[1], &plan); err != nil {
 					return nil, err
 				}
-				return run.Plan(plan)
+				return run.Plan(cmd.Context(), plan)
 			}),
 	)
 	var note, textFile string
@@ -138,26 +138,26 @@ func addResearchRunCommands(parent *cobra.Command) {
 	}
 	summary.Flags().BoolVar(&registered, "registered", false, "aggregate run registrations by run ID")
 	stage := researchRunCommand("stage RUN_DIR STAGE ACTION", "record a stage transition or save its narrative", cobra.ExactArgs(3),
-		func(_ *cobra.Command, run *research.Run, args []string) (any, error) {
+		func(cmd *cobra.Command, run *research.Run, args []string) (any, error) {
 			if args[2] == "save_text" {
 				raw, err := os.ReadFile(textFile)
 				if err != nil {
 					return nil, err
 				}
-				return map[string]string{"stage": args[1]}, run.SaveStageText(args[1], string(raw))
+				return map[string]string{"stage": args[1]}, run.SaveStageText(cmd.Context(), args[1], string(raw))
 			}
-			return run.Stage(args[1], args[2], note)
+			return run.Stage(cmd.Context(), args[1], args[2], note)
 		})
 	stage.Flags().StringVar(&note, "note", "", "reason for failed, blocked, or reopen")
 	stage.Flags().StringVar(&textFile, "file", "", "narrative evidence to publish with save_text")
 	var reason string
 	change := researchRunCommand("set-protocol RUN_DIR PRESET_OR_FILE", "replace protocol and record the reason", cobra.ExactArgs(2),
-		func(_ *cobra.Command, run *research.Run, args []string) (any, error) {
+		func(cmd *cobra.Command, run *research.Run, args []string) (any, error) {
 			p, err := research.LoadProtocol(args[1])
 			if err != nil {
 				return nil, err
 			}
-			return run.SetProtocol(p, reason)
+			return run.SetProtocol(cmd.Context(), p, reason)
 		})
 	change.Flags().StringVar(&reason, "reason", "", "reason for the revision")
 	var fidelity string
@@ -165,19 +165,19 @@ func addResearchRunCommands(parent *cobra.Command) {
 	audit := researchRunCommand("audit RUN_DIR PRIMARY", "write audit, report evidence, rating and metrics", cobra.ExactArgs(2),
 		func(cmd *cobra.Command, run *research.Run, args []string) (any, error) {
 			if offline {
-				return run.AuditRunContext(cmd.Context(), args[1], fidelity, nil)
+				return run.AuditRun(cmd.Context(), args[1], fidelity, nil)
 			}
 			server, close, err := openResearchServer(cmd.Context(), args[0])
 			if err != nil {
 				return nil, err
 			}
 			defer close()
-			return run.AuditRunContext(cmd.Context(), args[1], fidelity, server.ResearchBarSource())
+			return run.AuditRun(cmd.Context(), args[1], fidelity, server.ResearchBarSource())
 		})
 	audit.Flags().StringVar(&fidelity, "fidelity", "faithful", "strategy fidelity: faithful or adapted")
 	audit.Flags().BoolVar(&offline, "offline", false, "verify local evidence without querying K-lines")
 	var apply bool
-	prune := read("prune RUN_DIR", "preview or apply verified cleanup", func(run *research.Run) (any, error) { return run.Prune(apply) })
+	prune := read("prune RUN_DIR", "preview or apply verified cleanup", func(ctx context.Context, run *research.Run) (any, error) { return run.Prune(ctx, apply) })
 	prune.Flags().BoolVar(&apply, "apply", false, "apply or resume the saved cleanup plan")
 	advance := researchRunCommand("advance RUN_DIR", "run one matrix trial to completion with the workspace binary", cobra.ExactArgs(1),
 		func(cmd *cobra.Command, run *research.Run, args []string) (any, error) {
@@ -190,7 +190,7 @@ func addResearchRunCommands(parent *cobra.Command) {
 				if err := readResearchArgs(args[1], &plan); err != nil {
 					return nil, err
 				}
-				return plan, run.SetRevalidation(plan)
+				return plan, run.SetRevalidation(cmd.Context(), plan)
 			}
 			return advanceResearchCLI(cmd, run, args[0], true)
 		})

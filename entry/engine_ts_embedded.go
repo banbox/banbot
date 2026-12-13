@@ -48,74 +48,9 @@ func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, er
 			if _, exists := result[account]; exists {
 				continue
 			}
-			c := runner.Config{
-				AccountConfig: runner.AccountConfig{
-					AccountID: account,
-				},
-				DecisionConfig: runner.DecisionConfig{
-					ExpiryMS: 60_000,
-				},
-				InputConfig: runner.InputConfig{
-					FundingSource: "execution_funding",
-				},
-			}
-			c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
-			if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
-				return nil, fmt.Errorf("time-series execution: account %s: %w", account, err)
-			}
-			e := c.Execution
-			// The account settles in one currency: the one its declared units share. A declaration that only
-			// names instruments (units derived from the venue) or mixes currencies is settled once the venue
-			// metadata is known (completeTimeSeriesAccount).
-			c.Manifest.Currency = declaredSettlement(e.Instruments, u.BaseCurrency)
-			if c.Manifest.Currency != "" {
-				nav := u.WalletAmounts[c.Manifest.Currency]
-				if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
-					return nil, fmt.Errorf("time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s)", c.Manifest.Currency)
-				}
-				c.InitialNAV, c.AccountInitialNAV = nav, nav
-			}
-			if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
-				if u.Env == core.RunEnvDryRun && policy != "explicit-zero" {
-					return nil, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
-				}
-				if u.Env == core.RunEnvProd && policy != "required-stream" {
-					return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
-				}
-			}
-			if e.HistoryPath != "" || e.PaperFillModel != "" || e.StorePath == "" || e.SenderLeaseDir == "" || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
-				return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
-			}
-			c.Snapshot.SIDMap = map[int32]string{}
-			pairs := slices.Clone(u.Pairs)
-			for _, configured := range u.Policies {
-				if configured.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, configured, account) {
-					pairs = append(pairs, configured.Pairs...)
-				}
-			}
-			for sid, unit := range e.Instruments {
-				if sid <= 0 || unit.ID == "" {
-					return nil, errors.New("time-series execution: explicit SID/symbol units required")
-				}
-				// A declaration is either complete (explicit units of any valuation the ledger knows) or names
-				// the instrument only (`{id: ...}`): its units then come from the broker's metadata and the
-				// market's rule profile.
-				if !derivedUnit(unit) {
-					if err := unit.Validate(); err != nil {
-						return nil, fmt.Errorf("time-series execution: %w", err)
-					}
-				}
-				// The TS declaration uses canonical venue symbols as instrument IDs.
-				c.Snapshot.SIDMap[sid] = unit.ID
-			}
-			for _, pair := range pairs {
-				found := false
-				for _, symbol := range c.Snapshot.SIDMap {
-					found = found || symbol == pair
-				}
-				if !found {
-					return nil, fmt.Errorf("time-series execution: pair %s requires explicit SID/instrument units", pair)
-				}
+			c, err := timeSeriesAccountConfig(spec, u, account)
+			if err != nil {
+				return nil, err
 			}
 			result[account] = c
 		}
@@ -124,6 +59,91 @@ func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, er
 		return nil, errors.New("time-series execution: no configured trading strategy")
 	}
 	return result, nil
+}
+
+// timeSeriesAccountConfig builds the runner configuration of one account: execution declaration, settlement
+// capital, funding policy, the durable-ledger requirements, and the SID map of the declared units.
+func timeSeriesAccountConfig(spec *config.Spec, u *config.Config, account string) (runner.Config, error) {
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID: account,
+		},
+		DecisionConfig: runner.DecisionConfig{
+			ExpiryMS: 60_000,
+		},
+		InputConfig: runner.InputConfig{
+			FundingSource: "execution_funding",
+		},
+	}
+	c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
+	if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
+		return c, fmt.Errorf("time-series execution: account %s: %w", account, err)
+	}
+	e := c.Execution
+	// The account settles in one currency: the one its declared units share. A declaration that only
+	// names instruments (units derived from the venue) or mixes currencies is settled once the venue
+	// metadata is known (completeTimeSeriesAccount).
+	c.Manifest.Currency = declaredSettlement(e.Instruments, u.BaseCurrency)
+	if c.Manifest.Currency != "" {
+		nav := u.WalletAmounts[c.Manifest.Currency]
+		if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
+			return c, fmt.Errorf("time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s)", c.Manifest.Currency)
+		}
+		c.InitialNAV, c.AccountInitialNAV = nav, nav
+	}
+	if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
+		if u.Env == core.RunEnvDryRun && policy != "explicit-zero" {
+			return c, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+		}
+		if u.Env == core.RunEnvProd && policy != "required-stream" {
+			return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
+		}
+	}
+	if e.HistoryPath != "" || e.PaperFillModel != "" || e.StorePath == "" || e.SenderLeaseDir == "" || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
+		return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
+	}
+	if err := bindTimeSeriesSIDMap(u, &c, account); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+// bindTimeSeriesSIDMap maps every declared unit's SID to its canonical venue symbol and requires that every
+// pair of the account's policies is covered by a unit.
+func bindTimeSeriesSIDMap(u *config.Config, c *runner.Config, account string) error {
+	e := c.Execution
+	c.Snapshot.SIDMap = map[int32]string{}
+	pairs := slices.Clone(u.Pairs)
+	for _, configured := range u.Policies {
+		if configured.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, configured, account) {
+			pairs = append(pairs, configured.Pairs...)
+		}
+	}
+	for sid, unit := range e.Instruments {
+		if sid <= 0 || unit.ID == "" {
+			return errors.New("time-series execution: explicit SID/symbol units required")
+		}
+		// A declaration is either complete (explicit units of any valuation the ledger knows) or names
+		// the instrument only (`{id: ...}`): its units then come from the broker's metadata and the
+		// market's rule profile.
+		if !derivedUnit(unit) {
+			if err := unit.Validate(); err != nil {
+				return fmt.Errorf("time-series execution: %w", err)
+			}
+		}
+		// The TS declaration uses canonical venue symbols as instrument IDs.
+		c.Snapshot.SIDMap[sid] = unit.ID
+	}
+	for _, pair := range pairs {
+		found := false
+		for _, symbol := range c.Snapshot.SIDMap {
+			found = found || symbol == pair
+		}
+		if !found {
+			return fmt.Errorf("time-series execution: pair %s requires explicit SID/instrument units", pair)
+		}
+	}
+	return nil
 }
 
 // declaredSettlement is the settlement currency a declaration fixes before any venue is asked: the one currency
@@ -317,7 +337,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	}
 	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
 	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
-	// The order facade is always orders.HubOrderMgr over an in-process Hub port.
+	// The order facade is always orders.TSOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
@@ -329,7 +349,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 		borrow.Release()
 		return nil, err
 	}
-	// Closed after the runtime: the HubOrderMgr no longer polls the port.
+	// Closed after the runtime: the TSOrderMgr no longer polls the port.
 	asm.release = func() error { err := embedded.Close(); borrow.Release(); return err }
 	hubBridge, err := tsHubLocalBridge(snapshot, binding.Account, asm.bridge, embedded.Port())
 	if err != nil {
@@ -400,7 +420,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 	return account.StartObservedReports(ctx, journal)
 }
 
-// waitTimeSeriesEmbedded ends with the context, the runtime (a failed HubOrderMgr), the account's report worker
+// waitTimeSeriesEmbedded ends with the context, the runtime (a failed TSOrderMgr), the account's report worker
 // or the market data subscription; a failed order manager or source freezes the account.
 //
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
@@ -413,7 +433,7 @@ func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.TSOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

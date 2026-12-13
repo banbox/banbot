@@ -127,26 +127,12 @@ func (i *EligibleIntent) Evaluate(price dnum.Dec, nowMS, bar int64) (int64, erro
 		return 0, nil
 	}
 	ready := true
-	if c.Stop.IsPositive() && !i.Triggered {
-		i.Triggered = (i.Side == Buy && price.GreaterThanOrEqual(c.Stop)) || (i.Side == Sell && price.LessThanOrEqual(c.Stop))
-	}
-	if c.TrailingPercent.IsPositive() && !i.Triggered {
-		if !i.TrailingActive && (c.ActivationPrice.IsZero() || (i.Side == Sell && price.GreaterThanOrEqual(c.ActivationPrice)) || (i.Side == Buy && price.LessThanOrEqual(c.ActivationPrice))) {
-			i.TrailingActive, i.TrailingAnchor = true, price
-		}
-		if i.TrailingActive {
-			if (i.Side == Sell && price.GreaterThan(i.TrailingAnchor)) || (i.Side == Buy && price.LessThan(i.TrailingAnchor)) {
-				i.TrailingAnchor = price
-			}
-			distance := i.TrailingAnchor.Mul(c.TrailingPercent).Shift(-2)
-			i.Triggered = (i.Side == Sell && price.LessThanOrEqual(i.TrailingAnchor.Sub(distance))) || (i.Side == Buy && price.GreaterThanOrEqual(i.TrailingAnchor.Add(distance)))
-		}
-	}
+	i.latchTrigger(price)
 	if c.Stop.IsPositive() || c.TrailingPercent.IsPositive() {
 		ready = i.Triggered
 	}
 	if c.Limit.IsPositive() && !c.PostOnly {
-		ready = ready && ((i.Side == Buy && price.LessThanOrEqual(c.Limit)) || (i.Side == Sell && price.GreaterThanOrEqual(c.Limit)))
+		ready = ready && i.limitSatisfied(price)
 	}
 	if i.FilledSteps > 0 {
 		i.State = Partial
@@ -161,6 +147,35 @@ func (i *EligibleIntent) Evaluate(price dnum.Dec, nowMS, bar int64) (int64, erro
 		return 0, nil
 	}
 	return i.QuantitySteps - i.FilledSteps - i.ReservedSteps, nil
+}
+
+// latchTrigger advances the stop and trailing-stop state for one observation: a stop latches once the price
+// crosses it, a trailing stop arms at its activation price, follows the best price and latches on a
+// retracement of TrailingPercent.
+func (i *EligibleIntent) latchTrigger(price dnum.Dec) {
+	c := &i.Conditions
+	if c.Stop.IsPositive() && !i.Triggered {
+		i.Triggered = (i.Side == Buy && price.GreaterThanOrEqual(c.Stop)) || (i.Side == Sell && price.LessThanOrEqual(c.Stop))
+	}
+	if !c.TrailingPercent.IsPositive() || i.Triggered {
+		return
+	}
+	if !i.TrailingActive && (c.ActivationPrice.IsZero() || (i.Side == Sell && price.GreaterThanOrEqual(c.ActivationPrice)) || (i.Side == Buy && price.LessThanOrEqual(c.ActivationPrice))) {
+		i.TrailingActive, i.TrailingAnchor = true, price
+	}
+	if i.TrailingActive {
+		if (i.Side == Sell && price.GreaterThan(i.TrailingAnchor)) || (i.Side == Buy && price.LessThan(i.TrailingAnchor)) {
+			i.TrailingAnchor = price
+		}
+		distance := i.TrailingAnchor.Mul(c.TrailingPercent).Shift(-2)
+		i.Triggered = (i.Side == Sell && price.LessThanOrEqual(i.TrailingAnchor.Sub(distance))) || (i.Side == Buy && price.GreaterThanOrEqual(i.TrailingAnchor.Add(distance)))
+	}
+}
+
+// limitSatisfied reports whether the price is at or better than the intent's limit.
+func (i *EligibleIntent) limitSatisfied(price dnum.Dec) bool {
+	limit := i.Conditions.Limit
+	return (i.Side == Buy && price.LessThanOrEqual(limit)) || (i.Side == Sell && price.GreaterThanOrEqual(limit))
 }
 
 func (i *EligibleIntent) Reserve(steps int64, price dnum.Dec, nowMS, bar int64) error {

@@ -97,11 +97,10 @@ func (r *lifeRound) allocateDesired() error {
 
 func (p *LifecyclePolicy) applyRetention(c PortfolioContext, s LifecycleState, desired map[int32]float64, cfg PortfolioPolicyConfig) {
 	points := policyScores(c.Frame, c.Universe, c.ScoreName)
-	rankLong, rankShort := map[int32]int{}, map[int32]int{}
-	scoreBySID := map[int32]float64{}
+	rk := retentionRanks{rankLong: map[int32]int{}, rankShort: map[int32]int{}, scoreBySID: map[int32]float64{}, cfg: &cfg}
 	for i, v := range points {
-		rankLong[v.sid] = i + 1
-		scoreBySID[v.sid] = v.score
+		rk.rankLong[v.sid] = i + 1
+		rk.scoreBySID[v.sid] = v.score
 	}
 	shortPoints := slices.Clone(points)
 	sort.Slice(shortPoints, func(i, j int) bool {
@@ -111,80 +110,105 @@ func (p *LifecyclePolicy) applyRetention(c PortfolioContext, s LifecycleState, d
 		return shortPoints[i].sid < shortPoints[j].sid
 	})
 	for i, v := range shortPoints {
-		rankShort[v.sid] = i + 1
-	}
-	passesGate := func(sid int32, direction int) bool {
-		if direction > 0 && cfg.Selection.LongMinScore != nil {
-			return scoreBySID[sid] >= *cfg.Selection.LongMinScore
-		}
-		if direction < 0 && cfg.Selection.ShortMaxScore != nil {
-			return scoreBySID[sid] <= *cfg.Selection.ShortMaxScore
-		}
-		return true
+		rk.rankShort[v.sid] = i + 1
 	}
 	retained := map[int32]bool{}
+	rk.retainRanked(c, s, desired, retained)
+	if cfg.Selection.Dropout > 0 {
+		rk.retainDropout(c, s, desired, retained)
+	}
+	rk.trimToSlots(s, desired, retained)
+}
+
+// retentionRanks holds the long/short ranks and scores of the current frame for the retention rules.
+type retentionRanks struct {
+	rankLong, rankShort map[int32]int
+	scoreBySID          map[int32]float64
+	cfg                 *PortfolioPolicyConfig
+}
+
+func (rk *retentionRanks) passesGate(sid int32, direction int) bool {
+	if direction > 0 && rk.cfg.Selection.LongMinScore != nil {
+		return rk.scoreBySID[sid] >= *rk.cfg.Selection.LongMinScore
+	}
+	if direction < 0 && rk.cfg.Selection.ShortMaxScore != nil {
+		return rk.scoreBySID[sid] <= *rk.cfg.Selection.ShortMaxScore
+	}
+	return true
+}
+
+// retainRanked keeps incumbents still within RetainRank on their side.
+func (rk *retentionRanks) retainRanked(c PortfolioContext, s LifecycleState, desired map[int32]float64, retained map[int32]bool) {
+	cfg := rk.cfg
 	for _, sid := range mapSIDs(s.Assets) {
 		a := s.Assets[sid]
 		if a == nil || c.GridTime < a.CooldownUntil || a.Forced {
 			continue
 		}
-		rank := rankLong[sid]
+		rank := rk.rankLong[sid]
 		budget := cfg.LongNotional
 		k := cfg.Selection.LongK
 		if a.Direction < 0 {
-			rank = rankShort[sid]
+			rank = rk.rankShort[sid]
 			budget = cfg.ShortNotional
 			k = cfg.Selection.ShortK
 		}
-		if rank > 0 && budget > 0 && passesGate(sid, a.Direction) && cfg.Selection.RetainRank > 0 && rank <= cfg.Selection.RetainRank && !a.Exiting && a.Last.Value != "0" {
+		if rank > 0 && budget > 0 && rk.passesGate(sid, a.Direction) && cfg.Selection.RetainRank > 0 && rank <= cfg.Selection.RetainRank && !a.Exiting && a.Last.Value != "0" {
 			if _, ok := desired[sid]; !ok && k > 0 {
 				desired[sid] = float64(a.Direction) * budget / float64(k)
 				retained[sid] = true
 			}
 		}
 	}
-	if cfg.Selection.Dropout > 0 {
-		for _, side := range []int{1, -1} {
-			var excluded []int32
-			rank := rankLong
-			sideBudget := cfg.LongNotional
-			if side < 0 {
-				rank = rankShort
-				sideBudget = cfg.ShortNotional
-			}
-			if sideBudget <= 0 {
+}
+
+// retainDropout keeps all but the Dropout weakest excluded incumbents of each side at their last weight.
+func (rk *retentionRanks) retainDropout(c PortfolioContext, s LifecycleState, desired map[int32]float64, retained map[int32]bool) {
+	cfg := rk.cfg
+	for _, side := range []int{1, -1} {
+		var excluded []int32
+		rank := rk.rankLong
+		sideBudget := cfg.LongNotional
+		if side < 0 {
+			rank = rk.rankShort
+			sideBudget = cfg.ShortNotional
+		}
+		if sideBudget <= 0 {
+			continue
+		}
+		for _, sid := range mapSIDs(s.Assets) {
+			a := s.Assets[sid]
+			if a == nil || c.GridTime < a.CooldownUntil || a.Forced {
 				continue
 			}
-			for _, sid := range mapSIDs(s.Assets) {
-				a := s.Assets[sid]
-				if a == nil || c.GridTime < a.CooldownUntil || a.Forced {
-					continue
-				}
-				if _, ok := desired[sid]; ok || a.Direction != side || a.Last.Value == "0" || a.Exiting || rank[sid] == 0 || !passesGate(sid, side) {
-					continue
-				}
-				excluded = append(excluded, sid)
+			if _, ok := desired[sid]; ok || a.Direction != side || a.Last.Value == "0" || a.Exiting || rank[sid] == 0 || !rk.passesGate(sid, side) {
+				continue
 			}
-			sort.Slice(excluded, func(i, j int) bool {
-				if rank[excluded[i]] != rank[excluded[j]] {
-					return rank[excluded[i]] > rank[excluded[j]]
-				}
-				return excluded[i] < excluded[j]
-			})
-			for index, sid := range excluded {
-				a := s.Assets[sid]
-				if index < cfg.Selection.Dropout {
-					continue
-				}
-				w, e := allocationWeight(a.Last, c, sid)
-				if e == nil {
-					desired[sid] = w
-					retained[sid] = true
-				}
+			excluded = append(excluded, sid)
+		}
+		sort.Slice(excluded, func(i, j int) bool {
+			if rank[excluded[i]] != rank[excluded[j]] {
+				return rank[excluded[i]] > rank[excluded[j]]
+			}
+			return excluded[i] < excluded[j]
+		})
+		for index, sid := range excluded {
+			a := s.Assets[sid]
+			if index < cfg.Selection.Dropout {
+				continue
+			}
+			w, e := allocationWeight(a.Last, c, sid)
+			if e == nil {
+				desired[sid] = w
+				retained[sid] = true
 			}
 		}
 	}
-	// Retained incumbents consume selector slots, replacing the weakest new SID.
+}
+
+// trimToSlots lets retained incumbents consume selector slots, replacing the weakest new SID.
+func (rk *retentionRanks) trimToSlots(s LifecycleState, desired map[int32]float64, retained map[int32]bool) {
+	cfg := rk.cfg
 	for _, side := range []int{1, -1} {
 		limit := cfg.Selection.LongK
 		if side < 0 {
@@ -204,9 +228,9 @@ func (p *LifecyclePolicy) applyRetention(c PortfolioContext, s LifecycleState, d
 			}
 		}
 		sortByRank := func(i, j int) bool {
-			r1, r2 := rankLong[candidates[i]], rankLong[candidates[j]]
+			r1, r2 := rk.rankLong[candidates[i]], rk.rankLong[candidates[j]]
 			if side < 0 {
-				r1, r2 = rankShort[candidates[i]], rankShort[candidates[j]]
+				r1, r2 = rk.rankShort[candidates[i]], rk.rankShort[candidates[j]]
 			}
 			if r1 != r2 {
 				return r1 > r2

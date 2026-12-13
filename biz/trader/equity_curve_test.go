@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
@@ -110,4 +111,26 @@ func TestEquityRecorderSkipsUnrecordedTasksAndPrunesHourly(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("want 1 hourly + 1 new, got %d", len(rows))
 	}
+}
+
+// A recorder built without an explicit clock stamps snapshots with the runtime's simulated time, never the wall
+// clock; without any clock it refuses to build.
+func TestEquityRecorderStampsSimulatedRuntimeTime(t *testing.T) {
+	rec, state, task, in, _ := equityRecorderFixture(t)
+	clock := btime.NewClockState(true, nil)
+	clock.SetTimeMS(1_500_000_000_000)
+	rec = NewEquityRecorder(&biz.RuntimeDeps{Env: &rtenv.Env{Clock: clock}, Orders: rec.deps.Orders, Accounts: rec.deps.Accounts}, nil)
+	rec.collect = func(context.Context, string, bool) (EquityInputs, *errs.Error) { return *in, nil }
+	in.Equity, in.EquityValid, in.BotPnL = 1000, true, 5
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 1 || rows[0].TsMS != 1_500_000_000_000 {
+		t.Fatalf("snapshot not stamped with the simulated clock: %+v", rows)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a recorder without any clock must not fall back to the wall clock")
+		}
+	}()
+	NewEquityRecorder(&biz.RuntimeDeps{Env: &rtenv.Env{}}, nil)
 }

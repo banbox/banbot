@@ -96,20 +96,20 @@ func (w Workflow) Init(a InitArgs) (map[string]string, error) {
 }
 
 // Stage records a transition or saves the narrative of a stage.
-func (w Workflow) Stage(run *bresearch.Run, a StageArgs) (any, error) {
+func (w Workflow) Stage(ctx context.Context, run *bresearch.Run, a StageArgs) (any, error) {
 	if a.Action == "save_text" {
-		return map[string]string{"stage": a.Stage}, run.SaveStageText(a.Stage, *a.Content)
+		return map[string]string{"stage": a.Stage}, run.SaveStageText(ctx, a.Stage, *a.Content)
 	}
-	return run.Stage(a.Stage, a.Action, a.Note)
+	return run.Stage(ctx, a.Stage, a.Action, a.Note)
 }
 
 // SetProtocol replaces the protocol of the run.
-func (w Workflow) SetProtocol(run *bresearch.Run, a SetProtocolArgs) (bresearch.ProtocolState, error) {
+func (w Workflow) SetProtocol(ctx context.Context, run *bresearch.Run, a SetProtocolArgs) (bresearch.ProtocolState, error) {
 	p, err := SelectProtocol(a.Preset, a.Protocol)
 	if err != nil {
 		return bresearch.ProtocolState{}, err
 	}
-	return run.SetProtocol(*p, a.Reason)
+	return run.SetProtocol(ctx, *p, a.Reason)
 }
 
 // Summary reads the screening or the registered metrics.
@@ -134,7 +134,7 @@ func (w Workflow) Advance(ctx context.Context, run *bresearch.Run, dir string, f
 // Revalidate saves a frozen window plan, or advances one trial of the saved plan.
 func (w Workflow) Revalidate(ctx context.Context, run *bresearch.Run, dir string, a RevalidationArgs) (any, error) {
 	if a.Plan != nil {
-		return a.Plan, run.SetRevalidation(*a.Plan)
+		return a.Plan, run.SetRevalidation(ctx, *a.Plan)
 	}
 	return w.Advance(ctx, run, dir, true)
 }
@@ -148,7 +148,7 @@ func (w Workflow) Audit(ctx context.Context, run *bresearch.Run, dir string, a A
 		}
 		source = w.Bars
 	}
-	result, err := run.AuditRunContext(ctx, a.Primary, a.Fidelity, source)
+	result, err := run.AuditRun(ctx, a.Primary, a.Fidelity, source)
 	if source != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 		return result, fmt.Errorf("online audit interrupted: %w. Audits with many fills may take longer. Repeat the same call to recompute", err)
 	}

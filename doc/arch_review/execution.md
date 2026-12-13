@@ -73,7 +73,7 @@ execution/sim     (Paper、CrossVenue、OHLCProfile、backtest_rules、market_gu
 
 ## EXE-2 内存存储后端是对 SQL 语义的手写重实现，应删除，改为 SQLite `:memory:` 或抽象成真正的 Repository（P0，L）
 **证据**
-- `storage_memory_ops.go` 的 `memoryRead` 516 行，`memoryWrite` 另约 130 行，用 93 个 `case op…` 手写复刻 `storage_sql.go` 中 97 个 SQL 语句的语义。
+- 旧内存后端的 `memoryRead` 516 行，`memoryWrite` 另约 130 行，用 93 个 `case op…` 手写复刻旧 SQL 后端中 97 个 SQL 语句的语义；这两个文件已被类型化 Repository 取代（已删除）。
 - `storage_memory.go` 有 `memoryState` 内含 9 个手工索引 map，`storage_history.go`（265 行）实现冷历史溢出到 SQLite。
 - 部分读取分支仍用 SQL 片段拼接字符串，例如 `visitHistory(" AND k1>? ... ORDER BY k1 LIMIT ?")`，同时又遍历内存记录，是两套实现的混合。
 - `storeTxn` 同时持有 `sql *sql.Tx`、`reader`、`memory`，每个 `Exec/Query` 内部分支。
@@ -226,9 +226,9 @@ execution/sim     (Paper、CrossVenue、OHLCProfile、backtest_rules、market_gu
 ---
 
 ## EXE-10 Book 与 Instrument 的多资产特例散落（P2，M）
-**证据**：Book 74 方法，`book.go` 1122 行；债券（`bond.go`、`store_bond.go`）、期权（`option.go`、`option_expiry.go`、`book_exercise.go`、`store_optbond.go`、`venue_settle.go`）、现金币种（`store_currency.go`）、保证金（`book_margin.go`）各自有 `Store` 侧与 `Book` 侧的并行代码；`Book.trade` 242 行；`Instrument` 33 方法（`IsSpot/IsOption/IsCashSettled/...`）用谓词分支代替多态。
+**证据**：Book 74 方法，`book.go` 1122 行；债券（`bond.go`）、期权（`option.go`、`option_expiry.go`、`book_exercise.go`、`store_optbond.go`、`venue_settle.go`）、现金币种（`store_currency.go`）、保证金（`book_margin.go`）各自有 `Store` 侧与 `Book` 侧的并行代码；`Book.trade` 242 行；`Instrument` 33 方法（`IsSpot/IsOption/IsCashSettled/...`）用谓词分支代替多态。
 **问题**：新增资产类型要在 Book、Store、SettleEmitter、venue_settle 四处各加分支。
-**目标架构**：`ledger.Instrument` 以“估值/保证金/结算模型”策略接口组合（`Valuation`、`Margin`、`Settlement`、`Lifecycle`），Book 只按接口驱动；债券/期权/永续各实现一组策略，规则集（`rule.RuleSet`）选择实现。Store 不再有 `store_optbond.go`/`store_bond.go`，只存 Book 事件。
+**目标架构**：`ledger.Instrument` 以“估值/保证金/结算模型”策略接口组合（`Valuation`、`Margin`、`Settlement`、`Lifecycle`），Book 只按接口驱动；债券/期权/永续各实现一组策略，规则集（`rule.RuleSet`）选择实现。Store 不再有 `store_optbond.go`，只存 Book 事件。
 **收益**：新增资产类别零侵入；删除 Store 侧的并行分支（约 600+ 行）。
 **性能影响**：接口分派在 `Book.trade` 热路径上增加一次间接调用，可由“线性/现货”快路径特化抵消；需用 `BenchmarkBookTrade` 守住 ≤5%。
 **工作量** M-L。**优先级** P2。

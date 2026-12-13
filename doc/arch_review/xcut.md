@@ -11,8 +11,8 @@
 | XC-3 | 已完成 | W2-SERIES、W2-NOTIFY、W3-LAUNCH | biz→rpc、live→web、script/hosts→web|opt 全部经端口 |
 | XC-4 | 已完成 | W2-FACTOR、W7-ORMPKG、W7-EXE、W7-DATAPKG、W7-BIZPKG、W7-WEBPKG、W8-FACTORPKG | orm/execution/biz/data/web/factor 全部拆包并有层级守卫 |
 | XC-5 | 已完成 | W1-*、W2-NOTIFY、W3-ENV、W8-DEFS、W10-GLOBALS、W10-BIZFIN、W10-LIFECYCLE、W11-SINGLETONS、W11-PROCROOT | 评审时 188 个函数内被写的包级变量，现登记 6 项（4 个包；`globals_allowlist.txt`，只许减少），全部是必须跨实例唯一的身份计数器与无状态性能池/类型记忆；熔断开关、进程登记、脚本宿主接线、命令注册、BanIO 连接、目录与 rule 端口已由 `entry.Root`（`cli.App` 创建，经 cobra 上下文与 `entry.Process.Root` 向下传递）或各自实例持有/删除，逐项见 runtime_context.md §9 |
-| XC-6 | 已完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER、W8-LONGFN、W9-ORMKIT、W10-ORMFIN | 上帝函数按阶段拆分；`TestComplexity` 圈复杂度 ≤40，例外 115 项逐条注明原因且上限只许下降（`Book.Trade` 因每笔成交热路径逃逸保留单函数） |
-| XC-7 | 已完成 | W8-XC7、W9-XC7B、W9-ORMKIT、W10-ORMFIN、W10-SAVECTX | `internal/archtest` 4 条 AST 规则：errorf 白名单清零，logfacade 1 处，ctxbg 63 处/timenow 125 处逐处注明原因（真实墙钟/组合根/进程边界）并只许减少 |
+| XC-6 | 已完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER、W8-LONGFN、W9-ORMKIT、W10-ORMFIN | 上帝函数按阶段拆分；`TestComplexity` 圈复杂度 ≤40，例外 11 项逐条注明原因且上限只许下降（`Book.Trade` 因每笔成交热路径逃逸、`OHLCProfile.MatchPending` 因逐 bar 内核拆分后慢 13~39% 保留单函数） |
+| XC-7 | 已完成 | W8-XC7、W9-XC7B、W9-ORMKIT、W10-ORMFIN、W10-SAVECTX | `internal/archtest` 4 条 AST 规则：errorf 白名单清零，logfacade 1 处，ctxbg 59 处（含 `WithoutCancel` 分离点）/timenow 96 处白名单文件逐处注明精确原因（真实墙钟/注入时钟默认值/组合根/进程边界），纯耗时/截止算术的 `time.Now()` 由守卫结构化识别无需登记，只许减少 |
 | XC-8 | 已完成 | W2-WEBOP … W4-WEB | 由 `web/op` + `web/workspace/*` 实现（未采用 `web/svc` 名称） |
 | XC-9 | 已完成 | W5-FLEDGER | `execution.Ledger` 接口 + float64 Sleeve（见 FAC-7） |
 | XC-10 | 已完成 | W3-BACKEND、W4-ORM | `Backend` + `VersionedTable`；ormo/ormu db.go 样板并入 `sqlitex` |
@@ -172,7 +172,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - 1395  biz/ledger.go
 - 1387  orm/tools.go
 - 1375  opt/tools.go
-- 1372  biz/hub_order_mgr.go
+- 1372  biz/ts_order_mgr.go
 - 1366  data/spider.go
 - 1355  orm/series_repo.go
 - 1344  web/live/biz.go
@@ -193,7 +193,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - 399 行, cyc=108, newResidualStatArbBuilder (factor/runner/pca_statarb.go)
 - 385 行, cyc=97, downOHLCV2DBRangeWithOptions (orm/kdata.go)
 - 369 行, cyc=101, newTrackedBasketsBuilder (factor/runner/baskets.go)
-- 368 行, cyc=121, HubOrderMgr.poll (biz/hub_order_projection.go)
+- 368 行, cyc=121, TSOrderMgr.poll (biz/ts_order_projection.go)
 - 366 行, cyc=105, applyPairUpdate (strat/pair_update.go)
 - 352 行, cyc=143, compiler.indicatorCall (factor/expr/compile.go)
 - 331 行, cyc=86, loadStratJobsWithExchange (strat/main.go)
@@ -218,7 +218,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - strat.StratJob  fields=42  methods=142
 - execution.Store  fields=17  methods=157
 - orm.Catalog  fields=31  methods=120
-- biz.HubOrderMgr  fields=33  methods=110
+- biz.TSOrderMgr  fields=33  methods=110
 - runtime.Runtime  fields=48  methods=68
 - config.Config  fields=80  methods=35
 - opt.BTResult  fields=71  methods=43
@@ -376,7 +376,7 @@ L8  app/        entry(CLI) + serve/{dev,live,mcp}：
 - 风险/工作量：M-L（逐子系统）；优先级 P1。
 
 ### XC-6 上帝函数与上帝对象：按状态机/表驱动拆分
-- 证据：`factor/runner.Run` 1191 行/圈复杂度 392；`LifecyclePolicy.Propose` 508 行/213；`NormalizePortfolioPolicyConfig` 262 行/185；`storeTxn.memoryRead` 517 行/181；`Process.NewRuntime` 413 行/149；`SharedOrderMgr.projectSnapshot` 463 行/143；`HubOrderMgr.poll` 368 行/121；`StratJob.openOrder` 289 行/121；`strat.State` 72 字段/117 方法；`StratJob` 42 字段/142 方法；`config.Config` 80 字段；`opt.BTResult` 71 字段。
+- 证据：`factor/runner.Run` 1191 行/圈复杂度 392；`LifecyclePolicy.Propose` 508 行/213；`NormalizePortfolioPolicyConfig` 262 行/185；`storeTxn.memoryRead` 517 行/181；`Process.NewRuntime` 413 行/149；`SharedOrderMgr.projectSnapshot` 463 行/143；`TSOrderMgr.poll` 368 行/121；`StratJob.openOrder` 289 行/121；`strat.State` 72 字段/117 方法；`StratJob` 42 字段/142 方法；`config.Config` 80 字段；`opt.BTResult` 71 字段。
 - 问题：无法单测、合并冲突集中、新增能力只能往里加分支；AGENTS 要求的“任意时序数据”路径上，这些函数同时处理 K 线与扩展列，修改风险高。
 - 建议方案：`runner.Run` 拆成 `plan -> prepare -> loop(step) -> finalize` 的阶段对象，每阶段独立输入输出；`memoryRead` 用“操作类型 -> handler”的表；`NormalizePortfolioPolicyConfig/validateAdvanced` 用声明式字段校验表（tag 或 schema）；`NewRuntime` 拆成子系统 builder 链（每个 builder 返回 `Close`）；`strat.State` 按 Facts/Outputs/Jobs/Subs 拆为组合结构；`StratJob` 的 142 个方法按“订单操作/数据访问/事件”拆接口并保留 facade。
 - 收益：圈复杂度峰值预期降到 <60；可独立测试。

@@ -60,13 +60,26 @@ type RemoteSettle struct {
 	nextTry time.Time
 	lastErr error
 	Now     func() time.Time `json:"-"`
+	// Ctx is the lifetime of the transport; each RPC derives its timeout from it. Nil roots the RPC at
+	// context.Background (see rpcContext).
+	Ctx context.Context `json:"-"`
+}
+
+// rpcContext bounds one RPC by the delivery timeout under the transport's lifetime. The SettleHost apply and
+// source callbacks carry no context, so a transport without Ctx roots the bounded call here.
+func (r *RemoteSettle) rpcContext() (context.Context, context.CancelFunc) {
+	parent := r.Ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, r.timeout())
 }
 
 func (r *RemoteSettle) clock() time.Time {
 	if r.Now != nil {
 		return r.Now()
 	}
-	return time.Now()
+	return WallClock()
 }
 
 func (r *RemoteSettle) timeout() time.Duration {
@@ -101,7 +114,7 @@ func (r *RemoteSettle) Apply(ev ledger.BookEvent) error {
 		return err
 	}
 	r.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), r.timeout())
+	ctx, cancel := r.rpcContext()
 	defer cancel()
 	out, err := r.Port.ApplySettleEvent(ctx, r.Account, r.Sender, ev)
 	r.mu.Lock()
@@ -123,7 +136,7 @@ func (r *RemoteSettle) Source() SettleSource {
 			return store.SettleState{}, err
 		}
 		r.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), r.timeout())
+		ctx, cancel := r.rpcContext()
 		defer cancel()
 		state, err := r.Port.SettleState(ctx, r.Account)
 		r.mu.Lock()

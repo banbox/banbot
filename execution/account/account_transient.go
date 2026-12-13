@@ -38,6 +38,9 @@ type ExecutionTiming struct {
 	// ReconcileRacePause separates the bounded refresh+reconcile retries when venue state moved between
 	// the two steps (default 500ms).
 	ReconcileRacePause time.Duration
+	// Clock is the time source of the worker's reconcile cadence, freeze stamps and outage tracking
+	// (default: the wall clock). A simulated run injects its simulated clock.
+	Clock Clock
 }
 
 func (t ExecutionTiming) WithDefaults() ExecutionTiming {
@@ -49,6 +52,9 @@ func (t ExecutionTiming) WithDefaults() ExecutionTiming {
 	}
 	if t.ReconcileRacePause <= 0 {
 		t.ReconcileRacePause = 500 * time.Millisecond
+	}
+	if t.Clock == nil {
+		t.Clock = WallClock
 	}
 	return t
 }
@@ -92,6 +98,7 @@ func TransientVenueReadError(err error) bool { return TransientAccountReadError(
 // report worker for logging. It is used by the worker goroutine only.
 type TransientOutage struct {
 	journal *lifecycle.Journal
+	clock   Clock
 	sinceMS int64
 	alarmed bool
 	// pauseUntilMS honours a venue rate limit: polling inside the venue's
@@ -114,7 +121,7 @@ func RateLimitPause(err error) time.Duration {
 
 // noteRateLimit extends the polling pause when err is a venue rate limit.
 func (o *TransientOutage) NoteRateLimit(stage string, err error) {
-	now := time.Now().UnixMilli()
+	now := o.clock.NowMS()
 	if pause := RateLimitPause(err); pause > 0 && now+pause.Milliseconds() > o.PauseUntilMS {
 		o.PauseUntilMS = now + pause.Milliseconds()
 		log.Warn("venue rate limit; pausing account polling", zap.String("stage", stage), zap.Duration("pause", pause))
@@ -122,7 +129,7 @@ func (o *TransientOutage) NoteRateLimit(stage string, err error) {
 }
 
 // paused reports whether periodic venue polling must wait for a rate limit.
-func (o *TransientOutage) Paused() bool { return time.Now().UnixMilli() < o.PauseUntilMS }
+func (o *TransientOutage) Paused() bool { return o.clock.NowMS() < o.PauseUntilMS }
 
 // transient classifies err and logs the start of an outage (warn) and its
 // persistence beyond transientOutageAlarm (error, once).
@@ -131,7 +138,7 @@ func (o *TransientOutage) transient(stage string, err error) bool {
 		return false
 	}
 	o.NoteRateLimit(stage, err)
-	now := time.Now().UnixMilli()
+	now := o.clock.NowMS()
 	if o.sinceMS == 0 {
 		o.sinceMS = now
 		log.Warn("account venue read failed transiently; account unready, retrying", zap.String("stage", stage), zap.Error(err))
@@ -145,8 +152,8 @@ func (o *TransientOutage) transient(stage string, err error) bool {
 
 func (o *TransientOutage) recovered() {
 	if o.sinceMS != 0 {
-		log.Info("account venue reads recovered", zap.Duration("after", time.Duration(time.Now().UnixMilli()-o.sinceMS)*time.Millisecond))
+		log.Info("account venue reads recovered", zap.Duration("after", time.Duration(o.clock.NowMS()-o.sinceMS)*time.Millisecond))
 		o.journal.Record("recovery", "ok")
 	}
-	*o = TransientOutage{journal: o.journal}
+	*o = TransientOutage{journal: o.journal, clock: o.clock}
 }

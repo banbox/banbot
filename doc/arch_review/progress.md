@@ -246,14 +246,14 @@
 
 - 累计性能：串行交替 A/B 8 轮，基线 `18c8f67` → bridge，17 个基准 43 个子项无一回退超过 2%（最大 TS 32 列热路径 +2.0%、`SeriesToKLines` +1.1%）；回测 −3.6%～−7%，因子截面/混合热路径 −10%～−19%，500 资产动量 −36%～−38%，成交落库约 −12%。完整表见 [architecture.md](../architecture.md) 第 4 节。
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
-- 评审条目：113 条中 107 条已完成；余 6 条为待用户决定（DATA-11、BIZ-1）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
+- 评审条目：113 条中 108 条已完成；余 5 条为待用户决定（DATA-11）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
 
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
 | W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 已合并 | banexg `bridge` 合并 `refactor/w11-capabilities`（`Venue` 核心 + `AccountDownloadCapability`/`ArchiveURLCapability`/`MarketHistoryProvider`/`MarketSetter`，`AllMarkets`/`CurrencyByCode`）；banbot 删除 `VenueExchange`（34 个转发方法）与 `BotExchange`，约 50 处改为 `exgvenue.Require[T]`；新守卫 `TestBanexgConcreteTypesAreNeverAsserted`；`RuleSource`/`calendar_id` 映射留在 banbot（输出类型属 banbot，banexg 已以 `Market` 字段提供中立事实）；全量 156 包通过 |
-| W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 进行中 | |
+| W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 已合并 | refactor/w11-tsorder；`SharedOrderMgr` 删除，`TSOrderMgr` + `tsCommitter`（journal/replay）+ `ReplayHub`；能力 `Relay`/`LeverageChange`；规则合一，实盘行为变更清单见 05 §10a |
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 已完成（FAC-9 保留现状） | refactor/w11-faccore；FAC-11：`store/hash.go` 单一 `appendCanonical` 编码器，`RecordHasher` 与反射路径共用写入原语/标量/键序缓存，摘要逐位不变，`ContentHash(record)` allocs 3→2；FAC-9：全量重放 Step 实测 Batch +87%/allocs ×24（超 ≤2% 门槛），保留 tav 向量化覆盖，新增 `BenchmarkBatchOperators`，证据写入 factor.md |
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
@@ -266,9 +266,19 @@
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
-| W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 进行中 | |
-| W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 进行中 | |
+| W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 已完成 | refactor/w12-factor；FAC-11 评估后保留（剖面显示 `loadFields`/`Number` <0.3%，列式抽取只会把同样次数的读取移到 `Freeze`），数据写入 factor.md；39 项复杂度条目全部拆分并删除（factor 36 + quant 3），无保留项；热路径（`Session.evaluate`、`crossSection`、`evalRolling1`、`Freeze`、`CopulaTrader.Step`、statarb 构建器、`RegisterRiskPortfolioBuilder`、`risk.Optimize`）做过 -benchmem A/B，allocs 不升 |
+| W12-BIZ | biz/account、biz/trader、biz/rolls 的 xc7 pending 条目（timenow 5 处、ctxbg 2 处） | XC-7 | 已完成 | refactor/w12-biz；`EquityRecorder` 去掉墙钟兜底（无时钟则构造失败，快照只用运行时时钟）并改用运行时 ctx（`WithoutCancel` 分离点登记一处，停机终态快照不被取消）；账本债券条款读取改用 `Bind` 传入的运行时 ctx，未绑定则拒绝；钱包 `SyncMS` 与 roll 实盘场景快照是真实墙钟（仅实盘交易所拉取，回测不触达），保留并写明精确原因；回测输出无变化（无回测路径读墙钟）；热路径（钱包/账本逐笔）未改动，无需 A/B；新增模拟时钟回归测试 |
+| W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 已完成待合并 | refactor/w12-exec；复杂度 23→2（余 `Book.Trade`、`OHLCProfile.MatchPending`：拆分后 BenchmarkMatchKernelBars +13~39%，已回退并注明）；ctxbg：account 8 文件降至 4 处根/分离点（`detachedPersist` 单点），store/venue ctx 无 ctx 包装删除；timenow：account 注入 `Clock`（`ExecutionTiming.Clock`，nil=墙钟），venue 经 `BanexgAdapterConfig.NowMS`/`wallNow`；A/B 见报告：BookTrade/StoreFill/回测基线/信号回放 allocs 不增 |
 | W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 已合并（结论：有意保留两个实现） | refactor/w12-exe2；实测：StoreFill 内存约 40µs/321 allocs、SQLite 约 370µs/897 allocs，SQLite `synchronous=OFF` 仅 −9%（成本在语句执行而非 fsync），单一核心写穿会让实盘失去并发只读快照，均不取；实际收敛：删两实现中无生产调用的 15 个方法与旧版导入写入路径，新增逐方法对拍测试 `store/repository_parity_test.go`（反射覆盖检查，约 130 步两实现结果一致）与重开持久化测试；基准（interleaved ×6）：回测/CoreSignalsReplay 持平（噪声内）、allocs 不变、StoreFill 内存 321→321 |
-| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 进行中 | |
-| W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 进行中 | |
+| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 已完成 | 43 项全部拆分移除（lab 16、strat 6、web 6、tools 3、opt 3、entry 3、research 2、config 2、runtimeplan 1、rule 1），白名单 114→71；strat 热路径 A/B（BacktestBaseline、CoreSignalsReplay、strat/engine、strat 基准）allocs 不增 |
+| W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 已完成 | 守卫结构化放行纯耗时/截止算术的 `time.Now()`（含分类器测试），timenow 约 -30 处；ctxbg 将 series plan、dataio、auth、关停路径改为传调用方 ctx（`WithoutCancel` 用于关停/终态落库）；其余条目理由全部改写为精确原因；后续：删除 ctx-less 便捷包装（notify.Send/SendMap 带 ctx、Session.SendMsg、BackTest.Run、research.Run 全部方法、PairPicker 带 ctx），守卫同时登记 `WithoutCancel`（ctxbg 65 处/122 点） |
+
+## 第 13 波（复审发现：CI、死代码、遗留包袱）
+
+| 任务 | 内容 | 对应条目 | 状态 | 备注 |
+|---|---|---|---|---|
+| W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
+| W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
+| W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
+| W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 进行中 | |
 

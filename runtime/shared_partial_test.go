@@ -137,6 +137,10 @@ func TestSharedCancelConcurrentFillRefreshesFacade(t *testing.T) {
 				if mode == "protection" {
 					price = 99
 				}
+				if mode == "expiry" {
+					// stop_bars counts observed bars of the job's feed: the deadline needs both of them
+					f.observe(t, price, 2)
+				}
 				f.observe(t, price, 3)
 			} else {
 				_, err := f.manager.ExitOpenOrders("BTC", &strat.ExitReq{Tag: mode, StratName: "legacy", OrderID: od.ID, FilledOnly: mode == "filled-only", UnFillOnly: mode == "unfilled-only"})
@@ -261,7 +265,7 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 	if err := f.rt.SharedExecution().RegisterRiskPolicy("shared-risk-v1", f.bridge.Risk); err != nil {
 		t.Fatal(err)
 	}
-	q, _ := f.bridge.Quote("BTC", 101)
+	q, _ := f.baseQuote("BTC", 101)
 	risk := f.bridge.Risk
 	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(100)}
 	if err := f.rt.SharedExecution().Rebalance(ledger.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: ledger.VirtualLotID(od.Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {
@@ -343,7 +347,10 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	}
 	rows, lock := rt.Orders.GetOpenODs("default")
 	lock.Lock()
-	filled := rows[1].Enter.Filled
+	var filled float64
+	for _, row := range rows { // facade IDs are random, not sequential
+		filled += row.Enter.Filled
+	}
 	lock.Unlock()
 	if filled != 2 {
 		t.Fatal("restore snapshot did not include old completed fill", filled)

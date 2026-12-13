@@ -68,7 +68,7 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 		if err != nil {
 			return err
 		}
-		if err = bt.Run(); err != nil {
+		if err = bt.RunContext(bt.backtestSeriesContext()); err != nil {
 			if cleanup != nil {
 				cleanup()
 			}

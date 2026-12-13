@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -110,8 +109,7 @@ func (t *settleTracker) seen(sender string, nowMS int64) {
 	t.senders[sender] = nowMS
 }
 
-func (t *settleTracker) record(sender string, ev ledger.BookEvent, out SettleOutcome, err error) {
-	now := time.Now().UnixMilli()
+func (t *settleTracker) record(sender string, ev ledger.BookEvent, out SettleOutcome, err error, now int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.seen(sender, now)
@@ -178,7 +176,7 @@ func (b *SharedAccountBorrow) ApplySettle(ctx context.Context, sender string, ev
 			out.Code, err = SettleCodeReused, nil
 		}
 		out.Applied = applied && err == nil && out.Code == ""
-		s.settle.record(sender, ev, out, err)
+		s.settle.record(sender, ev, out, err, s.Opts.Timing.Clock.NowMS())
 		return err
 	})
 	if err != nil && !errors.Is(err, ledger.ErrNotApplicable) {

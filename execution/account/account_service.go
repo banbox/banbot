@@ -103,6 +103,7 @@ type SharedAccount struct {
 	Executor             *OwnerExecutor         `json:"-"`
 	Opts                 SharedExecutionOptions `json:"-"`
 	Ready                bool                   `json:"-"`
+	replayPending        bool                   // replay: see SetReplay
 	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error
@@ -159,9 +160,10 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	guard := NewSubmitGuard(opts.SubmitGuard)
+	guard.Clock = opts.Timing.Clock
 	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard}, Opts: opts}
 	// the halted state of the order-rate guard is stored: a restart keeps the account halted until it is reset
-	if err := account.BindOrderHalt(); err != nil {
+	if err := account.BindOrderHalt(ctx); err != nil {
 		cancel()
 		_ = store.Close()
 		return nil, err
@@ -349,7 +351,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			seen := make(map[string]bool)
 			for _, o := range venue.OpenOrders {
 				if !o.Found || !o.Authoritative || !o.Complete || o.Canceled || o.Receipt.ExchangeID == "" || !(known[o.Receipt.ExchangeID] || uncertain[o.Receipt.ExchangeID]) || seen[o.Receipt.ExchangeID] {
-					freezeErr := s.FreezeFailure(context.Background(), id+"/unmatched-order", nowMS)
+					freezeErr := s.FreezeFailure(detachedPersist(ctx), id+"/unmatched-order", nowMS)
 					return errors.Join(errors.New("execution: unmatched or incomplete venue open order freezes shared account"), freezeErr)
 				}
 				seen[o.Receipt.ExchangeID] = true
@@ -468,22 +470,7 @@ func (s *SharedAccount) prepareRebalance(request ledger.CombinedRebalance, opera
 }
 
 func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedRebalance, operationCtx context.Context, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
-	prepare := func(request ledger.CombinedRebalance) (PreparedRebalance, error) {
-		executor := s.executorFor(operationCtx)
-		if len(checkpoints) > 0 {
-			return executor.PrepareRebalanceWithCheckpoints(request, checkpoints)
-		}
-		return executor.PrepareRebalance(request)
-	}
-	var risk ledger.PortfolioRisk
-	var validUntil int64
-	riskErr := s.Owner.DoLocal(s.Owner.Token(), func(ctx context.Context) error {
-		var err error
-		ctx, cancel := JoinedOperationContext(ctx, operationCtx)
-		defer cancel()
-		risk, validUntil, err = s.accountRisk(ctx, &request)
-		return err
-	})
+	risk, validUntil, riskErr := s.rebalanceRisk(operationCtx, &request)
 	if riskErr != nil {
 		return PreparedRebalance{}, riskErr
 	}
@@ -491,11 +478,11 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	for index := range request.Requests {
 		request.Requests[index].Quote.ValidUntilMS = min(request.Requests[index].Quote.ValidUntilMS, validUntil)
 	}
-	plan, err := s.AccountStore.Plan(context.Background(), request.PlanID)
+	plan, err := s.AccountStore.Plan(operationCtx, request.PlanID)
 	if err == nil {
 		request.Sequence = plan.Sequence
 	} else if errors.Is(err, sql.ErrNoRows) {
-		latest, readErr := s.AccountStore.LatestPlanSequence(context.Background())
+		latest, readErr := s.AccountStore.LatestPlanSequence(operationCtx)
 		if readErr != nil {
 			return PreparedRebalance{}, readErr
 		}
@@ -509,35 +496,73 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	// Other strategy pending definitions remain in the combined membership.
 	// Runtime trigger state is retained by Store; stable definitions are carried
 	// without replacing their original IDs or visibility conditions.
-	latestPlan, latestErr := s.AccountStore.LatestPlan(context.Background())
+	latestPlan, latestErr := s.AccountStore.LatestPlan(operationCtx)
 	if latestErr != nil && !errors.Is(latestErr, sql.ErrNoRows) {
 		return PreparedRebalance{}, latestErr
 	}
 	if err == nil {
-		request.CarryIntents = plan.CarriedIntents
-		request.CarryTargets = plan.CarriedTargets
-		for index := range request.Requests {
-			r := &request.Requests[index]
-			if len(r.IntentConstraints) == 0 {
-				for _, constraint := range plan.ContributorConstraints {
-					if constraint.Instrument == r.Instrument.ID {
-						r.IntentConstraints = append(r.IntentConstraints, constraint)
-					}
+		carryKnownPlan(&request, plan)
+		return s.executeRebalancePrepare(operationCtx, request, checkpoints)
+	}
+	if err := s.carryContributorConstraints(operationCtx, &request, latestPlan); err != nil {
+		return PreparedRebalance{}, err
+	}
+	if err := s.carryLatestPlan(operationCtx, &request, latestPlan); err != nil {
+		return PreparedRebalance{}, err
+	}
+	return s.executeRebalancePrepare(operationCtx, request, checkpoints)
+}
+
+// rebalanceRisk reads the portfolio risk and the quote validity horizon under the owner's local lane.
+func (s *SharedAccount) rebalanceRisk(operationCtx context.Context, request *ledger.CombinedRebalance) (ledger.PortfolioRisk, int64, error) {
+	var risk ledger.PortfolioRisk
+	var validUntil int64
+	err := s.Owner.DoLocal(s.Owner.Token(), func(ctx context.Context) error {
+		var err error
+		ctx, cancel := JoinedOperationContext(ctx, operationCtx)
+		defer cancel()
+		risk, validUntil, err = s.accountRisk(ctx, request)
+		return err
+	})
+	return risk, validUntil, err
+}
+
+func (s *SharedAccount) executeRebalancePrepare(operationCtx context.Context, request ledger.CombinedRebalance, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
+	executor := s.executorFor(operationCtx)
+	if len(checkpoints) > 0 {
+		return executor.PrepareRebalanceWithCheckpoints(request, checkpoints)
+	}
+	return executor.PrepareRebalance(request)
+}
+
+// carryKnownPlan re-prepares an already stored plan: its carried definitions and per-instrument constraints
+// are reused as stored.
+func carryKnownPlan(request *ledger.CombinedRebalance, plan ledger.Plan) {
+	request.CarryIntents = plan.CarriedIntents
+	request.CarryTargets = plan.CarriedTargets
+	for index := range request.Requests {
+		r := &request.Requests[index]
+		if len(r.IntentConstraints) == 0 {
+			for _, constraint := range plan.ContributorConstraints {
+				if constraint.Instrument == r.Instrument.ID {
+					r.IntentConstraints = append(r.IntentConstraints, constraint)
 				}
 			}
 		}
-		return prepare(request)
 	}
-	// A touched instrument may contain another strategy's still-pending target.
-	// Preserve its contributor definition; plan membership alone cannot prevent
-	// a replacement delta from losing its limit or renewing its expiry.
+}
+
+// carryContributorConstraints preserves, for a new plan, the contributor definitions of other strategies'
+// still-pending targets on the touched instruments. Plan membership alone cannot prevent a replacement delta
+// from losing its limit or renewing its expiry.
+func (s *SharedAccount) carryContributorConstraints(operationCtx context.Context, request *ledger.CombinedRebalance, latestPlan ledger.Plan) error {
 	confirmed, readErr := s.AccountStore.Snapshot(operationCtx)
 	if readErr != nil {
-		return PreparedRebalance{}, readErr
+		return readErr
 	}
 	projectedLots, _, readErr := ledger.ConfirmedExposure(confirmed)
 	if readErr != nil {
-		return PreparedRebalance{}, readErr
+		return readErr
 	}
 	for index := range request.Requests {
 		r := &request.Requests[index]
@@ -551,56 +576,68 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 			// Settled inherited quantities have no new execution delta. Carrying
 			// a canceled reservation's old placement permission would resurrect
 			// its sole-owner admission after a contributor transition.
-			if target.SignedSteps == projected {
+			if target.SignedSteps == projected || !planCarriedTarget(latestPlan, target, r.Instrument.ID) {
 				continue
 			}
-			carried := false
-			for _, old := range latestPlan.Targets {
-				if old.Strategy == target.Strategy && old.Lot == target.Lot && old.Instrument == r.Instrument.ID && old.SignedSteps == target.SignedSteps {
-					carried = true
-					break
-				}
-			}
-			if !carried {
-				continue
-			}
-			for _, original := range latestPlan.Intents {
-				if original.Strategy != target.Strategy || original.Lot != target.Lot || original.Instrument != r.Instrument.ID {
-					continue
-				}
-				explicit := false
-				for _, existing := range r.IntentConstraints {
-					if existing.Strategy == original.Strategy && existing.Lot == original.Lot && existing.Side == original.Side && existing.Kind == original.Kind {
-						explicit = true
-						break
-					}
-				}
-				if explicit {
-					continue
-				}
-				current, readErr := s.AccountStore.Intent(context.Background(), original.ID)
-				if readErr != nil {
-					return PreparedRebalance{}, readErr
-				}
-				if current.State == ledger.Filled {
-					continue
-				}
-				current.ReservedSteps = 0
-				if current.Conditions.ExpiresAtMS == 0 || latestPlan.ExpiresMS < current.Conditions.ExpiresAtMS {
-					current.Conditions.ExpiresAtMS = latestPlan.ExpiresMS
-				}
-				r.IntentConstraints = append(r.IntentConstraints, current)
+			if err := s.carryTargetIntents(operationCtx, r, latestPlan, target); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
+
+func planCarriedTarget(latestPlan ledger.Plan, target ledger.ExecutableTarget, instrument string) bool {
+	for _, old := range latestPlan.Targets {
+		if old.Strategy == target.Strategy && old.Lot == target.Lot && old.Instrument == instrument && old.SignedSteps == target.SignedSteps {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *SharedAccount) carryTargetIntents(operationCtx context.Context, r *ledger.InstrumentRebalance, latestPlan ledger.Plan, target ledger.ExecutableTarget) error {
+	for _, original := range latestPlan.Intents {
+		if original.Strategy != target.Strategy || original.Lot != target.Lot || original.Instrument != r.Instrument.ID {
+			continue
+		}
+		explicit := false
+		for _, existing := range r.IntentConstraints {
+			if existing.Strategy == original.Strategy && existing.Lot == original.Lot && existing.Side == original.Side && existing.Kind == original.Kind {
+				explicit = true
+				break
+			}
+		}
+		if explicit {
+			continue
+		}
+		current, readErr := s.AccountStore.Intent(operationCtx, original.ID)
+		if readErr != nil {
+			return readErr
+		}
+		if current.State == ledger.Filled {
+			continue
+		}
+		current.ReservedSteps = 0
+		if current.Conditions.ExpiresAtMS == 0 || latestPlan.ExpiresMS < current.Conditions.ExpiresAtMS {
+			current.Conditions.ExpiresAtMS = latestPlan.ExpiresMS
+		}
+		r.IntentConstraints = append(r.IntentConstraints, current)
+	}
+	return nil
+}
+
+// carryLatestPlan carries the latest plan's still-open intents and its retained targets of instruments this
+// request does not touch.
+func (s *SharedAccount) carryLatestPlan(operationCtx context.Context, request *ledger.CombinedRebalance, latestPlan ledger.Plan) error {
 	seen := make(map[ledger.VirtualIntentID]bool)
 	for _, intent := range request.CarryIntents {
 		seen[intent.ID] = true
 	}
 	for _, intent := range latestPlan.Intents {
-		current, readErr := s.AccountStore.Intent(context.Background(), intent.ID)
+		current, readErr := s.AccountStore.Intent(operationCtx, intent.ID)
 		if readErr != nil {
-			return PreparedRebalance{}, readErr
+			return readErr
 		}
 		intent = current
 		if !seen[intent.ID] && intent.State != ledger.Filled && intent.State != ledger.Canceled && intent.State != ledger.Expired {
@@ -614,19 +651,18 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	request.CarryTargets = nil
 	snapshot, err := s.AccountStore.Snapshot(operationCtx)
 	if err != nil {
-		return PreparedRebalance{}, err
+		return err
 	}
-	latestPlan.Targets, err = s.RetainedPlanTargets(operationCtx, latestPlan, snapshot)
+	retained, err := s.RetainedPlanTargets(operationCtx, latestPlan, snapshot)
 	if err != nil {
-		return PreparedRebalance{}, err
+		return err
 	}
-
-	for _, target := range latestPlan.Targets {
+	for _, target := range retained {
 		if !requested[target.Instrument] {
 			request.CarryTargets = append(request.CarryTargets, target)
 		}
 	}
-	return prepare(request)
+	return nil
 }
 
 func (b *SharedAccountBorrow) Send(id string, nowMS int64) error {
@@ -668,6 +704,8 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 	if err := s.AccountStore.RequireNoAccountPolicyCancellation(ctx, s.PolicyCancellationID); err != nil {
 		return err
 	}
+	// the outcome of an order already sent is read even when ctx ends meanwhile: a refusal must not be missed
+	settled := detachedPersist(ctx)
 	// Orders the venue refused end the pending entries/exits that planned them (pending_refusal.go), also when a
 	// later order of the plan fails.
 	var refused []refusedOrder
@@ -680,7 +718,7 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 		}
 	}()
 	for _, id := range prepared.OrderIDs {
-		order, err := s.AccountStore.Order(context.Background(), id)
+		order, err := s.AccountStore.Order(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -711,14 +749,14 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 				if cancelErr := s.executorFor(ctx).Cancel(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); cancelErr != nil {
 					return errors.Join(err, cancelErr)
 				}
-				if unsent, readErr := s.AccountStore.Order(context.Background(), id); readErr == nil {
+				if unsent, readErr := s.AccountStore.Order(settled, id); readErr == nil {
 					refused = append(refused, refusedOrder{order: unsent, code: RejectOrderHalted})
 				}
 				continue
 			}
 			return err
 		}
-		if sent, err := s.AccountStore.Order(context.Background(), id); err == nil && sent.State == ledger.OrderRejected {
+		if sent, err := s.AccountStore.Order(settled, id); err == nil && sent.State == ledger.OrderRejected {
 			refused = append(refused, refusedOrder{order: sent, code: s.AccountStore.OrderRefusalCode(ctx, sent)})
 		}
 	}
@@ -737,7 +775,6 @@ func (b *SharedAccountBorrow) Recover(id string) error {
 func (b *SharedAccountBorrow) ApplyTrades(reports []ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrades(reports) })
 }
-
 
 func (b *SharedAccountBorrow) ApplyTrade(report ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrade(report) })

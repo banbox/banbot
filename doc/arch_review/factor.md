@@ -16,7 +16,7 @@
 | FAC-8 | 已完成 | W3-FACTOR | `policy.go` 1138→148 行，Selector/Allocator/Constraints 管线 |
 | FAC-9 | 保留现状（有实测） | W3-FACTOR、W11-FACCORE | 语义核已是单一的：每个算子的 `OpDef.Step` 是唯一语义，Batch 缺省即重放 Step（`replaySpan`），侧输入/子周期叶子与 Session 共用 `finValue/memberValue/staleFlagValue/freshValue/resolveScopeBarTime`；43 个 tav `Batch` 向量化覆盖是性能实现，由 81 个算子的 Batch==重放==增量性质测试守护。全部改为重放 Step 的实测：`BenchmarkBatchOperators`（50 资产×600 点，sma/ema/rsi/atr/stddev/return/macd）向量化 19.9ms/45.9k allocs，纯重放 37.0ms/1.09M allocs（+87% 时间、allocs ×24），超过 ≤2% 门槛，故保留覆盖 |
 | FAC-10 | 已完成 | W8-FACTORPKG | 拆 `factor/{core,store,inputs,panel,portfolio}`；赛道字典迁 `data/sector` |
-| FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR、W11-FACCORE | Batch 稠密列已做；W11-FACCORE：哈希只剩一条编码路径——`store/hash.go` 的 `appendCanonical` 是唯一编码器，`append*` 写入原语唯一，`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher.appendValues/appendRecord`（同一键序缓存、同一标量编码 `appendScalarAny`），删除 `canonicalScalar`/`canonicalRecord`/`contentHashRecord`/`bytes.Buffer` 写入器与独立的 map 快路径；摘要逐位不变（旧类型头映射、固定摘要夹具、`legacyContentHash` 参考实现 3 万条随机记录对拍）；`ContentHash(record)` 224B/2 allocs（原 288B/3），`RecordHasher.Digest` 0 allocs 且 −11%，克隆/存储边界 −21%/−23%。三套数据域（`Values`/`Numeric`/面板 float64）保留：`Values map[string]any` 是 AGENTS.md 要求的边界，`Numeric` 是求值输出类型，面板矩阵属另一层，Freeze 时列式抽取未做（`field` 节点已按 stream 一次性读行） |
+| FAC-11 | 保留现状（有实测） | W1-FACTOR、W3-FACTOR、W11-FACCORE | Batch 稠密列已做；W11-FACCORE：哈希只剩一条编码路径——`store/hash.go` 的 `appendCanonical` 是唯一编码器，`append*` 写入原语唯一，`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher.appendValues/appendRecord`（同一键序缓存、同一标量编码 `appendScalarAny`），删除 `canonicalScalar`/`canonicalRecord`/`contentHashRecord`/`bytes.Buffer` 写入器与独立的 map 快路径；摘要逐位不变（旧类型头映射、固定摘要夹具、`legacyContentHash` 参考实现 3 万条随机记录对拍）；`ContentHash(record)` 224B/2 allocs（原 288B/3），`RecordHasher.Digest` 0 allocs 且 −11%，克隆/存储边界 −21%/−23%。三套数据域（`Values`/`Numeric`/面板 float64）保留：`Values map[string]any` 是 AGENTS.md 要求的边界，`Numeric` 是求值输出类型，面板矩阵属另一层，Freeze 时列式抽取经实测评估后保留现状（W12-FACTOR）：`Session.loadFields` 已按 (轮, 标的, stream) 只读一次 `Values` 行并对每个所需字段做一次 `Number` 断言，即每轮每字段每标的恰好一次 map 读取，列式抽取只能把同样次数的读取从求值移到 `Freeze`；而 `Freeze` 不知道 Plan 的 `Inputs()`（需把 Plan 引入快照冻结，打破 `Freeze` 与计划无关的边界），并对未被 Plan 引用的行也要付抽取成本。CPU 剖面（`MomentumVolatility500Assets` + `ArchitectureHotPath/TS/columns-32`，3s）中 `loadFields`/`Number` 不足 0.3% 采样（`Freeze` 自身 9.5%，其中几乎全是 `CloneRecord` 与内容哈希，`Session.evaluate` 4.9%），故收益上限可忽略，且会增加 Freeze 分配 |
 | FAC-12 | 已完成 | W8-DEFS / refactor/w8-defs | `internal/defs` Definition + `internal/trial`（`trials.jsonl` 格式不变） |
 | FAC-13 | 已完成 | W1-FACTOR | 无引用导出函数已清理；W10-FACCFG：`factor/stat`、`quant/risk`（`finiteAll`→`stats.AllFinite`）、`lab/chan`、`lab/afml`、`derive`、`research`、`execution/ledger` 的同义 finite 本地副本全部改用 `stats.IsFinite`/`AllFinite`（语义逐位相同）；`orm/ormo.finite`（返回 float64）语义不同保留 |
 | FAC-14 | 已完成（前端统一，函数目录保留分离） | W11-EXPR | `pkg/exprlang` 是 `derive` 与 `factor/expr` 共用的词法/解析/AST/限额/元数与常量折叠前端；两个函数目录因 NaN/有效性语义不兼容保留各自实现，重叠区由属性测试守护；derive 编译 allocs 199→82，factor 编译 allocs 1373→1284 |
@@ -43,7 +43,7 @@
 - 工作量 M（机械搬迁，主要是 import 与文档）；优先级 P1。
 
 ## FAC-2 没有算子注册表，新增一个算子要改 5–6 处 `switch`
-- 证据：以 `sma` 为例，出现在 `indicators.go:25`（构造）、`indicators.go:413`（arity/校验 case 列表）、`indicators_runtime.go:63`（增量）与 `:242`（批量）、`expr/compile.go:574`（名字白名单）与 `:726`（lower）。`case "…"` 数量：`indicators_runtime.go` 124、`expr/compile.go` 138、`indicators.go` 35、`pointwise.go` 23、`dag.go` 13。`NodeSpec.Operator` 是 string，`session.evaluateTS` 对其逐 bar 逐资产逐节点做字符串比较链（`"field"`/`opRefField`/`"sector-code"`/`"linear"`/`technicalOperatorArity`/`switch`）。`pointwiseArity`、`technicalOperatorArity`、`crossSection` 里的 `strings.HasPrefix(op,"quantile-group-")` 都是同类问题。
+- 证据：以 `sma` 为例，出现在 `indicators.go:25`（构造）、`indicators.go:413`（arity/校验 case 列表）、`indicators_ma.go:74`（注册，含批量计算）、`expr/compile.go:574`（名字白名单）与 `:726`（lower）。`case "…"` 数量：`expr/compile.go` 138、`indicators.go` 35、`pointwise.go` 23、`dag.go` 13。`NodeSpec.Operator` 是 string，`session.evaluateTS` 对其逐 bar 逐资产逐节点做字符串比较链（`"field"`/`opRefField`/`"sector-code"`/`"linear"`/`technicalOperatorArity`/`switch`）。`pointwiseArity`、`technicalOperatorArity`、`crossSection` 里的 `strings.HasPrefix(op,"quantile-group-")` 都是同类问题。
 - 问题：扩展点缺失，增量（Session）与批量（Batch）两套实现靠测试对齐；字符串分派在热路径上；表达式前端、DAG 校验、运行时三份算子知识没有单一事实来源。
 - 建议（终态）：引入 `OpDef` 注册表。单个 `Register(OpDef{Name, Kind(TS/CS/Pointwise/Leaf), Arity, Params schema, Lookback(params), Incr: func(...) Evaluator, Batch: func(...)}`，并带 `expr` 名称/别名/参数位置声明。`Compile` 时把 `OpDef` 解析并绑定进 `compiledNode`（函数指针或接口值），运行时零字符串比较；`expr` 自动从注册表生成语法与帮助；`indicators` 再按族（ma/volatility/orderflow…）分文件注册。Session 与 Batch 可共享同一 `OpDef`：算子提供 `Step(state, in)` 单步核，Batch 默认用核循环，特定算子可 override 向量化（`tav`）。
 - 收益：新增算子只改一处；去掉 Session/Batch 重复逻辑；热路径省掉字符串分派（预期 evaluateTS 约 5–10% 提速）。
@@ -79,13 +79,13 @@
 ## FAC-5 协方差/Cholesky/最小方差在三处各自实现，且手写线代而 `gonum` 已在依赖里
 - 证据：`policy_risk_alloc.go`：`sampleCovarianceShrunk:214`、`choleskyLower:272`、`solveCholeskyVec:525`、`standaloneMinVariance:546`、`simplexProjectedMinVariance:647`、`standaloneMeanVariance:756`；`research/risk.go:18 EstimateCovariance` 与 `OptimizePortfolio`（投影梯度，迭代上限 10000）；`statistics/afml_minvariance.go LongOnlyMinimumVariance`、`afml_stream_covariance.go`、`johansen.go:185`（用 gonum `mat`）；`runner/risk_alloc.go` 再做一层桥接。`factor/regression.go LeastSquares` 另有手写 QR。顶层 `factor` 包文档声明“只依赖标准库”，因此被迫自带线代。
 - 问题：同一概念（收缩协方差、最小方差、MV 优化）三处实现，数值行为各异；顶层包不依赖 gonum 的理由已不成立（`statistics` 与 go.mod 均有）。
-- 建议（终态）：一个 `factor/linalg`（或 `quant/risk`）包：`Covariance(estimator: sample|LW|diag, shrinkage)`、`Solve/Chol`（gonum）、`MinVariance/MeanVariance/ERC/HRP` 统一接口 `Allocator`。`policy_risk_alloc.go`、`research/risk.go`、`runner/risk_alloc.go` 全部改用它，`LeastSquares` 迁入。`AllocationConfig.method` 到 `Allocator` 用注册表（见 FAC-8）。
+- 建议（终态）：一个 `factor/linalg`（或 `quant/risk`）包：`Covariance(estimator: sample|LW|diag, shrinkage)`、`Solve/Chol`（gonum）、`MinVariance/MeanVariance/ERC/HRP` 统一接口 `Allocator`。`policy_risk_alloc.go`、`execution/account/risk.go`、`runner/risk_alloc.go` 全部改用它，`LeastSquares` 迁入。`AllocationConfig.method` 到 `Allocator` 用注册表（见 FAC-8）。
 - 收益：约 1.5k 行重复数值代码合并；单点数值回归测试。
 - 性能影响：持平或改善（gonum 的 BLAS/LAPACK 对 N≥100 的 Cholesky 更快）；N<30 的小矩阵需基准确认，必要时保留小矩阵快路径。
 - 工作量 M；优先级 P1。
 
 ## FAC-6 全局可变注册表 + 包级单例
-- 证据：`runner/definition.go:34`（`sync.RWMutex` 全局 definition/builder/portfolio factory）、`runner/policy_registry.go:14`（策略注册）、`research/model.go:106`（`RegisterModel`）、`runner/side_inputs.go:78` 的包级 var 组、`barrier.go:10` var 组、`factor/value.go:339`。`RegisterPairs/RegisterRollingPairs/RegisterBaskets/RegisterResidualStatArb/RegisterFactor` 全部依赖 init 期注册。
+- 证据：`runner/definition.go:34`（`sync.RWMutex` 全局 definition/builder/portfolio factory）、`runner/policy_registry.go:14`（策略注册）、`factor/research/model.go:106`（`RegisterModel`）、`runner/side_inputs.go:78` 的包级 var 组、`barrier.go:10` var 组、`factor/core/value.go:339`。`RegisterPairs/RegisterRollingPairs/RegisterBaskets/RegisterResidualStatArb/RegisterFactor` 全部依赖 init 期注册。
 - 问题：测试之间互相污染（需要 `main_test.go`/清理钩子），多实例（同进程多 `Engine`）无法隔离；注册顺序依赖 init；与“时序+因子混跑 SharedAccount”的多租户方向冲突。
 - 建议（终态）：`Registry` 为显式值，`Engine`/`Config` 持有（`runner.NewRegistry(DefaultBuiltins())`），保留一个全局 `Default` 仅供 CLI 入口；算子（FAC-2）、Definition、Policy、Model 共用同一泛型 `Registry[T]`（名称、版本、元数据）。
 - 收益：可并行测试、可组合、可热插。
@@ -93,7 +93,7 @@
 - 工作量 M；优先级 P2。
 
 ## FAC-7 `factor/backtest.Book`（float64 账本）与 `execution`/`opt` 的账务并行
-- 证据：`backtest/book.go` 自维护 cash/fees/slippage/funding/turnover/quantities（float64）、资金费规则（`pit.go` 321 行含一大段规则历史，BtFeatureLevel 13）、PIT 退市惩罚、归因（`attribution.go`）；而同一 runner 已通过 `execution.SharedAccountBorrow` 与纸面账户走 `execution`（`paper_sink.go:18,84`）。`opt/` 则有自己的 `reports.go`（1.8k+ 行含 Ulcer）与 `equity_replay.go`。`factor/allocation.go` 用 `big.Rat` 量子 1e-18，Book 用 float64，runner 内两套数值域并存。`factor` 包没有 Sharpe/回撤/净值报表，`research/lifecycle.go:66` 自己算 MaxDrawdown，而 `utils/math.go`/`ulcer.go` 已有 Sharpe/Sortino/Ulcer。
+- 证据：`backtest/book.go` 自维护 cash/fees/slippage/funding/turnover/quantities（float64）、资金费规则（`pit.go` 321 行含一大段规则历史，BtFeatureLevel 13）、PIT 退市惩罚、归因（`attribution.go`）；而同一 runner 已通过 `execution.SharedAccountBorrow` 与纸面账户走 `execution`（`paper_sink.go:18,84`）。`opt/` 则有自己的 `reports.go`（1.8k+ 行含 Ulcer）与 `equity_replay.go`。`factor/portfolio/allocation.go` 用 `big.Rat` 量子 1e-18，Book 用 float64，runner 内两套数值域并存。`factor` 包没有 Sharpe/回撤/净值报表，`factor/research/lifecycle.go:66` 自己算 MaxDrawdown，而 `utils/math.go`/`ulcer.go` 已有 Sharpe/Sortino/Ulcer。
 - 问题：同一账户语义（费用、资金费、滑点、爆仓）至少三处：Book、execution paper、opt BTResult；指标计算重复；改 BtFeatureLevel 规则要双改。
 - 建议（终态）：把 Book 降为 `execution` 内一个「strategy sleeve ledger」实现（`execution.Ledger` 接口：`Mark/Execute/Funding/Liquidate/State`），因子回放 = 纸面账户 + 极速内存实现，共用同一套资金费/爆仓规则；报表统一经 `utils` 指标库产出，由 `opt` 与 factor 共用一个 `perf.Report`。Book 的 float64 数值路径作为 `Ledger` 的快速实现保留（性能基线）。
 - 收益：消除规则双写与回归基线分叉（与 v0.9.7 回归基线直接相关）；报表一致。
@@ -135,7 +135,7 @@
 - 工作量 M；优先级 P1（与 FAC-3 协同）。
 
 ## FAC-12 `research/` 与 `runner/` 间的重复概念：`FactorRegistry`/`ModelRegistry`/`Definition`/`ResearchCache` 并行
-- 证据：`research/experiment.go` 的 `FactorRegistry`、`ResearchCache`、`TrialLedger`；`research/model.go` 的 `RegisterModel`；`runner/definition.go`+`definition_metadata.go` 的 definition 注册；`runner/scan.go`+`params.go` 参数扫描；`opt/hyper_opt.go`、`opt/web_trials.go` 另有超参试验。`research/portfolio_definition.go` 又定义 `PortfolioDefinition`，`runner/pca_statarb.go` 等各自 `Spec`+`Params`。
+- 证据：`research/experiment.go` 的 `FactorRegistry`、`ResearchCache`、`TrialLedger`；`factor/research/model.go` 的 `RegisterModel`；`runner/definition.go`+`definition_metadata.go` 的 definition 注册；`runner/scan.go`+`params.go` 参数扫描；`opt/web_trials.go` 另有超参试验。`factor/research/portfolio_definition.go` 又定义 `PortfolioDefinition`，`runner/pca_statarb.go` 等各自 `Spec`+`Params`。
 - 问题：参数/试验/注册三个概念在 factor 与 opt 各一份；`PortfolioDefinition → PortfolioPolicyConfig` 与 runner 的 `Spec` 并行。
 - 建议（终态）：一个统一 `Definition`（名称、版本、`ParamSchema`、`Build`）+ 一个 `Trial/Ledger`（opt 与 factor 共享），`Params` 用 schema 驱动校验与扫描；`opt/hyper_opt` 调用同一 `Scan`。
 - 收益：时序与因子引擎的试验管理、网页 trial UI 统一（混跑场景需要）。

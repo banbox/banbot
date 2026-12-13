@@ -19,7 +19,7 @@ import (
 // robot renders: only the configured take_over_strat, and only when this robot
 // declares it. Everything else (including no configuration) requests nothing,
 // so the default projection request is unchanged.
-func (m *HubOrderMgr) hubTakeoverScope() (string, ledger.StrategyID) {
+func (m *TSOrderMgr) hubTakeoverScope() (string, ledger.StrategyID) {
 	cfg := m.Deps.ConfigView()
 	if cfg == nil || cfg.TakeOverStrat == "" {
 		return "", ""
@@ -51,15 +51,15 @@ func hubHexDigit(c byte) int {
 }
 
 // adoptTakeoversLocked renders lots the account owner adopted from external
-// trades (take_over_strat) as strategy orders, like SharedOrderMgr
-// restoreTakeovers: tag EnterTagThird, SourceInfo external_takeover, bound to
+// trades (take_over_strat) as strategy orders
+// (the replay manager did the same): tag EnterTagThird, SourceInfo external_takeover, bound to
 // the unique job of the strategy/symbol. Quantity, cost and ownership were
 // committed by the owner; the robot only commits presentation metadata (so the
 // regular exit can select the lot) and seeds its fill totals from the adoption
 // record, since the adoption event itself was replayed without metadata.
 // Callers hold m.mu and have fully replayed the page. A lot with no matching
 // job yet is retried on the next poll, when jobs are bound.
-func (m *HubOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord) error {
+func (m *TSOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord) error {
 	name, id := m.hubTakeoverScope()
 	if id == "" || len(page.Takeovers) == 0 {
 		return nil
@@ -138,7 +138,7 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage,
 	return m.saveLocked()
 }
 
-func (m *HubOrderMgr) warnTakeoverOnce(key, msg string, err error) {
+func (m *TSOrderMgr) warnTakeoverOnce(key, msg string, err error) {
 	if m.takeoverWarned == nil {
 		m.takeoverWarned = map[string]bool{}
 	}

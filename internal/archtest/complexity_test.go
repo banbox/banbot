@@ -30,7 +30,7 @@ const complexityLimit = 40
 const complexityAllowlist = "complexity_allowlist.txt"
 
 // Trees other agents are restructuring or that still await their split get a pending-cleanup reason.
-var complexityPendingTrees = []string{"orm/", "strat/", "factor/", "biz/", "execution/account/", "execution/store/", "exg/"}
+var complexityPendingTrees = []string{"orm/", "factor/", "biz/", "execution/account/", "execution/store/", "exg/"}
 
 type funcComplexity struct {
 	File string

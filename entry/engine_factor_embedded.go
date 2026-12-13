@@ -232,8 +232,8 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	if asm.bridge == nil {
 		return asm, nil
 	}
-	// The time-series part of a mixed account trades through orders.HubOrderMgr
-	// over an in-process Hub port onto this very account (SharedOrderMgr is
+	// The time-series part of a mixed account trades through orders.TSOrderMgr
+	// over an in-process Hub port onto this very account (the removed SharedOrderMgr was
 	// backtest-only). The factor runner keeps using the borrowed account
 	// directly, with strategy IDs distinct from the bridge's.
 	borrow, err := s.process.BorrowAccount(binding.Account, opts)
@@ -245,7 +245,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		borrow.Release()
 		return nil, err
 	}
-	// Closed after the runtime: the HubOrderMgr no longer polls the port.
+	// Closed after the runtime: the TSOrderMgr no longer polls the port.
 	asm.release = func() error { err := embedded.Close(); borrow.Release(); return err }
 	if asm.hubBridge, err = tsHubLocalBridge(snapshot, binding.Account, *asm.bridge, embedded.Port()); err != nil {
 		return nil, errors.Join(err, asm.release())
@@ -463,9 +463,9 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	case result = <-streamErrors:
 	case result = <-reports:
 	case <-runtimeDone:
-		// A failed HubOrderMgr stops the runtime; the account is frozen.
+		// A failed TSOrderMgr stops the runtime; the account is frozen.
 		result = hubRobotRuntimeError(rt, plan.c.AccountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*orders.TSOrderMgr); ok && manager.LastError() != nil {
 			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 	case <-ctx.Done():

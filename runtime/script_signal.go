@@ -115,7 +115,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s.send = opts.Send
 	if s.send == nil && deps.Notifications != nil {
-		s.send = func(msg map[string]interface{}) { notify.SendMap(deps.Notifications, msg) }
+		s.send = func(msg map[string]interface{}) { notify.SendMap(deps.Context(), deps.Notifications, msg) }
 	}
 	ropt := opts.Runner
 	ropt.Clock = p.clock

@@ -52,14 +52,14 @@ func (p *salvagePort) TimeSeriesProjection(ctx context.Context, a ledger.Account
 
 func inProcessOrders() bool {
 	buf := make([]byte, 16384)
-	return strings.Contains(string(buf[:goruntime.Stack(buf, false)]), "HubOrderMgr).ProcessOrders")
+	return strings.Contains(string(buf[:goruntime.Stack(buf, false)]), "TSOrderMgr).ProcessOrders")
 }
 
 type salvageRig struct {
 	deps *biz.RuntimeDeps
 	f    *hubTSFixture
 	port *salvagePort
-	mgr  *orders.HubOrderMgr
+	mgr  *orders.TSOrderMgr
 	job  *strat.StratJob
 	logs *observer.ObservedLogs
 	a, b *ormo.InOutOrder
@@ -83,7 +83,7 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	bridge := *f.bridge
 	bridge.Client = port
 	f.bridge = &bridge
-	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +135,12 @@ func (r *salvageRig) exits(t *testing.T) map[string]bool {
 	return out
 }
 
-func (r *salvageRig) restart(t *testing.T, port hub.HubPort) *orders.HubOrderMgr {
+func (r *salvageRig) restart(t *testing.T, port hub.HubPort) *orders.TSOrderMgr {
 	t.Helper()
 	r.mgr.CleanUp()
 	bridge := *r.f.bridge
 	bridge.Client = port
-	m, err := orders.NewHubOrderMgr(r.deps, &bridge, nil)
+	m, err := orders.NewTSOrderMgr(r.deps, &bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

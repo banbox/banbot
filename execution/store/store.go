@@ -379,6 +379,23 @@ func (s *Store) SavePlan(ctx context.Context, plan ledger.Plan) error {
 }
 
 func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowMS int64) error {
+	if err := validateRealOrder(&order, nowMS); err != nil {
+		return err
+	}
+	s.rememberInstrument(order.Instrument)
+	body, err := s.orderDefinitionPayload(order)
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256([]byte(s.AccountID + "/" + order.ID))
+	clientID := "exec-" + hex.EncodeToString(hash[:12])
+	return s.Commit(ctx, func(tx *StoreTxn) error {
+		return s.prepareOrderTx(ctx, tx, &order, body, clientID, nowMS)
+	})
+}
+
+// validateRealOrder is the stateless check of a real order and its frozen allocations.
+func validateRealOrder(order *ledger.OrderIntent, nowMS int64) error {
 	if err := order.Instrument.CheckExecutionTime(nowMS); err != nil {
 		return err
 	}
@@ -403,109 +420,126 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 	if sum != order.Steps {
 		return errors.New("execution: allocation quantity must equal real order")
 	}
-	s.rememberInstrument(order.Instrument)
-	body, err := s.orderDefinitionPayload(order)
+	return nil
+}
+
+// prepareOrderTx persists a new Prepared order in the transaction: an identical existing definition is an
+// idempotent success; otherwise the rules, plan, observation, account and intent guards must pass before the
+// order and its allocations are inserted.
+func (s *Store) prepareOrderTx(ctx context.Context, tx *StoreTxn, order *ledger.OrderIntent, body, clientID string, nowMS int64) error {
+	existing, err := tx.Repo.OrderDefinition(order.ID)
+	if err == nil {
+		if !sameOrderDefinition(existing, body) {
+			return errors.New("execution: frozen order identity reused")
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := s.rejectSettledOption(tx, order.Instrument); err != nil {
+		return err
+	}
+	if err := s.admitByRules(ctx, tx, *order, nowMS); err != nil {
+		return err
+	}
+	plan, err := checkPreparePlan(tx, order, nowMS)
 	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256([]byte(s.AccountID + "/" + order.ID))
-	clientID := "exec-" + hex.EncodeToString(hash[:12])
-	return s.Commit(ctx, func(tx *StoreTxn) error {
-		existing, err := tx.Repo.OrderDefinition(order.ID)
-		if err == nil {
-			if !sameOrderDefinition(existing, body) {
-				return errors.New("execution: frozen order identity reused")
-			}
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+	observation := order.Observation
+	if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.AtMS > nowMS || observation.ValidUntilMS <= nowMS || observation.Bar < 0 {
+		return errors.New("execution: order requires visible unexpired execution observation")
+	}
+	frozen, err := tx.Repo.AccountFrozen()
+	if err != nil {
+		return err
+	}
+	if frozen {
+		return errors.New("execution: external/reconciliation risk freeze")
+	}
+	if order.Conditional != nil {
+		if err := s.ValidateConditionalSend(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx}), *order, plan); err != nil {
 			return err
 		}
-		if err := s.rejectSettledOption(tx, order.Instrument); err != nil {
+	}
+	if err := checkPrepareAllocations(tx, order, nowMS); err != nil {
+		return err
+	}
+	if err := tx.Repo.InsertOrder(order.ID, order.PlanID, body, clientID, ledger.OrderPrepared); err != nil {
+		return err
+	}
+	for _, a := range order.Allocations {
+		if err := tx.Repo.InsertAllocation(AllocationRow{OrderID: order.ID, ID: a.ID, IntentID: string(a.IntentID), Strategy: a.Strategy, Lot: a.Lot, Steps: a.Steps}); err != nil {
 			return err
 		}
-		if err := s.admitByRules(ctx, tx, order, nowMS); err != nil {
-			return err
-		}
-		planBody, err := tx.Repo.Plan(order.PlanID)
+	}
+	return s.recordOrderState(tx, order.ID)
+}
+
+// checkPreparePlan loads the order's plan and requires it to be the latest one, valid at nowMS.
+func checkPreparePlan(tx *StoreTxn, order *ledger.OrderIntent, nowMS int64) (ledger.Plan, error) {
+	var plan ledger.Plan
+	planBody, err := tx.Repo.Plan(order.PlanID)
+	if err != nil {
+		return plan, err
+	}
+	if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
+		return plan, err
+	}
+	if _, err := ledger.ConditionalReservationFor(plan, *order); err != nil {
+		return plan, err
+	}
+	if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS {
+		return plan, errors.New("execution: plan outside validity")
+	}
+	latest, err := tx.Repo.PlanSequence()
+	if err != nil {
+		return plan, err
+	}
+	if plan.Sequence != latest {
+		return plan, errors.New("execution: superseded plan cannot prepare new orders")
+	}
+	return plan, nil
+}
+
+// checkPrepareAllocations requires every frozen allocation to match its eligible virtual intent (identity,
+// post-only and limit conditions) and to fit within the intent's unallocated quantity.
+func checkPrepareAllocations(tx *StoreTxn, order *ledger.OrderIntent, nowMS int64) error {
+	observation := order.Observation
+	newAllocation := make(map[ledger.VirtualIntentID]int64)
+	for _, a := range order.Allocations {
+		intentBody, err := tx.Repo.PlanIntentRuntime(order.PlanID, string(a.IntentID))
 		if err != nil {
 			return err
 		}
-		var plan ledger.Plan
-		if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
+		var intent ledger.EligibleIntent
+		if err := json.Unmarshal([]byte(intentBody), &intent); err != nil {
 			return err
 		}
-		if _, err := ledger.ConditionalReservationFor(plan, order); err != nil {
-			return err
+		if intent.Strategy != a.Strategy || intent.Lot != a.Lot || intent.Instrument != order.Instrument.ID || intent.Side != a.Side || intent.Kind != a.Kind {
+			return errors.New("execution: allocation does not match eligible virtual intent")
 		}
-		if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS {
-			return errors.New("execution: plan outside validity")
+		if intent.Conditions.PostOnly && !order.PostOnly {
+			return errors.New("execution: frozen order drops contributor post-only condition")
 		}
-		latest, err := tx.Repo.PlanSequence()
+		if limit := intent.Conditions.Limit; limit.IsPositive() && (!order.Limit.IsPositive() || order.Side == ledger.Buy && order.Limit.GreaterThan(limit) || order.Side == ledger.Sell && order.Limit.LessThan(limit)) {
+			return errors.New("execution: frozen order drops contributor limit")
+		}
+		available, err := intent.AvailableForSubmission(observation.Price, nowMS, observation.Bar)
 		if err != nil {
 			return err
 		}
-		if plan.Sequence != latest {
-			return errors.New("execution: superseded plan cannot prepare new orders")
-		}
-		observation := order.Observation
-		if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.AtMS > nowMS || observation.ValidUntilMS <= nowMS || observation.Bar < 0 {
-			return errors.New("execution: order requires visible unexpired execution observation")
-		}
-		frozen, err := tx.Repo.AccountFrozen()
+		allocated, err := tx.Repo.IntentConsumed(string(a.IntentID))
 		if err != nil {
 			return err
 		}
-		if frozen {
-			return errors.New("execution: external/reconciliation risk freeze")
+		newAllocation[a.IntentID] += a.Steps
+		if newAllocation[a.IntentID] > available-allocated {
+			return errors.New("execution: virtual intent already allocated")
 		}
-		if order.Conditional != nil {
-			if err := s.ValidateConditionalSend(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx}), order, plan); err != nil {
-				return err
-			}
-		}
-		newAllocation := make(map[ledger.VirtualIntentID]int64)
-		for _, a := range order.Allocations {
-			intentBody, err := tx.Repo.PlanIntentRuntime(order.PlanID, string(a.IntentID))
-			if err != nil {
-				return err
-			}
-			var intent ledger.EligibleIntent
-			if err := json.Unmarshal([]byte(intentBody), &intent); err != nil {
-				return err
-			}
-			if intent.Strategy != a.Strategy || intent.Lot != a.Lot || intent.Instrument != order.Instrument.ID || intent.Side != a.Side || intent.Kind != a.Kind {
-				return errors.New("execution: allocation does not match eligible virtual intent")
-			}
-			if intent.Conditions.PostOnly && !order.PostOnly {
-				return errors.New("execution: frozen order drops contributor post-only condition")
-			}
-			if limit := intent.Conditions.Limit; limit.IsPositive() && (!order.Limit.IsPositive() || order.Side == ledger.Buy && order.Limit.GreaterThan(limit) || order.Side == ledger.Sell && order.Limit.LessThan(limit)) {
-				return errors.New("execution: frozen order drops contributor limit")
-			}
-			available, err := intent.AvailableForSubmission(observation.Price, nowMS, observation.Bar)
-			if err != nil {
-				return err
-			}
-			allocated, err := tx.Repo.IntentConsumed(string(a.IntentID))
-			if err != nil {
-				return err
-			}
-			newAllocation[a.IntentID] += a.Steps
-			if newAllocation[a.IntentID] > available-allocated {
-				return errors.New("execution: virtual intent already allocated")
-			}
-		}
-		if err := tx.Repo.InsertOrder(order.ID, order.PlanID, body, clientID, ledger.OrderPrepared); err != nil {
-			return err
-		}
-		for _, a := range order.Allocations {
-			if err := tx.Repo.InsertAllocation(AllocationRow{OrderID: order.ID, ID: a.ID, IntentID: string(a.IntentID), Strategy: a.Strategy, Lot: a.Lot, Steps: a.Steps}); err != nil {
-				return err
-			}
-		}
-		return s.recordOrderState(tx, order.ID)
-	})
+	}
+	return nil
 }
 
 // orderDefinitionPayload is the stored form of a frozen order: compact binary on a durable store, JSON on the
@@ -585,7 +619,7 @@ func (s *Store) SetOrderState(tx *StoreTxn, id string, state ledger.RealOrderSta
 }
 
 func (s *Store) recordOrderState(tx *StoreTxn, id string) error {
-	order, err := s.ReadOrder(context.Background(), tx, id)
+	order, err := s.ReadOrder(tx.ctx, tx, id)
 	if err != nil {
 		return err
 	}

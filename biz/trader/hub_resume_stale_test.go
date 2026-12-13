@@ -29,7 +29,7 @@ func (p *staleOwnerPort) ApplyPendingCommand(context.Context, ledger.AccountKey,
 	return 0, p.err
 }
 
-func resumeMgr(t *testing.T, port account.HubPort) (*orders.HubOrderMgr, *observer.ObservedLogs) {
+func resumeMgr(t *testing.T, port account.HubPort) (*orders.TSOrderMgr, *observer.ObservedLogs) {
 	t.Helper()
 	m := reviewMgr(t)
 	m.Config.Client = port

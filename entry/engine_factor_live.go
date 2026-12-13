@@ -284,49 +284,92 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 		if cfg.Execution.HistoryPath != "" {
 			return runner.Config{}, errors.New("factor: cold history is only available for simulated replay")
 		}
-		if cfg.StrategyID == "" || seen[cfg.StrategyID] || len(cfg.Chunks) != 0 || cfg.AccountID != c.AccountID || cfg.Manifest.Currency != c.Manifest.Currency || cfg.Manifest.Costs.FundingPolicy != c.Manifest.Costs.FundingPolicy || cfg.FundingSource != c.FundingSource || cfg.Execution.StorePath != c.Execution.StorePath || cfg.Execution.SenderLeaseDir != c.Execution.SenderLeaseDir || !cfg.Execution.MarginRate.Equal(c.Execution.MarginRate) || !cfg.Execution.MaxAccountMargin.Equal(c.Execution.MaxAccountMargin) || !cfg.Execution.MaxVirtualGross.Equal(c.Execution.MaxVirtualGross) {
+		if seen[cfg.StrategyID] || !sharedLiveAccountCompatible(c, cfg) {
 			return runner.Config{}, errors.New("factor: incompatible shared live account strategy declarations")
 		}
 		seen[cfg.StrategyID] = true
-		for source, version := range cfg.Snapshot.SourceVersions {
-			if previous := c.Snapshot.SourceVersions[source]; previous != "" && previous != version {
-				return runner.Config{}, errors.New("factor: conflicting shared live source versions")
-			}
-			if c.Snapshot.SourceVersions == nil {
-				c.Snapshot.SourceVersions = map[string]string{}
-			}
-			c.Snapshot.SourceVersions[source] = version
+		if err := mergeLiveSnapshot(&c, cfg); err != nil {
+			return runner.Config{}, err
 		}
-		for sid, symbol := range cfg.Snapshot.SIDMap {
-			if previous, ok := c.Snapshot.SIDMap[sid]; ok && previous != symbol {
-				return runner.Config{}, errors.New("factor: conflicting live SID mapping")
-			}
-			c.Snapshot.SIDMap[sid] = symbol
+		if err := mergeLiveInstruments(&c, cfg); err != nil {
+			return runner.Config{}, err
 		}
-		for sid, asset := range cfg.Snapshot.Assets {
-			if c.Snapshot.Assets == nil {
-				c.Snapshot.Assets = map[int32]string{}
-			}
-			c.Snapshot.Assets[sid] = asset
+		mergeLiveUniverse(&c, cfg)
+	}
+	return c, nil
+}
+
+// sharedLiveAccountCompatible reports whether cfg may share the live account of c: a named strategy without
+// chunks, on the same account, currency, funding, store, sender lease and margin limits.
+func sharedLiveAccountCompatible(c, cfg runner.Config) bool {
+	return cfg.StrategyID != "" && len(cfg.Chunks) == 0 &&
+		cfg.AccountID == c.AccountID &&
+		cfg.Manifest.Currency == c.Manifest.Currency &&
+		cfg.Manifest.Costs.FundingPolicy == c.Manifest.Costs.FundingPolicy &&
+		cfg.FundingSource == c.FundingSource &&
+		cfg.Execution.StorePath == c.Execution.StorePath &&
+		cfg.Execution.SenderLeaseDir == c.Execution.SenderLeaseDir &&
+		cfg.Execution.MarginRate.Equal(c.Execution.MarginRate) &&
+		cfg.Execution.MaxAccountMargin.Equal(c.Execution.MaxAccountMargin) &&
+		cfg.Execution.MaxVirtualGross.Equal(c.Execution.MaxVirtualGross)
+}
+
+// mergeLiveSnapshot folds the source versions, SID mapping and assets of cfg into c, rejecting conflicts.
+func mergeLiveSnapshot(c *runner.Config, cfg runner.Config) error {
+	for source, version := range cfg.Snapshot.SourceVersions {
+		if previous := c.Snapshot.SourceVersions[source]; previous != "" && previous != version {
+			return errors.New("factor: conflicting shared live source versions")
 		}
-		for sid, unit := range cfg.Execution.Instruments {
-			if previous, ok := c.Execution.Instruments[sid]; ok && (previous.ID != unit.ID || previous.Version != unit.Version || previous.Valuation != unit.Valuation || previous.SettlementCurrency != unit.SettlementCurrency || previous.MoneyScale != unit.MoneyScale || previous.MinSteps != unit.MinSteps || !previous.QuantityStep.Equal(unit.QuantityStep) || !previous.ContractSize.Equal(unit.ContractSize) || !previous.PriceTick.Equal(unit.PriceTick) || !previous.MinNotional.Equal(unit.MinNotional)) {
-				return runner.Config{}, errors.New("factor: conflicting live instrument units")
-			}
-			c.Execution.Instruments[sid] = unit
+		if c.Snapshot.SourceVersions == nil {
+			c.Snapshot.SourceVersions = map[string]string{}
 		}
-		for _, pools := range []struct {
-			dst *[]int32
-			src []int32
-		}{{&c.Snapshot.Universe.Tracked, cfg.Snapshot.Universe.Tracked}, {&c.Snapshot.Universe.Investable, cfg.Snapshot.Universe.Investable}, {&c.Snapshot.Universe.Tradable, cfg.Snapshot.Universe.Tradable}, {&c.Snapshot.Universe.Reference, cfg.Snapshot.Universe.Reference}, {&c.Snapshot.Universe.Evaluation, cfg.Snapshot.Universe.Evaluation}} {
-			for _, sid := range pools.src {
-				if !slices.Contains(*pools.dst, sid) {
-					*pools.dst = append(*pools.dst, sid)
-				}
+		c.Snapshot.SourceVersions[source] = version
+	}
+	for sid, symbol := range cfg.Snapshot.SIDMap {
+		if previous, ok := c.Snapshot.SIDMap[sid]; ok && previous != symbol {
+			return errors.New("factor: conflicting live SID mapping")
+		}
+		c.Snapshot.SIDMap[sid] = symbol
+	}
+	for sid, asset := range cfg.Snapshot.Assets {
+		if c.Snapshot.Assets == nil {
+			c.Snapshot.Assets = map[int32]string{}
+		}
+		c.Snapshot.Assets[sid] = asset
+	}
+	return nil
+}
+
+func liveInstrumentUnitsEqual(a, b ledger.Instrument) bool {
+	return a.ID == b.ID && a.Version == b.Version && a.Valuation == b.Valuation &&
+		a.SettlementCurrency == b.SettlementCurrency && a.MoneyScale == b.MoneyScale && a.MinSteps == b.MinSteps &&
+		a.QuantityStep.Equal(b.QuantityStep) && a.ContractSize.Equal(b.ContractSize) &&
+		a.PriceTick.Equal(b.PriceTick) && a.MinNotional.Equal(b.MinNotional)
+}
+
+// mergeLiveInstruments folds the instrument units of cfg into c, rejecting a unit that differs from a known one.
+func mergeLiveInstruments(c *runner.Config, cfg runner.Config) error {
+	for sid, unit := range cfg.Execution.Instruments {
+		if previous, ok := c.Execution.Instruments[sid]; ok && !liveInstrumentUnitsEqual(previous, unit) {
+			return errors.New("factor: conflicting live instrument units")
+		}
+		c.Execution.Instruments[sid] = unit
+	}
+	return nil
+}
+
+// mergeLiveUniverse unions the universe pools of cfg into c.
+func mergeLiveUniverse(c *runner.Config, cfg runner.Config) {
+	for _, pools := range []struct {
+		dst *[]int32
+		src []int32
+	}{{&c.Snapshot.Universe.Tracked, cfg.Snapshot.Universe.Tracked}, {&c.Snapshot.Universe.Investable, cfg.Snapshot.Universe.Investable}, {&c.Snapshot.Universe.Tradable, cfg.Snapshot.Universe.Tradable}, {&c.Snapshot.Universe.Reference, cfg.Snapshot.Universe.Reference}, {&c.Snapshot.Universe.Evaluation, cfg.Snapshot.Universe.Evaluation}} {
+		for _, sid := range pools.src {
+			if !slices.Contains(*pools.dst, sid) {
+				*pools.dst = append(*pools.dst, sid)
 			}
 		}
 	}
-	return c, nil
 }
 
 func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]datasource.Subscription, error) {

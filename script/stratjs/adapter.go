@@ -948,9 +948,15 @@ func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input 
 		st.notify = scriptNotifySink{state: h.state, job: job, name: h.name, warmup: warm}
 		in.Providers = script.Providers{Intents: &st.intent, Notify: &st.notify}
 	}
+	ctx := h.state.Context()
 	defer func() {
 		if r := recover(); r != nil {
 			res, err = nil, fmt.Errorf("script %s panic: %v", h.name, r)
+		}
+		if err != nil && ctx.Err() != nil {
+			// The runtime is shutting down: an interrupted call is neither a script failure (no registry
+			// rollback, no backtest panic) nor a result.
+			return
 		}
 		if err != nil {
 			log.Warn(fmt.Sprintf("script strategy call failed: %v", err), zap.String("script", h.name),
@@ -970,7 +976,7 @@ func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input 
 			src.ReportSuccess(h.name, v.Hash)
 		}
 	}()
-	return v.Call(context.Background(), in)
+	return v.Call(ctx, in)
 }
 
 // scriptNotifySink forwards ctx.notify to the injected Notifier.

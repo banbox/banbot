@@ -68,7 +68,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 6 项，分布在 4 个包，全部是身份计数器与性能池/类型记忆；字面量只读查表与惰性常量由守卫按结构识别，不登记） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
-| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 125 处、timenow 266 处，后两者含逐处写明原因的墙钟/生命周期根） |
+| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 59 个文件/92 处（含 `context.WithoutCancel`）、timenow 96 个文件/165 处，后两者含逐处写明原因的墙钟/生命周期根；仅用于耗时/截止算术的 `time.Now()` 由守卫结构化放行） |
 | 存储双后端对等、方言集中 | 引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性/表替换的唯一实现，`Replace` 只接受 `VerifiedPlan` | `TestEngineBranchesLiveInBackends`、`qdbx` 的超时/删前验证回归测试 |
 | 纯包保持纯 | 日历、规则、定价只依赖标准库 | `TestPurePackagesImportStdlibOnly` |
 | 执行层与回测/ORM 隔离 | live 执行包不依赖 `orm` 和 `sim`；业务层经能力接口使用执行层 | `TestExecutionDoesNotDependOnORM`、`TestBizDoesNotImportExecutionInternals` |
@@ -77,7 +77,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`execution/ledger/orderfsm_test.go` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
 | 性能是验收项 | 热路径改动用串行交替 A/B 对比，回退 ≤5%；JS 策略开销有倍数门禁 | `TestJSDualMAOverheadBound` 等；基准见 §4 |
 
-**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
+**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`，当前 11 项，execution 仅余 `Book.Trade`（每笔成交逃逸）与 `OHLCProfile.MatchPending`（逐 bar 撮合内核，拆分实测 +13~39%），factor/quant/lab/research/strat/opt/tools/config/rule/runtimeplan/web/entry 已清零），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
 
 ---
 
@@ -94,7 +94,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `TpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
 | 账本 | 已完成（方案调整）。`ledger.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现；**有意保留两个实现**（W12-EXE2 实测复核：内存单笔 fill 约 40µs、SQLite 约 370µs，`synchronous=OFF` 仅快约 9%；单一核心写穿会让实盘失去并发只读快照），漂移由逐方法对拍测试 `store/repository_parity_test.go` 守护，无生产调用的 15 个方法已删。实盘读写分离（WAL 只读连接池）、同 owner 步内多笔 fill 组提交与订单/成交 payload 紧凑二进制已由 W8-STORE、W10-ORDERSTATE 合并（EXE-11） |
-| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，Step 为单一语义、Batch 缺省重放，tav 向量化覆盖保留（全量重放实测 +87%，FAC-9）；内容哈希只有一个 `appendCanonical` 编码器（FAC-11） |
+| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，Step 为单一语义、Batch 缺省重放，tav 向量化覆盖保留（全量重放实测 +87%，FAC-9）；内容哈希只有一个 `appendCanonical` 编码器；Freeze 时列式抽取经剖面评估无收益而保留（`loadFields` 已按行一次读取，占比 <0.3%，FAC-11） |
 | 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 
@@ -214,7 +214,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 ## 6. 待用户决定的事项
 
 1. ~~**banexg 侧能力接口（DATA-11）**~~ **已完成**（W11-BANEXG）：banexg 删除 `BanExchange` 全接口，`Venue` 为核心（身份、市场/币种目录 `AllMarkets`/`CurrencyByCode`、精度与手续费、录制回放），其余能力是适配器按需实现的小接口，调用方类型断言（`banexg.As[T]`、`exg/venue` 的 `Capability`/`Require`）；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`、`MarketSetter` 迁入 banexg；`Venue.GetExg()` 删除；`banexg.LastPrices` 给出 tickers 回退。banbot 删除 `VenueExchange`/`BotExchange`（约 30 个转发方法）与 `GetExg()` 后门，`internal/archtest` 新增守卫禁止断言具体交易所类型。`RuleSource` 与 `calendar_id` 规则有意不迁入 banexg：`rule.Spec`/`calendar.Template` 是 banbot 类型，banexg 已以中性事实（`Market` 字段）提供，`rulemap.RuleSpec`/`CalendarRefOf` 是唯一映射层。
-2. **`TSOrderMgr` 统一（BIZ-1）**：Shared 与 Hub 两套投影已共用纯投影内核与单一 TP 阶梯，但仍是两种提交语义。若要合成一个，需要先决定：混合回放中 TP 触发时机允许改变；回放热路径是否接受 journal 写。
+2. **`TSOrderMgr` 统一（BIZ-1）：已解决（W11-TSORDER）**。只剩一个 `TSOrderMgr`，提交语义由 `tsCommitter` 区分（实盘 journal committer；混合回放 `ReplayHub` + 内存同步 committer，不写文件、无协程）。TP 触发时机的决定：阶梯止盈每个观察 bar 最多触发一档，入场 `StopBars` 按观察到的 feed 收盘 bar 计数，到期入场在推进模拟场所前处理；混合回放的黄金输出因此在这些边界上与旧 Shared 不同（见 `doc/project/05_biz_orders_live.md` §10a）。回放热路径不写 journal 文件。
 3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存与 SQLite 两个仓库实现（SQLite 约慢 9×且调参最多快 9%，EXE-2，逐方法对拍守护）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 6 项均为身份计数器与性能池/类型记忆（runtime_context.md §9）。
 
 ---
@@ -236,7 +236,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | [横切](arch_review/xcut.md)（XC，12 条） | 11 | 1 | 0 | 0 |
 | **合计（113 条）** | **108** | **5** | **0** | **0** |
 
-余下的“部分完成”全部是第 6 节列出的待决事项（BIZ-1）或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
+余下的“部分完成”全部是第 6 节列出的待决事项或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
 
 ---
 

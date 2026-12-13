@@ -24,7 +24,7 @@ type ProgramSource func(name string) (*script.Program, bool)
 // unregisters the picker; registering a name twice is an error.
 func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]any) (func(), error) {
 	key := PairPickerPrefix + name
-	err := RegisterPairPicker(key, func(r *BTResult) []string {
+	err := RegisterPairPicker(key, func(ctx context.Context, r *BTResult) []string {
 		prog, ok := src(name)
 		if !ok || prog == nil || r == nil {
 			return nil
@@ -44,7 +44,7 @@ func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]
 			rows = append(rows, m)
 			candidates = append(candidates, g.Title)
 		}
-		res, err := prog.Call(context.Background(), script.CallInput{
+		res, err := prog.Call(ctx, script.CallInput{
 			Slot: script.SlotFilter, Input: map[string]any{"pairs": rows, "symbols": candidates, "asof": r.EndMS},
 			Params: params, AsOfMS: r.EndMS, Seed: r.EndMS, Backtest: true,
 		}, false)

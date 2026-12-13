@@ -295,6 +295,14 @@ func hasExplicitMarketSnapshot(snapshot *config.Spec, mode, venue string) bool {
 	return snapshot.View().Venues[venue]["market_snapshot"] != nil
 }
 
+// loggerContext is the ctx exception notifications from the runtime logger run under.
+func (s *explicitEntrySession) loggerContext() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
+}
+
 func (s *explicitEntrySession) configureRuntimeLogger(session *rpc.Session) (*zap.Logger, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
@@ -310,7 +318,7 @@ func (s *explicitEntrySession) configureRuntimeLogger(session *rpc.Session) (*za
 		return s.logger, nil
 	}
 	return s.logger.WithOptions(zap.WrapCore(func(base zapcore.Core) zapcore.Core {
-		return zapcore.NewTee(base, rpc.NewExcNotifyWithSession(session))
+		return zapcore.NewTee(base, rpc.NewExcNotifyWithSession(s.loggerContext(), session))
 	})), nil
 }
 

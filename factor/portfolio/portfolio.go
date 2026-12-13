@@ -227,75 +227,94 @@ func TopBottomKGated(frame fcore.Frame, scoreName string, universe fcore.Univers
 
 // TopBottomKDynamic is used when dynamic regime exposure scaling may scale a positive base budget to zero.
 func TopBottomKDynamic(frame fcore.Frame, scoreName string, universe fcore.Universe, spec PortfolioSpec, k int, longNotional, shortNotional float64, gate ScoreGate, allowZeroTotal bool) (*TargetPortfolio, []Diagnostic, error) {
-	if gate.LongMinScore != nil && (!stats.IsFinite(*gate.LongMinScore)) {
-		return nil, nil, errors.New("factor: non-finite long_min_score")
-	}
-	if gate.ShortMaxScore != nil && (!stats.IsFinite(*gate.ShortMaxScore)) {
-		return nil, nil, errors.New("factor: non-finite short_max_score")
-	}
-	if gate.UnfilledSlotPolicy != "" && gate.UnfilledSlotPolicy != "cash" && gate.UnfilledSlotPolicy != "rescale" {
-		return nil, nil, errors.New("factor: unknown unfilled slot policy")
-	}
-	if gate.AssetCap < 0 || !stats.IsFinite(gate.AssetCap) {
-		return nil, nil, errors.New("factor: invalid asset cap")
-	}
-	if longNotional < 0 || shortNotional < 0 || (!allowZeroTotal && longNotional+shortNotional <= 0) || !stats.IsFinite(longNotional+shortNotional) {
-		return nil, nil, errors.New("factor: invalid portfolio notional fractions")
-	}
-	if k <= 0 {
-		return nil, nil, errors.New("factor: top/bottom K must be positive")
-	}
-	if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
-		return nil, nil, errors.New("factor: portfolio/frame identity mismatch")
+	if err := validateTopBottomK(frame, universe, spec, k, longNotional, shortNotional, gate, allowZeroTotal); err != nil {
+		return nil, nil, err
 	}
 	tradable := make(map[int32]bool, len(universe.Tradable))
 	for _, sid := range universe.Tradable {
 		tradable[sid] = true
 	}
-	type ranked struct {
-		sid   int32
-		score float64
-	}
-	var points []ranked
+	var points []topBottomPoint
 	for _, sid := range fcore.SortedSIDs(universe.Investable) {
 		n, ok := frame.Values[scoreName][sid]
 		if tradable[sid] && ok && n.Validity == fcore.Valid && stats.IsFinite(n.Value) {
-			points = append(points, ranked{sid, n.Value})
+			points = append(points, topBottomPoint{sid, n.Value})
 		}
 	}
 	gateActive := gate.LongMinScore != nil || gate.ShortMaxScore != nil || gate.UnfilledSlotPolicy != "" || gate.AssetCap > 0
 	if !gateActive && !allowZeroTotal {
-		if len(points) < 2*k {
-			return nil, []Diagnostic{{"insufficient-scores", "fewer than 2*K valid investable and tradable scores"}}, nil
-		}
-		sort.Slice(points, func(i, j int) bool {
-			if points[i].score != points[j].score {
-				return points[i].score < points[j].score
-			}
-			return points[i].sid < points[j].sid
-		})
-		if points[0].score == points[len(points)-1].score {
-			return nil, []Diagnostic{{"constant-scores", "all eligible scores equal; keep previous portfolio"}}, nil
-		}
-		weights := make(map[int32]float64, 2*k)
-		w := shortNotional / float64(k)
-		for _, p := range points[:k] {
-			weights[p.sid] = -w
-		}
-		// Stable SID ascending at both tails, without overlapping the short tail.
-		longs := slices.Clone(points[k:])
-		sort.Slice(longs, func(i, j int) bool {
-			if longs[i].score != longs[j].score {
-				return longs[i].score > longs[j].score
-			}
-			return longs[i].sid < longs[j].sid
-		})
-		for _, p := range longs[:k] {
-			weights[p.sid] = longNotional / float64(k)
-		}
-		p, err := NewTargetPortfolio(spec, weights)
-		return p, nil, err
+		return topBottomKPlain(spec, points, k, longNotional, shortNotional)
 	}
+	return topBottomKGatedPoints(spec, points, k, longNotional, shortNotional, gate)
+}
+
+type topBottomPoint struct {
+	sid   int32
+	score float64
+}
+
+// validateTopBottomK checks the gate, budgets, K and frame/spec identity of a top/bottom-K selection.
+func validateTopBottomK(frame fcore.Frame, universe fcore.Universe, spec PortfolioSpec, k int, longNotional, shortNotional float64, gate ScoreGate, allowZeroTotal bool) error {
+	if gate.LongMinScore != nil && (!stats.IsFinite(*gate.LongMinScore)) {
+		return errors.New("factor: non-finite long_min_score")
+	}
+	if gate.ShortMaxScore != nil && (!stats.IsFinite(*gate.ShortMaxScore)) {
+		return errors.New("factor: non-finite short_max_score")
+	}
+	if gate.UnfilledSlotPolicy != "" && gate.UnfilledSlotPolicy != "cash" && gate.UnfilledSlotPolicy != "rescale" {
+		return errors.New("factor: unknown unfilled slot policy")
+	}
+	if gate.AssetCap < 0 || !stats.IsFinite(gate.AssetCap) {
+		return errors.New("factor: invalid asset cap")
+	}
+	if longNotional < 0 || shortNotional < 0 || (!allowZeroTotal && longNotional+shortNotional <= 0) || !stats.IsFinite(longNotional+shortNotional) {
+		return errors.New("factor: invalid portfolio notional fractions")
+	}
+	if k <= 0 {
+		return errors.New("factor: top/bottom K must be positive")
+	}
+	if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
+		return errors.New("factor: portfolio/frame identity mismatch")
+	}
+	return nil
+}
+
+// topBottomKPlain is the ungated equal-weight selection: the K lowest scores short, the K highest long.
+func topBottomKPlain(spec PortfolioSpec, points []topBottomPoint, k int, longNotional, shortNotional float64) (*TargetPortfolio, []Diagnostic, error) {
+	if len(points) < 2*k {
+		return nil, []Diagnostic{{"insufficient-scores", "fewer than 2*K valid investable and tradable scores"}}, nil
+	}
+	sort.Slice(points, func(i, j int) bool {
+		if points[i].score != points[j].score {
+			return points[i].score < points[j].score
+		}
+		return points[i].sid < points[j].sid
+	})
+	if points[0].score == points[len(points)-1].score {
+		return nil, []Diagnostic{{"constant-scores", "all eligible scores equal; keep previous portfolio"}}, nil
+	}
+	weights := make(map[int32]float64, 2*k)
+	w := shortNotional / float64(k)
+	for _, p := range points[:k] {
+		weights[p.sid] = -w
+	}
+	// Stable SID ascending at both tails, without overlapping the short tail.
+	longs := slices.Clone(points[k:])
+	sort.Slice(longs, func(i, j int) bool {
+		if longs[i].score != longs[j].score {
+			return longs[i].score > longs[j].score
+		}
+		return longs[i].sid < longs[j].sid
+	})
+	for _, p := range longs[:k] {
+		weights[p.sid] = longNotional / float64(k)
+	}
+	p, err := NewTargetPortfolio(spec, weights)
+	return p, nil, err
+}
+
+// topBottomKGatedPoints is the selection with score gates, unfilled-slot sizing, asset cap or zero budgets.
+func topBottomKGatedPoints(spec PortfolioSpec, points []topBottomPoint, k int, longNotional, shortNotional float64, gate ScoreGate) (*TargetPortfolio, []Diagnostic, error) {
 	if len(points) == 0 {
 		return nil, []Diagnostic{{"insufficient-scores", "no valid investable and tradable scores"}}, nil
 	}
@@ -331,71 +350,83 @@ func TopBottomKDynamic(frame fcore.Frame, scoreName string, universe fcore.Unive
 	used := make(map[int32]bool, need)
 	var diagnostics []Diagnostic
 	if shortNotional > 0 {
-		var chosenShort []int32
-		for i := 0; i < len(points) && len(chosenShort) < k; i++ {
-			p := points[i]
-			if gate.ShortMaxScore != nil && p.score > *gate.ShortMaxScore {
-				break
-			}
-			chosenShort = append(chosenShort, p.sid)
-			used[p.sid] = true
-		}
-		if len(chosenShort) > 0 {
-			denom := float64(k)
-			if gate.UnfilledSlotPolicy == "rescale" {
-				denom = float64(len(chosenShort))
-			}
-			w := shortNotional / denom
-			if gate.AssetCap > 0 && w > gate.AssetCap {
-				w = gate.AssetCap
-			}
-			for _, sid := range chosenShort {
-				weights[sid] = -w
-			}
-		}
-		if len(chosenShort) < k {
-			diagnostics = append(diagnostics, Diagnostic{"selection-underfilled", "score threshold left short slots unfilled"})
-		}
+		diagnostics = gatedShortSide(points, k, shortNotional, gate, used, weights, diagnostics)
 	}
 	if longNotional > 0 {
-		longs := make([]ranked, 0, len(points))
-		for _, p := range points {
-			if !used[p.sid] {
-				longs = append(longs, p)
-			}
-		}
-		sort.Slice(longs, func(i, j int) bool {
-			if longs[i].score != longs[j].score {
-				return longs[i].score > longs[j].score
-			}
-			return longs[i].sid < longs[j].sid
-		})
-		var chosenLong []int32
-		for i := 0; i < len(longs) && len(chosenLong) < k; i++ {
-			p := longs[i]
-			if gate.LongMinScore != nil && p.score < *gate.LongMinScore {
-				break
-			}
-			chosenLong = append(chosenLong, p.sid)
-			used[p.sid] = true
-		}
-		if len(chosenLong) > 0 {
-			denom := float64(k)
-			if gate.UnfilledSlotPolicy == "rescale" {
-				denom = float64(len(chosenLong))
-			}
-			w := longNotional / denom
-			if gate.AssetCap > 0 && w > gate.AssetCap {
-				w = gate.AssetCap
-			}
-			for _, sid := range chosenLong {
-				weights[sid] = w
-			}
-		}
-		if len(chosenLong) < k {
-			diagnostics = append(diagnostics, Diagnostic{"selection-underfilled", "score threshold left long slots unfilled"})
-		}
+		diagnostics = gatedLongSide(points, k, longNotional, gate, used, weights, diagnostics)
 	}
 	p, err := NewTargetPortfolio(spec, weights)
 	return p, diagnostics, err
+}
+
+// gatedShortSide picks up to k lowest-scoring assets above the short gate and sets their negative weights.
+func gatedShortSide(points []topBottomPoint, k int, shortNotional float64, gate ScoreGate, used map[int32]bool, weights map[int32]float64, diagnostics []Diagnostic) []Diagnostic {
+	var chosenShort []int32
+	for i := 0; i < len(points) && len(chosenShort) < k; i++ {
+		p := points[i]
+		if gate.ShortMaxScore != nil && p.score > *gate.ShortMaxScore {
+			break
+		}
+		chosenShort = append(chosenShort, p.sid)
+		used[p.sid] = true
+	}
+	if len(chosenShort) > 0 {
+		denom := float64(k)
+		if gate.UnfilledSlotPolicy == "rescale" {
+			denom = float64(len(chosenShort))
+		}
+		w := shortNotional / denom
+		if gate.AssetCap > 0 && w > gate.AssetCap {
+			w = gate.AssetCap
+		}
+		for _, sid := range chosenShort {
+			weights[sid] = -w
+		}
+	}
+	if len(chosenShort) < k {
+		diagnostics = append(diagnostics, Diagnostic{"selection-underfilled", "score threshold left short slots unfilled"})
+	}
+	return diagnostics
+}
+
+// gatedLongSide picks up to k highest-scoring unused assets above the long gate and sets their weights.
+func gatedLongSide(points []topBottomPoint, k int, longNotional float64, gate ScoreGate, used map[int32]bool, weights map[int32]float64, diagnostics []Diagnostic) []Diagnostic {
+	longs := make([]topBottomPoint, 0, len(points))
+	for _, p := range points {
+		if !used[p.sid] {
+			longs = append(longs, p)
+		}
+	}
+	sort.Slice(longs, func(i, j int) bool {
+		if longs[i].score != longs[j].score {
+			return longs[i].score > longs[j].score
+		}
+		return longs[i].sid < longs[j].sid
+	})
+	var chosenLong []int32
+	for i := 0; i < len(longs) && len(chosenLong) < k; i++ {
+		p := longs[i]
+		if gate.LongMinScore != nil && p.score < *gate.LongMinScore {
+			break
+		}
+		chosenLong = append(chosenLong, p.sid)
+		used[p.sid] = true
+	}
+	if len(chosenLong) > 0 {
+		denom := float64(k)
+		if gate.UnfilledSlotPolicy == "rescale" {
+			denom = float64(len(chosenLong))
+		}
+		w := longNotional / denom
+		if gate.AssetCap > 0 && w > gate.AssetCap {
+			w = gate.AssetCap
+		}
+		for _, sid := range chosenLong {
+			weights[sid] = w
+		}
+	}
+	if len(chosenLong) < k {
+		diagnostics = append(diagnostics, Diagnostic{"selection-underfilled", "score threshold left long slots unfilled"})
+	}
+	return diagnostics
 }

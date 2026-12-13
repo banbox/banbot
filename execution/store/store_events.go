@@ -81,120 +81,157 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev ledger.BookEvent) (bool, 
 	}
 	applied := false
 	err = s.Commit(ctx, func(tx *StoreTxn) error {
-		var inst ledger.Instrument
-		if ev.Instrument != "" {
-			s.boundMu.RLock()
-			known, ok := s.bound[ev.Instrument]
-			s.boundMu.RUnlock()
-			if !ok {
-				return fmt.Errorf("%w: %s (BindInstruments first)", ledger.ErrUnknownInstrument, ev.Instrument)
-			}
-			inst = known
-		}
-		restates := ev.Kind == ledger.EventSplit || ev.Kind == ledger.EventRights || ev.Kind == ledger.EventRedeem || ev.Kind == ledger.EventExpiryClose || ev.Kind == ledger.EventExercise
-		if restates {
-			// Retiring unsent orders records its own events, so it precedes this one. A replay skips it.
-			_, _, err := tx.Repo.Event(ev.ID)
-			if errors.Is(err, sql.ErrNoRows) {
-				err = s.clearWorkingOrders(ctx, tx, inst, ev.Kind == ledger.EventSplit || ev.Kind == ledger.EventRights)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		fresh, err := s.RecordEvent(tx, ev.ID, "Book"+string(ev.Kind), body)
-		if err != nil || !fresh {
-			return err
-		}
-		tx.bk.eventAt = ev.AtMS
-		b := s.txBook(tx)
-		var holders []holder
-		var before ledger.Position
-		if ev.Instrument != "" {
-			if _, _, err := s.txBookFor(tx, inst); err != nil {
-				return err
-			}
-			if ev.Kind == ledger.EventExercise && inst.IsOption() && inst.Option != nil {
-				// the exercise delivers the underlying: it is registered in the Book when the account knows it
-				s.boundMu.RLock()
-				under, known := s.bound[inst.Option.UnderlyingID]
-				s.boundMu.RUnlock()
-				if known {
-					if _, _, err := s.txBookFor(tx, under); err != nil {
-						return err
-					}
-				}
-			}
-			if ev.Kind != ledger.EventVenuePosition {
-				if before, err = b.PeekPosition(inst.ID); err != nil {
-					return err
-				}
-				if holders, err = s.holders(tx, inst, before); err != nil {
-					return err
-				}
-			}
-		}
-		var res ledger.EventResult
-		b.Begin(ev.ID, string(ev.Kind), ev.AtMS)
-		if err := b.ApplyInto(&ev, &res); err != nil {
-			b.Rollback()
-			return err
-		}
-		b.Commit()
-		var declared *ledger.Receivable
-		if ev.Kind == ledger.EventDividend || ev.Kind == ledger.EventCoupon {
-			if r := b.Recv[ev.ID]; r != nil {
-				copy := *r
-				declared = &copy
-			}
-		}
-		if err := s.bookFlush(tx); err != nil {
-			return err
-		}
-		switch ev.Kind {
-		case ledger.EventMarkToMarket:
-			err = s.markLots(tx, ev, inst, holders, res.Cash[inst.SettlementCurrency])
-		case ledger.EventSwap:
-			err = s.attributeIncome(tx, ev, inst, holders, res)
-		case ledger.EventCoupon:
-			err = s.attributeCoupon(tx, ev, inst, holders, declared, res)
-		case ledger.EventCouponPay:
-			err = s.payCoupon(tx, ev, res)
-		case ledger.EventRedeem, ledger.EventExpiryClose:
-			err = s.closeLots(tx, ev, inst, holders, res)
-		case ledger.EventExercise:
-			err = s.exerciseLots(tx, ev, inst, holders, res)
-		case ledger.EventDividend:
-			err = s.declareDividend(tx, ev, inst, holders, declared)
-		case ledger.EventDividendPay:
-			err = s.payDividend(tx, ev, res)
-		case ledger.EventSplit:
-			err = s.restateSplit(tx, ev, inst, holders, before, res)
-		case ledger.EventRights:
-			err = s.restateRights(tx, ev, inst, holders, res)
-		case ledger.EventConvert, ledger.EventDeposit, ledger.EventWithdraw:
-			for _, currency := range ledger.SortedKeys(res.Cash) {
-				if err = s.addCashIn(tx, currency, "", res.Cash[currency]); err != nil {
-					break
-				}
-				if err = s.Ledger(tx, ledger.LedgerEntry{EventID: ev.ID, Kind: "Book" + string(ev.Kind), CashDelta: res.Cash[currency], AtMS: ev.AtMS}); err != nil {
-					break
-				}
-			}
-		}
-		if err != nil {
-			return err
-		}
-		// the Book has posted every currency already; the account record follows for the settlement domain
-		domain := res.Cash[s.Key.SettlementDomain]
-		tx.bk.cash, tx.bk.cashFx = domain, nil
-		if err := s.CommitAccountEvent(tx, ev.ID, domain, nil); err != nil {
-			return err
-		}
-		applied = true
-		return nil
+		var err error
+		applied, err = s.applyBookEventTx(ctx, tx, &ev, body)
+		return err
 	})
 	return applied, err
+}
+
+// applyBookEventTx books one book event in the transaction and reports whether it was new: the bound
+// instrument and its holders are resolved, the Book applies the event, and the per-kind attribution posts
+// the result to the lots and the account record.
+func (s *Store) applyBookEventTx(ctx context.Context, tx *StoreTxn, ev *ledger.BookEvent, body string) (bool, error) {
+	var inst ledger.Instrument
+	if ev.Instrument != "" {
+		s.boundMu.RLock()
+		known, ok := s.bound[ev.Instrument]
+		s.boundMu.RUnlock()
+		if !ok {
+			return false, fmt.Errorf("%w: %s (BindInstruments first)", ledger.ErrUnknownInstrument, ev.Instrument)
+		}
+		inst = known
+	}
+	restates := ev.Kind == ledger.EventSplit || ev.Kind == ledger.EventRights || ev.Kind == ledger.EventRedeem || ev.Kind == ledger.EventExpiryClose || ev.Kind == ledger.EventExercise
+	if restates {
+		// Retiring unsent orders records its own events, so it precedes this one. A replay skips it.
+		_, _, err := tx.Repo.Event(ev.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = s.clearWorkingOrders(ctx, tx, inst, ev.Kind == ledger.EventSplit || ev.Kind == ledger.EventRights)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	fresh, err := s.RecordEvent(tx, ev.ID, "Book"+string(ev.Kind), body)
+	if err != nil || !fresh {
+		return false, err
+	}
+	tx.bk.eventAt = ev.AtMS
+	b := s.txBook(tx)
+	holders, before, err := s.bookEventHolders(tx, b, ev, inst)
+	if err != nil {
+		return false, err
+	}
+	var res ledger.EventResult
+	var receivable ledger.Receivable
+	declaredOK, err := s.bookEventApply(tx, b, ev, &res, &receivable)
+	if err != nil {
+		return false, err
+	}
+	var declared *ledger.Receivable
+	if declaredOK {
+		declared = &receivable
+	}
+	if err := s.attributeBookEvent(tx, ev, inst, holders, before, declared, res); err != nil {
+		return false, err
+	}
+	// the Book has posted every currency already; the account record follows for the settlement domain
+	domain := res.Cash[s.Key.SettlementDomain]
+	tx.bk.cash, tx.bk.cashFx = domain, nil
+	if err := s.CommitAccountEvent(tx, ev.ID, domain, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// bookEventHolders registers the event's instrument (and an exercised option's underlying) in the Book and
+// returns the lot holders and the position before the event. A venue position event reads neither.
+func (s *Store) bookEventHolders(tx *StoreTxn, b *ledger.Book, ev *ledger.BookEvent, inst ledger.Instrument) ([]holder, ledger.Position, error) {
+	var holders []holder
+	var before ledger.Position
+	if ev.Instrument == "" {
+		return holders, before, nil
+	}
+	if _, _, err := s.txBookFor(tx, inst); err != nil {
+		return nil, before, err
+	}
+	if ev.Kind == ledger.EventExercise && inst.IsOption() && inst.Option != nil {
+		// the exercise delivers the underlying: it is registered in the Book when the account knows it
+		s.boundMu.RLock()
+		under, known := s.bound[inst.Option.UnderlyingID]
+		s.boundMu.RUnlock()
+		if known {
+			if _, _, err := s.txBookFor(tx, under); err != nil {
+				return nil, before, err
+			}
+		}
+	}
+	if ev.Kind != ledger.EventVenuePosition {
+		var err error
+		if before, err = b.PeekPosition(inst.ID); err != nil {
+			return nil, before, err
+		}
+		if holders, err = s.holders(tx, inst, before); err != nil {
+			return nil, before, err
+		}
+	}
+	return holders, before, nil
+}
+
+// bookEventApply applies the event to the Book in its own savepoint, flushes the Book's postings to the
+// store. A dividend or coupon copies the receivable it declared into declared and reports true.
+func (s *Store) bookEventApply(tx *StoreTxn, b *ledger.Book, ev *ledger.BookEvent, res *ledger.EventResult, declared *ledger.Receivable) (bool, error) {
+	b.Begin(ev.ID, string(ev.Kind), ev.AtMS)
+	if err := b.ApplyInto(ev, res); err != nil {
+		b.Rollback()
+		return false, err
+	}
+	b.Commit()
+	has := false
+	if ev.Kind == ledger.EventDividend || ev.Kind == ledger.EventCoupon {
+		if r := b.Recv[ev.ID]; r != nil {
+			*declared, has = *r, true
+		}
+	}
+	return has, s.bookFlush(tx)
+}
+
+// attributeBookEvent posts the Book's result of the event to the lots and the strategy cash by kind.
+func (s *Store) attributeBookEvent(tx *StoreTxn, ev *ledger.BookEvent, inst ledger.Instrument, holders []holder, before ledger.Position, declared *ledger.Receivable, res ledger.EventResult) error {
+	var err error
+	switch ev.Kind {
+	case ledger.EventMarkToMarket:
+		err = s.markLots(tx, *ev, inst, holders, res.Cash[inst.SettlementCurrency])
+	case ledger.EventSwap:
+		err = s.attributeIncome(tx, *ev, inst, holders, res)
+	case ledger.EventCoupon:
+		err = s.attributeCoupon(tx, *ev, inst, holders, declared, res)
+	case ledger.EventCouponPay:
+		err = s.payCoupon(tx, *ev, res)
+	case ledger.EventRedeem, ledger.EventExpiryClose:
+		err = s.closeLots(tx, *ev, inst, holders, res)
+	case ledger.EventExercise:
+		err = s.exerciseLots(tx, *ev, inst, holders, res)
+	case ledger.EventDividend:
+		err = s.declareDividend(tx, *ev, inst, holders, declared)
+	case ledger.EventDividendPay:
+		err = s.payDividend(tx, *ev, res)
+	case ledger.EventSplit:
+		err = s.restateSplit(tx, *ev, inst, holders, before, res)
+	case ledger.EventRights:
+		err = s.restateRights(tx, *ev, inst, holders, res)
+	case ledger.EventConvert, ledger.EventDeposit, ledger.EventWithdraw:
+		for _, currency := range ledger.SortedKeys(res.Cash) {
+			if err = s.addCashIn(tx, currency, "", res.Cash[currency]); err != nil {
+				break
+			}
+			if err = s.Ledger(tx, ledger.LedgerEntry{EventID: ev.ID, Kind: "Book" + string(ev.Kind), CashDelta: res.Cash[currency], AtMS: ev.AtMS}); err != nil {
+				break
+			}
+		}
+	}
+	return err
 }
 
 // applyTerminalEvent settles an expiry or delisting through the terminal-settlement path, which closes the

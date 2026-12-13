@@ -142,17 +142,8 @@ func (h *Dashboard) runDashboardEvents(conn *websocket.Conn, client *wshub.Clien
 	)
 	topics := conn.Locals("dashboardEventTopics").(map[string]bool)
 	expires := conn.Locals("dashboardEventExpiry").(time.Time)
-	parent := context.Background()
-	if h.Deps.Core != nil {
-		if ctx := h.Deps.Core.Context(); ctx != nil {
-			parent = ctx
-		}
-	}
-	ctx, cancel := context.WithDeadline(parent, expires)
-	defer cancel()
-	if server, ok := conn.Locals("dashboardEventServer").(context.Context); ok {
-		defer context.AfterFunc(server, cancel)()
-	}
+	ctx, release := h.dashboardEventContext(conn, expires)
+	defer release()
 	readDone := make(chan struct{})
 	conn.SetReadLimit(1024)
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
@@ -247,35 +238,61 @@ func (h *Dashboard) runDashboardEvents(conn *websocket.Conn, client *wshub.Clien
 			}
 		case <-ticker.C:
 			tick++
-			var due []string
-			// Periodic snapshots also cover sources without event hooks.
-			for _, topic := range dashboardTopicNames {
-				if !topics[topic] {
-					continue
-				}
-				switch topic {
-				case "lifecycle":
-					if !pollOwner || tick%3 != 0 {
-						continue
-					}
-				case "balance", "jobs":
-					if tick%3 != 0 {
-						continue
-					}
-				case "logs":
-					next := h.dashboardLogState()
-					if next == logState {
-						continue
-					}
-					logState = next
-				}
-				due = append(due, topic)
-			}
+			due := h.dueTickTopics(topics, pollOwner, tick, &logState)
 			if len(due) > 0 && !writeEvent(DashboardEvent{Topics: due}) {
 				return
 			}
 		}
 	}
+}
+
+// dashboardEventContext bounds the socket by the token expiry, the runtime context and the server shutdown
+// context. The returned func releases the server hook and cancels the context.
+func (h *Dashboard) dashboardEventContext(conn *websocket.Conn, expires time.Time) (context.Context, func()) {
+	parent := context.Background()
+	if h.Deps.Core != nil {
+		if ctx := h.Deps.Core.Context(); ctx != nil {
+			parent = ctx
+		}
+	}
+	ctx, cancel := context.WithDeadline(parent, expires)
+	stop := func() bool { return false }
+	if server, ok := conn.Locals("dashboardEventServer").(context.Context); ok {
+		stop = context.AfterFunc(server, cancel)
+	}
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// dueTickTopics lists the subscribed topics whose periodic snapshot is due on this tick. Periodic snapshots
+// also cover sources without event hooks.
+func (h *Dashboard) dueTickTopics(topics map[string]bool, pollOwner bool, tick int, logState *dashboardLogState) []string {
+	var due []string
+	for _, topic := range dashboardTopicNames {
+		if !topics[topic] {
+			continue
+		}
+		switch topic {
+		case "lifecycle":
+			if !pollOwner || tick%3 != 0 {
+				continue
+			}
+		case "balance", "jobs":
+			if tick%3 != 0 {
+				continue
+			}
+		case "logs":
+			next := h.dashboardLogState()
+			if next == *logState {
+				continue
+			}
+			*logState = next
+		}
+		due = append(due, topic)
+	}
+	return due
 }
 
 type dashboardLogState struct {

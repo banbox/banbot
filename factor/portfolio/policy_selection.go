@@ -52,7 +52,33 @@ func SelectPortfolioScoreCooldown(frame fcore.Frame, universe fcore.Universe, sp
 		return nil, nil, errors.New("factor: selector identity mismatch")
 	}
 	points := policyScores(frame, universe, scoreName)
-	lk, sk := c.Selection.LongK, c.Selection.ShortK
+	lk, sk := selectionSideCounts(points, c)
+	if len(points) == 0 {
+		return nil, []Diagnostic{{"insufficient-scores", "ordinary selection skipped; missing/constant scores do not become dropout"}}, nil
+	}
+	if lk == 0 && sk == 0 {
+		return NewTargetPortfolioWithDiagnostics(spec, map[int32]float64{}, []Diagnostic{{"exposure-scaled-zero", "side budgets scaled to zero"}})
+	}
+	allGatedOut := false
+	if len(points) > 1 && points[0].score == points[len(points)-1].score {
+		allGatedOut = selectionAllGatedOut(points[0].score, c, lk, sk)
+	}
+	if len(points) > 1 && points[0].score == points[len(points)-1].score && !allGatedOut || len(points) < lk+sk && c.Selection.MissingScores == "skip" {
+		return nil, []Diagnostic{{"insufficient-scores", "ordinary selection skipped; missing/constant scores do not become dropout"}}, nil
+	}
+	if len(points) < lk+sk && c.Selection.MissingScores == "cash" {
+		return NewTargetPortfolioWithDiagnostics(spec, map[int32]float64{}, []Diagnostic{{"insufficient-scores", "explicit cash selection"}})
+	}
+	sel := scoreSideSelector{points: points, groups: groups, cooldown: cooldown, c: &c, weights: map[int32]float64{}, used: map[int32]bool{}}
+	sel.selectSide(lk, false, c.LongNotional, c.Selection.LongMinScore, nil)
+	sel.selectSide(sk, true, -c.ShortNotional, nil, c.Selection.ShortMaxScore)
+	p, err := NewTargetPortfolio(spec, sel.weights)
+	return p, sel.diagnostics, err
+}
+
+// selectionSideCounts resolves the long/short slot counts from fixed K or quantiles and the side budgets.
+func selectionSideCounts(points []rankedAsset, c PortfolioPolicyConfig) (lk, sk int) {
+	lk, sk = c.Selection.LongK, c.Selection.ShortK
 	if c.Selection.LongQuantile > 0 {
 		lk = int(math.Ceil(float64(len(points)) * c.Selection.LongQuantile))
 	}
@@ -65,85 +91,80 @@ func SelectPortfolioScoreCooldown(frame fcore.Frame, universe fcore.Universe, sp
 	if c.ShortNotional == 0 {
 		sk = 0
 	}
-	if len(points) == 0 {
-		return nil, []Diagnostic{{"insufficient-scores", "ordinary selection skipped; missing/constant scores do not become dropout"}}, nil
+	return lk, sk
+}
+
+// selectionAllGatedOut reports whether the constant score s fails both side gates.
+func selectionAllGatedOut(s float64, c PortfolioPolicyConfig, lk, sk int) bool {
+	longOut := lk == 0 || c.Selection.LongMinScore != nil && s < *c.Selection.LongMinScore
+	shortOut := sk == 0 || c.Selection.ShortMaxScore != nil && s > *c.Selection.ShortMaxScore
+	return longOut && shortOut
+}
+
+// scoreSideSelector accumulates the weights chosen for each side of a score selection.
+type scoreSideSelector struct {
+	points      []rankedAsset
+	groups      map[int32]string
+	cooldown    map[int32]bool
+	c           *PortfolioPolicyConfig
+	weights     map[int32]float64
+	used        map[int32]bool
+	diagnostics []Diagnostic
+}
+
+func (st *scoreSideSelector) selectSide(count int, reverse bool, budget float64, minScore, maxScore *float64) {
+	c := st.c
+	if count <= 0 || budget == 0 {
+		return
 	}
-	if lk == 0 && sk == 0 {
-		return NewTargetPortfolioWithDiagnostics(spec, map[int32]float64{}, []Diagnostic{{"exposure-scaled-zero", "side budgets scaled to zero"}})
+	ordered := append([]rankedAsset(nil), st.points...)
+	if reverse {
+		sort.Slice(ordered, func(i, j int) bool {
+			if ordered[i].score != ordered[j].score {
+				return ordered[i].score < ordered[j].score
+			}
+			return ordered[i].sid < ordered[j].sid
+		})
 	}
-	allGatedOut := false
-	if len(points) > 1 && points[0].score == points[len(points)-1].score {
-		s := points[0].score
-		longOut := lk == 0 || c.Selection.LongMinScore != nil && s < *c.Selection.LongMinScore
-		shortOut := sk == 0 || c.Selection.ShortMaxScore != nil && s > *c.Selection.ShortMaxScore
-		allGatedOut = longOut && shortOut
-	}
-	if len(points) > 1 && points[0].score == points[len(points)-1].score && !allGatedOut || len(points) < lk+sk && c.Selection.MissingScores == "skip" {
-		return nil, []Diagnostic{{"insufficient-scores", "ordinary selection skipped; missing/constant scores do not become dropout"}}, nil
-	}
-	if len(points) < lk+sk && c.Selection.MissingScores == "cash" {
-		return NewTargetPortfolioWithDiagnostics(spec, map[int32]float64{}, []Diagnostic{{"insufficient-scores", "explicit cash selection"}})
-	}
-	weights := map[int32]float64{}
-	var diagnostics []Diagnostic
-	used := map[int32]bool{}
-	selectSide := func(count int, reverse bool, budget float64, minScore, maxScore *float64) {
-		if count <= 0 || budget == 0 {
-			return
+	chosen := []int32{}
+	groupCount := map[string]int{}
+	for i := 0; i < len(ordered) && len(chosen) < count; i++ {
+		sid := ordered[i].sid
+		score := ordered[i].score
+		if !reverse && minScore != nil && score < *minScore {
+			break
 		}
-		ordered := append([]rankedAsset(nil), points...)
-		if reverse {
-			sort.Slice(ordered, func(i, j int) bool {
-				if ordered[i].score != ordered[j].score {
-					return ordered[i].score < ordered[j].score
-				}
-				return ordered[i].sid < ordered[j].sid
-			})
+		if reverse && maxScore != nil && score > *maxScore {
+			break
 		}
-		chosen := []int32{}
-		groupCount := map[string]int{}
-		for i := 0; i < len(ordered) && len(chosen) < count; i++ {
-			sid := ordered[i].sid
-			score := ordered[i].score
-			if !reverse && minScore != nil && score < *minScore {
-				break
-			}
-			if reverse && maxScore != nil && score > *maxScore {
-				break
-			}
-			if used[sid] || cooldown[sid] {
-				continue
-			}
-			group := groups[sid]
-			if cap, ok := c.Selection.GroupQuota[group]; ok && groupCount[group] >= cap {
-				continue
-			}
-			chosen = append(chosen, sid)
-			used[sid] = true
-			groupCount[group]++
+		if st.used[sid] || st.cooldown[sid] {
+			continue
 		}
-		if len(chosen) > 0 {
-			denom := float64(len(chosen))
-			hasGate := (!reverse && minScore != nil) || (reverse && maxScore != nil)
-			if c.Selection.UnfilledSlotPolicy == "cash" || (c.Selection.UnfilledSlotPolicy == "" && hasGate) {
-				denom = float64(count)
-			}
-			w := budget / denom
-			if c.Allocation.AssetCap > 0 && math.Abs(w) > c.Allocation.AssetCap {
-				w = math.Copysign(c.Allocation.AssetCap, w)
-			}
-			for _, sid := range chosen {
-				weights[sid] = w
-			}
+		group := st.groups[sid]
+		if cap, ok := c.Selection.GroupQuota[group]; ok && groupCount[group] >= cap {
+			continue
 		}
-		if len(chosen) < count {
-			diagnostics = append(diagnostics, Diagnostic{"selection-underfilled", "eligible group quotas, score threshold or shortened pool cannot fill requested side count"})
+		chosen = append(chosen, sid)
+		st.used[sid] = true
+		groupCount[group]++
+	}
+	if len(chosen) > 0 {
+		denom := float64(len(chosen))
+		hasGate := (!reverse && minScore != nil) || (reverse && maxScore != nil)
+		if c.Selection.UnfilledSlotPolicy == "cash" || (c.Selection.UnfilledSlotPolicy == "" && hasGate) {
+			denom = float64(count)
+		}
+		w := budget / denom
+		if c.Allocation.AssetCap > 0 && math.Abs(w) > c.Allocation.AssetCap {
+			w = math.Copysign(c.Allocation.AssetCap, w)
+		}
+		for _, sid := range chosen {
+			st.weights[sid] = w
 		}
 	}
-	selectSide(lk, false, c.LongNotional, c.Selection.LongMinScore, nil)
-	selectSide(sk, true, -c.ShortNotional, nil, c.Selection.ShortMaxScore)
-	p, err := NewTargetPortfolio(spec, weights)
-	return p, diagnostics, err
+	if len(chosen) < count {
+		st.diagnostics = append(st.diagnostics, Diagnostic{"selection-underfilled", "eligible group quotas, score threshold or shortened pool cannot fill requested side count"})
+	}
 }
 func NewTargetPortfolioWithDiagnostics(spec PortfolioSpec, weights map[int32]float64, diags []Diagnostic) (*TargetPortfolio, []Diagnostic, error) {
 	p, e := NewTargetPortfolio(spec, weights)

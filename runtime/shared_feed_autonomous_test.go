@@ -15,16 +15,19 @@ import (
 func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedTriggerFixture(t)
-	original := f.bridge.Quote
+	original := f.baseQuote
 	quoteFailure := errors.New("feed quote unavailable")
 	failQuote := false
-	f.bridge.Quote = func(id string, now int64) (ledger.VisibleQuote, error) {
-		if failQuote {
-			return ledger.VisibleQuote{}, quoteFailure
+	{
+		fn := func(id string, now int64) (ledger.VisibleQuote, error) {
+			if failQuote {
+				return ledger.VisibleQuote{}, quoteFailure
+			}
+			quote, err := original(id, now)
+			quote.Bar = 0
+			return quote, err
 		}
-		quote, err := original(id, now)
-		quote.Bar = 0
-		return quote, err
+		f.quote = fn
 	}
 	f.job.TimeFrame = "1m"
 	f.entry(t, &strat.EnterReq{Tag: "autonomous-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2})

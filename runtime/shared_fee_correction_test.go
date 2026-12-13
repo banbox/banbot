@@ -26,7 +26,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	}, true)
 	var managerEvents, jobEvents []*ormo.InOutOrder
 	deps := f.rt.BizDeps()
-	manager, err := ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, entry bool) {
+	manager, err := ords.NewTSOrderMgr(deps, deps.HubOrderBridge, func(od *ormo.InOutOrder, entry bool) {
 		if !entry {
 			t.Error("entry callback marked exit")
 		}
@@ -63,7 +63,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	adapter.paper.ApplyCash(dnum.RequireFromString("-0.01"))
+	adapter.paper.ApplyCash(context.Background(), dnum.RequireFromString("-0.01"))
 	stored.fill.Fee = correction.Fee
 	// These cash/funding rows carry no order allocation and must not be
 	// attributed as another entry or exit fee correction.
@@ -71,12 +71,12 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	if err := f.rt.SharedExecution().CashEvent(fee); err != nil {
 		t.Fatal(err)
 	}
-	adapter.paper.ApplyCash(fee.AccountDelta)
+	adapter.paper.ApplyCash(context.Background(), fee.AccountDelta)
 	funding := store.FundingSettlement{ID: "entry-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.001"), AccountAmount: dnum.RequireFromString("-0.05"), AtMS: 102}
 	if _, err := f.rt.SharedExecution().ApplyFunding(funding); err != nil {
 		t.Fatal(err)
 	}
-	adapter.paper.ApplyCash(funding.AccountAmount)
+	adapter.paper.ApplyCash(context.Background(), funding.AccountAmount)
 	if len(managerEvents) != 1 || len(jobEvents) != 1 {
 		t.Fatal("fee-only rows emitted quantity callbacks")
 	}
@@ -89,7 +89,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	stored.fill.Steps = 7
 	stored.fill.Cost = dnum.NewFromInt(70)
 	stored.fill.Fee = dnum.RequireFromString("0.03")
-	adapter.paper.ApplyCash(dnum.RequireFromString("-0.02"))
+	adapter.paper.ApplyCash(context.Background(), dnum.RequireFromString("-0.02"))
 	fill := correction
 	fill.EventID = "entry-next-fill"
 	fill.Steps, fill.Cost, fill.Fee, fill.AtMS = 7, stored.fill.Cost, stored.fill.Fee, 103
@@ -126,7 +126,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 		t.Fatal(err)
 	}
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.TSOrderMgr)
 	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {

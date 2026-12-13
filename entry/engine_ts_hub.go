@@ -47,7 +47,7 @@ func robotTSHubBridge(snapshot *config.Spec, binding FactorLiveBinding, client *
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
-	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*orders.HubOrderMgr); ok {
+	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*orders.TSOrderMgr); ok {
 		if err := manager.LastError(); err != nil {
 			return err
 		}

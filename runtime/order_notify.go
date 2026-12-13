@@ -2,14 +2,17 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	ords "github.com/banbox/banbot/biz/orders"
 
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -153,7 +156,11 @@ func (r *Runtime) Notifier() *Notifier {
 		return n
 	}
 	session := r.Notifications
-	send := session.SendMsg
+	send := func(msg map[string]interface{}) {
+		if err := session.Notify(r.Context(), notify.FromMap(msg)); err != nil && !errors.Is(err, notify.ErrClosed) {
+			log.Error("runtime notification failed: " + err.Error())
+		}
+	}
 	prepare := func() error { return session.Start(context.Background()) }
 	if sink := r.svc.notifierSink; sink != nil {
 		send, prepare = sink, nil

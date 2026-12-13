@@ -69,27 +69,14 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if options.Account == "" || options.Backtest == "" || options.BotName == "" {
 		return errors.New("`exg-path/account` `bt-path` bot-name is required")
 	}
-	if deps.Identity == nil || deps.Identity.Scope == "" || deps.Identity.Kind == "" {
-		return errs.NewMsg(core.ErrBadConfig, "stored backtest symbol identity is required")
+	reportDeps, exgName, rtErr := resolveCompareRuntime(deps)
+	if rtErr != nil {
+		return rtErr
 	}
-	if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir() == "" || deps.Runtime.Markets.Len() == 0 || deps.Runtime.Core == nil {
-		return errs.NewMsg(core.ErrBadConfig, "comparison runtime dependencies are required")
-	}
-	reportDeps := NewReportDeps(deps.Runtime)
-	// the orders are compared on the trading venue of the market the stored back-test symbol belongs to
-	market := reportDeps.marketOf(deps.Identity)
-	if market == nil || !deps.Runtime.Symbols.InMarket(deps.Identity, market) {
-		return errs.NewMsg(core.ErrBadConfig, "comparison runtime identity does not match stored backtest symbol")
-	}
-	if _, tradeErr := market.TradeExchange(); tradeErr != nil {
-		return tradeErr
-	}
-	exgName := market.TradeVenueID()
 	logger := deps.Logger
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	dateLoc := reportDeps.dateStr
 	btOrders, pairNums, startMS, endMS, err_ := readBackTestOrders(options.Backtest)
 	if err_ != nil {
 		return err_
@@ -125,39 +112,17 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if err_ = writer.Write(heads); err_ != nil {
 		return err_
 	}
+	dateLoc := reportDeps.dateStr
 	for _, iod := range btOrders {
-		tfMSecs := int64(utils2.TFToSecs(iod.Timeframe) * 1000)
-		tfMSecsFlt := float64(tfMSecs)
-		entFixMS := utils2.AlignTfMSecs(iod.RealEnterMS(), tfMSecs)
 		exgOds, _ := pairExgOds[iod.Symbol]
 		if options.SkipUnhit && len(exgOds) == 0 {
 			continue
 		}
-		dirt := "long"
-		if iod.Short {
-			dirt = "short"
-		}
-		// Find out if there are matching exchange orders
-		// 查找是否有匹配的交易所订单
-		var matches []*ormo.InOutOrder
-		for _, exod := range exgOds {
-			if exod.Short == iod.Short && math.Abs(float64(exod.RealEnterMS()-entFixMS)) < tfMSecsFlt {
-				amtRate2 := exod.Enter.Filled / iod.Enter.Filled
-				if math.Abs(amtRate2-1) <= options.AmountRate {
-					matches = append(matches, exod)
-				}
-			}
-		}
-		var matOd *ormo.InOutOrder
-		if len(matches) > 1 {
-			slices.SortFunc(matches, func(a, b *ormo.InOutOrder) int {
-				diffA := math.Abs(float64(a.RealExitMS()-iod.RealExitMS()) / 1000)
-				diffB := math.Abs(float64(b.RealExitMS()-iod.RealExitMS()) / 1000)
-				return int(diffA - diffB)
-			})
-		}
-		if len(matches) > 0 {
-			matOd = matches[0]
+		matOd := matchExgOrder(iod, exgOds, options.AmountRate)
+		var row []string
+		if matOd == nil {
+			row = btOnlyCompareRow(iod, dateLoc)
+		} else {
 			unMatches := make([]*ormo.InOutOrder, 0, len(exgOds))
 			for _, exod := range exgOds {
 				if exod == matOd {
@@ -166,88 +131,16 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 				unMatches = append(unMatches, exod)
 			}
 			pairExgOds[iod.Symbol] = unMatches
+			row = matchedCompareRow(iod, matOd, dateLoc)
 		}
-		if matOd == nil {
-			// There is no corresponding record for backtesting orders
-			// 回测订单没有对应记录
-			entMSStr := dateLoc(iod.RealEnterMS(), "")
-			exitMSStr := dateLoc(iod.RealExitMS(), "")
-			entPriceStr := strconv.FormatFloat(iod.Enter.Price, 'f', 6, 64)
-			amtStr := strconv.FormatFloat(iod.Enter.Filled+iod.Exit.Filled, 'f', 6, 64)
-			feeStr := strconv.FormatFloat(iod.Enter.FeeQuote+iod.Exit.FeeQuote, 'f', 6, 64)
-			exitPriceStr := strconv.FormatFloat(iod.Exit.Price, 'f', 6, 64)
-			profitStr := strconv.FormatFloat(iod.Profit, 'f', 6, 64)
-			err_ = writer.Write([]string{"bt", iod.Symbol, iod.Timeframe, dirt, entMSStr, exitMSStr, entPriceStr,
-				exitPriceStr, amtStr, feeStr, profitStr, "0", "0", "", "", "", "", "", ""})
-			if err_ != nil {
-				logger.Error("writer csv fail", zap.Error(err_))
-			}
-		} else {
-			// 有匹配记录
-			if matOd.Exit == nil {
-				matOd.Exit = &ormo.ExOrder{}
-			}
-			entMSStr := dateLoc(matOd.RealEnterMS(), "")
-			exitMSStr := dateLoc(matOd.RealExitMS(), "")
-			entPriceStr := strconv.FormatFloat(matOd.Enter.Average, 'f', 6, 64)
-			amtStr := strconv.FormatFloat(matOd.Enter.Filled+matOd.Exit.Filled, 'f', 6, 64)
-			feeStr := strconv.FormatFloat(matOd.Enter.FeeQuote+matOd.Exit.FeeQuote, 'f', 6, 64)
-			profitStr := strconv.FormatFloat(matOd.Profit, 'f', 6, 64)
-			exitPriceStr := strconv.FormatFloat(matOd.Exit.Average, 'f', 6, 64)
-			entDelay := matOd.RealEnterMS() - iod.RealEnterMS()
-			exitDelay := matOd.RealExitMS() - iod.RealExitMS()
-			entDelayStr := strconv.FormatInt(entDelay/1000, 10)
-			exitDelayStr := strconv.FormatInt(exitDelay/1000, 10)
-			priceDf := (matOd.Enter.Average - iod.Enter.Average) - (matOd.Exit.Average - iod.Exit.Average)
-			priceDiff := strconv.FormatFloat(priceDf*100/iod.Enter.Average, 'f', 1, 64)
-			amtDf := (matOd.Enter.Filled - iod.Enter.Filled) - (matOd.Exit.Filled - iod.Exit.Filled)
-			amountDiff := strconv.FormatFloat(amtDf*100/iod.Enter.Filled, 'f', 1, 64)
-			feeDf := (matOd.Enter.FeeQuote - iod.Enter.FeeQuote) + (matOd.Exit.FeeQuote - iod.Exit.FeeQuote)
-			feeDiff := strconv.FormatFloat(feeDf*50/iod.Enter.FeeQuote, 'f', 1, 64)
-			profitDf := matOd.Profit - iod.Profit
-			profitDfPct := profitDf * 100 / iod.Profit
-			profitDiff := strconv.FormatFloat(profitDfPct, 'f', 1, 64)
-			profitDfStr := strconv.FormatFloat(profitDf, 'f', 6, 64)
-			reason := "OK"
-			if math.Abs(float64(entDelay)) < tfMSecsFlt && math.Abs(float64(exitDelay)) < tfMSecsFlt {
-				// The time of entry and exit is matched
-				// 入场和出场的时间匹配
-				if math.Abs(profitDfPct) < 20 {
-					reason = "OK"
-				} else {
-					reason = "Slop"
-				}
-			} else {
-				reason = "Wrong"
-			}
-			err_ = writer.Write([]string{"same", iod.Symbol, iod.Timeframe, dirt, entMSStr, exitMSStr, entPriceStr,
-				exitPriceStr, amtStr, feeStr, profitStr, entDelayStr, exitDelayStr, priceDiff, amountDiff,
-				feeDiff, profitDiff, profitDfStr, reason})
-			if err_ != nil {
-				logger.Error("writer csv fail", zap.Error(err_))
-			}
+		if err_ = writer.Write(row); err_ != nil {
+			logger.Error("writer csv fail", zap.Error(err_))
 		}
 	}
 	// append unmatch exchange orders
 	for _, odList := range pairExgOds {
 		for _, iod := range odList {
-			dirt := "long"
-			if iod.Short {
-				dirt = "short"
-			}
-			if iod.Exit == nil {
-				iod.Exit = &ormo.ExOrder{}
-			}
-			entMSStr := dateLoc(iod.RealEnterMS(), "")
-			exitMSStr := dateLoc(iod.RealExitMS(), "")
-			entPriceStr := strconv.FormatFloat(iod.Enter.Average, 'f', 6, 64)
-			amtStr := strconv.FormatFloat(iod.Enter.Filled+iod.Exit.Filled, 'f', 6, 64)
-			feeStr := strconv.FormatFloat(iod.Enter.FeeQuote+iod.Exit.FeeQuote, 'f', 6, 64)
-			profitStr := strconv.FormatFloat(iod.Profit, 'f', 6, 64)
-			exitPriceStr := strconv.FormatFloat(iod.Exit.Average, 'f', 6, 64)
-			err_ = writer.Write([]string{"exg", iod.Symbol, iod.Timeframe, dirt, entMSStr, exitMSStr, entPriceStr,
-				exitPriceStr, amtStr, feeStr, profitStr, "0", "0", "", "", "", "", "", ""})
-			if err_ != nil {
+			if err_ = writer.Write(exgOnlyCompareRow(iod, dateLoc)); err_ != nil {
 				logger.Error("writer csv fail", zap.Error(err_))
 			}
 		}
@@ -255,6 +148,152 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	logger.Info("dump compare result", zap.String("at", outPath))
 	// write raw exchange orders
 	outPath = fmt.Sprintf("%s/exg_orders_raw.csv", outDir)
+	err = fsx.WriteCsvFile(outPath, rawExgOrderRows(exgOrders), false)
+	if err != nil {
+		return err
+	}
+	logger.Info("dump exchange raw orders", zap.String("at", outPath))
+	outPath = fmt.Sprintf("%s/exg_orders.csv", outDir)
+	logger.Info("dump exchange orders", zap.String("at", outPath))
+	return dumpOrdersCSV(exgOdList, outPath, reportDeps)
+}
+
+// resolveCompareRuntime validates the comparison dependencies and returns the
+// report deps plus the trading venue id of the stored back-test symbol's market.
+func resolveCompareRuntime(deps CompareOrdersDeps) (*ReportDeps, string, error) {
+	if deps.Identity == nil || deps.Identity.Scope == "" || deps.Identity.Kind == "" {
+		return nil, "", errs.NewMsg(core.ErrBadConfig, "stored backtest symbol identity is required")
+	}
+	if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir() == "" || deps.Runtime.Markets.Len() == 0 || deps.Runtime.Core == nil {
+		return nil, "", errs.NewMsg(core.ErrBadConfig, "comparison runtime dependencies are required")
+	}
+	reportDeps := NewReportDeps(deps.Runtime)
+	// the orders are compared on the trading venue of the market the stored back-test symbol belongs to
+	market := reportDeps.marketOf(deps.Identity)
+	if market == nil || !deps.Runtime.Symbols.InMarket(deps.Identity, market) {
+		return nil, "", errs.NewMsg(core.ErrBadConfig, "comparison runtime identity does not match stored backtest symbol")
+	}
+	if _, tradeErr := market.TradeExchange(); tradeErr != nil {
+		return nil, "", tradeErr
+	}
+	return reportDeps, market.TradeVenueID(), nil
+}
+
+// matchExgOrder finds the exchange order matching a backtest order: same side,
+// entry within one timeframe and filled amount within amtRate. Among several
+// candidates the one whose exit is closest wins.
+func matchExgOrder(iod *ormo.InOutOrder, exgOds []*ormo.InOutOrder, amtRate float64) *ormo.InOutOrder {
+	tfMSecs := int64(utils2.TFToSecs(iod.Timeframe) * 1000)
+	tfMSecsFlt := float64(tfMSecs)
+	entFixMS := utils2.AlignTfMSecs(iod.RealEnterMS(), tfMSecs)
+	// Find out if there are matching exchange orders
+	// 查找是否有匹配的交易所订单
+	var matches []*ormo.InOutOrder
+	for _, exod := range exgOds {
+		if exod.Short == iod.Short && math.Abs(float64(exod.RealEnterMS()-entFixMS)) < tfMSecsFlt {
+			amtRate2 := exod.Enter.Filled / iod.Enter.Filled
+			if math.Abs(amtRate2-1) <= amtRate {
+				matches = append(matches, exod)
+			}
+		}
+	}
+	if len(matches) > 1 {
+		slices.SortFunc(matches, func(a, b *ormo.InOutOrder) int {
+			diffA := math.Abs(float64(a.RealExitMS()-iod.RealExitMS()) / 1000)
+			diffB := math.Abs(float64(b.RealExitMS()-iod.RealExitMS()) / 1000)
+			return int(diffA - diffB)
+		})
+	}
+	if len(matches) > 0 {
+		return matches[0]
+	}
+	return nil
+}
+
+func compareDirt(od *ormo.InOutOrder) string {
+	if od.Short {
+		return "short"
+	}
+	return "long"
+}
+
+// btOnlyCompareRow renders a backtest order that has no exchange counterpart.
+func btOnlyCompareRow(iod *ormo.InOutOrder, dateLoc func(int64, string) string) []string {
+	// There is no corresponding record for backtesting orders
+	// 回测订单没有对应记录
+	entMSStr := dateLoc(iod.RealEnterMS(), "")
+	exitMSStr := dateLoc(iod.RealExitMS(), "")
+	entPriceStr := strconv.FormatFloat(iod.Enter.Price, 'f', 6, 64)
+	amtStr := strconv.FormatFloat(iod.Enter.Filled+iod.Exit.Filled, 'f', 6, 64)
+	feeStr := strconv.FormatFloat(iod.Enter.FeeQuote+iod.Exit.FeeQuote, 'f', 6, 64)
+	exitPriceStr := strconv.FormatFloat(iod.Exit.Price, 'f', 6, 64)
+	profitStr := strconv.FormatFloat(iod.Profit, 'f', 6, 64)
+	return []string{"bt", iod.Symbol, iod.Timeframe, compareDirt(iod), entMSStr, exitMSStr, entPriceStr,
+		exitPriceStr, amtStr, feeStr, profitStr, "0", "0", "", "", "", "", "", ""}
+}
+
+// matchedCompareRow renders a backtest order together with its matched exchange order.
+func matchedCompareRow(iod, matOd *ormo.InOutOrder, dateLoc func(int64, string) string) []string {
+	tfMSecsFlt := float64(int64(utils2.TFToSecs(iod.Timeframe) * 1000))
+	if matOd.Exit == nil {
+		matOd.Exit = &ormo.ExOrder{}
+	}
+	entMSStr := dateLoc(matOd.RealEnterMS(), "")
+	exitMSStr := dateLoc(matOd.RealExitMS(), "")
+	entPriceStr := strconv.FormatFloat(matOd.Enter.Average, 'f', 6, 64)
+	amtStr := strconv.FormatFloat(matOd.Enter.Filled+matOd.Exit.Filled, 'f', 6, 64)
+	feeStr := strconv.FormatFloat(matOd.Enter.FeeQuote+matOd.Exit.FeeQuote, 'f', 6, 64)
+	profitStr := strconv.FormatFloat(matOd.Profit, 'f', 6, 64)
+	exitPriceStr := strconv.FormatFloat(matOd.Exit.Average, 'f', 6, 64)
+	entDelay := matOd.RealEnterMS() - iod.RealEnterMS()
+	exitDelay := matOd.RealExitMS() - iod.RealExitMS()
+	entDelayStr := strconv.FormatInt(entDelay/1000, 10)
+	exitDelayStr := strconv.FormatInt(exitDelay/1000, 10)
+	priceDf := (matOd.Enter.Average - iod.Enter.Average) - (matOd.Exit.Average - iod.Exit.Average)
+	priceDiff := strconv.FormatFloat(priceDf*100/iod.Enter.Average, 'f', 1, 64)
+	amtDf := (matOd.Enter.Filled - iod.Enter.Filled) - (matOd.Exit.Filled - iod.Exit.Filled)
+	amountDiff := strconv.FormatFloat(amtDf*100/iod.Enter.Filled, 'f', 1, 64)
+	feeDf := (matOd.Enter.FeeQuote - iod.Enter.FeeQuote) + (matOd.Exit.FeeQuote - iod.Exit.FeeQuote)
+	feeDiff := strconv.FormatFloat(feeDf*50/iod.Enter.FeeQuote, 'f', 1, 64)
+	profitDf := matOd.Profit - iod.Profit
+	profitDfPct := profitDf * 100 / iod.Profit
+	profitDiff := strconv.FormatFloat(profitDfPct, 'f', 1, 64)
+	profitDfStr := strconv.FormatFloat(profitDf, 'f', 6, 64)
+	reason := "OK"
+	if math.Abs(float64(entDelay)) < tfMSecsFlt && math.Abs(float64(exitDelay)) < tfMSecsFlt {
+		// The time of entry and exit is matched
+		// 入场和出场的时间匹配
+		if math.Abs(profitDfPct) < 20 {
+			reason = "OK"
+		} else {
+			reason = "Slop"
+		}
+	} else {
+		reason = "Wrong"
+	}
+	return []string{"same", iod.Symbol, iod.Timeframe, compareDirt(iod), entMSStr, exitMSStr, entPriceStr,
+		exitPriceStr, amtStr, feeStr, profitStr, entDelayStr, exitDelayStr, priceDiff, amountDiff,
+		feeDiff, profitDiff, profitDfStr, reason}
+}
+
+// exgOnlyCompareRow renders an exchange order that matched no backtest order.
+func exgOnlyCompareRow(iod *ormo.InOutOrder, dateLoc func(int64, string) string) []string {
+	if iod.Exit == nil {
+		iod.Exit = &ormo.ExOrder{}
+	}
+	entMSStr := dateLoc(iod.RealEnterMS(), "")
+	exitMSStr := dateLoc(iod.RealExitMS(), "")
+	entPriceStr := strconv.FormatFloat(iod.Enter.Average, 'f', 6, 64)
+	amtStr := strconv.FormatFloat(iod.Enter.Filled+iod.Exit.Filled, 'f', 6, 64)
+	feeStr := strconv.FormatFloat(iod.Enter.FeeQuote+iod.Exit.FeeQuote, 'f', 6, 64)
+	profitStr := strconv.FormatFloat(iod.Profit, 'f', 6, 64)
+	exitPriceStr := strconv.FormatFloat(iod.Exit.Average, 'f', 6, 64)
+	return []string{"exg", iod.Symbol, iod.Timeframe, compareDirt(iod), entMSStr, exitMSStr, entPriceStr,
+		exitPriceStr, amtStr, feeStr, profitStr, "0", "0", "", "", "", "", "", ""}
+}
+
+// rawExgOrderRows renders the downloaded exchange orders as raw csv rows (header first).
+func rawExgOrderRows(exgOrders []*banexg.Order) [][]string {
 	rows := make([][]string, 0, len(exgOrders)+1)
 	rows = append(rows, []string{"symbol", "orderId", "dateTime", "status", "type", "timeInForce", "pos", "side",
 		"price", "average", "amount", "filled", "cost", "reduceOnly", "fee"})
@@ -275,14 +314,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 			price, average, amount, filled, cost, reduceOnly, feeStr,
 		})
 	}
-	err = fsx.WriteCsvFile(outPath, rows, false)
-	if err != nil {
-		return err
-	}
-	logger.Info("dump exchange raw orders", zap.String("at", outPath))
-	outPath = fmt.Sprintf("%s/exg_orders.csv", outDir)
-	logger.Info("dump exchange orders", zap.String("at", outPath))
-	return dumpOrdersCSV(exgOdList, outPath, reportDeps)
+	return rows
 }
 
 func loadExgOrders(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {

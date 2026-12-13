@@ -9,7 +9,7 @@ The biz package family provides the business logic layer. Dependencies point dow
 | `biz` | Shared runtime state: `RuntimeDeps`, `TradingState`, bridge configs |
 | `control` | Remote commands, approvals, audit, script pre-authorization, kill switch, `CloseOrders` |
 | `biz/rolls` | Continuous-contract roll state machine |
-| `biz/orders` | `SimBroker`, `SharedOrderMgr`, `HubOrderMgr`, time-series projection and admission |
+| `biz/orders` | `SimBroker`, `TSOrderMgr`, time-series projection and admission |
 | `biz/trader` | `Trader`, `NewTrader`, `BindRuntimeDeps`, job refresh, equity curve |
 
 Offline tools live in `tools/dataio`, the gRPC feature server in `data/feaserver`, data-directory initialization in `entry/datadir` and the startup account check in `preflight`. Names below keep the package that owns them in parentheses where it is not obvious.
@@ -38,7 +38,7 @@ Main methods:
 - `OnEnvEnd`: Handle environment end
 - `CleanUp`: Clean up resources
 
-`SimBroker` additionally implements `RelayOrders(orders)` (interface `SimOrderMgr`), which copies existing orders into new orders under this manager; `SharedOrderMgr` and `HubOrderMgr` additionally have `EditOrder(od, action)`, which submits an order modification (stop-loss/take-profit or trailing-stop change) as a pending command.
+`SimBroker` additionally implements `RelayOrders(orders)` (interface `SimOrderMgr`), which copies existing orders into new orders under this manager; `TSOrderMgr` additionally has `EditOrder(od, action)`, which submits an order modification (stop-loss/take-profit or trailing-stop change) as a pending command.
 
 ### AccountLedger
 The cash, position and fee book of a simulated account (back-test, dry_run without a trading venue): an in-memory `execution/ledger.Book` driven by the instruments' rule sets, the single source of truth of that account. Order admission and sizing, fills, account valuation and liquidation all go through it; `InOutOrder` quantities, fees and currencies are taken from the results the ledger returns. It is not safe for concurrent use; the simulated order manager serialises access. Obtain it with `VenueBalances.Ledger()`, which returns nil for a real account.
@@ -78,7 +78,7 @@ Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLega
 
 `trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
 
-At a continuous-futures roll the position handling (`rolls.RollPositions`, called by the observers of `SimBroker`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
+At a continuous-futures roll the position handling (`rolls.RollPositions`, called by the observers of `SimBroker` and `TSOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
 
 
 ## Public Methods
@@ -170,6 +170,6 @@ Embedded applications use `GetOdMgr(rt.Trading, account)`, `GetAllOdMgr(rt.Tradi
 
 Runtime.Accounts/AccountsMu provides mutable execution configuration shared by manager, wallet and job; the Config snapshot is read-only.
 
-Live and dry_run order managers always come from the execution module (`HubOrderMgr`, `SharedOrderMgr`); the support status of each live capability is listed in the support matrix of [Live trading](../guide/live_trading.md). Back-tests and simulated accounts without a trading venue are accounted by `SimBroker` and `AccountLedger`. Simulation/backtest balances do not certify real available funds. Shared execution retains `Unknown` or other unresolved states, blocks ordinary position changes and rejects blind retries with new commands. Recover with the original command ID and identical content, then verify exchange evidence. See [Shared accounts and Hub](../guide/execution.md).
+Live and dry_run order managers always come from the execution module (`TSOrderMgr`); the support status of each live capability is listed in the support matrix of [Live trading](../guide/live_trading.md). Back-tests and simulated accounts without a trading venue are accounted by `SimBroker` and `AccountLedger`. Simulation/backtest balances do not certify real available funds. Shared execution retains `Unknown` or other unresolved states, blocks ordinary position changes and rejects blind retries with new commands. Recover with the original command ID and identical content, then verify exchange evidence. See [Shared accounts and Hub](../guide/execution.md).
 
 See [Runtime API](runtime.md) and the [strategy guide](../guide/strat_custom.md).

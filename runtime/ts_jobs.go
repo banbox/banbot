@@ -161,7 +161,7 @@ func (r *Runtime) activateLegacyManager(jobs []*strat.StratJob, subs []*series.D
 	if !ok {
 		return errors.New("runtime: legacy shared facade unavailable")
 	}
-	if remote, ok := manager.(*orders.HubOrderMgr); ok && r.factorLegacyTrader == nil {
+	if remote, ok := manager.(*orders.TSOrderMgr); ok && r.factorLegacyTrader == nil {
 		r.OnCloseWait(func() { _ = remote.CleanUp() })
 	}
 	if err := manager.BindJobs(jobs); err != nil {

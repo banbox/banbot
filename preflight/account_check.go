@@ -95,7 +95,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			errMsg := "ERROR: " + strings.Join(res.errors, "; ")
 			logger.Error("account disabled", zap.String("account", account), zap.String("error", errMsg))
 			if deps.Notifications != nil {
-				notify.SendMap(deps.Notifications, map[string]interface{}{
+				notify.SendMap(deps.Context(), deps.Notifications, map[string]interface{}{
 					"type":    rpc.MsgTypeException,
 					"account": account,
 					"status":  errMsg,

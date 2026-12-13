@@ -1,13 +1,15 @@
 package opt
 
 import (
+	"context"
 	"errors"
 
 	"github.com/banbox/banbot/internal/registry"
 	"go.uber.org/zap"
 )
 
-type PairPicker func(r *BTResult) []string
+// PairPicker selects the pairs of one result under ctx, the cancellation context of the result's runtime.
+type PairPicker func(ctx context.Context, r *BTResult) []string
 
 var pairPickers = registry.New[string, PairPicker]("opt.pairpicker")
 
@@ -39,5 +41,5 @@ func selectPairs(r *BTResult, name string) []string {
 		r.logger().Warn("PairPickers not found", zap.String("name", name))
 		return nil
 	}
-	return fn(r)
+	return fn(r.context(), r)
 }

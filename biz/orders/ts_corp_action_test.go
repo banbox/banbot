@@ -21,7 +21,7 @@ import (
 // The embedded execution account (live, dry-run) receives the ex-date events of the data layer through the same
 // strategy-state observer as the back-test ledger and the same translation (CorpActionsOf): a dividend with its
 // pay time, a split, and, for a vendor factor without corporate actions, the implied cash and split.
-func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
+func TestTSOrderMgrObservesExDateEvents(t *testing.T) {
 	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
@@ -50,21 +50,21 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	if err := symbols.SetInstruments([]*orm.Instrument{ins}); err != nil {
 		t.Fatal(err)
 	}
-	m := &SharedOrderMgr{deps: &biz.RuntimeDeps{
+	m := &TSOrderMgr{Deps: &biz.RuntimeDeps{
 		Env:        &rtenv.Env{Symbols: symbols},
 		Strategies: engine.NewState()}}
 	m.settleOnce.Do(func() {})
 	m.settle = host
-	m.deps.Strategies.AddAdjEventSub(m.ObserveAdjEvent)
+	m.Deps.Strategies.AddAdjEventSub(m.ObserveAdjEvent)
 
 	const ex, pay = int64(1_709_856_000_000), int64(1_710_115_200_000) // 2024-03-08, 2024-03-11 (UTC midnight)
 	if err := host.ObserveBar("600000", ex-3_600_000, map[string]any{"close": 11.0}); err != nil {
 		t.Fatal(err)
 	}
-	m.deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventCorpAction, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 0.5,
+	m.Deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventCorpAction, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 0.5,
 		Actions: []*orm.CorpAction{{Sid: 7, ExMS: ex, Type: "dividend", Cash: 0.5, PayMS: pay}, {Sid: 7, ExMS: ex, Type: "split", Ratio: 2}}})
 	// a roll is not a corporate action
-	m.deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventRoll, PriceRatio: 0.9, ShareRatio: 1, LevelRatio: 0.9})
+	m.Deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, TimeMS: ex, Kind: orm.AdjEventRoll, PriceRatio: 0.9, ShareRatio: 1, LevelRatio: 0.9})
 	if err := host.Tick(pay + 86_400_000); err != nil {
 		t.Fatal(err)
 	}

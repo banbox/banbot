@@ -16,7 +16,7 @@ import (
 
 // ReadOrderLifecycle takes an already account-scoped order view. The manager
 // supplies the immutable account and strategy bindings for that view.
-func (m *HubOrderMgr) ReadOrderLifecycle(ctx context.Context, order ormo.IOrder, lot, archiveKey string) (exacct.OrderLifecycle, error) {
+func (m *TSOrderMgr) ReadOrderLifecycle(ctx context.Context, order ormo.IOrder, lot, archiveKey string) (exacct.OrderLifecycle, error) {
 	account := m.Config.Account
 	binding, ok := m.Config.Bridge.Strategies[order.Strategy]
 	if !ok {
@@ -45,7 +45,7 @@ func (m *HubOrderMgr) ReadOrderLifecycle(ctx context.Context, order ormo.IOrder,
 	return result, nil
 }
 
-func (m *HubOrderMgr) lifecycleLedgerPath() string {
+func (m *TSOrderMgr) lifecycleLedgerPath() string {
 	if m.Config.LocalAccount {
 		if m.Deps.SharedExecution == nil {
 			return ""
