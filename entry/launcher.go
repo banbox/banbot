@@ -9,7 +9,6 @@ import (
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/preflight"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -44,7 +43,7 @@ type LaunchHooks struct {
 	// Sync is the runtime market sync (default explicitEntrySession.syncRuntime).
 	Sync func(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
 	// StartWeb starts the dashboard API (default web.StartApi).
-	StartWeb live.WebAPIStarter
+	StartWeb runtimepkg.WebAPIStarter
 	// Trace receives every stage when it begins.
 	Trace func(Stage)
 }
@@ -96,7 +95,7 @@ type LiveRobot struct {
 	Journal  *lifecycle.Journal
 	// LifecycleOwner reads the account's lifecycle from the Hub (nil for an embedded account owner).
 	LifecycleOwner func(context.Context) *lifecycle.Snapshot
-	Startup        live.ShellStartupFunc
+	Startup        runtimepkg.ShellStartupFunc
 	// AfterCompose runs right after the runtime exists; the returned release runs before the runtime shuts down.
 	AfterCompose func(rt *runtimepkg.Runtime) (release func(), err error)
 	// Prepare is the account bring-up of an embedded robot, after the market sync.
@@ -109,7 +108,7 @@ type LiveRobot struct {
 // creation and is safe to call once.
 type LiveHandle struct {
 	Runtime  *runtimepkg.Runtime
-	Shell    *live.LiveShell
+	Shell    *runtimepkg.LiveShell
 	cleanups []func()
 }
 
@@ -212,7 +211,7 @@ func (l *Launcher) sync(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
 // built there. *errs.Error values stay in dedicated variables so a nil pointer never becomes a non-nil error.
 func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobot) error {
 	rt := h.Runtime
-	shell, shellErr := live.NewShell(rt.BizDeps())
+	shell, shellErr := runtimepkg.NewShell(rt.BizDeps())
 	if shellErr != nil {
 		return shellErr
 	}
@@ -236,7 +235,7 @@ func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobo
 	return nil
 }
 
-func (l *Launcher) webStarter() live.WebAPIStarter {
+func (l *Launcher) webStarter() runtimepkg.WebAPIStarter {
 	if l.Hooks.StartWeb != nil {
 		return l.Hooks.StartWeb
 	}
@@ -244,7 +243,7 @@ func (l *Launcher) webStarter() live.WebAPIStarter {
 }
 
 // startDashboardAPI is the entry-owned web server start of a live shell.
-func startDashboardAPI(lifecycle live.ShellLifecycle, deps *biz.RuntimeDeps) (live.SeriesPublisher, *errs.Error) {
+func startDashboardAPI(lifecycle runtimepkg.ShellLifecycle, deps *biz.RuntimeDeps) (runtimepkg.SeriesPublisher, *errs.Error) {
 	server, err := web.StartApi(lifecycle, deps)
 	if err != nil || server == nil {
 		return nil, err

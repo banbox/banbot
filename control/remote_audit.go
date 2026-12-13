@@ -76,16 +76,14 @@ type auditWriters struct {
 	byPath map[string]*remoteAuditWriter
 }
 
-// File appends and read snapshots share this lock even when two runtime
-// instances are configured to use the same file.
-var remoteAuditFileMu sync.Mutex
-
 type remoteAuditWriter struct {
 	Path    string
 	Queue   chan RemoteAuditRecord
 	flush   chan chan struct{}
 	done    chan struct{}
 	Started atomic.Bool
+	// fileMu orders this writer's appends against the read snapshots taken through it.
+	fileMu  sync.Mutex
 	mu      sync.RWMutex
 	stopped bool
 	dropped atomic.Uint64
@@ -325,11 +323,11 @@ func (w *remoteAuditWriter) RunWithBotClose() {
 			}
 		}
 		data := batch.Bytes()
-		remoteAuditFileMu.Lock()
+		w.fileMu.Lock()
 		if checkTail {
 			needsNewline, err := remoteAuditNeedsNewline(file)
 			if err != nil {
-				remoteAuditFileMu.Unlock()
+				w.fileMu.Unlock()
 				report(err)
 				return
 			}
@@ -340,7 +338,7 @@ func (w *remoteAuditWriter) RunWithBotClose() {
 		}
 		n, err := file.Write(data)
 		checkTail = err != nil
-		remoteAuditFileMu.Unlock()
+		w.fileMu.Unlock()
 		dirty = dirty || n > 0
 		report(err)
 	}
@@ -502,13 +500,13 @@ func (s *RemoteCommandService) RemoteAudit(filter RemoteAuditFilter) ([]RemoteAu
 		return records, nil
 	}
 	writer.WaitForAppend()
-	remoteAuditFileMu.Lock()
+	writer.fileMu.Lock()
 	f, err := os.Open(writer.Path)
 	var info os.FileInfo
 	if err == nil {
 		info, err = f.Stat()
 	}
-	remoteAuditFileMu.Unlock()
+	writer.fileMu.Unlock()
 	if f != nil {
 		defer f.Close()
 	}

@@ -1,4 +1,4 @@
-package live
+package runtime
 
 import (
 	"context"
@@ -22,7 +22,6 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 )
 
@@ -215,7 +214,7 @@ func TestLiveShellWithRuntimeDepsRejectsMissingState(t *testing.T) {
 }
 
 func TestLiveShellWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T) {
-	rt, err := runtimepkg.NewProcess().NewRuntime(runtimepkg.Options{Config: &config.Config{}, Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
+	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
 	if err != nil {
 		t.Fatal(err)
 	}

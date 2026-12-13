@@ -3,7 +3,6 @@ package trader
 import (
 	"fmt"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -38,11 +37,6 @@ type Trader struct {
 	bar BarPolicy
 }
 
-// runtimeDepsBindMu makes the cold-path composition step transactional across
-// the separately owned strategy and order states. It is never used by trading
-// callbacks or other runtime hot paths.
-var runtimeDepsBindMu sync.Mutex
-
 // NewTrader binds a complete runtime to a Trader. Runtime
 // roots own construction; this function never supplies missing state.
 func NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error) {
@@ -69,8 +63,8 @@ func BindRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 	if err := biz.ValidateRuntimeStateBindings(deps); err != nil {
 		return err
 	}
-	runtimeDepsBindMu.Lock()
-	defer runtimeDepsBindMu.Unlock()
+	// the cold-path composition step is transactional across the separately owned strategy and order states
+	defer deps.Strategies.LockBindTx()()
 	if deps.Strategies.RuntimeBindingsMatch(deps.Env, deps.Accounts, deps.Orders) &&
 		deps.Orders.RuntimeBindingsMatch(deps.Core, deps.Clock, deps.Market.Prices, nil, deps.ConfigView()) {
 		return bindRuntimeOrderProcessor(deps)

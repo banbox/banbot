@@ -18,7 +18,6 @@ import (
 	"github.com/banbox/banbot/entry/datadir"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/archive"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -46,7 +45,7 @@ func RunTrade(opts RunOptions) *errs.Error {
 	return RunTradeWith(opts, nil)
 }
 
-func RunTradeWith(opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
+func RunTradeWith(opts RunOptions, startup runtime.ShellStartupFunc) *errs.Error {
 	return runExplicitTrade(opts, startup)
 }
 

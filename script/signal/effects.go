@@ -1,4 +1,4 @@
-package scriptsignal
+package signal
 
 import (
 	"fmt"

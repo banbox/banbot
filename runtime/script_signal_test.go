@@ -1,4 +1,4 @@
-package live
+package runtime
 
 import (
 	"context"
@@ -16,8 +16,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/live/scriptsignal"
 	"github.com/banbox/banbot/script"
+	scriptsignal "github.com/banbox/banbot/script/signal"
 	"github.com/banbox/banexg"
 )
 
