@@ -35,6 +35,7 @@ type attribution struct {
 func (b *Book) EnableAttribution() {
 	if b.attr == nil {
 		b.attr = &attribution{bySID: map[int32]*symbolAttr{}}
+		b.led.SetObserver(b.attr)
 	}
 }
 
@@ -47,8 +48,8 @@ func (a *attribution) sym(sid int32) *symbolAttr {
 	return s
 }
 
-// move books the price move of a held quantity: qty x (to - from).
-func (a *attribution) move(sid int32, qty, from, to float64) {
+// Move books the price move of a held quantity: qty x (to - from).
+func (a *attribution) Move(sid int32, qty, from, to float64) {
 	if a == nil || qty == 0 {
 		return
 	}
@@ -64,10 +65,10 @@ func (a *attribution) move(sid int32, qty, from, to float64) {
 	a.sym(sid).pnl += v
 }
 
-// trade books a quantity change old -> next at price (the unslipped quote): turnover is split by leg (the long
+// Trade books a quantity change old -> next at price (the unslipped quote): turnover is split by leg (the long
 // leg moves from max(old,0) to max(next,0), the short leg from min(old,0) to min(next,0)); cost and slip are the
 // fee and the slippage of this trade.
-func (a *attribution) trade(sid int32, old, next, price, cost, slip float64) {
+func (a *attribution) Trade(sid int32, old, next, price, cost, slip float64) {
 	if a == nil {
 		return
 	}
@@ -79,33 +80,24 @@ func (a *attribution) trade(sid int32, old, next, price, cost, slip float64) {
 	s.turnover += math.Abs(next-old) * price
 }
 
-func (a *attribution) addPIT(sid int32, cost float64) {
+func (a *attribution) PIT(sid int32, cost float64) {
 	if a != nil {
 		a.sym(sid).pit += cost
-	}
-}
-
-// revalue books the move of the held quantity of sid from its previous mark to price (no-op without a mark).
-func (b *Book) attrRevalue(sid int32, to float64) {
-	if b.attr == nil {
-		return
-	}
-	if old, ok := b.marks[sid]; ok {
-		b.attr.move(sid, b.quantities[sid], old.Price, to)
 	}
 }
 
 // SampleExposure records the long and short gross exposure (position value / NAV) at this instant; the report
 // averages the samples. The runner calls it once per decision time.
 func (b *Book) SampleExposure() {
-	b.settleFunding()
+	b.led.SettleFunding()
 	if b.attr == nil {
 		return
 	}
-	nav := b.cash
+	nav := b.led.Cash()
 	var long, short float64
-	for _, sid := range sortedKeys(b.quantities) {
-		v := b.quantities[sid] * b.marks[sid].Price
+	quantities, marks := b.led.Positions(), b.led.Marks()
+	for _, sid := range sortedKeys(quantities) {
+		v := quantities[sid] * marks[sid].Price
 		nav += v
 		if v > 0 {
 			long += v
@@ -147,8 +139,9 @@ func (b *Book) Attribution() *AttributionReport {
 		return nil
 	}
 	st := b.State()
+	gapLoss, delistLoss := b.led.PITExitLosses()
 	r := &AttributionReport{InitialNAV: b.initNAV, NAV: st.NAV, LongPnL: a.longPnL, ShortPnL: a.shortPnL, LongTurnover: a.longTurn, ShortTurnover: a.shortTurn,
-		Samples: a.samples, Fees: b.fees, Slippage: b.slippage, Funding: b.funding, PITCost: b.gapLoss + b.delistLoss}
+		Samples: a.samples, Fees: st.Fees, Slippage: st.Slippage, Funding: st.Funding, PITCost: gapLoss + delistLoss}
 	if a.samples > 0 {
 		r.AvgLongExposure = a.expLong / float64(a.samples)
 		r.AvgShortExposure = a.expShort / float64(a.samples)
