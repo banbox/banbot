@@ -42,7 +42,7 @@ func TestSharedExitRequestConsumesOneGlobalBudget(t *testing.T) {
 			a, b := rows[first.ID], rows[second.ID]
 			lock.Unlock()
 			if a.Exit == nil || b.Exit != nil {
-				t.Fatal("global deterministic legacy order priority lost", a, b)
+				t.Fatalf("global deterministic legacy order priority lost %+v %+v | %+v", a.Exit, b.Exit, snapshot.Lots)
 			}
 		})
 	}

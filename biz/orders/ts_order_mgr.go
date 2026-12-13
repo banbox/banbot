@@ -250,9 +250,8 @@ func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 			err = errors.New("biz: Hub robot journal identity mismatch")
 		}
 	} else if err == nil {
-		session, e := hubRandomID()
-		err = e
-		m.Journal = HubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[ledger.StrategyID]*hubWriter{}, Commands: map[string]*HubFrozenCommand{}, Lots: map[string]*HubProjectedLot{}}
+		m.Journal = HubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, EndNotifyInit: true, Writers: map[ledger.StrategyID]*hubWriter{}, Commands: map[string]*HubFrozenCommand{}, Lots: map[string]*HubProjectedLot{}}
+		var first ledger.StrategyID
 		for _, b := range c.Bridge.Strategies {
 			expected, explicit := c.ExpectedEpoch[b.ID]
 			if !explicit {
@@ -263,7 +262,12 @@ func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 				expected = current.Epoch
 			}
 			m.Journal.Writers[b.ID] = &hubWriter{Expected: expected}
+			if first == "" || b.ID < first {
+				first = b.ID
+			}
 		}
+		session, e := m.committer().sessionID(m.Journal.Writers[first].Expected)
+		m.Journal.Session, err = session, e
 		if err == nil {
 			err = m.saveLocked()
 		}

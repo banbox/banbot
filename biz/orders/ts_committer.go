@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/banbox/banbot/biz"
@@ -36,6 +37,12 @@ type tsCommitter interface {
 	now() time.Time
 	// archives reports that closed orders are offered to the order-history archive.
 	archives() bool
+	// sessionID names one run of the journal inside lot identities. A live journal draws a random one; a replay
+	// must give the same identities in every run (epoch is the writer epoch the account held when the robot started).
+	sessionID(epoch uint64) (string, error)
+	// facadeOrderID is the order ID a strategy sees; serial is the journal's command serial. Live IDs are random
+	// (robots sharing an account must not collide); a replay numbers its orders by serial.
+	facadeOrderID(serial int64) (int64, error)
 	// capabilities are the mode-dependent rules of the manager that are not about durability.
 	capabilities() tsCapabilities
 	// release frees what the committer holds (the journal lock).
@@ -131,10 +138,14 @@ func (c *journalCommitter) save(j *HubOrderJournal) error {
 	return err
 }
 
-func (c *journalCommitter) background() bool             { return true }
-func (c *journalCommitter) capabilities() tsCapabilities { return tsCapabilities{} }
-func (c *journalCommitter) now() time.Time               { return time.Now() }
-func (c *journalCommitter) archives() bool               { return true }
+func (c *journalCommitter) background() bool                 { return true }
+func (c *journalCommitter) capabilities() tsCapabilities     { return tsCapabilities{} }
+func (c *journalCommitter) now() time.Time                   { return time.Now() }
+func (c *journalCommitter) archives() bool                   { return true }
+func (c *journalCommitter) sessionID(uint64) (string, error) { return hubRandomID() }
+
+func (c *journalCommitter) facadeOrderID(int64) (int64, error) { return hubFacadeOrderID() }
+
 func (c *journalCommitter) release() {
 	if c.lock != nil {
 		unlockHubJournal(c.lock)
@@ -161,6 +172,14 @@ func (c replayCommitter) capabilities() tsCapabilities {
 }
 
 func (c replayCommitter) release() {}
+
+// a replay names its session by the owner's writer epoch, which every new robot on the account advances: the
+// identity is the same in every run and differs between robots (and restarts) of one account
+func (c replayCommitter) sessionID(epoch uint64) (string, error) {
+	return "r" + strconv.FormatUint(epoch, 10), nil
+}
+
+func (c replayCommitter) facadeOrderID(serial int64) (int64, error) { return serial, nil }
 
 // committer is the manager's committer. A manager assembled without NewTSOrderMgr (test fixtures) commits like a
 // live one, to the journal file named by its bridge config.

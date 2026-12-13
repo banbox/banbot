@@ -265,7 +265,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		e.req2.CommandID = e.commandID
 		e.key = string(e.binding.ID) + "/entry/" + e.commandID
 	}
-	if e.orderID, err = hubFacadeOrderID(); err != nil {
+	if e.orderID, err = m.committer().facadeOrderID(m.Journal.Serial); err != nil {
 		return err
 	}
 	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
