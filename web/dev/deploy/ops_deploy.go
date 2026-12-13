@@ -60,7 +60,7 @@ func (s *Handlers) deployReady() error {
 }
 
 // DeployOps are the paper deployment operations under /api/dev/deploy; they sit behind guardDeploy.
-// get_deploy_options and preview_deploy are also tools of the research MCP server (registerMCPDeployControls);
+// get_deploy_options and preview_deploy are also tools of the research MCP server (RegisterMCPDeployControls);
 // the other operations are REST only (NoMCP): the MCP server has its own start/stop with confirm gates and
 // a run view without logs (mcp_deployments.go).
 func (s *Handlers) DeployOps() []op.Op {

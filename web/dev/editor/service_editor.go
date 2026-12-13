@@ -77,7 +77,7 @@ func (s *Handlers) buildStrategy(ctx context.Context, args *editorBuildArgs) (in
 	}
 
 	output, err := editor.GoBuild(ctx, outputPath, targetOS, targetArch)
-	s.finishBuildTask(task.ID, &info, output, outputPath, err)
+	s.FinishBuildTask(task.ID, &info, output, outputPath, err)
 
 	if err != nil {
 		s.Logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))

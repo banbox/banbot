@@ -82,7 +82,7 @@ type dataCoverageArgs struct {
 	Limit     int
 }
 
-func (s *Handlers) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([]*seriesRangeRow, int64, error) {
+func (s *Handlers) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([]*SeriesRangeRow, int64, error) {
 	var hasData *bool
 	if args.HasData != "" && args.HasData != "all" {
 		val := args.HasData == "true" || args.HasData == "1"
@@ -96,23 +96,23 @@ func (s *Handlers) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([]
 	if err != nil {
 		return nil, 0, err
 	}
-	rows := make([]*seriesRangeRow, len(ranges))
+	rows := make([]*SeriesRangeRow, len(ranges))
 	for i, item := range ranges {
-		rows[i] = &seriesRangeRow{Sid: item.Sid, Table: item.Table, Source: item.Source, Timeframe: item.Timeframe,
+		rows[i] = &SeriesRangeRow{Sid: item.Sid, Table: item.Table, Source: item.Source, Timeframe: item.Timeframe,
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
 			Symbol: base.NewSymbolView(s.Data.Symbols, item.Symbol)}
 	}
 	return rows, total, nil
 }
 
-// seriesRangesOut is one page of stored series coverage; Total counts every match.
-type seriesRangesOut struct {
-	op.Page[*seriesRangeRow]
+// SeriesRangesOut is one page of stored series coverage; Total counts every match.
+type SeriesRangesOut struct {
+	op.Page[*SeriesRangeRow]
 	Total int64 `json:"total"`
 }
 
-// seriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.
-type seriesRangeRow struct {
+// SeriesRangeRow is orm.SeriesRangeSummary with the symbol in the shape the UI reads.
+type SeriesRangeRow struct {
 	Sid       int32            `json:"sid"`
 	Table     string           `json:"table"`
 	Source    string           `json:"source"`

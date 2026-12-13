@@ -2,8 +2,10 @@ package backtest
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"os"
+	"time"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
@@ -15,8 +17,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/runcfg"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/google/jsonschema-go/jsonschema"
-	"os"
-	"time"
 )
 
 // Aliases for the artifact bounds that other tools of this package read.
@@ -226,20 +226,9 @@ func (s *Handlers) artifactStore() *artifact.Store {
 	}}
 }
 
-// submissionTicket exposes the idempotency journal of a submission to the artifact package.
+// submissionTicket exposes the idempotency journal of a submission to the artifact package; Begin, Lookup
+// and Finish are the methods of the embedded submission.
 type submissionTicket struct{ *common.McpSubmission }
-
-func (t submissionTicket) Begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	return t.Begin(ctx, db)
-}
-
-func (t submissionTicket) Lookup(ctx context.Context, tx *sql.Tx) (*ormu.Task, error) {
-	return t.Lookup(ctx, tx)
-}
-
-func (t submissionTicket) Finish(ctx context.Context, tx *sql.Tx, id int64) error {
-	return t.Finish(ctx, tx, id)
-}
 
 // artifactReadTimeout bounds one artifact page read.
 const artifactReadTimeout = 5 * time.Second

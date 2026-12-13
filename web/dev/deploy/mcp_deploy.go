@@ -13,11 +13,11 @@ type mcpDeployControlArgs struct {
 	Key     string `json:"idempotency_key" validate:"required,max=128"`
 }
 
-// registerMCPDeployControls exposes the paper deployment workflow. It only previews and starts managed paper
+// RegisterMCPDeployControls exposes the paper deployment workflow. It only previews and starts managed paper
 // runs; live accounts are refused by the same preview service the Web UI uses. Options and preview are the
 // REST operations of DeployOps (the others are NoMCP); start and stop add the confirm gate and idempotency
 // journal an agent needs.
-func (s *Handlers) registerMCPDeployControls(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPDeployControls(r *mcp.Registry) {
 	op.MCP(r, s.DeployOps()...)
 	op.MCP(r,
 		common.Bind(s, op.Meta{Name: "start_deploy", Level: op.Edit,

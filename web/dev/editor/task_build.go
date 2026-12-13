@@ -48,7 +48,7 @@ func (s *Handlers) buildOutputPath(raw, targetOS string) (string, error) {
 	return path, nil
 }
 
-func (s *Handlers) finishBuildTask(id int64, info *common.BuildTaskInfo, output []byte, outputPath string, buildErr error) {
+func (s *Handlers) FinishBuildTask(id int64, info *common.BuildTaskInfo, output []byte, outputPath string, buildErr error) {
 	if err := s.WriteBuildResult(id, info.Finish(output, outputPath, buildErr), info); err != nil {
 		s.Logger().Error("save build task result", zap.Int64("task", id), zap.Error(err))
 	}

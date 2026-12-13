@@ -4,13 +4,9 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 )
 
-// mcpIdem is the process-local idempotency journal of the write tools in this
-// package. See mcp.Idempotency.
+// McpIdem is the process-local idempotency journal of the write tools in this
+// package; Do is the method of the embedded mcp.Idempotency.
 type McpIdem struct{ mcp.Idempotency }
-
-func (c *McpIdem) Do(tool, key string, args any, run func() (any, error)) (any, error) {
-	return c.Do(tool, key, args, run)
-}
 
 // mcpNeedConfirm is the confirm gate shared by destructive research tools.
 // Without confirm=true the tool performs no change and returns the summary

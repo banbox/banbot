@@ -14,8 +14,8 @@ import (
 
 const mcpDiffLines = 300
 
-// setupService is the workspace configuration service over this server's data directory and runtime.
-func (s *Handlers) setupService() *setup.Service {
+// SetupService is the workspace configuration service over this server's data directory and runtime.
+func (s *Handlers) SetupService() *setup.Service {
 	deps := setup.Deps{
 		DataDir: s.DataDir, ConfigPaths: s.ConfigPaths, Args: s.SetupArgs, SetupOnly: s.SetupOnly,
 		PubDBPath: s.PubDBPath,
@@ -68,7 +68,7 @@ type setupTestIn struct {
 // The reads are shared with the MCP tools; the writes have a UI form (save_setup_config, save_setup_yaml,
 // check_setup_connection, REST only) and an agent form with preview and confirm gates (MCP only).
 func (s *Handlers) SetupOps() []op.Op {
-	svc := s.setupService()
+	svc := s.SetupService()
 	// meta describes a route; ui marks the ones without an MCP tool, writes are POSTs.
 	meta := func(name, path, summary string, level op.Level, ui ...bool) op.Meta {
 		m := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, Idempotent: level == op.Read, NoMCP: len(ui) > 0}
@@ -121,13 +121,13 @@ func (s *Handlers) SetupOps() []op.Op {
 				keyed := in
 				keyed.Confirm = false
 				return s.McpWrites.Do("apply_setup_config", in.Key, keyed, func() (any, error) {
-					return s.setupService().SaveYAML(setup.SaveYAMLIn(in.setupYAMLSaveIn))
+					return s.SetupService().SaveYAML(setup.SaveYAMLIn(in.setupYAMLSaveIn))
 				})
 			}),
 		common.WsBind(s, op.Meta{Name: "test_setup", Level: op.Run,
 			Summary: "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work"},
 			func(ctx context.Context, s *Handlers, in setupTestIn) (okOut, error) {
-				svc := s.setupService()
+				svc := s.SetupService()
 				changes := map[string]any{}
 				if in.Target == "market" && in.Market != "" {
 					changes["market.label"] = in.Market

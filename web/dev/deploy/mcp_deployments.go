@@ -13,7 +13,7 @@ type mcpDeploymentIn struct {
 }
 
 func (s *Handlers) RegisterMCPDeployments(r *mcp.Registry) {
-	s.registerMCPDeployControls(r)
+	s.RegisterMCPDeployControls(r)
 	defer r.LabelDescriptions("[research]")
 	op.MCP(r,
 		common.Bind(s, op.Meta{Name: "list_deployments", Level: op.Read, Idempotent: true, Summary: "List the latest 50 managed paper deployments"},

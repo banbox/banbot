@@ -62,3 +62,6 @@ func (s *Handlers) ManagedEnabled() bool { return s.deployment.Enabled }
 
 // ManagedReady reports whether managed deployments can be controlled from this server.
 func (s *Handlers) ManagedReady() bool { return s.deployment.Ready() }
+
+// Deployment is the managed paper deployment of the server.
+func (s *Handlers) Deployment() *wdeploy.Paper { return &s.deployment }

@@ -33,14 +33,14 @@ func (s *Handlers) DataOps() []op.Op {
 			}),
 		common.Bind(s, op.Meta{Name: "get_data_coverage", Path: "/series_ranges", Level: op.Read, Idempotent: true,
 			Summary: "Read stored time-series coverage summaries for a venue, source, or symbol", Paging: &op.Paging{Max: 500, Default: 100}},
-			func(ctx context.Context, in seriesRangesIn) (seriesRangesOut, error) {
+			func(ctx context.Context, in seriesRangesIn) (SeriesRangesOut, error) {
 				offset, err := op.ParseIntCursor(in.Cursor)
 				if err != nil {
-					return seriesRangesOut{}, err
+					return SeriesRangesOut{}, err
 				}
 				rows, total, err := s.dataCoverage(ctx, &dataCoverageArgs{Source: in.Source, Table: in.Table, TimeFrame: in.TimeFrame,
 					Sid: in.Sid, HasData: in.HasData, Offset: int(offset), Limit: in.Limit})
-				return seriesRangesOut{Page: offsetPage(rows, offset, total), Total: total}, err
+				return SeriesRangesOut{Page: offsetPage(rows, offset, total), Total: total}, err
 			}),
 		base.PaletteOp(s, "/palette", s.searchPalette),
 	}
