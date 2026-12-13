@@ -262,8 +262,8 @@ func TestSideIndependentSelectorStableTiesAndInverseVolatility(t *testing.T) {
 	if err != nil || math.Abs(allocated[1]-2.0/3) > 1e-12 {
 		t.Fatal(allocated, err)
 	}
-	f.Values["score"][1] = fcore.Numeric{0, fcore.Valid}
-	f.Values["score"][2] = fcore.Numeric{0, fcore.Valid}
+	f.Values["score"][1] = fcore.Numeric{Value: 0, Validity: fcore.Valid}
+	f.Values["score"][2] = fcore.Numeric{Value: 0, Validity: fcore.Valid}
 	config.ShortNotional = 1
 	config.LongNotional = 0
 	config.Selection.LongK = 0

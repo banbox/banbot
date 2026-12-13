@@ -75,7 +75,7 @@ func ArchiveConfig(t testing.TB, perturb bool) runner.Config {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	return runner.Config{Mode: runner.Weights, Chunks: []finput.Chunk{{path, hour, 28*hour + 2}}, MaxRecords: 3000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: runner.PriceStream{"tick", "event", "price"}, FundingSource: "funding"}
+	return runner.Config{Mode: runner.Weights, Chunks: []finput.Chunk{{Path: path, From: hour, To: 28*hour + 2}}, MaxRecords: 3000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"}, FundingSource: "funding"}
 }
 
 type LiveSink struct {
@@ -110,7 +110,7 @@ func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int
 	c.Manifest.Portfolio.K = 1
 	c.Manifest.Labels = nil
 	c.FundingSource = ""
-	c.Prices = runner.PriceStream{"tick", "event", "price"}
+	c.Prices = runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"}
 	c.PITMinUniverseRatio = minRatio
 	sids := []int32{1, 2, 3}
 	c.Snapshot.Universe = fcore.Universe{Version: "three", Static: true, Investable: sids, Tradable: sids, Evaluation: sids, Tracked: sids}

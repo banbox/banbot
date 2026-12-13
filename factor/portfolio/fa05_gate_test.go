@@ -16,7 +16,7 @@ func TestAbsoluteScoreGateTopBottomKAndLifecyclePolicy(t *testing.T) {
 		u := fcore.Universe{Version: "u1", Investable: []int32{1, 2, 3, 4}, Tradable: []int32{1, 2, 3, 4}, Reference: []int32{1, 2, 3, 4}, Static: true}
 		vals := map[int32]fcore.Numeric{}
 		for sid, sc := range scores {
-			vals[sid] = fcore.Numeric{sc, fcore.Valid}
+			vals[sid] = fcore.Numeric{Value: sc, Validity: fcore.Valid}
 		}
 		f := fcore.Frame{SnapshotID: "snap", PlanHash: "fp", DecisionTime: 1000, GridTime: 1000, Values: map[string]map[int32]fcore.Numeric{"score": vals}}
 		s := PortfolioSpec{
@@ -137,10 +137,10 @@ func TestExposureScalesHelperAndConfigHashStability(t *testing.T) {
 	f := fcore.Frame{
 		SnapshotID: "snap", PlanHash: "fp", DecisionTime: 1000, GridTime: 1000,
 		Values: map[string]map[int32]fcore.Numeric{
-			"score":          {1: {0.5, fcore.Valid}, 2: {-0.5, fcore.Valid}},
-			"exposure_scale": {1: {0.5, fcore.Valid}, 2: {0.5, fcore.Valid}},
-			"long_scale":     {1: {1.5, fcore.Valid}, 2: {1.5, fcore.Valid}},   // clamped to 1.0 -> 0.5 * 1.0 = 0.5
-			"short_scale":    {1: {-0.2, fcore.Valid}, 2: {-0.2, fcore.Valid}}, // clamped to 0.0 -> 0.5 * 0.0 = 0.0
+			"score":          {1: {Value: 0.5, Validity: fcore.Valid}, 2: {Value: -0.5, Validity: fcore.Valid}},
+			"exposure_scale": {1: {Value: 0.5, Validity: fcore.Valid}, 2: {Value: 0.5, Validity: fcore.Valid}},
+			"long_scale":     {1: {Value: 1.5, Validity: fcore.Valid}, 2: {Value: 1.5, Validity: fcore.Valid}},   // clamped to 1.0 -> 0.5 * 1.0 = 0.5
+			"short_scale":    {1: {Value: -0.2, Validity: fcore.Valid}, 2: {Value: -0.2, Validity: fcore.Valid}}, // clamped to 0.0 -> 0.5 * 0.0 = 0.0
 		},
 	}
 	ls, ss, ok := ExposureScales(f, u)
@@ -150,7 +150,7 @@ func TestExposureScalesHelperAndConfigHashStability(t *testing.T) {
 
 	// All invalid scale values fall back to 1.0
 	fInvalid := fcore.Frame{Values: map[string]map[int32]fcore.Numeric{
-		"long_scale": {1: {math.NaN(), fcore.Warmup}, 2: {math.NaN(), fcore.Missing}},
+		"long_scale": {1: {Value: math.NaN(), Validity: fcore.Warmup}, 2: {Value: math.NaN(), Validity: fcore.Missing}},
 	}}
 	ls, ss, ok = ExposureScales(fInvalid, u)
 	if !ok || ls != 1 || ss != 1 {
@@ -182,7 +182,7 @@ func TestExposureScalesHelperAndConfigHashStability(t *testing.T) {
 	// Round 2: exposure_scale drops to 0.0 -> must succeed with same checkpoint ConfigHash and flatten SID 1 to "0"!
 	f2 := fcore.CloneFrame(f)
 	f2.DecisionTime, f2.GridTime = 2000, 2000
-	f2.Values["exposure_scale"] = map[int32]fcore.Numeric{1: {0, fcore.Valid}, 2: {0, fcore.Valid}}
+	f2.Values["exposure_scale"] = map[int32]fcore.Numeric{1: {Value: 0, Validity: fcore.Valid}, 2: {Value: 0, Validity: fcore.Valid}}
 	spec2 := spec1
 	spec2.DecisionTime, spec2.ExecutableAt, spec2.ExpireAt, spec2.PlanSequence = 2000, 2001, 2999, 2
 	r2 := ProposePolicy(t, policy, PortfolioContext{

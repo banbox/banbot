@@ -84,7 +84,7 @@ func TestRunnerDriftThresholdAndHybridStopLifecycleReplay(t *testing.T) {
 	makeBase := func() Config {
 		return Config{
 			Mode:             Weights,
-			Chunks:           []finput.Chunk{{archivePath, hour, 8*hour + 2}},
+			Chunks:           []finput.Chunk{{Path: archivePath, From: hour, To: 8*hour + 2}},
 			MaxRecords:       2000,
 			MaxPending:       10,
 			DecisionInterval: hour,

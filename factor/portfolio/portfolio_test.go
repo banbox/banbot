@@ -14,7 +14,7 @@ func portfolioFixture() (fcore.Frame, fcore.Universe, PortfolioSpec) {
 	for sid := int32(1); sid <= 24; sid++ {
 		u.Investable = append(u.Investable, sid)
 		u.Tradable = append(u.Tradable, sid)
-		scores[sid] = fcore.Numeric{float64(sid), fcore.Valid}
+		scores[sid] = fcore.Numeric{Value: float64(sid), Validity: fcore.Valid}
 	}
 	f := fcore.Frame{SnapshotID: "snapshot", PlanHash: "factor-plan", DecisionTime: 1000, Values: map[string]map[int32]fcore.Numeric{"score": scores}}
 	s := PortfolioSpec{StrategyID: "strategy", AccountID: "account", DecisionTime: 1000, ExecutableAt: 1001, ExpireAt: 2000, PlanSequence: 1, SnapshotID: f.SnapshotID, PlanHash: "strategy-plan", FactorPlanHash: f.PlanHash, UniverseVersion: u.Version, Budget: FrozenBudget{Version: "budget1", Currency: "USDT", NAV: 1000}, Mode: Full}
@@ -22,8 +22,8 @@ func portfolioFixture() (fcore.Frame, fcore.Universe, PortfolioSpec) {
 }
 func TestTopBottomPortfolio24AssetsFrozenNAVAndTies(t *testing.T) {
 	f, u, s := portfolioFixture()
-	f.Values["score"][2] = fcore.Numeric{1, fcore.Valid}
-	f.Values["score"][12] = fcore.Numeric{0, fcore.Null}
+	f.Values["score"][2] = fcore.Numeric{Value: 1, Validity: fcore.Valid}
+	f.Values["score"][12] = fcore.Numeric{Value: 0, Validity: fcore.Null}
 	p, d, err := TopBottomK(f, "score", u, s, 10)
 	if err != nil || p == nil || len(d) != 0 {
 		t.Fatalf("build: %v %v", d, err)
@@ -57,12 +57,12 @@ func TestTopBottomPortfolio24AssetsFrozenNAVAndTies(t *testing.T) {
 func TestPortfolioSkipsConstantInsufficientAndRejectsIdentity(t *testing.T) {
 	f, u, s := portfolioFixture()
 	for sid := range f.Values["score"] {
-		f.Values["score"][sid] = fcore.Numeric{2, fcore.Valid}
+		f.Values["score"][sid] = fcore.Numeric{Value: 2, Validity: fcore.Valid}
 	}
 	if p, d, err := TopBottomK(f, "score", u, s, 10); p != nil || err != nil || d[0].Code != "constant-scores" {
 		t.Fatalf("constant decision: %+v %v", d, err)
 	}
-	f.Values["score"][1] = fcore.Numeric{math.NaN(), fcore.Valid}
+	f.Values["score"][1] = fcore.Numeric{Value: math.NaN(), Validity: fcore.Valid}
 	u.Investable = u.Investable[:20]
 	if p, d, err := TopBottomK(f, "score", u, s, 10); p != nil || err != nil || d[0].Code != "insufficient-scores" {
 		t.Fatalf("invalid scores admitted: %+v %v", d, err)

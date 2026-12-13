@@ -78,7 +78,7 @@ func scriptEntryFilter(ref runner.ScriptRef, opts runner.ScriptHookOptions, iden
 			if allow {
 				action = "allow"
 			}
-			audit.Record(allow, &runner.ScriptHookEvent{c.DecisionTime, subject, "error", err.Error(), action})
+			audit.Record(allow, &runner.ScriptHookEvent{DecisionTime: c.DecisionTime, Subject: subject, Kind: "error", Message: err.Error(), Action: action})
 			return allow
 		}
 		audit.Record(allow, nil)

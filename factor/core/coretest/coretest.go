@@ -124,7 +124,7 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		}
 	}
 	if len(latest) == 0 {
-		return fcore.Numeric{math.NaN(), fcore.Missing}
+		return fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}
 	}
 	ends := make([]int64, 0, len(latest))
 	for end := range latest {
@@ -133,13 +133,13 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 	sort.Slice(ends, func(i, j int) bool { return ends[i] < ends[j] })
 	cell := func(row *orm.FinRow) fcore.Numeric {
 		if row == nil {
-			return fcore.Numeric{math.NaN(), fcore.Missing}
+			return fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}
 		}
 		value, stated := row.Items[field]
 		if !stated {
-			return fcore.Numeric{math.NaN(), fcore.Null}
+			return fcore.Numeric{Value: math.NaN(), Validity: fcore.Null}
 		}
-		return fcore.Numeric{value, fcore.Valid}
+		return fcore.Numeric{Value: value, Validity: fcore.Valid}
 	}
 	current := latest[ends[len(ends)-1]]
 	var base *orm.FinRow
@@ -170,9 +170,9 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		return then
 	}
 	if then.Value == 0 {
-		return fcore.Numeric{math.NaN(), fcore.NonFinite}
+		return fcore.Numeric{Value: math.NaN(), Validity: fcore.NonFinite}
 	}
-	return fcore.Numeric{(now.Value - then.Value) / math.Abs(then.Value), fcore.Valid}
+	return fcore.Numeric{Value: (now.Value - then.Value) / math.Abs(then.Value), Validity: fcore.Valid}
 }
 
 func RandomFinRows(rng *rand.Rand, from, to int64, quarters int) []*orm.FinRow {

@@ -208,9 +208,9 @@ func TestFA06WarmupFallbackLongShortSidesAndLifecycleColumnBinding(t *testing.T)
 	f := fcore.Frame{
 		SnapshotID: "snap", PlanHash: "fp", DecisionTime: 1000, GridTime: 1000,
 		Values: map[string]map[int32]fcore.Numeric{
-			"score":      {1: {3.0, fcore.Valid}, 2: {2.0, fcore.Valid}, 3: {1.0, fcore.Valid}},
-			"volatility": {1: {0.01, fcore.Valid}, 2: {0.03, fcore.Valid}, 3: {0.05, fcore.Valid}},
-			"beta":       {1: {2.0, fcore.Valid}, 2: {2.0, fcore.Valid}, 3: {1.0, fcore.Valid}},
+			"score":      {1: {Value: 3.0, Validity: fcore.Valid}, 2: {Value: 2.0, Validity: fcore.Valid}, 3: {Value: 1.0, Validity: fcore.Valid}},
+			"volatility": {1: {Value: 0.01, Validity: fcore.Valid}, 2: {Value: 0.03, Validity: fcore.Valid}, 3: {Value: 0.05, Validity: fcore.Valid}},
+			"beta":       {1: {Value: 2.0, Validity: fcore.Valid}, 2: {Value: 2.0, Validity: fcore.Valid}, 3: {Value: 1.0, Validity: fcore.Valid}},
 		},
 	}
 	spec := PortfolioSpec{
