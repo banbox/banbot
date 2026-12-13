@@ -500,7 +500,7 @@ func legacyMarketOptions(t *testing.T) func(*config.Config, *Options) {
 
 // The legacy order sender fences every trading venue session of the runtime: each account owns a sender on the
 // session of its own broker (accounts.<name>.venue) and on no other.
-func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
+func TestFencedSenderFencesEveryTradingVenue(t *testing.T) {
 	cfg := multiMarketConfig()
 	delete(cfg.Markets, "cn_stock") // two markets, both with a broker
 	crypto := newFakeVenue("fxc", banexg.MarketLinear, fakePerp("BTC/USDT:USDT", "BTC", "USDT"))
@@ -564,7 +564,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 }
 
 // A market without a broker cannot send orders: the legacy sender fails with the typed not-supported error.
-func TestLegacySenderRejectsDataOnlyMarket(t *testing.T) {
+func TestFencedSenderRejectsDataOnlyMarket(t *testing.T) {
 	cfg := multiMarketConfig()
 	delete(cfg.Markets, "crypto")
 	delete(cfg.Markets, "us_stock")

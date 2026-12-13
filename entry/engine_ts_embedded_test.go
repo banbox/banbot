@@ -182,7 +182,7 @@ func TestTimeSeriesProductionHasNoLegacyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil)
-	if err == nil || !strings.Contains(err.Error(), "legacy live sender is disabled") {
+	if err == nil || !strings.Contains(err.Error(), "former live sender is disabled") {
 		t.Fatalf("missing shared policy reached old sender or session I/O: %v", err)
 	}
 }
@@ -219,7 +219,7 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil); err == nil || !strings.Contains(err.Error(), "legacy live sender is disabled") {
+	if err := runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil); err == nil || !strings.Contains(err.Error(), "former live sender is disabled") {
 		t.Fatalf("dry_run reached legacy runtime: %v", err)
 	}
 }

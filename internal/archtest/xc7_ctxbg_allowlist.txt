@@ -21,7 +21,6 @@ execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after
 execution/store/archive.go 1  # WithoutCancel: the archive checkpoint read must complete once the history archive is committed, even when the request ctx is canceled
 execution/store/repository_sql.go 2  # WithoutCancel: prepared statements are cached per connection and the repo bg ctx finishes in-flight persist steps after the request ctx is canceled (persist-before-send must not be cut mid-transaction)
 execution/store/storage_history.go 4  # WithoutCancel: history lookups/stats run inside a transaction that must finish consistently after the request ctx is canceled
-execution/store/storage_schema.go 1  # schema-migration boundary txn runs inside the open-time migration, which has no caller ctx (see store.go)
 execution/store/store.go 1  # OpenStoreWithLeaseDir is a synchronous constructor with no caller ctx (72 call sites incl. tests); its schema migration is a bounded local SQLite transaction at open
 execution/venue/paper.go 1  # SetMarketState: SettleHost.ObserveBar and its biz/orders hub callers carry no ctx; SetMarketStateContext is the ctx form (drop when the hub threads ctx)
 execution/venue/paper_persistence.go 2  # BindStore has no caller ctx (bind runs once at account startup); the commit-outcome recheck is WithoutCancel(ctx)+1s timeout because a commit error is not proof of absence and the head must be re-read before rolling back volatile state

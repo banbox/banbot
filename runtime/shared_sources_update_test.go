@@ -806,7 +806,7 @@ func TestLiveSubscriptionUpdateRejectsSharedLegacyBeforeCandidateStartup(t *test
 	nextCfg := replacementConfig(t, f, nextSource.name, []int32{2}, []int32{1, 2})
 	next := replacementEngine(t, f, nextCfg, &closedGridSink{})
 	defer next.Stop()
-	if committed, err := updateReplacement(owner, context.Background(), nextCfg, next); committed || err == nil || !strings.Contains(err.Error(), "fixed legacy") {
+	if committed, err := updateReplacement(owner, context.Background(), nextCfg, next); committed || err == nil || !strings.Contains(err.Error(), "fixed TS") {
 		t.Fatalf("shared legacy candidate accepted: %v %v", committed, err)
 	}
 	if nextSource.latest() != nil || oldSource.latest().handle.stopped.Load() {
