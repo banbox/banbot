@@ -373,12 +373,20 @@ func (p *parser) prefix(depth int) *Node {
 		return p.newNode(Node{Kind: Str, Name: name, Pos: t.pos})
 	case tIdent:
 		name := t.text
+		end, tight := t.pos+len(t.text), true // tight: name is still the source slice (no blanks around dots)
 		for p.tok.kind == tOp && p.tok.text == "." && p.err == nil {
+			dot := p.tok.pos
 			p.next()
 			if p.tok.kind != tIdent {
 				return p.fail(p.tok.pos, "expected name after dot, got %q", p.tok.text)
 			}
-			name = p.src[t.pos : p.tok.pos+len(p.tok.text)]
+			if tight && dot == end && p.tok.pos == dot+1 {
+				name = p.src[t.pos : p.tok.pos+len(p.tok.text)]
+			} else {
+				tight = false
+				name += "." + p.tok.text
+			}
+			end = p.tok.pos + len(p.tok.text)
 			p.next()
 		}
 		if p.tok.kind == tOp && p.tok.text == "(" {

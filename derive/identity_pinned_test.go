@@ -19,3 +19,16 @@ func TestIdentityPinned(t *testing.T) {
 		}
 	}
 }
+
+func TestSpacedFieldReferenceIsTheSameProgram(t *testing.T) {
+	legs := map[string]Leg{"A": {Symbol: "A"}}
+	spaced, err1 := Canonical(&Spec{TimeFrame: "1m", Legs: legs, Outputs: []Output{{"o", "A . close"}}})
+	tight, err2 := Canonical(&Spec{TimeFrame: "1m", Legs: legs, Outputs: []Output{{"o", "A.close"}}})
+	if err1 != nil || err2 != nil || spaced != tight {
+		t.Fatalf("A . close = %s (%v), A.close = %s (%v)", spaced, err1, tight, err2)
+	}
+	const old = "56db5db72b3bc25b8fce4721e9de29d1a51e895753a41d9e76f5162b09f7391d" // hash of the preceding compiler
+	if spaced != old {
+		t.Fatalf("identity %s, want %s", spaced, old)
+	}
+}
