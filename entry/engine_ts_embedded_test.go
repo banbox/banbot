@@ -27,7 +27,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
@@ -317,7 +316,7 @@ func TestTimeSeriesExecutionAccountInjectsQuoteAndCreatesLedgerParents(t *testin
 	verified := 0
 	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
 	session.hooks.Verify = func(*biz.RuntimeDeps) error { verified++; return nil }
-	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.LiveShell) error { return want })
+	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *runtimepkg.LiveShell) error { return want })
 	if !errors.Is(err, want) {
 		t.Fatalf("account did not finish bootstrap/recovery and reach startup: %v", err)
 	}
@@ -465,7 +464,7 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 		t.Error("a Hub robot holds no credentials and must not run the account check")
 		return nil
 	}
-	err = session.runTimeSeriesHubAccount(ctx, snapshot, c, binding, client, func(_ context.Context, trader *live.LiveShell) error {
+	err = session.runTimeSeriesHubAccount(ctx, snapshot, c, binding, client, func(_ context.Context, trader *runtimepkg.LiveShell) error {
 		return want
 	})
 	if !errors.Is(err, want) {
@@ -516,7 +515,7 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 				t.Fatal(err)
 			}
 			started := false
-			err = session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *live.LiveShell) error { started = true; return nil })
+			err = session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(context.Context, *runtimepkg.LiveShell) error { started = true; return nil })
 			if err == nil || !strings.Contains(err.Error(), reason) {
 				t.Fatalf("restored mismatch was not rejected before recovery: %v", err)
 			}

@@ -11,8 +11,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/notify"
+	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
 	"github.com/banbox/banbot/script/stratjs"
@@ -95,7 +95,7 @@ func (sh *scriptShared) readProviders(asOfMS int64) script.Providers {
 // startScriptHost wires one live runtime: shared store, read providers and the
 // signal runner. It must run BEFORE trader.StartWebAPI so the MCP registry sees
 // the script environment. Returns a plain error (no typed nil).
-func startScriptHost(trader *live.LiveShell) error {
+func startScriptHost(trader *runtimepkg.LiveShell) error {
 	deps := trader.RuntimeDependencies()
 	if deps == nil || deps.Config == nil || deps.Config.DataDir() == "" {
 		return nil // not runtime-bound (legacy path): scripts stay disabled
@@ -112,7 +112,7 @@ func startScriptHost(trader *live.LiveShell) error {
 		Providers: func(context.Context) script.Providers { return sh.readProviders(0) },
 	})
 	sh.deps.Store(deps)
-	if _, sErr := live.StartScriptSignal(trader, live.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
+	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
 		return sErr
 	}
 	return nil

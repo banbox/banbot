@@ -20,7 +20,6 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -662,11 +661,11 @@ func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, s
 	return executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
 }
 
-func runExplicitTrade(opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTrade(opts RunOptions, startup runtime.ShellStartupFunc) *errs.Error {
 	return runExplicitTradeContext(context.Background(), opts, startup)
 }
 
-func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup runtime.ShellStartupFunc) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}

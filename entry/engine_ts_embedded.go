@@ -25,7 +25,6 @@ import (
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/live"
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
@@ -180,7 +179,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 
 // runTimeSeriesExecutionAccount runs one embedded time-series account owner: plan (validation), assemble
 // (adapter, bridge, runtime options), launch, run.
-func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, startup live.ShellStartupFunc) (result error) {
+func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, startup runtimepkg.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	plan, err := s.planTimeSeriesExecution(ctx, snapshot, c, &binding)

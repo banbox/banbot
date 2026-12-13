@@ -27,7 +27,6 @@ import (
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/live"
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
@@ -37,7 +36,7 @@ func (s *explicitEntrySession) runFactorsLive(ctx context.Context, snapshot *con
 
 // runFactorsLiveWithStartup runs one embedded factor account owner: plan (validation), assemble (adapter,
 // bridges, runtime options), launch, run the engines.
-func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, out io.Writer, startup live.ShellStartupFunc, sourceOptions ...datasource.SubscriptionPlanOptions) (resultErr error) {
+func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, out io.Writer, startup runtimepkg.ShellStartupFunc, sourceOptions ...datasource.SubscriptionPlanOptions) (resultErr error) {
 	c, venue, err := s.checkFactorLiveBinding(snapshot, configs, &binding)
 	if err != nil {
 		return err

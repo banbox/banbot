@@ -34,7 +34,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
@@ -454,7 +453,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	storage, _ := factorKlineStorageFixture(t, time.Now().UnixMilli()/60000*60000)
 	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}, storage: storage, netDisable: true}
 	startupCalls := 0
-	err = session.runFactorsLiveWithStartup(ctx, snapshot, []runner.Config{c}, binding, &output, func(_ context.Context, trader *live.LiveShell) error {
+	err = session.runFactorsLiveWithStartup(ctx, snapshot, []runner.Config{c}, binding, &output, func(_ context.Context, trader *runtimepkg.LiveShell) error {
 		startupCalls++
 		if len(trader.RuntimeDependencies().Strategies.CollectJobs()) != 1 {
 			return fmt.Errorf("startup lacks actual TS job")
@@ -517,7 +516,7 @@ func TestLiveRunPrecancelledOpensNoResources(t *testing.T) {
 		t.Fatal(loadErr)
 	}
 	started := false
-	runErr := runTrade(ctx, RunOptions{}, spec, func(context.Context, *live.LiveShell) error { started = true; return nil }, liveOptions{})
+	runErr := runTrade(ctx, RunOptions{}, spec, func(context.Context, *runtimepkg.LiveShell) error { started = true; return nil }, liveOptions{})
 	if runErr == nil || !strings.Contains(runErr.Error(), context.Canceled.Error()) || started {
 		t.Fatalf("cancelled run allocated account resources or started source: %v", runErr)
 	}
