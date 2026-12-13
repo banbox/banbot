@@ -35,7 +35,7 @@ import (
 var ctxRoots = []string{"main.go", "cli/", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
 
 // excludedTrees are skipped when scanning (vendored/scratch/worktrees).
-var xc7Skip = map[string]bool{".worktrees": true, "tmp": true, "_testcom": true, ".git": true, "node_modules": true, "ui": true}
+var xc7Skip = map[string]bool{".worktrees": true, "tmp": true, ".git": true, "node_modules": true, "ui": true}
 
 type xc7Hit struct {
 	File string

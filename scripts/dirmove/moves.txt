@@ -30,6 +30,6 @@ rpc                        notify/channel   pkg=channel
 runtimeplan                runtime/plan     pkg=plan
 tools                      cli/tool/offline pkg=offline
 
-# Not moved (see doc/arch_review/directory_plan.md): _testcom stays hidden from ./... by its underscore (moving it
-# would expose 60 unkeyed banta.Kline literals to go vet); tmp/go.mod is the scratch-module boundary that
+# Not moved (see doc/arch_review/directory_plan.md): _testcom is already moved to internal/testenv/klinefx (keyed literals);
+# series stays at the root (see directory_plan.md §2.3); tmp/go.mod is the scratch-module boundary that
 # scripts/module_isolation_test.go guards. The "rm <path>" directive exists for later cleanups.
