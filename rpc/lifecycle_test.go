@@ -14,7 +14,11 @@ import (
 )
 
 func newLifecycleWebHook() *WebHook {
-	return NewWebHook("lifecycle", map[string]interface{}{"type": "test"})
+	hook, err := NewWebHook("lifecycle", map[string]interface{}{"type": "test"})
+	if err != nil {
+		panic(err)
+	}
+	return hook
 }
 
 func TestPrepareRequestConcurrentCacheMiss(t *testing.T) {
