@@ -20,7 +20,7 @@
 
 `ExecuteContext` 接受规范的双横线长参数，并兼容旧单横线长参数。无子命令时启动开发 Web；只传普通选项也可能进入隐式 Web 分支。工具集成应显式提供子命令，如 `[]string{"backtest", "--datadir", dataDir}`，并检查返回错误。未被命令处理的参数约束错误（`*config.BadParamError`）会转换为返回的错误，其他 panic 原样抛出。`RunCmd` 将错误以 `Error: <msg>` 写入 stderr 并以退出码 1 结束。
 
-`RunBackTest(RunOptions)`、`RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`、`RunHub(Process, socket)`、`RunDownData(Process)`、`RunSeriesDown(Process, names)` 等函数接收类型化的 `entry.Process`（`config.LoadOptions` + `config.LogOptions` + 进程开关）与各自的选项/请求结构，宿主可直接运行对应任务；不再有 `config.CmdArgs`。
+`RunBackTest(RunOptions)`、`RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`、`RunHub(Process, socket)`、`RunDownData(Process)`、`RunSeriesDown(Process, names)` 等函数接收类型化的 `entry.Process`（`config.LoadOptions` + `config.LogOptions` + 进程开关）与各自的选项/请求结构，宿主可直接运行对应任务。
 
 ## 统一策略分派
 

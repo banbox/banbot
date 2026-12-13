@@ -6,7 +6,7 @@ orm 包提供了数据库访问和数据模型定义的功能。
 
 ## Runtime 存储与品种目录
 
-显式运行器将 `storage.Storage` 和 `catalog.Catalog` 注入 Runtime。Storage 是连接与后端能力的显式依赖，Catalog 保存任务自己的品种目录（证券主表的内存视图）、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。进程级只保留默认存储与连接池（`Setup`、`Conn`、`CurrentStorage`、`DefaultSeriesRepo`/`DefaultSeriesStore`），它们不携带任何任务的品种目录。
+显式运行器将 `storage.Storage` 和 `catalog.Catalog` 注入 Runtime。Storage 是连接与后端能力的显式依赖，Catalog 保存任务自己的品种目录（证券主表的内存视图）、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。orm 没有进程级默认存储、连接池或 SeriesStore：需要存储的入口都显式接收 `*storage.Storage`（或绑定了存储的 `Catalog`）。
 
 ## 重要结构体
 
@@ -221,13 +221,13 @@ _ = events
 常用字段读取签名如下（`q` 为所属 Storage 的 Queries，并通过 `WithKlineRuntimeOptions` 绑定任务选项；`limit=0` 不限制行数，应自行按窗口分页）：
 
 ```go
-func (q *Queries) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
-// ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
-func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
+func (q Store) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
+// Store 来自 series.On(q)；ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
+func (q Store) GetSeriesFields(ctx context.Context, exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
 
-写入使用 `q.Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`：带 `Ins` 时登记写入区间，仅给 `Sid` 时只写行。
+写入使用 `series.On(q).Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`：带 `Ins` 时登记写入区间，仅给 `Sid` 时只写行。
 
 传入所需字段列表以读取扩展列。DataSeries 查询返回原始价格并附带 Adj；不会自动应用复权。需要完整自定义字段时，不要转换为 `banexg.Kline` 再转回。
 
@@ -277,14 +277,8 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 
 ## 数据库连接相关
 
-### Setup
-初始化进程默认存储与连接池；`auto_create` 为 true 时执行 schema 迁移。它不加载品种目录。任务自有的存储使用 `OpenStorage` + `Storage.EnsureSchema`。
-
-返回：
-- `*errs.Error` - 初始化过程中的错误信息
-
 ### OpenStorage
-按数据库配置打开一个由调用方持有的连接池（`*Storage`），不修改包级全局状态。QuestDB 本机不可达时会尝试自动安装启动。
+`storage.OpenStorage` 按数据库配置打开一个由调用方持有的连接池（`*Storage`），不修改包级全局状态。QuestDB 本机不可达时会尝试自动安装启动。
 
 参数：
 - `ctx context.Context` - 上下文对象
@@ -296,48 +290,42 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 - `*errs.Error` - 错误信息
 
 ### Storage.EnsureSchema
-当 `dbCfg.AutoCreate` 为 true 时，按后端执行 QuestDB 或 TimescaleDB 的 schema 初始化/迁移；同一进程内每个存储标识只成功执行一次，失败可重试。`OpenStorage` 不会自动建表，命令行运行时入口会在打开存储后调用它。
+`(s *Storage) EnsureSchema(ctx, dbCfg, steps []RefSchemaStep)`：当 `dbCfg.AutoCreate` 为 true 时，按后端执行 QuestDB 或 TimescaleDB 的 schema 初始化/迁移，并在迁移与行情表之后执行参考表建表步骤 `steps`（运行时入口传 `schemas.RefSteps()`；`orm/fin`、`orm/refdata` 各提供 `SchemaStep()`）；同一进程内每个存储标识只成功执行一次，失败可重试。`OpenStorage` 不会自动建表，命令行运行时入口会在打开存储后调用它。
 
 参数：
 - `ctx context.Context` - 上下文对象
 - `dbCfg *config.DatabaseConfig` - 数据库配置
+- `steps []RefSchemaStep` - 参考表建表步骤，运行时传 `schemas.RefSteps()`
 
 返回：
 - `*errs.Error` - 迁移错误信息
 
-### Conn
-从进程默认存储获取数据库连接和查询对象。返回的查询句柄未绑定品种目录；任务内使用 `Storage.Conn(ctx)` 或 `Catalog.Conn(ctx)`。
+### Storage.Conn
+`(s *Storage) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error)` 从该存储获取数据库连接和查询对象；`(s *Catalog) Conn(ctx)` 同样返回绑定了该品种目录的查询句柄。
 
 参数：
 - `ctx context.Context` - 上下文对象，用于控制请求的生命周期
 
 返回：
-- `*Queries` - 数据库查询对象
+- `*Queries` - 数据库查询对象（`orm/storage`）
 - `*pgxpool.Conn` - 数据库连接对象
 - `*errs.Error` - 错误信息
 
-### SetDbPath
-设置数据库路径。
+### sqlitex.Registry.Open
+`orm/sqlitex` 的 `(r *Registry) Open(ctx, src *Source, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error)` 打开 banbot 本地 SQLite 辅助数据库（`Source{Name, Schema, Probe, Reapply}` 描述库的建表语句）。它只用于本地辅助状态；行情和通用时序数据使用配置的 QuestDB 或 TimescaleDB（`OpenStorage`）。
 
 参数：
-- `key string` - 数据库标识键
-- `path string` - 数据库文件路径
-
-### DbLite
-创建 banbot 本地 SQLite 辅助数据库连接。它只用于本地辅助状态；行情和通用时序数据通过 `Setup`/`Conn` 使用配置的 QuestDB 或 TimescaleDB。
-
-参数：
-- `src string` - 数据源名称
+- `src *Source` - 数据库种类（名称与建表）
 - `path string` - 数据库文件路径
 - `write bool` - 是否可写
-- `timeoutMs int64` - 连接持有超时（毫秒），超时仍未 `Close()` 时记录错误日志；0 表示不监控
+- `timeoutMs int64` - SQLite busy 超时，也是连接持有超时（毫秒），超时仍未 `Close()` 时记录错误日志
 
 返回：
-- `*TrackedDB` - 内嵌 `*sql.DB` 的带跟踪连接句柄，使用完毕应调用 `Close()`（不会关闭底层共享连接池）
+- `*TrackedDB` - 内嵌 `*sql.DB` 的带跟踪连接句柄，使用完毕应调用 `Close()`（不会关闭底层共享连接池，连接池归 `Registry`，由 `Registry.Close()` 释放）
 - `*errs.Error` - 错误信息
 
 ### NewDbErr
-创建数据库错误对象。
+`storage.NewDbErr` 创建数据库错误对象。
 
 参数：
 - `code int` - 错误码
@@ -349,11 +337,13 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 ## 交易所相关
 
 ### LoadMarkets
-加载交易所市场数据。`LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool)` 是使用指定品种目录的形式。
+`catalog.LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad)` 加载交易所市场数据：场所配置了市场快照时读取快照，否则从交易所加载；合约场所返回空时按目录已知品种重新加载。`state` 可为 nil（不涉及品种目录）。`MarketLoad{Config, DataDir, Core}` 由 `catalog.MarketLoadOf(snapshot, runtimeCore)` 构建。
 
 参数：
+- `state *Catalog` - 品种目录，可为 nil
 - `exchange banexg.BanExchange` - 交易所接口
 - `reload bool` - 是否强制重新加载
+- `load MarketLoad` - 配置快照、数据目录与核心状态
 
 返回：
 - `banexg.MarketMap` - 市场数据映射
@@ -361,7 +351,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 
 ## 交易对相关
 
-品种目录只存在于任务的 `*Catalog` 上（`Runtime.Symbols`，策略和数据依赖中为 `deps.Symbols`），orm 没有包级品种目录或包级品种查询函数。`Catalog` 是证券主表的内存视图，可同时容纳任意多个 scope 与场所的品种，不按交易所或市场拒绝品种；可选的默认场所（`NewCatalogForVenue(venue)`、`NewCatalogWithStorage(storage, allocator, venue)`）只用于 `Resolve(symbol)`。`ListVenue`、`BySID` 等返回的共享快照不要修改。未绑定品种目录的查询句柄在需要解析品种时返回错误，可用 `(*Queries).WithCatalog(catalog)` 绑定。`EnsureCurSymbolsWithSymbolState` 只接受当前交易所市场表中的品种；自定义抽象标的用 `Catalog.Register` 登记。
+品种目录只存在于任务的 `*Catalog` 上（`Runtime.Symbols`，策略和数据依赖中为 `deps.Symbols`），orm 没有包级品种目录或包级品种查询函数。`Catalog` 是证券主表的内存视图，可同时容纳任意多个 scope 与场所的品种，不按交易所或市场拒绝品种；可选的默认场所（`NewCatalogForVenue(venue)`、`NewCatalogWithStorage(storage, allocator, venue)`）只用于 `Resolve(symbol)`。`ListVenue`、`BySID` 等返回的共享快照不要修改。未绑定品种目录的查询句柄在需要解析品种时返回错误，可用 `catalog.On(q).WithCatalog(catalog)` 绑定。`download.EnsureCurSymbolsWithRuntimeConfig` 只接受当前交易所市场表中的品种；自定义抽象标的用 `Catalog.Register` 登记。
 
 ### Catalog.BySID
 `(s *Catalog) BySID(id int32) *Instrument` 通过 sid 获取品种的当前版本，不存在返回 nil。
@@ -434,18 +424,19 @@ target := items[0] // target.ID 即 sid
 `(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` 返回品种解析后的交易规则，按品种版本缓存。`SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` 设置规则 profile 的解析方式；`CalendarOf(sid int32) (id, tz string, ok bool)` 返回品种的日历 ID 与时区。
 
 ### CatalogQueries.LoadVenue
-`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll()` 加载全部品种与别名。句柄由 `(*Queries).WithCatalog(catalog)` 取得。
+`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll()` 加载全部品种与别名。句柄由 `catalog.On(q).WithCatalog(catalog)` 取得。
 
 ### 按时点读取
-`(q *Queries) ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
+（`catalog.On(q)`）`ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
 
-### EnsureCurSymbolsWithSymbolState
-`EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error` 确保当前交易所的指定交易对已登记到该品种目录。按任务配置登记时使用 `EnsureCurSymbolsWithRuntimeConfig(state, exchange, symbols, cfg *config.Config, dataDir string, runtimeCore *core.State)`。
+### EnsureCurSymbolsWithRuntimeConfig
+`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` 按任务配置确保当前交易所的指定交易对已登记到该品种目录。
 
 参数：
 - `state *Catalog` - 所属任务的品种目录
 - `exchange banexg.BanExchange` - 交易所接口
 - `symbols []string` - 交易对名称列表
+- `cfg *config.Config`、`dataDir string`、`runtimeCore *core.State` - 任务配置、数据目录与核心状态
 
 返回：
 - `*errs.Error` - 错误信息
@@ -461,13 +452,14 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### InitListDatesWithExchange
-`InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *errs.Error` 初始化该品种目录中交易对的上市日期信息。
+`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.BanExchange) *errs.Error` 初始化该品种目录中交易对的上市日期信息。
 
 ### EnsureListDates
-确保交易对的上市日期信息已加载。
+`download.EnsureListDates` 确保交易对的上市日期信息已加载。
 
 参数：
-- `sess *Queries` - 数据库查询对象
+- `ctx context.Context` - 上下文对象
+- `q *catalog.CatalogQueries` - 绑定了品种目录的查询对象
 - `exchange banexg.BanExchange` - 交易所接口
 - `exsMap map[int32]*Instrument` - 交易对映射
 - `exsList []*Instrument` - 交易对列表
@@ -487,7 +479,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### MapExSymbolsWithSymbolState
-`MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` 将交易对名称列表映射为交易对信息映射；`state` 为 nil 时不解析任何品种。
+`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` 将交易对名称列表映射为交易对信息映射；`state` 为 nil 时不解析任何品种。
 
 参数：
 - `state *Catalog` - 所属任务的品种目录
@@ -500,29 +492,12 @@ target := items[0] // target.ID 即 sid
 
 ## K线数据相关
 
-### AutoFetchOHLCV
+### AutoFetchSeries
 
-以下 OHLCV 接口是固定字段兼容视图；任意扩展字段与通用序列使用上文 DataSeries/字段查询接口。
-
-自动获取K线数据，支持数据补全和未完成K线。
-
-参数：
-- `exchange banexg.BanExchange` - 交易所接口
-- `exs *Instrument` - 交易对信息
-- `timeFrame string` - 时间周期
-- `startMS int64` - 开始时间(毫秒)
-- `endMS int64` - 结束时间(毫秒)
-- `limit int` - 限制数量
-- `withUnFinish bool` - 是否包含未完成K线
-- `pBar *cliui.PrgBar` - 进度条
-
-返回：
-- `[]*AdjInfo` - 价格调整信息
-- `[]*banexg.Kline` - K线数据
-- `*errs.Error` - 错误信息
+以下 OHLCV 接口是固定字段兼容视图；任意扩展字段与通用序列使用上文 DataSeries/字段查询接口。自动获取（含数据补全和未完成 K 线）使用 `download.On(q).AutoFetchSeries(exchange, exs, timeFrame, startMS, endMS, limit, withUnFinish, pBar)`，返回 `([]*AdjInfo, []*DataSeries, *errs.Error)`；`AutoFetchSeriesWithOptions` 额外接收 `storage.KlineRuntimeOptions`。
 
 ### GetOHLCV
-获取K线数据。
+`download.On(q).GetOHLCV` 获取K线数据（已弃用，新代码用 `series.On(q).GetSeries`）。
 
 参数：
 - `exs *Instrument` - 交易对信息
@@ -537,8 +512,8 @@ target := items[0] // target.ID 即 sid
 - `[]*banexg.Kline` - K线数据
 - `*errs.Error` - 错误信息
 
-### BulkDownOHLCV
-批量下载K线数据。
+### BulkDownOHLCVWithOptions
+`download.BulkDownOHLCVWithOptions` 批量下载K线数据，下载策略与存储由 `options` 提供。
 
 参数：
 - `exchange banexg.BanExchange` - 交易所接口
@@ -548,12 +523,13 @@ target := items[0] // target.ID 即 sid
 - `endMS int64` - 结束时间(毫秒)
 - `limit int` - 限制数量
 - `prg cliui.PrgCB` - 进度回调
+- `options storage.KlineRuntimeOptions` - 任务的K线运行选项
 
 返回：
 - `*errs.Error` - 错误信息
 
-### FetchApiOHLCV
-从交易所API获取K线数据。
+### FetchApiOHLCVWithOptions
+`download.FetchApiOHLCVWithOptions` 从交易所API获取K线数据。
 
 参数：
 - `ctx context.Context` - 上下文对象
@@ -563,12 +539,13 @@ target := items[0] // target.ID 即 sid
 - `startMS int64` - 开始时间(毫秒)
 - `endMS int64` - 结束时间(毫秒)
 - `out chan []*banexg.Kline` - K线数据输出通道
+- `options storage.KlineRuntimeOptions` - 任务的K线运行选项
 
 返回：
 - `*errs.Error` - 错误信息
 
 ### ApplyAdj
-应用价格调整因子到K线数据。
+`download.ApplyAdj` 应用价格调整因子到K线数据。
 
 参数：
 - `adjs []*AdjInfo` - 价格调整信息
@@ -580,10 +557,11 @@ target := items[0] // target.ID 即 sid
 返回：
 - `[]*banexg.Kline` - 调整后的K线数据
 
-### FastBulkOHLCV
-快速批量获取K线数据。品种解析需要品种目录：任务内使用 `FastBulkOHLCVWithSymbolState(state, exchange, ...)`（其余参数相同），或带 `KlineRuntimeOptions` 的 `FastBulkOHLCVWithSymbolStateAndOptions`；不带状态的形式解析不到任何品种。
+### FastBulkOHLCVWithSymbolStateAndOptions
+`download.FastBulkOHLCVWithSymbolStateAndOptions(state, exchange, symbols, timeFrame, startMS, endMS, limit, handler, options)` 快速批量获取K线数据。品种解析使用任务的品种目录 `state *Catalog`，下载策略与查询重试使用 `options storage.KlineRuntimeOptions`。
 
 参数：
+- `state *Catalog` - 所属任务的品种目录
 - `exchange banexg.BanExchange` - 交易所接口
 - `symbols []string` - 交易对名称列表
 - `timeFrame string` - 时间周期
@@ -591,6 +569,7 @@ target := items[0] // target.ID 即 sid
 - `endMS int64` - 结束时间(毫秒)
 - `limit int` - 限制数量
 - `handler func(string, string, []*banexg.Kline, []*AdjInfo)` - 数据处理回调函数
+- `options storage.KlineRuntimeOptions` - 任务的K线运行选项
 
 返回：
 - `*errs.Error` - 错误信息
@@ -611,18 +590,18 @@ target := items[0] // target.ID 即 sid
 - `*KlineAgg` - K线聚合配置
 
 ### SyncKlineTFsWithDeps
-`SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` 同步不同时间周期的K线数据，只使用 `deps` 提供的查询句柄、品种和交易所工厂。
+`series.SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` 同步不同时间周期的K线数据，只使用 `deps` 提供的查询句柄、品种和交易所工厂。
 
 参数：
 - `opts` - 选项（`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`）
-- `deps KlineSyncDeps` - `Context`、`Queries`、`Symbols []*Instrument`、`ExchangeFactory`、`ConfirmAll`、`Logger`
+- `deps KlineSyncDeps` - `Context`、`Queries`、`Symbols []*Instrument`、`ExchangeFactory`、`ConfirmAll`、`Logger`、`Scoped`（`Symbols` 是单个选定市场的品种，空列表为空操作）
 - `pb *cliui.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
 
 ### CalcAdjFactorsWithExchange
-`CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
+`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
 
 参数：
 - `opts` - 选项（`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`）
@@ -634,10 +613,10 @@ target := items[0] // target.ID 即 sid
 
 ## 数据导入导出
 
-`KDataTransferDeps` 传入所属的 `Context`、`Storage`、`Symbols`、`Logger`、`KlineOptions` 和 `OnImportStage`。
+`orm/archive` 的 `KDataTransferDeps` 传入所属的 `Context`、`Storage`、`Symbols`、`Logger`、`KlineOptions` 和 `OnImportStage`。
 
 ### ExportKDataWithDeps
-`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
+`archive.ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
 
 参数：
 - `configFile string` - 配置文件路径
@@ -650,7 +629,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### ImportDataWithDeps
-`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。
+`archive.ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。
 
 参数：
 - `dataDir string` - 数据目录
@@ -664,7 +643,7 @@ target := items[0] // target.ID 即 sid
 ## 工具函数
 
 ### GetDownTF
-选择请求周期所对应的物理下载/存储周期。
+`series.GetDownTF` 选择请求周期所对应的物理下载/存储周期。
 
 参数：
 - `timeFrame string` - 时间周期
@@ -673,10 +652,10 @@ target := items[0] // target.ID 即 sid
 - `string` - 物理下载/存储周期
 - `*errs.Error` - 错误信息
 
-`GetDownTFFor(exs *Instrument, timeFrame string)` 是按品种选择的形式。
+`series.GetDownTFFor(exs *Instrument, timeFrame string)` 是按品种选择的形式。
 
 ### GetKlineAggs
-获取所有K线聚合配置。
+`series.GetKlineAggs` 获取所有K线聚合配置。
 
 返回：
 - `[]*KlineAgg` - K线聚合配置列表
@@ -706,14 +685,14 @@ target := items[0] // target.ID 即 sid
 ## 汇率与参考序列
 
 - `fx_rate`（`NewFXRateSeriesInfo()`，字段 `rate`）由自定义品种 `FXInstrument(base, quote)`（scope 为 `ScopeCustom`，符号 `BASE/QUOTE`）承载，`SyncFXRates(ctx, store, exchange, symbol, ins, startMS, endMS)` 下载。
-- `NewFXRates(FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` 是并发安全的内存汇率源：`Rate(from, to, tsMS) (float64, bool)`、`Convert(amount, from, to, tsMS)`、`Set`/`Put`、`Refresh(ctx)`。`NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` 从存储读取：先用 `fx_rate`，该货币对完全没有行时才用 `Bars`。
+- `NewFXRates(ctx, FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` 是并发安全的内存汇率源：`Rate(from, to, tsMS) (float64, bool)`、`Convert(amount, from, to, tsMS)`、`Set`/`Put`、`Refresh(ctx)`。`NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` 从存储读取：先用 `fx_rate`，该货币对完全没有行时才用 `Bars`。
 - `yield_curve`（`NewYieldCurveSeriesInfo()`）由 `YieldCurveInstrument(source, curve, currency)`（符号 `YC:<source>:<curve>`）承载，`SyncYieldCurve(ctx, store, exchange, ins, startMS, endMS)` 下载；`swap_rate`（`NewSwapRateSeriesInfo()`，字段 `long`/`short`）由 `SyncSwapRates(ctx, store, exchange, instruments, nowMS)` 写入。
 - 自定义品种用 `Catalog.Register` 登记后取得 sid。
 
 ## 期权与债券数据
 
 - `Catalog.UnderlyingOf(ins)`：期权的标的（`UnderlyingSid`，或由场所的标的原始 id 解析）。`Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`：时点一致的期权链（只含 `AtMS` 时已上市、未退市、未到期的合约）。
-- `NewBondInfoSeriesInfo()`、`SyncBondInfo(ctx, store, exchange, symbol, ins)`、`LoadBondFacts(ctx, store, ins)`：债券条款序列 `bond_info`（`BondFacts`：面值、票息、频率、发行/到期、日算法、`QtyUnit`、`QuoteMode`）。
+- `NewBondInfoSeriesInfo()`、`SyncBondInfo(ctx, store, exchange, symbol, ins)`、`LoadBondFacts(ctx, store, ins) (facts, ok, err)`：债券条款序列 `bond_info`（`BondFacts`：面值、票息、频率、发行/到期、日算法、`QtyUnit`、`QuoteMode`）。
 - `NewOptGreeksSeriesInfo()`、`SyncOptGreeks(ctx, store, exchange, options)`：场所 greeks 序列 `opt_greeks`（1m）。
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`：`atMS` 时已发布的最新收益率曲线（在已发布期限之间线性插值），`asOfMS` 为该行的起始时间。
 - 债券的行情表族为 `bond`（`bar_bond_<tf>`，在股票族列之外有可选列 `yield`、`accrued`）。

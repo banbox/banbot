@@ -6,7 +6,7 @@ The orm package provides database access and data model definition functionality
 
 ## Runtime Storage and Instrument Catalog
 
-Explicit runners inject `storage.Storage` and `catalog.Catalog` into a Runtime. Storage is an explicit connection and backend-capability dependency, while Catalog keeps the task's own instrument catalog (the in-memory view of the instrument master), subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. The process level keeps only the default storage and connection pool (`Setup`, `Conn`, `CurrentStorage`, `DefaultSeriesRepo`/`DefaultSeriesStore`), which carry no task's instrument catalog.
+Explicit runners inject `storage.Storage` and `catalog.Catalog` into a Runtime. Storage is an explicit connection and backend-capability dependency, while Catalog keeps the task's own instrument catalog (the in-memory view of the instrument master), subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. orm has no process-wide default storage, connection pool or SeriesStore: every entry point that needs storage takes a `*storage.Storage` (or a `Catalog` bound to one) explicitly.
 
 ## Important Structures
 
@@ -221,13 +221,13 @@ Independent SeriesStore writes complete records. `NewKLineSeriesInfo` / `NewKLin
 Common field-read signatures are below (`q` belongs to the selected Storage and binds task options through `WithKlineRuntimeOptions`; `limit=0` does not bound rows, so page large requests by time window):
 
 ```go
-func (q *Queries) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
-// ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
-func (q *Queries) GetSeriesFields(exs *Instrument, timeframe string, fields []string,
+func (q Store) Read(ctx context.Context, req ReadRequest) ([]*DataSeries, *errs.Error)
+// Store is series.On(q); ReadRequest{Ins, TimeFrame, Fields, StartMS, EndMS, Limit, WithUnfinished, Raw, Order}
+func (q Store) GetSeriesFields(ctx context.Context, exs *Instrument, timeframe string, fields []string,
     startMS, endMS int64, limit int, withUnFinish bool) ([]*AdjInfo, []*DataSeries, *errs.Error)
 ```
 
-Writes use `q.Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`; with `Ins` the written range is registered, without it (`Sid` only) just the rows are written.
+Writes use `series.On(q).Insert(ctx, InsertRequest{TimeFrame, Ins, Rows, AggBig})`; with `Ins` the written range is registered, without it (`Sid` only) just the rows are written.
 
 Pass the required field list to read extension columns. DataSeries queries return raw prices with Adj metadata; they do not apply adjustment automatically. Do not convert to `banexg.Kline` and back when custom fields must be retained.
 
@@ -277,14 +277,8 @@ See [Custom Time-Series Data](../guide/custom_data.md) and [Database](../guide/d
 
 ## Database Connection Related
 
-### Setup
-Initialize the process default storage and connection pool; when `auto_create` is true it runs schema migrations. It does not load the instrument catalog. Task-owned storage uses `OpenStorage` + `Storage.EnsureSchema`.
-
-Returns:
-- `*errs.Error` - Error information during initialization
-
 ### OpenStorage
-Open a caller-owned connection pool (`*Storage`) from a database config without modifying package-level globals. When a local QuestDB is unreachable, it tries to install and start it automatically.
+`storage.OpenStorage` opens a caller-owned connection pool (`*Storage`) from a database config without modifying package-level globals. When a local QuestDB is unreachable, it tries to install and start it automatically.
 
 Parameters:
 - `ctx context.Context` - Context object
@@ -296,48 +290,42 @@ Returns:
 - `*errs.Error` - Error information
 
 ### Storage.EnsureSchema
-When `dbCfg.AutoCreate` is true, run the QuestDB or TimescaleDB schema initialization/migrations for the storage backend. Within one process each storage identity is migrated successfully at most once, and failures can be retried. `OpenStorage` does not create tables; the command-line runtime entry calls this right after opening storage.
+`(s *Storage) EnsureSchema(ctx, dbCfg, steps []RefSchemaStep)`: when `dbCfg.AutoCreate` is true, run the QuestDB or TimescaleDB schema initialization/migrations for the storage backend. Within one process each storage identity is migrated successfully at most once, and failures can be retried. `OpenStorage` does not create tables; the command-line runtime entry calls this right after opening storage.
 
 Parameters:
 - `ctx context.Context` - Context object
 - `dbCfg *config.DatabaseConfig` - Database configuration
+- `steps []RefSchemaStep` - Reference-table schema steps; the runtime passes `schemas.RefSteps()`
 
 Returns:
 - `*errs.Error` - Migration error information
 
-### Conn
-Get a database connection and query object from the process default storage. The returned query handle has no bound catalog; inside a task use `Storage.Conn(ctx)` or `Catalog.Conn(ctx)`.
+### Storage.Conn
+`(s *Storage) Conn(ctx context.Context) (*Queries, *pgxpool.Conn, *errs.Error)` gets a database connection and query object from that storage; `(s *Catalog) Conn(ctx)` also returns a query handle bound to the catalog.
 
 Parameters:
 - `ctx context.Context` - Context object for controlling request lifecycle
 
 Returns:
-- `*Queries` - Database query object
+- `*Queries` - Database query object (`orm/storage`)
 - `*pgxpool.Conn` - Database connection object
 - `*errs.Error` - Error information
 
-### SetDbPath
-Set database path.
+### sqlitex.Registry.Open
+`(r *Registry) Open(ctx, src *Source, path string, write bool, timeoutMs int64) (*TrackedDB, *errs.Error)` in `orm/sqlitex` opens a local banbot SQLite auxiliary database (`Source{Name, Schema, Probe, Reapply}` describes the database's DDL). It is only used for local auxiliary state; market and generic time-series data use the configured QuestDB or TimescaleDB (`OpenStorage`).
 
 Parameters:
-- `key string` - Database identifier key
-- `path string` - Database file path
-
-### DbLite
-Create a local banbot SQLite auxiliary database connection. It is only used for local auxiliary state; market and generic time-series data use the configured QuestDB or TimescaleDB through `Setup`/`Conn`.
-
-Parameters:
-- `src string` - Data source name
+- `src *Source` - Database kind (name and schema)
 - `path string` - Database file path
 - `write bool` - Whether writable
-- `timeoutMs int64` - Connection hold timeout in milliseconds; an error is logged if it is not `Close()`d in time. 0 disables monitoring
+- `timeoutMs int64` - SQLite busy timeout and connection hold timeout in milliseconds; an error is logged if the handle is not `Close()`d in time
 
 Returns:
-- `*TrackedDB` - A tracked connection handle embedding `*sql.DB`; call `Close()` when done (it does not close the shared underlying pool)
+- `*TrackedDB` - A tracked connection handle embedding `*sql.DB`; call `Close()` when done (it does not close the shared underlying pool, which belongs to the `Registry` and is released by `Registry.Close()`)
 - `*errs.Error` - Error information
 
 ### NewDbErr
-Create database error object.
+`storage.NewDbErr` creates a database error object.
 
 Parameters:
 - `code int` - Error code
@@ -349,19 +337,21 @@ Returns:
 ## Exchange Related
 
 ### LoadMarkets
-Load exchange market data. `LoadMarketsWithSymbolState(state *Catalog, exchange banexg.BanExchange, reload bool)` is the form that uses a given catalog.
+`catalog.LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad)` loads the exchange markets: from the configured market snapshot when the venue has one, else from the exchange; contract venues that return nothing are reloaded for the symbols the catalog already knows. `state` may be nil (no catalog involved). `MarketLoad{Config, DataDir, Core}` is built by `catalog.MarketLoadOf(snapshot, runtimeCore)`.
 
 Parameters:
+- `state *Catalog` - Instrument catalog, may be nil
 - `exchange banexg.BanExchange` - Exchange interface
 - `reload bool` - Whether to force reload
+- `load MarketLoad` - Configuration snapshot, data directory and core state
 
 Returns:
-- `banexg.MarketMap` - Market data mapping
+- `banexg.MarketMap` - Market data map
 - `*errs.Error` - Error information
 
 ## Trading Pair Related
 
-The instrument catalog exists only on a task's `*Catalog` (`Runtime.Symbols`; `deps.Symbols` in strategy and data dependencies). orm has no package-level catalog and no package-level symbol lookup functions. A `Catalog` is the in-memory view of the instrument master. It holds instruments of any number of scopes and venues at once and does not reject instruments by exchange or market; the optional default venue (`NewCatalogForVenue(venue)`, `NewCatalogWithStorage(storage, allocator, venue)`) is used only by `Resolve(symbol)`. Do not mutate shared snapshots returned by `ListVenue`, `BySID`, and related methods. A query handle without a bound catalog returns an error where symbols must be resolved; bind one with `(*Queries).WithCatalog(catalog)`. `EnsureCurSymbolsWithSymbolState` accepts symbols in the current exchange market table. Register abstract custom symbols with `Catalog.Register`.
+The instrument catalog exists only on a task's `*Catalog` (`Runtime.Symbols`; `deps.Symbols` in strategy and data dependencies). orm has no package-level catalog and no package-level symbol lookup functions. A `Catalog` is the in-memory view of the instrument master. It holds instruments of any number of scopes and venues at once and does not reject instruments by exchange or market; the optional default venue (`NewCatalogForVenue(venue)`, `NewCatalogWithStorage(storage, allocator, venue)`) is used only by `Resolve(symbol)`. Do not mutate shared snapshots returned by `ListVenue`, `BySID`, and related methods. A query handle without a bound catalog returns an error where symbols must be resolved; bind one with `catalog.On(q).WithCatalog(catalog)`. `download.EnsureCurSymbolsWithRuntimeConfig` accepts symbols in the current exchange market table. Register abstract custom symbols with `Catalog.Register`.
 
 ### Catalog.BySID
 `(s *Catalog) BySID(id int32) *Instrument` gets the current version of an instrument by sid, or nil when absent.
@@ -434,18 +424,19 @@ target := items[0] // target.ID is the sid
 `(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` returns the resolved trading rules of an instrument, cached per instrument version. `SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` sets how rule profiles are resolved; `CalendarOf(sid int32) (id, tz string, ok bool)` returns the calendar id and time zone of an instrument.
 
 ### CatalogQueries.LoadVenue
-`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` loads a venue's instruments from the database (those scoped to the venue, the venue's aliases, and the instruments they point to) into the bound catalog; `LoadAll()` loads every instrument and alias. Obtain the handle with `(*Queries).WithCatalog(catalog)`.
+`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` loads a venue's instruments from the database (those scoped to the venue, the venue's aliases, and the instruments they point to) into the bound catalog; `LoadAll()` loads every instrument and alias. Obtain the handle with `catalog.On(q).WithCatalog(catalog)`.
 
 ### Point-in-time reads
-`(q *Queries) ListInstruments(ctx, scope string) ([]*Instrument, error)` returns the current version of every instrument of a scope (empty means all). `ListInstrumentsAt(ctx, scope string, atMS int64)` and `GetInstrumentAt(ctx, sid int32, atMS int64)` return the version in effect at a time: the last version written at or before it; an instrument whose first version is later is returned in that first version; an instrument already deleted at that time is left out. `ListInstrumentVersions(ctx, sid int32)` returns every version of one instrument.
+(`catalog.On(q)`) `ListInstruments(ctx, scope string) ([]*Instrument, error)` returns the current version of every instrument of a scope (empty means all). `ListInstrumentsAt(ctx, scope string, atMS int64)` and `GetInstrumentAt(ctx, sid int32, atMS int64)` return the version in effect at a time: the last version written at or before it; an instrument whose first version is later is returned in that first version; an instrument already deleted at that time is left out. `ListInstrumentVersions(ctx, sid int32)` returns every version of one instrument.
 
-### EnsureCurSymbolsWithSymbolState
-`EnsureCurSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) *errs.Error` ensures the given symbols of the current exchange are registered in that catalog. To register by task configuration, use `EnsureCurSymbolsWithRuntimeConfig(state, exchange, symbols, cfg *config.Config, dataDir string, runtimeCore *core.State)`.
+### EnsureCurSymbolsWithRuntimeConfig
+`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` ensures the given symbols of the current exchange are registered in that catalog, using the task configuration.
 
 Parameters:
-- `state *Catalog` - The owning task's catalog
+- `state *Catalog` - Instrument catalog of the owning task
 - `exchange banexg.BanExchange` - Exchange interface
 - `symbols []string` - List of trading pair names
+- `cfg *config.Config`, `dataDir string`, `runtimeCore *core.State` - Task configuration, data directory and core state
 
 Returns:
 - `*errs.Error` - Error information
@@ -461,13 +452,14 @@ Returns:
 - `*errs.Error` - Error information
 
 ### InitListDatesWithExchange
-`InitListDatesWithExchange(state *Catalog, exchange banexg.BanExchange) *errs.Error` initializes listing date information for the pairs in that catalog.
+`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.BanExchange) *errs.Error` initializes listing date information for the pairs in that catalog.
 
 ### EnsureListDates
-Ensure listing date information for trading pairs is loaded.
+`download.EnsureListDates` ensures listing date information for trading pairs is loaded.
 
 Parameters:
-- `sess *Queries` - Database query object
+- `ctx context.Context` - Context object
+- `q *catalog.CatalogQueries` - Query object bound to a catalog
 - `exchange banexg.BanExchange` - Exchange interface
 - `exsMap map[int32]*Instrument` - Trading pair mapping
 - `exsList []*Instrument` - Trading pair list
@@ -487,7 +479,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### MapExSymbolsWithSymbolState
-`MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` maps a list of trading pair names to trading pair information; a nil `state` resolves nothing.
+`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` maps a list of trading pair names to trading pair information; a nil `state` resolves nothing.
 
 Parameters:
 - `state *Catalog` - Catalog of the owning task
@@ -500,29 +492,12 @@ Returns:
 
 ## candlestick Data Related
 
-### AutoFetchOHLCV
+### AutoFetchSeries
 
-The following OHLCV APIs expose fixed-field compatibility views. Use the DataSeries/field queries above for arbitrary extensions and generic series.
-
-Automatically fetch candlestick data, supporting data completion and unfinished candlesticks.
-
-Parameters:
-- `exchange banexg.BanExchange` - Exchange interface
-- `exs *Instrument` - Trading pair information
-- `timeFrame string` - Time frame
-- `startMS int64` - Start time (milliseconds)
-- `endMS int64` - End time (milliseconds)
-- `limit int` - Limit count
-- `withUnFinish bool` - Whether to include unfinished candlesticks
-- `pBar *cliui.PrgBar` - Progress bar
-
-Returns:
-- `[]*AdjInfo` - Price adjustment information
-- `[]*banexg.Kline` - candlestick data
-- `*errs.Error` - Error information
+The following OHLCV APIs expose fixed-field compatibility views. Use the DataSeries/field queries above for arbitrary extensions and generic series. Auto-fetching (with backfill and unfinished bars) uses `download.On(q).AutoFetchSeries(exchange, exs, timeFrame, startMS, endMS, limit, withUnFinish, pBar)`, which returns `([]*AdjInfo, []*DataSeries, *errs.Error)`; `AutoFetchSeriesWithOptions` additionally takes `storage.KlineRuntimeOptions`.
 
 ### GetOHLCV
-Get candlestick data.
+`download.On(q).GetOHLCV` gets candlestick data (deprecated; new code uses `series.On(q).GetSeries`).
 
 Parameters:
 - `exs *Instrument` - Trading pair information
@@ -537,8 +512,8 @@ Returns:
 - `[]*banexg.Kline` - candlestick data
 - `*errs.Error` - Error information
 
-### BulkDownOHLCV
-Bulk download candlestick data.
+### BulkDownOHLCVWithOptions
+`download.BulkDownOHLCVWithOptions` downloads candlestick data in bulk; the download policy and storage come from `options`.
 
 Parameters:
 - `exchange banexg.BanExchange` - Exchange interface
@@ -548,12 +523,13 @@ Parameters:
 - `endMS int64` - End time (milliseconds)
 - `limit int` - Limit count
 - `prg cliui.PrgCB` - Progress callback
+- `options storage.KlineRuntimeOptions` - Kline runtime options of the task
 
 Returns:
 - `*errs.Error` - Error information
 
-### FetchApiOHLCV
-Fetch candlestick data from the exchange API.
+### FetchApiOHLCVWithOptions
+`download.FetchApiOHLCVWithOptions` fetches candlestick data from the exchange API.
 
 Parameters:
 - `ctx context.Context` - Context object
@@ -563,12 +539,13 @@ Parameters:
 - `startMS int64` - Start time (milliseconds)
 - `endMS int64` - End time (milliseconds)
 - `out chan []*banexg.Kline` - Output channel for candlestick data
+- `options storage.KlineRuntimeOptions` - Kline runtime options of the task
 
 Returns:
 - `*errs.Error` - Error information
 
 ### ApplyAdj
-Apply price adjustment factors to candlestick data.
+`download.ApplyAdj` applies price adjustment factors to candlestick data.
 
 Parameters:
 - `adjs []*AdjInfo` - Price adjustment information
@@ -580,17 +557,19 @@ Parameters:
 Returns:
 - `[]*banexg.Kline` - Adjusted candlestick data
 
-### FastBulkOHLCV
-Fetch candlestick data in bulk. Symbol resolution needs a catalog: inside a task use `FastBulkOHLCVWithSymbolState(state, exchange, ...)` (remaining parameters identical) or `FastBulkOHLCVWithSymbolStateAndOptions` with `KlineRuntimeOptions`; the form without a state resolves no symbols.
+### FastBulkOHLCVWithSymbolStateAndOptions
+`download.FastBulkOHLCVWithSymbolStateAndOptions(state, exchange, symbols, timeFrame, startMS, endMS, limit, handler, options)` fetches candlestick data in bulk. Symbols are resolved with the task's catalog `state *Catalog`; the download policy and query retries use `options storage.KlineRuntimeOptions`.
 
 Parameters:
+- `state *Catalog` - Instrument catalog of the owning task
 - `exchange banexg.BanExchange` - Exchange interface
 - `symbols []string` - List of trading pair names
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
 - `endMS int64` - End time (milliseconds)
 - `limit int` - Limit count
-- `handler func(string, string, []*banexg.Kline, []*AdjInfo)` - Data handling callback
+- `handler func(string, string, []*banexg.Kline, []*AdjInfo)` - Data processing callback function
+- `options storage.KlineRuntimeOptions` - Kline runtime options of the task
 
 Returns:
 - `*errs.Error` - Error information
@@ -611,18 +590,18 @@ Returns:
 - `*KlineAgg` - candlestick aggregation configuration
 
 ### SyncKlineTFsWithDeps
-`SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` synchronizes candlestick data across timeframes, using only the query handle, instruments, and exchange factory supplied in `deps`.
+`series.SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` synchronizes candlestick data across timeframes, using only the query handle, instruments, and exchange factory supplied in `deps`.
 
 Parameters:
 - `opts` - Options (`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`)
-- `deps KlineSyncDeps` - `Context`, `Queries`, `Symbols []*Instrument`, `ExchangeFactory`, `ConfirmAll`, `Logger`
+- `deps KlineSyncDeps` - `Context`, `Queries`, `Symbols []*Instrument`, `ExchangeFactory`, `ConfirmAll`, `Logger`, `Scoped` (`Symbols` are the instruments of one selected market; an empty list is a no-op)
 - `pb *cliui.StagedPrg` - Progress bar
 
 Returns:
 - `*errs.Error` - Error information
 
 ### CalcAdjFactorsWithExchange
-`CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
+`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
 
 Parameters:
 - `opts` - Options (`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`)
@@ -634,10 +613,10 @@ Returns:
 
 ## Data Import and Export
 
-`KDataTransferDeps` carries the owning `Context`, `Storage`, `Symbols`, `Logger`, `KlineOptions`, and `OnImportStage`.
+`KDataTransferDeps` of `orm/archive` carries the owning `Context`, `Storage`, `Symbols`, `Logger`, `KlineOptions`, and `OnImportStage`.
 
 ### ExportKDataWithDeps
-`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and instrument `Combined`/`AggRules` to protobuf; independent series tables are not included. Archives in the older fixed-field format can still be imported.
+`archive.ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and instrument `Combined`/`AggRules` to protobuf; independent series tables are not included. Archives in the older fixed-field format can still be imported.
 
 Parameters:
 - `configFile string` - Configuration file path
@@ -650,7 +629,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### ImportDataWithDeps
-`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` imports protobuf K-lines and maps exported instrument IDs to the IDs of the target database.
+`archive.ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` imports protobuf K-lines and maps exported instrument IDs to the IDs of the target database.
 
 Parameters:
 - `dataDir string` - Data directory
@@ -664,7 +643,7 @@ Returns:
 ## Utility Functions
 
 ### GetDownTF
-Choose the physical download/storage timeframe for a requested timeframe.
+`series.GetDownTF` chooses the physical download/storage timeframe for a requested timeframe.
 
 Parameters:
 - `timeFrame string` - Time frame
@@ -673,10 +652,10 @@ Returns:
 - `string` - Physical download/storage timeframe
 - `*errs.Error` - Error information
 
-`GetDownTFFor(exs *Instrument, timeFrame string)` is the form that chooses per instrument.
+`series.GetDownTFFor(exs *Instrument, timeFrame string)` is the form that chooses per instrument.
 
 ### GetKlineAggs
-Get all candlestick aggregation configurations.
+`series.GetKlineAggs` gets all candlestick aggregation configurations.
 
 Returns:
 - `[]*KlineAgg` - List of candlestick aggregation configurations
@@ -706,14 +685,14 @@ Returns:
 ## FX and reference series
 
 - `fx_rate` (`NewFXRateSeriesInfo()`, field `rate`) is carried by the custom instrument `FXInstrument(base, quote)` (scope `ScopeCustom`, symbol `BASE/QUOTE`) and downloaded by `SyncFXRates(ctx, store, exchange, symbol, ins, startMS, endMS)`.
-- `NewFXRates(FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` is a concurrency-safe in-memory FX provider: `Rate(from, to, tsMS) (float64, bool)`, `Convert(amount, from, to, tsMS)`, `Set`/`Put`, `Refresh(ctx)`. `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` reads from storage: `fx_rate` first, and `Bars` only when the pair has no row at all.
+- `NewFXRates(ctx, FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` is a concurrency-safe in-memory FX provider: `Rate(from, to, tsMS) (float64, bool)`, `Convert(amount, from, to, tsMS)`, `Set`/`Put`, `Refresh(ctx)`. `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` reads from storage: `fx_rate` first, and `Bars` only when the pair has no row at all.
 - `yield_curve` (`NewYieldCurveSeriesInfo()`) is carried by `YieldCurveInstrument(source, curve, currency)` (symbol `YC:<source>:<curve>`) and downloaded by `SyncYieldCurve(ctx, store, exchange, ins, startMS, endMS)`; `swap_rate` (`NewSwapRateSeriesInfo()`, fields `long`/`short`) is written by `SyncSwapRates(ctx, store, exchange, instruments, nowMS)`.
 - Register the custom instruments with `Catalog.Register` to get their sids.
 
 ## Option and bond data
 
 - `Catalog.UnderlyingOf(ins)`: the underlying of an option (`UnderlyingSid`, or resolved from the venue's raw underlying id). `Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`: the point-in-time option chain (only contracts listed, not delisted and not expired at `AtMS`).
-- `NewBondInfoSeriesInfo()`, `SyncBondInfo(ctx, store, exchange, symbol, ins)`, `LoadBondFacts(ctx, store, ins)`: the bond terms series `bond_info` (`BondFacts`: face value, coupon, frequency, issue/maturity, day count, `QtyUnit`, `QuoteMode`).
+- `NewBondInfoSeriesInfo()`, `SyncBondInfo(ctx, store, exchange, symbol, ins)`, `LoadBondFacts(ctx, store, ins) (facts, ok, err)`: the bond terms series `bond_info` (`BondFacts`: face value, coupon, frequency, issue/maturity, day count, `QtyUnit`, `QuoteMode`).
 - `NewOptGreeksSeriesInfo()`, `SyncOptGreeks(ctx, store, exchange, options)`: the venue greeks series `opt_greeks` (1m).
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`: the newest yield curve published as of `atMS` (linear interpolation between the published tenors); `asOfMS` is the start of that row.
 - Bonds are stored in the `bond` bar family (`bar_bond_<tf>`: the stock family's columns plus optional `yield` and `accrued`).

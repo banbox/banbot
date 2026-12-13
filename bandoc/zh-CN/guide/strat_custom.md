@@ -45,7 +45,7 @@ func init() {
 注意，所有策略组都需要在根目录的`main.go`中注册：
 ```go
 import (
-	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/cli"
 	_ "github.com/banbox/banstrats/org/ma"
 	_ "github.com/banbox/banstrats/grid"
 )
@@ -512,7 +512,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ## 日内时段工具 {#intraday}
 
-`strat/kit`包提供一组无未来函数的日内/时段统计纯函数（`kit.OpeningRange(s, ...)`，首参为`*strat.StratJob`），状态按任务（品种）独立保存，引擎为每个任务记录每根K线，所以第一次调用时会从记录重建。锚点参数均为UTC当日分钟数（`0`~`1439`，自动取模），`btime`包提供常用锚点，如`btime.NewYorkOpenMinutes`（13:30 UTC）、`btime.LondonCashOpenMinutes`（08:00 UTC）、`btime.AsiaCloseMinutes`（08:00 UTC）。
+`strat/kit`包提供一组无未来函数的日内/时段统计纯函数（`kit.OpeningRange(s, ...)`，首参为`*strat.StratJob`），状态按任务（品种）独立保存，引擎为每个任务记录每根K线，所以第一次调用时会从记录重建。锚点参数均为UTC当日分钟数（`0`~`1439`，自动取模），`calendar.NamedSession(name)`提供命名时段窗口（`StartMin/EndMin`，UTC分钟数），如`NewYork`（13:30-21:00）、`London`（07:00-16:00）、`Asia`（00:00-08:00），可取其`StartMin`作锚点。
 
 | 方法 | 说明 |
 | --- | --- |
@@ -532,7 +532,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ```go
 Main: func(s *strat.StratJob, _ *strat.DataEvent) {
-    orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // 每根K线都调用
+    orb := kit.OpeningRange(s, 13*60+30, 30) // 每根K线都调用
     if !orb.Ready || !orb.InPostRange || s.Orders().Count(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // 止损放在区间中点，按风险比例定仓

@@ -842,7 +842,7 @@ accounts:
 | `margin_mode` | string |  |  | 覆盖本市场合约的 margin_mode |
 | `adjust` | string |  | `none` / `pre` / `post` | K 线读取时的复权方式；省略为 pre，库中始终存原始价 |
 | `rules` | map |  |  | 本市场的规则补丁：class 对全部品种，symbols 按品种 |
-| `options` | map |  |  | 仅对本市场生效的场所参数，覆盖在 venues.<id> 之上 |
+| `options` | map |  |  | 仅对本市场生效的场所参数，覆盖在 `venues.<id>` 之上 |
 | `roll` | map |  |  | 本市场连续合约的换月规则 |
 | `universe` | map |  |  | 本市场的默认品种池 |
 
@@ -898,7 +898,7 @@ accounts:
 | `sid_registry_url` | string |  |  | QuestDB 多写入方 SID 分配用的 PostgreSQL 注册库 |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB 内存占比，默认 0.3 |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB 最大内存 MB，默认 16384 |
-| `ilp_addr` | string |  |  | QuestDB ILP 批量写入 HTTP 地址；默认 <url 主机>:9000；off 关闭 |
+| `ilp_addr` | string |  |  | QuestDB ILP 批量写入 HTTP 地址；默认 `<url 主机>:9000`；off 关闭 |
 
 #### `run_policy[]`
 

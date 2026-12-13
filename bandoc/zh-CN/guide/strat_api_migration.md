@@ -6,7 +6,7 @@
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}`（Go 1.26 的字面量不能直接写提升字段） |
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)` |
-| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | `WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}`（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
+| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`；事件由 Job 复用，仅在回调内有效 |
 | `OnInfoBar(s, e, pair, tf)` | `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
@@ -19,7 +19,7 @@
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
-| `strat.ListStrats` / `NewListStratsCommand` | 命令行 `list-strats` 在 `entry`；程序内用 `strat.SnapshotStrategyFactories()` |
+| `strat.ListStrats` / `NewListStratsCommand` | 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 
 分面 API：`StratJob` 面向作者的方法收敛为四个值视图（零分配、访问器可内联，开销与原直接调用相同）。顶层保留 `Enter/Exit`、`Data(sub)`、`Position`、`IsLive/IsBacktest/IsRealLive`、`NowMS`。
 

@@ -49,7 +49,7 @@ Use the standard library `slices.Reverse` to reverse a slice.
 
 ## sysx: system
 
-`Setup()` writes the system language to `core.SysLang`; `GetSystemLanguage()`; `IsDocker()`; `Check(err)` (panics on non-nil); `DoHttp(client, req) *banexg.HttpRes`; `EncryptData(data, keyStr)` / `DecryptData(data, keyStr)`; `IntToBytes(n uint32)`; `ReadScanner(out io.ReadCloser) *bufio.Scanner`; `StartCpuProfile(path, port)` and `StartCpuProfileScoped(path, port) (stop func(), err)` start CPU profiling.
+`Setup()` writes the system language to `core.SysLang`; `GetSystemLanguage()`; `IsDocker()`; `Check(err)` (panics on non-nil); `DoHttp(client, req) *banexg.HttpRes`; `EncryptData(data, keyStr)` / `DecryptData(data, keyStr)`; `IntToBytes(n uint32)`; `ReadScanner(out io.ReadCloser) *bufio.Scanner`; `StartCpuProfileScoped(path, port) (stop func(), err)` start CPU profiling.
 
 ## cliui: terminal interaction
 

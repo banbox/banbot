@@ -4,9 +4,9 @@ The core package provides system core data structures, constants, and error defi
 
 ## Runtime State
 
-Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
+Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets() []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
 
-The package level keeps process-wide items only: `Ctx`/`StopAll`, `Cache`, `ExitCalls`, `SysLang`, the version constants, and the functions operating on them (`Setup`, `Sleep`). They apply to the whole process and provide no isolation between tasks. The run mode and environment (`core.Mode`, `core.EnvKind`, read through `State.Mode()`, `IsLive()`, `IsBacktest()`, `IsReal()`) and `NetDisabled()`, `ConcurNum()`, `NumTaCache()`, `ParallelOnBar()` have no package-level variable: they live on `core.State` only and are fixed at construction by the options of `core.NewState(parent, opts...)` (`WithMode`, `WithEnv`, `WithNetDisable`, ...), read without a lock.
+The package level keeps process-wide items only: `Ctx`, `SysLang`, the version constants, and `Sleep`, which reads `Ctx`. They apply to the whole process and provide no isolation between tasks. The run mode and environment (`core.Mode`, `core.EnvKind`, read through `State.Mode()`, `IsLive()`, `IsBacktest()`, `IsReal()`) and `NetDisabled()`, `ConcurNum()`, `NumTaCache()`, `ParallelOnBar()` have no package-level variable: they live on `core.State` only and are fixed at construction by the options of `core.NewState(parent, opts...)` (`WithMode`, `WithEnv`, `WithNetDisable`, ...), read without a lock.
 
 ## Core Structures
 
@@ -54,7 +54,7 @@ The identity of one configured market of a task, plain data (for logs, reports a
 - `TradeVenue string` - Trading venue id, empty = research / backtest only
 - `Type string` - Venue market type, empty = the venue's default
 
-`State.Markets []MarketRef` is in label order and set once when the task is created; read it with `MarketRefs()`, `MarketLabels() []string` and `MarketRef(label string) (MarketRef, bool)`.
+`State.Markets() []MarketRef` is in label order and set once when the task is created; read it with `MarketRefs()`, `MarketLabels() []string` and `MarketRef(label string) (MarketRef, bool)`.
 
 ### Instrument admission and bans
 - `Pairs []int32`, `SetPairs(pairs, additionalAllowed []int32)`, `PairEnabled(sid int32) bool`, `AdmissionPairs() []int32`, `SetAdmissionPair(sid int32, enabled bool)`: the task's current instrument set and order admission
@@ -63,15 +63,9 @@ The identity of one configured market of a task, plain data (for logs, reports a
 - `SetStrategyTimeFrame(strategy string, sid int32, timeframe string)`, `StrategyTimeFrame(strategy string, sid int32) (string, bool)`: the timeframe a strategy selected for an instrument
 - `AddTfPairHits(timeFrame string, sid int32, count int)`, `DrainTfPairHits() map[string]map[int32]int`: received bar counts per timeframe and sid
 - `GetOdBook(sid int32) (*banexg.OrderBook, bool)`, `SetOdBook(sid int32, book *banexg.OrderBook)`: order book cache
-- `OnExit(call func())`: registers an exit callback of this task; registering after `Stop()` runs it immediately
+- `OnExit(call func())`: registers an exit callback of this task; registering after `Stop()` runs it immediately; `OnExitCtx(call shutdown.Hook)` registers a callback that takes the shutdown context and returns an error. Callbacks run in reverse registration order and one failing does not skip the others
 
 ## Core Function Methods
-
-### Setup
-Initialize system core components.
-
-Returns:
-- `*errs.Error` - Error information during initialization, returns nil if successful
 
 ### Sleep
 Sleep function with interrupt check.
@@ -81,18 +75,6 @@ Parameters:
 
 Returns:
 - `bool` - Whether interrupted (true means normal sleep completion, false means interrupted)
-
-## Cache Related Methods
-
-### GetCacheVal
-Get value from cache for specified key, supports generics.
-
-Parameters:
-- `key interface{}` - Cache key name
-- `defVal T` - Default value
-
-Returns:
-- `T` - Cache value or default value
 
 ## Performance Statistics Methods
 
@@ -236,13 +218,8 @@ Returns:
 ### KillSwitch
 Process-wide master switch for Agent writes. `TripKillSwitch(reason, by string) KillSwitchState` stops Agent-driven real-account writes (repeated calls keep the first reason and time), `ResetKillSwitch(by string) KillSwitchState` re-enables them, `KillSwitch() KillSwitchState` and `KillSwitchTripped() bool` read it, and `OnKillSwitch(fn func(KillSwitchState))` subscribes to changes (callbacks run synchronously and must not block). `KillSwitchState{On, Reason, By, AtMS}`.
 
-### AddExitCall / RunExitCalls
-`AddExitCall(method func())` registers a process-level exit callback (nil is ignored); `RunExitCalls()` runs the registered callbacks.
-
-
-
 ## Related responsibilities
 
-Price access belongs to com: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with strat.PrintStratGroups. core.CountDigit(text string) int counts Unicode digit characters.
+Price access belongs to marketstate: use the PriceState methods of Runtime.Market.Prices (GetPriceSafeExpAt/SetPriceAt/SetPricesAt with explicit nowMS, addressed by sid or `*orm.Instrument`) and Runtime.Market.PairCopied for the crawler's K-line push progress. Strategy groups are printed with `PrintStratGroups()` of Runtime.Strategies (the State of `strat/engine`). core.CountDigit(text string) int counts Unicode digit characters.
 
-State owns admission/performance/cancellation (see [Market and instrument state of State](#state)); Runtime injects concrete state. See [marketstate](marketstate.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.
+State owns admission/performance/cancellation (see [Market and instrument state of State](#state)); Runtime injects concrete state. See [marketstate](marketstate.md), [runtime](runtime.md). Embedding hosts can create an independent state with `NewState(parent context.Context, opts ...Option) (*State, *errs.Error)`; `State` offers `Context()`, `Done()`, `Sleep(d)`, `Stop()` and `Close()`.

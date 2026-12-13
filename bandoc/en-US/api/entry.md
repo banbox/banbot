@@ -20,7 +20,7 @@ These functions live in package `github.com/banbox/banbot/cli` (commands are def
 
 `ExecuteContext` accepts canonical double-dash long options and normalizes legacy single-dash long options. No subcommand starts development Web; passing only ordinary options may also select implicit Web. Integrations should specify a subcommand, such as `[]string{"backtest", "--datadir", dataDir}`, and check the returned error. Unhandled parameter-constraint errors (`*config.BadParamError`) are converted into the returned error; other panics propagate unchanged. `RunCmd` writes errors to stderr as `Error: <msg>` and exits with code 1.
 
-`RunBackTest(RunOptions)`, `RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`, `RunHub(Process, socket)`, `RunDownData(Process)`, `RunSeriesDown(Process, names)` and similar functions take a typed `entry.Process` (`config.LoadOptions` + `config.LogOptions` + process switches) plus their own options or request struct, and let a host run the matching task directly. `config.CmdArgs` no longer exists.
+`RunBackTest(RunOptions)`, `RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`, `RunHub(Process, socket)`, `RunDownData(Process)`, `RunSeriesDown(Process, names)` and similar functions take a typed `entry.Process` (`config.LoadOptions` + `config.LogOptions` + process switches) plus their own options or request struct, and let a host run the matching task directly.
 
 ## Unified strategy dispatch
 

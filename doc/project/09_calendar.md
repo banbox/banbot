@@ -12,7 +12,7 @@
 
 `Calendar` 构建后不可变，可并发读；查询走预计算索引，不分配内存。所有“按周期”的查询只有一套 API：`Calendar.Bind(tfMS) Grid`，周期统一用毫秒（`int64`）。24x7 市场使用内置的 `FullDay`，所有操作是纯 epoch 取整。包内不出现任何交易所名或市场名，差异全部由传入的交易日数据表达。
 
-不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；banexg 已 `import _ "time/tzdata"`）。
+不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；`btime` 与 `rule/profile` 已 `import _ "time/tzdata"`）。
 
 ## 文件地图
 
@@ -25,7 +25,7 @@
 | `fullday.go` | `FullDay`、`FullDayID` 与 epoch 取整实现 |
 | `template.go` | `Template`/`TemplateSpec`、`ExpandTemplates`、`NewFromTemplates` |
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
-| `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`/`SessionNames`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数，原在 `btime` |
+| `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`/`SessionNames`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数 |
 | `tf.go` | `RoundSecsTF`、`SecsToTfNum` |
 | `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶合成粗周期，支持额外列求和）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（显式调用，无 `init()`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |
@@ -87,7 +87,7 @@
 
 `Calendar.Bind(tfMS)` 返回绑定了周期的 `Grid`（小值，可复制、并发安全）：绑定时一次性解析该周期的桶索引 `*tfIndex`（首次使用时构建并缓存），之后每次调用不再做 map/锁/列表查找。`nil` 日历等同 `FullDay`。数据路径在构造时 `Bind` 一次（feeder、`BarAssembler` 缓存目标与源周期的 `Grid`，`orm.OHLCVBucketStep` 直接接收 `Grid`），热循环外提取 `Grid`，不要在循环里反复 `Bind`。
 
-全天候（`FullDay` 或 `nil`）的 `Grid` 不进入索引：原点在 `Bind` 时算好，所有方法是内联的 epoch 取整算术（结果与原 `AlignTfMSecs` 公式逐值相同，含 3d/1w 原点）。时段日历在覆盖范围内按时段计算，范围外回落 epoch；无法回答（周期不是整秒、周/月未被完整覆盖）时，标签类方法回落到定长 epoch 网格，需要明确知道答案是否精确时用带 `ok` 的 `Bucket`/`NextBucket`/`PrevBucket`/`Between`/`Expected`/`StartOf`。时间戳与周期都是 UTC 毫秒。
+全天候（`FullDay` 或 `nil`）的 `Grid` 不进入索引：原点在 `Bind` 时算好，所有方法是内联的 epoch 取整算术（结果与 banexg `AlignTfMSecs` 逐值相同，含 3d/1w 原点）。时段日历在覆盖范围内按时段计算，范围外回落 epoch；无法回答（周期不是整秒、周/月未被完整覆盖）时，标签类方法回落到定长 epoch 网格，需要明确知道答案是否精确时用带 `ok` 的 `Bucket`/`NextBucket`/`PrevBucket`/`Between`/`Expected`/`StartOf`。时间戳与周期都是 UTC 毫秒。
 
 | 方法 | 语义 |
 |---|---|
@@ -141,12 +141,12 @@
 
 `DaysPerYear(endMS, cals...)` 是组合日频序列的年化因子（Sharpe/Sortino 的每年周期数）：观察 `endMS` 所在 UTC 日起往前 365 个日期，统计其中至少一个日历的交易日数，按 365 天一年折算（`交易日数 × 365 / 已覆盖日数`）；超出所有日历 `Range` 的日期既不计入分子也不计入分母。规则：
 
-- 没有日历、含 `nil` 或 `FullDay`（24x7）时恒为 365，混合组合含任何 24x7 品种同样是 365，与原行为逐位一致；
+- 没有日历、含 `nil` 或 `FullDay`（24x7）时恒为 365，混合组合含任何 24x7 品种同样是 365；
 - 单一市场化为该市场自己的每年交易日数（美股约 252，A 股约 243，取决于日历里的假日）；
 - 混合市场（如美股 + A 股）取交易日并集，因子 = 并集的每年日期数，介于各成员与 365 之间；
 - 窗口内无任何已覆盖日期时返回 `(365, false)`。
 
-`PeriodsPerYear(endMS, intervalMS, cals...)` 是任意周期 bar 收益序列的年化周期数：无日历/含 `nil` 或 24x7 恒为 365.25 天按周期折算的墙钟值；否则整日且不足 7 天的周期取 `DaysPerYear × 1 天/周期`，≥7 天的周期按日历时间（周、月是自然周期），日内周期取 `DaysPerYear × 每个交易日的 bar 数`（最活跃日历在窗口已覆盖部分上的 `ExpectedBars` 交易日均值）；窗口未被日历覆盖时返回墙钟值与 `ok=false`。因子研究标签的 `PeriodsPerYear`（`entry` 的 `calendarLabelPeriods`）用它按所交易品种的日历重算。
+`PeriodsPerYear(endMS, intervalMS, cals...)` 是任意周期 bar 收益序列的年化周期数：无日历/含 `nil` 或 24x7 恒为 365.25 天按周期折算的墙钟值；否则整日且不足 7 天的周期取 `DaysPerYear × 1 天/周期`，≥7 天的周期按日历时间（周、月是自然周期），日内周期取 `DaysPerYear × 每个交易日的 bar 数`（最活跃日历在窗口已覆盖部分上每个交易日 bar 数的均值，由 `Grid.Expected` 计算）；窗口未被日历覆盖时返回墙钟值与 `ok=false`。因子研究标签的 `PeriodsPerYear`（`entry` 的 `calendarLabelPeriods`）用它按所交易品种的日历重算。
 
 `UnionTradingDay(date, cals...)` 是日频观测序列的成员判定（用于 Ulcer 的逐日观测与 `ormo.NewDayGrid`）。报表侧用法见 `08_entry_opt_web_rpc.md` 的“报表的交易日与基础货币”。
 

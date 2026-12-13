@@ -16,8 +16,8 @@ Public fields:
 - `WsSubs []WsSub` - websocket push subscriptions: `WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}`; empty `Pairs` is the current symbol; pushes arrive in `OnData` (`DataRoleLive/Trades/Depth`)
 - `DrawDownExit bool` - Whether to enable drawdown exit
 - `HedgeOff bool` - turn off future hedge mode
-- `BatchInOut bool` - Whether to batch execute entry/exit after main `OnData(RoleMain)`/`OnBar`
-- `BatchInfo bool` - Whether to batch process after auxiliary `OnData(RoleInfo)`
+- `BatchInOut bool` - Whether to batch execute entry/exit after main `OnData(DataRoleMain)`/`OnBar`
+- `BatchInfo bool` - Whether to batch process after auxiliary `OnData(DataRoleInfo)`
 - `StakeRate float64` - Relative basic amount billing rate
 - `StopLoss float64` - Stop loss rate for all orders opened by this strategy (without leverage)
 - `StopEnterBars int` - Timeout candlestick number for limit entry orders
@@ -239,7 +239,7 @@ Public fields:
 Strategy instances, jobs, order subscriptions and scores belong to the task's `*engine.State` (`github.com/banbox/banbot/strat/engine`; `Runtime.Strategies`; `deps.Strategies` in dependencies). The package level holds only the strategy registry (`RegisterStrategy`/`AddStratGroup`); `engine.NewState()` snapshots the registered factories when it is created. `engine.NewStateWithEnv(env *rtenv.Env)` creates a state bound to the shared Env of a task; `LoadJobs`, `ExitJobs`, `FireOdChange`, `CalcPairTfScores` and the other entry points are methods of `*State` that take the core state and the symbol catalog from that Env, and an instrument is served by the venue of its market. Jobs and indicator environments are keyed by `EnvKey{Sid int32, TF string}` (built with `Key(ins, tf)`), side-input jobs by `JobKey{Strat, Sid, TF}`; one symbol in two markets is two sids.
 
 ### State.NewStrategy
-`(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` creates a trading strategy instance in this state's cache; it panics on a nil state or rejected policy parameters. `NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` returns a BadConfig error instead. `CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` only validates the configuration.
+`(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` creates a trading strategy instance in this state's cache; it panics on a nil state or rejected policy parameters. `NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` returns a BadConfig error instead. package-level `engine.CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` only validates the configuration.
 
 Parameters:
 - `pol *config.RunPolicyConfig` - Strategy running configuration
@@ -301,8 +301,8 @@ Parameters:
 - `acc string` - Account name
 - `cb FnOdChange` - Order change callback function
 
-### FireOdChange
-`FireOdChange(state *State, acc string, od *ormo.InOutOrder, evt int)` triggers an order change event.
+### State.FireOdChange
+`(state *State) FireOdChange(acc string, od *ormo.InOutOrder, evt int)` triggers an order change event.
 
 Parameters:
 - `state *State` - Strategy state of the owning task
@@ -312,8 +312,8 @@ Parameters:
 
 ## Performance Calculation Methods
 
-### CalcJobScores
-`CalcJobScores(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` calculates strategy job scores; it returns an error when any of the three states is nil.
+### State.CalcJobScores
+`(strategyState *State) CalcJobScores(orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` calculates strategy job scores; it returns an error when any of the three states is nil.
 
 Parameters:
 - `account string` - Account name
@@ -324,7 +324,7 @@ Parameters:
 Returns:
 - `*errs.Error` - Error information
 
-### CalcJobPerfs
+### CalcJobPerfs (package `strat/perf`)
 Calculate strategy job performance.
 
 Parameters:
@@ -343,20 +343,20 @@ Returns:
 
 ## System Management Methods
 
-### LoadStratJobs
-`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *catalog.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
+### State.LoadJobs
+`(strategyState *State) LoadJobs(pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderState *ormo.OrderState) (strat.Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
 
 Parameters:
 - `pairs []*orm.Instrument` - Instrument list
-- `tfScores map[int32]map[string]float64` - Time frame score mapping by sid, obtainable from `CalcPairTfScores(state, symbols, exchange, pairs)`
+- `tfScores map[int32]map[string]float64` - Time frame score mapping by sid, obtainable from `state.CalcPairTfScores(pairs)`
 
 Returns:
 - `Warms` - i.e. `map[int32]map[string]int`: warmup bar count needed per sid and timeframe
 - `map[string][]*ormo.InOutOrder` - Order mapping by account
 - `*errs.Error` - Error information
 
-### ExitStratJobs
-`ExitStratJobs(strategyState *State)` exits all strategy jobs of that state.
+### State.ExitJobs
+`(strategyState *State) ExitJobs()` exits all strategy jobs of that state.
 
 ## Factor-engine integration
 
@@ -394,7 +394,7 @@ These are callback field signatures; other configuration fields are omitted. `On
 
 `job.Data(sub)` returns a subscription view; `DataHub.Get(tf, source, sid)` addresses the same identity. Check for nil before data arrives. `RawValue(name) (any, bool)` distinguishes missing from explicit NULL; `Series(name)` provides numeric indicator windows. Preserve custom field types instead of converting everything to float64.
 
-`job.Enter(side, opts...)`, `Exit(opts...)` (option-style orders with value-type options: `Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`; at most one size option, conflicts return a parameter error), `job.Orders().Open(req)`, `CloseOrders(req)` (struct form), `SetAllStopLoss(dirt, trigger)` and `SetAllTakeProfit(dirt, trigger)` return `*errs.Error`. `ProcessRuntimeOrders()` returns `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)` and handles only this job; bound=false means no explicit Runtime is bound. Do not append to Entrys/Exits directly. `ExecutionSnapshot()` supports reads across event boundaries; its order pointers remain borrowed.
+`job.Enter(side, opts...)`, `Exit(opts...)` (option-style orders with value-type options: `Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`; at most one size option, conflicts return a parameter error), `job.Orders().Open(req)`, `job.Orders().Close(req)`, `SetStopLoss(dirt, trigger)` and `SetTakeProfit(dirt, trigger)` (struct form) return `*errs.Error`. `engine.Of(job).ProcessRuntimeOrders()` returns `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)` and handles only this job; bound=false means no explicit Runtime is bound. Do not append to Entrys/Exits directly. `ExecutionSnapshot()` supports reads across event boundaries; its order pointers remain borrowed.
 
 Open/close requests made in `OnBatchJobs` are submitted automatically by the framework after the callback (except during warmup); requests made in `OnBatchInfos` are not submitted automatically and only log a WARN.
 
