@@ -14,6 +14,11 @@
 | `store.go` | `Store` 接口与 `NewFileStore`：追加版本 + `index.json`，原子写 |
 | `events.go` | `EventStore`：自动回滚事件持久化到 `<name>/events.json`（上限 50，原子写）；`RecordAutoRollbacks` 供 `RegistryOptions.OnAutoRollback`，`Shared` 默认挂载；`index.json` 含 `activatedMS` 激活时间 |
 | `registry.go` | `Registry`：原子热切换、回滚、健康守护自动回滚、订阅 |
+| `shared.go` | `SharedSet`：同一进程所有者的脚本目录共用一套 Store 与 Registry，激活/回滚对所有宿主生效 |
+| `kb_ref.go` | 把知识库 script 主题中的标记替换为由 `Specs` 生成的 API 参考 |
+| `hosts/` | `script.Providers` 在 Go 侧的实现（读行情/订单/账户；因子 runner 脚本钩子适配 `runner_hooks.go`） |
+| `signal/` | 信号脚本 `Runner`：每个脚本串行、不同脚本并发，互不阻塞 |
+| `stratjs/` | `js:<name>` 脚本策略，把 `SlotSpec` 策略程序适配为 time_series `TradeStrat`；示例 `examples/ma_cross.js` |
 
 ## 脚本约定
 
@@ -59,4 +64,4 @@ function run(ctx) { /* ... */ }
 
 ## 真实账户交易（预授权规则）
 
-真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`biz/script_preauth.go`，存于 `<data_dir>/scripts/script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `biz.CheckScriptIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。
+真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`control/script_preauth.go`，存于 `<data_dir>/scripts/script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `control.ScriptPreAuthGuard.Check`/`CheckIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。

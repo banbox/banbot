@@ -162,11 +162,10 @@ SQLite/paper accounts. This benchmark explicitly exercises the persistent
 execution backend; ordinary backtests default to MemoryStore. Configure
 test-only environment variables, then run:
 
-```powershell
-$env:BANBOT_FACTOR_BENCH_ASSETS='500'
-$env:BANBOT_FACTOR_BENCH_HOURS='17520'
-$env:BANBOT_FACTOR_BENCH_STRATEGIES='10' # also run with 1
-$env:BANBOT_FACTOR_BENCH_CHUNK_BARS='24'
+```sh
+export BANBOT_FACTOR_BENCH_ASSETS=500 BANBOT_FACTOR_BENCH_HOURS=17520
+export BANBOT_FACTOR_BENCH_STRATEGIES=10   # also run with 1
+export BANBOT_FACTOR_BENCH_CHUNK_BARS=24
 go test ./factor/runner -run '^$' -bench BenchmarkSharedArchivePipeline -benchtime=1x -timeout 24h
 ```
 
@@ -198,7 +197,11 @@ nonserialized handles. Raw records still travel through `DataSeries.Values` and
 
 ## Current guides and live provider names
 
-See the [guide](../../bandoc/en-US/guide/factor.md), [中文指南](../../bandoc/zh-CN/guide/factor.md). verified-session above is an application registration example, not a built-in verified venue. Register entry.RegisterFactorLiveBinding("verified-session", factory) with real evidence first. Empty/banexg selects the built-in adapter; missing capabilities or unknown names fail explicitly. No live-venue acceptance or automatic paper fallback is implied.
+See the [factor guide](../../bandoc/en-US/guide/factor.md) ([中文](../../bandoc/zh-CN/guide/factor.md)). `verified-session` above is an
+application registration example, not a built-in verified venue: register
+`entry.RegisterFactorLiveBinding("verified-session", factory)` with real evidence first. An empty or `banexg`
+provider selects the built-in adapter; missing capabilities or unknown names fail explicitly. No live-venue
+acceptance or automatic paper fallback is implied.
 
 ## Historical source-event decisions
 
@@ -293,5 +296,5 @@ perform this preparation; embedded callers must pass the returned configuration
 through one run only. Legacy factories without a validator report constructor
 errors at preparation. State coupled to committed fills belongs in a
 `PortfolioPolicy`. See [definition.go](definition.go) for the API, the
-[statistical arbitrage guide](../../doc/statarb_guide.md) for the supported paths,
+[statistical arbitrage guide](../../bandoc/en-US/guide/statarb.md) for the supported paths,
 and the [stat contracts](../stat/README.md) and [lab index](../../lab/README.md) for research primitives.

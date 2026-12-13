@@ -33,9 +33,12 @@ their own exposures; the actual account nets identical contracts only. There is
 no netting across strikes or expiries. Gross caps use the greater of premium
 notional and stress collateral. Fixings above the declared bound are rejected.
 This contract supplies **no live solvency guarantee**: call payoffs are unbounded
-outside the declared scenario. `BanexgAdapter` rejects all cash option instruments.
+outside the declared scenario. Expiry settlement requires a paper adapter
+(`SharedAccountBorrow.ApplyOptionExpiry`), and the factor runner rejects cash options in live `Trade` mode
+(`factor/runner/live_validate.go`). Venue-derived options (listed contracts of a real or dry-run account) declare no
+stress bound and are margined as described in `doc/project/06_execution.md`.
 
-`OptionExpiry` must contain the exact-expiry `FixingAtMS`, observed nonnegative
+`store.OptionExpiry` must contain the exact-expiry `FixingAtMS`, observed nonnegative
 `Fixing`, its `PublishedMS`, and processing `AtMS >= PublishedMS`. Its semantic
 identity derives from contract ID and expiry. Processing-clock retries deduplicate
 across SQLite reopen and memory cold-history eviction. Changed fixing,
