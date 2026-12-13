@@ -52,22 +52,22 @@ type memoryKey struct {
 	second  string
 }
 type memoryState struct {
-	history                                                *memoryHistory
-	records                                                map[recordKind]map[memoryKey]memoryRecord
-	version                                                uint64
-	nextPosting                                            int64
-	migrationEnabled                                       bool
-	latestSequence                                         int64
-	latestPlanID                                           string
-	planSequences                                          map[int64]string
-	clientOrders                                           map[string]string
-	eventCheckpoints                                       map[int64]string
-	activeLots                                             map[memoryKey]bool
-	activeOrders                                           map[memoryKey]bool
-	postingsByEvent                                        map[memoryKey][]memoryKey
-	allocationsByIntent                                    map[memoryKey][]memoryKey
-	internalByIntent                                       map[memoryKey][]memoryKey
-	postingsByLot                                          map[memoryKey][]memoryKey
+	history             *memoryHistory
+	records             map[recordKind]map[memoryKey]memoryRecord
+	version             uint64
+	nextPosting         int64
+	migrationEnabled    bool
+	latestSequence      int64
+	latestPlanID        string
+	planSequences       map[int64]string
+	clientOrders        map[string]string
+	eventCheckpoints    map[int64]string
+	activeLots          map[memoryKey]bool
+	activeOrders        map[memoryKey]bool
+	postingsByEvent     map[memoryKey][]memoryKey
+	allocationsByIntent map[memoryKey][]memoryKey
+	internalByIntent    map[memoryKey][]memoryKey
+	postingsByLot       map[memoryKey][]memoryKey
 }
 type recordConflict uint8
 

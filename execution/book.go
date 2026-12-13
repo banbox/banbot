@@ -227,12 +227,12 @@ type bookUndo struct {
 }
 
 type bookDirty struct {
-	pos   map[string]bool
-	cash  map[string]bool
-	order map[string]bool
-	recv  map[string]bool
-	days                   bool
-	loadedDays, loadedAll  bool
+	pos                   map[string]bool
+	cash                  map[string]bool
+	order                 map[string]bool
+	recv                  map[string]bool
+	days                  bool
+	loadedDays, loadedAll bool
 }
 
 func (d *bookDirty) mark(set *map[string]bool, id string) {
