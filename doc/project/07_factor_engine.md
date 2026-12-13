@@ -222,9 +222,9 @@
 | `Node` / `NodeSpec` | `core/dag.go:node` | 节点身份 = 规范化 NodeSpec 与有序依赖 ID 的内容哈希；相同 ID 合并 |
 | `Plan` / `Stage` | `core/dag.go:Compile` / `Plan.Stages` | 拓扑排序节点、交替 `StageTS`/`StageCS` 拓扑执行阶段、输出映射、`Inputs()`（实际可达的 source/timeframe/字段与预热长度）、warmup 与 retention |
 | `Session` | `core/session.go:NewSession` | 有状态增量计算；按资产维护 `assetState`；按拓扑阶段推进 `Warmup`/`Evaluate`；`fork`/`commit` 深拷贝跨阶段时序与指标状态（序列只复制最近 `StateRetention` 个观察，`latest` 帧只读共享） |
-| `Frame` | `core/session.go` | 一个决策网格上的因子列结果 |
-| `Numeric` / `Validity` | `core/value.go` | 值 + 有效性（如 Missing、NonFinite、Warmup）；无效值不参与截面统计 |
-| `Universe` / `SnapshotSpec` / `Snapshot` | `core/snapshot.go` | 冻结的输入视图；`Freeze` 按 Requirement 选取可见数据 |
+| `Frame` | `factor/core/session.go` | 一个决策网格上的因子列结果 |
+| `Numeric` / `Validity` | `factor/core/value.go` | 值 + 有效性（如 Missing、NonFinite、Warmup）；无效值不参与截面统计 |
+| `Universe` / `SnapshotSpec` / `Snapshot` | `factor/core/snapshot.go` | 冻结的输入视图；`Freeze` 按 Requirement 选取可见数据 |
 | `PortfolioTarget` / `Allocation` | `portfolio/allocation.go` | 目标持仓（十进制数量）与分配项；`NewPortfolioTarget` 规范化数值 |
 | `PortfolioSpec` / `TargetPortfolio` / `FrozenBudget` | `portfolio/portfolio.go` | 组合规格、生效目标、冻结预算 |
 | `defs.Definition[B]` / `defs.Schema` | `internal/defs` | 全引擎共用的“定义”：`{Name, Version, Schema, Build}`。`Schema`（`defs.Param` 列表：名称、类型 integer/number/boolean/string、YAML 路径、默认值、上下界、可选项、可选的正态搜索分布）驱动 `Validate`（未知名/越界/非整数/非 0-1）、`Defaults`、`Narrow` 与搜索轴 `Axes`（opt 采样器按同一 schema 取值）。runner 的 definition（`Registry.RegisterDefinitionSpec`）、`research.PortfolioPolicyDefinition()`（`PortfolioDefinition` → 策略配置）、`Params`-构造的 stat-arb/篮子注册（`Registration.Schema`，由 `Params.Declared()` 探测得到，版本 `"1"`）与 opt 的超参空间（`defs.SchemaFromHyper`）都使用它 |
@@ -232,15 +232,15 @@
 | `PortfolioPolicyConfig` | `portfolio/policy_config.go` | 组合策略完整配置，子项 `RebalanceConfig`、`SelectionConfig`、`HoldingConfig`、`TransitionConfig`、`AllocationConfig` |
 | `LifecyclePolicy` | `portfolio/policy.go` | `Propose(PortfolioContext) → PortfolioProposal`；构造后配置不可变（已 clone）；阶段接口 `Selector`/`Allocator`/`StopRule`/`Transition`/`Constraint`/`CohortProposer` 由包内 `internal/registry` 值按配置名装配 |
 | `LifecycleState` / `AssetLifecycle` / `PortfolioCohort` | `portfolio/policy_types.go` | 跨轮次状态，经 checkpoint 持久化；需 `ConfigHash`、`SIDMappingVersion`、`AssetIdentities` 兼容 |
-| `RoundBarrier` / `RoundKey` / `RoundToken` | `core/barrier.go` | 一个决策代的并发屏障，保证同一轮只计算一次 |
+| `RoundBarrier` / `RoundKey` / `RoundToken` | `factor/core/barrier.go` | 一个决策代的并发屏障，保证同一轮只计算一次 |
 | `VersionRecord` / `VersionStore` | `store/version_store.go` | 版本化数据记录的有界存储与不可变归档 |
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
 | `expr.Spec` / `expr.Binding` | `expr/compile.go` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
-| `ComboSpec` / `ICHistory` | `research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
-| `Manifest` / `ManifestSpec` | `research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
+| `ComboSpec` / `ICHistory` | `factor/research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
+| `Manifest` / `ManifestSpec` | `factor/research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
 | `Trial` / `TrialLedger` | `research/experiment.go` | 实验试验记录与追加式台账 |
-| `Trainer` / `Predictor` / `ModelArtifact` | `research/model.go` | 模型训练接口与内容寻址产物 |
-| `Label` / `LabelQueue` | `research/labels.go` | 标签与延迟解析队列 |
+| `Trainer` / `Predictor` / `ModelArtifact` | `factor/research/model.go` | 模型训练接口与内容寻址产物 |
+| `Label` / `LabelQueue` | `factor/research/labels.go` | 标签与延迟解析队列 |
 | `Runner` 配置与模式 | `runner/runner.go`（`Config`、`Mode`） | Research / Weights / Events / Trade |
 | `roundStep` | `runner/step.go` | 回放与实盘共用的回合步进核（无状态，借用驱动的 sink/out/engine/policy/book）|
 | `Live` | `runner/live.go` | 实盘驱动；`mu`/`workMu` 双锁，持有 rows、quotes、pending、policyPending、barrier |
@@ -432,9 +432,9 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
   - cohort 要求 `every_bars > 0`，calendar/duration 调度与 cohort 互斥（`policy_config.go`）。
 - `run_policy[].factor.research` 键：`labels`、`label_wait_ms`、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）。
 - 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
-- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`research/combine.go`）；优化迭代默认 500、上限 10000（`quant/risk/optimize.go`）；滚动窗口上限 100000（`research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
+- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`factor/research/combine.go`）；优化迭代默认 500、上限 10000（`quant/risk/optimize.go`）；滚动窗口上限 100000（`factor/research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
 - 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*storage.Queries)` / `runner.NewStorageFin(*storage.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `refdata.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
-- 版本常量：`"builtin-1/banta-0.4.1"`（`core/dag.go`）与 `"indicators-1/banta-0.4.1"`（`core/indicators_registry.go`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`core/indicators_registry.go`）。
+- 版本常量：`"builtin-1/banta-0.4.1"`（`factor/core/dag.go`）与 `"indicators-1/banta-0.4.1"`（`factor/core/indicators_registry.go`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`factor/core/indicators_registry.go`）。
 
 ### 外部依赖
 
@@ -466,13 +466,13 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 1. `factor/core/dag.go`、`factor/core/pointwise.go` 或 `factor/core/operators.go` 增加节点 builder，并实现 `validateNode` 分支。
 2. 在对应族文件（`factor/core/ops_core.go` 逐点/窗口/截面，`factor/core/indicators_<族>.go` 指标）加一次 `RegisterOp(OpDef{...})`：契约、`Bind` 或 `Step`（可选 `Batch` 向量化覆盖，缺省由 Step 重放）、`Expr` 表达式形式与 `Doc` 都在这一处；截面算子的求值分支仍在 `operators.go:crossSection`。`go test ./factor/core/ -run OperatorProperty` 自动覆盖新指标的 Session/Batch 一致性。
 3. `factor/expr`：带 `Expr` 声明的算子无需改前端；`expr.Catalog()`/`HelpMarkdown()` 由注册表生成，`TestDocumentationCoversRegistry` 要求 `doc/factor_indicators.md`/`factor_expression_guide.md` 提到每个注册函数名。
-4. 若修改了既有算子语义，升级 `core/dag.go` 或 `core/indicators_registry.go` 的版本常量，否则 CSE 与历史计划哈希会误合并。
+4. 若修改了既有算子语义，升级 `factor/core/dag.go` 或 `factor/core/indicators_registry.go` 的版本常量，否则 CSE 与历史计划哈希会误合并。
 
 易踩坑：窗口上限有两处常量（`fcore.MaxExprWindow` 用于 `ts.lag/return/ema/std`，`fcore.MaxIndicatorPeriod` 用于指标）；带更高最小窗口的统计量与指标（如 `HMA`/`CHOP`/`YangZhangVol` ≥ 2、`TsSkew` ≥ 3、`TsKurt` ≥ 4、`Hurst` ≥ 8）只需在 `OpDef.MinPeriod` 声明一次，节点校验（`validateTechnical`）与表达式前端共用；在 `Session` 内维护自定义状态（`Series.More`）的指标必须注册 `Series.DupMore` 以满足 `Session.fork` 深拷贝契约。
 
 ### 新增 Custom 节点
 
-`Custom` 节点的身份只有 version 字符串（`core/dag.go`）。同一 version 不同闭包会被 CSE 合并。闭包捕获外部可变状态时必须升级 version。
+`Custom` 节点的身份只有 version 字符串（`factor/core/dag.go`）。同一 version 不同闭包会被 CSE 合并。闭包捕获外部可变状态时必须升级 version。
 
 ### 新增组合策略 / 选股 / 过渡 / 约束
 
@@ -489,8 +489,8 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 新增研究模型或标签
 
-- 模型：实现 `Trainer`/`Predictor`（`research/model.go`），经 `Models.Register` 注册到显式 `Models` 值（参考 `forest.go`、`model.go`）。注意 `Models.Restore` 当前不校验系数个数。
-- 标签：扩展 `LabelKind` 与 `ReturnLabel`（`research/labels.go`），注意“成熟且可见”原则。
+- 模型：实现 `Trainer`/`Predictor`（`factor/research/model.go`），经 `Models.Register` 注册到显式 `Models` 值（参考 `forest.go`、`model.go`）。注意 `Models.Restore` 当前不校验系数个数。
+- 标签：扩展 `LabelKind` 与 `ReturnLabel`（`factor/research/labels.go`），注意“成熟且可见”原则。
 
 ### 新增 definition / 参数声明
 

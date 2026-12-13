@@ -49,7 +49,7 @@
 ## ORM-1 删除全局默认存储模式，只保留显式 `Storage`
 - 证据
   - `orm/base.go:44-58`：包级 `pool`、`defaultStorage`、`IsQuestDB`、`dbPathMap` 等全局变量。
-  - `Setup`/`SetupWithAutoCompact`（`base.go:103-111`）、`Conn(ctx)`（`:357`）、`DefaultSeriesRepo`（`series_repo.go:43`）、`default_config.go` 的 `defaultCfg`/`defaultRun`（atomic 全局）。
+  - `Setup`/`SetupWithAutoCompact`（`base.go:103-111`）、`Conn(ctx)`（`:357`）、`DefaultSeriesRepo`（`series_repo.go:43`）。
   - `Storage.legacy` 标志：`base.go:132,369`，被 `db.go:145`、`adj_factor_store.go:561,598` 读取，产生两套行为。
   - 全局 `IsQuestDB` 在 orm 内有 34 处非测试引用（`compact.go:199,246,276,301,356`、`series_repo.go:111,143,1148,1272`、`kline_series_store.go:460-524`、`pg_compression.go:47` 等）。
   - 全局路径还有一批 `xxxForBackend`/`xxxAtRoot` 兄弟函数，`compactProcessLockRootFn` 是可被测试替换的函数变量。
@@ -74,7 +74,7 @@
 - 证据
   - `isQuestDB()`/`IsQuestDB` 分支计数（非测试）：series_repo.go 28、kline_series_store.go 28、kline.go 20、base.go 12、pub_meta_queries.go 10、instrument_store.go 10、compact.go 10、kdata.go 9、bar_enrich_gap.go 9、storage.go 8、membership_store.go 8、adj_factor_store.go 8 等。
   - 典型重复：`corp_action_store.go:100-126`、`membership_store.go:199-349`、`calendar_store.go:108-257`、`fin_store.go:154-469` 都是"QuestDB 用 `LATEST BY` 子查询 + `is_deleted` 墓碑列 + 读锁；PG 用普通表"，每个 store 各写一遍。
-  - `pg_queries.go`、`pg_srange.go`、`pub_kline_queries.go`、`qdb_queries.go`、`srange.go` 以文件名区分后端，但调用方仍是 `if q.isQuestDB()`。
+  - `pg_queries.go`、`pg_srange.go`、`pub_kline_queries.go`、`srange.go` 以文件名区分后端，但调用方仍是 `if q.isQuestDB()`。
   - 两端 DDL 也是成对字符串：`membershipQuestDDL`/`membershipPgDDL`（`membership_store.go:127,150`）、`questBarTableDDL`/`pgBarTableDDL`。
 - 问题
   - 后端差异散落在业务逻辑中，新增一个表必须在每个函数里写两个分支，容易漏一端（违反"两后端同步演进"）。

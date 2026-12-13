@@ -99,7 +99,7 @@ dev 侧的 `service_*.go` 是好的方向，但只覆盖了一部分。
 - `dev/common.go`（895 行）：`executeBtTask`、`runBtCommand`、`startBtTaskScheduler`、`collectBtResults`、`collectBtTask`、报告目录解析（`taskReportDirs`、`resolveReportRoot`）。
 - `dev/service_mcp_artifacts.go`（799 行）：SQL 事务提交、批量去重、`os.Root` 文件读取。
 - `dev/api_dev.go`（1603 行）：路由与业务混杂，例如 `getSymbolData` 直接取 `QuerySeries`，再逐行手工 `OpenValue()/HighValue()…` 拼成 `[][]float64`，`getSymbolInfo` 直接开连接。
-- 其他大文件：`bt_ext.go` 735、`service_setup_config.go` 656、`deploy_package.go` 598、`script_task.go` 568、`factor_workbench_research.go` 562、`optimize.go` 555。
+- 其他大文件：`script_task.go` 568、`optimize.go` 555。
 - `web/dev` 引用 91 个包、`web/live` 83 个，说明它们直接依赖大量内部包。
 - 前缀 `service_*.go` 的服务层只有一部分，仍然绑定在 `*DevServer` 上，而不是独立可测的服务。
 
@@ -241,7 +241,7 @@ dev 侧的 `service_*.go` 是好的方向，但只覆盖了一部分。
 
 ## WEB-10 [P2] 超大文件与文件命名混乱
 
-**证据**：`dev/api_dev.go` 1603（含 25+ 个 handler + 回测配置准备）、`live/biz.go` 1344、`dev/common.go` 895、`live/approval_store.go` 615、`mcp/pairing/store.go` 681。dev 目录 200 多个文件平铺，`mcp_*.go`、`service_*.go`、`deploy_*.go` 混放，`dev/mcp_artifacts.go`、`service_mcp_artifacts.go`、`bt_ext.go` 的分工需要读代码才明白。
+**证据**：`dev/api_dev.go` 1603（含 25+ 个 handler + 回测配置准备）、`live/biz.go` 1344、`dev/common.go` 895、`live/approval_store.go` 615、`mcp/pairing/store.go` 681。dev 目录 200 多个文件平铺，`mcp_*.go`、`service_*.go`、`deploy_*.go` 混放。
 
 **建议方案**：按 WEB-3 拆分后，`web/dev` 与 `web/live` 各按领域分子包（`backtest`、`data`、`deploy`、`setup`、`approval`、`account`）。`live/approval_*`（store、guard、preview、reconcile、dispatch lock 共约 2k 行）应独立成 `approval` 包，不依赖 fiber。
 
