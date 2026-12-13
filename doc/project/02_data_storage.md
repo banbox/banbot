@@ -685,7 +685,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
   - QuestDB：没有服务器端锁，`runQdbMigrationsAtRoot` 先取进程锁根目录下的独占文件租约 `schema_setup.lock`（与表租约同一机制，只对同一主机上、同一存储 identity 的进程有效），再取各表的共享租约。迁移写入的版本标记是 WAL 行：本次有新版本时，轮询到 `max(version)` 可见（30s / 100ms）之后才释放租约，否则下一个进程会读到旧版本并重跑迁移；超时或读取失败返回错误（标记保留，下次启动读取）。不同主机同时对同一 QuestDB 首次建库/升级没有互斥，应先由一个进程完成升级。
 - 两个迁移文件都按 `-- version` 切分。注释行不得以这两个词开头，否则其上的迁移被截成两半：前半记为已应用，后半永不执行。TimescaleDB 的迁移入口遇到非数字的版本标记直接报错；`TestMigrationVersionMarkersAreNumeric` 校验两份文件。
 - 并发建库回归：`TestRealDBPgConcurrentSchemaSetup`（8 个连接池同时对空库与已是最新的库建库，校验版本不重复、`banbot_now_ms` 未被改写、无残留 advisory lock）；`orm/storage/schema_lock_test.go` 覆盖加锁顺序、锁不泄漏、QuestDB 租约互斥与版本可见性等待的轮询/超时/读取失败路径。
-- 真实后端的集成测试（`orm/catalog/realdb_integration_test.go` 的 `TestRealDB*`）由 `BANBOT_TEST_INTEGRATION=1` 加 `BANBOT_TEST_QDB_URL` / `BANBOT_TEST_PG_URL` 启用，经 `OpenStorage` + `EnsureSchema` 建库，使用每次运行唯一的 scope / 别名来源 / 日历 id，可重复运行。
+- 真实后端的集成测试（`orm/catalog/realdb_integration_test.go` 的 `TestRealDB*`）由 `BANBOT_TEST_INTEGRATION=1` 加 `BANBOT_TEST_QDB_URL` / `BANBOT_TEST_PG_URL` 启用，经 `OpenStorage` + `EnsureSchema` 建库，使用每次运行唯一的 scope / 别名来源 / 日历 id，可重复运行。各 orm 子包各有一个测试二进制，`go test ./...` 会并行启动它们，而这些测试共享 QuestDB/PG 的表（压缩与表替换会重写 `sranges_q`、bar 表，建库校验全库 advisory lock），因此每个子包的 `TestMain` 在集成模式下经 `testenv.LockRealDB()` 持有跨进程文件锁，使真实库测试二进制逐个运行；共享的测试替身与夹具放在各包的 `*_kit.go`。
 
 ## 已知限制与设计取舍
 
