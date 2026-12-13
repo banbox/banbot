@@ -68,6 +68,9 @@ type LossStopStatus struct {
 	TrippedAtMS     int64
 	TrippedWindowMS int64
 	TrippedLossRate dnum.Dec
+	// Reason says what paused the entries: "loss_stop" (a loss window) or "maintenance_margin" (a paper account
+	// below its maintenance margin); empty before the first pause.
+	Reason string `json:",omitempty"`
 }
 
 type LossStopSample struct {
@@ -152,7 +155,7 @@ func (st *LossStopState) Observe(now int64, equity dnum.Dec) bool {
 			continue
 		}
 		st.PausedUntilMS = now + st.Policy.PauseMS
-		st.TrippedAtMS, st.TrippedWindowMS, st.TrippedLossRate = now, w.WindowMS, rate
+		st.TrippedAtMS, st.TrippedWindowMS, st.TrippedLossRate, st.Reason = now, w.WindowMS, rate, "loss_stop"
 		return true
 	}
 	return changed

@@ -401,6 +401,12 @@ func (c *HubClient) SettleState(ctx context.Context, account ledger.AccountKey) 
 	return reply.State, err
 }
 
+// SetMarketState gives the account's paper venue the market state of an instrument (a real venue ignores it).
+func (c *HubClient) SetMarketState(ctx context.Context, account ledger.AccountKey, instrument string, state ledger.MarketState) error {
+	_, err := CallHub(ctx, c, routeSettleMarket, HubAccountCmd[MarketStateEnvelope]{account, MarketStateEnvelope{Version: accountpkg.SettleProtocolVersion, Instrument: instrument, State: state}})
+	return err
+}
+
 // SettleStatus reads the Hub's settle-event delivery record of the account.
 func (c *HubClient) SettleStatus(ctx context.Context, account ledger.AccountKey) (accountpkg.SettleStatus, error) {
 	return CallHub(ctx, c, routeSettleStatus, hubAccountReq{account})

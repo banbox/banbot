@@ -184,6 +184,7 @@ type RuleSet struct {
 	lev, maxLever float64
 	// by sideIdx (the side that opened the position): rates of the notional and amounts per quantity unit
 	marginRate, maint   [2]float64
+	maintIsInit         bool
 	marginAmt, maintAmt [2]float64
 	tiers               []marginTier
 
@@ -449,6 +450,7 @@ func expand(name string, spec *Spec, def *ruleDef, c *checked) *RuleSet {
 	r.marginMode = c.marginMode
 	r.lev, r.maxLever = mg.Leverage, mg.MaxLeverage
 	r.marginRate, r.maint = orLong(mg.Rate, mg.RateShort), orLong(mg.Maint, mg.MaintShort)
+	r.maintIsInit = mg.MaintIsInit
 	if r.marginMode != modeCash { // a cash position is paid in full whatever margin the venue quotes
 		r.marginAmt, r.maintAmt = orLong(mg.Amount, mg.AmountShort), orLong(mg.MaintAmount, mg.MaintAmountShort)
 	}
@@ -634,6 +636,28 @@ func (r *RuleSet) RoundPrice(price float64, side Side) (float64, Reason) {
 	return p, OK
 }
 
+// PriceBand derives the regular daily band from a reference price (previous settlement for futures, previous
+// close for stocks) and the declared percentages (Tradability.LimitUpPct/LimitDownPct), each side rounded to the
+// nearest tick of its band (the exchanges round the limit price to the nearest price step). A side without a
+// declared percentage, or a non-positive reference, is 0 = unknown: the band is never invented. It does not allocate.
+func (r *RuleSet) PriceBand(ref float64) (up, down float64) {
+	if !(ref > 0) || !valid(ref) {
+		return 0, 0
+	}
+	t := &r.def.Tradability
+	if t.LimitUpPct > 0 {
+		if p, why := r.RoundPrice(ref*(1+t.LimitUpPct), 0); why == OK {
+			up = p
+		}
+	}
+	if t.LimitDownPct > 0 && t.LimitDownPct < 1 {
+		if p, why := r.RoundPrice(ref*(1-t.LimitDownPct), 0); why == OK {
+			down = p
+		}
+	}
+	return up, down
+}
+
 // Notional is the value of qty at price in the settlement currency:
 // price × qty × multiplier, or qty × multiplier / price for an inverse contract.
 func (r *RuleSet) Notional(price, qty float64) float64 {
@@ -761,6 +785,9 @@ func (r *RuleSet) MaintMargin(side Side, price, qty float64) float64 {
 	n := r.Notional(price, qty)
 	if t := r.tier(n); t != nil && t.maint > 0 {
 		return n * t.maint
+	}
+	if r.maint[si] == 0 && r.maintIsInit {
+		return r.InitMargin(side, price, qty, 0)
 	}
 	return n * r.maint[si]
 }

@@ -161,6 +161,9 @@ var (
 		state, err := h.SettleState(ctx, r.Account, r.Version)
 		return SettleStateReply{Version: account.SettleProtocolVersion, State: state}, err
 	}).withUnsupported(ErrSettleUnsupported)
+	routeSettleMarket = NewHubRoute("settle-market", func(ctx context.Context, h *Hub, r HubAccountCmd[MarketStateEnvelope]) (HubNone, error) {
+		return HubNone{}, h.SetMarketState(ctx, r.Account, r.Command)
+	}).withUnsupported(ErrSettleUnsupported)
 	routeSettleStatus = NewHubRoute("settle-status", func(ctx context.Context, h *Hub, r hubAccountReq) (account.SettleStatus, error) {
 		return h.SettleStatus(ctx, r.Account)
 	}).withUnsupported(ErrSettleUnsupported)
@@ -221,7 +224,7 @@ func HubRouteTable() map[string]hubEndpoint {
 		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
-		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),
+		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),
 		routeEvents.endpoint(), routeAdvance.endpoint(), routeFeed.endpoint(), RoutePendingCommand.endpoint(),
 		routePendingOrders.endpoint(), routeTSProjection.endpoint(), routeTSTakeoverBind.endpoint(), RouteTSExit.endpoint(),
 		routeClaimWriter.endpoint(), routePolicyAccept.endpoint(), routePolicyEvidence.endpoint(), routePolicyCancelEntries.endpoint(),

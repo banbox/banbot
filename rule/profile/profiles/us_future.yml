@@ -48,6 +48,10 @@ default:
     # Real margin is a SPAN amount per contract. UNVERIFIED fallback rate.
     mode: rate
     rate: 0.1
+    # Maintenance margin is below the initial margin and per product (CME). No figure is declared here: it comes
+    # from the venue's margin facts (Spec.Margin.MaintLong/MaintShort, MaintLongAmt/MaintShortAmt) when reported;
+    # without them the account has no maintenance requirement and is never liquidated by the margin test.
+    # DATA GAP: no maintenance source is wired for US futures.
   settlement:
     cash_days: 0
     cash_reuse: true

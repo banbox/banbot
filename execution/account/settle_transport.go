@@ -37,6 +37,12 @@ type SettlePort interface {
 	SettleStatus(ctx context.Context, key ledger.AccountKey) (SettleStatus, error)
 }
 
+// MarketStatePort is the optional robot-side message that hands a paper venue its market state. *HubClient and
+// *LocalHubPort implement it; a port without it leaves the paper venue's fills unguarded (RemoteSettle.MarketSink).
+type MarketStatePort interface {
+	SetMarketState(ctx context.Context, key ledger.AccountKey, instrument string, state ledger.MarketState) error
+}
+
 const (
 	// SettleDeliveryTimeout bounds one event delivery: an owner that does not answer within it is failing.
 	SettleDeliveryTimeout = 10 * time.Second
@@ -157,4 +163,25 @@ func (r *RemoteSettle) Probe(ctx context.Context) error {
 	defer cancel()
 	_, err := r.Port.SettleStatus(ctx, r.Account)
 	return err
+}
+
+// MarketSink is the SettleHost's market-state sink over the Hub: nil when the port does not carry the message.
+// Its own failures do not share the event backoff (a Hub without the message must not stall the events).
+func (r *RemoteSettle) MarketSink() MarketStateSink {
+	port, ok := r.Port.(MarketStatePort)
+	if !ok {
+		return nil
+	}
+	return remoteMarketSink{r, port}
+}
+
+type remoteMarketSink struct {
+	r    *RemoteSettle
+	port MarketStatePort
+}
+
+func (s remoteMarketSink) SetMarketState(_ context.Context, instrument string, state ledger.MarketState) error {
+	ctx, cancel := s.r.rpcContext()
+	defer cancel()
+	return s.port.SetMarketState(ctx, s.r.Account, instrument, state)
 }

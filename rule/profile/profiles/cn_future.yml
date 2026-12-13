@@ -34,6 +34,9 @@ default:
     # UNVERIFIED fallback: exchange margins are per product and change by notice (SHFE rebar base minimum 5%,
     # 7% for ordinary positions from 2026-05-19), plus a broker add-on; use the venue's margin.
     rate: 0.12
+    # The exchange sets one margin: the broker force-liquidates when equity falls below the margin in use, so a
+    # side without a declared maintenance figure takes its initial margin as the maintenance margin.
+    maint_is_init: true
   settlement:
     cash_days: 0
     cash_reuse: true
