@@ -47,7 +47,7 @@ type scopedStoreTx struct {
 }
 
 func (s *Store) atomically(ctx context.Context, fn func(context.Context) error) error {
-	return s.commit(ctx, func(tx *storeTxn) error { return fn(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{s, tx})) })
+	return s.commit(ctx, func(tx *storeTxn) error { return fn(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{store: s, tx: tx})) })
 }
 
 const executionSchema = `
@@ -424,7 +424,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order OrderIntent, nowMS int64
 			return errors.New("execution: external/reconciliation risk freeze")
 		}
 		if order.Conditional != nil {
-			if err := s.validateConditionalSend(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{s, tx}), order, plan); err != nil {
+			if err := s.validateConditionalSend(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{store: s, tx: tx}), order, plan); err != nil {
 				return err
 			}
 		}

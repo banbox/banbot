@@ -340,7 +340,7 @@ func (s *Store) applyNativeFillState(ctx context.Context, tx *storeTxn, order St
 	if order.Intent.Conditional == nil {
 		return nil
 	}
-	ctx = context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{s, tx})
+	ctx = context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{store: s, tx: tx})
 	book, err := s.LoadPendingBook(ctx)
 	if err != nil {
 		return err

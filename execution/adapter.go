@@ -179,7 +179,7 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 			if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS || order.Intent.Observation.ValidUntilMS <= nowMS || plan.Sequence != latest {
 				return errors.New("execution: prepared intent/observation expired or superseded")
 			}
-			if err := e.Store.validateConditionalSend(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{e.Store, tx}), order.Intent, plan); err != nil {
+			if err := e.Store.validateConditionalSend(context.WithValue(ctx, storeTxContextKey{}, scopedStoreTx{store: e.Store, tx: tx}), order.Intent, plan); err != nil {
 				return err
 			}
 			for _, prerequisite := range order.Intent.RequiresFilled {
