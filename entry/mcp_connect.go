@@ -675,7 +675,7 @@ func runHTTPDoctor(ctx context.Context, out io.Writer, a httpDoctorArgs) error {
 		return fmt.Errorf("the endpoint did not identify itself as a Banbot server")
 	}
 	total, writes := 0, 0
-	declared := (&dev.DevServer{}).MCPRegistry()
+	declared := dev.NewEmptyServer().MCPRegistry()
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			return fmt.Errorf("MCP tools/list failed")

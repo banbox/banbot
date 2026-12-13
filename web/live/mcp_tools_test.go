@@ -18,6 +18,8 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -71,22 +73,22 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 		},
 	}, dataDir, "")
 	h := newAPIHandlers(deps)
-	h.initApprovals(cfg)
-	if h.approvals != nil && h.approvals.Store != nil {
-		t.Cleanup(h.approvals.Close)
+	h.InitApprovals(cfg)
+	if h.Approvals != nil && h.Approvals.Store != nil {
+		t.Cleanup(h.Approvals.Close)
 	} else if cfg.Enable && cfg.Approvals.Enable {
 		t.Fatal("expected the approval store to initialize")
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	auth := h.authMiddleware(liveMCPSecret)
-	h.regApiBiz(app.Group("/api/bot", auth))
+	auth := h.AuthMiddleware(liveMCPSecret)
+	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
 	return app, h
 }
 
 func liveMCPToken(t *testing.T, user string) string {
 	t.Helper()
-	token, err := CreateAuthToken(user, liveMCPSecret, 1)
+	token, err := access.CreateAuthToken(user, liveMCPSecret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ func liveMCPSessionWithClient(t *testing.T, app *fiber.App, user, account, name 
 func TestLiveMCPEndpointAuthentication(t *testing.T) {
 	disabled, _ := liveMCPTestApp(t, config.LiveMCPConfig{})
 	enabled, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true})
-	h.deps.DefaultAccount = "acc"
+	h.Deps.DefaultAccount = "acc"
 	known := liveMCPToken(t, "reader")
 	for _, tc := range []struct {
 		name                   string
@@ -276,8 +278,8 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 		cfg.Approvals.Rules = append(cfg.Approvals.Rules, rule)
 	}
 	app, h := liveMCPTestApp(t, cfg)
-	h.deps.Core.SetMode(core.ModeData)
-	h.deps.Trading.SetOrderManager("blocked", &liveMCPOrderManager{})
+	h.Deps.Core.SetMode(core.ModeData)
+	h.Deps.Trading.SetOrderManager("blocked", &liveMCPOrderManager{})
 	for _, tc := range []struct{ account, tool, reason string }{
 		{"blocked", "close_all_orders", "account cannot operate"},
 		{"no-manager", "close_all_orders", "account cannot operate"},
@@ -305,7 +307,7 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(raw), errNoOrderManager) {
+	if !strings.Contains(string(raw), common.ErrNoOrderManager) {
 		t.Fatalf("expected HTTP order-manager refusal: %s", raw)
 	}
 }

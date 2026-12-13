@@ -31,14 +31,14 @@ func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 	t.Helper()
 	installLiveScriptEnv(t)
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
-	h.deps.Core.SetMode(core.ModeLive)
-	h.deps.Core.SetEnv(core.EnvProd)
+	h.Deps.Core.SetMode(core.ModeLive)
+	h.Deps.Core.SetEnv(core.EnvProd)
 	g, err := biz.OpenScriptPreAuthGuard(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return allowReal }
-	h.deps.Trading.SetScriptPreAuth(g)
+	h.Deps.Trading.SetScriptPreAuth(g)
 	t.Cleanup(func() {
 		core.ResetKillSwitch("test")
 		g.Close()
@@ -169,14 +169,14 @@ func TestScriptPreAuthProposeApproveFlow(t *testing.T) {
 		t.Fatalf("with rule: %s", raw)
 	}
 	actID := scriptApprovalIDRe.FindString(raw)
-	if _, ok := e.h.scriptEnv().Registry.Active("s1"); ok {
+	if _, ok := e.h.ScriptEnv().Registry.Active("s1"); ok {
 		t.Fatal("must not be active before the human approves")
 	}
 	code, out = e.rest(http.MethodPost, "/script_approvals/"+actID+"/approve", "approver", map[string]string{"password": liveApprovalPassword})
 	if code != 200 || out["status"] != "approved" {
 		t.Fatalf("approve activation: %d %v", code, out)
 	}
-	if act, ok := e.h.scriptEnv().Registry.Active("s1"); !ok || act.Hash != hash {
+	if act, ok := e.h.ScriptEnv().Registry.Active("s1"); !ok || act.Hash != hash {
 		t.Fatalf("not active after approval: %+v", act)
 	}
 
@@ -214,7 +214,7 @@ func TestScriptPreAuthApprovalGoesStaleWhenRuleRevoked(t *testing.T) {
 	if code != 409 {
 		t.Fatalf("stale approval must conflict, got %d", code)
 	}
-	if _, ok := e.h.scriptEnv().Registry.Active("s2"); ok {
+	if _, ok := e.h.ScriptEnv().Registry.Active("s2"); ok {
 		t.Fatal("stale approval activated the script")
 	}
 }
@@ -276,7 +276,7 @@ func TestScriptPreAuthRealAccountSwitchAndKillSwitch(t *testing.T) {
 
 func TestScriptPreAuthPaperAccountNeedsNoRule(t *testing.T) {
 	e := newPreAuthEnv(t, true)
-	e.h.deps.Core.SetEnv(core.EnvDryRun)
+	e.h.Deps.Core.SetEnv(core.EnvDryRun)
 	session, ctx := liveMCPSession(t, e.app, "trader", "acc")
 	_, failed, raw := callLiveMCP(t, ctx, session, "propose_script_preauth", proposeArgs("x", "h"))
 	if !failed || !strings.Contains(raw, "dry_run") {

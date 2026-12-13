@@ -16,45 +16,47 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/live/common"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
 )
 
 func TestDashboardMarketSteadyPublication(t *testing.T) {
 	now := int64(1_000_000)
-	market := &dashboardMarket{nowMS: func() int64 { return now }}
+	market := &common.DashboardMarket{NowMS: func() int64 { return now }}
 	msg := &dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
 		TFSecs: 60, Rows: []*orm.DataSeries{{IsWarmUp: true}},
 	}}
-	h := &apiHandlers{deps: &biz.RuntimeDeps{
+	h := newAPIHandlers(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}}
-	market.observe(msg)
-	if got := h.dashboardRuntimeHealth(now, market).Market.State; got != "unknown" {
+	})
+	market.Observe(msg)
+	if got := h.DashboardRuntimeHealth(now, market).Market.State; got != "unknown" {
 		t.Fatalf("status after warmup = %s", got)
 	}
 	msg.Rows[0].IsWarmUp = false
-	market.observe(msg)
+	market.Observe(msg)
 	if allocs := testing.AllocsPerRun(100, func() {
 		now++
-		market.observe(msg)
+		market.Observe(msg)
 	}); allocs != 0 {
 		t.Fatalf("allocations per steady publication = %v", allocs)
 	}
 	last := now
 	now--
-	market.observe(msg)
-	if got := h.dashboardRuntimeHealth(last+120_001, market).Market; got.State != "stalled" || got.UpdatedMS != last {
+	market.Observe(msg)
+	if got := h.DashboardRuntimeHealth(last+120_001, market).Market; got.State != "stalled" || got.UpdatedMS != last {
 		t.Fatalf("status after 1m data expires = %+v", got)
 	}
 	msg.TFSecs = 300
-	market.observe(msg)
-	if got := h.dashboardRuntimeHealth(last+120_001, market).Market; got.State != "normal" || got.UpdatedMS != last {
+	market.Observe(msg)
+	if got := h.DashboardRuntimeHealth(last+120_001, market).Market; got.State != "normal" || got.UpdatedMS != last {
 		t.Fatalf("status after the pair's period changes = %+v", got)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
 		msg.TFSecs = 360 - msg.TFSecs
 		now++
-		market.observe(msg)
+		market.Observe(msg)
 	}); allocs != 0 {
 		t.Fatalf("allocations per publication with alternating periods = %v", allocs)
 	}
@@ -126,16 +128,16 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			}
 
 			app := fiber.New()
-			market := registerDashboardMarket(app, deps)
+			market := dashboard.RegisterDashboardMarket(app, deps)
 			server := &apiServer{marketFeed: market}
 			server.PublishSeries(&dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
 				TFSecs: 5, Rows: []*orm.DataSeries{{EndMS: now}},
 			}})
 			RegisterBotAPI(app.Group("/api/bot"), deps)
-			getStatus := func() executionStatus {
+			getStatus := func() dashboard.ExecutionStatus {
 				t.Helper()
 				code, body := doReq(t, app, http.MethodGet, "/api/bot/exec_status", "")
-				var status executionStatus
+				var status dashboard.ExecutionStatus
 				if code != 200 || json.Unmarshal([]byte(body), &status) != nil {
 					t.Fatalf("status %d: %s", code, body)
 				}
@@ -151,7 +153,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			if before.SenderPID != nil && *before.SenderPID != os.Getpid() {
 				t.Fatalf("unexpected sender PID %d", *before.SenderPID)
 			}
-			if before.LastReconciliation == nil || *before.LastReconciliation != (dashboardSignal{"normal", now - 100}) ||
+			if before.LastReconciliation == nil || *before.LastReconciliation != (dashboard.DashboardSignal{State: "normal", UpdatedMS: now - 100}) ||
 				before.LastLossStop != nil {
 				t.Fatalf("unexpected history: %+v", before)
 			}
@@ -166,7 +168,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 				t.Fatal(err)
 			}
 			frozen := getStatus()
-			if frozen.Health.Reconciliation != (dashboardSignal{State: "error"}) ||
+			if frozen.Health.Reconciliation != (dashboard.DashboardSignal{State: "error"}) ||
 				frozen.LastReconciliation == nil || *frozen.LastReconciliation != *before.LastReconciliation {
 				t.Fatalf("freeze changed committed reconciliation history: %+v", frozen)
 			}

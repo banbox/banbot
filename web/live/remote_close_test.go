@@ -43,7 +43,7 @@ func TestDashboardClosePartialFailureReturnsOriginalCounts(t *testing.T) {
 		c.Locals("accounts", map[string]string{"acc": "admin"})
 		return c.Next()
 	})
-	h.mountDashboardOps(app.Group("/api/bot"))
+	h.MountDashboardOps(app.Group("/api/bot"))
 	var firstError string
 	for _, replay := range []bool{false, true} {
 		req := httptest.NewRequest(http.MethodPost, "/api/bot/exit_order", strings.NewReader(`{"order_id":"all"}`))

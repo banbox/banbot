@@ -11,26 +11,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+
 	"github.com/banbox/banbot/web/mcp/pairing"
 )
 
 func TestResearchConnectFlow(t *testing.T) {
 	dataDir := t.TempDir()
 	s := newTestDevServer(dataDir)
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
-	stop, err := s.listenMCP(&CmdArgs{MCPPort: port})
+	stop, err := s.listenMCP(&common.CmdArgs{MCPPort: port})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
 	app := newWebApp()
-	s.regConnectAPI(app.Group("/api/dev"))
+	s.deploy.RegConnectAPI(app.Group("/api/dev"))
 
 	call := func(method, path, body string) (int, []byte) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -109,9 +111,9 @@ func TestResearchConnectFlow(t *testing.T) {
 
 func TestResearchConnectNeedsMCPListener(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	app := newWebApp()
-	s.regConnectAPI(app.Group("/api/dev"))
+	s.deploy.RegConnectAPI(app.Group("/api/dev"))
 	req := httptest.NewRequest("POST", "/api/dev/connect/code", strings.NewReader(`{}`))
 	req.Host = "127.0.0.1:8000"
 	res, err := app.Test(req, 5000)

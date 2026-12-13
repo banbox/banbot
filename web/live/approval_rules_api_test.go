@@ -64,7 +64,7 @@ func TestApprovalRulesReadOnlyAndUsage(t *testing.T) {
 		t.Fatalf("usage after one dispatch: %s", raw)
 	}
 	// The usage view and the quota check read the same records.
-	a := h.approvals
+	a := h.Approvals
 	usage, err := a.Store.DailyUsage(a.Policy.Node, "acc", "trader", time.Now())
 	if err != nil || usage.Calls != 1 {
 		t.Fatalf("daily usage %v %v", usage, err)

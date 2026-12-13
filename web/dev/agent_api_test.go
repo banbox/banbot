@@ -28,8 +28,8 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newDevServer(DevDeps{})
-			t.Cleanup(s.Stop)
-			s.agentWrite, s.webBasic = tc.write, tc.basic
+			t.Cleanup(func() { s.Stop() })
+			s.AgentWrite, s.WebBasic = tc.write, tc.basic
 			if tc.enabled {
 				listener, err := net.Listen("tcp4", "127.0.0.1:0")
 				if err != nil {
@@ -46,8 +46,8 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(stop)
-				if want := fmt.Sprintf("http://127.0.0.1:%d/api/mcp", port); s.mcpURL != want {
-					t.Fatalf("MCP URL = %q, want %q", s.mcpURL, want)
+				if want := fmt.Sprintf("http://127.0.0.1:%d/api/mcp", port); s.McpURL != want {
+					t.Fatalf("MCP URL = %q, want %q", s.McpURL, want)
 				}
 			}
 			app := newWebApp()
@@ -111,7 +111,7 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 					t.Fatal(err)
 				}
 				if result.Configured || result.Share || result.Account != "" || result.Level != tc.level ||
-					result.MCP.Auth != tc.auth || result.MCP.URL != s.mcpURL || result.MCP.Enabled != tc.enabled ||
+					result.MCP.Auth != tc.auth || result.MCP.URL != s.McpURL || result.MCP.Enabled != tc.enabled ||
 					len(result.Tools) == 0 {
 					t.Fatalf("settings = %+v", result)
 				}
@@ -122,7 +122,7 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 						t.Fatalf("%s stdio snippet = %q, want %q (%v)", client, result.Snippets.Stdio[client], want, err)
 					}
 					if tc.enabled {
-						want, err = mcp.HTTPConfigSnippet(client, s.mcpURL, tc.auth)
+						want, err = mcp.HTTPConfigSnippet(client, s.McpURL, tc.auth)
 						if err != nil || result.Snippets.HTTP[client] != string(want) {
 							t.Fatalf("%s HTTP snippet = %q, want %q (%v)", client, result.Snippets.HTTP[client], want, err)
 						}
