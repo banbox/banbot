@@ -37,18 +37,6 @@ func SplitSolid(text string, sep string, unique bool) []string {
 	return result
 }
 
-func SplitToMap(text string, sep string) map[string]bool {
-	arr := strings.Split(text, sep)
-	var result = make(map[string]bool)
-	for _, str := range arr {
-		str = strings.TrimSpace(str)
-		if str != "" {
-			result[str] = true
-		}
-	}
-	return result
-}
-
 func FormatWithMap(text string, args map[string]interface{}) string {
 	var b strings.Builder
 	matches := regHolds.FindAllStringSubmatchIndex(text, -1)

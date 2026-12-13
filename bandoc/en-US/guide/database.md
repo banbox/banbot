@@ -1,6 +1,6 @@
 # Database
 
-banbot stores market data, time-series data, and related metadata in QuestDB or TimescaleDB. Both use the PostgreSQL protocol; strategies, backtests, K-line tools, and custom time-series data work the same way with either backend. Select the backend in the configuration. Table changes when upgrading from 0.3.x are in [Upgrading to 0.4.x · database](./upgrade_0_4.md#database).
+banbot stores market data, time-series data, and related metadata in QuestDB or TimescaleDB. Both use the PostgreSQL protocol; strategies, backtests, K-line tools, and custom time-series data work the same way with either backend. Select the backend in the configuration. Table changes when upgrading from v0.9.x are in [Upgrading from v0.9.x · database](./upgrade_0_4.md#database).
 
 ## Choosing a Backend
 
@@ -114,10 +114,16 @@ Compatibility promise (`schema_version` 1):
 
 - Every command's `data` carries `schema_version` and `backend` (`questdb` or `timescale`). Documented fields keep their name, type, and meaning; fields are only ever added, so readers must ignore fields they do not know. Removing a field or changing its meaning raises `schema_version`. Lists are always arrays, never `null`.
 - Ordering is part of the contract: instruments by sid, coverage by `(sid, table, timeframe, has_data)`, calendar days by date, SID mappings by `(scope, symbol)`. Paging cursors are opaque strings: pass the previous page's `next`; an empty string marks the last page.
-- The stable identity of an instrument is `(scope, symbol)`; `sid` is the number one database allocated for it. Search fields: `--scope`, `--market` (a configured `markets.<label>`, using the same venue, alias, and asset/kind/quote/settle filter as the runtime), `--asset`, `--kind`, and `--q` (symbol, base, product, or source alias).
+- The stable identity of an instrument is `(scope, symbol)`; `sid` is the number one database allocated for it. Search fields: `--scope`, `--market` (a configured `markets.<label>`, using the same venue, alias, and asset/kind/quote/settle filter as the runtime), `--asset`, `--kind`, and `--q` (symbol, base, product, source alias, or display name).
 - Output never contains database URLs, credentials, or local paths.
 
-`bot tool markets --tables --json` returns the stable table and column list (logical name, the TimescaleDB and QuestDB physical table names, columns, types, key columns, and reading notes) for `instrument`, `symbol_alias`, `sranges`, `calendar_day`, `calendar_coverage`, `membership`, `membership_sync`, `fx_rate`, `fin_income`, `fin_balance`, `fin_cashflow`, and `fin_valuation`. The list is a minimum guarantee: physical tables may have more columns, and listed columns are not renamed or retyped within one `schema_version`. QuestDB versioned tables keep every version of a key, so read the newest version per key and skip rows with `is_deleted = true`; TimescaleDB holds one row per key. Tools that write their own SQL should read through this list, or use the commands above.
+`bot tool markets --tables --json` returns the stable table and column list (logical name, the TimescaleDB and QuestDB physical table names, columns, types, key columns, and reading notes) for `instrument`, `symbol_alias`, `instrument_name`, `sranges`, `calendar_day`, `calendar_coverage`, `membership`, `membership_sync`, `fx_rate`, `fin_income`, `fin_balance`, `fin_cashflow`, and `fin_valuation`. The list is a minimum guarantee: physical tables may have more columns, and listed columns are not renamed or retyped within one `schema_version`. QuestDB versioned tables keep every version of a key, so read the newest version per key and skip rows with `is_deleted = true`; TimescaleDB holds one row per key. Tools that write their own SQL should read through this list, or use the commands above.
+
+### Instrument display names
+
+The `instrument_name` table stores display names keyed by `(sid, lang, source)`: `lang` is a language tag (`zh`, `en`, `zh-HK`, `ko`) and `source` is the venue id that reported the name, or `user` for a name a user supplied. Names come from each venue's own API (for example tushare's Chinese short name and English name, Longbridge's Chinese, English and Traditional Chinese names, an English description from brokers such as Saxo or Alpaca). A language the venue does not report is simply absent: nothing is translated and no language falls back to another; crypto markets usually have no display name (use `base`). The instrument sync at start-up writes the names that changed and repeating it writes nothing. The table is created by the schema step under `auto_create`; a database that does not have it yet reads as having no names.
+
+Every instrument read carries `names`: one `{lang, name, source}` per language, ordered by `lang`, `[]` when there is none. When several sources report the same language the reader takes `user`, then the venue the instrument belongs to, then the source id in alphabetical order. `tool symbols --q` matches names of any language and source. `names` is an added field, so `schema_version` stays 1.
 
 ## Stable instrument identity across databases
 

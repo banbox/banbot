@@ -48,15 +48,6 @@ func NewTradingState() *TradingState {
 	}
 }
 
-func (s *TradingState) ensure() {
-	if s == nil {
-		return
-	}
-	s.registryMu.Lock()
-	s.ensureLocked()
-	s.registryMu.Unlock()
-}
-
 func (s *TradingState) ensureLocked() {
 	if s.orderManagers == nil {
 		s.orderManagers = make(map[string]accountpkg.IOrderMgr)

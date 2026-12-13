@@ -1,14 +1,29 @@
-This is the documentation repository for banbot. This project uses [vitepress](https://vitepress.dev/) to generate the documentation site.
+# banbot documentation
 
-You can download this repository and open it with cursor, then use @codebase in chat to quickly ask questions about all the documents.  
-You can also use this repository as a knowledge base and interact with it through AI tools like [cherry studio](https://github.com/CherryHQ/cherry-studio).
+This is the documentation source of banbot, built with [vitepress](https://vitepress.dev/). Site: https://docs.banbot.site
 
-website: https://docs.banbot.site
+You can open the repository in an AI coding tool and ask questions about all pages, or use it as a knowledge base in tools such as [cherry studio](https://github.com/CherryHQ/cherry-studio).
 
-Both language trees include [factor/cross-sectional workflows](en-US/guide/factor.md),
-[中文多因子指南](zh-CN/guide/factor.md) and the corresponding API pages.
-When editing engine behavior, update concepts/configuration/strategy/backtest/live/CLI
-and sidebar/API navigation together. From the repository root, run:
+这是 banbot 的文档源码，使用 [vitepress](https://vitepress.dev/) 生成站点。站点：https://docs.banbot.site
+
+可将本目录用 AI 编码工具打开后对全部页面提问，也可作为知识库接入 [cherry studio](https://github.com/CherryHQ/cherry-studio) 等工具。
+
+## Layout / 目录
+
+| Path | Content |
+| --- | --- |
+| `zh-CN/`, `en-US/` | The two language trees. Same files, same headings in the same order, same code identifiers; `zh-CN` is the source and `en-US` its translation. A change on one side is made on the other side in the same commit. |
+| `<lang>/guide/` | User guides: configuration, backtest, live and paper trading, data, CLI and JSON contracts, upgrade |
+| `<lang>/api/` | Go API reference per package |
+| `<lang>/advanced/` | AI/MCP operation, custom commands, K-line tools |
+| `.vitepress/config/` | Site configuration; `zh-CN.js` and `en-US.js` hold the sidebars and must list the same pages |
+| `AGENTS.md` | One-line index of every page |
+
+The user guides describe supported workflows, configuration, public strategy/data APIs, report interpretation and operational limits of the current code. Internal module inventories and contributor procedures belong in `doc/project/`. Configuration key tables at the end of `configuration.md` are generated from the config struct tags (`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig`).
+
+## Build and check / 编译与检查
+
+From the repository root:
 
 ```shell
 npm ci --prefix bandoc --no-audit --no-fund
@@ -16,43 +31,4 @@ npm run build --prefix bandoc
 python scripts/check_documentation_links.py
 ```
 
-The link check supports VitePress language roots, extensionless pages and public assets;
-it does not fetch external links or validate fragment anchors. Live examples must meet the documented Hub/provider and current-session verification
-requirements; configuration examples do not certify real-venue readiness.
-
-## Documentation scope
-
-The user guides describe supported workflows, configuration, public strategy/data APIs,
-report interpretation, and operational limits. Internal module inventories, ownership
-implementation details and contributor procedures belong in `doc/project/`.
-Update both language trees when those contracts change; revise existing examples and
-navigation alongside new features. Shared-account operations and notifications have
-separate guides:
-
-- [Shared accounts and Hub](en-US/guide/execution.md) / [共享账户与 Hub](zh-CN/guide/execution.md)
-- [Notifications](en-US/guide/notifications.md) / [消息通知](zh-CN/guide/notifications.md)
-
-用户文档以 `doc/project/` 和当前源码为依据，保留用户需要的操作、示例、API 与限制；
-内部模块清单和开发维护流程留在项目文档。涉及用户行为变化时，同步修订中英文正文、
-示例和导航，直接描述当前实现。
-
-## Compilation and Deployment
-To compile the bot documentation:
-```shell
-npm run build
-```
-Then package the output directory `.vitepress\dist` and upload it to the server:
-
-这是banbot的文档仓库，本项目使用[vitepress](https://vitepress.dev/)生成文档站点。
-
-您可下载此仓库，然后使用cursor打开，在chat中使用@codebase快速对全部文档进行问答。  
-您也可将此仓库作为知识库，通过[cherry studio](https://github.com/CherryHQ/cherry-studio)等AI工具问答。
-
-站点：https://docs.banbot.site
-
-## 编译和部署
-编译机器人文档：
-```shell
-npm run build
-```
-然后打包输出目录`.vitepress\dist`上传到服务器：
+The link check supports VitePress language roots, extensionless pages and public assets; it does not fetch external links or validate fragment anchors. The output directory is `bandoc/.vitepress/dist`; upload it to the web server to deploy.

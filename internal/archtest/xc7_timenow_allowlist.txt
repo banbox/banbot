@@ -17,6 +17,7 @@ data/source/refseries_sources.go 1  # RefSeriesSource.nowMS fallback of an unbou
 data/source/series_source.go 6  # DataSourceOpStatus.AtMS/RegisteredAtMS: diagnostic stamps of when a source was (un)subscribed or registered; never read by strategy logic
 entry/engine_factor_banexg.go 3  # live factor venue only: funding-cash verification window and the funding poll cursor are real exchange time
 entry/hub_account.go 2  # hub process startup stamps (capital bootstrap, startup reconcile): the hub is a live process with no simulated clock
+entry/hub_paper_funding.go 1  # live hub process wall clock of the paper funding feed (cursor start, mark age): the hub has no simulated clock
 entry/hub_registration.go 1  # contributor registration stamp of a live hub process (no simulated clock)
 execution/account/clock.go 2  # WallClock is the production default of the injectable account Clock (ExecutionTiming.Clock); operationDeadline derives context deadlines, which are wall time by definition
 execution/account/quote_reuse.go 2  # wall-clock: quote reuse compares against venue quote stamps (AtMS/ValidUntilMS) and a real-time max age; live quote sources only

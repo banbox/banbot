@@ -39,7 +39,7 @@ _ = effective
 | `View() *Config` | The read-only configuration; never write through it (`internal/archtest` rejects it) |
 | `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | New spec with a changed deep copy; `DeriveForRun` also drops `api_server`, `rpc_channels` and `mail` |
 | `Engines() []string` | Engines required by current policies |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | Field origins including `Source`, `Kind` (`file`, `inline`, `cli`, `default`) and `Env` (value came from `${VAR}`) |
+| `Origin(field) (FieldOrigin, bool)` | Field origins including `Source`, `Kind` (`file`, `inline`, `cli`, `default`) and `Env` (value came from `${VAR}`) |
 | `EffectiveYAML(redact bool) ([]byte, error)` | Effective YAML; true redacts secrets, and advanced paths resolve for independently loadable output |
 | `Hash() (string, error)` | Effective configuration identity hash |
 | `ResolvePath(field string) (string, error)` | Resolve relative to the final supplying file; `@` / `$` needs a data directory, `:memory:` keeps its meaning |
@@ -112,7 +112,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | Boundary |
 | --- | --- |
-| `ResolveDataDir(explicit)` / `GetStratDir()` | The former prefers the explicit `--datadir` value over `BanDataDir` (no package state and no parameterless `GetDataDir`; the result travels via `Spec.DataDir()` and friends); the latter reads `BanStratDir`; resolve prefixed paths with `Spec.ParsePath` |
+| `ResolveDataDir(explicit)` | The explicit `--datadir` value is preferred over the `BanDataDir` environment variable and an absolute path is returned (no package state; the result travels via `Spec.DataDir()` and `Spec.StrategyDir()`); resolve prefixed paths with `Spec.ParsePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | Export the configuration as YAML / return a copy with credentials, venue options and other sensitive values masked |
 | `ParseTimeRange(raw)` | Return start/end milliseconds and an error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | Export configuration / load persisted strategy performance into the given task state |

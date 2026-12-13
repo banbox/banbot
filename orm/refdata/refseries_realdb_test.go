@@ -2,7 +2,6 @@ package refdata
 
 import (
 	"context"
-	"math"
 	"math/rand"
 	"reflect"
 	"strings"
@@ -206,14 +205,4 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatalf("a bond without terms: ok=%v err=%v", ok, err)
 	}
 
-	// 6. venue greeks: a 1m series of the option, values read back as DataSeries.Values
-	optIns := cache(&orm.Instrument{Scope: "refvenue", Symbol: "O" + run + "-C", Asset: banexg.AssetStock, Kind: orm.KindOption, Strike: 100, OptType: "call", Expiry: day0 + 30*d}, sid+6)
-	gv := &ormtest.GreekVenue{List: []*banexg.OptionGreeks{{Symbol: optIns.Symbol, TimeStamp: day0 + 60000*7 + 5, Delta: 0.52, Gamma: 0.01, MarkIV: 0.31, BidIV: math.NaN()}}}
-	if n, err := SyncOptGreeks(ctx, store, gv, []*orm.Instrument{optIns}); err != nil || n != 1 {
-		t.Fatalf("greeks sync wrote %d rows, err=%v", n, err)
-	}
-	grows, err := store.Read(ctx, NewOptGreeksSeriesInfo(), optIns, day0, day0+d, 0)
-	if err != nil || len(grows) != 1 || grows[0].TimeMS != day0+60000*7 || grows[0].Values[FieldGreekDelta] != 0.52 || grows[0].Values[FieldGreekBidIV] != nil {
-		t.Fatalf("stored greeks = %+v err=%v", grows, err)
-	}
 }

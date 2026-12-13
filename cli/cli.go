@@ -319,7 +319,6 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewListStrats())
 	add("tool", cliopt.NewBtFactors())
 	add("tool", cliopt.NewBtResult())
-	add("tool", clitool.NewLiveBars())
 
 	add("live", clilive.NewDownOrders())
 	add("live", clilive.NewCloseOrders())

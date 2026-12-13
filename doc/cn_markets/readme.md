@@ -1,4 +1,7 @@
 # 国内股票、期货等市场
+
+本目录是国内市场的背景资料。banbot 经 banexg 场所适配器接入 tushare 等数据源（场所与市场配置见 bandoc 多市场指南）；AKShare、CTP、XTP 等没有内置适配，下文只是接入时的参考。连续合约、换月与交易规则的 banbot 实现见 [future.md](future.md) 末节与 [project/02_data_storage.md](../project/02_data_storage.md)。
+
 ## 行情数据源
 ### tushare api
 https://tushare.pro/document/2  
@@ -16,7 +19,7 @@ https://doc.shinnytech.com/tqsdk/latest/intro.html
 http://ldhqsj.com/  
 收费数据。包含股票、期货、外汇、指数、基金、债券等。支持api获取数据。
 
-## AKShare 数据接入
+## AKShare 数据接入（非内置，仅供自行对接）
 启动本地api：
 ```shell
 python -m aktools

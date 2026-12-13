@@ -1,6 +1,6 @@
 banbot有非常丰富的配置选项，默认情况下，这些都是通过`yaml`配置文件配置的。
 
-完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[配置兼容性对比](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md)。可选示例需按运行模式选择，并填入实际资源。
+完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[升级指南](./upgrade_0_4.md)。可选示例需按运行模式选择，并填入实际资源。
 
 ## 数据目录
 
@@ -328,7 +328,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
     api_key: ${LLM_API_KEY}
     base_url: https://api.example.com/v1
     timeout: 60  # 单次调用超时，秒
-    concurrency: 10  # 并发上限，默认10
+    concurrency: 2  # Web 助手并发请求上限（实际不超过 4）
   fast:
     extend: base  # 继承其它模型配置，字符串或列表
     name: model-name  # 上游模型名
@@ -341,7 +341,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 
 ## 市场、场所与账户
 
-`markets` 声明一个运行实例交易和研究的全部市场，至少一个，可以同时配置多个；没有“当前交易所”或“主市场”。键是你取的市场标签（须匹配 `^[a-z][a-z0-9_]*$`），多个市场按标签字典序处理。场所 id 是 banexg 的注册名（如 `binance`、`okx`、`bybit`、`tushare`、`eodhd`、`longbridge`）。从 0.3.x 升级时被拒绝的旧键与改写示例见[升级到 0.4.x · 配置](./upgrade_0_4.md#config)。
+`markets` 声明一个运行实例交易和研究的全部市场，至少一个，可以同时配置多个；没有“当前交易所”或“主市场”。键是你取的市场标签（须匹配 `^[a-z][a-z0-9_]*$`），多个市场按标签字典序处理。场所 id 是 banexg 的注册名（如 `binance`、`okx`、`bybit`、`tushare`、`eodhd`、`longbridge`）。从 v0.9.x 升级时被拒绝的旧键与改写示例见[从 v0.9.x 升级 · 配置](./upgrade_0_4.md#config)。
 
 | 键 | 含义 |
 | --- | --- |
@@ -392,7 +392,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 | 仍写 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency` | `` `<key>` is no longer a configuration key ``，并提示替代写法 |
 | 凭据仍嵌套在场所名下（`accounts.<名>.<场所>.prod`） | `credentials are no longer nested under the venue name` |
 | 未配置 `markets` | `` `markets` is required `` |
-| 标签不合法；`markets.<标签>` 下有未知键 | `a market label must match ...`；`... is not a market key` |
+| 标签不合法；`markets.<标签>` 下有未知键 | `a market label must match ...`；`... is not a configuration key` |
 | `venue` 与 `data`/`broker` 同时出现；没有行情场所 | `use either venue ... or data with an optional broker`；`a data venue is required` |
 | 场所 id 未注册 | `unknown venue ...`，并列出已注册的场所 |
 | 行情场所不能提供 K 线；下单场所不能交易 | `cannot serve klines`；`cannot trade` |
@@ -559,7 +559,7 @@ database:
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
 - `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）、`charge_on_bomb`、`margin_add_rate`（非 0.66 时）、`put_limit_secs`（非 180 时）、`odbook_ttl`（非 500 时）、`account_pull_secs`（非 60 时），以及 `bt_in_live`（设置了 `cron` 时）。
 
-相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out`（K 线/API 转储）并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
+相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
 #### 运行环境
 `env`的可选值：
@@ -614,7 +614,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 ## LLM 模型配置
 
-根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`timeout_rate`、`temperature`、`concurrency`（默认10）、`prompt_price`、`completion_price`、`cache_price`、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
+根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`timeout_rate`、`temperature`、`concurrency`（Web 助手并发请求上限，实际不超过 4）、`prompt_price`、`completion_price`、`cache_price`、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
 
 ## 邮件通知配置
 
@@ -723,7 +723,8 @@ accounts:
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_wallet_price` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比 |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比；`bt_compat: v0.9` 一次打开旧引擎等价预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
+| `bt_bar_order` | 同一 bar 多品种的处理顺序：`hash`（默认，配合 `bt_bar_order_seed`）或 `symbol`（品种升序） |
 | `bt_bar_order_seed` | 同一 bar 上多个品种的确定性排序盐值，默认0 |
 
 ## 历史回放字段
@@ -747,12 +748,12 @@ accounts:
 | `name` | string |  |  | 机器人名称，用于在消息通知中区分不同机器人 |
 | `env` | string | dry_run | `prod` / `test` / `dry_run` | 运行环境：prod 生产网络，test 测试网络，dry_run 模拟实盘交易 |
 | `leverage` | number |  | >= 0 | 杠杆倍数，仅合约市场有效 |
-| `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略 |
+| `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.&lt;名>.margin_mode、markets.&lt;标签>.margin_mode 覆盖；现货忽略 |
 | `limit_vol_secs` | integer | 10 | >= 0 | 按成交量取订单簿价格的过期时间，单位：秒 |
 | `put_limit_secs` | integer | 180 | >= 0 | 在此预期时间内能成交的限价单才提交到交易所，单位：秒（execution 实盘路径忽略） |
 | `account_pull_secs` | integer | 60 | >= 0 | 定期更新账户余额和持仓的间隔秒数 |
 | `markets` | map |  |  | 运行实例的市场，键为标签（^[a-z][a-z0-9_]*$）：行情来源、下单场所、规则 profile |
-| `venues` | map |  |  | 按场所 id 的 banexg 参数（代理、费用、超时等）；markets.<标签>.options 叠加其上 |
+| `venues` | map |  |  | 按场所 id 的 banexg 参数（代理、费用、超时等）；markets.&lt;标签>.options 叠加其上 |
 | `base_currency` | string |  |  | 账户计价币；所有市场 quote 一致时可省略 |
 | `pegged_currencies` | list |  |  | 与 base_currency 1:1 的币种（如稳定币）；省略时只有 base_currency 视为平价 |
 | `odbook_ttl` | integer | 500 | >= 0 | 订单簿过期时间，单位毫秒（execution 实盘路径忽略） |
@@ -845,7 +846,7 @@ accounts:
 | `margin_mode` | string |  |  | 覆盖本市场合约的 margin_mode |
 | `adjust` | string |  | `none` / `pre` / `post` | K 线读取时的复权方式；省略为 pre，库中始终存原始价 |
 | `rules` | map |  |  | 本市场的规则补丁：class 对全部品种，symbols 按品种 |
-| `options` | map |  |  | 仅对本市场生效的场所参数，覆盖在 venues.<id> 之上 |
+| `options` | map |  |  | 仅对本市场生效的场所参数，覆盖在 venues.&lt;id> 之上 |
 | `roll` | map |  |  | 本市场连续合约的换月规则 |
 | `universe` | map |  |  | 本市场的默认品种池 |
 
@@ -902,7 +903,7 @@ accounts:
 | `sid_registry_url` | string |  |  | QuestDB 多写入方 SID 分配用的 PostgreSQL 注册库 |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB 内存占比，默认 0.3 |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB 最大内存 MB，默认 16384 |
-| `ilp_addr` | string |  |  | QuestDB ILP 批量写入 HTTP 地址；默认 <url 主机>:9000；off 关闭 |
+| `ilp_addr` | string |  |  | QuestDB ILP 批量写入 HTTP 地址；默认 &lt;url 主机>:9000；off 关闭 |
 
 #### `run_policy[]`
 

@@ -6,7 +6,7 @@ marketstate 提供归属 Runtime 的市场状态；调度器在 `sched` 包。�
 
 `MarketState{Prices *PriceState, PairCopied *PairCopiedState}` 组合价格表与采集进度。每个 Runtime 有自己的一份（`rt.Market`），任务之间不共享。构造入口为 `NewMarketState()`、`NewPriceState()` 和 `NewPairCopiedState()`；`MarketState.Reset()` 清空两者。
 
-品种价格以 sid（`orm.Instrument.ID`）为键：同一代码在两个市场上市是两个品种，价格互不影响。货币价格（一单位某货币的价值，例如钱包中的基础资产）保存在另一张以货币代码为键的表中，可用 `SetCcyPricesAt` 直接写入；给一个以法币计价并结算的品种定价时，其基础货币同时被定价。基础货币与计价货币取自品种自身的字段，不解析代码字符串。
+品种价格以 sid（`orm.Instrument.ID`）为键：同一代码在两个市场上市是两个品种，价格互不影响。货币价格（一单位某货币的价值，例如钱包中的基础资产）保存在另一张以货币代码为键的表中，可用 `SetCcyPricesAt` 直接写入；给一个以平价货币计价并结算的品种定价时，其基础货币同时被定价。平价货币指值恰为一单位账户基准货币的币种：基准货币本身和配置为与其挂钩的代币（稳定币默认不算），由 `SetParityCurrencies(codes...)` 声明、`CopyParityFrom(from *MarketState)` 复制、`IsParityCurrency(code)` 查询；其他法币需要自己的报价。基础货币与计价货币取自品种自身的字段，不解析代码字符串。
 
 `PairCopiedState` 以 sid 记录采集进度：`SetPairMsAt(nowMS, sid, barMS, waitMS)`、`GetPairCopied(sid) [2]int64`、`GetPairCopieds() map[int32][2]int64`、`SetPairCopieds(items)`、`DelPairCopieds(sids...)`、`Touch(nowMS)`、`LastBarMs()` 和 `LastCopiedMs()`。
 
@@ -19,8 +19,8 @@ marketstate 提供归属 Runtime 的市场状态；调度器在 `sched` 包。�
 | `prices.GetPriceSafeExpAt(nowMS, sid, side, expMS)` | `float64`：未过期的盘口价，否则未过期的最新 bar 价，否则 -1 |
 | `prices.GetLastBarPriceAt(sid)` | `float64`，没有时为 -1 |
 | `prices.GetLastBarTimeAt(sid)` | `int64`，最新 bar 价的登记时间（毫秒），没有时为 0 |
-| `prices.GetCcyPriceAt(nowMS, code, side, expMS)` | `float64`，货币代码的价格；法币为 1 |
-| `prices.GetCcyLastBarPrice(code)` | `float64`，法币为 1，未知为 -1 |
+| `prices.GetCcyPriceAt(nowMS, code, side, expMS)` | `float64`，货币代码的价格；平价货币为 1 |
+| `prices.GetCcyLastBarPrice(code)` | `float64`，平价货币为 1，未知为 -1 |
 | `prices.SetPriceAt(nowMS, ins, ask, bid)` | 记录盘口价；非正的一侧保持不变 |
 | `prices.SetBarPriceAt(nowMS, ins, price)` | 记录最新 bar 价 |
 | `prices.SetPricesAt(nowMS, []PricePoint{ {Ins: ins, Price: p} }, side)` | 批量记录一侧的价格，side 为空表示两侧 |

@@ -386,7 +386,7 @@ func sidsOf(items []*orm.Instrument) []int32 {
 // was not assembled by a Runtime.
 func testDataDeps(d *biz.RuntimeDeps) *data.RuntimeDeps {
 	if d.Data == nil {
-		d.Data = data.NewRuntimeDeps(d.Env, d.Market, d.Strategies, d.Catalog, d.Dump, d.Callbacks)
+		d.Data = data.NewRuntimeDeps(d.Env, d.Market, d.Strategies, d.Catalog, d.Callbacks)
 	}
 	return d.Data
 }

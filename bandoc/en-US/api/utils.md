@@ -26,24 +26,24 @@ The former `utils` package no longer exists; its functions live in the focused p
 
 ## stats: statistics and metrics
 
-- Return/risk: `SharpeRatioBy` / `SharpeRatioSmart` / `SharpeRatioAdv` and `SortinoRatioBy` / `SortinoRatioSmart` / `SortinoRatioAdv`, with parameters `(moReturns []float64, riskFree float64, periods int, annualize bool)` (the Adv form adds `smart`); each has a `Dec*` decimal variant. `CalcExpectancy(profits) (expectancy, ratio)`, `CalcMaxDrawDown(profits, initBalance)` (returns drawdown rate, drawdown amount, max/min indexes and both values), `CalcDrawDown(reals, viewNum)`, `AutoCorrPenalty(returns)`, `StdDevVolatility(data, rate)`, `NearScore(x, mid, rate)`
+- Return/risk: `SharpeRatioBy` / `SharpeRatioAdv` and `SortinoRatioBy` / `SortinoRatioAdv`, with parameters `(moReturns []float64, riskFree float64, periods int, annualize bool)` (the Adv form adds `smart`); each has a `Dec*` decimal variant. `CalcExpectancy(profits) (expectancy, ratio)`, `CalcMaxDrawDown(profits, initBalance)` (returns drawdown rate, drawdown amount, max/min indexes and both values), `CalcDrawDown(reals, viewNum)`, `AutoCorrPenalty(returns)`, `StdDevVolatility(data, rate)`, `NearScore(x, mid, rate)`
 - Ulcer: `UlcerAccumulator` (`Add`, `ReplaceLast`, `Performance(elapsedYears, annualRiskFree)`), `CalcUlcerPerformance(nav, ...)`, `CalcUlcerPerformanceByReturns(returns, ...)`
-- decimal: `DecPow`, `DecArithMean`, `DecStdDev`, `DecFinaGeomMean`, `DecArrToFloats` / `FloatsToDecArr`
+- decimal: `DecPow`, `DecArithMean`, `DecStdDev`, `DecArrToFloats` / `FloatsToDecArr`
 - Numeric: `IsFinite`, `NanInfTo(v, to)`, `EqualNearly(a, b)`, `EqualIn(a, b, thres)`, `NumSign`, `ToFloat64` / `ConvertFloat64`, `ToInt64` / `ConvertInt64`, `GcdInts`, `NormalizeFloat64`, `ArgSortDesc`
 - Clustering: `KMeansVals(vals, num) *ClusterRes`
-- Asset scores: `CalcAssetActivityScore`, `CalcAssetStabilityScore` / `CalcAssetStabilityScore32`, `CalcAssetLinearScore`, `CalcAssetDrawDownScore`
+- Asset scores: `CalcAssetStabilityScore`, `CalcAssetLinearScore`, `CalcAssetDrawDownScore`
 
-`stats/corr`: `CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` computes a correlation matrix; `GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` renders a heat map to image bytes; `CalcEnvsCorr(envs []*ta.BarEnv, hisNum)` computes the matrix of the close series of indicator environments.
+`stats/corr`: `CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` computes a correlation matrix; `GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` renders a heat map to image bytes.
 
 ## textx: text
 
-`SplitSolid(text, sep, unique) []string` (split and drop empty items), `SplitToMap(text, sep) map[string]bool`, `SplitLines`, `SnakeToCamel`, `PadCenter(s, width, padText)`, `RandomStr(length)`, `HashToAlphaNum(s, length)`, `MD5(data) string`, `FormatWithMap(text, args map[string]interface{})` (replaces `{key}` or `{key:format}` placeholders), `PrintErr(e error) string`, `MapToStr[T]` / `ArrToStr[T]` (text form with float precision), `MaskDBUrl(url)` (hides the password in a connection string), `IsTextContent(data []byte) bool`.
+`SplitSolid(text, sep, unique) []string` (split and drop empty items), `SplitLines`, `SnakeToCamel`, `PadCenter(s, width, padText)`, `RandomStr(length)`, `HashToAlphaNum(s, length)`, `MD5(data) string`, `FormatWithMap(text, args map[string]interface{})` (replaces `{key}` or `{key:format}` placeholders), `PrintErr(e error) string`, `MapToStr[T]` (text form with float precision), `MaskDBUrl(url)` (hides the password in a connection string), `IsTextContent(data []byte) bool`.
 
 ## colls: generic collections
 
 - Maps: `KeysOfMap`, `MapKeys(m, sorted) iter.Seq`, `ValsOfMap`, `CutMap(m, keys...)`, `DeepCopyMap(dst, src)`
-- Slices: `UnionArr(arrs...)`, `GetAddsRemoves(news, olds)` (added and removed items), `ConvertArr(arr, doMap)`, `ArrToMap(arr, doMap) map[K][]T`, `RemoveFromArr(arr, it, num)`, `UniqueItems(arr)` (returns the de-duplicated result and the duplicates)
-- Concurrency: `ParallelRun(items, concurNum, handle func(int, T) *errs.Error) *errs.Error` processes a slice with a fixed concurrency; `ReadChanBatch(c, withNil)` drains the elements already available in a channel
+- Slices: `UnionArr(arrs...)`, `GetAddsRemoves(news, olds)` (added and removed items), `UniqueItems(arr)` (returns the de-duplicated result and the duplicates)
+- Concurrency: `ParallelRun(items, concurNum, handle func(int, T) *errs.Error) *errs.Error` processes a slice with a fixed concurrency
 
 Use the standard library `slices.Reverse` to reverse a slice.
 
@@ -54,7 +54,7 @@ Use the standard library `slices.Reverse` to reverse a slice.
 ## cliui: terminal interaction
 
 - `ReadInput(tips []string) (string, error)`, `ReadConfirm(tips, ok, fail string, exitAny bool) bool`
-- `OpenBrowser(url)`, `OpenBrowserDelay(url, delayMS)`
+- `OpenBrowser(url)`
 - `NewPrgBar(totalNum, title) *PrgBar` (`Add`, `NewJob(num) *PrgBarJob`, `Close`)
 - `NewStagedPrg(tasks []string, weights []float64) *StagedPrg`: weighted staged progress with `SetProgress(task, progress)`, `AddTrigger(name, cb FnTaskPrg)`, `DelTrigger`, `SetMinInterval(intvMSecs)`; `PrgCB` is `func(done, total int)`
 

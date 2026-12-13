@@ -28,6 +28,7 @@ func TestSharedPrivateReportSetupIsBoundedWithoutCallerDeadline(t *testing.T) {
 	adapter := &blockedSetupReportAdapter{sharedTestAdapter: &sharedTestAdapter{}, started: make(chan struct{}), returned: make(chan struct{})}
 	key, opts := sharedTestOptions(t, adapter.sharedTestAdapter)
 	opts.Adapter = adapter
+	opts.Timing = shortReportTiming()
 	p := NewProcess()
 	defer p.Close()
 	rt, err := p.NewRuntime(Options{AccountOwnerKey: &key, SharedExecution: opts})
@@ -42,7 +43,7 @@ func TestSharedPrivateReportSetupIsBoundedWithoutCallerDeadline(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal("setup bound evidence missing", err)
 		}
-	case <-time.After(17 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("report setup without caller deadline hung")
 	}
 	select {

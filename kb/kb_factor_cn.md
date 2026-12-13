@@ -37,7 +37,7 @@
 | `pairs` `time_range` `base_currency` | 同通用配置；存储回放中策略级 `pairs` 决定静态标的池 |
 
 校验行为：
-- 根级出现（忽略大小写/下划线）`artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` 报 `not a unified YAML configuration field`；条目内 `config` 报 `unknown advanced field`。
+- 根级出现（忽略大小写/下划线）`artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` 报 `<key> is not a configuration key at the root`；条目内 `config` 报 `unknown advanced field`。
 - 条目内**未识别的键被静默忽略**（含 `artifact_path`、拼错的键、条目顶层的 `holding`/`transition`/`rebalance`——只能在 `portfolio` 下）；只有 `data/execution/accounts` 与 `decision/portfolio/research/manifest/snapshot/combo/prices/expressions` 等高级块内未知键才报 `unknown advanced field`，且值不得为 null。
 - 整数字段写浮点（`k: 2.5`）报错；高级块的正整数/非负数/枚举加载时校验。
 
@@ -45,18 +45,18 @@
 
 | 位置 | 键 |
 | --- | --- |
-| `data` | `namespace page_rows prefetch_rows page_bytes archive max_records pit_policy` |
+| `data` | `namespace page_rows prefetch_rows prefetch_concurrency page_bytes archive max_records pit_policy` |
 | `execution` | `mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit` |
 | `accounts.<name>` | 与 `execution` 相同的全部键，逐键覆盖全局；`execution.accounts.<name>` 是别名（与 `accounts.<name>` 同键冲突报错；账户须在根 `accounts` 声明，否则 `unknown account`；同账户多策略的纸面 currency/costs/风险限额/store/lease/history/fill model 须一致） |
 
 `data`：
-- `page_rows` 默认 20000；`prefetch_rows` 默认各存储策略 `max_records/2` 的最小值；`page_bytes` 默认 0（不限）；存储回放要求 `max_records ≥ prefetch + 流数`；`archive` 为未写策略级 `archive/chunks` 时的全局归档（`@`/`$` 相对 DataDir）。
+- `page_rows` 默认 20000；`prefetch_rows` 默认各存储策略 `max_records/2` 的最小值；`prefetch_concurrency`（正整数，缺省 4）限制后台并发读页数；`page_bytes` 默认 0（不限）；存储回放要求 `max_records ≥ prefetch + 流数`；`archive` 为未写策略级 `archive/chunks` 时的全局归档（`@`/`$` 相对 DataDir）。
 - 归档驱动下 `data` 仅允许 `max_records/archive/pit_policy`，其余报 `archive driver cannot apply a storage subscription override`。
 - `pit_policy`：归档取 `available-at`（默认）或 `strict`，**仅校验，不改变快照可见性标签**（标签由 `snapshot.visibility_policy` 定，默认 `available-at`）；存储回放必须显式 `static-approximation`，`strict` 直接报错。
 
 `execution`：
 - `mode`：回测只接受 `weights`/`events`（缺省 `events`；CLI `--mode` 覆盖；混合时序/因子必须 events）。
-- `funding_policy`：`explicit-zero`（显式忽略资金费）、`required-stream` 或 `storage`（仅存储回放，默认从内置 `funding_rate_8h` 表读取结算记录驱动多空双向资金费结算），写入 `manifest.costs.funding_policy`；归档回放未声明时档内有 `funding` source 则自动 `required-stream`+`funding_source=funding`，否则须声明 `explicit-zero`；存储回放须显式声明 `explicit-zero`、`required-stream` 或 `storage`。
+- `funding_policy`：`explicit-zero`（显式忽略资金费）、`required-stream` 或 `storage`（仅存储回放，默认读取内置 `funding_rate` 数据源的结算记录，驱动多空双向资金费结算），写入 `manifest.costs.funding_policy`；归档回放未声明时档内有 `funding` source 则自动 `required-stream`+`funding_source=funding`，否则须声明 `explicit-zero`；存储回放须显式声明 `explicit-zero`、`required-stream` 或 `storage`。
 - `paper_fill_model`：`midpoint`（默认）、`bid-ask`、`mid-entry-market-exit`；仅 Events；同账户策略须一致。`midpoint` 取 `bid`/`ask`（缺省=price）中点向下取整到 `price_tick`，须在买卖价内，故无价差时价格须是 `price_tick` 整数倍（否则 `no quote-compatible midpoint tick`）；`bid-ask` 类须有可见有限的 `bid`/`ask`，缺失则拒绝。
 - `order_mode`：`local`（默认）|`exchange_first`；`protection_mode`：`software`|`native_preferred`（缺省仅 `exchange_first` 偏向 native）；`near_limit_bps`∈[0,10000]，0 视为 10。
 - `store` + `sender_lease_dir`：Events 持久化纸面账本（SQLite），必须成对；`history` 见 7.3；`live_provider`、`hub_socket` 见 7.4。
@@ -107,7 +107,7 @@ Events 与实盘只接受 `event`(tick) 或 `1m` 价格，`1h` 等报错。Weigh
 
 ### 1.9 `manifest` 与 `snapshot` 子键去向
 
-`manifest` 允许键 `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy} snapshots`（`fee_rate`/`slippage_rate` 非负，缺省 0）。
+`manifest` 允许键 `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy,funding_apr} snapshots`（`fee_rate`/`slippage_rate`/`funding_apr` 非负，缺省 0；`funding_apr` 为 Weights 账本近似资金费，年化百分比，按全账本净多头名义计、净空头不收不付）。
 
 - `currency`、`code_revision`、`costs.fee_rate/slippage_rate`：**采用用户值**（缺省：`base_currency`，无则 `USD`；`code_revision`=banbot 版本）。
 - `parameters` 与 `params` 合并，同名 `params` 优先；`portfolio` 逐字段叠加：缺省值 → `params.k` → `manifest.portfolio` → `portfolio` 块（后者优先）。
@@ -255,7 +255,7 @@ func RegisterPortfolioPolicy(name string, factory fportfolio.PortfolioPolicyFact
 type PortfolioPolicy interface { Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error) }
 type PortfolioPolicyFactory func(fportfolio.PortfolioPolicyConfig) (PortfolioPolicy, error)
 func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error  // ModelBuilderConfig{ManifestID, Artifacts []research.ModelArtifact}
-func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error  
+func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 ```
 
 **脚本版 PortfolioBuilder（slot=`portfolio`）**：`runner.RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (name, audit, err)` 把已编译的脚本（`ref` 由 `script/hosts` 的 `hosts.RunnerScriptRef(prog)` 构造；入口 `build(ctx)`，返回 `{weights:{symbol:number}}`）注册为 `js-<name>-v<identity12>`，把返回的名字填入 YAML `portfolio.builder` 即可（无新增 YAML 键）。`identity12` 是脚本内容哈希加 `Params/MaxGross/MaxWeight` 的 sha256 前 12 位，脚本版本或选项一变就是新名字，旧持仓/归档仍按旧名恢复（旧版本须在运行前已注册）。纯函数：不授予任何能力（无 notify/trade/kv/net/data），时钟为决策时间，随机种子由身份+决策时间推导。输入 `ctx`：`decisionTime/gridTime/executableAt/expireAt/mode/nav/currency`、`universe{investable,tradable,reference,evaluation,tracked}`（按 symbol 排序）、`columns`、`values[列][symbol]`（仅 `valid` 为数字，其余为 `null`）、`validity[列][symbol]`（`valid/missing/null/not-numeric/non-finite/warmup`）、`params`（`opts.Params` 与 YAML `params` 合并）。输出校验：未知字段、未知 symbol、非 investable∩tradable、非有限数、`|w|>MaxWeight`、`Σ|w|>MaxGross`（默认 1）均报错，脚本任何异常使该决策失败（不回退权重）；`audit.Snapshot()` 返回调用/失败计数与最近 64 条事件。不支持脚本标量因子（因子列仍用 `expressions`）与脚本退场；有状态 `PortfolioPolicy` 暂不提供脚本版。
@@ -263,10 +263,12 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
 - `PortfolioContext` 含 Frame、Universe、Ideal、Spec、ScoreName、Positions(`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`)、Marks、Groups、Volatility、Beta、AssetNames、ForceExit、Previous、HoldingRules、TransitionRules、RebalanceDue、CapitalLimit 等；`PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`。
 - `TargetPortfolio`：`NewTargetPortfolio(spec, targets)`、`Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`。`PortfolioTarget`：`NewPortfolioTarget(spec, map[SID]Allocation)`；`Allocation{Basis: nav-fraction|absolute-quantity, Value string}`；`Allocations()`、`AsWeightPortfolio()`（数量目标报错）、`PortfolioTargetFromWeights`、`EffectiveAllocations(prev)`。
-- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`EqualRiskContribution(cov)`、`NewLifecyclePolicy`。
+- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`risk.EqualRiskContribution(cov)`（`quant/risk`）、`NewLifecyclePolicy`。
 - 注册名须带版本（如 `rotation-v1`），参数/实现变化须升版本或改 identity hash。
 
 ## 5. Go 注册入口与接口
+
+包级 `runner.Register*`（`RegisterFactor/Definition/PortfolioBuilder/PortfolioFactory/PortfolioPolicy/ModelPortfolioBuilder/RiskPortfolioBuilder/ScriptPortfolio`）都写入进程级注册表 `runner.Default()`（`*runner.Registry`，有同名方法）；`runner.NewDefaultRegistry()` 建隔离注册表并经 `Config.Registry` 选用，`nil` 即 `Default()`。配对/滚动配对/篮子/残差统计套利的 `RegisterPairs`、`RegisterRollingPairs`、`RegisterBaskets`、`RegisterResidualStatArb` 位于 `factor/strategies/statarb`，首参为 `*runner.Registry`（见统计套利文档）。`ModelBuilderConfig.Artifacts` 的模型由 `Registry.Models`（`*research.Models`）解析。
 
 ### 5.1 `runner.RegisterFactor`
 
@@ -299,16 +301,14 @@ func DefinitionCatalog() (builders, portfolios []string)
 
 ```go
 type Config struct {
-    Definition string; Expressions *expr.Spec; Plan *fcore.Plan
-    Combo research.ComboSpec          // 外层覆盖
-    Manifest research.ManifestSpec    // Parameters、Labels、Portfolio、Costs、Currency
-    Factor research.MomentumVolConfig // Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize
-    PortfolioBuilder PortfolioBuilder // 非 nil 时覆盖 YAML
-    PolicyContext func(context.Context, *fportfolio.PortfolioContext) error
-    Prices PriceStream; FundingSource, OptionExpirySource, TerminalSettlementSource string
-    DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS, DecisionDelayMS int64
-    MaxRecords, MaxPending int; InitialNAV, AccountInitialNAV float64
-    SourceEventDecisions bool; Execution ExecutionConfig; StrategyID, AccountID string
+    Mode Mode
+    InputConfig    // Chunks, Snapshot, Prices PriceStream, FundingSource, OptionExpirySource, TerminalSettlementSource, SourceEventDecisions, RollingUniverse, Fin/FinLoader, Membership
+    DecisionConfig // Definition, Expressions *expr.Spec, Plan *fcore.Plan, PortfolioBuilder（非 nil 时覆盖 YAML）, PolicyContext,
+                   // Factor research.MomentumVolConfig（Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize）, Combo research.ComboSpec（外层覆盖）,
+                   // DecisionInterval, DecisionDelayMS, LatencyMS, ExpiryMS, LabelWaitMS, PITMinUniverseRatio, PITDelistPenaltyBps
+    AccountConfig  // Execution faccount.ExecutionConfig, StrategyID, AccountID, InitialNAV, AccountInitialNAV, SpotSIDs
+    OutputConfig   // Manifest research.ManifestSpec（Parameters、Labels、Portfolio、Costs、Currency）, MaxRecords, MaxPending, Panel
+    Registry *Registry // nil 即 runner.Default()
 }
 func (c Config) Params() *Params   // 读 Manifest.Parameters（私有副本）
 ```
@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *fportfolio.XxxConfig */ }
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
-- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`RegisterModel`、`FitModel`、`RestoreModel/PublishModel/LoadModel`、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险：`EstimateCovariance(returns, shrinkage, diagonal)`、`risk.Optimize(OptimizationSpec)`（超限结果不可作普通目标）。
+- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`research.DefaultModels()` 返回 `*Models`（`Register/Fit/Restore/Publish/Load`）、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险（`quant/risk`）：`risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`、`risk.Optimize(OptimizeSpec)`（超限结果不可作普通目标）。
 - 其它：`HACMean(values, lag)`（重叠收益用 Newey-West）、`RankAutocorrelation`、`SummarizeLifecycles`、`Attribute`、`EstimateCapacityCost`。
 
 ### 5.5 内置 `momentum-vol`
@@ -445,10 +445,10 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ## 8. 研究侧要点与统计工具
 
 - 不得用全样本最优参数反推历史表现。
-- `factor/stat`：
-  - 标签：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
-  - 交叉验证：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。
-  - 降维/组合/检验：`FitPCA`、`FitFactorAnalysis`、`FactorNeutralWeights`、`HierarchicalRiskParity`、`LongOnlyMinimumVariance`、`PCARiskWeights`、`ProbabilisticSharpe`、`DeflatedSharpe`、`CombinatorialSymmetricCV`。
+- 研究数值工具（`factor/stat`、`lab/afml`、`lab/chan`、`quant/risk`；`lab/*` 仅研究，生产包不可 import）：
+  - 标签（`lab/afml`；`EventUniqueness`、`SequentialBootstrap` 在 `factor/stat`）：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
+  - 交叉验证（`lab/afml`；`TrainRandomForest` 在 `factor/stat`）：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。
+  - 降维/组合/检验：`stat.FitPCA`、`stat.FactorNeutralWeights`、`chanlab.FitFactorAnalysis`（`lab/chan`）、`risk.HierarchicalRiskParity`、`risk.LongOnlyMinVariance`（`quant/risk`）、`afml.PCARiskWeights`、`afml.ProbabilisticSharpe`、`afml.DeflatedSharpe`、`afml.CombinatorialSymmetricCV`。
 - 迭代拟合与组合实验须显式设迭代/工作/试验上限。
 
 ## 9. 完整示例

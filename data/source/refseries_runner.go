@@ -55,6 +55,8 @@ type RefSyncOptions struct {
 	// SwapRates stores today's overnight financing rates of the instruments of every market whose data venue
 	// publishes them.
 	SwapRates bool
+	// Bonds stores the terms (bond_info) of every bond instrument of the markets whose data venue publishes them.
+	Bonds bool
 	// Memo remembers what earlier runs of the same caller synced, so an item fresher than MaxAgeMS is skipped. nil
 	// remembers only within the one run; StartReferenceSync keeps one for its whole loop.
 	Memo *RefSyncMemo
@@ -62,8 +64,8 @@ type RefSyncOptions struct {
 
 // RefSyncItem is the outcome of one item of a run.
 type RefSyncItem struct {
-	Kind    string // "membership", refdata.SeriesSourceYieldCurve, refdata.SeriesSourceFXRate, refdata.SeriesSourceSwapRate
-	Name    string // group, curve symbol, pair, or market label
+	Kind    string // "membership", refdata.SeriesSourceYieldCurve, refdata.SeriesSourceFXRate, refdata.SeriesSourceSwapRate, refdata.SeriesSourceBondInfo
+	Name    string // group, curve symbol, pair, market label, or bond (scope:symbol)
 	Source  string // venue id
 	Written int
 	Skipped bool // fresh enough, nothing asked
@@ -149,9 +151,12 @@ func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog
 		run.curves(exchange)
 	}
 	run.fxPairs(venues)
-	if opts.SwapRates {
-		for _, market := range markets.List() {
+	for _, market := range markets.List() {
+		if opts.SwapRates {
 			run.swapRates(market)
+		}
+		if opts.Bonds {
+			run.bonds(market)
 		}
 	}
 	return report, nil
@@ -301,4 +306,32 @@ func (r *refSyncRun) swapRates(market *exgmarket.MarketCtx) {
 		sort.Slice(instruments, func(i, j int) bool { return instruments[i].ID < instruments[j].ID })
 		return refdata.SyncSwapRates(r.ctx, r.store, exchange, instruments, r.opts.NowMS)
 	})
+}
+
+// bonds stores the terms of every bond instrument of one market. The venue symbol of a bond is its instrument
+// symbol; a bond the venue does not know is reported as a failed item and the others go on.
+func (r *refSyncRun) bonds(market *exgmarket.MarketCtx) {
+	exchange := market.DataExchange()
+	if exchange == nil || !exgvenue.Supports[banexg.BondInfoFetcher](exchange) {
+		return
+	}
+	source := exgvenue.VenueID(exchange)
+	var bonds []*orm.Instrument
+	for _, ins := range r.catalog.ListMarket(market) {
+		if ins.Asset == banexg.AssetBond {
+			bonds = append(bonds, ins)
+		}
+	}
+	sort.Slice(bonds, func(i, j int) bool { return bonds[i].ID < bonds[j].ID })
+	for _, ins := range bonds {
+		if r.ctx.Err() != nil {
+			return
+		}
+		r.series(refdata.SeriesSourceBondInfo, ins.Scope+":"+ins.Symbol, source, func() (int, *errs.Error) {
+			if _, err := refdata.SyncBondInfo(r.ctx, r.store, exchange, ins.Symbol, ins); err != nil {
+				return 0, err
+			}
+			return 1, nil
+		})
+	}
 }

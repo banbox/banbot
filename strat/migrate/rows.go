@@ -93,7 +93,7 @@ var RowRules = map[string]string{
 	"the same calls with `d` = `-1`":                               RuleSide,
 	"the same calls with `d` = `0`":                                RuleSide,
 	"the same calls with a `float64` variable `d`":                 RuleSide,
-	"`Short: expr` (not a literal bool)":                          RuleManualSite,
+	"`Short: expr` (not a literal bool)":                           RuleManualSite,
 	"`Rolled`, `SignalSid`":                                        RuleManualSite,
 	"`GapNextOpen`, `GapRecoverMS`":                                RuleManualSite,
 	// The `Field: x` rows of tables 3.2 and 3.3 are checked one by one by running the migrator on the row

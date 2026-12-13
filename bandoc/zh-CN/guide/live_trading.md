@@ -66,7 +66,7 @@ export BanDataDir=/ban/data
 
 场所网络代理读取 `venues.<场所 id>.proxy`：写 `no` 表示不使用代理；留空时启动阶段自动探测一次环境变量/系统代理，之后各交易所共用该结果，探测后修改系统代理需重启才生效。详见[网络代理](./configuration.md#网络代理)。
 
-实时模拟选 `env: dry_run` 并声明 `execution.funding_policy: explicit-zero`；生产选 `env: prod`、真实账户凭据与 `required-stream`。两者都需执行单位、资本与风险声明。纯时序还要求 `execution.store` 和 `sender_lease_dir`；`leverage`（含账户级）作为账户全部品种的固定杠杆由 Hub 账户 owner 设置到交易所，策略请求里的逐单杠杆仍被拒绝；`fatal_stop` 由账户 owner 按权益回落执行。不要把旧配置直接改成 prod。详见[配置文件](./configuration.md)及[共享账户配置步骤](./execution.md#配置与启动)。
+实时模拟选 `env: dry_run`；持有永续时 `execution.funding_policy` 取 `venue-rate`（缺省，Hub 每分钟读取场所的真实资金费率并按与回测相同的规则记账，不补记 Hub 停机期间错过的结算；场所没有资金费率接口时回退为零并在日志给出告警）或显式的 `explicit-zero`（不计资金费，日志提示）；生产选 `env: prod`、真实账户凭据与 `required-stream`。两者都需执行单位、资本与风险声明。纯时序还要求 `execution.store` 和 `sender_lease_dir`；`leverage`（含账户级）作为账户全部品种的固定杠杆由 Hub 账户 owner 设置到交易所，策略请求里的逐单杠杆仍被拒绝；`fatal_stop` 由账户 owner 按权益回落执行。不要把旧配置直接改成 prod。详见[配置文件](./configuration.md)及[共享账户配置步骤](./execution.md#配置与启动)。
 
 同一物理账户可由多个策略/机器人共享一个 Hub，保留各策略预算与持仓归属；不要让独立发送进程争用同一账户。独立资金边界使用不同子账户。多个机器人使用稳定、互不冲突的策略 ID，启动后核实归属和预算。
 
@@ -124,7 +124,7 @@ zip 顶层为 `banbot-live/`，包含：
 
 Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（含实时模拟）均可用，字段见[自定义策略](./strat_custom.md)，回测撮合方式见[回测指南](./backtest.md#撮合语义)。实盘需注意：
 
-- 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software`（默认）由 execution 引擎按价格监控触发，`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
+- 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software` 由 execution 引擎按价格监控触发（未设置时随 `execution.order_mode`：`local` → `software`，`exchange_first` → `native_preferred`），`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
 - OCO 组内某挂单入场成交后，同组其余未成交挂单被撤销，出场标签 `oco_cancel`；默认 Hub 路径上，同一 tick 内同时可执行的成员只保留创建最早的一个（详见[自定义策略](./strat_custom.md)）。
 - 多级止盈在某级成交后才挂下一级；`MoveSLToBreakeven` 在该级成交后移动剩余仓位止损。
 - 回测专用的 `data_gap` / `delist` 强平标签与 `bt_*` 成本键在实盘不生效。
@@ -164,11 +164,11 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
-| 追加保证金 `margin_add_rate`、`charge_on_bomb` | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
+| 追加保证金 `margin_add_rate`、`charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
 | 限价摆放 `put_limit_secs`、`odbook_ttl` | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`、`near_limit_bps` 决定 |
 | 账户轮询 `account_pull_secs` | 忽略 | 告警；余额与权益来自账户 owner |
 | 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能不存在 |
-| 钱包快照落库 | 拒绝（不写入） | 不写入 `wallet_snapshot` |
+| 钱包快照落库 | 拒绝（不写入） | 没有钱包快照表；权益曲线记录在 `equity_snapshot` |
 | 止损/止盈/追踪止损、多级止盈、OCO、改单 | 支持 | 见上节；`execution.protection_mode` 选择引擎监控或优先原生条件单 |
 | `fatal_stop` | 支持（语义变化） | 由账户 owner 按权益回落执行并持久化暂停 |
 | `take_over_strat` | 支持（部分） | 外部接管记录恢复为策略订单；不会自动把交易所用户持仓生成跟踪单 |
@@ -189,7 +189,7 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 
 - 只含 `notify` 的脚本可直接启用；含 `trade` 的脚本只能在 dry_run/paper 账户启用，必须在 Web 或 MCP 确认，且需指定承载策略（`carrier`）与单笔上限（`max_cost`）。**真实账户（prod/test）上交易能力一律被拒绝**，接管、只读和禁止交易的账户同样如此。
 - `ctx.enter/ctx.exit` 只产生意图，由远程命令服务执行（幂等、审计、再次检查账户）；每次调用最多接受 3 个意图。
-- 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `live.StartScriptSignal`。
+- 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `runtime.StartScriptSignal`。
 
 ### DashBoard UI
 您可在yml中配置`api_server`，这将会在启动机器人时同时启动一个web服务，然后您可在机器人启动后通过配置的账号密码访问机器人的DashBoard，查看交易概况并管理机器人。

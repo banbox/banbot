@@ -86,7 +86,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 以下入口都显式接收所属任务的 `RuntimeDeps` 或 `*TradingState`；依赖缺失时返回错误或空值，不查找任何进程级状态。命令行装配（配置、存储、交易所、Runtime）由 `entry` 完成。
 
 ### InitOdSubs
-`InitOdSubs(deps *RuntimeDeps)` 初始化订单订阅。
+`trader.InitOdSubs(deps *biz.RuntimeDeps)` 初始化订单订阅。
 
 实现细节：
 - 收集需要监听订单变化的策略
@@ -95,7 +95,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 - 用于实时监控订单状态变化
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
+`trader.AddBatchJob(deps *biz.RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
 
 参数：
 - `deps`: *RuntimeDeps - 所属任务依赖
@@ -107,7 +107,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
+`trader.TryFireBatches(deps *biz.RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 尝试触发批量任务。
 
 参数：
@@ -130,7 +130,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 关闭指定任务状态下的订单管理器：`CleanUpOdMgr(state *TradingState) *errs.Error`。
 
 ### InitSimOrderMgr
-`InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
+`orders.InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` 初始化本地订单管理器。
 
 参数：
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - 订单回调函数

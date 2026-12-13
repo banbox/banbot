@@ -140,7 +140,10 @@ func TestReportWorkerQuoteNotVisibleSkipsTickWithoutFreeze(t *testing.T) {
 // A venue rate limit pauses account-changed reconciles for its Retry-After and
 // never freezes; the first wake-up after the window reconciles again.
 func TestReportWorkerRateLimitPausesAccountChangedWakeups(t *testing.T) {
-	rig := newReportRig(t)
+	// the Retry-After window is measured on the worker's injected clock: the test advances it, no wall wait
+	var nowMS atomic.Int64
+	nowMS.Store(time.Now().UnixMilli())
+	rig := newReportRig(t, account.ExecutionTiming{Clock: func() time.Time { return time.UnixMilli(nowMS.Load()) }})
 	rig.wake()
 	rig.assertHealthy("baseline")
 	rig.fake.Set(func() { rig.fake.snapErr = rateLimitError(errs.CodeRateLimit, int64(2)) })
@@ -155,16 +158,15 @@ func TestReportWorkerRateLimitPausesAccountChangedWakeups(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		rig.fake.reports <- account.BanexgStreamReport{AccountChanged: true}
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for len(rig.fake.reports) > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(200 * time.Millisecond)
+	// the worker takes a report only after finishing the previous one: a fourth one taken means the
+	// first three are handled
+	rig.fake.reports <- account.BanexgStreamReport{AccountChanged: true}
+	waitUntil(t, "the wake-ups to be consumed", 30*time.Second, func() bool { return len(rig.fake.reports) == 0 })
 	if _, n := rig.fake.counts(); n != limited {
 		t.Fatalf("Snapshot called %d times inside the rate-limit pause (was %d)", n, limited)
 	}
 	rig.assertHealthy("inside the pause")
-	time.Sleep(2200 * time.Millisecond)
+	nowMS.Add(2200)
 	rig.wake()
 	if _, n := rig.fake.counts(); n <= limited {
 		t.Fatalf("no reconcile after the pause: Snapshot calls %d, was %d", n, limited)

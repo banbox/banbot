@@ -17,6 +17,8 @@ Runtime 内嵌一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 只�
 
 `Options.Markets *market.Markets` 是任务的市场（由根 `markets` 经 `market.NewMarkets` 创建，或用 `market.MarketsOf(exchanges...)` 包装已有的场所会话；nil 表示不绑定场所的任务），`Runtime.Markets` 保存它。场所会话由调用方创建，可在使用它的市场之间共享，所有权留在调用方。`Runtime.SyncMarkets(ctx) ([]*catalog.MarketSyncReport, *errs.Error)` 同步各市场的证券主表并解析配置中的品种名；`Runtime.MarketOf(ins) *market.MarketCtx` 返回品种所在的市场。`Runtime` 另提供 `Context()`、`Done() <-chan struct{}` 和 `Scheduler() sched.Scheduler`（等价于 `Runtime.Cron`）。`(*Process).BorrowAccount(key ledger.AccountKey, opts account.SharedExecutionOptions)` 借用共享账户，借用者释放不会关闭物理账户。
 
+`(*Runtime).Fork(ForkOptions{Config, StartAt, Logger, AdmissionPairs, Context}) (*Runtime, error)` 为不同配置的回测或数据运行派生独立 Runtime：场所会话与市场、存储、SID 分配器和已同步的品种目录由基础 Runtime 共享（fork 不关闭它们），核心状态、时钟、配置快照、价格/策略/订单状态、钱包与账本、调度器和数据源各自新建；只能 fork 没有本地账户所有者、Hub 桥或栅栏发送器的普通 Runtime，fork 的 `Shutdown` 由调用方负责，基础 Runtime 必须比 fork 存活更久。
+
 嵌入程序优先复用 entry 的标准命令装配；手工构造必须提供一致的 config、clock、symbols、storage、markets、callback owner 和账户配置，不得缺字段后回退查 globals。
 
 ## 嵌入程序生命周期示例

@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-// The repository has two implementations on purpose (see doc/arch_review/execution.md EXE-2): SQLite is the
+// The repository has two implementations on purpose (see doc/arch_review/SUMMARY.md, EXE-2): SQLite is the
 // durable store, memRepo is the same record model without durability, about 9x faster per fill, which a
 // factor backtest or dry run pays on every fill. They must never drift, so one scripted session that calls every
 // repository method runs against both and every result is compared line by line. A method missing from the

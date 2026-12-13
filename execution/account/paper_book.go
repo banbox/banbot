@@ -93,3 +93,30 @@ func (b *SharedAccountBorrow) applyTerminalBookEvent(ev ledger.BookEvent) (bool,
 	return b.ApplyTerminalSettlement(store.TerminalSettlement{Source: "book-event", SourceVersion: ev.ID, Instrument: store.StripRules(inst),
 		CashValue: ev.Price, EventMS: ev.AtMS, PublishedMS: ev.AtMS, ReceivedMS: ev.AtMS, AtMS: ev.AtMS})
 }
+
+// IsSimulated reports whether the account's venue is a paper venue.
+func (b *SharedAccountBorrow) IsSimulated() bool {
+	simulated := false
+	_ = b.Use(func(s *SharedAccount) error {
+		_, simulated = AsSimulated(s.Opts.Adapter)
+		return nil
+	})
+	return simulated
+}
+
+// SetMarketState gives the account's paper venue the market state (price band, status, session) its fills of an
+// instrument are guarded by (ledger.Instrument.GuardFill). A real venue has no simulated fills: the call is a
+// no-op there. It runs in the account's serial section like every other write to the venue.
+func (b *SharedAccountBorrow) SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error {
+	return b.Use(func(s *SharedAccount) error {
+		paper, simulated := AsSimulated(s.Opts.Adapter)
+		if !simulated {
+			return nil
+		}
+		return s.Owner.DoLocal(s.Owner.Token(), func(ownerCtx context.Context) error {
+			ownerCtx, done := JoinedOperationContext(ownerCtx, ctx)
+			defer done()
+			return paper.SetMarketState(ownerCtx, instrument, state)
+		})
+	})
+}

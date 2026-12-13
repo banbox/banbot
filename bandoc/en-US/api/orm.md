@@ -2,7 +2,7 @@
 
 The orm package provides database access and data model definition functionality.
 
-**Package layout**: the root `orm` package holds only the runtime model and pure logic (`DataSeries`, `DataRecord`, `SeriesInfo`, `Instrument`, `Subscription`, `BarFamily`, `FactorLine`, ...); the implementation lives in sub-packages: `orm/storage` (`Storage`, `Queries`, `Backend`), `orm/catalog` (`Catalog`, `SIDAllocator`, instrument sync), `orm/series` (`SeriesStore`/`SeriesRepo`, K-line reads/writes, sranges), `orm/adjust` (factor-line and corporate-action storage), `orm/download` (historical download, backfill and auto-fetch reads, corporate-action sync), `orm/refdata` (membership, reference series, FX), `orm/fin` (fundamentals), `orm/calendarstore` (calendar storage), `orm/roll` (roll rules) and `orm/archive` (import/export). The `(q *Queries)` methods in the signatures below are methods of the `Store` view of the matching sub-package: `series.On(q).Read(...)`, `catalog.On(q).AddInstruments(...)`, `adjust.On(q).GetFactorLine(...)`, `download.On(q).AutoFetchSeries(...)`; `On(q)` is a zero-cost wrapper of `*storage.Queries`.
+**Package layout**: the root `orm` package holds only the runtime model and pure logic (`DataSeries`, `DataRecord`, `SeriesInfo`, `Instrument`, `Subscription`, `BarFamily`, `FactorLine`, ...); the implementation lives in sub-packages: `orm/storage` (`Storage`, `Queries`, `Backend`), `orm/catalog` (`Catalog`, `SIDAllocator`, instrument sync), `orm/series` (`SeriesStore`/`SeriesRepo`, K-line reads/writes, sranges), `orm/adjust` (factor-line and corporate-action storage), `orm/download` (historical download, backfill and auto-fetch reads, corporate-action sync), `orm/refdata` (membership, reference series, FX), `orm/fin` (fundamentals), `orm/calendarstore` (calendar storage), `orm/roll` (roll rules) and `orm/archive` (import/export), `orm/readmodel` (read-only catalog and coverage contract), `orm/sqlitex` (local SQLite helper databases). The `(q *Queries)` methods in the signatures below are methods of the `Store` view of the matching sub-package: `series.On(q).Read(...)`, `catalog.On(q).AddInstruments(...)`, `adjust.On(q).GetFactorLine(...)`, `download.On(q).AutoFetchSeries(...)`; `On(q)` is a zero-cost wrapper of `*storage.Queries`.
 
 ## Runtime Storage and Instrument Catalog
 
@@ -148,7 +148,7 @@ Fields:
 
 ### SeriesInfo, DataRecord, and DataSeries
 
-`SeriesInfo{Name, TimeFrame, Binding}` describes the source, timeframe, and physical table. `SeriesBinding` contains `Table/TimeColumn/EndColumn/SIDColumn/Fields`; omitted SIDColumn defaults to `sid`. `NewSeriesInfo` uses `ts/end_ms/sid` and a `name_timeframe` table. Logical field types are `float/int/string/bool/json`.
+`SeriesInfo{Name, TimeFrame, Binding}` describes the source, timeframe, and physical table. `SeriesBinding` contains `Table/TimeColumn/EndColumn/SIDColumn/Fields`; omitted SIDColumn defaults to `sid`. `NewSeriesInfo` uses `ts/end_ms/sid` and the table name `<name>_<timeframe>` (just `name` when the timeframe is empty). Logical field types are `float/int/string/bool/json`.
 
 ```go
 type DataRecord struct {
@@ -239,27 +239,25 @@ The built-in sources expose their source names, default timeframes, and fields a
 | --- | --- |
 | `SeriesSourceKline`, `SeriesSourceMarkKline`, `SeriesSourceIndexKline`, `SeriesSourcePremiumKline`, `SeriesSourceFundingRate`, `SeriesSourceOpenInterest` | Source names: `kline`, `mark_kline`, `index_kline`, `premium_kline`, `funding_rate`, `open_interest` |
 | `DefaultPriceKlineTF`, `DefaultFundingRateTF`, `DefaultOpenInterestTF` | Default timeframes `1m`, `8h`, `5m` |
-| `SeriesSourceBondInfo`, `SeriesSourceOptGreeks`, `SeriesSourceFXRate`, `SeriesSourceYieldCurve`, `SeriesSourceSwapRate` | Reference series sources: `bond_info`, `opt_greeks`, `fx_rate`, `yield_curve`, `swap_rate` |
+| `SeriesSourceBondInfo`, `SeriesSourceFXRate`, `SeriesSourceYieldCurve`, `SeriesSourceSwapRate` | Reference series sources: `bond_info`, `fx_rate`, `yield_curve`, `swap_rate` |
 | `SeriesSourceFinIncome`, `SeriesSourceFinBalance`, `SeriesSourceFinCashflow`, `SeriesSourceFinValuation` | Fundamentals sources: `fin_income`, `fin_balance`, `fin_cashflow`, `fin_valuation` |
 | `FieldOpenInterest`, `FieldOpenInterestValue`, `FieldTopLSPosRatio`, `FieldTopLSAccRatio`, `FieldGlobalLSRatio`, `FieldTakerLSVolRatio` | `open_interest` field names `oi`, `oi_value`, `top_ls_pos_ratio`, `top_ls_acc_ratio`, `global_ls_ratio`, `taker_ls_vol_ratio` |
 
 ```go
 NewSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
-NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
+series.NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
 NewFundingRateSeriesInfo(timeFrame string) *SeriesInfo
 NewOpenInterestSeriesInfo(timeFrame string) *SeriesInfo
 NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
-NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
-NewBondInfoSeriesInfo() *SeriesInfo
-NewOptGreeksSeriesInfo() *SeriesInfo
-NewFXRateSeriesInfo() *SeriesInfo
-NewYieldCurveSeriesInfo() *SeriesInfo
-NewSwapRateSeriesInfo() *SeriesInfo
+refdata.NewBondInfoSeriesInfo() *SeriesInfo
+refdata.NewFXRateSeriesInfo() *SeriesInfo
+refdata.NewYieldCurveSeriesInfo() *SeriesInfo
+refdata.NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
-The `New*SeriesInfo` constructors that take a timeframe use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultFundingRateFields()`, `DefaultOpenInterestFields()`, `DefaultPriceKlineFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
+The `New*SeriesInfo` constructors that take a timeframe use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultOpenInterestFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
 
 `RegisterFieldAggRule(field, rule string) bool` registers a default aggregation rule name for a field (used when `Instrument.AggRules` has no override); `RegisterAggRule(name string, fn AggRuleFunc) bool` registers a custom rule. Both return false for empty arguments or, for the former, an unknown rule.
 
@@ -284,6 +282,7 @@ Parameters:
 - `ctx context.Context` - Context object
 - `dbCfg *config.DatabaseConfig` - Database configuration
 - `dataDir string` - Data directory, used to compute the storage identity
+- `opts ...StorageOption` - Optional storage options, e.g. `storage.ReadOnly()` to open read-only
 
 Returns:
 - `*Storage` - Storage object; call `Close` when done
@@ -424,7 +423,7 @@ target := items[0] // target.ID is the sid
 `(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` returns the resolved trading rules of an instrument, cached per instrument version. `SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` sets how rule profiles are resolved; `CalendarOf(sid int32) (id, tz string, ok bool)` returns the calendar id and time zone of an instrument.
 
 ### CatalogQueries.LoadVenue
-`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` loads a venue's instruments from the database (those scoped to the venue, the venue's aliases, and the instruments they point to) into the bound catalog; `LoadAll()` loads every instrument and alias. Obtain the handle with `catalog.On(q).WithCatalog(catalog)`.
+`(q *CatalogQueries) LoadVenue(ctx context.Context, venue string) *errs.Error` loads a venue's instruments from the database (those scoped to the venue, the venue's aliases, and the instruments they point to) into the bound catalog; `LoadAll(ctx)` loads every instrument and alias. Obtain the handle with `catalog.On(q).WithCatalog(catalog)`.
 
 ### Point-in-time reads
 (`catalog.On(q)`) `ListInstruments(ctx, scope string) ([]*Instrument, error)` returns the current version of every instrument of a scope (empty means all). `ListInstrumentsAt(ctx, scope string, atMS int64)` and `GetInstrumentAt(ctx, sid int32, atMS int64)` return the version in effect at a time: the last version written at or before it; an instrument whose first version is later is returned in that first version; an instrument already deleted at that time is left out. `ListInstrumentVersions(ctx, sid int32)` returns every version of one instrument.
@@ -442,7 +441,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### Catalog.EnsureInstruments
-`(s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) *errs.Error` ensures the given instruments are loaded and persisted (each needs a `Scope` and a `Symbol`); unknown identities are added and assigned a sid.
+`(s *Catalog) EnsureInstruments(ctx context.Context, symbols []*Instrument, exchanges ...string) *errs.Error` ensures the given instruments are loaded and persisted (each needs a `Scope` and a `Symbol`); unknown identities are added and assigned a sid.
 
 Parameters:
 - `symbols []*Instrument` - List of instruments
@@ -468,7 +467,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### Catalog.ParseShort
-`(state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Error)` resolves user input with that catalog: a symbol of the venue, or the display name (`ToShort()`) of one of its instruments.
+`(state *Catalog) ParseShort(ctx context.Context, exgName, short string) (*Instrument, *errs.Error)` resolves user input with that catalog: a symbol of the venue, or the display name (`ToShort()`) of one of its instruments.
 
 Parameters:
 - `exgName string` - Exchange name
@@ -693,9 +692,22 @@ Returns:
 
 - `Catalog.UnderlyingOf(ins)`: the underlying of an option (`UnderlyingSid`, or resolved from the venue's raw underlying id). `Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`: the point-in-time option chain (only contracts listed, not delisted and not expired at `AtMS`).
 - `NewBondInfoSeriesInfo()`, `SyncBondInfo(ctx, store, exchange, symbol, ins)`, `LoadBondFacts(ctx, store, ins) (facts, ok, err)`: the bond terms series `bond_info` (`BondFacts`: face value, coupon, frequency, issue/maturity, day count, `QtyUnit`, `QuoteMode`).
-- `NewOptGreeksSeriesInfo()`, `SyncOptGreeks(ctx, store, exchange, options)`: the venue greeks series `opt_greeks` (1m).
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`: the newest yield curve published as of `atMS` (linear interpolation between the published tenors); `asOfMS` is the start of that row.
 - Bonds are stored in the `bond` bar family (`bar_bond_<tf>`: the stock family's columns plus optional `yield` and `accrued`).
+
+## Read-only model (orm/readmodel)
+
+`readmodel` is the read-only catalog and coverage contract of the database, for tools that only look at a database (`tool symbols|markets|calendar|ranges|sid`, ...) and need no Runtime, Catalog or venue session. Payload version `readmodel.SchemaVersion` (currently 1): existing JSON fields are only added to, never changed; ordering is part of the contract; no database URL, credential or file path is ever emitted.
+
+- `readmodel.Connect(ctx, ConnectOptions{URL, DBType, DataDir}) (*Reader, func(), error)` opens the database through a read-only Storage and returns the close function; a failure is a `*ConnectError` (`Code` is `invalid_config` or `database_unavailable`). `readmodel.On(q *storage.Queries) *Reader` wraps an existing query handle.
+- `Reader` methods: `Backend()` (`questdb`/`timescale`), `SearchInstruments(ctx, InstrumentQuery)`, `GetInstrument(ctx, sid)`, `ListScopes(ctx)`, `SummarizeMarkets(ctx, markets)`, `ListCoverage(ctx, RangeQuery)`, `ListSegments(ctx, sid, table, timeframe)`, `ListCalendars(ctx)`, `GetCalendar(ctx, id)`, `CalendarDays(ctx, id, from, to)`, `ExportSIDs(ctx, scope)`, `VerifySIDs(ctx, want []SIDEntry)`; `CompareSIDs` compares two sid mappings. Argument errors wrap `readmodel.ErrArgument`. `readmodel.Tables()` returns the logical table and column contract shared by both backends.
+
+## Calendar store and roll derivation
+
+- `calendarstore.NewCalendarStore(storage)` or `calendarstore.On(q)` provides `LoadCalendar`, `SaveCalendar`, `GetCalendarDays`, `GetCalendarCoverage`, `ListCalendarCoverage`; writes wait for visibility before the coverage advances.
+- `roll.DeriveRolls(cal *calendar.Calendar, contracts []RollContract, rule orm.RollRule) ([]RollSwitch, error)` derives roll points from the daily bars of each contract, and `roll.RollPoints(switches, prev)` turns them into adjustment points; `SyncRollTable` persists them on top of this.
+- `catalog.Catalog.SyncMarkets(ctx, markets *market.Markets, MarketSyncOptions{Config, DataDir, Core, NowMS}) ([]*MarketSyncReport, *errs.Error)` syncs the instrument master from each market's data venue (the implementation of `Runtime.SyncMarkets`); per-market resolution uses `ResolveIn(market, symbol)`, `FindMarket`, `MarketFor(ins)`, `InMarket(ins, market)`, `MarketSymbols(market)`, `ResolveMarketSymbols`, `DataExchange(ins)`, `TradeExchange(ins)`, `PaperExchange(ins)`.
+- `archive.ParseVerifyArgsWithSymbolState(VerifyOptions{Pairs, Tables, BatchSize}, symbols, exchange, market)` and `archive.VerifyDataRangesWithQueries(ctx, q, symbols, args) ([]*VerifyTFResult, *errs.Error)` check that stored data matches its coverage ranges.
 
 ## Factor-engine integration
 

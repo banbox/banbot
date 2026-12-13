@@ -8,7 +8,9 @@ ormo/ormu依赖orm，不可反向依赖，避免出现依赖环
 
 因子历史读取需要区分 latest-value 的 `static-approximation` 和严格 PIT 版本/可见性证据。`RecordToSeries` 转换借用 Values，不代替异步队列所需的独立复制。QuestDB WAL 写后读需等待目标可见；表替换必须先验证快照，超时保留恢复标记。共享执行账户的 MemoryStore/SQL ledger 与 ormo 的时序订单投影有不同职责。
 
-见[自定义数据](../doc/custom_data.md)和[因子指南](../bandoc/zh-CN/guide/factor.md)。
+子包 `readmodel`（只读目录/覆盖读模型）、`qdbx`（QuestDB 表租约、写后读可见性等待、已验证的表替换）、`sqlitex`（ormo/ormu 共用的 SQLite 基础设施）不在上述堆叠内。完整说明见 [doc/project/02_data_storage.md](../doc/project/02_data_storage.md)。
+
+用户文档见[自定义数据](../bandoc/zh-CN/guide/custom_data.md)和[因子指南](../bandoc/zh-CN/guide/factor.md)。
 
 
 ## 统一读写与处理

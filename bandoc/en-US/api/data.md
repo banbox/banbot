@@ -50,7 +50,7 @@ Traditional TS tasks use `NewSeriesRuntime(env, sink)` and `Plan/Ensure/Apply/Ac
 
 ### SubscriptionPlan
 
-Both engines use `catalog.CompileSubscriptionPlan(ctx, requests, options)` to merge `(source,sid,timeframe)` requirements, preserving consumer required/freshness/warmup requirements, unioning field projections, and taking the maximum warmup.
+Both engines use `DataSourceCatalog.CompileSubscriptionPlan(ctx, requests, options)` to merge `(source,sid,timeframe)` requirements, preserving consumer required/freshness/warmup requirements, unioning field projections, and taking the maximum warmup.
 
 ```go
 type SubscriptionPlanOptions struct {
@@ -107,9 +107,9 @@ Built-in K-lines read the smallest physical period and aggregate derived periods
 
 ## Calendars, Fundamentals, and Reference Data
 
-- `EnsureCalendars(deps, instruments) *errs.Error` loads the trading calendars the task needs into `deps.Symbols.Calendars()`. A backtest requires the calendars to cover the configured time range and returns an error otherwise; a live task loads a window around the current time and may call it again periodically to extend it. Instruments that trade around the clock need no calendar.
-- `EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` syncs due fundamentals through the data venue of each instrument's market and returns how many instruments gained rows. It is best effort and never fails a task; nothing is downloaded when `FundamentalsDownloadAllowed(deps)` is false. `DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` is the explicit download form (`bot series fin-down`) and returns an error when the network is disabled. A live task starts a `FinScheduler` on its first fundamentals load: once per day for each market, `FinSyncDelayMS` (30 minutes) after that market's last session close.
-- `SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` syncs reference data from the data venues of the markets: group membership (`Groups`, `GroupKinds`), yield curves (`Curves []RefCurve`), FX rates (`FXPairs []RefFXPair`) and overnight financing rates (`SwapRates`). A failed item does not stop the others; `report.Failed()` returns the failed items. `StartReferenceSync(ctx, storage, catalog, markets, opts func() RefSyncOptions, interval, onReport) (stop func())` runs it once immediately and then every interval; the matching command is `bot series ref-sync`.
+- `data.EnsureCalendars(deps, instruments) *errs.Error` loads the trading calendars the task needs into `deps.Symbols.Calendars()`. A backtest requires the calendars to cover the configured time range and returns an error otherwise; a live task loads a window around the current time and may call it again periodically to extend it. Instruments that trade around the clock need no calendar.
+- `fundamentals.EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` syncs due fundamentals through the data venue of each instrument's market and returns how many instruments gained rows. It is best effort and never fails a task; nothing is downloaded when `FundamentalsDownloadAllowed(deps)` is false. `fundamentals.DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` is the explicit download form (`bot series fin-down`) and returns an error when the network is disabled. A live task starts a `FinScheduler` on its first fundamentals load: once per day for each market, `FinSyncDelayMS` (30 minutes) after that market's last session close.
+- `source.SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` syncs reference data from the data venues of the markets: group membership (`Groups`, `GroupKinds`), yield curves (`Curves []RefCurve`), FX rates (`FXPairs []RefFXPair`) overnight financing rates (`SwapRates`) and bond terms (`Bonds`, stored as `bond_info`). A failed item does not stop the others; `report.Failed()` returns the failed items. The matching command is `bot series ref-sync`.
 
 ## Data Tools
 

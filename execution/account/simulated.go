@@ -26,6 +26,8 @@ type SimulatedVenue interface {
 	ApplyTerminalSettlementWith(ctx context.Context, event store.TerminalSettlement, prepare func(cash dnum.Dec, steps int64) error, commit func(context.Context) (bool, error)) (bool, error)
 	// ApplyFundingWith journals a cash change: commit fills delta and reports whether it applied.
 	ApplyFundingWith(ctx context.Context, commit func(ctx context.Context, delta *dnum.Dec) (bool, error)) (bool, error)
+	// SetMarketState tells the venue the price band, status and session its fills of an instrument are guarded by.
+	SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error
 }
 
 // asSimulated returns the adapter as a simulated venue when it is exactly a bound paper venue (not a wrapper

@@ -1,6 +1,6 @@
 # 数据库
 
-banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 0.3.x 升级时的表结构变化见[升级到 0.4.x · 数据库](./upgrade_0_4.md#database)。
+banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 v0.9.x 升级时的表结构变化见[从 v0.9.x 升级 · 数据库](./upgrade_0_4.md#database)。
 
 ## 选择后端
 
@@ -114,10 +114,16 @@ JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version
 
 - 命令输出的每个 `data` 都有 `schema_version` 与 `backend`（`questdb` 或 `timescale`）。已文档化的字段不改名、不改类型和含义；只会新增字段，读取方应忽略不认识的字段。删除字段或改变含义会提高 `schema_version`。列表永远是数组，不会是 `null`。
 - 顺序属于契约：品种按 sid，覆盖按 `(sid, table, timeframe, has_data)`，日历交易日按日期，SID 映射按 `(scope, symbol)`。翻页游标是不透明字符串，取上一页的 `next`，空串表示末页。
-- 品种的稳定身份是 `(scope, symbol)`，`sid` 是某个库为它分配的编号。搜索字段：`--scope`、`--market`（配置的 `markets.<label>`，用与运行时相同的场所、别名和 asset/kind/quote/settle 过滤）、`--asset`、`--kind`、`--q`（symbol、base、product、来源别名）。
+- 品种的稳定身份是 `(scope, symbol)`，`sid` 是某个库为它分配的编号。搜索字段：`--scope`、`--market`（配置的 `markets.<label>`，用与运行时相同的场所、别名和 asset/kind/quote/settle 过滤）、`--asset`、`--kind`、`--q`（symbol、base、product、来源别名、显示名）。
 - 输出不含数据库地址、凭据和本机路径。
 
-`bot tool markets --tables --json` 返回稳定的表与列清单（逻辑名、TimescaleDB 与 QuestDB 的物理表名、列、类型、主键列和读取说明），覆盖：`instrument`、`symbol_alias`、`sranges`、`calendar_day`、`calendar_coverage`、`membership`、`membership_sync`、`fx_rate`、`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`。清单是列的最低保证：物理表可以有更多列，已列出的列在同一 `schema_version` 内不改名、不改类型。QuestDB 的版本化表保留每个键的全部版本，读取时取每个键的最新版本并跳过 `is_deleted = true` 的行；TimescaleDB 每个键一行。直接写 SQL 的工具应按清单读取，或优先使用上述命令。
+`bot tool markets --tables --json` 返回稳定的表与列清单（逻辑名、TimescaleDB 与 QuestDB 的物理表名、列、类型、主键列和读取说明），覆盖：`instrument`、`symbol_alias`、`instrument_name`、`sranges`、`calendar_day`、`calendar_coverage`、`membership`、`membership_sync`、`fx_rate`、`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`。清单是列的最低保证：物理表可以有更多列，已列出的列在同一 `schema_version` 内不改名、不改类型。QuestDB 的版本化表保留每个键的全部版本，读取时取每个键的最新版本并跳过 `is_deleted = true` 的行；TimescaleDB 每个键一行。直接写 SQL 的工具应按清单读取，或优先使用上述命令。
+
+### 品种显示名
+
+`instrument_name` 表保存品种的显示名，键为 `(sid, lang, source)`：`lang` 是语言标签（`zh`、`en`、`zh-HK`、`ko`），`source` 是报告该名称的场所 ID，或 `user`（用户自定义名称）。名称来自各场所自己的接口（例如 tushare 的中文简称与英文名、长桥的中/英/繁体名称、Saxo、Alpaca 等券商的英文名称），没有的语言就没有：不会翻译，也不会从一种语言回退到另一种；加密货币通常没有显示名（用 `base`）。启动时的品种同步把变化的名称写入该表，重复同步不会重复写入；表在 `auto_create` 下由初始化步骤创建，旧库没有该表时读取方按“没有名称”处理。
+
+读出时每个品种带 `names`：每个语言一条 `{lang, name, source}`，按 `lang` 排序，没有名称为 `[]`；同一语言有多个来源时取 `user`，其次是该品种所属场所的名称，再按来源 ID 字母序。`tool symbols --q` 会匹配任意语言、任意来源的名称。`names` 是新增字段，`schema_version` 仍为 1。
 
 ## 跨库稳定的标的身份
 

@@ -17,7 +17,7 @@ var sampleDirs = []string{"ma", "grid", "examples_beta1"}
 func migratedSamples(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
-	files, _ := filepath.Glob(filepath.Join("testdata/old", dir, "*.go"))
+	files, _ := filepath.Glob(filepath.Join("testdata/old", dir, "*.go.txt"))
 	if len(files) == 0 {
 		t.Fatalf("no samples in %s", dir)
 	}
@@ -26,11 +26,11 @@ func migratedSamples(t *testing.T, dir string) map[string][]byte {
 		if err != nil {
 			t.Fatal(err)
 		}
-		migrated, _, err := MigrateSource(filepath.Base(f), src)
+		migrated, _, err := MigrateSource(strings.TrimSuffix(filepath.Base(f), ".txt"), src)
 		if err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}
-		out[filepath.Base(f)] = migrated
+		out[strings.TrimSuffix(filepath.Base(f), ".txt")] = migrated
 	}
 	return out
 }
@@ -52,17 +52,17 @@ func TestMigrationIsIdempotent(t *testing.T) {
 func TestMigratedSamplesGolden(t *testing.T) {
 	for _, dir := range sampleDirs {
 		var report strings.Builder
-		files, _ := filepath.Glob(filepath.Join("testdata/old", dir, "*.go"))
+		files, _ := filepath.Glob(filepath.Join("testdata/old", dir, "*.go.txt"))
 		for _, f := range files {
 			src, _ := os.ReadFile(f)
-			migrated, res, err := MigrateSource(filepath.Base(f), src)
+			migrated, res, err := MigrateSource(strings.TrimSuffix(filepath.Base(f), ".txt"), src)
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden := filepath.Join("testdata/new", dir, filepath.Base(f))
 			checkGolden(t, golden, migrated)
 			for _, s := range res.Skipped {
-				report.WriteString(filepath.Base(f) + ":" + itoa(s.Line) + " " + s.Rule + ": " + s.Reason + "\n")
+				report.WriteString(strings.TrimSuffix(filepath.Base(f), ".txt") + ":" + itoa(s.Line) + " " + s.Rule + ": " + s.Reason + "\n")
 			}
 		}
 		checkGolden(t, filepath.Join("testdata/new", dir, "skipped.txt"), []byte(report.String()))

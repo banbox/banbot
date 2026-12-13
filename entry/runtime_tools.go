@@ -63,30 +63,3 @@ func RunCorrelation(p Process, marketLabel string, opts dataio.CorrelationOption
 		Queries: q, Runtime: deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
-
-// RunKlineConsistency compares a recorded live dump with the configured runtime's local series. It takes the
-// normal runtime config because its symbol identity and storage cannot be inferred from the dump alone.
-func RunKlineConsistency(p Process, marketLabel, dumpPath string) error {
-	session, snapshot, err := openExplicitEntrySession(p)
-	if err != nil {
-		return err
-	}
-	defer session.close()
-	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
-	if err != nil {
-		return err
-	}
-	defer func() { rt.Shutdown() }()
-	market, err := rt.Markets.Pick("live kline comparison", marketLabel, marketFlagHint)
-	if err != nil {
-		return err
-	}
-	q, conn, err := runtimeToolQueries(rt, snapshot.View(), "live kline comparison", market.Label)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	return dataio.TestKLineConsistency(snapshot.ParsePath(dumpPath), dataio.KlineConsistencyDeps{
-		Queries: q, Symbols: rt.Symbols, Market: market, Logger: rt.Core.Log(), Location: snapshot.Location(),
-	})
-}

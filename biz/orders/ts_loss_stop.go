@@ -60,7 +60,7 @@ func applyLossStopPause(deps *biz.RuntimeDeps, status exacct.LossStopStatus) err
 	if current, _ := deps.Core.NoEnterUntilFor(deps.DefaultAccount); current < status.PausedUntilMS {
 		deps.Core.SetNoEnterUntil(deps.DefaultAccount, status.PausedUntilMS)
 		deps.Logger().Error("loss stop: entries paused by account owner",
-			zap.String("account", deps.DefaultAccount), zap.Int64("until_ms", status.PausedUntilMS),
+			zap.String("account", deps.DefaultAccount), zap.Int64("until_ms", status.PausedUntilMS), zap.String("reason", status.Reason),
 			zap.Int64("window_ms", status.TrippedWindowMS), zap.String("loss_rate", status.TrippedLossRate.String()))
 	}
 	return nil

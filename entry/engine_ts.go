@@ -98,7 +98,7 @@ func (timeSeriesEngine) PrepareLive(env *LiveEnv) error {
 	}
 	standalone := env.Plan.Engine == config.EngineTimeSeries
 	if standalone {
-		if err := rejectExecutionDump(env.Options); err != nil {
+		if err := rejectLiveOut(env.Options); err != nil {
 			return err
 		}
 	}

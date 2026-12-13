@@ -72,7 +72,7 @@ func testSharedPrivateNeverClosingSource(t *testing.T, processClose bool) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal("source join timeout evidence lost", err)
 		}
-	case <-time.After(17 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("nonclosing report source hung account Close")
 	}
 	if adapter.closed.Load() != 1 {

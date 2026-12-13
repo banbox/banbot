@@ -324,13 +324,17 @@ type Margin struct {
 	// Amount / MaintAmount are the initial / maintenance margin per quantity unit (contract) in the
 	// settlement currency, for venues that quote margin as money. When set they replace the rate (and the
 	// tiers and leverage) of that side in rate and leverage mode; the Short variants default to the long ones.
-	Amount           float64      `rule:"amount"`
-	AmountShort      float64      `rule:"amount_short"`
-	MaintAmount      float64      `rule:"maint_amount"`
-	MaintAmountShort float64      `rule:"maint_amount_short"`
-	Leverage         float64      `rule:"leverage"` // leverage mode: used when the caller passes 0
-	MaxLeverage      float64      `rule:"max_leverage"`
-	Tiers            []MarginTier `rule:"tiers"`
+	Amount           float64 `rule:"amount"`
+	AmountShort      float64 `rule:"amount_short"`
+	MaintAmount      float64 `rule:"maint_amount"`
+	MaintAmountShort float64 `rule:"maint_amount_short"`
+	// MaintIsInit says that the exchange requires one margin only: a side that declares no maintenance figure
+	// (rate or amount) takes its initial margin as the maintenance margin (China futures: the broker liquidates
+	// when equity falls below the margin in use). A declared maintenance figure wins.
+	MaintIsInit bool         `rule:"maint_is_init"`
+	Leverage    float64      `rule:"leverage"` // leverage mode: used when the caller passes 0
+	MaxLeverage float64      `rule:"max_leverage"`
+	Tiers       []MarginTier `rule:"tiers"`
 	// Option is the model of the margin a short option needs when the venue quotes none (see OptionMargin).
 	Option OptionMargin `rule:"option"`
 }

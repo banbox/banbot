@@ -39,7 +39,7 @@ _ = effective
 | `View() *Config` | 只读配置；不得经它写入（`internal/archtest` 会拒绝） |
 | `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | 对深拷贝施加改动后得到新 Spec；`DeriveForRun` 还会去掉 `api_server`、`rpc_channels`、`mail` |
 | `Engines() []string` | 当前策略所需引擎 |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | 字段来源，包含 `Source`、`Kind`（`file`、`inline`、`cli`、`default`）与 `Env`（值来自 `${VAR}`） |
+| `Origin(field) (FieldOrigin, bool)` | 字段来源，包含 `Source`、`Kind`（`file`、`inline`、`cli`、`default`）与 `Env`（值来自 `${VAR}`） |
 | `EffectiveYAML(redact bool) ([]byte, error)` | 生效 YAML；true 时脱敏，高级路径解析为可独立加载的输出 |
 | `Hash() (string, error)` | 生效配置身份哈希 |
 | `ResolvePath(field string) (string, error)` | 按最终字段来源文件解析相对路径；`@` / `$` 依赖数据目录，`:memory:` 保留原义 |
@@ -112,7 +112,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | 边界 |
 | --- | --- |
-| `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式 `--datadir` 值优先于 `BanDataDir`（不读写包级状态，没有无参 `GetDataDir`；解析结果经 `Spec.DataDir()` 等传递），后者读取 `BanStratDir`；路径前缀解析用 `Spec.ParsePath` |
+| `ResolveDataDir(explicit)` | 显式 `--datadir` 值优先于环境变量 `BanDataDir`，返回绝对路径（不读写包级状态；解析结果经 `Spec.DataDir()`、`Spec.StrategyDir()` 传递）；路径前缀解析用 `Spec.ParsePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | 导出配置为 YAML / 返回屏蔽了凭据、场所参数等敏感信息的副本 |
 | `ParseTimeRange(raw)` | 返回起止毫秒时间戳和 error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | 数据导出配置 / 把已保存的策略性能加载到指定任务状态 |

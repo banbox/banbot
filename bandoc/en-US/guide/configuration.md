@@ -1,6 +1,6 @@
 banbot has a wide range of configuration options. By default, these are configured through the `yaml` configuration file.
 
-The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [configuration compatibility comparison](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
+The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [upgrade guide](./upgrade_0_4.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
 
 ## Data Directory
 
@@ -114,9 +114,8 @@ order_bar_max: 500  # Find the maximum number of bars for forward simulation fro
 ntp_lang_code: none  # NTP (Network Time Protocol) real-time synchronization. The default is `none`(disabled). Supported codes: zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, and global (indicating global NTP servers such as Google, Apple, Facebook, etc.).
 wallet_amounts:  # Wallet balance, used for backtesting
   USDT: 10000
-# Fixed conversion rates (optional): "FROM/TO": how many TO one FROM is worth. Only for pairs no price series
-# covers (e.g. a peg); other pairs use the stored price of an instrument quoting the pair. With no rate the
-# affected orders are rejected and the account value is reported as unavailable, never counted as 0.
+# Fixed conversion rates (optional): "FROM/TO": how many TO one FROM is worth. Only for pairs without a price series (e.g. a peg); other pairs use the stored price of an instrument quoting the pair.
+# With no rate the affected orders are rejected and the account value is reported as unavailable, never counted as 0.
 # fx_rates:
 #   USD/CNY: 7.2
 fatal_stop:  # Global stop loss, forbids order placement when total loss reaches these limits
@@ -331,7 +330,7 @@ llm_models:  # LLM model configs keyed by model name; called explicitly by strat
     api_key: ${LLM_API_KEY}
     base_url: https://api.example.com/v1
     timeout: 60  # Per-call timeout, in seconds
-    concurrency: 10  # Concurrency limit, default 10
+    concurrency: 2  # Web assistant concurrent request limit (never above 4)
   fast:
     extend: base  # Inherit other model configs; a string or a list
     name: model-name  # Upstream model name
@@ -344,7 +343,7 @@ The block above is a field reference, not a runnable live configuration. Default
 
 ## Markets, Venues and Accounts
 
-`markets` declares every market a runtime trades and researches: at least one, and several can be configured together. There is no "current exchange" or "primary market". Each key is a market label you choose (it must match `^[a-z][a-z0-9_]*$`); markets are processed in the sorted order of their labels. A venue id is the name the venue is registered under in banexg (for example `binance`, `okx`, `bybit`, `tushare`, `eodhd`, `longbridge`). The legacy keys rejected when upgrading from 0.3.x and rewrite examples are in [Upgrading to 0.4.x · configuration](./upgrade_0_4.md#config).
+`markets` declares every market a runtime trades and researches: at least one, and several can be configured together. There is no "current exchange" or "primary market". Each key is a market label you choose (it must match `^[a-z][a-z0-9_]*$`); markets are processed in the sorted order of their labels. A venue id is the name the venue is registered under in banexg (for example `binance`, `okx`, `bybit`, `tushare`, `eodhd`, `longbridge`). The legacy keys rejected when upgrading from v0.9.x and rewrite examples are in [Upgrading from v0.9.x · configuration](./upgrade_0_4.md#config).
 
 | Key | Meaning |
 | --- | --- |
@@ -395,7 +394,7 @@ These errors are reported when the configuration is loaded, without any network 
 | `exchange`, `market_type`, `contract_type`, `extra_markets` or `stake_currency` is still present | `` `<key>` is no longer a configuration key ``, with the replacement |
 | Credentials still nested under the venue name (`accounts.<name>.<venue>.prod`) | `credentials are no longer nested under the venue name` |
 | `markets` is missing | `` `markets` is required `` |
-| Invalid label; unknown key under `markets.<label>` | `a market label must match ...`; `... is not a market key` |
+| Invalid label; unknown key under `markets.<label>` | `a market label must match ...`; `... is not a configuration key` |
 | `venue` together with `data`/`broker`; no data venue | `use either venue ... or data with an optional broker`; `a data venue is required` |
 | Venue id is not registered | `unknown venue ...`, with the registered venues |
 | Data venue cannot serve K-lines; broker cannot trade | `cannot serve klines`; `cannot trade` |
@@ -564,7 +563,7 @@ The default prod / dry-run path (shared account and Hub) does not run the legacy
 - `pairlists`: reported only when no static `pairs` is set (root or any `run_policy`) or `pairmgr.force_filters` is on; pairs are fixed at startup and must be listed in the configuration.
 - `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5), `charge_on_bomb`, `margin_add_rate` (other than 0.66), `put_limit_secs` (other than 180), `odbook_ttl` (other than 500), `account_pull_secs` (other than 60), and `bt_in_live` (with a `cron`).
 
-Related: live `env: test` (testnet) is refused at startup; `--out` (kline/API dump) is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
+Related: live `env: test` (testnet) is refused at startup; `--out` is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
 
 #### Environment
 The optional values for `env` are:
@@ -619,7 +618,7 @@ This configuration item is effective in both backtesting and live trading.
 
 ## LLM Model Configuration
 
-Root `llm_models` is a map keyed by model name. Each entry supports `name`, `extend` (a string or list inheriting other model configs), `api_type`, `api_key`, `base_url`, `timeout` (seconds), `timeout_rate`, `temperature`, `concurrency` (default 10), `prompt_price`, `completion_price`, `cache_price` and `payload` (extra request fields). Adding the configuration does not make ordinary backtests or live trading call an LLM; see [AI and external models](../advanced/ai.md).
+Root `llm_models` is a map keyed by model name. Each entry supports `name`, `extend` (a string or list inheriting other model configs), `api_type`, `api_key`, `base_url`, `timeout` (seconds), `timeout_rate`, `temperature`, `concurrency` (Web assistant concurrent request limit, never above 4), `prompt_price`, `completion_price`, `cache_price` and `payload` (extra request fields). Adding the configuration does not make ordinary backtests or live trading call an LLM; see [AI and external models](../advanced/ai.md).
 
 ## Email Notification Configuration
 
@@ -728,7 +727,8 @@ The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | A backtest uses the historical rule versions of an instrument (see [Trading Rules](trading_rules.md)). Before the earliest version: `relaxed` (default) keeps step and price rounding and drops minimum quantity and notional, or uses the smaller of today's value and `bt_rules_floor_*` when that is above 0; `earliest` uses the earliest version |
 | `bt_delist_penalty_bps` | Extra adverse bp on a delist exit, on top of `bt_slippage_bps`, default 0 (off) |
 | `bt_fresh_equity` | On by default: the equity curve, daily equity, drawdown and the bankruptcy check use the current profit of open orders; only an explicit `false` uses the wallet's cached unrealized PnL (for comparison with old results) |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_wallet_price` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_compat: v0.9` turns on the old-engine equivalence preset at once. `bt_legacy_wallet_price` is accepted for stored configs and has no effect |
+| `bt_bar_order` | Order of symbols due on the same bar: `hash` (default, with `bt_bar_order_seed`) or `symbol` (ascending) |
 | `bt_bar_order_seed` | Salt of the deterministic ordering of symbols due on the same bar, default 0 |
 
 ## Historical replay fields
@@ -752,12 +752,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | `name` | string |  |  | Robot name, used to tell robots apart in notifications. |
 | `env` | string | dry_run | `prod` / `test` / `dry_run` | Run environment: prod (production network), test (testnet), dry_run (simulated live trading). |
 | `leverage` | number |  | >= 0 | Leverage multiple; only margined (contract) markets use it. |
-| `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.<name>.margin_mode and markets.<label>.margin_mode override it; spot ignores it. |
+| `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.&lt;name>.margin_mode and markets.&lt;label>.margin_mode override it; spot ignores it. |
 | `limit_vol_secs` | integer | 10 | >= 0 | Expiry in seconds of the order-book price taken by volume. |
 | `put_limit_secs` | integer | 180 | >= 0 | Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path). |
 | `account_pull_secs` | integer | 60 | >= 0 | Interval in seconds of the periodic account balance and position refresh. |
 | `markets` | map |  |  | Markets of the run, keyed by label (^[a-z][a-z0-9_]*$): where data comes from, where orders go, which rule profile applies. |
-| `venues` | map |  |  | Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.<label>.options overlays them. |
+| `venues` | map |  |  | Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.&lt;label>.options overlays them. |
 | `base_currency` | string |  |  | Currency the account is denominated in; derived from the markets quote when all agree. |
 | `pegged_currencies` | list |  |  | Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise. |
 | `odbook_ttl` | integer | 500 | >= 0 | Order-book expiry in milliseconds (ignored by the execution live path). |
@@ -850,7 +850,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `margin_mode` | string |  |  | Overrides margin_mode (cross \| isolated) for the contracts of this market. |
 | `adjust` | string |  | `none` / `pre` / `post` | Price adjustment of the market bars at read time; empty = pre. Bars are always stored raw. |
 | `rules` | map |  |  | Rule patches of this market: class for every instrument, symbols per instrument. |
-| `options` | map |  |  | Options passed to the venue adapters on top of venues.<id> (proxy, fees, timeouts ...). |
+| `options` | map |  |  | Options passed to the venue adapters on top of venues.&lt;id> (proxy, fees, timeouts ...). |
 | `roll` | map |  |  | Continuous futures roll settings of this market. |
 | `universe` | map |  |  | Instruments of this market for every policy that names no pairs or universe of its own. |
 
@@ -907,7 +907,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB maximum memory in MB, default 16384. |
-| `ilp_addr` | string |  |  | QuestDB HTTP endpoint for ILP bulk writes (host:port or http(s)://host:port); default <url host>:9000; "off" disables ILP. |
+| `ilp_addr` | string |  |  | QuestDB HTTP endpoint for ILP bulk writes (host:port or http(s)://host:port); default &lt;url host>:9000; "off" disables ILP. |
 
 #### `run_policy[]`
 

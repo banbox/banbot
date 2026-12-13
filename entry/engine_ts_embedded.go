@@ -92,8 +92,8 @@ func timeSeriesAccountConfig(spec *config.Spec, u *config.Config, account string
 		c.InitialNAV, c.AccountInitialNAV = nav, nav
 	}
 	if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
-		if u.Env == core.RunEnvDryRun && policy != "explicit-zero" {
-			return c, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+		if u.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, true) {
+			return c, errors.New(errDryRunFundingPolicy)
 		}
 		if u.Env == core.RunEnvProd && policy != "required-stream" {
 			return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
@@ -165,6 +165,13 @@ func declaredSettlement(units map[int32]ledger.Instrument, base string) string {
 	return currency
 }
 
+const errDryRunFundingPolicy = "time-series execution: dry_run funding_policy must be venue-rate (funding from the venue's funding-rate feed, zero with a warning when the venue has none) or explicit-zero (no funding)"
+
+// paperFundingPolicy reports whether a dry_run time-series account may declare policy ("" only when allowEmpty).
+func paperFundingPolicy(policy string, allowEmpty bool) bool {
+	return policy == config.FundingVenueRate || policy == config.FundingExplicitZero || allowEmpty && policy == ""
+}
+
 // declaresFunding reports whether an explicit unit is a perpetual: such an account must state how funding is
 // settled.
 func declaresFunding(units map[int32]ledger.Instrument) bool {
@@ -199,8 +206,11 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 	case !funding && policy == "":
 		// nothing to fund: stated explicitly so that every later check reads a decided policy
 		c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	case funding && root.Env == core.RunEnvDryRun && policy != "explicit-zero":
-		return errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+	case funding && root.Env == core.RunEnvDryRun && policy == "":
+		// a paper account follows the venue's funding unless the user chose explicit-zero
+		c.Manifest.Costs.FundingPolicy = config.FundingVenueRate
+	case funding && root.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, false):
+		return errors.New(errDryRunFundingPolicy)
 	case funding && root.Env == core.RunEnvProd && policy != "required-stream":
 		return fmt.Errorf("time-series execution: account %s holds perpetual contracts: funding_policy: required-stream is required", c.AccountID)
 	}

@@ -305,7 +305,7 @@ These errors are raised while the configuration loads, without network access. T
 | No `markets` | `` `markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}` `` |
 | `exchange`, `market_type`, `contract_type`, `extra_markets` or `stake_currency` still present | `` `exchange` is no longer a configuration key: ... ``, with the key to use instead |
 | Invalid label | `markets.<label>: a market label must match ^[a-z][a-z0-9_]*$` |
-| Misspelt key (e.g. `brokr`) | `markets.<label>.brokr is not a market key (known: ...)` |
+| Misspelt key (e.g. `brokr`) | `markets.<label>.brokr is not a configuration key (did you mean "broker"?)` |
 | `venue` together with `data`/`broker` | ``markets.<label>: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both`` |
 | No data venue | ``markets.<label>: a data venue is required (`venue` or `data`)`` |
 | Venue id not registered | `markets.<label>.data: unknown venue "x", registered venues: ...` |

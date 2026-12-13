@@ -220,7 +220,7 @@ OnBar: func(s *strat.StratJob) {
 
 ### 债券条款
 
-债券的面值、票息率、付息频率、起息日、到期日、计息基准和数量单位存放在时序数据 `bond_info` 中，每只债券一行。回测账本注册债券时读取它，没有条款时该债券的订单失败，错误为 `bond terms of X are not stored: sync the bond_info series first`。条款由支持债券资料的行情场所提供，用 `refdata.SyncBondInfo` 写入。
+债券的面值、票息率、付息频率、起息日、到期日、计息基准和数量单位存放在时序数据 `bond_info` 中，每只债券一行。回测账本注册债券时读取它，没有条款时该债券的订单失败，错误为 `bond terms of X are not stored: sync the bond_info series first`。条款由支持债券资料的行情场所提供，用 `bot series ref-sync --bonds` 同步：它对每个行情场所支持债券资料的市场，把目录里全部债券品种的条款写入 `bond_info`（场所符号取品种 `Symbol`，未知债券只让该项失败，20 小时内已同步的跳过，`--force` 强制重取）。库用户也可直接调用 `refdata.SyncBondInfo`。
 
 债券 K 线存放在 `bar_bond_{周期}` 表中，除 OHLCV 外还有 `amount`、`pre_close`、`limit_up`、`limit_down`，以及可选的 `yield`（收盘时市场报出的到期收益率，小数）和 `accrued`（每 100 面值的应计利息）；数据源不提供时为空，复权不会缩放这两列。
 

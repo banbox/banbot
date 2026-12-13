@@ -480,6 +480,10 @@ Required live funding records contain exact decimal strings `mark`, `rate`, `acc
 
 Factor-engine runs stream panels, decisions, matured diagnostics and final scalar summaries as JSON lines. Ordinary backtests also write resolved.json with defaults/origins, account-&lt;account&gt;/manifest.json and versioned event/posting Gob chunks. Completion follows output sync/close and resource cleanup; primary and cleanup errors remain visible.
 
+### Single-factor analysis
+
+`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns and top-quantile turnover per factor column and label horizon; it does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+
 ### Long/short attribution and large-pool output
 
 Per-pair results, reconciliation fields and `Result.Pairs` for statistical arbitrage are described in [Statistical Arbitrage & Carry](./statarb.md#reading-the-results).

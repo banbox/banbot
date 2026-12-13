@@ -1,10 +1,10 @@
 # 重构执行进度
 
-按原始目标态方案（见 git 历史中的 `doc/architecture_refactor_plan.md`，结果汇总见 [../architecture.md](../architecture.md)）分波次执行。每个任务在 `.worktrees/w1-<name>`（分支 `refactor/w1-<name>`，基于 `bridge`，不得基于 `main`）完成并自测，经主控 review 后合并到 `bridge`。中断后从本表恢复。
+分波次执行；最终结果见 [SUMMARY.md](SUMMARY.md)，当前架构见 [../architecture.md](../architecture.md)。每个任务在 `.worktrees/w1-<name>`（分支 `refactor/w1-<name>`，基于 `bridge`，不得基于 `main`）完成并自测，经主控 review 后合并到 `bridge`。中断后从本表恢复。
 
 ## 撮合统一决策
 
-- 状态：已决策（W1-MATCH，见 [match_decision.md](match_decision.md)）：保持回测专用撮合与 dry_run Paper 撮合分离；第 2 波只做 `execution/sim` 纯搬迁与 `SimBroker` 去实盘分支。
+- 状态：已决策（W1-MATCH，见 [SUMMARY.md](SUMMARY.md) §3）：保持回测专用撮合与 dry_run Paper 撮合分离；第 2 波只做 `execution/sim` 纯搬迁与 `SimBroker` 去实盘分支。
 - 约束：回测效率优先；模拟实盘用本地撮合；若统一会损害回测性能，保持回测专用撮合与订单管理分离。
 
 ## 第 1 波（阶段 0 + 独立热路径）
@@ -213,7 +213,7 @@
 | W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 已合并 | refactor/w9-boundary2 310a0353；runtime/entry/cmd/execution 之外（含测试文件）不再 import execution/store|hub|venue（守护读取 TestImports/XTestImports），`execution/testkit` 测试夹具、`account.StrategyHub`/`RecoveryReporter`；发现 web/wshub `FiberConn.WriteText` 与 fiber `releaseConn` 数据竞争（见 W10-WSRACE） |
 | W9-ORMKIT | orm `*_kit.go` 测试夹具（约 6.7k 行）移出生产包到 `ormtest`/`storagetest`/`catalogtest`/`adjusttest`/`seriestest`（`TestTestSupportOnlyImportedByTests` 守卫）；ORM-10 余下长函数与 WAL 敏感函数拆为 plan→execute 并补超时/先校验后替换回归测试；orm 树 XC-7（ctx 贯穿、%w、时钟）清理，orm 允许表 ctxbg 31 项/120 处降至约 8 项 | ORM-10(续), XC-7(续) | 已完成待合并 | refactor/w9-ormkit；遗留：`strat/`/`execution/` 调用者的无 ctx 入口（EnsureInstruments、GetOrders、InOutOrder.Save、LockCompactTableRead）待对应树改完后再收；合并后全量真库 151/152 通过，唯一失败为多代理共享 QuestDB 插入标记竞争，单独重跑 3/3 通过 |
 | W9-DOCS | `architecture_refactor_plan.md` 改写为 [architecture.md](../architecture.md)“当前架构与结果”、各模块评审条目标注状态、README §3 补全与死链修复 | 文档 | 已完成（待合并） | refactor/w9-docs |
-| W10-GLOBALS | 剩余包级可变状态（allowlist 144 条，含 runtime 以 *Runtime 为键的 map）归入所有者；bandoc `api/utils.md`、`api/exg.md` 改写为当前包 | XC-5(续), 文档 | 已合并 | refactor/w10-globals 2fd500d0；全局白名单 144→123，runtime 以 *Runtime 为键的 map 收为 `Runtime.svc` 随关闭清理、web/live 访问限流/PoW 归 `Access`、`RefSyncMemo`、删除从未运行的进程级邮件队列；剩余项及原因见 doc/runtime_context.md §9；bandoc utils/exg API 页改写 |
+| W10-GLOBALS | 剩余包级可变状态（allowlist 144 条，含 runtime 以 *Runtime 为键的 map）归入所有者；bandoc `api/utils.md`、`api/exg.md` 改写为当前包 | XC-5(续), 文档 | 已合并 | refactor/w10-globals 2fd500d0；全局白名单 144→123，runtime 以 *Runtime 为键的 map 收为 `Runtime.svc` 随关闭清理、web/live 访问限流/PoW 归 `Access`、`RefSyncMemo`、删除从未运行的进程级邮件队列；剩余项及原因见 doc/project/01_foundation.md「进程级状态」；bandoc utils/exg API 页改写 |
 | W10-WSRACE | 修复 `web/wshub` `FiberConn.WriteText` 与 gofiber websocket `releaseConn` 的数据竞争（`TestDashboardWebSocketAuthenticationSubscriptionAndShutdown` 在 -race 全包运行时复现），加确定性回归测试 | 缺陷 | 已合并 | refactor/w10-wsrace 1bc0ee29；根因：`Hub.Serve` 在 handler 返回后未等 writer 协程退出，fiber 回收连接时仍在写；Serve 现关闭并等待 writer、关闭后的 FiberConn 拒写；kline/dashboard events/dev build 三个端点共用；确定性回归测试 |
 | W10-FACTORLIVE | 因子引擎 Live 与回放共用同一回合步进核（Live=推送源+屏障），消除两套循环；逐位一致（parity/摘要/opt repro） | FAC-4(续) | 已合并 | refactor/w10-factorlive；`factor/runner/step.go` `roundStep` 回合步进核，回放/实盘共用；基准持平，allocs 不增 |
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 已合并 | refactor/w10-orderstate 66d2663b；OrderState 紧凑二进制（schema v6，仅逐字节回转的行改写）；SQLite 写事务缓冲：可冲突的 INSERT 仍立即执行，UPDATE/过账/检查点合并到提交前一次写，COMMIT 决定持久化；单笔 fill 35→22 条语句（守护 ≤24）；StoreFill/SQLite −29%、allocs 1130→896，内存路径 allocs 不变 |
@@ -244,9 +244,15 @@
 
 ## 收尾验证（全部波次合并后）
 
-- 累计性能：串行交替 A/B 8 轮，基线 `18c8f67` → bridge，17 个基准 43 个子项无一回退超过 2%（最大 TS 32 列热路径 +2.0%、`SeriesToKLines` +1.1%）；回测 −3.6%～−7%，因子截面/混合热路径 −10%～−19%，500 资产动量 −36%～−38%，成交落库约 −12%。完整表见 [architecture.md](../architecture.md) 第 4 节。
+- 累计性能（第 10 波收尾时测量，代表项如下；结论摘要见 [../architecture.md](../architecture.md) §4）：
+
+方法：串行交替 A/B（同一机器、两侧二进制轮流先后），8 轮中位数；基线为重构前提交 `18c8f67`，候选为全部波次合并后的 `bridge`（第 10 波收尾，机器空闲时测量）。全量 17 个基准、43 个子项全部运行，下表摘取代表项。`scripts/perf/compare.py` 的基线 fixture 依赖旧 banexg/core API，无法在当前代码编译，所以改用上述脚本。预算：回退 ≤5%（硬上限 10%）。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|
+
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
-- 评审条目：113 条中 108 条已完成；余 5 条为待用户决定（DATA-11）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
+- 评审条目：第 10 波收尾时 113 条中 108 条已完成；后续波次完成其余条目，最终为 114 条中 111 条已完成、3 条有意保留（EXE-2、FAC-9、FAC-11），见 [SUMMARY.md](SUMMARY.md)。
 
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
@@ -255,8 +261,8 @@
 | W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 已合并 | banexg `bridge` 合并 `refactor/w11-capabilities`（`Venue` 核心 + `AccountDownloadCapability`/`ArchiveURLCapability`/`MarketHistoryProvider`/`MarketSetter`，`AllMarkets`/`CurrencyByCode`）；banbot 删除 `VenueExchange`（34 个转发方法）与 `BotExchange`，约 50 处改为 `exgvenue.Require[T]`；新守卫 `TestBanexgConcreteTypesAreNeverAsserted`；`RuleSource`/`calendar_id` 映射留在 banbot（输出类型属 banbot，banexg 已以 `Market` 字段提供中立事实）；全量 156 包通过 |
 | W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 已合并 | refactor/w11-tsorder；`SharedOrderMgr` 删除，`TSOrderMgr` + `tsCommitter`（journal/replay）+ `ReplayHub`；能力 `Relay`/`LeverageChange`；规则合一，实盘行为变更清单见 05 §10a |
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 已完成（FAC-9 保留现状） | refactor/w11-faccore；FAC-11：`store/hash.go` 单一 `appendCanonical` 编码器，`RecordHasher` 与反射路径共用写入原语/标量/键序缓存，摘要逐位不变，`ContentHash(record)` allocs 3→2；FAC-9：全量重放 Step 实测 Batch +87%/allocs ×24（超 ≤2% 门槛），保留 tav 向量化覆盖，新增 `BenchmarkBatchOperators`，证据写入 factor.md |
-| W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
-| W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
+| W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 project/01_foundation.md「进程级状态」（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
+| W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [SUMMARY.md](SUMMARY.md) §2 目录重组与 `scripts/dirmove/moves.txt`；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
 | W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |
 | W11-EXPR | 评估并收敛两套表达式编译器（`derive` 标量派生程序与 `factor/expr` 因子 DAG）：统一解析/类型检查/AST 与算子语义，保留各自执行器；不达性能门槛则保留并给出证据 | 目录/FAC | 已完成（前端统一，函数目录保留各自语义） | refactor/w11-expr；W11-EXPR：词法/解析/AST/限额/元数检查/常量折叠收敛为 `pkg/exprlang`，`derive` 与 `factor/expr` 各自只剩引用解析、函数目录与降级；文法取并集（`|| && == != < <= > >= + - * / 一元 + - ! ^`，`ns.name(...)` 点名调用，`"符号".字段`），因子语言对 `^ == != && || !` 与带引号符号在降级时报明确错误。**目录/执行器不合并**：两种语言的函数语义在 NaN 上互不兼容——derive 严格传播 NaN、滚动窗口须整窗有效、`std` 为总体差、`ema` 遇 NaN 重新播种；factor 用 Missing/Null/NonFinite 有效性并在窗口内跳过无效观察、`ts.std` 带 ddof、`where` 惰性选择分支，另有 cs/group/mtf/fin 等 derive 没有的阶段。把二者的函数目录并成一份语义会改变任一方的既有结果（违反“结果逐位一致”门槛），因此只共享前端并以属性测试守住重叠区（`factor/expr/derive_overlap_test.go`：32 个固定表达式 + 150 个随机表达式同时经 derive 逐 bar 求值与 factor `Plan.Batch`，有限数据上有效性与数值一致）。基准（-benchmem，交错 A/B）：derive `BenchmarkCompile` 16.6→11.5µs（−30%）、allocs 199→82；`BenchmarkEval` 0 allocs 不变、`Aligner/AlignerMulti` allocs 3/5 不变（执行器未改，时间差在噪声内）；factor/expr `BenchmarkCompile` 149.9→148.0µs（−1.2%）、allocs 1373→1284。 |
 | W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 已完成待合并 | refactor/w11-procroot；`cli.App` 创建 `entry.Root`（熔断开关、`runtime.ProcessSet`、`script.SharedSet`、脚本宿主接线、展示所有权），经 cobra 上下文与 `entry.Process.Root` 向下传递，无隐藏默认 Process；`core.KillSwitch` 实例经 `rtenv.Env.Kill` 到 `control`/`approval`/`safeguard`；过滤宿主挂 `Catalog.Attachment`，`scriptmcp` 实时环境用 `biz.SlotOf`；删除 banio 进程级连接（无生产安装方）、`config.DataDir/stratDir`/`LoadOptions.Init`、`config.RuleCatalog` 端口（`rule` 上移 L0）、包级 cli 注册表；`strat.outputStateInitMu` 改 CAS 发布；白名单 29→6（4 个包，仅身份计数器与性能池/类型记忆）；新增双 Root 并存测试（`entry/root_test.go`）、`core`/`script`/`goods`/`strat` 隔离测试；XC-5 关闭 |
@@ -301,4 +307,13 @@
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
 | W15-DASH | Dashboard/统计载荷版本化与文档；单因子分析结构化输出；模拟盘能力矩阵 | #12 #18 #20 | 完成 | 登录与 9 个账户/统计接口改类型化结构体并带 `schema_version`（常量 `web/live/common/schema.go`，golden 固定，`api.gen.ts` 重新生成，`UIVersion` 不变）；`tool factor-analysis --json`（`research.Analysis`，复用 `Accumulator`，`evaluation` 事件加 `StrategyID`）；能力矩阵核对出纸面不执行时段/涨跌停守卫、永续资金费为 0 等差异并改正 `06_execution.md`/`trading_rules.md` 的过期描述 |
+| W15-NAMES | `readmodel.Connect` 改经 `storage.OpenStorage(..., ReadOnly())` 打开（删除重复的 URL/db_type/exec 模式/bool 编码/只读参数逻辑与 `storage.UseQuestBoolCodec`，`ConnectError` 稳定码与不含 URL 保持）；品种中英文显示名：banexg `Market.Names` + 14 个适配器填写，banbot 侧表 `instrument_name`（`catalog.NameSpec`，两个后端同一 TableSpec，`NameSchemaStep` 登记进 `schemas.RefSteps`）在市场同步时写入变化的名称，读模型/`tool symbols` 暴露 `names` 且 `--q` 匹配名称 | #4 #17 | 已完成 | 分支 refactor/w15-names（banexg 分支 refactor/w15-names，需先合并进 banexg bridge）；两个后端真库测试；未做 `import-names` 导入命令；schema_version 仍为 1（仅新增字段） |
 | W15-GOROUTINE | 后台 goroutine 统一启动器与 panic 策略：`internal/goroutine`（`Go`/`Detached`/`Capture`/`Sink`），约 115 处非测试 `go` 全部转换；`core.State.Fail/Fault`、`entry.bindRunFault`、回测 `goroutineFault` 把 panic 变成运行错误；archtest `TestGoroutineLauncher`（白名单 4 个文件，均写明原因） | 复审 F8 | 完成（分支 refactor/w15-goroutine） | 实盘/模拟盘：panic 取消运行，有序停止后返回错误、进程非零退出；回测：返回 `ErrRunTime`；通知/web/CLI 辅助 goroutine 用 `Detached`（只记录堆栈，不停运行）；`BenchmarkGo` 1 alloc/op 与裸 `go func` 持平；逐 bar 扇出保持裸 `go` + `recoverFail`，热路径无新增分配 |
+
+## 第 16 波（死代码清理与收尾）
+
+| 任务 | 内容 | 请求编号 | 状态 | 备注 |
+|---|---|---|---|---|
+| W16-DEADSUB | 死代码清理：实盘 dump 子系统（`orm.DumpSink`/`NewDumpSink`、各层 `Dump` 字段与参数、`tool test-live-bars`、`dataio.TestKLineConsistency`、`exg/venue.PutOrderRes`）无任何产出方（execution 路径早已拒绝 `--out`）而整体删除，`rejectExecutionDump` 改名 `rejectLiveOut`；债券条款同步接入 `series ref-sync --bonds`（`RefSyncOptions.Bonds`，两个后端真库测试），无读取方的 `opt_greeks` 序列与 `SyncOptGreeks` 等删除（不建表、不做 DROP 迁移）；`KLineSeriesStore` 保留为公开 API（任意时序数据兼容的扩展列写入口），新增按指南流程的两后端用户流程测试；`deadcode -test` 余项中非 SDK、非文档化嵌入入口的未引用函数（calendar/colls/stats/textx/exg-venue/opt/orm 等约 45 个，含 `admitTimeSeriesEntry` 严格分支的 `adopt` 参数）与对应 bandoc/doc/project 条目 | 无 | 完成（分支 refactor/w16-deadsub） | 保留：documented 嵌入入口（`entry.RunBackTest/RunTrade*`、`cli.Execute`/`App.AddGroup`、`web.RunDev/NewCommand`、`web/live.CreateAuthToken/RegisterGatewayLink`、`source.RegisterFuncDataSource`、`entry.NewBanexgLiveBinding`）与 `sdk_import_set.txt` 内符号。dump 路径无逐 bar 检查，无需 A/B |
+| W16-PAPER | 纸面（dry_run、受管模拟盘）与回测共用市场规则守卫与成本模型 | 完成 | (a) 纸面成交的时段/竞价/涨跌停/停牌守卫：策略侧结算宿主在 dry_run 经 `paperMarketSink` 把每根已收盘 bar 的市场状态送给模拟场（内嵌账户 `SharedAccountBorrow.SetMarketState`，独立 Hub 新路由 `settle-market`，状态变化才发送，远端失败不使 bar 失败），与回测同一个 `Instrument.GuardFill`；(b) dry_run 永续资金费：`funding_policy: venue-rate`（缺省）由 Hub 的 `paperFundingFeed` 每分钟读场所资金费率，生成与回测相同的 `EventFunding` 同时记入模拟场与账本，无资金费率能力回退为零并告警，`explicit-zero` 显式保留；(c) 期货涨跌停带 `ledger.BarBand`（行情列优先，否则 `pre_settle`/`pre_close`×(1±场所百分比)，回测与纸面共用）、规则键 `margin.maint_is_init`（国内期货维持＝初始）、模拟账户维持保证金不足时暂停开仓（不平仓，`LossStopStatus.Reason=maintenance_margin`）；美国期货无百分比与维持保证金数据，记为数据缺口；(d) A 股/港股 dry_run 的“须能下单”检查不放宽：Hub 报价流开在下单场所上，tushare 没有盘口；(e) 受管模拟盘不再要求 `type: linear`（仍须唯一市场，运行记录/日志身份/转实盘评审按单一市场命名）；golden 回测数字无变化，`bt_compat: v0.9` 不受影响（旧引擎只有加密，加密 profile 无百分比涨跌幅与 `maint_is_init`） |
+| W16-TESTSPEED | 测试提速与去抖：`ExecutionTiming` 新增 `ReportJoinTimeout`/`OperationTimeout`（runtime 敌意 report 源测试 15s 等待缩为 2s，约 105s→约 15s）；venue report worker 周期 tick 测试改计数时钟（11s→0.3s）、rate-limit 窗口测试改手动时钟（3.3s→0.9s）；`biz/trader` fake venue 私有 report 改“锁后送达 + 停机前等已计划 report 全部送达 worker”（根因：Stop 取消时流内仍有已入队 hint → “private recovery hints remain unsettled”）；`factor/runner` 缓存命中断言改以变更源指纹为条件；文档 README“测试计时规则” | 无 | 完成 | 分支 refactor/w16-testspeed；剩余慢项：entry QuestDB e2e 在多进程并发下被真库争用放大（单跑 15s、套件内 260s）、CPU 型属性测试（dnum、orm/series）、biz/trader 与 runtime 中的否定窗口 sleep |

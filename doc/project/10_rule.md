@@ -25,7 +25,7 @@
 
 ## 输入：`Spec`
 
-`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `rulemap.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`catalog.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `catalog.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.NewResolver().Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
+`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `rulemap.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`catalog.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `catalog.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
 
 | 类别 | 字段 |
 |---|---|
@@ -94,10 +94,10 @@
 
 | 组件 | YAML 键 | 内容 |
 |---|---|---|
-| Tradability | `tradability` | `sell_lock_days`（T+N 可卖锁定）、`short_allowed`、`price_limit`（`none`/`lock`）、`limit_up_pct`/`limit_down_pct`（规则涨跌幅，仅作信息：当日涨跌停价是行情数据，传给 `FillBlocked`）、`sessions`（时段类别 → `continuous`/`auction`/`closed`，`default` 兜底） |
+| Tradability | `tradability` | `sell_lock_days`（T+N 可卖锁定）、`short_allowed`、`price_limit`（`none`/`lock`）、`limit_up_pct`/`limit_down_pct`（规则涨跌幅；当日涨跌停价优先取行情数据，行情行没有该侧价格时 `PriceBand(ref)` 按参考价 `ref×(1±pct)` 推导、四舍五入到最近 tick，由 `ledger.BarBand` 传给 `FillBlocked`；无百分比或无参考价即未知）、`sessions`（时段类别 → `continuous`/`auction`/`closed`，`default` 兜底） |
 | Sizing | `sizing` | `lot`、`qty_step`、`fractional`、`odd_lot`（`none`/`close_all`/`sell`/`any`）、`min_buy_qty`、`buy_qty_step`、`min_qty`、`max_qty`、`min_notional`、`tick`、`ticks` |
 | Fee | `fees` | 组件列表，见下 |
-| Margin | `margin` | `mode`（`cash` 全额 / `rate` 固定保证金率 / `leverage` 调用方选杠杆）、`rate`、`maint`、`rate_short`/`maint_short`（空头不同时）、`amount`/`amount_short`/`maint_amount`/`maint_amount_short`（每张保证金金额，结算币）、`leverage`（默认杠杆）、`max_leverage`、`tiers`（按名义价值分档的杠杆上限/保证金率/维持保证金率） |
+| Margin | `margin` | `mode`（`cash` 全额 / `rate` 固定保证金率 / `leverage` 调用方选杠杆）、`rate`、`maint`、`maint_is_init`（布尔：未声明维持保证金率/金额的一侧，维持保证金取初始保证金；仅 `cn_future` profile 使用——交易所只有一档保证金，权益低于占用即强平）、`rate_short`/`maint_short`（空头不同时）、`amount`/`amount_short`/`maint_amount`/`maint_amount_short`（每张保证金金额，结算币）、`leverage`（默认杠杆）、`max_leverage`、`tiers`（按名义价值分档的杠杆上限/保证金率/维持保证金率） |
 | Settlement | `settlement` | `cash_days`（资金 T+N）、`cash_reuse`、`daily_mark`（逐日盯市）、`funding`、`swap`、`dividend`、`accrued`（应计利息）、`delivery`（`cash`/`physical`/空） |
 | PositionMode | `position` | `mode`（`net`/`hedge`）、`cover`（`none`/`close_today`/`yesterday_first`/`today_first`/`close`） |
 
@@ -147,6 +147,7 @@
 | `CanOpen(side)` | 停牌、只减仓、是否可做空 |
 | `CanClose(qty, sellable)` | 停牌、T+N 无可卖量、超出可卖量 |
 | `StatusReason(status, isOpen)` | 把随时间变化的状态（行情中的当日停牌）映射为原因 |
+| `PriceBand(ref)` | 按参考价与声明的涨跌幅百分比推导当日涨停/跌停价（四舍五入到最近 tick）；无百分比或无参考价的一侧为 0（未知） |
 | `FillBlocked(side, price, limitUp, limitDown, tick)` | 价格在涨跌停带之外一律不成交；`price_limit: lock` 时买单在涨停价、卖单在跌停价不成交；限价为 0 表示未知 |
 | `SessionMode(kind)` | 该类时段的撮合方式 |
 | `SplitClose(qty, todayQty, ydQty)` | 按 `cover` 拆成至多两条 `CloseLeg{Offset, Send, Qty}`：`Offset` 是消耗的仓位桶（用于费用与记账；不分桶或桶未知时为 `OffsetClose`），`Send` 是订单携带的开平标志 |
@@ -179,7 +180,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 来源表（已核实的规则值）
 
-核对日期 2026-12-12，来源均为交易所、监管机构或券商的公开页面/文件。**强制**：交易所/监管规定，必须精确且带生效日期；**默认**：券商或场所协商值，profile 只给出带标注的起点，用 `markets.<label>.rules`（见 `config/market_rules.go`）或场所费用表（`venues.<id>.fees`）覆盖。`rule/verified_values_test.go` 以表驱动断言下表中进入 profile 的数值。
+来源均为交易所、监管机构或券商的公开页面/文件。**强制**：交易所/监管规定，必须精确且带生效日期；**默认**：券商或场所协商值，profile 只给出带标注的起点，用 `markets.<label>.rules`（见 `config/market_rules.go`）或场所费用表（`venues.<id>.fees`）覆盖。`rule/verified_values_test.go` 以表驱动断言下表中进入 profile 的数值。
 
 | 值（profile） | 来源 | 生效日期 | 类型 / 状态 |
 |---|---|---|---|
@@ -189,13 +190,13 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 | Regulation NMS 规则 612：1 美元以下 tick 0.0001，1 美元及以上 0.01；半美分 tick 修订的合规日已顺延到 2027 年 11 月第一个营业日，目前不生效（`us_stock.ticks`） | SEC 豁免令 https://public-inspection.federalregister.gov/2026-11997.pdf （此前 2025-10-31 令 https://www.govinfo.gov/content/pkg/FR-2025-11-17/html/2025-19926.htm ） | 2027-11 | 强制，已核实（只核对了合规日调整，规则 612(b) 本身为公知条文） |
 | 美股 T+1 结算（`us_stock.cash_days: 1`；美国公司债同） | SEC T+1 FAQ https://www.sec.gov/exams/educationhelpguidesfaqs/t1-faq （规则 15c6-1） | 2024-05-28 | 强制，已核实（公司债由规则文本推断，未见逐条表述） |
 | 上市股票期权空头保证金：权利金 + max(20%×标的 − 虚值额, 10%×标的（看涨）/行权价（看跌））；宽基指数期权 15%（`margin.option`） | Cboe 策略保证金表 https://www.cboe.com/us/options/strategy_based_margin ，FINRA 规则 4210(f)(2)(E) https://www.finra.org/rules-guidance/rulebooks/finra-rules/4210 | 1988-06-06 起（Cboe 手册） | 强制下限，已核实；券商自定要求更高，宽基指数 15% 未区分。加密期权沿用为占位，UNVERIFIED |
-| 美股佣金 0.005 美元/股、每单最低 1 美元、最高 1%（`us_stock.commission`） | IBKR Pro Fixed https://www.interactivebrokers.com/en/pricing/commissions-stocks.php | 页面核对于 2026-12 | 默认（券商），已核实为该券商的公开价 |
+| 美股佣金 0.005 美元/股、每单最低 1 美元、最高 1%（`us_stock.commission`） | IBKR Pro Fixed https://www.interactivebrokers.com/en/pricing/commissions-stocks.php | 现行 | 默认（券商），已核实为该券商的公开价 |
 | 美股期权佣金 0.65 美元/张（月量 ≤10,000 张）、每单最低 1 美元 | IBKR Pro https://www.interactivebrokers.com/en/pricing/commissions-options.php | 同上 | 默认（券商），已核实为该券商的公开价 |
 | 美国期货佣金 0.85 美元/张（`us_future.commission`） | IBKR Fixed https://www.interactivebrokers.com/en/pricing/commissions-futures.php | 同上 | 默认（券商），已核实 |
 | NFA 评估费：每张每边 0.02 美元（2026-07-01 前），0.01（2026-07-01 至 2027-06-30），0.02（2027-07-01 起）（`us_future.nfa_fee`） | https://www.nfa.futures.org/faqs/members/nfa-assessment-fees.html | 2026-07-01、2027-07-01 | 强制，已核实（0.02 的起始日 UNVERIFIED） |
 | 港股价位表 Part A：0.25 以下 0.001；0.25–10 为 0.005（0.5–10 自第二阶段起，此前 0.01）；10–20 为 0.01、20–50 为 0.02（第一阶段起，此前 0.02/0.05）；50–100 0.05；100–200 0.1；200–500 0.2；500–1000 0.5；1000–2000 1；2000–5000 2；其上 5 | HKEX 现行表 https://www.hkex.com.hk/News/Market-Consultations/2016-to-Present/June-2024-Review-of-Minimum-Spreads/Consultation-Paper ，降幅页 https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism/Reduction-of-Minimum-Spreads ，第二阶段通函 CT/104/26 https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/CT10426E.pdf | 第一阶段 2025-08-04，第二阶段 2026-08-03 | 强制，已核实；第二阶段为通函宣布的上线日，未找到上线后的通告。价位表不分历史时期；边界价在交易所属下档、模型属上档，边界价同在两档网格上，无影响 |
 | 港股 ETF 价位表 Part D：1 以下 0.001；1–5 0.002；5–10 0.005；10–20 0.01；20–100 0.02；100–200 0.05；200–500 0.1；500–1000 0.2；1000–2000 0.5；其上 1（`hk_stock` 的 ETF 规则）。固定收益 ETF 可选 Part B（0.05），须由 `Spec.Ticks` 提供 | HKEX 通函 https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2019/ETP_0042019_e.pdf | 2020-06-01 | 强制，已核实 |
-| 港股印花税 0.1%（双边，向上取整到元）：0.1% → 2021-08-01 起 0.13% → 2023-11-17 起 0.1%；ETF 免 | 税务局 https://www.ird.gov.hk/eng/pdf/sd_stock_rates.pdf ，HKEX CT/158/2023 https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2023/ce_SEHK_CT_158_2023.pdf | 2021-08-01、2023-11-17 | 强制，已核实（2021-08-01 的上调为公知史实，本次只核对 2023-11-17 的下调） |
+| 港股印花税 0.1%（双边，向上取整到元）：0.1% → 2021-08-01 起 0.13% → 2023-11-17 起 0.1%；ETF 免 | 税务局 https://www.ird.gov.hk/eng/pdf/sd_stock_rates.pdf ，HKEX CT/158/2023 https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2023/ce_SEHK_CT_158_2023.pdf | 2021-08-01、2023-11-17 | 强制，已核实（2021-08-01 的上调为公知史实，只核对了 2023-11-17 的下调） |
 | 港交所交易费 0.00565%/边；证监会征费 0.0027%/边；会财局征费 0.00015%/边（适用于所有上市证券） | HKEX 费用页 https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-(Hong-Kong)/Trading/Transaction | 2023-01-01（此前 0.005% 加每笔 0.50 港元交易征费，未建模）、2014-11-01、2022-01-01 | 强制，已核实 |
 | CCASS 股票结算费 0.002%（最低 2、最高 100 港元）→ 0.0042%（无最低最高） | HKSCC 2025-02-21 通函；HKEX 信息页 https://www.hkex.com.hk/-/media/HKEX-Market/News/News-Release/2025/250221news/New-SSF-Structure-Infosheet-30-Jun-2025-EN.pdf ；费率数字取自 Computershare 与 Public Bank 通知 | 2025-06-30 | 强制，部分核实（HKEX 原文未能读取，数字来自二手通知） |
 | 港股佣金 0.03%、每单最低 3 港元 | 无公布价目（经纪自定） | - | 默认，UNVERIFIED（仅为典型值） |
@@ -208,19 +209,19 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 | 主板风险警示股涨跌幅 5% → 10%；创业板/科创板风险警示股 20%、北交所 30% 不变；基金收盘集合竞价；盘后固定价格交易扩展到全部 A 股与 ETF | 证监会上海监管局转载 https://www.csrc.gov.cn/shanghai/c105566/c7643909/content.shtml | 2026-07-06 | 强制，已核实（二手转载）。涨跌幅由场所事实 `Spec.LimitUpPct` 提供，profile 不含 |
 | ETF：T+0 为债券、黄金、跨境、货币 ETF，股票 ETF T+1；最小买卖 100 份；价位 0.001 | 上交所 ETF 常见问题 https://www.sse.com.cn/assortment/fund/etf/question | 现行 | 强制，已核实。T+N 为逐基金事实（`Spec.SellLock`），profile 保持 T+1 默认 |
 | ETF 涨跌幅 10%，跟踪科创/创业板的基金 20% | 上交所规则 3.3.13、6.6（同上） | 现行 | 强制，已核实；由 `Spec` 给出 |
-| 创业板涨跌幅 20%、上市前 5 个交易日不设；北交所 30%、起买 100 股并以 1 股递增、上市首日不设；其余板块细节 | 仅二手报道（深交所/北交所规则原文未取得） | - | UNVERIFIED（板块事实由 banexg `ExchangeRules` 提供） |
+| 创业板涨跌幅 20%、上市前 5 个交易日不设；北交所 30%、起买 100 股并以 1 股递增、上市首日不设；其余板块细节 | 仅二手报道（深交所/北交所规则原文未取得） | - | UNVERIFIED（板块事实由 banexg 的交易所公开规则表提供） |
 | 交易所债券/可转债：10 张一手、tick 0.001、T+0、免印花税与过户费 | 债券交易规则原文未取得 | - | UNVERIFIED |
 | 股指期货：IF/IH 乘数 300、IC/IM 乘数 200；交易手续费成交额 0.0023%，平今 0.023% | 中金所收费一览表 http://www.cffex.com.cn/cn/zjssf/20240701/39212.html ，通知 http://www.cffex.com.cn/jystz/20230317/31868.html | 平今 2023-03-20 | 强制（交易所部分，不含期货公司加收），已核实。2026-06-01 起的梯度申报费未建模 |
 | 螺纹钢 rb：乘数 10、交易手续费 0.01%，收费表无单独平今费率 | 上期所收费一览表 https://www.shfe.com.cn/reports/businessdata/feeandcharges/202501/t20250102_824218.html | 现行（套保减半、合约月份例外以通知为准） | 强制（交易所部分），已核实；逐合约临时调整未建模 |
 | 国内期货兜底佣金 0.01%、兜底保证金率 12% | 交易所按品种公布并经常调整（如 rb 一般持仓 7%，自 2026-05-19） | - | 默认，UNVERIFIED（通用占位） |
 | CME 交易所费（1.38 美元/张，微型 0.35）、微型佣金 0.25、美国期货兜底保证金率 10% | CME 费用表 PDF 未能读取；SPAN 保证金按品种 | - | UNVERIFIED |
 | 外汇保证金 3.33%（主要货币对 30:1）；CFD 5%（主要指数 20:1）；个股 20%（5:1）；其余指数 10%，加密 50% | ESMA https://www.esma.europa.eu/press-news/esma-news/esma-adopts-final-product-intervention-measures-cfds-and-binary-options | 2018 起（续期） | 监管上限（欧盟零售），已核实；美国零售 2%/5%（NFA）UNVERIFIED |
-| 加密现货 0.1%/0.1%（Binance 常规用户） | https://www.binance.com/en/fee/schedule | 核对于 2026-12 | 默认（场所），已核实 |
+| 加密现货 0.1%/0.1%（Binance 常规用户） | https://www.binance.com/en/fee/schedule | 现行 | 默认（场所），已核实 |
 | 加密合约 0.02% 挂单/0.05% 吃单、最大杠杆 20、维持保证金率 0.5%、期权 0.03% | Binance 帮助页仅作示例，实时费率表未能读取 | - | 默认，UNVERIFIED |
 | 债券：价格按面值百分比（国债以 32 分之一报价，99-16 = 99.5），乘数 0.01；TreasuryDirect 以 100 美元为递增 | CME 与 FINRA 教育页（二手）；https://paymentintegrity.treasury.gov/marketable-securities/buying-a-marketable-security | - | UNVERIFIED（数量单位/报价约定依赖场所元数据，`QtyUnit`） |
 | 债券佣金 0.002%、每单最低 5 美元 | IBKR 债券收费页未读取 | - | 默认，UNVERIFIED |
 
-按板块区分的 A 股事实（涨跌幅、起买量与递增量、新股无涨跌幅天数、ST 带宽）属于场所事实，由 `Spec`（banexg `ExchangeRules`：按 MIC、板块与风险警示状态填值）提供，profile 的 `match` 无法区分板块或 ST 状态，因此 profile 只保留主板兜底值（见 `cn_stock.yml` 注释）。banexg 的 `ExchangeRules` 目前按板块给出涨跌幅（主板 10%），未区分风险警示股（`Market.Status = risk`），2026-07-06 起主板风险警示股改为 10% 后其与主板一致，创业板/科创板/北交所风险警示股带宽不变；本次未改 banexg。
+按板块区分的 A 股事实（涨跌幅、起买量与递增量、新股无涨跌幅天数、ST 带宽）属于场所事实，由 `Spec`（来自 banexg 加载市场时合并的交易所公开规则 `banexg.ApplyExchangeRules`，按 MIC、板块与风险警示状态填值）提供，profile 的 `match` 无法区分板块或 ST 状态，因此 profile 只保留主板兜底值（见 `cn_stock.yml` 注释）。该规则表按板块给出涨跌幅（主板 10%），未区分风险警示股（`Market.Status = risk`）；2026-07-06 起主板风险警示股与主板同为 10%，创业板/科创板/北交所风险警示股带宽不变。
 
 ## 扩展与修改指南
 

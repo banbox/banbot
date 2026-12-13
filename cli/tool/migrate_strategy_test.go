@@ -10,11 +10,11 @@ import (
 
 func TestMigrateStrategyJSONGolden(t *testing.T) {
 	dir := t.TempDir()
-	src, err := os.ReadFile("../../strat/migrate/testdata/old/ma/demo.go")
+	src, err := os.ReadFile("../../strat/migrate/testdata/old/ma/demo.go.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := os.ReadFile("../../strat/migrate/testdata/old/ma/websocket.go")
+	ws, err := os.ReadFile("../../strat/migrate/testdata/old/ma/websocket.go.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

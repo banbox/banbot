@@ -163,7 +163,7 @@ The active bot, account and environment stay visible in the top bar. The command
 
 ## Colors
 
-A cool, near-neutral blue-grey ladder with one saturated blue accent. Light and dark share role names; the frontmatter lists the light value and the `dark-*` counterparts for roles that differ. The accent, series 1 and focus ring share the same blue (#2962ff) in both themes.
+A cool, near-neutral blue-grey ladder with one saturated blue accent. Light and dark share role names; the frontmatter lists the light value and the `dark-*` counterparts for roles that differ. The accent and focus ring use the same blue (#2962ff) in both themes; series 1 matches it in light and is brighter (#5b8cff) in dark.
 
 ### Primary
 - **Workstation Blue** (#2962ff): filled buttons, focus ring, text caret, selection tint, the one accent in both themes.
@@ -187,7 +187,7 @@ A cool, near-neutral blue-grey ladder with one saturated blue accent. Light and 
 - **Info** (#0b6bcb light, #4aa3f0 dark): informational alerts.
 
 ### Chart series
-Eight ordered categorical colours, taken in order and never reordered: blue, orange, teal, purple, ochre, pink, cyan, slate (light values in the frontmatter, brighter variants in dark; see the sidecar).
+Eight ordered categorical colours, taken in order and never reordered: blue, orange, teal, purple, ochre, pink, cyan, slate (light values in the frontmatter, brighter variants in dark; both sets are the `--bb-series-1..8` variables in `src/style.css`).
 
 ### Named Rules
 **The Rise-Fall Rule.** Teal and red appear only on values that move up or down (P&L, change, trend, status success/error). They are never decoration, never a brand colour, never a button fill.
@@ -241,7 +241,7 @@ Small, quiet corners. Controls, nav rows, list rows and menu items use 0.25rem (
 
 ## Components
 
-Components are daisyUI 5 primitives restyled by `src/style.css`, plus a small set of `src/lib/ui` pieces and `bb-*` classes.
+Components are daisyUI 5 primitives restyled by `src/style.css`, plus a small set of shared pieces (`src/lib/ui`, `src/lib/dash`, and PickList, DetailDrawer and FramePanel in `src/lib/kline`, `src/lib/order` and `src/lib/backtest`) and `bb-*` classes.
 
 ### AppShell
 Rail plus top bar plus main. Rail: brand row at topbar height, grouped navigation with 0.75rem group labels in subtle ink, 2rem items with 1.125rem icons. Active item: selected tint and link-blue label at weight 600 (no edge bar). Badges are warning-coloured pills, collapsing to a dot when the rail is icon-only. Top bar slots: toggle button, start content (bot/account switcher, environment pill), right-aligned utilities, optional thin progress strip.

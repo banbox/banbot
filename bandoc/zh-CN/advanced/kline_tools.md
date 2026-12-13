@@ -11,7 +11,7 @@ banbot 通过内部覆盖范围机制记录每个品种、时间周期的已下�
 
 ## 多市场与 `--market`
 
-配置了多个 `markets` 时，`kline load/agg/export/purge/correct/repair-ranges/verify/adj-calc/adj-export` 以及 `tool corr`、`tool test-live-bars` 必须用 `--market <标签>` 选一个市场，否则返回错误并列出可选标签（只有一个市场时可省略）。命令只处理该市场的品种及其行情表族：不同市场即使有同名品种（例如两个场所的 `BTC/USDT`）也是不同的品种，另一个市场的行和聚合结果不受影响；`--pairs` 里不属于所选市场的品种会被拒绝或跳过，省略 `--pairs` 时处理所选市场的全部品种。`kline down` 与 `data export/import`（protobuf）按配置或导出文件中的 `venue`/`market` 条目选择数据，不使用该标志。
+配置了多个 `markets` 时，`kline load/agg/export/purge/correct/repair-ranges/verify/adj-calc/adj-export` 以及 `tool corr` 必须用 `--market <标签>` 选一个市场，否则返回错误并列出可选标签（只有一个市场时可省略）。命令只处理该市场的品种及其行情表族：不同市场即使有同名品种（例如两个场所的 `BTC/USDT`）也是不同的品种，另一个市场的行和聚合结果不受影响；`--pairs` 里不属于所选市场的品种会被拒绝或跳过，省略 `--pairs` 时处理所选市场的全部品种。`kline down` 与 `data export/import`（protobuf）按配置或导出文件中的 `venue`/`market` 条目选择数据，不使用该标志。
 
 ## 下载K线
 默认情况下，回测与实盘启动会按覆盖缺口下载所需 K 线。启用 `bt_no_kline_download` 或严格回放时，不要依赖自动下载；应先准备完整历史数据。
@@ -128,6 +128,10 @@ CSV 每行至少六列：13 位毫秒时间戳、开、高、低、收、成交�
 
 所有参数均可选。`--pairs` 限制品种，`--tables` 限制数据表，`--batch-size` 控制单批检查数量。发现异常时请先备份数据，再结合 `bot kline correct` 或重新下载处理。
 
+## 查看覆盖范围
+
+`bot kline ranges --sid 42 --json` 只读查询某个品种已存的覆盖区间，`--offset`/`--limit`（1 至 500）翻页；`sid` 可由 `bot tool symbols` 查得。
+
 ## 自定义序列工具
 
 ```shell
@@ -136,3 +140,5 @@ bot series down --tables funding_rate --pairs BTC --timestart 20240101 --timeend
 ```
 
 `list` 输出当前可执行文件已注册的 source 定义 JSON（含内置源 `funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`），不是数据库表清单。`down` 的 `--tables` 指已注册的 source 名，不是物理表名；省略时处理全部已注册源（自定义源与内置源）。该命令按缺口补齐，只下载不晚于当前时间的已闭合规则周期，当前不支持 `event` 周期。内置源与接入步骤见[自定义时序数据](../guide/custom_data.md)。
+
+基本面和参考数据使用 `series fin-down`（财报、估值）与 `series ref-sync`（成分、汇率、收益率曲线、债券条款），用法见[股票池](../guide/universe.md)和[期权与债券](../guide/options_bonds.md)。

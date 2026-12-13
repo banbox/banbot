@@ -3,7 +3,6 @@ package orders
 import (
 	exacct "github.com/banbox/banbot/execution/account"
 
-	"errors"
 	"maps"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -28,27 +27,10 @@ func timeSeriesJobPolicies(jobs map[TSJobIdentity]*strat.StratJob, symbol, tf st
 	return policies
 }
 
-// admitTimeSeriesEntry applies the account and strategy open-order limits
-// (max_open_orders, max_simul_open and per-policy MaxOpen/MaxSimulOpen) to one
-// entry request of an execution-backed time-series manager. state supplies the
-// known lots and the admission counters of the current bar round; an accepted
-// request updates state.Admission, which the caller persists with the request.
-// jobPolicies are the policies of the bound jobs for this symbol and timeframe.
-// The limits saved in state must equal the configured ones (replay determinism
-// of the backtest manager); a change is an error.
+// admitTimeSeriesEntry gates one time-series entry against the account and strategy open-order limits. A
+// configured limit that differs from the saved one replaces it (WARN once the new limits are persisted),
+// because the Hub manager pushes the configured limits to the owner at start and nothing else could update them.
 func admitTimeSeriesEntry(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
-	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, false)
-}
-
-// admitTimeSeriesEntryAdopting is admitTimeSeriesEntry for the live/dry_run Hub
-// path: a configured limit that differs from the saved one replaces it (WARN
-// once the new limits are persisted), because the Hub manager pushes the
-// configured limits to the owner at start and nothing else could update them.
-func admitTimeSeriesEntryAdopting(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
-	return admitTimeSeriesEntryMode(deps, jobPolicies, state, snapshot, exs, tf, req, true)
-}
-
-func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*config.RunPolicyConfig, state *tsAdmissionState, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq, adopt bool) (bool, error) {
 	// Admission state is staged with the request checkpoint and serialized by
 	// the account owner. Rejected or failed requests do not spend bar capacity.
 	counts := make(map[string]int)
@@ -80,9 +62,6 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	gate.BarMS, gate.simulOpen, gate.simulOpenSt = previous.BarMS, previous.SimulOpen, maps.Clone(previous.Strategies)
 	limits := tsEntryLimits{MaxOpen: gate.maxOpenOrders(), MaxSimul: gate.maxSimulOpen()}
 	if previous.AccountLimits != nil && *previous.AccountLimits != limits {
-		if !adopt {
-			return false, errors.New("biz: shared account TS admission limits changed; explicit policy update required")
-		}
 		deps.Logger().Warn("account admission limits changed; adopting the configured limits",
 			zap.Int("old_max_open", previous.AccountLimits.MaxOpen), zap.Int("old_max_simul", previous.AccountLimits.MaxSimul),
 			zap.Int("new_max_open", limits.MaxOpen), zap.Int("new_max_simul", limits.MaxSimul))
@@ -100,9 +79,6 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	}
 	if saved, exists := policyLimits[req.StratName]; exists {
 		if declared != nil && saved != (tsEntryLimits{MaxOpen: declared.MaxOpen, MaxSimul: declared.MaxSimulOpen}) {
-			if !adopt {
-				return false, errors.New("biz: shared strategy TS admission limits changed; explicit policy update required")
-			}
 			deps.Logger().Warn("strategy admission limits changed; adopting the configured limits", zap.String("strategy", req.StratName),
 				zap.Int("old_max_open", saved.MaxOpen), zap.Int("old_max_simul", saved.MaxSimul),
 				zap.Int("new_max_open", declared.MaxOpen), zap.Int("new_max_simul", declared.MaxSimulOpen))
