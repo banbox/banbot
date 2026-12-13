@@ -96,11 +96,6 @@ llm/glm.go GLMChatModel.Stream 46  # backlog: sequential validation/normalisatio
 opt/curves.go calcBtResultWithDeps 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_btfactors.go btFactorsWithReportDeps 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_compare_orders.go compareExgBTOrders 49  # backlog: sequential validation/normalisation; split into named stages when next touched
-orm/catalog/instrument_fake_kit.go memInstrumentDB.QueryRow 45  # pending cleanup: tree is being restructured, split after its package work lands
-orm/download/exsymbol.go EnsureListDatesWithStateAndOptions 41  # pending cleanup: tree is being restructured, split after its package work lands
-orm/download/kdata.go downOHLCV2DBRangeWithOptions 83  # pending cleanup: tree is being restructured, split after its package work lands
-orm/ormo/order_query.go Queries.GetOrdersContext 43  # pending cleanup: tree is being restructured, split after its package work lands
-orm/qdbx/swap.go Swapper.Reconcile 50  # pending cleanup: tree is being restructured, split after its package work lands
 quant/risk/hrp.go HierarchicalRiskParity 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 quant/risk/minvar.go LongOnlyMinVariance 45  # backlog: sequential validation/normalisation; split into named stages when next touched
 quant/risk/optimize.go Optimize 84  # backlog: sequential validation/normalisation; split into named stages when next touched

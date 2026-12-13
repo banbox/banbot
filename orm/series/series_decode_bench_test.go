@@ -6,10 +6,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func benchMapToSeries(b *testing.B, limit int64) {
-	rows, fields := orm.BenchKlineWire(1024)
+	rows, fields := ormtest.BenchKlineWire(1024)
 	ctx := context.Background()
 	if limit > 0 {
 		ctx = orm.WithSeriesReadByteLimit(ctx, limit)

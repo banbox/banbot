@@ -42,15 +42,12 @@ func (s *OrderState) BindSQLite(reg *sqlitex.Registry) {
 // SQLite is the registry that owns the trade database pools of this state.
 func (s *OrderState) SQLite() *sqlitex.Registry { return s.sqlite }
 
-func (s *OrderState) Conn(write bool) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
-	return s.connContext(context.Background(), write)
-}
-
 func (s *OrderState) ReadConn(ctx context.Context) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
-	return s.connContext(ctx, false)
+	return s.Conn(ctx, false)
 }
 
-func (s *OrderState) connContext(ctx context.Context, write bool) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
+// Conn opens a handle of the trade database: the write pool when write is set, else a read-only one.
+func (s *OrderState) Conn(ctx context.Context, write bool) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if s == nil || s.tradesPath == "" || s.sqlite == nil {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "runtime trades database path is required")
 	}

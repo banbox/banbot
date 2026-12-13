@@ -4,24 +4,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 )
 
 func TestTableSpecDDLMatchesTheHandWrittenMembershipDDL(t *testing.T) {
 	quest, pg := &storage.QuestBackend{}, &storage.PgBackend{}
-	if got := quest.DDL(membershipSpec); len(got) != 1 || got[0] != orm.GoldenMembershipQuest {
+	if got := quest.DDL(membershipSpec); len(got) != 1 || got[0] != ormtest.GoldenMembershipQuest {
 		t.Fatalf("membership quest DDL:\n%q", got)
 	}
-	if got := quest.DDL(membershipSyncSpec); len(got) != 1 || got[0] != orm.GoldenMembershipSyncQuest {
+	if got := quest.DDL(membershipSyncSpec); len(got) != 1 || got[0] != ormtest.GoldenMembershipSyncQuest {
 		t.Fatalf("membership_sync quest DDL:\n%q", got)
 	}
 	got := pg.DDL(membershipSpec)
-	if len(got) != 2 || got[0] != orm.GoldenMembershipPg || got[1] != orm.GoldenMembershipPgIndex {
+	if len(got) != 2 || got[0] != ormtest.GoldenMembershipPg || got[1] != ormtest.GoldenMembershipPgIndex {
 		t.Fatalf("membership pg DDL:\n%q", got)
 	}
-	if got := pg.DDL(membershipSyncSpec); len(got) != 1 || got[0] != orm.GoldenMembershipSyncPg {
+	if got := pg.DDL(membershipSyncSpec); len(got) != 1 || got[0] != ormtest.GoldenMembershipSyncPg {
 		t.Fatalf("membership_sync pg DDL:\n%q", got)
 	}
 }

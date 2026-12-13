@@ -13,9 +13,12 @@ import (
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/adjust/adjusttest"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 )
@@ -26,16 +29,16 @@ func TestSeriesForwardReadKeepsHistoricalEndAndClampsLiveUnfinishedBar(t *testin
 		endMS   = startMS + 4*60*60*1000
 	)
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	exchange := &orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)}}
+	exchange := &ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)}}
 	readEnd := func(backtest, withUnFinish bool) string {
 		var sqlText string
-		q := storage.NewWithStorage(&orm.VisibilityDBStub{QueryX: func(sql string, _ ...interface{}) (pgx.Rows, error) {
+		q := storage.NewWithStorage(&ormtest.VisibilityDBStub{QueryX: func(sql string, _ ...interface{}) (pgx.Rows, error) {
 			sqlText = sql
-			return orm.NewInterfaceRows(nil), nil
+			return ormtest.NewInterfaceRows(nil), nil
 		}}, storage.NewStorage(nil, true, t.Name())).
 			WithExchange(exchange).
 			WithKlineRuntimeOptions(storage.KlineRuntimeOptions{Backtest: backtest, NowMS: startMS, ClockValid: true})
-		if _, _, err := On(q).GetSeriesFields(exs, "1h", nil, startMS, endMS, 0, withUnFinish); err != nil {
+		if _, _, err := On(q).GetSeriesFields(context.Background(), exs, "1h", nil, startMS, endMS, 0, withUnFinish); err != nil {
 			t.Fatal(err)
 		}
 		return sqlText
@@ -143,11 +146,11 @@ func TestBuildQuestKlineAggregateQueryIncludesDynamicColumns(t *testing.T) {
 
 func TestMapToSeriesFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 	fields := []string{"open", "quote", "signal"}
-	rows := orm.NewInterfaceRows([][]any{{
+	rows := ormtest.NewInterfaceRows([][]any{{
 		int64(123_000), float64(1.25), nil, "buy",
 	}})
 
-	got, err := mapToSeriesFields(&orm.Instrument{ID: 7}, "1m", fields, rows, nil)
+	got, err := MapToSeriesFieldsWithContext(context.Background(), &orm.Instrument{ID: 7}, "1m", fields, rows, nil)
 	if err != nil {
 		t.Fatalf("mapToSeriesFields returned error: %v", err)
 	}
@@ -169,7 +172,7 @@ func TestMapToSeriesFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 func TestHandleSeriesBatchFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 	fields := []string{"open", "quote", "signal"}
 	exsMap := map[int32]*orm.Instrument{7: {ID: 7}, 8: {ID: 8}}
-	rows := orm.NewInterfaceRows([][]any{
+	rows := ormtest.NewInterfaceRows([][]any{
 		{int64(123_000), float64(1.25), nil, "buy", int32(7)},
 		{int64(183_000), nil, float32(2.5), int64(42), int32(8)},
 	})
@@ -245,17 +248,17 @@ func TestUpdateSeriesValidatesRowsBeforeRangeUpdate(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	invalid := &orm.DataSeries{Sid: 1, TimeMS: 60_000, Values: map[string]any{"open": 1.0}}
 
-	if err := On(storage.TestQueries(t, nil, false)).UpdateSeries(exs, "1m", 60_000, 120_000, []*orm.DataSeries{invalid}, false); err == nil {
+	if err := On(storagetest.TestQueries(t, nil, false)).UpdateSeries(context.Background(), exs, "1m", 60_000, 120_000, []*orm.DataSeries{invalid}, false); err == nil {
 		t.Fatal("expected invalid series error before database range update")
 	}
 }
 
 func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 	testutil.RequireIntegration(t)
-	catalog.OpenIntegrationPg(t)
+	catalogtest.OpenIntegrationPg(t)
 
 	ctx := context.Background()
-	q, conn, err := catalog.IntegrationConn(ctx)
+	q, conn, err := catalogtest.IntegrationConn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,11 +341,11 @@ func TestBindSeriesTargetPreservesAdjustmentAndUsesRequestedIdentity(t *testing.
 
 func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
 	const startMS = int64(1_700_000_000_000)
-	env := adjust.NewAdjTestEnv(t, true, 3)
+	env := adjusttest.NewAdjTestEnv(t, true, 3)
 	barReads := 0
 	env.Db.Other = func(string, ...any) (pgx.Rows, error) {
 		barReads++
-		return orm.NewInterfaceRows(nil), nil
+		return ormtest.NewInterfaceRows(nil), nil
 	}
 	underlying := &orm.Instrument{ID: 12, Scope: "china", Asset: banexg.AssetFuture, Kind: orm.KindFuture, Symbol: "AU2406", Base: "AU", Quote: "CNY"}
 	if err := env.Catalog.CacheChecked(underlying); err != nil {
@@ -399,7 +402,7 @@ func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
 				Symbol: test.market.Symbol, Combined: test.market.Combined,
 			}
 			barReads = 0
-			adjs, _, err := On(q).getSeriesFieldsRawMode(exs, "1m", nil, startMS, startMS+60_000, 0, false, false)
+			adjs, _, err := On(q).getSeriesFieldsRawMode(context.Background(), exs, "1m", nil, startMS, startMS+60_000, 0, false, false)
 			if err != nil {
 				t.Fatalf("getSeriesFieldsRawMode returned error: %v", err)
 			}
@@ -425,7 +428,7 @@ func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	orphan := &orm.Instrument{ID: 910006, Scope: "china", Kind: orm.KindPerp, Symbol: "ZZ888", Combined: true}
-	if _, _, err := On(q).getSeriesFieldsRawMode(orphan, "1m", nil, startMS, startMS+60_000, 0, false, false); err == nil ||
+	if _, _, err := On(q).getSeriesFieldsRawMode(context.Background(), orphan, "1m", nil, startMS, startMS+60_000, 0, false, false); err == nil ||
 		!strings.Contains(err.Short(), "contract sid 999") {
 		t.Fatalf("unknown contract: err=%v", err)
 	}

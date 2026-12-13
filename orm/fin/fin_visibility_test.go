@@ -7,8 +7,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
@@ -21,8 +22,8 @@ func finStubRows() []*FinRow {
 
 // A QuestDB INSERT is not readable at once: the save polls for its last row instead of trusting one read.
 func TestSaveFinReportsQuestPollsUntilTheWrittenRowIsVisible(t *testing.T) {
-	stub := &orm.FinQuestStub{VisibleAfter: 2}
-	q := storage.FinStubQueries(t, stub)
+	stub := &ormtest.FinQuestStub{VisibleAfter: 2}
+	q := storagetest.FinStubQueries(t, stub)
 	res, err := On(q).SaveFinReports(context.Background(), FinIncome, 41, finStubRows(), 9000)
 	if err != nil || res.Written != 2 || res.LastPubMS != 3000 {
 		t.Fatalf("save: %+v err=%v", res, err)
@@ -38,8 +39,8 @@ func TestSaveFinReportsQuestPollsUntilTheWrittenRowIsVisible(t *testing.T) {
 // When the written rows do not become readable in time the save reports an error and leaves them in place: no
 // delete, no rewrite, no second insert. The empty reads in between prove nothing about the write.
 func TestSaveFinReportsQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
-	stub := &orm.FinQuestStub{VisibleAfter: -1}
-	q := storage.FinStubQueries(t, stub)
+	stub := &ormtest.FinQuestStub{VisibleAfter: -1}
+	q := storagetest.FinStubQueries(t, stub)
 	res, err := On(q).SaveFinReports(context.Background(), FinIncome, 41, finStubRows(), 9000)
 	if err == nil || err.Code != core.ErrDbReadFail || !strings.Contains(err.Short(), "not visible before timeout") {
 		t.Fatalf("a visibility timeout must be an error, got %v", err)
@@ -55,9 +56,9 @@ func TestSaveFinReportsQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 // A sync whose rows are not confirmed readable must not move the fetched-through watermark: the next sync has
 // to repeat the request instead of believing the range is stored.
 func TestSyncFinReportsQuestVisibilityTimeoutKeepsWatermark(t *testing.T) {
-	stub := &orm.FinQuestStub{VisibleAfter: -1}
-	q := storage.FinStubQueries(t, stub)
-	venue := &orm.FinStubVenue{}
+	stub := &ormtest.FinQuestStub{VisibleAfter: -1}
+	q := storagetest.FinStubQueries(t, stub)
+	venue := &ormtest.FinStubVenue{}
 	ins := &orm.Instrument{ID: 43, Symbol: "STUB.SH"}
 	opts := FinSyncOptions{NowMS: 50_000, Statements: []string{FinIncome}}
 	forget := func() { // the coverage cache is per process: do not leak this run's watermark into another

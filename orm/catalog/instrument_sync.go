@@ -124,10 +124,10 @@ func registrationMarkets(exInfo *banexg.ExgInfo, all, current banexg.MarketMap, 
 // Facts of known instruments are refreshed in the catalog only; a new stored version is SyncVenue's job (a
 // back-test must not rewrite the master from a historical market snapshot). On return each element of wants is
 // the catalog's snapshot of the instrument.
-func (s *Catalog) EnsureVenueInstruments(venue string, wants []*orm.Instrument) *errs.Error {
+func (s *Catalog) EnsureVenueInstruments(ctx context.Context, venue string, wants []*orm.Instrument) *errs.Error {
 	if s.SymbolCount() == 0 {
 		// load what the master knows about the venue without inserting anything
-		if err := s.EnsureInstruments(nil, venue); err != nil {
+		if err := s.EnsureInstrumentsContext(ctx, nil, venue); err != nil {
 			return err
 		}
 	}
@@ -147,14 +147,14 @@ func (s *Catalog) EnsureVenueInstruments(venue string, wants []*orm.Instrument) 
 	adds := unknown()
 	if len(adds) > 0 {
 		// the catalog may hold other venues only: read this venue's aliases before taking anything for new
-		if err := s.loadScopes(venue); err != nil {
+		if err := s.loadScopes(ctx, venue); err != nil {
 			return err
 		}
 		adds = unknown()
 	}
 	// instruments the venue's alias already resolves keep their sid even when the venue now reports another scope
 	if len(adds) > 0 {
-		if err := s.EnsureInstruments(adds, venue); err != nil {
+		if err := s.EnsureInstrumentsContext(ctx, adds, venue); err != nil {
 			return err
 		}
 	}
@@ -182,26 +182,26 @@ func (s *Catalog) EnsureVenueInstruments(venue string, wants []*orm.Instrument) 
 		*wants[i] = *cur.Clone()
 		aliases = append(aliases, &orm.SymbolAlias{Sid: cur.ID, Source: venue, RawID: want.Symbol})
 	}
-	return s.saveAliases(aliases)
+	return s.saveAliases(ctx, aliases)
 }
 
 // loadScopes reads the stored instruments and aliases of the given scopes (venues) into the catalog.
-func (s *Catalog) loadScopes(scopes ...string) *errs.Error {
-	q, conn, err := s.Conn(context.Background())
+func (s *Catalog) loadScopes(ctx context.Context, scopes ...string) *errs.Error {
+	q, conn, err := s.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
 	q = On(q).WithSeriesCatalog(s)
 	for _, scope := range scopes {
-		if err := On(q).loadExgSymbols(s, scope); err != nil {
+		if err := On(q).loadExgSymbols(ctx, s, scope); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Catalog) saveAliases(aliases []*orm.SymbolAlias) *errs.Error {
+func (s *Catalog) saveAliases(ctx context.Context, aliases []*orm.SymbolAlias) *errs.Error {
 	todo := aliases[:0:0]
 	for _, a := range aliases {
 		if !s.hasAlias(a) {
@@ -211,12 +211,12 @@ func (s *Catalog) saveAliases(aliases []*orm.SymbolAlias) *errs.Error {
 	if len(todo) == 0 {
 		return nil
 	}
-	q, conn, err := s.Conn(context.Background())
+	q, conn, err := s.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	if err := NewCatalogQueries(On(q).WithSeriesCatalog(s), s).SaveAliases(context.Background(), todo); err != nil {
+	if err := NewCatalogQueries(On(q).WithSeriesCatalog(s), s).SaveAliases(ctx, todo); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
@@ -252,84 +252,29 @@ func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts 
 	if nowMS == 0 {
 		nowMS = btime.UTCStamp()
 	}
-	symbols := make([]string, 0, len(markets))
-	for symbol := range markets {
-		symbols = append(symbols, symbol)
-	}
-	slices.Sort(symbols)
-	wants := make([]*orm.Instrument, 0, len(symbols))
-	scopes := []string{info.ID}
-	for _, symbol := range symbols {
-		want, err := orm.NewInstrument(info.ID, info, markets[symbol])
-		if err != nil {
-			return nil, errs.New(core.ErrInvalidSymbol, err)
-		}
-		wants = append(wants, want)
-		if !slices.Contains(scopes, want.Scope) {
-			scopes = append(scopes, want.Scope)
-		}
+	wants, scopes, err := planVenueWants(info, markets)
+	if err != nil {
+		return nil, err
 	}
 	// load the venue's and the listing exchanges' stored instruments without inserting anything
-	if err := s.EnsureInstruments(nil, scopes...); err != nil {
+	if err := s.EnsureInstrumentsContext(ctx, nil, scopes...); err != nil {
 		return nil, err
 	}
 	report := &SyncReport{}
-	unknown := func() []*orm.Instrument {
-		adds := make([]*orm.Instrument, 0)
-		for _, want := range wants {
-			if s.Get(want.Scope, want.Symbol) == nil && s.ByAlias(info.ID, want.Symbol) == nil {
-				adds = append(adds, want.Clone())
-			}
-		}
-		return adds
+	added, err := s.registerUnknownVenueInstruments(ctx, info.ID, wants, scopes)
+	if err != nil {
+		return nil, err
 	}
-	adds := unknown()
-	if len(adds) > 0 {
-		// a catalog that already held other venues was not loaded above: read the stored instruments and
-		// aliases of these scopes before taking anything for new
-		if err := s.loadScopes(scopes...); err != nil {
-			return nil, err
-		}
-		adds = unknown()
-	}
-	if len(adds) > 0 {
-		if err := s.EnsureInstruments(adds, scopes...); err != nil {
-			return nil, err
-		}
-		report.Added = len(adds)
-	}
+	report.Added = added
 	q, conn, err := s.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
 	cq := NewCatalogQueries(On(q).WithSeriesCatalog(s), s)
-	aliases := make([]*orm.SymbolAlias, 0, len(wants))
-	for _, want := range wants {
-		cur := s.Get(want.Scope, want.Symbol)
-		if cur == nil {
-			cur = s.ByAlias(info.ID, want.Symbol)
-		}
-		if cur == nil {
-			return nil, errs.NewMsg(core.ErrRunTime, "instrument %s was not registered", want.Key())
-		}
-		aliases = append(aliases, &orm.SymbolAlias{Sid: cur.ID, Source: info.ID, RawID: want.Symbol})
-		if opts.KeepFacts {
-			continue
-		}
-		merged := mergeVenueFacts(cur, want)
-		if opts.KeepCalendar && cur.CalendarID != "" {
-			merged.CalendarID, merged.TZ = cur.CalendarID, cur.TZ
-		}
-		if !merged.SameFacts(cur) {
-			written, err := cq.SaveInstrument(ctx, merged)
-			if err != nil {
-				return nil, storage.NewDbErr(core.ErrDbExecFail, err)
-			}
-			if written {
-				report.Updated++
-			}
-		}
+	aliases, err := s.writeVenueFacts(ctx, cq, info.ID, wants, opts, report)
+	if err != nil {
+		return nil, err
 	}
 	before := len(s.Aliases(0))
 	if err := cq.SaveAliases(ctx, aliases); err != nil {
@@ -364,6 +309,97 @@ func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts 
 	return report, nil
 }
 
+// planVenueWants turns a venue's market table into the instruments it wants registered, in symbol order, and
+// the scopes (the venue's own, then each listing exchange) they live in. It reads no storage.
+func planVenueWants(info *banexg.ExgInfo, markets banexg.MarketMap) ([]*orm.Instrument, []string, *errs.Error) {
+	symbols := make([]string, 0, len(markets))
+	for symbol := range markets {
+		symbols = append(symbols, symbol)
+	}
+	slices.Sort(symbols)
+	wants := make([]*orm.Instrument, 0, len(symbols))
+	scopes := []string{info.ID}
+	for _, symbol := range symbols {
+		want, err := orm.NewInstrument(info.ID, info, markets[symbol])
+		if err != nil {
+			return nil, nil, errs.New(core.ErrInvalidSymbol, err)
+		}
+		wants = append(wants, want)
+		if !slices.Contains(scopes, want.Scope) {
+			scopes = append(scopes, want.Scope)
+		}
+	}
+	return wants, scopes, nil
+}
+
+// registerUnknownVenueInstruments adds the wanted instruments the master knows neither by (scope, symbol) nor
+// by the venue's alias, and returns how many it added. A catalog that already held other venues was not loaded
+// by the caller's scope load, so the stored instruments and aliases of the scopes are read before anything is
+// taken for new.
+func (s *Catalog) registerUnknownVenueInstruments(ctx context.Context, venueID string, wants []*orm.Instrument, scopes []string) (int, *errs.Error) {
+	unknown := func() []*orm.Instrument {
+		adds := make([]*orm.Instrument, 0)
+		for _, want := range wants {
+			if s.Get(want.Scope, want.Symbol) == nil && s.ByAlias(venueID, want.Symbol) == nil {
+				adds = append(adds, want.Clone())
+			}
+		}
+		return adds
+	}
+	adds := unknown()
+	if len(adds) > 0 {
+		if err := s.loadScopes(ctx, scopes...); err != nil {
+			return 0, err
+		}
+		adds = unknown()
+	}
+	if len(adds) > 0 {
+		if err := s.EnsureInstrumentsContext(ctx, adds, scopes...); err != nil {
+			return 0, err
+		}
+	}
+	return len(adds), nil
+}
+
+// planVenueFacts is the instrument version a sync stores for a known instrument: the venue's facts merged over
+// cur, keeping the calendar of the master when asked to. ok is false when nothing persisted changed.
+func planVenueFacts(cur, want *orm.Instrument, opts SyncOptions) (merged *orm.Instrument, ok bool) {
+	merged = mergeVenueFacts(cur, want)
+	if opts.KeepCalendar && cur.CalendarID != "" {
+		merged.CalendarID, merged.TZ = cur.CalendarID, cur.TZ
+	}
+	return merged, !merged.SameFacts(cur)
+}
+
+// writeVenueFacts stores a new version for every wanted instrument whose persisted facts changed (none with
+// KeepFacts) and returns the venue aliases of all of them.
+func (s *Catalog) writeVenueFacts(ctx context.Context, cq *CatalogQueries, venueID string, wants []*orm.Instrument, opts SyncOptions, report *SyncReport) ([]*orm.SymbolAlias, *errs.Error) {
+	aliases := make([]*orm.SymbolAlias, 0, len(wants))
+	for _, want := range wants {
+		cur := s.Get(want.Scope, want.Symbol)
+		if cur == nil {
+			cur = s.ByAlias(venueID, want.Symbol)
+		}
+		if cur == nil {
+			return nil, errs.NewMsg(core.ErrRunTime, "instrument %s was not registered", want.Key())
+		}
+		aliases = append(aliases, &orm.SymbolAlias{Sid: cur.ID, Source: venueID, RawID: want.Symbol})
+		if opts.KeepFacts {
+			continue
+		}
+		if merged, changed := planVenueFacts(cur, want, opts); changed {
+			written, err := cq.SaveInstrument(ctx, merged)
+			if err != nil {
+				return nil, storage.NewDbErr(core.ErrDbExecFail, err)
+			}
+			if written {
+				report.Updated++
+			}
+		}
+	}
+	return aliases, nil
+}
+
 // Register adds custom or abstract instruments to the master (a macro series, a synthetic basket, any data no
 // venue lists) and returns the catalog's snapshots, sids assigned. An instrument without a Scope gets
 // ScopeCustom; Asset defaults to crypto and Kind to spot like everywhere else, so set them for what the data is
@@ -394,7 +430,7 @@ func (s *Catalog) Register(ctx context.Context, items ...*orm.Instrument) ([]*or
 	for i, want := range wants {
 		adds[i] = want.Clone()
 	}
-	if err := s.EnsureInstruments(adds, scopes...); err != nil {
+	if err := s.EnsureInstrumentsContext(ctx, adds, scopes...); err != nil {
 		return nil, err
 	}
 	var cq *CatalogQueries

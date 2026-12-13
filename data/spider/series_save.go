@@ -1,6 +1,7 @@
 package spider
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -44,7 +45,7 @@ func CoarseStoredTimeframe(cal *calendar.Calendar) (string, int64) {
 // 返回指定周期对齐时间戳，此周期已入库的最新bar时间戳
 // Both are bar labels on the instrument's calendar (cal): the label of the first bar of tf that is not complete
 // at curMS, and the label the stored bars reach.
-func (p *periodSta) alignAndLast(sess *storage.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
+func (p *periodSta) alignAndLast(ctx context.Context, sess *storage.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
 	msecs := p.msecs
 	if tfMS := int64(utils2.TFToSecs(tf) * 1000); tfMS > 0 {
 		msecs = tfMS
@@ -53,7 +54,7 @@ func (p *periodSta) alignAndLast(sess *storage.Queries, sid int32, tf string, cu
 	// 上一个小时对齐时间戳
 	lastMS, _ := p.stamps[sid]
 	if lastMS == 0 {
-		_, kinfoEnd := ormSeries.On(sess).GetKlineRange(sid, tf)
+		_, kinfoEnd := ormSeries.On(sess).GetKlineRange(ctx, sid, tf)
 		if kinfoEnd > 0 {
 			lastMS = cal.Bind(msecs).Prev(kinfoEnd)
 		}
@@ -125,7 +126,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 	savedNewBars := false
 	if tfSecs < 60 {
 		// 最小保存1m级别k线
-		mntAlign, prevMS := mntSta.alignAndLast(sess, sid, "1m", endMS, cal)
+		mntAlign, prevMS := mntSta.alignAndLast(deps.Context(), sess, sid, "1m", endMS, cal)
 		if mntAlign <= prevMS {
 			// 未出现新的1m完成k线
 			return nil
@@ -145,7 +146,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 		// 1m级别，可直接入库
 		expEndMS := addRows[0].TimeMS
 		var nextMS int64
-		mntAlign, prevMS := mntSta.alignAndLast(sess, sid, "1m", expEndMS, cal)
+		mntAlign, prevMS := mntSta.alignAndLast(deps.Context(), sess, sid, "1m", expEndMS, cal)
 		if mntAlign > prevMS {
 			// 有缺口，需要先下载缺失部分
 			nextMS, _, err = EnsureSeriesTo(deps, sess, sid, job.TimeFrame, prevMS, expEndMS)
@@ -187,7 +188,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 		}
 		// 下载1h及以上周期K线数据
 		coarseTF, _ := CoarseStoredTimeframe(cal)
-		hourAlign, lastMS := hourSta.alignAndLast(sess, sid, coarseTF, endMS, cal)
+		hourAlign, lastMS := hourSta.alignAndLast(deps.Context(), sess, sid, coarseTF, endMS, cal)
 		if hourAlign > lastMS {
 			_, _, err = EnsureSeriesTo(deps, sess, sid, coarseTF, lastMS, hourAlign)
 		}
@@ -226,7 +227,7 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *storage.Queries, sid int32, tf
 		return oldEndMS, nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d not found", sid)
 	}
 	if oldEndMS == 0 {
-		_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
+		_, oldEndMS = ormSeries.On(sess).GetKlineRange(deps.Context(), sid, tf)
 	}
 
 	var err *errs.Error
@@ -252,12 +253,12 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *storage.Queries, sid int32, tf
 		tryCount += 1
 		saveNum, err = download.On(sess).DownOHLCV2DB(exchange, exs, tf, oldEndMS, toEndMS, nil)
 		if err != nil {
-			_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
+			_, oldEndMS = ormSeries.On(sess).GetKlineRange(deps.Context(), sid, tf)
 			return oldEndMS, nil, err
 		}
 		saveRows, err := ormSeries.On(sess).Read(deps.Context(), ormSeries.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
-			_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
+			_, oldEndMS = ormSeries.On(sess).GetKlineRange(deps.Context(), sid, tf)
 			return oldEndMS, nil, err
 		}
 		var lastMS = int64(0)

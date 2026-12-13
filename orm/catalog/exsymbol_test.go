@@ -1,4 +1,4 @@
-package catalog
+package catalog_test
 
 import (
 	"sort"
@@ -6,19 +6,21 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
 
 func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
-	exchange, err := storage.NewTestExchange(name, market)
+	exchange, err := storagetest.NewTestExchange(name, market)
 	if err != nil {
 		t.Error(err)
 		return nil
 	}
-	markets, err := LoadMarkets(IntegrationSymbols, exchange, false, IntegrationMarketLoad())
+	markets, err := catalog.LoadMarkets(catalogtest.IntegrationSymbols, exchange, false, catalogtest.IntegrationMarketLoad())
 	if err != nil {
 		// this test fetches the live exchange market list: an unreachable or geo-blocked venue is no code failure
 		t.Skipf("exchange %s/%s markets are not reachable from this host: %v", name, market, err)
@@ -26,7 +28,7 @@ func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
 	}
 	log.Info("load exchange markets", zap.String("name", name), zap.String("mak", market),
 		zap.Int("num", len(markets)))
-	err = LoadIntegrationSymbols()
+	err = catalogtest.LoadIntegrationSymbols()
 	if err != nil {
 		t.Error(err)
 		return nil
@@ -36,7 +38,7 @@ func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
 
 func TestGetExSymbol(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := InitApp()
+	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
 	}
@@ -55,7 +57,7 @@ func TestGetExSymbol(t *testing.T) {
 	sort.Strings(keys)
 	var pick string
 	for _, symbol := range keys {
-		if exs := IntegrationSymbols.Get("binance", symbol); exs != nil {
+		if exs := catalogtest.IntegrationSymbols.Get("binance", symbol); exs != nil {
 			pick = symbol
 			break
 		}
@@ -64,7 +66,7 @@ func TestGetExSymbol(t *testing.T) {
 		t.Fatal("expected at least one cached binance linear ExSymbol")
 	}
 
-	got, err := IntegrationSymbols.ResolveExchange(bnb, pick)
+	got, err := catalogtest.IntegrationSymbols.ResolveExchange(bnb, pick)
 	if err != nil {
 		t.Fatalf("integrationSymbols.GetExSymbol(%q) returned error: %v", pick, err)
 	}

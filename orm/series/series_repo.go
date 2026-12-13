@@ -704,26 +704,17 @@ type questSeriesVisibleRow struct {
 	values map[string]any
 }
 
-func waitForQuestSeriesVisible(ctx context.Context, q *ormStorage.Queries, info *orm.SeriesInfo, sid int32, wantTimeMS int64, pendingRows ...*orm.DataRecord) *errs.Error {
-	binding := orm.NormalizedSeriesBinding(info.Binding)
-	applied, err := q.WaitSeries(ctx, func() (bool, error) {
-		var sequencerTxn, writerTxn int64
-		err := q.DB.QueryRow(ctx, `SELECT sequencerTxn, writerTxn FROM wal_tables() WHERE name = $1`,
-			binding.Table).Scan(&sequencerTxn, &writerTxn)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return writerTxn >= sequencerTxn, err
-	})
-	if err != nil {
-		return ormStorage.NewDbErr(core.ErrDbReadFail, err)
-	}
-	if !applied {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb series WAL not applied in time: table=%s", binding.Table)
-	}
-	if len(pendingRows) == 0 {
-		return waitForQuestSeriesKeyVisible(ctx, q, binding, sid, wantTimeMS)
-	}
+// questSeriesVisibility is the plan of waiting until pending series rows can be read back: the rows expected
+// per time and the statement that reads them. It is a pure function of the binding and the pending rows.
+type questSeriesVisibility struct {
+	expected map[int64]questSeriesVisibleRow
+	sqlText  string
+	args     []any
+}
+
+// planQuestSeriesVisibility validates and normalizes pendingRows into the rows the table must show, and builds
+// the read of them: one row by key, or the time window [first, last] of several rows.
+func planQuestSeriesVisibility(binding orm.SeriesBinding, sid int32, pendingRows []*orm.DataRecord) (*questSeriesVisibility, *errs.Error) {
 	expected := make(map[int64]questSeriesVisibleRow, len(pendingRows))
 	minTimeMS, maxTimeMS := int64(0), int64(0)
 	for _, pending := range pendingRows {
@@ -731,7 +722,7 @@ func waitForQuestSeriesVisible(ctx context.Context, q *ormStorage.Queries, info 
 		for _, field := range binding.Fields {
 			normVal, valueErr := normalizeSeriesFieldValue(field.Type, pending.Values[field.Name])
 			if valueErr != nil {
-				return errs.NewMsg(core.ErrBadConfig, "series row field %q invalid: %v", field.Name, valueErr)
+				return nil, errs.NewMsg(core.ErrBadConfig, "series row field %q invalid: %v", field.Name, valueErr)
 			}
 			values[field.Name] = normVal
 		}
@@ -755,74 +746,113 @@ func waitForQuestSeriesVisible(ctx context.Context, q *ormStorage.Queries, info 
 	for _, field := range binding.Fields {
 		selectCols = append(selectCols, ormStorage.QuoteIdent(field.Name))
 	}
-	var sqlText string
-	var args []any
+	plan := &questSeriesVisibility{expected: expected}
 	if len(expected) == 1 {
-		sqlText = fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s = $2",
+		plan.sqlText = fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s = $2",
 			strings.Join(selectCols, ", "),
 			ormStorage.QuoteIdent(binding.Table),
 			ormStorage.QuoteIdent(binding.SIDColumn),
 			ormStorage.QuoteIdent(binding.TimeColumn),
 		)
-		args = []any{sid, time.UnixMilli(minTimeMS).UTC()}
+		plan.args = []any{sid, time.UnixMilli(minTimeMS).UTC()}
 	} else {
-		sqlText = fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s >= $2 AND %s <= $3",
+		plan.sqlText = fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s >= $2 AND %s <= $3",
 			strings.Join(selectCols, ", "),
 			ormStorage.QuoteIdent(binding.Table),
 			ormStorage.QuoteIdent(binding.SIDColumn),
 			ormStorage.QuoteIdent(binding.TimeColumn),
 			ormStorage.QuoteIdent(binding.TimeColumn),
 		)
-		args = []any{sid, time.UnixMilli(minTimeMS).UTC(), time.UnixMilli(maxTimeMS).UTC()}
+		plan.args = []any{sid, time.UnixMilli(minTimeMS).UTC(), time.UnixMilli(maxTimeMS).UTC()}
 	}
-	ok, err := q.WaitSeries(ctx, func() (bool, error) {
-		if len(expected) == 1 {
-			var got *orm.DataRecord
-			for timeMS, want := range expected {
-				rec, scanErr := scanSeriesRecord(q.DB.QueryRow(ctx, sqlText, args...), binding.Fields)
-				if errors.Is(scanErr, pgx.ErrNoRows) {
-					return false, nil
-				}
-				if scanErr != nil {
-					return false, scanErr
-				}
-				got = rec
-				return rec.Sid == want.sid && rec.TimeMS == timeMS && rec.EndMS == want.endMS &&
-					reflect.DeepEqual(rec.Values, want.values), nil
-			}
-			return got != nil, nil
-		}
-		dbRows, queryErr := q.DB.Query(ctx, sqlText, args...)
-		if errors.Is(queryErr, pgx.ErrNoRows) {
-			return false, nil
-		}
-		if queryErr != nil {
-			return false, queryErr
-		}
-		defer dbRows.Close()
-		seen := make(map[int64]struct{}, len(expected))
-		for dbRows.Next() {
-			rec, scanErr := scanSeriesRecord(dbRows, binding.Fields)
+	return plan, nil
+}
+
+// probe reads the planned rows once and reports whether all of them are visible with the expected content. A
+// missing or stale row is "not yet" (false, nil), never an error: the caller polls.
+func (p *questSeriesVisibility) probe(ctx context.Context, q *ormStorage.Queries, fields []orm.SeriesField) (bool, error) {
+	if len(p.expected) == 1 {
+		for timeMS, want := range p.expected {
+			rec, scanErr := scanSeriesRecord(q.DB.QueryRow(ctx, p.sqlText, p.args...), fields)
 			if errors.Is(scanErr, pgx.ErrNoRows) {
 				return false, nil
 			}
 			if scanErr != nil {
 				return false, scanErr
 			}
-			want, ok := expected[rec.TimeMS]
-			if !ok || rec.Sid != want.sid {
-				continue
-			}
-			if rec.EndMS != want.endMS || !reflect.DeepEqual(rec.Values, want.values) {
-				return false, nil
-			}
-			seen[rec.TimeMS] = struct{}{}
+			return rec.Sid == want.sid && rec.TimeMS == timeMS && rec.EndMS == want.endMS &&
+				reflect.DeepEqual(rec.Values, want.values), nil
 		}
-		if err := dbRows.Err(); err != nil {
-			return false, err
+	}
+	dbRows, queryErr := q.DB.Query(ctx, p.sqlText, p.args...)
+	if errors.Is(queryErr, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if queryErr != nil {
+		return false, queryErr
+	}
+	defer dbRows.Close()
+	seen := make(map[int64]struct{}, len(p.expected))
+	for dbRows.Next() {
+		rec, scanErr := scanSeriesRecord(dbRows, fields)
+		if errors.Is(scanErr, pgx.ErrNoRows) {
+			return false, nil
 		}
-		return len(seen) == len(expected), nil
+		if scanErr != nil {
+			return false, scanErr
+		}
+		want, ok := p.expected[rec.TimeMS]
+		if !ok || rec.Sid != want.sid {
+			continue
+		}
+		if rec.EndMS != want.endMS || !reflect.DeepEqual(rec.Values, want.values) {
+			return false, nil
+		}
+		seen[rec.TimeMS] = struct{}{}
+	}
+	if err := dbRows.Err(); err != nil {
+		return false, err
+	}
+	return len(seen) == len(p.expected), nil
+}
+
+// waitQuestSeriesWalApplied waits until the WAL of the series table is applied (writerTxn caught up with the
+// sequencer). A table QuestDB does not list yet counts as not applied.
+func waitQuestSeriesWalApplied(ctx context.Context, q *ormStorage.Queries, binding orm.SeriesBinding) *errs.Error {
+	applied, err := q.WaitSeries(ctx, func() (bool, error) {
+		var sequencerTxn, writerTxn int64
+		err := q.DB.QueryRow(ctx, `SELECT sequencerTxn, writerTxn FROM wal_tables() WHERE name = $1`,
+			binding.Table).Scan(&sequencerTxn, &writerTxn)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return writerTxn >= sequencerTxn, err
 	})
+	if err != nil {
+		return ormStorage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	if !applied {
+		return errs.NewMsg(core.ErrDbReadFail, "questdb series WAL not applied in time: table=%s", binding.Table)
+	}
+	return nil
+}
+
+// waitForQuestSeriesVisible waits until the table WAL is applied and the pending rows (or, without any, the row
+// at wantTimeMS) read back as written. It reports a timeout as an error and never clears anything: a caller
+// keeps its recovery state when this fails.
+func waitForQuestSeriesVisible(ctx context.Context, q *ormStorage.Queries, info *orm.SeriesInfo, sid int32, wantTimeMS int64, pendingRows ...*orm.DataRecord) *errs.Error {
+	binding := orm.NormalizedSeriesBinding(info.Binding)
+	if err := waitQuestSeriesWalApplied(ctx, q, binding); err != nil {
+		return err
+	}
+	if len(pendingRows) == 0 {
+		return waitForQuestSeriesKeyVisible(ctx, q, binding, sid, wantTimeMS)
+	}
+	plan, planErr := planQuestSeriesVisibility(binding, sid, pendingRows)
+	if planErr != nil {
+		return planErr
+	}
+	ok, err := q.WaitSeries(ctx, func() (bool, error) { return plan.probe(ctx, q, binding.Fields) })
 	if err != nil {
 		return ormStorage.NewDbErr(core.ErrDbReadFail, err)
 	}

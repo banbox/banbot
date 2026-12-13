@@ -25,7 +25,7 @@ type pgLockSession interface {
 	Exec(ctx context.Context, sql string, args ...any) error
 	QueryBool(ctx context.Context, sql string, args ...any) (bool, error)
 	// Release returns the session; destroy closes it instead, which makes the server drop its advisory locks.
-	Release(destroy bool)
+	Release(ctx context.Context, destroy bool)
 }
 
 type pgxLockSession struct{ conn *pgxpool.Conn }
@@ -41,10 +41,10 @@ func (s pgxLockSession) QueryBool(ctx context.Context, sql string, args ...any) 
 	return ok, err
 }
 
-func (s pgxLockSession) Release(destroy bool) {
+func (s pgxLockSession) Release(ctx context.Context, destroy bool) {
 	if destroy {
 		// a hijacked connection never returns to the pool: closing it ends the session and its locks
-		_ = s.conn.Hijack().Close(context.Background())
+		_ = s.conn.Hijack().Close(context.WithoutCancel(ctx))
 		return
 	}
 	s.conn.Release()
@@ -82,20 +82,20 @@ func withPgSchemaLockSession(ctx context.Context, open func(context.Context) (pg
 	}
 	if err != nil {
 		// the lock state of the session is unknown (a cancelled wait may still be granted): end the session
-		session.Release(true)
+		session.Release(ctx, true)
 		return fmt.Errorf("acquire schema lock: %w", err)
 	}
 	defer func() {
 		// the caller's context may be cancelled already; the lock must go either way
-		unlockCtx, cancel := context.WithTimeout(context.Background(), pgSchemaLockUnlockTimeout)
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pgSchemaLockUnlockTimeout)
 		defer cancel()
 		unlocked, err := session.QueryBool(unlockCtx, `SELECT pg_advisory_unlock($1)`, pgSchemaLockKey)
 		if err != nil || !unlocked {
 			log.Warn("release schema lock failed: closing its session", zap.Error(err))
-			session.Release(true)
+			session.Release(unlockCtx, true)
 			return
 		}
-		session.Release(false)
+		session.Release(unlockCtx, false)
 	}()
 	return fn()
 }

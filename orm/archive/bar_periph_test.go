@@ -4,10 +4,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestVerifyMatchesOnlyTheInstrumentFamilyTable(t *testing.T) {
-	for name, ins := range orm.BarPeriphInstruments() {
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		for _, fam := range orm.BarFamilies() {
 			got := verifyTableMatches(fam.Table("1h"), orm.VerifyKlineSource, ins.BarTable("1h"))
 			if got != (fam.Name == name) {

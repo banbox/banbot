@@ -26,7 +26,8 @@ func isBackendFile(name string) bool {
 var ormSubtrees = map[string]bool{"ormo": true, "ormu": true, "sqlitex": true, "qdbx": true}
 
 // TestEngineBranchesLiveInBackends keeps engine branches inside the Backend implementations: every other file
-// of the orm packages stays within its (shrinking) allowance. Test doubles (_kit.go) are exempt.
+// of the orm packages stays within its (shrinking) allowance. The test-support packages (ormtest, storagetest, ...)
+// hold database doubles that emulate both engines and are exempt.
 func TestEngineBranchesLiveInBackends(t *testing.T) {
 	var files []string
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
@@ -34,7 +35,7 @@ func TestEngineBranchesLiveInBackends(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if ormSubtrees[d.Name()] {
+			if ormSubtrees[d.Name()] || strings.HasSuffix(d.Name(), "test") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -50,7 +51,7 @@ func TestEngineBranchesLiveInBackends(t *testing.T) {
 	sort.Strings(files)
 	seen := map[string]bool{}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_kit.go") || isBackendFile(name) {
+		if strings.HasSuffix(name, "_test.go") || isBackendFile(name) {
 			continue
 		}
 		src, err := os.ReadFile(name)

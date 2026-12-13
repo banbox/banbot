@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 )
@@ -106,22 +106,22 @@ func TestQuestMetadataReservationPropagatesSeedFailure(t *testing.T) {
 func TestQuestMetadataInitialSeedWaitsForOldWALAndReadsMaxOnce(t *testing.T) {
 	future := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	walReads, maxReads := 0, 0
-	db := &orm.MetadataSeedDB{Read: func(sql string, _ ...any) pgx.Row {
+	db := &ormtest.MetadataSeedDB{Read: func(sql string, _ ...any) pgx.Row {
 		if strings.Contains(sql, "wal_tables()") {
 			walReads++
 			writer := int64(4)
 			if walReads > 1 {
 				writer = 5
 			}
-			return orm.ScriptedRow{Values: []any{int64(5), writer, false}}
+			return ormtest.ScriptedRow{Values: []any{int64(5), writer, false}}
 		}
 		maxReads++
 		if walReads != 2 {
 			t.Errorf("max read before old WAL became visible: %d checks", walReads)
 		}
-		return orm.ScriptedRow{Values: []any{future.UnixMicro()}}
+		return ormtest.ScriptedRow{Values: []any{future.UnixMicro()}}
 	}}
-	q := TestQueries(t, db, true, CompactWaitScript(3))
+	q := newTestQueries(t, db, true, CompactWaitScript(3))
 	first, err := q.ReserveMetadataVersions(context.Background(), "adj_factors_q", 2, time.Time{})
 	if err != nil || !first.After(future) {
 		t.Fatalf("initial reservation=%s err=%v, old visible version=%s", first, err, future)
@@ -136,15 +136,15 @@ func TestQuestMetadataInitialSeedWaitsForOldWALAndReadsMaxOnce(t *testing.T) {
 // reservation on a fresh table must seed from "no version yet" instead of failing.
 func TestQuestMetadataInitialSeedAcceptsEmptyTableWithoutRow(t *testing.T) {
 	maxReads := 0
-	db := &orm.MetadataSeedDB{Read: func(sql string, _ ...any) pgx.Row {
+	db := &ormtest.MetadataSeedDB{Read: func(sql string, _ ...any) pgx.Row {
 		if strings.Contains(sql, "wal_tables()") {
-			return orm.ScriptedRow{Values: []any{int64(0), int64(0), false}}
+			return ormtest.ScriptedRow{Values: []any{int64(0), int64(0), false}}
 		}
 		maxReads++
-		return orm.ScriptedRow{Err: pgx.ErrNoRows}
+		return ormtest.ScriptedRow{Err: pgx.ErrNoRows}
 	}}
 	before := time.Now().UTC().Add(-time.Second)
-	q := TestQueries(t, db, true)
+	q := newTestQueries(t, db, true)
 	first, err := q.ReserveMetadataVersions(context.Background(), "adj_factors_q", 1, time.Time{})
 	if err != nil || first.Before(before) || maxReads != 1 {
 		t.Fatalf("empty table seed: first=%s reads=%d err=%v", first, maxReads, err)

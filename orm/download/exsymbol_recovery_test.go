@@ -8,16 +8,19 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := catalog.NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
-	catalog.CleanupSharedSIDReservations(t, allocator)
+	catalogtest.CleanupSharedSIDReservations(t, allocator)
 	state := catalog.NewCatalogWithAllocatorForVenue(allocator, "binance")
 	if err := catalog.BindExSymbolRecoveryDir(state, dataDir); err != nil {
 		t.Fatal(err)
@@ -27,8 +30,8 @@ func TestReconcilePendingExSymbolMarkerConfirmsCachesAndRemoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
-		return catalog.ExSymbolRecoveryDBRow(row, nil)
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+		return catalogtest.ExSymbolRecoveryDBRow(row, nil)
 	}}
 
 	if _, err := catalog.On(storage.NewQueries(db)).WithCatalog(state).AddInstruments(context.Background(), nil); err != nil {

@@ -35,8 +35,7 @@ const (
 	walletSnapshotDeleteBatchSize = 200
 )
 
-func ensureWalletSnapshotTables(db *sqlitex.TrackedDB) *errs.Error {
-	ctx := context.Background()
+func ensureWalletSnapshotTables(ctx context.Context, db *sqlitex.TrackedDB) *errs.Error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS wallet_snapshot (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -94,19 +93,18 @@ func snapshotOrderState(states []*OrderState) *OrderState {
 	return nil
 }
 
-func SaveWalletSnapshot(taskID int64, account string, timeMS int64, items []*WalletSnapshotItem, summary *WalletSnapshotSummary, states ...*OrderState) *errs.Error {
+func SaveWalletSnapshot(ctx context.Context, taskID int64, account string, timeMS int64, items []*WalletSnapshotItem, summary *WalletSnapshotSummary, states ...*OrderState) *errs.Error {
 	if len(items) == 0 {
 		return nil
 	}
-	_, conn, err := snapshotOrderState(states).Conn(true)
+	_, conn, err := snapshotOrderState(states).Conn(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return err
 	}
-	ctx := context.Background()
 	tx, err_ := conn.BeginTx(ctx, nil)
 	if err_ != nil {
 		return errs.New(core.ErrDbExecFail, err_)
@@ -173,16 +171,15 @@ func SaveWalletSnapshot(taskID int64, account string, timeMS int64, items []*Wal
 	return nil
 }
 
-func LoadLatestWalletSnapshot(taskID int64, account string, states ...*OrderState) ([]*WalletSnapshotItem, *WalletSnapshotSummary, *errs.Error) {
-	_, conn, err := snapshotOrderState(states).Conn(true)
+func LoadLatestWalletSnapshot(ctx context.Context, taskID int64, account string, states ...*OrderState) ([]*WalletSnapshotItem, *WalletSnapshotSummary, *errs.Error) {
+	_, conn, err := snapshotOrderState(states).Conn(ctx, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return nil, nil, err
 	}
-	ctx := context.Background()
 	var snapshotID int64
 	err_ := conn.QueryRowContext(ctx, `select id from wallet_snapshot
 		where task_id=? and account=?
@@ -242,16 +239,15 @@ func LoadLatestWalletSnapshot(taskID int64, account string, states ...*OrderStat
 	return items, summary, nil
 }
 
-func LoadWalletSnapshotCompactUntil(taskID int64, account string, states ...*OrderState) (int64, *errs.Error) {
-	_, conn, err := snapshotOrderState(states).Conn(false)
+func LoadWalletSnapshotCompactUntil(ctx context.Context, taskID int64, account string, states ...*OrderState) (int64, *errs.Error) {
+	_, conn, err := snapshotOrderState(states).Conn(ctx, false)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return 0, err
 	}
-	ctx := context.Background()
 	var compactedUntilMS int64
 	err_ := conn.QueryRowContext(ctx, `select compacted_until_ms from wallet_snapshot_compact
 		where task_id=? and account=?`, taskID, account).Scan(&compactedUntilMS)
@@ -264,16 +260,15 @@ func LoadWalletSnapshotCompactUntil(taskID int64, account string, states ...*Ord
 	return compactedUntilMS, nil
 }
 
-func SaveWalletSnapshotCompactUntil(taskID int64, account string, compactedUntilMS int64, states ...*OrderState) *errs.Error {
-	_, conn, err := snapshotOrderState(states).Conn(true)
+func SaveWalletSnapshotCompactUntil(ctx context.Context, taskID int64, account string, compactedUntilMS int64, states ...*OrderState) *errs.Error {
+	_, conn, err := snapshotOrderState(states).Conn(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return err
 	}
-	ctx := context.Background()
 	if _, err := conn.ExecContext(ctx, `insert into wallet_snapshot_compact
 		(task_id, account, compacted_until_ms, updated_at)
 		values (?, ?, ?, ?)
@@ -286,16 +281,15 @@ func SaveWalletSnapshotCompactUntil(taskID int64, account string, compactedUntil
 	return nil
 }
 
-func FindEarliestWalletSnapshotTime(taskID int64, account string, beforeMS int64, states ...*OrderState) (int64, *errs.Error) {
-	_, conn, err := snapshotOrderState(states).Conn(false)
+func FindEarliestWalletSnapshotTime(ctx context.Context, taskID int64, account string, beforeMS int64, states ...*OrderState) (int64, *errs.Error) {
+	_, conn, err := snapshotOrderState(states).Conn(ctx, false)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return 0, err
 	}
-	ctx := context.Background()
 	var timeMS int64
 	err_ := conn.QueryRowContext(ctx, `select time_ms from wallet_snapshot
 		where task_id=? and account=? and time_ms<?
@@ -310,19 +304,18 @@ func FindEarliestWalletSnapshotTime(taskID int64, account string, beforeMS int64
 	return timeMS, nil
 }
 
-func CompactWalletSnapshotsByHour(taskID int64, account string, startMS int64, endMS int64, states ...*OrderState) (int, *errs.Error) {
+func CompactWalletSnapshotsByHour(ctx context.Context, taskID int64, account string, startMS int64, endMS int64, states ...*OrderState) (int, *errs.Error) {
 	if endMS <= startMS {
 		return 0, nil
 	}
-	_, conn, err := snapshotOrderState(states).Conn(true)
+	_, conn, err := snapshotOrderState(states).Conn(ctx, true)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
-	if err := ensureWalletSnapshotTables(conn); err != nil {
+	if err := ensureWalletSnapshotTables(ctx, conn); err != nil {
 		return 0, err
 	}
-	ctx := context.Background()
 	rows, err_ := conn.QueryContext(ctx, `select id, time_ms from wallet_snapshot
 		where task_id=? and account=? and time_ms>=? and time_ms<?
 		order by time_ms asc, id asc`, taskID, account, startMS, endMS)

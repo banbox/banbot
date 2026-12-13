@@ -239,9 +239,9 @@ func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exgmarket.Ma
 
 // loadMarketVenues loads what the instrument master knows of every venue of the markets into the query's
 // catalog.
-func loadMarketVenues(q *ormStorage.Queries, markets *exgmarket.Markets) *errs.Error {
+func loadMarketVenues(ctx context.Context, q *ormStorage.Queries, markets *exgmarket.Markets) *errs.Error {
 	for _, venue := range marketVenueIDs(markets) {
-		if err := ormCatalog.On(q).LoadVenue(venue); err != nil {
+		if err := ormCatalog.On(q).LoadVenue(ctx, venue); err != nil {
 			return err
 		}
 	}

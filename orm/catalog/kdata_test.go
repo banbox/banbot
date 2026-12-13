@@ -1,4 +1,4 @@
-package catalog
+package catalog_test
 
 import (
 	"fmt"
@@ -6,23 +6,24 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestFetchOhlcvs(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := InitApp()
+	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
 	}
-	exchange := orm.TestExchange
+	exchange := ormtest.TestExchange
 	pair := "BTC/USDT:USDT"
 	curMS := btime.UTCStamp()
 	limit := 127
 	start := curMS - int64(limit)*60000
 	arr, err := exchange.FetchOHLCV(pair, "1m", start, limit, nil)
 	if err != nil {
-		orm.SkipIfExchangeUnreachable(t, err)
+		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
 	for _, k := range arr {

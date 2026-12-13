@@ -156,7 +156,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 	if len(engine.Of(job).ExecutionSnapshot().LongOrders) != 0 {
 		t.Fatal("closed adopted order still open on the job")
 	}
-	sess, conn, connErr := rt.Orders.Conn(false)
+	sess, conn, connErr := rt.Orders.Conn(context.Background(), false)
 	if connErr != nil {
 		t.Fatal(connErr)
 	}

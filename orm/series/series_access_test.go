@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestBoundSeriesStorePreservesStoreContract(t *testing.T) {
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("macro")
+	info := ormtest.TestSeriesInfo("macro")
 	target := &orm.Instrument{ID: 7}
 	bound := store.Bind(info, target)
 	ctx := context.Background()
@@ -62,9 +63,9 @@ func TestBoundSeriesStorePreservesStoreContract(t *testing.T) {
 
 func BenchmarkSeriesStoreAccess(b *testing.B) {
 	ctx := context.Background()
-	info := orm.TestSeriesInfo("macro")
+	info := ormtest.TestSeriesInfo("macro")
 	target := &orm.Instrument{ID: 7}
-	repo := &orm.StubStoreRepo{QueryRows: []*orm.DataRecord{{Sid: 7, TimeMS: 1, EndMS: 2, Values: map[string]any{"value": 1.0, "null": nil}}}}
+	repo := &ormtest.StubStoreRepo{QueryRows: []*orm.DataRecord{{Sid: 7, TimeMS: 1, EndMS: 2, Values: map[string]any{"value": 1.0, "null": nil}}}}
 	store := NewSeriesStore(repo)
 	bound := store.Bind(info, target)
 	b.Run("Read", func(b *testing.B) {

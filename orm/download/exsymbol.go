@@ -44,7 +44,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *catalog.Catalog, exchange b
 	if exInfo == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	return ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
+	return ensureCurSymbolsWithRuntimeConfig(context.Background(), state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, allowRetired, nil)
 }
 
@@ -67,7 +67,7 @@ func EnsureCurSymbolsSkippingUnavailable(state *catalog.Catalog, exchange banexg
 	if exInfo == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	err = ensureCurSymbolsWithRuntimeConfig(state, exchange, exInfo.ID, symbols,
+	err = ensureCurSymbolsWithRuntimeConfig(context.Background(), state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, true, &skipped)
 	return skipped, err
 }
@@ -84,17 +84,17 @@ type SkippedPair struct {
 }
 
 // retiredWindowReason says why a catalog-known symbol has no stored data inside cfg.TimeRange.
-func retiredWindowReason(state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) string {
+func retiredWindowReason(ctx context.Context, state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) string {
 	item := state.ResolveVenue(exchangeName, symbol)
 	if item == nil {
 		var err error
-		if item, err = catalogSymbolLookup(state, exchangeName, symbol); err != nil || item == nil {
+		if item, err = catalogSymbolLookup(ctx, state, exchangeName, symbol); err != nil || item == nil {
 			return "no_stored_data"
 		}
 	}
 	var lo, hi int64
 	for _, tf := range retiredRangeTimeFrames {
-		a, b, err := klineRangeLookup(state, item.ID, tf)
+		a, b, err := klineRangeLookup(ctx, state, item.ID, tf)
 		if err != nil || b <= 0 {
 			continue
 		}
@@ -118,7 +118,7 @@ func retiredWindowReason(state *catalog.Catalog, exchangeName, symbol string, cf
 // table, stored identities of retired symbols (allowRetired), and, when skipped is given, retired symbols the catalog
 // knows but that have no stored data inside the window are left out and appended to *skipped (a pool in which every
 // symbol is unavailable is an ErrInvalidSymbol).
-func resolveEnsureList(state *catalog.Catalog, exInfo *banexg.ExgInfo, marMap banexg.MarketMap, exchangeName string, symbols []string,
+func resolveEnsureList(ctx context.Context, state *catalog.Catalog, exInfo *banexg.ExgInfo, marMap banexg.MarketMap, exchangeName string, symbols []string,
 	cfg *config.Config, allowRetired bool, skipped *[]SkippedPair,
 ) ([]*orm.Instrument, *errs.Error) {
 	exsList := make([]*orm.Instrument, 0, len(symbols))
@@ -131,13 +131,13 @@ func resolveEnsureList(state *catalog.Catalog, exInfo *banexg.ExgInfo, marMap ba
 			known := false
 			if allowRetired {
 				var storedErr *errs.Error
-				stored, known, storedErr = storedRetiredLookup(state, exchangeName, symbol, cfg)
+				stored, known, storedErr = storedRetiredLookup(ctx, state, exchangeName, symbol, cfg)
 				if storedErr != nil {
 					return nil, storedErr
 				}
 			}
 			if stored == nil && known && skipped != nil {
-				*skipped = append(*skipped, SkippedPair{Symbol: symbol, Reason: retiredWindowReason(state, exchangeName, symbol, cfg)}) // known to the catalog, no stored data in this window: unavailable, not an error
+				*skipped = append(*skipped, SkippedPair{Symbol: symbol, Reason: retiredWindowReason(ctx, state, exchangeName, symbol, cfg)}) // known to the catalog, no stored data in this window: unavailable, not an error
 				continue
 			}
 			if stored == nil {
@@ -162,7 +162,7 @@ func resolveEnsureList(state *catalog.Catalog, exInfo *banexg.ExgInfo, marMap ba
 	return exsList, nil
 }
 
-func ensureCurSymbolsWithRuntimeConfig(state *catalog.Catalog, exchange banexg.BanExchange, exchangeName string,
+func ensureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, exchangeName string,
 	symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool, skipped *[]SkippedPair,
 ) *errs.Error {
 	if state == nil {
@@ -178,25 +178,24 @@ func ensureCurSymbolsWithRuntimeConfig(state *catalog.Catalog, exchange banexg.B
 	if err != nil {
 		return err
 	}
-	exsList, resErr := resolveEnsureList(state, exchange.Info(), marMap, exchangeName, symbols, cfg, allowRetired, skipped)
+	exsList, resErr := resolveEnsureList(ctx, state, exchange.Info(), marMap, exchangeName, symbols, cfg, allowRetired, skipped)
 	if resErr != nil {
 		return resErr
 	}
-	return state.EnsureVenueInstruments(exchangeName, exsList)
+	return state.EnsureVenueInstruments(ctx, exchangeName, exsList)
 }
 
 // catalogSymbolLookup reads one symbol identity from the stored catalog (exsymbol); nil = the catalog does not
 // know it. StorageHooks.CatalogSymbolLookup replaces it in tests.
-func catalogSymbolLookup(state *catalog.Catalog, exchangeName, symbol string) (*orm.Instrument, error) {
+func catalogSymbolLookup(ctx context.Context, state *catalog.Catalog, exchangeName, symbol string) (*orm.Instrument, error) {
 	if hook := storage.Attached[catalogHooks](state.Storage()).SymbolLookup; hook != nil {
 		return hook(state, exchangeName, symbol)
 	}
-	q, conn, cerr := state.Conn(context.Background())
+	q, conn, cerr := state.Conn(ctx)
 	if cerr != nil {
 		return nil, cerr
 	}
 	defer conn.Release()
-	ctx := context.Background()
 	list, err := catalog.On(q).ListInstruments(ctx, exchangeName)
 	if err != nil {
 		return nil, err
@@ -228,16 +227,16 @@ var retiredRangeTimeFrames = []string{"1d", "1h", "15m", "5m", "1m"}
 
 // klineRangeLookup returns the stored [start, stop) range of a symbol/timeframe (0, 0 = none).
 // StorageHooks.KlineRangeLookup replaces it in tests.
-func klineRangeLookup(state *catalog.Catalog, sid int32, timeFrame string) (int64, int64, error) {
+func klineRangeLookup(ctx context.Context, state *catalog.Catalog, sid int32, timeFrame string) (int64, int64, error) {
 	if hook := storage.Attached[catalogHooks](state.Storage()).KlineRangeLookup; hook != nil {
 		return hook(state, sid, timeFrame)
 	}
-	q, conn, err := state.Conn(context.Background())
+	q, conn, err := state.Conn(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer conn.Release()
-	start, stop := series.On(q).GetKlineRange(sid, timeFrame)
+	start, stop := series.On(q).GetKlineRange(ctx, sid, timeFrame)
 	return start, stop, nil
 }
 
@@ -245,28 +244,28 @@ func klineRangeLookup(state *catalog.Catalog, sid int32, timeFrame string) (int6
 // replayed: the catalog knows it and its stored kline range (range metadata of the common timeframes, not the
 // possibly synthetic DelistMs) overlaps the backtest window cfg.TimeRange. A symbol whose data ends before the
 // window starts is not replayable (it would be dropped from every decision grid and only dilute the pool).
-func RetiredSymbolReplayable(state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) bool {
-	exs, err := storedRetiredSymbol(state, exchangeName, symbol, cfg)
+func RetiredSymbolReplayable(ctx context.Context, state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) bool {
+	exs, err := storedRetiredSymbol(ctx, state, exchangeName, symbol, cfg)
 	return err == nil && exs != nil
 }
 
 // storedRetiredSymbol returns a copy of the stored identity (listing/delisting times kept, so ensuring it never
 // rewrites the catalog row) of a symbol that the catalog knows and whose stored data overlaps the backtest window;
 // nil = not replayable.
-func storedRetiredSymbol(state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) (*orm.Instrument, *errs.Error) {
-	item, _, err := storedRetiredLookup(state, exchangeName, symbol, cfg)
+func storedRetiredSymbol(ctx context.Context, state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) (*orm.Instrument, *errs.Error) {
+	item, _, err := storedRetiredLookup(ctx, state, exchangeName, symbol, cfg)
 	return item, err
 }
 
 // storedRetiredLookup is storedRetiredSymbol that also says whether the catalog knows the symbol at all (known with a
 // nil item = known, but no stored data inside the window).
-func storedRetiredLookup(state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) (*orm.Instrument, bool, *errs.Error) {
+func storedRetiredLookup(ctx context.Context, state *catalog.Catalog, exchangeName, symbol string, cfg *config.Config) (*orm.Instrument, bool, *errs.Error) {
 	if state == nil || cfg == nil || cfg.TimeRange == nil || cfg.TimeRange.StartMS <= 0 {
 		return nil, false, nil
 	}
 	if state.SymbolCount() == 0 {
 		// load the stored catalog without inserting anything
-		if err := state.EnsureInstruments(nil, exchangeName); err != nil {
+		if err := state.EnsureInstrumentsContext(ctx, nil, exchangeName); err != nil {
 			return nil, false, err
 		}
 	}
@@ -275,7 +274,7 @@ func storedRetiredLookup(state *catalog.Catalog, exchangeName, symbol string, cf
 		// the runtime state may hold only the symbols registered so far (it is not necessarily empty): ask the stored catalog
 		// itself, without touching the state
 		var err error
-		if item, err = catalogSymbolLookup(state, exchangeName, symbol); err != nil {
+		if item, err = catalogSymbolLookup(ctx, state, exchangeName, symbol); err != nil {
 			return nil, false, errs.New(core.ErrDbReadFail, err)
 		}
 		if item == nil || item.ID <= 0 {
@@ -284,7 +283,7 @@ func storedRetiredLookup(state *catalog.Catalog, exchangeName, symbol string, cf
 	}
 	startMS, endMS := cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	for _, tf := range retiredRangeTimeFrames {
-		lo, hi, err := klineRangeLookup(state, item.ID, tf)
+		lo, hi, err := klineRangeLookup(ctx, state, item.ID, tf)
 		if err != nil {
 			return nil, true, errs.New(core.ErrDbReadFail, err)
 		}
@@ -307,14 +306,14 @@ func resolveEnsuredSymbol(allocator *catalog.SIDAllocator, state *catalog.Catalo
 
 // InitListDatesWithExchange initializes listing metadata using an explicit
 // exchange, avoiding process-global exchange lookup for runtime-owned states.
-func InitListDatesWithExchange(state *catalog.Catalog, exchange banexg.BanExchange) *errs.Error {
+func InitListDatesWithExchange(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange) *errs.Error {
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
-	pq, conn2, err2 := state.Conn(context.Background())
+	pq, conn2, err2 := state.Conn(ctx)
 	if err2 != nil {
 		return err2
 	}
@@ -343,7 +342,7 @@ func InitListDatesWithExchange(state *catalog.Catalog, exchange banexg.BanExchan
 			changed = true
 		}
 		if changed {
-			err_ := spq.SetListMS(context.Background(), catalog.SetListMSParams{
+			err_ := spq.SetListMS(ctx, catalog.SetListMSParams{
 				ID:       exs.ID,
 				ListMs:   listMS,
 				DelistMs: delistMS,
@@ -359,7 +358,7 @@ func InitListDatesWithExchange(state *catalog.Catalog, exchange banexg.BanExchan
 // EnsureListDatesWithStateAndOptions performs low-frequency listing-date
 // discovery with an explicit download/network policy. The supplied query and
 // symbol state remain the only mutable owners touched by this operation.
-func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Catalog, exchange banexg.BanExchange,
+func EnsureListDatesWithStateAndOptions(ctx context.Context, sess *storage.Queries, state *catalog.Catalog, exchange banexg.BanExchange,
 	exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument, options storage.KlineRuntimeOptions) *errs.Error {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return err
@@ -372,31 +371,7 @@ func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Ca
 		return errs.NewMsg(core.ErrBadConfig, "EnsureListDates: exchange is required")
 	}
 	if !canDownload {
-		// Listing time unknown: a strict replay cannot be audited without it; a plain no-download backtest reads
-		// what the library holds for the symbol and only warns.
-		check := func(exs *orm.Instrument) *errs.Error {
-			if exs != nil && exs.ListMs != 0 {
-				return nil
-			}
-			if options.StrictReplay {
-				return orm.KlineDownloadDisabledError("EnsureListDates")
-			}
-			if exs != nil {
-				log.Warn("listing time unknown, reading the stored klines as they are", zap.String("symbol", exs.Symbol))
-			}
-			return nil
-		}
-		for _, exs := range exsMap {
-			if err := check(exs); err != nil {
-				return err
-			}
-		}
-		for _, exs := range exsList {
-			if err := check(exs); err != nil {
-				return err
-			}
-		}
-		return nil
+		return checkListDatesKnown(options, exsMap, exsList)
 	}
 	exInfo := exchange.Info()
 	if exInfo.MarketType != banexg.MarketSpot {
@@ -408,28 +383,7 @@ func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Ca
 		return errs.New(core.ErrBadConfig, stateErr)
 	}
 	generation := state.CatalogGeneration()
-	state.TryListMu.Lock()
-	if state.TryListIDs == nil {
-		state.TryListIDs = make(map[int32]bool)
-	}
-	candidates := make([]*orm.Instrument, 0, (len(exsMap)+len(exsList))/4)
-	addCandidate := func(v *orm.Instrument) {
-		if v == nil || v.ListMs != 0 {
-			return
-		}
-		if state.TryListIDs[v.ID] {
-			return
-		}
-		state.TryListIDs[v.ID] = true
-		candidates = append(candidates, catalog.CloneExSymbol(v))
-	}
-	for _, v := range exsMap {
-		addCandidate(v)
-	}
-	for _, v := range exsList {
-		addCandidate(v)
-	}
-	state.TryListMu.Unlock()
+	candidates := claimListCandidates(state, exsMap, exsList)
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -443,7 +397,6 @@ func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Ca
 		prgBar = cliui.NewPrgBar(cacheNum, "InitListDates")
 		defer prgBar.Close()
 	}
-	var err *errs.Error
 	for i, exs := range candidates {
 		if !state.HasCatalogGeneration(generation) {
 			return nil
@@ -451,47 +404,129 @@ func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Ca
 		if prgBar != nil {
 			prgBar.Add(1)
 		}
-		startMS := core.MSMinStamp
-		var listMS int64
-		if hasFetch {
-			var klines []*banexg.Kline
-			klines, err = exchange.FetchOHLCV(exs.Symbol, "1m", startMS, 1, nil)
-			if len(klines) > 0 {
-				listMS = klines[0].Time
-			}
-		} else {
-			var rows []*orm.DataSeries
-			rows, err = series.On(sess).Read(context.Background(), series.ReadRequest{Ins: exs, TimeFrame: "1m", StartMS: startMS, EndMS: 0, Limit: 1, WithUnfinished: false})
-			if len(rows) > 0 {
-				listMS = rows[0].TimeMS
-			}
-		}
+		listMS, err := discoverListMS(ctx, sess, exchange, exs, hasFetch)
 		if err != nil {
 			return err
 		}
 		if listMS > 0 {
-			unlockCatalog, current := state.LockCatalogGeneration(generation)
+			latest, current, err := storeListMS(ctx, sess, state, generation, exs, listMS)
 			if !current {
 				return nil
 			}
-			err_ := catalog.On(sess).SetListMSWithBase(context.Background(), state, catalog.SetListMSParams{
-				ID:       exs.ID,
-				ListMs:   listMS,
-				DelistMs: exs.DelistMs,
-			}, exs)
-			unlockCatalog()
-			if err_ != nil {
-				return storage.NewDbErr(core.ErrDbExecFail, err_)
+			if err != nil {
+				return err
 			}
-			if latest := state.BySID(exs.ID); latest != nil {
-				exs = latest
+			if latest != nil {
 				candidates[i] = latest
 			}
 		}
 	}
-	// Metadata updates use copy-on-write snapshots. Refresh caller-owned
-	// containers so filters and setup code observe the new snapshot without
-	// mutating an object that may already be read by another goroutine.
+	refreshListDateSnapshots(state, exsMap, exsList)
+	return nil
+}
+
+// checkListDatesKnown is the listing-date policy of a runtime that cannot download. Listing time unknown: a
+// strict replay cannot be audited without it; a plain no-download backtest reads what the library holds for the
+// symbol and only warns.
+func checkListDatesKnown(options storage.KlineRuntimeOptions, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) *errs.Error {
+	check := func(exs *orm.Instrument) *errs.Error {
+		if exs != nil && exs.ListMs != 0 {
+			return nil
+		}
+		if options.StrictReplay {
+			return orm.KlineDownloadDisabledError("EnsureListDates")
+		}
+		if exs != nil {
+			log.Warn("listing time unknown, reading the stored klines as they are", zap.String("symbol", exs.Symbol))
+		}
+		return nil
+	}
+	for _, exs := range exsMap {
+		if err := check(exs); err != nil {
+			return err
+		}
+	}
+	for _, exs := range exsList {
+		if err := check(exs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// needsListDiscovery reports whether the listing date of v is still to be discovered: it is unknown and no
+// discovery was attempted before (tried). Pure.
+func needsListDiscovery(v *orm.Instrument, tried map[int32]bool) bool {
+	return v != nil && v.ListMs == 0 && !tried[v.ID]
+}
+
+// claimListCandidates selects the instruments whose listing date is to be discovered and marks them as tried in
+// the state (TryListIDs, under TryListMu), so that concurrent and later calls skip them. It returns clones.
+func claimListCandidates(state *catalog.Catalog, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) []*orm.Instrument {
+	state.TryListMu.Lock()
+	defer state.TryListMu.Unlock()
+	if state.TryListIDs == nil {
+		state.TryListIDs = make(map[int32]bool)
+	}
+	candidates := make([]*orm.Instrument, 0, (len(exsMap)+len(exsList))/4)
+	add := func(v *orm.Instrument) {
+		if !needsListDiscovery(v, state.TryListIDs) {
+			return
+		}
+		state.TryListIDs[v.ID] = true
+		candidates = append(candidates, catalog.CloneExSymbol(v))
+	}
+	for _, v := range exsMap {
+		add(v)
+	}
+	for _, v := range exsList {
+		add(v)
+	}
+	return candidates
+}
+
+// discoverListMS finds the listing time of exs as the first 1m bar, from the venue (hasFetch) or the stored
+// bars; 0 when there is none.
+func discoverListMS(ctx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, hasFetch bool) (int64, *errs.Error) {
+	startMS := core.MSMinStamp
+	if hasFetch {
+		klines, err := exchange.FetchOHLCV(exs.Symbol, "1m", startMS, 1, nil)
+		if len(klines) > 0 {
+			return klines[0].Time, err
+		}
+		return 0, err
+	}
+	rows, err := series.On(sess).Read(ctx, series.ReadRequest{Ins: exs, TimeFrame: "1m", StartMS: startMS, EndMS: 0, Limit: 1, WithUnfinished: false})
+	if len(rows) > 0 {
+		return rows[0].TimeMS, err
+	}
+	return 0, err
+}
+
+// storeListMS writes the discovered listing time of exs under the catalog generation lock. current=false: the
+// catalog generation changed meanwhile, nothing was written and the whole discovery stops. latest is the
+// catalog's refreshed snapshot of the instrument.
+func storeListMS(ctx context.Context, sess *storage.Queries, state *catalog.Catalog, generation uint64, exs *orm.Instrument, listMS int64) (latest *orm.Instrument, current bool, err *errs.Error) {
+	unlockCatalog, current := state.LockCatalogGeneration(generation)
+	if !current {
+		return nil, false, nil
+	}
+	err_ := catalog.On(sess).SetListMSWithBase(ctx, state, catalog.SetListMSParams{
+		ID:       exs.ID,
+		ListMs:   listMS,
+		DelistMs: exs.DelistMs,
+	}, exs)
+	unlockCatalog()
+	if err_ != nil {
+		return nil, true, storage.NewDbErr(core.ErrDbExecFail, err_)
+	}
+	return state.BySID(exs.ID), true, nil
+}
+
+// refreshListDateSnapshots replaces the entries of the caller-owned containers with the catalog's latest
+// snapshots. Metadata updates use copy-on-write snapshots: filters and setup code observe the new snapshot
+// without mutating an object that may already be read by another goroutine.
+func refreshListDateSnapshots(state *catalog.Catalog, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) {
 	for id := range exsMap {
 		if item := state.BySID(id); item != nil {
 			exsMap[id] = item
@@ -504,7 +539,6 @@ func EnsureListDatesWithStateAndOptions(sess *storage.Queries, state *catalog.Ca
 			}
 		}
 	}
-	return nil
 }
 
 // LookupVenueMarket returns a venue's metadata of a symbol from its whole market table, whatever market type the

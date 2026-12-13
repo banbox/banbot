@@ -1,4 +1,4 @@
-package adjust
+package adjust_test
 
 import (
 	"context"
@@ -10,105 +10,108 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/adjust/adjusttest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 )
 
 func TestCorpActionsRoundTripIdempotentSaveAndTombstones(t *testing.T) {
-	orm.AdjBothBackends(t, func(t *testing.T, quest bool) {
-		env := NewAdjTestEnv(t, quest, 5)
+	ormtest.AdjBothBackends(t, func(t *testing.T, quest bool) {
+		env := adjusttest.NewAdjTestEnv(t, quest, 5)
 		ctx, q, db := context.Background(), env.Q, env.Db
 		table := storage.CorpActionTablePg
 		if quest {
 			table = storage.CorpActionTableQ
 		}
-		want := orm.AdjTestActions(7)
-		other := &orm.CorpAction{Sid: 8, ExMS: 10 * orm.AdjTestDay, Type: orm.CorpDividend, Cash: 1}
-		n, err := On(q).SaveCorpActions(ctx, append([]*orm.CorpAction{want[2], other}, want[:2]...))
+		want := ormtest.AdjTestActions(7)
+		other := &orm.CorpAction{Sid: 8, ExMS: 10 * ormtest.AdjTestDay, Type: orm.CorpDividend, Cash: 1}
+		n, err := adjust.On(q).SaveCorpActions(ctx, append([]*orm.CorpAction{want[2], other}, want[:2]...))
 		if err != nil || n != 4 {
 			t.Fatalf("first save wrote %d rows, err=%v", n, err)
 		}
 		// every column, ascending by ex time then type, only the asked instrument
-		if got := ListActions(t, q, 7, 0, 0); !reflect.DeepEqual(got, []orm.CorpAction{*want[0], *want[1], *want[2]}) {
+		if got := adjusttest.ListActions(t, q, 7, 0, 0); !reflect.DeepEqual(got, []orm.CorpAction{*want[0], *want[1], *want[2]}) {
 			t.Fatalf("stored actions = %+v", got)
 		}
-		if got := ListActions(t, q, 7, 10*orm.AdjTestDay, 30*orm.AdjTestDay); len(got) != 2 || got[1].Type != orm.CorpSplit {
+		if got := adjusttest.ListActions(t, q, 7, 10*ormtest.AdjTestDay, 30*ormtest.AdjTestDay); len(got) != 2 || got[1].Type != orm.CorpSplit {
 			t.Fatalf("range [start, end) = %+v", got)
 		}
-		if got := ListActions(t, q, 7, 10*orm.AdjTestDay+1, 0); len(got) != 1 || got[0].Type != orm.CorpRights {
+		if got := adjusttest.ListActions(t, q, 7, 10*ormtest.AdjTestDay+1, 0); len(got) != 1 || got[0].Type != orm.CorpRights {
 			t.Fatalf("open range = %+v", got)
 		}
 
 		// unchanged rows are not rewritten
 		writes := db.Execs(table)
-		if n, err := On(q).SaveCorpActions(ctx, orm.AdjTestActions(7)); err != nil || n != 0 || db.Execs(table) != writes {
+		if n, err := adjust.On(q).SaveCorpActions(ctx, ormtest.AdjTestActions(7)); err != nil || n != 0 || db.Execs(table) != writes {
 			t.Fatalf("repeated save wrote %d rows (%d statements), err=%v", n, db.Execs(table)-writes, err)
 		}
 		// a changed fact writes that action only
 		changed := *want[0]
 		changed.Cash = 0.4
-		if n, err := On(q).SaveCorpActions(ctx, []*orm.CorpAction{&changed, want[1]}); err != nil || n != 1 {
+		if n, err := adjust.On(q).SaveCorpActions(ctx, []*orm.CorpAction{&changed, want[1]}); err != nil || n != 1 {
 			t.Fatalf("changed save wrote %d rows, err=%v", n, err)
 		}
-		if got := ListActions(t, q, 7, 0, 0); got[0].Cash != 0.4 || len(got) != 3 {
+		if got := adjusttest.ListActions(t, q, 7, 0, 0); got[0].Cash != 0.4 || len(got) != 3 {
 			t.Fatalf("after change = %+v", got)
 		}
 		if quest {
-			if v := db.actionVersions(7, changed.Key()); v != 2 {
+			if v := db.ActionVersions(7, changed.Key()); v != 2 {
 				t.Fatalf("questdb keeps %d versions of the changed action, want 2", v)
 			}
-			if v := db.actionVersions(7, want[1].Key()); v != 1 {
+			if v := db.ActionVersions(7, want[1].Key()); v != 1 {
 				t.Fatalf("questdb rewrote an unchanged action: %d versions", v)
 			}
 		}
 
 		// removal is a tombstone: the row stays, readers do not see it
-		if n, err := On(q).DelCorpActions(ctx, 7, want[1].Key(), orm.CorpActionKey{ExMS: 99, Type: orm.CorpSplit}); err != nil || n != 1 {
+		if n, err := adjust.On(q).DelCorpActions(ctx, 7, want[1].Key(), orm.CorpActionKey{ExMS: 99, Type: orm.CorpSplit}); err != nil || n != 1 {
 			t.Fatalf("delete removed %d rows, err=%v", n, err)
 		}
-		if got := ListActions(t, q, 7, 0, 0); len(got) != 2 || got[0].Type != orm.CorpDividend || got[1].Type != orm.CorpRights {
+		if got := adjusttest.ListActions(t, q, 7, 0, 0); len(got) != 2 || got[0].Type != orm.CorpDividend || got[1].Type != orm.CorpRights {
 			t.Fatalf("after delete = %+v", got)
 		}
 		tomb := false
-		for _, row := range db.currentActions(7) {
-			tomb = tomb || (row.Key() == want[1].Key() && row.deleted && row.Ratio == 1.5)
+		for _, row := range db.CurrentActions(7) {
+			tomb = tomb || (row.Key() == want[1].Key() && row.Deleted && row.Ratio == 1.5)
 		}
 		if !tomb {
-			t.Fatalf("the removed action has no tombstone row: %+v", db.currentActions(7))
+			t.Fatalf("the removed action has no tombstone row: %+v", db.CurrentActions(7))
 		}
-		if n, err := On(q).DelCorpActions(ctx, 7, want[1].Key()); err != nil || n != 0 {
+		if n, err := adjust.On(q).DelCorpActions(ctx, 7, want[1].Key()); err != nil || n != 0 {
 			t.Fatalf("deleting a removed action wrote %d rows, err=%v", n, err)
 		}
 		// saving a removed action makes it live again
-		if n, err := On(q).SaveCorpActions(ctx, []*orm.CorpAction{want[1]}); err != nil || n != 1 {
+		if n, err := adjust.On(q).SaveCorpActions(ctx, []*orm.CorpAction{want[1]}); err != nil || n != 1 {
 			t.Fatalf("revive wrote %d rows, err=%v", n, err)
 		}
-		if got := ListActions(t, q, 7, 0, 0); len(got) != 3 {
+		if got := adjusttest.ListActions(t, q, 7, 0, 0); len(got) != 3 {
 			t.Fatalf("after revive = %+v", got)
 		}
 		if quest {
-			if v := db.actionVersions(7, want[1].Key()); v != 3 {
+			if v := db.ActionVersions(7, want[1].Key()); v != 3 {
 				t.Fatalf("questdb versions of the removed and revived action = %d, want 3", v)
 			}
 		}
 
 		// purge by time range, the corporate-action part of deleting an instrument's data
-		if n, err := On(q).PurgeCorpActions(ctx, 7, 20*orm.AdjTestDay, 0); err != nil || n != 1 {
+		if n, err := adjust.On(q).PurgeCorpActions(ctx, 7, 20*ormtest.AdjTestDay, 0); err != nil || n != 1 {
 			t.Fatalf("range purge removed %d rows, err=%v", n, err)
 		}
-		if n, err := On(q).PurgeCorpActions(ctx, 7, 0, 0); err != nil || n != 2 {
+		if n, err := adjust.On(q).PurgeCorpActions(ctx, 7, 0, 0); err != nil || n != 2 {
 			t.Fatalf("full purge removed %d rows, err=%v", n, err)
 		}
-		if got := ListActions(t, q, 7, 0, 0); len(got) != 0 {
+		if got := adjusttest.ListActions(t, q, 7, 0, 0); len(got) != 0 {
 			t.Fatalf("after purge = %+v", got)
 		}
-		if got := ListActions(t, q, 8, 0, 0); len(got) != 1 {
+		if got := adjusttest.ListActions(t, q, 8, 0, 0); len(got) != 1 {
 			t.Fatalf("purge touched another instrument: %+v", got)
 		}
 	})
 }
 
 func TestSaveCorpActionsRejectsInvalidActionsBeforeWriting(t *testing.T) {
-	env := NewAdjTestEnv(t, true, 3)
+	env := adjusttest.NewAdjTestEnv(t, true, 3)
 	for name, item := range map[string]*orm.CorpAction{
 		"no sid":           {ExMS: 1, Type: orm.CorpSplit, Ratio: 2},
 		"no ex time":       {Sid: 1, Type: orm.CorpSplit, Ratio: 2},
@@ -118,7 +121,7 @@ func TestSaveCorpActionsRejectsInvalidActionsBeforeWriting(t *testing.T) {
 		"rights without":   {Sid: 1, ExMS: 1, Type: orm.CorpRights, Cash: 3},
 	} {
 		good := &orm.CorpAction{Sid: 1, ExMS: 5, Type: orm.CorpSplit, Ratio: 2}
-		if _, err := On(env.Q).SaveCorpActions(context.Background(), []*orm.CorpAction{good, item}); err == nil || err.Code != core.ErrBadConfig {
+		if _, err := adjust.On(env.Q).SaveCorpActions(context.Background(), []*orm.CorpAction{good, item}); err == nil || err.Code != core.ErrBadConfig {
 			t.Fatalf("%s: err = %v", name, err)
 		}
 	}
@@ -128,48 +131,48 @@ func TestSaveCorpActionsRejectsInvalidActionsBeforeWriting(t *testing.T) {
 }
 
 func TestSaveCorpActionsQuestPollsUntilTheVersionsAreVisible(t *testing.T) {
-	env := NewAdjTestEnv(t, true, 5)
-	env.Db.applyAfter = 2 // the first two probes still miss the inserted versions
-	if n, err := On(env.Q).SaveCorpActions(context.Background(), orm.AdjTestActions(7)); err != nil || n != 3 {
+	env := adjusttest.NewAdjTestEnv(t, true, 5)
+	env.Db.ApplyAfter = 2 // the first two probes still miss the inserted versions
+	if n, err := adjust.On(env.Q).SaveCorpActions(context.Background(), ormtest.AdjTestActions(7)); err != nil || n != 3 {
 		t.Fatalf("save wrote %d rows, err=%v", n, err)
 	}
-	if env.Db.actionProbes != 3 {
-		t.Fatalf("visibility polls = %d, want 3", env.Db.actionProbes)
+	if env.Db.ActionProbes != 3 {
+		t.Fatalf("visibility polls = %d, want 3", env.Db.ActionProbes)
 	}
-	if got := ListActions(t, env.Q, 7, 0, 0); len(got) != 3 {
+	if got := adjusttest.ListActions(t, env.Q, 7, 0, 0); len(got) != 3 {
 		t.Fatalf("visible actions = %+v", got)
 	}
 	// versions are strictly increasing in write order
-	for i := 1; i < len(env.Db.actions); i++ {
-		if !env.Db.actions[i].ts.After(env.Db.actions[i-1].ts) {
+	for i := 1; i < len(env.Db.Actions); i++ {
+		if !env.Db.Actions[i].Ts.After(env.Db.Actions[i-1].Ts) {
 			t.Fatalf("version %d does not follow version %d", i, i-1)
 		}
 	}
 }
 
 func TestSaveCorpActionsQuestVisibilityTimeoutKeepsRowsAndRetryWritesNothing(t *testing.T) {
-	env := NewAdjTestEnv(t, true, 3)
+	env := adjusttest.NewAdjTestEnv(t, true, 3)
 	ctx, db := context.Background(), env.Db
-	db.applyAfter = -1 // the WAL never applies inside the wait
-	n, err := On(env.Q).SaveCorpActions(ctx, orm.AdjTestActions(7))
-	orm.RequireAdjErr(t, err, core.ErrDbReadFail, "table=corp_action_q sid=7")
-	if n != 3 || db.actionProbes != 3 {
-		t.Fatalf("written=%d polls=%d, want 3 rows and the whole wait budget of 3", n, db.actionProbes)
+	db.ApplyAfter = -1 // the WAL never applies inside the wait
+	n, err := adjust.On(env.Q).SaveCorpActions(ctx, ormtest.AdjTestActions(7))
+	ormtest.RequireAdjErr(t, err, core.ErrDbReadFail, "table=corp_action_q sid=7")
+	if n != 3 || db.ActionProbes != 3 {
+		t.Fatalf("written=%d polls=%d, want 3 rows and the whole wait budget of 3", n, db.ActionProbes)
 	}
-	if len(db.pendingActions) != 3 || db.Execs(storage.CorpActionTableQ) != 1 {
-		t.Fatalf("a timeout must keep the written versions and write nothing else: pending=%d log=%v", len(db.pendingActions), db.Log)
+	if len(db.PendingActions) != 3 || db.Execs(storage.CorpActionTableQ) != 1 {
+		t.Fatalf("a timeout must keep the written versions and write nothing else: pending=%d log=%v", len(db.PendingActions), db.Log)
 	}
-	for _, v := range db.pendingActions {
-		if v.row.deleted {
-			t.Fatalf("timeout rolled a version back with a tombstone: %+v", v.row)
+	for _, v := range db.PendingActions {
+		if v.Row.Deleted {
+			t.Fatalf("timeout rolled a version back with a tombstone: %+v", v.Row)
 		}
 	}
 
 	// While the WAL is still behind, a second writer must not plan from the empty read.
-	db.walLag[storage.CorpActionTableQ] = -1
-	_, err = On(env.Q).SaveCorpActions(ctx, orm.AdjTestActions(7))
-	orm.RequireAdjErr(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=corp_action_q sid=7")
-	if _, err = On(env.Q).DelCorpActions(ctx, 7, orm.AdjTestActions(7)[0].Key()); err == nil {
+	db.WalLag[storage.CorpActionTableQ] = -1
+	_, err = adjust.On(env.Q).SaveCorpActions(ctx, ormtest.AdjTestActions(7))
+	ormtest.RequireAdjErr(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=corp_action_q sid=7")
+	if _, err = adjust.On(env.Q).DelCorpActions(ctx, 7, ormtest.AdjTestActions(7)[0].Key()); err == nil {
 		t.Fatal("a removal planned from an unapplied WAL")
 	}
 	if db.Execs(storage.CorpActionTableQ) != 1 {
@@ -177,29 +180,29 @@ func TestSaveCorpActionsQuestVisibilityTimeoutKeepsRowsAndRetryWritesNothing(t *
 	}
 
 	// The WAL applies later. The retry finds the rows and writes nothing.
-	db.walLag[storage.CorpActionTableQ] = 0
-	db.apply()
-	if n, err := On(env.Q).SaveCorpActions(ctx, orm.AdjTestActions(7)); err != nil || n != 0 || db.Execs(storage.CorpActionTableQ) != 1 {
+	db.WalLag[storage.CorpActionTableQ] = 0
+	db.Apply()
+	if n, err := adjust.On(env.Q).SaveCorpActions(ctx, ormtest.AdjTestActions(7)); err != nil || n != 0 || db.Execs(storage.CorpActionTableQ) != 1 {
 		t.Fatalf("retry wrote %d rows (log %v), err=%v", n, db.Log, err)
 	}
-	if got := ListActions(t, env.Q, 7, 0, 0); len(got) != 3 {
+	if got := adjusttest.ListActions(t, env.Q, 7, 0, 0); len(got) != 3 {
 		t.Fatalf("after retry = %+v", got)
 	}
 }
 
 func TestSaveCorpActionsQuestWaitsForAppliedWalAndRejectsSuspended(t *testing.T) {
-	env := NewAdjTestEnv(t, true, 5)
+	env := adjusttest.NewAdjTestEnv(t, true, 5)
 	ctx, db := context.Background(), env.Db
-	db.walLag[storage.CorpActionTableQ] = 2
-	if _, err := On(env.Q).SaveCorpActions(ctx, orm.AdjTestActions(7)); err != nil {
+	db.WalLag[storage.CorpActionTableQ] = 2
+	if _, err := adjust.On(env.Q).SaveCorpActions(ctx, ormtest.AdjTestActions(7)); err != nil {
 		t.Fatal(err)
 	}
-	if db.walProbes[storage.CorpActionTableQ] < 3 {
-		t.Fatalf("WAL polls before planning = %d, want at least 3", db.walProbes[storage.CorpActionTableQ])
+	if db.WalProbes[storage.CorpActionTableQ] < 3 {
+		t.Fatalf("WAL polls before planning = %d, want at least 3", db.WalProbes[storage.CorpActionTableQ])
 	}
-	db.walSuspended[storage.CorpActionTableQ] = true
-	_, err := On(env.Q).SaveCorpActions(ctx, []*orm.CorpAction{{Sid: 7, ExMS: 50 * orm.AdjTestDay, Type: orm.CorpSplit, Ratio: 2}})
-	orm.RequireAdjErr(t, err, core.ErrDbReadFail, "suspended")
+	db.WalSuspended[storage.CorpActionTableQ] = true
+	_, err := adjust.On(env.Q).SaveCorpActions(ctx, []*orm.CorpAction{{Sid: 7, ExMS: 50 * ormtest.AdjTestDay, Type: orm.CorpSplit, Ratio: 2}})
+	ormtest.RequireAdjErr(t, err, core.ErrDbReadFail, "suspended")
 	if db.Execs(storage.CorpActionTableQ) != 1 {
 		t.Fatalf("wrote to a suspended table: %v", db.Log)
 	}
@@ -209,9 +212,9 @@ func TestAdjustmentTablesAreRegisteredForBothBackends(t *testing.T) {
 	if _, compacted := storage.CompactTables[storage.CorpActionTableQ]; compacted || !storage.IsVersionedTable(storage.CorpActionTableQ) {
 		t.Fatalf("%s must be a versioned table that is never compacted", storage.CorpActionTableQ)
 	}
-	meta, ok := storage.CompactTables[AdjFactorTableQ]
+	meta, ok := storage.CompactTables[adjust.AdjFactorTableQ]
 	if !ok || !strings.Contains(meta.SelectCols, "share") {
-		t.Fatalf("%s compaction must carry the share column: %+v", AdjFactorTableQ, meta)
+		t.Fatalf("%s compaction must carry the share column: %+v", adjust.AdjFactorTableQ, meta)
 	}
 	qdb := storage.DdlQdbMigrations
 	for _, want := range []string{

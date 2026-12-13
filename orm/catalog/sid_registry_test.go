@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
-	db := orm.NewSIDRegistryFakeDB()
+	db := ormtest.NewSIDRegistryFakeDB()
 	first := newSymbolSIDRegistryForDB(db)
 	second := newSymbolSIDRegistryForDB(db)
 	arg := &orm.Instrument{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
@@ -61,7 +62,7 @@ func TestSIDRegistryConcurrentLogicalReservationIsStable(t *testing.T) {
 }
 
 func TestSIDRegistryAdoptPreservesPhysicalSID(t *testing.T) {
-	db := orm.NewSIDRegistryFakeDB()
+	db := ormtest.NewSIDRegistryFakeDB()
 	registry := newSymbolSIDRegistryForDB(db)
 	item := &orm.Instrument{ID: 41, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	reservation, err := registry.Adopt(context.Background(), item)
@@ -82,7 +83,7 @@ func TestSIDRegistryAdoptPreservesPhysicalSID(t *testing.T) {
 // A re-scoped instrument (venue id -> listing MIC) keeps its sid: Adopt moves the registry row instead of
 // failing on the unique sid, and the old identity is free for a new instrument.
 func TestSIDRegistryAdoptRekeysRescopedInstrument(t *testing.T) {
-	db := orm.NewSIDRegistryFakeDB()
+	db := ormtest.NewSIDRegistryFakeDB()
 	registry := newSymbolSIDRegistryForDB(db)
 	ctx := context.Background()
 	if _, err := registry.Adopt(ctx, &orm.Instrument{ID: 7, Scope: "alpaca", Asset: "stock", Kind: orm.KindSpot, Symbol: "AAPL"}); err != nil {
@@ -106,7 +107,7 @@ func TestSIDRegistryAdoptRekeysRescopedInstrument(t *testing.T) {
 }
 
 func TestSIDRegistryRetriesAfterInitializationFailure(t *testing.T) {
-	db := orm.NewSIDRegistryFakeDB()
+	db := ormtest.NewSIDRegistryFakeDB()
 	attempts := 0
 	registry := &SymbolSIDRegistry{openFn: func(context.Context) (sidRegistryDB, func(), error) {
 		attempts++
@@ -133,7 +134,7 @@ func TestSIDAllocatorRejectsRegistrySwitchAfterLocalReservation(t *testing.T) {
 	if got := allocator.reserveSID(orm.InstrumentKey("test", "BTC/USDT"), 1); got != 1 {
 		t.Fatalf("local SID reservation = %d, want 1", got)
 	}
-	registry := newSymbolSIDRegistryForDB(orm.NewSIDRegistryFakeDB())
+	registry := newSymbolSIDRegistryForDB(ormtest.NewSIDRegistryFakeDB())
 	if err := allocator.BindSIDRegistry(registry); err == nil {
 		t.Fatal("allocator switched SID authority after local reservation")
 	}

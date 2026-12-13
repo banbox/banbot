@@ -212,8 +212,8 @@ func (q Store) DelAdjFactors(ctx context.Context, sid int32) error {
 
 // DelFactors removes the factor points with startMS <= start_ms < endMS (0 = unbounded) of the lines sid takes
 // part in, as owner or as contract.
-func (q Store) DelFactors(sid int32, startMS, endMS int64) *errs.Error {
-	return q.delFactors(context.Background(), sid, startMS, endMS)
+func (q Store) DelFactors(ctx context.Context, sid int32, startMS, endMS int64) *errs.Error {
+	return q.delFactors(ctx, sid, startMS, endMS)
 }
 
 func (q Store) delFactors(ctx context.Context, sid int32, startMS, endMS int64) *errs.Error {

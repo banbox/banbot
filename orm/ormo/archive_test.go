@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -23,13 +24,13 @@ func archiveView(taskID, id int64, filled float64) *InOutOrder {
 func TestArchiveOrderWritesOneHistoricalRowPerKey(t *testing.T) {
 	state := NewOrderState()
 	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := InitLiveTasksWithState(state, []string{"default"}, "runtime", false); err != nil {
+	if err := InitLiveTasksWithState(context.Background(), state, []string{"default"}, "runtime", false); err != nil {
 		t.Fatal(err)
 	}
 	taskID := state.GetTaskID("default")
 	view := archiveView(taskID, 9_000_000_001, 1)
 
-	rowID, err := state.ArchiveOrder(view, "acct/ts/lot-1")
+	rowID, err := state.ArchiveOrder(context.Background(), view, "acct/ts/lot-1")
 	if err != nil || rowID <= 0 {
 		t.Fatalf("archive: id=%d err=%v", rowID, err)
 	}
@@ -38,29 +39,29 @@ func TestArchiveOrderWritesOneHistoricalRowPerKey(t *testing.T) {
 		t.Fatalf("projection was modified: id=%d enter=%d info=%v", view.ID, view.Enter.ID, view.Info)
 	}
 	// A repeated call (crash before the caller recorded success) reuses the row.
-	again, err := state.ArchiveOrder(view, "acct/ts/lot-1")
+	again, err := state.ArchiveOrder(context.Background(), view, "acct/ts/lot-1")
 	if err != nil || again != rowID {
 		t.Fatalf("repeat archive: id=%d want %d err=%v", again, rowID, err)
 	}
 	// Another position closing at the same instant is a different row.
-	other, err := state.ArchiveOrder(archiveView(taskID, 9_000_000_002, 1), "acct/ts/lot-2")
+	other, err := state.ArchiveOrder(context.Background(), archiveView(taskID, 9_000_000_002, 1), "acct/ts/lot-2")
 	if err != nil || other == rowID || other <= 0 {
 		t.Fatalf("second lot: id=%d err=%v", other, err)
 	}
 	// Never-filled and still-open views are not history.
-	if id, err := state.ArchiveOrder(archiveView(taskID, 3, 0), "acct/ts/lot-3"); err != nil || id != 0 {
+	if id, err := state.ArchiveOrder(context.Background(), archiveView(taskID, 3, 0), "acct/ts/lot-3"); err != nil || id != 0 {
 		t.Fatalf("unfilled order archived: id=%d err=%v", id, err)
 	}
 	open := archiveView(taskID, 4, 1)
 	open.Status = InOutStatusFullEnter
-	if id, err := state.ArchiveOrder(open, "acct/ts/lot-4"); err != nil || id != 0 {
+	if id, err := state.ArchiveOrder(context.Background(), open, "acct/ts/lot-4"); err != nil || id != 0 {
 		t.Fatalf("open order archived: id=%d err=%v", id, err)
 	}
-	if _, err := state.ArchiveOrder(view, ""); err == nil {
+	if _, err := state.ArchiveOrder(context.Background(), view, ""); err == nil {
 		t.Fatal("archive without a key accepted")
 	}
 
-	sess, conn, err := state.Conn(false)
+	sess, conn, err := state.Conn(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -186,7 +186,7 @@ func (r *EquityRecorder) recordAccount(account string, now int64, refresh bool) 
 	if err != nil || in.TaskID <= 0 {
 		return err
 	}
-	_, conn, err := r.deps.Orders.Conn(true)
+	_, conn, err := r.deps.Orders.Conn(ctx, true)
 	if err != nil {
 		return err
 	}

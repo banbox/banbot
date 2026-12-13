@@ -1,4 +1,4 @@
-package orm
+package orm_test
 
 import (
 	"reflect"
@@ -7,6 +7,8 @@ import (
 	"time"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
@@ -15,14 +17,14 @@ import (
 // The facts the fixtures were chosen for really are in the stored columns (a round trip of zero values would
 // prove nothing).
 func TestInstrumentPersistsRuleFactsOfEachAssetClass(t *testing.T) {
-	byName := make(map[string]*Instrument)
-	for _, fx := range InstrumentFixtures() {
-		ins, err := NewInstrument(fx.Venue, fx.Info, fx.Market)
+	byName := make(map[string]*orm.Instrument)
+	for _, fx := range ormtest.InstrumentFixtures() {
+		ins, err := orm.NewInstrument(fx.Venue, fx.Info, fx.Market)
 		if err != nil {
 			t.Fatalf("%s: %v", fx.Name, err)
 		}
 		ins.ID, ins.Ver = 1, 1
-		byName[fx.Name] = StoredInstrument(t, ins, false)
+		byName[fx.Name] = ormtest.StoredInstrument(t, ins, false)
 	}
 	fut := byName["dated future"]
 	if fut.Product != "rb" || fut.Multiplier != 10 || fut.MarginRate != 0.13 || fut.MaxLeverage != 100.0/13 || fut.Expiry != 1768460400000 ||
@@ -71,7 +73,7 @@ func TestInstrumentPersistsRuleFactsOfEachAssetClass(t *testing.T) {
 		t.Fatalf("forex facts = %+v", fx)
 	}
 	// empty JSON columns are stored as empty strings, not as "{}" or "null"
-	args, err := InstrumentArgs(byName["crypto spot"], int64(1))
+	args, err := orm.InstrumentArgs(byName["crypto spot"], int64(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +86,11 @@ func TestScanInstrumentReadsNullsAsZeroValues(t *testing.T) {
 	vals := make([]any, 36)
 	vals[0] = int32(9)
 	vals[2], vals[3] = "OLD/USDT", "binance"
-	got, err := ScanInstrument(FakeRow{Vals: vals})
+	got, err := orm.ScanInstrument(ormtest.FakeRow{Vals: vals})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Instrument{ID: 9, Symbol: "OLD/USDT", Scope: "binance", Asset: banexg.AssetCrypto, Kind: KindSpot}
+	want := &orm.Instrument{ID: 9, Symbol: "OLD/USDT", Scope: "binance", Asset: banexg.AssetCrypto, Kind: orm.KindSpot}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("row of NULLs = %+v, want %+v", got, want)
 	}
@@ -96,28 +98,28 @@ func TestScanInstrumentReadsNullsAsZeroValues(t *testing.T) {
 	nan := 0.0
 	nan /= nan
 	vals[11], vals[12] = nan, nan
-	if got, err = ScanInstrument(FakeRow{Vals: vals}); err != nil || got.Multiplier != 0 || got.Tick != 0 {
+	if got, err = orm.ScanInstrument(ormtest.FakeRow{Vals: vals}); err != nil || got.Multiplier != 0 || got.Tick != 0 {
 		t.Fatalf("NaN doubles = %+v %v, want zeros", got, err)
 	}
 	vals[33] = "{broken"
-	if _, err := ScanInstrument(FakeRow{Vals: vals}); err == nil || !strings.Contains(err.Error(), "sid 9 rules") {
+	if _, err := orm.ScanInstrument(ormtest.FakeRow{Vals: vals}); err == nil || !strings.Contains(err.Error(), "sid 9 rules") {
 		t.Fatalf("broken rules JSON = %v, want an error naming the column", err)
 	}
 }
 
 func TestInstrumentSameFactsIgnoresIdentityAndDefaults(t *testing.T) {
-	base := &Instrument{ID: 1, Ver: 10, Scope: "binance", Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Tick: 0.01,
-		TickLadder: []rule.TickBand{{Upto: 1, Tick: 0.1}}, Fees: InsFees{Items: []rule.SpecFee{{Type: rule.FeeCommission, Rate: 0.001}}}}
+	base := &orm.Instrument{ID: 1, Ver: 10, Scope: "binance", Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Tick: 0.01,
+		TickLadder: []rule.TickBand{{Upto: 1, Tick: 0.1}}, Fees: orm.InsFees{Items: []rule.SpecFee{{Type: rule.FeeCommission, Rate: 0.001}}}}
 	same := base.Clone()
-	same.ID, same.Ver, same.Asset, same.Kind = 7, 99, banexg.AssetCrypto, KindSpot
+	same.ID, same.Ver, same.Asset, same.Kind = 7, 99, banexg.AssetCrypto, orm.KindSpot
 	if !base.SameFacts(same) || !same.SameFacts(base) {
 		t.Fatal("sid, version and defaulted identity fields are not facts")
 	}
-	if SameInstrument(base, same) {
+	if orm.SameInstrument(base, same) {
 		t.Fatal("sameInstrument must compare the sid")
 	}
 	same.ID = base.ID
-	if !SameInstrument(base, same) {
+	if !orm.SameInstrument(base, same) {
 		t.Fatal("same sid and facts must be the same instrument")
 	}
 	if base.Asset != "" || base.Kind != "" {
@@ -130,19 +132,19 @@ func TestInstrumentSameFactsIgnoresIdentityAndDefaults(t *testing.T) {
 	if !empty.SameFacts(emptySlices) {
 		t.Fatal("nil and empty lists are the same fact")
 	}
-	for name, edit := range map[string]func(*Instrument){
-		"scope":     func(s *Instrument) { s.Scope = "okx" },
-		"symbol":    func(s *Instrument) { s.Symbol = "ETH/USDT" },
-		"kind":      func(s *Instrument) { s.Kind = KindPerp },
-		"tick":      func(s *Instrument) { s.Tick = 0.1 },
-		"ladder":    func(s *Instrument) { s.TickLadder[0].Tick = 0.2 },
-		"fee item":  func(s *Instrument) { s.Fees.Items[0].Rate = 0.002 },
-		"rules":     func(s *Instrument) { s.Rules.SellLock = rule.CountOf(0) },
-		"margin":    func(s *Instrument) { s.Margin.InitLong = 0.1 },
-		"delist":    func(s *Instrument) { s.DelistMs = 5 },
-		"agg rules": func(s *Instrument) { s.AggRules = `{"a":"sum"}` },
-		"overrides": func(s *Instrument) { s.RuleOverrides = "x" },
-		"calendar":  func(s *Instrument) { s.CalendarID = "XNAS" },
+	for name, edit := range map[string]func(*orm.Instrument){
+		"scope":     func(s *orm.Instrument) { s.Scope = "okx" },
+		"symbol":    func(s *orm.Instrument) { s.Symbol = "ETH/USDT" },
+		"kind":      func(s *orm.Instrument) { s.Kind = orm.KindPerp },
+		"tick":      func(s *orm.Instrument) { s.Tick = 0.1 },
+		"ladder":    func(s *orm.Instrument) { s.TickLadder[0].Tick = 0.2 },
+		"fee item":  func(s *orm.Instrument) { s.Fees.Items[0].Rate = 0.002 },
+		"rules":     func(s *orm.Instrument) { s.Rules.SellLock = rule.CountOf(0) },
+		"margin":    func(s *orm.Instrument) { s.Margin.InitLong = 0.1 },
+		"delist":    func(s *orm.Instrument) { s.DelistMs = 5 },
+		"agg rules": func(s *orm.Instrument) { s.AggRules = `{"a":"sum"}` },
+		"overrides": func(s *orm.Instrument) { s.RuleOverrides = "x" },
+		"calendar":  func(s *orm.Instrument) { s.CalendarID = "XNAS" },
 	} {
 		changed := base.Clone()
 		edit(changed)
@@ -153,7 +155,7 @@ func TestInstrumentSameFactsIgnoresIdentityAndDefaults(t *testing.T) {
 	if base.TickLadder[0].Tick != 0.1 || base.Fees.Items[0].Rate != 0.001 {
 		t.Fatal("Clone shares its lists")
 	}
-	var none *Instrument
+	var none *orm.Instrument
 	if !none.SameFacts(nil) || none.SameFacts(base) || base.SameFacts(nil) || none.Clone() != nil {
 		t.Fatal("nil handling")
 	}
@@ -161,17 +163,17 @@ func TestInstrumentSameFactsIgnoresIdentityAndDefaults(t *testing.T) {
 
 func TestInstrumentIdentityHelpers(t *testing.T) {
 	for _, c := range []struct {
-		ins      Instrument
+		ins      orm.Instrument
 		legacy   string
 		contract bool
 		short    string
 	}{
-		{Instrument{Symbol: "BTC/USDT", Kind: KindSpot, Base: "BTC", Quote: "USDT"}, banexg.MarketSpot, false, "BTC/USDT"},
-		{Instrument{Symbol: "BTC/USDT:USDT", Kind: KindPerp, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketLinear, true, "BTC/USDT.P"},
-		{Instrument{Symbol: "BTC/USD:BTC", Kind: KindPerp, Inverse: true, Base: "BTC", Quote: "USD", Settle: "BTC"}, banexg.MarketInverse, true, "BTC/USD:BTC"},
-		{Instrument{Symbol: "BTC/USDT:USDT-260327", Kind: KindFuture, Base: "BTC", Quote: "USDT", Settle: "USDT", Expiry: 1774598400000}, banexg.MarketLinear, true, "BTC/USDT.260327"},
-		{Instrument{Symbol: "BTC-C", Kind: KindOption, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketOption, true, "BTC-C"},
-		{Instrument{Symbol: "CPI_US"}, "", false, "CPI_US"},
+		{orm.Instrument{Symbol: "BTC/USDT", Kind: orm.KindSpot, Base: "BTC", Quote: "USDT"}, banexg.MarketSpot, false, "BTC/USDT"},
+		{orm.Instrument{Symbol: "BTC/USDT:USDT", Kind: orm.KindPerp, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketLinear, true, "BTC/USDT.P"},
+		{orm.Instrument{Symbol: "BTC/USD:BTC", Kind: orm.KindPerp, Inverse: true, Base: "BTC", Quote: "USD", Settle: "BTC"}, banexg.MarketInverse, true, "BTC/USD:BTC"},
+		{orm.Instrument{Symbol: "BTC/USDT:USDT-260327", Kind: orm.KindFuture, Base: "BTC", Quote: "USDT", Settle: "USDT", Expiry: 1774598400000}, banexg.MarketLinear, true, "BTC/USDT.260327"},
+		{orm.Instrument{Symbol: "BTC-C", Kind: orm.KindOption, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketOption, true, "BTC-C"},
+		{orm.Instrument{Symbol: "CPI_US"}, "", false, "CPI_US"},
 	} {
 		if got := exgmarket.MarketTypeOf(c.ins.Kind, c.ins.Inverse); got != c.legacy {
 			t.Errorf("%s: MarketTypeOf = %q, want %q", c.ins.Symbol, got, c.legacy)
@@ -183,12 +185,12 @@ func TestInstrumentIdentityHelpers(t *testing.T) {
 			t.Errorf("%s: ToShort = %q, want %q", c.ins.Symbol, got, c.short)
 		}
 	}
-	var none *Instrument
+	var none *orm.Instrument
 	if none.IsContract() {
 		t.Fatal("nil instrument")
 	}
-	ins := &Instrument{Scope: "XNAS", Symbol: "AAPL", Ver: 1_700_000_000_000_001}
-	if ins.Key() != "XNAS:AAPL" || InstrumentKey("XNAS", "AAPL") != ins.Key() {
+	ins := &orm.Instrument{Scope: "XNAS", Symbol: "AAPL", Ver: 1_700_000_000_000_001}
+	if ins.Key() != "XNAS:AAPL" || orm.InstrumentKey("XNAS", "AAPL") != ins.Key() {
 		t.Fatalf("Key = %q", ins.Key())
 	}
 	if got := ins.VerTime(); got.UnixMicro() != ins.Ver || got.Location() != time.UTC {
@@ -197,7 +199,7 @@ func TestInstrumentIdentityHelpers(t *testing.T) {
 }
 
 func TestInstrumentSpecCarriesRuleOverrides(t *testing.T) {
-	ins := &Instrument{Scope: "binance", Symbol: "BTC/USDT", Asset: banexg.AssetCrypto, Kind: KindSpot}
+	ins := &orm.Instrument{Scope: "binance", Symbol: "BTC/USDT", Asset: banexg.AssetCrypto, Kind: orm.KindSpot}
 	spec, err := ins.Spec()
 	if err != nil || spec.Override != nil {
 		t.Fatalf("spec without overrides = %+v %v", spec, err)
@@ -209,14 +211,14 @@ func TestInstrumentSpecCarriesRuleOverrides(t *testing.T) {
 }
 
 func TestNewInstrumentRejectsMarketsWithoutIdentity(t *testing.T) {
-	if _, err := NewInstrument("binance", nil, &banexg.Market{}); err == nil {
+	if _, err := orm.NewInstrument("binance", nil, &banexg.Market{}); err == nil {
 		t.Fatal("a market without a symbol has no identity")
 	}
-	if _, err := NewInstrument("", nil, &banexg.Market{Symbol: "X"}); err == nil {
+	if _, err := orm.NewInstrument("", nil, &banexg.Market{Symbol: "X"}); err == nil {
 		t.Fatal("a market with neither a listing exchange nor a venue has no scope")
 	}
 	// without venue info no calendar is derived
-	ins, err := NewInstrument("binance", nil, &banexg.Market{Symbol: "X/Y", Base: "X", Quote: "Y", Spot: true, Active: true})
+	ins, err := orm.NewInstrument("binance", nil, &banexg.Market{Symbol: "X/Y", Base: "X", Quote: "Y", Spot: true, Active: true})
 	if err != nil || ins.CalendarID != "" || ins.TZ != "" || ins.Scope != "binance" {
 		t.Fatalf("NewInstrument without info = %+v %v", ins, err)
 	}

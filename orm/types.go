@@ -98,3 +98,8 @@ func (s *SeriesOHLCV) ToInfoKline() *InfoKline {
 		IsWarmUp: s.IsWarmUp,
 	}
 }
+
+// AdjFactorOptions are the inputs of an adjustment-factor calculation: OutPath is the output directory.
+type AdjFactorOptions struct {
+	OutPath string
+}

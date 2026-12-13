@@ -960,7 +960,7 @@ func purgeSpiderKlineUn(deps *data.RuntimeDeps) *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	return ormSeries.On(sess).PurgeKlineUn()
+	return ormSeries.On(sess).PurgeKlineUn(deps.Context())
 }
 
 func (s *LiveSpider) getMiner(exgName, market string) *Miner {

@@ -239,7 +239,7 @@ func (r *RefData) fxFunc(d *FilterContext) refdata.FXRateFunc {
 		if d.ConfigView() != nil {
 			base = d.ConfigView().BaseCurrency
 		}
-		r.fx = refdata.NewFXRates(refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
+		r.fx = refdata.NewFXRates(d.context(), refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
 			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(storage)), d.Symbols, refdata.FXStoreOptions{})})
 	}
 	return r.fx.Rate

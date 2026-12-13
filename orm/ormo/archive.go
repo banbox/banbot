@@ -21,19 +21,19 @@ const OdInfoArchiveKey = "archive_key"
 // key and close time is returned instead of inserting a second one, so a caller
 // may repeat the call after a crash between this write and its own bookkeeping.
 // Orders that never filled are not history and return 0.
-func (s *OrderState) ArchiveOrder(od *InOutOrder, key string) (int64, *errs.Error) {
+func (s *OrderState) ArchiveOrder(ctx context.Context, od *InOutOrder, key string) (int64, *errs.Error) {
 	if od == nil || od.IOrder == nil || od.Enter == nil || key == "" {
 		return 0, errs.NewMsg(errs.CodeParamRequired, "archive requires a finished order and a stable key")
 	}
 	if od.Status != InOutStatusFullExit || od.Enter.Filled == 0 {
 		return 0, nil
 	}
-	sess, conn, err := s.Conn(true)
+	sess, conn, err := s.Conn(ctx, true)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
-	existing, err := sess.GetOrders(GetOrdersArgs{
+	existing, err := sess.GetOrdersContext(ctx, GetOrdersArgs{
 		TaskID: od.TaskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		CloseAfter: od.ExitAt - 1, CloseBefore: od.ExitAt + 1,
 	})
@@ -58,22 +58,22 @@ func (s *OrderState) ArchiveOrder(od *InOutOrder, key string) (int64, *errs.Erro
 	if _, err = row.GetInfoText(); err != nil {
 		return 0, err
 	}
-	tx, err_ := conn.BeginTx(context.Background(), nil)
+	tx, err_ := conn.BeginTx(ctx, nil)
 	if err_ != nil {
 		return 0, errs.New(core.ErrDbExecFail, err_)
 	}
 	defer tx.Rollback()
 	sess = sess.WithTx(tx)
-	if err = row.IOrder.saveAdd(sess); err != nil {
+	if err = row.IOrder.saveAdd(ctx, sess); err != nil {
 		return 0, err
 	}
 	row.Enter.InoutID = row.ID
-	if err = row.Enter.saveAdd(sess); err != nil {
+	if err = row.Enter.saveAdd(ctx, sess); err != nil {
 		return 0, err
 	}
 	if row.Exit != nil && row.Exit.Symbol != "" {
 		row.Exit.InoutID = row.ID
-		if err = row.Exit.saveAdd(sess); err != nil {
+		if err = row.Exit.saveAdd(ctx, sess); err != nil {
 			return 0, err
 		}
 	}
