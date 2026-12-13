@@ -160,6 +160,17 @@ WHERE c.account=? AND a.key_json=? AND c.kind='strategy' AND c.strategy=? AND c.
 	return result, nil
 }
 
+// decodeOrderStateFact reads an OrderState event payload in either stored form.
+func decodeOrderStateFact(body []byte) (store.OrderStateEvent, error) {
+	var fact store.OrderStateEvent
+	document, err := store.EventJSON("OrderState", body)
+	if err != nil {
+		return fact, err
+	}
+	err = json.Unmarshal(document, &fact)
+	return fact, err
+}
+
 func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instrument ledger.Instrument) error {
 	orderSide := make(map[string]string)
 	stateSeen := make(map[string]ledger.RealOrderState)
@@ -206,12 +217,8 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 			}
 			event.OrderID, event.Time = fact.OrderID, lifecycleTime(fact.AtMS)
 		case "OrderState":
-			var fact store.OrderStateEvent
-			document, err := store.EventJSON(kind, body)
+			fact, err := decodeOrderStateFact(body)
 			if err != nil {
-				return err
-			}
-			if err := json.Unmarshal(document, &fact); err != nil {
 				return err
 			}
 			for _, allocation := range fact.Allocations {
