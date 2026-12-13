@@ -5,10 +5,11 @@
 ## 定位与职责
 
 - **exg/**：banbot 与 banexg 之间的薄适配层，按职责拆成四个子包（根目录 `exg/` 无 Go 代码）：
-  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`，没有全能接口与转发包装；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（价格、数量与手续费精度由调用方直接用 `exchange.PrecPrice`/`PrecAmount`/`PrecFee`）；
+  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`，没有全能接口与转发包装；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（由调用方直接用 banexg `Venue` 的 `Prec*` 系列，本层不再包装）；
   - `exg/market`（装配）：为每个 Runtime 按配置 `markets` 创建 `MarketCtx` 与场所会话（`NewMarkets`，无进程级默认交易所与实例缓存），把 `venues.<id>` 参数、市场类型、账户凭证翻译为 banexg options，账户到场所的映射与规则补丁；
   - `exg/calendarsync`：banexg 日历到 `calendar.Calendar` 的转换（`calendar_id` 推导）、持久化接口与同步/装载；
   - `exg/rulemap`：`banexg.Market` 到 `rule.Spec` 的映射。
+- 分工原则：banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）与可选能力接口提供交易所差异；banbot 只做通用映射（`rulemap`、`calendarsync`），其余由 `rule/profile` 的数据兜底，代码中不按场所名或市场名分支（AGENTS.md 开发规约）。数据场所与交易场所分离：同一品种的行情与下单可落在不同场所，二者共用一个 `sid`。
 - **goods/**：品种（交易对）筛选流水线。第一个过滤器必须是 `IProducer`，负责生成候选标的；其余过滤器按 config 顺序逐个过滤；最后应用 pairmgr 的 offset / limit，写入该 Runtime 的 `core.State`。所有入口都要求 `goods.FilterContext`。
 - **doc/cn_markets/**：纯文档，无对应 Go 包。内容为国内期货/股票的数据源、柜台接入（CTP、XTP 等）、期货交易规则（主力连续、复权、合约编码）。仓库代码没有针对国内市场的分支：国内场所（如 banexg 的 `tushare`、`china`、`tqsdk`）与其他场所一样经 `markets` 配置接入，规则来自内置 profile（`cn_stock`、`cn_future`，见 [10](10_rule.md)）。
 
@@ -94,20 +95,18 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 - **会话（`exg/market/market.go`）**：`NewMarkets` 用 `bex.New` 得到 `banexg.Venue` 后原样放入 `*Venue`，不再包装；缺失的能力在调用点经 `Capability`/`Require` 暴露为 `CodeNotSupport`。
 - **可选能力接口**（adapter 实现即生效，未实现则走降级）：
 
-| 接口 | 定义位置 | 作用 | banexg 实际实现 |
-|------|----------|------|------------------------|
-| `PriceSymbolCapability` | exg/venue/symbol.go（同名接口亦在 banexg/intf.go） | 解析交易所专有符号 | `alpaca`、`china`、`tiger`、`webull` |
-| `ClientOrderCapability` | banexg/client_order.go，exg/venue/client_order.go 别名 | 生成 client order id | `aster`、`backpack`、`binance`、`bingx`、`bybit`、`edgex`、`gate`、`grvt`、`hyperliquid`、`ig`、`kucoin`、`mexc`、`okx`、`pacifica` |
-| `OHLCVArchiveFetcher` | banexg/intf.go | 按归档读取 K 线 | `aster`、`binance`（binance/vision.go） |
-| `PriceOHLCVArchiveFetcher` | banexg/intf.go | 按归档读取合约 `mark`/`index`/`premiumIndex` 价格 K 线 | `aster`、`binance`（binance/vision.go，月度/日度 `markPriceKlines`/`indexPriceKlines`/`premiumIndexKlines` zip） |
-| `FundingRateArchiveFetcher` | banexg/intf.go | 按归档读取永续合约历史资金费率 | `aster`、`binance`（binance/vision.go，月度 `fundingRate` zip） |
-| `DerivativesMetricsArchiveFetcher` | banexg/intf.go | 按归档读取永续合约 5m `metrics` 历史持仓量与多空比并按 `last` 重采样 | `aster`、`binance`（binance/vision.go，日度 `metrics` zip） |
-| `DerivativesMetricsFetcher` | banexg/intf.go | 读取合约持仓量与多空比历史快照（归档 + 近端 REST 衔接） | `aster`、`binance`（Vision 日度 `metrics` + `fapiData`/`dapiData` 近 30 天 REST）、`bybit`（V5 `open-interest` + `account-ratio`） |
-| `ContractChainFetcher` | banexg/asset_futures.go | `FetchContracts`（某品种当前上市合约，按到期升序）与 `FetchMainContract`（主力合约）；`goods` 的 `future` producer 与 `data` 的实盘换月同步（`orm.SyncRollTableFromVenue`）经 `venue.Require` 使用 | `databento`、`tqsdk`、`tradovate` |
-| `AccountDownloadCapability` | banexg/intf.go | 异步账户导出 | **未见任何实现** |
-| `ArchiveURLCapability` | banexg/intf.go | 构造归档下载 URL | **未见任何实现** |
-| `MarketHistoryProvider` | banexg/intf.go | `FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`banexg.MarketVersion{FromMS, Market}`）；`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 | **未见任何实现**（交易所接口只给当前市场表） |
-| `MarketSetter` | banexg/intf.go | `SetMarkets(markets)` 替换场所已加载的市场表并重建索引；回测历史市场快照（`catalog.mergeHistoricalMarketSnapshot`）经它安装 | 所有基于 `*banexg.Exchange` 的适配器 |
+| 接口 | 定义位置 | 作用 |
+|------|----------|------|
+| `PriceSymbolCapability` | exg/venue/symbol.go（同名接口亦在 banexg/intf.go） | 解析交易所专有符号 |
+| `ClientOrderCapability` | banexg/client_order.go，exg/venue/client_order.go 别名 | 生成 client order id |
+| `OHLCVArchiveFetcher` / `PriceOHLCVArchiveFetcher` / `FundingRateArchiveFetcher` | banexg/intf.go | 按归档读取 K 线、合约 `mark`/`index`/`premiumIndex` 价格 K 线、永续历史资金费率；`venue.FetchPriceOHLCVArchive`/`FetchFundingRateArchive` 无能力时返回 `(nil, false, nil)`，调用方回退 REST |
+| `DerivativesMetricsFetcher` | banexg/intf.go | 合约持仓量与多空比历史快照（归档与近端 REST 衔接由适配器完成）；`venue.FetchDerivativesMetrics` 使用 |
+| `ContractChainFetcher` | banexg/asset_futures.go | `FetchContracts`（某品种当前上市合约，按到期升序）与 `FetchMainContract`（主力合约）；`goods` 的 `future` producer 与 `data` 的实盘换月同步（`orm.SyncRollTableFromVenue`）经 `venue.Require` 使用 |
+| `AccountDownloadCapability` / `ArchiveURLCapability` | banexg/intf.go | 异步账户导出 / 构造归档下载 URL |
+| `MarketHistoryProvider` | banexg/intf.go | `FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`banexg.MarketVersion{FromMS, Market}`）；`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 |
+| `MarketSetter` | banexg/intf.go | `SetMarkets(markets)` 替换场所已加载的市场表并重建索引；回测历史市场快照（`catalog.mergeHistoricalMarketSnapshot`）经它安装 |
+
+哪个适配器实现了哪些能力由 banexg 持有（`bex.Describe(id)` 列出场所的能力与所需凭据字段，`bex.Find[T]()`/`bex.Supports[T](id)` 按能力查询注册表），本文不重复实现矩阵。
 
 
 ### goods
@@ -116,7 +115,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 - **`Producer`**（producers.go）：`GetName()`、`Produce(deps, timeMS) (*Production, *errs.Error)`。`deps` 已限定到一个市场（`deps.Market`，`deps.Exchange` = 该市场的行情场所），`timeMS` 是刷新时刻；producer 必须按 `timeMS` 作答（回测是模拟时钟，指数成分、合约链读取当时的事实而非当前的）。`Production{Symbols, Contracts}`：候选品种（所限定市场行情场所的规范代码）及期货合约链元数据。
 - **`IProducer`**：`Filter` + `Producer`，可作 `pairlists` 首项（`VolumePairFilter`、`MembershipFilter`）。
 - **可选接口**：`ConfigValidator`（`Validate()`）：`CreateFilter` 解码后调用，配置错误在构造过滤器时即报 `ErrBadConfig`。
-- **`FilterContext`**（types.go）：内嵌与 `data.RuntimeDeps` 同一份共享的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`、`Markets`；配置对象用 `ConfigView()`，数据目录用 `DataDir()`），加 `Market`、`Exchange`、`ShowLog`、`AllowRetiredPairs`、`Refs`、`FX`、`LoadBars`、`SkippedPairs`。`FX`（`refdata.FXRateFunc`）把品种计价币换成账户基准币，为 nil 时用 `Storage` 中的 `fx_rate` 序列；`LoadBars`（`BarLoader`）替换榜单读取存量 K 线的实现（研究与测试），为 nil 时读库（允许时先下载）。`Refs`（`*RefData`）是时点过滤器跨刷新复用的参考数据缓存，为 nil 时每次刷新各自从 `Storage` 读取（结果相同，只是不复用）。`Env.Markets` 是 Runtime 的市场集合，选品逐市场进行并按标签顺序拼接；`Market`/`Exchange` 是“一个市场”的作用域（其行情场所），由本包在遍历市场时设置，调用方只在直接针对单个场所工作时设置 `Exchange`。goods 只用这些字段，不读包级状态；`RefreshPairList` / `FilterPairs` 在 `deps` 或其 `Symbols`/`Config`/`Core` 为空时返回错误，未限定作用域且没有市场时返回 `runtime markets are required for pair selection`。
+- **`FilterContext`**（types.go）：内嵌与 `data.RuntimeDeps` 同一份共享的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`、`Markets`；配置对象用 `ConfigView()`，数据目录用 `DataDir()`），加 `Market`、`Exchange`、`ShowLog`、`AllowRetiredPairs`、`Refs`、`FX`、`LoadBars`、`SkippedPairs`。`FX`（`refdata.FXRateFunc`）把品种计价币换成账户基准币，为 nil 时用 `Storage` 中的 `fx_rate` 序列；`LoadBars`（`BarLoader`）替换榜单读取存量 K 线的实现（研究与测试），为 nil 时读库（允许时先下载）。`Refs`（`*RefData`）是时点过滤器跨刷新复用的参考数据缓存，为 nil 时用挂在该 Runtime `Symbols` 目录上的同一份缓存（无目录时每次调用各自读取，结果相同，只是不复用）。`Env.Markets` 是 Runtime 的市场集合，选品逐市场进行并按标签顺序拼接；`Market`/`Exchange` 是“一个市场”的作用域（其行情场所），由本包在遍历市场时设置，调用方只在直接针对单个场所工作时设置 `Exchange`。goods 只用这些字段，不读包级状态；`RefreshPairList` / `FilterPairs` 在 `deps` 或其 `Symbols`/`Config`/`Core` 为空时返回错误，未限定作用域且没有市场时返回 `runtime markets are required for pair selection`。
 - **`BaseFilter`**：`Name`、`Disable`、`AllowEmpty`。`AllowEmpty` 由 `GetPairFiltersWithConfig` 按 `PairMgr.Cron == ""` 计算后经 `CreateFilter` 传入（`goods/biz.go` 的 `GetPairFiltersWithConfig`）。
 - **注册表**：`RegisterFilter(name, factory)` / `GetFilterFactory` / `CreateFilter`（types.go）。`RegisterFilter` 对重名、空名、nil 工厂返回错误（`MustRegisterFilter` 供 init 使用，失败即 panic；`UnregisterFilter` 供测试与重载），注册表为 `internal/registry` 值。
 - **内置过滤器**（types.go `init()` 注册，实现见 filter_*.go）：
@@ -164,7 +163,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 - 基础参数：`cfg.VenueOptions(id, market)`（`venues.<id>` 叠加 `markets.<label>.options`），key 经 `SnakeToCamel` 转换；`fees` 用 mapstructure 解为 `map[string]map[string]float64`。
 - 市场的 `type` 写入 `OptMarketType`；`kind` 恰为单个 `perp`/`future` 时写入 `OptContractType`（swap/future）；`env == test` 时写 `OptEnv`；参数中没有 `proxy` 时写入 `config.ExchangeProxyOption` 的结果。
-- 凭据只装配给下单场所（某个市场的 broker）：`no_trade` 账户以 `OptNoTrade` 凭据加入；可交易账户在实盘（`RealAccounts`）下只取 `venue` 等于该场所的账户并以各自名字登记，非实盘下所有可交易账户折叠为一个纸面账户 `default`（名为 `default` 的账户优先，否则取排序后的第一个，没有账户时注入空凭据）。凭据按环境经 `AccountConfig.Secret(venue, env)` 取，每个账户的凭据表由 `ApiSecretConfig.Options()` 生成（`ApiKey`/`ApiSecret`/`Password`，以及非空的 `UID`/`Token` 和 `extra` 中的场所专有账户选项）。
+- 凭据只装配给下单场所（某个市场的 broker）：`no_trade` 账户以 `OptNoTrade` 凭据加入；可交易账户在实盘（`RealAccounts`）下只取 `venue` 等于该场所的账户并以各自名字登记，非实盘下所有可交易账户折叠为一个纸面账户 `default`（名为 `default` 的账户优先，否则取排序后的第一个，没有账户时注入空凭据）。凭据按环境经 `AccountConfig.Secret(venue, env)` 取，每个账户的凭据表由 `ApiSecretConfig.Options()` 生成（`APIKey`/`APISecret`/`Password`，以及非空的 `UID`/`Token` 和 `extra` 中的场所专有账户选项）。
 - `MarketCtx.Accounts`：实盘为绑定到该市场 broker 的可交易账户；非实盘为 `["default"]`，纸面账户交易所有市场；实盘下无 broker 的市场没有账户。
 
 ### 4. 精度换算
@@ -212,7 +211,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 - `Ensure(ctx, venue, markets, startMS, endMS) (map[string]string, *errs.Error)`：保证 `Registry()` 中每个市场的日历覆盖 `[startMS, endMS)`，返回 symbol → `calendar_id`。已注册且覆盖的日历不触发任何存储或网络访问；否则调用 `Sync` 扩展覆盖并用新日历替换注册表中的旧实例。
 - 覆盖按整年扩展并对齐到整周（1 月 1 日所在周的周一 至 12 月 31 日所在周的周日），因为周/月/多日桶要求所依赖的自然周期被完整覆盖。扩展后仍未覆盖 `startMS` 或 `endMS-1` 时返回 `ErrBadConfig`。
 
-**对 banexg 的依赖**：各适配器的 `FetchCalendar` 遵守同一约定（见 banexg `asset_session.go` 的 `CalendarProvider` 注释与 `docs/exg_workflow.md` 第 16 条），banbot 不修正列法。仍由 banbot 承担的两点：未声明 `CalendarSpanProvider` 的场所（来源按日期作答，或没有有效期信息）靠上面的空洞启发式识别"没有数据"；按交易所取数只返回日期的场所，时段由品种模板展开。
+**对 banexg 的依赖**：各适配器的 `FetchCalendar` 遵守同一约定（见 banexg 仓库中 `CalendarProvider` 的接口注释与 `docs/exg_workflow.md` 第 16 条），banbot 不修正列法。仍由 banbot 承担的两点：未声明 `CalendarSpanProvider` 的场所（来源按日期作答，或没有有效期信息）靠上面的空洞启发式识别"没有数据"；按交易所取数只返回日期的场所，时段由品种模板展开。
 
 ### 6b. `banexg.Market` → `rule.Spec`（`exg/rulemap/rulespec.go`）
 
@@ -253,13 +252,13 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 - **别名解析**：场所的 banexg 符号是该场所的别名（`SymbolAlias{Source: 场所 ID, RawID: 符号}`）。`ResolveVenue(venue, symbol)` 先查场所别名，再查 scope 为该场所的品种；`ResolveExchange(exchange, symbol)` 用 `exchange.Info().ID` 作场所；`Resolve(symbol)` 在已绑定的市场中按标签顺序查找，默认场所回退只用于未绑定市场的目录（`NewCatalogForVenue`、测试）。品种到市场的路由见 02_data_storage「市场绑定与启动同步」。`Get(scope, symbol)`、`BySID(sid)`、`ByAlias(source, rawID)`、`ByAliasAt(..., atMS)` 直接按身份、sid、别名查找。需要品种所在场所时用 `VenueOf(ins)` / `OnVenue(ins, venue)`，不要拿 `Scope` 与交易所名比较（上市品种的 scope 是 MIC）。
 - **场所同步**：`Catalog.SyncVenue(ctx, exchange, catalog.SyncOptions{Markets, Covers, KeepFacts, KeepCalendar, Account, NowMS})` 用 `orm.NewInstrument(venueID, exchange.Info(), market)`（即 `RuleSpec` + `CalendarRefOf`）把场所市场表增量写入主表：未知品种新增、落库事实变化时写新版本、场所不再列出的标记下架并清除过期的下架时间、为每个品种写场所别名。`Markets` 只覆盖场所的一部分（一个市场类型、一个品种）时必须用 `Covers` 限定权威范围；`KeepFacts` 用于不是规则权威的场所（只贡献身份、别名与上市状态）；`KeepCalendar` 保留主表已有的 `calendar_id` 与时区（场所是规则权威、日历来自行情场所时使用）。
 - **运行时登记**：`download.EnsureCurSymbols*`（见第 8 节）只登记本次运行用到的品种：未知的新增，已知品种的事实只在内存中刷新，不写新版本。
-- **自定义品种**：`Catalog.Register(ctx, &orm.Instrument{Scope: orm.ScopeCustom, Symbol: ..., Asset: ...})` 登记没有场所上市的数据并返回带 sid 的品种（见 doc/custom_data.md）。
+- **自定义品种**：`Catalog.Register(ctx, &orm.Instrument{Scope: orm.ScopeCustom, Symbol: ..., Asset: ...})` 登记没有场所上市的数据并返回带 sid 的品种（用户流程见 bandoc `guide/custom_data`）。
 - **规则与日历**：`Catalog.RuleSet(sid)` 返回按品种落库事实（`Instrument.Spec()`）与 profile 解析并缓存的 `*rule.RuleSet`（profile 由 `SetRuleProfiles` 或默认的 `catalog.DefaultRuleProfile` 选择，见 10_rule）；`Catalog.CalendarOf(sid)` 返回 `calendar_id` 与时区。
 - **banexg 市场类型字符串**：只在 banexg 边界（会话 `ExgInfo.MarketType` 比较、K 线交易所工厂、`identityConfig`、订单管理器的场所类型兜底）用 `market.MarketTypeOf(kind, inverse)` 推导，不落库；其余代码使用 `Asset/Kind/Inverse/IsContract()` 与市场标签（`Catalog.MarketOf(ins).Label` / `Catalog.MarketLabel(ins)`）。`ta.NewBarEnv` 与 `derive.Leg.Market` 的市场参数是市场标签（品种不属于任何市场时为空）。
 
 ### 7. 品种刷新入口
 
-`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `trader.RefreshPairs`（回测启动与 `pairmgr.cron` 轮换经它进入）、`tools/dataio/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.FilterContext`。
+`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `trader.RefreshPairs`（`biz/trader/jobs.go`，回测启动与 `pairmgr.cron` 轮换经它进入）、`tools/dataio/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/fin_down.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.FilterContext`。
 
 ### 8. 品种刷新顺序
 
@@ -282,7 +281,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 - `symbols`：显式列表，名字在本市场内解析（`FindMarkets`，可带 `label@`），未知名字报错。
 - `index`：指数成分，等价于 `MembershipFilter{include: [index:<id>]}`，取刷新时刻的成员（成员表 `[start, end)` 区间，回测在不同刷新时刻得到不同集合），只保留本市场且行情场所仍上市的品种。
-- `future`：`product(s)` + `mode`。`main` 产出各品种的主力合约，`chain` 产出按到期升序的合约链（`depth` 取最近 N 个，`min_days` 去掉 N 天内到期的）。实盘/模拟经行情场所的 `banexg.ContractChainFetcher`（`venue.Require`，缺能力报 `NotSupport`）；回测从不询问场所（它只列当前上市合约），改由证券主表按 `ListMs`/`Expiry` 重建 T 时刻的合约链，主力 = 前一交易日成交额（`amount`）最大者，没有 K 线时取最近到期合约。
+- `future`：`product(s)` + `mode`。`main` 产出各品种的主力合约，`chain` 产出按到期升序的合约链（`depth` 取最近 N 个，`min_days` 去掉 N 天内到期的）。实盘/模拟经行情场所的 `banexg.ContractChainFetcher`（`venue.Require`，缺能力报 `CodeNotSupport`）；回测从不询问场所（它只列当前上市合约），改由证券主表按 `ListMs`/`Expiry` 重建 T 时刻的合约链，主力 = 前一交易日成交额（`amount`）最大者，没有 K 线时取最近到期合约。
 - `producer: <name>` + `args`：`RegisterProducer(name, factory)` 注册的自定义 producer，或能产出的已注册过滤器（`MembershipFilter`，`args` 为其配置项）。
 - 都不写：行情场所当前上市且被本市场接受的全部品种（计价币限于 `markets.<label>.quote`，未设置时为 `cfg.QuoteCurrencies()`）。
 
@@ -306,7 +305,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 **求值时刻**：过滤器的 `timeMS` 参数就是求值时刻 T。回测由 `opt/backtest.go` 以回测当前时间调用 `trader.RefreshPairs`（启动与每次 `pairmgr.cron` 轮换），实盘传入当前时间；策略级 `run_policy[].filters` 传入 Runtime 时钟。`FilterContext.evalTime` 在 `timeMS <= 0` 时改用 `deps.Clock`（回测为回测时钟），两者都没有则报错，过滤器自身从不读取墙上时钟。
 
-**参考数据缓存（`RefData`，fin_refdata.go）**：`NewRefData()` 创建，属于一个 Runtime（`FilterContext.Refs`），并发安全，返回的索引与时间线不可变。品种经 `FilterContext.pairSids` 解析为 sid（限定市场时 `Catalog.ResolveIn`，否则 `ResolveExchange` / `Resolve`；解析不到即报错）。数据库连接取自 `deps.Storage`（为空时用 `deps.Symbols.Storage()`），都没有则报 `needs the runtime storage`。
+**参考数据缓存（`RefData`，fin_refdata.go）**：`NewRefData()` 创建，属于一个 Runtime（`FilterContext.Refs`；为 nil 时取挂在 `Symbols` 目录上的实例），并发安全，返回的索引与时间线不可变。品种经 `FilterContext.pairSids` 解析为 sid（限定市场时 `Catalog.ResolveIn`，否则 `ResolveExchange` / `Resolve`；解析不到即报错）。数据库连接取自 `deps.Storage`（为空时用 `deps.Symbols.Storage()`），都没有则报 `needs the runtime storage`。
 
 - 分组关系：`refdata.LoadMembershipIndex(groups...)` 一次读入所配置分组的全部区间，按分组列表缓存。回测整个运行只读一次；非回测时索引超过 `refRecheckMS`（60 秒，按求值时刻计）即重读，即按刷新节奏更新。
 - 基本面：按 `(statement, 读取视图)` 缓存一组 `fin.FinTimeline`，由一次 `fin.LoadFinTimelines` 读入全部候选 sid，之后每个品种只做 `tl.At(T)`，不按品种查询。已装载的字段、sid、时间窗口覆盖请求时直接复用；否则重读，并带上此前装载过的字段与 sid（同一视图上的多个过滤器收敛为一次装载）。回测装载到 `T + 370 天`（T 之后发布的行对 `At(T)` 不可见，后续刷新直接命中）；非回测装载到开区间末端，每隔 `refRecheckMS` 用 `GetFinFingerprint` 比较发布窗口的指纹（行只追加，指纹不变即数据不变），变化才重读。日度视图（估值）从 `T - lookback` 读起，`lookback` 为 `max_age`，未设置时为 45 天；财报视图读入全部历史。
@@ -356,7 +355,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 1. 在 banexg 对应适配器中实现能力接口（如 `PriceSymbolParts`、`BuildClientOrderID`）。**不要**在 banbot 中按交易所名写分支（AGENTS.md 开发规约）。
 2. 如需新的能力，优先使用 banexg 已有的小接口；确需本地接口时在 `exg/venue` 定义，使用 `getExchangeCapability[T]` 解包，并参照 `callClientOrderCapability` 做 recover 与空值保护；能力失败时回落到兼容实现（参照 `BuildClientOrderID`）。
-3. 若新增的是 `Prec*` / 杠杆分档类语义，优先放在 banexg 内；banbot 只做通用换算。
+3. 若新增的是精度（`Prec*`）/ 杠杆分档类语义，优先放在 banexg 内；banbot 只做通用换算。
 
 ### 新增场所
 
@@ -382,7 +381,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 ### 注意事项与易踩坑
 
 - `exg` 没有包级交易所实例：需要交易所的函数都以 `banexg.Venue` 为参数，传入 nil 时返回错误或中性值。
-- 过滤器对象每次刷新都会重新构造（`GetPairFiltersWithConfig`），不跨刷新保留状态；跨刷新复用的参考数据放在 `FilterContext.Refs`。各入口组装 `goods.FilterContext` 时目前没有设置 `Refs`，因此每次刷新都会重新读取分组与基本面。
+- 过滤器对象每次刷新都会重新构造（`GetPairFiltersWithConfig`），不跨刷新保留状态；跨刷新复用的参考数据放在 `FilterContext.Refs`。各入口组装的 `goods.FilterContext` 不设 `Refs` 时，参考数据缓存挂在该 Runtime 的 `Catalog` 上（`Attachment`，随目录释放），同一 Runtime 的多次刷新共用；没有 `Catalog` 时只活在单次调用内。
 - `MembershipFilter` 作为 producer 时，场所市场表中已不存在的成分（已退市）不会产出：刷新流程随后用场所市场表登记全部候选。
 - `OffsetFilter` / `ShuffleFilter` 先复制入参再处理，不会修改调用方切片。
 - 过滤器的 `AllowEmpty` 来源于 `PairMgr.Cron`（经 `GetPairFiltersWithConfig` 传入），改动定时刷新配置会改变过滤器的空数据行为。
@@ -397,7 +396,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - `VolumePairFilter` 无成交量数据时返回错误（快速失败），而非空列表。
 - 日历：`calendar_id` 相同即视为同一日历，前提是"同一交易所、同一套成 bar 时段的品种节假日相同"；时段未知且无上市交易所的品种各占一个日历。未声明 `CalendarSpanProvider` 的 provider 只在请求区间两端做"长空洞"防护，区间内部若把未知节假日的日期按普通工作日返回则无法识别，对这类场所 `source=provider` 不等于节假日一定正确。只返回日期的回答在取不到区间之前的交易日时，首个交易日的夜盘按"前一个工作日是交易日"推定。
 - `RuleSpec`：只映射 banexg 当前值，历史上的手数、费率、保证金由 `instrument` 版本表达；最小数量、最小金额、乘数等普通数值的零仍表示未知。保证金与费用的币种只是原样带出，`rule` 按结算币计算，不做折算；场所费用组件的币种与 profile 其余组件不一致时 `Resolve` 报错。
-- banexg 未实现归档 URL 与账户导出，`BuildArchiveURLForExchange` 恒返回 `CodeNotSupport`，除非预设 `WsSymbol.ArchiveURL`。
+- 归档 URL、账户导出、历史市场表（`MarketHistoryProvider`）是 banexg 的可选能力，当前没有适配器实现：`BuildArchiveURLForExchange` 恒返回 `CodeNotSupport`，除非预设 `WsSymbol.ArchiveURL`。
 - banexg 的 `china` 适配器只实现品种目录、杠杆档位与符号解析，没有行情/下单/查询能力（`Require[...]` 返回 `CodeNotSupport`），实盘不可用；`doc/cn_markets` 描述的 CTP、主力连续合约（888/88）与拼接复权在仓库中没有实现。
 - 最小下单额按 `Limits.Amount.Min * Price` 与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
-- `RuleSource`（场所直接给出 `rule.Spec`）与 `calendar_id` 推导（`CalendarRefOf`）不迁入 banexg：`rule.Spec`、`calendar.Template` 是 banbot 类型，banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）提供，`rulemap.RuleSpec`、`CalendarRefOf` 是唯一的映射层；若在 banexg 另造一套中性结构，只会在两侧各多一层字段映射。
+- `rule.Spec` 与 `calendar_id` 推导（`CalendarRefOf`）不迁入 banexg：`rule.Spec`、`calendar.Template` 是 banbot 类型，banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）提供，`rulemap.RuleSpec`、`CalendarRefOf` 是唯一的映射层；若在 banexg 另造一套中性结构，只会在两侧各多一层字段映射。
