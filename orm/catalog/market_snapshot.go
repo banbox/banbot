@@ -121,13 +121,15 @@ func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, venue banexg.Venue, mar
 		}
 		frozen[symbol] = cloneHistoricalMarket(historical, marketType)
 	}
-	clear(markets)
-	for symbol, market := range frozen {
-		markets[symbol] = market
-	}
+	// Check the capability before touching markets, so a venue that cannot install a snapshot leaves the
+	// caller's map as it was.
 	setter, ok := exgvenue.Capability[banexg.MarketSetter](venue)
 	if !ok {
 		return 0, fmt.Errorf("venue %s cannot install a market snapshot", info.ID)
+	}
+	clear(markets)
+	for symbol, market := range frozen {
+		markets[symbol] = market
 	}
 	setter.SetMarkets(markets)
 	return len(frozen), nil
