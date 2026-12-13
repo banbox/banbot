@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"io"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/gofiber/fiber/v2"
@@ -129,7 +131,7 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
 	defer tick.Stop()
 	events := make(chan event)
 	result := make(chan error, 1)
-	go func() {
+	goroutine.Detached("agent.Server.stream", func() {
 		defer func() { <-s.slots }()
 		defer func() {
 			if recover() != nil {
@@ -149,7 +151,7 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
 				return ctx.Err()
 			}
 		})
-	}()
+	})
 	if _, err := w.WriteString(": connected\n\n"); err != nil || w.Flush() != nil {
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/shutdown"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -59,6 +60,7 @@ type State struct {
 
 	ctx      context.Context
 	cancel   context.CancelFunc
+	fault    atomic.Pointer[error]
 	stopOnce sync.Once
 	exit     shutdown.Stack
 
@@ -172,7 +174,36 @@ func NewState(parent context.Context, opts ...Option) (*State, *errs.Error) {
 	for _, opt := range opts {
 		opt(state)
 	}
+	// goroutines started with lifecycle.Go on this context report their panics to the state
+	state.ctx = goroutine.WithSink(ctx, state.failGoroutine)
 	return state, nil
+}
+
+// failGoroutine is the goroutine.Sink of the state's context.
+func (s *State) failGoroutine(_ string, err error) { s.Fail(err) }
+
+// Fail records the first fatal background error of the runtime and cancels its context. The owner that waits on
+// the context (live: the account loop, which then runs its orderly shutdown and returns Fault; backtest: the run
+// loop) returns the error, so the process exits non-zero after state is persisted.
+func (s *State) Fail(err error) {
+	if s == nil || err == nil {
+		return
+	}
+	s.fault.CompareAndSwap(nil, &err)
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+// Fault returns the first error recorded by Fail, nil when the runtime has not failed.
+func (s *State) Fault() error {
+	if s == nil {
+		return nil
+	}
+	if err := s.fault.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 // NewStateWith creates a State with a background context, for derived and

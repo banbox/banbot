@@ -47,15 +47,6 @@ Registration lives on a `cli.App`; there is no process-wide registry. `cli.NewAp
 
 Custom commands do not automatically inherit built-in configuration flags. Declare needed `--config` / `--datadir` flags and call `config.LoadSpec`; do not treat unparsed arguments as effective configuration or mutate configuration globals for a local flag. Propagate cancellation with `cmd.Context()` and return errors to the entry point.
 
-## Compare live bars with local data
-
-```bash
-bot trade --datadir /path/to/data --out /path/to/live-bars.gob
-bot tool test-live-bars --datadir /path/to/data /path/to/live-bars.gob
-```
-
-`--out` also writes `<out>.ws` (the WebSocket replay stream); do not reuse that path. The `trade` command above requires a complete runnable Hub configuration; see [execution](../guide/execution.md). This tool takes one positional `DUMP_FILE` and compares a time-series live bar dump with the configured market's local storage. It needs the matching exchange, market, and database. It is neither a generic Gob validator nor proof that a strategy avoids lookahead.
-
 ## Rebuild a report from orders
 
 ```bash

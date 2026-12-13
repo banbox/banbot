@@ -2,6 +2,7 @@ package spider
 
 import (
 	"fmt"
+
 	"sync"
 
 	"github.com/banbox/banbot/core"
@@ -13,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/banio"
+	"github.com/banbox/banbot/internal/goroutine"
 	ormSeries "github.com/banbox/banbot/orm/series"
 )
 
@@ -73,7 +75,7 @@ func (s *stream[T]) start(pairs []string) {
 		s.reset()
 	}
 	m.spider.workers.Add(1)
-	go func() {
+	goroutine.Go(m.spider.ctx, "spider.stream[T].start", func() {
 		defer m.spider.workers.Done()
 		defer func() {
 			s.subs.setStatus(0)
@@ -87,7 +89,7 @@ func (s *stream[T]) start(pairs []string) {
 			}
 			s.publish(batch)
 		}
-	}()
+	})
 }
 
 // recover resubscribes a stream whose worker stopped, once its back-off elapsed.

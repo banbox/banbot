@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/goods"
+
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -24,9 +25,9 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/shutdown"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -646,7 +647,6 @@ type Options struct {
 	// owner is responsible for stopping them after all runtimes have joined.
 	SchedulerBorrowed bool
 	Catalog           *datasource.DataSourceCatalog
-	Dump              *orm.DumpSink
 	// SharedSymbols derives the runtime from an instrument catalog that is already synced (Runtime.Fork, the
 	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
 	// sync, and closing the runtime leaves the catalog untouched. The catalog must be bound to the same Markets
@@ -688,7 +688,6 @@ type Runtime struct {
 	// initialPairs are the pair names the runtime was constructed with (Options.Pairs, or the configuration's `pairs`);
 	// they are published as instrument ids once the catalog can resolve them (publishInitialPairs).
 	initialPairs      []string
-	Dump              *orm.DumpSink
 	schedulerClaim    *schedulerClaim
 	schedulerBorrowed bool
 	// exec is the execution composition (local, shared account or Hub); set once at construction.
@@ -806,7 +805,6 @@ func (r *Runtime) BizDeps() *biz.RuntimeDeps {
 		Orders:         r.Orders,
 		Trading:        r.Trading,
 		Accounts:       r.Accounts,
-		Dump:           r.Dump,
 		Scheduler:      r.Scheduler(),
 		DefaultAccount: r.defaultAccount,
 		Catalog:        r.Catalog,
@@ -829,7 +827,7 @@ func (r *Runtime) DataDeps() *data.RuntimeDeps {
 	if r == nil {
 		return nil
 	}
-	return data.NewRuntimeDeps(r.Env, r.Market, r.Strategies, r.Catalog, r.Dump, r)
+	return data.NewRuntimeDeps(r.Env, r.Market, r.Strategies, r.Catalog, r)
 }
 
 // AccountOwner returns this runtime's borrowed local service, or nil for the
@@ -962,7 +960,7 @@ func (r *Runtime) finishStop() {
 		// Stop may be running from a scheduler/provider callback. Its join
 		// context can include that callback, so the callback cannot own the
 		// continuation or wait for closeOwned itself.
-		go r.closeOwned()
+		goroutine.Go(r.Context(), "runtime.Runtime.finishStop", func() { r.closeOwned() })
 	}
 }
 
@@ -982,7 +980,7 @@ func (r *Runtime) Close() {
 		// Publish cancellation before returning to a callback. The callback
 		// lease keeps reset in closeOwned until the callback has unwound.
 		r.Stop()
-		go r.closeOwned()
+		goroutine.Go(r.Context(), "runtime.Runtime.Close", func() { r.closeOwned() })
 	case closeAwait:
 		if done != nil {
 			<-done
@@ -1026,9 +1024,6 @@ func (r *Runtime) closeOwned() {
 	// barrier here so every callback source obeys the same reset-before-return
 	// invariant.
 	r.life.callbackWait.Wait()
-	if r.Dump != nil {
-		_ = r.Dump.Close()
-	}
 	if r.Market != nil {
 		r.Market.Reset()
 	}

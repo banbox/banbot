@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"fmt"
+
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -74,7 +76,7 @@ func newSignalPusher(send func(*SignalOrderMsg) error, size int, logger func() *
 	}
 	p := &SignalPusher{send: send, logger: logger, size: size, retryMin: retryMin, retryMax: retryMax,
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
-	go p.run()
+	goroutine.Detached("rpc.newSignalPusher", func() { p.run() })
 	return p
 }
 
@@ -308,11 +310,11 @@ func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botNam
 				log.Error("signal push: re-init failed", zap.String("error", err2.Short()))
 			}
 		}
-		go func() {
+		goroutine.Detached("rpc.StartSignalPushWith", func() {
 			if err2 := cli.RunForever(); err2 != nil {
 				log.Warn("signal push: connection ended", zap.String("remote", addr), zap.String("error", err2.Short()))
 			}
-		}()
+		})
 		if err = sendInit(); err != nil {
 			_ = cli.Close()
 			return nil, fmt.Errorf("send init: %s", err.Short())

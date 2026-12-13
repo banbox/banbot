@@ -188,7 +188,7 @@ func TestTimeSeriesProductionHasNoLegacyFallback(t *testing.T) {
 }
 
 func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing.T) {
-	for _, funding := range []string{"required-stream", "explicit-zero"} {
+	for _, funding := range []string{"required-stream", "explicit-zero", "venue-rate"} {
 		body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: dry_run", 1)
 		body = strings.Replace(body, "funding_policy: required-stream", "funding_policy: "+funding, 1)
 		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
@@ -197,7 +197,7 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 		}
 		configs, buildErr := buildTimeSeriesLiveConfigs(spec)
 		if funding == "required-stream" {
-			if buildErr == nil || !strings.Contains(buildErr.Error(), "simulated funding") {
+			if buildErr == nil || !strings.Contains(buildErr.Error(), "dry_run funding_policy must be venue-rate") {
 				t.Fatalf("dry_run silently omitted funding: %v", buildErr)
 			}
 			continue
@@ -236,7 +236,7 @@ func TestFactorHubDryRunRejectsUnimplementedFundingBeforeIO(t *testing.T) {
 		},
 	}
 	c.Manifest.Costs.FundingPolicy = "required-stream"
-	if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "simulated funding") {
+	if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "requires funding_policy: explicit-zero") {
 		t.Fatalf("dry_run silently dropped funding or reached IO: %v", err)
 	}
 }

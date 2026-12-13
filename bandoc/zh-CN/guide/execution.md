@@ -31,7 +31,7 @@
 2. 在机器人配置中声明稳定策略 `id`、`account` 和同账户策略的 `capital_weight`。配置正的 `wallet_amounts`、`execution.margin_rate`（大于 0 且不超过 1）、`max_account_margin`、`max_virtual_gross` 和 `strategy_gross_limit`。资本分配不是向交易所充值，也不能超过可分配账户资金。
 3. 配置 `execution.instruments`，以 SID 为键，逐项提供 `id`、`version`、`valuation`（`spot`、`linear_perpetual`、`linear_future`、`inverse_perpetual`、`inverse_future`）、`settlement_currency`、`quantity_step`、`price_tick`、`contract_size`、`money_scale`，以及最小下单量 `min_steps`（以 `quantity_step` 为单位的步数）和最小名义额 `min_notional`。纯时序的 instrument ID 为标准 symbol；因子的 SIDMap 必须与 instrument 对应。单位、版本和精度须与 banexg 标准市场元数据一致，不要复制其他品种的数值。注册时会与公开市场元数据比对：单位和精度须一致，`min_steps`、`min_notional` 不得低于交易所要求，否则拒绝启动。
 4. 在主机和所有可能发送同一物理账户的进程中使用相同绝对 `execution.sender_lease_dir`。生产 Hub 必须显式配置；不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。
-5. 生产机器人提供账户凭据及 `funding_policy: required-stream`，并通过能力与启动对账检查。实时模拟提供正模拟现金，使用 `funding_policy: explicit-zero`；当前 Hub 未接模拟资金费流，不接受以 `required-stream` 替代。
+5. 生产机器人提供账户凭据及 `funding_policy: required-stream`，并通过能力与启动对账检查。实时模拟提供正模拟现金，持有永续时使用 `funding_policy: venue-rate`（缺省，真实资金费率）或显式 `explicit-zero`；不接受以 `required-stream` 替代。
 
 6. 生产账户必须处于单向（净额）持仓模式，且 API Key 须允许交易。Hub 在注册生产账户时、任何下单路径建立之前检查：不允许交易、余额或权限拉取失败、账户为对冲（双向）持仓模式时拒绝注册；Key 允许提币、Key 没有 IP 限制只记告警。交易所不报告持仓模式时记告警，对冲持仓之后由适配器拒绝。dry_run 账户没有凭据，不做检查。内嵌凭据的机器人（不经 Hub）启动时执行同一检查，失败则拒绝启动。
 

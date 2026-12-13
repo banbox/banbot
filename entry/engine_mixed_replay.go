@@ -658,7 +658,7 @@ func (rp *sharedReplay) run(writer io.Writer) ([]runner.Result, error) {
 	outputs := make([]runner.Output, len(configs))
 	writer = &synchronizedWriter{writer: writer}
 	for i := range configs {
-		outputs[i] = &runner.JSONOutput{Writer: writer, SIDs: configs[i].Snapshot.Universe.Evaluation, NoPanel: configs[i].Panel == "none"}
+		outputs[i] = &runner.JSONOutput{Writer: writer, SIDs: configs[i].Snapshot.Universe.Evaluation, NoPanel: configs[i].Panel == "none", StrategyID: configs[i].StrategyID}
 		if configs[i].ComputationContext.DataNamespace == "" {
 			configs[i].ComputationContext.DataNamespace = "mixed-replay"
 		}

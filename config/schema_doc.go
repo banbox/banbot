@@ -93,8 +93,27 @@ func fieldDocZh(t reflect.Type, name string) string {
 	return ""
 }
 
+// cell makes text safe for a markdown table cell: pipes are escaped, newlines flattened and a "<" outside a code
+// span becomes "&lt;" so that "<name>" placeholders are not parsed as HTML tags by the documentation site.
 func cell(text string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(text, "|", `\|`), "\n", " ")
+	var b strings.Builder
+	inCode := false
+	for _, r := range text {
+		switch {
+		case r == '`':
+			inCode = !inCode
+			b.WriteRune(r)
+		case r == '|':
+			b.WriteString(`\|`)
+		case r == '\n':
+			b.WriteByte(' ')
+		case r == '<' && !inCode:
+			b.WriteString("&lt;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func typeName(t reflect.Type) string {

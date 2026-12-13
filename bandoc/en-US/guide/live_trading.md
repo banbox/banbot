@@ -66,7 +66,7 @@ Edit market, database and strategy settings in `config.local.yml`. Defaults load
 
 The venue network proxy comes from `venues.<venue id>.proxy`: `no` disables the proxy; when empty, the environment/system proxy is detected once at startup and the result is shared by all exchanges, so a system proxy change after detection needs a restart. See [Network Proxy](./configuration.md#network-proxy).
 
-For live simulation select `env: dry_run` and `execution.funding_policy: explicit-zero`. For production select `env: prod`, real credentials and `required-stream`. Both require instrument units, capital and risk declarations. Time-series-only entries additionally require `execution.store` and `sender_lease_dir`. `leverage` (including account-level settings) is the fixed leverage of every account instrument and is set at the venue by the Hub account owner, while a per-order leverage in a strategy request is still rejected; `fatal_stop` is enforced by the account owner on equity loss. Do not simply switch an old configuration to prod. See [Configuration](./configuration.md) and [Shared account setup](./execution.md#configure-and-start).
+For live simulation select `env: dry_run`; for accounts that hold perpetuals `execution.funding_policy` is `venue-rate` (the default: the Hub polls the venue's real funding rates every minute and books them with the same rule as the backtest, without back-filling settlements missed while the Hub was down; a venue without a funding-rate API falls back to zero with a logged warning) or an explicit `explicit-zero` (no funding, logged). For production select `env: prod`, real credentials and `required-stream`. Both require instrument units, capital and risk declarations. Time-series-only entries additionally require `execution.store` and `sender_lease_dir`. `leverage` (including account-level settings) is the fixed leverage of every account instrument and is set at the venue by the Hub account owner, while a per-order leverage in a strategy request is still rejected; `fatal_stop` is enforced by the account owner on equity loss. Do not simply switch an old configuration to prod. See [Configuration](./configuration.md) and [Shared account setup](./execution.md#configure-and-start).
 
 Several strategies/robots can share one physical account through one Hub while retaining strategy budgets and attribution. Do not run independent senders for that account. Use separate subaccounts for independent capital boundaries. Keep strategy IDs stable and distinct across robots, and check attribution and budgets after startup.
 
@@ -124,7 +124,7 @@ For production planning, select a separate target account and environment, revie
 
 Stop-Limit entries, OCO groups, multi-level take-profit and trailing stops work in both backtest and live trading (including live simulation). See [custom strategies](./strat_custom.md) for the fields and the [backtesting guide](./backtest.md#matching-semantics) for backtest matching. Live caveats:
 
-- Stop-loss, take-profit and trailing stop follow `execution.protection_mode`: `software` (default) lets the execution engine monitor prices, `native_preferred` prefers exchange conditional orders when the adapter supports them and otherwise falls back to engine monitoring; trailing stops are still monitored by the engine. While the program is stopped the Hub keeps handling the protections already on the account; local protection is inactive while the Hub is unavailable.
+- Stop-loss, take-profit and trailing stop follow `execution.protection_mode`: `software` lets the execution engine monitor prices (when unset it follows `execution.order_mode`: `local` → `software`, `exchange_first` → `native_preferred`), `native_preferred` prefers exchange conditional orders when the adapter supports them and otherwise falls back to engine monitoring; trailing stops are still monitored by the engine. While the program is stopped the Hub keeps handling the protections already on the account; local protection is inactive while the Hub is unavailable.
 - When one pending entry in an OCO group fills, the unfilled siblings are cancelled with exit tag `oco_cancel`; on the default Hub path, of several members executable in the same tick only the earliest-created one is kept (see [custom strategies](./strat_custom.md)).
 - Multi-level take-profit places the next level only after the previous one fills; `MoveSLToBreakeven` moves the remaining stop-loss once that level fills.
 - The backtest-only `data_gap` / `delist` exit tags and the `bt_*` cost keys do not apply to live trading.
@@ -164,11 +164,11 @@ Live trading and live simulation always go through the execution module (Hub or 
 | Testnet (`env: test`) | Refused | Startup fails with `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | Per-order leverage, automatic tiered-leverage downsizing | Refused | Leverage is declared per account and applied by the Hub account owner; per-order leverage is rejected and orders beyond the venue tier are rejected by the venue |
 | Dynamic `UpdatePairs`, pair rotation (`pairlists`, `pairmgr.cron`) | Refused / ignored | Pairs are fixed at startup; `UpdatePairs` returns an error, rotation keys are ignored with a warning |
-| Margin top-up `margin_add_rate`, `charge_on_bomb` | Ignored | Warning; risk is handled by owner admission and the loss breaker |
+| Margin top-up `margin_add_rate`, `charge_on_bomb`, minimum open rate `min_open_rate` (when not 0.5) | Ignored | Warning; risk is handled by owner admission and the loss breaker |
 | Limit placement `put_limit_secs`, `odbook_ttl` | Ignored | Warning; limit prices follow `order_mode`, `limit_vol_secs`, `near_limit_bps` |
 | Account polling `account_pull_secs` | Ignored | Warning; balances and equity come from the account owner |
 | Live-vs-backtest comparison `bt_in_live` | Ignored | Warning; the feature does not exist |
-| Wallet snapshot persistence | Refused (not written) | `wallet_snapshot` is not written |
+| Wallet snapshot persistence | Refused (not written) | There is no wallet snapshot table; the equity curve is recorded in `equity_snapshot` |
 | Stop-loss/take-profit/trailing stop, multi-level take-profit, OCO, order editing | Supported | See the previous section; `execution.protection_mode` selects engine monitoring or preferring native conditional orders |
 | `fatal_stop` | Supported (semantics changed) | Enforced by the account owner on equity drawdown with a persisted pause |
 | `take_over_strat` | Supported (partial) | External takeover records are restored as strategy orders; user-opened exchange positions are not auto-tracked |
@@ -189,7 +189,7 @@ Scripts with `slot: signal` are triggered by the live signal runner after a bar 
 
 - Scripts that only use `notify` can be enabled directly. Scripts with `trade` can only be enabled on dry_run/paper accounts, must be confirmed in Web or MCP, and need a carrier strategy (`carrier`) and a per-order cap (`max_cost`). **Trade capability is always rejected on real accounts (prod/test)**, and likewise on takeover, read-only and no-trade accounts.
 - `ctx.enter/ctx.exit` only produce intents; the remote command service executes them (idempotent, audited, accounts checked again). At most 3 intents are accepted per call.
-- See [Notifications](./notifications.md) for the message type and Telegram commands. The robot startup code must call `live.StartScriptSignal`.
+- See [Notifications](./notifications.md) for the message type and Telegram commands. The robot startup code must call `runtime.StartScriptSignal`.
 
 ### DashBoard UI
 You can configure `api_server` in the yml file. This will start a web service simultaneously when the bot is launched. After the bot is started, you can access the bot's DashBoard using the configured username and password to view the trading overview and manage the bot.

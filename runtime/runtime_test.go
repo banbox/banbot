@@ -122,7 +122,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	wantExportedRuntimeFields := []string{
 		"FactorState", "Process", "ID", "Env", "Market", "Batch", "Strategies",
-		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog", "Dump",
+		"Accounts", "Orders", "Trading", "Cron", "Notifications", "Catalog",
 	}
 	runtimeType := reflect.TypeOf(Runtime{})
 	gotExportedRuntimeFields := make([]string, 0, len(wantExportedRuntimeFields))
@@ -140,12 +140,10 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	markets := exgmarket.MarketsOf(exchange)
 	catalog := datasource.NewDataSourceCatalog()
-	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
 		Config:  &config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}},
 		Markets: markets,
 		Catalog: catalog,
-		Dump:    dump,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +154,7 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 		deps.Strategies != rt.Strategies || deps.Orders != rt.Orders || deps.Trading != rt.Trading ||
 		deps.Config != rt.Config || deps.Accounts != rt.Accounts ||
 		deps.Symbols != rt.Symbols || deps.Storage != rt.Storage || deps.Markets != markets || rt.Markets != markets ||
-		rt.Markets.First().DataExchange() != exchange || rt.DataDeps().Markets != markets || deps.Dump != dump ||
+		rt.Markets.First().DataExchange() != exchange || rt.DataDeps().Markets != markets ||
 		deps.Catalog != catalog || deps.Callbacks != rt || deps.Scheduler != rt.Scheduler() ||
 		deps.Notifications != rt.Notifications || deps.DefaultAccount != "default" {
 		t.Fatalf("biz dependency projection dropped a sentinel: %#v", deps)

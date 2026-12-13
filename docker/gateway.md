@@ -105,7 +105,7 @@ registry atomically while preserving the container's read access. After the node
 loads a changed grant, its next authorization denial invalidates cached data for
 that subject and account. Every cache hit requires live authorization from the node.
 
-Use the top-level `source.next_cursor` as `before_id` to fetch the next order
+Pass the top-level `source.next_cursor` as `cursor` to fetch the next order
 page. A `null` cursor marks the final page. The response includes `data_at`
 for the node's read time and `updated_at` for the gateway's fetch time. Cached
 results retain both timestamps. Older nodes return fresh responses with

@@ -21,6 +21,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
@@ -45,6 +47,9 @@ type HubAccountConfig struct {
 	PaperCash     dnum.Dec
 	PaperFee      dnum.Dec
 	PaperSlippage dnum.Dec
+	// PaperFunding is the dry_run funding policy (config.FundingVenueRate / config.FundingExplicitZero); ""
+	// is venue-rate. Only a dry_run account with perpetual instruments has funding.
+	PaperFunding string `json:",omitempty"`
 }
 
 // HubInstrumentMarket is what a robot declares about the market of one registered instrument.
@@ -133,6 +138,9 @@ func checkHubAccountCredentials(c HubAccountConfig, env string) error {
 		}
 	} else if c.Credential != nil || c.Takeover != "" || !c.PaperCash.IsPositive() {
 		return errors.New("hub: dry_run requires positive simulated cash and forbids credentials or external takeover")
+	}
+	if c.PaperFunding != "" && (env == core.RunEnvProd || c.PaperFunding != config.FundingVenueRate && c.PaperFunding != config.FundingExplicitZero) {
+		return fmt.Errorf("hub: paper funding policy %q is not %s or %s (dry_run only)", c.PaperFunding, config.FundingVenueRate, config.FundingExplicitZero)
 	}
 	return nil
 }
@@ -442,8 +450,19 @@ func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRe
 		host.SetLag(hubClockLag.Milliseconds())
 		hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
 		hostDone := make(chan struct{})
-		go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
+		goroutine.Go(hostCtx, "entry.hubSession.runHubAccount", func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) })
 		s.stopLedger = func() { stopHost(); <-hostDone }
+	}
+	if request.Env == core.RunEnvDryRun {
+		if stop := s.startPaperFunding(ctx, request.Account, c, exchange); stop != nil {
+			prev := s.stopLedger
+			s.stopLedger = func() {
+				stop()
+				if prev != nil {
+					prev()
+				}
+			}
+		}
 	}
 	return additional, nil
 }

@@ -25,12 +25,12 @@ goods 包为每个（策略, 市场）选出交易品种：品种池（universe�
 `top_by`（`amount` / `quote` / `volume`）按 `back_period` 内的平均成交额或成交量排名，`max` 取前 N，`min_value` 以账户基准货币计（`volume` 时为数量）；`filters` 在产出与排名之后依次应用。
 
 ```go
-goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+goods.MustRegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
     return &topGainers{}, nil
 })
 ```
 
-`RegisterProducer(name string, factory ProducerFactory)` 中 `ProducerFactory` 为 `func(args map[string]any) (Producer, *errs.Error)`，`GetProducerFactory(name)` 按名查询。
+`RegisterProducer(name string, factory ProducerFactory) error` 中 `ProducerFactory` 为 `func(args map[string]any) (Producer, *errs.Error)`；空名、nil 工厂或重名返回错误，`MustRegisterProducer` 在错误时 panic（用于 `init`），`UnregisterProducer(name)` 注销，`GetProducerFactory(name)` 按名查询。
 
 ## 重要结构体
 
@@ -183,13 +183,13 @@ func (f *KeepBTC) Apply(_ *goods.FilterContext, pairs []string, timeMS int64) ([
 }
 
 func init() {
-    goods.RegisterFilter("KeepBTC", func(base goods.BaseFilter) goods.Filter {
+    goods.MustRegisterFilter("KeepBTC", func(base goods.BaseFilter) goods.Filter {
         return &KeepBTC{BaseFilter: base}
     })
 }
 ```
 
-`RegisterFilter(name, factory)` 重名会覆盖；`GetFilterFactory(name string) (FilterFactory, bool)` 按名查询已注册的工厂；`CreateFilter(cfg, allowEmpty)` 返回 `(Filter, *errs.Error)` 并将配置解码到实例。`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]Filter, *errs.Error)` 按给定配置构造过滤器。withInvalid 表示包含已禁用过滤器，不是容忍未知名称。
+`RegisterFilter(name, factory) error` 在空名、nil 工厂或重名时返回错误，`MustRegisterFilter` 在错误时 panic（用于 `init`），`UnregisterFilter(name)` 注销；`GetFilterFactory(name string) (FilterFactory, bool)` 按名查询已注册的工厂；`CreateFilter(cfg, allowEmpty)` 返回 `(Filter, *errs.Error)` 并将配置解码到实例。`GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]Filter, *errs.Error)` 按给定配置构造过滤器。withInvalid 表示包含已禁用过滤器，不是容忍未知名称。
 
 过滤器统一为 `Apply`；产出器统一为 `Produce`。
 

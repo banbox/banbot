@@ -39,7 +39,6 @@ type SimBroker struct {
 	AfterExit       FuncHandleIOrder
 	Prices          *marketstate.PriceState
 	Markets         *exgmarket.Markets
-	dump            *orm.DumpSink
 	Symbols         *catalog.Catalog
 	Wallet          *accountpkg.VenueBalances
 	seenSeriesMu    sync.RWMutex
@@ -723,7 +722,7 @@ func (o *SimBroker) exitFillAllowed(od *ormo.InOutOrder, price float64) bool {
 	state := ledger.MarketState{}
 	if evt != nil {
 		state = marketState(li, evt)
-		state.LimitUp, state.LimitDown = ledger.BarLimits(evt.Values)
+		state.LimitUp, state.LimitDown = ledger.BarBand(li.Inst, evt.Values)
 	}
 	side := ledger.Sell
 	if od.Short {

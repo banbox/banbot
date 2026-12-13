@@ -43,14 +43,6 @@ type Raw struct {
 	issues               []Issue // non-fatal findings of the layers (secret_in_user_config)
 }
 
-// Origins returns the origin of every key (path syntax: a.b[0].c).
-func (r *Raw) Origins() map[string]FieldOrigin {
-	if r == nil {
-		return nil
-	}
-	return maps.Clone(r.origins)
-}
-
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
 // ConfigData) without validating them as a whole. Layer-level problems (duplicate keys, removed keys, malformed
 // advanced sections) are already errors here.

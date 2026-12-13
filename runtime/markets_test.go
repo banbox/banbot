@@ -104,12 +104,6 @@ func (v *fakeVenue) CreateOrder(symbol, _, _ string, _, _ float64, _ map[string]
 	return &banexg.Order{ID: "ack", Symbol: symbol}, nil
 }
 
-func (v *fakeVenue) parsedSymbols() []string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return slices.Clone(v.parsed)
-}
-
 func fakePrecision(amount, price float64) *banexg.Precision {
 	return &banexg.Precision{Amount: amount, Price: price, ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize}
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banexg"
 )
 
 // FileRevision is the content revision ("sha256:<hex>") of the file at path.
@@ -25,13 +24,17 @@ func FileRevision(path string) (string, error) {
 }
 
 // SoleMarket returns the one market a managed paper deployment runs on: the configuration's only market,
-// which must be a linear market with a broker. nil when the configuration does not have that shape.
+// which must have a market type and a trade venue. nil when the configuration does not have that shape. Any
+// market type qualifies: whether the venue can paper-trade it (its instruments, rules and a trading session) is
+// decided by the deployment preflight, which fails the checks of a market the Hub cannot serve instead of
+// refusing it here. One market is the limit: the run record, its journal identity and the live review name
+// one broker session.
 func SoleMarket(root *config.Config) (string, *config.MarketConfig) {
 	if root == nil || len(root.Markets) != 1 {
 		return "", nil
 	}
 	for label, market := range root.Markets {
-		if market != nil && market.Type == banexg.MarketLinear && market.TradeVenue() != "" {
+		if market != nil && market.Type != "" && market.TradeVenue() != "" {
 			return label, market
 		}
 	}

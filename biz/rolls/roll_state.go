@@ -324,18 +324,6 @@ func (b *RollBook) now() int64 {
 	return 0
 }
 
-// pending reports whether a record of the continuous instrument sid still waits for its old leg to close.
-func (b *RollBook) pending(sid int32) bool {
-	unlock := b.store.LockRolls()
-	defer unlock()
-	for _, l := range b.store.RollMap() {
-		if l.SignalSid == sid && l.Phase() == RollStatePendingClose {
-			return true
-		}
-	}
-	return false
-}
-
 // step advances the records of the continuous series of bar by one bar. Warm-up bars change nothing.
 func (b *RollBook) Step(bar *orm.DataSeries) {
 	if b == nil || bar == nil || bar.IsWarmUp {

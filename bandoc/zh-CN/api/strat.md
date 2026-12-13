@@ -34,6 +34,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `OnData`: 单一数据入口 `func(s *StratJob, ev *DataEvent)`，`DataEvent{*DataFields, Role, Symbol, Env, Trades, Depth, Row, View}`；`Role` 为 `DataRoleMain`（主周期）、`DataRoleInfo`（辅助 K 线）、`DataRoleCustom`（自定义时序）、`DataRoleDerived`（派生表达式序列）、`DataRoleTrades`（逐笔）、`DataRoleDepth`（盘口）或 `DataRoleLive`（实时 K 线，可能未收盘）；事件由任务复用，仅在回调内有效
 - `OnBar`: 主周期 K 线的语法糖；设置后主周期事件交给它，其余事件仍进 `OnData`
 
+`DataEvent` 的方法：`IsKline()`、`IsMain()`、`IsPush()`、`LiveBar() *banexg.Kline`。内嵌的 `DataFields` 提供 `DoneMS/TimeMS/Source/Sid/Symbol/TimeFrame/Closed/IsWarmUp` 字段与 `Float64/Int64/String/Raw/RawValue/RawValues/Has/Series(name)`、`BarEnv()`。
+
 没有辅助或自定义订阅时直接赋值 `OnData`。需要过滤时使用 `RouteData(DataHandlers{...})` 按角色分别处理事件。`OnData` 与 `OnBar` 可同时配置。`TradeStrat` 由 `Spec`（声明式配置，可序列化）与 `Handlers`（回调）内嵌组成，字面量写作 `TradeStrat{Spec: strat.Spec{...}, Handlers: strat.Handlers{...}}`。同一个 `StratJob` 的回调在同一 goroutine 内串行，不同任务可并行。
 
 ### StratJob
@@ -61,6 +63,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`、`kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)`（`nDays`为1~366）
 - `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
 - `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`、`kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
+- `strat.Bars(s) *BarHistory`、`strat.Local(s, key, mk func() any) any`：供 `strat/kit` 等 SDK 扩展包保存每任务的K线记录与状态，策略代码通常不需要。
 - 引擎侧方法（`ProcessRuntimeOrders`、`ExecutionSnapshot`、`PendingEntryCount`、`SetData`、`InitBar`、`BeginOrderProcessing`、`OrderCounts`、`SubmitEnter/SubmitExit` 等）不在 `StratJob` 上，由 biz/runtime 通过 `engine.Of(job)`（`github.com/banbox/banbot/strat/engine`，其 `Eng()` 返回逐 bar 内核；内核由 internal 令牌守卫，其它模块不可达）调用，策略不应使用。`StratJob` 的导出方法仅有 `Data, Enter, Exit, Facts, Feeds, IsBacktest, IsLive, IsRealLive, IsWarmUp, NowMS, Orders, Position, Wallet`。
 
 日内方法的锚点为UTC当日分钟数，状态按任务独立、无未来函数：区间在`Ready`/`Completed`之前`High/Low`等为0；`Applicable=false`表示周期不适用（1d及以上、与区间未对齐，或周期粗于区间且未开启`AllowSingleBarFallback`）。
@@ -79,22 +82,24 @@ strat 包提供了交易策略相关的功能定义和实现。
 | `Lot, QtyStep, MinQty, MinNotional, Tick float64` | 手数、数量步长、最小数量、最小名义金额、最小价位 |
 | `Multiplier float64`、`Inverse bool`、`Fractional bool` | 每单位价值、币本位、是否允许不足一手 |
 | `AdjustableLeverage bool`、`MaxLeverage float64` | 杠杆是否由调用方选择；最大杠杆（0 未知） |
+| `Margined bool` | 按保证金持仓（合约）；全额品种为 false，忽略 `margin_mode` |
 | `PriceLimit bool`、`LimitUpPct, LimitDownPct float64` | 涨跌停锁价及常规涨跌幅 |
 
 `Exposure`（`job.Facts().Exposure()`，读账户账本，而非策略自己的订单列表；真实账户无账本时 `ok=false`）：`Long`、`Short` 为 `PositionSide{Qty, Sellable, Today, Yesterday, AvgCost, Unrealized, UnrealizedBase}`（`Sellable` 已扣除 T+N 锁定与挂单占用；`Unrealized` 为结算币，`UnrealizedBase` 为基础货币），另有 `Currency`（结算币）、`Base`（基础货币）、`Mark`、`BaseKnown`，以及方法 `Net()`。
 
-日历：`Cal()` 返回品种自己的交易日历（全天候市场为 `calendar.FullDay`）；`TradingDay()` 返回当前 bar 所属交易日（YYYYMMDD，日历所在时区）；`IsOpen()` 市场是否开盘；`MinutesSinceOpen()` 当前 bar 结束时刻距当日开盘的分钟数；`MinutesToClose()` 距当日最后收盘（半日市为提前收盘）的分钟数，收盘 bar 为 0；全天候与非交易日 `ok=false`。
+日历：`Cal()` 返回品种自己的交易日历（全天候市场为 `calendar.FullDay`）；`TradingDay()` 返回当前 bar 所属交易日（YYYYMMDD，日历所在时区）；`IsOpen()` 市场是否开盘；`kit.MinutesSinceOpen(job) (float64, bool)` 当前 bar 结束时刻距当日开盘的分钟数；`kit.MinutesToClose(job) (float64, bool)` 距当日最后收盘（半日市为提前收盘）的分钟数，收盘 bar 为 0；全天候与非交易日 `ok=false`。
 
 `Event`（`TradeStrat.OnEvent(s, evt)` 的参数，回测与实盘同序同内容，预热 bar 不投递）：
 
 | 字段 | 含义 |
 | --- | --- |
-| `Kind EventKind` | `EvtSessionOpen`（交易日开盘）、`EvtSessionClose`（收盘）、`EvtDayRoll`（新交易日）、`EvtCorpAction`（除权除息，价位已重标，历史随后重放）、`EvtContractRoll`（连续合约换月，`Corp.PrevSubIns/SubIns` 为旧/新合约）、`EvtSuspend` / `EvtResume`（停牌/复牌）、`EvtOrderRejected`（入场或出场被拒） |
+| `Kind EventKind` | `EvtSessionOpen`（交易日开盘）、`EvtSessionClose`（收盘）、`EvtDayRoll`（新交易日）、`EvtCorpAction`（除权除息，价位已重标，历史随后重放）、`EvtContractRoll`（连续合约换月，`Corp.PrevSubIns/SubIns` 为旧/新合约）、`EvtSuspend` / `EvtResume`（停牌/复牌）、`EvtOrderRejected`（入场或出场被拒）、`EvtRollClose`（换月时旧腿的平仓被推迟、强平或放弃） |
 | `TimeMS int64`、`Day int32` | 边界时刻；会话/日事件的交易日 |
 | `Corp *orm.AdjEvent` | `EvtCorpAction` / `EvtContractRoll` 的调整事件 |
+| `Roll *RollClose` | `EvtRollClose`：`Stage`（`RollStageDeferred/Forced/Failed`）、`Reason`、`Try`、`Bars`、`OrderID`、`From`、`To`、`Tag`、`Short`、`Qty` |
 | `Reject *Rejection` | `EvtOrderRejected`：`Reason`（见下）、`Enter`、`Short`、`Tag`、`OrderID`、`Cost`（基础货币）、`Qty`、`Price`、`Msg` |
 
-每根主 bar 的投递顺序：排队的拒单、`EvtDayRoll`、`EvtSessionOpen`、`EvtSuspend/EvtResume`、`OnData/OnBar`、`EvtSessionClose`；`EvtCorpAction/EvtContractRoll` 在跨越除权/换月的那根 bar 之前投递。拒单原因 `Rejection.Reason`：规则集码 `below_lot`、`below_min_qty`、`below_min_notional`、`no_short`、`not_sellable`、`exceeds_sellable`、`suspended`、`close_only`、`limit_up`、`limit_down`、`bad_input`，以及框架码 `fx_unavailable`（基础货币换不成结算币）、`value_unavailable`（账户无法估值）、`insufficient_funds`、`rounds_to_zero`（金额舍入为零）。每种原因计入 `State.RejectCounts()` 并出现在回测报告中；`Enter` 只对格式错误的请求返回错误，业务拒绝统一走 `EvtOrderRejected`。
+每根主 bar 的投递顺序：排队的拒单、`EvtDayRoll`、`EvtSessionOpen`、`EvtSuspend/EvtResume`、`OnData/OnBar`、`EvtSessionClose`；`EvtCorpAction/EvtContractRoll` 在跨越除权/换月的那根 bar 之前投递；`EvtRollClose` 在任务的下一个投递点到达。拒单原因 `Rejection.Reason`：规则集码 `below_lot`、`below_min_qty`、`below_min_notional`、`no_short`、`not_sellable`、`exceeds_sellable`、`suspended`、`close_only`、`limit_up`、`limit_down`、`bad_input`，以及框架码 `fx_unavailable`（基础货币换不成结算币）、`value_unavailable`（账户无法估值）、`insufficient_funds`、`rounds_to_zero`（金额舍入为零）。每种原因计入 `State.RejectCounts()` 并出现在回测报告中；`Enter` 只对格式错误的请求返回错误，业务拒绝统一走 `EvtOrderRejected`。
 
 内置示例：`examples:ma_cross`（均线交叉，只用通用 API）与 `examples:quality_stock`（基本面+会话时段+T+1 可卖量的股票示例），源码见 `strat/examples`，配置见 `doc/config.yml` 示例 5。
 

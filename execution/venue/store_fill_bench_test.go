@@ -64,7 +64,6 @@ func applyGroup(store *storepkg.Store, ctx context.Context, reports []ledger.Fil
 	return store.ApplyFills(ctx, reports)
 }
 
-
 func benchmarkStoreSteps(b *testing.B, backend string, steps int64) (*storepkg.Store, string, int64) {
 	b.Helper()
 	key := testIntent(ledger.Buy).Account

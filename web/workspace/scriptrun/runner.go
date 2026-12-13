@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/script"
@@ -158,13 +160,13 @@ func (r *Runner) Submit(ctx context.Context, req Request) (*View, error) {
 	}
 	runCtx, cancel := context.WithTimeout(parent, Timeout)
 	r.runs.Store(task.ID, cancel)
-	go func() {
+	goroutine.Go(ctx, "scriptrun.Runner.Submit", func() {
 		defer release()
 		defer lease.Close()
 		defer r.runs.Delete(task.ID)
 		defer cancel()
 		r.execute(runCtx, task, info, req)
-	}()
+	})
 	view := ViewOf(task)
 	return &view, nil
 }

@@ -40,6 +40,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - multi_market.md: 多市场配置：markets/venues/accounts、行情场所与下单场所、基准货币与汇率、按配置切换市场。
 - calendar_sessions.md: 交易日历与时段：时段类型、日历来源、按日历分桶与策略侧的时段查询。
 - trading_rules.md: 交易规则：各市场 profile 的手数、T+N、涨跌停、做空、费用，分层解析与覆盖方式。
+- paper_matrix.md: 模拟盘（dry_run、受管模拟盘）与回测的能力矩阵：A 股/港股/期货/加密的订单类型、做空、T+N、手数、涨跌停、时段、费用、保证金、资金费、换月与公司行为，及两种模式的已知差异。
 - adjustment.md: 复权：none/pre/post、重新锚定与预热重放、原始价执行。
 - corp_actions.md: 公司行动：分红、拆股等的存储、账本处理与策略事件。
 - fundamentals.md: 时点（PIT）基本面：财报与估值表、FinSub 读取与同步。
@@ -47,21 +48,22 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - continuous_futures.md: 连续合约与自动移仓：换月表、roll 配置、持仓策略与到期保护。
 - options_bonds.md: 期权与债券：仅回测与因子 dry-run 回放支持，账户路径（实盘与 dry_run）类型化拒绝；规则数据与限制。
 - reports.md: 报告口径：交易日、基准货币换算与年化。
-- upgrade_0_4.md: 从 0.3.x 升级到 0.4.x：配置、策略 API、数据库表、载荷与命令行的变化。
+- upgrade_0_4.md: 从 v0.9.x 升级到 v1.0：配置、策略 API、数据库迁移与回退、接口载荷、命令行的变化与升级检查清单。
 - strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
-- workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘与 AI 协作的完整路径，每步给出入口页面。
+- workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘、AI 协作与版本升级的完整路径，每步给出入口页面。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
-- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`version`、JSON 行进度、致命错误行与退出码表。
+- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool db-migrate` 计划、`version`、`tool factor-analysis` 单因子分析、目录与覆盖查询、JSON 行进度、致命错误行与退出码表。
+- dashboard_api.md: 实盘 Dashboard 的登录、余额、账户快照与统计接口载荷：`schema_version` 版本规则、各接口字段表、golden 测试位置。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。
 - configuration.md: 详细介绍了 `banbot` 的 `yaml` 配置文件结构和所有可用选项。
 - custom_data.md: 自定义时序数据：K线之外的资金费率、持仓量、指标等数据的存储与策略消费。
 - execution.md: 共享账户与 Hub：时序、因子及混合策略的默认实时入口、账户账本与净额下单。
 - factor.md: 多因子与截面策略：因子引擎、表达式算子、组合与持仓生命周期、回测研究与实盘接入。
-- faq.md: 提供了常见问题解答。
+- faq.md: 常见问题：升级、策略项目、密钥、WebUI 密码、命令报错、做空与部分平仓、重启、实盘与回测对比（`tool cmp-orders`）、滑点与延迟、数据可见性。
 - hyperopt.md: 介绍了如何使用超参数优化功能。
 - init_project.md: 指导用户如何初始化一个新的 BanBot 策略项目。
-- database.md: 介绍 QuestDB/TimescaleDB 两种存储后端的选择、配置、TimescaleDB 部署步骤和 schema 自动初始化。
+- database.md: QuestDB/TimescaleDB 两种存储后端的选择与配置、schema 自动初始化与破坏性步骤保护（`tool db-migrate`）、只读访问、只读目录与覆盖查询、跨库稳定的标的身份。
 - live_trading.md: 详细介绍了如何部署 BanBot 进行实盘交易，包括编译、配置和启动机器人。
 - notifications.md: 消息通知：企业微信、Telegram 和邮件等 rpc_channels 配置。
 - pair_filters.md: 介绍了所有可用的交易对过滤器及其配置。

@@ -20,8 +20,14 @@ bot --version
 | `bot version --json`、`bot tool doctor --json` | 编译进二进制的版本与 schema 级别、平台、目录状态 |
 | `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | 回测配置静态预检，返回带稳定规则码和字段路径的问题列表 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
+| `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
+| `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC、Rank IC、五分位收益、换手），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
-| `bot tool symbols --exchange binance --json` | 已存品种，使用 `--after-id` 和 `--limit` 翻页 |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
+| `bot tool markets --tables --json` | 配置的市场及其品种数、库内各 scope 的品种数，`--tables` 附带稳定的表与列清单 |
+| `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | 已存交易日历的覆盖与交易时段（不带 `--id/--sid` 时列出全部日历） |
+| `bot tool ranges --sid 42 --timeframe 1d --json` | 已存数据覆盖汇总，`--segments` 列出逐段记录 |
+| `bot tool sid export --out sids.json`、`bot tool sid verify --mapping sids.json --json` | 导出 `(scope, symbol) → sid` 并在另一个库里校验；有差异时退出码为 `1` |
 | `bot kline ranges --sid 42 --json` | 已存覆盖区间和缺口，使用 `--offset` 和 `--limit` 翻页 |
 | `bot tool task-status 123 --json` | 已持久化的开发任务状态 |
 | `bot tool backtest-summary path/to/report --json` | 已有回测报告摘要 |
@@ -29,7 +35,7 @@ bot --version
 
 各输出的逐字段 schema、进度行与致命错误行（含退出码表）见 [CLI JSON 契约](./cli_json.md)。
 
-`tool symbols`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种和覆盖范围查询也可传入 `--no-default --config FILE`。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
+`tool symbols/markets/calendar/ranges/sid`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种、日历和覆盖范围查询也可传入 `--no-default --config FILE`。这些目录查询只读：直连数据库，不启动 QuestDB、不迁移、不初始化交易所，`data` 带 `schema_version` 与 `backend`，字段、含义与排序的兼容承诺见[数据库](./database.md#只读目录与覆盖)。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
 
 ## 配置与公共参数
 
@@ -105,7 +111,6 @@ bot research --datadir /path/to/data --config factor.yml
 | `tool list-strats [--prefix P]` | 查看编译进程序的策略，可按名称前缀过滤 |
 | `tool collect-opt` / `test-pickers` | 收集搜索结果 / 滚动比较挑选器 |
 | `tool sim-bt` / `bt-result` | 从报告模拟 / 从订单重建报告 |
-| `tool test-live-bars DUMP_FILE` | 将实盘 K 线 dump 与本地数据比较 |
 | `tool cmp-orders` | 拉取账户的交易所订单并与回测订单对比，需 `--bot-name`、`--account`、`--bt-path`，另有 `--amt-rate`（默认 0.1）、`--skip-unhit`（默认开启） |
 | `tool data-audit refresh-review` / `funding` | 只读数据审计：对比类型化归档并生成待审核刷新（`--baseline --candidate --stage`）/ 对比账户资金费快照与已提交事件（`--venue --ledger`）；均不写数据库 |
 | `tool calc-perfs` / `corr` / `merge-assets` | 收益指标、相关矩阵、资产曲线合并 |
@@ -118,7 +123,7 @@ bot live down-order --datadir /path/to/data --account user1 --timestart 20250401
 bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path/to/orders.gob --out /path/to/rebuilt
 ```
 
-`kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr/test-live-bars` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
+`kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
 

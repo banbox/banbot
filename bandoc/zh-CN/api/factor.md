@@ -23,6 +23,8 @@
 
 ## 注册与编译
 
+包级 `runner.Register*` 函数都作用于进程级默认注册表 `runner.Default()`（CLI 入口使用它）；需要隔离的嵌入方和测试用 `runner.NewRegistry(runner.DefaultBuiltins())`（或 `NewDefaultRegistry()`）创建自己的 `*runner.Registry`，调用同名方法并设置 `Config.Registry`，`Registry.Install(runner.Registration)` 安装预构造的注册项。
+
 `runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` 注册 Go 图；`DefinitionBuilder` 是 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。同名重复注册失败。内置定义为 momentum-vol。
 
 `runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` 注册自定义目标生成器；builder 接受 Frame、Universe、PortfolioSpec、PortfolioDefinition，返回目标、诊断和 error。唯一版本名不能使用保留的 top-bottom-k-v1。
@@ -83,7 +85,7 @@ run_policy:
 
 ## 简化注册与统计套利
 
-`runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` 注册简单截面因子。`FactorContext` 提供 `Open/High/Low/Close/Volume/Quote/BuyVolume`、`Field`、`SourceField`、`RefField`、`RefSourceField`、`SubTF`、`SectorCode` 等节点构造方法（说明见[指南](../guide/factor.md#截面因子-一次注册)），`Params` 读取参数；注册调用和 builder 中的 `Params.Err()` 都需检查。`FactorSpec.Outputs` 为命名节点，省略 Combine 时等权合成。
+`runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` 注册简单截面因子。`FactorContext` 提供 `Open/High/Low/Close/Volume/Quote/BuyVolume`、`Field`、`SourceField`、`RefField`、`RefSourceField`、`SubTF`、`SectorCode` 等节点构造方法（说明见[指南](../guide/factor.md#截面因子一次注册)），`Params` 读取参数；注册调用和 builder 中的 `Params.Err()` 都需检查。`FactorSpec.Outputs` 为命名节点，省略 Combine 时等权合成。
 
 统计套利注册函数在包 `factor/strategies/statarb`（别名 `fstatarb`），首参为 `*runner.Registry`（进程级默认注册表为 `runner.Default()`）；详见[统计套利与期现](../guide/statarb.md)：
 
@@ -99,7 +101,7 @@ run_policy:
 
 `statistics.NewRollingSpread(window int) (*RollingSpread, error)` 的 `Observe(x, y float64) (statistics.SpreadPoint, bool)` 消费两个对数价格；`statistics.NewBandTrader(cfg BandConfig) (*BandTrader, error)` 的 `Step(z float64) int` 返回 -1/0/+1。每个价差使用独立实例。它们不依赖任何引擎，只计算统计量与方向，不会创建订单，也不证明协整、成交同步或盈利。
 
-`RegisterPortfolioFactory(name, factory, validator)` 用于带可变状态的自定义组合。validator 只校验配置，不能借用账户或启动工作；`PreparePortfolioConfig` 在预检后为一次运行创建实例，不能把实例复用到另一轮回测。配对缺腿时会请求平仓并暂停；窗口内完全无数据且被标记不可用的配对会整次跳过，预算不转给其他配对。
+`RegisterPortfolioFactory(name string, factory PortfolioFactory, validators ...PortfolioValidator)` 用于带可变状态的自定义组合。validator 只校验配置，不能借用账户或启动工作；`PreparePortfolioConfig` 在预检后为一次运行创建实例，不能把实例复用到另一轮回测。配对缺腿时会请求平仓并暂停；窗口内完全无数据且被标记不可用的配对会整次跳过，预算不转给其他配对。
 
 ## 配置所有权
 
@@ -169,11 +171,11 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 
 ## replay 与 live
 
-`runner.Run` 是历史驱动；`runner.NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)` 使用调用者注入的时钟与已对账账户 sink，不创建行情定时器。`Observe(ctx, record)` 接收当前版本记录并同步推进处理；`Flush(ctx, decision)` / `FlushAt(ctx, decision, cutoff)` 由外部源驱动轮次完成。`Stop` 禁止新输入，`Join` 等待已接纳回调和计算后释放共享 Session。共享计算不合并目标、预算或研究状态。
+`runner.Run(ctx, c Config, sink Sink, out Output) (Result, error)` 是历史驱动（`RunMany` 批量运行共享计算的多个配置）；`runner.NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out Output) (*Live, error)` 使用调用者注入的时钟与已对账账户 sink，不创建行情定时器。`Observe(ctx, record)` 接收当前版本记录并同步推进处理；`Flush(ctx, decision)` / `FlushAt(ctx, decision, cutoff)` 由外部源驱动轮次完成。`Stop` 禁止新输入，`Join` 等待已接纳回调和计算后释放共享 Session。共享计算不合并目标、预算或研究状态。
 
-嵌入式数据装配使用 `runtime.CompileFactorsLivePlan`、`SubscribeFactorsLive`、`InstallFactorsLive`、`BindFactorsLive`。CLI 默认通过 Hub：`execution.live_provider` 省略、`banexg` 或 `hub` 均走本机私有 socket；`runner.NewHubAccountSink` 使用 Hub 的账户应用接口，账户所有权不在机器人。
+嵌入式数据装配使用 `*runtime.Runtime` 的方法 `CompileFactorsLivePlan`、`SubscribeFactorsLive`、`InstallFactorsLive`、`BindFactorsLive`。CLI 默认通过 Hub：`execution.live_provider` 省略、`banexg` 或 `hub` 均走本机私有 socket；`runner.NewHubAccountSink` 使用 Hub 的账户应用接口，账户所有权不在机器人。
 
-自定义生产嵌入才使用 `entry.RegisterFactorLiveBinding` 提供 transport、metadata、revision/funding 与账户证据；不能同机器人混用 Hub。实时 `env: dry_run` 只允许 Hub paper；`trade --dry-run` 是历史回放。live 拒绝全部 history 合成、source-event 决策及回放专用期权/终止结算能力。不提供完整真实 venue 的生产验收保证。运行与恢复见[共享账户指南](../guide/execution.md)。
+自定义生产嵌入才使用 `entry.RegisterFactorLiveBinding(name, factory)` 提供 transport、metadata、revision/funding 与账户证据；不能同机器人混用 Hub。实时 `env: dry_run` 只允许 Hub paper；`trade --dry-run` 是历史回放。live 拒绝全部 history 合成、source-event 决策及回放专用期权/终止结算能力。不提供完整真实 venue 的生产验收保证。运行与恢复见[共享账户指南](../guide/execution.md)。
 
 ## 数据与输出
 

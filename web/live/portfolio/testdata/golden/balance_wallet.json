@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "symbol": "BTC",
+      "total": 0.01,
+      "upol": 0,
+      "free": 0.01,
+      "used": 0,
+      "total_fiat": 500
+    }
+  ],
+  "total": 500
+}

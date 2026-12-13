@@ -49,11 +49,12 @@ type loginIn struct {
 }
 
 type loginOut struct {
-	Name     string            `json:"name"`
-	Token    string            `json:"token"`
-	Env      string            `json:"env"`
-	Markets  []core.MarketRef  `json:"markets"`
-	Accounts map[string]string `json:"accounts"`
+	SchemaVersion int               `json:"schema_version"`
+	Name          string            `json:"name"`
+	Token         string            `json:"token"`
+	Env           string            `json:"env"`
+	Markets       []core.MarketRef  `json:"markets"`
+	Accounts      map[string]string `json:"accounts"`
 }
 
 type authOptionsOut struct {
@@ -390,7 +391,7 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 		}
 		guard.Success(clientIP, req.Username)
 		log.Info("login ok", zap.String("ip", clientIP), zap.String("user", u.Username))
-		return loginOut{Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.MarketRefs(), Accounts: accRoles}, nil
+		return loginOut{SchemaVersion: common.SchemaLogin, Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.MarketRefs(), Accounts: accRoles}, nil
 	}
 	if !matched {
 		h.dummyBcrypt(users, req.Password)

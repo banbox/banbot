@@ -23,6 +23,8 @@ Other pointwise and cross-sectional constructors include `Where`, `Clip`, `Sign`
 
 ## Registration and compilation
 
+The package-level `runner.Register*` functions act on the process registry `runner.Default()` (used by the CLI entry points). Embedders and tests that need isolation create their own `*runner.Registry` with `runner.NewRegistry(runner.DefaultBuiltins())` (or `NewDefaultRegistry()`), call the same-named methods on it and set `Config.Registry`; `Registry.Install(runner.Registration)` installs a pre-built registration.
+
 `runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` registers a Go graph. `DefinitionBuilder` is `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`. Duplicate names fail; momentum-vol is built in.
 
 `runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` registers a uniquely versioned PortfolioBuilder accepting Frame, Universe, PortfolioSpec and PortfolioDefinition and returning a target, diagnostics and error. top-bottom-k-v1 is reserved.
@@ -99,7 +101,7 @@ Statistical arbitrage registrations live in package `factor/strategies/statarb` 
 
 `statistics.NewRollingSpread(window int) (*RollingSpread, error)` exposes `Observe(x, y float64) (statistics.SpreadPoint, bool)` for two log prices. `statistics.NewBandTrader(cfg BandConfig) (*BandTrader, error)` exposes `Step(z float64) int` returning -1/0/+1. Use separate instances per spread. They do not depend on any engine, compute only statistics and direction, place no orders, and do not prove cointegration, synchronized fills or profitability.
 
-`RegisterPortfolioFactory(name, factory, validator)` supports mutable custom portfolio state. The validator only checks configuration and must not borrow accounts or start work. `PreparePortfolioConfig` creates a single-run instance after preflight; do not reuse it in another backtest. A missing leg requests pair closure and pauses it. Pairs explicitly marked unavailable for the entire window are skipped without reallocating their budgets.
+`RegisterPortfolioFactory(name string, factory PortfolioFactory, validators ...PortfolioValidator)` supports mutable custom portfolio state. The validator only checks configuration and must not borrow accounts or start work. `PreparePortfolioConfig` creates a single-run instance after preflight; do not reuse it in another backtest. A missing leg requests pair closure and pauses it. Pairs explicitly marked unavailable for the entire window are skipped without reallocating their budgets.
 
 ## Configuration ownership
 
@@ -169,11 +171,11 @@ Fuller Go examples are in `doc/factor_research_extensions.md`. Costs, capacity a
 
 ## Replay and live
 
-`runner.Run` drives historical input. `runner.NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)` uses a caller-injected clock and reconciled account sink; it creates no market timer. `Observe(ctx, record)` accepts current versioned records and advances processing synchronously. An external source drives `Flush(ctx, decision)` / `FlushAt(ctx, decision, cutoff)` to complete rounds. `Stop` prevents new input; `Join` waits for accepted callbacks/computation before releasing shared Sessions. Shared computation does not merge targets, budgets or research state.
+`runner.Run(ctx, c Config, sink Sink, out Output) (Result, error)` drives historical input (`RunMany` runs several configs that share computation). `runner.NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out Output) (*Live, error)` uses a caller-injected clock and reconciled account sink; it creates no market timer. `Observe(ctx, record)` accepts current versioned records and advances processing synchronously. An external source drives `Flush(ctx, decision)` / `FlushAt(ctx, decision, cutoff)` to complete rounds. `Stop` prevents new input; `Join` waits for accepted callbacks/computation before releasing shared Sessions. Shared computation does not merge targets, budgets or research state.
 
-Embedded data assembly uses `runtime.CompileFactorsLivePlan`, `SubscribeFactorsLive`, `InstallFactorsLive` and `BindFactorsLive`. CLI defaults to Hub: omitted `execution.live_provider`, `banexg` or `hub` selects the local private socket. `runner.NewHubAccountSink` uses the Hub account application interface; robots do not own accounts.
+Embedded data assembly uses the methods `CompileFactorsLivePlan`, `SubscribeFactorsLive`, `InstallFactorsLive` and `BindFactorsLive` of `*runtime.Runtime`. CLI defaults to Hub: omitted `execution.live_provider`, `banexg` or `hub` selects the local private socket. `runner.NewHubAccountSink` uses the Hub account application interface; robots do not own accounts.
 
-Custom production embedding uses `entry.RegisterFactorLiveBinding` to provide transport, metadata, revision/funding and account evidence, and cannot mix with Hub in one robot. Live `env: dry_run` permits only Hub paper; `trade --dry-run` is historical replay. Live rejects all history combinations, source-event decisions and replay-only option/terminal settlement features. A completed real-venue production acceptance is not guaranteed. See [Shared accounts](../guide/execution.md) for operation and recovery.
+Custom production embedding uses `entry.RegisterFactorLiveBinding(name, factory)` to provide transport, metadata, revision/funding and account evidence, and cannot mix with Hub in one robot. Live `env: dry_run` permits only Hub paper; `trade --dry-run` is historical replay. Live rejects all history combinations, source-event decisions and replay-only option/terminal settlement features. A completed real-venue production acceptance is not guaranteed. See [Shared accounts](../guide/execution.md) for operation and recovery.
 
 ## Data and output
 

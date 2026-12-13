@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"io"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/internal/goroutine"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
@@ -225,7 +227,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
-	go func() {
+	goroutine.Detached("cli.App.installSignalHandler", func() {
 		select {
 		case <-sigChan:
 		case <-done:
@@ -237,7 +239,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 		// would bypass the entry/session defers that close storage and exchange
 		// resources.
 		a.root.StopAndWaitProcesses()
-	}()
+	})
 	return func() { signal.Stop(sigChan); close(done) }
 }
 
@@ -257,10 +259,16 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("", clitool.NewVersion())
 	add("tool", clitool.NewCompareBacktests())
 	add("tool", clitool.NewBacktestSummary())
+	add("tool", clitool.NewFactorAnalysis())
 	add("tool", clitool.NewDoctor())
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
 	add("tool", clitool.NewSymbols())
+	add("tool", clitool.NewMarkets())
+	add("tool", clitool.NewCalendar())
+	add("tool", clitool.NewRanges())
+	add("tool", clitool.NewSid())
+	add("tool", clitool.NewDBMigrate())
 	add("", cliresearch.NewResearch())
 	cliresearch.AddExpressionCommands(root)
 	add("", clilive.NewHub())
@@ -309,7 +317,6 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewListStrats())
 	add("tool", cliopt.NewBtFactors())
 	add("tool", cliopt.NewBtResult())
-	add("tool", clitool.NewLiveBars())
 
 	add("live", clilive.NewDownOrders())
 	add("live", clilive.NewCloseOrders())

@@ -6,7 +6,10 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
+| [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
+| [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
+| [Catalog and coverage queries](#catalog-and-coverage-queries) | `--json` | stdout (`data`) | 1 |
 | [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
 | [Fatal error line](#fatal-error-line) | `--error-format json` | stderr | 1 |
 
@@ -49,6 +52,32 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
 | Preflight | `run_policy_required`, `strategy_not_found`, `definition_not_found`, `preflight_failed` (a rule without its own code), `invalid_config` (a load failure whose text is withheld because it can quote input values) |
 
+## `bot tool db-migrate --json`
+
+Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`. See [schema protection](./database.md#schema-protection).
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "mode":"plan", "applied":false, "resulting_version":13,
+  "plan":{"schema_version":1, "backend":"timescaledb", "current_version":13, "target_version":15,
+    "pending_versions":[14,15], "requires_migrate":true,
+    "steps":[{"version":14,"seq":2,"kind":"delete","tables":["adj_factors"],"destructive":true,
+      "description":"delete rows of adj_factors","statement":"DELETE FROM public.adj_factors",
+      "affected_rows":42,"requires_migrate":true}]}}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `mode`, `applied`, `resulting_version` | `plan` or `apply`; whether migrations ran; the schema version after the command (the current one for a plan) |
+| `plan.backend` | `timescaledb` or `questdb` |
+| `plan.requires_migrate` | `true` when a step needs `database.migrate: true` (or `--apply`) |
+| `steps[].version` | Migration version; `0` marks the create-if-missing passes that run at every start |
+| `steps[].kind` | `create`, `alter`, `rename`, `drop`, `delete`, `truncate`, `insert`, `update`, `other` |
+| `steps[].destructive` | The step removes rows or tables, or renames data |
+| `steps[].affected_rows` | Row count of the touched tables (an upper bound for conditional deletes); `null` when not counted or not readable in time |
+
+Failures are query errors (exit `2`): `database_unavailable`, `plan_failed`, `migration_failed`, `read_only`, `invalid_config`, `invalid_arguments`. Through `--error-format json` the database kinds `db_read_only` (a write on a read-only storage) and `db_migration_required` exit with status 4.
+
 ## `bot version --json`
 
 Compiled-in constants only; no database, file or network is touched.
@@ -58,11 +87,57 @@ Compiled-in constants only; no database, file or network is touched.
   "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
   "bt_feature_level":18, "wire_version":1, "exec_schema":6,
   "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
-  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "go_version":"go1.26.8", "os":"darwin", "arch":"arm64",
   "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
 ```
 
 `bt_feature_level` is `core.BtFeatureLevel` (backtest capability level, see [the backtest guide](./backtest.md)); `wire_version` is the BanIO wire version (peers of another version refuse each other); `exec_schema` is the execution store schema this build reads and writes; `migrations.*.versions` are the `-- version N` sections of the embedded PostgreSQL/TimescaleDB and QuestDB migration scripts. `build` is the VCS stamp the Go toolchain embeds; its fields are empty/false for `go run` or builds without VCS information.
+
+## `bot tool factor-analysis --json`
+
+`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quintile returns, plus the turnover of the top quantile. It reads the `evaluation` events of the `events.jsonl` in a factor backtest run directory (`RUN_DIR` or `RUN_DIR/run`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "quantiles":5,
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+    "column":"momentum","mean_coverage":1,
+    "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
+    "mean_rank_autocorrelation":1,
+    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+      "quantile_means":[0.015,0.035,0.055,0.075,0.095],
+      "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `quantiles` | Number of quantiles, currently always 5 (quintiles) |
+| `strategies[].strategy_id`, `evaluations` | Strategy id; number of evaluated cross sections |
+| `columns[].column` | Factor column (a plan output, or the combined `score`) |
+| `mean_coverage` | Mean share of the evaluation universe with a valid factor value, 0-1 |
+| `top_quantile_turnover` | Turnover of the top quantile (highest 20% of factor values) between consecutive decisions: `0` same members, `1` all replaced; `series` starts at the second decision, `mean` is `null` without a previous decision |
+| `mean_rank_autocorrelation` | Mean correlation of the factor ranks of consecutive decisions; `null` when none |
+| `labels[].label`, `sections` | Label (return horizon) name; number of valid IC sections |
+| `mean_ic`, `mean_rank_ic`, `ic_ir`, `rank_ic_ir` | Mean IC and rank IC, and mean over standard deviation (needs at least 2 sections and a nonzero variance, else `null`) |
+| `quantile_means` | Length 5: mean over sections of each quantile's label return; item 1 is the quantile of the lowest factor values |
+| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `monotonicity` (correlation of the quantile returns with the quantile index) |
+
+Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Portfolio-level turnover and costs are in `Performance` of the `evaluation` event and not part of this output.
+
+## Catalog and coverage queries
+
+The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid export` and `sid verify` (implemented by `orm/readmodel`; the compatibility promise is in [Database](./database.md#read-only-catalog-and-coverage)). Every `data` carries `schema_version` (1) and `backend` (`questdb`/`timescale`), and lists are always arrays; ordering and cursors (pass the previous page's `next`, an empty string is the last page) are part of the contract. Query error codes: `invalid_arguments` (including a bad `--cursor`, an unconfigured `--market` and an out-of-range `--limit`), `invalid_config`, `database_unavailable`, `database_read_failed`, `not_found`, `output_failed`; none contains a connection string.
+
+| Command | `data` fields |
+| --- | --- |
+| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`, ordered by sid; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next` |
+| `tool symbols --sid N` | `instrument`: the fields above plus `margin_rate max_leverage maker taker fractional` and `aliases[]` (`source raw_id start_ms end_ms`); `not_found` when unknown |
+| `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
+| `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms}`) and `truncated` |
+| `tool ranges` | `items[]` (`sid table source timeframe has_data start_ms stop_ms segments`), `total`, `next`; with `--segments`, `segments[]` (`sid table timeframe start_ms stop_ms has_data`) |
+| `tool sid export` | `source` (`instrument`/`registry`), `backend`, `count`, `items[]` (`scope symbol sid`, ordered by scope, symbol); with `--out` only `count` and `out` |
+| `tool sid verify` | `ok matched checked extra`, `conflicts[]` (`scope symbol expected actual`), `missing[]`, `taken[]` (`scope symbol sid taken_by_scope taken_by_symbol`); a false `ok` is still printed in `data` and the exit status is `1` |
 
 ## Progress lines
 
@@ -98,7 +173,7 @@ With `--error-format json` (a root flag; `--progress-format json` and the enviro
 | 1 | Internal or unclassified failure | `internal_error`, `command_failed`, `out_of_resource`, `cache_error`, `codec_error` |
 | 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command |
 | 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost` |
-| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
+| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
 | 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error` |
 | 6 | File system failure | `io_read_failed`, `io_write_failed`, `eof` |
 | 7 | Canceled or timed out | `canceled`, `timeout`, `db_canceled` |

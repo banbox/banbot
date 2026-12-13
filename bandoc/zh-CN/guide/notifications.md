@@ -40,7 +40,7 @@ webhook:
 | 字段 | 含义 |
 | --- | --- |
 | `disable` | 禁用该渠道 |
-| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market` |
+| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market`、`script_notify`、`approval_notify` |
 | `accounts` | 允许的账户名，留空允许全部 |
 | `keywords` | 消息关键词筛选 |
 | `min_intv_secs` | 最小发送间隔，秒 |

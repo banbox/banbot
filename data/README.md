@@ -2,7 +2,7 @@
 
 [English API](../bandoc/en-US/api/data.md) / [中文 API](../bandoc/zh-CN/api/data.md)
 
-data 管理数据注册、订阅需求、历史回放和实盘采集，按职责拆成子包：`source`（数据源框架与内置源，自定义数据的扩展点）、根包（`RuntimeDeps` 与 feeder 核心）、`replay`（回测回放）、`live`（实盘接入）、`spider`（采集进程）、`fundamentals`（基本面同步）、`pipeline`（bar 装配）；依赖方向由 `internal/archtest` 守卫，Tick/绩效等离线工具在 `tools`。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
+data 管理数据注册、订阅需求、历史回放和实盘采集，按职责拆成子包：`source`（数据源框架与内置源，自定义数据的扩展点）、根包（`RuntimeDeps` 与 feeder 核心）、`replay`（回测回放）、`live`（实盘接入）、`spider`（采集进程）、`fundamentals`（基本面同步）、`pipeline`（bar 装配）、`sector`（内置加密板块字典）、`feaserver`（gRPC 特征服务）；依赖方向由 `internal/archtest` 守卫，Tick/绩效等离线工具在 `tools`。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
 
 ## 接入与任务隔离
 
@@ -16,4 +16,4 @@ SeriesRuntime/HistSeriesFeeder 支持 TS 自定义源；双引擎 SubscriptionPl
 
 实盘受管理 source 返回独立 Stop/Join 句柄。Prepare/Warmup/Commit 候选代失败保留旧代；owner Stop封闭输入后 Join等待接纳回调，再释放所属资源。Spider消息是 NotifySeries/SeriesMsg.Rows；BanIO payload 是 JSON，不能将其视为任意 Go 类型的无损复制。
 
-strict PIT 需要版本与可见性证据，数据库latest-value必须明确 static-approximation。见[时序指南](../doc/series_usage.md)、[多因子指南](../bandoc/zh-CN/guide/factor.md)与[BanIO](../doc/banio.md)。
+strict PIT 需要版本与可见性证据，数据库latest-value必须明确 static-approximation。见[自定义数据指南](../bandoc/zh-CN/guide/custom_data.md)、[多因子指南](../bandoc/zh-CN/guide/factor.md)、[BanIO](../doc/banio.md)与 [doc/project/02_data_storage.md](../doc/project/02_data_storage.md)。

@@ -28,6 +28,6 @@ func HermeticDBConfig() (dir, text string, ok bool) {
 	}
 	text = "name: ormtest\nenv: dry_run\nmarkets:\n  crypto: {venue: binance, type: linear, quote: USDT}\n" +
 		"time_start: \"2024-01-01\"\ntime_end: \"2024-01-02\"\n" +
-		"database:\n  url: " + strconv.Quote(url) + "\n  db_type: " + dbType + "\n  auto_create: true\n  max_pool_size: 30\n"
+		"database:\n  url: " + strconv.Quote(url) + "\n  db_type: " + dbType + "\n  auto_create: true\n  migrate: true\n  max_pool_size: 30\n"
 	return dir, text, true
 }

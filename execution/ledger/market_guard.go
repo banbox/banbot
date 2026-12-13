@@ -37,6 +37,30 @@ func BarLimits(values map[string]any) (limitUp, limitDown float64) {
 	return valueFloat(values["limit_up"]), valueFloat(values["limit_down"])
 }
 
+// BarBand is the day's price band of an instrument for a series row. The limit_up / limit_down columns win
+// (per side, as BarLimits reads them); a side the row does not carry is derived from the rule set's declared
+// percentage band (RuleSet.PriceBand, nearest tick) around the row's reference: pre_settle (futures) or else
+// pre_close (stocks). Without a percentage or a reference that side stays 0 = unknown (a data gap, nothing is
+// invented). Backtest matching and the paper venue's market state call this one function.
+func BarBand(inst Instrument, values map[string]any) (limitUp, limitDown float64) {
+	limitUp, limitDown = BarLimits(values)
+	if (limitUp > 0 && limitDown > 0) || inst.Rules == nil {
+		return limitUp, limitDown
+	}
+	ref := valueFloat(values["pre_settle"])
+	if !(ref > 0) {
+		ref = valueFloat(values["pre_close"])
+	}
+	up, down := inst.Rules.PriceBand(ref)
+	if limitUp <= 0 {
+		limitUp = up
+	}
+	if limitDown <= 0 {
+		limitDown = down
+	}
+	return limitUp, limitDown
+}
+
 func valueFloat(v any) float64 {
 	switch n := v.(type) {
 	case float64:
@@ -104,9 +128,3 @@ func (i Instrument) GuardFill(side OrderSide, opening bool, price float64, state
 	}
 	return FillAllowed, ""
 }
-
-// LiquidationDue is the rule-driven liquidation test for one account valuation: only margined positions
-// can be liquidated, and only against the maintenance margin their rule sets declare. A cash account
-// (stocks, bonds, crypto spot) has no maintenance margin and is never liquidated; an unavailable valuation
-// is an error, not a liquidation.
-func LiquidationDue(value AccountValue) (bool, error) { return value.LiquidationDue() }

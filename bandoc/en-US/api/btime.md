@@ -117,7 +117,8 @@ Parameters:
 Returns:
 - `time.Time` - Time object
 
-
+### Setup
+`Setup()` makes UTC the process-local timezone (`time.Local`); the entry point calls it once at startup. `HostLocation()` still reports the host timezone from before startup.
 
 ## UTC Calendar and Session Helpers
 
@@ -156,13 +157,12 @@ if calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
 
 `UTCSessionWindow{Name string; StartMin, EndMin int}` describes a window in minutes since 00:00 UTC (`StartMin>EndMin` wraps midnight). `Contains(ms int64) bool` tests membership and `DurationMinutes() int` returns the window length (0..1440).
 
-Predefined windows are a data table in the `calendar` package: `calendar.NamedSession(name) (UTCSessionWindow, bool)` and `calendar.SessionNames()`. Names: `UTC0` (all day), `Asia` (00:00-08:00), `London` (07:00-16:00), `NewYork` (13:30-21:00), `USCash` (13:30-20:00), `CME` (23:00-22:00, wraps midnight), `KillzoneAsia` (00-04), `KillzoneLondon` (07-10), `KillzoneNewYork` (12-15), `KillzoneLondonExit` (15-17).
+Predefined windows are a data table in the `calendar` package: `calendar.NamedSession(name) (UTCSessionWindow, bool)`. Names: `UTC0` (all day), `Asia` (00:00-08:00), `London` (07:00-16:00), `NewYork` (13:30-21:00), `USCash` (13:30-20:00), `CME` (23:00-22:00, wraps midnight), `KillzoneAsia` (00-04), `KillzoneLondon` (07-10), `KillzoneNewYork` (12-15), `KillzoneLondonExit` (15-17).
 
 | Function | Description |
 | --- | --- |
 | `NormalizeDayMinutes(minutes int) int` | Wrap minutes into [0,1439] |
 | `InUTCWindow(ms int64, startMin, endMin int) bool` | Whether the time is in the UTC intraday window [startMin,endMin); `startMin>endMin` wraps midnight |
-| `MinutesOfDayUTC(ms int64) int` | Minutes elapsed in the UTC day [0,1439] |
 | `SessionDayIndex(ms int64, anchorMinutesUTC int) int64` | Session-day index with the day boundary at the anchor minute |
 | `SessionStartMS(ms int64, anchorMinutesUTC int) int64` | Start (ms) of the session day containing `ms` |
 | `MinutesIntoSession(ms int64, anchorMinutesUTC int) int` | Minutes elapsed since the session-day start |

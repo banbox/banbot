@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "key": "2026-12",
+      "holdHours": 2.5,
+      "totalCost": 100,
+      "profitSum": 5,
+      "profitPct": 0.05,
+      "closeNum": 2,
+      "winNum": 1
+    }
+  ],
+  "enters": [],
+  "exits": []
+}

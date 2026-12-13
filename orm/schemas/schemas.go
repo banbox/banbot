@@ -4,13 +4,14 @@
 package schemas
 
 import (
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banbot/orm/storage"
 )
 
-// RefSteps returns the schema steps of every reference table group: fundamentals (orm/fin) and membership
-// (orm/refdata).
+// RefSteps returns the schema steps of every reference table group: fundamentals (orm/fin), membership
+// (orm/refdata) and instrument display names (orm/catalog).
 func RefSteps() []storage.RefSchemaStep {
-	return []storage.RefSchemaStep{fin.SchemaStep(), refdata.SchemaStep()}
+	return []storage.RefSchemaStep{fin.SchemaStep(), refdata.SchemaStep(), catalog.NameSchemaStep()}
 }

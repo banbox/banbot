@@ -10,6 +10,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"go.uber.org/zap"
 )
@@ -28,6 +30,7 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 		var (
 			apply  func(ledger.BookEvent) error
 			source exacct.SettleSource
+			paper  exacct.MarketStateSink // the paper venue's market-state input; nil for a real account
 			ctx    = m.Ctx
 		)
 		if remote {
@@ -42,6 +45,7 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 			rs := &exacct.RemoteSettle{Port: port, Account: m.Config.Account, Sender: m.Config.WriterID}
 			m.settleRemote = rs
 			apply, source = rs.Apply, rs.Source()
+			paper = paperMarketSink(nil, rs, m.dryRun())
 		} else {
 			ctx = m.Deps.SharedExecution.Context()
 			apply = func(event ledger.BookEvent) error {
@@ -50,6 +54,7 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 					return err
 				})
 			}
+			paper = paperMarketSink(m.Deps.SharedExecution, nil, true)
 			source = exacct.RecordSettleSource(ctx, func(fn func(exacct.RecordStore) error) error {
 				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { return fn(s.Records()) })
 			})
@@ -71,7 +76,10 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 		host := exacct.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
-		}, nil, apply)
+		}, paper, apply)
+		if remote && paper != nil {
+			host.SoftMarketState()
+		}
 		for symbol, at := range delists {
 			host.SetDelist(symbol, at)
 		}
@@ -88,7 +96,7 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 			m.settle = host
 			if remote {
 				m.settleDone = make(chan struct{})
-				go func() { defer close(m.settleDone); host.RunRetry(m.Ctx, settleRetryEvery) }()
+				goroutine.Go(m.Ctx, "orders.TSOrderMgr.SettleHost", func() { defer close(m.settleDone); host.RunRetry(m.Ctx, settleRetryEvery) })
 			}
 		}
 		if len(host.Untracked) > 0 {
@@ -97,6 +105,29 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 		}
 	})
 	return m.settle
+}
+
+// paperMarketSink is where the settlement host sends the market state a paper venue guards its fills by: the
+// embedded account (when its venue is simulated) or the Hub port (on a dry run, when it carries the message). A
+// real venue has none: nil, never a typed nil.
+func paperMarketSink(local *exacct.SharedAccountBorrow, remote *exacct.RemoteSettle, dry bool) exacct.MarketStateSink {
+	switch {
+	case !dry:
+		return nil
+	case local != nil:
+		if local.IsSimulated() {
+			return local
+		}
+	case remote != nil:
+		return remote.MarketSink()
+	}
+	return nil
+}
+
+// dryRun reports a run on the paper account (env dry_run): the account's venue then guards its fills by the market
+// state the settlement host feeds it.
+func (m *TSOrderMgr) dryRun() bool {
+	return m.Deps.Config != nil && m.Deps.Config.View() != nil && m.Deps.Config.View().Env == core.RunEnvDryRun
 }
 
 // checkSettleTransport is the start check of a remote account that has rule-bound instruments: the Hub must

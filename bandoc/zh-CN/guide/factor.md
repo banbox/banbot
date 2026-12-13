@@ -480,6 +480,10 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 因子引擎输出 JSON lines：panel、decision、成熟 diagnostics 和最终标量 summary。普通回测另写 resolved.json（最终默认值和配置来源）、account-&lt;account&gt;/manifest.json 与版本化 event/posting Gob 块。成功必须在输出 sync/close 与资源 cleanup 之后判定，失败保留主错误和清理错误。
 
+### 单因子分析
+
+`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益和最高分位换手，不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+
 ### 多空归因与大池输出
 
 统计套利的逐对结果、对账字段与 `Result.Pairs` 见[统计套利与期现](./statarb.md#结果解读)。

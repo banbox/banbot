@@ -18,6 +18,8 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
@@ -80,10 +82,10 @@ func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	}
 	result := &HubServer{HubCore: HubCore{hub: hub}, routes: HubRouteTable(), listener: listener, Path: path, identity: identity, done: make(chan struct{})}
 	result.server = &http.Server{Handler: http.HandlerFunc(result.serveHTTP), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
-	go func() {
+	goroutine.Detached("hub.ListenHubUnix", func() {
 		defer close(result.done)
 		_ = result.server.Serve(listener)
-	}()
+	})
 	return result, nil
 }
 
@@ -399,6 +401,12 @@ func (c *HubClient) ApplySettleEvent(ctx context.Context, account ledger.Account
 func (c *HubClient) SettleState(ctx context.Context, account ledger.AccountKey) (store.SettleState, error) {
 	reply, err := CallHub(ctx, c, RouteSettleState, HubSettleStateReq{account, accountpkg.SettleProtocolVersion})
 	return reply.State, err
+}
+
+// SetMarketState gives the account's paper venue the market state of an instrument (a real venue ignores it).
+func (c *HubClient) SetMarketState(ctx context.Context, account ledger.AccountKey, instrument string, state ledger.MarketState) error {
+	_, err := CallHub(ctx, c, routeSettleMarket, HubAccountCmd[MarketStateEnvelope]{account, MarketStateEnvelope{Version: accountpkg.SettleProtocolVersion, Instrument: instrument, State: state}})
+	return err
 }
 
 // SettleStatus reads the Hub's settle-event delivery record of the account.

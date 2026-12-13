@@ -127,7 +127,7 @@ func (o *SimBroker) rollDeferReason(od *ormo.InOutOrder, raw *orm.DataSeries) st
 		return rollspkg.RollReasonUnfilled
 	}
 	state := marketState(li, raw)
-	state.LimitUp, state.LimitDown = ledger.BarLimits(raw.Values)
+	state.LimitUp, state.LimitDown = ledger.BarBand(li.Inst, raw.Values)
 	price, _ := raw.FloatValue("open")
 	side := ledger.Sell
 	if od.Short {

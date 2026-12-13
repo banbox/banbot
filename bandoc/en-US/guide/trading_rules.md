@@ -19,8 +19,8 @@ A profile is only a fallback: a fact the venue reports wins over the profile def
 | `us_stock` | US stocks and ETFs (cash account) | America/New_York | T+0 | No | None | Fully paid | Net |
 | `hk_stock` | Hong Kong stocks and ETFs | Asia/Hong_Kong | T+0 | No | None | Fully paid | Net |
 | `cn_stock` | A-shares, ETFs, exchange-traded bonds | Asia/Shanghai | T+1 | No | No fills at a locked limit | Fully paid | Net |
-| `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit | Fixed margin rate 12% | Hedge |
-| `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices | Fixed margin rate 10% | Net |
+| `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit (limit prices in the data, or, when the venue reports a limit percentage and the row carries `pre_settle`, derived as `pre_settle x (1 +/- percentage)`) | Fixed margin rate 12%, maintenance margin = initial (liquidated when equity falls below the margin in use) | Hedge |
+| `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices (US futures have no limit-percentage data, so without a price column it never triggers) | Fixed margin rate 10%, maintenance margin only from venue facts (no data, no liquidation) | Net |
 | `forex` | Margin FX and CFDs | America/New_York | T+0 | Yes | None | Fixed margin rate 3.33% (CFDs 5%) | Net |
 | `bond` | Cash bonds through a broker | America/New_York | T+0 | No | None | Fully paid | Net |
 
@@ -156,7 +156,7 @@ Reason codes from funds and conversion:
 
 At fill time the account ledger may also answer `session_closed` (the session does not accept orders), `price_off_tick` (a limit price off the tick grid), `expired` (the contract has expired), `position_closed`, `unknown_instrument`, and for short options `no_margin_model` and `underlying_unavailable`.
 
-The rule checks are run by the account ledger of backtests and `dry_run`. A real account has no local ledger: `Enter` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
+The rule checks are run by the account ledger in backtests and by Hub admission in `dry_run` (short selling, lots, sellable quantity and so on; paper fills in `dry_run` use the same session, auction, price-limit and suspension guards as backtests, see the [paper trading capability matrix](./paper_matrix.md)). A real account has no local ledger: `Enter` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
 
 ## Adjusting rules
 
@@ -288,7 +288,7 @@ Keys of a rule body:
 | `tradability` | `sell_lock_days`, `short_allowed`, `price_limit` (`none`/`lock`), `limit_up_pct`, `limit_down_pct`, `sessions` (session kind to `continuous`/`auction`/`closed`, with `default` as the fallback) |
 | `sizing` | `lot`, `qty_step`, `fractional`, `odd_lot` (`none`/`close_all`/`sell`/`any`), `min_buy_qty`, `buy_qty_step`, `min_qty`, `max_qty`, `min_notional`, `tick`, `ticks` (a list of `{upto, tick}`, the last band with `upto: 0`) |
 | `fees` | A list of components: `name`, `type` (`commission`/`tax`/`transfer`/`exchange`/`regulatory`/`clearing`/`other`), `basis` (`notional` on value/`unit` on quantity/`contract` per contract/`flat` per order), `rate`, `maker`, `close`, `close_today`, `rate_from`, `side` (`buy`/`sell`), `offsets`, `min`, `max`, `max_rate`, `round`, `round_mode`, `currency`, `schedule` (`{from, rate, ...}`), `disabled`. A rule set holds at most 8 components |
-| `margin` | `mode` (`cash` fully paid/`rate` fixed margin rate/`leverage` chosen by the caller), `rate`, `maint`, `rate_short`, `maint_short`, `amount`, `amount_short`, `maint_amount`, `maint_amount_short`, `leverage`, `max_leverage`, `tiers`, `option` (`{rate, floor}`) |
+| `margin` | `mode` (`cash` fully paid/`rate` fixed margin rate/`leverage` chosen by the caller), `rate`, `maint`, `maint_is_init` (maintenance = initial when none is declared), `rate_short`, `maint_short`, `amount`, `amount_short`, `maint_amount`, `maint_amount_short`, `leverage`, `max_leverage`, `tiers`, `option` (`{rate, floor}`) |
 | `settlement` | `cash_days`, `cash_reuse`, `daily_mark`, `funding`, `swap`, `dividend`, `accrued`, `delivery` (`cash`/`physical`), `exercise_policy` (`auto_close`/`exercise`), `coupon_record_days` |
 | `position` | `mode` (`net`/`hedge`), `cover` (`none`/`close_today`/`yesterday_first`/`today_first`/`close`) |
 
@@ -325,7 +325,7 @@ Board-specific A-share facts (10% / 20% / 30% limits, the STAR 200-share minimum
 ## Limits
 
 - Fees are dated. Lot, step, minimum quantity and minimum notional can have stored historical versions; T+N and settlement cycle have no history. Periods without a stored version follow `bt_rules_before_first` (see "Historical rule versions").
-- The price-limit percentages are informational: the limit prices of a day come from the data, and the rule only says that a locked limit blocks fills. Without limit prices in the data nothing is derived from the percentage.
+- The limit prices of a day come first from the `limit_up`/`limit_down` columns of the data. For a side the row lacks, a rule set with a limit percentage and a row with a reference price (`pre_settle` for futures, `pre_close` for stocks) gives `reference x (1 +/- percentage)` rounded to the nearest tick. Without a percentage or a reference price that side is unknown and no price is invented (US futures are such a data gap today).
 - The fallback close mode of China futures is one close flag, so the today/yesterday split and the close-today fee can only be estimated; in live trading the positions and fees reported by the venue are authoritative.
 - Tiered margin uses the single rate of the tier the whole notional falls in; it is not progressive.
 - Margin amounts and venue fees are not converted between currencies; they are read in the settlement currency.

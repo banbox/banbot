@@ -19,8 +19,8 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 | `us_stock` | 美股与 ETF（现金账户） | America/New_York | T+0 | 不可 | 无 | 全额 | 净持仓 |
 | `hk_stock` | 港股与 ETF | Asia/Hong_Kong | T+0 | 不可 | 无 | 全额 | 净持仓 |
 | `cn_stock` | A 股、ETF、交易所债券 | Asia/Shanghai | T+1 | 不可 | 封板不成交 | 全额 | 净持仓 |
-| `cn_future` | 国内商品与金融期货 | Asia/Shanghai | T+0 | 可以 | 封板不成交 | 固定保证金率 12% | 双向持仓 |
-| `us_future` | 美国期货 | America/Chicago | T+0 | 可以 | 行情带涨跌停价时封板不成交 | 固定保证金率 10% | 净持仓 |
+| `cn_future` | 国内商品与金融期货 | Asia/Shanghai | T+0 | 可以 | 封板不成交（行情带涨跌停价，或场所报告涨跌幅百分比且行带 `pre_settle` 时按 `pre_settle×(1±百分比)` 推算） | 固定保证金率 12%，维持保证金＝初始（权益低于占用保证金即强平） | 双向持仓 |
+| `us_future` | 美国期货 | America/Chicago | T+0 | 可以 | 行情带涨跌停价时封板不成交（美国期货没有涨跌幅百分比数据，无价格列即不触发） | 固定保证金率 10%，维持保证金只取场所事实（无数据则不强平） | 净持仓 |
 | `forex` | 保证金外汇与 CFD | America/New_York | T+0 | 可以 | 无 | 固定保证金率 3.33%（CFD 5%） | 净持仓 |
 | `bond` | 经券商交易的现券 | America/New_York | T+0 | 不可 | 无 | 全额 | 净持仓 |
 
@@ -156,7 +156,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 账户账本在成交时刻还可能给出：`session_closed`（该时段不接受订单）、`price_off_tick`（限价不在价位网格上）、`expired`（合约已到期）、`position_closed`、`unknown_instrument`，以及期权空头的 `no_margin_model`、`underlying_unavailable`。
 
-规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
+规则检查在回测中由账户账本执行，在 `dry_run` 中由 Hub 准入执行（做空、手数、可卖量等；`dry_run` 的纸面成交与回测使用同一套时段、竞价、涨跌停与停牌守卫，见[模拟盘能力矩阵](./paper_matrix.md)）；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
 
 ## 调整规则
 
@@ -288,7 +288,7 @@ catalog.SetRuleProfiles(resolver, nil) // catalog 是运行时的 *catalog.Catal
 | `tradability` | `sell_lock_days`、`short_allowed`、`price_limit`（`none`/`lock`）、`limit_up_pct`、`limit_down_pct`、`sessions`（时段类型到 `continuous`/`auction`/`closed`，`default` 兜底） |
 | `sizing` | `lot`、`qty_step`、`fractional`、`odd_lot`（`none`/`close_all`/`sell`/`any`）、`min_buy_qty`、`buy_qty_step`、`min_qty`、`max_qty`、`min_notional`、`tick`、`ticks`（`{upto, tick}` 列表，最后一档 `upto: 0`） |
 | `fees` | 组件列表：`name`、`type`（`commission`/`tax`/`transfer`/`exchange`/`regulatory`/`clearing`/`other`）、`basis`（`notional` 按金额/`unit` 按数量/`contract` 按张/`flat` 每单固定）、`rate`、`maker`、`close`、`close_today`、`rate_from`、`side`（`buy`/`sell`）、`offsets`、`min`、`max`、`max_rate`、`round`、`round_mode`、`currency`、`schedule`（`{from, rate, ...}`）、`disabled`。一个规则集最多 8 个组件 |
-| `margin` | `mode`（`cash` 全额/`rate` 固定保证金率/`leverage` 下单方选杠杆）、`rate`、`maint`、`rate_short`、`maint_short`、`amount`、`amount_short`、`maint_amount`、`maint_amount_short`、`leverage`、`max_leverage`、`tiers`、`option`（`{rate, floor}`） |
+| `margin` | `mode`（`cash` 全额/`rate` 固定保证金率/`leverage` 下单方选杠杆）、`rate`、`maint`、`maint_is_init`（未声明维持保证金时维持＝初始）、`rate_short`、`maint_short`、`amount`、`amount_short`、`maint_amount`、`maint_amount_short`、`leverage`、`max_leverage`、`tiers`、`option`（`{rate, floor}`） |
 | `settlement` | `cash_days`、`cash_reuse`、`daily_mark`、`funding`、`swap`、`dividend`、`accrued`、`delivery`（`cash`/`physical`）、`exercise_policy`（`auto_close`/`exercise`）、`coupon_record_days` |
 | `position` | `mode`（`net`/`hedge`）、`cover`（`none`/`close_today`/`yesterday_first`/`today_first`/`close`） |
 
@@ -325,7 +325,7 @@ A 股按板块区分的事实（涨跌幅 10%/20%/30%、科创板起买 200 股�
 ## 限制
 
 - 费用带生效日期；手数、步长、最小数量与最小成交额等落库事实可有历史版本，T+N 与结算周期不分历史时期；没有历史版本的较早区间使用 `bt_rules_before_first` 的规则（见“历史规则版本”）。
-- 涨跌幅百分比只是信息：当日的涨跌停价来自行情数据，规则只规定"封板时不成交"。行情不带涨跌停价时不会按百分比推算。
+- 当日的涨跌停价优先来自行情数据的 `limit_up`/`limit_down` 列；行情行没有某一侧时，若规则集带涨跌幅百分比且该行带参考价（期货 `pre_settle`，股票 `pre_close`），按 `参考价×(1±百分比)` 推算并取整到最近的最小变动价位。没有百分比或参考价则该侧未知，不会虚构价格（美国期货目前属于这种数据缺口）。
 - 国内期货兜底的平仓方式是单一平仓标志，今/昨仓的拆分与平今费用只能估计；实盘以场所回报的持仓与费用为准。
 - 分档保证金按整笔名义价值所在档位取单一费率，不做分段累进。
 - 保证金金额与场所费用的币种不做折算，按结算币理解。

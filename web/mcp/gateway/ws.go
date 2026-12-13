@@ -2,12 +2,14 @@ package gateway
 
 import (
 	"encoding/json"
+
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/gorilla/websocket"
 )
 
@@ -129,7 +131,7 @@ func (g *Gateway) runLink(conn *websocket.Conn, record nodeTokenRecord, digest s
 		OfflineMS: g.offline.Milliseconds(), MaxInflight: inflight, ServerTimeMS: time.Now().UnixMilli()}) != nil {
 		return
 	}
-	go g.maintain(l)
+	goroutine.Detached("gateway.Gateway.runLink", func() { g.maintain(l) })
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(g.offline))
 		_, raw, err := conn.ReadMessage()

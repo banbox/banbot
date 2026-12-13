@@ -59,7 +59,7 @@ func RealDBConfig(t *testing.T, env, dbType string) (cfg *config.DatabaseConfig,
 	if url == "" {
 		t.Skipf("set %s to run this test against a real %s", env, dbType)
 	}
-	return &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 30}, RealDBDataDir(t)
+	return &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, Migrate: true, MaxPoolSize: 30}, RealDBDataDir(t)
 }
 
 // StorageIdentity is the identity of a unit-test storage: unique per test and call, so lease roots, locks and

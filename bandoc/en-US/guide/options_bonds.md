@@ -220,7 +220,7 @@ The back-test ledger schedules the cash flows from the bond terms:
 
 ### Bond Terms
 
-Face value, coupon rate, payment frequency, issue date, maturity, day count and quantity unit of a bond are stored in the series `bond_info`, one row per bond. The back-test ledger reads it when it registers the bond; without terms, orders on that bond fail with `bond terms of X are not stored: sync the bond_info series first`. The terms come from a data venue that serves bond reference data and are written with `refdata.SyncBondInfo`.
+Face value, coupon rate, payment frequency, issue date, maturity, day count and quantity unit of a bond are stored in the series `bond_info`, one row per bond. The back-test ledger reads it when it registers the bond; without terms, orders on that bond fail with `bond terms of X are not stored: sync the bond_info series first`. The terms come from a data venue that serves bond reference data and are synced with `bot series ref-sync --bonds`: for every market whose data venue serves bond reference data it writes the terms of all bond instruments in the catalog into `bond_info` (the venue symbol is the instrument `Symbol`; an unknown bond fails only its own item; bonds synced within 20 hours are skipped, `--force` asks again). Library users may call `refdata.SyncBondInfo` directly.
 
 Bond bars are stored in the `bar_bond_{timeframe}` tables: besides OHLCV they carry `amount`, `pre_close`, `limit_up`, `limit_down`, and the optional `yield` (yield to maturity quoted by the market at the close, decimal) and `accrued` (accrued interest per 100 of face); they are NULL when the source does not publish them, and price adjustment never scales these two columns.
 

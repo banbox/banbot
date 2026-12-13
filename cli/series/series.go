@@ -145,7 +145,7 @@ type RefSyncOptions struct {
 	cmdkit.Deadlock
 	Groups, GroupKinds, FX, Curves []string
 	GroupParams                    map[string]string
-	Swap, Force                    bool
+	Swap, Bonds, Force             bool
 }
 
 func (o *RefSyncOptions) Bind(fs *pflag.FlagSet) {
@@ -157,6 +157,7 @@ func (o *RefSyncOptions) Bind(fs *pflag.FlagSet) {
 	fs.StringSliceVar(&o.FX, "fx", nil, "currency pairs BASE/QUOTE, optionally BASE/QUOTE@venue")
 	fs.StringSliceVar(&o.Curves, "curves", nil, "yield curves as venue:curve:currency")
 	fs.BoolVar(&o.Swap, "swap", false, "store today's overnight financing rates of the venues that publish them")
+	fs.BoolVar(&o.Bonds, "bonds", false, "store the terms (bond_info) of every bond instrument of the markets whose venue publishes them")
 	fs.BoolVar(&o.Force, "force", false, "request again even when the last sync is recent")
 }
 
@@ -164,13 +165,13 @@ func (o *RefSyncOptions) Validate() error { return nil }
 
 // NewRefSync is `series ref-sync`: it brings reference data up to date from the data venues of the configured
 // markets: group memberships (index constituents, sectors, flags), FX rates, yield curves and overnight
-// financing rates.
+// financing rates and bond terms.
 func NewRefSync() *cobra.Command {
-	command := cmdkit.CommandOut("ref-sync", "sync reference data: group memberships, FX rates, yield curves, swap rates", &RefSyncOptions{},
+	command := cmdkit.CommandOut("ref-sync", "sync reference data: group memberships, FX rates, yield curves, swap rates, bond terms", &RefSyncOptions{},
 		func(ctx context.Context, o *RefSyncOptions, out io.Writer) error {
 			return cmdkit.Err(entry.RunRefSync(ctx, o.Process(), entry.RefSyncRequest{
 				Groups: o.Groups, GroupKinds: o.GroupKinds, FX: o.FX, Curves: o.Curves, GroupParams: o.GroupParams,
-				Swap: o.Swap, Force: o.Force,
+				Swap: o.Swap, Bonds: o.Bonds, Force: o.Force,
 			}, out))
 		})
 	command.Aliases = []string{"sync-ref", "ref_sync"}

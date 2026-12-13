@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "doneProfitMean": 1.5,
+  "doneProfitPctMean": 0.5,
+  "doneProfitSum": 15,
+  "doneProfitPctSum": 5,
+  "allProfitMean": 1.4,
+  "allProfitPctMean": 0.45,
+  "allProfitSum": 16,
+  "allProfitPctSum": 5.5,
+  "orderNum": 11,
+  "doneOrderNum": 10,
+  "firstOdTs": 1700000000000,
+  "lastOdTs": 1700086400000,
+  "avgDuration": 3600000,
+  "bestPair": "BTC/USDT",
+  "bestProfitPct": 12,
+  "winNum": 6,
+  "lossNum": 4,
+  "profitFactor": 1.8,
+  "winRate": 0.6,
+  "expectancy": 1.5,
+  "expectancyRatio": 0.3,
+  "maxDrawdownPct": 8,
+  "maxDrawdownVal": 80,
+  "totalCost": 3,
+  "botStartMs": 1699990000000,
+  "runTfs": [
+    "1h"
+  ],
+  "markets": [
+    {
+      "label": "crypto",
+      "profile": "crypto",
+      "data_venue": "binance"
+    }
+  ],
+  "pairs": [
+    "BTC/USDT"
+  ]
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/schemas"
 
 	"github.com/banbox/banbot/config"
@@ -36,7 +37,17 @@ type refTestVenue struct {
 	curves   []*banexg.YieldCurve
 	bars     map[string][]*banexg.Kline // symbol -> daily bars
 	swaps    []*banexg.SwapRate
+	bonds    map[string]*banexg.BondInfo // symbol -> terms
 	requests []string
+}
+
+func (v *refTestVenue) FetchBondInfo(symbol string, _ map[string]interface{}) (*banexg.BondInfo, *errs.Error) {
+	v.requests = append(v.requests, "bond "+symbol)
+	info, ok := v.bonds[symbol]
+	if !ok {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "unknown bond %s", symbol)
+	}
+	return info, nil
 }
 
 func (v *refTestVenue) Info() *banexg.ExgInfo { return &banexg.ExgInfo{ID: v.id} }
@@ -253,7 +264,9 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		},
 		curves: []*banexg.YieldCurve{{Time: now - 2*d, Yields: map[string]float64{"10Y": 0.04}}, {Time: now - d, Yields: map[string]float64{"10Y": 0.041}}},
 		bars:   map[string][]*banexg.Kline{base + "/" + quote: {{Time: now - 2*d, Close: 1.1}, {Time: now - d, Close: 1.2}}},
+		bonds:  map[string]*banexg.BondInfo{"B1" + run: ormtest.TestBondInfo()},
 	}
+	venue.bonds["B1"+run].Symbol = "B1" + run
 	markets := exgmarket.MarketsOf(venue)
 	catalog := ormCatalog.NewCatalogWithStorage(storage, ormCatalog.NewSIDAllocatorForStorage(storage.Identity(), dataDir), venueID)
 	if err := ormCatalog.BindExSymbolRecoveryDir(catalog, t.TempDir()); err != nil {
@@ -263,7 +276,10 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	for i, symbol := range []string{"A", "B", "C"} {
 		catalog.Cache(&orm.Instrument{ID: sidBase + int32(i), Scope: venueID, Symbol: symbol, Asset: banexg.AssetStock, Kind: orm.KindSpot})
 	}
-	opts := RefSyncOptions{NowMS: now, Groups: []string{index, "index:unserved" + run}, GroupKinds: []string{banexg.GroupSector},
+	bondIns := &orm.Instrument{ID: sidBase + 3, Scope: venueID, Symbol: "B1" + run, Asset: banexg.AssetBond, Kind: orm.KindSpot}
+	catalog.Cache(bondIns)
+	catalog.Cache(&orm.Instrument{ID: sidBase + 4, Scope: venueID, Symbol: "B2" + run, Asset: banexg.AssetBond, Kind: orm.KindSpot})
+	opts := RefSyncOptions{NowMS: now, Bonds: true, Groups: []string{index, "index:unserved" + run}, GroupKinds: []string{banexg.GroupSector},
 		Curves:  []RefCurve{{Source: venueID, Curve: "par" + run, Currency: "USD"}, {Source: "elsewhere", Curve: "x", Currency: "USD"}},
 		FXPairs: []RefFXPair{{Base: base, Quote: quote}, {Base: "NO" + run, Quote: quote}}, HistoryStartMS: now - 30*d, Memo: &RefSyncMemo{}}
 
@@ -295,8 +311,17 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	if it := items[refdata.SeriesSourceFXRate+" "+pairSymbol]; it == nil || it.Err != nil || it.Written != 2 {
 		t.Fatalf("fx item = %+v", it)
 	}
-	if it := items[refdata.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exgvenue.IsNotSupported(it.Err) || len(report.Failed()) != 1 {
-		t.Fatalf("a pair no venue lists must be reported: %+v failed=%d", it, len(report.Failed()))
+	if it := items[refdata.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exgvenue.IsNotSupported(it.Err) {
+		t.Fatalf("a pair no venue lists must be reported: %+v", it)
+	}
+	if it := items[refdata.SeriesSourceBondInfo+" "+venueID+":B1"+run]; it == nil || it.Err != nil || it.Written != 1 {
+		t.Fatalf("bond item = %+v", it)
+	}
+	if it := items[refdata.SeriesSourceBondInfo+" "+venueID+":B2"+run]; it == nil || it.Err == nil {
+		t.Fatalf("a bond the venue does not know must fail alone: %+v", it)
+	}
+	if len(report.Failed()) != 2 {
+		t.Fatalf("failed items = %d, want the unknown pair and the unknown bond", len(report.Failed()))
 	}
 
 	// what was stored
@@ -319,6 +344,19 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		t.Fatalf("the pair and curve instruments must be registered: %+v", pairIns)
 	}
 	store := series.NewSeriesStore(series.NewSeriesRepo(storage))
+	// QuestDB WAL tables are visible asynchronously: wait for the row instead of trusting one read.
+	var bondFacts refdata.BondFacts
+	for deadline, ok := time.Now().Add(20*time.Second), false; !ok; time.Sleep(100 * time.Millisecond) {
+		var err *errs.Error
+		if bondFacts, ok, err = refdata.LoadBondFacts(ctx, store, bondIns); err != nil || time.Now().After(deadline) {
+			if !ok {
+				t.Fatalf("stored bond terms not visible: %v", err)
+			}
+		}
+	}
+	if bondFacts.Face != 1000 || bondFacts.Freq != 2 {
+		t.Fatalf("stored bond terms = %+v", bondFacts)
+	}
 	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Loader: refdata.NewFXStoreLoader(store, catalog, refdata.FXStoreOptions{})})
 	if v, ok := rates.Rate(base, quote, now); !ok || v != 1.2 {
 		t.Fatalf("stored rate = %v %v", v, ok)
@@ -348,7 +386,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	venue.requests = nil
 	opts.NowMS = now + 2*d
 	report, syncErr = SyncReferenceData(ctx, storage, catalog, markets, opts)
-	if syncErr != nil || len(report.Failed()) != 1 {
+	if syncErr != nil || len(report.Failed()) != 2 {
 		t.Fatalf("third run: err=%v failed=%+v", syncErr, report.Failed())
 	}
 	if !slices.Contains(venue.requests, "members "+index+" "+strconv.FormatInt(now-10*d+1, 10)) {

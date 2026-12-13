@@ -3,11 +3,13 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -377,7 +379,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	if resolved, err := filepath.EvalSymlinks(dataDir); err == nil {
 		dataDir = resolved
 	}
-	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 10}
+	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, Migrate: true, MaxPoolSize: 10}
 	storage, openErr := ormStorage.OpenStorage(ctx, dbCfg, dataDir)
 	if openErr != nil {
 		t.Fatalf("open %s: %v", dbType, openErr)
@@ -486,7 +488,8 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := fpanel.NewPanelStore(fin, fin, 16<<20, t.TempDir())
+	feed := &recordingFinFeed{OrmFin: fin, seen: map[string]map[ormFin.FinFingerprint]bool{}}
+	store, err := fpanel.NewPanelStore(fin, feed, 16<<20, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,29 +524,17 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		}
 		return all
 	}
-	fingerprint := func() [2]ormFin.FinFingerprint {
-		a, err := fin.FinFingerprint(ctx, ormFin.FinIncome, 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, err := fin.FinFingerprint(ctx, ormFin.FinValuation, 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return [2]ormFin.FinFingerprint{a, b}
-	}
-	// Sampled before the first build: rows are append-only, so an identical fingerprint after the second call
-	// proves that no writer's rows became visible between the two builds. Sampling after the first build would
-	// miss rows of other writers that turn visible (QuestDB applies the WAL asynchronously) in between.
-	before := fingerprint()
+	// The cache is valid exactly when the change feed returns the same window fingerprints. Other writers share
+	// the server (and may delete their rows), so a full hit is asserted only when the feed's answers of the two
+	// builds are identical: that is the cache's own input, sampled where it is read, not a proxy sampled elsewhere.
+	feed.reset()
 	first := checkPanels("first build")
+	firstSeen := feed.take()
 	if first["income"].Rebuilt != 2 || first["income"].LoaderCalls != 1 {
 		t.Fatalf("first build: %+v", first["income"])
 	}
 	second := checkPanels("second call")
-	// Other writers may store fundamentals on the same server meanwhile; a full hit is asserted only when the
-	// stored statements did not move at all since before the first build.
-	if fingerprint() == before {
+	if feed.stableSince(firstSeen) {
 		for name, stats := range second {
 			if stats.Hits != 2 || stats.LoaderCalls != 0 {
 				t.Fatalf("second call of %s must be served from the cache: %+v", name, stats)
@@ -615,4 +606,60 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	if valid < 100 {
 		t.Fatalf("only %d valid earnings-yield cells", valid)
 	}
+}
+
+// recordingFinFeed is the production change feed that remembers every fingerprint it answered per window.
+type recordingFinFeed struct {
+	*OrmFin
+	mu   sync.Mutex
+	seen map[string]map[ormFin.FinFingerprint]bool
+}
+
+func (f *recordingFinFeed) FinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (ormFin.FinFingerprint, error) {
+	fp, err := f.OrmFin.FinFingerprint(ctx, statement, fromMS, toMS)
+	if err == nil {
+		key := fmt.Sprintf("%s|%d|%d", statement, fromMS, toMS)
+		f.mu.Lock()
+		if f.seen[key] == nil {
+			f.seen[key] = map[ormFin.FinFingerprint]bool{}
+		}
+		f.seen[key][fp] = true
+		f.mu.Unlock()
+	}
+	return fp, err
+}
+
+func (f *recordingFinFeed) reset() {
+	f.mu.Lock()
+	f.seen = map[string]map[ormFin.FinFingerprint]bool{}
+	f.mu.Unlock()
+}
+
+// take returns the answers recorded since the last reset and starts a new recording.
+func (f *recordingFinFeed) take() map[string]map[ormFin.FinFingerprint]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.seen
+	f.seen = map[string]map[ormFin.FinFingerprint]bool{}
+	return out
+}
+
+// stableSince reports whether every window answered one fingerprint in both recordings and the same one.
+func (f *recordingFinFeed) stableSince(first map[string]map[ormFin.FinFingerprint]bool) bool {
+	second := f.take()
+	if len(first) != len(second) {
+		return false
+	}
+	for key, a := range first {
+		b := second[key]
+		if len(a) != 1 || len(b) != 1 {
+			return false
+		}
+		for fp := range a {
+			if !b[fp] {
+				return false
+			}
+		}
+	}
+	return true
 }

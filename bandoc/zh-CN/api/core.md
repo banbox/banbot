@@ -6,7 +6,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 任务级可变核心状态由 `core.State` 表示，并由 `runtime.Runtime` 在创建任务时持有。它包含运行模式和环境、交易对与市场状态、订单簿、任务性能以及该任务自己的取消信号。组件通过 Runtime 注入的具体状态或依赖投影访问这些数据；任务的市场取 `State.Markets() []MarketRef`（按标签排序，创建任务时设定一次），交易对、禁入时间、订单簿和任务性能只有 `*State` 方法，没有包级变量。
 
-包级只保留进程级内容：`Ctx`、`SysLang` 与版本常量，以及读取 `Ctx` 的 `Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式与环境（`core.Mode`、`core.EnvKind`，经 `State.Mode()`、`IsLive()`、`IsBacktest()`、`IsReal()` 读取）以及 `NetDisabled()`、`ConcurNum()`、`NumTaCache()`、`ParallelOnBar()` 没有包级变量，只在 `core.State` 上，构造时由 `core.NewState(parent, opts...)` 的 Option（`WithMode`、`WithEnv`、`WithNetDisable` 等）固定，读取不加锁。
+包级只保留进程级内容：`Ctx`、`SysLang`、`Version`/`UIVersion`。它们对整个进程生效，不提供任务间隔离；运行模式与环境（`core.Mode`、`core.EnvKind`，经 `State.Mode()`、`IsLive()`、`IsBacktest()`、`IsReal()` 读取）以及 `NetDisabled()`、`ConcurNum()`、`NumTaCache()`、`ParallelOnBar()` 没有包级变量，只在 `core.State` 上，构造时由 `core.NewState(parent, opts...)` 的 Option（`WithMode`、`WithEnv`、`WithNetDisable`、`WithConcurNum`、`WithNumTaCache`、`WithParallelOnBar`、`WithLogger`、`WithMarkets`、`WithStartAt`）固定，读取不加锁。
 
 ## 核心结构体
 
@@ -67,8 +67,8 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 ## 核心功能方法
 
-### Sleep
-带有中断检查的休眠函数。
+### State.Sleep
+`(s *State) Sleep(d time.Duration) bool` 带有中断检查的休眠；`NewStateWith(opts...)` 在无需父 context 时创建状态。`Fail(err)` 记录首个致命后台错误并取消 context，`Fault() error` 读取它。
 
 参数：
 - `d time.Duration` - 休眠时长
@@ -110,7 +110,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 - `bool` - 是否为法币
 
 ### KeyStratSidTf
-`KeyStratSidTf(stagy string, sid int32, tf string) string` 生成一个任务性能记录的键 `策略_sid_周期`；sid 是品种身份，同一代码在两个市场各有一条记录。
+`KeyStratSidTf(stagy string, sid int32, tf string) string` 生成一个任务性能记录的键 `<策略>_<sid>_<周期>`；sid 是品种身份，同一代码在两个市场各有一条记录。
 
 参数：
 - `stagy string` - 策略名称

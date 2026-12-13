@@ -70,13 +70,6 @@ func (v *fvVenue) setAccrued(symbol string, perUnit float64) {
 	v.mu.Unlock()
 }
 
-// setFee replaces the venue fee of an option / bond.
-func (v *fvVenue) setFee(symbol string, fee func(side string, qty, price float64) float64) {
-	v.mu.Lock()
-	v.extLocked(symbol).fee = fee
-	v.mu.Unlock()
-}
-
 func fvCeilCent(x float64) float64 { return math.Ceil(x*100-1e-9) / 100 }
 
 // extFee is the fee of a fill: options pay the per-contract commission (min 1.00 per order) and, on a sale, the
@@ -228,19 +221,6 @@ func (v *fvVenue) expire(symbol string, fixing float64) float64 {
 		return 0
 	}
 	return v.settleOptionLocked(symbol, x, qty, fixing)
-}
-
-// assign assigns contracts of a SHORT option position at the fixing (cash debit, or the physical delivery of the
-// underlying at the strike); it reports false when the venue holds fewer short contracts.
-func (v *fvVenue) assign(symbol string, fixing, contracts float64) bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	x := v.optionOf(symbol)
-	if contracts <= 0 || -v.pos[symbol] < contracts-1e-9 {
-		return false
-	}
-	v.settleOptionLocked(symbol, x, -contracts, fixing)
-	return true
 }
 
 // exercise exercises contracts of a LONG option position early (American style); it reports false when the venue

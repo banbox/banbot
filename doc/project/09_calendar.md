@@ -1,7 +1,7 @@
 # 09 交易日历与分桶（calendar/）模块介绍
 
 > 读者：要修改 `calendar/` 或在上层接入日历分桶的开发者或 AI。
-> 依据：当前工作区源码。目标架构见 `doc/multi_market_arch.md` §4。
+> 依据：当前工作区源码。日历的取数、`calendar_id` 推导与装载见 [03](03_exchange_goods.md) §6a，持久化与运行时日历服务见 [02](02_data_storage.md)「运行时日历服务」。
 
 ## 定位与职责
 
@@ -25,7 +25,7 @@
 | `fullday.go` | `FullDay`、`FullDayID` 与 epoch 取整实现 |
 | `template.go` | `Template`/`TemplateSpec`、`ExpandTemplates`、`NewFromTemplates` |
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
-| `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`/`SessionNames`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数 |
+| `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数 |
 | `tf.go` | `RoundSecsTF`、`SecsToTfNum` |
 | `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶合成粗周期，支持额外列求和）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（显式调用，无 `init()`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |

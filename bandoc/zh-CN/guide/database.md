@@ -1,6 +1,6 @@
 # 数据库
 
-banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 0.3.x 升级时的表结构变化见[升级到 0.4.x · 数据库](./upgrade_0_4.md#database)。
+banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 v0.9.x 升级时的表结构变化见[从 v0.9.x 升级 · 数据库](./upgrade_0_4.md#database)。
 
 ## 选择后端
 
@@ -46,7 +46,7 @@ database:
   auto_create: true
 ```
 
-`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
+`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；删除、丢弃或重命名既有数据的步骤另需 `database.migrate: true`（见 [Schema 保护](#schema-protection)）。它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
 
 多个进程可以同时在同一个数据库上启动（例如并行运行多个回测）：schema 的初始化与升级在进程之间串行执行，后启动的进程等待先启动的完成；已是最新的数据库在启动时不执行任何 DDL。TimescaleDB/PostgreSQL 使用数据库级 advisory lock，对任意主机上的进程都有效；QuestDB 没有服务器端锁，只在同一台主机的进程之间互斥，多台主机共用一个 QuestDB 时请先让一个进程完成首次建库或升级。
 
@@ -78,11 +78,66 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 `bot init` 生成的 `config.yml` 默认使用 QuestDB。使用 TimescaleDB 时，请在 `config.local.yml` 中按上文配置 `database`，覆盖默认值。
 
+## Schema 保护 {#schema-protection}
+
+`auto_create: true` 时启动命令不会自行删除或重命名已有数据：
+
+- 缺失即创建的工作（表、索引、hypertable、参考表）与增量步骤（新增列、新表、带入行）自动执行。
+- 待执行的升级步骤若删除行、删除表或重命名数据，即为**破坏性步骤**。当它会触及数据行（或行数无法在限时内读到）时，启动在执行任何语句之前停止，并报 `schema upgrade needs destructive steps and was not run ...`。目标表不存在或为空的步骤（如全新数据库上的所有步骤）不计入。
+- 备份之后，设置 `database.migrate: true`（默认 `false`）或运行一次 `banbot tool db-migrate --apply` 表示同意。
+
+`banbot tool db-migrate` 列出一次启动会执行的内容而不执行任何东西（默认即 `--plan`；`--apply` 执行迁移，含破坏性步骤）：
+
+```bash
+banbot tool db-migrate --plan --json --datadir /path/to/data
+```
+
+JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version` 与 `plan`：`backend`、`current_version`、`target_version`、`pending_versions`、`requires_migrate`、`steps`。每个步骤有 `version`（0 表示每次启动都执行的缺失即创建环节）、`seq`、`kind`（`create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other`）、`tables`、`destructive`、`description`、`statement`、`affected_rows`（被触及表的行数；条件删除时为上界；读不到时为 `null`）、`requires_migrate`。计划由迁移执行器实际执行的同一批语句生成。QuestDB 上的行数在该表 WAL 应用完毕后才读取，仍在追赶的表报告为未知而不是空表。计划以只读方式打开数据库，不会启动本机 QuestDB，输出不含连接串。
+
+回退到旧版本见[回退升级](./upgrade_0_4.md#rollback)。
+
+### 只读访问
+
+不得修改数据库的工具或嵌入程序用 `storage.OpenStorage(ctx, dbCfg, dataDir, storage.ReadOnly())` 打开存储。只读存储拒绝 `EnsureSchema`、迁移、批量写入、压缩 worker 以及任何非读取语句，错误可用 `orm.ErrReadOnly` 匹配。TimescaleDB 的每条连接另以 `default_transaction_read_only=on` 启动，绕过 banbot 的写入也会被服务器拒绝。QuestDB 没有这个开关，防护只在 banbot 内，不可信工具的账号请同时在 QuestDB 侧限为只读。
+
 ## 连接池与多进程写入
 
 未设置 `max_pool_size` 时默认取 `max(40, CPU 核数 × 4)`。低于 30 会产生连接池告警，大批量下载时可能耗尽连接。命令行 `--max-pool-size` 可临时覆盖配置值。
 
 多个进程共同向 QuestDB 注册新标的时，可配置 `database.sid_registry_url` 指向一个独立 PostgreSQL SID 注册库，例如 `postgresql://banbot:your-password@127.0.0.1:5432/sid_registry?sslmode=disable`。相关进程应共享同一注册库；请先创建服务、用户和数据库，`auto_create` 仅负责注册表 schema。它不存储行情，也不把 QuestDB 切换成 TimescaleDB。标的身份由 scope 与 symbol 决定：上市品种的 scope 是上市交易所的 MIC，其余为场所 ID，自定义标的为 `custom`。
+
+## 只读目录与覆盖
+
+站点、笔记本等只需要“看库”的工具，不必启动运行时：`bot tool symbols|markets|calendar|ranges|sid --json` 直连数据库（TimescaleDB 会话为只读事务），Go 程序可直接使用无运行时依赖的 `orm/readmodel` 包（`readmodel.Connect` 取得只读 `Reader`）。两种后端结果相同。
+
+兼容承诺（`schema_version` 1）：
+
+- 命令输出的每个 `data` 都有 `schema_version` 与 `backend`（`questdb` 或 `timescale`）。已文档化的字段不改名、不改类型和含义；只会新增字段，读取方应忽略不认识的字段。删除字段或改变含义会提高 `schema_version`。列表永远是数组，不会是 `null`。
+- 顺序属于契约：品种按 sid，覆盖按 `(sid, table, timeframe, has_data)`，日历交易日按日期，SID 映射按 `(scope, symbol)`。翻页游标是不透明字符串，取上一页的 `next`，空串表示末页。
+- 品种的稳定身份是 `(scope, symbol)`，`sid` 是某个库为它分配的编号。搜索字段：`--scope`、`--market`（配置的 `markets.<label>`，用与运行时相同的场所、别名和 asset/kind/quote/settle 过滤）、`--asset`、`--kind`、`--q`（symbol、base、product、来源别名、显示名）。
+- 输出不含数据库地址、凭据和本机路径。
+
+`bot tool markets --tables --json` 返回稳定的表与列清单（逻辑名、TimescaleDB 与 QuestDB 的物理表名、列、类型、主键列和读取说明），覆盖：`instrument`、`symbol_alias`、`instrument_name`、`sranges`、`calendar_day`、`calendar_coverage`、`membership`、`membership_sync`、`fx_rate`、`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`。清单是列的最低保证：物理表可以有更多列，已列出的列在同一 `schema_version` 内不改名、不改类型。QuestDB 的版本化表保留每个键的全部版本，读取时取每个键的最新版本并跳过 `is_deleted = true` 的行；TimescaleDB 每个键一行。直接写 SQL 的工具应按清单读取，或优先使用上述命令。
+
+### 品种显示名
+
+`instrument_name` 表保存品种的显示名，键为 `(sid, lang, source)`：`lang` 是语言标签（`zh`、`en`、`zh-HK`、`ko`），`source` 是报告该名称的场所 ID，或 `user`（用户自定义名称）。名称来自各场所自己的接口（例如 tushare 的中文简称与英文名、长桥的中/英/繁体名称、Saxo、Alpaca 等券商的英文名称），没有的语言就没有：不会翻译，也不会从一种语言回退到另一种；加密货币通常没有显示名（用 `base`）。启动时的品种同步把变化的名称写入该表，重复同步不会重复写入；表在 `auto_create` 下由初始化步骤创建，旧库没有该表时读取方按“没有名称”处理。
+
+读出时每个品种带 `names`：每个语言一条 `{lang, name, source}`，按 `lang` 排序，没有名称为 `[]`；同一语言有多个来源时取 `user`，其次是该品种所属场所的名称，再按来源 ID 字母序。`tool symbols --q` 会匹配任意语言、任意来源的名称。`names` 是新增字段，`schema_version` 仍为 1。
+
+## 跨库稳定的标的身份
+
+同一个 `(scope, symbol)` 在不同数据库里的 `sid` 可以不同（各库独立分配，除非共用 SID 注册库）。持久化 sid 的外部系统应保存 `(scope, symbol)`，并在换库、恢复或合并数据前校验：
+
+```bash
+bot tool sid export --out sids.json                     # 导出当前库的存活品种映射
+bot tool sid verify --mapping sids.json --json          # 在另一个库里校验，有差异时退出码为 1
+bot tool sid export --from registry --out registry.json # 导出 SID 注册库（database.sid_registry_url）
+```
+
+`verify` 返回 `ok`、`matched`，以及 `conflicts`（同一身份在两个库里 sid 不同，两个库的数据不能直接混用）、`missing`（目标库没有这个身份）、`taken`（缺失身份的 sid 已被目标库里另一个身份占用）、`extra`（目标库在映射涉及的 scope 内多出的身份数）。
+
+`database.sid_registry_url` 的用法：QuestDB 没有序列和唯一约束，多个进程或多台机器向同一个 QuestDB 注册新品种时，必须让它们共用同一个独立的 PostgreSQL 注册库，由它保证 `(scope, symbol)` 到 `sid` 全局唯一（表 `instrument_sid_registry`）。所有写入方配置同一个 `sid_registry_url`；`database.auto_create` 开启时才会创建或修复注册表。多个 QuestDB 想要一致的 sid，让它们共用同一个注册库即可。TimescaleDB 的 sid 来自数据库自己的序列，不需要注册库。
 
 ## 自动识别
 

@@ -15,7 +15,7 @@ bot bt-opt --datadir /path/to/data --config experiment.yml --review-period 12M -
 
 For a three-year interval with a one-year review and two-month run period, the first year is training only. Thereafter, every two months the preceding year is optimized again. Parameter selection uses only each window's past data; strategy logic and universe selection must also avoid future information.
 
-`--sampler`, `--opt-rounds`, `--each-pairs`, `--concur`, and `--picker` match [hyperparameter optimization](./hyperopt.md). `bt-opt` also offers `--alpha` (default 1) for smoothing selected parameters between windows and `--pair-picker` for registered symbol selection. Set interval and symbols in YAML; this command does not accept `--timerange`, `--pairs`, or `--out`.
+`--sampler`, `--sampler-seed`, `--opt-rounds`, `--each-pairs`, `--concur`, `--parallel`, `--bt-strict`, and `--picker` match [hyperparameter optimization](./hyperopt.md). `bt-opt` also offers `--alpha` (default 1) for smoothing selected parameters between windows and `--pair-picker` for registered symbol selection. Set interval and symbols in YAML; this command does not accept `--timerange`, `--pairs`, or `--out`.
 
 ## Output and repeated runs
 

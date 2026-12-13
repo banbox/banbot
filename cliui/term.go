@@ -2,9 +2,9 @@ package cliui
 
 import (
 	"fmt"
+
 	"os/exec"
 	"runtime"
-	"time"
 
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -65,15 +65,4 @@ func OpenBrowser(url string) error {
 	default:
 		return fmt.Errorf("unsupported platform: " + runtime.GOOS)
 	}
-}
-
-func OpenBrowserDelay(url string, delayMS int) {
-	timer := time.NewTimer(time.Duration(delayMS) * time.Millisecond)
-	go func() {
-		<-timer.C
-		err_ := OpenBrowser(url)
-		if err_ != nil {
-			log.Warn("open browser fail", zap.Error(err_))
-		}
-	}()
 }

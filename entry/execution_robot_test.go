@@ -65,14 +65,14 @@ func TestIgnoredExecutionConfigKeys(t *testing.T) {
 	}
 }
 
-func TestRejectExecutionDump(t *testing.T) {
-	if err := rejectExecutionDump(RunOptions{}); err != nil {
+func TestRejectLiveOut(t *testing.T) {
+	if err := rejectLiveOut(RunOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rejectExecutionDump(RunOptions{}); err != nil {
+	if err := rejectLiveOut(RunOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rejectExecutionDump(RunOptions{Out: "x.dump"}); err == nil {
+	if err := rejectLiveOut(RunOptions{Out: "x"}); err == nil {
 		t.Fatal("--out must be rejected on the execution-backed path")
 	}
 }
@@ -159,12 +159,12 @@ func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
 	}
 }
 
-func TestExecutionLiveEntriesRejectDump(t *testing.T) {
+func TestExecutionLiveEntriesRejectOut(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
 		{"engine_ts.go", "PrepareLive"},
 		{"engine_factor_live.go", "planFactorLiveRun"},
 	} {
-		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectExecutionDump") {
+		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectLiveOut") {
 			t.Errorf("%s.%s does not reject --out", e.file, e.fn)
 		}
 	}

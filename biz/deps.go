@@ -52,7 +52,6 @@ type RuntimeDeps struct {
 	ScriptCommands notify.ScriptBinder
 	// NotificationTester runs the settings-page delivery test of the configured channels (nil: unsupported).
 	NotificationTester NotificationTester
-	Dump               *orm.DumpSink
 	DefaultAccount     string
 	// Forker derives independent runtimes from this one (nil: the runtime cannot be forked).
 	Forker Forker

@@ -53,3 +53,7 @@
 - **连接**：在研究端 Web 或实盘 Dashboard 点击「连接 AI」，复制一句话粘贴给 Claude Code、Codex、Cursor 等助手即可配对，无需手改配置。见[用 AI 操作 Banbot](../advanced/ai_operate.md)。
 - **三档权限**：只读（默认）、操作（小范围改动）、交易（影响资金）。令牌权限不会超过创建者权限，真实账户另有开关和审批。
 - **三类 MCP 入口**：开发端（`bot web` 默认在 `127.0.0.1:8001/api/mcp`，也可用 `bot mcp` stdio）、单个实盘机器人（`api_server.mcp`）、多机器人只读/申请网关（`banbot-fleet`）。见 [MCP 接入指南](../advanced/mcp.md)。
+
+## 10. 从旧版本升级
+
+从 v0.9.x 升级先读[从 v0.9.x 升级](./upgrade_0_4.md)（配置、数据库迁移与回退、接口载荷、检查清单），策略代码改写见[策略 API 迁移](./strat_api_migration.md)。

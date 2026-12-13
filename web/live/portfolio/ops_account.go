@@ -20,7 +20,7 @@ func (h *Portfolio) AccountReadOps() []op.Op {
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_balance", Summary: "Read the selected account balance", Path: "/balance", Level: op.Read,
 			Idempotent: true, Exposure: common.GatewayReadExposure},
-			func(ctx context.Context, account string, _ struct{}) (map[string]any, error) {
+			func(ctx context.Context, account string, _ struct{}) (*BalancePayload, error) {
 				return h.ReadBalance(ctx, account)
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_account_snapshot", Path: "/account_snapshot", Level: op.Read, Idempotent: true,
@@ -50,7 +50,7 @@ func (h *Portfolio) AccountReadOps() []op.Op {
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_group_stats", Path: "/group_sta", Level: op.Read, Idempotent: true,
 			Summary: "Read closed-order profit grouped by symbol, strategy or entry/exit tag, with optional filters. Use it to find which group earns or loses"},
-			func(ctx context.Context, account string, in groupStatsIn) (op.Page[*GroupSta], error) {
+			func(ctx context.Context, account string, in groupStatsIn) (*GroupStaPage, error) {
 				return h.groupStaCore(ctx, account, in)
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_performance", Path: "/performance", Level: op.Read, Idempotent: true, Exposure: common.GatewayReadExposure,

@@ -48,6 +48,14 @@ type MarketStateSink interface {
 	SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error
 }
 
+// SoftMarketState makes a failing market-state delivery to the sink a logged warning (the next bar sends the state
+// again) instead of an error of ObserveBar. For a sink behind a Hub port.
+func (h *SettleHost) SoftMarketState() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.marketSoft = true
+}
+
 // Emitter exposes the settlement emitter for diagnostics and tests.
 func (h *SettleHost) Emitter() *ledger.SettleEmitter { return h.emitter }
 
@@ -65,10 +73,16 @@ type SettleHost struct {
 	symbols map[string]string             // venue symbol -> instrument id
 	cals    map[string]*calendar.Calendar // by instrument id; nil = always open
 	paper   MarketStateSink
-	apply   func(ledger.BookEvent) error
-	source  SettleSource
-	corp    ledger.CorpEventSource
-	resumed bool
+	// marketSoft makes a failing market-state delivery a warning instead of a failed bar (a paper venue behind a
+	// Hub port: the strategy keeps running, the state is sent again with the next bar); marketSent is the last
+	// state handed to the sink per instrument, so an unchanged state is not delivered (and journaled) again.
+	marketSoft bool
+	marketSent map[string]ledger.MarketState
+	marketDown bool // a delivery failed and none has succeeded since (one warning per streak)
+	apply      func(ledger.BookEvent) error
+	source     SettleSource
+	corp       ledger.CorpEventSource
+	resumed    bool
 	// lastMS is the latest time the host was ticked with; lag is subtracted from every tick (SetLag); health is
 	// the delivery state (Health).
 	lastMS int64
@@ -265,19 +279,52 @@ func (h *SettleHost) ObserveBar(ctx context.Context, symbol string, endMS int64,
 		return err
 	}
 	h.emitter.ObserveBar(id, endMS, values)
-	cal, paper := h.cals[id], h.paper
+	cal, paper, inst := h.cals[id], h.paper, h.units[id]
 	h.mu.Unlock()
 	if paper != nil {
 		state := ledger.MarketState{}
-		state.LimitUp, state.LimitDown = ledger.BarLimits(values)
+		state.LimitUp, state.LimitDown = ledger.BarBand(inst, values)
 		if status, isText := values["status"].(string); isText {
 			state.Status = status
 		}
-		if err := paper.SetMarketState(ctx, id, state.SessionState(cal, endMS)); err != nil {
+		if err := h.sendMarket(ctx, paper, id, state.SessionState(cal, endMS)); err != nil {
 			return err
 		}
 	}
 	return h.Tick(endMS)
+}
+
+// sendMarket hands a changed market state to the paper sink.
+func (h *SettleHost) sendMarket(ctx context.Context, paper MarketStateSink, id string, state ledger.MarketState) error {
+	h.mu.Lock()
+	last, sent := h.marketSent[id]
+	soft := h.marketSoft
+	h.mu.Unlock()
+	if sent && last == state {
+		return nil
+	}
+	if err := paper.SetMarketState(ctx, id, state); err != nil {
+		if !soft || ctx.Err() != nil {
+			return err
+		}
+		h.mu.Lock()
+		first := !h.marketDown
+		h.marketDown = true
+		h.mu.Unlock()
+		if first {
+			log.Warn("paper market state (price band, status, session) cannot be delivered to the account; fills are not guarded by it until a later bar delivers it",
+				zap.String("instrument", id), zap.Error(err))
+		}
+		return nil
+	}
+	h.mu.Lock()
+	if h.marketSent == nil {
+		h.marketSent = map[string]ledger.MarketState{}
+	}
+	h.marketSent[id] = state
+	h.marketDown = false
+	h.mu.Unlock()
+	return nil
 }
 
 // SettleTickBudget bounds the events one tick delivers: a host that was stopped for a long time (or whose

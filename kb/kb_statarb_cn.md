@@ -18,7 +18,7 @@
 
 ## 1. 防未来函数与可见性规则
 
-1. 选对、选方向、拟合 β/α/残差尺度/阈值/持有期/参数候选：只用 `EndAt <= TrainEnd` 且 `AvailableAt <= 冻结时刻` 的观测。`statistics` 函数不做时间过滤，由调用方裁剪。
+1. 选对、选方向、拟合 β/α/残差尺度/阈值/持有期/参数候选：只用 `EndAt <= TrainEnd` 且 `AvailableAt <= 冻结时刻` 的观测。`factor/stat`、`lab/chan` 数值函数不做时间过滤，由调用方裁剪。
 2. **配对池选择属于训练**：全样本挑出的“协整对”回测是选择偏差。
 3. `research.SelectParameters` 只保留 `BeginAt >= TrainStart`、`EndAt <= TrainEnd`、`AvailableAt <= spec.AvailableAt` 的观测，仅对保留行校验 `SID>0`、`Candidate` 非空、`EndAt > BeginAt`、`AvailableAt >= EndAt`、`NetReturn` 有限。`research.ResolveParameters(artifacts, asof, manifestID)` 只接受 `ManifestID` 匹配、`AvailableAt <= asof`、`TrainEnd < asof`、ID 为内容哈希的产物，取 AvailableAt 最新者（并列取 ID 更大者）；无可见产物或损坏均报错。
 4. 在线 `RollingSpread` 只用当前及过去已收盘 bar；窗口拟合包含当前 bar（决策时点已收盘），不含未来 bar。
@@ -34,7 +34,7 @@
 ### 2.1 签名与类型
 
 ```go
-func RegisterPairs(rg *runner.Registry, name string, build func(*Params) (PairsSpec, error)) error
+func RegisterPairs(rg *runner.Registry, name string, build func(*runner.Params) (PairsSpec, error)) error
 type Pair struct{ Y, X string }          // 与运行 SIDMap 中符号完全一致，如 "ETH/USDT:USDT" 或现货 "BTC/USDT"
 type PairFilterContext struct {
     DecisionTime      int64
@@ -207,7 +207,7 @@ run_policy:
 无需在 Go 代码硬编码交易对字面量，直接以运行宇宙（YAML `pairs`）为候选池，按“形成期 + 交易期”周期性无前视重选配对。占用定义名 `<name>` 与组合工厂名 `<name>-rolling-pairs-v1`。
 
 ```go
-func RegisterRollingPairs(rg *runner.Registry, name string, build func(*Params) (RollingPairsSpec, error)) error
+func RegisterRollingPairs(rg *runner.Registry, name string, build func(*runner.Params) (RollingPairsSpec, error)) error
 type RollingPairsSpec struct {
     Candidates        []string              // 可选候选子集；为空时默认使用 Universe.Investable 全部品种
     Field             string                // kline 字段，缺省 "close"
@@ -284,13 +284,14 @@ fstatarb.RegisterRollingPairs(runner.Default(), "rolling-coint", func(p *runner.
 声明式构建 2..12 腿协整篮子，占用定义名 `<name>` 与组合工厂名 `<name>-baskets-v1`（`BuildBasketsRegistration` 可在不写全局注册表的前提下构造 `Registration` 并单测）。
 
 ```go
-type Registration struct {
+type Registration struct {   // runner.Registration; 下列 builder 类型均为 `runner.*`
     Name, BuilderName string
     Definition        DefinitionBuilder
     Factory           PortfolioFactory
     Validator         PortfolioValidator
+    Schema            defs.Schema   // 可选，声明 `params.<name>`；Install 以版本 "1" 注册定义
 }
-func (r Registration) Register() error
+func (r Registration) Register() error   // 安装到 `runner.Default()`
 
 type BasketDef struct {
     Name    string
@@ -316,10 +317,10 @@ type BasketsSpec struct {
     GrossPerBasket       float64               // 单篮子名义敞口比例；0 缺省 MaxGross/len(Baskets)
     MaxGross             float64               // 组合总敞口上限 (0,1]；0 缺省 1.0
 }
-func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, error)
-func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpec, error)) (Registration, error)
+func BuildBasketsRegistration(name string, spec BasketsSpec) (runner.Registration, error)
+func BuildBasketsParamsRegistration(name string, build func(*runner.Params) (BasketsSpec, error)) (runner.Registration, error)
 func RegisterBaskets(rg *runner.Registry, name string, spec BasketsSpec) error
-func RegisterBasketsParams(rg *runner.Registry, name string, build func(*Params) (BasketsSpec, error)) error
+func RegisterBasketsParams(rg *runner.Registry, name string, build func(*runner.Params) (BasketsSpec, error)) error
 ```
 
 - `"johansen"` 取首协整向量 `CointegratingVectors[0]` 并固定符号使首个非零分量 `beta[0] > 0`；`"multivariate_ols"` 将第 0 腿对 `[1, leg_1..leg_{k-1}]` 中心化最小二乘回归（秩亏时启用微幅岭回归回退），系数取 `[+1, -b_1, ..., -b_{k-1}]`。
@@ -349,16 +350,16 @@ type ResidualStatArbSpec struct {
     MaxWeightPerAsset float64  // 单币绝对权重上限 [0,1]（交替投影保持双中性，0 不限）
     DriftBand         float64  // 活跃仓位未变时的组合 L1 权重漂移缓冲带（>=0）
 }
-func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Registration, error)
-func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (ResidualStatArbSpec, error)) (Registration, error)
+func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (runner.Registration, error)
+func BuildResidualStatArbParamsRegistration(name string, build func(*runner.Params) (ResidualStatArbSpec, error)) (runner.Registration, error)
 func RegisterResidualStatArb(rg *runner.Registry, name string, spec ResidualStatArbSpec) error
-func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*Params) (ResidualStatArbSpec, error)) error
+func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*runner.Params) (ResidualStatArbSpec, error)) error
 ```
 
 - **信号生成**：`"pca"` 对标准化收益率运行 `stat.FitPCA` 构造特征组合收益率并逐币种 OLS 提取残差；`"benchmarks"` 对显式基准收益率做多元 OLS 提取残差。在 `OUWindow` 累计残差 `X_i` 上运行 `FitOU`，计算 `sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)` 并去截面偏离均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`。
 - **双中性投影与 PIT**：经 `stat.FactorNeutralWeights`（活跃币种不足以张成约束核空间时自动引入基准或宇宙内可交易被动对冲腿）严格满足 `|Σ w_i| < 1e-9`（美元中性）与 `|B^T w| < 1e-9`（因子 Beta 中性）；品种离开 `Investable` 或缺失数据时当轮立即清零该腿并保持其余组合双中性。
 
-## 3. 数值 API（`factor/stat`）
+## 3. 数值 API（`factor/stat`、`lab/chan`、`quant/risk`）
 
 > 生产内核：`factor/stat`（配对、Johansen、Copula、PCA、随机森林）；协方差与组合分配：`quant/risk`。下列仅研究用的 AFML/Chan/期权/微观结构函数位于 `lab/afml`、`lab/chan`，生产包不可 import。
 
@@ -457,6 +458,8 @@ func WilderRSI(values []float64, period int) (float64, error) // period >= 2, le
 
 ### 3.3 Kalman 滤波（随机游走 β 与截距）
 
+`KalmanPair`/`KalmanObservation` 在 `factor/stat`；`KalmanLikelihood`、`KalmanFitSpec`、`KalmanNoiseFit`、`FitKalmanNoise` 在 `lab/chan`（仅研究，其中 `KalmanLikelihood` 的 `initial` 为 `stat.KalmanPair`）。
+
 ```go
 type KalmanPair struct {
     Beta                                 [2]float64     // [斜率, 截距]
@@ -491,6 +494,8 @@ func FitKalmanNoise(ctx context.Context, x, y []float64, spec KalmanFitSpec) (Ka
 
 ### 3.4 局部水平、EMA 与 AR
 
+本节全部在 `lab/chan`（仅研究）。
+
 ```go
 type LocalLevel struct{ Mean, Variance, ProcessVariance, ObservationVariance float64 }  // ObservationVariance>0
 type LevelObservation struct{ Prediction, PredictionVariance, Innovation, Gain float64 }
@@ -508,6 +513,8 @@ func (m ARModel) Forecast(history []float64) (float64, error)
 稳态 EMA 增益只是渐近结论。
 
 ### 3.5 Vidyamurthy 滤波、滞后选择与成交核对
+
+本节全部在 `lab/chan`（仅研究）。
 
 ```go
 type SpreadObservation struct{ Prediction, PredictionVariance, Filtered, Variance, SlopeWeight float64 }
@@ -534,6 +541,8 @@ func InterpolateMonotoneTail(counts []float64) ([]float64, error)   // 非增非
 
 ### 3.6 阈值、持有期与正则化
 
+本节全部在 `lab/chan`（仅研究）。
+
 ```go
 func GaussianThreshold(sigma float64) (float64, error)  // 最大化 δ(1-Φ(δ/σ))，≈0.75179σ；sigma>0
 func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error)  // min ||c-z||² + λΣ(Δz)²
@@ -554,9 +563,11 @@ func BootstrapDurations(intervals []int, draws int, seed uint64, lower, upper fl
 
 ### 3.7 组合、因子与轮动
 
+`FactorNeutralWeights`、`FitPCA`/`PCAModel` 在 `factor/stat`；`HierarchicalRiskParity`、`LongOnlyMinVariance` 在 `quant/risk`（另有 `EqualRiskContribution`、`EstimateCovariance`、`Optimize`）；`FitFactorAnalysis`、`VarimaxLoadings`、`WinnerMinusLoserReturn`、`Chan*` 在 `lab/chan`（仅研究）。
+
 ```go
 type NeutralAllocation struct { Weights []float64; ConstraintRank int; Gross float64; Scaled, NoResidualAlpha bool }
-func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk, grossLimit float64) (NeutralAllocation, error)
+func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, riskAversion, grossLimit float64) (NeutralAllocation, error)
 ```
 最大化 `α'w − (risk/2)·w'Dw`，约束 `exposures'w=0`；`variance`=独特方差（>0）；`risk>0`；全 1 列即美元中性；`grossLimit>0` 时按比例缩放（保持中性，非精确 L1）。
 
@@ -571,8 +582,8 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (FactorScoreResult, error)   // Scores, Residuals
 func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance float64) ([][]float64, error)   // rows 为载荷矩阵(资产×因子)，资产<=256，因子<=资产；旋转保持 LL'
 func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, error)
-func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // HRPResult{Weights []float64; Order []int}；边际方差>0，对称 PSD
-func LongOnlyMinimumVariance(cov [][]float64, maxIterations int, tolerance float64) (MinimumVarianceResult, error)
+func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // quant/risk   // HRPResult{Weights []float64; Order []int}；边际方差>0，对称 PSD
+func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // quant/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
 func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, error)   // 2..12 资产；21 个目标点；cov 须正定；结果含 Tangency、MinimumVariance 索引
 func ChanInverseRiskWeights(risk []float64) ([]float64, error)
 func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error)
@@ -581,7 +592,7 @@ func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error)
 
 ### 3.8 不属于主线的模块
 
-AFML 标签/CPCV、订单流与 PIN/VPIN、VID 风险定价、HMM（`FitBinaryHMM`）、GARCH/ARMA/ARIMA/VAR（`FitVAR`、`SelectVAR`、`FitARMA`、`FitARIMA`、`FitGARCH`）、SVM/树/神经网络等；通常不需要，使用前核对函数注释。
+`lab/afml`：AFML 标签/CPCV/PBO（`CombinatorialSymmetricCV`）/夏普检验（`ProbabilisticSharpe`、`DeflatedSharpe`）、订单流与 PIN/VPIN、VID 风险定价；`lab/chan`：HMM（`FitBinaryHMM`）、GARCH/ARMA/ARIMA/VAR（`FitVAR`、`SelectVAR`、`FitARMA`、`FitARIMA`、`FitGARCH`）等；通常不需要，使用前核对函数注释。
 
 ## 4. 训练 → 冻结 → 信号 → 目标 → 成交证据
 
@@ -603,7 +614,7 @@ AFML 标签/CPCV、订单流与 PIN/VPIN、VID 风险定价、HMM（`FitBinaryHM
   - `ParameterSelectionSpec{TrainStart, TrainEnd, AvailableAt, MinIndependentSamples(>=2), PriorSamples(>=0), ConfidencePenalty(>=0), HACLag(>=0), ManifestID, AlgorithmVersion(均非空), Candidates map[string]map[string]float64}`；要求 `TrainStart>0`、`TrainEnd>=TrainStart`、`AvailableAt>=TrainEnd`。
   - `Score = Mean − ConfidencePenalty·SE`（HAC 标准误）；资产层按 `n/(n+PriorSamples)` 向组、全局收缩；非重叠 episode 计为独立样本。
   - **库内无运行时消费者**：`SelectParameters`/`ResolveParameters` 结果不会自动注入 `RegisterPairs` 参数，须调用方映射回 YAML/Go 代码。
-- **非线性/回归模型**：`research.FitModel(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error)`（`availableAt >= window.FitAsOf`），`PublishModel(dir, artifact)` 写不可变内容寻址文件，`LoadModel(path, asof)` 恢复；须先 `RegisterModel(name, factory)`。`TrainingWindow{Start, End, FitAsOf, TestStart, TestEnd, EmbargoMS, MinSamples}`；`VisibleTrainingRows` 仅留 `DecisionTime∈[Start,End]`、`MatureAt/AvailableAt <= FitAsOf`、`LabelEnd < TestStart-EmbargoMS` 的样本并校验时序。
+- **非线性/回归模型**：`research.DefaultModels()`（或 `runner.Default().Models`）返回 `*research.Models`：`Models.Register(name, factory)` 先注册模型工厂，`Models.Fit(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error)`（`availableAt >= window.FitAsOf`），`Models.Publish(dir, artifact)` 写不可变内容寻址文件，`Models.Load(path, asof)` 与 `Models.Restore(artifact, asof)` 恢复。`TrainingWindow{Start, End, FitAsOf, TestStart, TestEnd, EmbargoMS, MinSamples}`；`VisibleTrainingRows` 仅留 `DecisionTime∈[Start,End]`、`MatureAt/AvailableAt <= FitAsOf`、`LabelEnd < TestStart-EmbargoMS` 的样本并校验时序。
 
 ### 4.3 验收顺序
 
@@ -615,7 +626,7 @@ AFML 标签/CPCV、订单流与 PIN/VPIN、VID 风险定价、HMM（`FitBinaryHM
 
 ## 5. 执行：跨场所机会与模拟账本
 
-### 5.1 机会估计（纯函数，`statistics`）
+### 5.1 机会估计（纯函数，`lab/chan`，包名 `chanlab`）
 
 ```go
 type CrossVenueQuote struct {
@@ -638,7 +649,7 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64,
 - `gross=units·(sellBid-buyAsk)`；`fees=units·(sellBid·feeS+buyAsk·feeB)`；`transfer=units·buyAsk·transferRate+fixedTransferCost`；返回净利润最高且 **严格大于** `minProfit` 的方向。
 - 仅机会计算器：不保证原子结算、不含场所信用风险与 FX。
 
-### 5.2 模拟账本（`execution.CrossVenuePaper`，独立于单账户协调器）
+### 5.2 模拟账本（`execution/venue` 的 `CrossVenuePaper`，独立于单账户协调器）
 
 ```go
 type CrossVenueBalance struct{ Venue, Asset, Currency string; Cash, Units decimal.Decimal }
@@ -721,6 +732,8 @@ func (s CrossVenueSnapshot) Equity(mark decimal.Decimal) (decimal.Decimal, error
 
 ### 7.3 期权：能力边界
 
+估值函数在 `lab/afml`（仅研究）：
+
 ```go
 type EuropeanOptionSpec struct { Spot, Strike, Years, Volatility, Rate, DividendYield float64; Call bool }
 type EuropeanOptionValue struct { Price, Delta, Gamma, Vega, Theta, Rho float64; GreeksValid bool }
@@ -749,6 +762,7 @@ package pairs
 
 import (
 	"github.com/banbox/banbot/factor/runner"
+	fstatarb "github.com/banbox/banbot/factor/strategies/statarb"
 	"github.com/banbox/banbot/factor/stat"
 )
 

@@ -1,0 +1,816 @@
+{
+  "schema_version": 1,
+  "tables": [
+    {
+      "name": "instrument",
+      "description": "Current version of every instrument; identity is (scope, symbol), sid is the stable key.",
+      "timescale": "instrument",
+      "questdb": "instrument_q",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "symbol",
+          "type": "symbol"
+        },
+        {
+          "name": "scope",
+          "type": "symbol"
+        },
+        {
+          "name": "asset",
+          "type": "symbol"
+        },
+        {
+          "name": "kind",
+          "type": "symbol"
+        },
+        {
+          "name": "inverse",
+          "type": "bool"
+        },
+        {
+          "name": "product",
+          "type": "symbol"
+        },
+        {
+          "name": "base",
+          "type": "symbol"
+        },
+        {
+          "name": "quote",
+          "type": "symbol"
+        },
+        {
+          "name": "settle",
+          "type": "symbol"
+        },
+        {
+          "name": "multiplier",
+          "type": "double"
+        },
+        {
+          "name": "tick",
+          "type": "double"
+        },
+        {
+          "name": "tick_ladder",
+          "type": "json"
+        },
+        {
+          "name": "lot",
+          "type": "double"
+        },
+        {
+          "name": "min_qty",
+          "type": "double"
+        },
+        {
+          "name": "fractional",
+          "type": "bool"
+        },
+        {
+          "name": "margin_rate",
+          "type": "double"
+        },
+        {
+          "name": "max_leverage",
+          "type": "double"
+        },
+        {
+          "name": "maker",
+          "type": "double"
+        },
+        {
+          "name": "taker",
+          "type": "double"
+        },
+        {
+          "name": "list_ms",
+          "type": "long"
+        },
+        {
+          "name": "delist_ms",
+          "type": "long"
+        },
+        {
+          "name": "expiry",
+          "type": "long"
+        },
+        {
+          "name": "strike",
+          "type": "double"
+        },
+        {
+          "name": "opt_type",
+          "type": "symbol"
+        },
+        {
+          "name": "underlying_sid",
+          "type": "int"
+        },
+        {
+          "name": "calendar_id",
+          "type": "symbol"
+        },
+        {
+          "name": "tz",
+          "type": "symbol"
+        },
+        {
+          "name": "status",
+          "type": "symbol"
+        },
+        {
+          "name": "rule_overrides",
+          "type": "json"
+        },
+        {
+          "name": "combined",
+          "type": "bool"
+        },
+        {
+          "name": "agg_rules",
+          "type": "json"
+        },
+        {
+          "name": "rules",
+          "type": "json"
+        },
+        {
+          "name": "fees",
+          "type": "json"
+        },
+        {
+          "name": "margin",
+          "type": "json"
+        }
+      ],
+      "versioned": true,
+      "notes": "Times ending in _ms and expiry are UTC milliseconds. A version column ts exists on both backends (UTC microseconds on TimescaleDB, TIMESTAMP on QuestDB) and is not part of the contract."
+    },
+    {
+      "name": "symbol_alias",
+      "description": "Ids other sources use for an instrument.",
+      "timescale": "symbol_alias",
+      "questdb": "symbol_alias_q",
+      "columns": [
+        {
+          "name": "source",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "raw_id",
+          "type": "string",
+          "key": true
+        },
+        {
+          "name": "start_ms",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "sid",
+          "type": "int"
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        }
+      ],
+      "versioned": true,
+      "notes": "end_ms 0 = open ended."
+    },
+    {
+      "name": "instrument_name",
+      "description": "Display names of instruments by language and source.",
+      "timescale": "instrument_name",
+      "questdb": "instrument_name_q",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "lang",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "source",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "updated_ms",
+          "type": "long"
+        }
+      ],
+      "versioned": true,
+      "notes": "lang is a language tag (zh, en, zh-HK, ko); source is the venue id that reported the name or user. A user name wins over a venue name of the same language; a language never falls back to another. The table is absent in a database that never ran a version that creates it: read that as no names."
+    },
+    {
+      "name": "sranges",
+      "description": "Coverage map: the spans of (sid, table, timeframe) that were fetched, with or without data.",
+      "timescale": "sranges",
+      "questdb": "sranges_q",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "tbl",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "timeframe",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "start_ms",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "stop_ms",
+          "type": "long"
+        },
+        {
+          "name": "has_data",
+          "type": "bool"
+        }
+      ],
+      "versioned": true,
+      "notes": "Spans are [start_ms, stop_ms) in UTC milliseconds; tbl is the physical table the data lives in."
+    },
+    {
+      "name": "calendar_day",
+      "description": "Trading days of a calendar with their sessions.",
+      "timescale": "calendar_day",
+      "questdb": "calendar_day_q",
+      "columns": [
+        {
+          "name": "calendar_id",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "trading_day",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "sessions",
+          "type": "json"
+        },
+        {
+          "name": "half_day",
+          "type": "bool"
+        }
+      ],
+      "versioned": true,
+      "notes": "trading_day is YYYYMMDD in the calendar's zone; sessions is a JSON array of [kind,start_ms,end_ms]; use the readmodel calendar queries for decoded sessions."
+    },
+    {
+      "name": "calendar_coverage",
+      "description": "Day range each calendar is complete for.",
+      "timescale": "calendar_cov",
+      "questdb": "calendar_cov_q",
+      "columns": [
+        {
+          "name": "calendar_id",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "tz",
+          "type": "symbol"
+        },
+        {
+          "name": "from_day",
+          "type": "int"
+        },
+        {
+          "name": "to_day",
+          "type": "int"
+        },
+        {
+          "name": "source",
+          "type": "symbol"
+        },
+        {
+          "name": "template",
+          "type": "json"
+        },
+        {
+          "name": "updated_ms",
+          "type": "long"
+        }
+      ],
+      "versioned": true,
+      "notes": "A date inside from_day..to_day without a calendar_day row is a non-trading day."
+    },
+    {
+      "name": "membership",
+      "description": "Group memberships over time (index constituents, sectors, flags).",
+      "timescale": "membership",
+      "questdb": "membership_q",
+      "columns": [
+        {
+          "name": "grp",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "start_ms",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "weight",
+          "type": "double"
+        }
+      ],
+      "versioned": true,
+      "notes": "grp is \"\u003ckind\u003e:\u003cid\u003e\" (index:000300.SH, sector:..., flag:...); end_ms 0 = still a member; start_ms 0 = member before the history of the source; weight 0 = unknown."
+    },
+    {
+      "name": "membership_sync",
+      "description": "How far each group's history was synchronised.",
+      "timescale": "membership_sync",
+      "questdb": "membership_sync_q",
+      "columns": [
+        {
+          "name": "grp",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "source",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "through_ms",
+          "type": "long"
+        },
+        {
+          "name": "snapshot_ms",
+          "type": "long"
+        },
+        {
+          "name": "updated_ms",
+          "type": "long"
+        }
+      ],
+      "versioned": true,
+      "notes": ""
+    },
+    {
+      "name": "fx_rate",
+      "description": "Daily FX rates: one unit of base costs rate units of quote, keyed by the custom instrument BASE/QUOTE.",
+      "timescale": "fx_rate_1d",
+      "questdb": "fx_rate_1d",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "rate",
+          "type": "double"
+        }
+      ],
+      "versioned": false,
+      "notes": "A rate is usable from end_ms on. Read it as the series fx_rate (timeframe 1d); ts is the start of the day (UTC microseconds on TimescaleDB, TIMESTAMP on QuestDB)."
+    },
+    {
+      "name": "fin_income",
+      "description": "Published fundamentals of the income statement, one append-only row per published version of a fiscal period.",
+      "timescale": "fin_income",
+      "questdb": "fin_income",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "period_end",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "period",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "currency",
+          "type": "symbol"
+        },
+        {
+          "name": "revenue",
+          "type": "double"
+        },
+        {
+          "name": "cost_of_revenue",
+          "type": "double"
+        },
+        {
+          "name": "gross_profit",
+          "type": "double"
+        },
+        {
+          "name": "operating_expense",
+          "type": "double"
+        },
+        {
+          "name": "rd_expense",
+          "type": "double"
+        },
+        {
+          "name": "sga_expense",
+          "type": "double"
+        },
+        {
+          "name": "operating_income",
+          "type": "double"
+        },
+        {
+          "name": "interest_expense",
+          "type": "double"
+        },
+        {
+          "name": "pretax_income",
+          "type": "double"
+        },
+        {
+          "name": "income_tax",
+          "type": "double"
+        },
+        {
+          "name": "net_income_total",
+          "type": "double"
+        },
+        {
+          "name": "net_income",
+          "type": "double"
+        },
+        {
+          "name": "ebit",
+          "type": "double"
+        },
+        {
+          "name": "ebitda",
+          "type": "double"
+        },
+        {
+          "name": "eps_basic",
+          "type": "double"
+        },
+        {
+          "name": "eps_diluted",
+          "type": "double"
+        },
+        {
+          "name": "extra",
+          "type": "json"
+        }
+      ],
+      "versioned": false,
+      "notes": "ts is the publication time (nothing is visible before it); a restatement is a new row with a later ts. period_end is the fiscal period end in UTC ms; period is annual, quarter, ttm or daily. Standard fields are in the banexg fin_dict units; every other published figure is a key of the extra JSON object."
+    },
+    {
+      "name": "fin_balance",
+      "description": "Published fundamentals of the balance statement, one append-only row per published version of a fiscal period.",
+      "timescale": "fin_balance",
+      "questdb": "fin_balance",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "period_end",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "period",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "currency",
+          "type": "symbol"
+        },
+        {
+          "name": "total_assets",
+          "type": "double"
+        },
+        {
+          "name": "current_assets",
+          "type": "double"
+        },
+        {
+          "name": "cash",
+          "type": "double"
+        },
+        {
+          "name": "receivables",
+          "type": "double"
+        },
+        {
+          "name": "inventory",
+          "type": "double"
+        },
+        {
+          "name": "fixed_assets",
+          "type": "double"
+        },
+        {
+          "name": "goodwill",
+          "type": "double"
+        },
+        {
+          "name": "intangibles",
+          "type": "double"
+        },
+        {
+          "name": "total_liabilities",
+          "type": "double"
+        },
+        {
+          "name": "current_liabilities",
+          "type": "double"
+        },
+        {
+          "name": "payables",
+          "type": "double"
+        },
+        {
+          "name": "short_debt",
+          "type": "double"
+        },
+        {
+          "name": "long_debt",
+          "type": "double"
+        },
+        {
+          "name": "total_equity_total",
+          "type": "double"
+        },
+        {
+          "name": "total_equity",
+          "type": "double"
+        },
+        {
+          "name": "minority_interest",
+          "type": "double"
+        },
+        {
+          "name": "retained_earnings",
+          "type": "double"
+        },
+        {
+          "name": "extra",
+          "type": "json"
+        }
+      ],
+      "versioned": false,
+      "notes": "ts is the publication time (nothing is visible before it); a restatement is a new row with a later ts. period_end is the fiscal period end in UTC ms; period is annual, quarter, ttm or daily. Standard fields are in the banexg fin_dict units; every other published figure is a key of the extra JSON object."
+    },
+    {
+      "name": "fin_cashflow",
+      "description": "Published fundamentals of the cashflow statement, one append-only row per published version of a fiscal period.",
+      "timescale": "fin_cashflow",
+      "questdb": "fin_cashflow",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "period_end",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "period",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "currency",
+          "type": "symbol"
+        },
+        {
+          "name": "cash_from_operations",
+          "type": "double"
+        },
+        {
+          "name": "cash_from_investing",
+          "type": "double"
+        },
+        {
+          "name": "cash_from_financing",
+          "type": "double"
+        },
+        {
+          "name": "capex",
+          "type": "double"
+        },
+        {
+          "name": "dividends_paid",
+          "type": "double"
+        },
+        {
+          "name": "depreciation_amortization",
+          "type": "double"
+        },
+        {
+          "name": "free_cash_flow",
+          "type": "double"
+        },
+        {
+          "name": "net_change_in_cash",
+          "type": "double"
+        },
+        {
+          "name": "extra",
+          "type": "json"
+        }
+      ],
+      "versioned": false,
+      "notes": "ts is the publication time (nothing is visible before it); a restatement is a new row with a later ts. period_end is the fiscal period end in UTC ms; period is annual, quarter, ttm or daily. Standard fields are in the banexg fin_dict units; every other published figure is a key of the extra JSON object."
+    },
+    {
+      "name": "fin_valuation",
+      "description": "Published fundamentals of the valuation statement, one append-only row per published version of a fiscal period.",
+      "timescale": "fin_valuation",
+      "questdb": "fin_valuation",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "key": true
+        },
+        {
+          "name": "end_ms",
+          "type": "long"
+        },
+        {
+          "name": "period_end",
+          "type": "long",
+          "key": true
+        },
+        {
+          "name": "period",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "currency",
+          "type": "symbol"
+        },
+        {
+          "name": "market_cap",
+          "type": "double"
+        },
+        {
+          "name": "float_market_cap",
+          "type": "double"
+        },
+        {
+          "name": "shares_total",
+          "type": "double"
+        },
+        {
+          "name": "shares_float",
+          "type": "double"
+        },
+        {
+          "name": "pe",
+          "type": "double"
+        },
+        {
+          "name": "pe_ttm",
+          "type": "double"
+        },
+        {
+          "name": "pe_forward",
+          "type": "double"
+        },
+        {
+          "name": "pb",
+          "type": "double"
+        },
+        {
+          "name": "ps",
+          "type": "double"
+        },
+        {
+          "name": "ps_ttm",
+          "type": "double"
+        },
+        {
+          "name": "dividend_yield",
+          "type": "double"
+        },
+        {
+          "name": "turnover_rate",
+          "type": "double"
+        },
+        {
+          "name": "enterprise_value",
+          "type": "double"
+        },
+        {
+          "name": "ev_ebitda",
+          "type": "double"
+        },
+        {
+          "name": "roe",
+          "type": "double"
+        },
+        {
+          "name": "roa",
+          "type": "double"
+        },
+        {
+          "name": "extra",
+          "type": "json"
+        }
+      ],
+      "versioned": false,
+      "notes": "ts is the publication time (nothing is visible before it); a restatement is a new row with a later ts. period_end is the fiscal period end in UTC ms; period is annual, quarter, ttm or daily. Standard fields are in the banexg fin_dict units; every other published figure is a key of the extra JSON object."
+    }
+  ]
+}

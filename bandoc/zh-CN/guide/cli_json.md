@@ -6,7 +6,10 @@
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
+| [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
+| [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
+| [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
 | [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
 | [致命错误行](#致命错误行) | `--error-format json` | stderr | 1 |
 
@@ -49,6 +52,32 @@
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
 
+## `bot tool db-migrate --json`
+
+列出一次启动会执行的 schema 步骤，不执行、不写入（`--plan`，默认）。`--apply` 执行这些步骤（含破坏性步骤），返回同一结构，`mode` 为 `"apply"`。见 [Schema 保护](./database.md#schema-protection)。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "mode":"plan", "applied":false, "resulting_version":13,
+  "plan":{"schema_version":1, "backend":"timescaledb", "current_version":13, "target_version":15,
+    "pending_versions":[14,15], "requires_migrate":true,
+    "steps":[{"version":14,"seq":2,"kind":"delete","tables":["adj_factors"],"destructive":true,
+      "description":"delete rows of adj_factors","statement":"DELETE FROM public.adj_factors",
+      "affected_rows":42,"requires_migrate":true}]}}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `mode`、`applied`、`resulting_version` | `plan` 或 `apply`；是否执行了迁移；命令之后的 schema 版本（plan 为当前版本） |
+| `plan.backend` | `timescaledb` 或 `questdb` |
+| `plan.requires_migrate` | 为 `true` 时有步骤需要 `database.migrate: true`（或 `--apply`） |
+| `steps[].version` | 迁移版本；`0` 表示每次启动都执行的缺失即创建环节 |
+| `steps[].kind` | `create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other` |
+| `steps[].destructive` | 该步骤删除行或表，或重命名数据 |
+| `steps[].affected_rows` | 被触及表的行数（条件删除时为上界）；未统计或限时内读不到时为 `null` |
+
+失败是查询错误（退出码 `2`）：`database_unavailable`、`plan_failed`、`migration_failed`、`read_only`、`invalid_config`、`invalid_arguments`。经 `--error-format json` 时，数据库类别 `db_read_only`（只读存储上的写入）与 `db_migration_required` 退出码为 4。
+
 ## `bot version --json`
 
 只输出编译进二进制的常量，不访问数据库、文件或网络。
@@ -58,11 +87,57 @@
   "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
   "bt_feature_level":18, "wire_version":1, "exec_schema":6,
   "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
-  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "go_version":"go1.26.8", "os":"darwin", "arch":"arm64",
   "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
 ```
 
 `bt_feature_level` 为 `core.BtFeatureLevel`（回测能力级别，见[回测指南](./backtest.md)）；`wire_version` 为 BanIO 线协议版本（版本不同的两端互相拒绝）；`exec_schema` 为本构建读写的执行库 schema 版本；`migrations.*.versions` 为内嵌 PostgreSQL/TimescaleDB 与 QuestDB 迁移脚本的 `-- version N` 段。`build` 为 Go 工具链嵌入的 VCS 信息；`go run` 或无 VCS 信息的构建中这些字段为空/false。
+
+## `bot tool factor-analysis --json`
+
+`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子回测运行目录（`RUN_DIR` 或 `RUN_DIR/run`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "quantiles":5,
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+    "column":"momentum","mean_coverage":1,
+    "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
+    "mean_rank_autocorrelation":1,
+    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+      "quantile_means":[0.015,0.035,0.055,0.075,0.095],
+      "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `quantiles` | 分位数，当前恒为 5（五分位） |
+| `strategies[].strategy_id`、`evaluations` | 策略 id；该策略的评估截面数 |
+| `columns[].column` | 因子列（计划输出，或 `score` 组合分） |
+| `mean_coverage` | 评估宇宙中因子值有效的平均占比，0–1 |
+| `top_quantile_turnover` | 最高分位（因子值最高 20%）相邻决策间的换手：`0` 为成员不变，`1` 为全换；`series` 从第二个决策起，`mean` 在没有前一决策时为 `null` |
+| `mean_rank_autocorrelation` | 相邻决策因子值排名的平均相关；无则 `null` |
+| `labels[].label`、`sections` | 标签（收益期限）名；有效 IC 截面数 |
+| `mean_ic`、`mean_rank_ic`、`ic_ir`、`rank_ic_ir` | IC 与 Rank IC 的均值，及均值/标准差（至少 2 个截面且方差非零，否则 `null`） |
+| `quantile_means` | 长度 5，各分位标签收益在各截面上的均值；第 1 项为因子值最低的分位 |
+| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`monotonicity`（分位收益与分位序号的相关） |
+
+不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策没有截面。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。组合层面的换手与成本在 `evaluation` 事件的 `Performance` 里，不在本输出内。
+
+## 目录与覆盖查询
+
+`bot tool symbols`、`markets`、`calendar`、`ranges`、`sid export`、`sid verify` 的 `--json` 输出（实现为 `orm/readmodel`，兼容承诺见[数据库](./database.md#只读目录与覆盖)）。`data` 都带 `schema_version`（1）与 `backend`（`questdb`/`timescale`），列表永远是数组；顺序与游标（取上一页的 `next`，空串为末页）属于契约。查询错误码：`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`、超范围的 `--limit`）、`invalid_config`、`database_unavailable`、`database_read_failed`、`not_found`、`output_failed`，均不含连接串。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`，按 sid 排序；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next` |
+| `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
+| `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
+| `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms}`）、`truncated` |
+| `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
+| `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
+| `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
 
 ## 进度行
 
@@ -98,7 +173,7 @@
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
 | 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost` |
-| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
+| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
 | 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |

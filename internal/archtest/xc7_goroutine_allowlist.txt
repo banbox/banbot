@@ -1,0 +1,6 @@
+# Bare `go` statements outside internal/goroutine (see goroutine_test.go). Counts may only shrink.
+# Format: <file> <count>  # reason
+biz/trader/trader.go 2  # per-bar account fan-out joined by fanOut.wait in the same call (parallel_on_bar); a launcher closure would add an allocation per bar and account. fanOut.recoverFail turns a panic into the bar error that the run returns
+lab/chan/chan_hmm.go 1  # fork-join worker of an offline lab fit, joined by wg in the same function; a swallowed panic would leave restart results missing, so it must stay fail-fast
+orm/archive/tools.go 4  # fork-join export/import workers and their job feeders of an offline CLI tool, joined by wg in the same function; a swallowed panic would end with a partial export or import reported as success, so they stay fail-fast
+orm/download/kdata.go 2  # download/save pipeline stages of one kline download, joined by wg in the same function; a swallowed panic would leave a partial download reported as success, so they stay fail-fast
