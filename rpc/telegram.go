@@ -48,14 +48,17 @@ func (t *Telegram) activeAccountSnapshot() string {
 
 func init() {
 	RegisterChannel("telegram", func(deps Deps, name string, item map[string]interface{}) (Channel, error) {
-		return newTelegram(name, item, deps.Session), nil
+		return newTelegram(name, item, deps.Session)
 	})
 }
 
 // newTelegram builds the Telegram channel of one session: a custom bot when
 // `token`/`chat_id` are configured, otherwise the official dashboard bot.
-func newTelegram(name string, item map[string]interface{}, session *Session) *Telegram {
-	hook := NewWebHook(name, item)
+func newTelegram(name string, item map[string]interface{}, session *Session) (*Telegram, error) {
+	hook, err0 := NewWebHook(name, item)
+	if err0 != nil {
+		return nil, err0
+	}
 
 	res := &Telegram{
 		WebHook:  hook,
@@ -74,7 +77,7 @@ func newTelegram(name string, item map[string]interface{}, session *Session) *Te
 		res.activeAccount = config.DefAcc
 	}
 	if hook.IsDisable() {
-		return res
+		return res, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	res.ctx = ctx
@@ -87,14 +90,15 @@ func newTelegram(name string, item map[string]interface{}, session *Session) *Te
 			err = initDashBot(res, name, item)
 			if err != nil {
 				log.Error("init telegram fail", zap.Error(err))
-				return res
+				return res, nil
 			}
 		} else {
-			panic(err)
+			cancel()
+			return nil, fmt.Errorf("rpc_channels.%s: %w", name, err)
 		}
 	}
 	go res.loopSend()
-	return res
+	return res, nil
 }
 
 // Stop closes Telegram admission and signals its sender, bot listener, and
