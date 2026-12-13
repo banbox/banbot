@@ -2,26 +2,16 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"slices"
 
-	"github.com/banbox/banbot/execution/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
 )
 
-func (l *Live) proposePolicyRound(ctx context.Context, frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, completed, decision int64, token fcore.RoundToken, diagnostics []fportfolio.Diagnostic) error {
-	evidence, err := l.sink.(PolicySink).PolicyEvidence(ctx, completed)
-	if err != nil {
-		return err
-	}
-	sequence = max(sequence, evidence.PlanSequence+1)
-	ideal, diags, err := l.engine.buildPortfolio(frame, universe, sequence, nav, completed+l.c.LatencyMS, decision+l.c.ExpiryMS)
-	if err != nil {
-		return err
-	}
-	sp := l.engine.portfolioSpec(frame, universe, sequence, nav, completed+l.c.LatencyMS, decision+l.c.ExpiryMS)
+func (l *Live) proposePolicyRound(ctx context.Context, frame fcore.Frame, universe fcore.Universe, pl roundPlan, completed, decision int64, token fcore.RoundToken, diagnostics []fportfolio.Diagnostic) error {
+	sp := l.k.spec(frame, universe, pl)
+	sequence, evidence := pl.sequence, pl.evidence
 	l.mu.Lock()
 	quotes := copyQuotes(l.quotes)
 	rowsCopy := make(map[fcore.StreamKey]fstore.VersionRecord, len(l.rows))
@@ -30,11 +20,11 @@ func (l *Live) proposePolicyRound(ctx context.Context, frame fcore.Frame, univer
 	}
 	l.mu.Unlock()
 	l.policy.observeLiveRows(l.c, l.engine.plan, rowsCopy, quotes, decision, completed)
-	pending, err := l.policy.propose(ctx, l.c, frame, universe, ideal, sp, decision, evidence, quotes, false)
+	pending, err := l.policy.propose(ctx, l.c, frame, universe, pl.ideal, sp, decision, evidence, quotes, false)
 	if err != nil {
 		return err
 	}
-	diagnostics = append(diagnostics, diags...)
+	diagnostics = append(diagnostics, pl.diags...)
 	diagnostics = append(diagnostics, pending.proposal.Reasons...)
 	if l.clock() >= sp.ExpireAt {
 		return fcore.ErrRoundExpired
@@ -93,28 +83,12 @@ func (l *Live) monitorPolicy(ctx context.Context, universe fcore.Universe, decis
 	if now >= decision+l.c.ExpiryMS {
 		return fcore.ErrRoundExpired
 	}
-	evidence, err := l.sink.(PolicySink).PolicyEvidence(ctx, now)
-	if err != nil {
-		return err
-	}
-	nav, err := l.sink.(BudgetSource).StrategyNAV(ctx, now)
-	if err != nil {
-		return err
-	}
 	l.mu.Lock()
-	sequence := max(l.sequence+1, evidence.PlanSequence+1)
+	sequence := l.sequence
 	quotes := copyQuotes(l.quotes)
 	l.mu.Unlock()
-	frame, err := policyMonitoringFrame(l.engine.plan.Hash(), decision, now, evidence)
+	pending, evidence, next, err := l.k.monitor(ctx, universe, decision, now, decision+l.c.ExpiryMS, sequence, quotes)
 	if err != nil {
-		return err
-	}
-	sp := l.engine.portfolioSpec(frame, universe, sequence, nav, now+l.c.LatencyMS, decision+l.c.ExpiryMS)
-	pending, err := l.policy.propose(ctx, l.c, frame, universe, nil, sp, decision, evidence, quotes, true)
-	if err != nil {
-		return err
-	}
-	if err = emitAllocationDecision(l.out, frame, pending.proposal.Target, append(pending.proposal.Reasons, fportfolio.Diagnostic{Code: "policy-monitor-incomplete", Detail: "only expiry and hard exits checked; no ordinary ranking step"})); err != nil {
 		return err
 	}
 	if _, err = l.barrier.Context(token); err != nil {
@@ -125,7 +99,7 @@ func (l *Live) monitorPolicy(ctx context.Context, universe fcore.Universe, decis
 		l.mu.Unlock()
 		return fcore.ErrRoundStale
 	}
-	l.sequence = sequence
+	l.sequence = next
 	if !pending.noop {
 		l.policyPending = pending
 	}
@@ -134,7 +108,8 @@ func (l *Live) monitorPolicy(ctx context.Context, universe fcore.Universe, decis
 	return l.process(ctx)
 }
 
-func (l *Live) executePolicy(ctx context.Context, now int64) error {
+// settlePolicy is the live counterpart of replayRun.settlePolicy.
+func (l *Live) settlePolicy(ctx context.Context, now int64) error {
 	l.mu.Lock()
 	if l.stopped {
 		l.mu.Unlock()
@@ -157,11 +132,7 @@ func (l *Live) executePolicy(ctx context.Context, now int64) error {
 		return refreshErr
 	}
 	l.mu.Lock()
-	if l.stopped {
-		l.mu.Unlock()
-		return fcore.ErrRoundStale
-	}
-	if l.policyPending != pending {
+	if l.stopped || l.policyPending != pending {
 		l.mu.Unlock()
 		return fcore.ErrRoundStale
 	}
@@ -177,7 +148,7 @@ func (l *Live) executePolicy(ctx context.Context, now int64) error {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	receipt, err := l.sink.(PolicySink).AcceptProposal(ctx, pending.proposal, pending.version, pending.cursor, quotes, now)
+	receipt, err := l.k.acceptProposal(ctx, pending, quotes, now)
 	if receipt.Accepted {
 		l.mu.Lock()
 		if acceptErr := l.policy.accepted(pending); acceptErr != nil {
@@ -192,25 +163,9 @@ func (l *Live) executePolicy(ctx context.Context, now int64) error {
 		if stopped {
 			return fcore.ErrRoundStale
 		}
-		if l.out != nil && pending.proposal.Target != nil {
-			source, ok := l.sink.(StateSource)
-			if !ok {
-				return errors.New("runner: policy output requires strategy state")
-			}
-			state, stateErr := source.StrategyState(ctx, now)
-			if stateErr != nil {
-				return stateErr
-			}
-			if outputErr := emitAllocationAccepted(l.out, pending.proposal.Target, state, now); outputErr != nil {
-				return outputErr
-			}
+		if outputErr := l.k.proposalAccepted(ctx, pending.proposal.Target, now); outputErr != nil {
+			return outputErr
 		}
 	}
-	if errors.Is(err, account.ErrPolicyEvidenceChanged) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return receipt.SendError
+	return receiptError(receipt, err)
 }

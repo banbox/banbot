@@ -36,14 +36,15 @@ func TestLiveExecuteExemptsSettledOptionQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := &Live{sink: sink, pending: flat, quotes: map[int32]backtest.Quote{}}
-	if err = l.execute(ctx, 1005); err != nil || l.pending == nil {
+	l.bindStep()
+	if err = l.settle(ctx, 1005); err != nil || l.pending == nil {
 		t.Fatal("unsettled option must wait for a quote", err)
 	}
 	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110"}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1003, Revision: 1, SourceVersion: "v1"}
 	if err = sink.ObserveOptionExpiryRecord(ctx, r, 1003); err != nil {
 		t.Fatal(err)
 	}
-	if err = l.execute(ctx, 1005); err != nil {
+	if err = l.settle(ctx, 1005); err != nil {
 		t.Fatal(err)
 	}
 	if l.pending != nil {
