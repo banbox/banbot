@@ -42,7 +42,7 @@ var layerOf = map[string]int{
 	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1,
 	"marketstate": 2,
 	"banio":       0, "rule": 0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
-	"kb": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
+	"kb": 0, "pkg/exprlang": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).

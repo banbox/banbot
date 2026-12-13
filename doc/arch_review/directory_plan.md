@@ -102,7 +102,7 @@
 |---|---|---|
 | `series` vs `orm/series` vs `cli/series` | `series`(164) 是 data↔strat 的契约端口（`DataSub`、`FinDemand`、`StrategyState`），`orm/series` 是序列存储，`cli/series` 是命令组；三者职责不同但同名 | W11-SERIESPKG 复核后保留：并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`、承载 StrategyState 等端口，且需改写 257 处 `series.DataSub`；并入 `data` 会让 `strat` 反向依赖 `data`；`orm/series` 是存储层（L2 之下的 orm 子层），不应含 strat 端口。7 个同时 import `orm/series` 的文件已用别名区分 |
 | `btime` vs `calendar` | `btime` 是时钟（真实/模拟时间、bar 时间），`calendar` 是交易日历与分桶，不重叠 | 保持；`btime` 为 SDK 公开路径（banstrats 8 次、banstagy 22 次 import） |
-| `derive` vs `factor/expr` | 两个表达式编译器：`derive` 面向策略派生序列的标量程序，`factor/expr` 面向因子 DAG | 目录上归 `orm/derive`；是否合并编译器是 W11-FACCORE 之后的设计问题，不在本机械移动内 |
+| `derive` vs `factor/expr` | 两个表达式编译器：`derive` 面向策略派生序列的标量程序，`factor/expr` 面向因子 DAG | 目录上归 `orm/derive`。W11-EXPR 已完成评估：词法/解析/AST/限额/元数与常量折叠统一进 `pkg/exprlang`（stdlib-only，已在最终路径，无需移动），两个编译器各保留引用解析、函数目录与执行器——函数语义（NaN 传播、窗口有效性、ddof、`ema` 播种、有效性模型）互不兼容，合并目录会改变既有结果，证据见 `factor.md` FAC-14 |
 | `quant/risk` vs `factor/stat` vs `stats` | `stats` 通用数值/指标；`factor/stat` 生产统计内核（配对、Johansen、Copula、PCA、随机森林），与 factor 类型耦合；`quant/risk` 组合风险数学 | `quant/risk` 并入 `pkg/stats/risk`；`factor/stat` 留在 factor |
 | `research` vs `lab` vs `factor/research` vs `cli/research` | `lab` 是离线研究工具箱（L8，生产包不可 import）；`research`(4499) 是外部时序策略 schema-3 工作流（L7，cli/web 使用）；`factor/research` 是因子研究 | 职责不同，**不合并**；`research` 目录含技能/脚本资产（`research/strategy-research/`、`research/workspace/`），改名收益小，列为可选 |
 | `rtenv` vs `runtime` vs `runtimeplan` | `rtenv`(L2) 是不可变 `Env` 句柄；`runtime`(L6) 是装配与实盘外壳；`runtimeplan` 是 `runtime` 的一个子功能 | `runtimeplan→runtime/plan`；`rtenv` 保留（`biz/data/goods/strat` 的 Deps 都内嵌它，名字已稳定，放进 `runtime/` 会反转层次） |
@@ -249,4 +249,4 @@ go run ./scripts/dirmove -moves other.txt    # 使用别的清单
    5. 手工收尾（§4.3：README §3 分组、architecture.md §1、新增 `pkg` 守卫）；
    6. 单独一个提交，信息只写目录移动；因为是纯 `git mv` + import 改写，`git log --follow` 与 blame 仍然有效。
 4. 若想降低最终波风险，可先在 `moves.txt` 注释掉 C 档（`calendar rule pricing → market/`）分两步执行；工具对“已完成的移动”幂等，可分批多次运行。
-5. 之后再考虑（需要改符号，不属于机械移动；`series` 合并已评估并否决，见 §2.3）：改名 `series→datasub`、统一 `derive` 与 `factor/expr` 的表达式编译器、改名 `research`。
+5. 之后再考虑（需要改符号，不属于机械移动；`series` 合并已评估并否决，见 §2.3）：改名 `series→datasub`、改名 `research`（`derive` 与 `factor/expr` 的前端统一已由 W11-EXPR 完成，函数目录按 `factor.md` FAC-14 保留分离）。
