@@ -21,10 +21,10 @@ type ProgramSource func(name string) (*script.Program, bool)
 // returns the selected symbols (string[] or [{symbol,score}]). A failing or
 // missing script selects nothing, which the optimizer already treats as "no
 // pairs picked" (it never silently selects everything). The returned func
-// unregisters the picker.
-func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]any) func() {
+// unregisters the picker; registering a name twice is an error.
+func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]any) (func(), error) {
 	key := PairPickerPrefix + name
-	RegisterPairPicker(key, func(r *BTResult) []string {
+	err := RegisterPairPicker(key, func(r *BTResult) []string {
 		prog, ok := src(name)
 		if !ok || prog == nil || r == nil {
 			return nil
@@ -70,5 +70,8 @@ func RegisterScriptPairPicker(name string, src ProgramSource, params map[string]
 		}
 		return out
 	})
-	return func() { UnregisterPairPicker(key) }
+	if err != nil {
+		return nil, err
+	}
+	return func() { UnregisterPairPicker(key) }, nil
 }

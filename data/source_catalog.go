@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/internal/registry"
 	"sort"
 	"sync"
 
@@ -44,10 +45,7 @@ func NewDataSourceCatalog() *DataSourceCatalog {
 // init-time RegisterDataSourceFactory / RegisterFuncDataSource calls. It holds
 // only factories (definitions); provider instances, status and subscriptions
 // live in the DataSourceCatalog owned by each Runtime.
-var sourceDefinitions = struct {
-	mu        sync.RWMutex
-	factories map[string]DataSourceFactory
-}{factories: make(map[string]DataSourceFactory)}
+var sourceDefinitions = registry.New[string, DataSourceFactory]("data.source")
 
 // RegisterDataSourceFactory registers a data source definition for every
 // Runtime created afterwards. The factory must return a fresh provider on each
@@ -63,12 +61,9 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 	if src == nil || src.Info() == nil || src.Info().Name != name {
 		return fmt.Errorf("data source factory returned nil source")
 	}
-	sourceDefinitions.mu.Lock()
-	defer sourceDefinitions.mu.Unlock()
-	if _, exists := sourceDefinitions.factories[name]; exists {
-		return fmt.Errorf("data source %q already registered", name)
+	if err := sourceDefinitions.Register(name, factory); err != nil {
+		return fmt.Errorf("data source %q already registered: %w", name, err)
 	}
-	sourceDefinitions.factories[name] = factory
 	return nil
 }
 
@@ -78,15 +73,8 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 // instances and status state.
 func RuntimeCatalogFromRegisteredSources() (*DataSourceCatalog, error) {
 	catalog := NewDataSourceCatalog()
-	sourceDefinitions.mu.RLock()
-	names := make([]string, 0, len(sourceDefinitions.factories))
-	factories := make(map[string]DataSourceFactory, len(sourceDefinitions.factories))
-	for name, factory := range sourceDefinitions.factories {
-		names = append(names, name)
-		factories[name] = factory
-	}
-	sourceDefinitions.mu.RUnlock()
-	sort.Strings(names)
+	factories := sourceDefinitions.Snapshot()
+	names := registry.Names(sourceDefinitions)
 	for _, name := range names {
 		source := factories[name]()
 		if source == nil || source.Info() == nil || source.Info().Name != name {

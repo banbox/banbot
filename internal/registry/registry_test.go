@@ -156,3 +156,33 @@ func TestUnregisterAndUpdate(t *testing.T) {
 		t.Fatalf("frozen update: %v", err)
 	}
 }
+
+func TestGetOrCreateRunsOnceUnderRace(t *testing.T) {
+	r := New[string, *int]("t")
+	var calls int
+	var wg sync.WaitGroup
+	got := make([]*int, 16)
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], _ = r.GetOrCreate("k", func() *int { calls++; n := 7; return &n })
+		}()
+	}
+	wg.Wait()
+	if calls != 1 || r.Len() != 1 {
+		t.Fatalf("create ran %d times", calls)
+	}
+	for _, p := range got {
+		if p != got[0] {
+			t.Fatal("callers saw different values")
+		}
+	}
+	r.Freeze()
+	if _, err := r.GetOrCreate("other", func() *int { return nil }); !errors.Is(err, ErrFrozen) {
+		t.Fatalf("frozen create: %v", err)
+	}
+	if v, err := r.GetOrCreate("k", func() *int { return nil }); err != nil || v != got[0] {
+		t.Fatal("frozen lookup of an existing key must still work")
+	}
+}

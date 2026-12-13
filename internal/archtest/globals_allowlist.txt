@@ -39,7 +39,6 @@ core: killState  # mutated
 core: killSubs  # mutated
 
 data: refSeriesSynced  # sync.Map,mutated
-data: sourceDefinitions  # mutated
 
 derive: functions  # map
 derive: opcodeByName  # map
@@ -48,12 +47,7 @@ derive: precedence  # map
 entry: commandOwnsProcessDisplay  # atomic.Bool,mutated
 entry: commandRegistryMu  # sync.RWMutex,mutated
 entry: extraCommands  # mutated
-entry: extraGroups  # mutated
-entry: factorLiveBindings  # mutated
 entry: rootCommandMu  # sync.Mutex,mutated
-entry: scriptAllowRealAccount  # atomic.Pointer,mutated
-entry: scriptDeps  # mutated
-entry: scriptPreAuthMu  # sync.Mutex,mutated
 entry: scriptSharedMu  # sync.Mutex,mutated
 entry: scriptSharedV  # mutated
 
@@ -92,20 +86,11 @@ factor: recordLayout  # mutated
 factor: typeHeaders  # sync.Map,mutated
 
 goods: catalogRefs  # sync.Map,mutated
-goods: filterRegistry  # map,mutated
-goods: filterRegistryMu  # sync.RWMutex,mutated
-goods: producerRegistry  # map,mutated
-goods: producerRegistryMu  # sync.RWMutex,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
 notify/mail: emailQueue  # mutated
 notify/mail: emailQueueOnce  # sync.Once,mutated
 notify/mail: mailSender  # mutated
-
-opt: factorRegistry  # map,mutated
-opt: factorRegistryMu  # sync.RWMutex,mutated
-opt: pairPickerRegistry  # map,mutated
-opt: pairPickerRegistryMu  # sync.RWMutex,mutated
 
 orm/ormo: InOutStatusMap  # map
 
@@ -139,10 +124,6 @@ packaging/mcp: skillDescriptions  # map
 
 research: runningBinary  # sync.OnceValues
 
-rpc: clientMap  # map,mutated
-rpc: clientMutex  # sync.RWMutex,mutated
-rpc: creds  # map,mutated
-
 runtime: activeProcesses  # mutated
 runtime: liveHooksMap  # map,mutated
 runtime: liveHooksMu  # sync.Mutex,mutated
@@ -164,9 +145,6 @@ script: resultProtocolKeys  # map
 script: sharedByDir  # sync.Map,mutated
 
 strat: outputStateInitMu  # sync.Mutex,mutated
-strat: stratFactories  # map,mutated
-strat: stratMakeMu  # sync.RWMutex,mutated
-strat: stratResolvers  # map,mutated
 
 sysx: dockerOnce  # sync.Once,mutated
 sysx: dockerStatus  # mutated

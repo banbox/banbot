@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
@@ -54,28 +55,16 @@ func newStubRegistrySource(name string) *stubSeriesSource {
 }
 
 func registeredDataSourceNamesForTest() []string {
-	sourceDefinitions.mu.RLock()
-	defer sourceDefinitions.mu.RUnlock()
-	names := make([]string, 0, len(sourceDefinitions.factories))
-	for name := range sourceDefinitions.factories {
-		names = append(names, name)
-	}
-	return names
+	return sourceDefinitions.Keys()
 }
 
 // resetDataSourcesForTest empties the static definition table for the test and
 // returns a fresh runtime catalog.
 func resetDataSourcesForTest(t *testing.T) *DataSourceCatalog {
 	t.Helper()
-	sourceDefinitions.mu.Lock()
-	old := sourceDefinitions.factories
-	sourceDefinitions.factories = make(map[string]DataSourceFactory)
-	sourceDefinitions.mu.Unlock()
-	t.Cleanup(func() {
-		sourceDefinitions.mu.Lock()
-		sourceDefinitions.factories = old
-		sourceDefinitions.mu.Unlock()
-	})
+	old := sourceDefinitions
+	sourceDefinitions = registry.New[string, DataSourceFactory]("data.source")
+	t.Cleanup(func() { sourceDefinitions = old })
 	return NewDataSourceCatalog()
 }
 

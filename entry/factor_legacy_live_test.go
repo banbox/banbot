@@ -445,7 +445,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		defer func() { factorLiveBindings.Lock(); delete(factorLiveBindings.items, name); factorLiveBindings.Unlock() }()
+		defer func() { _ = factorLiveBindings.Unregister(name) }()
 		factory, err := factorLiveFactory(name)
 		if err != nil {
 			t.Fatal(err)

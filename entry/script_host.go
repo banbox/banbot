@@ -30,20 +30,20 @@ type scriptShared struct {
 	// host is the strategy-side wiring every Runtime of the process borrows (Process.SetScriptHost).
 	host *stratjs.Host
 	// preauth is the pre-authorization store of the data dir, opened by the first live runtime and bound
-	// to every runtime's TradingState (nil until then). Guarded by scriptPreAuthMu.
-	preauth *biz.ScriptPreAuthGuard
+	// to every runtime's TradingState (nil until then). Guarded by preauthMu.
+	preauth   *biz.ScriptPreAuthGuard
+	preauthMu sync.Mutex
+	// deps is the runtime bound into read-only providers (MCP script_run, ScriptFilter). Live processes run one
+	// runtime per account, the latest started one serves research reads.
+	deps atomic.Pointer[biz.RuntimeDeps]
+	// allowReal mirrors api_server.mcp.allow_real_account of the latest started runtime (default false:
+	// real-account script trade stays off).
+	allowReal atomic.Pointer[func() bool]
 }
 
 var (
 	scriptSharedMu sync.Mutex
 	scriptSharedV  *scriptShared
-	// scriptDeps is the runtime bound into read-only providers (MCP script_run,
-	// ScriptFilter). Live processes run one runtime per account, the latest
-	// installed one serves research reads.
-	scriptDeps struct {
-		sync.RWMutex
-		deps *biz.RuntimeDeps
-	}
 )
 
 // installScriptHost builds the shared script store (once per data dir) and
@@ -70,20 +70,18 @@ func installScriptHost(dataDir string) (*scriptShared, error) {
 	stratjs.Register()
 	host := stratjs.NewHost()
 	host.SetSource(stratjs.NewRegistrySource(reg))
-	host.SetNotifier(scriptStratNotifier)
 	sh := &scriptShared{dir: dir, store: store, reg: reg, backend: backend, host: host}
-	goods.SetScriptFilterHost(scriptFilterHost{reg: reg})
+	host.SetNotifier(sh.stratNotifier)
+	goods.SetScriptFilterHost(scriptFilterHost{sh: sh})
 
 	scriptSharedV = sh
 	return sh, nil
 }
 
-// scriptReadProviders returns read-only providers over the installed runtime
+// readProviders returns read-only providers over the installed runtime
 // (empty providers when none is installed yet).
-func scriptReadProviders(asOfMS int64) script.Providers {
-	scriptDeps.RLock()
-	deps := scriptDeps.deps
-	scriptDeps.RUnlock()
+func (sh *scriptShared) readProviders(asOfMS int64) script.Providers {
+	deps := sh.deps.Load()
 	if deps == nil {
 		return script.Providers{}
 	}
@@ -108,23 +106,19 @@ func startScriptHost(trader *live.LiveShell) error {
 	}
 	scriptmcp.SetLiveEnv(&scriptmcp.Env{
 		Kind: "live", Store: sh.backend, Registry: sh.backend,
-		Providers: func(context.Context) script.Providers { return scriptReadProviders(0) },
+		Providers: func(context.Context) script.Providers { return sh.readProviders(0) },
 	})
-	scriptDeps.Lock()
-	scriptDeps.deps = deps
-	scriptDeps.Unlock()
+	sh.deps.Store(deps)
 	if _, sErr := live.StartScriptSignal(trader, live.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
 		return sErr
 	}
 	return nil
 }
 
-// scriptStratNotifier delivers ctx.notify of strategy-slot scripts through the
+// stratNotifier delivers ctx.notify of strategy-slot scripts through the
 // runtime notification channels.
-func scriptStratNotifier(_ context.Context, name string, job *strat.StratJob, n script.Notice) error {
-	scriptDeps.RLock()
-	deps := scriptDeps.deps
-	scriptDeps.RUnlock()
+func (sh *scriptShared) stratNotifier(_ context.Context, name string, job *strat.StratJob, n script.Notice) error {
+	deps := sh.deps.Load()
 	if deps == nil {
 		return nil // no live runtime: nothing to deliver through
 	}
@@ -143,22 +137,16 @@ func scriptStratNotifier(_ context.Context, name string, job *strat.StratJob, n 
 }
 
 // scriptFilterHost binds goods.ScriptFilter to the shared registry.
-type scriptFilterHost struct{ reg *script.Registry }
+type scriptFilterHost struct{ sh *scriptShared }
 
 func (h scriptFilterHost) Program(name string) (*script.Program, bool) {
-	p := h.reg.Get(name)
+	p := h.sh.reg.Get(name)
 	return p, p != nil
 }
 
 func (h scriptFilterHost) Providers(deps *goods.RuntimeDeps, timeMS int64) script.Providers {
-	return scriptReadProviders(timeMS)
+	return h.sh.readProviders(timeMS)
 }
-
-var scriptPreAuthMu sync.Mutex
-
-// scriptAllowRealAccount mirrors api_server.mcp.allow_real_account of the
-// latest started runtime (default false: real-account script trade stays off).
-var scriptAllowRealAccount atomic.Pointer[func() bool]
 
 // installScriptPreAuth opens the pre-authorization store under the data dir
 // (once per process), binds it to this runtime's TradingState and its
@@ -171,9 +159,9 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 		v := deps.ConfigView()
 		return v != nil && v.APIServer != nil && v.APIServer.MCP.AllowRealAccount
 	}
-	scriptAllowRealAccount.Store(&allow)
-	scriptPreAuthMu.Lock()
-	defer scriptPreAuthMu.Unlock()
+	sh.allowReal.Store(&allow)
+	sh.preauthMu.Lock()
+	defer sh.preauthMu.Unlock()
 	g := sh.preauth
 	if g == nil {
 		dir, err := filepath.Abs(filepath.Join(cfg.DataDir(), "scripts"))
@@ -184,7 +172,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 			return err
 		}
 		g.AllowRealAccount = func() bool {
-			if fn := scriptAllowRealAccount.Load(); fn != nil {
+			if fn := sh.allowReal.Load(); fn != nil {
 				return (*fn)()
 			}
 			return false

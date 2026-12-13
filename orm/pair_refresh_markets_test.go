@@ -257,7 +257,8 @@ func TestRefreshPairListKeepsTheBrokersFacts(t *testing.T) {
 // symbol to mean one instrument, so the same symbol produced by two markets is rejected.
 func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T) {
 	producer := &venueProducer{}
-	goods.RegisterFilter("orm-test-venue-producer", func(base goods.BaseFilter) goods.IFilter {
+	t.Cleanup(func() { goods.UnregisterFilter("orm-test-venue-producer") })
+	goods.MustRegisterFilter("orm-test-venue-producer", func(base goods.BaseFilter) goods.IFilter {
 		producer.BaseFilter = base
 		return producer
 	})

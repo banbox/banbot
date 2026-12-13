@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
@@ -61,10 +62,7 @@ type FactorLegacyLiveBinding struct {
 
 type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error)
 
-var factorLiveBindings = struct {
-	sync.RWMutex
-	items map[string]FactorLiveBindingFactory
-}{items: make(map[string]FactorLiveBindingFactory)}
+var factorLiveBindings = registry.New[string, FactorLiveBindingFactory]("entry.factor-live-binding")
 
 // RegisterFactorLiveBinding installs a verified session integration supplied by
 // an embedding application. Registrations cannot silently replace one another.
@@ -72,12 +70,9 @@ func RegisterFactorLiveBinding(name string, factory FactorLiveBindingFactory) er
 	if name == "" || factory == nil {
 		return errors.New("factor: live binding name and factory required")
 	}
-	factorLiveBindings.Lock()
-	defer factorLiveBindings.Unlock()
-	if factorLiveBindings.items[name] != nil {
-		return fmt.Errorf("factor: live binding %q already registered", name)
+	if err := factorLiveBindings.Register(name, factory); err != nil {
+		return fmt.Errorf("factor: live binding %q already registered: %w", name, err)
 	}
-	factorLiveBindings.items[name] = factory
 	return nil
 }
 
@@ -85,10 +80,8 @@ func factorLiveFactory(name string) (FactorLiveBindingFactory, error) {
 	if name == "" || name == "banexg" {
 		return newBanexgFactorLiveBinding, nil
 	}
-	factorLiveBindings.RLock()
-	f := factorLiveBindings.items[name]
-	factorLiveBindings.RUnlock()
-	if f == nil {
+	f, ok := factorLiveBindings.Lookup(name)
+	if !ok {
 		return nil, fmt.Errorf("factor: unsupported live capability: binding %q is not registered", name)
 	}
 	return f, nil

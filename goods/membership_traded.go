@@ -36,7 +36,7 @@ type TradedFilter struct {
 }
 
 func init() {
-	RegisterFilter(TradedFilterName, func(base BaseFilter) IFilter {
+	MustRegisterFilter(TradedFilterName, func(base BaseFilter) IFilter {
 		return &TradedFilter{BaseFilter: base}
 	})
 }

@@ -25,7 +25,10 @@ func TestFilterRegistrySupportsConcurrentRegistrationAndLookup(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			name := prefix + string(rune('a'+i))
-			RegisterFilter(name, func(base BaseFilter) IFilter { return &ShuffleFilter{BaseFilter: base} })
+			if err := RegisterFilter(name, func(base BaseFilter) IFilter { return &ShuffleFilter{BaseFilter: base} }); err != nil {
+				t.Errorf("RegisterFilter(%q): %v", name, err)
+			}
+			t.Cleanup(func() { UnregisterFilter(name) })
 			if _, ok := GetFilterFactory(name); !ok {
 				t.Errorf("filter %q was not found", name)
 			}
@@ -35,18 +38,25 @@ func TestFilterRegistrySupportsConcurrentRegistrationAndLookup(t *testing.T) {
 }
 
 func TestFilterRegistryRejectsInvalidRegistration(t *testing.T) {
+	factory := func(base BaseFilter) IFilter { return &ShuffleFilter{BaseFilter: base} }
 	for _, test := range []struct {
 		name    string
 		factory FilterFactory
-	}{{factory: func(base BaseFilter) IFilter { return &ShuffleFilter{BaseFilter: base} }}, {name: "nil-factory"}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("RegisterFilter(%q) did not panic", test.name)
-				}
-			}()
-			RegisterFilter(test.name, test.factory)
-		}()
+	}{{factory: factory}, {name: "nil-factory"}} {
+		if err := RegisterFilter(test.name, test.factory); err == nil {
+			t.Errorf("RegisterFilter(%q) accepted invalid input", test.name)
+		}
+	}
+	const dup = "runtime-filter-duplicate-test"
+	if err := RegisterFilter(dup, factory); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { UnregisterFilter(dup) })
+	if err := RegisterFilter(dup, factory); err == nil {
+		t.Error("duplicate filter registration accepted")
+	}
+	if err := RegisterProducer(dup, nil); err == nil {
+		t.Error("nil producer accepted")
 	}
 	if _, err := CreateFilter(nil, false); err == nil {
 		t.Fatal("CreateFilter accepted nil config")
