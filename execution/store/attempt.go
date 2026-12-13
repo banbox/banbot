@@ -96,7 +96,7 @@ func (s *Store) OrderAttempts(ctx context.Context, orderID string) ([]ledger.Ord
 		return nil, errors.New("execution: invalid order audit identity")
 	}
 	var attempts []ledger.OrderAttempt
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		bodies, err := tx.Repo.AttemptEvents(orderID)
 		if err != nil {
 			return err

@@ -64,6 +64,7 @@ func (c *stmtCache) close() error {
 // sqlRepo implements repository over one SQLite transaction (or the read-only connection pool).
 type sqlRepo struct {
 	ctx     context.Context
+	bg      context.Context // ctx detached from cancellation, built once: statements run detached (see exec)
 	account string
 	tx      *sql.Tx // nil: reads go to the pool
 	cache   *stmtCache
@@ -71,7 +72,7 @@ type sqlRepo struct {
 }
 
 func newSQLRepo(ctx context.Context, tx *sql.Tx, cache *stmtCache, account string) *sqlRepo {
-	return &sqlRepo{ctx: ctx, account: account, tx: tx, cache: cache}
+	return &sqlRepo{ctx: ctx, bg: context.WithoutCancel(ctx), account: account, tx: tx, cache: cache}
 }
 
 func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
@@ -79,7 +80,7 @@ func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
 		return nil, err
 	}
 	if r.cache == nil { // one-off maintenance transaction: statements live and die with it
-		return r.tx.PrepareContext(context.WithoutCancel(r.ctx), query)
+		return r.tx.PrepareContext(r.bg, query)
 	}
 	st, ok := r.cache.lookup(query)
 	if r.tx == nil { // pool read: no connection is held, prepare directly
@@ -98,8 +99,8 @@ func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
 	var b *sql.Stmt
 	var err error
 	if ok {
-		b = r.tx.StmtContext(context.WithoutCancel(r.ctx), st)
-	} else if b, err = r.tx.PrepareContext(context.WithoutCancel(r.ctx), query); err != nil {
+		b = r.tx.StmtContext(r.bg, st)
+	} else if b, err = r.tx.PrepareContext(r.bg, query); err != nil {
 		return nil, err
 	}
 	if r.bound == nil {
@@ -116,7 +117,7 @@ func (r *sqlRepo) exec(query string, args ...any) error {
 	}
 	// modernc v1.39.1 can lose newly created driver rows when context cancellation races a statement's
 	// return; statements run detached from the caller context and observe cancellation afterwards.
-	if _, err = st.ExecContext(context.WithoutCancel(r.ctx), args...); err != nil {
+	if _, err = st.ExecContext(r.bg, args...); err != nil {
 		return canceledRead(r.ctx, err)
 	}
 	return r.ctx.Err()
@@ -127,7 +128,7 @@ func (r *sqlRepo) row(query string, args []any, dest ...any) error {
 	if err != nil {
 		return err
 	}
-	if err := st.QueryRowContext(context.WithoutCancel(r.ctx), args...).Scan(dest...); err != nil {
+	if err := st.QueryRowContext(r.bg, args...).Scan(dest...); err != nil {
 		return canceledRead(r.ctx, err)
 	}
 	return r.ctx.Err()
@@ -139,7 +140,7 @@ func (r *sqlRepo) each(query string, args []any, scan func(*sql.Rows) error) err
 	if err != nil {
 		return err
 	}
-	rows, err := st.QueryContext(context.WithoutCancel(r.ctx), args...)
+	rows, err := st.QueryContext(r.bg, args...)
 	if err != nil {
 		return canceledRead(r.ctx, err)
 	}
@@ -355,12 +356,12 @@ func (r *sqlRepo) OrderDefinition(id string) (string, error) {
 }
 
 func (r *sqlRepo) InsertOrder(id, planID, payload, clientID string, state ledger.RealOrderState) error {
-	return r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,state) VALUES(?,?,?,?,?,?)", r.account, id, planID, payload, clientID, string(state))
+	return r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,state) VALUES(?,?,?,?,?,?)", r.account, id, planID, bindPayload(payload), clientID, string(state))
 }
 
 func (r *sqlRepo) InsertImportedOrder(o importedOrderRow) error {
 	return r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,exchange_id,state,filled,fee,cost,report_mode,attempt,generation) VALUES(?,?,?,?,?,?,?,?,?,?,'cumulative',?,?)",
-		r.account, o.ID, o.PlanID, o.Payload, o.ClientID, o.ExchangeID, string(o.State), o.Filled, o.Fee.String(), o.Cost.String(), o.Attempt, strconv.FormatUint(o.Generation, 10))
+		r.account, o.ID, o.PlanID, bindPayload(o.Payload), o.ClientID, o.ExchangeID, string(o.State), o.Filled, o.Fee.String(), o.Cost.String(), o.Attempt, strconv.FormatUint(o.Generation, 10))
 }
 
 func (r *sqlRepo) SetOrderState(id string, state ledger.RealOrderState) error {
@@ -526,7 +527,11 @@ func (r *sqlRepo) Event(id string) (string, string, error) {
 }
 
 func (r *sqlRepo) InsertEvent(id, kind, payload string) error {
-	return r.exec("INSERT INTO exec_event(account,id,kind,payload) VALUES(?,?,?,?)", r.account, id, kind, payload)
+	return r.InsertOrderEvent(id, kind, payload, "")
+}
+
+func (r *sqlRepo) InsertOrderEvent(id, kind, payload, orderID string) error {
+	return r.exec("INSERT INTO exec_event(account,id,kind,payload,order_id) VALUES(?,?,?,?,?)", r.account, id, kind, bindPayload(payload), orderID)
 }
 
 func (r *sqlRepo) StampEventCheckpoint(id string) error {

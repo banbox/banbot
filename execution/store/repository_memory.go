@@ -602,6 +602,10 @@ func (m *memRepo) Event(id string) (string, string, error) {
 	return r.Kind, r.Payload, err
 }
 
+func (m *memRepo) InsertOrderEvent(id, kind, payload, _ string) error {
+	return m.InsertEvent(id, kind, payload)
+}
+
 func (m *memRepo) InsertEvent(id, kind, payload string) error {
 	r := memoryRecord{ID: id, Kind: kind, Payload: payload}
 	if kind == "OrderAttempt" {

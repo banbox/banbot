@@ -122,6 +122,9 @@ type positionRepo interface {
 type eventRepo interface {
 	Event(id string) (kind, payload string, err error)
 	InsertEvent(id, kind, payload string) error
+	// InsertOrderEvent is InsertEvent for an event that belongs to one real order; the durable store keeps the order
+	// reference as a column so readers need no payload parsing.
+	InsertOrderEvent(id, kind, payload, orderID string) error
 	// StampEventCheckpoint stores the account's current checkpoint on the event.
 	StampEventCheckpoint(id string) error
 	// AttemptEvents lists the OrderAttempt payloads of an order in checkpoint order.

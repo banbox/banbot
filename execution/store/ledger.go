@@ -11,9 +11,16 @@ import (
 )
 
 func (s *Store) RecordEvent(tx *StoreTxn, id, kind, body string) (bool, error) {
+	return s.recordEvent(tx, id, kind, body, "")
+}
+
+
+// recordEvent appends an immutable event once: a replay with the same kind and payload is a no-op, any other
+// replay is ErrEventReused. orderID, when set, is the real order the event concerns.
+func (s *Store) recordEvent(tx *StoreTxn, id, kind, body, orderID string) (bool, error) {
 	oldKind, oldBody, err := tx.Repo.Event(id)
 	if err == nil {
-		if kind != oldKind || body != oldBody {
+		if kind != oldKind || !sameEventPayload(kind, oldBody, body) {
 			return false, ledger.ErrEventReused
 		}
 		return false, nil
@@ -21,7 +28,7 @@ func (s *Store) RecordEvent(tx *StoreTxn, id, kind, body string) (bool, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	if err = tx.Repo.InsertEvent(id, kind, body); err != nil {
+	if err = tx.Repo.InsertOrderEvent(id, kind, body, orderID); err != nil {
 		return false, err
 	}
 	tx.bk.start(id, kind)
@@ -165,16 +172,62 @@ func (s *Store) WriteActual(tx *StoreTxn, position ledger.VirtualLot) error {
 // Every accepted fill atomically commits dedup, highwater, frozen allocations,
 // lots, cash, fee residual, ledger and account checkpoint.
 func (s *Store) ApplyFill(ctx context.Context, report ledger.FillReport) (bool, error) {
-	if !ledger.CanonicalID(report.EventID) || !ledger.CanonicalID(report.OrderID) || report.Steps <= 0 || !report.Price.IsPositive() || report.AtMS < 0 || report.Cost.IsNegative() || report.AuthoritativeSnapshot && (!report.Cumulative || !report.Cost.IsPositive()) {
-		return false, errors.New("execution: invalid fill report")
-	}
-	body, err := ledger.Payload(report)
+	applied, err := s.ApplyFills(ctx, []ledger.FillReport{report})
 	if err != nil {
 		return false, err
 	}
+	return applied[0], nil
+}
+
+
+// ApplyFills is the group commit of fills the owner receives in one step: every report is validated first,
+// then all apply in order inside ONE transaction (one WAL fsync) with exactly the per-report semantics of
+// ApplyFill. Later reports of the batch see the highwaters earlier ones wrote. The batch is all or nothing:
+// an invalid report or a failing apply rolls the whole transaction back, consuming no event ID. A batch must
+// not span a send: a fill group commits before the owner step moves on to anything that reaches a venue.
+// applied[i] is false for a report that was already committed (idempotent replay).
+func (s *Store) ApplyFills(ctx context.Context, reports []ledger.FillReport) ([]bool, error) {
+	if len(reports) == 0 {
+		return nil, nil
+	}
+	bodies := make([]string, len(reports))
+	for i, report := range reports {
+		if !ledger.CanonicalID(report.EventID) || !ledger.CanonicalID(report.OrderID) || report.Steps <= 0 || !report.Price.IsPositive() || report.AtMS < 0 || report.Cost.IsNegative() || report.AuthoritativeSnapshot && (!report.Cumulative || !report.Cost.IsPositive()) {
+			return nil, errors.New("execution: invalid fill report")
+		}
+		if s.Memory != nil {
+			body, err := ledger.Payload(report)
+			if err != nil {
+				return nil, err
+			}
+			bodies[i] = body
+		} else {
+			bodies[i] = encodeFillReport(report)
+		}
+	}
+	applied := make([]bool, len(reports))
+	err := s.Commit(ctx, func(tx *StoreTxn) error {
+		for i := range reports {
+			ok, err := s.applyFillIn(ctx, tx, reports[i], bodies[i])
+			if err != nil {
+				return err
+			}
+			applied[i] = ok
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return applied, nil
+}
+
+
+// applyFillIn books one validated fill report inside the transaction of its commit.
+func (s *Store) applyFillIn(ctx context.Context, tx *StoreTxn, report ledger.FillReport, body string) (bool, error) {
 	applied := false
-	err = s.Commit(ctx, func(tx *StoreTxn) error {
-		fresh, err := s.RecordEvent(tx, report.EventID, "ExchangeFill", body)
+	err := func() error {
+		fresh, err := s.recordEvent(tx, report.EventID, "ExchangeFill", body, report.OrderID)
 		if err != nil || !fresh {
 			return err
 		}
@@ -255,7 +308,7 @@ func (s *Store) ApplyFill(ctx context.Context, report ledger.FillReport) (bool, 
 		}
 		applied = true
 		return nil
-	})
+	}()
 	return applied, err
 }
 
@@ -492,7 +545,7 @@ func (s *Store) ApplyCashEvent(ctx context.Context, event ledger.CashEvent) (boo
 
 func (s *Store) Snapshot(ctx context.Context) (ledger.AccountSnapshot, error) {
 	snapshot := ledger.AccountSnapshot{SyntheticStrategyCash: make(map[ledger.StrategyID]dnum.Dec)}
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		row, err := tx.Repo.AccountRow()
 		if err != nil {
 			return err
