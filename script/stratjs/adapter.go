@@ -405,8 +405,20 @@ func roleName(r strat.DataRole) string {
 	return ""
 }
 
-// roleVals pre-boxes the role strings so setting ctx.role allocates nothing.
-var roleVals = map[string]any{"main": "main", "info": "info", "custom": "custom", "derived": "derived", "": ""}
+// roleAny returns the role as an interface value without allocating (constant strings).
+func roleAny(r string) any {
+	switch r {
+	case "main":
+		return "main"
+	case "info":
+		return "info"
+	case "custom":
+		return "custom"
+	case "derived":
+		return "derived"
+	}
+	return ""
+}
 
 // evKey identifies the source event of a script call (idempotent command ids).
 // It is only formatted when an intent is actually submitted.
@@ -697,7 +709,7 @@ func (st *scriptJobState) hotInput(kind int, env *ta.BarEnv, tf string) map[stri
 	}
 	st.env = env
 	if kind == hotData {
-		m["role"] = roleVals[st.role]
+		m["role"] = roleAny(st.role)
 	}
 	return m
 }
@@ -1148,19 +1160,21 @@ func scriptExitReq(in script.Intent) (*strat.ExitReq, error) {
 // TAFunc computes one indicator on env. Return float64/bool/string/map/slice.
 type TAFunc func(env *ta.BarEnv, args []any) (any, error)
 
-var (
-	scriptTAMu    sync.RWMutex
-	scriptTAFuncs = map[string]TAFunc{}
-)
+// scriptTA is the RegisterTA registry plus the ctx.ta method set derived from it.
+var scriptTA = struct {
+	mu    sync.RWMutex
+	funcs map[string]TAFunc
+	spec  atomic.Pointer[script.ModuleSpec]
+}{funcs: map[string]TAFunc{}}
 
 // RegisterTA exposes an indicator to scripts as ctx.ta.<name>(...args).
 // Indicator state lives in the job's ta.BarEnv, so the same call each bar is
 // incremental. Extend by registering more banta wrappers; names are global.
 func RegisterTA(name string, fn TAFunc) {
-	scriptTAMu.Lock()
-	scriptTAFuncs[name] = fn
-	scriptTAMu.Unlock()
-	taSpec.Store(nil)
+	scriptTA.mu.Lock()
+	scriptTA.funcs[name] = fn
+	scriptTA.mu.Unlock()
+	scriptTA.spec.Store(nil)
 }
 
 // exportArg converts a script value to Go; arrays take a direct path that
@@ -1186,17 +1200,15 @@ type taHost struct {
 	args []any
 }
 
-var taSpec atomic.Pointer[script.ModuleSpec]
-
 // scriptTASpec returns the shared ctx.ta method set built from the RegisterTA
 // registry (rebuilt after a registration).
 func scriptTASpec() *script.ModuleSpec {
-	if sp := taSpec.Load(); sp != nil {
+	if sp := scriptTA.spec.Load(); sp != nil {
 		return sp
 	}
-	scriptTAMu.RLock()
-	sp := &script.ModuleSpec{Methods: make(map[string]script.ModuleFunc, len(scriptTAFuncs))}
-	for name, fn := range scriptTAFuncs {
+	scriptTA.mu.RLock()
+	sp := &script.ModuleSpec{Methods: make(map[string]script.ModuleFunc, len(scriptTA.funcs))}
+	for name, fn := range scriptTA.funcs {
 		sp.Methods[name] = func(host any, call goja.FunctionCall, rt *goja.Runtime) goja.Value {
 			th, _ := host.(*taHost)
 			if th == nil || th.env == nil {
@@ -1215,9 +1227,9 @@ func scriptTASpec() *script.ModuleSpec {
 			return rt.ToValue(v)
 		}
 	}
-	scriptTAMu.RUnlock()
-	taSpec.CompareAndSwap(nil, sp)
-	return taSpec.Load()
+	scriptTA.mu.RUnlock()
+	scriptTA.spec.CompareAndSwap(nil, sp)
+	return scriptTA.spec.Load()
 }
 
 func taField(env *ta.BarEnv, name string) (*ta.Series, error) {
@@ -1288,9 +1300,9 @@ func taSeriesSpec(env *ta.BarEnv, spec any) (any, error) {
 			return nil, fmt.Errorf("empty series spec")
 		}
 		name, _ := x[0].(string)
-		scriptTAMu.RLock()
-		fn := scriptTAFuncs[name]
-		scriptTAMu.RUnlock()
+		scriptTA.mu.RLock()
+		fn := scriptTA.funcs[name]
+		scriptTA.mu.RUnlock()
 		if fn == nil || name == "cross" {
 			return nil, fmt.Errorf("unknown series spec %q", name)
 		}
