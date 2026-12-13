@@ -6,17 +6,20 @@ import (
 	"strings"
 	"testing"
 
+	trd "github.com/banbox/banbot/biz/trader"
+
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -31,7 +34,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		venue = deps.Symbols.Venue()
 	}
 	if deps.Markets.Len() == 0 {
-		deps.Markets = exg.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
+		deps.Markets = exgmarket.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
 	}
 	if deps.Clock == nil {
 		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
@@ -61,7 +64,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = catalog.NewCatalogForVenue(venue)
+		deps.Symbols = ormCatalog.NewCatalogForVenue(venue)
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -69,15 +72,15 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	if deps.Data == nil {
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	}
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
 	return deps
 }
 
-func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) biz.Trader {
+func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) trd.Trader {
 	t.Helper()
-	trader, err := biz.NewTrader(completeBacktestDepsForTest(deps))
+	trader, err := trd.NewTrader(completeBacktestDepsForTest(deps))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,9 +122,9 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
-	symbols := catalog.NewCatalogForVenue("runtime-exchange")
+	symbols := ormCatalog.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exgmarket.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, ModeTrial, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
@@ -170,8 +173,8 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	symbols := catalog.NewCatalogForVenue("test")
-	symbols.BindMarkets(exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
+	symbols := ormCatalog.NewCatalogForVenue("test")
+	symbols.BindMarkets(exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
 	newIns := func(id int32, symbol, base string) *orm.Instrument {
 		ins := &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}
 		symbols.Cache(ins)

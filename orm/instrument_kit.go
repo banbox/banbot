@@ -22,7 +22,7 @@ type insFixture struct {
 	Scope   string
 	Asset   string
 	Kind    string
-	Legacy  string // exg.MarketTypeOf
+	Legacy  string // exgmarket.MarketTypeOf
 	Profile string // DefaultRuleProfile
 }
 

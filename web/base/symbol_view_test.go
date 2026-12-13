@@ -6,12 +6,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
-	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/op"
+
+	"github.com/banbox/banbot/data"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -19,7 +21,7 @@ import (
 
 // twoMarketCatalog binds two fake venues: a spot market on venue "alpha" and a perpetual market on venue "beta".
 // BTC/USDT:USDT of venue "gamma" belongs to neither.
-func twoMarketCatalog(t *testing.T) (*ormCatalog.Catalog, *exg.Markets) {
+func twoMarketCatalog(t *testing.T) (*ormCatalog.Catalog, *exgmarket.Markets) {
 	t.Helper()
 	catalog := ormCatalog.NewCatalog()
 	if err := catalog.SetInstruments([]*orm.Instrument{
@@ -29,9 +31,9 @@ func twoMarketCatalog(t *testing.T) (*ormCatalog.Catalog, *exg.Markets) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	markets := exg.MarketsOf(
-		exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "alpha", MarketType: banexg.MarketSpot}}),
-		exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "beta", MarketType: banexg.MarketLinear}}),
+	markets := exgmarket.MarketsOf(
+		exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "alpha", MarketType: banexg.MarketSpot}}),
+		exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "beta", MarketType: banexg.MarketLinear}}),
 	)
 	catalog.BindMarkets(markets)
 	return catalog, markets
@@ -158,7 +160,7 @@ func TestKlineHandlersUseTheVenueOfTheInstrumentMarket(t *testing.T) {
 	}
 	for sid, venue := range map[int32]string{1: "alpha", 2: "beta"} {
 		exchange, err := h.exchange(catalog.BySID(sid))
-		if err != nil || exg.VenueID(exchange) != venue {
+		if err != nil || exgvenue.VenueID(exchange) != venue {
 			t.Fatalf("sid %d venue = %v, %v; want %s", sid, exchange, err, venue)
 		}
 	}

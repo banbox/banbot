@@ -1,10 +1,11 @@
 package biz
 
 import (
+	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -19,7 +20,7 @@ func (d *RuntimeDeps) DataDeps() *data.RuntimeDeps {
 // symbolMarket returns the market that serves a canonical symbol: the market of its instrument, else the
 // runtime's only market (a symbol no catalog knows, a runtime without a catalog). nil with several markets and
 // no match: nothing guesses a venue. The nil result is usable: its DataExchange/PaperExchange are nil.
-func symbolMarket(symbols *catalog.Catalog, markets *exg.Markets, symbol string) *exg.MarketCtx {
+func symbolMarket(symbols *ormCatalog.Catalog, markets *exgmarket.Markets, symbol string) *exgmarket.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketForSymbol(symbol)
 	}
@@ -27,14 +28,14 @@ func symbolMarket(symbols *catalog.Catalog, markets *exg.Markets, symbol string)
 }
 
 // instrumentMarket is symbolMarket for an instrument at hand.
-func instrumentMarket(symbols *catalog.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
+func InstrumentMarket(symbols *ormCatalog.Catalog, markets *exgmarket.Markets, ins *orm.Instrument) *exgmarket.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketFor(ins)
 	}
 	return onlyMarket(markets)
 }
 
-func onlyMarket(markets *exg.Markets) *exg.MarketCtx {
+func onlyMarket(markets *exgmarket.Markets) *exgmarket.MarketCtx {
 	if markets.Len() != 1 {
 		return nil
 	}
@@ -42,15 +43,15 @@ func onlyMarket(markets *exg.Markets) *exg.MarketCtx {
 }
 
 // MarketFor returns the market of an instrument of this runtime (see symbolMarket).
-func (d *RuntimeDeps) MarketFor(ins *orm.Instrument) *exg.MarketCtx {
+func (d *RuntimeDeps) MarketFor(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if d == nil {
 		return nil
 	}
-	return instrumentMarket(d.Symbols, d.Markets, ins)
+	return InstrumentMarket(d.Symbols, d.Markets, ins)
 }
 
 // sidSymbol is the symbol of an instrument id ("" when the catalog does not know it).
-func (d *RuntimeDeps) sidSymbol(sid int32) string {
+func (d *RuntimeDeps) SidSymbol(sid int32) string {
 	if d == nil || d.Symbols == nil {
 		return ""
 	}
@@ -62,7 +63,7 @@ func (d *RuntimeDeps) sidSymbol(sid int32) string {
 
 // symbolSid maps a symbol name of an external bridge (Hub/shared order bridge instruments, keyed by symbol) to
 // the sid of the runtime's instrument; 0 when the catalog has none or the symbol is ambiguous across markets.
-func (d *RuntimeDeps) symbolSid(symbol string) int32 {
+func (d *RuntimeDeps) SymbolSid(symbol string) int32 {
 	if d == nil || d.Symbols == nil || symbol == "" {
 		return 0
 	}
@@ -73,7 +74,7 @@ func (d *RuntimeDeps) symbolSid(symbol string) int32 {
 }
 
 // MarketForSymbol returns the market of a canonical symbol of this runtime (see symbolMarket).
-func (d *RuntimeDeps) MarketForSymbol(symbol string) *exg.MarketCtx {
+func (d *RuntimeDeps) MarketForSymbol(symbol string) *exgmarket.MarketCtx {
 	if d == nil {
 		return nil
 	}
@@ -83,7 +84,7 @@ func (d *RuntimeDeps) MarketForSymbol(symbol string) *exg.MarketCtx {
 // accountTradesContracts reports whether an account's wallet follows the contract model (margin frozen, the
 // orders' unrealized profit outside the balance): one of the markets the account trades is a contract market.
 // An account no market names (a paper or test account) is judged by every market of the runtime.
-func accountTradesContracts(markets *exg.Markets, account string) bool {
+func accountTradesContracts(markets *exgmarket.Markets, account string) bool {
 	bound, contract, anyContract := false, false, false
 	for _, market := range markets.List() {
 		isContract := banexg.IsContract(market.Type)
@@ -97,4 +98,20 @@ func accountTradesContracts(markets *exg.Markets, account string) bool {
 		return contract
 	}
 	return anyContract
+}
+
+// bindWalletOf binds a wallet of this runtime to the runtime's catalog, markets, clock, prices and configuration.
+func BindWalletOf(w *accountpkg.VenueBalances, d *RuntimeDeps) {
+	if w == nil {
+		return
+	}
+	env := accountpkg.WalletEnv{Symbols: d.Symbols, Markets: d.Markets, Contract: accountTradesContracts(d.Markets, w.Account),
+		Core: d.Core, Clock: d.Clock, Config: d.Config, Accounts: d.Accounts, Storage: d.Storage}
+	if d.Trading != nil {
+		env.Dash = &d.Trading.dashboard
+	}
+	if d.Market != nil {
+		env.Prices = d.Market.Prices
+	}
+	w.Bind(env)
 }

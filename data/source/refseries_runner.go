@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
@@ -109,7 +110,7 @@ func refSeriesFresh(storage *ormStorage.Storage, kind, name string, nowMS, maxAg
 // needs is not an error for that venue. It needs the catalog's instruments of the venues to be loaded (group
 // members are matched to sids through them) and a catalog bound to storage (curve and pair instruments are
 // registered in it).
-func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exg.Markets, opts RefSyncOptions) (*RefSyncReport, *errs.Error) {
+func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exgmarket.Markets, opts RefSyncOptions) (*RefSyncReport, *errs.Error) {
 	if storage == nil || catalog == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "reference sync needs a storage and an instrument catalog")
 	}
@@ -165,16 +166,16 @@ func (r *refSyncRun) add(item *RefSyncItem) { r.report.Items = append(r.report.I
 
 // memberships syncs the configured groups from one venue. Only a failure to reach the database is returned.
 func (r *refSyncRun) memberships(exchange banexg.BanExchange) *errs.Error {
-	fetcher, ok := exg.Capability[banexg.ConstituentFetcher](exchange)
+	fetcher, ok := exgvenue.Capability[banexg.ConstituentFetcher](exchange)
 	if !ok || (len(r.opts.Groups) == 0 && len(r.opts.GroupKinds) == 0) {
 		return nil
 	}
-	source := exg.VenueID(exchange)
+	source := exgvenue.VenueID(exchange)
 	groups := append([]string(nil), r.opts.Groups...)
 	for _, kind := range r.opts.GroupKinds {
 		infos, err := fetcher.FetchGroups(kind, r.opts.GroupParams)
 		if err != nil {
-			if !exg.IsNotSupported(err) {
+			if !exgvenue.IsNotSupported(err) {
 				r.add(&RefSyncItem{Kind: refSyncKindMembership, Name: kind + ":*", Source: source, Err: err})
 			}
 			continue
@@ -215,7 +216,7 @@ func (r *refSyncRun) memberships(exchange banexg.BanExchange) *errs.Error {
 			continue
 		}
 		res, err := refdata.SyncMembership(r.ctx, q, exchange, r.catalog, group, r.opts.NowMS)
-		if exg.IsNotSupported(err) {
+		if exgvenue.IsNotSupported(err) {
 			refSeriesSynced.Store(unservedKey, r.opts.NowMS)
 			continue // another venue serves this group
 		}
@@ -241,8 +242,8 @@ func (r *refSyncRun) series(kind, name, source string, sync func() (int, *errs.E
 }
 
 func (r *refSyncRun) curves(exchange banexg.BanExchange) {
-	source := exg.VenueID(exchange)
-	if !exg.Supports[banexg.YieldCurveFetcher](exchange) {
+	source := exgvenue.VenueID(exchange)
+	if !exgvenue.Supports[banexg.YieldCurveFetcher](exchange) {
 		return
 	}
 	for _, curve := range r.opts.Curves {
@@ -272,7 +273,7 @@ func (r *refSyncRun) fxPairs(venues []banexg.BanExchange) {
 			r.add(&RefSyncItem{Kind: refdata.SeriesSourceFXRate, Name: want.Symbol, Source: pair.Source, Err: notSupported("fx pair " + want.Symbol)})
 			continue
 		}
-		r.series(refdata.SeriesSourceFXRate, want.Symbol, exg.VenueID(exchange), func() (int, *errs.Error) {
+		r.series(refdata.SeriesSourceFXRate, want.Symbol, exgvenue.VenueID(exchange), func() (int, *errs.Error) {
 			registered, err := r.catalog.Register(r.ctx, want)
 			if err != nil {
 				return 0, err
@@ -282,12 +283,12 @@ func (r *refSyncRun) fxPairs(venues []banexg.BanExchange) {
 	}
 }
 
-func (r *refSyncRun) swapRates(market *exg.MarketCtx) {
+func (r *refSyncRun) swapRates(market *exgmarket.MarketCtx) {
 	exchange := market.DataExchange()
-	if exchange == nil || !exg.Supports[banexg.SwapRateFetcher](exchange) {
+	if exchange == nil || !exgvenue.Supports[banexg.SwapRateFetcher](exchange) {
 		return
 	}
-	r.series(refdata.SeriesSourceSwapRate, market.Label, exg.VenueID(exchange), func() (int, *errs.Error) {
+	r.series(refdata.SeriesSourceSwapRate, market.Label, exgvenue.VenueID(exchange), func() (int, *errs.Error) {
 		listed := r.catalog.ListMarket(market)
 		instruments := make([]*orm.Instrument, 0, len(listed))
 		for _, ins := range listed {
@@ -301,7 +302,7 @@ func (r *refSyncRun) swapRates(market *exg.MarketCtx) {
 // StartReferenceSync runs SyncReferenceData now and then every interval until ctx is done or the returned stop
 // function is called. opts is read before each run (NowMS 0 = the wall clock of that run), so the caller can
 // return the current configuration. onReport receives every run's report and error; it may be nil.
-func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exg.Markets,
+func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exgmarket.Markets,
 	opts func() RefSyncOptions, interval time.Duration, onReport func(*RefSyncReport, *errs.Error)) (stop func()) {
 	if ctx == nil {
 		ctx = context.Background()

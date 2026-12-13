@@ -3,6 +3,8 @@ package opt
 import (
 	"testing"
 
+	"github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -21,7 +23,7 @@ func TestPrintBtResultSkipsFinalAccountingInvariantForIntermediateReports(t *tes
 		Trading:        biz.NewTradingState(),
 		DefaultAccount: "default",
 	}
-	deps.Trading.Wallet("default").Items["USDT"] = &biz.ItemWallet{
+	deps.Trading.Wallet("default").Items["USDT"] = &account.ItemWallet{
 		Coin:      "USDT",
 		Available: 0.013628589873732722,
 		Pendings:  map[string]float64{"open-order": 996.4224095600014},

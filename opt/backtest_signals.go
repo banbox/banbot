@@ -1,7 +1,7 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
 	"go.uber.org/zap"
 )
 
@@ -15,16 +15,16 @@ func (b *BackTest) startSignalLog() func(publish bool) {
 	}
 	deps := b.RuntimeDependencies()
 	managers := deps.Trading.OrderManagersSnapshot()
-	var local []*biz.SimBroker
+	var local []*orders.SimBroker
 	for _, manager := range managers {
-		if orderMgr, ok := manager.(*biz.SimBroker); ok {
+		if orderMgr, ok := manager.(*orders.SimBroker); ok {
 			local = append(local, orderMgr)
 		}
 	}
 	if len(local) == 0 {
 		return nil
 	}
-	signals, err := biz.OpenBacktestSignalLog(b.OutDir)
+	signals, err := orders.OpenBacktestSignalLog(b.OutDir)
 	if err != nil {
 		b.Logger().Warn("open backtest signal log", zap.Error(err))
 		return nil

@@ -6,9 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
@@ -27,11 +28,11 @@ const (
 )
 
 var (
-	_ exg.CalendarStore = Store{}
-	_ exg.CalendarStore = (*CalendarStore)(nil)
+	_ calendarsync.CalendarStore = Store{}
+	_ calendarsync.CalendarStore = (*CalendarStore)(nil)
 )
 
-// CalendarStore is the exg.CalendarStore of a Storage: every call uses its own pooled connection, so one
+// CalendarStore is the calendarsync.CalendarStore of a Storage: every call uses its own pooled connection, so one
 // store can be shared by goroutines.
 type CalendarStore struct {
 	storage *ormStorage.Storage
@@ -54,7 +55,7 @@ func (s *CalendarStore) with(ctx context.Context, fn func(q *ormStorage.Queries)
 	return fn(q)
 }
 
-func (s *CalendarStore) GetCalendarCoverage(ctx context.Context, id string) (res *exg.CalendarCoverage, err *errs.Error) {
+func (s *CalendarStore) GetCalendarCoverage(ctx context.Context, id string) (res *calendarsync.CalendarCoverage, err *errs.Error) {
 	err = s.with(ctx, func(q *ormStorage.Queries) *errs.Error {
 		res, err = On(q).GetCalendarCoverage(ctx, id)
 		return err
@@ -62,7 +63,7 @@ func (s *CalendarStore) GetCalendarCoverage(ctx context.Context, id string) (res
 	return res, err
 }
 
-func (s *CalendarStore) ListCalendarCoverage(ctx context.Context) (res []*exg.CalendarCoverage, err *errs.Error) {
+func (s *CalendarStore) ListCalendarCoverage(ctx context.Context) (res []*calendarsync.CalendarCoverage, err *errs.Error) {
 	err = s.with(ctx, func(q *ormStorage.Queries) *errs.Error {
 		res, err = On(q).ListCalendarCoverage(ctx)
 		return err
@@ -78,7 +79,7 @@ func (s *CalendarStore) GetCalendarDays(ctx context.Context, id string, from, to
 	return res, err
 }
 
-func (s *CalendarStore) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (res *exg.CalendarCoverage, err *errs.Error) {
+func (s *CalendarStore) SaveCalendar(ctx context.Context, up *calendarsync.CalendarUpdate) (res *calendarsync.CalendarCoverage, err *errs.Error) {
 	err = s.with(ctx, func(q *ormStorage.Queries) *errs.Error {
 		res, err = On(q).SaveCalendar(ctx, up)
 		return err
@@ -88,14 +89,14 @@ func (s *CalendarStore) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate
 
 // LoadCalendar reads a stored calendar and builds it with its stored coverage. Both results are nil when the
 // calendar is not stored.
-func (s *CalendarStore) LoadCalendar(ctx context.Context, id string) (*calendar.Calendar, *exg.CalendarCoverage, *errs.Error) {
-	return exg.LoadCalendar(ctx, s, id)
+func (s *CalendarStore) LoadCalendar(ctx context.Context, id string) (*calendar.Calendar, *calendarsync.CalendarCoverage, *errs.Error) {
+	return calendarsync.LoadCalendar(ctx, s, id)
 }
 
 // LoadCalendar reads a stored calendar and builds it with its stored coverage. Both results are nil when the
 // calendar is not stored.
-func (q Store) LoadCalendar(ctx context.Context, id string) (*calendar.Calendar, *exg.CalendarCoverage, *errs.Error) {
-	return exg.LoadCalendar(ctx, q, id)
+func (q Store) LoadCalendar(ctx context.Context, id string) (*calendar.Calendar, *calendarsync.CalendarCoverage, *errs.Error) {
+	return calendarsync.LoadCalendar(ctx, q, id)
 }
 
 func (q Store) calendarTables() (day, cov string) {
@@ -138,7 +139,7 @@ type calendarDayRow struct {
 }
 
 type calendarCovRow struct {
-	exg.CalendarCoverage
+	calendarsync.CalendarCoverage
 	deleted bool
 }
 
@@ -188,7 +189,7 @@ var (
 )
 
 // GetCalendarCoverage returns the coverage record of a calendar, nil when it is not stored.
-func (q Store) GetCalendarCoverage(ctx context.Context, id string) (*exg.CalendarCoverage, *errs.Error) {
+func (q Store) GetCalendarCoverage(ctx context.Context, id string) (*calendarsync.CalendarCoverage, *errs.Error) {
 	items, err := q.queryCalendarCoverage(ctx, id)
 	if err != nil || len(items) == 0 {
 		return nil, err
@@ -197,11 +198,11 @@ func (q Store) GetCalendarCoverage(ctx context.Context, id string) (*exg.Calenda
 }
 
 // ListCalendarCoverage returns the coverage records of every stored calendar, ascending by id.
-func (q Store) ListCalendarCoverage(ctx context.Context) ([]*exg.CalendarCoverage, *errs.Error) {
+func (q Store) ListCalendarCoverage(ctx context.Context) ([]*calendarsync.CalendarCoverage, *errs.Error) {
 	return q.queryCalendarCoverage(ctx, "")
 }
 
-func (q Store) queryCalendarCoverage(ctx context.Context, id string) ([]*exg.CalendarCoverage, *errs.Error) {
+func (q Store) queryCalendarCoverage(ctx context.Context, id string) ([]*calendarsync.CalendarCoverage, *errs.Error) {
 	var f ormStorage.CurrentFilter
 	if id != "" {
 		f.Keys = append(f.Keys, ormStorage.Eq("calendar_id", id))
@@ -210,7 +211,7 @@ func (q Store) queryCalendarCoverage(ctx context.Context, id string) ([]*exg.Cal
 	if err != nil {
 		return nil, ormStorage.NewDbErr(core.ErrDbReadFail, err)
 	}
-	res := make([]*exg.CalendarCoverage, 0, len(rows))
+	res := make([]*calendarsync.CalendarCoverage, 0, len(rows))
 	for i := range rows {
 		res = append(res, &rows[i].CalendarCoverage)
 	}
@@ -229,7 +230,7 @@ func (q Store) GetCalendarDays(ctx context.Context, id string, from, to int32) (
 	}
 	res := make([]calendar.Day, 0, len(rows))
 	for i := range rows {
-		list, err := exg.DecodeCalendarSessions(rows[i].sessions)
+		list, err := calendarsync.DecodeCalendarSessions(rows[i].sessions)
 		if err != nil {
 			return nil, errs.New(core.ErrDbReadFail, fmt.Errorf("calendar %s day %d: invalid sessions: %w", id, rows[i].date, err))
 		}
@@ -248,7 +249,7 @@ func (q Store) GetCalendarDays(ctx context.Context, id string, from, to int32) (
 // is planned only after earlier WAL transactions of both tables are applied, the day versions are inserted and
 // awaited, and only then is the coverage version inserted and awaited. A visibility timeout returns a retryable
 // core.ErrDbReadFail and leaves the old coverage in place, so the next call plans the same update again.
-func (q Store) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.CalendarCoverage, *errs.Error) {
+func (q Store) SaveCalendar(ctx context.Context, up *calendarsync.CalendarUpdate) (*calendarsync.CalendarCoverage, *errs.Error) {
 	if up == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "calendar update is required")
 	}
@@ -274,7 +275,7 @@ func (q Store) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.C
 	if err != nil {
 		return nil, err
 	}
-	cov, err := exg.MergeCalendarCoverage(old, up)
+	cov, err := calendarsync.MergeCalendarCoverage(old, up)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +306,7 @@ func (q Store) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.C
 			}
 			removed++
 		}
-		writes = append(writes, calendarDayRow{calendar: up.ID, date: day.Date, sessions: exg.EncodeCalendarSessions(day.Sessions), half: day.HalfDay})
+		writes = append(writes, calendarDayRow{calendar: up.ID, date: day.Date, sessions: calendarsync.EncodeCalendarSessions(day.Sessions), half: day.HalfDay})
 	}
 	for date := range oldByDate {
 		writes = append(writes, calendarDayRow{calendar: up.ID, date: date, sessions: "[]", deleted: true})
@@ -313,7 +314,7 @@ func (q Store) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.C
 	}
 	slices.SortFunc(merged, func(a, b calendar.Day) int { return int(a.Date) - int(b.Date) })
 	slices.SortFunc(writes, func(a, b calendarDayRow) int { return int(a.date) - int(b.date) })
-	if _, err := exg.BuildCalendar(cov, merged); err != nil {
+	if _, err := calendarsync.BuildCalendar(cov, merged); err != nil {
 		return nil, err
 	}
 	covChanged := old == nil || old.TZ != cov.TZ || old.From != cov.From || old.To != cov.To ||
@@ -344,7 +345,7 @@ func (q Store) SaveCalendar(ctx context.Context, up *exg.CalendarUpdate) (*exg.C
 // calendarDayContent is the comparable content of a stored day.
 func calendarDayContent(day calendar.Day) string {
 	if day.HalfDay {
-		return "h" + exg.EncodeCalendarSessions(day.Sessions)
+		return "h" + calendarsync.EncodeCalendarSessions(day.Sessions)
 	}
-	return exg.EncodeCalendarSessions(day.Sessions)
+	return calendarsync.EncodeCalendarSessions(day.Sessions)
 }

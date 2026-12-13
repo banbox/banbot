@@ -7,6 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	rollpkg "github.com/banbox/banbot/biz/rolls"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/account"
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -81,7 +84,7 @@ type ExecutionStatus struct {
 	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
 	OrderHalt *orders.OrderHaltStatus `json:"order_halt,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
-	RollFailures []biz.RollFailure `json:"roll_failures,omitempty"`
+	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
 }
 
 type settlementStatus struct {
@@ -196,11 +199,11 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 	if ledger.Mode == "" {
 		return result
 	}
-	if robot, ok := biz.BoundSettleHealth(h.Deps); ok {
+	if robot, ok := ords.BoundSettleHealth(h.Deps); ok {
 		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot, Warnings: robot.Warnings}
 	}
 	result.OrderHalt = h.ReadOrderHalt(ctx, ledger)
-	result.RollFailures = biz.RollFailures(h.Deps, account)
+	result.RollFailures = rollpkg.RollFailures(h.Deps, account)
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.DashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {

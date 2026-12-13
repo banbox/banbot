@@ -9,20 +9,21 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/banbox/banbot/orm/download"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/download"
-	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/orm/storage"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Connect opens a storage session of deps bound to its series catalog and exchange; release the connection after use.
-func Connect(ctx context.Context, deps *data.RuntimeDeps) (*storage.Queries, *pgxpool.Conn, *errs.Error) {
+func Connect(ctx context.Context, deps *data.RuntimeDeps) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	if deps == nil || deps.Storage == nil {
 		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server storage is required")
 	}
@@ -54,7 +55,7 @@ func ReadDetail(ctx context.Context, deps *data.RuntimeDeps, sid int32) (Detail,
 		return Detail{}, err
 	}
 	defer conn.Release()
-	sranges, err2 := series.On(sess).ListSRangesBySid(ctx, sid)
+	sranges, err2 := ormSeries.On(sess).ListSRangesBySid(ctx, sid)
 	if err2 != nil {
 		return Detail{}, err2
 	}
@@ -89,12 +90,12 @@ func ReadGaps(ctx context.Context, deps *data.RuntimeDeps, q GapQuery) ([]*orm.S
 	if ins == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamInvalid, "unknown symbol id %d", q.Sid)
 	}
-	storageTF, err2 := series.PhysicalKlineStorageTimeframe(q.TimeFrame)
+	storageTF, err2 := ormSeries.PhysicalKlineStorageTimeframe(q.TimeFrame)
 	if err2 != nil {
 		return nil, 0, err2
 	}
 	hasData := false
-	ranges, total, findErr := series.On(sess).FindSRanges(series.FindSRangesArgs{
+	ranges, total, findErr := ormSeries.On(sess).FindSRanges(ormSeries.FindSRangesArgs{
 		Sid: q.Sid, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
 		Start: q.StartMS, Stop: q.EndMS, Offset: q.Offset, Limit: q.Limit, HasData: &hasData,
 	})
@@ -129,7 +130,7 @@ func ReadBars(ctx context.Context, deps *data.RuntimeDeps, q BarQuery) ([][]floa
 	if deps.Symbols == nil {
 		return nil, fmt.Errorf("dev server symbol state is required")
 	}
-	rows, err2 := series.On(sess).Read(ctx, series.ReadRequest{Ins: deps.Symbols.BySID(q.Sid), TimeFrame: q.TimeFrame,
+	rows, err2 := ormSeries.On(sess).Read(ctx, ormSeries.ReadRequest{Ins: deps.Symbols.BySID(q.Sid), TimeFrame: q.TimeFrame,
 		StartMS: start, EndMS: q.EndMS, Limit: q.Limit, WithUnfinished: false})
 	if err2 != nil {
 		return nil, err2
@@ -154,7 +155,7 @@ func ReadBars(ctx context.Context, deps *data.RuntimeDeps, q BarQuery) ([][]floa
 }
 
 // Coverage reads one page of stored series coverage with the total of all matches.
-func Coverage(ctx context.Context, deps *data.RuntimeDeps, args series.ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, error) {
+func Coverage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, error) {
 	if deps == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
@@ -163,7 +164,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args series.ListSerie
 		return nil, 0, err
 	}
 	defer conn.Release()
-	rows, total, err2 := series.On(sess).ListSeriesRangeSummaries(args)
+	rows, total, err2 := ormSeries.On(sess).ListSeriesRangeSummaries(args)
 	if err2 != nil {
 		return nil, 0, err2
 	}
@@ -174,7 +175,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args series.ListSerie
 // and whose settle currency (the quote when unset) equals settle (any when empty), in SID order. It
 // returns the page of up to limit+1 instruments after afterID and the total of all matches; the
 // extra row tells whether another page follows.
-func Search(catalog *ormCatalog.Catalog, markets []*exg.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
+func Search(catalog *ormCatalog.Catalog, markets []*exgmarket.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
 	all := make(map[int32]*orm.Instrument)
 	for _, market := range markets {
 		for sid, ins := range catalog.ListMarket(market) {

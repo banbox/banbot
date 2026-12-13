@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 )
@@ -109,7 +110,7 @@ func realDBCalendarRoundTrip(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatalf("days after the correction = %+v", got)
 	}
 	list, err := store.ListCalendarCoverage(ctx)
-	if err != nil || !slices.ContainsFunc(list, func(c *exg.CalendarCoverage) bool { return c.ID == id && c.To == 20240107 }) {
+	if err != nil || !slices.ContainsFunc(list, func(c *calendarsync.CalendarCoverage) bool { return c.ID == id && c.To == 20240107 }) {
 		t.Fatalf("list misses %s: err=%v", id, err)
 	}
 }

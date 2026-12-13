@@ -12,12 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
@@ -264,7 +265,7 @@ func genExpCalendars(deps KDataTransferDeps, items []*config.MarketRange, extra 
 		set := &CalendarSet{Id: cov.ID, Tz: cov.TZ, From: cov.From, To: cov.To, Source: cov.Source, Template: cov.Template,
 			Days: make([]*CalendarDayBlock, 0, len(days))}
 		for _, day := range days {
-			set.Days = append(set.Days, &CalendarDayBlock{Date: day.Date, Sessions: exg.EncodeCalendarSessions(day.Sessions), HalfDay: day.HalfDay})
+			set.Days = append(set.Days, &CalendarDayBlock{Date: day.Date, Sessions: calendarsync.EncodeCalendarSessions(day.Sessions), HalfDay: day.HalfDay})
 		}
 		calendars = append(calendars, set)
 	}
@@ -1318,7 +1319,7 @@ func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarSet) *errs.
 		}
 		days := make([]calendar.Day, 0, len(cal.Days))
 		for _, item := range cal.Days {
-			sessions, decodeErr := exg.DecodeCalendarSessions(item.Sessions)
+			sessions, decodeErr := calendarsync.DecodeCalendarSessions(item.Sessions)
 			if decodeErr != nil {
 				return errs.New(core.ErrBadConfig, fmt.Errorf("calendar %s day %d: %w", cal.Id, item.Date, decodeErr))
 			}
@@ -1350,7 +1351,7 @@ func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarSet) *errs.
 			if part.from > part.to {
 				continue
 			}
-			up := &exg.CalendarUpdate{ID: cal.Id, TZ: cal.Tz, Source: cal.Source, Template: cal.Template, From: part.from, To: part.to}
+			up := &calendarsync.CalendarUpdate{ID: cal.Id, TZ: cal.Tz, Source: cal.Source, Template: cal.Template, From: part.from, To: part.to}
 			for _, day := range days {
 				if day.Date >= part.from && day.Date <= part.to {
 					up.Days = append(up.Days, day)

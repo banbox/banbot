@@ -10,9 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -47,7 +48,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	if !marketSnapshotModeFor(runtimeCore) || cfg == nil {
 		return nil
 	}
-	options := storage.VenueOptions(cfg, exg.VenueID(exchange))
+	options := storage.VenueOptions(cfg, exgvenue.VenueID(exchange))
 	rawPath, _ := options["market_snapshot"].(string)
 	if rawPath == "" {
 		return nil
@@ -87,7 +88,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	if err = json.Unmarshal(data, &snapshot); err != nil {
 		return errs.New(errs.CodeUnmarshalFail, err)
 	}
-	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), exg.GetMarketStore(exchange), markets, &snapshot)
+	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), exgvenue.GetMarketStore(exchange), markets, &snapshot)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}

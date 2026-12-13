@@ -1,6 +1,18 @@
 # biz Package
 
-The biz package provides business logic layer functionality implementation.
+The biz package family provides the business logic layer. Dependencies point downward only (enforced by `internal/archtest`):
+
+| Package | Role |
+|---|---|
+| `biz/dashboard` | Order/balance change streams for live dashboards |
+| `biz/account` | `AccountLedger`, `VenueBalances`, `Account`, the `IOrderMgr` contract |
+| `biz` | Shared runtime state: `RuntimeDeps`, `TradingState`, bridge configs |
+| `control` | Remote commands, approvals, audit, script pre-authorization, kill switch, `CloseOrders` |
+| `biz/rolls` | Continuous-contract roll state machine |
+| `biz/orders` | `SimBroker`, `SharedOrderMgr`, `HubOrderMgr`, time-series projection and admission |
+| `biz/trader` | `Trader`, `NewTrader`, `BindRuntimeDeps`, job refresh, equity curve |
+
+Offline tools live in `tools/dataio`, the gRPC feature server in `data/feaserver`, data-directory initialization in `entry/datadir` and the startup account check in `preflight`. Names below keep the package that owns them in parentheses where it is not obvious.
 
 ## Task Dependencies
 
@@ -68,9 +80,9 @@ Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLega
 
 ### Trader
 
-`NewTrader(deps *RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
+`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
 
-At a continuous-futures roll the position handling (`biz.rollPositions`, called by the observers of `LocalOrderMgr`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
+At a continuous-futures roll the position handling (`rolls.RollPositions`, called by the observers of `LocalOrderMgr`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
 
 
 ## Public Methods
@@ -110,7 +122,7 @@ Returns:
 - `int` - Number of jobs still waiting
 
 ### InitDataDirAt
-`InitDataDirAt(dataDir string) *errs.Error` creates the data directory layout at the given directory; an empty `dataDir` string returns an error.
+`datadir.InitDataDirAt(dataDir string) *errs.Error` creates the data directory layout at the given directory; an empty `dataDir` string returns an error.
 
 ### GetOdMgr
 `GetOdMgr(state *TradingState, account string) IOrderMgr` returns the order manager of an account in the owning task; nil when `state` is nil or the account has no manager.

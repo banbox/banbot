@@ -17,7 +17,7 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/entry"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
@@ -72,7 +72,7 @@ func runStdioFixture(args []string) error {
 		return cfgErr
 	}
 	snapshot := config.NewSpecWithDirs(cfg, *dataDir, *project, time.UTC)
-	markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{NetDisable: true})
+	markets, exErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{NetDisable: true})
 	if exErr != nil {
 		return exErr
 	}

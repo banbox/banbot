@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
@@ -243,9 +243,9 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 	feed := &lookupVenue{newPairVenue("feed", "", sharePair("AAPL", "XNAS", 0.01), sharePair("MSFT", "XNAS", 0.01),
 		sharePair("NVDA", "XNAS", 0.01), sharePair("TSLA", "XNAS", 0.01))}
 	binance := newPairVenue("binance", banexg.MarketLinear, perpPair("BTC/USDT:USDT", "BTC", "USDT"))
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
-	stocks := markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
+	stocks := markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
 	catalog := syncedCatalog(t, markets)
 	sid := func(symbol string) int32 {
 		ins, err := catalog.Resolve(symbol)

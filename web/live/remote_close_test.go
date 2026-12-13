@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -15,7 +16,7 @@ import (
 )
 
 type partialCloseManager struct {
-	biz.IOrderMgr
+	account.IOrderMgr
 	calls int
 }
 

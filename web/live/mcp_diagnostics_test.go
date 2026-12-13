@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/orm/ormo"
@@ -38,7 +39,7 @@ func TestLiveMCPDiagnostics(t *testing.T) {
 		{"acc", "first-audit"}, {"foreign", "foreign-audit"}, {"acc", "second-audit"},
 	} {
 		// Unknown actions still audit the attempt, without invoking trading.
-		_, err := h.Remote.Run(biz.RemoteCommand{Source: biz.RemoteSourceWeb, Actor: "sensitive-actor", Account: item.account, Action: item.action})
+		_, err := h.Remote.Run(control.RemoteCommand{Source: control.RemoteSourceWeb, Actor: "sensitive-actor", Account: item.account, Action: item.action})
 		if err == nil {
 			t.Fatal("unknown audit fixture action succeeded")
 		}

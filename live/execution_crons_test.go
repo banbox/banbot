@@ -6,16 +6,18 @@ import (
 	"sync"
 	"testing"
 
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/cron/v3"
@@ -47,7 +49,7 @@ type fakeCronExchange struct{ banexg.BanExchange }
 
 func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: catalog.NewCatalog(), Markets: exg.MarketsOf(fakeCronExchange{})},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: catalog.NewCatalog(), Markets: exgmarket.MarketsOf(fakeCronExchange{})},
 
 		Strategies: strat.NewState(),
 	}
@@ -127,7 +129,7 @@ func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
 func TestExecutionRobotCronsRegisterEquityCurveOnlyWithRecorder(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
-	opts := ExecutionRobotCronOptions{equity: biz.NewEquityRecorder(deps, deps.Clock.TimeMS)}
+	opts := ExecutionRobotCronOptions{equity: trd.NewEquityRecorder(deps, deps.Clock.TimeMS)}
 	runExecutionRobotCrons(scheduler, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, opts)
 	found := 0
 	for _, spec := range scheduler.specs {

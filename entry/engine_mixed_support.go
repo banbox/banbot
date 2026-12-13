@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -15,7 +17,8 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
@@ -78,7 +81,7 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.Spec, configs []run
 		return nil, err
 	}
 	// offline replay: the venue sessions of the configuration, one paper account
-	markets, marketsErr := exg.NewMarkets(snapshot.View(), exg.MarketOptions{Env: snapshot.View().Env, NetDisable: true})
+	markets, marketsErr := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{Env: snapshot.View().Env, NetDisable: true})
 	if marketsErr != nil {
 		return nil, marketsErr
 	}
@@ -102,7 +105,7 @@ func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string)
 	if err != nil {
 		return ledger.Instrument{}, err
 	}
-	settlement := exg.CurrencyByCode(exchange, market.Settle)
+	settlement := exgvenue.CurrencyByCode(exchange, market.Settle)
 	unit, unitErr := venue.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
 	unit = unit.Plain() // this replay path still uses the flat fee model
 	if unitErr != nil {
@@ -170,7 +173,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		return nil
 	}
 	if shared := task.SharedExecution(); shared != nil && shared.Service().Store().HasMemoryHistory() {
-		if manager, ok := biz.GetOdMgr(task.Trading, account).(*biz.SharedOrderMgr); ok {
+		if manager, ok := biz.GetOdMgr(task.Trading, account).(*ords.SharedOrderMgr); ok {
 			if err := manager.VisitOrderViews(task.Context(), add); err != nil {
 				return err
 			}

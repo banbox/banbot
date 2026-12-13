@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormDownload "github.com/banbox/banbot/orm/download"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -94,7 +94,7 @@ func syncRollTable(ctx context.Context, deps *data.RuntimeDeps, sess *ormStorage
 		return ormDownload.On(sess).SyncRollTable(ctx, cont, rule)
 	}
 	scoped := deps.For(cont)
-	fetcher, err := exg.Require[banexg.ContractChainFetcher](scoped.Venue())
+	fetcher, err := exgvenue.Require[banexg.ContractChainFetcher](scoped.Venue())
 	if err != nil {
 		return nil, errs.NewMsg(err.Code, "roll rule venue of %s: %s", cont.Symbol, err.Message())
 	}

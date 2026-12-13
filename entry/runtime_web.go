@@ -6,21 +6,22 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sysx"
+
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/archive"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -259,7 +260,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 
 // scopedMarketOf is the market a scoped dependency view serves (data.RuntimeDeps.ForMarket): the market whose
 // data venue is the view's exchange, else the runtime's only market. nil = an unscoped view of several markets.
-func scopedMarketOf(deps *data.RuntimeDeps) *exg.MarketCtx {
+func scopedMarketOf(deps *data.RuntimeDeps) *exgmarket.MarketCtx {
 	if deps == nil {
 		return nil
 	}
@@ -277,7 +278,7 @@ func scopedMarketOf(deps *data.RuntimeDeps) *exg.MarketCtx {
 }
 
 // marketInstrumentsOf keeps the instruments of items that belong to the market.
-func marketInstrumentsOf(symbols *catalog.Catalog, market *exg.MarketCtx, items []*orm.Instrument) []*orm.Instrument {
+func marketInstrumentsOf(symbols *catalog.Catalog, market *exgmarket.MarketCtx, items []*orm.Instrument) []*orm.Instrument {
 	res := make([]*orm.Instrument, 0, len(items))
 	for _, item := range items {
 		if symbols.InMarket(item, market) {

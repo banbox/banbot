@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
@@ -172,7 +173,7 @@ func TestInstrumentIdentityHelpers(t *testing.T) {
 		{Instrument{Symbol: "BTC-C", Kind: KindOption, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketOption, true, "BTC-C"},
 		{Instrument{Symbol: "CPI_US"}, "", false, "CPI_US"},
 	} {
-		if got := exg.MarketTypeOf(c.ins.Kind, c.ins.Inverse); got != c.legacy {
+		if got := exgmarket.MarketTypeOf(c.ins.Kind, c.ins.Inverse); got != c.legacy {
 			t.Errorf("%s: MarketTypeOf = %q, want %q", c.ins.Symbol, got, c.legacy)
 		}
 		if got := c.ins.IsContract(); got != c.contract {

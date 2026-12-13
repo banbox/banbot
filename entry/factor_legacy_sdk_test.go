@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
@@ -66,7 +67,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	if err := account.Reconcile("sdk-startup", now); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgr(rt.Trading, "default")
 	// The Hub order manager polls and journals into dir/robot until it is cleaned up; stop it before the
 	// deferred hub and account shutdown and long before t.TempDir is removed.

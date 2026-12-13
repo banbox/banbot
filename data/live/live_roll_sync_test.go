@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
@@ -32,7 +32,7 @@ func (c *chainExchange) FetchMainContract(string, map[string]interface{}) (*bane
 // The venue roll rule is synced from the data venue's main contract; the other rules never ask the venue.
 func TestSyncRollTableDispatchesVenueRule(t *testing.T) {
 	cont := &orm.Instrument{ID: 10, Scope: "test", Kind: orm.KindFuture, Product: "ag", Symbol: "ag888", Base: "ag", Quote: "CNY", Combined: true}
-	base := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "chain", MarketType: banexg.MarketLinear}})
+	base := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "chain", MarketType: banexg.MarketLinear}})
 	venueRule := orm.RollRule{Kind: orm.RollKindVenue}
 
 	// a data venue without a contract chain is an error, not a silent skip

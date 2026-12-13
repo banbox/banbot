@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/exg/rulemap"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
@@ -34,7 +34,7 @@ type BanexgRules struct {
 
 // InstrumentFromBanexgMarket builds the ledger instrument of any venue market: spot, stocks, ETFs, bonds,
 // linear and inverse perpetuals, dated futures, margin FX and CFDs. The market's facts go through
-// exg.RuleSpec into the injected resolver, and every unit (quantity step, lot rules, tick ladder, multiplier,
+// rulemap.RuleSpec into the injected resolver, and every unit (quantity step, lot rules, tick ladder, multiplier,
 // minimums, settlement currency, valuation model) comes from the resulting rule set. Settlement precision is
 // explicit currency metadata, never inferred from a symbol.
 //
@@ -55,7 +55,7 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	if market.Spot && (market.Contract || market.Swap || market.Future) {
 		return none, errors.New("execution: market is flagged both spot and contract")
 	}
-	spec, err := exg.RuleSpec(rules.Venue, market)
+	spec, err := rulemap.RuleSpec(rules.Venue, market)
 	if err != nil {
 		return none, err
 	}

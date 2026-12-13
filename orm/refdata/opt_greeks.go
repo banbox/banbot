@@ -5,8 +5,9 @@ import (
 	"math"
 	"sort"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
@@ -68,7 +69,7 @@ func OptGreeksRecord(sid int32, g *banexg.OptionGreeks) *orm.DataRecord {
 // FetchOptGreeksRecords downloads the current greeks of the options from a venue with banexg.GreeksFetcher: one
 // row per option the venue answered for (matched by symbol).
 func FetchOptGreeksRecords(exchange banexg.BanExchange, options []*orm.Instrument) (map[int32]*orm.DataRecord, *errs.Error) {
-	fetcher, err := exg.Require[banexg.GreeksFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.GreeksFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}

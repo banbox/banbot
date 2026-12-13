@@ -10,7 +10,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
@@ -128,7 +129,7 @@ func fakeStock(symbol, base, quote, mic string, tick float64) *banexg.Market {
 		Stock: &banexg.StockSpec{LotSize: 1}}
 }
 
-// fakeVenueFactory is an exg.MarketOptions.New that hands out prepared venues by id and records every call.
+// fakeVenueFactory is an exgmarket.MarketOptions.New that hands out prepared venues by id and records every call.
 type fakeVenueFactory struct {
 	venues  map[string]*fakeVenue
 	calls   []string
@@ -153,7 +154,7 @@ type multiMarketFixture struct {
 	cfg                      *config.Config
 	factory                  *fakeVenueFactory
 	crypto, feed, broker, cn *fakeVenue
-	markets                  *exg.Markets
+	markets                  *exgmarket.Markets
 	process                  *Process
 	rt                       *Runtime
 }
@@ -185,7 +186,7 @@ func newMultiMarketFixture(t *testing.T, mod func(*config.Config, *Options)) *mu
 	if mod != nil {
 		mod(f.cfg, &opts)
 	}
-	markets, err := exg.NewMarkets(f.cfg, exg.MarketOptions{New: f.factory.New})
+	markets, err := exgmarket.NewMarkets(f.cfg, exgmarket.MarketOptions{New: f.factory.New})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,7 @@ func TestRuntimeMarketsShareOneVenueSession(t *testing.T) {
 		"usdc": {Venue: "fxc", Type: banexg.MarketLinear, Profile: "crypto", Quote: []string{"USDC"}},
 		"usdt": {Venue: "fxc", Type: banexg.MarketLinear, Profile: "crypto", Quote: []string{"USDT"}},
 	}}
-	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: factory.New})
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory.New})
 	if mErr != nil {
 		t.Fatal(mErr)
 	}
@@ -289,7 +290,7 @@ func TestRuntimeMarketsShareOneVenueSession(t *testing.T) {
 	if rt.Markets.Len() != 2 || len(rt.Markets.Venues()) != 1 || usdc.Data != usdt.Data || usdc.Trade != usdt.Trade || usdc.Data != usdc.Trade {
 		t.Fatalf("markets do not share the session: venues=%d", len(rt.Markets.Venues()))
 	}
-	if exg.Underlying(usdc.DataExchange()) != any(venue) || usdc.DataExchange() != usdt.DataExchange() {
+	if exgvenue.Underlying(usdc.DataExchange()) != any(venue) || usdc.DataExchange() != usdt.DataExchange() {
 		t.Fatal("the shared session is not the adapter the factory created")
 	}
 	if _, syncErr := rt.SyncMarkets(context.Background()); syncErr != nil {
@@ -333,27 +334,27 @@ func TestRuntimeSyncMarketsJoinsDataVenueAndBrokerOnOneSID(t *testing.T) {
 	if stocks != 1 {
 		t.Fatalf("AAPL is registered %d times in us_stock, want once", stocks)
 	}
-	if exg.Underlying(market.DataExchange()) != any(f.feed) {
-		t.Fatalf("data venue of AAPL = %s, want the data vendor", exg.VenueID(market.DataExchange()))
+	if exgvenue.Underlying(market.DataExchange()) != any(f.feed) {
+		t.Fatalf("data venue of AAPL = %s, want the data vendor", exgvenue.VenueID(market.DataExchange()))
 	}
 	trade, tradeErr := market.TradeExchange()
-	if tradeErr != nil || exg.Underlying(trade) != any(f.broker) {
-		t.Fatalf("trading venue of AAPL = %s (%v), want the broker", exg.VenueID(trade), tradeErr)
+	if tradeErr != nil || exgvenue.Underlying(trade) != any(f.broker) {
+		t.Fatalf("trading venue of AAPL = %s (%v), want the broker", exgvenue.VenueID(trade), tradeErr)
 	}
 	// the broker is the rule authority of the market: its tick replaces the vendor's on the shared sid
 	if aapl.Tick != 0.01 {
 		t.Fatalf("AAPL tick = %v, want the broker's 0.01", aapl.Tick)
 	}
 	// the catalog routes by instrument the same way
-	if data, err := f.rt.Symbols.DataExchange(aapl); err != nil || exg.Underlying(data) != any(f.feed) {
+	if data, err := f.rt.Symbols.DataExchange(aapl); err != nil || exgvenue.Underlying(data) != any(f.feed) {
 		t.Fatalf("catalog data exchange of AAPL: %v", err)
 	}
-	if broker, err := f.rt.Symbols.TradeExchange(aapl); err != nil || exg.Underlying(broker) != any(f.broker) {
+	if broker, err := f.rt.Symbols.TradeExchange(aapl); err != nil || exgvenue.Underlying(broker) != any(f.broker) {
 		t.Fatalf("catalog trade exchange of AAPL: %v", err)
 	}
 	// an instrument of another market keeps its own venue
 	btc := f.instrument(t, "BTC/USDT:USDT")
-	if m := f.rt.MarketOf(btc); m == nil || m.Label != "crypto" || exg.Underlying(m.DataExchange()) != any(f.crypto) {
+	if m := f.rt.MarketOf(btc); m == nil || m.Label != "crypto" || exgvenue.Underlying(m.DataExchange()) != any(f.crypto) {
 		t.Fatalf("market of BTC/USDT:USDT = %+v", m)
 	}
 	if btc.ID == aapl.ID {
@@ -460,7 +461,7 @@ func TestRuntimeMarketKindSelectsTheSessionContractType(t *testing.T) {
 		"b_future": {Venue: "fxfut", Type: banexg.MarketLinear, Profile: "crypto", Kind: []string{"future"}},
 		"c_spot":   {Venue: "fxspot", Type: banexg.MarketSpot, Profile: "crypto"},
 	}}
-	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: factory.New})
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory.New})
 	if mErr != nil {
 		t.Fatal(mErr)
 	}
@@ -511,7 +512,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 		legacyMarketOptions(t)(cfg, &opts)
 		cfg.Accounts = map[string]*config.AccountConfig{"trade": {Venue: "fxc"}, "stock": {Venue: "fxbrk"}}
 		opts.LegacyExecution.VenueSessionIdentity = identity
-		markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: factory.New, Env: core.RunEnvProd, RealAccounts: true})
+		markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory.New, Env: core.RunEnvProd, RealAccounts: true})
 		if mErr != nil {
 			t.Fatal(mErr)
 		}
@@ -571,7 +572,7 @@ func TestLegacySenderRejectsDataOnlyMarket(t *testing.T) {
 	factory := &fakeVenueFactory{venues: map[string]*fakeVenue{"fxcn": cn}}
 	opts := Options{Config: cfg}
 	legacyMarketOptions(t)(cfg, &opts)
-	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: factory.New, Env: core.RunEnvProd, RealAccounts: true})
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory.New, Env: core.RunEnvProd, RealAccounts: true})
 	if mErr != nil {
 		t.Fatal(mErr)
 	}
@@ -583,7 +584,7 @@ func TestLegacySenderRejectsDataOnlyMarket(t *testing.T) {
 		t.Fatalf("legacy sender accepted a market without a broker: %v", err)
 	}
 	typed, ok := err.(*errs.Error)
-	if !ok || !exg.IsNotSupported(typed) ||
+	if !ok || !exgvenue.IsNotSupported(typed) ||
 		typed.Message() != "market cn_stock has no broker: it can only be researched and backtested" {
 		t.Fatalf("data-only market error = %v", err)
 	}

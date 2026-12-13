@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -166,7 +166,7 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 			if entry.Instrument.IsSpot() {
 				return nil, fmt.Errorf("execution: margin mode is declared only for margined instruments, not %s", entry.Instrument.ID)
 			}
-			if _, ok := exg.Capability[banexg.MarginModeSetter](exchange); !ok {
+			if _, ok := exgvenue.Capability[banexg.MarginModeSetter](exchange); !ok {
 				if entry.MarginMode == banexg.MarginCross {
 					// nothing to switch: a venue that cannot change the margin mode trades cross
 					item := a.byID[entry.Instrument.ID]
@@ -174,7 +174,7 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 					a.byID[entry.Instrument.ID] = item
 					continue
 				}
-				return nil, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exg.VenueID(exchange))
+				return nil, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exgvenue.VenueID(exchange))
 			}
 			declared = true
 		}
@@ -212,7 +212,7 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 		entry := a.byID[id]
 		if entry.MarginMode != "" {
 			// the margin mode before the leverage: venues keep the leverage per margin mode
-			setter, _ := exg.Capability[banexg.MarginModeSetter](a.exchange)
+			setter, _ := exgvenue.Capability[banexg.MarginModeSetter](a.exchange)
 			err := a.invoke(ctx, func() error {
 				if _, e := setter.SetMarginMode(entry.Symbol, entry.MarginMode, a.params(ctx)); e != nil {
 					return e

@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -205,7 +206,7 @@ func TestSaveCalendarQuestMakesDaysVisibleBeforeCoverageAndRoundTrips(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cov.From != 20240101 || cov.To != 20240107 || cov.Source != exg.CalendarSourceProvider || cov.UpdatedMS == 0 {
+	if cov.From != 20240101 || cov.To != 20240107 || cov.Source != calendarsync.CalendarSourceProvider || cov.UpdatedMS == 0 {
 		t.Fatalf("coverage = %+v", cov)
 	}
 	if db.dayProbes != 3 || db.covProbes != 3 {
@@ -410,16 +411,16 @@ func TestSaveCalendarExtendsCoverageAndRejectsGapsAndUnloadableDays(t *testing.T
 	}
 	// Extending with template days downgrades the source: holidays are unknown for a part of the range.
 	tpl := orm.CalendarTestUpdate(20240113, 20240116, 20240115, 20240116)
-	tpl.Source = exg.CalendarSourceTemplate
+	tpl.Source = calendarsync.CalendarSourceTemplate
 	cov, err = On(q).SaveCalendar(ctx, tpl)
-	if err != nil || cov.Source != exg.CalendarSourceTemplate || cov.To != 20240116 {
+	if err != nil || cov.Source != calendarsync.CalendarSourceTemplate || cov.To != 20240116 {
 		t.Fatalf("mixed-source coverage = %+v err=%v", cov, err)
 	}
 	// Refetching the whole range from a provider upgrades it again.
 	all := orm.CalendarTestUpdate(20240102, 20240116, 20240102, 20240103, 20240104, 20240105, 20240108, 20240109, 20240110,
 		20240111, 20240112, 20240115, 20240116)
 	cov, err = On(q).SaveCalendar(ctx, all)
-	if err != nil || cov.Source != exg.CalendarSourceProvider {
+	if err != nil || cov.Source != calendarsync.CalendarSourceProvider {
 		t.Fatalf("upgraded coverage = %+v err=%v", cov, err)
 	}
 
@@ -523,7 +524,7 @@ func TestCalendarStoreIntegration(t *testing.T) {
 		t.Fatalf("days = %+v", days)
 	}
 	list, err := store.ListCalendarCoverage(ctx)
-	if err != nil || !slices.ContainsFunc(list, func(c *exg.CalendarCoverage) bool { return c.ID == id }) {
+	if err != nil || !slices.ContainsFunc(list, func(c *calendarsync.CalendarCoverage) bool { return c.ID == id }) {
 		t.Fatalf("list misses %s: err=%v", id, err)
 	}
 }

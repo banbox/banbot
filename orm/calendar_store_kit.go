@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -38,8 +39,8 @@ func CalendarTestDay(date int32) calendar.Day {
 	}}
 }
 
-func CalendarTestUpdate(from, to int32, dates ...int32) *exg.CalendarUpdate {
-	up := &exg.CalendarUpdate{ID: "XSHG", TZ: "Asia/Shanghai", Source: exg.CalendarSourceProvider, From: from, To: to}
+func CalendarTestUpdate(from, to int32, dates ...int32) *calendarsync.CalendarUpdate {
+	up := &calendarsync.CalendarUpdate{ID: "XSHG", TZ: "Asia/Shanghai", Source: calendarsync.CalendarSourceProvider, From: from, To: to}
 	for _, date := range dates {
 		up.Days = append(up.Days, CalendarTestDay(date))
 	}

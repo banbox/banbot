@@ -5,21 +5,24 @@ import (
 	"strings"
 	"testing"
 
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banexg/errs"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
 type testRuntimeLifecycle struct {
@@ -70,7 +73,7 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Symbols = ormCatalog.NewCatalog()
 	}
 	if deps.Markets.Len() == 0 {
-		deps.Markets = exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))
+		deps.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -86,10 +89,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 // constructor.
 func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 	deps = completeLiveShellDepsForTest(deps)
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
-	traderState, err := biz.NewTrader(deps)
+	traderState, err := trd.NewTrader(deps)
 	if err != nil {
 		panic(err)
 	}
@@ -100,7 +103,7 @@ func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 }
 
 func newBareLiveShellForTest() *LiveShell {
-	return &LiveShell{Trader: biz.Trader{}}
+	return &LiveShell{Trader: trd.Trader{}}
 }
 
 func newBoundLiveShellForTest(lifecycle RuntimeLifecycle) *LiveShell {
@@ -211,7 +214,7 @@ func TestLiveShellWithRuntimeDepsRejectsMissingState(t *testing.T) {
 }
 
 func TestLiveShellWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T) {
-	rt, err := runtimepkg.NewProcess().NewRuntime(runtimepkg.Options{Config: &config.Config{}, Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
+	rt, err := runtimepkg.NewProcess().NewRuntime(runtimepkg.Options{Config: &config.Config{}, Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +239,7 @@ func TestLiveShellExplicitRuntimeRequiresMarketsInsteadOfGlobalFallback(t *testi
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 	deps := completeLiveShellDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
+		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))},
 	})
 	deps.Orders = nil
 	_, err := NewShell(deps)

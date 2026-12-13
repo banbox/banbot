@@ -240,7 +240,7 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 
 ## 行为变化 {#behaviour}
 
-- **记账**：回测和无场所的模拟账户由账本记账，现金、持仓、费用与保证金都以它为准，规则来自品种所属市场的规则集。`biz.VenueBalances` 只是账户资金的只读视图，原来的记账方法（`EnterOd`、`ExitOd`、`ConfirmOdEnter`、`ConfirmOdExit` 等）已删除。见[回测指南](./backtest.md#记账模型)。
+- **记账**：回测和无场所的模拟账户由账本记账，现金、持仓、费用与保证金都以它为准，规则来自品种所属市场的规则集。`account.VenueBalances` 只是账户资金的只读视图，原来的记账方法（`EnterOd`、`ExitOd`、`ConfirmOdEnter`、`ConfirmOdExit` 等）已删除。见[回测指南](./backtest.md#记账模型)。
 - **货币**：金额以 `base_currency` 表示并按汇率换算；缺汇率的订单以 `fx_unavailable` 被拒，估值和报告把该货币标为不可用，不按 0 或 1 处理。
 - **手续费**：按佣金、印花税、过户费、交易所费等分项记录在订单的 `Info.Ledger`。
 - **交易日**：报告分组、实盘“今日”和年化因子按品种的交易日历计算；加密货币的结果与按 UTC 日计算相同。见[报告](./reports.md)。

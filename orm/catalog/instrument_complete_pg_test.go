@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -78,12 +79,12 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 		}
 	}
 
-	run := func(state *core.State, table ...*banexg.Market) (*Catalog, *exg.MarketCtx, *MarketSyncReport) {
+	run := func(state *core.State, table ...*banexg.Market) (*Catalog, *exgmarket.MarketCtx, *MarketSyncReport) {
 		t.Helper()
 		venue := orm.NewMarketVenue("binance", banexg.MarketLinear, table...)
 		venue.Offline = state.NetDisabled()
-		markets := &exg.Markets{}
-		market := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, venue, venue)
+		markets := &exgmarket.Markets{}
+		market := markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, venue, venue)
 		identity := fmt.Sprintf("test:%s:%d", t.Name(), time.Now().UnixNano())
 		storage := &ormStorage.Storage{IdentityKey: identity, TestDB: tx}
 		allocator := NewSIDAllocatorForStorage(identity, "")

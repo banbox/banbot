@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
@@ -140,7 +141,7 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 	if hubHeld(t, f) != 5 {
 		t.Fatal("rung 1 did not execute offline", hubHeld(t, f))
 	}
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 	}
 	// A second restart must not advance again.
 	restarted.CleanUp()
-	again, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	again, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestHubOCOCancelsUnfilledSibling(t *testing.T) {
 		return hubTSOrder(t, f, buy.ID).Enter.Filled == 1 && hubTSOrder(t, f, sell.ID).Status == ormo.InOutStatusDelete
 	})
 	got := hubTSOrder(t, f, sell.ID)
-	if got.ExitTag != biz.ExitTagOCOCancel || got.Enter.Filled != 0 {
+	if got.ExitTag != orders.ExitTagOCOCancel || got.Enter.Filled != 0 {
 		t.Fatalf("sibling view: tag=%q filled=%v", got.ExitTag, got.Enter.Filled)
 	}
 	// The cancelled sibling can no longer fill.

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/live"
 )
 
@@ -13,7 +15,7 @@ import (
 // manager; there is no configuration that selects another facade.
 func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
 	session, snapshot, c, binding, _ := timeSeriesAccountStartupFixture(t)
-	var manager biz.IOrderMgr
+	var manager acct.IOrderMgr
 	stop := context.Canceled
 	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(_ context.Context, trader *live.LiveShell) error {
 		manager = trader.RuntimeDependencies().Trading.OrderManager(c.AccountID)
@@ -22,7 +24,7 @@ func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
 	if !errors.Is(err, stop) {
 		t.Fatalf("startup not reached: %v", err)
 	}
-	if _, ok := manager.(*biz.HubOrderMgr); !ok {
-		t.Fatalf("built %T, want *biz.HubOrderMgr", manager)
+	if _, ok := manager.(*orders.HubOrderMgr); !ok {
+		t.Fatalf("built %T, want *orders.HubOrderMgr", manager)
 	}
 }

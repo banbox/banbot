@@ -1,7 +1,8 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/execution/account"
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"github.com/banbox/banbot/execution/ledger"
 )
 
@@ -26,7 +27,7 @@ const (
 //	hub     HubOrderBridge; plus SharedExecution only for an embedded Hub (HubOrderBridge.LocalAccount)
 type ExecBinding struct {
 	HubOrderBridge    *HubOrderBridgeConfig
-	SharedExecution   *account.SharedAccountBorrow
+	SharedExecution   *exacct.SharedAccountBorrow
 	SharedOrderBridge *SharedOrderBridgeConfig
 }
 
@@ -34,12 +35,12 @@ type ExecBinding struct {
 func LocalExec() ExecBinding { return ExecBinding{} }
 
 // SharedExec binds a runtime to a borrowed shared account; bridge may be nil (market-data / owner only).
-func SharedExec(account *account.SharedAccountBorrow, bridge *SharedOrderBridgeConfig) ExecBinding {
+func SharedExec(account *exacct.SharedAccountBorrow, bridge *SharedOrderBridgeConfig) ExecBinding {
 	return ExecBinding{SharedExecution: account, SharedOrderBridge: bridge}
 }
 
 // HubExec binds a runtime to a Hub. account is the borrowed account of an embedded Hub (nil for a remote one).
-func HubExec(hub *HubOrderBridgeConfig, account *account.SharedAccountBorrow) ExecBinding {
+func HubExec(hub *HubOrderBridgeConfig, account *exacct.SharedAccountBorrow) ExecBinding {
 	return ExecBinding{HubOrderBridge: hub, SharedExecution: account}
 }
 

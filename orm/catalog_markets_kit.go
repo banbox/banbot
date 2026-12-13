@@ -8,7 +8,7 @@ import (
 )
 
 // marketVenue is a venue session with a fixed market table, the way a banexg adapter exposes one: LoadMarkets
-// fills the adapter-owned market store (exg.AllMarkets) and GetCurMarkets is the part of the session's market
+// fills the adapter-owned market store (exgvenue.AllMarkets) and GetCurMarkets is the part of the session's market
 // type. Any other exchange call panics (nil interface).
 type MarketVenue struct {
 	banexg.BanExchange

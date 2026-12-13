@@ -28,7 +28,7 @@ const modPath = "github.com/banbox/banbot"
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
-	"audit":   5, "biz": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "script/stratjs": 5, "strat": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
@@ -36,7 +36,7 @@ var layerOf = map[string]int{
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
-	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
+	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1, "rule": 1,
 	"marketstate": 2,
 	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
 	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
@@ -52,6 +52,43 @@ var sidewaysForbidden = map[edge]bool{
 	{"execution", "strat"}:      true,
 	{"factor/runner", "script"}: true,
 	{"strat", "script"}:         true, // the JS strategy adapter lives in script/stratjs and registers itself with strat
+}
+
+// bizDirection is the dependency order inside the business layer (lowest first). A biz package must not
+// import a package listed after it: dashboard < account < biz (shared runtime state) < control < rolls <
+// orders < trader. control and orders are independent of each other, as are tools/dataio and the rest above biz.
+var bizDirection = [][]string{
+	{"biz/dashboard"},
+	{"biz/account"},
+	{"biz"},
+	{"control", "tools/dataio"},
+	{"biz/rolls"},
+	{"biz/orders"},
+	{"biz/trader"},
+}
+
+// bizUpward reports the forbidden edges of bizDirection: a package importing one of a higher rank, and the
+// pairs of the same rank (control, tools/dataio) importing each other.
+func bizUpward(from, to string) bool {
+	rank := func(p string) int {
+		for i, group := range bizDirection {
+			for _, q := range group {
+				if p == q {
+					return i
+				}
+			}
+		}
+		return -1
+	}
+	rf, rt := rank(from), rank(to)
+	if rf < 0 || rt < 0 || from == to {
+		return false
+	}
+	if rf < rt {
+		return true
+	}
+	// control and orders do not know each other either way
+	return rf == rt || from == "control" && to == "biz/orders" || from == "biz/orders" && to == "control"
 }
 
 type edge struct{ from, to string }
@@ -144,6 +181,8 @@ func TestLayerRules(t *testing.T) {
 			continue
 		}
 		switch {
+		case bizUpward(e.from, e.to):
+			found[e] = "biz direction: " + e.from + " must not import " + e.to
 		case lt > lf:
 			found[e] = fmt.Sprintf("UP L%d -> L%d", lf, lt)
 		default:
@@ -192,6 +231,7 @@ func TestLayerRules(t *testing.T) {
 //	spider        the collector process (LiveSpider, Miner) and its wire types, on the deps; never on live
 //	replay        back-test provider, heap driver and series/trade feeders
 //	live          live provider, watcher, ingress, subscription install; reads the spider wire types
+//	feaserver     the gRPC feature server, on the deps; nothing imports it but entry
 var dataAllowed = map[string][]string{
 	"data":              {"data/source", "data/pipeline"},
 	"data/source":       {},
@@ -200,6 +240,7 @@ var dataAllowed = map[string][]string{
 	"data/spider":       {"data"},
 	"data/replay":       {"data", "data/source", "data/fundamentals", "data/pipeline"},
 	"data/live":         {"data", "data/source", "data/fundamentals", "data/pipeline", "data/spider"},
+	"data/feaserver":    {"data"},
 }
 
 // TestDataSubpackageDependencies keeps the data sub-packages layered: source/spider never import replay or live,
@@ -321,6 +362,39 @@ var pureAllowed = map[string][]string{
 	"pricing":        {},
 	"rule/profile":   {modPath + "/rule", "gopkg.in/yaml.v3"},
 	"calendar/ohlcv": {modPath + "/calendar", "github.com/banbox/banexg", "github.com/banbox/banexg/utils"},
+}
+
+// exgMayImport is the dependency order inside exg/: venue (capability access over banexg.Venue) is the base,
+// market (Markets/MarketCtx) builds on it, and calendarsync and rulemap are leaves that import no exg package.
+var exgMayImport = map[string][]string{
+	"exg/venue":        {},
+	"exg/market":       {"exg/venue"},
+	"exg/calendarsync": {},
+	"exg/rulemap":      {},
+}
+
+func TestExgLayering(t *testing.T) {
+	for e := range loadEdges(t) {
+		allowed, ok := exgMayImport[e.from]
+		if !ok || !hasPrefixPkg(e.to, "exg") {
+			continue
+		}
+		if !slices.Contains(allowed, e.to) {
+			t.Errorf("%s imports %s; exg packages only import venue <- market, calendarsync and rulemap are leaves", e.from, e.to)
+		}
+	}
+	cmd := exec.Command("go", "list", "./exg/...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	for _, p := range strings.Fields(string(out)) {
+		r, _ := rel(p)
+		if _, ok := exgMayImport[r]; !ok {
+			t.Errorf("package %s is not registered in exgMayImport", r)
+		}
+	}
 }
 
 func TestPurePackagesImportStdlibOnly(t *testing.T) {

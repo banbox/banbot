@@ -18,7 +18,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/derive"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
@@ -41,7 +41,7 @@ func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrum
 	s := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpecWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
 	}}}
-	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
+	bindTestMarkets(s, fakeVenue(symbol.Scope, exgmarket.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})
 	MountStrictWith(app.Group("/api/dev"), s.AuditOps())
 	return s, app, symbol

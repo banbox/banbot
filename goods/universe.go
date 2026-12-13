@@ -7,7 +7,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/refdata"
 	ormSeries "github.com/banbox/banbot/orm/series"
@@ -205,13 +205,13 @@ func (d *FilterContext) toBaseCurrency(vols []*SymbolVol, topBy string, tMS int6
 }
 
 // marketsByLabel returns the markets of labels in the order of list; labels not in list are an error.
-func marketsByLabel(list []*exg.MarketCtx, labels []string) ([]*exg.MarketCtx, *errs.Error) {
+func marketsByLabel(list []*exgmarket.MarketCtx, labels []string) ([]*exgmarket.MarketCtx, *errs.Error) {
 	if len(labels) == 0 {
 		return list, nil
 	}
-	res := make([]*exg.MarketCtx, 0, len(labels))
+	res := make([]*exgmarket.MarketCtx, 0, len(labels))
 	for _, label := range labels {
-		if !slices.ContainsFunc(list, func(m *exg.MarketCtx) bool { return m.Label == label }) {
+		if !slices.ContainsFunc(list, func(m *exgmarket.MarketCtx) bool { return m.Label == label }) {
 			return nil, errs.NewMsg(core.ErrBadConfig, "market %s is not part of this pair selection", label)
 		}
 	}

@@ -4,16 +4,18 @@ import (
 	"context"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/marketstate"
 
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/sqlitex"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -22,7 +24,7 @@ import (
 	"github.com/sasha-s/go-deadlock"
 )
 
-func (h *Core) Wallet(account string) *biz.VenueBalances {
+func (h *Core) Wallet(account string) *acct.VenueBalances {
 	if h.Deps.Trading == nil {
 		return nil
 	}
@@ -67,7 +69,7 @@ func (h *Core) AccountExchange(account string) (banexg.BanExchange, *errs.Error)
 }
 
 // symbolMarket is the market that serves a canonical symbol, nil when no market of the runtime does.
-func (h *Core) SymbolMarket(symbol string) *exg.MarketCtx {
+func (h *Core) SymbolMarket(symbol string) *exgmarket.MarketCtx {
 	if h.Deps.Symbols == nil {
 		return nil
 	}
@@ -227,7 +229,7 @@ func WrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *Core) ExecutionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
-	return biz.ExecutionAccountBalance(h.Deps, account)
+	return trader.ExecutionAccountBalance(h.Deps, account)
 }
 
 const ErrExecutionOwnedPosition = "positions belong to the execution account; close the strategy orders instead of sending a raw exchange order"
@@ -240,7 +242,7 @@ const ErrHubPrivateData = "this robot holds no account credentials; private exch
 
 // unboundAccount reports a runtime that can answer nothing about the account:
 // it has no order manager and its orders are not owned by an execution account
-// either. A factor-only Hub robot normally has a read-only biz.HubAccountReader
+// either. A factor-only Hub robot normally has a read-only ords.HubAccountReader
 // binding (entry/engine_factor_hub.go) and is then execution-backed; only a runtime
 // without one lands here.
 func (h *Core) UnboundAccount(account string) bool {

@@ -8,12 +8,13 @@ import (
 	"sync"
 	"time"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
@@ -1263,7 +1264,7 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *storage.Queries, ex
 	if exs == nil || exs.ID <= 0 || exs.Combined {
 		return
 	}
-	if !exg.Supports[banexg.CorpActionFetcher](exchange) && !exg.Supports[banexg.AdjFactorFetcher](exchange) {
+	if !exgvenue.Supports[banexg.CorpActionFetcher](exchange) && !exgvenue.Supports[banexg.AdjFactorFetcher](exchange) {
 		return
 	}
 	seen := &storage.Attached[adjSeen](sess.Store).LastSeen // ms of the last attempt per instrument

@@ -6,21 +6,22 @@ import (
 	"strings"
 	"testing"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 )
 
 // twoMarketCatalog binds two markets of different venues that both list the symbol AAA (two sids) and one that
 // only market "a" lists (BBB).
-func twoMarketCatalog(t *testing.T) (*Catalog, *exg.MarketCtx, *exg.MarketCtx) {
+func twoMarketCatalog(t *testing.T) (*Catalog, *exgmarket.MarketCtx, *exgmarket.MarketCtx) {
 	t.Helper()
 	venueA := orm.NewMarketVenue("brokera", "", orm.ListedStockMarket("AAA", "", 0.01), orm.ListedStockMarket("BBB", "", 0.01))
 	venueB := orm.NewMarketVenue("brokerb", "", orm.ListedStockMarket("AAA", "", 0.01))
-	markets := &exg.Markets{}
-	a := markets.AddMarket(&exg.MarketCtx{Label: "a"}, venueA, venueA)
-	b := markets.AddMarket(&exg.MarketCtx{Label: "b"}, venueB, venueB)
+	markets := &exgmarket.Markets{}
+	a := markets.AddMarket(&exgmarket.MarketCtx{Label: "a"}, venueA, venueA)
+	b := markets.AddMarket(&exgmarket.MarketCtx{Label: "b"}, venueB, venueB)
 	c := NewCatalogWithAllocator(nil)
 	c.BindMarkets(markets)
 	if _, err := c.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {

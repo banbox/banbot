@@ -7,12 +7,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/live"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -63,7 +64,7 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	if err != nil {
 		return err
 	}
-	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, venue, exg.MarketTypeOf(identity.Kind, identity.Inverse))
+	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, venue, exgmarket.MarketTypeOf(identity.Kind, identity.Inverse))
 	if err != nil {
 		return err
 	}
@@ -211,7 +212,7 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}
-	set, err := biz.NewExgOrderSet(deps, options.account, options.exchange, options.market)
+	set, err := dataio.NewExgOrderSet(deps, options.account, options.exchange, options.market)
 	if err != nil {
 		return err
 	}
@@ -266,7 +267,7 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 			return initErr
 		}
 	}
-	_, err = live.CloseOrders(deps, live.TradeCloseRequest{
+	_, err = control.CloseOrders(deps, control.TradeCloseRequest{
 		Accounts: []string{options.accounts}, Pairs: []string{options.pairs}, Strategies: []string{options.strategies},
 		Exchange: options.exchange, Confirmed: true,
 	})

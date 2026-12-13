@@ -109,7 +109,6 @@ func (m *Miner) recoverable() []recoverer {
 }
 
 func (m *Miner) tradeStream() *stream[*banexg.Trade] {
-	prefix := fmt.Sprintf("%s_%s_%s_", core.WsSubTrade, m.ExgName, m.Market)
 	return &stream[*banexg.Trade]{
 		m: m, name: "watchTrades", subject: "trades", label: "Trade", subs: m.Trades,
 		watch: func(pairs []string) (<-chan *banexg.Trade, *errs.Error) { return m.exchange.WatchTrades(pairs, nil) },
@@ -119,8 +118,10 @@ func (m *Miner) tradeStream() *stream[*banexg.Trade] {
 				pairTrades[t.Symbol] = append(pairTrades[t.Symbol], t)
 			}
 			for pair, items := range pairTrades {
-				if err := m.spider.Broadcast(&banio.IOMsg{Action: prefix + pair, Data: items}); err != nil {
-					log.Error("broadCast trade fail", zap.String("key", prefix), zap.Error(err))
+				topic := m.topic(KindTrade, pair)
+				err := m.spider.publish(topic, banio.FrameHeader{}, func(e *banio.Enc) error { return EncodeTrades(e, items) })
+				if err != nil {
+					log.Error("broadCast trade fail", zap.String("pair", pair), zap.Error(err))
 				}
 			}
 		},
@@ -128,7 +129,6 @@ func (m *Miner) tradeStream() *stream[*banexg.Trade] {
 }
 
 func (m *Miner) bookStream() *stream[*banexg.OrderBook] {
-	prefix := fmt.Sprintf("%s_%s_%s_", core.WsSubDepth, m.ExgName, m.Market)
 	return &stream[*banexg.OrderBook]{
 		m: m, name: "watchOdBooks", subject: "odBooks", label: "OrderBook", subs: m.Depths,
 		watch: func(pairs []string) (<-chan *banexg.OrderBook, *errs.Error) {
@@ -140,8 +140,12 @@ func (m *Miner) bookStream() *stream[*banexg.OrderBook] {
 				pairBook[dep.Symbol] = dep
 			}
 			for pair, dep := range pairBook {
-				if err := m.spider.Broadcast(&banio.IOMsg{Action: prefix + pair, Data: dep}); err != nil {
-					log.Error("broadCast odBook fail", zap.String("market", prefix), zap.Error(err))
+				err := m.spider.publish(m.topic(KindDepth, pair), banio.FrameHeader{}, func(e *banio.Enc) error {
+					EncodeBook(e, dep)
+					return nil
+				})
+				if err != nil {
+					log.Error("broadCast odBook fail", zap.String("pair", pair), zap.Error(err))
 				}
 			}
 		},
@@ -149,7 +153,6 @@ func (m *Miner) bookStream() *stream[*banexg.OrderBook] {
 }
 
 func (m *Miner) priceStream() *stream[map[string]float64] {
-	prefix := fmt.Sprintf("price_%s_%s", m.ExgName, m.Market)
 	return &stream[map[string]float64]{
 		m: m, name: "watchPrices", subject: "prices", label: "Price", subs: m.Prices,
 		enabled: func() bool { return m.exchange.IsContract(m.Market) },
@@ -158,8 +161,8 @@ func (m *Miner) priceStream() *stream[map[string]float64] {
 		},
 		publish: func(batch []map[string]float64) {
 			for _, item := range batch {
-				if err := m.spider.Broadcast(&banio.IOMsg{Action: prefix, Data: item}); err != nil {
-					log.Error("broadCast price fail", zap.String("key", prefix), zap.Error(err))
+				if err := m.publishPrices(item); err != nil {
+					log.Error("broadCast price fail", zap.String("exg", m.ExgName), zap.Error(err))
 				}
 			}
 		},
@@ -171,8 +174,6 @@ func (m *Miner) priceStream() *stream[map[string]float64] {
 func (m *Miner) klineStream() *stream[*banexg.PairTFKline] {
 	const timeFrame = "1m"
 	tfSecs := utils.TFToSecs(timeFrame)
-	unPrefix := fmt.Sprintf("uohlcv_%s_%s_", m.ExgName, m.Market)
-	pricePrefix := fmt.Sprintf("price_%s_%s", m.ExgName, m.Market)
 	gaps := m.gapMonitor()
 	// The candlestick is received, sent to the robot, and saved to the database
 	handle := func(pair string, arr []*banexg.Kline) {
@@ -187,10 +188,7 @@ func (m *Miner) klineStream() *stream[*banexg.PairTFKline] {
 			return
 		}
 		rows := ormSeries.KLinesToSeries(exs, timeFrame, arr, nil, false, false)
-		err := m.spider.Broadcast(&banio.IOMsg{
-			Action: unPrefix + pair,
-			Data:   NotifySeries{TFSecs: tfSecs, Interval: 1, Rows: rows},
-		})
+		err := m.spider.PublishSeries(m.topic(KindUOHLCV, pair), exs.ID, tfSecs, 1, rows)
 		gaps.observe(pair, lastNotify, m.Deps.UTCStamp())
 		if err != nil {
 			log.Error("broadCast kline fail", zap.String("pair", pair), zap.Error(err))
@@ -223,8 +221,8 @@ func (m *Miner) klineStream() *stream[*banexg.PairTFKline] {
 				}
 			}
 			// the latest kline price (the mark price deviates a bit more)
-			if err := m.spider.Broadcast(&banio.IOMsg{Action: pricePrefix, Data: prices}); err != nil {
-				log.Error("broadCast price fail", zap.String("key", pricePrefix), zap.Error(err))
+			if err := m.publishPrices(prices); err != nil {
+				log.Error("broadCast price fail", zap.String("exg", m.ExgName), zap.Error(err))
 			}
 			for key, arr := range cache {
 				handle(key, arr)
@@ -316,4 +314,17 @@ func (m *Miner) gapMonitor() *gapMonitor {
 		}
 	})
 	return m.gaps
+}
+
+// topic names a stream of this miner's market.
+func (m *Miner) topic(kind uint8, symbol string) banio.Topic {
+	return banio.Topic{Kind: kind, Venue: m.ExgName, Market: m.Market, Symbol: symbol}
+}
+
+// publishPrices sends the last prices of symbols of this miner's market.
+func (m *Miner) publishPrices(prices map[string]float64) error {
+	return m.spider.publish(m.topic(KindPrice, ""), banio.FrameHeader{}, func(e *banio.Enc) error {
+		EncodePrices(e, prices)
+		return nil
+	})
 }

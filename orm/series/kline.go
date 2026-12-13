@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/calendar/ohlcv"
@@ -16,7 +19,6 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/qdbx"
@@ -1490,7 +1492,7 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *ormCatalog.Catalog,
 			continue
 		}
 		// The factory contract is (scope, banexg market type): the session type of the instrument's contract form.
-		marketType := exg.MarketTypeOf(item.Kind, item.Inverse)
+		marketType := exgmarket.MarketTypeOf(item.Kind, item.Inverse)
 		key := item.Scope + ":" + marketType
 		exchange, ok := made[key]
 		if !ok {
@@ -1804,7 +1806,7 @@ func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchang
 	if exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "exchange is required")
 	}
-	if capability, ok := exg.Capability[adjFactorCapability](exchange); ok && capability != nil {
+	if capability, ok := exgvenue.Capability[adjFactorCapability](exchange); ok && capability != nil {
 		return capability.CalcAdjFactors(args)
 	}
 	exchangeID := "unknown"

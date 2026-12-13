@@ -9,8 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rule"
@@ -220,8 +221,8 @@ type Catalog struct {
 	resolver  *rule.Resolver
 	profileOf func(*orm.Instrument) string
 
-	// markets are the runtime's market contexts (BindMarkets); marketOf caches sid -> *exg.MarketCtx.
-	markets  atomic.Pointer[exg.Markets]
+	// markets are the runtime's market contexts (BindMarkets); marketOf caches sid -> *exgmarket.MarketCtx.
+	markets  atomic.Pointer[exgmarket.Markets]
 	marketOf sync.Map
 
 	TryListMu  sync.Mutex
@@ -829,7 +830,7 @@ func (s *Catalog) ListSession(venue, marketType string) map[int32]*orm.Instrumen
 		return res
 	}
 	for id, ins := range res {
-		if exg.MarketTypeOf(ins.Kind, ins.Inverse) != marketType {
+		if exgmarket.MarketTypeOf(ins.Kind, ins.Inverse) != marketType {
 			delete(res, id)
 		}
 	}
@@ -1014,7 +1015,7 @@ func (s *Catalog) ResolveRules() error {
 	return errors.Join(errList...)
 }
 
-// CalendarOf returns the calendar id and time zone of an instrument (exg.CalendarRefOf at the time it was
+// CalendarOf returns the calendar id and time zone of an instrument (calendarsync.CalendarRefOf at the time it was
 // synced); ok is false when the instrument is unknown or has no calendar yet.
 func (s *Catalog) CalendarOf(sid int32) (id, tz string, ok bool) {
 	item := s.BySID(sid)

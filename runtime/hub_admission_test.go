@@ -5,7 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
@@ -21,7 +22,7 @@ import (
 // the first robot's own journal never sees its orders.
 type hubAdmissionRig struct {
 	f        *hubTSFixture
-	manager  *biz.HubOrderMgr
+	manager  *ords.HubOrderMgr
 	refusals func() int32
 	symbol   *orm.Instrument
 	nextID   int64
@@ -60,7 +61,7 @@ func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 	}
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(cfg)
-	manager, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	manager, err := ords.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestHubAdmissionAccountMaxOpenOrdersAcrossRobots(t *testing.T) {
 	}
 	deps := r.f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 2})
-	restarted, err := biz.NewHubOrderMgr(deps, r.f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

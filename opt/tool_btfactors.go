@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
@@ -268,7 +268,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 			if exchange == nil {
 				return errs.NewMsg(errs.CodeNotSupport, "%s belongs to no market of this runtime: no data venue", exs.Key())
 			}
-			id := exg.VenueID(exchange)
+			id := exgvenue.VenueID(exchange)
 			if venueItems[id] == nil {
 				venues[id], venueItems[id] = exchange, make(map[int32]*orm.Instrument)
 			}

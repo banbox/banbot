@@ -4,8 +4,10 @@ import (
 	"context"
 	"slices"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
@@ -17,10 +19,10 @@ import (
 // symbolCurrencies returns a copy of ins with the base, quote and settle currencies its symbol names, for an
 // instrument no venue table describes any more (delisted before the master learned its facts). The symbol is
 // read by the venue's own parser when the adapter has one, else as a unified banexg symbol
-// (exg.ResolveRuntimePriceSymbol); a contract whose symbol names no settle currency settles in its quote
+// (exgvenue.ResolveRuntimePriceSymbol); a contract whose symbol names no settle currency settles in its quote
 // currency, an inverse one in its base currency. nil = the symbol names no currency pair.
 func symbolCurrencies(exchange banexg.BanExchange, ins *orm.Instrument) *orm.Instrument {
-	parts, err := exg.ResolveRuntimePriceSymbol(exchange, ins.Symbol)
+	parts, err := exgvenue.ResolveRuntimePriceSymbol(exchange, ins.Symbol)
 	if err != nil || parts[0] == "" || parts[1] == "" {
 		return nil
 	}
@@ -46,7 +48,7 @@ func symbolCurrencies(exchange banexg.BanExchange, ins *orm.Instrument) *orm.Ins
 //     it still belongs to its market and its stored history can be replayed.
 //
 // Instruments that already have facts are left alone: refreshing them is SyncVenue's job on a live run.
-func (s *Catalog) completeVenueMaster(ctx context.Context, market *exg.MarketCtx, venueID string,
+func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.MarketCtx, venueID string,
 	exchange banexg.BanExchange, all banexg.MarketMap, add bool, report *MarketSyncReport,
 ) *errs.Error {
 	info := exchange.Info()

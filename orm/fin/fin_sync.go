@@ -3,7 +3,8 @@ package fin
 import (
 	"context"
 
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
@@ -70,7 +71,7 @@ func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync fundamentals: a stored instrument is required")
 	}
-	fetcher, err := exg.Require[banexg.FundamentalsFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.FundamentalsFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 	}
 	source := opts.Source
 	if source == "" {
-		source = exg.VenueID(exchange)
+		source = exgvenue.VenueID(exchange)
 	}
 	minInterval := opts.MinIntervalMS
 	if minInterval == 0 {
@@ -171,7 +172,7 @@ func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 // FinSyncIntervalMS per instrument, enforced by the stored watermark across processes): the hook is called
 // where a run needs fundamentals (see data.EnsureFundamentals), not on bar downloads.
 func SyncFundamentalsDue(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, opts FinSyncOptions) bool {
-	if ins == nil || ins.ID <= 0 || ins.Combined || !exg.Supports[banexg.FundamentalsFetcher](exchange) {
+	if ins == nil || ins.ID <= 0 || ins.Combined || !exgvenue.Supports[banexg.FundamentalsFetcher](exchange) {
 		return false
 	}
 	seen := &storage.Attached[finSeen](q.Store).LastSeen // when this process last ran SyncFundamentalsDue per instrument: the watermark rows are not even read more than once per interval

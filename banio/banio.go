@@ -8,7 +8,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/sysx"
 	"io"
 	"math/rand"
 	"net"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/banbox/banbot/sysx"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -88,18 +89,27 @@ type BanConn struct {
 	ReInitConn   func()              // Initialize callback function after successful reconnection 重新连接成功后初始化回调函数
 	Fallback     ConnCB
 	BadMsgCB     func(err *errs.Error)
+	// FrameHandler receives the frames of the wire plane on the read loop of a client connection, in the order
+	// they were sent; it must only decode and hand over (see wire.go).
+	FrameHandler func(Frame)
+	wire         wireState
+	srv          *ServerIO // the server that accepted this connection (nil on a client)
 }
 
 type IOMsg struct {
 	Action    string      `json:"action"`
 	Data      interface{} `json:"data"`
 	NoEncrypt bool        `json:"no_encrypt"`
+	// NoCompress sends the payload without zlib (small binary payloads cost more to compress than they save).
+	NoCompress bool `json:"no_compress"`
 }
 
 type IOMsgRaw struct {
 	Action    string `json:"action"`
 	Data      []byte `json:"data"`
 	NoEncrypt bool   `json:"no_encrypt"`
+	// NoCompress marks a payload that is not compressed.
+	NoCompress bool `json:"no_compress"`
 }
 
 var (
@@ -396,6 +406,13 @@ func (c *BanConn) runHandler(handle ConnCB, msg *IOMsgRaw) {
 	handle(msg)
 }
 
+// runWire handles a wire plane message inline: the read loop is the only reader of the connection, so the order
+// the messages are handled in is the order they arrived in.
+func (c *BanConn) runWire(body []byte) {
+	defer c.leaveHandler()
+	c.handleWire(body)
+}
+
 func (c *BanConn) runBadMsg(err *errs.Error) {
 	defer c.leaveHandler()
 	c.BadMsgCB(err)
@@ -431,7 +448,7 @@ func (c *BanConn) ReadMsg() (*IOMsgRaw, *errs.Error) {
 		if msg.NoEncrypt {
 			aesKey = ""
 		}
-		msg.Data, err = deConvertData(msg.Data, aesKey)
+		msg.Data, err = deConvertData(msg.Data, aesKey, msg.NoCompress)
 		if err != nil {
 			return nil, err
 		}
@@ -678,6 +695,12 @@ func (c *BanConn) runForever(runMode string) *errs.Error {
 			}
 			return err
 		}
+		if msg.Action == WireAction {
+			if c.beginHandler() {
+				c.runWire(msg.Data)
+			}
+			continue
+		}
 		if strings.HasPrefix(msg.Action, "__res__") {
 			requestID := msg.Action[7:]
 			if err_ := c.SetWaitResult(requestID, msg.Data); err_ != nil && strings.HasPrefix(err_.Error(), "wait chan full") {
@@ -923,8 +946,9 @@ func marshalAny(data interface{}) ([]byte, error) {
 
 func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 	msgRaw := &IOMsgRaw{
-		Action:    msg.Action,
-		NoEncrypt: msg.NoEncrypt,
+		Action:     msg.Action,
+		NoEncrypt:  msg.NoEncrypt,
+		NoCompress: msg.NoCompress,
 	}
 	if msg.Data == nil {
 		return msgRaw, nil
@@ -934,9 +958,11 @@ func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 		return nil, errs.New(core.ErrMarshalFail, err_)
 	}
 	var err *errs.Error
-	data, err = compress(data)
-	if err != nil {
-		return nil, err
+	if !msg.NoCompress {
+		data, err = compress(data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if aesKey != "" && !msg.NoEncrypt {
 		data, err_ = sysx.EncryptData(data, aesKey)
@@ -948,13 +974,16 @@ func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 	return msgRaw, nil
 }
 
-func deConvertData(compressed []byte, aesKey string) ([]byte, *errs.Error) {
+func deConvertData(compressed []byte, aesKey string, noCompress bool) ([]byte, *errs.Error) {
 	if aesKey != "" {
 		var err_ error
 		compressed, err_ = sysx.DecryptData(compressed, aesKey)
 		if err_ != nil {
 			return nil, errs.New(core.ErrDecryptFail, err_)
 		}
+	}
+	if noCompress {
+		return compressed, nil
 	}
 	data, err := deCompress(compressed)
 	if err != nil {
@@ -1056,6 +1085,7 @@ type ServerIO struct {
 	stopped     bool
 	running     bool
 	workers     sync.WaitGroup
+	wire        wireRegistry // topic, market and field ids of the wire plane
 }
 
 type serverConnections struct {
@@ -1418,6 +1448,7 @@ func (s *ServerIO) WrapConn(conn net.Conn) *BanConn {
 		Remote:      conn.RemoteAddr().String(),
 		aesKey:      s.aesKey,
 		heartBeatMs: btime.UTCStamp(), // Initialize heartbeat timestamp
+		srv:         s,
 	}
 	res.Listens["onGetVal"] = func(msg *IOMsgRaw) {
 		var key string

@@ -17,7 +17,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
@@ -48,19 +49,19 @@ type explicitEntrySession struct {
 	logger      *zap.Logger
 	closeLogger func()
 	profileMu   sync.Mutex
-	// marketsMu guards the venue sessions of the process: one exg.Markets per (environment, account binding,
+	// marketsMu guards the venue sessions of the process: one exgmarket.Markets per (environment, account binding,
 	// markets/venues/accounts configuration), shared by every runtime of this session that uses the same
 	// configuration and closed with the session.
 	marketsMu sync.Mutex
-	markets   map[string]*exg.Markets
+	markets   map[string]*exgmarket.Markets
 	// symbols caches the synced instrument catalog of back-test and data runtimes by symbolsKey, so the runtimes
 	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
 	symbols map[string]*ormCatalog.Catalog
 	// brackets records the venue sessions whose leverage brackets are installed (once per session).
 	brackets map[banexg.BanExchange]bool
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
-	live *exg.Markets
-	// newVenue replaces the venue constructor (exg.MarketOptions.New); nil = the banexg registry.
+	live *exgmarket.Markets
+	// newVenue replaces the venue constructor (exgmarket.MarketOptions.New); nil = the banexg registry.
 	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
 	// hooks replace launch stages (test doubles of the Launcher); the zero value runs the real stages.
 	hooks          LaunchHooks
@@ -158,9 +159,9 @@ func realAccounts(env, mode string) bool {
 }
 
 // marketsFor returns the markets of a configuration: the venue sessions are created once per (venue id, options,
-// environment) by exg.NewMarkets and shared by the markets and by the runtimes of this session that use the same
+// environment) by exgmarket.NewMarkets and shared by the markets and by the runtimes of this session that use the same
 // markets, venues and accounts. The session owns them (close).
-func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg.Markets, *errs.Error) {
+func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exgmarket.Markets, *errs.Error) {
 	if s == nil || cfg == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
 	}
@@ -171,12 +172,12 @@ func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg
 	if markets := s.markets[key]; markets != nil {
 		return markets, nil
 	}
-	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env, RealAccounts: real, NetDisable: s.netDisable, New: s.newVenue})
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env, RealAccounts: real, NetDisable: s.netDisable, New: s.newVenue})
 	if err != nil {
 		return nil, err
 	}
 	if s.markets == nil {
-		s.markets = make(map[string]*exg.Markets)
+		s.markets = make(map[string]*exgmarket.Markets)
 	}
 	s.markets[key] = markets
 	return markets, nil
@@ -224,7 +225,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 // its data venue) once per venue session. A venue whose adapter has no leverage brackets, or whose session is
 // not a contract session, is skipped. Offline replays and runs on a configured market snapshot use the adapter's
 // deterministic defaults; networked runs first load the rules of the account bound to the venue.
-func initLeverageBrackets(markets *exg.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
+func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
 	for _, market := range markets.List() {
 		exchange := market.PaperExchange()
 		if exchange == nil || done[exchange] {
@@ -234,7 +235,7 @@ func initLeverageBrackets(markets *exg.Markets, snapshot *config.Spec, mode stri
 		if info == nil || !exchange.IsContract(info.MarketType) {
 			continue
 		}
-		capability, ok := exg.Capability[banexg.LeverageBrackets](exchange)
+		capability, ok := exgvenue.Capability[banexg.LeverageBrackets](exchange)
 		if !ok {
 			continue
 		}
@@ -245,8 +246,8 @@ func initLeverageBrackets(markets *exg.Markets, snapshot *config.Spec, mode stri
 		if market.CanTrade() && len(market.Accounts) > 0 {
 			account = market.Accounts[0]
 		}
-		if netDisabled || !market.CanTrade() || hasExplicitMarketSnapshot(snapshot, mode, exg.VenueID(exchange)) {
-			if err := exg.InitLeverageBrackets(exchange); err != nil {
+		if netDisabled || !market.CanTrade() || hasExplicitMarketSnapshot(snapshot, mode, exgvenue.VenueID(exchange)) {
+			if err := exgvenue.InitLeverageBrackets(exchange); err != nil {
 				return err
 			}
 			continue
@@ -258,15 +259,15 @@ func initLeverageBrackets(markets *exg.Markets, snapshot *config.Spec, mode stri
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {
 				// Backtests and data commands normally run without API keys; the default brackets are expected there.
-				logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Debug("no API credentials, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
 			} else if account == "" && err.Code == errs.CodeAccKeyError {
 				// A Hub holds no account credentials (they arrive with robot registration).
-				logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Info("no account configured on this process, use default leverage brackets for maint margin", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
 			} else {
-				logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("venue", exg.VenueID(exchange)), zap.String("err", err.Short()))
+				logger.Error("LoadLeverageBrackets fail, maint margin calculation may have large deviation", zap.String("venue", exgvenue.VenueID(exchange)), zap.String("err", err.Short()))
 			}
 		}
-		if err := exg.InitLeverageBrackets(exchange); err != nil {
+		if err := exgvenue.InitLeverageBrackets(exchange); err != nil {
 			return err
 		}
 	}
@@ -438,7 +439,7 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
 }
 
-func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Spec, mode string, startAt int64, markets *exg.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Spec, mode string, startAt int64, markets *exgmarket.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
 	}

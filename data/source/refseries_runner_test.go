@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -142,7 +143,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		bars:   map[string][]*banexg.Kline{"EUR/USD": {{Time: 10 * d, Close: 1.1}, {Time: 11 * d, Close: 1.2}}},
 		swaps:  []*banexg.SwapRate{{Symbol: "EUR/USD", Long: -0.03, Short: 0.01}},
 	}
-	deps := &testEnv{markets: exg.MarketsOf(venue)}
+	deps := &testEnv{markets: exgmarket.MarketsOf(venue)}
 	ctx := context.Background()
 
 	curve := newYieldCurveSource()
@@ -189,7 +190,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		t.Fatalf("swap rates have no history: %v %v", rows, err)
 	}
 	// a venue without the capabilities yields nothing and no error
-	bare := &testEnv{markets: exg.MarketsOf(&refBareTestVenue{})}
+	bare := &testEnv{markets: exgmarket.MarketsOf(&refBareTestVenue{})}
 	curve.BindEnv(bare)
 	swap.BindEnv(bare)
 	if rows, err := curve.FetchHistory(ctx, &orm.Subscription{Ins: other}, 0, 20*d); err != nil || len(rows) != 0 {
@@ -251,7 +252,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		curves: []*banexg.YieldCurve{{Time: now - 2*d, Yields: map[string]float64{"10Y": 0.04}}, {Time: now - d, Yields: map[string]float64{"10Y": 0.041}}},
 		bars:   map[string][]*banexg.Kline{base + "/" + quote: {{Time: now - 2*d, Close: 1.1}, {Time: now - d, Close: 1.2}}},
 	}
-	markets := exg.MarketsOf(venue)
+	markets := exgmarket.MarketsOf(venue)
 	catalog := ormCatalog.NewCatalogWithStorage(storage, ormCatalog.NewSIDAllocatorForStorage(storage.Identity(), dataDir), venueID)
 	if err := ormCatalog.BindExSymbolRecoveryDir(catalog, t.TempDir()); err != nil {
 		t.Fatal(err)
@@ -292,7 +293,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	if it := items[refdata.SeriesSourceFXRate+" "+pairSymbol]; it == nil || it.Err != nil || it.Written != 2 {
 		t.Fatalf("fx item = %+v", it)
 	}
-	if it := items[refdata.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exg.IsNotSupported(it.Err) || len(report.Failed()) != 1 {
+	if it := items[refdata.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exgvenue.IsNotSupported(it.Err) || len(report.Failed()) != 1 {
 		t.Fatalf("a pair no venue lists must be reported: %+v failed=%d", it, len(report.Failed()))
 	}
 

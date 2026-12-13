@@ -10,7 +10,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
@@ -99,9 +100,9 @@ func rbContract(symbol string, expiryDay int64, month int) *banexg.Market {
 // uniEnv is a runtime with three markets: a crypto perp market, a US stock market and a Chinese futures market.
 type uniEnv struct {
 	t       *testing.T
-	crypto  *exg.MarketCtx
-	stocks  *exg.MarketCtx
-	futures *exg.MarketCtx
+	crypto  *exgmarket.MarketCtx
+	stocks  *exgmarket.MarketCtx
+	futures *exgmarket.MarketCtx
 	catalog *ormCatalog.Catalog
 	cfg     *config.Config
 	bars    *fakeBars
@@ -126,11 +127,11 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	}
 	fut.chain = []*banexg.Market{fut.table["rb2610"], fut.table["rb2601"], fut.table["rb2605"]} // unsorted on purpose
 	fut.main = "rb2605"
-	markets := &exg.Markets{}
+	markets := &exgmarket.Markets{}
 	env := &uniEnv{t: t, fut: fut, bars: &fakeBars{bars: map[string][]*banexg.Kline{}}, refs: NewRefData()}
-	env.crypto = markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
-	env.futures = markets.AddMarket(&exg.MarketCtx{Label: "cn_future", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}}, fut, fut)
-	env.stocks = markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
+	env.crypto = markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
+	env.futures = markets.AddMarket(&exgmarket.MarketCtx{Label: "cn_future", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}}, fut, fut)
+	env.stocks = markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
 	env.catalog = syncedCatalog(t, markets)
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
@@ -487,7 +488,7 @@ func TestUniverseFutureMainAndChain(t *testing.T) {
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb"}}
 	env.cfg.Markets["crypto"].Universe = &config.UniverseConfig{Symbols: []string{"BTC"}}
 	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "x", Markets: []string{"us_stock"}}}
-	if _, err = env.refresh(50); err == nil || !strings.Contains(err.Short(), "contract chain") || !exg.IsNotSupported(err) {
+	if _, err = env.refresh(50); err == nil || !strings.Contains(err.Short(), "contract chain") || !exgvenue.IsNotSupported(err) {
 		t.Fatalf("a venue without a chain = %v", err)
 	}
 }
@@ -536,7 +537,7 @@ func TestUniverseCustomProducerRegistry(t *testing.T) {
 	t.Cleanup(func() { UnregisterProducer("test-pick-by-day") })
 	MustRegisterProducer("test-pick-by-day", func(args map[string]any) (Producer, *errs.Error) {
 		return producerFunc(func(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
-			got = append(got, deps.Market.Label+"@"+exg.VenueID(deps.Exchange))
+			got = append(got, deps.Market.Label+"@"+exgvenue.VenueID(deps.Exchange))
 			symbols := []string{"AAPL", "MSFT"}
 			if timeMS >= 50*refDay {
 				symbols = []string{"NVDA"}
@@ -654,9 +655,9 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 		&banexg.Market{Symbol: "0005", Base: "0005", Quote: "HKD", Settle: "HKD", ExgReal: "XHKG", Type: banexg.MarketSpot, Asset: banexg.AssetStock,
 			Spot: true, Active: true, Precision: pairPrecision(400, 0.1), Stock: &banexg.StockSpec{LotSize: 400}})}
 	us := &lookupVenue{newPairVenue("usfeed", "", sharePair("AAPL", "XNAS", 0.01))}
-	markets := &exg.Markets{}
-	hkMarket := markets.AddMarket(&exg.MarketCtx{Label: "hk_stock", Assets: []string{banexg.AssetStock}, Quotes: []string{"HKD"}}, hk, hk)
-	markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}, Quotes: []string{"USD"}}, us, us)
+	markets := &exgmarket.Markets{}
+	hkMarket := markets.AddMarket(&exgmarket.MarketCtx{Label: "hk_stock", Assets: []string{banexg.AssetStock}, Quotes: []string{"HKD"}}, hk, hk)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}, Quotes: []string{"USD"}}, us, us)
 	catalog := syncedCatalog(t, markets)
 	bars := &fakeBars{bars: map[string][]*banexg.Kline{
 		"0700": dailyBars(30, 5, 80_000, 10, 400), // 80k HKD = 10k USD at 0.125

@@ -11,7 +11,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -20,7 +21,7 @@ import (
 
 // newImportRulesCommand is `banbot instrument import-rules`: it writes dated rule versions (tick, lot, minimum
 // quantity and notional, fees, leverage, ...) of instruments into the instrument master from a YAML or CSV file
-// (see orm.ParseRuleVersions) or from a venue that implements exg.MarketHistoryProvider, so that a backtest applies
+// (see ormCatalog.ParseRuleVersions) or from a venue that implements exgvenue.MarketHistoryProvider, so that a backtest applies
 // the rules in force at each bar's time.
 func newImportRulesCommand() *cobra.Command {
 	args := &config.CmdArgs{}
@@ -46,7 +47,7 @@ func newImportRulesCommand() *cobra.Command {
 	flags.StringVar(&file, "in", "", "rule history file (YAML or CSV)")
 	flags.StringVar(&format, "format", "", "yaml or csv (default: by file extension)")
 	flags.StringVar(&venue, "venue", "", "venue id of the rows that name none")
-	flags.StringVar(&fromVenue, "from-venue", "", "ask this venue's adapter for its market history (needs exg.MarketHistoryProvider)")
+	flags.StringVar(&fromVenue, "from-venue", "", "ask this venue's adapter for its market history (needs exgvenue.MarketHistoryProvider)")
 	flags.StringVar(&since, "since", "", "with --from-venue: only versions effective at or after this time")
 	flags.BoolVar(&dryRun, "dry-run", false, "report what would be written without writing")
 	return command
@@ -124,7 +125,7 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 }
 
 // marketHistorySpecs asks the adapter of venue for its dated market info.
-func marketHistorySpecs(markets *exg.Markets, venue string, sinceMS int64) ([]ormCatalog.RuleVersionSpec, *errs.Error) {
+func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64) ([]ormCatalog.RuleVersionSpec, *errs.Error) {
 	var exchange banexg.BanExchange
 	for _, market := range markets.List() {
 		if market.DataVenueID() == venue {
@@ -139,9 +140,9 @@ func marketHistorySpecs(markets *exg.Markets, venue string, sinceMS int64) ([]or
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q is not a venue of the configured markets", venue)
 	}
-	provider, ok := exg.Capability[exg.MarketHistoryProvider](exchange)
+	provider, ok := exgvenue.Capability[exgvenue.MarketHistoryProvider](exchange)
 	if !ok {
-		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q offers no historical market info (its adapter does not implement exg.MarketHistoryProvider); use --in with a rule history file", venue)
+		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q offers no historical market info (its adapter does not implement exgvenue.MarketHistoryProvider); use --in with a rule history file", venue)
 	}
 	history, err := provider.FetchMarketHistory(nil, sinceMS, nil)
 	if err != nil {

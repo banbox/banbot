@@ -5,7 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -40,7 +41,7 @@ func newExitTagRig(t *testing.T, bindDB bool) *exitTagRig {
 func (r *exitTagRig) bind(t *testing.T) {
 	t.Helper()
 	r.f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(r.f.rt.BizDeps())
+	ords.EnsureTimeSeriesOrderTask(r.f.rt.BizDeps())
 	r.taskID = r.f.rt.Orders.GetTaskID("default")
 	if r.taskID < 0 {
 		t.Fatal("no trades task")
@@ -194,7 +195,7 @@ func TestHubExitTagSurvivesRestartBeforeArchive(t *testing.T) {
 		t.Fatal(e)
 	}
 	r.bind(t)
-	restarted, err := biz.NewHubOrderMgr(r.f.rt.BizDeps(), r.f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(r.f.rt.BizDeps(), r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

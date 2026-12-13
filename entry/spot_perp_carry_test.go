@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -402,8 +402,8 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			if mkt.Spot && settleCode == "" {
 				settleCode = mkt.Quote
 			}
-			cur := exg.CurrencyByCode(venue, settleCode)
-			inst, iErr := venuepkg.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exg.VenueID(venue), mkt))
+			cur := exgvenue.CurrencyByCode(venue, settleCode)
+			inst, iErr := venuepkg.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exgvenue.VenueID(venue), mkt))
 			inst = inst.Plain() // this replay path still uses the flat fee model
 			if iErr != nil {
 				t.Fatal(iErr)

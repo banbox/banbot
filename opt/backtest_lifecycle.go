@@ -8,7 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
@@ -40,7 +41,7 @@ func (b *BackTest) startOrderLifecycle() *backtestLifecycle {
 		b.Logger().Warn("open order lifecycle sidecar", zap.Error(err))
 		return nil
 	}
-	sidecar.restore, err = biz.ObserveLocalBacktestOrders(b.RuntimeDependencies(), sidecar.observe)
+	sidecar.restore, err = trader.ObserveLocalBacktestOrders(b.RuntimeDependencies(), sidecar.observe)
 	if err != nil {
 		_ = sidecar.finish(false)
 		b.Logger().Warn("attach order lifecycle observer", zap.Error(err))

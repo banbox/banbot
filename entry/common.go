@@ -196,7 +196,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", withAliases(newRuntimeConfigCommand("test-pickers", "test pickers in rolling backtests", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunRollBTPicker) }, true,
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindParallel, bindPicker, bindPairPicker,
 		bindBTStrict, bindOptInternal), "test_pickers"))
-	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
+	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true,
+		bindListen, bindMaxMsgMB), "data_server"))
 	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", tools.CalcFilePerfs, true,
 		bindIn, bindInType, bindOut), "calc_perfs"))
 	add("tool", newRuntimeConfigCommand("corr", "calculate a symbol correlation matrix", runExplicitCorrelation, true,
@@ -368,6 +369,14 @@ func bindReviewPeriod(args *config.CmdArgs, flags *pflag.FlagSet) {
 
 func bindRunPeriod(args *config.CmdArgs, flags *pflag.FlagSet) {
 	flags.StringVar(&args.RunPeriod, "run-period", "6M", "effective run period after optimization")
+}
+
+func bindListen(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.StringVar(&args.Listen, "listen", "", "gRPC listen address of the data server (default :6789)")
+}
+
+func bindMaxMsgMB(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.IntVar(&args.MaxMsgMB, "max-msg-mb", 0, "gRPC message size limit of the data server in MiB (default 100)")
 }
 
 func bindBatchSize(args *config.CmdArgs, flags *pflag.FlagSet) {

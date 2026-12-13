@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -39,7 +41,7 @@ type ReportDeps struct {
 	Strategies     *strat.State
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
-	Markets        *exg.Markets // an instrument is read through the data venue of its market
+	Markets        *exgmarket.Markets // an instrument is read through the data venue of its market
 	Accounts       *rtenv.AccountBook
 	DefaultAccount string
 }
@@ -194,7 +196,7 @@ func (d *ReportDeps) orderedBacktest() bool {
 	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
-func (d *ReportDeps) wallet() *biz.VenueBalances {
+func (d *ReportDeps) wallet() *acct.VenueBalances {
 	if d.Trading != nil {
 		return d.Trading.Wallet(d.account())
 	}
@@ -218,7 +220,7 @@ func (d *ReportDeps) logger() *zap.Logger {
 }
 
 // markets returns the runtime's markets: the ones bound to the catalog, else the ones the dependencies carry.
-func (d *ReportDeps) markets() *exg.Markets {
+func (d *ReportDeps) markets() *exgmarket.Markets {
 	if d == nil {
 		return nil
 	}
@@ -230,7 +232,7 @@ func (d *ReportDeps) markets() *exg.Markets {
 
 // marketOf returns the market that serves an instrument: its own market, else the runtime's only market. nil =
 // the runtime has several markets and none lists the instrument.
-func (d *ReportDeps) marketOf(ins *orm.Instrument) *exg.MarketCtx {
+func (d *ReportDeps) marketOf(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if d == nil || d.Symbols == nil || ins == nil {
 		return nil
 	}

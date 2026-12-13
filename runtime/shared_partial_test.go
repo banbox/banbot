@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -211,7 +212,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			replay := 0
-			biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { replay++ })
+			ords.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { replay++ })
 			f.manager = biz.GetOdMgr(rt.Trading, "default")
 			adapter.cancelLoss = false
 			adapter.partialEntry = false
@@ -332,7 +333,7 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	}
 	rt.Clock.SetTimeMS(103)
 	callbacks := 0
-	biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
+	ords.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
 	manager := biz.GetOdMgr(rt.Trading, "default")
 	if err := manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, Closed: true, EndMS: 103}); err != nil {
 		t.Fatal(err)

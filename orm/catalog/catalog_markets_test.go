@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -27,8 +29,8 @@ func marketReport(reports []*MarketSyncReport, market, role string) *MarketSyncR
 
 type twoMarketFixture struct {
 	catalog            *Catalog
-	markets            *exg.Markets
-	crypto, stocks     *exg.MarketCtx
+	markets            *exgmarket.Markets
+	crypto, stocks     *exgmarket.MarketCtx
 	binance, feed, brk *orm.MarketVenue
 	reports            []*MarketSyncReport
 }
@@ -46,10 +48,10 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		// the broker has the tradable tick, reports times in UTC and lists one share the vendor lacks
 		brk: orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.01, ""), orm.StockAt("MSFT", "XNAS", 0.01, "")),
 	}
-	f.markets = &exg.Markets{}
-	f.crypto = f.markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"},
+	f.markets = &exgmarket.Markets{}
+	f.crypto = f.markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"},
 		Accounts: []string{config.DefAcc}}, f.binance, f.binance)
-	f.stocks = f.markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock},
+	f.stocks = f.markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock},
 		Accounts: []string{config.DefAcc}}, f.feed, f.brk)
 	f.catalog = NewCatalogWithAllocator(nil)
 	f.catalog.BindMarkets(f.markets)
@@ -238,20 +240,20 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 
 	data, err := c.DataExchange(aapl)
 	if err != nil || data != banexg.BanExchange(f.feed) {
-		t.Fatalf("data venue of AAPL = %v, %v; want feed", exg.VenueID(data), err)
+		t.Fatalf("data venue of AAPL = %v, %v; want feed", exgvenue.VenueID(data), err)
 	}
 	trade, err := c.TradeExchange(aapl)
 	if err != nil || trade != banexg.BanExchange(f.brk) {
-		t.Fatalf("trading venue of AAPL = %v, %v; want brk", exg.VenueID(trade), err)
+		t.Fatalf("trading venue of AAPL = %v, %v; want brk", exgvenue.VenueID(trade), err)
 	}
 	if c.PaperExchange(aapl) != banexg.BanExchange(f.brk) {
 		t.Fatal("simulated fills of AAPL must use the broker's rules")
 	}
 	if data, err = c.DataExchange(btc); err != nil || data != banexg.BanExchange(f.binance) {
-		t.Fatalf("data venue of BTC = %v, %v", exg.VenueID(data), err)
+		t.Fatalf("data venue of BTC = %v, %v", exgvenue.VenueID(data), err)
 	}
 	if trade, err = c.TradeExchange(btc); err != nil || trade != banexg.BanExchange(f.binance) || c.PaperExchange(btc) != banexg.BanExchange(f.binance) {
-		t.Fatalf("trading venue of BTC = %v, %v", exg.VenueID(trade), err)
+		t.Fatalf("trading venue of BTC = %v, %v", exgvenue.VenueID(trade), err)
 	}
 	if c.SymbolExchange("AAPL") != banexg.BanExchange(f.feed) || c.SymbolPaperExchange("AAPL") != banexg.BanExchange(f.brk) ||
 		c.SymbolExchange("GHOST") != nil || c.SymbolPaperExchange("GHOST") != nil {
@@ -263,7 +265,7 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 	for name, call := range map[string]func(*orm.Instrument) (banexg.BanExchange, *errs.Error){"data": c.DataExchange, "trade": c.TradeExchange} {
 		for _, ins := range []*orm.Instrument{outside, nil} {
 			exchange, callErr := call(ins)
-			if exchange != nil || !exg.IsNotSupported(callErr) || !strings.Contains(callErr.Short(), "belongs to no market of this runtime") {
+			if exchange != nil || !exgvenue.IsNotSupported(callErr) || !strings.Contains(callErr.Short(), "belongs to no market of this runtime") {
 				t.Fatalf("%s venue of an instrument outside every market = %v, %v", name, exchange, callErr)
 			}
 		}
@@ -277,9 +279,9 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 
 	// a market without a broker: data works, trading is a typed error naming the market
 	vendor := orm.NewMarketVenue("tushare", "", orm.StockAt("600000", "XSHG", 0.01, "Asia/Shanghai"))
-	markets := &exg.Markets{}
-	research := markets.AddMarket(&exg.MarketCtx{Label: "cn_stock"}, vendor, nil)
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear}, f.binance, f.binance)
+	markets := &exgmarket.Markets{}
+	research := markets.AddMarket(&exgmarket.MarketCtx{Label: "cn_stock"}, vendor, nil)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear}, f.binance, f.binance)
 	catalog := NewCatalogWithAllocator(nil)
 	catalog.BindMarkets(markets)
 	if _, err = catalog.SyncMarkets(nil, markets, MarketSyncOptions{}); err != nil {
@@ -293,7 +295,7 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 		t.Fatalf("data venue of a research market = %v, %v", data, err)
 	}
 	trade, err = catalog.TradeExchange(share)
-	if trade != nil || !exg.IsNotSupported(err) || !strings.Contains(err.Short(), "market cn_stock has no broker") {
+	if trade != nil || !exgvenue.IsNotSupported(err) || !strings.Contains(err.Short(), "market cn_stock has no broker") {
 		t.Fatalf("trading venue of a research market = %v, %v", trade, err)
 	}
 	if catalog.PaperExchange(share) != banexg.BanExchange(vendor) {
@@ -306,24 +308,24 @@ func TestCatalogMarketSymbol(t *testing.T) {
 		orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"),
 		orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"), orm.CryptoSpotMarket("ETH/BTC", "ETH", "BTC"),
 		orm.CryptoSpotMarket("SOL/USDC", "SOL", "USDC"), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
-	markets := &exg.Markets{}
-	usdt := markets.AddMarket(&exg.MarketCtx{Label: "usdt", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, venue, venue)
-	multi := markets.AddMarket(&exg.MarketCtx{Label: "multi", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
-	open := markets.AddMarket(&exg.MarketCtx{Label: "open", Type: banexg.MarketSpot}, venue, venue)
+	markets := &exgmarket.Markets{}
+	usdt := markets.AddMarket(&exgmarket.MarketCtx{Label: "usdt", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, venue, venue)
+	multi := markets.AddMarket(&exgmarket.MarketCtx{Label: "multi", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
+	open := markets.AddMarket(&exgmarket.MarketCtx{Label: "open", Type: banexg.MarketSpot}, venue, venue)
 	c := NewCatalogWithAllocator(nil)
 	c.BindMarkets(markets)
 	if _, err := c.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
-	resolves := func(market *exg.MarketCtx, name, want string, prefer ...string) {
+	resolves := func(market *exgmarket.MarketCtx, name, want string, prefer ...string) {
 		t.Helper()
 		got, err := c.MarketSymbol(market, name, prefer...)
 		if err != nil || got != want {
 			t.Fatalf("MarketSymbol(%s, %q, %v) = %q, %v; want %q", market.Label, name, prefer, got, err, want)
 		}
 	}
-	fails := func(market *exg.MarketCtx, name string, parts ...string) {
+	fails := func(market *exgmarket.MarketCtx, name string, parts ...string) {
 		t.Helper()
 		got, err := c.MarketSymbol(market, name)
 		if err == nil || got != "" || err.Code != core.ErrInvalidSymbol {
@@ -380,11 +382,11 @@ func TestCatalogFindMarket(t *testing.T) {
 		orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"), orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"))
 	perpVenue := orm.NewMarketVenue("binance", banexg.MarketLinear,
 		orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
-	markets := &exg.Markets{}
-	perp := markets.AddMarket(&exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, perpVenue, perpVenue)
-	spot := markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, spotVenue, spotVenue)
+	markets := &exgmarket.Markets{}
+	perp := markets.AddMarket(&exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, perpVenue, perpVenue)
+	spot := markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, spotVenue, spotVenue)
 	// "wide" lists the venue's spot instruments again, without a quote filter
-	wide := markets.AddMarket(&exg.MarketCtx{Label: "wide", Type: banexg.MarketSpot}, spotVenue, spotVenue)
+	wide := markets.AddMarket(&exgmarket.MarketCtx{Label: "wide", Type: banexg.MarketSpot}, spotVenue, spotVenue)
 	c := NewCatalogWithAllocator(nil)
 	if _, _, err := c.FindMarket("BTC", nil); err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "no market is configured") {
 		t.Fatalf("FindMarket without markets = %v", err)
@@ -394,7 +396,7 @@ func TestCatalogFindMarket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	finds := func(name string, labels []string, wantMarket *exg.MarketCtx, wantSymbol string) {
+	finds := func(name string, labels []string, wantMarket *exgmarket.MarketCtx, wantSymbol string) {
 		t.Helper()
 		market, symbol, err := c.FindMarket(name, labels)
 		if err != nil || market != wantMarket || symbol != wantSymbol {
@@ -454,10 +456,10 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 	perpVenue := orm.NewMarketVenue("binance", banexg.MarketLinear,
 		orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"),
 		orm.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
-	markets := &exg.Markets{}
+	markets := &exgmarket.Markets{}
 	// the perp market leaves the quote to the configuration's base currency
-	markets.AddMarket(&exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, perpVenue, perpVenue)
-	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, perpVenue, perpVenue)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
 	c := NewCatalogWithAllocator(nil)
 	c.BindMarkets(markets)
 	if _, err := c.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {
@@ -537,8 +539,8 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	venue := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.01, "America/New_York"))
 	c := NewCatalogWithAllocator(nil)
-	free := &exg.Markets{}
-	free.AddMarket(&exg.MarketCtx{Label: "shares"}, venue, nil)
+	free := &exgmarket.Markets{}
+	free.AddMarket(&exgmarket.MarketCtx{Label: "shares"}, venue, nil)
 	if _, err := c.SyncMarkets(context.Background(), free, MarketSyncOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -552,8 +554,8 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	}
 
 	// the market says which rules its instruments follow
-	markets := &exg.Markets{}
-	market := markets.AddMarket(&exg.MarketCtx{Label: "shares", Profile: "hk_stock"}, venue, nil)
+	markets := &exgmarket.Markets{}
+	market := markets.AddMarket(&exgmarket.MarketCtx{Label: "shares", Profile: "hk_stock"}, venue, nil)
 	c.BindMarkets(markets)
 	if c.MarketOf(aapl) != market {
 		t.Fatal("AAPL is not in the bound market")
@@ -567,16 +569,16 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 	}
 
 	// a profile the embedded rules do not have is an error, not a silent default
-	unknown := &exg.Markets{}
-	unknown.AddMarket(&exg.MarketCtx{Label: "shares", Profile: "no_such_profile"}, venue, nil)
+	unknown := &exgmarket.Markets{}
+	unknown.AddMarket(&exgmarket.MarketCtx{Label: "shares", Profile: "no_such_profile"}, venue, nil)
 	c.BindMarkets(unknown)
 	if _, err = c.RuleSet(aapl.ID); err == nil || !strings.Contains(err.Error(), "no_such_profile") {
 		t.Fatalf("unknown market profile error = %v", err)
 	}
 
 	// an instrument outside the bound markets gets only the default of its asset class: none for a stock
-	other := &exg.Markets{}
-	other.AddMarket(&exg.MarketCtx{Label: "crypto", Profile: "crypto", Assets: []string{banexg.AssetCrypto}}, venue, nil)
+	other := &exgmarket.Markets{}
+	other.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Profile: "crypto", Assets: []string{banexg.AssetCrypto}}, venue, nil)
 	c.BindMarkets(other)
 	if c.MarketOf(aapl) != nil {
 		t.Fatal("the asset filter must keep AAPL out of the crypto market")
@@ -594,8 +596,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		liveCatalog, db := newMemCatalog(t, quest, "")
 		liveFeed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), orm.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"))
 		liveBroker := orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.01, ""))
-		liveMarkets := &exg.Markets{}
-		liveMarkets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, liveFeed, liveBroker)
+		liveMarkets := &exgmarket.Markets{}
+		liveMarkets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, liveFeed, liveBroker)
 		liveCatalog.BindMarkets(liveMarkets)
 		liveCore := core.NewStateWith(core.WithMode(core.ModeLive), core.WithMode(core.ModeLive))
 		reports, err := liveCatalog.SyncMarkets(context.Background(), liveMarkets, MarketSyncOptions{Core: liveCore, NowMS: 1000})
@@ -629,8 +631,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.5, "UTC"), orm.StockAt("TSLA", "XNAS", 0.5, "UTC"))
 				brk := orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.25, ""), orm.StockAt("MSFT", "XNAS", 0.25, ""))
-				markets := &exg.Markets{}
-				market := markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, brk)
+				markets := &exgmarket.Markets{}
+				market := markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, brk)
 				catalog := newMemCatalogOn(t, db, "")
 				catalog.BindMarkets(markets)
 				reports, err := catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{Core: state, NowMS: 5000})
@@ -673,8 +675,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		t.Run("offline session", func(t *testing.T) {
 			feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.5, "UTC"), orm.StockAt("TSLA", "XNAS", 0.5, "UTC"))
 			feed.Offline = true
-			markets := &exg.Markets{}
-			markets.AddMarket(&exg.MarketCtx{Label: "us_stock"}, feed, nil)
+			markets := &exgmarket.Markets{}
+			markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, feed, nil)
 			catalog := newMemCatalogOn(t, db, "")
 			catalog.BindMarkets(markets)
 			reports, err := catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{Core: liveCore, NowMS: 6000})
@@ -693,8 +695,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		t.Run("live", func(t *testing.T) {
 			feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), orm.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"),
 				orm.StockAt("AMZN", "XNAS", 0.0001, "America/New_York"))
-			markets := &exg.Markets{}
-			markets.AddMarket(&exg.MarketCtx{Label: "us_stock"}, feed, nil)
+			markets := &exgmarket.Markets{}
+			markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, feed, nil)
 			catalog := newMemCatalogOn(t, db, "")
 			catalog.BindMarkets(markets)
 			reports, err := catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{Core: liveCore, NowMS: 7000})

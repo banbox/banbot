@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -74,7 +75,7 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 				if err := rt.SharedExecution().Reconcile("feed-upgrade-restart", at); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := biz.NewSharedOrderMgr(rt.BizDeps(), rt.SharedExecution(), f.bridge, nil); err != nil {
+				if _, err := orders.NewSharedOrderMgr(rt.BizDeps(), rt.SharedExecution(), f.bridge, nil); err != nil {
 					t.Fatal("legacy feed constructor upgrade failed", err)
 				}
 				return p

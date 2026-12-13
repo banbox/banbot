@@ -13,12 +13,11 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/script"
-
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -93,7 +92,7 @@ func NewDataReader(deps DataDeps, opts DataOptions) *DataReader {
 }
 
 // runtimeMarkets returns the markets of the runtime a reader is bound to (nil when it has none).
-func runtimeMarkets(rt *data.RuntimeDeps) *exg.Markets {
+func runtimeMarkets(rt *data.RuntimeDeps) *exgmarket.Markets {
 	if rt == nil {
 		return nil
 	}
@@ -110,7 +109,7 @@ func runtimeMarkets(rt *data.RuntimeDeps) *exg.Markets {
 //   - an exchange: the instruments that venue lists.
 //
 // A market that names no runtime market lists nothing. Each group is sorted by symbol.
-func listSymbols(catalog *ormCatalog.Catalog, markets *exg.Markets, exchange, market string) []*orm.Instrument {
+func listSymbols(catalog *ormCatalog.Catalog, markets *exgmarket.Markets, exchange, market string) []*orm.Instrument {
 	if named := markets.Get(market); named != nil && (exchange == "" || exchange == named.DataVenueID()) {
 		return sortedSymbols(catalog.ListMarket(named))
 	}

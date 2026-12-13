@@ -3,6 +3,11 @@ package opt
 import (
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -10,11 +15,8 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -77,7 +79,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 					if err := job.OpenOrder(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
 						t.Fatal(err)
 					}
-					entered, exited, err := biz.ProcessJobOrders(job)
+					entered, exited, err := ords.ProcessJobOrders(job)
 					if err != nil || len(entered) != 1 || len(exited) != 0 {
 						t.Fatalf("processing derived entry returned %d entries, %d exits, %v", len(entered), len(exited), err)
 					}

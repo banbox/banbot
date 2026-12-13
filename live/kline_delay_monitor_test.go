@@ -7,14 +7,16 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/cron/v3"
@@ -45,7 +47,7 @@ func (s *jobCapturingScheduler) Start()                {}
 func (s *jobCapturingScheduler) Stop() context.Context { return context.Background() }
 
 type exitRecordingMgr struct {
-	biz.IOrderMgr
+	account.IOrderMgr
 	mu    sync.Mutex
 	exits []*strat.ExitReq
 }

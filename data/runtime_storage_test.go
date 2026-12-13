@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
@@ -74,7 +74,7 @@ func TestExplicitRuntimeIdentityRejectsAdapterMismatch(t *testing.T) {
 
 		ExchangeName: "runtime",
 		MarketType:   banexg.MarketSpot,
-		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}),
+		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}),
 	}
 	name, market := deps.Identity()
 	if name != "" || market != "" {

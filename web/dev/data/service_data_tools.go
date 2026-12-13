@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
@@ -29,7 +29,7 @@ func (s *Handlers) StartDataTool(ctx context.Context, args *DataToolsArgs, save 
 		}
 		args.EndMs = s.Data.Clock.TimeMS()
 	}
-	var market *exg.MarketCtx
+	var market *exgmarket.MarketCtx
 	mustMarket := wdata.ToolNeedsMarket(args.Action)
 	if msg := wdata.CheckTool(args.Action, args.Folder, args.Periods, args.StartMs); msg != "" {
 		return dataToolSubmission{code: 400, message: msg}, nil

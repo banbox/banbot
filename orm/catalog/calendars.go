@@ -2,7 +2,7 @@ package catalog
 
 import (
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/exg/calendarsync"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/calendarstore"
 )
@@ -17,7 +17,7 @@ func (s *Catalog) Calendars() *orm.Calendars {
 		return c
 	}
 	c := orm.NewCalendars(nil)
-	c.StoreFn = func() exg.CalendarStore {
+	c.StoreFn = func() calendarsync.CalendarStore {
 		if storage := s.Storage(); storage != nil {
 			return calendarstore.NewCalendarStore(storage)
 		}

@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/archive"
 	"github.com/banbox/banbot/orm/catalog"
@@ -157,7 +157,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 	defer conn.Release()
 	sess = catalog.On(sess).WithSeriesCatalog(rt.Symbols)
 	// the stored master of the venues of the selected market
-	venues := venueIDsOf([]*exg.MarketCtx{market})
+	venues := venueIDsOf([]*exgmarket.MarketCtx{market})
 	for _, venue := range venues {
 		if err := catalog.On(sess).LoadVenue(venue); err != nil {
 			return err

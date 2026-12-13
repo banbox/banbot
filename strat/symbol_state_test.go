@@ -3,7 +3,7 @@ package strat
 import (
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
@@ -12,8 +12,8 @@ import (
 // bindSpotMarket gives the catalog one spot market on the venue of its instruments, so names resolve through it.
 func bindSpotMarket(symbols *catalog.Catalog, venueID string, symbolNames ...string) {
 	venue := marketsJobsVenue(venueID, banexg.MarketSpot, symbolNames...)
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"default"}}, venue, venue)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"default"}}, venue, venue)
 	symbols.BindMarkets(markets)
 }
 

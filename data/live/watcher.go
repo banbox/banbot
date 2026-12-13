@@ -1,10 +1,8 @@
 package live
 
 import (
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/banio"
@@ -66,12 +64,13 @@ func NewSeriesWatcher(deps *data.RuntimeDeps, addr string) (*SeriesWatcher, *err
 		Symbols:  symbols,
 		jobs:     make(map[string]map[int32]*WatchJob),
 	}
-	res.Listens[core.WsSubKLine] = res.onSpiderSeries
-	res.Listens["ohlcv"] = res.onSpiderSeries
-	res.Listens["price"] = res.onPriceUpdate
-	res.Listens[core.WsSubTrade] = res.onTrades
-	res.Listens[core.WsSubDepth] = res.onBook
+	res.FrameHandler = res.onFrame
 	res.ReInitConn = func() {
+		// the new connection has its own topic and field tables: the hello starts them, the subscriptions fill them
+		if err := res.SendHello(); err != nil {
+			log.Error("re init conn: wire hello fail", zap.Error(err))
+			return
+		}
 		msgs := res.initMsgsSnapshot()
 		if len(msgs) == 0 {
 			return
@@ -83,6 +82,10 @@ func NewSeriesWatcher(deps *data.RuntimeDeps, addr string) (*SeriesWatcher, *err
 				return
 			}
 		}
+	}
+	if err := res.SendHello(); err != nil {
+		_ = res.Close()
+		return nil, err
 	}
 	go res.LoopPingContext(deps.Context(), 10)
 	return res, nil
@@ -312,14 +315,6 @@ func (w *SeriesWatcher) endCallback() {
 	w.Deps.Callbacks.LeaveCallback()
 }
 
-func (w *SeriesWatcher) getPrefix(exgName, marketType, jobType string) string {
-	if jobType == "price" {
-		// price不按品种订阅
-		return fmt.Sprintf("%s_%s_%s", jobType, exgName, marketType)
-	}
-	return fmt.Sprintf("%s_%s_%s_", jobType, exgName, marketType)
-}
-
 func (w *SeriesWatcher) GetJob(msgType string, symbol int32) *WatchJob {
 	w.jobLock.RLock()
 	pairMap, ok := w.jobs[msgType]
@@ -450,8 +445,11 @@ func (w *SeriesWatcher) WatchJobs(exgName, marketType, jobType string, jobs ...W
 }
 
 func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []WatchJob, resolved []*orm.Instrument) *errs.Error {
-	prefix := w.getPrefix(exgName, marketType, jobType)
-	tags := make([]string, 0, len(jobs))
+	kind, ok := spider.KindOf(jobType)
+	if !ok {
+		return errs.NewMsg(core.ErrBadConfig, "unknown watch stream %q", jobType)
+	}
+	topics := make([]banio.Topic, 0, len(jobs))
 	pairs := make([]string, 0, len(jobs))
 	minTfSecs := 300
 	for i, j := range jobs {
@@ -463,8 +461,8 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 		}
 		tfSecs := utils2.TFToSecs(j.TimeFrame)
 		minTfSecs = min(minTfSecs, tfSecs)
-		if strings.HasSuffix(prefix, "_") {
-			tags = append(tags, prefix+j.Symbol)
+		if kind != spider.KindPrice {
+			topics = append(topics, banio.Topic{Kind: kind, Venue: exgName, Market: marketType, Symbol: j.Symbol})
 		}
 		pairs = append(pairs, j.Symbol)
 		w.setJob(jobType, exs.ID, &WatchJob{Ins: exs, Symbol: j.Symbol, TimeFrame: j.TimeFrame, Since: j.Since})
@@ -475,12 +473,14 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 			w.setPairMS(exs.ID, alignBarMs, tfMSecs)
 		}
 	}
-	if !strings.HasSuffix(prefix, "_") {
-		tags = append(tags, prefix)
+	if kind == spider.KindPrice {
+		// the price stream has no pairs: one topic per market
+		topics = append(topics, banio.Topic{Kind: kind, Venue: exgName, Market: marketType})
 	}
-	err := w.SendMsg("subscribe", tags)
-	if err != nil {
-		return err
+	if len(topics) > 0 {
+		if err := w.sendInit(banio.TopicsMsg(false, topics)); err != nil {
+			return err
+		}
 	}
 	if minTfSecs < 60 && banexg.IsContract(marketType) && jobType == "ohlcv" {
 		//The contract market does not support OHLCV below 1M, and WS is used to listen to transaction aggregation
@@ -492,7 +492,11 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 }
 
 func (w *SeriesWatcher) SendMsg(action string, data interface{}) *errs.Error {
-	msg := &banio.IOMsg{Action: action, Data: data}
+	return w.sendInit(&banio.IOMsg{Action: action, Data: data})
+}
+
+// sendInit writes a message and remembers it: it is sent again after a reconnect.
+func (w *SeriesWatcher) sendInit(msg *banio.IOMsg) *errs.Error {
 	err := w.WriteMsg(msg)
 	if err != nil {
 		return err
@@ -524,7 +528,11 @@ func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs [
 				exgName, marketType, runtimeExg, runtimeMarket)
 		}
 	}
-	tags := make([]string, 0, len(pairs))
+	kind, ok := spider.KindOf(jobType)
+	if !ok {
+		return errs.NewMsg(core.ErrBadConfig, "unknown watch stream %q", jobType)
+	}
+	topics := make([]banio.Topic, 0, len(pairs))
 	for _, pair := range pairs {
 		pairExg, pairMarket := exgName, marketType
 		if w.Deps != nil {
@@ -540,19 +548,18 @@ func (w *SeriesWatcher) UnWatchJobs(exgName, marketType, jobType string, pairs [
 				pairMarket = wantMarket
 			}
 		}
-		prefix := w.getPrefix(pairExg, pairMarket, jobType)
-		if strings.HasSuffix(prefix, "_") {
-			tags = append(tags, prefix+w.sidSymbol(pair))
+		if kind != spider.KindPrice {
+			topics = append(topics, banio.Topic{Kind: kind, Venue: pairExg, Market: pairMarket, Symbol: w.sidSymbol(pair)})
 		}
 	}
 	for _, pair := range pairs {
 		w.setJob(jobType, pair, nil)
 		w.delPairCopied(pair)
 	}
-	if len(tags) == 0 {
+	if len(topics) == 0 {
 		return nil
 	}
-	return w.WriteMsg(&banio.IOMsg{Action: "unsubscribe", Data: tags})
+	return w.WriteMsg(banio.TopicsMsg(true, topics))
 }
 
 // sidSymbol is the symbol the spider knows an instrument by.
@@ -563,46 +570,76 @@ func (w *SeriesWatcher) sidSymbol(sid int32) string {
 	return ""
 }
 
-func (w *SeriesWatcher) onSpiderSeries(raw *banio.IOMsgRaw) {
-	if raw == nil || !w.beginCallback() {
+// onFrame is the entry of the frames of the spider. It runs on the read loop of the connection: it decodes and
+// hands over, nothing else, so the order of the frames on the socket is the order they are delivered in.
+func (w *SeriesWatcher) onFrame(f banio.Frame) {
+	if !w.beginCallback() {
 		return
 	}
 	defer w.endCallback()
-	key := raw.Action
-	payload := raw.Data
+	switch f.Header.Kind {
+	case spider.KindOHLCV, spider.KindUOHLCV:
+		w.onSpiderSeries(f)
+	case spider.KindPrice:
+		w.onPriceUpdate(f)
+	case spider.KindTrade:
+		w.onTrades(f)
+	case spider.KindDepth:
+		w.onBook(f)
+	default:
+		log.Warn("spider frame of an unknown kind dropped", zap.Uint8("kind", f.Header.Kind))
+	}
+}
+
+// topicInstrument resolves the instrument a topic of a pair stream is for. The answer is cached on the topic
+// (the topic table is rebuilt with every connection).
+func (w *SeriesWatcher) topicInstrument(f banio.Frame) *orm.Instrument {
+	if sid := f.Topic.Aux.Load(); sid != 0 && w.Symbols != nil {
+		if ins := w.Symbols.BySID(int32(sid)); ins != nil {
+			return ins
+		}
+	}
+	ins := w.wireInstrument(f.Topic.Venue, f.Topic.Market, f.Topic.Symbol)
+	if ins != nil {
+		f.Topic.Aux.Store(int64(ins.ID))
+	}
+	return ins
+}
+
+func (w *SeriesWatcher) onSpiderSeries(f banio.Frame) {
+	msgType, exgName, market := spider.KindName(f.Header.Kind), f.Topic.Venue, f.Topic.Market
 	if w.OnDataMsg == nil {
-		log.Debug("spider series skipped", zap.String("key", key))
+		log.Debug("spider series skipped", zap.String("stream", msgType))
 		return
 	}
-	parts := strings.Split(key, "_")
-	if len(parts) < 4 {
-		log.Debug("spider series invalid key", zap.String("key", key))
-		return
-	}
-	msgType, exgName, market, pair := parts[0], parts[1], parts[2], strings.Join(parts[3:], "_")
-	ins := w.wireInstrument(exgName, market, pair)
+	ins := w.topicInstrument(f)
 	if ins == nil || !w.acceptsPair(exgName, market, ins.ID) {
 		return
 	}
 	sid := ins.ID
+	if f.Header.Sid != 0 && f.Header.Sid != sid {
+		log.Warn("spider series dropped: the sid of the frame is not the sid of its symbol",
+			zap.String("pair", f.Topic.Symbol), zap.Int32("frame", f.Header.Sid), zap.Int32("local", sid))
+		return
+	}
 	job := w.GetJob(msgType, sid)
 	if job == nil {
 		// 未监听，忽略
-		log.Debug("spider series ignored", zap.String("key", key))
+		log.Debug("spider series ignored", zap.String("stream", msgType), zap.String("pair", f.Topic.Symbol))
 		return
 	}
-	var series spider.NotifySeries
-	err_ := utils2.Unmarshal(payload, &series, utils2.JsonNumDefault)
-	if err_ != nil {
-		log.Debug("onSpiderSeries spider series decode fail", zap.String("key", key))
+	rows, err := spider.DecodeSeries(f.Body, f.Fields, ins)
+	if err != nil {
+		log.Warn("spider series decode fail", zap.String("stream", msgType), zap.String("pair", f.Topic.Symbol), zap.Error(err))
 		return
 	}
-	if len(series.Rows) == 0 {
-		log.Debug("spider series empty", zap.String("key", key))
+	if len(rows) == 0 {
+		log.Debug("spider series empty", zap.String("stream", msgType), zap.String("pair", f.Topic.Symbol))
 		return
 	}
+	series := spider.NotifySeries{TFSecs: int(f.Header.TFSecs), Interval: int(f.Header.Interval), Rows: rows}
 	// 更新收到的时间戳
-	lastRowMS := series.Rows[len(series.Rows)-1].TimeMS
+	lastRowMS := rows[len(rows)-1].TimeMS
 	tfMSecs := int64(series.TFSecs * 1000)
 	// The label of the next bar the instrument's calendar expects (the next open across a break or a close).
 	nextBarMS := job.Ins.Calendar().Bind(tfMSecs).Next(lastRowMS)
@@ -613,38 +650,26 @@ func (w *SeriesWatcher) onSpiderSeries(raw *banio.IOMsgRaw) {
 		Market:       data.MarketLabelOf(w.Symbols, ins),
 		Stream:       msgType,
 	}
-	logFields := []zap.Field{zap.String("key", key), zap.Int("num", len(series.Rows)),
-		zap.Int64("nextMS", nextBarMS)}
-	if msgType == core.WsSubKLine {
-		log.Debug("spider uohlcv", logFields...)
+	if f.Header.Kind == spider.KindUOHLCV {
+		log.Debug("spider uohlcv", zap.String("pair", f.Topic.Symbol), zap.Int("num", len(rows)), zap.Int64("nextMS", nextBarMS))
 	} else {
-		log.Debug("spider ohlcv", logFields...)
+		log.Debug("spider ohlcv", zap.String("pair", f.Topic.Symbol), zap.Int("num", len(rows)), zap.Int64("nextMS", nextBarMS))
 		// 记录收到的bar数量
-		w.addTfPairHits(utils2.SecsToTF(series.TFSecs), sid, len(series.Rows))
+		w.addTfPairHits(utils2.SecsToTF(series.TFSecs), sid, len(rows))
 	}
 	// The watcher only routes: building the bars a consumer needs from the source bars is the live ingress
 	// (live_ingress.go), behind the handler.
 	w.OnDataMsg(msg)
 }
 
-func (w *SeriesWatcher) onPriceUpdate(raw *banio.IOMsgRaw) {
-	if raw == nil || !w.beginCallback() {
-		return
-	}
-	defer w.endCallback()
-	key, data := raw.Action, raw.Data
-	parts := strings.Split(key, "_")
-	if len(parts) < 3 {
-		return
-	}
-	exgName, market := parts[1], parts[2]
+func (w *SeriesWatcher) onPriceUpdate(f banio.Frame) {
+	exgName, market := f.Topic.Venue, f.Topic.Market
 	if !w.watchesIdentity(exgName, market) {
 		return
 	}
-	var msg map[string]float64
-	err := utils2.Unmarshal(data, &msg, utils2.JsonNumDefault)
+	msg, err := spider.DecodePrices(f.Body)
 	if err != nil {
-		log.Warn("onPriceUpdate receive invalid msg", zap.String("raw", string(data)), zap.Error(err))
+		log.Warn("onPriceUpdate receive invalid msg", zap.Error(err))
 		return
 	}
 	// the symbols of one price message belong to the venue it was sent for
@@ -657,29 +682,17 @@ func (w *SeriesWatcher) onPriceUpdate(raw *banio.IOMsgRaw) {
 	w.setPrices(points)
 }
 
-func (w *SeriesWatcher) onTrades(msg *banio.IOMsgRaw) {
-	if msg == nil || !w.beginCallback() {
-		return
-	}
-	defer w.endCallback()
+func (w *SeriesWatcher) onTrades(f banio.Frame) {
 	if w.OnTrades == nil {
 		return
 	}
-	key, data := msg.Action, msg.Data
-	parts := strings.Split(key, "_")
-	if len(parts) < 4 {
+	ins := w.topicInstrument(f)
+	if ins == nil || !w.acceptsPair(f.Topic.Venue, f.Topic.Market, ins.ID) {
 		return
 	}
-	exgName, market, pair := parts[1], parts[2], strings.Join(parts[3:], "_")
-	ins := w.wireInstrument(exgName, market, pair)
-	if ins == nil || !w.acceptsPair(exgName, market, ins.ID) {
-		return
-	}
-	var trades []*banexg.Trade
-	err := utils2.Unmarshal(data, &trades, utils2.JsonNumDefault)
+	trades, err := spider.DecodeTrades(f.Body)
 	if err != nil {
-		log.Error("onTrades receive invalid data", zap.String("raw", string(data)),
-			zap.Error(err))
+		log.Error("onTrades receive invalid data", zap.String("pair", f.Topic.Symbol), zap.Error(err))
 		return
 	}
 	if len(trades) == 0 {
@@ -692,45 +705,32 @@ func (w *SeriesWatcher) onTrades(msg *banio.IOMsgRaw) {
 	w.OnTrades(ins, trades)
 }
 
-func (w *SeriesWatcher) onBook(msg *banio.IOMsgRaw) {
-	if msg == nil || !w.beginCallback() {
-		return
-	}
-	defer w.endCallback()
-	key, data := msg.Action, msg.Data
-	parts := strings.Split(key, "_")
-	if len(parts) < 4 {
-		return
-	}
-	msgType, exgName, market, pair := parts[0], parts[1], parts[2], strings.Join(parts[3:], "_")
-	ins := w.wireInstrument(exgName, market, pair)
+func (w *SeriesWatcher) onBook(f banio.Frame) {
+	ins := w.topicInstrument(f)
 	if ins == nil {
 		return
 	}
-	if wantExg, wantMarket := w.pairIdentity(ins.ID); exgName != wantExg || market != wantMarket {
+	if wantExg, wantMarket := w.pairIdentity(ins.ID); f.Topic.Venue != wantExg || f.Topic.Market != wantMarket {
 		return
 	}
-	job := w.GetJob(msgType, ins.ID)
-	if job == nil {
+	if w.GetJob(core.WsSubDepth, ins.ID) == nil {
 		// 未监听，忽略
 		return
 	}
-	var book banexg.OrderBook
-	err := utils2.Unmarshal(data, &book, utils2.JsonNumDefault)
+	book, err := spider.DecodeBook(f.Body)
 	if err != nil {
-		log.Error("onBook receive invalid data", zap.String("raw", string(data)),
-			zap.Error(err))
+		log.Error("onBook receive invalid data", zap.String("pair", f.Topic.Symbol), zap.Error(err))
 		return
 	}
 	if book.Symbol == "" {
 		return
 	}
-	if len(book.Asks.Price) == 0 || len(book.Bids.Price) == 0 {
+	if book.Asks == nil || book.Bids == nil || len(book.Asks.Price) == 0 || len(book.Bids.Price) == 0 {
 		return
 	}
 	w.setPrice(ins, book.Asks.Price[0], book.Bids.Price[0])
-	w.setOrderBook(ins.ID, &book)
+	w.setOrderBook(ins.ID, book)
 	if w.OnDepth != nil {
-		w.OnDepth(ins, &book)
+		w.OnDepth(ins, book)
 	}
 }

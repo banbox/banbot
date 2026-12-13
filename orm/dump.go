@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -39,7 +39,7 @@ type DumpSink struct {
 func registerDumpTypes() {
 	gob.Register(banexg.Kline{})
 	gob.Register(banexg.MyTrade{})
-	gob.Register(exg.PutOrderRes{})
+	gob.Register(exgvenue.PutOrderRes{})
 }
 
 // NewDumpSink creates an isolated dump writer and records the startup marker.

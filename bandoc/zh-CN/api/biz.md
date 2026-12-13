@@ -1,6 +1,18 @@
 # biz 包
 
-biz 包提供了业务逻辑层的功能实现。
+biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强制）：
+
+| 包 | 职责 |
+|---|---|
+| `biz/dashboard` | 实盘仪表盘的订单/余额变动流 |
+| `biz/account` | `AccountLedger`、`VenueBalances`、`Account`、`IOrderMgr` 契约 |
+| `biz` | 共享运行时状态：`RuntimeDeps`、`TradingState`、桥配置 |
+| `control` | 远程命令、审批、审计、脚本预授权、熔断、`CloseOrders` |
+| `biz/rolls` | 连续合约换月状态机 |
+| `biz/orders` | `SimBroker`、`SharedOrderMgr`、`HubOrderMgr`、时序投影与准入 |
+| `biz/trader` | `Trader`、`NewTrader`、`BindRuntimeDeps`、任务刷新、权益曲线 |
+
+离线工具在 `tools/dataio`，gRPC 特征服务在 `data/feaserver`，数据目录初始化在 `entry/datadir`，启动前账户体检在 `preflight`。下文名称在归属不明显处标注所在包。
 
 ## 任务依赖
 
@@ -68,9 +80,9 @@ biz 包提供了业务逻辑层的功能实现。
 
 ### Trader
 
-`NewTrader(deps *RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
+`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
-连续合约换月时的持仓处理（`biz.rollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
+连续合约换月时的持仓处理（`rolls.RollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
 
 
 ## 公开方法
@@ -110,7 +122,7 @@ biz 包提供了业务逻辑层的功能实现。
 - `int` - 尚待处理的任务数量
 
 ### InitDataDirAt
-`InitDataDirAt(dataDir string) *errs.Error` 在指定目录初始化数据目录结构；`dataDir` 为空字符串时返回错误。
+`datadir.InitDataDirAt(dataDir string) *errs.Error` 在指定目录初始化数据目录结构；`dataDir` 为空字符串时返回错误。
 
 ### GetOdMgr
 `GetOdMgr(state *TradingState, account string) IOrderMgr` 获取所属任务中指定账户的订单管理器；`state` 为 nil 或账户没有管理器时返回 nil。

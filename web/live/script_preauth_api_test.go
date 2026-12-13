@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/gofiber/fiber/v2"
@@ -22,7 +23,7 @@ type preAuthEnv struct {
 	t     *testing.T
 	app   *fiber.App
 	h     *apiHandlers
-	guard *biz.ScriptPreAuthGuard
+	guard *control.ScriptPreAuthGuard
 }
 
 // newPreAuthEnv builds a REAL-account live node with a script engine and the
@@ -33,12 +34,12 @@ func newPreAuthEnv(t *testing.T, allowReal bool) *preAuthEnv {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
 	h.Deps.Core.SetMode(core.ModeLive)
 	h.Deps.Core.SetEnv(core.EnvProd)
-	g, err := biz.OpenScriptPreAuthGuard(t.TempDir())
+	g, err := control.OpenScriptPreAuthGuard(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return allowReal }
-	h.Deps.Trading.SetScriptPreAuth(g)
+	control.BindScriptPreAuth(h.Deps.Trading, g)
 	t.Cleanup(func() {
 		core.ResetKillSwitch("test")
 		g.Close()
@@ -199,7 +200,7 @@ func TestScriptPreAuthApprovalGoesStaleWhenRuleRevoked(t *testing.T) {
 	session, ctx := liveMCPSession(t, e.app, "trader", "acc")
 	_, _, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "s2", "source": tradeStratSrc("s2"), "idempotency_key": "put2"})
 	hash := regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
-	rule, err := e.guard.Create(biz.ScriptPreAuth{Script: "s2", Hash: hash, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
+	rule, err := e.guard.Create(control.ScriptPreAuth{Script: "s2", Hash: hash, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
 		DailyMaxNotional: 20, DailyMaxCount: 2, ValidUntilMS: time.Now().UnixMilli() + 3600_000}, "approver")
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +225,7 @@ func TestScriptPreAuthChangedHashNeedsNewRule(t *testing.T) {
 	session, ctx := liveMCPSession(t, e.app, "trader", "acc")
 	_, _, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "s3", "source": tradeStratSrc("s3"), "idempotency_key": "p"})
 	h1 := regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
-	if _, err := e.guard.Create(biz.ScriptPreAuth{Script: "s3", Hash: h1, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
+	if _, err := e.guard.Create(control.ScriptPreAuth{Script: "s3", Hash: h1, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
 		DailyMaxNotional: 20, DailyMaxCount: 2, ValidUntilMS: time.Now().UnixMilli() + 3600_000}, "approver"); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ func TestScriptPreAuthRealAccountSwitchAndKillSwitch(t *testing.T) {
 	_, _, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "s4", "source": tradeStratSrc("s4"), "idempotency_key": "p"})
 	hash := regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
 	// allow_real_account=false: a rule exists but activation stays blocked
-	if _, err := e.guard.Create(biz.ScriptPreAuth{Script: "s4", Hash: hash, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
+	if _, err := e.guard.Create(control.ScriptPreAuth{Script: "s4", Hash: hash, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 10,
 		DailyMaxNotional: 20, DailyMaxCount: 2, ValidUntilMS: time.Now().UnixMilli() + 3600_000}, "approver"); err != nil {
 		t.Fatal(err)
 	}

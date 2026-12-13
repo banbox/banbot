@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
@@ -66,7 +67,7 @@ func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("feed-restart", 102); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	adapter.cancelFillSteps = 2
 	emit("1m", 102)

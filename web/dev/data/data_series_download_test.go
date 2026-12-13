@@ -17,7 +17,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
@@ -50,7 +50,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bindTestMarkets(s, exg.AsBanExchange(&banexg.Exchange{
+	bindTestMarkets(s, exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{ID: "fixture", MarketType: banexg.MarketSpot},
 		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
 			"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true},
@@ -158,7 +158,7 @@ func TestSeriesDownloadQueuesKlineTask(t *testing.T) {
 		t.Fatalf("worker ran %d times", len(calls))
 	}
 	args := <-calls
-	if args.Action != "download" || exg.VenueID(args.Exg) != "fixture" || args.Market != "fixture_spot" ||
+	if args.Action != "download" || exgvenue.VenueID(args.Exg) != "fixture" || args.Market != "fixture_spot" ||
 		strings.Join(args.Pairs, ",") != "BTC/USDT" || strings.Join(args.Periods, ",") != "1m" ||
 		args.StartMs != 1704067200000 || args.EndMs != 1704067320000 {
 		t.Fatalf("unexpected maintenance arguments: %+v", args)
@@ -178,7 +178,7 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 	adapter := s.Markets().First().DataExchange()
 	adapter.GetExg().MarketType = banexg.MarketLinear
 	scoped := *s.Data
-	scoped.Exchange = &exg.BotExchange{BanExchange: adapter}
+	scoped.Exchange = &exgvenue.BotExchange{BanExchange: adapter}
 	for _, name := range []string{orm.SeriesSourceOpenInterest, orm.SeriesSourceFundingRate, orm.SeriesSourcePremiumKline, orm.SeriesSourceDerived} {
 		if wdata.DownloadAvailable(&scoped, name) {
 			t.Fatalf("advertised an unsupported download for %s", name)

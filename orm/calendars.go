@@ -6,9 +6,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -56,7 +57,7 @@ func (r *CalRef) Loaded() bool {
 }
 
 // Calendars is the calendar service of one runtime: a thin layer over calendar.Registry (the id -> calendar
-// table), exg.CalendarLoader (sync and extension through a venue) and the stored calendars. Every Catalog owns
+// table), calendarsync.CalendarLoader (sync and extension through a venue) and the stored calendars. Every Catalog owns
 // one (Catalog.Calendars), so whoever has an instrument or a sid gets its *calendar.Calendar without touching
 // storage:
 //
@@ -73,9 +74,9 @@ func (r *CalRef) Loaded() bool {
 type Calendars struct {
 	mu       sync.Mutex
 	registry *calendar.Registry
-	store    exg.CalendarStore
-	StoreFn  func() exg.CalendarStore // late binding: the catalog's storage may be bound after the service exists
-	loader   *exg.CalendarLoader
+	store    calendarsync.CalendarStore
+	StoreFn  func() calendarsync.CalendarStore // late binding: the catalog's storage may be bound after the service exists
+	loader   *calendarsync.CalendarLoader
 	refs     map[string]*CalRef
 	missing  map[string]bool // ids whose lazy load failed: do not hit storage again
 	live     calendarHorizon
@@ -96,21 +97,21 @@ const (
 
 // NewCalendars returns a calendar service that reads stored calendars through store (nil: only calendars that
 // are registered with Set or loaded by Ensure with a venue are known).
-func NewCalendars(store exg.CalendarStore) *Calendars {
+func NewCalendars(store calendarsync.CalendarStore) *Calendars {
 	c := &Calendars{registry: calendar.NewRegistry(), refs: make(map[string]*CalRef), missing: make(map[string]bool)}
 	c.bindStore(store)
 	return c
 }
 
-func (c *Calendars) bindStore(store exg.CalendarStore) {
+func (c *Calendars) bindStore(store calendarsync.CalendarStore) {
 	c.store = store
 	if store != nil {
-		c.loader = exg.NewCalendarLoader(store, c.registry)
+		c.loader = calendarsync.NewCalendarLoader(store, c.registry)
 	}
 }
 
 // BindStore sets the store calendars are read from and synced into. Lookups that failed before are retried.
-func (c *Calendars) BindStore(store exg.CalendarStore) {
+func (c *Calendars) BindStore(store calendarsync.CalendarStore) {
 	if c == nil {
 		return
 	}
@@ -185,7 +186,7 @@ func (c *Calendars) refOf(id string) *CalRef {
 }
 
 // calendarStore returns the bound store, binding the catalog's storage on first use.
-func (c *Calendars) calendarStore() exg.CalendarStore {
+func (c *Calendars) calendarStore() calendarsync.CalendarStore {
 	c.mu.Lock()
 	store, fn := c.store, c.StoreFn
 	c.mu.Unlock()
@@ -216,7 +217,7 @@ func (c *Calendars) lazyLoad(ref *CalRef) {
 			zap.String("calendar", ref.id))
 		return
 	}
-	cal, _, err := exg.LoadCalendar(context.Background(), store, ref.id)
+	cal, _, err := calendarsync.LoadCalendar(context.Background(), store, ref.id)
 	if err != nil || cal == nil {
 		log.Warn("calendar is not stored, treating the instrument as always open until it is synced",
 			zap.String("calendar", ref.id), zap.Error(err))
@@ -344,7 +345,7 @@ func mustCalendar(registry *calendar.Registry, id string) *calendar.Calendar {
 }
 
 // loadStored reads calendar id and, when it ends early, widens it in memory with its stored session template.
-func (c *Calendars) loadStored(ctx context.Context, store exg.CalendarStore, id string, startMS, endMS int64) *calendar.Calendar {
+func (c *Calendars) loadStored(ctx context.Context, store calendarsync.CalendarStore, id string, startMS, endMS int64) *calendar.Calendar {
 	cov, err := store.GetCalendarCoverage(ctx, id)
 	if err != nil || cov == nil {
 		return nil
@@ -353,7 +354,7 @@ func (c *Calendars) loadStored(ctx context.Context, store exg.CalendarStore, id 
 	if err != nil {
 		return nil
 	}
-	cal, err := exg.BuildCalendar(cov, days)
+	cal, err := calendarsync.BuildCalendar(cov, days)
 	if err != nil {
 		log.Warn("stored calendar is invalid", zap.String("calendar", id), zap.Error(err))
 		return nil
@@ -361,11 +362,11 @@ func (c *Calendars) loadStored(ctx context.Context, store exg.CalendarStore, id 
 	if cal.Covers(startMS) && cal.Covers(endMS-1) {
 		return cal
 	}
-	from, to, zoneErr := exg.CalendarYears(cov.TZ, startMS, endMS)
+	from, to, zoneErr := calendarsync.CalendarYears(cov.TZ, startMS, endMS)
 	if zoneErr != nil {
 		return cal
 	}
-	if wide, ok := exg.WidenCalendar(cov, days, from, to); ok {
+	if wide, ok := calendarsync.WidenCalendar(cov, days, from, to); ok {
 		log.Warn("calendar widened from its session template: holidays in the added range are unknown",
 			zap.String("calendar", id), zap.Int32("from", from), zap.Int32("to", to))
 		return wide

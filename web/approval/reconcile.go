@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/control"
 )
 
 type Reconciliation struct {
@@ -84,7 +85,7 @@ func (a *Service) ReconcileAll(now time.Time, cursor int64) int64 {
 			idsByAccount[record.Account] = append(idsByAccount[record.Account], record.ID)
 		}
 	}
-	audits := make(map[string]map[string]biz.RemoteAuditRecord, len(idsByAccount))
+	audits := make(map[string]map[string]control.RemoteAuditRecord, len(idsByAccount))
 	for account, ids := range idsByAccount {
 		records, err := a.ports.Remote().MCPApprovalAudit(account, ids)
 		if err == nil {
@@ -99,7 +100,7 @@ func (a *Service) ReconcileAll(now time.Time, cursor int64) int64 {
 	return next
 }
 
-func (a *Service) reconcileApproval(record Record, audit biz.RemoteAuditRecord, now time.Time) {
+func (a *Service) reconcileApproval(record Record, audit control.RemoteAuditRecord, now time.Time) {
 	var guard *os.File
 	if record.Status == "dispatching" {
 		var err error
@@ -137,7 +138,7 @@ func (a *Service) reconcileApproval(record Record, audit biz.RemoteAuditRecord, 
 	}
 }
 
-func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord) (status, conclusion, source string, result *Result) {
+func (a *Service) approvalConclusion(record Record, audit control.RemoteAuditRecord) (status, conclusion, source string, result *Result) {
 	cmd := record.RemoteCommand()
 	if status, result := ReconcileOrderTargets(record, a.OrderEvidence(record)); status != "" {
 		conclusion := "executed"
@@ -146,9 +147,9 @@ func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord)
 		}
 		return status, conclusion, "order_manager", result
 	}
-	if cmd.Action != biz.RemoteActionForceEnter {
+	if cmd.Action != control.RemoteActionForceEnter {
 		if outcome, ok := a.ports.Remote().MCPApprovalOutcome(cmd); ok &&
-			(cmd.Action != biz.RemoteActionCloseOrder || outcome.CloseNum > 0 && outcome.CloseNum == len(record.Preview.Targets)) {
+			(cmd.Action != control.RemoteActionCloseOrder || outcome.CloseNum > 0 && outcome.CloseNum == len(record.Preview.Targets)) {
 			return "succeeded", "executed", "remote_idempotency", &Result{
 				Submitted: outcome.Submitted, CloseCount: outcome.CloseNum, EntryUntilMS: outcome.UntilMS,
 			}
@@ -157,8 +158,8 @@ func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord)
 	if audit.Action == cmd.Action && audit.Actor == record.Actor && audit.TimeMS >= record.DispatchedAtMS {
 		switch audit.Status {
 		case "ok":
-			if cmd.Action != biz.RemoteActionForceEnter &&
-				(cmd.Action != biz.RemoteActionCloseOrder || audit.CloseNum > 0 && audit.CloseNum == len(record.Preview.Targets)) {
+			if cmd.Action != control.RemoteActionForceEnter &&
+				(cmd.Action != control.RemoteActionCloseOrder || audit.CloseNum > 0 && audit.CloseNum == len(record.Preview.Targets)) {
 				return "succeeded", "executed", "remote_audit", &Result{
 					Submitted: audit.Submitted, CloseCount: audit.CloseNum, EntryUntilMS: audit.UntilMS,
 				}
@@ -170,7 +171,7 @@ func (a *Service) approvalConclusion(record Record, audit biz.RemoteAuditRecord)
 	return "unknown", "needs_review", "insufficient_evidence", nil
 }
 
-func ReconcileOrderTargets(record Record, evidence []biz.RemoteApprovalEvidence) (string, *Result) {
+func ReconcileOrderTargets(record Record, evidence []acct.RemoteApprovalEvidence) (string, *Result) {
 	if record.Action == "force_enter" {
 		if len(evidence) == 1 {
 			switch evidence[0].Status {
@@ -182,7 +183,7 @@ func ReconcileOrderTargets(record Record, evidence []biz.RemoteApprovalEvidence)
 		}
 		return "", nil
 	}
-	if record.RemoteCommand().Action != biz.RemoteActionCloseOrder || len(record.Preview.Targets) == 0 {
+	if record.RemoteCommand().Action != control.RemoteActionCloseOrder || len(record.Preview.Targets) == 0 {
 		return "", nil
 	}
 	byOrder := make(map[int64]string, len(evidence))
@@ -207,7 +208,7 @@ func ReconcileOrderTargets(record Record, evidence []biz.RemoteApprovalEvidence)
 		if state == "" || target.OrderID <= 0 {
 			return "", nil
 		}
-		result.Targets = append(result.Targets, biz.RemoteCloseOutcome{
+		result.Targets = append(result.Targets, control.RemoteCloseOutcome{
 			OrderID: target.OrderID, Pair: target.Pair, Strategy: target.Strategy, Status: state,
 		})
 		if state == "submitted" {

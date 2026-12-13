@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/live"
@@ -31,7 +33,7 @@ type scriptShared struct {
 	host *stratjs.Host
 	// preauth is the pre-authorization store of the data dir, opened by the first live runtime and bound
 	// to every runtime's TradingState (nil until then). Guarded by preauthMu.
-	preauth   *biz.ScriptPreAuthGuard
+	preauth   *control.ScriptPreAuthGuard
 	preauthMu sync.Mutex
 	// deps is the runtime bound into read-only providers (MCP script_run, ScriptFilter). Live processes run one
 	// runtime per account, the latest started one serves research reads.
@@ -168,7 +170,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 		if err != nil {
 			return err
 		}
-		if g, err = biz.OpenScriptPreAuthGuard(dir); err != nil {
+		if g, err = control.OpenScriptPreAuthGuard(dir); err != nil {
 			return err
 		}
 		g.AllowRealAccount = func() bool {
@@ -180,7 +182,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 		sh.preauth = g
 	}
 	g.SetNotifier(deps.Notifications)
-	deps.Trading.SetScriptPreAuth(g)
+	control.BindScriptPreAuth(deps.Trading, g)
 	host.SetTradeAuthorizer(scriptTradeAuthorizer(g))
 	return nil
 }
@@ -188,7 +190,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 // scriptTradeAuthorizer is the strategy-slot entry of the guard's intent check.
 // Paper and dry_run accounts only honor the kill-switch pause; a refusal is
 // an error the strategy adapter logs without counting a script failure.
-func scriptTradeAuthorizer(g *biz.ScriptPreAuthGuard) func(stratjs.TradeRequest) (func(), error) {
+func scriptTradeAuthorizer(g *control.ScriptPreAuthGuard) func(stratjs.TradeRequest) (func(), error) {
 	return func(req stratjs.TradeRequest) (func(), error) {
 		if !req.Real {
 			if why := g.KillSwitchPaused(); why != "" {

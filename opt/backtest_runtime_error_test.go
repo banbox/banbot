@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datareplay "github.com/banbox/banbot/data/replay"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
@@ -222,11 +223,11 @@ func TestBackTestLiteConstructorRejectsMissingDependencies(t *testing.T) {
 }
 
 func TestBackTestInternalHelpersRejectLegacyTrader(t *testing.T) {
-	lite := newBackTestLite(biz.Trader{}, nil, ModeTrial, nil, nil, nil, nil)
+	lite := newBackTestLite(trd.Trader{}, nil, ModeTrial, nil, nil, nil, nil)
 	if lite.runErr == nil {
 		t.Fatal("internal lite helper accepted a legacy trader")
 	}
-	if _, err := newBackTest(biz.Trader{}, nil, ModeTrial, "", nil); err == nil {
+	if _, err := newBackTest(trd.Trader{}, nil, ModeTrial, "", nil); err == nil {
 		t.Fatal("internal backtest helper accepted a legacy trader")
 	}
 }
@@ -248,7 +249,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
 			Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
-				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
+				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
 			}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},

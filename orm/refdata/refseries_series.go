@@ -8,8 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
@@ -179,7 +180,7 @@ func FetchYieldCurveRecords(exchange banexg.BanExchange, ins *orm.Instrument, st
 	if ins == nil || ins.ID <= 0 || ins.Base == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "yield curve: a registered curve instrument is required")
 	}
-	fetcher, err := exg.Require[banexg.YieldCurveFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.YieldCurveFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +233,7 @@ func FetchFXRateRecords(exchange banexg.BanExchange, symbol string, ins *orm.Ins
 // banexg.SwapRateFetcher: one row per instrument for the UTC day of nowMS. The capability publishes current
 // rates only, so history accumulates from the syncs; several syncs on one day keep the last.
 func FetchSwapRateRecords(exchange banexg.BanExchange, instruments []*orm.Instrument, nowMS int64) (map[int32]*orm.DataRecord, *errs.Error) {
-	fetcher, err := exg.Require[banexg.SwapRateFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.SwapRateFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}

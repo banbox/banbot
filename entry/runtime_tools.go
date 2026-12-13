@@ -3,11 +3,13 @@ package entry
 import (
 	"context"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/data/feaserver"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -24,15 +26,15 @@ func runExplicitDataServer(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 
-	runtimeFor := biz.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
+	runtimeFor := feaserver.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
-	server, err := biz.NewDataServer(runtimeFor, rt.Core.Log())
+	server, err := feaserver.NewDataServer(runtimeFor, rt.Core.Log(), feaserver.Options{Address: args.Listen, MaxMsgBytes: args.MaxMsgMB << 20})
 	if err != nil {
 		return err
 	}
 	defer func() { server.Stop(); server.Join() }()
-	return server.Serve(rt.Context(), ":6789")
+	return server.Serve(rt.Context())
 }
 
 func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
@@ -57,7 +59,7 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	}
 	defer conn.Release()
 	deps := rt.BizDeps()
-	return biz.CalcCorrelation(args, &biz.CorrelationRuntimeDeps{
+	return dataio.CalcCorrelation(args, &dataio.CorrelationRuntimeDeps{
 		Queries: q, Runtime: deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
@@ -106,7 +108,7 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	defer conn.Release()
-	return biz.TestKLineConsistency(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
+	return dataio.TestKLineConsistency(snapshot.ParsePath(dumpPath), dataio.KlineConsistencyDeps{
 		Queries: q, Symbols: rt.Symbols, Market: market, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})
 }

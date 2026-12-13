@@ -5,8 +5,9 @@ import (
 	"math"
 	"sort"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
 	"github.com/banbox/banbot/orm/catalog"
@@ -107,7 +108,7 @@ func SyncCorpActions(ctx context.Context, q *storage.Queries, exchange banexg.Ba
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync corporate actions: a stored instrument is required")
 	}
-	fetcher, err := exg.Require[banexg.CorpActionFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.CorpActionFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +196,7 @@ func SyncAdjFactors(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 	}
 	res := &AdjSyncResult{Source: AdjSourceActions}
 	var points []orm.AdjPoint
-	if fetcher, ok := exg.Capability[banexg.AdjFactorFetcher](exchange); ok {
+	if fetcher, ok := exgvenue.Capability[banexg.AdjFactorFetcher](exchange); ok {
 		res.Source = AdjSourceVendor
 		points, err = plan.fromVendor(fetcher, res)
 	} else {
@@ -247,7 +248,7 @@ func SyncAdjustments(ctx context.Context, q *storage.Queries, exchange banexg.Ba
 	// Future ex-dates are stored as soon as they are announced. They enter the line when their date is reached.
 	res.Actions, err = SyncCorpActions(ctx, q, exchange, ins, sinceMS, 0)
 	if err != nil {
-		if err.Code != errs.CodeNotSupport || !exg.Supports[banexg.AdjFactorFetcher](exchange) {
+		if err.Code != errs.CodeNotSupport || !exgvenue.Supports[banexg.AdjFactorFetcher](exchange) {
 			return res, err
 		}
 		res.Actions = nil

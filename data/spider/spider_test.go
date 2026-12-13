@@ -160,7 +160,7 @@ func TestLiveSpiderQueuePreservesCompleteDataSeries(t *testing.T) {
 		nil)
 	row := &orm.DataSeries{Source: "macro", Sid: 7, TimeMS: 100, EndMS: 200, TimeFrame: "1d", Closed: true,
 		Values: map[string]any{"value": 3.14}, Ins: &orm.Instrument{ID: 7, Symbol: "CPI_US"}}
-	job := &SaveSeries{Sid: row.Sid, TimeFrame: row.TimeFrame, Rows: []*orm.DataSeries{row}, MsgAction: "ohlcv_macro"}
+	job := &SaveSeries{Sid: row.Sid, TimeFrame: row.TimeFrame, Rows: []*orm.DataSeries{row}, Topic: banio.Topic{Kind: KindOHLCV, Venue: "test", Market: "spot", Symbol: "macro"}}
 	spider.writeQ <- job
 	got := <-spider.writeQ
 	if got.Rows[0] != row || got.Rows[0].Values["value"] != 3.14 || got.Rows[0].Ins != row.Ins {

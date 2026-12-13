@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"errors"
 	"fmt"
@@ -10,11 +12,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -275,8 +278,8 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	asm.bridge = *binding.Legacy.Bridge
 	// One shared reuse window for the bridge and the account's pending
 	// execution: time-series consumers need a valid quote, not a fresh REST
-	// book per read (see account.EmbeddedQuoteReuse).
-	asm.observe = account.ReuseRecentQuotes(asm.adapter.Observe, account.EmbeddedQuoteReuse)
+	// book per read (see exacct.EmbeddedQuoteReuse).
+	asm.observe = exacct.ReuseRecentQuotes(asm.adapter.Observe, exacct.EmbeddedQuoteReuse)
 	asm.bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return asm.observe(ctx, id)
 	}
@@ -299,13 +302,13 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	options := account.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg)}
 	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
 		return nil, err
 	}
 	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
 	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
-	// The order facade is always biz.HubOrderMgr over an in-process Hub port.
+	// The order facade is always orders.HubOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
@@ -394,14 +397,14 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
 // every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
 // rate limit and froze the account on the first transient failure.
-func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *account.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

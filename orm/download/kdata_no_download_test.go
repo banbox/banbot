@@ -5,9 +5,10 @@ import (
 	"testing"
 	"time"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -30,8 +31,8 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	exs := &orm.Instrument{ID: sid, Scope: "local", Kind: orm.KindSpot, Symbol: symbol, ListMs: 1}
 	catalog.IntegrationSymbols.Cache(exs)
 	exchange := &orm.LocalReadExchange{
-		InfoX:  &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)},
-		Market: &banexg.Market{Symbol: symbol, Type: exg.MarketTypeOf(exs.Kind, exs.Inverse), Spot: true},
+		InfoX:  &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)},
+		Market: &banexg.Market{Symbol: symbol, Type: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse), Spot: true},
 	}
 	q, conn, err := catalog.IntegrationConn(context.Background())
 	if err != nil {

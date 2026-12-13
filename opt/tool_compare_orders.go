@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -96,7 +98,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 		return errors.New("no batcktest orders found")
 	}
 	outDir := filepath.Join(deps.Runtime.Config.DataDir(), "exgOrders")
-	exgOrders, err := loadExgOrders(deps.Runtime, options.Account, exgName, exg.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
+	exgOrders, err := loadExgOrders(deps.Runtime, options.Account, exgName, exgmarket.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
 	if err != nil {
 		return err
 	}
@@ -284,7 +286,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 }
 
 func loadExgOrders(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
-	save, err := biz.NewExgOrderSet(deps, account, exgName, market)
+	save, err := dataio.NewExgOrderSet(deps, account, exgName, market)
 	if err != nil {
 		return nil, err
 	}

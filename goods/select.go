@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
@@ -25,7 +25,7 @@ const (
 type SelectionEntry struct {
 	// Policy is nil when the configuration has no run_policy (the implicit policy of data tools).
 	Policy      *config.RunPolicyConfig
-	Market      *exg.MarketCtx // nil only when the caller scoped the dependencies to a venue without a market
+	Market      *exgmarket.MarketCtx // nil only when the caller scoped the dependencies to a venue without a market
 	Source      string
 	Instruments []*orm.Instrument
 	// Contracts is the futures contract chain metadata of a futures universe (nil otherwise).

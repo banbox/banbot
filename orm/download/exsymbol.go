@@ -4,10 +4,11 @@ import (
 	"context"
 	"strings"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/series"
@@ -513,7 +514,7 @@ func LookupVenueMarket(exchange banexg.BanExchange, symbol string) (*banexg.Mark
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
-	if markets := exg.AllMarkets(exchange); markets != nil {
+	if markets := exgvenue.AllMarkets(exchange); markets != nil {
 		if mar := markets[symbol]; mar != nil && mar.Type != "" {
 			return mar, nil
 		}

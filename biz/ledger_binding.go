@@ -9,6 +9,29 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
+// HubDashboardReader exposes ledger and mark reads of a Hub account. Newer ports can also implement the optional
+// DashboardStatus, DashboardTargets and recovery reads.
+type HubDashboardReader interface {
+	Snapshot(context.Context, ledger.AccountKey) (ledger.AccountSnapshot, error)
+	VisibleQuote(context.Context, ledger.AccountKey, string) (ledger.VisibleQuote, error)
+}
+
+// HubReaderBinding is the dashboard-facing view of the read-only Hub account reader a factor-only Hub runtime binds
+// (orders.HubAccountReader publishes it on the runtime's TradingState when it is bound).
+type HubReaderBinding struct {
+	Currency string
+	Account  ledger.AccountKey
+	Client   HubDashboardReader
+}
+
+// BoundHubReader returns the factor-only Hub reader binding of the runtime, nil when none is bound.
+func BoundHubReader(d *RuntimeDeps) *HubReaderBinding {
+	if d.Trading == nil {
+		return nil
+	}
+	return SlotOf[HubReaderBinding](d.Trading).Load()
+}
+
 // Ledger modes of a DashboardLedger.
 const (
 	LedgerEmbedded = "embedded" // the runtime borrows the process-owned shared account
@@ -39,15 +62,15 @@ func (d *RuntimeDeps) DashboardLedger(includeFactorOnly bool) DashboardLedger {
 	case d.HubOrderBridge != nil:
 		ledger.Mode, ledger.Account, ledger.Hub = LedgerHub, d.HubOrderBridge.Account, d.HubOrderBridge.Client
 	default:
-		reader := BoundHubAccountReader(d)
+		reader := BoundHubReader(d)
 		if reader == nil {
 			return ledger
 		}
-		ledger.Mode, ledger.Currency, ledger.FactorOnly = LedgerHub, reader.Currency(), true
+		ledger.Mode, ledger.Currency, ledger.FactorOnly = LedgerHub, reader.Currency, true
 		if !includeFactorOnly {
 			return ledger
 		}
-		ledger.Account, ledger.Hub = reader.DashboardAccount()
+		ledger.Account, ledger.Hub = reader.Account, reader.Client
 	}
 	return ledger
 }
@@ -142,13 +165,13 @@ func (l DashboardLedger) OwnerStatus(ctx context.Context, checkpoint, dayStartMS
 
 // ExecutionBacked reports that the runtime's account money lives in an execution ledger (embedded or Hub).
 func (d *RuntimeDeps) ExecutionBacked() bool {
-	return d.SharedExecution != nil || d.HubOrderBridge != nil || BoundHubAccountReader(d) != nil
+	return d.SharedExecution != nil || d.HubOrderBridge != nil || BoundHubReader(d) != nil
 }
 
 // RemoteLedger reports that the account is served by a Hub this process does not own (credentials for the
 // exchange live in the Hub, not here).
 func (d *RuntimeDeps) RemoteLedger() bool {
-	return d.SharedExecution == nil && (d.HubOrderBridge != nil || BoundHubAccountReader(d) != nil)
+	return d.SharedExecution == nil && (d.HubOrderBridge != nil || BoundHubReader(d) != nil)
 }
 
 // LedgerBridge is the instrument/risk bridge of the bound ledger: the shared bridge, or the one a Hub carries

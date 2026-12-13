@@ -3,15 +3,16 @@ package data
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/fail"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/fail"
+
 	"github.com/banbox/banbot/core"
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/derive"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
@@ -218,7 +219,7 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 
 // Markets are the markets of the runtime (label order), falling back to those of its symbol catalog; nil for a
 // runtime without either.
-func Markets(deps *bdata.RuntimeDeps) *exg.Markets {
+func Markets(deps *bdata.RuntimeDeps) *exgmarket.Markets {
 	if deps.Markets.Len() > 0 {
 		return deps.Markets
 	}

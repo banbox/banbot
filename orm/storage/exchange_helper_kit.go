@@ -2,7 +2,7 @@ package storage
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -11,7 +11,7 @@ import (
 // setupTestExchange builds testExchange from the loaded configuration: the data venue of its only market.
 func SetupTestExchange() *errs.Error {
 	cfg := IntegrationConfig()
-	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env})
 	if err != nil {
 		return err
 	}
@@ -29,7 +29,7 @@ func SetupTestExchange() *errs.Error {
 func NewTestExchange(name, market string) (banexg.BanExchange, *errs.Error) {
 	cfg := *IntegrationConfig()
 	cfg.Markets = config.SingleMarket("test", name, market)
-	markets, err := exg.NewMarkets(&cfg, exg.MarketOptions{Env: cfg.Env})
+	markets, err := exgmarket.NewMarkets(&cfg, exgmarket.MarketOptions{Env: cfg.Env})
 	if err != nil {
 		return nil, err
 	}

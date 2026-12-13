@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -56,7 +56,7 @@ func TestRuntimeRejectsUnavailableAdapterIdentity(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
 	if _, err := process.NewRuntime(Options{
-		Markets: exg.MarketsOf(&nilInfoExchange{}),
+		Markets: exgmarket.MarketsOf(&nilInfoExchange{}),
 	}); err == nil || !strings.Contains(err.Error(), "adapter identity") {
 		t.Fatalf("unavailable adapter identity error = %v", err)
 	}
@@ -77,7 +77,7 @@ func TestRuntimeRejectsIncompleteAdapterIdentityMetadata(t *testing.T) {
 			process := NewProcess()
 			defer process.Close()
 			if _, err := process.NewRuntime(Options{
-				Markets: exg.MarketsOf(exchange),
+				Markets: exgmarket.MarketsOf(exchange),
 			}); err == nil || !strings.Contains(err.Error(), "adapter identity") {
 				t.Fatalf("incomplete adapter identity error = %v", err)
 			}
@@ -95,7 +95,7 @@ func TestRuntimeFailedConstructionReleasesSIDRegistry(t *testing.T) {
 		},
 		// explicit runtime pairs are validated at construction; configured names only in SyncMarkets
 		Pairs:   []string{"invalid"},
-		Markets: exg.MarketsOf(&invalidConstructionExchange{}),
+		Markets: exgmarket.MarketsOf(&invalidConstructionExchange{}),
 	})
 	if err == nil {
 		t.Fatal("invalid runtime construction unexpectedly succeeded")
@@ -193,7 +193,7 @@ func TestConcurrentFailedConstructionsReleaseSharedSIDState(t *testing.T) {
 					Database: &config.DatabaseConfig{SIDRegistryURL: registryURL},
 				},
 				DataDir: ".",
-				Markets: exg.MarketsOf(exchange),
+				Markets: exgmarket.MarketsOf(exchange),
 				Pairs:   []string{"BTC/USDT"},
 			})
 			results <- err
@@ -236,7 +236,7 @@ func TestRuntimeInvalidSymbolsReleaseParentRegistration(t *testing.T) {
 	defer process.Close()
 	for attempt := 0; attempt < 3; attempt++ {
 		_, err := process.NewRuntime(Options{
-			Context: parent, Markets: exg.MarketsOf(&invalidConstructionExchange{}),
+			Context: parent, Markets: exgmarket.MarketsOf(&invalidConstructionExchange{}),
 			Pairs: []string{"invalid"},
 		})
 		if err == nil {

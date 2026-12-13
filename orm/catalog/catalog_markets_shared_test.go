@@ -4,7 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/orm"
 )
 
@@ -14,7 +15,7 @@ func TestSyncMarketsSharesReservedSIDsAcrossCatalogs(t *testing.T) {
 	allocator := NewSIDAllocatorForNamespace("")
 	sync := func() int32 {
 		venue := orm.NewMarketVenue("fxa", "", orm.StockAt("AAA", "XNAS", 0.01, "America/New_York"))
-		markets := exg.MarketsOf(venue)
+		markets := exgmarket.MarketsOf(venue)
 		catalog := NewCatalogWithAllocatorForVenue(allocator, "fxa")
 		catalog.BindMarkets(markets)
 		if _, err := catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {

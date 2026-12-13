@@ -11,15 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -104,7 +106,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 	if deps.Accounts != rt.Accounts {
 		t.Fatal("Runtime.BizDeps did not expose its owned account execution state")
 	}
-	trader, traderErr := biz.NewTrader(deps)
+	trader, traderErr := trd.NewTrader(deps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -136,8 +138,8 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	}
 	process := NewProcess()
 	defer process.Close()
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
-	markets := exg.MarketsOf(exchange)
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
+	markets := exgmarket.MarketsOf(exchange)
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
@@ -317,7 +319,7 @@ func TestRuntimeRejectsVenueIdentityMismatch(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "runtime", banexg.MarketSpot)}
-	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: func(string, map[string]interface{}) (banexg.Venue, *errs.Error) {
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: func(string, map[string]interface{}) (banexg.Venue, *errs.Error) {
 		return newFakeVenue("adapter", banexg.MarketSpot), nil
 	}})
 	if mErr != nil {
@@ -853,7 +855,7 @@ func TestProcessCloseRejectsConcurrentRuntimeConstructionWithoutLeak(t *testing.
 	}, 1)
 	go func() {
 		rt, err := process.NewRuntime(Options{
-			Markets:   exg.MarketsOf(exchange),
+			Markets:   exgmarket.MarketsOf(exchange),
 			Pairs:     []string{"BTC/USDT"},
 			Scheduler: scheduler,
 		})
@@ -919,7 +921,7 @@ func TestRuntimeBatchCanBackTrader(t *testing.T) {
 	}
 	t.Cleanup(rt.Close)
 
-	trader, traderErr := biz.NewTrader(rt.BizDeps())
+	trader, traderErr := trd.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -934,7 +936,7 @@ func TestRuntimeBizDepsBindingIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(rt.Close)
-	if err := biz.BindRuntimeDeps(rt.BizDeps()); err != nil {
+	if err := trd.BindRuntimeDeps(rt.BizDeps()); err != nil {
 		t.Fatalf("rebind identical Runtime.BizDeps: %v", err)
 	}
 }
@@ -953,11 +955,11 @@ func TestRuntimeTraderBatchStatesDoNotLeak(t *testing.T) {
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 
-	firstTrader, firstTraderErr := biz.NewTrader(first.BizDeps())
+	firstTrader, firstTraderErr := trd.NewTrader(first.BizDeps())
 	if firstTraderErr != nil {
 		t.Fatal(firstTraderErr)
 	}
-	secondTrader, secondTraderErr := biz.NewTrader(second.BizDeps())
+	secondTrader, secondTraderErr := trd.NewTrader(second.BizDeps())
 	if secondTraderErr != nil {
 		t.Fatal(secondTraderErr)
 	}
@@ -1007,7 +1009,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 
 	strategyDeps := second.BizDeps()
 	strategyDeps.Strategies = first.Strategies
-	if _, err := biz.NewTrader(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
+	if _, err := trd.NewTrader(strategyDeps); err == nil || !strings.Contains(err.Error(), "strategy state") {
 		t.Fatalf("cross-runtime strategy state error = %v", err)
 	}
 	if first.Strategies.Core != first.Core {
@@ -1019,7 +1021,7 @@ func TestTraderRejectsStatesBoundToAnotherRuntime(t *testing.T) {
 	// ownership verification.
 	orderDeps.Strategies = second.Strategies
 	orderDeps.Orders = first.Orders
-	if _, err := biz.NewTrader(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
+	if _, err := trd.NewTrader(orderDeps); err == nil || !strings.Contains(err.Error(), "order state") {
 		t.Fatalf("cross-runtime order state error = %v", err)
 	}
 }

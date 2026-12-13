@@ -4,14 +4,16 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/exg/rulemap"
+
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 )
 
 // Every fact of rule.Spec survives persistence: for each asset class, the spec rebuilt from a stored row equals
-// exg.RuleSpec of the market the row was built from, on both backends, and resolves to the same rules.
+// rulemap.RuleSpec of the market the row was built from, on both backends, and resolves to the same rules.
 func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 	resolver, err := profile.NewResolver()
 	if err != nil {
@@ -20,7 +22,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 	catalog := NewCatalog()
 	for i, fx := range orm.InstrumentFixtures() {
 		t.Run(fx.Name, func(t *testing.T) {
-			want, err := exg.RuleSpec(fx.Venue, fx.Market)
+			want, err := rulemap.RuleSpec(fx.Venue, fx.Market)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -31,9 +33,9 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			if ins.ID != 0 || ins.Ver != 0 {
 				t.Fatalf("a new instrument has neither sid nor version: %+v", ins)
 			}
-			if ins.Scope != fx.Scope || ins.Asset != fx.Asset || ins.Kind != fx.Kind || exg.MarketTypeOf(ins.Kind, ins.Inverse) != fx.Legacy ||
+			if ins.Scope != fx.Scope || ins.Asset != fx.Asset || ins.Kind != fx.Kind || exgmarket.MarketTypeOf(ins.Kind, ins.Inverse) != fx.Legacy ||
 				ins.Inverse != fx.Market.Inverse || ins.IsContract() != fx.Market.Contract {
-				t.Fatalf("identity = scope %s asset %s kind %s inverse %v legacy %s", ins.Scope, ins.Asset, ins.Kind, ins.Inverse, exg.MarketTypeOf(ins.Kind, ins.Inverse))
+				t.Fatalf("identity = scope %s asset %s kind %s inverse %v legacy %s", ins.Scope, ins.Asset, ins.Kind, ins.Inverse, exgmarket.MarketTypeOf(ins.Kind, ins.Inverse))
 			}
 			if ins.Base != fx.Market.Base || ins.Quote != fx.Market.Quote || ins.Settle != fx.Market.Settle {
 				t.Fatalf("currencies = %s/%s/%s, want the market's", ins.Base, ins.Quote, ins.Settle)
@@ -65,7 +67,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(spec, want) {
-					t.Fatalf("quest=%v: spec of the stored row differs from exg.RuleSpec\n got  %+v\n want %+v", quest, spec, want)
+					t.Fatalf("quest=%v: spec of the stored row differs from rulemap.RuleSpec\n got  %+v\n want %+v", quest, spec, want)
 				}
 			}
 

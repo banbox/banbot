@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
@@ -25,7 +26,7 @@ func TestSeriesForwardReadKeepsHistoricalEndAndClampsLiveUnfinishedBar(t *testin
 		endMS   = startMS + 4*60*60*1000
 	)
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	exchange := &orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)}}
+	exchange := &orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)}}
 	readEnd := func(backtest, withUnFinish bool) string {
 		var sqlText string
 		q := storage.NewWithStorage(&orm.VisibilityDBStub{QueryX: func(sql string, _ ...interface{}) (pgx.Rows, error) {

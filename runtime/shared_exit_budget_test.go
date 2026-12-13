@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
@@ -84,7 +85,7 @@ func TestSharedGlobalExitBudgetRefreshesFinalCancelFillAndSurvivesRestart(t *tes
 	if err := rt.SharedExecution().Reconcile("global-budget-restart", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgr(rt.Trading, "default")
 	before := len(adapter.trace)
 	// A repeated cancellation of already-consumed pending quantity cannot

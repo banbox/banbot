@@ -134,7 +134,7 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 
 ## 7. 序列化和写后读
 
-Spider 的 NotifySeries/SeriesMsg 已直接携带 DataSeries.Rows，不再传 Arr []*banexg.Kline。BanIO 内部消息外壳使用 gob，payload 经 JSON、压缩及可选加密；DataSeries.Values 的 JSON map 不会自动保留任意整数宽度或自定义 Go 类型，类型严格的源需 schema/解码校验，因子 JSON archive 导入使用 schema。进程内 startup 缓冲采用递归复制，不经过 JSON，可保留具体类型、typed nil、NULL 与缺键。
+Spider 的 NotifySeries/SeriesMsg 已直接携带 DataSeries.Rows，不再传 Arr []*banexg.Kline。BanIO 内部消息外壳使用 gob；Spider 行情流的 payload 是带类型标记的二进制帧（int64/uint64/float64/string/bool/bytes/NULL/嵌套 list、map，其余类型 JSON 兜底），Values 的整数、浮点与 NULL 精确往返，仅 JSON 兜底类型的数字变为 float64，因子 JSON archive 导入使用 schema。进程内 startup 缓冲采用递归复制，不经过 JSON，可保留具体类型、typed nil、NULL 与缺键。
 
 QuestDB INSERT/CTAS 成功后不保证立即可读。依赖后续读取时等待目标行、时间戳、范围或记录数可见，替换前验证新表预期快照；超时保留恢复标记。不要依据一次空读清理恢复状态或删除旧表。同进程元数据优先用定向可见性等待或所属缓存/锁。
 

@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
@@ -166,8 +166,8 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	venue := newPairVenue("runtime", banexg.MarketSpot,
 		spotPair("BTC/USDT", "BTC", "USDT"), spotPair("ETH/USDT", "ETH", "USDT"), spotPair("ETH/USDC", "ETH", "USDC"),
 		spotPair("SOL/USDC", "SOL", "USDC"), spotPair("SOL/USDT", "SOL", "USDT"))
-	markets := &exg.Markets{}
-	usdt := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot}, venue, venue)
+	markets := &exgmarket.Markets{}
+	usdt := markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketSpot}, venue, venue)
 	catalog := syncedCatalog(t, markets)
 	deps := &FilterContext{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets, Config: config.WrapSpec(runtimeConfig, "")},
@@ -183,8 +183,8 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 		t.Fatalf("blocked in the USDT market = %v, want %v", got, want)
 	}
 	// the market's own quote preference comes first
-	usdc := &exg.Markets{}
-	usdcMarket := usdc.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
+	usdc := &exgmarket.Markets{}
+	usdcMarket := usdc.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
 	catalog.BindMarkets(usdc)
 	got, err = block.Apply(deps.forMarket(usdcMarket), slices.Clone(input), 0)
 	if err != nil {
@@ -371,14 +371,14 @@ func TestVolumeMarketSymbolsFollowsTheScopedMarket(t *testing.T) {
 	exchange.info.MarketType = ""
 	for _, test := range []struct {
 		name   string
-		market *exg.MarketCtx
+		market *exgmarket.MarketCtx
 		want   []string
 	}{
-		{"configuration quotes", &exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, []string{"BTC/USDT", "ETH/USDT"}},
-		{"market quotes", &exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"BTC", "USDC"}}, []string{"ETH/BTC", "SOL/USDC"}},
-		{"market type", &exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, []string{"BTC/USDT:USDT"}},
-		{"kind filter", &exg.MarketCtx{Label: "perp", Kinds: []string{orm.KindPerp}}, []string{"BTC/USDT:USDT"}},
-		{"no type", &exg.MarketCtx{Label: "all"}, []string{"BTC/USDT", "BTC/USDT:USDT", "ETH/USDT"}},
+		{"configuration quotes", &exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, []string{"BTC/USDT", "ETH/USDT"}},
+		{"market quotes", &exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"BTC", "USDC"}}, []string{"ETH/BTC", "SOL/USDC"}},
+		{"market type", &exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, []string{"BTC/USDT:USDT"}},
+		{"kind filter", &exgmarket.MarketCtx{Label: "perp", Kinds: []string{orm.KindPerp}}, []string{"BTC/USDT:USDT"}},
+		{"no type", &exgmarket.MarketCtx{Label: "all"}, []string{"BTC/USDT", "BTC/USDT:USDT", "ETH/USDT"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := volumeMarketSymbols(&FilterContext{

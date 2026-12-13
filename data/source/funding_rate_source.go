@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
@@ -141,7 +141,7 @@ func fetchExchangeFundingRates(ctx context.Context, exchange banexg.BanExchange,
 	archiveCutover := currentUTCMonthStartMS() - 1
 	if fetchFrom <= archiveCutover {
 		archEnd := min(endMS, archiveCutover)
-		archRates, available, archErr := exg.FetchFundingRateArchive(ctx, exchange, symbol, fetchFrom, archEnd)
+		archRates, available, archErr := exgvenue.FetchFundingRateArchive(ctx, exchange, symbol, fetchFrom, archEnd)
 		if archErr == nil && available {
 			collected = append(collected, archRates...)
 			fetchFrom = archEnd + 1

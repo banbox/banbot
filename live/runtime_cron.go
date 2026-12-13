@@ -8,22 +8,24 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/biz"
+	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
+
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/marketstate"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rpc"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -99,7 +101,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *datalive.Live
 
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
-func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *ormCatalog.Catalog,
+func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exgmarket.Markets, symbols *ormCatalog.Catalog,
 	snapshot *config.Spec, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
@@ -293,10 +295,10 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 	notify.SendMap(deps.Notifications, message)
 }
 
-// cronEquityCurve records the live equity curve every biz.EquityIntervalMS
+// cronEquityCurve records the live equity curve every trd.EquityIntervalMS
 // (5 minutes, at second 20 to stay clear of the minute-edge jobs). The recorder
 // serializes its own runs, and a failure only logs.
-func cronEquityCurve(scheduler sched.Scheduler, rec *biz.EquityRecorder, deps *biz.RuntimeDeps) {
+func cronEquityCurve(scheduler sched.Scheduler, rec *trd.EquityRecorder, deps *biz.RuntimeDeps) {
 	if scheduler == nil || rec == nil {
 		return
 	}
@@ -339,7 +341,7 @@ type ExecutionRobotCronOptions struct {
 	// Nil disables the delay monitor.
 	Received *marketstate.PairCopiedState
 	// equity is the live equity-curve recorder; set by StartExecutionRobotCrons.
-	equity *biz.EquityRecorder
+	equity *trd.EquityRecorder
 }
 
 // StartExecutionRobotCrons registers the maintenance jobs that are meaningful
@@ -374,7 +376,7 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *datalive.LiveProvider, opts
 		catalog = trader.dataDeps.Catalog
 	}
 	if deps.Orders != nil {
-		opts.equity = biz.NewEquityRecorder(deps, trader.currentTimeMS)
+		opts.equity = trd.NewEquityRecorder(deps, trader.currentTimeMS)
 	}
 	runExecutionRobotCrons(scheduler, deps, dp, catalog, opts.Received, trader.currentTimeMS, opts)
 	if rec := opts.equity; rec != nil {
