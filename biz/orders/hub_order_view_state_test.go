@@ -12,20 +12,19 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
 
 // hubViewTestLot builds a lot of one long BTC order (step 0.1, 1 BTC entered at 100).
-func hubViewTestLot(t *testing.T, m *HubOrderMgr, md func(*store.TimeSeriesMetadata)) *HubProjectedLot {
+func hubViewTestLot(t *testing.T, m *HubOrderMgr, md func(*exacct.TimeSeriesMetadata)) *HubProjectedLot {
 	t.Helper()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1, SourceInfo: map[string]any{"src": "request"}})
-	meta := store.TimeSeriesMetadata{OrderID: 7, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
+	meta := exacct.TimeSeriesMetadata{OrderID: 7, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
 	if md != nil {
 		md(&meta)
 	}
@@ -75,7 +74,7 @@ func TestHubViewProfitFieldsOpenPartialAndClosed(t *testing.T) {
 		t.Fatal("closed view profit", od.Status, od.Profit, od.ProfitRate, od.MaxPftRate)
 	}
 	// Short orders profit from a falling price.
-	short := hubViewTestLot(t, m, func(md *store.TimeSeriesMetadata) { md.Short = true })
+	short := hubViewTestLot(t, m, func(md *exacct.TimeSeriesMetadata) { md.Short = true })
 	short.Entered, short.EntryCost = 10, dnum.NewFromInt(100)
 	m.marks["BTC"] = 90
 	od, _ = m.viewLocked(short, true)
@@ -149,7 +148,7 @@ func TestHubViewStrategyInfoSurvivesRebuildCloneAndRestart(t *testing.T) {
 
 func TestHubViewPartialExplicitExitKeepsRemainderClosable(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	lot := hubViewTestLot(t, m, func(md *store.TimeSeriesMetadata) {
+	lot := hubViewTestLot(t, m, func(md *exacct.TimeSeriesMetadata) {
 		md.ExitTag, md.ExitQuantitySteps = "half", 5
 	})
 	od, _ := m.viewLocked(lot, false) // acceptance view: 5 of 10 steps
@@ -177,7 +176,7 @@ func TestHubViewPartialExplicitExitKeepsRemainderClosable(t *testing.T) {
 
 func TestHubViewFullExplicitExitKeepsTag(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	lot := hubViewTestLot(t, m, func(md *store.TimeSeriesMetadata) {
+	lot := hubViewTestLot(t, m, func(md *exacct.TimeSeriesMetadata) {
 		md.ExitTag, md.ExitQuantitySteps = "all", 10
 	})
 	od, _ := m.viewLocked(lot, true)
@@ -194,7 +193,7 @@ func TestHubViewFullExplicitExitKeepsTag(t *testing.T) {
 		t.Fatal("closed order lost its tag", od.ExitTag)
 	}
 	// Journals / metadata without a reduction size keep the old behaviour.
-	legacy := hubViewTestLot(t, m, func(md *store.TimeSeriesMetadata) { md.ExitTag = "oco_cancel" })
+	legacy := hubViewTestLot(t, m, func(md *exacct.TimeSeriesMetadata) { md.ExitTag = "oco_cancel" })
 	if od, _ = m.viewLocked(legacy, true); od.ExitTag != "oco_cancel" {
 		t.Fatal("tag without size must stay", od.ExitTag)
 	}
@@ -227,11 +226,11 @@ func TestHubViewCancelledEntryRemainderBecomesFullEnter(t *testing.T) {
 func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	m := hubProjectionTestManager(t)
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
-	entry := store.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
+	entry := exacct.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
 	record := exacct.TimeSeriesProjectionRecord{TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: entry}
 	fillEntry, _ := json.Marshal(ledger.FillReport{OrderID: "entry", Steps: 10, Price: dnum.NewFromInt(100)})
 	fillExit, _ := json.Marshal(ledger.FillReport{OrderID: "exit", Steps: 10, Price: dnum.NewFromInt(110)})
-	events := []store.CommittedEvent{{ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 1, Payload: fillEntry, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}}
+	events := []exacct.CommittedEvent{{ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 1, Payload: fillEntry, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}}
 	var mu sync.Mutex
 	page := exacct.TimeSeriesProjectionPage{Snapshot: ledger.AccountSnapshot{Checkpoint: 1, Lots: []ledger.VirtualLot{{Strategy: "a", ID: "lot", SignedSteps: 10}}}, Records: []exacct.TimeSeriesProjectionRecord{record}, Events: events, Pending: []ledger.PendingDefinition{{Order: ledger.PendingOrder{Strategy: "a", Lot: "lot", Entry: ledger.EligibleIntent{QuantitySteps: 10, FilledSteps: 10}}}}}
 	cursor := int64(0)
@@ -260,7 +259,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	client := hub.NewHubClient(filepath.Join(dir, "s"))
+	client := testkit.NewHubClient(filepath.Join(dir, "s"))
 	defer client.Close()
 	m.Config.Client = client
 	var exitFill *ormo.InOutOrder
@@ -303,7 +302,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	mu.Lock()
 	page.Snapshot.Checkpoint = 2
 	page.Snapshot.Lots = nil
-	page.Events = []store.CommittedEvent{{ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillExit, Ledger: []ledger.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -10, RealizedPnL: dnum.NewFromInt(10)}}}}
+	page.Events = []exacct.CommittedEvent{{ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillExit, Ledger: []ledger.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -10, RealizedPnL: dnum.NewFromInt(10)}}}}
 	page.Pending = nil
 	mu.Unlock()
 	if err = m.Poll(false); err != nil {

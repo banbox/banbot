@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
@@ -19,15 +18,15 @@ func TestHubEntryEndCauseMapping(t *testing.T) {
 	m.Journal.Commands = map[string]*HubFrozenCommand{"a/exit/c1": {Exit: &exacct.TimeSeriesExitCommand{ID: "c1", ExitTag: "my_cancel"}}}
 	cases := []struct {
 		name     string
-		ev       store.StrategyAcceptedEvent
+		ev       exacct.StrategyAcceptedEvent
 		tag, why string
 		cancel   bool
 	}{
-		{"owner OCO loser", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-oco_filled_sibling-9", Rejected: "oco_filled_sibling"}, ExitTagOCOCancel, "oco_filled_sibling", false},
-		{"owner isolation", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "isolated-risk_limit-9", Rejected: "risk_limit"}, core.ExitTagForceExit, "risk_limit", false},
-		{"robot OCO cancel_entry", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "ts/s/3" + hubFollowupOCO}, ExitTagOCOCancel, "", false},
-		{"strategy exit request", store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "c1"}, "my_cancel", "", true},
-		{"strategy exit without a journaled command", store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "other"}, core.ExitTagForceExit, "", true},
+		{"owner OCO loser", exacct.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-oco_filled_sibling-9", Rejected: "oco_filled_sibling"}, ExitTagOCOCancel, "oco_filled_sibling", false},
+		{"owner isolation", exacct.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "isolated-risk_limit-9", Rejected: "risk_limit"}, core.ExitTagForceExit, "risk_limit", false},
+		{"robot OCO cancel_entry", exacct.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "ts/s/3" + hubFollowupOCO}, ExitTagOCOCancel, "", false},
+		{"strategy exit request", exacct.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "c1"}, "my_cancel", "", true},
+		{"strategy exit without a journaled command", exacct.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "other"}, core.ExitTagForceExit, "", true},
 	}
 	for _, c := range cases {
 		lot := &HubProjectedLot{}
@@ -38,10 +37,10 @@ func TestHubEntryEndCauseMapping(t *testing.T) {
 	}
 	// Edits and ladder follow-ups never end an entry; a lot with fills is not an unfilled end.
 	lot := &HubProjectedLot{}
-	m.captureEntryEndLocked(lot, store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "x" + hubFollowupEdit})
-	m.captureEntryEndLocked(lot, store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "x" + HubFollowupLadder})
+	m.captureEntryEndLocked(lot, exacct.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "x" + hubFollowupEdit})
+	m.captureEntryEndLocked(lot, exacct.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "x" + HubFollowupLadder})
 	filled := &HubProjectedLot{LotTotals: LotTotals{Entered: 1}}
-	m.captureEntryEndLocked(filled, store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-x-1", Rejected: "x"})
+	m.captureEntryEndLocked(filled, exacct.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-x-1", Rejected: "x"})
 	if lot.EndTag != "" || filled.EndTag != "" {
 		t.Fatal("edit/ladder/filled lots must not capture an end", lot.EndTag, filled.EndTag)
 	}

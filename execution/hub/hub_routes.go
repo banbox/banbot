@@ -93,8 +93,6 @@ type hubLifecycleReply struct{ Snapshot *lifecycle.Snapshot }
 
 func (r hubPolicyResumeReply) HubSendFailed(err error) bool { return r.Receipt.HubSendFailed(err) }
 
-func (r HubTargetRecovery) HubSendFailed(err error) bool { return err != nil && r.Found }
-
 var (
 	routeWriterLease = NewHubRoute("writer-lease", func(ctx context.Context, h *Hub, r hubStrategyReq) (HubWriterLease, error) {
 		return h.WriterLease(ctx, r.Account, r.Strategy)

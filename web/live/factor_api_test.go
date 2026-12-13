@@ -15,9 +15,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/dnum"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/live/portfolio"
@@ -94,7 +93,7 @@ func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) 
 		{Strategy: "alpha", ID: "factor:3", Instrument: inst, SignedSteps: 9},
 		{Strategy: "time-series", ID: "order:1", Instrument: inst, SignedSteps: 12},
 	}}
-	plan := &hubpkg.DashboardTargetPlan{DecisionMS: 42, Targets: []ledger.ExecutableTarget{
+	plan := &exacct.DashboardTargetPlan{DecisionMS: 42, Targets: []ledger.ExecutableTarget{
 		{Strategy: "alpha", Lot: "factor:1", Instrument: "BTC", SignedSteps: -10},
 		{Strategy: "beta", Lot: "factor:1", Instrument: "BTC", SignedSteps: 4},
 	}}
@@ -123,7 +122,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := testkit.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,17 +143,17 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
-		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+	hub, err := testkit.NewHub(func(context.Context, testkit.HubAccountRegistration) (testkit.HubAccountBinding, error) {
+		return testkit.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hub.Close()
-	if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err := hub.Register(ctx, testkit.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	client := hubpkg.NewLocalHubPort(hub)
+	client := testkit.NewLocalHubPort(hub)
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = key.Account
 	deps.Config = config.NewSpec(&config.Config{
@@ -185,7 +184,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		}
 	}
 
-	deps.HubOrderBridge.Client = struct{ hubpkg.HubPort }{client}
+	deps.HubOrderBridge.Client = struct{ exacct.HubPort }{client}
 	result = read()
 	if !result.Enabled || !result.Hub || !result.LedgerReady || result.RebalanceMS != 0 || len(result.Positions) != 0 {
 		t.Fatalf("Hub without target query lost ledger status: %+v", result)
@@ -223,7 +222,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		t.Fatalf("dashboard reads advanced the ledger: %d -> %d (%v)", before.Checkpoint, after.Checkpoint, err)
 	}
 	release()
-	legacyClient := struct{ hubpkg.HubPort }{client}
+	legacyClient := struct{ exacct.HubPort }{client}
 	releaseOld, err := orders.BindHubAccountReader(deps, legacyClient, key, ledger.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
