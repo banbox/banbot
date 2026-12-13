@@ -2,12 +2,12 @@ package orders
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution/store"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/web/live/common"
 )
 
 // orderHaltOf is the dashboard form of the guard state.
-func orderHaltOf(halt store.OrderHalt) *OrderHaltStatus {
+func orderHaltOf(halt exacct.OrderHalt) *OrderHaltStatus {
 	return &OrderHaltStatus{Halted: halt.Halted, SinceMS: halt.SinceMS, Sent: halt.Sent, Limit: halt.Limit,
 		WindowMS: halt.Window.Milliseconds(), Reason: halt.Reason, Restored: halt.Restored}
 }

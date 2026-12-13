@@ -1,12 +1,12 @@
 package biz
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 )
 
 // HubDashboardReader exposes ledger and mark reads of a Hub account. Newer ports can also implement the optional
@@ -109,12 +109,12 @@ func (l DashboardLedger) AccountView(ctx context.Context, marks ledger.Marks) (v
 
 // OrderHalt reads the order-rate halt of the bound account: the embedded one directly, a Hub one through the Hub
 // RPC. ok is false when no account is bound or the Hub does not answer.
-func (l DashboardLedger) OrderHalt(ctx context.Context) (halt store.OrderHalt, ok bool) {
+func (l DashboardLedger) OrderHalt(ctx context.Context) (halt exacct.OrderHalt, ok bool) {
 	if l.owner != nil {
 		return l.owner.Service().OrderHalt(), true
 	}
 	if hub, can := l.Hub.(interface {
-		OrderHaltStatus(context.Context, ledger.AccountKey) (store.OrderHalt, error)
+		OrderHaltStatus(context.Context, ledger.AccountKey) (exacct.OrderHalt, error)
 	}); can {
 		if h, err := hub.OrderHaltStatus(ctx, l.Account); err == nil {
 			return h, true
@@ -138,14 +138,14 @@ func (l DashboardLedger) ResetOrderHalt(ctx context.Context, by string) (bound b
 }
 
 // Targets reads the latest factor target plan of the bound account; nil when unavailable.
-func (l DashboardLedger) Targets(ctx context.Context) *hub.DashboardTargetPlan {
+func (l DashboardLedger) Targets(ctx context.Context) *exacct.DashboardTargetPlan {
 	if l.owner != nil {
 		if view, err := l.owner.LatestPlan(ctx); err == nil {
-			return &hub.DashboardTargetPlan{DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets}
+			return &exacct.DashboardTargetPlan{DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets}
 		}
 	}
 	if hub, ok := l.Hub.(interface {
-		DashboardTargets(context.Context, ledger.AccountKey) (*hub.DashboardTargetPlan, error)
+		DashboardTargets(context.Context, ledger.AccountKey) (*exacct.DashboardTargetPlan, error)
 	}); ok {
 		if plan, err := hub.DashboardTargets(ctx, l.Account); err == nil {
 			return plan

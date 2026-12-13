@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -37,7 +36,7 @@ func hubDropTag(code string) string {
 // captureEntryEndLocked records why an unfilled lot ended when the event that
 // ended it is replayed (the owner's pending definition alone cannot tell
 // cancel, OCO and isolation apart, and may be dropped afterwards).
-func (m *HubOrderMgr) captureEntryEndLocked(lot *HubProjectedLot, accepted store.StrategyAcceptedEvent) {
+func (m *HubOrderMgr) captureEntryEndLocked(lot *HubProjectedLot, accepted exacct.StrategyAcceptedEvent) {
 	if lot.Entered != 0 || lot.Exited != 0 || lot.EndNotified {
 		return
 	}

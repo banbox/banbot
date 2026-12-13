@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/biz"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution/hub"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/live/common"
@@ -55,11 +55,11 @@ func (h *Portfolio) readFactorState(ctx context.Context) FactorDashboardState {
 	return state
 }
 
-func (h *Portfolio) ReadDashboardTargets(ctx context.Context, ledger common.DashboardLedger) *hub.DashboardTargetPlan {
+func (h *Portfolio) ReadDashboardTargets(ctx context.Context, ledger common.DashboardLedger) *exacct.DashboardTargetPlan {
 	return ledger.Targets(ctx)
 }
 
-func FactorStateFromLedger(configured bool, plan *hub.DashboardTargetPlan, snapshot *ledger.AccountSnapshot) FactorDashboardState {
+func FactorStateFromLedger(configured bool, plan *exacct.DashboardTargetPlan, snapshot *ledger.AccountSnapshot) FactorDashboardState {
 	state := FactorDashboardState{Enabled: configured, LedgerReady: snapshot != nil, Positions: []factorPosition{}}
 	type lotKey struct {
 		strategy   ledger.StrategyID

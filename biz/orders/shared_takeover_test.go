@@ -29,7 +29,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 	if err := store.SaveStrategyCheckpoint(ctx, checkpoint.Strategy, checkpoint.Name, checkpoint.Payload); err != nil {
 		t.Fatal(err)
 	}
-	state := sharedTSCheckpoint{store: store, ctx: ctx, Orders: map[string]*sharedTSOrder{}}
+	state := sharedTSCheckpoint{records: store, ctx: ctx, Orders: map[string]*sharedTSOrder{}}
 	manager := &SharedOrderMgr{config: &biz.SharedOrderBridgeConfig{Instruments: map[string]ledger.Instrument{"BTC": instrument}}}
 	definitions, err := manager.pendingDefinitions(&state)
 	if err != nil || len(definitions) != 1 || definitions[0].Order.Desired != 3 {
@@ -59,7 +59,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 	if err := store.SaveStrategyCheckpoint(ctx, checkpoint.Strategy, checkpoint.Name, checkpoint.Payload); err != nil {
 		t.Fatal(err)
 	}
-	state = sharedTSCheckpoint{store: store, ctx: ctx, Orders: map[string]*sharedTSOrder{}}
+	state = sharedTSCheckpoint{records: store, ctx: ctx, Orders: map[string]*sharedTSOrder{}}
 	definitions, err = manager.pendingDefinitions(&state)
 	if err != nil || len(definitions) != 0 {
 		t.Fatal("settled history was reintroduced as an active zero target", definitions, err)

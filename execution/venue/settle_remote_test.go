@@ -757,8 +757,8 @@ func TestSettleHostCatchUpIsBoundedAndOrdered(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := len(days)
-	if first != settleTickBudget || !host.Health().Backlog {
-		t.Fatalf("first tick delivered %d (backlog %v), want the budget %d", first, host.Health().Backlog, settleTickBudget)
+	if first != accountpkg.SettleTickBudget || !host.Health().Backlog {
+		t.Fatalf("first tick delivered %d (backlog %v), want the budget %d", first, host.Health().Backlog, accountpkg.SettleTickBudget)
 	}
 	for host.Health().Backlog {
 		if err := host.Retry(); err != nil {

@@ -173,19 +173,34 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if callbacks != 1 {
 		t.Fatalf("TS callback did not execute: %d", callbacks)
 	}
-	if updateErr := manager.UpdateByDataSeries(nil, nil); updateErr != nil {
-		t.Fatal(updateErr)
-	}
-	orders, lock := rt.Orders.GetOpenODs("default")
-	lock.Lock()
-	defer lock.Unlock()
-	if len(orders) != 1 {
-		t.Fatalf("TS order missing from shared account: %+v", orders)
-	}
-	for _, order := range orders {
-		if order.Strategy != "mixed-live-ts" || order.Enter.Filled != 1 {
-			t.Fatalf("TS execution attribution/fill: %+v", order)
+	// The paper venue reports the fill on its private report stream and the account's report worker applies it
+	// asynchronously, so the fill reaches the projection some time after the command was accepted: poll the
+	// projection until the fill is folded in instead of assuming it already is (under CPU load it is not).
+	deadline := time.Now().Add(10 * time.Second)
+	var last string
+	for polls := 0; ; polls++ {
+		if updateErr := manager.UpdateByDataSeries(nil, nil); updateErr != nil {
+			t.Fatal(updateErr)
 		}
+		orders, lock := rt.Orders.GetOpenODs("default")
+		lock.Lock()
+		ok := len(orders) == 1
+		last = fmt.Sprintf("%d orders", len(orders))
+		for _, order := range orders {
+			last = fmt.Sprintf("strategy=%q filled=%v", order.Strategy, order.Enter.Filled)
+			ok = ok && order.Strategy == "mixed-live-ts" && order.Enter.Filled == 1
+		}
+		lock.Unlock()
+		if ok {
+			if polls > 0 {
+				t.Logf("fill folded into the projection after %d extra polls (asynchronous report delivery)", polls)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("TS order missing from shared account or not filled/attributed within 10s after %d polls: %s", polls, last)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
