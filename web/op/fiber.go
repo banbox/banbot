@@ -62,6 +62,9 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 		if err != nil {
 			return ErrHandler(c, err)
 		}
+		if reply, ok := out.(Reply); ok {
+			return reply.Send(c)
+		}
 		return c.JSON(out)
 	}
 }
