@@ -58,8 +58,8 @@ func factorYAMLFixture(t *testing.T) (string, string) {
 	return dir, path
 }
 
-func loadFactorYAMLSpec(paths []string) (*config.RunSpec, error) {
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: config.ArrString(paths), NoDefault: true}, false)
+func loadFactorYAMLSpec(paths []string) (*config.Spec, error) {
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString(paths), NoDefault: true}, false)
 	if err != nil {
 		return nil, err
 	}

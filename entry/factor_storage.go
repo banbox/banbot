@@ -28,8 +28,8 @@ import (
 
 // Preflight is side-effect free: neither a database nor execution account is
 // opened before the definition, range, budgets and PIT policy are accepted.
-func preflightFactorStorageConfig(spec *config.RunSpec, c *runner.Config) error {
-	u := spec.Config()
+func preflightFactorStorageConfig(spec *config.Spec, c *runner.Config) error {
+	u := spec.View()
 	pit, _ := u.Data["pit_policy"].(string)
 	if pit != "static-approximation" && pit != "strict" {
 		return errors.New("factor: ordinary historical storage requires explicit data.pit_policy: static-approximation; strict requires an immutable revision reader")
@@ -37,7 +37,7 @@ func preflightFactorStorageConfig(spec *config.RunSpec, c *runner.Config) error 
 	if pit == "strict" {
 		return errors.New("factor: strict PIT cannot be proven by the ordinary latest-value storage adapter; use an immutable revision archive or an attested HistoricalInputFactory")
 	}
-	snapshot, err := spec.RuntimeSnapshot()
+	snapshot, err := spec.ForRuntime()
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func (f *factorStorageInput) Open(ctx context.Context, c runner.Config, chunk ru
 }
 
 type factorStorageAssembly struct {
-	spec      *config.RunSpec
+	spec      *config.Spec
 	runtime   *runtimectx.Runtime
 	requests  []data.SubscriptionRequest
 	query     func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)
@@ -182,9 +182,9 @@ type factorStorageAssembly struct {
 
 // weightsOnlyFactorRun reports whether the run is factor Weights replay only (no time-series policy, no Events/Trade
 // strategy): the one path validated for static pairs the exchange no longer lists.
-func weightsOnlyFactorRun(spec *config.RunSpec, configs []runner.Config) bool {
-	for _, policy := range spec.Config().RunPolicy {
-		if policy.Engine != config.EngineFactor {
+func weightsOnlyFactorRun(spec *config.Spec, configs []runner.Config) bool {
+	for _, policy := range spec.View().Policies {
+		if !policy.IsEngine(config.EngineFactor) {
 			return false
 		}
 	}
@@ -198,14 +198,14 @@ func weightsOnlyFactorRun(spec *config.RunSpec, configs []runner.Config) bool {
 
 // prepareFactorStorageInputs keeps the source session alive until all replay
 // consumers have stopped and joined. It never exports a temporary archive.
-func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config) ([]runner.Config, func() error, error) {
+func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, error) {
 	out, cleanup, _, err := prepareFactorStorageInputsReport(ctx, args, spec, configs)
 	return out, cleanup, err
 }
 
 // prepareFactorStorageInputsReport is prepareFactorStorageInputs that also returns the pool members the pair refresh left
 // out because they have no stored data inside the backtest window (run.json skipped_pairs; nil when none).
-func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config) ([]runner.Config, func() error, []orm.SkippedPair, error) {
+func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []orm.SkippedPair, error) {
 	var skippedOut []orm.SkippedPair
 	if ctx == nil {
 		return nil, nil, nil, errors.New("factor: historical storage context is required")
@@ -307,14 +307,14 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	return prepared, cleanup, skippedOut, nil
 }
 
-func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task *runtimectx.Runtime, configs []runner.Config, pairs []*orm.Instrument, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
+func assembleFactorStorageInputs(ctx context.Context, spec *config.Spec, task *runtimectx.Runtime, configs []runner.Config, pairs []*orm.Instrument, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
 	if task == nil || task.Catalog == nil || task.Symbols == nil || query == nil {
 		return nil, errors.New("factor: storage runtime, source catalog, symbols and page reader required")
 	}
 	configs = slices.Clone(configs)
-	u := spec.Config()
-	policies := []*config.PolicyV2{}
-	for _, policy := range u.RunPolicy {
+	u := spec.View()
+	policies := []*config.RunPolicyConfig{}
+	for _, policy := range u.Policies {
 		if policy.Engine == config.EngineFactor {
 			policies = append(policies, policy)
 		}
@@ -385,7 +385,7 @@ func attachFactorStorageSideInputs(ctx context.Context, task *runtimectx.Runtime
 }
 
 // resolveFactorStorageUniverse derives the default storage universe for a config whose snapshot names none.
-func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, policy *config.PolicyV2, pairs []*orm.Instrument) error {
+func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, policy *config.RunPolicyConfig, pairs []*orm.Instrument) error {
 	selected := pairs
 	if len(policy.Pairs) > 0 {
 		// a policy names its pairs in each of its own markets
@@ -615,7 +615,7 @@ type factorStorageReadOptions struct {
 
 // storageReadOptions decodes the page/prefetch tuning keys of the run's data section.
 func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (factorStorageReadOptions, error) {
-	u := a.spec.Config()
+	u := a.spec.View()
 	o := factorStorageReadOptions{page: 20000}
 	if value, ok := u.Data["page_rows"]; ok {
 		if err := decodeFactorFields(map[string]any{"PageRows": value}, &struct{ PageRows *int }{&o.page}); err != nil {
@@ -675,8 +675,8 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.S
 }
 
 func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Config, extra []*orm.Subscription) ([]runner.Config, error) {
-	u := a.spec.Config()
-	snapshot, snapshotErr := a.spec.RuntimeSnapshot()
+	u := a.spec.View()
+	snapshot, snapshotErr := a.spec.ForRuntime()
 	if snapshotErr != nil {
 		return nil, snapshotErr
 	}

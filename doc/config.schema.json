@@ -1,0 +1,5509 @@
+{
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "account_pull_secs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Interval in seconds of the periodic account balance and position refresh.",
+      "default": 60,
+      "minimum": 0
+    },
+    "accounts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Trading accounts keyed by name; one account belongs to one trading venue.",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "api_server": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "pwd": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pwd_hash": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "description": "Per-account API server credentials: pwd / pwd_hash and role.",
+            "additionalProperties": false
+          },
+          "leverage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Leverage override of this account.",
+            "minimum": 0
+          },
+          "margin_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides the root margin_mode for this account."
+          },
+          "max_open_orders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum number of open orders of the account.",
+            "minimum": 0
+          },
+          "max_pair": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum number of pairs traded at the same time.",
+            "minimum": 0
+          },
+          "max_stake_amt": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Maximum amount of a single order.",
+            "minimum": 0
+          },
+          "no_trade": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The account never trades; it only carries credentials or reads."
+          },
+          "prod": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "api_key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "API key."
+              },
+              "api_secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "API secret."
+              },
+              "extra": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "Venue specific account options, passed in CamelCase; every value is treated as a secret."
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Password / passphrase some venues need."
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Access token."
+              },
+              "uid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Account or user id some venues need besides the key (an identifier, not a secret)."
+              }
+            },
+            "description": "Production credentials.",
+            "additionalProperties": false
+          },
+          "rpc_channels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "description": "Notification channels bound to the account."
+          },
+          "stake_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Multiple of the billing amount relative to the benchmark amount.",
+            "minimum": 0
+          },
+          "test": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "api_key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "API key."
+              },
+              "api_secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "API secret."
+              },
+              "extra": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "Venue specific account options, passed in CamelCase; every value is treated as a secret."
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Password / passphrase some venues need."
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Access token."
+              },
+              "uid": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Account or user id some venues need besides the key (an identifier, not a secret)."
+              }
+            },
+            "description": "Testnet credentials.",
+            "additionalProperties": false
+          },
+          "venue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "api_server": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "CORS_origins": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Origins allowed to access the API (banweb address)."
+        },
+        "allow_unauthenticated_chart_api": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Allow the chart API without login."
+        },
+        "bind_ip": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Bind address; 0.0.0.0 exposes it to the public network."
+        },
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enable the API server."
+        },
+        "enforce_legacy_write_roles": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enforce roles on the legacy write APIs."
+        },
+        "jwt_secret_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Key used to sign tokens."
+        },
+        "login_guard": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "global_per_minute": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lock_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_failures": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_lock_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "window_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "Login brute-force protection parameters.",
+          "additionalProperties": false
+        },
+        "mcp": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "allow_real_account": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "approvals": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "blocked": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "enable": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "max_consecutive_failures": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "node": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rules": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "account": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "actions": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "allow_params": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "max": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "min": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "allow_symbols": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "daily_max_calls": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "daily_max_notional": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "max_calls": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "max_cumulative": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "max_in_flight": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "max_order": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "pairs": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "principal": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "reduce_only": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "strategies": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "valid_from": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "valid_until": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "slippage_buffer": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "enable": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "gateway_link": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "dashboard_url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "enable": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "grants": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "node_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "token_file": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "write_actions": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "gateway_read": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "grants": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "token_env": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "token_file": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "level": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "description": "MCP settings of the API server.",
+          "additionalProperties": false
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Local listening port.",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "pow_captcha": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "challenge_per_minute": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "enable": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "max_number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ttl_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "Built-in proof-of-work login captcha; exclusive with turnstile.",
+          "additionalProperties": false
+        },
+        "trusted_proxy_header": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Request header carrying the real client IP behind a trusted reverse proxy; empty trusts none."
+        },
+        "turnstile": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "enable": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "secret_env": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "secret_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "site_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "description": "Cloudflare Turnstile on the login endpoint.",
+          "additionalProperties": false
+        },
+        "users": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "acc_roles": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "Role per account.",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "allow_ips": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "description": "Allowed client IPs."
+              },
+              "exp_hours": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Token expiration in hours (default 168).",
+                "minimum": 0
+              },
+              "mcp_level": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "MCP permission level."
+              },
+              "pwd": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Password."
+              },
+              "pwd_hash": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "bcrypt password hash."
+              },
+              "user": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "User name."
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Login users."
+        },
+        "verbosity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Detail level of API responses."
+        }
+      },
+      "description": "API server through which the robot is controlled externally.",
+      "additionalProperties": false
+    },
+    "base_currency": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Currency the account is denominated in; derived from the markets quote when all agree."
+    },
+    "bt_bar_order_seed": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar."
+    },
+    "bt_delist_penalty_bps": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Extra adverse basis points on a delist exit, on top of bt_slippage_bps; 0 = off.",
+      "minimum": 0
+    },
+    "bt_fresh_equity": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest equity curve and bankruptcy check use the open orders profit now (default on); false reproduces the pre-level-12 curve."
+    },
+    "bt_funding_apr": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Backtest: approximate funding rate of linear contract positions in percent per year (positive: longs pay, shorts receive); 0 = off."
+    },
+    "bt_gap_bars": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Backtest data-gap guard: more than N missing bars between two bars of a symbol force-closes its open orders at the last known price; 0 = off.",
+      "minimum": 0
+    },
+    "bt_gap_min_hours": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "The data hole must also exceed this many hours (default 48).",
+      "minimum": 0
+    },
+    "bt_in_live": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cron": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mail_to": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "description": "Removed: setting it only logs a warning.",
+      "additionalProperties": false
+    },
+    "bt_legacy_approx_funding": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Restore the unilateral long-only bt_funding_apr charging of earlier versions."
+    },
+    "bt_legacy_intrabar": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy intra-bar price path when comparing with historical results."
+    },
+    "bt_legacy_order_metrics": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy order drawdown statistics when comparing with historical results."
+    },
+    "bt_legacy_wallet_price": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy margin valuation time when comparing with historical results."
+    },
+    "bt_net_cost": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Backtest order latency in seconds, usable to simulate slippage.",
+      "default": 15,
+      "minimum": 0
+    },
+    "bt_no_kline_download": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage."
+    },
+    "bt_record_signals": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest: record every strategy signal in the report."
+    },
+    "bt_rules_before_first": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Rules applied before the earliest stored rule version of an instrument: relaxed (default; keep tick/lot rounding, drop minimums) or earliest.",
+      "enum": [
+        "relaxed",
+        "earliest"
+      ]
+    },
+    "bt_rules_floor_notional": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "relaxed only: lower bound of the minimum order value applied before the first version; 0 = none.",
+      "minimum": 0
+    },
+    "bt_rules_floor_qty": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "relaxed only: lower bound of the minimum order quantity applied before the first version; 0 = none.",
+      "minimum": 0
+    },
+    "bt_slippage_bps": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Backtest: one-sided adverse slippage in basis points on market and stop fills; 0 = off.",
+      "minimum": 0
+    },
+    "bt_strict": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Strict backtest mode (replay coverage / compatible wallet semantics)."
+    },
+    "charge_on_bomb": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest: top the wallet up automatically after a liquidation and keep running."
+    },
+    "close_on_stuck": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Live: close every position when no kline arrived for this many minutes.",
+      "default": 20,
+      "minimum": 0
+    },
+    "concur_num": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Concurrent kline downloads (symbols at once).",
+      "default": 2,
+      "minimum": 0
+    },
+    "config_version": {
+      "type": "integer",
+      "description": "Optional and ignored.",
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "archive": {
+          "type": "string",
+          "minLength": 1
+        },
+        "max_records": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "page_rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pit_policy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prefetch_concurrency": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "prefetch_rows": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "description": "Factor engine data-source overrides.",
+      "additionalProperties": false
+    },
+    "database": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "auto_create": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Create the database/schema when missing."
+        },
+        "db_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "questdb or timescale; auto-detected when empty.",
+          "enum": [
+            "questdb",
+            "timescale"
+          ]
+        },
+        "ilp_addr": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "QuestDB HTTP endpoint for ILP bulk writes (host:port or http(s)://host:port); default \u003curl host\u003e:9000; \"off\" disables ILP."
+        },
+        "max_pool_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum pooled connections.",
+          "minimum": 0
+        },
+        "qdb_max_mem_mb": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "QuestDB maximum memory in MB, default 16384.",
+          "minimum": 0
+        },
+        "qdb_mem_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "QuestDB memory usage ratio (0..1), default 0.3.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "retention": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Data retention period."
+        },
+        "sid_registry_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PostgreSQL registry for QuestDB multi-writer SID allocation."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Connection URL (postgres://... for QuestDB PGWire or TimescaleDB)."
+        }
+      },
+      "description": "Database connection and tuning.",
+      "additionalProperties": false
+    },
+    "display_timezone": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Timezone name used to display and parse calendar times; empty = the host timezone."
+    },
+    "draw_balance_over": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Backtest: the part of the balance above this value is withdrawn and no longer traded; 0 = off.",
+      "minimum": 0
+    },
+    "env": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Run environment: prod (production network), test (testnet), dry_run (simulated live trading).",
+      "default": "dry_run",
+      "enum": [
+        "prod",
+        "test",
+        "dry_run"
+      ]
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "accounts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "funding_policy": {
+                "type": "string",
+                "minLength": 1
+              },
+              "history": {
+                "type": "string",
+                "minLength": 1
+              },
+              "hub_socket": {
+                "type": "string",
+                "minLength": 1
+              },
+              "instruments": {
+                "type": "object",
+                "properties": {
+                  "funding_policy": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "history": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "hub_socket": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "instruments": {
+                    "type": "object",
+                    "properties": {
+                      "funding_policy": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "history": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "hub_socket": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "instruments": {
+                        "type": "object",
+                        "properties": {
+                          "funding_policy": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "history": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "hub_socket": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "instruments": {
+                            "type": "object",
+                            "properties": {
+                              "funding_policy": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "history": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "hub_socket": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "instruments": {
+                                "type": "object",
+                                "properties": {
+                                  "funding_policy": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "history": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "hub_socket": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "instruments": {
+                                    "type": "object",
+                                    "properties": {
+                                      "funding_policy": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "history": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "hub_socket": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "instruments": {
+                                        "type": "object",
+                                        "properties": {
+                                          "funding_policy": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "history": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "hub_socket": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "instruments": {
+                                            "type": "object",
+                                            "properties": {
+                                              "funding_policy": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "history": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "hub_socket": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "instruments": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "funding_policy": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "history": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "hub_socket": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "instruments": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "funding_policy": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "history": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "hub_socket": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "instruments": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "funding_policy": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "history": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "hub_socket": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "instruments": {
+                                                            "type": "object"
+                                                          },
+                                                          "live_provider": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "margin_rate": {
+                                                            "type": [
+                                                              "string",
+                                                              "number"
+                                                            ],
+                                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                                          },
+                                                          "max_account_margin": {
+                                                            "type": [
+                                                              "string",
+                                                              "number"
+                                                            ],
+                                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                                          },
+                                                          "max_virtual_gross": {
+                                                            "type": [
+                                                              "string",
+                                                              "number"
+                                                            ],
+                                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                                          },
+                                                          "mode": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "research",
+                                                              "weights",
+                                                              "events",
+                                                              "paper",
+                                                              "live",
+                                                              "trade",
+                                                              "backtest"
+                                                            ]
+                                                          },
+                                                          "near_limit_bps": true,
+                                                          "order_mode": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "local",
+                                                              "exchange_first"
+                                                            ]
+                                                          },
+                                                          "paper_fill_model": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "protection_mode": {
+                                                            "type": "string",
+                                                            "enum": [
+                                                              "software",
+                                                              "native_preferred"
+                                                            ]
+                                                          },
+                                                          "sender_lease_dir": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "store": {
+                                                            "type": "string",
+                                                            "minLength": 1
+                                                          },
+                                                          "strategy_gross_limit": {
+                                                            "type": [
+                                                              "string",
+                                                              "number"
+                                                            ],
+                                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                                          },
+                                                          "ts_facade": {
+                                                            "description": "Removed key.",
+                                                            "not": true
+                                                          }
+                                                        },
+                                                        "additionalProperties": false
+                                                      },
+                                                      "live_provider": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "margin_rate": {
+                                                        "type": [
+                                                          "string",
+                                                          "number"
+                                                        ],
+                                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                                      },
+                                                      "max_account_margin": {
+                                                        "type": [
+                                                          "string",
+                                                          "number"
+                                                        ],
+                                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                                      },
+                                                      "max_virtual_gross": {
+                                                        "type": [
+                                                          "string",
+                                                          "number"
+                                                        ],
+                                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                                      },
+                                                      "mode": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "research",
+                                                          "weights",
+                                                          "events",
+                                                          "paper",
+                                                          "live",
+                                                          "trade",
+                                                          "backtest"
+                                                        ]
+                                                      },
+                                                      "near_limit_bps": true,
+                                                      "order_mode": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "local",
+                                                          "exchange_first"
+                                                        ]
+                                                      },
+                                                      "paper_fill_model": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "protection_mode": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "software",
+                                                          "native_preferred"
+                                                        ]
+                                                      },
+                                                      "sender_lease_dir": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "store": {
+                                                        "type": "string",
+                                                        "minLength": 1
+                                                      },
+                                                      "strategy_gross_limit": {
+                                                        "type": [
+                                                          "string",
+                                                          "number"
+                                                        ],
+                                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                                      },
+                                                      "ts_facade": {
+                                                        "description": "Removed key.",
+                                                        "not": true
+                                                      }
+                                                    },
+                                                    "additionalProperties": false
+                                                  },
+                                                  "live_provider": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "margin_rate": {
+                                                    "type": [
+                                                      "string",
+                                                      "number"
+                                                    ],
+                                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                                  },
+                                                  "max_account_margin": {
+                                                    "type": [
+                                                      "string",
+                                                      "number"
+                                                    ],
+                                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                                  },
+                                                  "max_virtual_gross": {
+                                                    "type": [
+                                                      "string",
+                                                      "number"
+                                                    ],
+                                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                                  },
+                                                  "mode": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "research",
+                                                      "weights",
+                                                      "events",
+                                                      "paper",
+                                                      "live",
+                                                      "trade",
+                                                      "backtest"
+                                                    ]
+                                                  },
+                                                  "near_limit_bps": true,
+                                                  "order_mode": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "local",
+                                                      "exchange_first"
+                                                    ]
+                                                  },
+                                                  "paper_fill_model": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "protection_mode": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "software",
+                                                      "native_preferred"
+                                                    ]
+                                                  },
+                                                  "sender_lease_dir": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "store": {
+                                                    "type": "string",
+                                                    "minLength": 1
+                                                  },
+                                                  "strategy_gross_limit": {
+                                                    "type": [
+                                                      "string",
+                                                      "number"
+                                                    ],
+                                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                                  },
+                                                  "ts_facade": {
+                                                    "description": "Removed key.",
+                                                    "not": true
+                                                  }
+                                                },
+                                                "additionalProperties": false
+                                              },
+                                              "live_provider": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "margin_rate": {
+                                                "type": [
+                                                  "string",
+                                                  "number"
+                                                ],
+                                                "description": "Nonnegative decimal; a string keeps full precision."
+                                              },
+                                              "max_account_margin": {
+                                                "type": [
+                                                  "string",
+                                                  "number"
+                                                ],
+                                                "description": "Nonnegative decimal; a string keeps full precision."
+                                              },
+                                              "max_virtual_gross": {
+                                                "type": [
+                                                  "string",
+                                                  "number"
+                                                ],
+                                                "description": "Nonnegative decimal; a string keeps full precision."
+                                              },
+                                              "mode": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "research",
+                                                  "weights",
+                                                  "events",
+                                                  "paper",
+                                                  "live",
+                                                  "trade",
+                                                  "backtest"
+                                                ]
+                                              },
+                                              "near_limit_bps": true,
+                                              "order_mode": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "local",
+                                                  "exchange_first"
+                                                ]
+                                              },
+                                              "paper_fill_model": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "protection_mode": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "software",
+                                                  "native_preferred"
+                                                ]
+                                              },
+                                              "sender_lease_dir": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "store": {
+                                                "type": "string",
+                                                "minLength": 1
+                                              },
+                                              "strategy_gross_limit": {
+                                                "type": [
+                                                  "string",
+                                                  "number"
+                                                ],
+                                                "description": "Nonnegative decimal; a string keeps full precision."
+                                              },
+                                              "ts_facade": {
+                                                "description": "Removed key.",
+                                                "not": true
+                                              }
+                                            },
+                                            "additionalProperties": false
+                                          },
+                                          "live_provider": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "margin_rate": {
+                                            "type": [
+                                              "string",
+                                              "number"
+                                            ],
+                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                          },
+                                          "max_account_margin": {
+                                            "type": [
+                                              "string",
+                                              "number"
+                                            ],
+                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                          },
+                                          "max_virtual_gross": {
+                                            "type": [
+                                              "string",
+                                              "number"
+                                            ],
+                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                          },
+                                          "mode": {
+                                            "type": "string",
+                                            "enum": [
+                                              "research",
+                                              "weights",
+                                              "events",
+                                              "paper",
+                                              "live",
+                                              "trade",
+                                              "backtest"
+                                            ]
+                                          },
+                                          "near_limit_bps": true,
+                                          "order_mode": {
+                                            "type": "string",
+                                            "enum": [
+                                              "local",
+                                              "exchange_first"
+                                            ]
+                                          },
+                                          "paper_fill_model": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "protection_mode": {
+                                            "type": "string",
+                                            "enum": [
+                                              "software",
+                                              "native_preferred"
+                                            ]
+                                          },
+                                          "sender_lease_dir": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "store": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          },
+                                          "strategy_gross_limit": {
+                                            "type": [
+                                              "string",
+                                              "number"
+                                            ],
+                                            "description": "Nonnegative decimal; a string keeps full precision."
+                                          },
+                                          "ts_facade": {
+                                            "description": "Removed key.",
+                                            "not": true
+                                          }
+                                        },
+                                        "additionalProperties": false
+                                      },
+                                      "live_provider": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "margin_rate": {
+                                        "type": [
+                                          "string",
+                                          "number"
+                                        ],
+                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                      },
+                                      "max_account_margin": {
+                                        "type": [
+                                          "string",
+                                          "number"
+                                        ],
+                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                      },
+                                      "max_virtual_gross": {
+                                        "type": [
+                                          "string",
+                                          "number"
+                                        ],
+                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                      },
+                                      "mode": {
+                                        "type": "string",
+                                        "enum": [
+                                          "research",
+                                          "weights",
+                                          "events",
+                                          "paper",
+                                          "live",
+                                          "trade",
+                                          "backtest"
+                                        ]
+                                      },
+                                      "near_limit_bps": true,
+                                      "order_mode": {
+                                        "type": "string",
+                                        "enum": [
+                                          "local",
+                                          "exchange_first"
+                                        ]
+                                      },
+                                      "paper_fill_model": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "protection_mode": {
+                                        "type": "string",
+                                        "enum": [
+                                          "software",
+                                          "native_preferred"
+                                        ]
+                                      },
+                                      "sender_lease_dir": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "store": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "strategy_gross_limit": {
+                                        "type": [
+                                          "string",
+                                          "number"
+                                        ],
+                                        "description": "Nonnegative decimal; a string keeps full precision."
+                                      },
+                                      "ts_facade": {
+                                        "description": "Removed key.",
+                                        "not": true
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "live_provider": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "margin_rate": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ],
+                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                  },
+                                  "max_account_margin": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ],
+                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                  },
+                                  "max_virtual_gross": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ],
+                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                  },
+                                  "mode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "research",
+                                      "weights",
+                                      "events",
+                                      "paper",
+                                      "live",
+                                      "trade",
+                                      "backtest"
+                                    ]
+                                  },
+                                  "near_limit_bps": true,
+                                  "order_mode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "local",
+                                      "exchange_first"
+                                    ]
+                                  },
+                                  "paper_fill_model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "protection_mode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "software",
+                                      "native_preferred"
+                                    ]
+                                  },
+                                  "sender_lease_dir": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "store": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "strategy_gross_limit": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ],
+                                    "description": "Nonnegative decimal; a string keeps full precision."
+                                  },
+                                  "ts_facade": {
+                                    "description": "Removed key.",
+                                    "not": true
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "live_provider": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "margin_rate": {
+                                "type": [
+                                  "string",
+                                  "number"
+                                ],
+                                "description": "Nonnegative decimal; a string keeps full precision."
+                              },
+                              "max_account_margin": {
+                                "type": [
+                                  "string",
+                                  "number"
+                                ],
+                                "description": "Nonnegative decimal; a string keeps full precision."
+                              },
+                              "max_virtual_gross": {
+                                "type": [
+                                  "string",
+                                  "number"
+                                ],
+                                "description": "Nonnegative decimal; a string keeps full precision."
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "research",
+                                  "weights",
+                                  "events",
+                                  "paper",
+                                  "live",
+                                  "trade",
+                                  "backtest"
+                                ]
+                              },
+                              "near_limit_bps": true,
+                              "order_mode": {
+                                "type": "string",
+                                "enum": [
+                                  "local",
+                                  "exchange_first"
+                                ]
+                              },
+                              "paper_fill_model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "protection_mode": {
+                                "type": "string",
+                                "enum": [
+                                  "software",
+                                  "native_preferred"
+                                ]
+                              },
+                              "sender_lease_dir": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "store": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "strategy_gross_limit": {
+                                "type": [
+                                  "string",
+                                  "number"
+                                ],
+                                "description": "Nonnegative decimal; a string keeps full precision."
+                              },
+                              "ts_facade": {
+                                "description": "Removed key.",
+                                "not": true
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "live_provider": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "margin_rate": {
+                            "type": [
+                              "string",
+                              "number"
+                            ],
+                            "description": "Nonnegative decimal; a string keeps full precision."
+                          },
+                          "max_account_margin": {
+                            "type": [
+                              "string",
+                              "number"
+                            ],
+                            "description": "Nonnegative decimal; a string keeps full precision."
+                          },
+                          "max_virtual_gross": {
+                            "type": [
+                              "string",
+                              "number"
+                            ],
+                            "description": "Nonnegative decimal; a string keeps full precision."
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "research",
+                              "weights",
+                              "events",
+                              "paper",
+                              "live",
+                              "trade",
+                              "backtest"
+                            ]
+                          },
+                          "near_limit_bps": true,
+                          "order_mode": {
+                            "type": "string",
+                            "enum": [
+                              "local",
+                              "exchange_first"
+                            ]
+                          },
+                          "paper_fill_model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "protection_mode": {
+                            "type": "string",
+                            "enum": [
+                              "software",
+                              "native_preferred"
+                            ]
+                          },
+                          "sender_lease_dir": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "store": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "strategy_gross_limit": {
+                            "type": [
+                              "string",
+                              "number"
+                            ],
+                            "description": "Nonnegative decimal; a string keeps full precision."
+                          },
+                          "ts_facade": {
+                            "description": "Removed key.",
+                            "not": true
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "live_provider": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "margin_rate": {
+                        "type": [
+                          "string",
+                          "number"
+                        ],
+                        "description": "Nonnegative decimal; a string keeps full precision."
+                      },
+                      "max_account_margin": {
+                        "type": [
+                          "string",
+                          "number"
+                        ],
+                        "description": "Nonnegative decimal; a string keeps full precision."
+                      },
+                      "max_virtual_gross": {
+                        "type": [
+                          "string",
+                          "number"
+                        ],
+                        "description": "Nonnegative decimal; a string keeps full precision."
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "research",
+                          "weights",
+                          "events",
+                          "paper",
+                          "live",
+                          "trade",
+                          "backtest"
+                        ]
+                      },
+                      "near_limit_bps": true,
+                      "order_mode": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "exchange_first"
+                        ]
+                      },
+                      "paper_fill_model": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "protection_mode": {
+                        "type": "string",
+                        "enum": [
+                          "software",
+                          "native_preferred"
+                        ]
+                      },
+                      "sender_lease_dir": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "store": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "strategy_gross_limit": {
+                        "type": [
+                          "string",
+                          "number"
+                        ],
+                        "description": "Nonnegative decimal; a string keeps full precision."
+                      },
+                      "ts_facade": {
+                        "description": "Removed key.",
+                        "not": true
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "live_provider": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "margin_rate": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "description": "Nonnegative decimal; a string keeps full precision."
+                  },
+                  "max_account_margin": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "description": "Nonnegative decimal; a string keeps full precision."
+                  },
+                  "max_virtual_gross": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "description": "Nonnegative decimal; a string keeps full precision."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "research",
+                      "weights",
+                      "events",
+                      "paper",
+                      "live",
+                      "trade",
+                      "backtest"
+                    ]
+                  },
+                  "near_limit_bps": true,
+                  "order_mode": {
+                    "type": "string",
+                    "enum": [
+                      "local",
+                      "exchange_first"
+                    ]
+                  },
+                  "paper_fill_model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "protection_mode": {
+                    "type": "string",
+                    "enum": [
+                      "software",
+                      "native_preferred"
+                    ]
+                  },
+                  "sender_lease_dir": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "strategy_gross_limit": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "description": "Nonnegative decimal; a string keeps full precision."
+                  },
+                  "ts_facade": {
+                    "description": "Removed key.",
+                    "not": true
+                  }
+                },
+                "additionalProperties": false
+              },
+              "live_provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "margin_rate": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "max_account_margin": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "max_virtual_gross": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "research",
+                  "weights",
+                  "events",
+                  "paper",
+                  "live",
+                  "trade",
+                  "backtest"
+                ]
+              },
+              "near_limit_bps": true,
+              "order_mode": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "exchange_first"
+                ]
+              },
+              "paper_fill_model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "protection_mode": {
+                "type": "string",
+                "enum": [
+                  "software",
+                  "native_preferred"
+                ]
+              },
+              "sender_lease_dir": {
+                "type": "string",
+                "minLength": 1
+              },
+              "store": {
+                "type": "string",
+                "minLength": 1
+              },
+              "strategy_gross_limit": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "ts_facade": {
+                "description": "Removed key.",
+                "not": true
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "funding_policy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "history": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hub_socket": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instruments": {
+          "type": "object"
+        },
+        "live_provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "margin_rate": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "Nonnegative decimal; a string keeps full precision."
+        },
+        "max_account_margin": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "Nonnegative decimal; a string keeps full precision."
+        },
+        "max_virtual_gross": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "Nonnegative decimal; a string keeps full precision."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "research",
+            "weights",
+            "events",
+            "paper",
+            "live",
+            "trade",
+            "backtest"
+          ]
+        },
+        "near_limit_bps": true,
+        "order_mode": {
+          "type": "string",
+          "enum": [
+            "local",
+            "exchange_first"
+          ]
+        },
+        "paper_fill_model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protection_mode": {
+          "type": "string",
+          "enum": [
+            "software",
+            "native_preferred"
+          ]
+        },
+        "sender_lease_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "store": {
+          "type": "string",
+          "minLength": 1
+        },
+        "strategy_gross_limit": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "description": "Nonnegative decimal; a string keeps full precision."
+        },
+        "ts_facade": {
+          "description": "Removed key.",
+          "not": true
+        }
+      },
+      "description": "Factor engine execution overrides.",
+      "additionalProperties": false
+    },
+    "fatal_stop": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Global stop-loss: when the loss over a period reaches the limit, entering is forbidden (key: minutes, value: loss rate).",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "fatal_stop_hours": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Hours entering stays forbidden after the global stop fired.",
+      "default": 8,
+      "minimum": 0
+    },
+    "fx_rates": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Fixed conversion rates \"FROM/TO\": rate (1 FROM = rate TO) for pairs no stored price series covers.",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "historical_coverage": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "bars": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "start_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "stop_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "baseline_end_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "historical_result_end_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "listing_prefixes": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "start_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "stop_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "physical_bars": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "start_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "stop_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "description": "Strict historical replay coverage declaration (see historical_coverage in the reference).",
+      "additionalProperties": false
+    },
+    "kline_source": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Legacy reserved field; the current entries do not select a data source with it."
+    },
+    "leverage": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Leverage multiple; only margined (contract) markets use it.",
+      "minimum": 0
+    },
+    "limit_vol_secs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Expiry in seconds of the order-book price taken by volume.",
+      "default": 10,
+      "minimum": 0
+    },
+    "llm_models": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "LLM model definitions (name, extend, api_type, api_key, base_url ...).",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "agent_share_trading_data": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cache_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "completion_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "concurrency": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "extend": true,
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "prompt_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "timeout": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "timeout_rate": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "mail": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enable mail."
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SMTP host."
+        },
+        "password": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SMTP password."
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "SMTP port.",
+          "minimum": 0
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SMTP user name."
+        }
+      },
+      "description": "Mail sender settings.",
+      "additionalProperties": false
+    },
+    "margin_add_rate": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Deprecated and ignored (no margin is added); a non-default value logs a warning.",
+      "default": 0.66
+    },
+    "margin_mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Contract margin mode: cross (default) or isolated; accounts.\u003cname\u003e.margin_mode and markets.\u003clabel\u003e.margin_mode override it; spot ignores it."
+    },
+    "markets": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Markets of the run, keyed by label (^[a-z][a-z0-9_]*$): where data comes from, where orders go, which rule profile applies.",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "adjust": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Price adjustment of the market bars at read time; empty = pre. Bars are always stored raw.",
+            "enum": [
+              "none",
+              "pre",
+              "post"
+            ]
+          },
+          "asset": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Asset class filter: crypto stock etf index future forex cfd bond; empty = no filter."
+          },
+          "broker": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Venue orders are sent to; empty = research and backtest only."
+          },
+          "data": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Venue klines and reference data are read from; must provide klines."
+          },
+          "kind": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Contract form filter: spot perp future option; empty = no filter."
+          },
+          "margin_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides margin_mode (cross | isolated) for the contracts of this market."
+          },
+          "options": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Options passed to the venue adapters on top of venues.\u003cid\u003e (proxy, fees, timeouts ...)."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rule profile (trading calendar, lot, T+N, fee template); defaults to the label when the label is an embedded profile."
+          },
+          "quote": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Quote currency filter and the preference order when short symbol names expand; empty = no filter."
+          },
+          "roll": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "close_retry_bars": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Bars between close retries."
+              },
+              "expiry_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Days before expiry positions are closed.",
+                "minimum": 0
+              },
+              "guard_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Guard window in days."
+              },
+              "lead_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Days before expiry the roll happens (lead rule).",
+                "minimum": 0
+              },
+              "on_close_fail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Behavior when closing fails."
+              },
+              "rank": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Contract rank to follow.",
+                "minimum": 0
+              },
+              "rule": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "How the roll table is derived: lead, calendar or venue.",
+                "enum": [
+                  "lead",
+                  "calendar",
+                  "venue"
+                ]
+              }
+            },
+            "description": "Continuous futures roll settings of this market.",
+            "additionalProperties": false
+          },
+          "rules": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "class": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "symbols": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "Rule patches of this market: class for every instrument, symbols per instrument.",
+            "additionalProperties": false
+          },
+          "settle": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Settlement currency filter; empty = no filter."
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Venue market type; empty = the venue default. It selects the venue instruments and is sent with every request.",
+            "enum": [
+              "spot",
+              "margin",
+              "linear",
+              "inverse",
+              "option"
+            ]
+          },
+          "universe": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "args": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "back_period": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "filters": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "future": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "depth": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "min_days": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "mode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "product": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "products": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "index": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "max": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "min_value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "producer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbols": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "top_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "description": "Instruments of this market for every policy that names no pairs or universe of its own."
+          },
+          "venue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Venue id (banexg registered name); shorthand for data == broker, never together with data/broker."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "max_open_orders": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Global maximum number of open orders; 0 = unlimited.",
+      "minimum": 0
+    },
+    "max_simul_open": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Maximum number of orders opened on one bar at the same time.",
+      "minimum": 0
+    },
+    "max_stake_amt": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Upper bound of one order amount; effective only when stake_pct is set.",
+      "minimum": 0
+    },
+    "min_open_rate": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "An order is allowed when balance / stake amount is at least this ratio.",
+      "default": 0.5,
+      "minimum": 0
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Robot name, used to tell robots apart in notifications."
+    },
+    "ntp_lang_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "NTP real-time sync: none (default) or zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global.",
+      "default": "none"
+    },
+    "odbook_ttl": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Order-book expiry in milliseconds (ignored by the execution live path).",
+      "default": 500,
+      "minimum": 0
+    },
+    "open_vol_rate": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Maximum order quantity as a multiple of the average candle volume when no quantity is given.",
+      "default": 1,
+      "minimum": 0
+    },
+    "order_bar_max": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Maximum number of bars simulated backward when looking for orders open at the start time.",
+      "default": 500,
+      "minimum": 0
+    },
+    "order_guard": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "max_orders": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Orders sent per account within window_secs before the account halts (default 300; negative disables)."
+        },
+        "protection_attempts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sends of a stop-loss/take-profit exit before it is given up (default 3)."
+        },
+        "protection_retry_secs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Hold before a refused stop-loss/take-profit exit fires again (default 60)."
+        },
+        "throttle_attempts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sends of an order the venue answers with a rate limit, the first included (default 4)."
+        },
+        "throttle_base_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "First backoff, doubled per attempt, with jitter (default 250)."
+        },
+        "throttle_cap_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Largest single backoff (default 4000)."
+        },
+        "throttle_total_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Largest total backoff time per order (default 10000)."
+        },
+        "unknown_deadline_secs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "An order whose outcome stays unknown this long is reported as a typed failure (default 900)."
+        },
+        "window_secs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sliding window of the rate guard (default 60)."
+        }
+      },
+      "description": "Live order-submission safety policy of every execution account; zero fields take the defaults.",
+      "additionalProperties": false
+    },
+    "order_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Entry order type: market or limit."
+    },
+    "pairlists": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "description": "Pair filters applied from top to bottom."
+    },
+    "pairmgr": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "cron": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cron expression of the pair refresh."
+        },
+        "force_filters": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Apply the filters to static pairs too."
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum number of pairs.",
+          "minimum": 0
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offset of the limited selection.",
+          "minimum": 0
+        },
+        "pos_on_rotation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "hold or close the positions of pairs rotated out."
+        },
+        "use_latest": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Use the latest data when refreshing."
+        }
+      },
+      "description": "Pair manager: refresh schedule and rotation behavior of the selected pairs.",
+      "additionalProperties": false
+    },
+    "pairs": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "Pairs to trade; their market no longer uses universe/pairlists (unless pairmgr.force_filters)."
+    },
+    "pegged_currencies": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise."
+    },
+    "prefire": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Fire the bar early, when this fraction of the bar time is left (0 = at bar close).",
+      "minimum": 0
+    },
+    "put_limit_secs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path).",
+      "default": 180,
+      "minimum": 0
+    },
+    "relay_sim_unfinish": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "When trading a new symbol, relay the orders still open at the start time."
+    },
+    "rpc_channels": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Notification channels keyed by name (type: telegram, wework, ...).",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "run_policy": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Account the policy trades on (explicit engine only)."
+          },
+          "archive": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capital_weight": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate.",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "chunks": {
+            "type": "array"
+          },
+          "combo": {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "decay": true,
+              "direction": true,
+              "fallback": true,
+              "label": true,
+              "method": {
+                "type": "string",
+                "enum": [
+                  "equal",
+                  "fixed",
+                  "history-ic",
+                  "history-rank-ic",
+                  "history-icir",
+                  "history-rank-icir",
+                  "history-ewma"
+                ]
+              },
+              "min_confidence": true,
+              "min_pairs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "min_samples": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "weights": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "delay_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expiry_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "interval_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "latency_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max_pending": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_event_decisions": {
+                "type": "boolean"
+              },
+              "timeframe": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "definition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dirt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Direction restriction: long, short or any (default).",
+            "enum": [
+              "long",
+              "short",
+              "any"
+            ]
+          },
+          "engine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Engine running the policy: time_series (default) or factor. An explicit engine enables id/account/capital_weight/factor keys.",
+            "enum": [
+              "time_series",
+              "factor"
+            ]
+          },
+          "expressions": {
+            "type": "object",
+            "properties": {
+              "bindings": {
+                "type": "object"
+              },
+              "combine": {
+                "type": "object",
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "decay": true,
+                  "direction": true,
+                  "fallback": true,
+                  "label": true,
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "equal",
+                      "fixed",
+                      "history-ic",
+                      "history-rank-ic",
+                      "history-icir",
+                      "history-rank-icir",
+                      "history-ewma"
+                    ]
+                  },
+                  "min_confidence": true,
+                  "min_pairs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "min_samples": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "weights": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "lets": {
+                "type": "object"
+              },
+              "outputs": {
+                "type": "object"
+              },
+              "params": {
+                "type": "object"
+              },
+              "schema_version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "timeframe": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "filters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "Pair filters applied to the instruments the policy selects."
+          },
+          "funding_source": true,
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unique strategy identity (explicit engine only)."
+          },
+          "initial_nav": {
+            "type": "number",
+            "minimum": 0
+          },
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "code_revision": {
+                "type": "string",
+                "minLength": 1
+              },
+              "combo": {
+                "type": "object",
+                "properties": {
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "decay": true,
+                  "direction": true,
+                  "fallback": true,
+                  "label": true,
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "equal",
+                      "fixed",
+                      "history-ic",
+                      "history-rank-ic",
+                      "history-icir",
+                      "history-rank-icir",
+                      "history-ewma"
+                    ]
+                  },
+                  "min_confidence": true,
+                  "min_pairs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "min_samples": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "weights": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "costs": {
+                "type": "object",
+                "properties": {
+                  "fee_rate": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "funding_apr": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "funding_policy": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "slippage_rate": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 1
+              },
+              "execution_mode": {
+                "type": "string",
+                "minLength": 1
+              },
+              "factor_plan_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "horizon": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "kind": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "overlapping": {
+                      "type": "boolean"
+                    },
+                    "periods_per_year": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "latency_assumption": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parameters": {
+                "type": "object"
+              },
+              "portfolio": {
+                "type": "object",
+                "properties": {
+                  "allocation": {
+                    "type": "object",
+                    "properties": {
+                      "asset_cap": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "beta_cap": true,
+                      "beta_column": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "drift_threshold": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMaximum": 1
+                      },
+                      "fixed_notional": true,
+                      "group_caps": true,
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "equal",
+                          "score",
+                          "fixed-notional",
+                          "inverse-volatility",
+                          "vol-target",
+                          "erc",
+                          "risk-parity",
+                          "hrp",
+                          "min-variance",
+                          "mean-variance"
+                        ]
+                      },
+                      "net_cap": true,
+                      "reserve_ratio": true,
+                      "risk_aversion": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "risk_window": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 10000
+                      },
+                      "shrinkage": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "turnover_limit": true,
+                      "vol_target": true,
+                      "volatility_column": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "asset_cap": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "builder": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "drift_threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "holding": {
+                    "type": "object",
+                    "properties": {
+                      "adopt": true,
+                      "by_asset": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "max_bars": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "max_duration": {
+                              "type": "string",
+                              "description": "Go duration such as 4h or 90m."
+                            },
+                            "min_bars": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "min_duration": {
+                              "type": "string",
+                              "description": "Go duration such as 4h or 90m."
+                            },
+                            "stop_loss_pct": {
+                              "type": "number",
+                              "minimum": 0,
+                              "exclusiveMaximum": 1
+                            },
+                            "trailing_stop_pct": {
+                              "type": "number",
+                              "minimum": 0,
+                              "exclusiveMaximum": 1
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "cooldown_bars": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "max_bars": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "max_duration": {
+                        "type": "string",
+                        "description": "Go duration such as 4h or 90m."
+                      },
+                      "min_bars": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "min_duration": {
+                        "type": "string",
+                        "description": "Go duration such as 4h or 90m."
+                      },
+                      "stop_loss_pct": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMaximum": 1
+                      },
+                      "trailing_stop_pct": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMaximum": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "k": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "long_min_score": {
+                    "type": "number"
+                  },
+                  "long_notional": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "patch"
+                    ]
+                  },
+                  "policy": true,
+                  "policy_params": {
+                    "type": "object"
+                  },
+                  "rebalance": {
+                    "type": "object",
+                    "properties": {
+                      "anchor": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "calendar": true,
+                      "calendar_version": true,
+                      "drift_threshold": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMaximum": 1
+                      },
+                      "duration": {
+                        "type": "string",
+                        "description": "Go duration such as 4h or 90m."
+                      },
+                      "every_bars": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "phase": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "timezone": true
+                    },
+                    "additionalProperties": false
+                  },
+                  "rolling_universe": {
+                    "type": "object",
+                    "properties": {
+                      "always_include": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "lookback_bars": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "lookback_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "min_age_bars": {
+                        "type": "integer",
+                        "minimum": -1,
+                        "maximum": 10000
+                      },
+                      "min_listing_days": {
+                        "type": "integer",
+                        "minimum": -1,
+                        "maximum": 10000
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "rolling_liquid_top",
+                          "liquid_top",
+                          "static"
+                        ]
+                      },
+                      "reconstitute_bars": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "reconstitute_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "schedule": {
+                        "type": "string",
+                        "enum": [
+                          "daily",
+                          "weekly",
+                          "monthly"
+                        ]
+                      },
+                      "top_n": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "selection": {
+                    "type": "object",
+                    "properties": {
+                      "dropout": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "group_quota": true,
+                      "long_k": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "long_min_score": {
+                        "type": "number"
+                      },
+                      "long_quantile": true,
+                      "missing_scores": true,
+                      "retain_rank": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "short_k": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "short_max_score": {
+                        "type": "number"
+                      },
+                      "short_quantile": true,
+                      "unfilled_slot_policy": {
+                        "type": "string",
+                        "enum": [
+                          "cash",
+                          "rescale"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "short_max_score": {
+                    "type": "number"
+                  },
+                  "short_notional": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "transition": {
+                    "type": "object",
+                    "properties": {
+                      "alpha": true,
+                      "basis": true,
+                      "by_asset": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "exit_steps": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "ratio": true
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "entry_window_bars": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "exit_steps": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "final_threshold": true,
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "direct",
+                          "linear-exit",
+                          "cohort",
+                          "geometric",
+                          "target-step"
+                        ]
+                      },
+                      "on_reselect": true,
+                      "period_bars": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "ratio": true,
+                      "sizing": true,
+                      "startup": true
+                    },
+                    "additionalProperties": false
+                  },
+                  "unfilled_slot_policy": {
+                    "type": "string",
+                    "enum": [
+                      "cash",
+                      "rescale"
+                    ]
+                  },
+                  "universe": {
+                    "type": "object",
+                    "properties": {
+                      "always_include": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "lookback_bars": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "lookback_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "min_age_bars": {
+                        "type": "integer",
+                        "minimum": -1,
+                        "maximum": 10000
+                      },
+                      "min_listing_days": {
+                        "type": "integer",
+                        "minimum": -1,
+                        "maximum": 10000
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "rolling_liquid_top",
+                          "liquid_top",
+                          "static"
+                        ]
+                      },
+                      "reconstitute_bars": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "reconstitute_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "schedule": {
+                        "type": "string",
+                        "enum": [
+                          "daily",
+                          "weekly",
+                          "monthly"
+                        ]
+                      },
+                      "top_n": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "snapshots": {
+                "type": "array"
+              },
+              "static_universe": {
+                "type": "boolean"
+              },
+              "universe_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "visibility_policy": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "markets": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Market labels the policy runs on; empty = every market."
+          },
+          "max_open": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum open orders of the policy.",
+            "minimum": 0
+          },
+          "max_pair": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum pairs traded by the policy.",
+            "minimum": 0
+          },
+          "max_records": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_simul_open": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum orders opened on one bar.",
+            "minimum": 0
+          },
+          "min_tf_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Overrides TradeStrat.MinTfScore; 0 keeps every scored pair."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Strategy name (a registered strategy, or the factor definition name)."
+          },
+          "option_expiry_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "order_bar_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Maximum bars simulated backward for open orders at start.",
+            "minimum": 0
+          },
+          "pair_params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Per-pair parameter overrides keyed market@symbol or symbol.",
+            "additionalProperties": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "pairs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Pairs the policy trades."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Strategy parameters (name -\u003e number).",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "pit_delist_penalty_bps": {
+            "type": "number"
+          },
+          "pit_min_universe_ratio": {
+            "type": "number",
+            "maximum": 1
+          },
+          "portfolio": {
+            "type": "object",
+            "properties": {
+              "allocation": {
+                "type": "object",
+                "properties": {
+                  "asset_cap": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "beta_cap": true,
+                  "beta_column": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "drift_threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "fixed_notional": true,
+                  "group_caps": true,
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "equal",
+                      "score",
+                      "fixed-notional",
+                      "inverse-volatility",
+                      "vol-target",
+                      "erc",
+                      "risk-parity",
+                      "hrp",
+                      "min-variance",
+                      "mean-variance"
+                    ]
+                  },
+                  "net_cap": true,
+                  "reserve_ratio": true,
+                  "risk_aversion": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "risk_window": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 10000
+                  },
+                  "shrinkage": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "turnover_limit": true,
+                  "vol_target": true,
+                  "volatility_column": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "asset_cap": {
+                "type": "number",
+                "minimum": 0
+              },
+              "builder": {
+                "type": "string",
+                "minLength": 1
+              },
+              "drift_threshold": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "holding": {
+                "type": "object",
+                "properties": {
+                  "adopt": true,
+                  "by_asset": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "max_bars": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "max_duration": {
+                          "type": "string",
+                          "description": "Go duration such as 4h or 90m."
+                        },
+                        "min_bars": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "min_duration": {
+                          "type": "string",
+                          "description": "Go duration such as 4h or 90m."
+                        },
+                        "stop_loss_pct": {
+                          "type": "number",
+                          "minimum": 0,
+                          "exclusiveMaximum": 1
+                        },
+                        "trailing_stop_pct": {
+                          "type": "number",
+                          "minimum": 0,
+                          "exclusiveMaximum": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "cooldown_bars": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "max_bars": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "max_duration": {
+                    "type": "string",
+                    "description": "Go duration such as 4h or 90m."
+                  },
+                  "min_bars": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "min_duration": {
+                    "type": "string",
+                    "description": "Go duration such as 4h or 90m."
+                  },
+                  "stop_loss_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "trailing_stop_pct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "k": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "long_min_score": {
+                "type": "number"
+              },
+              "long_notional": {
+                "type": "number",
+                "minimum": 0
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "patch"
+                ]
+              },
+              "policy": true,
+              "policy_params": {
+                "type": "object"
+              },
+              "rebalance": {
+                "type": "object",
+                "properties": {
+                  "anchor": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "calendar": true,
+                  "calendar_version": true,
+                  "drift_threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "duration": {
+                    "type": "string",
+                    "description": "Go duration such as 4h or 90m."
+                  },
+                  "every_bars": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "phase": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "timezone": true
+                },
+                "additionalProperties": false
+              },
+              "rolling_universe": {
+                "type": "object",
+                "properties": {
+                  "always_include": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "lookback_bars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "lookback_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "min_age_bars": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 10000
+                  },
+                  "min_listing_days": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 10000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "rolling_liquid_top",
+                      "liquid_top",
+                      "static"
+                    ]
+                  },
+                  "reconstitute_bars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "reconstitute_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "schedule": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekly",
+                      "monthly"
+                    ]
+                  },
+                  "top_n": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                },
+                "additionalProperties": false
+              },
+              "selection": {
+                "type": "object",
+                "properties": {
+                  "dropout": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "group_quota": true,
+                  "long_k": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "long_min_score": {
+                    "type": "number"
+                  },
+                  "long_quantile": true,
+                  "missing_scores": true,
+                  "retain_rank": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "short_k": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "short_max_score": {
+                    "type": "number"
+                  },
+                  "short_quantile": true,
+                  "unfilled_slot_policy": {
+                    "type": "string",
+                    "enum": [
+                      "cash",
+                      "rescale"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "short_max_score": {
+                "type": "number"
+              },
+              "short_notional": {
+                "type": "number",
+                "minimum": 0
+              },
+              "transition": {
+                "type": "object",
+                "properties": {
+                  "alpha": true,
+                  "basis": true,
+                  "by_asset": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "exit_steps": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "ratio": true
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "entry_window_bars": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "exit_steps": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "final_threshold": true,
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "linear-exit",
+                      "cohort",
+                      "geometric",
+                      "target-step"
+                    ]
+                  },
+                  "on_reselect": true,
+                  "period_bars": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "ratio": true,
+                  "sizing": true,
+                  "startup": true
+                },
+                "additionalProperties": false
+              },
+              "unfilled_slot_policy": {
+                "type": "string",
+                "enum": [
+                  "cash",
+                  "rescale"
+                ]
+              },
+              "universe": {
+                "type": "object",
+                "properties": {
+                  "always_include": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "lookback_bars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "lookback_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "min_age_bars": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 10000
+                  },
+                  "min_listing_days": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 10000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "rolling_liquid_top",
+                      "liquid_top",
+                      "static"
+                    ]
+                  },
+                  "reconstitute_bars": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "reconstitute_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "schedule": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekly",
+                      "monthly"
+                    ]
+                  },
+                  "top_n": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "prices": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "timeframe": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "refine_tf": {
+            "description": "Refinement timeframe (string or list) used to refine entries and exits."
+          },
+          "research": {
+            "type": "object",
+            "properties": {
+              "label_wait_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "horizon": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "kind": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "overlapping": {
+                      "type": "boolean"
+                    },
+                    "periods_per_year": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "panel": true
+            },
+            "additionalProperties": false
+          },
+          "roll": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Position policy at a contract roll: auto (default), manual or close_only.",
+            "enum": [
+              "auto",
+              "manual",
+              "close_only"
+            ]
+          },
+          "rolling_universe": {
+            "type": "object",
+            "properties": {
+              "always_include": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "lookback_bars": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "lookback_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "min_age_bars": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 10000
+              },
+              "min_listing_days": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 10000
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "rolling_liquid_top",
+                  "liquid_top",
+                  "static"
+                ]
+              },
+              "reconstitute_bars": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "reconstitute_days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "schedule": {
+                "type": "string",
+                "enum": [
+                  "daily",
+                  "weekly",
+                  "monthly"
+                ]
+              },
+              "top_n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              }
+            },
+            "additionalProperties": false
+          },
+          "run_timeframes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Timeframes this policy may run."
+          },
+          "snapshot": {
+            "type": "object",
+            "properties": {
+              "adjustment_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "decision_time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "grid_time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "replay_time": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "schemas": {
+                "type": "object"
+              },
+              "sid_map": {
+                "type": "object"
+              },
+              "source_versions": {
+                "type": "object"
+              },
+              "universe": {
+                "type": "object",
+                "properties": {
+                  "evaluation": {
+                    "type": "array"
+                  },
+                  "investable": {
+                    "type": "array"
+                  },
+                  "reference": {
+                    "type": "array"
+                  },
+                  "static": {
+                    "type": "boolean"
+                  },
+                  "tracked": {
+                    "type": "array"
+                  },
+                  "tradable": {
+                    "type": "array"
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "visibility_policy": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "stake_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Multiple of the order amount for this policy.",
+            "minimum": 0
+          },
+          "stop_loss": {
+            "description": "Stop loss (number as a fraction, or a map)."
+          },
+          "strat_perf": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "bad_weight": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Weight of a poor performer (default 0.15)."
+              },
+              "enable": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "Enable performance based sizing."
+              },
+              "max_od_num": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Maximum orders considered (default 30, min 8)."
+              },
+              "mid_weight": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Weight of a middling performer (default 0.3)."
+              },
+              "min_job_num": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Minimum jobs (default 10, min 7)."
+              },
+              "min_od_num": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Minimum orders before the performance counts (min 5)."
+              }
+            },
+            "description": "Performance based sizing for this policy.",
+            "additionalProperties": false
+          },
+          "terminal_settlement_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeframes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Legacy comma separated timeframes; prefer run_timeframes."
+          },
+          "universe": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "args": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "back_period": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "filters": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "future": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "depth": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "min_days": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "mode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "product": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "products": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "index": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "max": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "min_value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "producer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "symbols": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "top_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "description": "Universe overriding the one of the policy markets."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "description": "The strategies to run; several strategies, or several parameter versions of one, can run together. engine selects time_series (default) or factor."
+    },
+    "run_timeframes": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "description": "Timeframes the robot may run; a strategy picks the smallest fitting one. Lower priority than run_policy."
+    },
+    "show_lang_code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Display language: zh-CN or en-US.",
+      "default": "zh-CN",
+      "enum": [
+        "zh-CN",
+        "en-US"
+      ]
+    },
+    "signal_push": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "accounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Only push these accounts; empty = all."
+        },
+        "addr": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BanConn address, default www.banbot.site:6788."
+        },
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enable signal push."
+        },
+        "max_delay_secs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Default max follow delay; 0 = the signal default on bansite.",
+          "minimum": 0
+        },
+        "secret": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Signal secret issued by bansite."
+        },
+        "strategies": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "Only push these strategies; empty = all."
+        }
+      },
+      "description": "Push filled live order legs to a bansite signal (copy trading); only for live env prod/test.",
+      "additionalProperties": false
+    },
+    "spider_addr": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Address of the spider (data crawler) listener.",
+      "default": "127.0.0.1:6789"
+    },
+    "stake_amount": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Default amount per order in base currency; lower priority than stake_pct.",
+      "minimum": 0
+    },
+    "stake_pct": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Amount per order as a percentage of equity (notional); overrides stake_amount.",
+      "minimum": 0
+    },
+    "stop_enter_bars": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Cancel a limit entry that is still unfilled after this many bars; 0 disables.",
+      "minimum": 0
+    },
+    "strat_perf": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "bad_weight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Weight of a poor performer (default 0.15)."
+        },
+        "enable": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Enable performance based sizing."
+        },
+        "max_od_num": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum orders considered (default 30, min 8)."
+        },
+        "mid_weight": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Weight of a middling performer (default 0.3)."
+        },
+        "min_job_num": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minimum jobs (default 10, min 7)."
+        },
+        "min_od_num": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minimum orders before the performance counts (min 5)."
+        }
+      },
+      "description": "Strategy performance based position-size adjustment.",
+      "additionalProperties": false
+    },
+    "take_over_strat": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Live: the strategy that takes over orders the user opened by hand; empty = none."
+    },
+    "time_end": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "End of the data range; defaults to now."
+    },
+    "time_start": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Start of the data range; timestamp, date or datetime."
+    },
+    "timeframes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Legacy comma separated timeframes; prefer run_timeframes."
+    },
+    "timerange": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Alternative to time_start/time_end: START-END; never together with them."
+    },
+    "venues": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.\u003clabel\u003e.options overlays them.",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "wallet_amounts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Backtest wallet balances keyed by currency code.",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "watch_jobs": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Reserved map of extra watched jobs.",
+      "additionalProperties": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "webhook": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Webhook message settings keyed by message type.",
+      "additionalProperties": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Banbot configuration",
+  "description": "YAML configuration of a Banbot run. Unknown keys are rejected; root keys prefixed `x-` are ignored (YAML anchors). Use backtest_preflight for merge rules and semantic validation.",
+  "patternProperties": {
+    "^x\\-": {
+      "description": "Extension key: anchors and notes."
+    }
+  },
+  "additionalProperties": false
+}

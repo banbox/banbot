@@ -28,7 +28,7 @@ type liveOptions struct {
 // runTrade is the engine-agnostic live run: plan the engines of the RunSpec, open the session, bind every
 // account with its engine and run one robot per account until the first ends. Embedded account owners and Hub
 // robots share this driver; the engine decides what a binding and a robot are.
-func runTrade(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.ShellStartupFunc, options liveOptions) error {
+func runTrade(ctx context.Context, args *config.CmdArgs, spec *config.Spec, startup live.ShellStartupFunc, options liveOptions) error {
 	if args == nil {
 		args = &config.CmdArgs{}
 	}
@@ -158,11 +158,11 @@ func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine L
 }
 
 // runExplicitTradeSpecContext plans the live run of a RunSpec and runs it.
-func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.Spec, startup live.ShellStartupFunc) *errs.Error {
 	if _, planErr := NewRunPlan(spec, CommandTrade); planErr != nil {
 		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
 		// history check first so a cold-history declaration is still reported before the refusal.
-		if spec != nil && spec.Config() != nil && spec.Config().Root.Env == "" {
+		if spec != nil && spec.View() != nil && spec.View().Env == "" {
 			if err := validateLegacyHistory(spec); err != nil {
 				return errs.New(core.ErrBadConfig, err)
 			}
@@ -177,7 +177,7 @@ func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec
 
 // runLiveEngine runs the live driver with an explicit engine: embedders and tests that bring their own strategies
 // (options.Configs) instead of the RunSpec's policies.
-func runLiveEngine(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, engine Engine, startup live.ShellStartupFunc, options liveOptions) error {
+func runLiveEngine(ctx context.Context, args *config.CmdArgs, spec *config.Spec, engine Engine, startup live.ShellStartupFunc, options liveOptions) error {
 	if args == nil {
 		args = &config.CmdArgs{}
 	}

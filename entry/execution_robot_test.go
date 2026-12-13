@@ -46,7 +46,7 @@ func TestIgnoredExecutionConfigKeys(t *testing.T) {
 		{"nil", nil, nil},
 		{"defaults", &config.Config{}, nil},
 		{"bundled pairlists with static pairs", &config.Config{Pairs: []string{"BTC/USDT"}, PairFilters: filters}, nil},
-		{"pairlists with static policy pairs", &config.Config{PairFilters: filters, RunPolicy: []*config.RunPolicyConfig{{Pairs: []string{"BTC/USDT"}}}}, nil},
+		{"pairlists with static policy pairs", &config.Config{PairFilters: filters, Policies: []*config.RunPolicyConfig{{Pairs: []string{"BTC/USDT"}}}}, nil},
 		{"pairlists select dynamically", &config.Config{PairFilters: filters}, []string{"pairlists"}},
 		{"pairlists forced over static pairs", &config.Config{Pairs: []string{"BTC/USDT"}, PairFilters: filters, PairMgr: &config.PairMgrConfig{ForceFilters: true}}, []string{"pairlists"}},
 		{"empty pairmgr", &config.Config{PairMgr: &config.PairMgrConfig{}}, nil},

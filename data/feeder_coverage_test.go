@@ -97,7 +97,7 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 	}
 	coverageDeps := func(backtest, strict, noDownload bool) *RuntimeDeps {
 		return &RuntimeDeps{
-			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSpecWithDirs(&config.Config{
 				BTStrict: strict, BTNoKlineDownload: noDownload, HistoricalCoverage: coverage,
 			}, "", "")},
 		}
@@ -263,7 +263,7 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{ID: 7, Scope: "binance", Symbol: symbol, ListMs: 4 * hour},
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{
 				BTStrict: true, BTNoKlineDownload: true, HistoricalCoverage: coverage,
 			}, "", "")},
 		},

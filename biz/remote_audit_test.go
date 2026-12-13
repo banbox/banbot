@@ -80,7 +80,7 @@ func TestMCPApprovalAudit(t *testing.T) {
 
 func TestRemoteAuditConcurrentStopAndRestart(t *testing.T) {
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSnapshotWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), "")},
+		Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSpecWithDirs(&config.Config{Name: "concurrent-audit"}, t.TempDir(), "")},
 
 		Trading: NewTradingState(),
 	}
@@ -206,7 +206,7 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			deps := &RuntimeDeps{
-				Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSnapshotWithDirs(&config.Config{Name: "audit-tail"}, dir, "")},
+				Env: &rtenv.Env{Core: &core.State{}, Config: config.NewSpecWithDirs(&config.Config{Name: "audit-tail"}, dir, "")},
 			}
 			t.Cleanup(deps.Core.Stop)
 			service := NewRemoteCommandService(deps)
@@ -287,7 +287,7 @@ func BenchmarkRemoteConfiguredAccepted(b *testing.B) {
 	}
 	b.Cleanup(state.Close)
 	accounts := map[string]*config.AccountConfig{account: {}}
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
+	snapshot := config.NewSpecWithDirs(&config.Config{Name: "perf-remote", Accounts: accounts}, dir, "")
 	service := NewRemoteCommandService(&RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: snapshot},
 

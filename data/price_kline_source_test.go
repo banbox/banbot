@@ -389,9 +389,9 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 			}
 			cState, _ := core.NewState(context.Background())
 			t.Cleanup(cState.Close)
-			var snap *config.Snapshot
+			var snap *config.Spec
 			if mode == "bt_no_kline_download" {
-				spec, lErr := config.LoadRunSpec(&config.CmdArgs{
+				spec, lErr := config.LoadSpec(&config.CmdArgs{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
 					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
@@ -399,7 +399,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 				if lErr != nil {
 					t.Fatal(lErr)
 				}
-				snap, lErr = spec.RuntimeSnapshot()
+				snap, lErr = spec.ForRuntime()
 				if lErr != nil {
 					t.Fatal(lErr)
 				}

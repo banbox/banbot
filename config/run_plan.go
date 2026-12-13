@@ -72,11 +72,11 @@ type LiveRunFacts struct {
 // resource: the env, the dry_run funding and adapter restrictions and the
 // registration of every time-series strategy. registered reports whether a
 // strategy name resolves; nil skips the registration rule.
-func (c *UnifiedConfig) ValidateLiveRunPlan(facts LiveRunFacts, registered func(name string) bool) error {
+func (c *Config) ValidateLiveRunPlan(facts LiveRunFacts, registered func(name string) bool) error {
 	if c == nil {
 		return planError(RuleLiveEnv, "run plan requires a configuration")
 	}
-	env := c.Root.Env
+	env := c.Env
 	if err := ValidateLiveEnv(env); err != nil {
 		return err
 	}
@@ -90,10 +90,7 @@ func (c *UnifiedConfig) ValidateLiveRunPlan(facts LiveRunFacts, registered func(
 	if err := ValidateLiveTopology(env, facts.Hub); err != nil {
 		return err
 	}
-	for _, policy := range c.RunPolicy {
-		if policy.Engine != EngineTimeSeries {
-			continue
-		}
+	for _, policy := range c.TimeSeriesPolicies() {
 		if _, err := c.PolicyAccounts(policy); err != nil {
 			return err
 		}
@@ -107,10 +104,10 @@ func (c *UnifiedConfig) ValidateLiveRunPlan(facts LiveRunFacts, registered func(
 // UnregisteredTimeSeries lists the time-series policy names for which
 // registered reports false, in policy order. It is the shared strategy check of
 // the Web preflight and the backtest entries.
-func (c *UnifiedConfig) UnregisteredTimeSeries(registered func(name string) bool) []string {
+func (c *Config) UnregisteredTimeSeries(registered func(name string) bool) []string {
 	var missing []string
-	for _, policy := range c.RunPolicy {
-		if policy.Engine == EngineTimeSeries && !registered(policy.Name) {
+	for _, policy := range c.TimeSeriesPolicies() {
+		if !registered(policy.Name) {
 			missing = append(missing, policy.Name)
 		}
 	}

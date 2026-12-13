@@ -127,7 +127,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	// ---- back-test: the store is read once and every refresh answers for its own time ----
 	refs := NewRefData()
 	deps := &RuntimeDeps{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: refs}
 
 	got, err := member.FilterRuntime(deps, all, at(29))
@@ -180,7 +180,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 
 	// without a runtime cache every refresh reads the store itself and answers the same
 	bare := &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Storage: storage, Config: config.WrapSpec(&config.Config{}, "")},
 	}
 	got, err = bigCap.FilterRuntime(bare, all, at(45)-1)
 	wantPairs(t, "market cap without a cache", got, err, "B.SH", "C.SH")
@@ -190,7 +190,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	// ---- live: rows that arrive later are picked up once the recheck interval has passed ----
 	liveRefs := NewRefData()
 	live := &RuntimeDeps{
-		Env:  &rtenv.Env{Core: &core.State{}, Symbols: catalog, Storage: storage, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env:  &rtenv.Env{Core: &core.State{}, Symbols: catalog, Storage: storage, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: liveRefs}
 	t1 := at(70)
 	got, err = bigCap.FilterRuntime(live, all, t1)

@@ -100,7 +100,7 @@ func TestMCPNoteAndDeleteGuards(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
+	s.backtestPreflight = func(*config.Spec) error { return nil }
 	r := s.MCPRegistry()
 	submit := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{
 		"idempotency_key": "note-run", "configs": map[string]string{"@config.yml": webFactorConfig}})
@@ -144,7 +144,7 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	s := newTestDevServer(outside)
 	defer s.Stop()
-	s.Data.Config = config.NewSnapshotWithDirs(nil, outside, root)
+	s.Data.Config = config.NewSpecWithDirs(nil, outside, root)
 	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte("package sample\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

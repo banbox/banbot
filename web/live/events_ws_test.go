@@ -20,7 +20,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 	const secret = "dashboard-test-secret"
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 		Users: []*config.UserConfig{{Username: "viewer", AccRoles: map[string]string{"acc": "read"}}},
 	}})
 	h := newAPIHandlers(deps)

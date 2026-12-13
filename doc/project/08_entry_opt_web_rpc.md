@@ -43,7 +43,7 @@
 | | `engine_ts_hub.go` | 时序机器人经 Hub 的账户级运行（`timeSeriesUsesHub`、`runTimeSeriesHubAccount`）。 |
 | | `series.go` | `series down` / `series list`，第三方时序覆盖范围补齐。 |
 | | `fin_down.go` | `series fin-down`（别名 `sync-fin`）：下载配置品种或 `--pairs` 的基本面，`--statements`、`--since`、`--force`，输出按报表汇总（`data.DownFundamentals`）。 |
-| 因子路径 | `factor_config.go` | RunSpec → `[]runner.Config`（`buildFactorConfigs`），含 archive 身份推导、价格推导、账户权重。 |
+| 因子路径 | `factor_config.go` | Spec → `[]runner.Config`（`buildFactorConfigs`），含 archive 身份推导、价格推导、账户权重。 |
 | 因子引擎 | `engine_factor.go` | `factorEngine`：计划（回测解析 `[]runner.Config`，实盘取因子账户）、回测、实盘（`PrepareLive` 校验并决定拓扑、`BindLive` 内嵌绑定或 Hub 注册、`Live`）；混合回放的 `ReplayHost`。 |
 | | `engine_factor_backtest.go` | 因子回测统一入口（`unifiedFactorBacktestOutputContext`，可带 `ReplayGuest`），输出 `config.yml`、`resolved.json`、`events.jsonl`、`run.json`；`ValidateBacktestRunSpec`（`Engine.Plan` + 策略名检查）。 |
 | | `engine_factor_live.go` | 因子实盘：`FactorLiveBinding`、绑定工厂注册表、`planFactorLiveRun`、账户配置合并。 |
@@ -54,11 +54,11 @@
 | | `engine_factor_hub.go`（Hub 因子机器人）、`factor.go`、`factor.go`、`factor_expression_commands.go`、`source_plan.go`、`execution_config.go`、`execution_takeover.go` | Hub 账户分组执行、归档命令、表达式子命令、数据源计划选项、账户执行字段、执行接管所有者。 |
 | 混合策略 | `engine_mixed_replay.go`、`engine_mixed_support.go` | 混合回放 `sharedReplay`（`replayMixedEngines`，事件模式）：宿主引擎（因子）提供历史时钟与账户 sink，客体引擎（时序）经 `ReplayGuest.joinReplay` 挂入每账户消费者；`runMixedFactorConfigs`、成交保存与单位合并。 |
 | | `engine_mixed_live.go` | 混合实盘：时序策略通过 `prepareMixedLiveBinding` 挂到因子账户的 SharedAccount，经 `HubOrderMgr`（进程内 Hub）交易。 |
-| | `strategy_commands.go` | `backtest`、`trade`、`research` 三个统一子命令的 RunSpec 分派。 |
+| | `strategy_commands.go` | `backtest`、`trade`、`research` 三个统一子命令的 Spec 分派。 |
 | | `ui_preflight.go`、`factor_expression_commands.go` | Web 回测预检（`InspectBacktestRunSpec`）、表达式命令。 |
 | Hub 守护进程 | `hub.go` | `hub` 命令（别名 `spider`）：公共行情 + 私有账户执行 socket。 |
 | | `execution_robot.go` | execution 路径机器人共用的启动辅助：`startExecutionRobotCrons`、`hourOnlySymbolsFromSubs`、`ignoredExecutionConfigKeys`/`warnIgnoredExecutionConfig`、`rejectExecutionDump`。 |
-| 启动 | `run_plan.go`、`launcher.go` | `RunPlan`（由 `RunSpec` + `Command` 得到的纯数据：`Profile`、`Engine`（引擎名，混合为 `a+b`）、`Topology`、账户、场所、`Services`；`NewRunPlan` 调用 `config.ValidateLiveEnv/ValidateLiveTopology`，不创建资源）；`Launcher`（固定阶段 compose → attach → verify → sync → prepare → bind → start，之后 run/shutdown 由引擎循环与 `LiveHandle.Shutdown` 承担；测试替身经 `LaunchHooks{Verify, Sync, StartWeb, Trace}` 注入会话，无包级变量）；`withRuntime`。详见「启动架构」。 |
+| 启动 | `run_plan.go`、`launcher.go` | `RunPlan`（由 `Spec` + `Command` 得到的纯数据：`Profile`、`Engine`（引擎名，混合为 `a+b`）、`Topology`、账户、场所、`Services`；`NewRunPlan` 调用 `config.ValidateLiveEnv/ValidateLiveTopology`，不创建资源）；`Launcher`（固定阶段 compose → attach → verify → sync → prepare → bind → start，之后 run/shutdown 由引擎循环与 `LiveHandle.Shutdown` 承担；测试替身经 `LaunchHooks{Verify, Sync, StartWeb, Trace}` 注入会话，无包级变量）；`withRuntime`。详见「启动架构」。 |
 | | `runtime_notify.go` | `attachRuntimeNotifications`：execution 机器人的通知会话装配（后台启动 rpc 渠道、异常告警 core 并入 runtime logger、返回关停时发送 `bot stop` 的函数）。 |
 | | `hub_account_check.go` | `verifyHubProductionAccount`：Hub 生产账户注册前的账户体检。 |
 | | `hub_account.go`、`hub_feed.go`、`hub_host_manifest.go`、`hub_registration.go`、`hub_robot_config.go` | 账户注册与解码、待处理 feed 的准入与观测、宿主声明清单、机器人侧 Hub 配置与公共快照。 |
@@ -236,7 +236,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `version` | `banbot` 和 `ui` 发布版本。 |
 | `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
-| `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadRunSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
+| `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
 | `series list` | 已注册数据源的名称、周期、表和字段定义。 |
@@ -271,7 +271,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 可用事实列：`tick`、`lot`、`qty_step`、`min_qty`、`max_qty`、`min_notional`、`min_buy_qty`、`buy_qty_step`、`multiplier`、`margin_rate`、`max_leverage`、`maker`、`taker`；未给出的事实继承前一版本。YAML 键严格校验，未知键报错。
 
 ### 4.2 时序/因子统一回测 `backtest`
-1. `strategy_commands.go` `newStrategyBacktestCommand`：`config.LoadRunSpec` 后 `runBacktestEngines`：`engineForSpec`（单引擎取注册引擎，多引擎组合为 `Composite`）→ `Engine.Plan(spec, CommandBacktest)`（资源无关校验，Web 预检 `ValidateBacktestRunSpec` 共用）→ `Engine.Backtest`。
+1. `strategy_commands.go` `newStrategyBacktestCommand`：`config.LoadSpec` 后 `runBacktestEngines`：`engineForSpec`（单引擎取注册引擎，多引擎组合为 `Composite`）→ `Engine.Plan(spec, CommandBacktest)`（资源无关校验，Web 预检 `ValidateBacktestRunSpec` 共用）→ `Engine.Backtest`。
 2. 因子引擎：`unifiedFactorBacktestOutputContext`（`engine_factor_backtest.go`）→ `prepareFactorStorageInputs`（`factor_storage.go`）→ 写 `config.yml`、`resolved.json`、`events.jsonl`（`O_EXCL`）→ 有 `ReplayGuest`（混合）走 `runMixedFactorConfigs`，纯因子走 `runFactorConfigs`（events.jsonl 一侧经 `bufferedEventFile` 1MiB 缓冲，stdout 一侧仍逐事件即时写出——bansite 依赖 stdout 的 decision 事件取进度与起算时间；缓冲在 `finishUnifiedFactorBacktest` 的 `Sync` 中先 flush 再关文件，覆盖正常/错误/panic 展开路径，字节与顺序不变） → `finishUnifiedFactorBacktest`写 `run.json`，状态为 `complete` 或 `incomplete`。`--separate` 与自定义 sink（`FactorSinkFactory`）对混合运行报错。
 3. 时序引擎：`runTimeSeriesBacktest`（`runtime_entry.go`）→ 若 `args.Separate` 则按 policy 逐个运行 → `runExplicitBackTestOnce`→ `session.withRuntime(ProfileBacktest)` → `opt.NewBackTest`（`backtest.go`）→ `BackTest.RunContext`（`backtest.go`）。
 
@@ -281,7 +281,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 ### 4.2.1 启动架构（RunPlan / Launcher）
 
-- **计划**：`NewRunPlan(spec, Command)` 把 `RunSpec` 与命令（`backtest`/`optimize`/`trade`/`data`/`storage`）变成纯数据 `RunPlan`：`Profile`（`backtest`/`trial`/`live`/`data`/`storage`，决定运行模式、是否带场所、时钟起点是时间范围起点还是当前时间）、`Engine`（`Engine.Plan(spec, CommandTrade)` 的引擎名）、`Topology`（`hub`/`embedded`，混用报错）、账户与场所、`Services`（`Profiles`、`Notifier`、`Crons`、`Dashboard`、`VerifyAccounts`）。合法性规则在 `config/run_plan.go`（`ValidateLiveEnv`、`ValidateLiveTopology`、`ValidateLiveRunPlan`、`UnregisteredTimeSeries`，类型化错误 `RunPlanError{Rule}`），CLI 与 Web 预检（`InspectBacktestRunSpec`）共用。
+- **计划**：`NewRunPlan(spec, Command)` 把 `Spec` 与命令（`backtest`/`optimize`/`trade`/`data`/`storage`）变成纯数据 `RunPlan`：`Profile`（`backtest`/`trial`/`live`/`data`/`storage`，决定运行模式、是否带场所、时钟起点是时间范围起点还是当前时间）、`Engine`（`Engine.Plan(spec, CommandTrade)` 的引擎名）、`Topology`（`hub`/`embedded`，混用报错）、账户与场所、`Services`（`Profiles`、`Notifier`、`Crons`、`Dashboard`、`VerifyAccounts`）。合法性规则在 `config/run_plan.go`（`ValidateLiveEnv`、`ValidateLiveTopology`、`ValidateLiveRunPlan`、`UnregisteredTimeSeries`，类型化错误 `RunPlanError{Rule}`），CLI 与 Web 预检（`InspectBacktestRunSpec`）共用。
 - **回放类**：`session.withRuntime(profile, snapshot, fn)` 取代“取 `TimeRange.StartMS` → `newRuntime` → `defer Shutdown`”的重复片段；`Runtime.Shutdown()` = `Close` + `Join`。
 - **实盘**：每个机器人由“计划（`planXxx`，纯校验）→ 装配（`assembleXxx`/`xxxRobot`，只接线，返回 `LiveRobot`）→ `Launcher.Open`（compose → attach（通知、`LogFile`、忽略配置键告警）→ verify → 品种缓存与 sync → prepare（内嵌账户启动：报价源、策略绑定、资本、订单恢复、对账）→ bind（时序 job）→ start（`LiveShell`、脚本宿主、仪表盘 API、启动回调、`NotifyStarted`））→ 引擎循环（run）→ `LiveHandle.Shutdown`”组成。Hub 机器人（`TopologyHub`）不持有凭据，verify 阶段按计划跳过。
 - **仪表盘**：`live` 不依赖 `web`；`Launcher` 经 `live.WebAPIStarter`（默认 `startDashboardAPI` → `web.StartApi`）启动服务器。
@@ -719,12 +719,12 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ## 5. 配置项与外部依赖
 
-### 5.1 RunSpec / 配置键（与本模块直接相关）
+### 5.1 Spec / 配置键（与本模块直接相关）
 - `run_policy[].engine`：`time_series` 或 `factor`（`config/unified.go`）。
 - `execution.mode`：`weights` 或 `events`，因子回测默认 `events`（`engine_factor_backtest.go`）。
 - `execution.live_provider`：`banexg` / `hub` / 空值走 Hub；其他值走注册的内嵌绑定（`engine_factor_live.go`）。
 - `execution.ts_facade` 已移除：键仍在 `config/shallow.go` 的 `accountExecutionKeys` 白名单中，仅为让 `config/advanced.go:validateAdvanced` 在 `execution` 或 `accounts.<名>` 下出现时（任何取值）报错 `... was removed: the shared order facade no longer exists ... delete this key`，而不是通用的未知字段错误。`runTimeSeriesExecutionAccount`（`engine_ts_embedded.go`）对内嵌生产时序机器人（`env: prod` 且 `live_provider` 为注册的自定义内嵌名，非空、非 `banexg`/`hub`；混合机器人的时序账户经 `runMixedLiveTSAccount` 同样走此函数）恒走 Hub 门面：`BorrowAccount` 取得账户 → `execution.NewEmbeddedHub(ctx, 账户, 1s)` → `tsHubLocalBridge` → 以 `HubOrderBridge`（`LocalAccount`）构造 runtime（不传 `SharedOrderBridge`）；`EmbeddedHub` 在 runtime 关闭之后关闭，账户仍由原借用者/构建者关闭。`SharedOrderMgr` 只用于回测（`engine_mixed_support.go`），实盘不再构造（`runtime.Options.SharedOrderBridge` 仅 `Mode=backtest` 被接受）。同账户混合因子+时序的内嵌机器人（`runFactorsLiveWithStartup`，`engine_factor_live.go`）对时序部分走同一 Hub 门面：先 `BorrowAccount` + `NewEmbeddedHub` + `tsHubLocalBridge`，runtime 以 `SharedExecution` + `HubOrderBridge` 构造；因子 runner 仍直接使用 runtime 借用的同一账户（策略 ID 与 TS 桥不同）。账户报价源保持新鲜：桥的 `QuoteContext` 是 `adapter.Observe`，runtime 以它注册账户报价（首次注册生效），**不**套 `execution.ReuseRecentQuotes`，因为因子 runner 经 `account.VisibleQuote` 要求报价观测时间不早于其可执行时间（`factor/runner/account_sink.go`）；只有纯时序账户（`runTimeSeriesExecutionAccount`）使用复用包装。默认 socket Hub 下的混合账户（`runFactorHubAccount`）经 `robotTSHubBridge` 让时序部分走 Hub 机器人桥，与纯时序 Hub 机器人一致。从旧共享门面升级的账户在 journal 不存在且 `__legacy_bridge` 检查点有活动订单时，`NewHubOrderMgr` 自动一次性导入（`biz/hub_order_legacy_import.go`，混合账户同样适用，旧数据保持不动，不可回滚到旧门面）；导入被拒绝时构造器 panic，由 `bindTimeSeriesJobs`（纯时序与混合账户都经它绑定 job）转为该账户的启动错误。runtime 自行停止（`rt.Context().Done()`）即结束账户循环，管理器有错误时同时冻结账户。
-- `execution.sender_lease_dir`、`execution.store`（`engine_ts_embedded.go` 预检使用；`env: dry_run` 同样要求二者，缺失即报 `requires a durable live ledger`）。相对路径相对于声明该键的配置文件所在目录解析（`RunSpec.ResolvePath`；`$`/`@` 前缀相对数据目录）。
+- `execution.sender_lease_dir`、`execution.store`（`engine_ts_embedded.go` 预检使用；`env: dry_run` 同样要求二者，缺失即报 `requires a durable live ledger`）。相对路径相对于声明该键的配置文件所在目录解析（`Spec.ResolvePath`；`$`/`@` 前缀相对数据目录）。
 - `data.pit_policy`：归档的可见性策略（`factor_config.go`，默认 `available-at`）。
 - `api_server` 包含 `bind_ip`、`port`、`jwt_secret_key`、`trusted_proxy_header`、`login_guard.{max_failures,window_seconds,lock_seconds,max_lock_seconds,global_per_minute}`、`turnstile.{enable,site_key,secret_key,secret_env}`、`pow_captcha.{enable,max_number,ttl_seconds,challenge_per_minute}`、`CORS_origins`、`enforce_legacy_write_roles`、`allow_unauthenticated_chart_api` 和 `users[].{user,pwd,pwd_hash,allow_ips,acc_roles,exp_hours}`。账户下的 `api_server` 支持 `{pwd,pwd_hash,role}`。
 - 实盘 MCP 配置为 `api_server.mcp.{enable,level}` 与 `api_server.users[].mcp_level`。端点默认关闭，启用后权限按全局和当前用户的最低上限计算。默认级别为 `read`，`acc_roles` 验证账户归属，MCP 动作用 `mcp_level` 分级。写审批另需配置 `api_server.mcp.approvals`，见 [配置项](01_foundation.md#配置项与外部依赖)。
@@ -754,7 +754,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ## 6. 与其他模块的交互边界
 
-- `entry` → `config`（RunSpec、Snapshot）、`runtime`（Process、Runtime）、`biz`、`strat`、`data`、`live`、`opt`、`execution`、`factor/runner`、`web`、`rpc`。`entry` 是唯一做装配的地方，下游组件通过 `RuntimeDeps` 接收依赖。
+- `entry` → `config`（Spec、Snapshot）、`runtime`（Process、Runtime）、`biz`、`strat`、`data`、`live`、`opt`、`execution`、`factor/runner`、`web`、`rpc`。`entry` 是唯一做装配的地方，下游组件通过 `RuntimeDeps` 接收依赖。
 - `opt` → `biz`（订单管理、钱包）、`strat`（任务与策略状态）、`data`（第三方序列）、`orm/ormo`（订单）、`config`。`opt` 通过 `BacktestFactory` 与 `entry` 解耦。
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
@@ -767,7 +767,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 7.1 新增 CLI 命令
 - 在 `entry` 中用 `newRuntimeConfigCommand` / `newConfigCommandContext` 构造命令，用 `bind*` 绑定参数，并在 `registerBuiltInCommands`（`common.go`）中挂载；或在嵌入场景用 `AddCommand`/`AddCommandFactory`。
-- 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Snapshot`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
+- 配置型命令应通过 `openExplicitEntrySession*` 装配（得到 `config.Spec`、`runtime.Process`、市场与 `Runtime`）；配置只经快照读取，`config` 包没有保存配置的包级变量。
 - 别名用 `withAliases`。注意 `cmp_orders`、`collect_opt` 等别名挂在 `tool` 组下，不会出现在根命令。
 - 若 Web 工作区要回放某命令的参数，须按 `--flag value` 写入任务记录，并同步更新 `entry` 的“工作区任务参数可被 cobra 解析”测试（`TestWorkspaceTaskArgsParseAsCobraFlags`）。
 - 面向 worker 的内部开关用隐藏 flag（如 `bindOptInternal`），不要新增环境变量通道。

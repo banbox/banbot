@@ -19,7 +19,7 @@ var credentialFields = []struct{ field, key string }{
 }
 
 // credentialKeys are the keys of an `accounts.<name>.prod|test` block.
-var credentialKeys = []string{"api_key", "api_secret", "password", "uid", "token", "extra"}
+var credentialKeys = KnownKeys(ApiSecretConfig{})
 
 // credentialOptions are the account options the credential fields own; `extra` may not set them.
 var credentialOptions = []string{banexg.OptApiKey, banexg.OptApiSecret, banexg.OptPassword, banexg.OptUID,
@@ -38,9 +38,7 @@ func (s *ApiSecretConfig) Clone() *ApiSecretConfig {
 	if s == nil {
 		return nil
 	}
-	res := *s
-	res.Extra = cloneStringMap(s.Extra)
-	return &res
+	return cloneConfigValue(s).(*ApiSecretConfig)
 }
 
 // Options returns the banexg account options of the block (one entry of banexg.OptAccCreds): the key, secret and

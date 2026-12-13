@@ -16,7 +16,7 @@ func histTestDeps(catalog *DataSourceCatalog, timeRange *config.TimeTuple, nowMS
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(nowMS)
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSnapshotWithDirs(&config.Config{TimeRange: timeRange}, "", "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSpecWithDirs(&config.Config{TimeRange: timeRange}, "", "")},
 
 		Strategies: strat.NewState(),
 		Catalog:    catalog,

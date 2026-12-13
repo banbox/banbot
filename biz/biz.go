@@ -87,7 +87,7 @@ func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	}
 	allPairs := append([]*orm.Instrument(nil), pairs...)
 	if cfg := deps.ConfigView(); cfg != nil {
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil || len(policy.Pairs) == 0 {
 				continue
 			}

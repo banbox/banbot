@@ -116,10 +116,10 @@ func TestLiveMCPDiagnostics(t *testing.T) {
 func TestLiveMCPFactorPairPages(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true})
 	h.deps.DefaultAccount = "acc"
-	h.deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	h.deps.Config = config.NewSpecWithDirs(&config.Config{
 		Accounts:  h.deps.AccountConfigs(),
 		APIServer: h.configView().APIServer,
-		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
+		Policies:  []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	}, t.TempDir(), "")
 	h.deps.Callbacks = &dashboardPairSource{}
 	session, ctx := liveMCPSession(t, app, "reader", "acc")

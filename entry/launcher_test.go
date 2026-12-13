@@ -12,9 +12,9 @@ import (
 // launchOpenStages is the order Launcher.Open runs its stages in.
 var launchOpenStages = []Stage{StageCompose, StageAttach, StageVerify, StageSync, StagePrepare, StageBind, StageStart}
 
-func planSpec(t *testing.T, body string) *config.RunSpec {
+func planSpec(t *testing.T, body string) *config.Spec {
 	t.Helper()
-	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestRunPlanRefusals(t *testing.T) {
 		{"testnet", strings.Replace(prod, "env: prod", "env: test", 1), "testnet"},
 		{"prod without execution", noExecution, "requires explicit execution ledger"},
 	} {
-		spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: tc.body}, false)
+		spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: tc.body}, false)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -120,7 +120,7 @@ func TestLiveServicesByTopology(t *testing.T) {
 // Legality rules shared with the Web preflight: unknown strategies, funding and adapter restrictions.
 func TestValidateLiveRunPlanRules(t *testing.T) {
 	spec := planSpec(t, timeSeriesExecutionYAML())
-	u := spec.Config()
+	u := spec.View()
 	registered := func(string) bool { return true }
 	if err := u.ValidateLiveRunPlan(config.LiveRunFacts{Hub: true}, registered); err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestValidateLiveRunPlanRules(t *testing.T) {
 	if !asRunPlanError(err, &planErr) || planErr.Rule != config.RuleStrategyRegistered {
 		t.Fatalf("unregistered strategy: %v", err)
 	}
-	dry := planSpec(t, strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: dry_run", 1)).Config()
+	dry := planSpec(t, strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: dry_run", 1)).View()
 	if err := dry.ValidateLiveRunPlan(config.LiveRunFacts{Hub: true, FundingPolicies: []string{"required-stream"}}, nil); !asRunPlanError(err, &planErr) || planErr.Rule != config.RuleHubFunding {
 		t.Fatalf("dry_run Hub funding: %v", err)
 	}

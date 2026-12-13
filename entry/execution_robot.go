@@ -113,7 +113,7 @@ func ignoredExecutionConfigKeys(cfg *config.Config) []string {
 	var keys []string
 	if len(cfg.PairFilters) > 0 {
 		static := len(cfg.Pairs) > 0
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy != nil && len(policy.Pairs) > 0 {
 				static = true
 			}
