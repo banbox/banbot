@@ -65,10 +65,7 @@ func newDevServer(deps testDeps) *Handlers {
 func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
 	p.tasks.RegTaskCenterAPI(api)
-	api.Get("/bt_html", s.GetBtHtml)
-	api.Get("/download", s.HandleDownload)
-	api.Get("/compare_assets", s.GetCompareAssets)
-	common.MountOps(api, slices.Concat(p.tasks.TaskOps(), s.BtReportOps(), s.BtExtOps(p.data.DownloadTaskOp())))
+	common.MountOps(api, slices.Concat(p.tasks.TaskOps(), s.BtReportOps(), s.BtExtOps(p.data.DownloadTaskOp()), s.ReportFileOps()))
 }
 
 // mcpRegistry registers the tools the way DevServer.MCPRegistry does.

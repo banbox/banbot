@@ -228,7 +228,7 @@ func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
 	if log, _ := wtask.ResearchLog(s.DataDir(), task); !strings.Contains(log, failure) || strings.Contains(log, "private-value") {
 		t.Errorf("task center log = %q", log)
 	}
-	lines, _, err := s.searchBacktestLogs(task, failure, 0, 8192)
+	lines, _, err := s.Reports().SearchLog(task, failure, 0, 8192)
 	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "token=[redacted]") {
 		t.Errorf("MCP log = %v, error = %v", lines, err)
 	}

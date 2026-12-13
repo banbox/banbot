@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -48,8 +47,8 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				return s.taskViewOut(ctx, task)
 			}),
 		common.Bind(s, common.McpMeta("get_task", "Read a persistent task status, optionally waiting for progress notifications", op.Read),
-			func(ctx context.Context, in mcpGetTaskIn) (map[string]any, error) {
-				view, err := s.McpGetTask(ctx, McpTaskStatusArgs{TaskID: in.TaskID, WaitMS: in.WaitMS}, op.SourceFrom(ctx))
+			func(ctx context.Context, in McpTaskStatusArgs) (map[string]any, error) {
+				view, err := s.McpGetTask(ctx, in, op.SourceFrom(ctx))
 				if err != nil {
 					return nil, err
 				}
@@ -58,35 +57,20 @@ func (s *Handlers) backtestToolOps() []op.Op {
 			}),
 		common.Bind(s, WithPaging(common.McpMeta("list_backtests", "List backtest tasks newest first", op.Read), 100, 20),
 			func(ctx context.Context, in mcpBacktestListIn) (op.Page[btTaskRow], error) {
-				maxID, err := op.ParseIntCursor(in.Cursor)
-				if err != nil {
-					return op.Page[btTaskRow]{}, err
-				}
-				tasks, err := s.listBacktests(ctx, &backtestListArgs{Mode: "backtest", Strat: in.Strategy, Period: in.Period, MaxID: maxID, Limit: int64(in.Limit) + 1})
-				if err != nil {
-					return op.Page[btTaskRow]{}, err
-				}
-				page := op.NewPage(tasks, in.Limit, func(last btTaskRow) string {
-					id, _ := last["id"].(int64)
-					return op.IntCursor(id)
-				})
+				page, err := s.listBtTasks(ctx, report.ListArgs{Mode: "backtest", Strat: in.Strategy, Period: in.Period}, in.PageIn)
 				for _, task := range page.Items {
 					common.OmitMCPTaskInternals(task)
 				}
-				return page, nil
+				return page, err
 			}),
 		common.Bind(s, common.McpMeta("get_backtest_summary", "Read the report summary and metrics for a backtest task", op.Read),
 			func(ctx context.Context, in common.McpTaskArgs) (map[string]any, error) {
 				task, err := s.McpTask(ctx, in.TaskID, op.SourceFrom(ctx), true)
+				if err == nil {
+					err = ArtifactErr(artifact.SummaryReady(task))
+				}
 				if err != nil {
 					return nil, err
-				}
-				if task.Status != ormu.BtStatusDone {
-					stage, terminal := mcpTaskLifecycle(task.Status)
-					if !terminal && stage != "unknown" {
-						return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "report", Field: "task_id", Reason: "the backtest is still in progress", Retryable: true, RetryAfterMS: 1000}
-					}
-					return nil, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "report", Field: "task_id", Reason: "the backtest has no completed report"}
 				}
 				report, err := s.BacktestSummary(ctx, &BacktestTaskArgs{TaskID: in.TaskID})
 				if err != nil {
@@ -106,7 +90,7 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				if err != nil {
 					return op.Page[string]{}, err
 				}
-				lines, next, err := s.searchBacktestLogs(task, in.Query, before, int64(in.Limit))
+				lines, next, err := s.Reports().SearchLog(task, in.Query, before, int64(in.Limit))
 				page := op.Page[string]{Items: lines}
 				if next > 0 {
 					page.NextCursor = op.IntCursor(next)
@@ -114,18 +98,6 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				return page, err
 			}),
 	}
-}
-
-func (s *Handlers) searchBacktestLogs(task *ormu.Task, query string, before, limit int64) ([]string, int64, error) {
-	file, err := s.Reports().Layout().OpenLog(task, true, common.BacktestFailureLog)
-	if err != nil {
-		return nil, 0, err
-	}
-	if file == nil {
-		return []string{}, 0, nil
-	}
-	defer file.Close()
-	return report.SearchLog(file, query, before, limit)
 }
 
 type mcpPreflightIn struct{ PreflightArgs }
@@ -142,11 +114,6 @@ type mcpBacktestSubmitIn struct {
 
 func (in *mcpBacktestSubmitIn) Validate() error {
 	return ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
-}
-
-type mcpGetTaskIn struct {
-	TaskID int64 `json:"task_id" validate:"required,gt=0" jsonschema:"Persistent research task ID"`
-	WaitMS int64 `json:"wait_ms,omitempty" validate:"min=0,max=5000" jsonschema:"Wait up to this many milliseconds (0 to 5000) when a progress token is supplied"`
 }
 
 type mcpBacktestListIn struct {

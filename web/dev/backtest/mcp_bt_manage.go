@@ -2,19 +2,18 @@ package backtest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/fail"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
 const mcpMaxDeleted = 50
@@ -67,18 +66,6 @@ func (in *mcpStrategyFileIn) Validate() error {
 		return op.Invalid("target", "target applies to rename only")
 	}
 	return nil
-}
-
-type taskArtifactOut struct {
-	TaskID    int64  `json:"task_id"`
-	Stage     string `json:"stage"`
-	Available bool   `json:"available"`
-	Name      string `json:"name"`
-	OS        string `json:"os"`
-	Arch      string `json:"arch"`
-	Size      int64  `json:"size"`
-	Partial   bool   `json:"partial"`
-	Download  string `json:"download"`
 }
 
 type createdOut struct {
@@ -144,20 +131,17 @@ func (s *Handlers) backtestManageOps() []op.Op {
 				return out, common.FiberToolError(err)
 			}),
 		common.Bind(s, common.McpMeta("get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", op.Read),
-			func(ctx context.Context, in common.McpTaskArgs) (taskArtifactOut, error) {
+			func(ctx context.Context, in common.McpTaskArgs) (tasks.ArtifactStatus, error) {
 				op.SourceFrom(ctx).TaskID = &in.TaskID
 				task, err := s.LookupCenterTask(ctx, in.TaskID)
 				if err != nil {
-					return taskArtifactOut{}, common.McpResearchTaskError(err, "lookup", "task_id")
+					return tasks.ArtifactStatus{}, common.McpResearchTaskError(err, "lookup", "task_id")
 				}
-				var info common.BuildTaskInfo
-				if task.Mode != common.BuildTaskMode || json.Unmarshal([]byte(task.Info), &info) != nil {
-					return taskArtifactOut{}, common.McpError("lookup", "task_id", "the task has no downloadable artifact")
+				out, ok := tasks.ArtifactOf(task)
+				if !ok {
+					return out, common.McpError("lookup", "task_id", "the task has no downloadable artifact")
 				}
-				stage, _ := mcpTaskLifecycle(task.Status)
-				return taskArtifactOut{TaskID: task.ID, Stage: stage, Available: info.Artifact && task.Status == ormu.BtStatusDone,
-					Name: info.Name, OS: info.OS, Arch: info.Arch, Size: info.Size, Partial: info.Partial,
-					Download: "/api/dev/task_artifact?id=" + strconv.FormatInt(task.ID, 10)}, nil
+				return out, nil
 			}),
 		common.Bind(s, common.McpMeta("update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", op.Edit),
 			func(ctx context.Context, in mcpNoteIn) (op.Ack, error) {

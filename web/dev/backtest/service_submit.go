@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 
+// RunBacktestArgs is the inline configuration of a backtest submission.
 type RunBacktestArgs struct {
 	Separate bool              `json:"separate,omitempty"`
 	Configs  map[string]string `json:"configs" validate:"required"`

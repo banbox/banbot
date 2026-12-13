@@ -3,6 +3,7 @@ package backtest
 import (
 	"context"
 
+	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 )
 
@@ -14,21 +15,14 @@ type btFactorTimelineIn struct {
 	op.PageIn
 }
 
-// factorTimelineIn is the position of one timeline read.
-type factorTimelineIn struct {
-	TaskID       int64
-	Result, Line int
-	Offset       int
-}
-
 func (s *Handlers) GetFactorTimelinePage(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
 	offset, err := op.ParseIntCursor(in.Cursor)
 	if err != nil {
 		return factorTimelineOut{}, err
 	}
-	report, err := s.getFactorTimeline(ctx, factorTimelineIn{TaskID: in.TaskID, Result: in.Result, Line: in.Line, Offset: int(offset)})
+	tl, err := s.Reports().FactorTimeline(ctx, in.TaskID, in.Result, int(offset), in.Line)
 	if err != nil {
-		return factorTimelineOut{}, err
+		return factorTimelineOut{}, common.ReportErr(err)
 	}
-	return pageFactorTimeline(report, int(offset), in.Limit), nil
+	return pageFactorTimeline(tl, int(offset), in.Limit), nil
 }

@@ -3,7 +3,6 @@ package backtest
 import (
 	"context"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/banbox/banbot/config"
@@ -18,12 +17,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/google/jsonschema-go/jsonschema"
-)
-
-// Aliases for the artifact bounds that other tools of this package read.
-const (
-	artifactConfigLimit = artifact.ConfigLimit
-	artifactJSONLimit   = artifact.JSONLimit
 )
 
 type artifactBatchIn struct {
@@ -67,14 +60,8 @@ func (o factorTimelineOut) Next() string { return o.NextCursor }
 
 // pageFactorTimeline cuts a timeline read at offset down to limit decisions and derives the cursor.
 func pageFactorTimeline(tl report.FactorTimeline, offset, limit int) factorTimelineOut {
-	if limit > 0 && len(tl.Decisions) > limit {
-		tl.Decisions, tl.More = tl.Decisions[:limit], true
-	}
-	out := factorTimelineOut{FactorTimeline: tl}
-	if tl.More {
-		out.NextCursor = op.IntCursor(int64(offset + len(tl.Decisions)))
-	}
-	return out
+	tl, next := tl.Page(offset, limit)
+	return factorTimelineOut{FactorTimeline: tl, NextCursor: cursorPage(int64(next))}
 }
 
 func (s *Handlers) RegisterArtifactTools(reg *mcp.Registry) { op.MCP(reg, s.artifactOps()...) }
@@ -276,25 +263,6 @@ func ArtifactErr(err error) error {
 		out.Code = mcp.CodeInternal
 	}
 	return out
-}
-
-func artifactReady(task *ormu.Task, allowFailed bool) error {
-	return ArtifactErr(artifact.Ready(task, allowFailed))
-}
-
-func (s *Handlers) openArtifactTask(task *ormu.Task) (*os.Root, string, error) {
-	root, base, err := s.artifactStore().OpenTask(task)
-	return root, base, ArtifactErr(err)
-}
-
-func (s *Handlers) artifactResultDirs(task *ormu.Task, base string) ([]string, error) {
-	dirs, err := s.artifactStore().ResultDirs(task, base)
-	return dirs, ArtifactErr(err)
-}
-
-func openArtifactDir(root *os.Root, rel string) (*os.Root, error) {
-	sub, err := artifact.OpenDir(root, rel)
-	return sub, ArtifactErr(err)
 }
 
 // McpConfigSchema describes the inline backtest YAML fields.

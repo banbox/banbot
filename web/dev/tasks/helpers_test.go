@@ -70,10 +70,7 @@ func newDevServer(deps testDeps) *Handlers {
 func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
 	s.RegTaskCenterAPI(api)
-	api.Get("/bt_html", p.bt.GetBtHtml)
-	api.Get("/download", p.bt.HandleDownload)
-	api.Get("/compare_assets", p.bt.GetCompareAssets)
-	common.MountOps(api, slices.Concat(s.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.research.OptimizeOps()))
+	common.MountOps(api, slices.Concat(s.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.bt.ReportFileOps(), p.research.OptimizeOps()))
 	p.research.RegOptimizeAPI(api)
 }
 

@@ -17,19 +17,6 @@ func (s *Handlers) GetBacktestDeterminism(ctx context.Context, args BtDeterminis
 	if args.LeftTaskID == args.RightTaskID {
 		return repro.Comparison{}, fiber.NewError(fiber.StatusBadRequest, "expected two distinct positive backtest task IDs")
 	}
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return repro.Comparison{}, connErr
-	}
-	defer conn.Close()
-	left, err := GetBacktestTask(ctx, qu, args.LeftTaskID)
-	if err != nil {
-		return repro.Comparison{}, err
-	}
-	right, err := GetBacktestTask(ctx, qu, args.RightTaskID)
-	if err != nil {
-		return repro.Comparison{}, err
-	}
-	result, err := s.Reports().Layout().Determinism(ctx, left, right)
+	result, err := s.Reports().Determinism(ctx, args.LeftTaskID, args.RightTaskID)
 	return result, common.ReportErr(err)
 }
