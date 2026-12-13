@@ -157,7 +157,7 @@ func UpgradeConfig(legacy []byte) ([]byte, *UpgradeReport, error) {
 		return nil, nil, fmt.Errorf("parse yaml: %w", err)
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		report.Valid = upgradeValid(legacy)
+		report.Valid = len(upgradeIssues(legacy)) == 0
 		return legacy, report, nil
 	}
 	root := doc.Content[0]
@@ -179,9 +179,10 @@ func UpgradeConfig(legacy []byte) ([]byte, *UpgradeReport, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	report.Valid = upgradeValid(out)
-	if !report.Valid {
-		r.review("", "the upgraded configuration still fails validation; run validate-config for the failing key")
+	issues := upgradeIssues(out)
+	report.Valid = len(issues) == 0
+	for _, issue := range issues {
+		r.review(issue.Field, "still invalid after the upgrade ("+issue.Code+"): "+issue.Message)
 	}
 	if len(report.Applied) == 0 && len(report.Removed) == 0 {
 		return legacy, report, nil
@@ -203,9 +204,30 @@ func encodeYamlNode(doc *yaml.Node) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func upgradeValid(raw []byte) bool {
-	_, err := ParseSpec(raw, "upgrade.yml")
-	return err == nil
+// upgradeIssues loads the configuration the way `tool validate-config` does (strict load, then the market and
+// policy rules on a copy) and returns the problems found; nil means the configuration is valid.
+func upgradeIssues(raw []byte) []Issue {
+	spec, err := ParseSpec(raw, "upgrade.yml")
+	if err != nil {
+		if issues := IssuesOf(err); len(issues) > 0 {
+			return issues
+		}
+		return []Issue{*NewIssue(CodeConfigInvalid, "", "the configuration could not be loaded")}
+	}
+	cfg := spec.View()
+	needMarkets := len(cfg.Markets) > 0
+	for _, policy := range cfg.Policies {
+		if policy != nil && policy.IsEngine(EngineTimeSeries) {
+			needMarkets = true
+		}
+	}
+	if !needMarkets {
+		return nil
+	}
+	if err := cfg.Clone().NormalizeRuntime(); err != nil {
+		return IssueOf(err, CodeConfigInvalid, spec.SecretValues())
+	}
+	return nil
 }
 
 func (r *upgradeRun) scanLegacy() {

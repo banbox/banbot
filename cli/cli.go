@@ -263,6 +263,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewDoctor())
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
+	add("tool", clitool.NewConfigUpgrade())
 	add("tool", clitool.NewSymbols())
 	add("tool", clitool.NewMarkets())
 	add("tool", clitool.NewCalendar())

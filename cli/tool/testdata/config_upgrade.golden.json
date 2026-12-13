@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "exchange-name-to-venue",
+      "from": "exchange.name",
+      "to": "markets.\u003clabel\u003e.venue: binance"
+    },
+    {
+      "rule": "exchange-items-to-venues",
+      "from": "exchange.binance",
+      "to": "venues.binance"
+    },
+    {
+      "rule": "market-type-to-type",
+      "from": "market_type",
+      "to": "markets.\u003clabel\u003e.type: linear"
+    },
+    {
+      "rule": "contract-type-to-kind",
+      "from": "contract_type",
+      "to": "markets.\u003clabel\u003e.kind: perp"
+    },
+    {
+      "rule": "stake-currency-to-base-quote",
+      "from": "stake_currency",
+      "to": "base_currency: USDT; markets.\u003clabel\u003e.quote: USDT"
+    },
+    {
+      "rule": "account-credentials-to-venue",
+      "from": "accounts.main.binance",
+      "to": "accounts.main.venue: binance"
+    }
+  ],
+  "removed": [
+    {
+      "key": "low_cost_action",
+      "reason": "the minimum order size comes from the instrument rule set"
+    }
+  ],
+  "review": []
+}
