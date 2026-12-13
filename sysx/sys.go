@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/core"
 	"github.com/felixge/fgprof"
 
 	"github.com/banbox/banexg/errs"
@@ -184,20 +183,10 @@ func normalizeLanguageCode(code string) string {
 	}
 }
 
-func StartCpuProfile(path string, port int) *errs.Error {
-	cleanup, err := StartCpuProfileScoped(path, port)
-	if err != nil {
-		return err
-	}
-	core.AddExitCall(cleanup)
-	return nil
-}
-
 var fgprofRouteOnce sync.Once
 
 // StartCpuProfileScoped starts CPU profiling and returns an idempotent cleanup
-// callback. StartCpuProfile preserves the legacy process-wide registration by
-// adding that callback to core.AddExitCall.
+// callback; the caller registers it with its Runtime's shutdown hooks.
 func StartCpuProfileScoped(path string, port int) (func(), *errs.Error) {
 	if _, err_ := os.Stat(path); err_ == nil {
 		err_ = os.Remove(path)

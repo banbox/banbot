@@ -242,7 +242,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 5. 有未决订单的 Job 保留在 `accJobs`，由 `FinalizePairRotation`（`main.go`）在终态订单事件后删除（`biz/trader/jobs.go` 调用）。
 
 ### 8. 停机
-- `Runtime.Stop`：`exec.stop()`（共享账户借用的 `Stop`）→ `stopScheduler()` → `Core.Stop()`（触发注册的 `OnClose` 钩子）。非阻塞、可重入；所有权判定在 `lifecycle.beginStop`。
+- `Runtime.Stop`：`exec.stop()`（共享账户借用的 `Stop`）→ `stopScheduler()` → `Core.Stop()`（按注册逆序触发 `OnClose` 钩子，即 `core.State.OnExit` 的 `internal/shutdown.Stack`）。非阻塞、可重入；所有权判定在 `lifecycle.beginStop`。
 - `Runtime.Close` → `closeOwned`：`lifecycle.beginClose` 决定本次调用是同步 owner、异步 owner（持有回调租约时先 Stop）、等待者还是仅记录请求；owner 依次：Stop → `lifecycle.joinWaiters` 执行 `OnCloseWait` 钩子（provider/socket/notification join）→ 等待回调租约 `callbackWait` → `Dump.Close` → 依次 `Market/Symbols/Batch/Strategies/Orders/Trading.Reset()` → `Core.Close()`。`Storage` 与 `Markets` 的场所会话为借用，不关闭。
 - `Process.Close`（`runtime.go:424`）：标记 closed → 关闭全部 Runtime 并 Join → 关闭账户 owner 与共享账户 → 关闭 SID registry。`Process.Stop` 只发布取消。
 - 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `LiveShell` 外壳在停止时执行关停相位（见 `doc/runtime_context.md` §4）。
@@ -281,7 +281,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 ### 11. 数据计划编译（`runtimeplan/inspect.go:42 Inspect`）
 1. `validateRequest` → `NormalizeRunPolicies` → 用 `InitialSymbols` 与时间范围构造 `config.Spec`。
 2. 局部 `core.State`（`WithMode(ModeBacktest)`、`WithNetDisable(true)`）、`btime.ClockState`、从 `MarketUniverse` 冻结的 `catalog.Catalog`（`NewCatalogForVenue(按标签第一个市场的行情场所)` + `SetInstruments`）；`MarketSymbolV1` 带可选的 `base/quote/settle`（回填到品种字段，参考符号的短名据此按 job 的计价币种解析，非空时计入 universe 哈希）；请求配置须带 `markets` 并通过 `NormalizeMarkets`，`core.State.Markets()` 由配置直接填充；`engine.NewStateWithEnv` 的 Env 不带场所会话。配置中的品种名对应按标签顺序第一个“行情场所与市场类型同冻结 universe 条目一致”的市场下的品种。
-3. `collectSemanticPlan`：对每个 policy 调用 `makeStrategy`（panic 捕获）→ `OnSymbols` → 校验品种与周期 → 对每个 Job 调用 `collectJob`：`NewInspectionJob`（构造时设定 `inspect` 钩子并把 `fin` 固定为 `finNone`；钩子记录被禁止的 `Orders().Open/Orders().Close/UpdateOrders/InitBar` 等调用，只在这些订单类入口与冷路径的参考品种/基本面绑定上被检查，`SetData` 事件路径不含检查分支；真实 Job 的 `inspect` 恒为 nil）→ `OnStartUp`/`OnPairInfos`/`OnDataSubs` → 生成 `RequirementV1`。
+3. `collectSemanticPlan`：对每个 policy 调用 `makeStrategy`（panic 捕获）→ `OnSymbols` → 校验品种与周期 → 对每个 Job 调用 `collectJob`：`strat.NewPlanJob`（`strat/plan_job.go`：`PlanJob.Job` 是交给启动回调的 `*StratJob`，其 `Runtime.Plan` 指回 PlanJob，`fin` 固定为 `finNone`，无数据；`Orders().Open/Close/SetStopLoss/SetTakeProfit` 被拒绝并记入 `PlanJob.Effects()`；参考品种解析在规划 Job 上不创建/下载品种。`StratJob` 不含任何检查字段，`SetData`/`InitBar`/`UpdateOrders` 事件路径无检查分支，真实 Job 的 `Runtime.Plan` 恒为 nil）→ `OnStartUp`/`OnPairInfos`/`OnDataSubs` → 生成 `RequirementV1`。
 4. `collectFrameworkRequirements` 补充框架级需求（pair 列表等）；`canonicalizePlan` 排序去重；计算三类 SHA256。
 5. 存在 `Unsupported` 时返回 output 与错误。
 

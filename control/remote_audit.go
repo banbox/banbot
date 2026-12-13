@@ -99,16 +99,14 @@ func NewRemoteAuditWriter(path string, capacity int) *remoteAuditWriter {
 }
 
 // getRemoteAuditWriter returns the runtime's writer of path, creating it on first use. It stops with the runtime's
-// core state; without a trading state the writer is private to the caller and stops at process exit.
+// core state; without a trading state the writer is private to the caller; without a state the caller stops it.
 func GetRemoteAuditWriter(trading *biz.TradingState, state *core.State, path string) *remoteAuditWriter {
 	if path == "" {
 		return nil
 	}
 	if trading == nil {
 		writer := NewRemoteAuditWriter(path, RemoteAuditQueueSize)
-		if state == nil {
-			core.AddExitCall(writer.Stop)
-		} else {
+		if state != nil {
 			state.OnExit(writer.Stop)
 		}
 		return writer
@@ -132,9 +130,6 @@ func GetRemoteAuditWriter(trading *biz.TradingState, state *core.State, path str
 			delete(reg.byPath, path)
 		}
 		reg.mu.Unlock()
-	}
-	if state == nil {
-		core.AddExitCall(stop)
 	}
 	reg.mu.Unlock()
 	if state != nil {
