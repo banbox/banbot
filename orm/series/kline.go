@@ -265,25 +265,6 @@ func (q Store) RepairKlineRangeFromPhysical(ctx context.Context, sid int32, time
 	return nil
 }
 
-func (q Store) reconcileKlineRangeFromPhysical(ctx context.Context, sid int32, timeframe string, startMS, endMS int64) (bool, *errs.Error) {
-	if startMS <= 0 || endMS <= startMS {
-		return false, nil
-	}
-	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
-	barTimes, err := q.GetKLineTimes(ctx, sid, timeframe, startMS, endMS)
-	if err != nil {
-		return false, err
-	}
-	if len(barTimes) == 0 {
-		return false, nil
-	}
-	if err := q.rewriteHoleRangesInWindow(ctx, sid, timeframe, startMS, endMS,
-		orm.BarHoles(ormCatalog.On(q.Queries).CalendarOf(q.SymbolByID(sid)), barTimes, tfMSecs, startMS, endMS)); err != nil {
-		return false, storage.NewDbErr(core.ErrDbExecFail, err)
-	}
-	return true, nil
-}
-
 // queryHyper runs a bar read on the table of fam that serves timeFrame ($tbl in sql): its own table for a
 // stored timeframe, otherwise the table of the stored sub-timeframe it is aggregated from (returned as subTF).
 func queryHyper(ctx context.Context, sess *storage.Queries, fam *orm.BarFamily, timeFrame, sql string, limit int, args ...interface{}) (string, pgx.Rows, error) {
@@ -1027,10 +1008,6 @@ func aggregateEndForTerminalDelist(orgEndMS, alignedEndMS, delistMS, timeframeMS
 	return alignedEndMS
 }
 
-func (q Store) GetKlineNum(ctx context.Context, sid int32, timeFrame string, start, end int64) int {
-	return q.SeriesBackend().KlineNum(ctx, q.Queries, sid, timeFrame, start, end)
-}
-
 func (q Store) getKlineNumQuest(ctx context.Context, sid int32, timeFrame string, start, end int64) int {
 	sql := fmt.Sprintf("select count(0) from %s where sid=%v and ts>=cast(%v as timestamp) and ts<cast(%v as timestamp)",
 		q.BarTable(sid, timeFrame), sid, start*1000, end*1000)
@@ -1347,14 +1324,6 @@ func mapToItems[T any](rows pgx.Rows, err_ error, assign func() (T, []any)) ([]T
 		return nil, err
 	}
 	return items, nil
-}
-
-/*
-FixKInfoZeros
-修复kinfo表中start=0或stop=0的记录。通过查询实际K线数据范围来更新正确的start和stop值。
-*/
-func (q Store) FixKInfoZeros(ctx context.Context) *errs.Error {
-	return q.fixKInfoZerosFor(ctx, nil)
 }
 
 // fixKInfoZerosFor is FixKInfoZeros limited to the sids of only (nil = every stored sid).

@@ -395,27 +395,3 @@ func FXSeriesPoints(rows []*orm.DataSeries, field string) []FXPoint {
 
 // FXBarPoints turns stored bars of an instrument BASE/QUOTE into rates: each close, known from the end of its bar.
 func FXBarPoints(bars []*orm.DataSeries) []FXPoint { return FXSeriesPoints(bars, "close") }
-
-// FXBarInstrument picks the instrument whose bars price base in quote: a spot instrument with that base and
-// quote among the instruments of the configured markets, forex before other assets, then the lowest sid. nil
-// when no market lists the pair.
-func FXBarInstrument(catalog *ormCatalog.Catalog, base, quote string) *orm.Instrument {
-	if catalog == nil {
-		return nil
-	}
-	var best *orm.Instrument
-	better := func(a, b *orm.Instrument) bool {
-		if (a.Asset == banexg.AssetForex) != (b.Asset == banexg.AssetForex) {
-			return a.Asset == banexg.AssetForex
-		}
-		return a.ID < b.ID
-	}
-	for _, market := range catalog.Markets().List() {
-		for _, ins := range catalog.ListMarket(market) {
-			if ins.Kind == orm.KindSpot && !ins.Combined && ins.Base == base && ins.Quote == quote && (best == nil || better(ins, best)) {
-				best = ins
-			}
-		}
-	}
-	return best
-}

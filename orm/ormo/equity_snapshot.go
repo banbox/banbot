@@ -185,16 +185,3 @@ func PruneEquitySnapshots(ctx context.Context, db DBTX, taskID, nowMS int64) (in
 	}
 	return total, nil
 }
-
-// PruneEquitySnapshotsFor opens a writable connection and prunes one task.
-func PruneEquitySnapshotsFor(ctx context.Context, state *OrderState, taskID, nowMS int64) (int64, *errs.Error) {
-	_, conn, err := state.Conn(ctx, true)
-	if err != nil {
-		return 0, err
-	}
-	defer conn.Close()
-	if err := EnsureEquitySnapshotTable(ctx, conn); err != nil {
-		return 0, err
-	}
-	return PruneEquitySnapshots(ctx, conn, taskID, nowMS)
-}

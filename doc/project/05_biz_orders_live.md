@@ -318,7 +318,7 @@
 | 仪表盘手动入场 | 支持 | 时序任务经 `job.Orders().Open` 和账户订单管理器提交市价或限价请求，可附止损。`NoTrade` 和无订单管理器的只读机器人拒绝 | 使用现有时序订单桥和账户准入 |
 | 仪表盘策略任务入场控制 | 支持 | 以账户、品种、周期与任务标识定位时序任务。暂停保存当前方向限制并阻止新入场，恢复还原原限制。既有挂单、持仓退出和策略回调继续处理 | 使用现有任务开仓限制 |
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrders` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
-| 钱包快照落库 | 拒绝（不写入） | 不写 `wallet_snapshot` 表；存储层保留 | 由账户 owner 周期写入权益与余额快照 |
+| 钱包快照落库 | 拒绝（不写入） | 无钱包快照表（旧版 `wallet_snapshot` 已删除）；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |
 | `--out` 实盘 dump | 拒绝 | `rejectExecutionDump` 报错 | 把 dump sink 接到 execution 的行情与命令流 |
 
 ### 7. 熔断
@@ -380,7 +380,6 @@
 - 策略侧只读查询走 `VenueBalances.AccountMetrics`；今昨仓与可卖数量经 `AccountLedger.Exposure(sid)`（`Exposure{Long/Short, LongSellable/ShortSellable, LongToday/ShortToday, LongYesterday/ShortYesterday}`，按 sid 读账本持仓，品种未成交过为零值）。
 - 多币种：账本按币种分桶，`AccountLedger.Balances()` 返回每币种 `LedgerBalance{Free, Margin, Unsettled, Unrealized, Withdrawn}`（`Free` 为已结算现金减该币种占用保证金，`Unsettled` 含 T+N 回款与已宣告应收），`VenueBalances.Items` 的 `ItemWallet`（`Available`/`Pendings`/`Frozens`/`UnrealizedPOL`/`Withdraw`）由它按账本版本派生，不做币种间自动换汇；折算到基础币种只经 `ledgerFX`，估值在 `Unpriced()` 非空时不可用。`VenueBalances.SetWallets` 以 `wallet_amounts` 给模拟账户注资（清空账本含持仓）。
 - 债券与期权（`ledger_option_bond.go`）：账本支持带条款的债券（应计利息、付息、到期兑付；条款来自 `bond_info` 序列，经账本目录的存储读取（`series.SeriesStoreOf`），未同步的债券拒绝注册；买入时支付、卖出时收到的应计利息（`LedgerFill.Accrued`）计入订单 `Ledger().Income`，与付息抵消，订单利润与账户现金一致；到期作废的期权以价格 0 平仓，`CalcProfit` 对已成交的出场单按其均价 0 计算，不回退到入场价）与单腿欧式期权（标的须在品种目录内），用于回测；实盘/dry_run 的 `Store` 账户用同一套 `Book` 记账支持单腿期权与债券（到期/行权/空头保证金、应计、付息、兑付，lot 归属与“场所事实优先”规则见 `06_execution.md`「债券与期权账本」）。
-- 快照：`orm/ormo/wallet_snapshot.go` 的存储层保留，当前无写入方。
 
 ### 10. 共享检查点、接管与迁移
 
@@ -467,7 +466,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
 - **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`tools/dataio` 中其余文件无 Getenv。
 - **交易所（banexg）**：execution 适配器（`execution/venue/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。`exg/venue` 仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`exg/venue.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
-- **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；钱包快照表（`ormo.SaveWalletSnapshot` 存储层保留，当前无写入方）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
+- **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/desensitize.go` 的公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
 - **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（`cli/tool` 的 `data-server` 选项 `Listen`/`MaxMsgMB`）。
 - **配置文件中的敏感示例**：`entry/datadir/config.yml` 中的数据库 URL 与 `corp_secret` 为示例值，不是真实凭据。
