@@ -57,7 +57,7 @@ func TestStoreVersionedMirrorMigrationPreservesRecovery(t *testing.T) {
 		}
 	}
 	var version int
-	if err := reopened.Db.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil || version != 5 {
+	if err := reopened.Db.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil || version != 6 {
 		t.Fatal(version, err)
 	}
 }
