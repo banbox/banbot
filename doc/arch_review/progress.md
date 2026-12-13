@@ -210,10 +210,11 @@
 | W8-STORE | execution/store：实盘读写分离（WAL 快照读连接池）、同 tick 多笔 fill 组提交、payload 紧凑编码（热点列保留） | EXE-11 | 已合并 | refactor/w8-store 446a7ecf；WAL 只读连接池（4 个）、同一 owner 步内多笔 fill 组提交（8 笔 1.47ms vs 3.4ms）、订单定义与成交 payload 紧凑二进制 + `order_id` 列（schema v5，首次打开自动迁移，大库需先备份）；命令仍逐条先落库后发送（新测试守护）；遗留 OrderState 事件仍为 JSON |
 | W9-SDKFACET | StratJob 作者面按 facet 重组（如 `job.Orders()`/`job.Data()`/`job.Facts()`/`job.Events()`），作者可见方法降到约 25–30，迁移文档与示例同步 | FND-10(续) | 进行中 | |
 | W9-XC7B | 清理 strat/factor/exg/execution(ledger,hub,venue) 树内 xc7 待清理白名单 | XC-7(续) | 已合并 | refactor/w9-xc7b 40c4f887；errorf 1→0、ctxbg 16→7（余下为生命周期根或 account 接口后的 venue 方法）、timenow 17→16；`runner.NewLive(ctx)`、`RoundBarrier.Begin(parent)`、`NewHubAccountSink(..., clock)` 等签名透传 ctx/clock |
-| W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 进行中 | |
+| W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 已合并 | refactor/w9-boundary2 310a0353；runtime/entry/cmd/execution 之外（含测试文件）不再 import execution/store|hub|venue（守护读取 TestImports/XTestImports），`execution/testkit` 测试夹具、`account.StrategyHub`/`RecoveryReporter`；发现 web/wshub `FiberConn.WriteText` 与 fiber `releaseConn` 数据竞争（见 W10-WSRACE） |
 | W9-ORMKIT | orm `*_kit.go` 测试夹具（约 4.4k 行）移出生产包到测试支撑包；WAL 敏感长函数在保留规则与回归测试前提下拆分；orm 树 xc7 待清理项 | ORM-10(续), XC-7(续) | 进行中 | |
 | W9-DOCS | `architecture_refactor_plan.md` 改写为 [architecture.md](../architecture.md)“当前架构与结果”、各模块评审条目标注状态、README §3 补全与死链修复 | 文档 | 已完成（待合并） | refactor/w9-docs |
 | W10-GLOBALS | 剩余包级可变状态（allowlist 144 条，含 runtime 以 *Runtime 为键的 map）归入所有者；bandoc `api/utils.md`、`api/exg.md` 改写为当前包 | XC-5(续), 文档 | 进行中 | |
+| W10-WSRACE | 修复 `web/wshub` `FiberConn.WriteText` 与 gofiber websocket `releaseConn` 的数据竞争（`TestDashboardWebSocketAuthenticationSubscriptionAndShutdown` 在 -race 全包运行时复现），加确定性回归测试 | 缺陷 | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 进行中 | |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 进行中 | |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；`Book.Trade` 等热路径拆分已做合并后 A/B 复核 |
