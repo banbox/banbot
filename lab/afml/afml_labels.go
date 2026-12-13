@@ -3,25 +3,27 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // CUSUMEvents implements AFML snippet 2.4 on levels (use log prices for log returns).
 // A strict crossing resets only the triggered accumulator, as in the source.
 func CUSUMEvents(values []float64, threshold float64) ([]int, error) {
-	if !afmlFinite(threshold) || threshold <= 0 {
+	if !stats.IsFinite(threshold) || threshold <= 0 {
 		return nil, errors.New("afml: CUSUM threshold must be positive")
 	}
 	var out []int
 	pos, neg := 0., 0.
 	for i, x := range values {
-		if !afmlFinite(x) {
+		if !stats.IsFinite(x) {
 			return nil, errors.New("afml: CUSUM needs finite levels")
 		}
 		if i == 0 {
 			continue
 		}
 		delta := x - values[i-1]
-		if !afmlFinite(delta) {
+		if !stats.IsFinite(delta) {
 			return nil, errors.New("afml: CUSUM difference overflow")
 		}
 		pos, neg = math.Max(0, pos+delta), math.Min(0, neg+delta)
@@ -50,7 +52,7 @@ type BarrierLabel struct {
 // Threshold and side must have been available at Start; fitting uses End only
 // after maturity. Meta labels are 1 for a positive side-adjusted return, else 0.
 func TripleBarrierLabel(close []float64, start, vertical int, target, profitFactor, stopFactor float64, side int, meta bool) (BarrierLabel, error) {
-	if start < 0 || start >= len(close) || vertical < -1 || (vertical >= 0 && (vertical < start || vertical >= len(close))) || (side != 1 && side != -1) || !afmlFinite(target) || target <= 0 || !afmlFinite(profitFactor) || profitFactor < 0 || !afmlFinite(stopFactor) || stopFactor < 0 {
+	if start < 0 || start >= len(close) || vertical < -1 || (vertical >= 0 && (vertical < start || vertical >= len(close))) || (side != 1 && side != -1) || !stats.IsFinite(target) || target <= 0 || !stats.IsFinite(profitFactor) || profitFactor < 0 || !stats.IsFinite(stopFactor) || stopFactor < 0 {
 		return BarrierLabel{}, errors.New("afml: invalid triple barrier specification")
 	}
 	if !meta && profitFactor != stopFactor {
@@ -60,17 +62,17 @@ func TripleBarrierLabel(close []float64, start, vertical int, target, profitFact
 	if vertical >= 0 {
 		last = vertical
 	}
-	if !afmlFinite(target*profitFactor) || !afmlFinite(target*stopFactor) {
+	if !stats.IsFinite(target*profitFactor) || !stats.IsFinite(target*stopFactor) {
 		return BarrierLabel{}, errors.New("afml: barrier threshold overflow")
 	}
 	result := BarrierLabel{End: -1}
 	for i := start; i <= last; i++ {
-		if !afmlFinite(close[i]) || close[i] <= 0 {
+		if !stats.IsFinite(close[i]) || close[i] <= 0 {
 			return BarrierLabel{}, errors.New("afml: barrier path needs positive finite close prices")
 		}
 		r := close[i]/close[start] - 1
 		sr := r * float64(side)
-		if !afmlFinite(r) {
+		if !stats.IsFinite(r) {
 			return BarrierLabel{}, errors.New("afml: barrier return overflow")
 		}
 		barrier := ""
@@ -103,13 +105,13 @@ func TripleBarrierLabel(close []float64, start, vertical int, target, profitFact
 // w[k]=-w[k-1]*(d-k+1)/k. It stops BEFORE a coefficient below threshold (5.3).
 // maxWeights is a resource bound; a truncated nonconverged kernel is an error.
 func FractionalDiffWeights(d, threshold float64, maxWeights int) ([]float64, error) {
-	if !afmlFinite(d) || d < 0 || !afmlFinite(threshold) || threshold <= 0 || threshold >= 1 || maxWeights < 1 {
+	if !stats.IsFinite(d) || d < 0 || !stats.IsFinite(threshold) || threshold <= 0 || threshold >= 1 || maxWeights < 1 {
 		return nil, errors.New("afml: invalid fractional difference parameters")
 	}
 	w := []float64{1}
 	for k := 1; ; k++ {
 		next := -w[k-1] * (d - float64(k) + 1) / float64(k)
-		if !afmlFinite(next) {
+		if !stats.IsFinite(next) {
 			return nil, errors.New("afml: fractional weight overflow")
 		}
 		if math.Abs(next) < threshold {
@@ -130,7 +132,7 @@ func FractionalDifference(values, weights []float64) ([]float64, error) {
 		return nil, errors.New("afml: invalid fractional kernel")
 	}
 	for _, w := range weights {
-		if !afmlFinite(w) {
+		if !stats.IsFinite(w) {
 			return nil, errors.New("afml: nonfinite fractional kernel")
 		}
 	}
@@ -153,7 +155,7 @@ func FractionalDifference(values, weights []float64) ([]float64, error) {
 		for k, w := range weights {
 			sum += w * filled[i-k]
 		}
-		if !afmlFinite(sum) {
+		if !stats.IsFinite(sum) {
 			return nil, errors.New("afml: fractional result overflow")
 		}
 		out[i] = sum

@@ -7,15 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
-	db := &orm.InsKlineExecStub{Tag: pgconn.NewCommandTag("INSERT 0 0")}
-	q := storage.TestQueries(t, db, false)
+	db := &ormtest.InsKlineExecStub{Tag: pgconn.NewCommandTag("INSERT 0 0")}
+	q := storagetest.TestQueries(t, db, false)
 	key := On(q).insertLockKey(7, "15m")
 	On(q).insLocks().release(key)
 
@@ -36,8 +37,8 @@ func TestAddInsKlinePgConflictDoesNotTakeClaim(t *testing.T) {
 }
 
 func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
-	db := &orm.RepairDBStub{}
-	q := storage.TestQueries(t, db, true)
+	db := &ormtest.RepairDBStub{}
+	q := storagetest.TestQueries(t, db, true)
 	key := On(q).insertLockKey(8, "15m")
 	On(q).insLocks().release(key)
 
@@ -62,8 +63,8 @@ func TestAddInsKlineQuestFileConflictSkipsDatabase(t *testing.T) {
 }
 
 func TestDelInsKlineFailureReleasesLeaseButKeepsMarker(t *testing.T) {
-	db := &orm.RepairDBStub{ExecErr: errors.New("delete marker failed")}
-	q := storage.TestQueries(t, db, true)
+	db := &ormtest.RepairDBStub{ExecErr: errors.New("delete marker failed")}
+	q := storagetest.TestQueries(t, db, true)
 	ts := qdbx.NormalizeTimestamp(time.Now())
 	root := q.InsertLockRoot()
 	claimed, err := q.AcquireInsertFileLock(root, 9, "15m", ts)

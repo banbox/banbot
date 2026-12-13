@@ -143,14 +143,14 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 		useLargeReadBuffer(poolCfg.ConnConfig)
 	}
 	poolCfg.MaxConns = int32(dbCfg.MaxPoolSize)
-	connCtx, connCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	connCtx, connCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer connCancel()
 	dbPool, err_ := pgxpool.NewWithConfig(connCtx, poolCfg)
 	if err_ != nil {
 		return nil, false, errs.New(core.ErrDbConnFail, err_)
 	}
 	// Ping to verify connectivity; if QuestDB is not reachable, try to auto-start it.
-	pingCtx, pingCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer pingCancel()
 	if err_ = dbPool.Ping(pingCtx); err_ != nil {
 		dbPool.Close()
@@ -162,7 +162,7 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 			return nil, false, errs.New(core.ErrDbConnFail, err_)
 		}
 		// Retry after QuestDB is started.
-		retryCtx, retryCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		retryCtx, retryCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer retryCancel()
 		dbPool, err_ = pgxpool.NewWithConfig(retryCtx, poolCfg)
 		if err_ != nil {
@@ -173,7 +173,7 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig) (*pg
 	// When auto-detect is still ambiguous (non-5432, non-8812), probe QuestDB-specific syntax.
 	if !backendKnown {
 		var n int64
-		probeCtx, probeCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		probeCtx, probeCancel := context.WithTimeout(ctx, 3*time.Second)
 		defer probeCancel()
 		if probeErr := dbPool.QueryRow(probeCtx, `select count() from tables()`).Scan(&n); probeErr != nil {
 			// QuestDB probe failed – treat as TimescaleDB/PostgreSQL.
@@ -280,8 +280,8 @@ func (q *Queries) NewTx(ctx context.Context) (*Tx, *Queries, *errs.Error) {
 	return &Tx{tx: tx}, nq, nil
 }
 
-func (q *Queries) Exec(sql string, args ...interface{}) *errs.Error {
-	_, err_ := q.DB.Exec(context.Background(), sql, args...)
+func (q *Queries) Exec(ctx context.Context, sql string, args ...interface{}) *errs.Error {
+	_, err_ := q.DB.Exec(ctx, sql, args...)
 	if err_ != nil {
 		return NewDbErr(core.ErrDbExecFail, err_)
 	}
@@ -588,31 +588,9 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool, steps ...RefSchema
 // runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
 func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
-
-	// Check if sranges table already exists (base schema was applied).
-	var tblCount int
-	err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM pg_class WHERE relname = 'sranges'`).Scan(&tblCount)
-	if err != nil {
-		return NewDbErr(core.ErrDbReadFail, err)
+	if err := ensurePgBaseSchema(ctx, pool); err != nil {
+		return err
 	}
-	if tblCount == 0 {
-		// Some pre-migration installations have the legacy calendars.name
-		// column but no sranges table. The current base schema creates indexes
-		// on calendars.market, so reconcile that one prerequisite before the
-		// base DDL rather than attempting the later migration after it fails.
-		if _, err2 := pool.Exec(ctx, legacyPgCalendarRenameSQL); err2 != nil {
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		log.Info("initializing timescaledb base schema...")
-		// TimescaleDB is optional: without it the bar tables are plain PostgreSQL tables.
-		if err2 := ensurePgTimescaleExtension(ctx, pool); err2 != nil {
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		if err2 := execMultiSQL(ctx, pool, DdlPgSchema); err2 != nil {
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-	}
-
 	// Ensure schema_migrations table exists.
 	if _, err2 := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
   version     bigint PRIMARY KEY,
@@ -631,52 +609,17 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefS
 	}
 	initVersion := currentVersion
 
-	migrations := strings.Split(DdlPgMigrations, "-- version")
-	for _, migration := range migrations {
-		migration = strings.TrimSpace(migration)
-		if migration == "" {
+	for _, migration := range parsePgMigrations(DdlPgMigrations) {
+		if migration.err != nil {
+			return NewDbErr(core.ErrDbExecFail, migration.err)
+		}
+		if migration.version <= currentVersion {
 			continue
 		}
-		lines := strings.SplitN(migration, "\n", 2)
-		if len(lines) < 2 {
-			continue
+		if err := applyPgMigration(ctx, pool, migration); err != nil {
+			return err
 		}
-		versionStr := strings.TrimSpace(lines[0])
-		version, err2 := strconv.ParseInt(versionStr, 10, 64)
-		if err2 != nil {
-			if strings.HasPrefix(versionStr, "--") || strings.Contains(versionStr, "<") {
-				continue
-			}
-			// A section whose marker is not a number would be dropped while the version before it is
-			// still recorded as applied, leaving its tables missing for good.
-			return NewDbErr(core.ErrDbExecFail, fmt.Errorf("invalid pg migration version marker %q", versionStr))
-		}
-		if version <= currentVersion {
-			continue
-		}
-		tx, err2 := pool.Begin(ctx)
-		if err2 != nil {
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		// Execute DDL statements inside the transaction (pgx.Tx also implements Exec).
-		if err2 = execMultiSQLTx(ctx, tx, lines[1]); err2 != nil {
-			_ = tx.Rollback(ctx)
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		if hook := pgMigrationHooks[version]; hook != nil {
-			if err2 = hook(ctx, tx); err2 != nil {
-				_ = tx.Rollback(ctx)
-				return NewDbErr(core.ErrDbExecFail, fmt.Errorf("pg migration %d: %w", version, err2))
-			}
-		}
-		if _, err2 = tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, version); err2 != nil {
-			_ = tx.Rollback(ctx)
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		if err2 = tx.Commit(ctx); err2 != nil {
-			return NewDbErr(core.ErrDbExecFail, err2)
-		}
-		currentVersion = version
+		currentVersion = migration.version
 	}
 	if initVersion < currentVersion {
 		log.Info("pg migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
@@ -690,6 +633,99 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefS
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}
 	if err2 := ensureTimescaleCompression(ctx, pool); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	return nil
+}
+
+// ensurePgBaseSchema creates the base schema on a database that does not have it yet (no sranges table).
+func ensurePgBaseSchema(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
+	// Check if sranges table already exists (base schema was applied).
+	var tblCount int
+	err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM pg_class WHERE relname = 'sranges'`).Scan(&tblCount)
+	if err != nil {
+		return NewDbErr(core.ErrDbReadFail, err)
+	}
+	if tblCount != 0 {
+		return nil
+	}
+	// Some pre-migration installations have the legacy calendars.name
+	// column but no sranges table. The current base schema creates indexes
+	// on calendars.market, so reconcile that one prerequisite before the
+	// base DDL rather than attempting the later migration after it fails.
+	if _, err2 := pool.Exec(ctx, legacyPgCalendarRenameSQL); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	log.Info("initializing timescaledb base schema...")
+	// TimescaleDB is optional: without it the bar tables are plain PostgreSQL tables.
+	if err2 := ensurePgTimescaleExtension(ctx, pool); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	if err2 := execMultiSQL(ctx, pool, DdlPgSchema); err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	return nil
+}
+
+// pgMigration is one "-- version N" section of the PostgreSQL migration script. A section whose marker cannot
+// be parsed carries err, which the runner reports when it reaches the section.
+type pgMigration struct {
+	version int64
+	sql     string
+	err     error
+}
+
+// parsePgMigrations splits the migration script into its versioned sections in script order. Sections without
+// a body and comment-only or template markers are skipped. It is pure.
+func parsePgMigrations(ddl string) []pgMigration {
+	var out []pgMigration
+	for _, migration := range strings.Split(ddl, "-- version") {
+		migration = strings.TrimSpace(migration)
+		if migration == "" {
+			continue
+		}
+		lines := strings.SplitN(migration, "\n", 2)
+		if len(lines) < 2 {
+			continue
+		}
+		versionStr := strings.TrimSpace(lines[0])
+		version, err := strconv.ParseInt(versionStr, 10, 64)
+		if err != nil {
+			if strings.HasPrefix(versionStr, "--") || strings.Contains(versionStr, "<") {
+				continue
+			}
+			// A section whose marker is not a number would be dropped while the version before it is
+			// still recorded as applied, leaving its tables missing for good.
+			out = append(out, pgMigration{err: fmt.Errorf("invalid pg migration version marker %q", versionStr)})
+			continue
+		}
+		out = append(out, pgMigration{version: version, sql: lines[1]})
+	}
+	return out
+}
+
+// applyPgMigration runs one migration, its hook and its schema_migrations row in a single transaction.
+func applyPgMigration(ctx context.Context, pool *pgxpool.Pool, m pgMigration) *errs.Error {
+	tx, err2 := pool.Begin(ctx)
+	if err2 != nil {
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	// Execute DDL statements inside the transaction (pgx.Tx also implements Exec).
+	if err2 = execMultiSQLTx(ctx, tx, m.sql); err2 != nil {
+		_ = tx.Rollback(ctx)
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	if hook := pgMigrationHooks[m.version]; hook != nil {
+		if err2 = hook(ctx, tx); err2 != nil {
+			_ = tx.Rollback(ctx)
+			return NewDbErr(core.ErrDbExecFail, fmt.Errorf("pg migration %d: %w", m.version, err2))
+		}
+	}
+	if _, err2 = tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, m.version); err2 != nil {
+		_ = tx.Rollback(ctx)
+		return NewDbErr(core.ErrDbExecFail, err2)
+	}
+	if err2 = tx.Commit(ctx); err2 != nil {
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}
 	return nil

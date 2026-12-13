@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"encoding/binary"
 	"math"
 	"reflect"
 	"testing"
@@ -147,4 +148,10 @@ func TestRawDecoderMatchesPgxScanForAllKinds(t *testing.T) {
 	if _, ok := dec.Decode(rows, values); ok {
 		t.Fatal("malformed fixed-width cell decoded")
 	}
+}
+
+func be(v uint64) []byte {
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, v)
+	return b
 }

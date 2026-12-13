@@ -14,11 +14,11 @@ import (
 	"go.uber.org/zap"
 )
 
-func (q Store) PurgeKlineUn() *errs.Error {
-	return q.SeriesBackend().PurgeKlineUn(q.Queries)
+func (q Store) PurgeKlineUn(ctx context.Context) *errs.Error {
+	return q.SeriesBackend().PurgeKlineUn(ctx, q.Queries)
 }
 
-func (q Store) purgeKlineUnQuest() *errs.Error {
+func (q Store) purgeKlineUnQuest(ctx context.Context) *errs.Error {
 	releaseTable, acquired, err := q.Store.TableLocks().TryExclusive("kline_un_q")
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
@@ -31,7 +31,6 @@ func (q Store) purgeKlineUnQuest() *errs.Error {
 			log.Warn("release kline_un_q process lock failed", zap.Error(err))
 		}
 	}()
-	ctx := context.Background()
 	_, err = q.DB.Exec(ctx, `DROP TABLE IF EXISTS kline_un_q`)
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
@@ -60,8 +59,8 @@ DEDUP UPSERT KEYS(sid, timeframe, ts)`)
 	return nil
 }
 
-func (q Store) DelKInfo(sid int32, timeFrame string) *errs.Error {
-	return q.SeriesBackend().DelKInfo(context.Background(), q.Queries, sid, q.BarTable(sid, timeFrame), timeFrame)
+func (q Store) DelKInfo(ctx context.Context, sid int32, timeFrame string) *errs.Error {
+	return q.SeriesBackend().DelKInfo(ctx, q.Queries, sid, q.BarTable(sid, timeFrame), timeFrame)
 }
 
 func (q Store) delKInfoQuest(ctx context.Context, sid int32, tbl, timeFrame string) *errs.Error {
@@ -112,8 +111,8 @@ WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND coalesce(is_deleted, false) =
 	return nil
 }
 
-func (q Store) GetKlineRange(sid int32, timeFrame string) (int64, int64) {
-	return q.SeriesBackend().GetKlineRange(context.Background(), q.Queries, sid, q.BarTable(sid, timeFrame), timeFrame)
+func (q Store) GetKlineRange(ctx context.Context, sid int32, timeFrame string) (int64, int64) {
+	return q.SeriesBackend().GetKlineRange(ctx, q.Queries, sid, q.BarTable(sid, timeFrame), timeFrame)
 }
 
 func (q Store) getKlineRangeQuest(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
@@ -136,7 +135,7 @@ FROM (
 
 // GetKlineRanges returns the recorded data range of every sid of sidList for timeFrame, read from the sranges of
 // each sid's bar family table.
-func (q Store) GetKlineRanges(sidList []int32, timeFrame string) map[int32][2]int64 {
+func (q Store) GetKlineRanges(ctx context.Context, sidList []int32, timeFrame string) map[int32][2]int64 {
 	res := make(map[int32][2]int64)
 	groups := make(map[*orm.BarFamily][]int32)
 	for _, sid := range sidList {
@@ -147,15 +146,15 @@ func (q Store) GetKlineRanges(sidList []int32, timeFrame string) map[int32][2]in
 		if len(groups[fam]) == 0 {
 			continue
 		}
-		for sid, rg := range q.getBarTableRanges(groups[fam], fam.Table(timeFrame), timeFrame) {
+		for sid, rg := range q.getBarTableRanges(ctx, groups[fam], fam.Table(timeFrame), timeFrame) {
 			res[sid] = rg
 		}
 	}
 	return res
 }
 
-func (q Store) getBarTableRanges(sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
-	return q.SeriesBackend().BarTableRanges(context.Background(), q.Queries, sidList, tbl, timeFrame)
+func (q Store) getBarTableRanges(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
+	return q.SeriesBackend().BarTableRanges(ctx, q.Queries, sidList, tbl, timeFrame)
 }
 
 func (q Store) barTableRangesQuest(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
@@ -193,8 +192,8 @@ GROUP BY sid`, sidText)
 	return res
 }
 
-func (q Store) DelKLineUn(sid int32, timeFrame string) *errs.Error {
-	return q.SeriesBackend().DelKLineUn(context.Background(), q.Queries, sid, timeFrame)
+func (q Store) DelKLineUn(ctx context.Context, sid int32, timeFrame string) *errs.Error {
+	return q.SeriesBackend().DelKLineUn(ctx, q.Queries, sid, timeFrame)
 }
 
 func (q Store) delKLineUnQuest(ctx context.Context, sid int32, timeFrame string) *errs.Error {

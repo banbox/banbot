@@ -7,17 +7,19 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/adjust/adjusttest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestApplyAdjMathsInAllModes(t *testing.T) {
-	for _, sc := range orm.AdjScenarios() {
+	for _, sc := range ormtest.AdjScenarios() {
 		t.Run(sc.Name, func(t *testing.T) {
 			line := orm.NewFactorLine(7, sc.Points)
 			newest := sc.Bars[len(sc.Bars)-1]
-			adjs := line.Segments(core.AdjNone, 0, newest.Time+orm.AdjTestDay)
+			adjs := line.Segments(core.AdjNone, 0, newest.Time+ormtest.AdjTestDay)
 			raw := make([]banexg.Kline, len(sc.Bars))
 			for i, bar := range sc.Bars {
 				raw[i] = *bar
@@ -31,11 +33,11 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 				for i, bar := range got {
 					at := line.At(raw[i].Time)
 					p, v := price(at), volume(at)
-					if !orm.AdjNear(bar.Open, raw[i].Open*p) || !orm.AdjNear(bar.High, raw[i].High*p) || !orm.AdjNear(bar.Low, raw[i].Low*p) ||
-						!orm.AdjNear(bar.Close, raw[i].Close*p) {
+					if !ormtest.AdjNear(bar.Open, raw[i].Open*p) || !ormtest.AdjNear(bar.High, raw[i].High*p) || !ormtest.AdjNear(bar.Low, raw[i].Low*p) ||
+						!ormtest.AdjNear(bar.Close, raw[i].Close*p) {
 						t.Fatalf("mode %d bar %d: prices %+v, want raw %+v times %v", mode, i, bar, raw[i], p)
 					}
-					if !orm.AdjNear(bar.Volume, raw[i].Volume*v) || !orm.AdjNear(bar.BuyVolume, raw[i].BuyVolume*v) {
+					if !ormtest.AdjNear(bar.Volume, raw[i].Volume*v) || !ormtest.AdjNear(bar.BuyVolume, raw[i].BuyVolume*v) {
 						t.Fatalf("mode %d bar %d: volumes %+v, want raw times %v", mode, i, bar, v)
 					}
 					if bar.Quote != raw[i].Quote || bar.Time != raw[i].Time {
@@ -80,10 +82,10 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 					}
 				}
 				theoretical := before.Close * prevF / p.Factor // raw close before / step
-				if want := theoretical * p.Factor / end.Factor; !orm.AdjNear(pre[idx].Close, want) {
+				if want := theoretical * p.Factor / end.Factor; !ormtest.AdjNear(pre[idx].Close, want) {
 					t.Fatalf("pre close before ex-date %d = %v, want the ex-price in today's terms %v", i, pre[idx].Close, want)
 				}
-				if want := before.Close * prevF; !orm.AdjNear(post[idx].Close, want) {
+				if want := before.Close * prevF; !ormtest.AdjNear(post[idx].Close, want) {
 					t.Fatalf("post close before ex-date %d = %v, want %v", i, post[idx].Close, want)
 				}
 			}
@@ -101,7 +103,7 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 				for i, row := range line.Adjust(rows, mode, newest.Time) {
 					closeVal, _ := row.Values["close"].(float64)
 					volume, _ := row.Values["volume"].(float64)
-					if !orm.AdjNear(closeVal, bars[i].Close) || !orm.AdjNear(volume, bars[i].Volume) {
+					if !ormtest.AdjNear(closeVal, bars[i].Close) || !ormtest.AdjNear(volume, bars[i].Volume) {
 						t.Fatalf("mode %d row %d: series close=%v volume=%v, klines close=%v volume=%v", mode, i,
 							closeVal, volume, bars[i].Close, bars[i].Volume)
 					}
@@ -109,7 +111,7 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 			}
 
 			// A segment applies its own ratios: pre as built for an anchor, post from its cumulative factors.
-			built := line.Segments(core.AdjFront, newest.Time, newest.Time+orm.AdjTestDay)
+			built := line.Segments(core.AdjFront, newest.Time, newest.Time+ormtest.AdjTestDay)
 			for _, seg := range built {
 				var in []*banexg.Kline
 				for _, bar := range sc.Bars {
@@ -119,12 +121,12 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 				}
 				at := line.At(seg.StartMS)
 				for i, bar := range seg.Apply(in, core.AdjFront) {
-					if !orm.AdjNear(bar.Close, in[i].Close*at.Factor/end.Factor) || !orm.AdjNear(bar.Volume, in[i].Volume*end.Share/at.Share) {
+					if !ormtest.AdjNear(bar.Close, in[i].Close*at.Factor/end.Factor) || !ormtest.AdjNear(bar.Volume, in[i].Volume*end.Share/at.Share) {
 						t.Fatalf("segment pre: %+v from %+v", bar, in[i])
 					}
 				}
 				for i, bar := range seg.Apply(in, core.AdjBehind) {
-					if !orm.AdjNear(bar.Close, in[i].Close*at.Factor) || !orm.AdjNear(bar.Volume, in[i].Volume/at.Share) {
+					if !ormtest.AdjNear(bar.Close, in[i].Close*at.Factor) || !ormtest.AdjNear(bar.Volume, in[i].Volume/at.Share) {
 						t.Fatalf("segment post: %+v from %+v", bar, in[i])
 					}
 				}
@@ -137,33 +139,33 @@ func TestApplyAdjMathsInAllModes(t *testing.T) {
 }
 
 func TestApplyAdjSplitKeepsTradedValue(t *testing.T) {
-	sc := orm.AdjScenarios()[0]
-	adjs := orm.NewFactorLine(7, sc.Points).Segments(core.AdjNone, 0, 20*orm.AdjTestDay)
+	sc := ormtest.AdjScenarios()[0]
+	adjs := orm.NewFactorLine(7, sc.Points).Segments(core.AdjNone, 0, 20*ormtest.AdjTestDay)
 	pre := ApplyAdj(adjs, sc.Bars, core.AdjFront, 0, 0)
 	// the last bar before the 2-for-1: half the price, twice the volume, the same value
-	if before := pre[2]; !orm.AdjNear(before.Close, 10) || !orm.AdjNear(before.Volume, 2000) || !orm.AdjNear(before.Close*before.Volume, 20*1000) {
+	if before := pre[2]; !ormtest.AdjNear(before.Close, 10) || !ormtest.AdjNear(before.Volume, 2000) || !ormtest.AdjNear(before.Close*before.Volume, 20*1000) {
 		t.Fatalf("pre-adjusted bar before the split = %+v", before)
 	}
 	post := ApplyAdj(adjs, sc.Bars, core.AdjBehind, 0, 0)
-	if after := post[3]; !orm.AdjNear(after.Close, 20.2) || !orm.AdjNear(after.Volume, 500) {
+	if after := post[3]; !ormtest.AdjNear(after.Close, 20.2) || !ormtest.AdjNear(after.Volume, 500) {
 		t.Fatalf("post-adjusted bar after the split = %+v", after)
 	}
 }
 
 func TestApplyAdjAnchorsAtTheLastReturnedBar(t *testing.T) {
-	sc := orm.AdjScenarios()[3]
+	sc := ormtest.AdjScenarios()[3]
 	line := orm.NewFactorLine(7, sc.Points)
-	adjs := line.Segments(core.AdjNone, 0, 30*orm.AdjTestDay)
+	adjs := line.Segments(core.AdjNone, 0, 30*ormtest.AdjTestDay)
 	// cut at day 14: the anchor is the bar of day 14, the rights issue of day 15 is not known
-	cut := ApplyAdj(adjs, sc.Bars, core.AdjFront, 14*orm.AdjTestDay, 0)
+	cut := ApplyAdj(adjs, sc.Bars, core.AdjFront, 14*ormtest.AdjTestDay, 0)
 	if len(cut) != 5 || cut[4] != sc.Bars[4] {
 		t.Fatalf("cut bars = %d, newest raw: %v", len(cut), len(cut) > 0 && cut[len(cut)-1] == sc.Bars[4])
 	}
-	anchor := line.At(14 * orm.AdjTestDay)
-	if want := sc.Bars[0].Close / anchor.Factor; !orm.AdjNear(cut[0].Close, want) {
+	anchor := line.At(14 * ormtest.AdjTestDay)
+	if want := sc.Bars[0].Close / anchor.Factor; !ormtest.AdjNear(cut[0].Close, want) {
 		t.Fatalf("bar before the first ex-date = %v, want raw / F(anchor) = %v", cut[0].Close, want)
 	}
-	if want := sc.Bars[0].Volume * anchor.Share; !orm.AdjNear(cut[0].Volume, want) {
+	if want := sc.Bars[0].Volume * anchor.Share; !ormtest.AdjNear(cut[0].Volume, want) {
 		t.Fatalf("volume before the first ex-date = %v, want %v", cut[0].Volume, want)
 	}
 	// limit keeps the newest bars and anchors at the newest
@@ -175,7 +177,7 @@ func TestApplyAdjAnchorsAtTheLastReturnedBar(t *testing.T) {
 	if got := ApplyAdj(nil, sc.Bars, core.AdjFront, 0, 0); len(got) != len(sc.Bars) || got[0] != sc.Bars[0] {
 		t.Fatal("bars without segments were changed")
 	}
-	if got := ApplyAdj(nil, sc.Bars, core.AdjFront, 12*orm.AdjTestDay, 2); len(got) != 2 || got[1] != sc.Bars[2] {
+	if got := ApplyAdj(nil, sc.Bars, core.AdjFront, 12*ormtest.AdjTestDay, 2); len(got) != 2 || got[1] != sc.Bars[2] {
 		t.Fatalf("bars without segments are still cut: %d", len(got))
 	}
 	if got := ApplyAdj(adjs, nil, core.AdjFront, 0, 0); len(got) != 0 {
@@ -189,15 +191,15 @@ func TestApplyAdjAnchorsAtTheLastReturnedBar(t *testing.T) {
 }
 
 func TestGetAdjsReturnsSegmentsOfTheStoredLine(t *testing.T) {
-	orm.AdjBothBackends(t, func(t *testing.T, quest bool) {
-		env := adjust.NewAdjTestEnv(t, quest, 5)
-		sc := orm.AdjScenarios()[3]
+	ormtest.AdjBothBackends(t, func(t *testing.T, quest bool) {
+		env := adjusttest.NewAdjTestEnv(t, quest, 5)
+		sc := ormtest.AdjScenarios()[3]
 		if res, err := adjust.On(env.Q).AppendAdjFactors(context.Background(), 7, sc.Points); err != nil || len(res.Added) != 3 {
 			t.Fatalf("append: %+v err=%v", res, err)
 		}
-		nowMS := 40 * orm.AdjTestDay
+		nowMS := 40 * ormtest.AdjTestDay
 		q := env.At(nowMS, false)
-		adjs, err := On(q).GetAdjs(7)
+		adjs, err := On(q).GetAdjs(context.Background(), 7)
 		if err != nil || len(adjs) != 3 {
 			t.Fatalf("segments = %+v err=%v", adjs, err)
 		}
@@ -208,26 +210,26 @@ func TestGetAdjsReturnsSegmentsOfTheStoredLine(t *testing.T) {
 				stop = sc.Points[i+1].StartMS
 			}
 			p := sc.Points[i]
-			if seg.StartMS != p.StartMS || seg.StopMS != stop || seg.Instrument != nil || !orm.AdjNear(seg.Factor, p.Factor) || !orm.AdjNear(seg.Share, p.Share) {
+			if seg.StartMS != p.StartMS || seg.StopMS != stop || seg.Instrument != nil || !ormtest.AdjNear(seg.Factor, p.Factor) || !ormtest.AdjNear(seg.Share, p.Share) {
 				t.Fatalf("segment %d = %+v, want point %+v until %d", i, seg, p, stop)
 			}
 			// dynamic forward adjustment anchored at the runtime clock
-			if !orm.AdjNear(seg.CumFactor, p.Factor/last.Factor) || !orm.AdjNear(seg.VolFactor, last.Share/p.Share) {
+			if !ormtest.AdjNear(seg.CumFactor, p.Factor/last.Factor) || !ormtest.AdjNear(seg.VolFactor, last.Share/p.Share) {
 				t.Fatalf("segment %d ratios = %v / %v", i, seg.CumFactor, seg.VolFactor)
 			}
 		}
 		// what the stored segments do to bars is what the line says
 		pre := ApplyAdj(adjs, sc.Bars, core.AdjFront, 0, 0)
-		if pre[len(pre)-1] != sc.Bars[len(sc.Bars)-1] || !orm.AdjNear(pre[0].Close, sc.Bars[0].Close/last.Factor) {
+		if pre[len(pre)-1] != sc.Bars[len(sc.Bars)-1] || !ormtest.AdjNear(pre[0].Close, sc.Bars[0].Close/last.Factor) {
 			t.Fatalf("stored segments: oldest %v newest raw %v", pre[0].Close, pre[len(pre)-1] == sc.Bars[len(sc.Bars)-1])
 		}
 		// the caller owns the slice: reordering it does not reach the cached line
 		adjs[0], adjs[2] = adjs[2], adjs[0]
-		again, err := On(q).GetAdjs(7)
+		again, err := On(q).GetAdjs(context.Background(), 7)
 		if err != nil || again[0].StartMS != sc.Points[0].StartMS {
 			t.Fatalf("a caller's reordering leaked into the next read: %+v err=%v", again, err)
 		}
-		if none, err := On(q).GetAdjs(8); err != nil || none != nil {
+		if none, err := On(q).GetAdjs(context.Background(), 8); err != nil || none != nil {
 			t.Fatalf("instrument without factors: %+v err=%v", none, err)
 		}
 	})
@@ -236,8 +238,8 @@ func TestGetAdjsReturnsSegmentsOfTheStoredLine(t *testing.T) {
 // A continuous series is read contract by contract and joined with cumulative factors: the old contract's
 // prices times F_old / F_new continue into the new contract.
 func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
-	orm.AdjBothBackends(t, func(t *testing.T, quest bool) {
-		env := adjust.NewAdjTestEnv(t, quest, 5)
+	ormtest.AdjBothBackends(t, func(t *testing.T, quest bool) {
+		env := adjusttest.NewAdjTestEnv(t, quest, 5)
 		ctx := context.Background()
 		mk := func(sid int32, symbol string) *orm.Instrument {
 			ins := &orm.Instrument{ID: sid, Scope: "test", Asset: banexg.AssetFuture, Kind: orm.KindFuture, Symbol: symbol, Base: "AU", Quote: "CNY"}
@@ -251,14 +253,14 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		// between adjacent segments, new close / old close: 1, 1.02, 0.95.
 		cum := adjust.CumulativeRollFactors(1, []float64{1, 510.0 / 500, 494.0 / 520})
 		if _, err := adjust.On(env.Q).AddAdjFactors(ctx, []adjust.AddAdjFactorsParams{
-			{Sid: 100, SubID: 11, StartMs: 10 * orm.AdjTestDay, Factor: cum[0]},
-			{Sid: 100, SubID: 12, StartMs: 13 * orm.AdjTestDay, Factor: cum[1]},
-			{Sid: 100, SubID: 13, StartMs: 16 * orm.AdjTestDay, Factor: cum[2]},
+			{Sid: 100, SubID: 11, StartMs: 10 * ormtest.AdjTestDay, Factor: cum[0]},
+			{Sid: 100, SubID: 12, StartMs: 13 * ormtest.AdjTestDay, Factor: cum[1]},
+			{Sid: 100, SubID: 13, StartMs: 16 * ormtest.AdjTestDay, Factor: cum[2]},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		q := env.At(30*orm.AdjTestDay, true)
-		adjs, err := On(q).GetAdjs(100)
+		q := env.At(30*ormtest.AdjTestDay, true)
+		adjs, err := On(q).GetAdjs(context.Background(), 100)
 		if err != nil || len(adjs) != 3 || adjs[0].Instrument != c1 || adjs[1].Instrument != c2 || adjs[2].Instrument != c3 {
 			t.Fatalf("segments = %+v err=%v", adjs, err)
 		}
@@ -266,11 +268,11 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		closes := map[int32][]float64{11: {498, 499, 500, 501, 502, 503, 504, 505}, 12: {508, 509, 510, 512, 515, 520, 521, 522},
 			13: {480, 481, 482, 483, 488, 494, 495, 496}}
 		var reads []int32
-		read := func(req series.ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
+		read := func(_ context.Context, req series.ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
 			ins, tf, startMS, endMS := req.Ins, req.TimeFrame, req.StartMS, req.EndMS
 			reads = append(reads, ins.ID)
 			var bars []*banexg.Kline
-			for _, bar := range orm.AdjTestBars(10, closes[ins.ID]...) {
+			for _, bar := range ormtest.AdjTestBars(10, closes[ins.ID]...) {
 				if bar.Time >= startMS && bar.Time < endMS {
 					bars = append(bars, bar)
 				}
@@ -278,7 +280,7 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 			return series.KLinesToSeries(ins, tf, bars, nil, false, true), nil
 		}
 		target := &orm.Instrument{ID: 100, Scope: "test", Asset: banexg.AssetFuture, Kind: orm.KindFuture, Symbol: "AU888", Combined: true}
-		rows, err := series.On(q).GetAdjSeriesFieldsMode(adjs, "1d", nil, 10*orm.AdjTestDay, 18*orm.AdjTestDay, 0, false, false, read)
+		rows, err := series.On(q).GetAdjSeriesFieldsMode(context.Background(), adjs, "1d", nil, 10*ormtest.AdjTestDay, 18*ormtest.AdjTestDay, 0, false, false, read)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,31 +303,31 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		// forward: the newest contract is raw, older contracts are scaled by the later roll ratios
 		wantPre := []float64{498 * 1.02 * 0.95, 499 * 1.02 * 0.95, 500 * 1.02 * 0.95, 512 * 0.95, 515 * 0.95, 520 * 0.95, 495, 496}
 		for i, bar := range pre {
-			if !orm.AdjNear(bar.Close, wantPre[i]) || bar.Volume != bars[i].Volume {
+			if !ormtest.AdjNear(bar.Close, wantPre[i]) || bar.Volume != bars[i].Volume {
 				t.Fatalf("pre bar %d: close=%v volume=%v, want close %v and the raw volume", i, bar.Close, bar.Volume, wantPre[i])
 			}
 		}
 		// no jump at a roll: the old contract's last close continues at the new contract's close of that day
-		if !orm.AdjNear(pre[2].Close, 510*0.95) || !orm.AdjNear(pre[5].Close, 494) {
+		if !ormtest.AdjNear(pre[2].Close, 510*0.95) || !ormtest.AdjNear(pre[5].Close, 494) {
 			t.Fatalf("roll days are not continuous: %v %v", pre[2].Close, pre[5].Close)
 		}
 		post := ApplyAdj(adjs, bars, core.AdjBehind, 0, 0)
-		if post[0] != bars[0] || !orm.AdjNear(post[3].Close, 512/1.02) || !orm.AdjNear(post[7].Close, 496/1.02/0.95) {
+		if post[0] != bars[0] || !ormtest.AdjNear(post[3].Close, 512/1.02) || !ormtest.AdjNear(post[7].Close, 496/1.02/0.95) {
 			t.Fatalf("post bars = %v %v %v", post[0].Close, post[3].Close, post[7].Close)
 		}
 		// the same through the series path, with the anchor a consumer chooses
-		line := adjust.FactorLine(t, q, 100)
+		line := adjusttest.FactorLine(t, q, 100)
 		adjusted := line.Adjust(rows, core.AdjFront, rows[len(rows)-1].TimeMS)
 		for i, row := range adjusted {
-			if c, _ := row.Values["close"].(float64); !orm.AdjNear(c, wantPre[i]) {
+			if c, _ := row.Values["close"].(float64); !ormtest.AdjNear(c, wantPre[i]) {
 				t.Fatalf("series pre row %d close = %v, want %v", i, c, wantPre[i])
 			}
 		}
 		// a newest-first read with a limit takes the newest contracts first
 		reads = nil
-		rows, err = series.On(q).GetAdjSeriesFieldsMode(adjs, "1d", nil, 0, 18*orm.AdjTestDay, 3, false, true,
-			func(req series.ReadRequest, b bool) ([]*orm.DataSeries, *errs.Error) {
-				got, err := read(req, b)
+		rows, err = series.On(q).GetAdjSeriesFieldsMode(context.Background(), adjs, "1d", nil, 0, 18*ormtest.AdjTestDay, 3, false, true,
+			func(_ context.Context, req series.ReadRequest, b bool) ([]*orm.DataSeries, *errs.Error) {
+				got, err := read(context.Background(), req, b)
 				if len(got) > req.Limit {
 					got = got[len(got)-req.Limit:]
 				}

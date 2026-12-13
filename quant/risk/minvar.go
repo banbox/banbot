@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -19,12 +21,12 @@ type MinVarianceResult struct {
 // be positive definite; no hidden ridge or pseudoinverse changes the objective.
 func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error) {
 	n := len(cov)
-	if n < 1 || n > 128 || maxIterations < 1 || maxIterations > 10000 || !finiteScalar(tolerance) || tolerance < 1e-12 || tolerance > 1e-4 {
+	if n < 1 || n > 128 || maxIterations < 1 || maxIterations > 10000 || !stats.IsFinite(tolerance) || tolerance < 1e-12 || tolerance > 1e-4 {
 		return MinVarianceResult{}, errors.New("risk: invalid minimum-variance budget/tolerance")
 	}
 	scale := 0.
 	for i, row := range cov {
-		if len(row) != n || !finiteScalar(row[i]) || row[i] <= 0 {
+		if len(row) != n || !stats.IsFinite(row[i]) || row[i] <= 0 {
 			return MinVarianceResult{}, errors.New("risk: invalid covariance dimensions/variance")
 		}
 		scale = math.Max(scale, row[i])
@@ -32,7 +34,7 @@ func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) 
 	a := mat.NewSymDense(n, nil)
 	for i := range cov {
 		for j := 0; j <= i; j++ {
-			if !finiteScalar(cov[i][j]) || !finiteScalar(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > tolerance*scale {
+			if !stats.IsFinite(cov[i][j]) || !stats.IsFinite(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > tolerance*scale {
 				return MinVarianceResult{}, errors.New("risk: covariance not finite symmetric")
 			}
 			a.SetSym(i, j, cov[i][j]/scale)
@@ -76,7 +78,7 @@ func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) 
 		for i := range ids {
 			denom += x.AtVec(i)
 		}
-		if !finiteScalar(denom) || denom <= 0 {
+		if !stats.IsFinite(denom) || denom <= 0 {
 			return MinVarianceResult{}, errors.New("risk: degenerate active solution")
 		}
 		candidate := make([]float64, n)

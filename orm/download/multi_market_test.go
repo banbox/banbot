@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 )
@@ -23,7 +24,7 @@ func TestCatalogResolvesSpotAndLinearOfSeveralVenuesWithoutContamination(t *test
 		spotMarket.Symbol:   spotMarket,
 		linearMarket.Symbol: linearMarket,
 	}
-	exchange := &orm.MultiMarketStubExchange{
+	exchange := &ormtest.MultiMarketStubExchange{
 		InfoX: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
@@ -32,7 +33,7 @@ func TestCatalogResolvesSpotAndLinearOfSeveralVenuesWithoutContamination(t *test
 	}
 
 	// the instrument a market describes carries its real kind and currencies, whatever the venue's market type
-	list, resErr := resolveEnsureList(catalog.NewCatalogForVenue("binance"), exchange.InfoX, marMap, "binance", []string{"BTC/USDT", "BTC/USDT:USDT"}, nil, false, nil)
+	list, resErr := resolveEnsureList(context.Background(), catalog.NewCatalogForVenue("binance"), exchange.InfoX, marMap, "binance", []string{"BTC/USDT", "BTC/USDT:USDT"}, nil, false, nil)
 	if resErr != nil {
 		t.Fatalf("resolveEnsureList failed: %v", resErr)
 	}
@@ -90,7 +91,7 @@ func TestCatalogResolvesSpotAndLinearOfSeveralVenuesWithoutContamination(t *test
 }
 
 func TestFetchApiOHLCVCrossMarketPassesExplicitMarketAndSkipsPrimaryArchive(t *testing.T) {
-	exchange := &orm.MultiMarketStubExchange{
+	exchange := &ormtest.MultiMarketStubExchange{
 		InfoX: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear},
 	}
 	startMS := int64(1704067200000)

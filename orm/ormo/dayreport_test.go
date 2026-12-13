@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"math"
 	"slices"
 	"testing"
@@ -47,7 +48,7 @@ func dayOrder(enterMS, exitMS int64, enter, exit, qty float64, cur string) *InOu
 }
 
 func TestBaseConvConvert(t *testing.T) {
-	rates := refdata.NewFXRates(refdata.FXOptions{Base: "USD"})
+	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Base: "USD"})
 	rates.Put("USD", "CNY", 1, 7)
 	conv := &BaseConv{Base: "CNY", Rate: rates.Rate}
 	if v, ok := conv.Convert(10, "CNY", 5); !ok || v != 10 {
@@ -119,7 +120,7 @@ func TestCalcDayReturnsAShareDayRoll(t *testing.T) {
 func TestCalcDayReturnsBaseCurrency(t *testing.T) {
 	cn := testAShare(t)
 	grid := NewDayGrid(shAt(t, "2024-02-05 09:30"), shAt(t, "2024-02-06 15:00"), cn)
-	rates := refdata.NewFXRates(refdata.FXOptions{Base: "USD"})
+	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Base: "USD"})
 	rates.Put("USD", "CNY", 1, 7)
 	conv := &BaseConv{Base: "USD", Rate: rates.Rate}
 	// a CNY order: 10 -> 12 x 7 = 14 CNY, valued at 1/7 USD per CNY
@@ -148,7 +149,7 @@ func TestCalcUnitReturnsConvMatchesPlain(t *testing.T) {
 	if !slices.Equal(plain, got.Returns) || off != got.Off || end != got.End {
 		t.Fatalf("base-currency conv must equal CalcUnitReturns: %v vs %+v", plain, got)
 	}
-	rates := refdata.NewFXRates(refdata.FXOptions{Base: "USDT"})
+	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Base: "USDT"})
 	rates.Put("USDT", "EUR", 1, 0.5)
 	// 1 EUR = 2 USDT
 	od.SetLedger(&OrderLedger{Currency: "EUR"})
@@ -163,7 +164,7 @@ func TestCalcUnitReturnsConvMatchesPlain(t *testing.T) {
 }
 
 func TestSummarizeTradesInBaseCurrency(t *testing.T) {
-	rates := refdata.NewFXRates(refdata.FXOptions{Base: "USD"})
+	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Base: "USD"})
 	rates.Put("USD", "CNY", 1, 10)
 	conv := &BaseConv{Base: "USD", Rate: rates.Rate}
 	a, b := closedSummaryOrder(1000, 2000, -10), closedSummaryOrder(1000, 3000, -1)

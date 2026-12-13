@@ -9,17 +9,19 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestRealDBQuestInstrumentRoundTrip(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBInstrumentRoundTrip(t, storage, dataDir)
 }
 
 func TestRealDBTimescaleInstrumentRoundTrip(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBInstrumentRoundTrip(t, storage, dataDir)
 }
 
@@ -28,7 +30,7 @@ func TestRealDBTimescaleInstrumentRoundTrip(t *testing.T) {
 func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	scope, source := "rdb"+run, "src"+run
 	allocator := NewSIDAllocatorForStorage(storage.Identity(), dataDir)
 	newCatalog := func(venue string) (*Catalog, *CatalogQueries) {
@@ -47,7 +49,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 
 	var adds, wants []*orm.Instrument
 	seen := make(map[string]bool)
-	for _, fx := range orm.InstrumentFixtures() {
+	for _, fx := range ormtest.InstrumentFixtures() {
 		ins, err := orm.NewInstrument(fx.Venue, fx.Info, fx.Market)
 		if err != nil {
 			t.Fatal(err)
@@ -78,7 +80,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 
 	// a catalog that never saw the writes reads every fact back from the database
 	fresh, freshQ := newCatalog(scope)
-	if err := freshQ.LoadVenue(scope); err != nil {
+	if err := freshQ.LoadVenue(context.Background(), scope); err != nil {
 		t.Fatalf("LoadVenue: %v", err)
 	}
 	if fresh.SymbolCount() != len(wants) {
@@ -162,7 +164,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 	}
 	// a venue sees the instruments it has an alias for, whatever their scope
 	venue, venueQ := newCatalog(source)
-	if err := venueQ.LoadVenue(source); err != nil {
+	if err := venueQ.LoadVenue(context.Background(), source); err != nil {
 		t.Fatal(err)
 	}
 	if venue.SymbolCount() != 2 {
@@ -198,7 +200,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 // TestRealDBTimescaleLegacyCatalogCarryOver runs the migration section that creates the instrument master on a
 // legacy exsymbol table with rows of every market type, in a schema of its own inside a rolled-back transaction.
 func TestRealDBTimescaleLegacyCatalogCarryOver(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	tx, err := storage.Pool().Begin(ctx)
@@ -216,7 +218,7 @@ func TestRealDBTimescaleLegacyCatalogCarryOver(t *testing.T) {
 			t.Fatalf("%v\n%s", err, sql)
 		}
 	}
-	schema := "rdb" + orm.RealDBRunID()
+	schema := "rdb" + ormtest.RealDBRunID()
 	exec(`CREATE SCHEMA ` + schema)
 	exec(`SET LOCAL search_path TO ` + schema)
 	exec(`CREATE TABLE exsymbol (id int4 NOT NULL PRIMARY KEY, exchange varchar(50) NOT NULL, exg_real varchar(50) NOT NULL DEFAULT '',

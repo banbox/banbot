@@ -1067,7 +1067,7 @@ func TestRuntimeCloseAllowsReentrantOnClose(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("reentrant OnClose callback did not complete")
 	}
-	if got, want := strings.Join(order, ","), "first,second"; got != want {
+	if got, want := strings.Join(order, ","), "second,first"; got != want {
 		t.Fatalf("close hook order = %q, want %q", got, want)
 	}
 	if got := rt.Batch.LastBatchMS(); got != 0 {

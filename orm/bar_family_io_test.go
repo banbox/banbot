@@ -5,7 +5,19 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banexg"
 )
+
+func barFamilyTestInstrument(sid int32, asset, kind string) *Instrument {
+	return &Instrument{ID: sid, Scope: "T", Asset: asset, Kind: kind, Symbol: "S" + asset + kind, Base: "S", Quote: "Q"}
+}
+
+var barFamilyTestIns = map[string]*Instrument{
+	BarFamilyCrypto: barFamilyTestInstrument(11, banexg.AssetCrypto, KindSpot),
+	BarFamilyStock:  barFamilyTestInstrument(12, banexg.AssetStock, KindSpot),
+	BarFamilyFuture: barFamilyTestInstrument(13, banexg.AssetFuture, KindFuture),
+	BarFamilyFX:     barFamilyTestInstrument(14, banexg.AssetForex, KindSpot),
+}
 
 // Every family column declares an aggregation rule the merge and the SQL path implement, a storage type, and
 // at most one column per Kline member; the OHLCV core leads every family.
@@ -114,7 +126,7 @@ func TestResampleAggregatesFamilyColumns(t *testing.T) {
 		return out
 	}
 
-	stock := BarFamilyTestIns[BarFamilyStock]
+	stock := barFamilyTestIns[BarFamilyStock]
 	got := agg(stock, []*DataSeries{
 		mk(stock, 0, map[string]any{"amount": nil, "pre_close": nil, "limit_up": 11.0, "limit_down": 9.0}),
 		mk(stock, 1, map[string]any{"amount": 100.0, "pre_close": 10.0, "limit_up": 11.0, "limit_down": 9.0}),
@@ -134,7 +146,7 @@ func TestResampleAggregatesFamilyColumns(t *testing.T) {
 		t.Fatalf("a column no source carries appeared: %v", got)
 	}
 
-	future := BarFamilyTestIns[BarFamilyFuture]
+	future := barFamilyTestIns[BarFamilyFuture]
 	got = agg(future, []*DataSeries{
 		mk(future, 0, map[string]any{"amount": 1.0, "oi": 500.0, "pre_settle": 99.0}),
 		mk(future, 1, map[string]any{"amount": 2.0, "oi": 510.0, "pre_settle": 99.0}),
@@ -146,17 +158,17 @@ func TestResampleAggregatesFamilyColumns(t *testing.T) {
 		t.Fatalf("future bucket = %v, want %v", got, want)
 	}
 
-	fx := BarFamilyTestIns[BarFamilyFX]
+	fx := barFamilyTestIns[BarFamilyFX]
 	if got = agg(fx, []*DataSeries{mk(fx, 0, nil), mk(fx, 1, nil), mk(fx, 2, nil), mk(fx, 3, nil), mk(fx, 4, nil)}); !reflect.DeepEqual(got, core5) {
 		t.Fatalf("fx bucket = %v, want %v", got, core5)
 	}
 
 	// Crypto regression: quote, buy_volume and trade_num are always present sums (missing counts as zero), with
 	// and without an instrument, exactly as the single kline family behaved.
-	for _, ins := range []*Instrument{BarFamilyTestIns[BarFamilyCrypto], nil} {
+	for _, ins := range []*Instrument{barFamilyTestIns[BarFamilyCrypto], nil} {
 		rows := make([]*DataSeries, 5)
 		for i := range rows {
-			src := BarFamilyTestIns[BarFamilyCrypto]
+			src := barFamilyTestIns[BarFamilyCrypto]
 			rows[i] = mk(src, i, map[string]any{"quote": 2.0, "buy_volume": 0.5, "trade_num": int64(3)})
 			rows[i].Ins = ins
 		}
@@ -176,7 +188,7 @@ func TestResampleAggregatesFamilyColumns(t *testing.T) {
 	}
 	// A column of another family on a crypto row is an extension column there: aggregated by the family data
 	// of that name (amount = sum), and Instrument.AggRules / RegisterFieldAggRule still take precedence.
-	crypto := BarFamilyTestIns[BarFamilyCrypto]
+	crypto := barFamilyTestIns[BarFamilyCrypto]
 	rows := make([]*DataSeries, 5)
 	for i := range rows {
 		rows[i] = mk(crypto, i, map[string]any{"amount": 2.0, "oi": float64(i)})

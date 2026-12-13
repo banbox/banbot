@@ -48,7 +48,7 @@ func (q Store) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *orm.
 				downStartMS, downEndMS, pBar, options)
 			return downErr
 		}, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-			return series.On(query).GetSeries(exs, timeFrame, readStartMS, readEndMS, readLimit, readWithUnFinish)
+			return series.On(query).GetSeries(downloadContext(options), exs, timeFrame, readStartMS, readEndMS, readLimit, readWithUnFinish)
 		}, options, exs)
 }
 

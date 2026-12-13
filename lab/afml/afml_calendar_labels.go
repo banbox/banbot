@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type CalendarBarrierRequest struct {
@@ -30,7 +32,7 @@ type CalendarBarrierOutcome struct {
 // metadata; inference may use them only after EndMS has matured/published.
 // Disabled or unobserved vertical barriers do not manufacture an endpoint.
 func CalendarBarrierLabels(times []int64, close []float64, requests []CalendarBarrierRequest, minRet float64, maxPathReads uint64) ([]CalendarBarrierOutcome, error) {
-	if len(times) == 0 || len(times) > 1000000 || len(times) != len(close) || len(requests) > 1000000 || !afmlFinite(minRet) || minRet < 0 {
+	if len(times) == 0 || len(times) > 1000000 || len(times) != len(close) || len(requests) > 1000000 || !stats.IsFinite(minRet) || minRet < 0 {
 		return nil, errors.New("afml: invalid bulk calendar barrier dimensions")
 	}
 	for i, at := range times {
@@ -53,7 +55,7 @@ func CalendarBarrierLabels(times []int64, close []float64, requests []CalendarBa
 		if math.IsNaN(r.Target) || r.Target <= minRet {
 			continue
 		}
-		if !afmlFinite(r.Target) || r.TargetAvailableMS <= 0 || r.TargetAvailableMS > times[r.Start] || r.TargetReceivedMS < r.TargetAvailableMS || r.TargetReceivedMS > times[r.Start] || r.SideAvailableMS <= 0 || r.SideAvailableMS > times[r.Start] || r.SideReceivedMS < r.SideAvailableMS || r.SideReceivedMS > times[r.Start] || (r.Side != 1 && r.Side != -1) || !afmlFinite(r.ProfitFactor) || r.ProfitFactor < 0 || !afmlFinite(r.StopFactor) || r.StopFactor < 0 || !r.Meta && r.ProfitFactor != r.StopFactor {
+		if !stats.IsFinite(r.Target) || r.TargetAvailableMS <= 0 || r.TargetAvailableMS > times[r.Start] || r.TargetReceivedMS < r.TargetAvailableMS || r.TargetReceivedMS > times[r.Start] || r.SideAvailableMS <= 0 || r.SideAvailableMS > times[r.Start] || r.SideReceivedMS < r.SideAvailableMS || r.SideReceivedMS > times[r.Start] || (r.Side != 1 && r.Side != -1) || !stats.IsFinite(r.ProfitFactor) || r.ProfitFactor < 0 || !stats.IsFinite(r.StopFactor) || r.StopFactor < 0 || !r.Meta && r.ProfitFactor != r.StopFactor {
 			return nil, errors.New("afml: invalid or future calendar barrier target/side")
 		}
 		last := len(times) - 1
@@ -92,17 +94,17 @@ func CalendarBarrierLabels(times []int64, close []float64, requests []CalendarBa
 // cumulative event uniqueness units, newest weight1. It is fitted training
 // weighting metadata and must not incorporate future event endings at inference.
 func ExponentialUniquenessDecay(uniqueness []float64, halfLifeMass float64) ([]float64, error) {
-	if len(uniqueness) == 0 || len(uniqueness) > 1000000 || !afmlFinite(halfLifeMass) || halfLifeMass <= 0 {
+	if len(uniqueness) == 0 || len(uniqueness) > 1000000 || !stats.IsFinite(halfLifeMass) || halfLifeMass <= 0 {
 		return nil, errors.New("afml: invalid exponential uniqueness decay")
 	}
 	total := 0.
 	for _, v := range uniqueness {
-		if !afmlFinite(v) || v < 0 || v > 1 {
+		if !stats.IsFinite(v) || v < 0 || v > 1 {
 			return nil, errors.New("afml: invalid event uniqueness")
 		}
 		total += v
 	}
-	if total <= 0 || !afmlFinite(total) {
+	if total <= 0 || !stats.IsFinite(total) {
 		return nil, errors.New("afml: uniqueness mass must be positive")
 	}
 	out := make([]float64, len(uniqueness))

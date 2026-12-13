@@ -33,12 +33,12 @@
 | `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
 | `core/killswitch.go` | 进程级熔断开关：`KillSwitchTripped`、`KillSwitch`、`TripKillSwitch`、`ResetKillSwitch`、`OnKillSwitch`；只阻止新的代理式真实账户写入，不平仓 |
-| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx/StopAll`、`ExitCalls`、`SysLang`；不含交易所、市场、品种或策略状态 |
+| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx`、`SysLang`；不含交易所、市场、品种或策略状态 |
 | `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
 | `core/currency.go` | `IsFiat`：ISO 4217 代码精确匹配（大小写不敏感），稳定币/代币不是法币 |
-| `core/common.go` | `(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
+| `core/common.go` | `(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml` |
 | `core/utils.go` | `SplitSymbol`（按 `/ : -` 切分）、`FormatPairGroups`（日志分组输出，不解析品种） |
 | `core/calc.go` | `Ema`、`NumSet`（时间桶聚合） |
 | `core/types.go` | `PerfSta/JobPerf`、`Param`、`TimeValueRange`、`ApiClient` 等数据结构 |
@@ -89,7 +89,7 @@
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
-| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
+| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
 | `textx/` `colls/` `sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
 | `entry/process_setup.go` | `SetupProcess()`：各 main 启动时调用的显式进程初始化（`btime.Setup`、`ohlcv.RegisterTimeframes`、`config.RegisterRuleCatalog(profile.NewCatalog())`、`sysx.Setup`）；基础包没有 `init()` 副作用，测试用 `internal/testenv.Setup()` |
 | `audit/funding.go` | `AuditFunding`：venue 资金费快照与账本的只读对账 |
@@ -121,7 +121,7 @@
   - 零值 State 需 `EnsureRuntimeMaps()`；profiling 开关与 UI 语言不在 `State` 中（来自命令行参数与 `sysx.GetSystemLanguage()`）。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`Ctx`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `catalog.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
@@ -276,9 +276,9 @@ run_policy:
 
 ### 7. 停止与清理
 
-- `(*State).Stop()`：幂等。取消私有 ctx → 标记 `stopped` 并取出 `exitCalls` → 调用 `StopAll` → 置 `BotRunning=false` → 依次执行 exitCalls。`OnExit` 在 Stop 之后注册会立即执行。
+- `(*State).Stop()`：幂等。取消私有 ctx → 置 `BotRunning=false` → 调用 `SetStopAll` 注册的回调 → `internal/shutdown.Stack.Run`：按注册**逆序**执行 `OnExit/OnExitCtx` 钩子，钩子 panic/报错被记录并合并为一个 error（记日志），不跳过后续钩子，只执行一次。`OnExit` 在 Stop 之后注册会立即执行。
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
-- 进程级：`core.AddExitCall` / `core.RunExitCalls`（进程级清理列表，信号处理与 defer 共用）。`sysx.StartCpuProfile` 通过它注册清理。
+- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
 
 ### 8. 审计（只读）
 

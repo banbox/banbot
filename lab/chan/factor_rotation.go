@@ -3,6 +3,8 @@ package chanlab
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // VarimaxLoadings chooses an orthogonal loading orientation by maximizing
@@ -11,7 +13,7 @@ import (
 // afterward. Both policies preserve LL', specific risk and fitted covariance.
 // This is factor rotation, not a new principal-component extraction.
 func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance float64) ([][]float64, error) {
-	if len(rows) == 0 || len(rows[0]) == 0 || len(rows) > 256 || len(rows[0]) > len(rows) || maxIterations < 1 || maxIterations > 10000 || !finite(tolerance) || tolerance <= 0 {
+	if len(rows) == 0 || len(rows[0]) == 0 || len(rows) > 256 || len(rows[0]) > len(rows) || maxIterations < 1 || maxIterations > 10000 || !stats.IsFinite(tolerance) || tolerance <= 0 {
 		return nil, errors.New("chan: invalid varimax dimensions/budget")
 	}
 	p, k := len(rows), len(rows[0])
@@ -24,12 +26,12 @@ func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance
 		}
 		norm := 0.0
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return nil, errors.New("chan: nonfinite varimax loading")
 			}
 			norm = math.Hypot(norm, v)
 		}
-		if !finite(norm) {
+		if !stats.IsFinite(norm) {
 			return nil, errors.New("chan: varimax row norm overflow")
 		}
 		scales[i] = 1
@@ -64,7 +66,7 @@ func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance
 					varV += dv * (v - meanV)
 					cov += du * (v - meanV)
 				}
-				if !finite(varU) || !finite(varV) || !finite(cov) {
+				if !stats.IsFinite(varU) || !stats.IsFinite(varV) || !stats.IsFinite(cov) {
 					return nil, errors.New("chan: varimax pair criterion overflow")
 				}
 				scale := max(math.Abs(varU), math.Abs(varV), math.Abs(cov))
@@ -90,7 +92,7 @@ func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance
 			for i, row := range loading {
 				for j := range k {
 					row[j] *= scales[i]
-					if !finite(row[j]) {
+					if !stats.IsFinite(row[j]) {
 						return nil, errors.New("chan: rotated loading overflow")
 					}
 				}
@@ -115,7 +117,7 @@ func varimaxCriterion(loading [][]float64) (float64, error) {
 		}
 		criterion += variance
 	}
-	if !finite(criterion) {
+	if !stats.IsFinite(criterion) {
 		return 0, errors.New("chan: varimax criterion overflow")
 	}
 	return criterion, nil

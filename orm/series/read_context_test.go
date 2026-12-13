@@ -8,18 +8,20 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestKlineReadContextCancelsBlockedSQLAndPreservesOwners(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	db := &ormStorage.BlockedReaderDB{Entered: make(chan struct{}), Closed: make(chan struct{})}
+	db := &storagetest.BlockedReaderDB{Entered: make(chan struct{}), Closed: make(chan struct{})}
 	storage := &ormStorage.Storage{}
 	symbols := catalog.NewCatalogForVenue("fixture")
 	original := catalog.On(ormStorage.NewWithStorage(db, storage)).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1704067380000, Backtest: true, NoDownload: true})
-	original = original.WithExchange(&orm.MarketLoadArgsExchange{InfoX: &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}})
+	original = original.WithExchange(&ormtest.MarketLoadArgsExchange{InfoX: &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}})
 	query := original.WithReadContext(ctx)
 	if query.Store != storage || query.SymbolSrc != symbols || query.Options != original.Options || original.DB != db {
 		t.Fatal("reader wrapper changed runtime identity or original query")

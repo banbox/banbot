@@ -64,7 +64,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		_, rows, err = series.On(queries).GetSeries(exs, minTF, startMS, endMS, 1, false)
+		_, rows, err = series.On(queries).GetSeries(deps.context(), exs, minTF, startMS, endMS, 1, false)
 		release()
 		if err != nil {
 			return nil, err
@@ -81,7 +81,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		_, rows, err = series.On(queries).GetSeries(exs, minTF, 0, endMS, 1, false)
+		_, rows, err = series.On(queries).GetSeries(deps.context(), exs, minTF, 0, endMS, 1, false)
 		release()
 		if err != nil {
 			return nil, err

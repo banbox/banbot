@@ -80,7 +80,7 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 	if c.Observers == nil {
 		c.Observers = &RunObservers{}
 	}
-	if c.Fin, err = resolveFinSource(ctx, c, plan, true); err != nil {
+	if c.Fin, err = resolveFinSource(ctx, c.InputConfig, plan, true); err != nil {
 		return nil, err
 	}
 	engine, err := newDecisionEngine(c, plan, combo)

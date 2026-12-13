@@ -83,7 +83,7 @@ func equityMetrics(marks [][2]float64, liquidated bool, elapsed int64) (*float64
 	}
 	values := make([]float64, len(marks))
 	for i, mark := range marks {
-		if !finite(mark[0]) || !finite(mark[1]) || mark[1] < 0 || (mark[1] == 0 && !liquidated) ||
+		if !stats.IsFinite(mark[0]) || !stats.IsFinite(mark[1]) || mark[1] < 0 || (mark[1] == 0 && !liquidated) ||
 			(i > 0 && marks[i-1][0] >= mark[0]) {
 			return nil, nil, fmt.Errorf("invalid or non-increasing daily equity")
 		}
@@ -103,7 +103,7 @@ func equityMetrics(marks [][2]float64, liquidated bool, elapsed int64) (*float64
 }
 
 func near(a, b, absolute float64) bool {
-	return finite(a) && finite(b) && math.Abs(a-b) <= max(absolute, 1e-8*max(math.Abs(a), math.Abs(b)))
+	return stats.IsFinite(a) && stats.IsFinite(b) && math.Abs(a-b) <= max(absolute, 1e-8*max(math.Abs(a), math.Abs(b)))
 }
 
 func optionalNear(a, b *float64) bool {
@@ -353,7 +353,7 @@ func tallyOrders(id string, result auditedTrial, w span, latency float64, market
 		}
 		for _, key := range []string{"entPrice", "exitPrice", "entAmount", "exitAmount", "entFee", "exitFee", "funding", "profit"} {
 			n, err := strconv.ParseFloat(cell(key), 64)
-			if err != nil || !finite(n) {
+			if err != nil || !stats.IsFinite(n) {
 				return nil, fmt.Errorf("%s: invalid %s", id, key)
 			}
 			switch key {

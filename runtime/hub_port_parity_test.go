@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/biz/orders"
 
@@ -214,6 +215,30 @@ func TestHubPortParityFencedWriterFailsClosed(t *testing.T) {
 		}
 		if f.owner.adapter.Metrics().Fills != fills {
 			t.Fatal("refused command reached the venue")
+		}
+	})
+}
+
+// A synchronous bridge answers the strategy call itself, so a refused frozen command must not be offered again
+// by the background sender (its 250ms tick used to add a second owner refusal to a later call).
+func TestHubPortParitySyncSendHasNoBackgroundResend(t *testing.T) {
+	forBothPorts(t, func(t *testing.T, f *portFixture) {
+		symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
+		lease, err := f.client.WriterLease(context.Background(), f.owner.key, "ts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, account.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
+			t.Fatal(err)
+		}
+		refusals := f.countRefusals()
+		if _, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "stale", Tag: "stale", Amount: 1}); !errors.Is(e, account.ErrStaleStrategyWriter) {
+			t.Fatalf("want stale writer error, got %v", e)
+		}
+		// force the interleaving: wake the sender and let more than one of its ticks pass
+		f.manager.FlushSends(700 * time.Millisecond)
+		if n := refusals.Load(); n != 1 {
+			t.Fatalf("one call must cause exactly one owner refusal, got %d", n)
 		}
 	})
 }

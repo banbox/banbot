@@ -319,7 +319,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		t.Fatalf("the pair and curve instruments must be registered: %+v", pairIns)
 	}
 	store := series.NewSeriesStore(series.NewSeriesRepo(storage))
-	rates := refdata.NewFXRates(refdata.FXOptions{Loader: refdata.NewFXStoreLoader(store, catalog, refdata.FXStoreOptions{})})
+	rates := refdata.NewFXRates(context.Background(), refdata.FXOptions{Loader: refdata.NewFXStoreLoader(store, catalog, refdata.FXStoreOptions{})})
 	if v, ok := rates.Rate(base, quote, now); !ok || v != 1.2 {
 		t.Fatalf("stored rate = %v %v", v, ok)
 	}

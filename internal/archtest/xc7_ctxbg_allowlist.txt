@@ -10,7 +10,7 @@ biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured,
 biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
-core/runtime_state.go 2  # core.State is the runtime composition root: the root ctx is born here
+core/runtime_state.go 3  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState (shutdown hooks otherwise inherit the state ctx values via WithoutCancel)
 data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
 data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
 data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
@@ -37,48 +37,15 @@ llm/model.go 1  # model construction, no I/O
 notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
 opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
 opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)
-orm/adjust/adj_factor_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/adjust/adj_factor_store_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/adjust/corp_action_store_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/archive/tools.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/archive/verify.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/bar_realdb_kit.go 7  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/calendars.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/exsymbol.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/instrument_complete_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/instrument_sync.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/kline_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/pub_meta_queries.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/realdb_fin_integration_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/download/corp_action_sync.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/download/exsymbol.go 7  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/download/kdata.go 13  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/archive.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/base.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/bot_task.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/equity_snapshot.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/order_persist.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/order_query.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/order_records.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/wallet_snapshot.go 7  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormu/base.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/questdb_visibility_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/refdata/refseries_fx.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/bar_enrich_gap.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/kline.go 25  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/ohlcv_series.go 8  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/pg_queries.go 11  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/pub_kline_queries.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/srange_query.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/sqlitex/sqlitex.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/base.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/compact.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/read_context.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/realdb_fin_integration_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/realdb_integration_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/schema_lock.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/series_repo_kit.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/srange_store_kit.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/archive/tools.go 1  # KDataTransferDeps.context(): a transfer built without Context (library/test callers) runs uncancellable; every entry point sets Context
+orm/calendars.go 1  # lazy calendar load runs from the synchronous Calendar handle accessors (hot path, no ctx at the call sites); one bounded read per id
+orm/catalog/exsymbol.go 1  # Catalog.EnsureInstruments is the ctx-less form of EnsureInstrumentsContext; strat/data_access.go still calls it (not editable in this wave)
+orm/download/exsymbol.go 2  # ctx-less public EnsureCurSymbols* entry points (strat/data_access.go, outside this refactor, calls them without a ctx); the ctx is threaded from here down
+orm/download/kdata.go 1  # downloadContext: maintenance callers binding no KlineRuntimeOptions.DownloadContext download uncancellable; runtimes bind theirs
+orm/ormo/order_persist.go 1  # InOutOrder.Save has no ctx and is called from strat/ and execution/ (not editable); an order row is persisted before the order is sent and must run to completion, so saveToDb owns its write context
+orm/ormo/order_query.go 1  # Queries.GetOrders is the ctx-less form of GetOrdersContext; strat/ (base.go, common.go, engine/batch_rebalance.go) still calls it and is not editable in this wave
+orm/storage/compact.go 1  # Queries.LockCompactTableRead is the ctx-less panicking form; ~25 callers in orm/series, orm/archive, web/base must take a ctx first
+orm/storage/read_context.go 1  # composition fallback: a Queries without a reader context has no caller ctx to offer (ctx-less read helpers of orm/series); disappears when they take a ctx
 research/assessment.go 2  # ctx-less convenience wrappers; the *Context variants take the caller ctx
 research/run.go 1  # local sqlite cache transaction, no caller ctx
 rpc/channel.go 2  # channel lifecycle root

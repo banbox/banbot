@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,7 +47,7 @@ func TestStorageQueryBackendAndCoordination(t *testing.T) {
 	if quest.NewQueries(nil).WithTx(nil).Storage() != quest {
 		t.Fatal("transaction loses storage binding")
 	}
-	exchange := &orm.ListDateExchange{}
+	exchange := &ormtest.ListDateExchange{}
 	q := quest.NewQueries(nil).WithExchange(exchange).WithKlineRuntimeOptions(KlineRuntimeOptions{NowMS: 42, ClockValid: true})
 	tx := q.WithTx(nil)
 	if tx.Exchange != exchange || tx.KlineRuntimeOptions().NowMS != 42 {

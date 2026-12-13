@@ -3,6 +3,8 @@ package stat
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type ADFSpec struct {
@@ -24,7 +26,7 @@ func AugmentedDickeyFuller(values []float64, spec ADFSpec) (ADFResult, error) {
 		return ADFResult{}, errors.New("stat: insufficient ADF sample")
 	}
 	for _, v := range values {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return ADFResult{}, errors.New("stat: nonfinite ADF input")
 		}
 	}
@@ -78,11 +80,11 @@ func AugmentedDickeyFuller(values []float64, spec ADFSpec) (ADFResult, error) {
 		ssx += residualLevels[i] * residualLevels[i]
 	}
 	se := math.Sqrt(sse / float64(df) / ssx)
-	if !finite(se) || se <= 0 {
+	if !stats.IsFinite(se) || se <= 0 {
 		return ADFResult{}, errors.New("stat: undefined ADF statistic")
 	}
 	stat := f.Beta[0] / se
-	if !finite(stat) {
+	if !stats.IsFinite(stat) {
 		return ADFResult{}, errors.New("stat: ADF statistic overflow")
 	}
 	return ADFResult{f.Beta[0], se, stat, n, df}, nil

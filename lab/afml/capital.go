@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -12,7 +14,7 @@ import (
 // Singular covariance is rejected rather than silently selecting a leveraged
 // basic solution. This Gaussian growth approximation does not guarantee safety.
 func KellyWeights(returns [][]float64, fraction, grossCap float64) ([]float64, error) {
-	if len(returns) < 2 || len(returns[0]) == 0 || !finite(fraction) || fraction <= 0 || fraction > 1 || !finite(grossCap) || grossCap < 0 {
+	if len(returns) < 2 || len(returns[0]) == 0 || !stats.IsFinite(fraction) || fraction <= 0 || fraction > 1 || !stats.IsFinite(grossCap) || grossCap < 0 {
 		return nil, errors.New("afml: invalid Kelly training/allocation")
 	}
 	p := len(returns[0])
@@ -26,7 +28,7 @@ func KellyWeights(returns [][]float64, fraction, grossCap float64) ([]float64, e
 			return nil, errors.New("afml: ragged Kelly returns")
 		}
 		for j, x := range row {
-			if !finite(x) {
+			if !stats.IsFinite(x) {
 				return nil, errors.New("afml: nonfinite Kelly training")
 			}
 			mean[j] += (x - mean[j]) / float64(i+1)
@@ -49,7 +51,7 @@ func KellyWeights(returns [][]float64, fraction, grossCap float64) ([]float64, e
 		w[i] *= fraction
 		gross += math.Abs(w[i])
 	}
-	if !finite(gross) {
+	if !stats.IsFinite(gross) {
 		return nil, errors.New("afml: Kelly allocation overflow")
 	}
 	if grossCap > 0 && gross > grossCap {
@@ -76,7 +78,7 @@ func Drawdowns(equity []float64) (DrawdownReport, error) {
 	peak := equity[0]
 	peakIndex, age := 0, 0
 	for i, v := range equity {
-		if !finite(v) || v <= 0 {
+		if !stats.IsFinite(v) || v <= 0 {
 			return DrawdownReport{}, errors.New("afml: positive finite equity required")
 		}
 		if v >= peak {

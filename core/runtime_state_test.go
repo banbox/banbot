@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,6 +28,23 @@ func TestStateExitCallbacksAreScopedAndIdempotent(t *testing.T) {
 	}
 	if state.IsBotRunning() {
 		t.Fatal("state remains running after Stop")
+	}
+}
+
+func TestStateExitRunsLIFOAndSurvivesFailingHooks(t *testing.T) {
+	state, err := NewState(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	state.OnExit(func() { order = append(order, "first") })
+	state.OnExitCtx(func(context.Context) error { order = append(order, "err"); return errors.New("boom") })
+	state.OnExit(func() { order = append(order, "panic"); panic("bad hook") })
+	state.OnExit(func() { order = append(order, "last") })
+	state.Close()
+	state.Close()
+	if want := []string{"last", "panic", "err", "first"}; !slices.Equal(order, want) {
+		t.Fatalf("exit order = %v, want %v", order, want)
 	}
 }
 

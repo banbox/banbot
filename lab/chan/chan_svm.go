@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type SVMConfig struct {
@@ -60,7 +62,7 @@ func FitSVM(x [][]float64, y []float64, c SVMConfig) (*SVM, error) {
 	if c.MaxSweeps == 0 {
 		c.MaxSweeps = 1000
 	}
-	if len(x) < 2 || len(x) != len(y) || len(x) > 3000 || len(x[0]) == 0 || !finite(c.C) || c.C <= 0 || !finite(c.Scale) || c.Scale <= 0 || !finite(c.Tolerance) || c.Tolerance <= 0 || c.MaxSweeps < 1 || c.MaxSweeps > 10000 || c.Degree < 1 || c.Degree > 8 || (c.Kernel != "linear" && c.Kernel != "polynomial" && c.Kernel != "rbf") {
+	if len(x) < 2 || len(x) != len(y) || len(x) > 3000 || len(x[0]) == 0 || !stats.IsFinite(c.C) || c.C <= 0 || !stats.IsFinite(c.Scale) || c.Scale <= 0 || !stats.IsFinite(c.Tolerance) || c.Tolerance <= 0 || c.MaxSweeps < 1 || c.MaxSweeps > 10000 || c.Degree < 1 || c.Degree > 8 || (c.Kernel != "linear" && c.Kernel != "polynomial" && c.Kernel != "rbf") {
 		return nil, fmt.Errorf("chan: invalid SVM sample/configuration")
 	}
 	n := len(x)
@@ -71,7 +73,7 @@ func FitSVM(x [][]float64, y []float64, c SVMConfig) (*SVM, error) {
 			return nil, fmt.Errorf("chan: invalid SVM dimensions/labels")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return nil, fmt.Errorf("chan: nonfinite SVM feature")
 			}
 		}
@@ -92,7 +94,7 @@ func FitSVM(x [][]float64, y []float64, c SVMConfig) (*SVM, error) {
 	for i := range x {
 		for j := 0; j <= i; j++ {
 			v := svmKernel(x[i], x[j], c)
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return nil, fmt.Errorf("chan: SVM kernel overflow")
 			}
 			kernel[i][j], kernel[j][i] = v, v
@@ -174,7 +176,7 @@ func FitSVM(x [][]float64, y []float64, c SVMConfig) (*SVM, error) {
 	} else {
 		m.intercept = (lower + upper) / 2
 	}
-	if !finite(m.intercept) {
+	if !stats.IsFinite(m.intercept) {
 		return nil, fmt.Errorf("chan: nonfinite SVM intercept")
 	}
 	return m, nil
@@ -184,7 +186,7 @@ func (m *SVM) Decision(x []float64) (float64, error) {
 		return 0, fmt.Errorf("chan: invalid SVM prediction")
 	}
 	for _, v := range x {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, fmt.Errorf("chan: nonfinite SVM predictor")
 		}
 	}
@@ -192,7 +194,7 @@ func (m *SVM) Decision(x []float64) (float64, error) {
 	for i, row := range m.support {
 		v += m.coefficients[i] * svmKernel(row, x, m.config)
 	}
-	if !finite(v) {
+	if !stats.IsFinite(v) {
 		return 0, fmt.Errorf("chan: SVM prediction overflow")
 	}
 	return v, nil

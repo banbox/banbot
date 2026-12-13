@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"sort"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -60,7 +62,7 @@ func entropy3(mass [3]float64) float64 {
 // sorted by event start (stable among repeated starts), then restored to draw
 // order. Zero-attribution occurrences retain zero mass; an all-zero bag errors.
 func BootstrapReturnWeights(close []float64, spans []stat.EventSpan, draws []int, decayC float64) ([]float64, error) {
-	if len(draws) == 0 || !afmlFinite(decayC) || decayC <= -1 || decayC > 1 {
+	if len(draws) == 0 || !stats.IsFinite(decayC) || decayC <= -1 || decayC > 1 {
 		return nil, errors.New("afml: invalid bag attribution draws/decay")
 	}
 	bag := make([]stat.EventSpan, len(draws))
@@ -108,7 +110,7 @@ func TrainSequentialBaggedClassifier(ctx context.Context, features [][]float64, 
 	if err := stat.ValidateSpans(len(close), spans); err != nil {
 		return nil, err
 	}
-	if config.Trees < 1 || config.Trees > 256 || config.MaxDepth < 1 || config.MaxDepth > 16 || config.MinSamplesLeaf < 1 || !afmlFinite(config.SampleFraction) || config.SampleFraction <= 0 || config.SampleFraction > 1 || !afmlFinite(config.DecayC) || config.DecayC <= -1 || config.DecayC > 1 || config.MaxWork < 1 {
+	if config.Trees < 1 || config.Trees > 256 || config.MaxDepth < 1 || config.MaxDepth > 16 || config.MinSamplesLeaf < 1 || !stats.IsFinite(config.SampleFraction) || config.SampleFraction <= 0 || config.SampleFraction > 1 || !stats.IsFinite(config.DecayC) || config.DecayC <= -1 || config.DecayC > 1 || config.MaxWork < 1 {
 		return nil, errors.New("afml: invalid sequential classifier configuration")
 	}
 	columns := len(features[0])
@@ -118,14 +120,14 @@ func TrainSequentialBaggedClassifier(ctx context.Context, features [][]float64, 
 			return nil, errors.New("afml: classifier requires rectangular finite features and labels -1,0,1")
 		}
 		for _, value := range row {
-			if !afmlFinite(value) {
+			if !stats.IsFinite(value) {
 				return nil, errors.New("afml: nonfinite sequential classifier feature")
 			}
 		}
 		spanVisits += float64(spans[i].End - spans[i].Start + 1)
 	}
 	for _, price := range close {
-		if !afmlFinite(price) || price <= 0 {
+		if !stats.IsFinite(price) || price <= 0 {
 			return nil, errors.New("afml: sequential classifier requires positive finite prices")
 		}
 	}
@@ -234,7 +236,7 @@ func (m *SequentialBaggedClassifier) PredictProbabilities(features []float64) ([
 		return out, errors.New("afml: sequential prediction dimensions mismatch")
 	}
 	for _, value := range features {
-		if !afmlFinite(value) {
+		if !stats.IsFinite(value) {
 			return out, errors.New("afml: sequential prediction must be finite")
 		}
 	}

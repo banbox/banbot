@@ -141,13 +141,13 @@ func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 }
 
 func TestInspectionJobSkipsFinBindingAtConstruction(t *testing.T) {
-	job := strat.NewInspectionJob(&strat.TradeStrat{}, nil, &orm.Instrument{ID: 1, Symbol: "AAA/USDT"}, "1h", "", func(string) {})
+	job := strat.NewPlanJob(&strat.TradeStrat{}, nil, &orm.Instrument{ID: 1, Symbol: "AAA/USDT"}, "1h", "").Job
 	if !Of(job).Eng().FinUnbound() {
 		t.Fatal("an inspection job must start with no fundamentals views")
 	}
 	_ = job.Orders().Open(&strat.EnterReq{})
 	real := &strat.StratJob{}
-	if Of(real).Eng().Inspecting() {
-		t.Fatal("real jobs carry no inspection hook")
+	if Of(real).Eng().Planning() {
+		t.Fatal("real jobs are not planning jobs")
 	}
 }

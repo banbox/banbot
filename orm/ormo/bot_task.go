@@ -56,13 +56,12 @@ func InitTaskWithState(state *OrderState, account, mode string, startAt, stopAt 
 	return InitTasksWithState(state, []string{account}, mode, startAt, stopAt, showLog)
 }
 
-func InitLiveTasksWithState(state *OrderState, accounts []string, name string, real bool) *errs.Error {
-	sess, conn, err := state.Conn(true)
+func InitLiveTasksWithState(ctx context.Context, state *OrderState, accounts []string, name string, real bool) *errs.Error {
+	sess, conn, err := state.Conn(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	ctx := context.Background()
 	for _, account := range accounts {
 		taskName := name
 		if real {

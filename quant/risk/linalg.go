@@ -3,6 +3,8 @@ package risk
 import (
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -26,7 +28,7 @@ func Cholesky(a [][]float64) (l [][]float64, scale float64, ok bool) {
 		return nil, 0, false
 	}
 	for i := 0; i < n; i++ {
-		if len(a[i]) != n || !finiteAll(a[i][i]) || a[i][i] <= 0 {
+		if len(a[i]) != n || !stats.IsFinite(a[i][i]) || a[i][i] <= 0 {
 			return nil, 0, false
 		}
 		scale = math.Max(scale, a[i][i])
@@ -66,7 +68,7 @@ func choleskyGonum(a [][]float64, scale float64) ([][]float64, float64, bool) {
 	for i := 0; i < n; i++ {
 		for j := 0; j <= i; j++ {
 			v := a[i][j] / scale
-			if !finiteAll(v) {
+			if !stats.IsFinite(v) {
 				return nil, 0, false
 			}
 			sym.SetSym(i, j, v)

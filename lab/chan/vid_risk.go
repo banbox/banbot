@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/stat/distuv"
 )
 
@@ -11,11 +13,11 @@ import (
 // Sigma and horizon must use the same time unit. This is a one-sided maximum
 // probability, not simultaneous coverage of a two-sided pricing-period band.
 func VidBrownianMaximumCDF(x, sigma, horizon float64) (float64, error) {
-	if !finite(x) || x < 0 || !finite(sigma) || sigma <= 0 || !finite(horizon) || horizon <= 0 {
+	if !stats.IsFinite(x) || x < 0 || !stats.IsFinite(sigma) || sigma <= 0 || !stats.IsFinite(horizon) || horizon <= 0 {
 		return 0, errors.New("chan: invalid Brownian maximum inputs")
 	}
 	scale := sigma * math.Sqrt(horizon)
-	if !finite(scale) || scale <= 0 {
+	if !stats.IsFinite(scale) || scale <= 0 {
 		return 0, errors.New("chan: Brownian scale overflow/underflow")
 	}
 	// The same stable normal-tail formula used by European option pricing.
@@ -40,16 +42,16 @@ type VidPricingBounds struct {
 // Target quantity = bidder shares * final average / fixed target value.
 func VidFuturePricingBounds(s VidPricingBoundsSpec) (VidPricingBounds, error) {
 	var out VidPricingBounds
-	if !finite(s.Spot) || s.Spot <= 0 || !finite(s.Sigma) || s.Sigma <= 0 || !finite(s.MaximumProbability) || s.MaximumProbability <= 0 || s.MaximumProbability >= 1 || !finite(s.FixedTargetValue) || s.FixedTargetValue <= 0 || !finite(s.BidderShares) || s.BidderShares <= 0 || len(s.FutureHorizons) == 0 || len(s.FutureHorizons)+len(s.RealizedPrices) > 100000 {
+	if !stats.IsFinite(s.Spot) || s.Spot <= 0 || !stats.IsFinite(s.Sigma) || s.Sigma <= 0 || !stats.IsFinite(s.MaximumProbability) || s.MaximumProbability <= 0 || s.MaximumProbability >= 1 || !stats.IsFinite(s.FixedTargetValue) || s.FixedTargetValue <= 0 || !stats.IsFinite(s.BidderShares) || s.BidderShares <= 0 || len(s.FutureHorizons) == 0 || len(s.FutureHorizons)+len(s.RealizedPrices) > 100000 {
 		return out, errors.New("chan: invalid future pricing bounds")
 	}
 	z := distuv.UnitNormal.Quantile(.5 + .5*s.MaximumProbability)
-	if !finite(z) {
+	if !stats.IsFinite(z) {
 		return out, errors.New("chan: pricing quantile overflow")
 	}
 	count := float64(len(s.RealizedPrices) + len(s.FutureHorizons))
 	for _, price := range s.RealizedPrices {
-		if !finite(price) || price <= 0 {
+		if !stats.IsFinite(price) || price <= 0 {
 			return VidPricingBounds{}, errors.New("chan: invalid realized fixing")
 		}
 		out.AverageLower += price / count
@@ -57,13 +59,13 @@ func VidFuturePricingBounds(s VidPricingBoundsSpec) (VidPricingBounds, error) {
 	}
 	previous := 0.
 	for _, horizon := range s.FutureHorizons {
-		if !finite(horizon) || horizon <= previous {
+		if !stats.IsFinite(horizon) || horizon <= previous {
 			return VidPricingBounds{}, errors.New("chan: future horizons must increase")
 		}
 		previous = horizon
 		distance := z * s.Sigma * math.Sqrt(horizon)
 		lower, upper := s.Spot*math.Exp(-distance), s.Spot*math.Exp(distance)
-		if !finite(distance) || !finite(lower) || lower <= 0 || !finite(upper) || upper <= 0 {
+		if !stats.IsFinite(distance) || !stats.IsFinite(lower) || lower <= 0 || !stats.IsFinite(upper) || upper <= 0 {
 			return VidPricingBounds{}, errors.New("chan: pricing bounds overflow/underflow")
 		}
 		out.FutureLower = append(out.FutureLower, lower)
@@ -73,7 +75,7 @@ func VidFuturePricingBounds(s VidPricingBoundsSpec) (VidPricingBounds, error) {
 	}
 	out.TargetLower = s.BidderShares * (out.AverageLower / s.FixedTargetValue)
 	out.TargetUpper = s.BidderShares * (out.AverageUpper / s.FixedTargetValue)
-	if !finite(out.AverageLower) || !finite(out.AverageUpper) || !finite(out.TargetLower) || !finite(out.TargetUpper) || out.TargetLower <= 0 {
+	if !stats.IsFinite(out.AverageLower) || !stats.IsFinite(out.AverageUpper) || !stats.IsFinite(out.TargetLower) || !stats.IsFinite(out.TargetUpper) || out.TargetLower <= 0 {
 		return VidPricingBounds{}, errors.New("chan: pricing position overflow/underflow")
 	}
 	return out, nil
@@ -83,15 +85,15 @@ func VidFuturePricingBounds(s VidPricingBoundsSpec) (VidPricingBounds, error) {
 // cash: S = ratio*bidder - target. BreakSpread is an externally assessed scenario
 // at the common settlement horizon, not an observed future terminal price.
 func VidMergerFailureProbability(spread, breakSpread, cash, rate, years float64) (float64, error) {
-	if !finite(spread) || spread <= 0 || !finite(breakSpread) || breakSpread <= 0 || !finite(cash) || cash < 0 || !finite(rate) || !finite(years) || years <= 0 {
+	if !stats.IsFinite(spread) || spread <= 0 || !stats.IsFinite(breakSpread) || breakSpread <= 0 || !stats.IsFinite(cash) || cash < 0 || !stats.IsFinite(rate) || !stats.IsFinite(years) || years <= 0 {
 		return 0, errors.New("chan: invalid merger failure scenario")
 	}
 	growth, denominator := math.Exp(rate*years), breakSpread+cash
-	if !finite(growth) || growth <= 0 || !finite(denominator) || denominator <= 0 {
+	if !stats.IsFinite(growth) || growth <= 0 || !stats.IsFinite(denominator) || denominator <= 0 {
 		return 0, errors.New("chan: invalid merger discount/denominator")
 	}
 	p := (growth*spread + cash) / denominator
-	if !finite(p) || p <= 0 || p > 1 {
+	if !stats.IsFinite(p) || p <= 0 || p > 1 {
 		return 0, errors.New("chan: merger scenario implies invalid probability")
 	}
 	return p, nil
@@ -101,12 +103,12 @@ func VidMergerFailureProbability(spread, breakSpread, cash, rate, years float64)
 // p2 = p1 exp(-r*deltaYears) S2/S1. It is only for zero-cash deals; the initial
 // probability and forward interval interest rate are explicit calibrations.
 func VidUpdateCashlessFailureProbability(p1, s1, s2, cash, rate, deltaYears float64) (float64, error) {
-	if !finite(p1) || p1 <= 0 || p1 > 1 || !finite(s1) || s1 <= 0 || !finite(s2) || s2 <= 0 || cash != 0 || !finite(rate) || !finite(deltaYears) || deltaYears <= 0 {
+	if !stats.IsFinite(p1) || p1 <= 0 || p1 > 1 || !stats.IsFinite(s1) || s1 <= 0 || !stats.IsFinite(s2) || s2 <= 0 || cash != 0 || !stats.IsFinite(rate) || !stats.IsFinite(deltaYears) || deltaYears <= 0 {
 		return 0, errors.New("chan: invalid cashless probability update")
 	}
 	// Log arithmetic avoids a transient overflow in s2/s1.
 	p := math.Exp(math.Log(p1) - rate*deltaYears + math.Log(s2) - math.Log(s1))
-	if !finite(p) || p <= 0 || p > 1 {
+	if !stats.IsFinite(p) || p <= 0 || p > 1 {
 		return 0, errors.New("chan: updated merger probability outside (0,1]")
 	}
 	return p, nil
@@ -117,12 +119,12 @@ func VidUpdateCashlessFailureProbability(p1, s1, s2, cash, rate, deltaYears floa
 // calibrated nondecreasing distribution functions in the same dollar/unit
 // convention. Bounds must bracket the requested lower-tail probability.
 func VidMixtureReturnQuantile(failureProbability, tail, lower, upper, tolerance float64, iterations int, successCDF, failureCDF func(float64) float64) (float64, error) {
-	if !finite(failureProbability) || failureProbability < 0 || failureProbability > 1 || !finite(tail) || tail <= 0 || tail >= 1 || !finite(lower) || !finite(upper) || lower >= upper || !finite(tolerance) || tolerance <= 0 || iterations < 1 || iterations > 10000 || successCDF == nil || failureCDF == nil {
+	if !stats.IsFinite(failureProbability) || failureProbability < 0 || failureProbability > 1 || !stats.IsFinite(tail) || tail <= 0 || tail >= 1 || !stats.IsFinite(lower) || !stats.IsFinite(upper) || lower >= upper || !stats.IsFinite(tolerance) || tolerance <= 0 || iterations < 1 || iterations > 10000 || successCDF == nil || failureCDF == nil {
 		return 0, errors.New("chan: invalid mixture quantile specification")
 	}
 	cdf := func(x float64) (float64, error) {
 		a, b := successCDF(x), failureCDF(x)
-		if !finite(a) || a < 0 || a > 1 || !finite(b) || b < 0 || b > 1 {
+		if !stats.IsFinite(a) || a < 0 || a > 1 || !stats.IsFinite(b) || b < 0 || b > 1 {
 			return 0, errors.New("chan: invalid component CDF value")
 		}
 		return (1-failureProbability)*a + failureProbability*b, nil

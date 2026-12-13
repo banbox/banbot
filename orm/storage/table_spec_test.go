@@ -36,7 +36,7 @@ func TestDialectFragments(t *testing.T) {
 }
 
 func TestBackendIsBoundOncePerStorage(t *testing.T) {
-	pgS, qS := TestStorage(t, false), TestStorage(t, true)
+	pgS, qS := newTestStorage(t, false), newTestStorage(t, true)
 	if pgS.Backend().Kind() != BackendPg || qS.Backend().Kind() != BackendQuest {
 		t.Fatal("storage backend kind")
 	}

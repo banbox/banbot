@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"math"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // VAR predicts one vector from its most recent Lags vectors, with a fitted
@@ -31,7 +34,7 @@ func FitVAR(rows [][]float64, lags int) (VAR, error) {
 			return VAR{}, fmt.Errorf("chan: ragged VAR rows")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return VAR{}, fmt.Errorf("chan: nonfinite VAR input")
 			}
 		}
@@ -78,7 +81,7 @@ func (v VAR) Forecast(history [][]float64) ([]float64, error) {
 			return nil, fmt.Errorf("chan: VAR forecast dimension mismatch")
 		}
 		for _, value := range row {
-			if !finite(value) {
+			if !stats.IsFinite(value) {
 				return nil, fmt.Errorf("chan: nonfinite VAR forecast input")
 			}
 		}
@@ -93,7 +96,7 @@ func (v VAR) Forecast(history [][]float64) ([]float64, error) {
 		for k, value := range x {
 			out[j] += eq.Beta[k] * value
 		}
-		if !finite(out[j]) {
+		if !stats.IsFinite(out[j]) {
 			return nil, fmt.Errorf("chan: VAR forecast overflow")
 		}
 	}
@@ -127,7 +130,7 @@ func SelectVAR(rows [][]float64, maxLag int) (VAR, float64, error) {
 		n := float64(candidate.Observations)
 		parameters := d*(d*lag+1) + d*(d+1)/2
 		bic := n*(float64(d)*(1+math.Log(2*math.Pi))+chol.LogDet()) + float64(parameters)*math.Log(n)
-		if !finite(bic) {
+		if !stats.IsFinite(bic) {
 			return VAR{}, 0, fmt.Errorf("chan: nonfinite VAR BIC")
 		}
 		if bic < bestBIC {

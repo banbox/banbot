@@ -58,11 +58,11 @@ type AdjustmentSyncResult struct {
 
 // adjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending. StorageHooks.AdjDailyBars
 // replaces it in tests without bar tables.
-func adjDailyBars(_ context.Context, q *storage.Queries, ins *orm.Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
+func adjDailyBars(ctx context.Context, q *storage.Queries, ins *orm.Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
 	if fn := storage.Attached[adjSyncHooks](q.Store).DailyBars; fn != nil {
-		return fn(context.Background(), q, ins, endMS)
+		return fn(ctx, q, ins, endMS)
 	}
-	rows, err := series.On(q).Read(context.Background(), series.ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
+	rows, err := series.On(q).Read(ctx, series.ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
 	if err != nil {
 		return nil, err
 	}
@@ -386,46 +386,30 @@ func (p *adjSyncPlan) fromActions(res *AdjSyncResult) ([]orm.AdjPoint, *errs.Err
 	return points, nil
 }
 
-// fromVendor builds the new points from the venue's factors and the stored actions.
-func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncResult) ([]orm.AdjPoint, *errs.Error) {
-	fetch := func(sinceMS int64) ([]*banexg.AdjFactor, *errs.Error) {
-		items, err := fetcher.FetchAdjFactors(p.ins.Symbol, sinceMS, p.untilMS, nil)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]*banexg.AdjFactor, 0, len(items))
-		for _, item := range items {
-			if item != nil && item.Factor > 0 && !math.IsInf(item.Factor, 0) && item.Time <= p.untilMS {
-				out = append(out, item)
-			}
-		}
-		sort.SliceStable(out, func(i, j int) bool { return out[i].Time < out[j].Time })
-		return out, nil
-	}
-	hasStored := !p.line.Empty()
-	vendor, err := fetch(p.last.StartMS)
+// fetchVendorFactors asks the venue for the factors since sinceMS and keeps the usable ones (positive, finite, not
+// after the sync's upper bound) ascending by time.
+func (p *adjSyncPlan) fetchVendorFactors(fetcher banexg.AdjFactorFetcher, sinceMS int64) ([]*banexg.AdjFactor, *errs.Error) {
+	items, err := fetcher.FetchAdjFactors(p.ins.Symbol, sinceMS, p.untilMS, nil)
 	if err != nil {
 		return nil, err
 	}
-	newer := func(items []*banexg.AdjFactor) bool {
-		return len(items) > 0 && items[len(items)-1].Time > p.last.StartMS
-	}
-	if hasStored && newer(vendor) && vendor[0].Time > p.last.StartMS {
-		// The answer does not say what the venue's factor is at the newest stored point: ask for its history.
-		if vendor, err = fetch(0); err != nil {
-			return nil, err
+	out := make([]*banexg.AdjFactor, 0, len(items))
+	for _, item := range items {
+		if item != nil && item.Factor > 0 && !math.IsInf(item.Factor, 0) && item.Time <= p.untilMS {
+			out = append(out, item)
 		}
 	}
-	if len(vendor) == 0 {
-		// The venue has nothing for the period, so no ex-date after the stored line can be confirmed by it.
-		res.Pending = append(res.Pending, p.dates...)
-		return nil, nil
-	}
-	// base is the venue's level that corresponds to factor 1 of the stored line.
-	firstIsEvent := len(p.byDate[vendor[0].Time]) > 0
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out, nil
+}
+
+// vendorBase is the venue's level that corresponds to factor 1 of the stored line, from the venue's factors
+// (ascending, not empty), the newest stored point's time and factor, and whether a stored action has the venue's
+// first time as ex time. Pure.
+func vendorBase(vendor []*banexg.AdjFactor, lastStartMS int64, lastFactor float64, firstIsEvent bool) float64 {
 	anchor := 0.0
 	for _, item := range vendor {
-		if item.Time > p.last.StartMS {
+		if item.Time > lastStartMS {
 			break
 		}
 		anchor = item.Factor
@@ -439,31 +423,17 @@ func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncRe
 			anchor = 1
 		}
 	}
-	base := anchor / p.last.EffFactor()
-	// Stored history against the venue's current answer, wherever the answer reaches back.
-	prev := 0.0
+	return anchor / lastFactor
+}
+
+// vendorPriceChanges are the price changes of the venue after lastStartMS, relative to base: the factor at each
+// change time, the change times ascending, and the factor in effect before them (curFactor is the newest stored
+// one). Pure.
+func vendorPriceChanges(vendor []*banexg.AdjFactor, lastStartMS int64, curFactor, base float64) (priceAt map[int64]float64, times []int64) {
+	priceAt = make(map[int64]float64)
+	cur := curFactor
 	for _, item := range vendor {
-		if item.Time > p.last.StartMS {
-			break
-		}
-		changed := prev == 0 || !adjust.SameFactorValue(prev, item.Factor, adjust.AdjSameTolerance)
-		prev = item.Factor
-		if !changed || !hasStored {
-			continue
-		}
-		at := p.line.At(item.Time)
-		if !adjust.SameFactorValue(at.EffFactor(), item.Factor/base, p.q.Store.AdjConflictTolerance()) {
-			res.Conflicts = append(res.Conflicts, adjust.AdjConflict{StartMS: item.Time, Stored: at,
-				Got: orm.AdjPoint{StartMS: item.Time, Factor: item.Factor / base, Share: at.EffShare()}})
-		}
-	}
-	// New price changes of the venue, and the last time its answer covers.
-	priceAt := make(map[int64]float64)
-	var times []int64
-	cur := p.last.EffFactor()
-	coveredMS := vendor[len(vendor)-1].Time
-	for _, item := range vendor {
-		if item.Time <= p.last.StartMS {
+		if item.Time <= lastStartMS {
 			continue
 		}
 		if f := item.Factor / base; !adjust.SameFactorValue(cur, f, adjust.AdjSameTolerance) {
@@ -471,12 +441,70 @@ func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncRe
 			times = append(times, item.Time)
 		}
 	}
+	return priceAt, times
+}
+
+// vendorConflicts compares the stored history with the venue's current answer, wherever the answer reaches back.
+func (p *adjSyncPlan) vendorConflicts(vendor []*banexg.AdjFactor, base float64) []adjust.AdjConflict {
+	var conflicts []adjust.AdjConflict
+	prev := 0.0
+	for _, item := range vendor {
+		if item.Time > p.last.StartMS {
+			break
+		}
+		changed := prev == 0 || !adjust.SameFactorValue(prev, item.Factor, adjust.AdjSameTolerance)
+		prev = item.Factor
+		if !changed || p.line.Empty() {
+			continue
+		}
+		at := p.line.At(item.Time)
+		if !adjust.SameFactorValue(at.EffFactor(), item.Factor/base, p.q.Store.AdjConflictTolerance()) {
+			conflicts = append(conflicts, adjust.AdjConflict{StartMS: item.Time, Stored: at,
+				Got: orm.AdjPoint{StartMS: item.Time, Factor: item.Factor / base, Share: at.EffShare()}})
+		}
+	}
+	return conflicts
+}
+
+// fromVendor builds the new points from the venue's factors and the stored actions.
+func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncResult) ([]orm.AdjPoint, *errs.Error) {
+	hasStored := !p.line.Empty()
+	vendor, err := p.fetchVendorFactors(fetcher, p.last.StartMS)
+	if err != nil {
+		return nil, err
+	}
+	newer := func(items []*banexg.AdjFactor) bool {
+		return len(items) > 0 && items[len(items)-1].Time > p.last.StartMS
+	}
+	if hasStored && newer(vendor) && vendor[0].Time > p.last.StartMS {
+		// The answer does not say what the venue's factor is at the newest stored point: ask for its history.
+		if vendor, err = p.fetchVendorFactors(fetcher, 0); err != nil {
+			return nil, err
+		}
+	}
+	if len(vendor) == 0 {
+		// The venue has nothing for the period, so no ex-date after the stored line can be confirmed by it.
+		res.Pending = append(res.Pending, p.dates...)
+		return nil, nil
+	}
+	base := vendorBase(vendor, p.last.StartMS, p.last.EffFactor(), len(p.byDate[vendor[0].Time]) > 0)
+	res.Conflicts = append(res.Conflicts, p.vendorConflicts(vendor, base)...)
+	// New price changes of the venue, and the last time its answer covers.
+	priceAt, times := vendorPriceChanges(vendor, p.last.StartMS, p.last.EffFactor(), base)
+	coveredMS := vendor[len(vendor)-1].Time
 	for _, exMS := range p.dates {
 		if _, ok := priceAt[exMS]; !ok {
 			times = append(times, exMS)
 		}
 	}
 	sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+	return p.vendorPoints(times, priceAt, coveredMS, res)
+}
+
+// vendorPoints turns the change times into points: price from the venue (priceAt) or unchanged, share from the
+// stored actions of the date. An ex-date beyond coveredMS is left pending; a venue step that disagrees with the
+// one derived from the actions is reported as a mismatch.
+func (p *adjSyncPlan) vendorPoints(times []int64, priceAt map[int64]float64, coveredMS int64, res *AdjSyncResult) ([]orm.AdjPoint, *errs.Error) {
 	var points []orm.AdjPoint
 	state := p.last
 	for i, ms := range times {

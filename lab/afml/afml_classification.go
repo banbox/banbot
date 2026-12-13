@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type BinaryClassificationReport struct {
@@ -18,7 +20,7 @@ type BinaryClassificationReport struct {
 // epsilon clips log-loss only; it never changes thresholding or ROC ranking.
 func BinaryClassification(labels []int, probabilities, weights []float64, threshold, epsilon float64) (BinaryClassificationReport, error) {
 	r := BinaryClassificationReport{Precision: math.NaN(), Recall: math.NaN(), F1: math.NaN(), ROCAUC: math.NaN()}
-	if len(labels) == 0 || len(labels) != len(probabilities) || (weights != nil && len(weights) != len(labels)) || !afmlFinite(threshold) || threshold < 0 || threshold > 1 || !afmlFinite(epsilon) || epsilon <= 0 || epsilon >= .5 {
+	if len(labels) == 0 || len(labels) != len(probabilities) || (weights != nil && len(weights) != len(labels)) || !stats.IsFinite(threshold) || threshold < 0 || threshold > 1 || !stats.IsFinite(epsilon) || epsilon <= 0 || epsilon >= .5 {
 		return r, errors.New("afml: invalid binary scoring inputs")
 	}
 	type row struct{ p, positive, negative float64 }
@@ -29,7 +31,7 @@ func BinaryClassification(labels []int, probabilities, weights []float64, thresh
 		if weights != nil {
 			w = weights[i]
 		}
-		if (label != 0 && label != 1) || !afmlFinite(p) || p < 0 || p > 1 || !afmlFinite(w) || w < 0 {
+		if (label != 0 && label != 1) || !stats.IsFinite(p) || p < 0 || p > 1 || !stats.IsFinite(w) || w < 0 {
 			return r, errors.New("afml: invalid binary class/probability/weight")
 		}
 		total += w
@@ -52,7 +54,7 @@ func BinaryClassification(labels []int, probabilities, weights []float64, thresh
 			}
 		}
 	}
-	if total <= 0 || !afmlFinite(total) || !afmlFinite(loss) {
+	if total <= 0 || !stats.IsFinite(total) || !stats.IsFinite(loss) {
 		return r, errors.New("afml: binary score mass overflow/zero")
 	}
 	r.Accuracy, r.LogLoss = (r.TruePositive+r.TrueNegative)/total, loss/total

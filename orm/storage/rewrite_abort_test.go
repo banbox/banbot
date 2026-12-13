@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 )
 
@@ -17,8 +17,8 @@ func TestAbortQuestRewritePreservesIntentUntilCleanupSucceeds(t *testing.T) {
 			if err := store.Save(&qdbx.Intent{Version: 1, Source: "source", Temp: "tmp", Backup: "backup", Kind: kind}); err != nil {
 				t.Fatal(err)
 			}
-			swapper := TestStorage(t, true, withMemIntents(store)).swapper()
-			db := &orm.FailedRewriteCleanupDB{Fail: true}
+			swapper := newTestStorage(t, true, withMemIntents(store)).swapper()
+			db := &ormtest.FailedRewriteCleanupDB{Fail: true}
 			cause := errors.New("rename source to backup failed")
 			err := swapper.Abort(context.Background(), db, "source", "tmp", cause)
 			if !errors.Is(err, cause) || !strings.Contains(err.Error(), "temporary cleanup failed") || !store.Pending("source") {

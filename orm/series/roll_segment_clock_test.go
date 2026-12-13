@@ -1,6 +1,7 @@
 package series
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -21,8 +22,8 @@ func TestContinuousReadReachesPastTheClock(t *testing.T) {
 	const clockMS, endMS = 3_000, 9_000 // the clock is before the roll point at 5,000
 	read := func(adjs []*orm.AdjInfo) (contracts []int32, ranges [][2]int64) {
 		q := &storage.Queries{}
-		_, err := On(q).GetAdjSeriesFieldsMode(adjs, "1h", nil, 1_000, endMS, 0, false, false,
-			func(req ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
+		_, err := On(q).GetAdjSeriesFieldsMode(context.Background(), adjs, "1h", nil, 1_000, endMS, 0, false, false,
+			func(_ context.Context, req ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
 				ins, start, stop := req.Ins, req.StartMS, req.EndMS
 				if stop <= start { // an empty range reads nothing
 					return nil, nil

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/quant/risk"
 )
 
@@ -22,13 +24,13 @@ type NeutralAllocation struct {
 // A positive grossLimit applies a common proportional capital cap after fitting;
 // it preserves neutrality but is not an exact L1-constrained utility optimum.
 func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, riskAversion, grossLimit float64) (NeutralAllocation, error) {
-	if len(alpha) == 0 || len(variance) != len(alpha) || len(exposures) != len(alpha) || len(exposures[0]) == 0 || !finite(riskAversion) || riskAversion <= 0 || !finite(grossLimit) || grossLimit < 0 {
+	if len(alpha) == 0 || len(variance) != len(alpha) || len(exposures) != len(alpha) || len(exposures[0]) == 0 || !stats.IsFinite(riskAversion) || riskAversion <= 0 || !stats.IsFinite(grossLimit) || grossLimit < 0 {
 		return NeutralAllocation{}, errors.New("stat: invalid neutral allocation dimensions/calibration")
 	}
 	precision := make([]float64, len(alpha))
 	alphaScale := 0.0
 	for i, a := range alpha {
-		if !finite(a) || !finite(variance[i]) || variance[i] <= 0 || !finite(1/variance[i]) {
+		if !stats.IsFinite(a) || !stats.IsFinite(variance[i]) || variance[i] <= 0 || !stats.IsFinite(1/variance[i]) {
 			return NeutralAllocation{}, errors.New("stat: invalid forecast or uniqueness")
 		}
 		precision[i] = 1 / variance[i]
@@ -45,17 +47,17 @@ func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk
 		for j, beta := range coefficients {
 			residual -= exposures[i][j] * beta
 		}
-		if !finite(residual) {
+		if !stats.IsFinite(residual) {
 			return NeutralAllocation{}, errors.New("stat: neutral projection overflow")
 		}
 		residualScale = max(residualScale, math.Abs(residual))
 		out.Weights[i] = residual / (riskAversion * variance[i])
-		if !finite(out.Weights[i]) || !finite(riskAversion*variance[i]) || riskAversion*variance[i] == 0 {
+		if !stats.IsFinite(out.Weights[i]) || !stats.IsFinite(riskAversion*variance[i]) || riskAversion*variance[i] == 0 {
 			return NeutralAllocation{}, errors.New("stat: neutral allocation overflow or underflow")
 		}
 		out.Gross += math.Abs(out.Weights[i])
 	}
-	if !finite(out.Gross) {
+	if !stats.IsFinite(out.Gross) {
 		return NeutralAllocation{}, errors.New("stat: neutral gross exposure overflow")
 	}
 	// A forecast entirely explained by constrained exposures has no feasible
@@ -78,7 +80,7 @@ func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk
 			balance += v
 			scale += math.Abs(v)
 		}
-		if !finite(balance) || !finite(scale) || math.Abs(balance) > 1e-9*max(scale, math.SmallestNonzeroFloat64) {
+		if !stats.IsFinite(balance) || !stats.IsFinite(scale) || math.Abs(balance) > 1e-9*max(scale, math.SmallestNonzeroFloat64) {
 			return NeutralAllocation{}, errors.New("stat: neutral allocation failed constraint check")
 		}
 	}

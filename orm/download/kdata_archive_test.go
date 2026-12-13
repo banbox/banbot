@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 )
@@ -17,7 +17,7 @@ func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
 	defer cancel()
 	now := int64(1765008000000)
 	start := now - int64(60_000*core.KBatchSize*3)
-	exchange := &orm.ArchiveTestExchange{AfterAPICall: cancel}
+	exchange := &ormtest.ArchiveTestExchange{AfterAPICall: cancel}
 	out := make(chan []*banexg.Kline, 4)
 	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	if err := fetchApiOHLCVWithOptions(ctx, exchange, "TEST/USDT", "1m", start, now, out, false, options); err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
@@ -37,7 +37,7 @@ func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
 	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(72*60*60*1000)
 	endMS := now - int64(60*60*1000)
-	exchange := &orm.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
+	exchange := &ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
 	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out, options); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestFetchApiOHLCVSkipsVisionForRecentRange(t *testing.T) {
 	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(60*60*1000)
 	endMS := now
-	exchange := &orm.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
+	exchange := &ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
 	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", startMS, endMS, out, options); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestFetchApiOHLCVCanDisableArchive(t *testing.T) {
 	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: now}
 	startMS := now - int64(72*60*60*1000)
 	endMS := now - int64(60*60*1000)
-	exchange := &orm.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
+	exchange := &ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
 	out := make(chan []*banexg.Kline, 8)
 	if err := fetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1h", startMS, endMS, out, false, options); err != nil {
 		t.Fatal(err)

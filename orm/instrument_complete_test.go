@@ -1,11 +1,14 @@
-package orm
+package orm_test
 
 import (
 	"testing"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestInstrumentFactless(t *testing.T) {
-	row := LegacyRow(7, "BTC/USDT:USDT", KindPerp, 100, 0)
+	row := ormtest.LegacyRow(7, "BTC/USDT:USDT", orm.KindPerp, 100, 0)
 	row.AggRules, row.RuleOverrides = `{"a":1}`, `{"lot":2}`
 	if !row.Factless() {
 		t.Fatal("a carried-over row is factless")
@@ -15,13 +18,13 @@ func TestInstrumentFactless(t *testing.T) {
 	if !withCcy.Factless() {
 		t.Fatal("currencies derived from the symbol are not venue facts")
 	}
-	venue := NewFakeVenue("binance", CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
-	if WantInstrument(t, venue, "BTC/USDT:USDT").Factless() {
+	venue := ormtest.NewFakeVenue("binance", ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	if ormtest.WantInstrument(t, venue, "BTC/USDT:USDT").Factless() {
 		t.Fatal("an instrument built from a venue market has facts")
 	}
-	for _, mutate := range []func(*Instrument){
-		func(i *Instrument) { i.Tick = 0.1 }, func(i *Instrument) { i.CalendarID = "24x7" },
-		func(i *Instrument) { i.Fees.RatesKnown = true }, func(i *Instrument) { i.Rules.QtyStep = 1 },
+	for _, mutate := range []func(*orm.Instrument){
+		func(i *orm.Instrument) { i.Tick = 0.1 }, func(i *orm.Instrument) { i.CalendarID = "24x7" },
+		func(i *orm.Instrument) { i.Fees.RatesKnown = true }, func(i *orm.Instrument) { i.Rules.QtyStep = 1 },
 	} {
 		cp := row.Clone()
 		mutate(cp)

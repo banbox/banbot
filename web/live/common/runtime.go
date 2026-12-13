@@ -49,7 +49,7 @@ func (h *Core) OrderConn(write bool) (*ormo.Queries, *sqlitex.TrackedDB, *errs.E
 	if h.Deps.Orders == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
-	return h.Deps.Orders.Conn(write)
+	return h.Deps.Orders.Conn(h.Deps.Context(), write)
 }
 
 func (h *Core) OrderReadConn(ctx context.Context) (*ormo.Queries, *sqlitex.TrackedDB, *errs.Error) {

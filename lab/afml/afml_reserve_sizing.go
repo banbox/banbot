@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // GaussianMixture2 is a frozen two-component distribution. AFML10.2 permits a
@@ -24,7 +26,7 @@ type GaussianMixtureSpec struct {
 
 func (m GaussianMixture2) validate() error {
 	for i := 0; i < 2; i++ {
-		if !afmlFinite(m.Means[i]) || !afmlFinite(m.Sigmas[i]) || m.Sigmas[i] <= 0 || !afmlFinite(m.Weights[i]) || m.Weights[i] <= 0 || m.Weights[i] >= 1 {
+		if !stats.IsFinite(m.Means[i]) || !stats.IsFinite(m.Sigmas[i]) || m.Sigmas[i] <= 0 || !stats.IsFinite(m.Weights[i]) || m.Weights[i] <= 0 || m.Weights[i] >= 1 {
 			return errors.New("afml: invalid Gaussian mixture")
 		}
 	}
@@ -37,7 +39,7 @@ func (m GaussianMixture2) CDF(x float64) (float64, error) {
 	if err := m.validate(); err != nil {
 		return 0, err
 	}
-	if !afmlFinite(x) {
+	if !stats.IsFinite(x) {
 		return 0, errors.New("afml: nonfinite mixture input")
 	}
 	p := 0.
@@ -54,7 +56,7 @@ func (m GaussianMixture2) ReserveBetSize(netConcurrency float64) (float64, error
 	if err := m.validate(); err != nil {
 		return 0, err
 	}
-	if !afmlFinite(netConcurrency) {
+	if !stats.IsFinite(netConcurrency) {
 		return 0, errors.New("afml: invalid net concurrency")
 	}
 	if netConcurrency == 0 {
@@ -72,7 +74,7 @@ func (m GaussianMixture2) ReserveBetSize(netConcurrency float64) (float64, error
 			tail += m.Weights[i] * cdf(netConcurrency)
 		}
 	}
-	if base <= 0 || !afmlFinite(base) {
+	if base <= 0 || !stats.IsFinite(base) {
 		return 0, errors.New("afml: mixture has numerically unresolved zero tail")
 	}
 	size := math.Max(0, math.Min(1, 1-tail/base))
@@ -87,12 +89,12 @@ func (m GaussianMixture2) ReserveBetSize(netConcurrency float64) (float64, error
 // likelihoods; it is a modeling assumption, not inferred from future samples.
 func FitGaussianMixture2(training []float64, spec GaussianMixtureSpec) (GaussianMixtureFit, error) {
 	n := len(training)
-	if n < 4 || n > 1000000 || spec.MaxIterations < 1 || spec.MaxIterations > 10000 || spec.MaxWork < uint64(n)*uint64(spec.MaxIterations) || !afmlFinite(spec.Tolerance) || spec.Tolerance <= 0 || !afmlFinite(spec.MinSigma) || spec.MinSigma <= 0 {
+	if n < 4 || n > 1000000 || spec.MaxIterations < 1 || spec.MaxIterations > 10000 || spec.MaxWork < uint64(n)*uint64(spec.MaxIterations) || !stats.IsFinite(spec.Tolerance) || spec.Tolerance <= 0 || !stats.IsFinite(spec.MinSigma) || spec.MinSigma <= 0 {
 		return GaussianMixtureFit{}, errors.New("afml: invalid mixture fit budget")
 	}
 	x := slices.Clone(training)
 	for _, v := range x {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return GaussianMixtureFit{}, errors.New("afml: nonfinite mixture training")
 		}
 	}
@@ -103,7 +105,7 @@ func FitGaussianMixture2(training []float64, spec GaussianMixtureSpec) (Gaussian
 		mean += d / float64(i+1)
 		m2 += d * (v - mean)
 	}
-	if !afmlFinite(m2) || m2 <= 0 {
+	if !stats.IsFinite(m2) || m2 <= 0 {
 		return GaussianMixtureFit{}, errors.New("afml: constant/overflowing mixture training")
 	}
 	std := math.Max(spec.MinSigma, math.Sqrt(m2/float64(n)))
@@ -120,7 +122,7 @@ func FitGaussianMixture2(training []float64, spec GaussianMixtureSpec) (Gaussian
 			}
 			hi := math.Max(logs[0], logs[1])
 			z := hi + math.Log(math.Exp(logs[0]-hi)+math.Exp(logs[1]-hi))
-			if !afmlFinite(z) {
+			if !stats.IsFinite(z) {
 				return GaussianMixtureFit{}, errors.New("afml: mixture likelihood overflow")
 			}
 			ll += z
@@ -143,7 +145,7 @@ func FitGaussianMixture2(training []float64, spec GaussianMixtureSpec) (Gaussian
 		}
 		prev = ll
 		for k := 0; k < 2; k++ {
-			if mass[k] <= 1e-12 || !afmlFinite(variance[k]) || variance[k] < 0 {
+			if mass[k] <= 1e-12 || !stats.IsFinite(variance[k]) || variance[k] < 0 {
 				return GaussianMixtureFit{}, errors.New("afml: unidentified mixture component")
 			}
 			m.Means[k] = means[k]
@@ -174,7 +176,7 @@ func BetConcurrency(bets []ActiveBet, times []int64, maxWork uint64) (longs, sho
 		return nil, nil, errors.New("afml: concurrency work budget exceeded")
 	}
 	for _, b := range bets {
-		if !afmlFinite(b.Size) || math.Abs(b.Size) > 1 || (!b.Open && b.End < b.Start) {
+		if !stats.IsFinite(b.Size) || math.Abs(b.Size) > 1 || (!b.Open && b.End < b.Start) {
 			return nil, nil, errors.New("afml: invalid concurrency bet")
 		}
 	}
@@ -199,7 +201,7 @@ func BetConcurrency(bets []ActiveBet, times []int64, maxWork uint64) (longs, sho
 // PowerBetSize is the alternative printed in10.6, sign(x)*abs(x)^omega.
 // The exercise restricts x to [-1,1]; callers define the price normalization.
 func PowerBetSize(omega, x float64) (float64, error) {
-	if !afmlFinite(omega) || omega < 0 || !afmlFinite(x) || math.Abs(x) > 1 {
+	if !stats.IsFinite(omega) || omega < 0 || !stats.IsFinite(x) || math.Abs(x) > 1 {
 		return 0, errors.New("afml: invalid power bet input")
 	}
 	if x == 0 {
@@ -208,13 +210,13 @@ func PowerBetSize(omega, x float64) (float64, error) {
 	return math.Copysign(math.Pow(math.Abs(x), omega), x), nil
 }
 func CalibratePowerBet(x, size float64) (float64, error) {
-	if !afmlFinite(x) || !afmlFinite(size) || x == 0 || math.Abs(x) >= 1 || size == 0 || math.Abs(size) > 1 || math.Signbit(x) != math.Signbit(size) {
+	if !stats.IsFinite(x) || !stats.IsFinite(size) || x == 0 || math.Abs(x) >= 1 || size == 0 || math.Abs(size) > 1 || math.Signbit(x) != math.Signbit(size) {
 		return 0, errors.New("afml: invalid power calibration")
 	}
 	return math.Log(math.Abs(size)) / math.Log(math.Abs(x)), nil
 }
 func InversePowerBet(size, omega float64) (float64, error) {
-	if !afmlFinite(size) || math.Abs(size) > 1 || !afmlFinite(omega) || omega <= 0 {
+	if !stats.IsFinite(size) || math.Abs(size) > 1 || !stats.IsFinite(omega) || omega <= 0 {
 		return 0, errors.New("afml: noninvertible power bet")
 	}
 	if size == 0 {

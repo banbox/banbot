@@ -25,7 +25,7 @@ func equityTestApp(t *testing.T, real bool) (*fiber.App, *biz.RuntimeDeps, int64
 		deps.Core.SetEnv(core.EnvProd)
 	}
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := ormo.InitLiveTasksWithState(deps.Orders, []string{"acc"}, "bot", real); err != nil {
+	if err := ormo.InitLiveTasksWithState(context.Background(), deps.Orders, []string{"acc"}, "bot", real); err != nil {
 		t.Fatal(err)
 	}
 	deps.Clock.SetTimeMS(10_000_000)
@@ -37,7 +37,7 @@ func equityTestApp(t *testing.T, real bool) (*fiber.App, *biz.RuntimeDeps, int64
 func seedEquity(t *testing.T, deps *biz.RuntimeDeps, rows ...*ormo.EquitySnapshot) {
 	t.Helper()
 	for _, r := range rows {
-		if err := ormo.SaveEquitySnapshot(deps.Orders, r); err != nil {
+		if err := ormo.SaveEquitySnapshot(context.Background(), deps.Orders, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +133,7 @@ func TestEquityCurveWithoutTaskIsUnavailable(t *testing.T) {
 func TestEquityCurveBotPnLIncludesClosedAndOpenOrders(t *testing.T) {
 	app, deps, task := equityTestApp(t, true)
 	seedEquity(t, deps, &ormo.EquitySnapshot{TaskID: task, TsMS: 1000, BotEquity: 5000, Currency: "USDT"})
-	_, conn, err := deps.Orders.Conn(true)
+	_, conn, err := deps.Orders.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

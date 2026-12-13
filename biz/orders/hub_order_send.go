@@ -76,6 +76,11 @@ func (m *HubOrderMgr) sendLoop() {
 // sendPending offers every due frozen command to the owner once, in sequence order. A command the owner could not
 // take stops the pass (the owner needs strictly increasing sequences) and is offered again after a growing wait.
 func (m *HubOrderMgr) sendPending() {
+	if m.Config.SyncSend {
+		// the strategy call already waited for the owner's answer; a second sender would offer a refused command
+		// again behind its back (an extra owner refusal), so a synchronous harness has no sender
+		return
+	}
 	for m.Ctx.Err() == nil {
 		m.Mu.Lock()
 		if m.lastError != nil || !m.sendReady {

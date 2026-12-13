@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -49,7 +50,7 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 	if err := state.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
-	exchange := &orm.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
+	exchange := &ormtest.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
 	q := catalog.On(ormStorage.NewWithStorage(nil, ormStorage.NewStorage(nil, true, "storage:missing-clock"))).
 		WithSeriesCatalog(state).
 		WithExchange(exchange).
@@ -58,7 +59,7 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), "runtime clock") {
 		t.Fatalf("QuerySeriesFields error = %v, want missing runtime clock error", err)
 	}
-	if err := On(q).SetUnfinish(exs.ID, "1m", 2, nil); err == nil ||
+	if err := On(q).SetUnfinish(context.Background(), exs.ID, "1m", 2, nil); err == nil ||
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), "runtime clock") {
 		t.Fatalf("SetUnfinish error = %v, want missing runtime clock error", err)
 	}
@@ -68,15 +69,15 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 			t.Fatalf("%s error = %v, want missing runtime clock error", name, err)
 		}
 	}
-	_, insertErr := On(q).InsertKLines("1m", exs.ID, []*banexg.Kline{{Time: 1}})
+	_, insertErr := On(q).InsertKLines(context.Background(), "1m", exs.ID, []*banexg.Kline{{Time: 1}})
 	wantClockErr("InsertKLines", insertErr)
-	_, insertAutoErr := On(q).InsertKLinesAuto("1m", exs, []*banexg.Kline{{Time: 1}}, false)
+	_, insertAutoErr := On(q).InsertKLinesAuto(context.Background(), "1m", exs, []*banexg.Kline{{Time: 1}}, false)
 	wantClockErr("InsertKLinesAuto", insertAutoErr)
 	_, seriesErr := On(q).Insert(context.Background(), InsertRequest{TimeFrame: "1m", Sid: exs.ID, Rows: []*orm.DataSeries{{Sid: exs.ID, TimeMS: 1}}})
 	wantClockErr("InsertOHLCVSeries", seriesErr)
 	_, seriesAutoErr := On(q).Insert(context.Background(), InsertRequest{TimeFrame: "1m", Ins: exs, Rows: []*orm.DataSeries{{Sid: exs.ID, TimeMS: 1}}, AggBig: false})
 	wantClockErr("InsertOHLCVSeriesAuto", seriesAutoErr)
-	wantClockErr("UpdateKRange", On(q).UpdateKRange(exs, "1m", 1, 2, false))
+	wantClockErr("UpdateKRange", On(q).UpdateKRange(context.Background(), exs, "1m", 1, 2, false))
 }
 
 func TestExplicitSeriesQueryRequiresExchangeAdapter(t *testing.T) {

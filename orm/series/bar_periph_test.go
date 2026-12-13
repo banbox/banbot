@@ -8,12 +8,14 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestBarSeriesStoreBindsTheTargetFamilyTable(t *testing.T) {
 	info := NewKLineSeriesInfo("custom_metric", "1m", []orm.SeriesField{{Name: "metric_value", Type: "float"}})
-	for name, ins := range orm.BarPeriphInstruments() {
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		for _, quest := range []bool{false, true} {
 			binding := resolveBarSeriesBinding(info, ins.BarFamily(), ArchiveDialect(quest))
 			if want := "bar_" + name + "_1m"; binding.Table != want {
@@ -39,7 +41,7 @@ func TestBarSeriesStoreBindsTheTargetFamilyTable(t *testing.T) {
 }
 
 func TestBarSeriesStoreColumnConflictsFollowTheFamily(t *testing.T) {
-	ins := orm.BarPeriphInstruments()
+	ins := ormtest.BarPeriphInstruments()
 	for _, c := range []struct {
 		field    string
 		conflict map[string]bool
@@ -78,8 +80,8 @@ func TestBarSeriesStoreColumnConflictsFollowTheFamily(t *testing.T) {
 
 func TestBarSeriesStoreEnsureAddsOnlyToFamiliesWithoutTheColumn(t *testing.T) {
 	for _, quest := range []bool{false, true} {
-		db := &storage.BarExecRecorder{}
-		q := storage.TestStorage(t, quest).NewQueries(db)
+		db := &storagetest.BarExecRecorder{}
+		q := storagetest.TestStorage(t, quest).NewQueries(db)
 		store := &KLineSeriesStore{Info: NewKLineSeriesInfo("ext", "1h", []orm.SeriesField{{Name: "amount", Type: "float"}, {Name: "my_factor", Type: "float"}})}
 		if err := store.ensureAll(context.Background(), q); err != nil {
 			t.Fatal(err)
@@ -103,9 +105,9 @@ func TestBarSeriesStoreEnsureAddsOnlyToFamiliesWithoutTheColumn(t *testing.T) {
 }
 
 func TestBarProjectionSchemaReadsTheFamilyTable(t *testing.T) {
-	stock := orm.BarPeriphInstruments()[orm.BarFamilyStock]
+	stock := ormtest.BarPeriphInstruments()[orm.BarFamilyStock]
 	var tables []any
-	db := &storage.BarSchemaDB{Rows: func(args []any) [][]any {
+	db := &storagetest.BarSchemaDB{Rows: func(args []any) [][]any {
 		tables = append(tables, args...)
 		rows := [][]any{{"sid", "integer", false}, {"time", "bigint", false}}
 		for _, f := range stock.BarFamily().Fields {
@@ -159,13 +161,13 @@ func TestPhysicalKlineDigestCryptoRegression(t *testing.T) {
 	rows := [][9]float64{{0, 1, 2, 0.5, 1.5, 10, 15, 4, 3}, {60000, 1.5, 2.5, 1, math.Copysign(0, -1), 0, 0, 0, 0}}
 	collector := newPhysicalKlineCollector(0, 120000, 60000)
 	for _, row := range rows {
-		if err := collector.addRow(int64(row[0]), orm.CryptoFam, orm.PhysicalRowForTest(row[1], row[2], row[3], row[4], row[5], row[6], row[7], int64(row[8]))); err != nil {
+		if err := collector.addRow(int64(row[0]), ormtest.CryptoFam, ormtest.PhysicalRowForTest(row[1], row[2], row[3], row[4], row[5], row[6], row[7], int64(row[8]))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, _, count, missing, _, digest := collector.finish()
-	if count != 2 || len(missing) != 0 || digest != orm.LegacyPhysicalDigest(rows) {
-		t.Fatalf("crypto family digest changed: count=%d missing=%v digest=%s want=%s", count, missing, digest, orm.LegacyPhysicalDigest(rows))
+	if count != 2 || len(missing) != 0 || digest != ormtest.LegacyPhysicalDigest(rows) {
+		t.Fatalf("crypto family digest changed: count=%d missing=%v digest=%s want=%s", count, missing, digest, ormtest.LegacyPhysicalDigest(rows))
 	}
 }
 
@@ -188,7 +190,7 @@ func TestPhysicalKlineCollectorHashesEveryFamilyColumn(t *testing.T) {
 				change(vals)
 			}
 			collector := newPhysicalKlineCollector(0, 60000, 60000)
-			if err := collector.addRow(0, fam, orm.PhysicalFamilyRow(fam, vals)); err != nil {
+			if err := collector.addRow(0, fam, ormtest.PhysicalFamilyRow(fam, vals)); err != nil {
 				return "", err
 			}
 			_, _, _, _, _, data := collector.finish()
@@ -211,7 +213,7 @@ func TestPhysicalKlineCollectorHashesEveryFamilyColumn(t *testing.T) {
 				t.Fatalf("%s.%s: a changed value is invisible to the digest (err=%v)", fam.Name, name, err)
 			}
 			null, err := digest(func(v map[string]any) { v[name] = nil })
-			if orm.IsCoreBarColumn(name) {
+			if ormtest.IsCoreBarColumn(name) {
 				if err == nil {
 					t.Fatalf("%s.%s: NULL OHLCV column accepted", fam.Name, name)
 				}

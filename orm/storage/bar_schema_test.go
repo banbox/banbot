@@ -6,15 +6,16 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestBarTableDDLPerFamily(t *testing.T) {
-	if len(orm.BarFamilies()) != len(orm.BarSchemaWant) {
-		t.Fatalf("families = %d, schema expectations = %d", len(orm.BarFamilies()), len(orm.BarSchemaWant))
+	if len(orm.BarFamilies()) != len(ormtest.BarSchemaWant) {
+		t.Fatalf("families = %d, schema expectations = %d", len(orm.BarFamilies()), len(ormtest.BarSchemaWant))
 	}
 	for _, fam := range orm.BarFamilies() {
-		want, ok := orm.BarSchemaWant[fam.Name]
+		want, ok := ormtest.BarSchemaWant[fam.Name]
 		if !ok {
 			t.Fatalf("family %s has no schema expectation", fam.Name)
 		}
@@ -80,7 +81,7 @@ func TestBarTableDDLPerFamily(t *testing.T) {
 
 func TestEnsureQuestBarTablesCreatesEveryFamilyTable(t *testing.T) {
 	var created []string
-	db := &orm.RewriteExecStub{ExecX: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	db := &ormtest.RewriteExecStub{ExecX: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 		name, _, _ := strings.Cut(strings.TrimPrefix(sql, "create table if not exists "), " ")
 		created = append(created, name)
 		return pgconn.CommandTag{}, nil
