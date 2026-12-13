@@ -372,7 +372,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 | 调用方 / 被调方 | 方向与内容 |
 |---|---|
-| `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/factor_hub.go`、`entry/factor_expression_commands.go`（离线编译检查）、`entry/audit.go`、`entry/factor.go`（使用 `VersionStore`） |
+| `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/engine_factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/engine_factor_hub.go`、`entry/factor_expression_commands.go`（离线编译检查）、`entry/audit.go`、`entry/factor.go`（使用 `VersionStore`） |
 | `runtime/` | 运行时装配，引用 factor 包的运行入口 |
 | `execution`（经 `runner` 的 Sink） | 账户、纸面、hub 的下单与成交接纳；runner 只通过 `AccountApplication` 接口调用，不直接写交易所逻辑（符合 AGENTS.md 规约） |
 | `banta` / `banta/tav` | 技术指标与向量化计算后端（`indicators_*.go` 的 `Step`/`Batch`） |

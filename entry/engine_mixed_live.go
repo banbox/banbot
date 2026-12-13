@@ -1,7 +1,6 @@
 package entry
 
 import (
-	"context"
 	"fmt"
 	"github.com/banbox/banbot/series"
 	"maps"
@@ -14,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
@@ -283,40 +281,4 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 		}
 	}
 	return rt.BindFactorLegacyJobs(binding.Legacy.Jobs, binding.Legacy.Subscriptions)
-}
-func (s *explicitEntrySession) runMixedLiveTSAccount(ctx context.Context, snapshot *config.Snapshot, account string, startup live.ShellStartupFunc) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if snapshot.View().Env == core.RunEnvProd {
-		configs, err := buildTimeSeriesLiveConfigs(s.runSpec)
-		if err != nil {
-			return err
-		}
-		c, exists := configs[account]
-		if !exists {
-			return fmt.Errorf("time-series execution: account %s has no explicit strategy binding", account)
-		}
-		factories, err := resolveFactorLiveFactories(s.runSpec, []string{account}, "")
-		if err != nil {
-			return err
-		}
-		venue, _, refused, resolveErr := s.resolveAccount(snapshot.View(), &c)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		binding, err := factories[account](ctx, venue.Exchange, snapshot, c)
-		binding.venue, binding.refused = venue, refused
-		if binding.Close != nil {
-			defer binding.Close()
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := s.prepareMixedLiveBinding(snapshot, c, &binding); err != nil {
-			return err
-		}
-		return s.runTimeSeriesExecutionAccount(ctx, snapshot, c, binding, startup)
-	}
-	return fmt.Errorf("%s", unsupportedLiveEnvMessage(snapshot.View().Env))
 }

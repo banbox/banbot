@@ -71,7 +71,7 @@ func TestBacktestPreflightRejectsInvalidYAMLReplayBeforeResources(t *testing.T) 
 			}
 			out := filepath.Join(dir, "rejected-output")
 			if spec != nil {
-				if err := unifiedFactorBacktestContext(context.Background(), &config.CmdArgs{OutPath: out}, spec); err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), preflightErr.Error()) {
+				if err := runExplicitBackTestSpecContext(context.Background(), &config.CmdArgs{OutPath: out}, spec); err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), preflightErr.Error()) {
 					t.Fatalf("execution and preflight differ: %v; preflight=%v", err, preflightErr)
 				}
 			}
@@ -90,7 +90,7 @@ func TestBacktestPreflightRejectsInvalidYAMLReplayBeforeResources(t *testing.T) 
 func TestUnifiedBacktestCancellationPrecedesInvalidConfig(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := unifiedFactorBacktestContext(ctx, &config.CmdArgs{}, nil); err == nil || err.Code != core.ErrRunTime || !strings.Contains(err.Error(), context.Canceled.Error()) {
+	if err := runExplicitBackTestSpecContext(ctx, &config.CmdArgs{}, nil); err == nil || err.Code != core.ErrRunTime || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Fatalf("cancellation not returned first: %v", err)
 	}
 }

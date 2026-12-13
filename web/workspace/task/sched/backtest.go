@@ -41,6 +41,15 @@ func (s *Scheduler) execute(task *ormu.Task) {
 	}
 	defer lease.Close()
 
+	if s.deps.Executor != nil {
+		started := time.Now()
+		handled, runErr := s.runInProcess(task)
+		if handled {
+			s.Finish(task, runErr, time.Since(started))
+			s.deps.Progress(task.ID, 1)
+			return
+		}
+	}
 	exePath, err := os.Executable()
 	if err != nil {
 		s.logger().Error("get executable path failed", zap.Error(err))
@@ -78,8 +87,10 @@ func (s *Scheduler) start(cmd *exec.Cmd, taskID int64) error {
 	if count == 0 {
 		return ErrNotQueued
 	}
-	if err := cmd.Start(); err != nil {
-		return err
+	if cmd != nil {
+		if err := cmd.Start(); err != nil {
+			return err
+		}
 	}
 	s.running[taskID] = cmd
 	s.cache[taskID] = &progressCache{lastWrite: time.Now()}

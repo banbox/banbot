@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -156,11 +157,11 @@ func TestReplayEquityAnnualisation(t *testing.T) {
 		}
 		return r
 	}
-	cn := AnnualFactor(at20240630(), reportAShare(t))
+	cn := metrics.AnnualFactor(at20240630(), reportAShare(t))
 	for _, tc := range []struct {
 		name   string
 		annual float64
-	}{{"a-share", cn}, {"us", AnnualFactor(at20240630(), reportUS(t))}} {
+	}{{"a-share", cn}, {"us", metrics.AnnualFactor(at20240630(), reportUS(t))}} {
 		a, b := run(tc.annual), run(float64(calendar.AnnualWindowDays))
 		if a.SharpeRatio == b.SharpeRatio {
 			t.Errorf("%s: the factor %v must change the annualised Sharpe (%v)", tc.name, tc.annual, a.SharpeRatio)

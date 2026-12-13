@@ -51,6 +51,8 @@ type Deps struct {
 	Annotate func(row *ormu.Task, info string) string
 	// Stamp adds the run duration and binary version to the info text of a successful backtest.
 	Stamp func(info string, elapsed time.Duration) string
+	// Executor runs backtests inside the server process (nil: one child process per backtest).
+	Executor Executor
 }
 
 // Scheduler owns the queue and the table of running child processes.
@@ -59,6 +61,7 @@ type Scheduler struct {
 	mu      sync.Mutex
 	running map[int64]*exec.Cmd
 	cache   map[int64]*progressCache
+	cancels map[int64]context.CancelFunc
 	queue   chan *ormu.Task
 	maint   maintenanceHost
 }
@@ -70,7 +73,7 @@ type progressCache struct {
 
 // New creates a Scheduler. Start must be called to dispatch queued backtests.
 func New(deps Deps) *Scheduler {
-	return &Scheduler{deps: deps, running: map[int64]*exec.Cmd{}, cache: map[int64]*progressCache{},
+	return &Scheduler{deps: deps, running: map[int64]*exec.Cmd{}, cache: map[int64]*progressCache{}, cancels: map[int64]context.CancelFunc{},
 		queue: make(chan *ormu.Task, queueSize)}
 }
 

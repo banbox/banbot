@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
 
-	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/log"
@@ -313,7 +313,7 @@ const errHubPrivateData = "this robot holds no account credentials; private exch
 // unboundAccount reports a runtime that can answer nothing about the account:
 // it has no order manager and its orders are not owned by an execution account
 // either. A factor-only Hub robot normally has a read-only biz.HubAccountReader
-// binding (entry/factor_hub.go) and is then execution-backed; only a runtime
+// binding (entry/engine_factor_hub.go) and is then execution-backed; only a runtime
 // without one lands here.
 func (h *apiHandlers) unboundAccount(account string) bool {
 	if h.orderReadExecutionBacked(account) {
@@ -822,7 +822,7 @@ func (h *apiHandlers) groupStaCore(_ context.Context, acc string, data groupStat
 	})
 	staList := make([]*GroupSta, 0, len(groups))
 	for _, g := range groups {
-		odNums, minTime, maxTime := opt.SampleOdNums(g.Orders, 300)
+		odNums, minTime, maxTime := metrics.SampleOdNums(g.Orders, 300)
 		staList = append(staList, &GroupSta{
 			GroupItem: g,
 			Nums:      odNums,
