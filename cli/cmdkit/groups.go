@@ -1,6 +1,9 @@
 package cmdkit
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
 	"github.com/spf13/pflag"
@@ -103,11 +106,48 @@ func (f *NoLifecycleFlag) Bind(fs *pflag.FlagSet) {
 // Apply copies the flag into the process input.
 func (f *NoLifecycleFlag) Apply(p *entry.Process) { p.NoLifecycle = f.NoLifecycle }
 
-// ProgressFlag is `--prg`.
-type ProgressFlag struct{ Prefix string }
+// ProgressFlag is `--prg`, `--progress-format` and `--progress-fd`.
+type ProgressFlag struct {
+	Prefix string
+	Format string
+	FD     int
+}
+
+// Progress output formats.
+const (
+	ProgressText = "text"
+	ProgressJSON = "json"
+)
 
 func (f *ProgressFlag) Bind(fs *pflag.FlagSet) {
-	fs.StringVar(&f.Prefix, "prg", "", "prefix for progress output")
+	fs.StringVar(&f.Prefix, "prg", "", "prefix for text progress lines (`<prefix>: <fraction>`)")
+	fs.StringVar(&f.Format, "progress-format", ProgressText, "progress output format: text (needs --prg) or json (JSON lines {schema_version, ts, phase, done, total, pct, message})")
+	fs.IntVar(&f.FD, "progress-fd", 1, "file descriptor the progress lines are written to (1 = stdout, 2 = stderr, or an inherited pipe)")
+}
+
+// JSON reports whether JSON-lines progress was requested.
+func (f *ProgressFlag) JSON() bool { return f.Format == ProgressJSON }
+
+// Validate checks the progress flags.
+func (f *ProgressFlag) Validate() error {
+	switch f.Format {
+	case ProgressText, ProgressJSON:
+	default:
+		return fmt.Errorf("--progress-format must be %s or %s, got %q", ProgressText, ProgressJSON, f.Format)
+	}
+	if f.FD < 1 {
+		return fmt.Errorf("--progress-fd must be a descriptor number >= 1, got %d", f.FD)
+	}
+	if f.FD > 2 && (f.Prefix != "" || f.JSON()) {
+		file := os.NewFile(uintptr(f.FD), "progress")
+		if file == nil {
+			return fmt.Errorf("--progress-fd %d is not an open descriptor", f.FD)
+		}
+		if _, err := file.Stat(); err != nil {
+			return fmt.Errorf("--progress-fd %d is not an open descriptor", f.FD)
+		}
+	}
+	return nil
 }
 
 // ConcurFlag is `--concur`: the policy groups optimized (or archive files processed) at the same time.

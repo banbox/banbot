@@ -66,7 +66,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --timerange 2025010
 bot backtest --datadir /path/to/data --config experiment.yml --separate
 ```
 
-`--separate` runs pure time-series policy entries separately; by default they run together as a combined report. Other flags include `--timestart` / `--timeend` (the latter requires the former), `--stake-amount`, `--prg`, and `--bt-strict`. Check `bot backtest --help`; flags declared by other commands are not interchangeable.
+`--separate` runs pure time-series policy entries separately; by default they run together as a combined report. Other flags include `--timestart` / `--timeend` (the latter requires the former), `--stake-amount`, `--prg` (or `--progress-format json` for JSON-lines progress, see [CLI JSON contracts](./cli_json.md)), and `--bt-strict`. Check `bot backtest --help`; flags declared by other commands are not interchangeable.
 
 ## Data preparation and download limits
 

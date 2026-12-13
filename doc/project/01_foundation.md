@@ -57,6 +57,7 @@
 | `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |
 | `config/migration_unix.go` / `migration_windows.go` | 文件锁（unix 为 `flock`，windows 为 `LockFileEx` 独占锁，锁文件为 `<path>.migration.lock`）、权限保留、目录 fsync 的平台实现 |
 | `config/runtime_config.go` | `(*Config).NormalizeRuntime`（tag 默认值、枚举/范围校验、`NormalizeMarkets`、保证金模式、`NormalizeRunPolicies`；`Spec.ForRuntime` 调用它并把默认值记为 `default` 来源） |
+| `config/issue.go` | 类型化配置问题：`Issue{Code, Field, Message, Severity}`、`IssueList`（一次校验的全部问题）、稳定规则码常量 `Code*`、`NewIssue`（消息经 `RedactText` 遮蔽连接串）、`IssuesOf`（从 `errs.Error` 链取问题）、`IssueOf`（无类型问题时按回退码生成，并用 `Scrub` 与 `Spec.SecretValues()` 抹去凭据）、`invalidf`/`ruleErrorf`（尚无专属码的规则，字段取自消息开头的路径）、`yamlIssue`（YAML 语法错只保留文件名与行号）、`decodeIssues`（mapstructure 类型错）。加载、schema、策略、市场、周期各层的校验函数返回这些类型，`validate-config --json` 与致命错误行据此给出规则码和字段路径 |
 | `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`collectUnknownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
 | `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`GetStratDir`；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
@@ -85,6 +86,7 @@
 | `notify/mail/email.go` | `MailSender`（SMTP、附件、multipart）；没有进程级发件人或队列，rpc `Session` 按配置 `mail` 创建 |
 | `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
 | `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
+| `cliui/progress_sink.go` | `NewProgressSink(w, jsonLines, prefix, now)`：`StagedPrg.AddTrigger` 的回调，文本模式写 `<prefix>: <rate>`，JSON 模式写 `ProgressEvent{schema_version, ts, phase, done, total, pct, message}` 行（`total` 为 `core.StepTotal`，每 200ms 至多一行，末行必写） |
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |

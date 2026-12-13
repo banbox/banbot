@@ -77,7 +77,7 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 	} else {
 		builder, ok := c.registry().definitionBuilder(c.Definition)
 		if !ok {
-			return nil, combo, fmt.Errorf("runner: unregistered definition %q%s", c.Definition, scriptHookHint(c.Definition, "-js-"))
+			return nil, combo, fmt.Errorf("%w %q%s", ErrUnregisteredDefinition, c.Definition, scriptHookHint(c.Definition, "-js-"))
 		}
 		plan, combo, err = builder(c)
 		if err != nil {

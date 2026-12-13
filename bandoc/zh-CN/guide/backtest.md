@@ -66,7 +66,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --timerange 2025010
 bot backtest --datadir /path/to/data --config experiment.yml --separate
 ```
 
-`--separate` 仅用于把纯时序的策略条目分别回测；默认一起运行形成组合报告。还可使用 `--timestart` / `--timeend`（后者要求前者）、`--stake-amount`、`--prg` 和 `--bt-strict`；以 `bot backtest --help` 为准，不支持的其他子命令参数不能混用。
+`--separate` 仅用于把纯时序的策略条目分别回测；默认一起运行形成组合报告。还可使用 `--timestart` / `--timeend`（后者要求前者）、`--stake-amount`、`--prg`（或用 `--progress-format json` 输出 JSON 行进度，见 [CLI JSON 契约](./cli_json.md)）和 `--bt-strict`；以 `bot backtest --help` 为准，不支持的其他子命令参数不能混用。
 
 ## 数据准备与下载限制
 

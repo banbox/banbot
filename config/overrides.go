@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -51,12 +50,12 @@ func (c *Config) applyTimeRange(args *LoadOptions) error {
 	if c.TimeStart != "" {
 		start, err = btime.ParseTimeMSInLocation(c.TimeStart, location)
 		if err != nil {
-			return err
+			return NewIssue(CodeTimeInvalid, "time_start", "time_start: %s", err.Error())
 		}
 		if c.TimeEnd != "" {
 			stop, err = btime.ParseTimeMSInLocation(c.TimeEnd, location)
 			if err != nil {
-				return err
+				return NewIssue(CodeTimeInvalid, "time_end", "time_end: %s", err.Error())
 			}
 		} else {
 			stop = btime.UTCStamp()
@@ -64,10 +63,10 @@ func (c *Config) applyTimeRange(args *LoadOptions) error {
 	} else if strings.TrimSpace(c.TimeRangeRaw) != "" {
 		start, stop, err = parseTimeRange(c.TimeRangeRaw, location)
 		if err != nil {
-			return err
+			return NewIssue(CodeTimeInvalid, "timerange", "timerange: %s", err.Error())
 		}
 	} else {
-		return fmt.Errorf("`time_start` in yml is required")
+		return NewIssue(CodeTimeRangeRequired, "time_start", "`time_start` in yml is required")
 	}
 	c.TimeRange = &TimeTuple{start, stop}
 	if c.HistoricalCoverage != nil {
