@@ -226,6 +226,7 @@
 | W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 已合并 | refactor/w10-entfin 3f8c1b57；子进程改用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），删除 `entry/process_env.go` 与环境变量通道（argv 往返测试）；`llm` → `web/agent/model`，无 shim；bandoc ai 页同步 |
 | W10-CLONES | XC-12 克隆族逐对核对：用 dupl/AST 指纹扫描全仓，合并语义一致的重复实现，语义不同的注明原因；新增克隆检测守卫（阈值只许收紧） | XC-12(续) | 进行中 | |
 | W10-FAKES | XC-11：只为取数/存元数据而依赖真实 PG/QuestDB 的单元测试改用消费方小接口的内存假实现，真库测试只保留后端契约/WAL/端到端；统计迁移前后无库可跑的测试数 | XC-11(续) | 进行中 | |
+| W10-DOCAUDIT | doc/project 与 bandoc 逐章对照当前代码（包路径、类型名、命令/配置键、守卫列表）；bandoc 站点构建与死链检查 | 文档 | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |
