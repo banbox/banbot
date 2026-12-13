@@ -56,17 +56,12 @@ type Sleeve struct {
 	fundingIDs                              map[string]bool
 	obs                                     SleeveObserver
 
-	fundingApr     float64         // percent per year charged on the net long notional
-	fundingStep    int64           // billing step (Mark `now`) of fundingNet
-	fundingNet     float64         // signed funding terms of the step so far (floored at 0 when booked)
-	fundingPending bool            // the step has terms / marks not settled yet
-	fundingMarked  map[int32]int64 // instrument -> last billing step it was marked in
-	fundingBilled  map[int32]int64 // instrument -> time its funding is already billed up to
-	pitExits       map[int32]sleevePITExit
-	pitPenaltyBps  float64
-	gapLoss        float64
-	delistLoss     float64
-	liquidated     bool
+	fund          fundingAccrual
+	pitExits      map[int32]sleevePITExit
+	pitPenaltyBps float64
+	gapLoss       float64
+	delistLoss    float64
+	liquidated    bool
 }
 
 // NewSleeve creates a sleeve holding nav in cash.
@@ -74,7 +69,7 @@ func NewSleeve(nav float64) (*Sleeve, error) {
 	if nav <= 0 || !isFinite(nav) {
 		return nil, errors.New("execution: invalid initial strategy NAV")
 	}
-	return &Sleeve{cash: nav, spots: map[int32]bool{}, quantities: map[int32]float64{}, marks: map[int32]Quote{}, fundingMarked: map[int32]int64{}, fundingBilled: map[int32]int64{}, fundingIDs: map[string]bool{}}, nil
+	return &Sleeve{cash: nav, spots: map[int32]bool{}, quantities: map[int32]float64{}, marks: map[int32]Quote{}, fund: newFundingAccrual(), fundingIDs: map[string]bool{}}, nil
 }
 
 var _ Ledger = (*Sleeve)(nil)
@@ -147,11 +142,7 @@ func (s *Sleeve) SetPITDelistPenaltyBps(bps float64) {
 
 // SetFundingApr enables the funding approximation: percent per year charged on the NET LONG notional of the
 // whole sleeve, max(0, long notional - short notional), for the time between marks.
-func (s *Sleeve) SetFundingApr(apr float64) {
-	if apr > 0 && isFinite(apr) {
-		s.fundingApr = apr
-	}
-}
+func (s *Sleeve) SetFundingApr(apr float64) { s.fund.SetApr(apr) }
 
 // Valuation is the NAV with quotes overriding the marks; fallback is returned when any held instrument has no
 // valid price or the NAV is not positive.
@@ -196,14 +187,14 @@ func (s *Sleeve) Mark(sid int32, q Quote, now int64) error {
 	if old, ok := s.marks[sid]; ok && q.AtMS < old.AtMS {
 		return errors.New("execution: mark moved backwards")
 	}
-	if s.fundingApr > 0 {
-		if now != s.fundingStep {
+	if s.fund.apr > 0 {
+		if now != s.fund.step {
 			s.SettleFunding()
-			s.fundingStep, s.fundingNet = now, 0
+			s.fund.NextStep(now)
 		}
 		if old, ok := s.marks[sid]; ok {
-			s.fundingPending = true
-			s.accrueFunding(sid, old, q.AtMS, now)
+			s.fund.pending = true
+			s.bookFunding(s.fund.Accrue(FundingExempt(s.IsSpot(sid)), sid, s.quantities[sid], old, q.AtMS, now))
 		}
 	}
 	if ex, ok := s.pitExits[sid]; ok && q.AtMS > ex.atMS {
@@ -235,6 +226,7 @@ func sortedSIDs(values map[int32]float64) []int32 {
 
 // Trade moves sid to quantity qty at quote q. The caller validated qty and q.
 func (s *Sleeve) Trade(sid int32, qty float64, q Quote, fee, slip float64) error {
+	s.SettleFunding()
 	s.revalue(sid, q.Price)
 	old := s.quantities[sid]
 	delta := qty - old
@@ -393,42 +385,7 @@ func (s *Sleeve) resolveRecovered(sid int32, ex sleevePITExit, next float64) {
 	}
 }
 
-// accrueFunding is the signed funding term of one marked instrument: qty x previous mark price x apr x its own
-// interval (capped; negative for a short). See addFundingTerm for how the terms of one billing step combine.
-func (s *Sleeve) accrueFunding(sid int32, old Quote, atMS, now int64) {
-	if FundingExempt(s.IsSpot(sid)) {
-		return
-	}
-	qty := s.quantities[sid]
-	if qty == 0 {
-		return
-	}
-	s.fundingMarked[sid] = now
-	t, billed := s.fundingBilled[sid]
-	if billed {
-		delete(s.fundingBilled, sid)
-	}
-	dt, ok := FundingAccrualMS(old.AtMS, atMS, t, billed)
-	if !ok || old.Price <= 0 {
-		return
-	}
-	s.addFundingTerm(qty * old.Price * s.fundingApr / 100 * float64(dt) / FundingYearMS)
-}
-
-// addFundingTerm adds one signed term to the step's sum and books the change of max(0, sum): the sum is exactly
-// the step's net charge once the step is complete, and the order the instruments are marked in does not change it.
-func (s *Sleeve) addFundingTerm(c float64) {
-	if c == 0 {
-		return
-	}
-	prev := s.fundingNet
-	s.fundingNet += c
-	var delta float64
-	if FundingNetUnfloored(prev >= 0, s.fundingNet >= 0) {
-		delta = c // exactly the term (bitwise the per-leg charge of a long-only book)
-	} else {
-		delta = math.Max(s.fundingNet, 0) - math.Max(prev, 0)
-	}
+func (s *Sleeve) bookFunding(delta float64) {
 	if delta != 0 {
 		s.cash -= delta
 		s.funding += delta
@@ -439,41 +396,11 @@ func (s *Sleeve) addFundingTerm(c float64) {
 // the net with their last valid price when the sleeve holds a short. Called before anything reads or changes the
 // cash or the quantities, and when the next step starts.
 func (s *Sleeve) SettleFunding() {
-	if !s.fundingPending {
+	if !s.fund.pending {
 		return
 	}
-	s.fundingPending = false
-	var missing []int32
-	short := false
-	for sid, qty := range s.quantities {
-		if FundingExempt(s.IsSpot(sid)) {
-			continue
-		}
-		if qty < 0 {
-			short = true
-		}
-		if qty != 0 {
-			if t, ok := s.fundingMarked[sid]; !ok || t != s.fundingStep {
-				missing = append(missing, sid)
-			}
-		}
-	}
-	if !short || len(missing) == 0 {
-		return
-	}
-	slices.Sort(missing)
-	for _, sid := range missing {
-		m, ok := s.marks[sid]
-		if !ok || m.Price <= 0 {
-			continue
-		}
-		t, billed := s.fundingBilled[sid]
-		dt, due := FundingAccrualMS(m.AtMS, s.fundingStep, t, billed)
-		if !due {
-			continue
-		}
-		s.fundingBilled[sid] = s.fundingStep
-		s.addFundingTerm(s.quantities[sid] * m.Price * s.fundingApr / 100 * float64(dt) / FundingYearMS)
+	for _, delta := range s.fund.Settle(s.quantities, s.IsSpot, s.MarkOf) {
+		s.bookFunding(delta)
 	}
 }
 
