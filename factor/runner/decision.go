@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/internal/defs"
 	"slices"
 
 	"github.com/banbox/banbot/stats"
@@ -77,7 +78,7 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 	} else {
 		builder, ok := c.registry().definitionBuilder(c.Definition)
 		if !ok {
-			return nil, combo, fmt.Errorf("%w %q%s", ErrUnregisteredDefinition, c.Definition, scriptHookHint(c.Definition, "-js-"))
+			return nil, combo, fmt.Errorf("%w %q%s", defs.ErrUnregisteredDefinition, c.Definition, scriptHookHint(c.Definition, "-js-"))
 		}
 		plan, combo, err = builder(c)
 		if err != nil {

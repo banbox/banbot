@@ -3,6 +3,7 @@ package entry
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/defs"
 	"slices"
 
 	"github.com/banbox/banbot/config"
@@ -58,13 +59,13 @@ func InspectBacktestRunSpecWith(spec *config.Spec, opts InspectOptions) (*dev.Ba
 		}
 		report.ExecutionMode = string(mode)
 		configs, err = buildFactorConfigsWithArchiveInspection(spec, mode, false)
-		if err != nil && opts.SkipStrategyNames && errors.Is(err, runner.ErrUnregisteredDefinition) {
+		if err != nil && opts.SkipStrategyNames && errors.Is(err, defs.ErrUnregisteredDefinition) {
 			// The Go builder of the definition is not compiled in: the factor rules behind it cannot run.
 			factorUnchecked, configs, err = true, nil, nil
 			report.Warnings = append(report.Warnings, dev.PreflightIssue{Code: "factor_definition_not_checked", Message: "A factor definition is not registered in this binary; the factor rules behind it were not checked."})
 		}
 		if err != nil {
-			if errors.Is(err, runner.ErrUnregisteredDefinition) {
+			if errors.Is(err, defs.ErrUnregisteredDefinition) {
 				err = badConfigIssue(config.NewIssue(CodeDefinitionNotFound, "run_policy.factor.definition", "%s (build and run the strategy project that registers it)", err.Error()))
 			}
 			return nil, err

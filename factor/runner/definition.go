@@ -193,10 +193,6 @@ func (rg *Registry) definitionBuilder(name string) (DefinitionBuilder, bool) {
 	return def.Build, ok
 }
 
-// ErrUnregisteredDefinition is the error of a run whose factor definition no registry knows (the strategy
-// project that registers it is not compiled into this binary).
-var ErrUnregisteredDefinition = errors.New("runner: unregistered definition")
-
 // CompileDefinition exposes the same definition resolution used by both drivers.
 func CompileDefinition(c Config) (*fcore.Plan, research.ComboSpec, error) { return compileDecision(c) }
 
