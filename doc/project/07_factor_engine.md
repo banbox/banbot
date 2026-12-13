@@ -76,8 +76,8 @@
 
 | 文件 | 作用 |
 |---|---|
-| `book.go` | `Book`：持有 `execution.Sleeve`（float64 快速账本，`Book.Ledger()` 以 `execution.Ledger` 暴露）加回放状态（上一目标、策略检查点、首笔成交、终局清算）；`Mark`/`ApplyFunding`/`Liquidate` 转调 sleeve，权重目标执行（`Execute`）与免调仓权重漂移缓冲（`Book.SetDriftThreshold`/`Book.withinDriftBand`）在此；现金/数量/标记/费用/资金费/滑点/现货守卫与所有资金费、PIT、爆仓规则都在 `execution/ledger_*.go`（06 文档），此处不再重复实现 |
-| `pit.go` | `Book.SetFundingApr`（转调 `execution.Sleeve`，规则实现于 `execution/ledger_funding.go`：近似资金费，BtFeatureLevel 13 起按账户整体净多头名义额计：`max(0, Σ多头名义额 − Σ空头名义额) × 年化% × 两次标记间隔`，净空头为 0 不付不收；按计费步（`Mark` 的 `now`，同一批价格）归并，不按各品种的报价时间 `AtMS`：各品种逐个标记，各自带符号项〔多头为正、空头为负，各按自己的间隔加权〕累加后对 0 取下限，现金随累加增量扣减，该步结束后即净额，与标记顺序无关；步内报价时间错位仍抵消；持仓腿在该步缺 bar 时，只要账本持有空头，`Settle` 就以其最后有效价的名义额补上该步的项并记 `billed`，该腿下次标记不再重复计这段时间；没有空头的账本不补项，每条多头腿仍在自己的标记点按自己的间隔计，与旧逐腿口径逐位相同；`SettleFunding` 在读写现金/持仓的入口与下一步开始时调用；资金费只记账户级（`AttributionReport.Funding`），不进品种的 `Costs`/`Net`，品种 `Net` 合计 = NAV 变动 + `Funding`；单次最多计 3 天，记入 `State.Funding` 并扣现金，配置键 `manifest.costs.funding_apr`）、`Book.NeverSeenAll`（标的从未有标记/持仓，可安全剔除）、`Book.ExitAtLastMark`（宇宙剔除标的按最后标记价平仓，记账在 `Sleeve.ExitAtLastMark`，含费用、滑点与 `SetPITDelistPenaltyBps` 的退市惩罚）、`Book.ForgetPolicyAssets`（lifecycle policy 清洗被剔标的状态）、`DropTargets` |
+| `book.go` | `Book`：持有 `ledger.Sleeve`（float64 快速账本，`Book.Ledger()` 以 `ledger.Ledger` 暴露）加回放状态（上一目标、策略检查点、首笔成交、终局清算）；`Mark`/`ApplyFunding`/`Liquidate` 转调 sleeve，权重目标执行（`Execute`）与免调仓权重漂移缓冲（`Book.SetDriftThreshold`/`Book.withinDriftBand`）在此；现金/数量/标记/费用/资金费/滑点/现货守卫与所有资金费、PIT、爆仓规则都在 `execution/ledger_*.go`（06 文档），此处不再重复实现 |
+| `pit.go` | `Book.SetFundingApr`（转调 `ledger.Sleeve`，规则实现于 `execution/ledger/ledger_funding.go`：近似资金费，BtFeatureLevel 13 起按账户整体净多头名义额计：`max(0, Σ多头名义额 − Σ空头名义额) × 年化% × 两次标记间隔`，净空头为 0 不付不收；按计费步（`Mark` 的 `now`，同一批价格）归并，不按各品种的报价时间 `AtMS`：各品种逐个标记，各自带符号项〔多头为正、空头为负，各按自己的间隔加权〕累加后对 0 取下限，现金随累加增量扣减，该步结束后即净额，与标记顺序无关；步内报价时间错位仍抵消；持仓腿在该步缺 bar 时，只要账本持有空头，`Settle` 就以其最后有效价的名义额补上该步的项并记 `billed`，该腿下次标记不再重复计这段时间；没有空头的账本不补项，每条多头腿仍在自己的标记点按自己的间隔计，与旧逐腿口径逐位相同；`SettleFunding` 在读写现金/持仓的入口与下一步开始时调用；资金费只记账户级（`AttributionReport.Funding`），不进品种的 `Costs`/`Net`，品种 `Net` 合计 = NAV 变动 + `Funding`；单次最多计 3 天，记入 `State.Funding` 并扣现金，配置键 `manifest.costs.funding_apr`）、`Book.NeverSeenAll`（标的从未有标记/持仓，可安全剔除）、`Book.ExitAtLastMark`（宇宙剔除标的按最后标记价平仓，记账在 `Sleeve.ExitAtLastMark`，含费用、滑点与 `SetPITDelistPenaltyBps` 的退市惩罚）、`Book.ForgetPolicyAssets`（lifecycle policy 清洗被剔标的状态）、`DropTargets` |
 | `attribution.go` | 多空腿/逐标的归因累加器（`Book.EnableAttribution`、`SampleExposure`、`Attribution`）：只在价格变动点累加，不读写账本数值 |
 | `policy.go` | 绝对数量分配执行（`ExecuteAllocation`）、`PolicyEvidence`、`RestorePolicy`、`AcceptProposal` |
 | `terminal.go` | 终止结算与终止标的报价豁免（`ApplyTerminalSettlement`） |
@@ -420,7 +420,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 修改回测账本或接纳语义
 
-`backtest/book.go` 的 `Execute` 与 `policy.go` 的 `ExecuteAllocation` 是两条路径（成交记账同走 `execution.Sleeve.Trade`），修改时需同时检查 `PolicyEvidence` 的 FillEvents 归因（`backtest/policy.go`、`factor/policy_cohort.go`）。
+`backtest/book.go` 的 `Execute` 与 `policy.go` 的 `ExecuteAllocation` 是两条路径（成交记账同走 `ledger.Sleeve.Trade`），修改时需同时检查 `PolicyEvidence` 的 FillEvents 归因（`backtest/policy.go`、`factor/policy_cohort.go`）。
 
 ### 测试与验证
 

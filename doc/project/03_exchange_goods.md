@@ -223,7 +223,7 @@
 | `MarginRate`、`Margin` | `Market.MarginRate`；`MarginSpec` 的多空初始/维持保证金率、每张金额、币种与来源 |
 | `Status` | `Market.Status`；`Active=false` 且无状态时为 `suspended` |
 
-banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按未知处理。`Spec.Override` 不在此填写（来自品种自身的规则覆盖）。调用方：`orm.NewInstrument`（证券主表的规则事实）与 `execution/banexg_instrument.go`。
+banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按未知处理。`Spec.Override` 不在此填写（来自品种自身的规则覆盖）。调用方：`orm.NewInstrument`（证券主表的规则事实）与 `execution/venue/banexg_instrument.go`。
 
 ### 6c. 品种目录（`orm.Catalog`）
 
