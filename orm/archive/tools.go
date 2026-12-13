@@ -747,6 +747,9 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 	}
 }
 
+// ImportDataWithDeps imports an archive directory in four steps: read and validate the archive, import its
+// symbol master with the factors, corporate actions and calendars, write the K-line blocks with a worker pool,
+// and record the ranges the blocks covered.
 func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
 	if deps.KlineOptions == nil {
 		return errs.NewMsg(core.ErrBadConfig, "data import kline runtime options are required")
@@ -755,76 +758,129 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	if err := parent.Err(); err != nil {
 		return errs.New(errs.CodeRunTime, err)
 	}
-	// 首先读取并处理exInfo文件
+	exInfo, err := readImportArchive(parent, dataDir)
+	if err != nil {
+		return err
+	}
+	idMap, err := importArchiveMeta(deps, exInfo)
+	if err != nil {
+		return err
+	}
+	files, err := listKlineFiles(dataDir)
+	if err != nil {
+		return err
+	}
+	if deps.OnImportStage != nil {
+		deps.OnImportStage(ImportStageKline)
+	}
+	insRanges, err := importKlineFiles(parent, deps, pb, numWorkers, files, idMap)
+	if err != nil {
+		return err
+	}
+	if deps.OnImportStage != nil {
+		deps.OnImportStage(ImportStageRange)
+	}
+	return recordImportedRanges(parent, deps, pb, insRanges)
+}
+
+// readImportArchive reads the archive header (exInfo1.dat) and checks it against the block files.
+func readImportArchive(parent context.Context, dataDir string) (*EXInfo, *errs.Error) {
 	exInfoPath := filepath.Join(dataDir, "exInfo1.dat")
 	exInfoFile, err_ := os.Open(exInfoPath)
 	if err_ != nil {
-		return errs.New(errs.CodeIOReadFail, err_)
+		return nil, errs.New(errs.CodeIOReadFail, err_)
 	}
 	defer exInfoFile.Close()
 
 	exInfo := &EXInfo{}
 	if err := readProtoMessage(exInfoFile, exInfo); err != nil {
-		return err
+		return nil, err
 	}
 
 	files, globErr := filepath.Glob(filepath.Join(dataDir, "kline*.dat"))
 	if globErr != nil {
-		return errs.New(errs.CodeIOReadFail, globErr)
+		return nil, errs.New(errs.CodeIOReadFail, globErr)
 	}
 	if err := validateTransferArchive(dataDir, exInfo, files); err != nil {
-		return errs.New(core.ErrBadConfig, err)
+		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	if err := parent.Err(); err != nil {
-		return errs.New(errs.CodeRunTime, err)
+		return nil, errs.New(errs.CodeRunTime, err)
 	}
+	return exInfo, nil
+}
 
+// importArchiveMeta imports everything but the K-line blocks and returns the archive-to-local symbol id map.
+func importArchiveMeta(deps KDataTransferDeps, exInfo *EXInfo) (map[int32]int32, *errs.Error) {
 	if exInfo.ArchiveVersion > 0 {
 		for _, item := range exInfo.Symbols {
 			if old := deps.Symbols.Get(item.Exchange, item.Symbol); old != nil && (old.Combined != item.Combined || old.AggRules != item.AggRules) {
-				return errs.NewMsg(core.ErrBadConfig, "symbol metadata conflict for %s", item.Symbol)
+				return nil, errs.NewMsg(core.ErrBadConfig, "symbol metadata conflict for %s", item.Symbol)
 			}
 		}
 	}
 	idMap, err := importSymbolsWithDeps(deps, exInfo.Symbols)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// 创建数据库连接和导入管理器
 	if len(exInfo.AdjFactors) > 0 && exInfo.AdjVersion != transferAdjVersion {
 		// Factors of older archives are ratios between adjacent segments. Read as cumulative factors they would
 		// adjust prices wrongly, so they are left out: rebuild them with a factor sync or the roll calculator.
 		deps.logger().Warn("archive holds adjustment factors of an older meaning, not imported",
 			zap.Int("num", len(exInfo.AdjFactors)), zap.Uint32("adj_version", exInfo.AdjVersion))
 	} else if err = importAdjFactorsWithDeps(deps, idMap, exInfo.AdjFactors); err != nil {
-		return err
+		return nil, err
 	}
 	if err = importCorpActionsWithDeps(deps, idMap, exInfo.CorpActions); err != nil {
-		return err
+		return nil, err
 	}
 	if err = importCalendarsWithDeps(deps, exInfo.Calendars); err != nil {
-		return err
+		return nil, err
 	}
+	return idMap, nil
+}
 
-	// Get all .dat files in the directory
-	files, err_ = filepath.Glob(filepath.Join(dataDir, "kline*.dat"))
+// listKlineFiles returns the K-line block files of the archive directory.
+func listKlineFiles(dataDir string) ([]string, *errs.Error) {
+	files, err_ := filepath.Glob(filepath.Join(dataDir, "kline*.dat"))
 	if err_ != nil {
-		return errs.New(errs.CodeIOReadFail, err_)
+		return nil, errs.New(errs.CodeIOReadFail, err_)
 	}
 	if len(files) == 0 {
-		return errs.NewMsg(core.ErrBadConfig, "no .dat files found in directory: %s", dataDir)
+		return nil, errs.NewMsg(core.ErrBadConfig, "no .dat files found in directory: %s", dataDir)
 	}
-	if deps.OnImportStage != nil {
-		deps.OnImportStage(ImportStageKline)
-	}
+	return files, nil
+}
 
-	// Create worker pool
+// importedRanges collects, per instrument and timeframe, the time ranges of the imported blocks.
+type importedRanges struct {
+	mu     deadlock.Mutex
+	ranges map[int32]map[string][]orm.MSRange
+}
+
+func (r *importedRanges) add(sid int32, tf string, start, end int64) {
+	if start <= 0 || end <= start {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tfMap := r.ranges[sid]
+	if tfMap == nil {
+		tfMap = make(map[string][]orm.MSRange)
+		r.ranges[sid] = tfMap
+	}
+	tfMap[tf] = append(tfMap[tf], orm.MSRange{Start: start, Stop: end})
+}
+
+// importKlineFiles writes the K-line blocks of files with numWorkers workers (one file per worker at a time)
+// and returns the ranges they covered. The first worker error cancels the rest and is returned.
+func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.StagedPrg, numWorkers int,
+	files []string, idMap map[int32]int32) (*importedRanges, *errs.Error) {
 	numWorkers = max(1, numWorkers)
 	var wg sync.WaitGroup
 	taskCh := make(chan string)
 	errCh := make(chan error, numWorkers+2)
-	insRanges := make(map[int32]map[string][]orm.MSRange)
-	insLock := deadlock.Mutex{}
+	got := &importedRanges{ranges: make(map[int32]map[string][]orm.MSRange)}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	pBar := cliui.NewPrgBar(len(files)*core.StepTotal, "kLine")
@@ -834,20 +890,6 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 		})
 	}
 	defer pBar.Close()
-
-	updateRange := func(sid int32, tf string, start, end int64) {
-		if start <= 0 || end <= start {
-			return
-		}
-		insLock.Lock()
-		defer insLock.Unlock()
-		tfMap := insRanges[sid]
-		if tfMap == nil {
-			tfMap = make(map[string][]orm.MSRange)
-			insRanges[sid] = tfMap
-		}
-		tfMap[tf] = append(tfMap[tf], orm.MSRange{Start: start, Stop: end})
-	}
 
 	runFile := func(path string) {
 		file, err_ := os.Open(path)
@@ -901,7 +943,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 				return
 			}
 			for _, row := range rows {
-				updateRange(sid, block.Timeframe, row.TimeMS, row.EndMS)
+				got.add(sid, block.Timeframe, row.TimeMS, row.EndMS)
 			}
 			select {
 			case <-ctx.Done():
@@ -924,7 +966,7 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 		}()
 	}
 
-	// Read blocks from all files and send to workers
+	// Send the files to the workers
 	go func() {
 		defer close(taskCh)
 		for _, filePath := range files {
@@ -942,17 +984,20 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	case workerErr := <-errCh:
 		var typedErr *errs.Error
 		if errors.As(workerErr, &typedErr) {
-			return errs.New(typedErr.Code, workerErr)
+			return nil, errs.New(typedErr.Code, workerErr)
 		}
-		return errs.New(errs.CodeRunTime, workerErr)
+		return nil, errs.New(errs.CodeRunTime, workerErr)
 	default:
 	}
 	if ctx.Err() != nil {
-		return errs.New(errs.CodeRunTime, ctx.Err())
+		return nil, errs.New(errs.CodeRunTime, ctx.Err())
 	}
-	if deps.OnImportStage != nil {
-		deps.OnImportStage(ImportStageRange)
-	}
+	return got, nil
+}
+
+// recordImportedRanges records the ranges the imported blocks covered in sranges and marks the holes between
+// the blocks and next to data that was already stored.
+func recordImportedRanges(ctx context.Context, deps KDataTransferDeps, pb *cliui.StagedPrg, imported *importedRanges) *errs.Error {
 	// Large imports can outlive a server-side connection. Acquire a fresh
 	// connection for range metadata after all worker writes have completed.
 	sess, release, err := deps.conn()
@@ -962,26 +1007,24 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 	defer release()
 
 	itemNum := 0
-	for _, tfMap := range insRanges {
-		for range tfMap {
-			itemNum += 1
-		}
+	for _, tfMap := range imported.ranges {
+		itemNum += len(tfMap)
 	}
-	pBar2 := cliui.NewPrgBar(itemNum, "kRange")
+	pBar := cliui.NewPrgBar(itemNum, "kRange")
 	if pb != nil {
-		pBar2.PrgCbs = append(pBar2.PrgCbs, func(done int, total int) {
+		pBar.PrgCbs = append(pBar.PrgCbs, func(done int, total int) {
 			pb.SetProgress("range", float64(done)/float64(total))
 		})
 	}
-	defer pBar2.Close()
-	for sid, tfMap := range insRanges {
+	defer pBar.Close()
+	for sid, tfMap := range imported.ranges {
 		for tf, rawRanges := range tfMap {
 			if err := ctx.Err(); err != nil {
 				return errs.New(errs.CodeRunTime, err)
 			}
 			newRanges := orm.MergeMSRanges(rawRanges)
 			if len(newRanges) == 0 {
-				pBar2.Add(1)
+				pBar.Add(1)
 				continue
 			}
 			newStart, newEnd := newRanges[0].Start, newRanges[len(newRanges)-1].Stop
@@ -1004,17 +1047,10 @@ func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, 
 					return err
 				}
 			}
-			pBar2.Add(1)
+			pBar.Add(1)
 		}
 	}
-
-	// Check for errors
-	select {
-	case err := <-errCh:
-		return errs.New(errs.CodeRunTime, err)
-	default:
-		return nil
-	}
+	return nil
 }
 
 func readProtoMessage(file *os.File, msg proto.Message) *errs.Error {
