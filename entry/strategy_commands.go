@@ -26,29 +26,7 @@ func newStrategyBacktestCommand(factory FactorSinkFactory) *cobra.Command {
 			}
 			spec = spec.WithExecutionMode(mode, "--mode")
 		}
-		if slices.Contains(spec.Engines(), config.EngineFactor) {
-			if args.Separate {
-				return errors.New("backtest: --separate is only supported for time-series policies; use separate configurations for factor tasks")
-			}
-			if factory != nil {
-				if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
-					return errors.New("backtest: a custom factor sink cannot replace the mixed engine account owner")
-				}
-				configs, err := validatedFactorBacktestConfigs(spec)
-				if err != nil {
-					return err
-				}
-				return runFactorReplayCommand(ctx, args, spec, configs, factory, command.OutOrStdout())
-			}
-			if err := unifiedFactorBacktestOutputContext(ctx, args, spec, command.OutOrStdout()); err != nil {
-				return err
-			}
-			return nil
-		}
-		if mode == string(runner.Weights) {
-			return errors.New("backtest: weights mode requires a factor policy")
-		}
-		if err := runExplicitBackTestSpecContext(ctx, args, spec); err != nil {
+		if err := runBacktestEngines(ctx, &BacktestEnv{Args: args, Spec: spec, Out: command.OutOrStdout(), Factory: factory, Mode: mode}); err != nil {
 			return err
 		}
 		return nil
@@ -66,22 +44,20 @@ func newStrategyTradeCommand() *cobra.Command {
 		if loadErr != nil {
 			return loadErr
 		}
-		if slices.Contains(spec.Engines(), config.EngineFactor) {
-			if dryRun {
-				spec = spec.WithExecutionMode(string(runner.Events), "--dry-run")
-				if err := unifiedFactorBacktestOutputContext(ctx, args, spec, command.OutOrStdout()); err != nil {
-					return err
-				}
-				return nil
+		if dryRun || provider != "" {
+			if !slices.Contains(spec.Engines(), config.EngineFactor) {
+				return errors.New("trade: --dry-run and --live-provider require a factor policy; use env: dry_run for time-series live simulation")
 			}
-			configs, err := buildFactorConfigs(spec, runner.Trade)
-			if err != nil {
+		}
+		if dryRun {
+			spec = spec.WithExecutionMode(string(runner.Events), "--dry-run")
+			if err := runBacktestEngines(ctx, &BacktestEnv{Args: args, Spec: spec, Out: command.OutOrStdout()}); err != nil {
 				return err
 			}
-			return runFactorLiveSpecWithArgs(ctx, args, spec, configs, provider, command.OutOrStdout(), nil)
+			return nil
 		}
-		if dryRun || provider != "" {
-			return errors.New("trade: --dry-run and --live-provider require a factor policy; use env: dry_run for time-series live simulation")
+		if slices.Contains(spec.Engines(), config.EngineFactor) {
+			return runTrade(ctx, args, spec, nil, liveOptions{Provider: provider, Out: command.OutOrStdout()})
 		}
 		if err := runExplicitTradeSpecContext(ctx, args, spec, nil); err != nil {
 			return err

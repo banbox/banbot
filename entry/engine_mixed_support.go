@@ -68,7 +68,7 @@ func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []*orm.Instrument) (map[
 
 // Mixed replay keeps the ordinary TS jobs and their callbacks. The historical
 // input advances both engines at one visibility boundary and one account owner.
-func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []runner.Config, writer io.Writer) (results []runner.Result, resultErr error) {
+func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
 	snapshot, err := spec.RuntimeSnapshot()
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []
 	if bracketErr := initLeverageBrackets(markets, snapshot, core.RunModeBackTest, true, nil, map[banexg.BanExchange]bool{}); bracketErr != nil {
 		return nil, bracketErr
 	}
-	return replayMixedEngines(ctx, spec, snapshot, markets, configs, writer)
+	return replayMixedEngines(ctx, spec, snapshot, markets, configs, guests, writer)
 }
 
 func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string) (execution.Instrument, error) {

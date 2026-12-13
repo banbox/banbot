@@ -164,7 +164,7 @@ SharpeRatioAdv 计算夏普比率
 
 moReturns 固定周期的收益率，一般用日收益率
 riskFree 年华无风险收益率，不为0时periods必填
-periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / opt.AnnualFactor 或样本自身的年化观测数），无默认值
+periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / metrics.AnnualFactor 或样本自身的年化观测数），无默认值
 smart true时启用相关性惩罚
 */
 func SharpeRatioAdv(moReturns []float64, riskFree float64, periods int, annualize, smart bool) (float64, error) {
@@ -186,7 +186,7 @@ DecSharpeRatioAdv 计算夏普比率
 
 moReturns 固定周期的收益率，一般用日收益率
 riskFree 年华无风险收益率，不为0时periods必填
-periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / opt.AnnualFactor 或样本自身的年化观测数），无默认值
+periods 一年中moReturns所用的周期总数量。必须由调用方按市场日历给出（calendar.DaysPerYear / metrics.AnnualFactor 或样本自身的年化观测数），无默认值
 smart true时启用相关性惩罚
 */
 func DecSharpeRatioAdv(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize, smart bool) (decimal.Decimal, error) {

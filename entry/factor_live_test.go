@@ -87,7 +87,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			invalid := c
 			test.change(&invalid)
-			if err := runFactorLiveSpecWithArgs(context.Background(), &config.CmdArgs{}, spec, []runner.Config{invalid}, name, io.Discard, nil); err == nil || !strings.Contains(err.Error(), test.reason) {
+			if err := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{invalid}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), test.reason) {
 				t.Fatalf("invalid config reached session initialization: %v", err)
 			}
 			if err := (&explicitEntrySession{}).runFactorLive(context.Background(), nil, invalid, binding, io.Discard); err == nil || !strings.Contains(err.Error(), test.reason) {
@@ -98,7 +98,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	other := c
 	other.StrategyID += "-other"
 	other.Execution.MaxVirtualGross = dnum.NewFromInt(30000)
-	if err := runFactorLiveSpecWithArgs(context.Background(), &config.CmdArgs{}, spec, []runner.Config{c, other}, name, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "incompatible shared live") {
+	if err := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c, other}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), "incompatible shared live") {
 		t.Fatal("group incompatibility checked after session initialization", err)
 	}
 	if factories.Load() != 0 || funding.Load() != 0 {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
 
@@ -449,7 +450,7 @@ func TestDumpEnterTagCumProfitsPreservesFourDigitValues(t *testing.T) {
 	if end < 0 {
 		t.Fatal("generated chart chartData is not line terminated")
 	}
-	var chart Chart
+	var chart report.Chart
 	if err := json.Unmarshal(data[:end], &chart); err != nil {
 		t.Fatalf("decode generated chart data: %v", err)
 	}
@@ -488,7 +489,7 @@ func TestDumpEnterTagCumProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T)
 	if end < 0 {
 		t.Fatal("generated chart chartData is not line terminated")
 	}
-	var chart Chart
+	var chart report.Chart
 	if err := json.Unmarshal(data[:end], &chart); err != nil {
 		t.Fatalf("decode generated chart data: %v", err)
 	}
@@ -511,7 +512,7 @@ func reportTestOrder(id int64, enterMS, exitMS int64, tag string, profit float64
 	}
 }
 
-func assertReportCurve(t *testing.T, dataset *ChartDs, wantLabel string, want []float64) {
+func assertReportCurve(t *testing.T, dataset *report.ChartDs, wantLabel string, want []float64) {
 	t.Helper()
 	if dataset.Label != wantLabel {
 		t.Fatalf("dataset label = %q, want %q", dataset.Label, wantLabel)
@@ -523,12 +524,5 @@ func assertReportCurve(t *testing.T, dataset *ChartDs, wantLabel string, want []
 		if math.Abs(dataset.Data[i]-wantVal) > 1e-9 {
 			t.Fatalf("%s data[%d] = %v, want %v", dataset.Label, i, dataset.Data[i], wantVal)
 		}
-	}
-}
-
-func TestMeasuresByOrderCurveEmptyCurve(t *testing.T) {
-	sharpe, sortino, err := measuresByOrderCurve(nil, 252)
-	if err != nil || sharpe != 0 || sortino != 0 {
-		t.Fatalf("empty curve = %v %v %v, want 0 0 nil", sharpe, sortino, err)
 	}
 }

@@ -334,7 +334,7 @@
 
 - **biz/**：订单管理与桥接层（`odmgr*.go`、`shared_*.go`、`hub_order_*.go`、`intent_bridge.go`、`time_series_*_bridge.go`）通过 `SharedAccountBorrow` 与 `HubClient` 调用本包；这是策略侧的主要入口。
 - **runtime/**：`shared_account.go` 管理 `SharedAccount` 的生命周期与借用，`legacy_execution.go` 包装旧 TS 发送路径，`runtime.go` 装配。
-- **entry/**：Hub 启动（`hub.go`、`hub_account.go`、`hub_registration.go`、`hub_feed.go`）、各策略的执行装配（`factor_*.go`、`time_series_*.go`、`mixed_factor_live.go`）、执行接管（`execution_takeover.go`）与配置（`execution_config.go`）。
+- **entry/**：Hub 启动（`hub.go`、`hub_account.go`、`hub_registration.go`、`hub_feed.go`）、各策略的执行装配（`engine_*.go`）、执行接管（`execution_takeover.go`）与配置（`execution_config.go`）。
 - **factor/runner/**：`account_sink.go`、`live_policy.go`、`policy_run.go`、`policy_scope.go` 使用政策接受与账户 sink。
 - **banexg（外部 SDK）**：只能经 `banexg_adapter.go`、`banexg_*.go`、`legacy_sender.go` 访问；`banexg_transport.go` 规定 SDK 调用必须在 owner 上下文中同步执行。
 - **orm（`DataSeries` / `SeriesOHLCV`）**：仅 `execution/sim` 在回测撮合中读取 OHLC 兼容视图；执行核心不依赖 OHLC 字段，符合 AGENTS.md 中"DataSeries.Values 为统一模型"的约束。

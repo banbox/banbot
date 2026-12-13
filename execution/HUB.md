@@ -338,7 +338,7 @@ end to end but is not yet used by default `entry` live deployment assembly.
 
 Still outside the required final boundary:
 
-- `entry/time_series_execution.go` and `entry/factor_live.go` still create local
+- `entry/engine_ts_embedded.go` and `entry/engine_factor_live.go` still create local
   adapters, account owners and private-report workers in the robot process.
 - `biz/shared_order_mgr.go` still uses `WithState` closures to access the local
   Store, coordinate requests, commit TS/pending checkpoints and project orders.

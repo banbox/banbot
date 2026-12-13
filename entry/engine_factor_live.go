@@ -12,13 +12,11 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -170,14 +168,13 @@ func factorLiveUsesHub(u *config.UnifiedConfig, configs []runner.Config, name st
 	return liveProviderTopology(u, accounts, name)
 }
 
-// factorLiveRunPlan is the resource-free plan of a factor live run: its topology, the strategies grouped by
-// account and the time-series-only accounts of a mixed run.
+// factorLiveRunPlan is the resource-free plan of a factor live run: its topology and the strategies grouped by
+// account.
 type factorLiveRunPlan struct {
 	hub           bool
 	groups        map[string][]runner.Config
 	merged        map[string]runner.Config
 	accounts      []string
-	tsAccounts    []string
 	sourceOptions data.SubscriptionPlanOptions
 }
 
@@ -214,192 +211,7 @@ func planFactorLiveRun(args *config.CmdArgs, spec *config.RunSpec, configs []run
 			return nil, err
 		}
 	}
-	plan.tsAccounts, err = timeSeriesOnlyAccounts(spec.Config(), plan.groups)
-	return plan, err
-}
-
-// timeSeriesOnlyAccounts lists the accounts the time-series policies trade on that run no factor strategy.
-func timeSeriesOnlyAccounts(u *config.UnifiedConfig, groups map[string][]runner.Config) ([]string, error) {
-	var accounts []string
-	for _, policy := range u.RunPolicy {
-		if policy.Engine != config.EngineTimeSeries {
-			continue
-		}
-		policyAccounts, err := u.PolicyAccounts(policy)
-		if err != nil {
-			return nil, err
-		}
-		for _, account := range policyAccounts {
-			if groups[account] == nil && !slices.Contains(accounts, account) {
-				accounts = append(accounts, account)
-			}
-		}
-	}
-	return accounts, nil
-}
-
-// runFactorLiveSpecWithArgs is the CLI/runtime integration boundary for factor
-// live runs, preserving command arguments, logging and the startup lifecycle.
-func runFactorLiveSpecWithArgs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string, out io.Writer, startup live.ShellStartupFunc) error {
-	if args == nil {
-		args = &config.CmdArgs{}
-	}
-	plan, err := planFactorLiveRun(args, spec, configs, name)
-	if err != nil {
-		return err
-	}
-	if plan.hub {
-		return runFactorHubSpec(ctx, args, spec, plan.groups, plan.merged, plan.accounts, plan.tsAccounts, out, startup, plan.sourceOptions)
-	}
-	return runFactorEmbeddedSpec(ctx, args, spec, plan, name, out, startup)
-}
-
-// embeddedLiveRun carries the prepared embedded accounts of one run.
-type embeddedLiveRun struct {
-	session     *explicitEntrySession
-	snapshot    *config.Snapshot
-	plan        *factorLiveRunPlan
-	bindings    []FactorLiveBinding
-	tsConfigs   map[string]runner.Config
-	tsBindings  map[string]FactorLiveBinding
-	tsFactories map[string]FactorLiveBindingFactory
-	factories   map[string]FactorLiveBindingFactory
-	venues      map[string]*accountVenue
-}
-
-// runFactorEmbeddedSpec runs the embedded account owners of a factor run: one session, all accounts prepared
-// before any strategy receives live observations, then one goroutine per account.
-func runFactorEmbeddedSpec(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, plan *factorLiveRunPlan, name string, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
-	run := &embeddedLiveRun{plan: plan, tsBindings: map[string]FactorLiveBinding{}, venues: map[string]*accountVenue{}}
-	var err error
-	if len(plan.tsAccounts) > 0 && spec.Config().Root.Env == core.RunEnvProd {
-		if run.tsConfigs, err = buildTimeSeriesLiveConfigs(spec); err != nil {
-			return err
-		}
-		if run.tsFactories, err = resolveFactorLiveFactories(spec, plan.tsAccounts, ""); err != nil {
-			return err
-		}
-	}
-	if run.factories, err = resolveFactorLiveFactories(spec, plan.accounts, name); err != nil {
-		return err
-	}
-	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, args, spec, "factor", "trade")
-	if openErr != nil {
-		return openErr
-	}
-	run.session, run.snapshot = session, snapshot
-	defer func() { resultErr = errors.Join(resultErr, closeFactorLiveSession(session, run.bindings)) }()
-	if err = run.openVenues(); err != nil {
-		return err
-	}
-	if profErr := session.liveLauncher(TopologyEmbedded).StartProfiles(); profErr != nil {
-		return profErr
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if err = run.prepare(ctx); err != nil {
-		return err
-	}
-	return run.start(ctx, cancel, out, startup)
-}
-
-// openVenues creates the broker sessions: every embedded account owner drives the session of its own broker
-// (accounts.<name>.venue).
-func (r *embeddedLiveRun) openVenues() error {
-	if _, err := r.session.ensureVenues(r.snapshot, core.RunModeLive); err != nil {
-		return err
-	}
-	for _, account := range r.plan.accounts {
-		venue, venueErr := r.session.accountVenue(r.snapshot.View(), account)
-		if venueErr != nil {
-			return venueErr
-		}
-		r.venues[account] = venue
-	}
-	return nil
-}
-
-// prepare builds the live bindings of every factor and time-series account.
-func (r *embeddedLiveRun) prepare(ctx context.Context) (err error) {
-	// prepareFactorLiveBindings is account-scoped; route each request to its
-	// already validated provider while retaining one cleanup lifecycle.
-	routedFactory := func(ctx context.Context, _ banexg.BanExchange, snapshot *config.Snapshot, cfg runner.Config) (FactorLiveBinding, error) {
-		factory := r.factories[cfg.AccountID]
-		if factory == nil {
-			return FactorLiveBinding{}, fmt.Errorf("account %s: live provider is not configured", cfg.AccountID)
-		}
-		// the session of the account's own broker
-		binding, err := factory(ctx, r.venues[cfg.AccountID].Exchange, snapshot, cfg)
-		binding.venue = r.venues[cfg.AccountID]
-		return binding, err
-	}
-	r.bindings, err = prepareFactorLiveBindings(ctx, routedFactory, nil, r.snapshot, r.plan.accounts, r.plan.merged)
-	if err != nil {
-		return err
-	}
-	for index, account := range r.plan.accounts {
-		if _, err := r.session.prepareMixedLiveBinding(r.snapshot, r.plan.merged[account], &r.bindings[index]); err != nil {
-			return err
-		}
-	}
-	for _, account := range r.plan.tsAccounts {
-		if r.tsFactories == nil {
-			continue
-		}
-		if err := r.prepareTimeSeries(ctx, account); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// prepareTimeSeries builds the binding of one time-series-only account.
-func (r *embeddedLiveRun) prepareTimeSeries(ctx context.Context, account string) error {
-	c := r.tsConfigs[account]
-	venue, _, refused, resolveErr := r.session.resolveAccount(r.snapshot.View(), &c)
-	if resolveErr != nil {
-		return resolveErr
-	}
-	r.tsConfigs[account] = c
-	binding, err := r.tsFactories[account](ctx, venue.Exchange, r.snapshot, c)
-	binding.venue, binding.refused = venue, refused
-	r.bindings = append(r.bindings, binding)
-	if err != nil {
-		return err
-	}
-	if _, err := r.session.prepareMixedLiveBinding(r.snapshot, r.tsConfigs[account], &r.bindings[len(r.bindings)-1]); err != nil {
-		return err
-	}
-	r.tsBindings[account] = r.bindings[len(r.bindings)-1]
-	return nil
-}
-
-// start runs one goroutine per account and joins their results; the first account to end cancels the others.
-func (r *embeddedLiveRun) start(ctx context.Context, cancel context.CancelFunc, out io.Writer, startup live.ShellStartupFunc) (resultErr error) {
-	writer := &factorLiveWriter{Writer: out}
-	total := len(r.plan.accounts) + len(r.plan.tsAccounts)
-	results := make(chan error, total)
-	for index, account := range r.plan.accounts {
-		group, binding := r.plan.groups[account], r.bindings[index]
-		go func() {
-			results <- r.session.runFactorsLiveWithStartup(ctx, r.snapshot, group, binding, writer, startup, r.plan.sourceOptions)
-			cancel()
-		}()
-	}
-	for _, account := range r.plan.tsAccounts {
-		go func() {
-			if binding, ok := r.tsBindings[account]; ok {
-				results <- r.session.runTimeSeriesExecutionAccount(ctx, r.snapshot, r.tsConfigs[account], binding, startup)
-			} else {
-				results <- r.session.runMixedLiveTSAccount(ctx, r.snapshot, account, startup)
-			}
-			cancel()
-		}()
-	}
-	for range total {
-		resultErr = errors.Join(resultErr, <-results)
-	}
-	return resultErr
+	return plan, nil
 }
 
 // Check all choices that need no session evidence before creating resources.

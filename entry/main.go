@@ -17,7 +17,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/opt"
+	optools "github.com/banbox/banbot/opt/tools"
 	runtimectx "github.com/banbox/banbot/runtime"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/sysx"
@@ -346,7 +346,7 @@ func newMergeAssetsCommand() *cobra.Command {
 				filesMap[snapshot.ParsePath(file)] = ""
 			}
 			outPath = snapshot.ParsePath(outPath)
-			if err := opt.MergeAssetsHtml(outPath, filesMap, textx.SplitSolid(lines, ",", true), false); err != nil {
+			if err := optools.MergeAssetsHtml(outPath, filesMap, textx.SplitSolid(lines, ",", true), false); err != nil {
 				return err
 			}
 			log.Info("assets merged", zap.String("path", outPath))

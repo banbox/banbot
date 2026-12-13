@@ -50,7 +50,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestF
 | `MaxDrawDownPct` / `maxDrawDownPct` | 全过程权益最大回撤百分比 |
 | `ShowDrawDownPct` / `showDrawDownPct` | 图表采样口径回撤，可能与全过程不同 |
 | `SharpeRatio`、`SortinoRatio` | 收益风险比率 |
-| `AnnualDays` / `annualDays` | Sharpe/Sortino 的年化因子（每年的日观测数），由 `AnnualFactor(endMS, cals...)` 按所交易品种的日历计算：全天候市场为 365，否则为每年交易日数 |
+| `AnnualDays` / `annualDays` | Sharpe/Sortino 的年化因子（每年的日观测数），由 `metrics.AnnualFactor(endMS, cals...)`（`opt/metrics`） 按所交易品种的日历计算：全天候市场为 365，否则为每年交易日数 |
 | `UlcerIndex`、`UlcerPerformanceIndex` | 指针指标，无法定义时可为 null |
 | `DailyEquity` / `dailyEquity` | `[UTC 日末毫秒, 权益]`，逐日不抽样 |
 | `GapExits`、`DelistExits` | 数据空洞/退市强平单数 |

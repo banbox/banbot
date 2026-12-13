@@ -43,7 +43,7 @@ func TestRunPlanPerCommandAndProfile(t *testing.T) {
 		if plan.Profile != tc.profile || plan.Profile.RunMode() != tc.mode || plan.Profile.UsesVenues() != tc.venues || plan.Profile.AnchorsAtRange() != tc.anchored || plan.Services != tc.services {
 			t.Errorf("%s: plan = %+v", tc.command, plan)
 		}
-		if plan.Route != RouteNone || plan.Topology != TopologyNone {
+		if plan.Engine != "" || plan.Topology != TopologyNone {
 			t.Errorf("%s: only trade carries a route and topology, got %+v", tc.command, plan)
 		}
 	}
@@ -62,7 +62,7 @@ func TestRunPlanTrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Profile != ProfileLive || plan.Route != RouteTimeSeries || plan.Topology != TopologyHub || plan.Env != core.RunEnvProd {
+	if plan.Profile != ProfileLive || plan.Engine != config.EngineTimeSeries || plan.Topology != TopologyHub || plan.Env != core.RunEnvProd {
 		t.Fatalf("default provider must plan a Hub time-series robot, got %+v", plan)
 	}
 	if !plan.Services.Notifier || !plan.Services.Crons || !plan.Services.Dashboard || !plan.Services.Profiles || plan.Services.VerifyAccounts {
@@ -79,7 +79,7 @@ func TestRunPlanEmbeddedTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Topology != TopologyEmbedded || plan.Route != RouteTimeSeries || !plan.Services.VerifyAccounts {
+	if plan.Topology != TopologyEmbedded || plan.Engine != config.EngineTimeSeries || !plan.Services.VerifyAccounts {
 		t.Fatalf("a custom provider must plan an embedded, verified robot: %+v", plan)
 	}
 	dry := strings.Replace(body, "env: prod", "env: dry_run", 1)

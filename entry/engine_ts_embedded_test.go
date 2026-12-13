@@ -204,7 +204,7 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		if err := runTimeSeriesExecution(context.Background(), nil, embeddedSpec, nil); err == nil || !strings.Contains(err.Error(), "embedded live adapters are forbidden") {
+		if err := runTrade(context.Background(), nil, embeddedSpec, nil, liveOptions{}); err == nil || !strings.Contains(err.Error(), "embedded live adapters are forbidden") {
 			t.Fatalf("dry_run reached a private embedded factory: %v", err)
 		}
 	}
@@ -226,7 +226,7 @@ func TestFactorHubDryRunRejectsUnimplementedFundingBeforeIO(t *testing.T) {
 	}
 	c := runner.Config{AccountID: "default"}
 	c.Manifest.Costs.FundingPolicy = "required-stream"
-	if err := runFactorLiveSpecWithArgs(context.Background(), nil, spec, []runner.Config{c}, "", nil, nil); err == nil || !strings.Contains(err.Error(), "simulated funding") {
+	if err := runLiveEngine(context.Background(), nil, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "simulated funding") {
 		t.Fatalf("dry_run silently dropped funding or reached IO: %v", err)
 	}
 }
