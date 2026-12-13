@@ -277,7 +277,7 @@
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
-| W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
+| W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 已完成 | refactor/w13-cifix；新增 `.github/workflows/test.yml`（quality + 真库 test）与复合动作 `setup-banbot`（CI 内改写 banexg 本地 replace），mcp-smoke 复用；rpc 四个渠道构造函数返回错误并带测试；删除无生产接缝的 `TestRealDBPlainPostgresBarFamilies`，`rita_round5_paused` 与 shared_borrow 的跳过改为返回/失败；biz/orders 与 runtime 的 `hub_settle_test.go:55` 跳过留给 W11-TSORDER |
 | W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
 | W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
 | W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 进行中 | |

@@ -164,44 +164,6 @@ SELECT s, 1500000000000 + g * 86400000::bigint * 400, 1, 2, 0.5, 1.5, 10 + g, 15
 	}
 }
 
-// A PostgreSQL server without TimescaleDB: the schema setup succeeds and the bar tables are plain tables.
-func TestRealDBPlainPostgresBarFamilies(t *testing.T) {
-	pool := ormtest.RealPgPrivateDB(t)
-	ctx := context.Background()
-	// runPgMigrations takes the concrete pool, so a schema handle answering timescaleProber cannot be injected.
-	t.Skip("plain-PostgreSQL schema setup needs a server without the timescaledb extension (no production seam to fake it)")
-	if err := runPgMigrations(ctx, pool); err != nil {
-		t.Fatalf("schema setup without timescaledb: %v", err)
-	}
-	if ormtest.PgScalar[bool](t, pool, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')`) {
-		t.Fatal("the extension was installed although it was reported unavailable")
-	}
-	ormtest.AssertPgBarColumns(t, pool)
-	if n := ormtest.PgScalar[int64](t, pool, `SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname LIKE 'bar\_%'`); n != int64(len(orm.StoredBarTables())) {
-		t.Fatalf("plain bar tables = %d, want %d", n, len(orm.StoredBarTables()))
-	}
-	// upgrade of a plain single-family database
-	ormtest.PgExec(t, pool, `DROP TABLE bar_crypto_1m`)
-	for _, stmt := range strings.Split(fmt.Sprintf(ormtest.LegacyPgKlineDDL, "kline_1m"), ";\n") {
-		ormtest.PgExec(t, pool, stmt)
-	}
-	ormtest.PgExec(t, pool, `INSERT INTO kline_1m (sid, time, open, high, low, close, volume) VALUES (7, 60000, 1, 1, 1, 1, 1)`)
-	ormtest.PgExec(t, pool, `INSERT INTO sranges (sid, tbl, timeframe, start_ms, stop_ms) VALUES (7, 'kline_1m', '1m', 60000, 120000)`)
-	ormtest.PgExec(t, pool, `DELETE FROM schema_migrations WHERE version >= 13`)
-	if err := runPgMigrations(ctx, pool); err != nil {
-		t.Fatalf("upgrade without timescaledb: %v", err)
-	}
-	if n := ormtest.PgScalar[int64](t, pool, `SELECT count(*) FROM bar_crypto_1m WHERE sid = 7`); n != 1 {
-		t.Fatalf("renamed plain table holds %d rows", n)
-	}
-	if n := ormtest.PgScalar[int64](t, pool, `SELECT count(*) FROM sranges WHERE tbl = 'bar_crypto_1m' AND sid = 7`); n != 1 {
-		t.Fatalf("sranges rows after the plain upgrade: %d", n)
-	}
-	if err := runPgMigrations(ctx, pool); err != nil {
-		t.Fatalf("second setup run: %v", err)
-	}
-}
-
 // The schema pass and the migration primitives against a (possibly shared) QuestDB: every write is immediately
 // followed by the migration step, so the step's own WAL waits are what makes the result correct.
 func TestRealDBQuestBarFamilies(t *testing.T) {
