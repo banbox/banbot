@@ -16,8 +16,6 @@ const (
 	recordsLedger             recordKind = 11
 	recordsPosition           recordKind = 12
 	recordsExternalPosition   recordKind = 13
-	recordsMigration          recordKind = 14
-	recordsLegacySource       recordKind = 15
 	recordsPlanIntent         recordKind = 16
 	recordsPaperOrder         recordKind = 17
 )
@@ -57,10 +55,6 @@ type memoryRecord struct {
 	PnlReclassification string
 	Instrument          string
 	Cost                string
-	SourceHash          string
-	SourceVersion       string
-	SchemaVersion       int64
-	MigrationId         string
 	PlanId              string
 	KeyJson             string
 	PostingID           int64
