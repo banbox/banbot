@@ -10,6 +10,8 @@
 package rtenv
 
 import (
+	"context"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -32,6 +34,18 @@ type Env struct {
 	// Markets are the runtime's markets. A venue is reached from an
 	// instrument through Markets.MarketOf / Symbols.MarketFor.
 	Markets *exg.Markets
+}
+
+// Context is the runtime's cancellation context: code below the composition roots takes its ctx from here (or
+// from its caller) instead of creating a root. An Env without a bound runtime state has no lifetime, so it
+// yields context.Background(); this is the one sanctioned fallback for such unbound handles.
+func (e *Env) Context() context.Context {
+	if e != nil && e.Core != nil {
+		if ctx := e.Core.Context(); ctx != nil {
+			return ctx
+		}
+	}
+	return context.Background()
 }
 
 // ConfigView returns the snapshot's configuration (nil without a snapshot).

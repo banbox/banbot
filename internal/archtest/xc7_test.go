@@ -21,6 +21,8 @@ import (
 //	ctxbg    context.Background()/TODO() belong in composition roots only; lower layers propagate the caller's ctx.
 //	timenow  time.Now() is for wall-clock concerns only (deadlines, timeouts, log/audit stamps, rate limits);
 //	         business time goes through btime.ClockState.
+//	logfacade logging goes through github.com/banbox/banexg/log (zap is imported for field constructors only):
+//	         zap.L()/zap.S() and the standard "log" package are forbidden.
 //
 // Composition roots (ctxRoots) are exempt from ctxbg. Every other violation must be listed in the matching
 // xc7_<rule>_allowlist.txt as "<file> <count>  # reason": counts may only shrink, and stale entries must be
@@ -83,7 +85,7 @@ func isErrOperand(e ast.Expr) bool {
 }
 
 type xc7Scan struct {
-	errorf, ctxbg, timenow []xc7Hit
+	errorf, ctxbg, timenow, logfacade []xc7Hit
 }
 
 func importName(f *ast.File, path, def string) string {
@@ -102,6 +104,10 @@ func importName(f *ast.File, path, def string) string {
 func scanXC7Source(fset *token.FileSet, f *ast.File, file string) xc7Scan {
 	var res xc7Scan
 	fmtN, ctxN, timeN := importName(f, "fmt", "fmt"), importName(f, "context", "context"), importName(f, "time", "time")
+	zapN := importName(f, "go.uber.org/zap", "zap")
+	if importName(f, "log", "log") != "" {
+		res.logfacade = append(res.logfacade, xc7Hit{file, 1})
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -131,6 +137,8 @@ func scanXC7Source(fset *token.FileSet, f *ast.File, file string) xc7Scan {
 					break
 				}
 			}
+		case zapN != "" && id.Name == zapN && (sel.Sel.Name == "L" || sel.Sel.Name == "S") && len(call.Args) == 0:
+			res.logfacade = append(res.logfacade, hit)
 		case ctxN != "" && id.Name == ctxN && (sel.Sel.Name == "Background" || sel.Sel.Name == "TODO"):
 			res.ctxbg = append(res.ctxbg, hit)
 		case timeN != "" && id.Name == timeN && sel.Sel.Name == "Now" && len(call.Args) == 0:
@@ -211,8 +219,8 @@ func writeXC7Allow(t *testing.T, rule, header string, cur map[string]int, old ma
 
 func TestXC7(t *testing.T) {
 	fset := token.NewFileSet()
-	counts := map[string]map[string]int{"errorf": {}, "ctxbg": {}, "timenow": {}}
-	lines := map[string]map[string][]int{"errorf": {}, "ctxbg": {}, "timenow": {}}
+	counts := map[string]map[string]int{"errorf": {}, "ctxbg": {}, "timenow": {}, "logfacade": {}}
+	lines := map[string]map[string][]int{"errorf": {}, "ctxbg": {}, "timenow": {}, "logfacade": {}}
 	for _, file := range xc7Files(t) {
 		f, err := parser.ParseFile(fset, filepath.Join("../..", file), nil, parser.SkipObjectResolution)
 		if err != nil {
@@ -233,14 +241,16 @@ func TestXC7(t *testing.T) {
 			add("ctxbg", s.ctxbg)
 		}
 		add("timenow", s.timenow)
+		add("logfacade", s.logfacade)
 	}
 	headers := map[string]string{
-		"errorf":  "# fmt.Errorf calls that format an error operand without %w (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
-		"ctxbg":   "# context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
-		"timenow": "# time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.\n# Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')\n",
+		"logfacade": "# zap.L()/zap.S() or the standard log package outside the logging facade (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
+		"errorf":    "# fmt.Errorf calls that format an error operand without %w (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
+		"ctxbg":     "# context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
+		"timenow":   "# time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.\n# Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')\n",
 	}
 	update := os.Getenv("UPDATE_XC7_ALLOWLIST") != ""
-	for _, rule := range []string{"errorf", "ctxbg", "timenow"} {
+	for _, rule := range []string{"errorf", "ctxbg", "timenow", "logfacade"} {
 		allow := readXC7Allow(t, rule)
 		if update {
 			writeXC7Allow(t, rule, headers[rule], counts[rule], allow)
@@ -267,7 +277,7 @@ func TestXC7(t *testing.T) {
 
 func TestXC7Detect(t *testing.T) {
 	src := `package p
-import ("context"; "fmt"; "time")
+import ("context"; "fmt"; "log"; "time"; "go.uber.org/zap")
 func f(err error, name string) {
 	_ = fmt.Errorf("a %v", err)
 	_ = fmt.Errorf("a %w", err)
@@ -275,6 +285,8 @@ func f(err error, name string) {
 	_ = fmt.Errorf("a %s", err.Error())
 	_ = context.Background()
 	_ = time.Now()
+	_ = zap.L()
+	_ = log.Prefix()
 }
 `
 	fset := token.NewFileSet()
@@ -283,7 +295,7 @@ func f(err error, name string) {
 		t.Fatal(err)
 	}
 	s := scanXC7Source(fset, f, "p.go")
-	if len(s.errorf) != 2 || len(s.ctxbg) != 1 || len(s.timenow) != 1 {
+	if len(s.errorf) != 2 || len(s.ctxbg) != 1 || len(s.timenow) != 1 || len(s.logfacade) != 2 {
 		t.Fatalf("got errorf=%d ctxbg=%d timenow=%d", len(s.errorf), len(s.ctxbg), len(s.timenow))
 	}
 }

@@ -454,7 +454,7 @@ func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMa
 func initializeLeverageBrackets(exchange banexg.BanExchange, account string, marketSnapshot bool) {
 	if marketSnapshot {
 		if err := exg.InitLeverageBrackets(exchange); err != nil {
-			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
+			log.Warn("InitLeverageBrackets fail", zap.String("error", err.Short()))
 		}
 		return
 	}
@@ -465,13 +465,13 @@ func initializeLeverageBrackets(exchange banexg.BanExchange, account string, mar
 		return
 	}
 	if err.Code == errs.CodeCredsRequired {
-		log.Warn("no API credentials, use default leverage brackets for maint margin", zap.String("err", err.Short()))
+		log.Warn("no API credentials, use default leverage brackets for maint margin", zap.String("error", err.Short()))
 	} else {
 		log.Error("LoadLeverageBrackets fail, skip, maint margin calculation may have large deviation",
-			zap.String("err", err.Short()))
+			zap.String("error", err.Short()))
 	}
 	if err = exg.InitLeverageBrackets(exchange); err != nil {
-		log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
+		log.Warn("InitLeverageBrackets fail", zap.String("error", err.Short()))
 	}
 }
 

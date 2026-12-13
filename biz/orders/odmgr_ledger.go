@@ -120,7 +120,7 @@ func (o *SimBroker) noteReject(od *ormo.InOutOrder, code string, enter bool) {
 	if o.rejects[key] == 1 {
 		write = o.Logger().Warn
 	}
-	write("order rejected by the account ledger", zap.String("acc", o.Account), zap.String("od", od.Key()),
+	write("order rejected by the account ledger", zap.String("account", o.Account), zap.String("od", od.Key()),
 		zap.String("code", code), zap.Bool("enter", enter))
 }
 

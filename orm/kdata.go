@@ -656,7 +656,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 				outErr = updErr
 			} else {
 				log.Warn("UpdateKRange fail", zap.Int32("sid", exs.ID), zap.String("tf", timeFrame),
-					zap.String("err", updErr.Short()))
+					zap.String("error", updErr.Short()))
 			}
 		}
 		if outErr == nil {
@@ -698,7 +698,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 		tfs, err := sess.barEnrichGapTimeframes(ctx, exs.ID, kind)
 		if err != nil {
 			sess.storage.warnBarEnrich("read bar enrichment gaps fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
-				zap.String("err", err.Short()))
+				zap.String("error", err.Short()))
 			return true
 		}
 		for _, tf := range tfs {
@@ -716,7 +716,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 		}
 		if err != nil {
 			sess.storage.warnBarEnrich("bar enrichment retry fail, the gap is kept for the next download", zap.String("symbol", exs.Symbol),
-				zap.Int32("sid", exs.ID), zap.String("tf", tf), zap.String("err", err.Short()))
+				zap.Int32("sid", exs.ID), zap.String("tf", tf), zap.String("error", err.Short()))
 			return true
 		}
 	}
@@ -961,7 +961,7 @@ func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*In
 	barNum := int((endMS - startMS) / tfMSecs)
 	var pBar *cliui.PrgBar
 	if barNum*len(exsList) > 99000 || len(exsList) > 10 || prg != nil {
-		log.Info("bulk down", zap.String("timeframe", timeFrame), zap.Int("pairs", len(exsList)),
+		log.Info("bulk down", zap.String("tf", timeFrame), zap.Int("pairs", len(exsList)),
 			zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)), zap.Int("len", barNum))
 		pBar = cliui.NewPrgBar(len(exsList)*core.StepTotal, "BulkDown")
 		defer pBar.Close()
@@ -1059,7 +1059,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *Catalog, exchange banexg.BanE
 		return err
 	}
 	if err != nil {
-		log.Error("resolve pairs fail", zap.String("err", err.Short()))
+		log.Error("resolve pairs fail", zap.String("error", err.Short()))
 	}
 	if canDownload {
 		var sess *Queries
@@ -1322,7 +1322,7 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *Queries, exchange b
 	res, err := SyncAdjustments(ctx, sess, exchange, exs, nowMS)
 	if err != nil {
 		seen.Forget(exs.ID)
-		log.Warn("sync adjustments fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID), zap.String("err", err.Short()))
+		log.Warn("sync adjustments fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID), zap.String("error", err.Short()))
 		return
 	}
 	if res != nil && res.Factors != nil && len(res.Factors.Added) > 0 {

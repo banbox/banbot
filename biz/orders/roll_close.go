@@ -60,7 +60,7 @@ func (x *localRoll) Begin(b *rollspkg.RollBook, job *strat.StratJob, ods []*ormo
 	for _, od := range ods {
 		got, err := o.exitOrder(od, req)
 		if err != nil {
-			o.Logger().Error("close the old contract at the roll failed", zap.String("sym", od.Symbol), zap.Error(err))
+			o.Logger().Error("close the old contract at the roll failed", zap.String("symbol", od.Symbol), zap.Error(err))
 			continue
 		}
 		if got != nil && got.Exit != nil {
@@ -95,10 +95,10 @@ func (x *localRoll) Try(b *rollspkg.RollBook, leg *rollspkg.RollLeg, od *ormo.In
 	log := o.Logger()
 	raw, err := o.oldContractBar(old, bar)
 	if err != nil {
-		log.Warn("read the old contract bar at the roll failed", zap.String("sym", old.Symbol), zap.Error(err))
+		log.Warn("read the old contract bar at the roll failed", zap.String("symbol", old.Symbol), zap.Error(err))
 	}
 	if raw == nil && err == nil && leg.Tries == 0 {
-		log.Warn("old contract has no bar at the roll, closing at its last known price", zap.String("sym", old.Symbol), zap.Int64("at", bar.TimeMS))
+		log.Warn("old contract has no bar at the roll, closing at its last known price", zap.String("symbol", old.Symbol), zap.Int64("at", bar.TimeMS))
 		o.rollFallbackClose(od, false)
 		return rollspkg.RollTry{Kind: rollspkg.TryForced, Reason: rollspkg.RollReasonNoMarket}
 	}

@@ -141,7 +141,7 @@ func (s *FinScheduler) RunDue(ctx context.Context, nowMS int64) int {
 	}
 	if ran > 0 && s.Refresh != nil {
 		if changed, err := s.Refresh(ctx); err != nil {
-			s.Deps.Logger().Warn("refresh fundamentals fail", zap.String("err", err.Short()))
+			s.Deps.Logger().Warn("refresh fundamentals fail", zap.String("error", err.Short()))
 		} else if changed > 0 {
 			s.Deps.Logger().Info("fundamentals refreshed", zap.Int("timelines", changed))
 		}
@@ -153,9 +153,6 @@ func (s *FinScheduler) RunDue(ctx context.Context, nowMS int64) int {
 func (s *FinScheduler) Run(ctx context.Context) {
 	if s == nil {
 		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	ticker := time.NewTicker(finSchedulerTick)
 	defer ticker.Stop()

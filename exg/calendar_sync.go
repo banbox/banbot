@@ -314,7 +314,7 @@ func (s *CalendarSyncer) providerDays(ctx context.Context, provider calendarSour
 		if provider.span != nil {
 			declared, err := provider.span.FetchCalendarSpan(arg, nil)
 			if err != nil {
-				log.Warn("calendar: provider span is not available", zap.String("calendar", ref.ID), zap.String("market", arg), zap.String("err", err.Short()))
+				log.Warn("calendar: provider span is not available", zap.String("calendar", ref.ID), zap.String("market", arg), zap.String("error", err.Short()))
 				continue
 			}
 			if span = declared; span != nil {

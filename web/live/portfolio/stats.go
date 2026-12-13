@@ -64,7 +64,7 @@ func (h *Portfolio) SyncWallet(wallet *acct.VenueBalances, force bool) error {
 		return err
 	}
 	rsp.Info = nil
-	log.Info("RefreshWallet", zap.String("acc", wallet.Account), zap.Any("rsp", rsp))
+	log.Info("RefreshWallet", zap.String("account", wallet.Account), zap.Any("rsp", rsp))
 	return nil
 }
 
@@ -288,7 +288,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		totalLegal = metrics.Equity
 	} else {
 		if err := h.SyncWallet(wallets, false); err != nil {
-			log.Warn("refresh stale wallet fail", zap.String("acc", acc), zap.Error(err))
+			log.Warn("refresh stale wallet fail", zap.String("account", acc), zap.Error(err))
 		}
 		totalLegal = wallets.TotalLegal(nil, true)
 	}

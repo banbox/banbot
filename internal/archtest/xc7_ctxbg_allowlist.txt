@@ -1,119 +1,101 @@
 # context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
-banio/banio.go 8  # pending cleanup
-biz/account/ledger_option_bond.go 1  # pending cleanup
-biz/orders/hub_account_reader.go 1  # pending cleanup
-biz/orders/odmgr.go 1  # pending cleanup
-biz/orders/shared_metrics.go 1  # pending cleanup
-biz/orders/shared_order_mgr.go 8  # pending cleanup
-biz/orders/shared_projection.go 8  # pending cleanup
-biz/trader/equity_curve.go 1  # pending cleanup
-config/common.go 1  # pending cleanup
-control/killswitch_guard.go 1  # pending cleanup
-core/runtime_state.go 2  # pending cleanup
-data/feaserver/server.go 1  # pending cleanup
-data/fundamentals/fin_sched.go 1  # pending cleanup
-data/kline_enrich.go 1  # pending cleanup
-data/replay/hist_provider.go 1  # pending cleanup
-data/replay/ws_loader.go 1  # pending cleanup
-data/runtime_deps.go 1  # pending cleanup
-data/source/funding_rate_source.go 2  # pending cleanup
-data/source/open_interest_source.go 2  # pending cleanup
-data/source/price_kline_source.go 2  # pending cleanup
-data/source/refseries_runner.go 2  # pending cleanup
-data/source/refseries_sources.go 1  # pending cleanup
-data/source/series_source.go 1  # pending cleanup
-data/spider/series_save.go 2  # pending cleanup
-data/spider/spider.go 2  # pending cleanup
-execution/account/account_owner.go 1  # pending cleanup
-execution/account/account_service.go 10  # pending cleanup
-execution/account/account_service_reports.go 2  # pending cleanup
-execution/account/adapter.go 8  # pending cleanup
-execution/account/order_halt.go 2  # pending cleanup
-execution/account/pending_coordination.go 1  # pending cleanup
-execution/account/strategy_rebalance.go 2  # pending cleanup
-execution/hub/hub.go 1  # pending cleanup
-execution/hub/hub_policy_cancel.go 1  # pending cleanup
-execution/hub/settle_remote.go 2  # pending cleanup
-execution/store/storage_schema.go 1  # pending cleanup
-execution/store/store.go 2  # pending cleanup
-execution/venue/paper.go 3  # pending cleanup
-execution/venue/paper_book.go 2  # pending cleanup
-execution/venue/paper_persistence.go 2  # pending cleanup
-exg/calendar_sync.go 2  # pending cleanup
-factor/barrier.go 1  # pending cleanup
-factor/panel_fin.go 1  # pending cleanup
-factor/runner/account_sink.go 1  # pending cleanup
-factor/runner/live.go 2  # pending cleanup
-factor/runner/policy_scope.go 1  # pending cleanup
-factor/runner/script_hooks.go 1  # pending cleanup
-factor/stat/events.go 1  # pending cleanup
-goods/bars.go 2  # pending cleanup
-goods/filter_list.go 2  # pending cleanup
-goods/fin_refdata.go 3  # pending cleanup
-goods/script_filter.go 1  # pending cleanup
-live/scriptsignal/runner.go 1  # pending cleanup
-llm/model.go 1  # pending cleanup
-notify/notify.go 1  # pending cleanup
-opt/backtest.go 2  # pending cleanup
-opt/pairpicker_script.go 1  # pending cleanup
-opt/report_deps.go 2  # pending cleanup
-orm/adj_factor_store.go 1  # pending cleanup
-orm/bar_enrich_gap.go 1  # pending cleanup
-orm/base.go 5  # pending cleanup
-orm/calendars.go 1  # pending cleanup
-orm/compact.go 2  # pending cleanup
-orm/corp_action_sync.go 2  # pending cleanup
-orm/exsymbol.go 11  # pending cleanup
-orm/instrument_sync.go 3  # pending cleanup
-orm/kdata.go 13  # pending cleanup
-orm/kline.go 25  # pending cleanup
-orm/ohlcv_series.go 8  # pending cleanup
-orm/ormo/archive.go 1  # pending cleanup
-orm/ormo/base.go 1  # pending cleanup
-orm/ormo/bot_task.go 1  # pending cleanup
-orm/ormo/equity_snapshot.go 2  # pending cleanup
-orm/ormo/order_persist.go 1  # pending cleanup
-orm/ormo/order_query.go 3  # pending cleanup
-orm/ormo/order_records.go 4  # pending cleanup
-orm/ormo/wallet_snapshot.go 7  # pending cleanup
-orm/ormu/base.go 1  # pending cleanup
-orm/pg_queries.go 11  # pending cleanup
-orm/pub_kline_queries.go 5  # pending cleanup
-orm/pub_meta_queries.go 1  # pending cleanup
-orm/read_context.go 1  # pending cleanup
-orm/refseries_fx.go 1  # pending cleanup
-orm/schema_lock.go 2  # pending cleanup
-orm/sqlitex/sqlitex.go 1  # pending cleanup
-orm/srange_query.go 2  # pending cleanup
-orm/tools.go 1  # pending cleanup
-orm/verify.go 2  # pending cleanup
-research/assessment.go 2  # pending cleanup
-research/run.go 1  # pending cleanup
-rpc/channel.go 2  # pending cleanup
-rpc/session.go 3  # pending cleanup
-rpc/telegram.go 2  # pending cleanup
-runtime/order_notify.go 1  # pending cleanup
-runtime/shared_sources_update.go 1  # pending cleanup
-script/stratjs/adapter.go 1  # pending cleanup
-series/fin.go 1  # pending cleanup
-strat/job_option_bond.go 2  # pending cleanup
-tools/dataio/tools.go 3  # pending cleanup
-web/agent/http.go 1  # pending cleanup
-web/base/api_kline.go 1  # pending cleanup
-web/base/order_excursion.go 1  # pending cleanup
-web/dev/backtest/common.go 1  # pending cleanup
-web/dev/common/core.go 1  # pending cleanup
-web/dev/common/task_build.go 1  # pending cleanup
-web/dev/mcp_runtime.go 1  # pending cleanup
-web/live/access/auth.go 1  # pending cleanup
-web/live/common/ledger.go 1  # pending cleanup
-web/live/dashboard/events_ws.go 2  # pending cleanup
-web/live/gwlink/agent_api.go 1  # pending cleanup
-web/live/main.go 1  # pending cleanup
-web/mcp/gateway/gateway.go 1  # pending cleanup
-web/workspace/deploy/deploy_process_output.go 1  # pending cleanup
-web/workspace/pkg/service.go 1  # pending cleanup
-web/workspace/scriptrun/runner.go 2  # pending cleanup
-web/workspace/task/sched/backtest.go 1  # pending cleanup
-web/workspace/task/sched/maintenance.go 1  # pending cleanup
+banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
+biz/account/ledger_option_bond.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/hub_account_reader.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/odmgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/shared_metrics.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/shared_order_mgr.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+config/common.go 1  # bounded host probe at config load, no runtime exists yet
+control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
+core/runtime_state.go 2  # core.State is the runtime composition root: the root ctx is born here
+data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
+data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
+data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
+data/source/series_source.go 1  # plan building takes no ctx yet; thread one through DataSourceCatalog.Plan
+data/spider/spider.go 2  # spider process lifecycle root (no parent: standalone data server)
+execution/account/account_owner.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_service.go 10  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_service_reports.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/adapter.go 8  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/order_halt.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/pending_coordination.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/strategy_rebalance.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/hub/hub.go 1  # hub owner lifecycle root
+execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after the request ctx is canceled
+execution/hub/settle_remote.go 2  # bounded settlement RPC owned by the remote settler
+execution/store/storage_schema.go 1  # schema boundary transaction outside any request
+execution/store/store.go 2  # ctx-less store convenience methods (callers use the *Context variants)
+execution/venue/paper.go 3  # paper venue ctx-less convenience methods
+execution/venue/paper_book.go 2  # paper venue ctx-less convenience methods
+execution/venue/paper_persistence.go 2  # paper persistence runs detached from callers
+exg/calendar_sync.go 2  # pending cleanup: exg is being restructured, clean up after its split lands
+factor/barrier.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/panel_fin.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/runner/account_sink.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/runner/live.go 2  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/runner/policy_scope.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/runner/script_hooks.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+factor/stat/events.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+live/scriptsignal/runner.go 1  # runner lifecycle root
+llm/model.go 1  # model construction, no I/O
+notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
+opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
+opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)
+orm/adj_factor_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/bar_enrich_gap.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/base.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/calendars.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/compact.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/corp_action_sync.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/exsymbol.go 11  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/instrument_sync.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/kdata.go 13  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/kline.go 25  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ohlcv_series.go 8  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/archive.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/base.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/bot_task.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/equity_snapshot.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/order_persist.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/order_query.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/order_records.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormo/wallet_snapshot.go 7  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/ormu/base.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/pg_queries.go 11  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/pub_kline_queries.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/pub_meta_queries.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/read_context.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/refseries_fx.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/schema_lock.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/sqlitex/sqlitex.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/srange_query.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/tools.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/verify.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
+research/assessment.go 2  # ctx-less convenience wrappers; the *Context variants take the caller ctx
+research/run.go 1  # local sqlite cache transaction, no caller ctx
+rpc/channel.go 2  # channel lifecycle root
+rpc/session.go 3  # session lifecycle root and ctx-less SendMsg convenience
+rpc/telegram.go 2  # telegram lifecycle root
+rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
+runtime/order_notify.go 1  # notifier start outside a request
+runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
+script/stratjs/adapter.go 1  # JS call without a bound runtime ctx
+strat/job_option_bond.go 2  # pending cleanup: strat is being restructured, clean up after its split lands
+tools/dataio/tools.go 3  # offline data tools CLI (composition root)
+web/base/api_kline.go 1  # handler fallback for a deps without a bound State
+web/dev/common/core.go 1  # web server lifecycle root
+web/dev/mcp_runtime.go 1  # bounded shutdown after the serving ctx is canceled
+web/live/access/auth.go 1  # request-less auth probe
+web/live/common/ledger.go 1  # dashboard fallback when no runtime State is bound
+web/live/dashboard/events_ws.go 2  # websocket session lifecycle root
+web/live/gwlink/agent_api.go 1  # agent server lifecycle root
+web/live/main.go 1  # gateway link lifecycle root
+web/mcp/gateway/gateway.go 1  # bounded shutdown after the serving ctx is canceled
+web/workspace/deploy/deploy_process_output.go 1  # bounded external-process wait
+web/workspace/pkg/service.go 1  # service lifecycle root
+web/workspace/scriptrun/runner.go 2  # script run lifecycle root and bounded final save
+web/workspace/task/sched/backtest.go 1  # scheduler worker lifecycle root
+web/workspace/task/sched/maintenance.go 1  # bounded maintenance task

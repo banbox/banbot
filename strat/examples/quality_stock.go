@@ -95,13 +95,13 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					st.day, st.triedToday = evt.Day, false
 				case strat.EvtCorpAction:
 					st.corpEvents++
-					log.Info("corporate action", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol))
+					log.Info("corporate action", zap.String("strategy", "quality_stock"), zap.String("pair", s.Ins.Symbol))
 				case strat.EvtOrderRejected:
 					st.rejects[evt.Reject.Reason]++
 					if evt.Reject.Enter {
 						st.triedToday = true
 					}
-					log.Warn("order rejected", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol),
+					log.Warn("order rejected", zap.String("strategy", "quality_stock"), zap.String("pair", s.Ins.Symbol),
 						zap.String("reason", evt.Reject.Reason), zap.Bool("enter", evt.Reject.Enter))
 				}
 			},

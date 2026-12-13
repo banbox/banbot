@@ -81,18 +81,18 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 		exchange, exgErr := deps.Markets.AccountExchange(account)
 		if exgErr != nil {
 			// no market with a broker is bound to the account: it cannot trade, there is nothing to check
-			logger.Warn("live account check skipped", zap.String("acc", account), zap.Error(exgErr))
+			logger.Warn("live account check skipped", zap.String("account", account), zap.Error(exgErr))
 			continue
 		}
 		res := runAccountCheck(lang, exchange, account, expected, settleCoins, accountMarginAware(deps.Markets, account))
 		summary := buildAccSummary(lang, account, res)
-		logger.Info("live account check", zap.String("acc", account), zap.String("summary", summary))
+		logger.Info("live account check", zap.String("account", account), zap.String("summary", summary))
 		if len(res.warns) > 0 {
-			logger.Warn("live account check", zap.String("acc", account), zap.String("warn", "WARN: "+strings.Join(res.warns, "; ")))
+			logger.Warn("live account check", zap.String("account", account), zap.String("warn", "WARN: "+strings.Join(res.warns, "; ")))
 		}
 		if len(res.errors) > 0 {
 			errMsg := "ERROR: " + strings.Join(res.errors, "; ")
-			logger.Error("account disabled", zap.String("acc", account), zap.String("error", errMsg))
+			logger.Error("account disabled", zap.String("account", account), zap.String("error", errMsg))
 			if deps.Notifications != nil {
 				notify.SendMap(deps.Notifications, map[string]interface{}{
 					"type":    rpc.MsgTypeException,

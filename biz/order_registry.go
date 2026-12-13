@@ -43,7 +43,7 @@ func CleanUpOdMgr(state *TradingState) *errs.Error {
 			if firstErr == nil {
 				firstErr = currentErr
 			} else {
-				log.Error("clean runtime odMgr fail", zap.String("acc", account), zap.Error(currentErr))
+				log.Error("clean runtime odMgr fail", zap.String("account", account), zap.Error(currentErr))
 			}
 		}
 	}

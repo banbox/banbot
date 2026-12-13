@@ -1,7 +1,6 @@
 package goods
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -138,7 +137,7 @@ func (f *ScriptFilter) run(deps *FilterContext, pairs []string, timeMS int64) ([
 	for i, p := range pairs {
 		candidates[i] = p
 	}
-	res, err := prog.Call(context.Background(), script.CallInput{
+	res, err := prog.Call(deps.context(), script.CallInput{
 		Slot:      script.SlotFilter,
 		Input:     map[string]any{"pairs": candidates, "symbols": candidates, "asof": timeMS},
 		Params:    f.Params,

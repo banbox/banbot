@@ -202,12 +202,7 @@ func (d *ReportDeps) wallet() *acct.VenueBalances {
 }
 
 func (d *ReportDeps) context() context.Context {
-	if d.Core != nil {
-		if ctx := d.Core.Context(); ctx != nil {
-			return ctx
-		}
-	}
-	return context.Background()
+	return (&rtenv.Env{Core: d.Core}).Context()
 }
 
 func (d *ReportDeps) logger() *zap.Logger {
@@ -343,7 +338,7 @@ func (d *ReportDeps) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.E
 		// detail and order evidence instead of failing with DbConnFail/context
 		// canceled. The storage itself is still released by the callback below.
 		if err != nil && ctx != nil && ctx.Err() != nil {
-			queries, conn, err = d.Storage.Conn(context.Background())
+			queries, conn, err = d.Storage.Conn(context.WithoutCancel(ctx))
 		}
 		if err != nil {
 			return nil, nil, err

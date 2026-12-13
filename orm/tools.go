@@ -1320,7 +1320,7 @@ func importCalendarsWithDeps(deps KDataTransferDeps, cals []*CalendarSet) *errs.
 			if _, err = calSess.SaveCalendar(ctx, up); err != nil {
 				// A range that does not touch the stored coverage cannot be merged: keep what is stored.
 				deps.logger().Warn("skip calendar import range", zap.String("calendar", cal.Id),
-					zap.Int32("from", part.from), zap.Int32("to", part.to), zap.String("err", err.Short()))
+					zap.Int32("from", part.from), zap.Int32("to", part.to), zap.String("error", err.Short()))
 				continue
 			}
 			added += len(up.Days)

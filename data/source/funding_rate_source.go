@@ -97,9 +97,6 @@ func (s *FundingRateDataSource) FetchHistory(ctx context.Context, sub *orm.Subsc
 	if startMS >= endMS {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -272,9 +269,6 @@ func parsePositiveInt64(raw any) int64 {
 func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.Subscription, sink DataSink) error {
 	if len(subs) == 0 || sink == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {

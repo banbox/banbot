@@ -451,7 +451,7 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 		res, err := sess.SyncRollTable(ctx, cont, rule)
 		if err != nil {
 			sess.storage.rollSeen.Forget(cont.ID)
-			log.Warn("sync roll table fail", zap.String("symbol", cont.Symbol), zap.Int32("sid", cont.ID), zap.String("err", err.Short()))
+			log.Warn("sync roll table fail", zap.String("symbol", cont.Symbol), zap.Int32("sid", cont.ID), zap.String("error", err.Short()))
 			continue
 		}
 		if len(res.Added) > 0 {

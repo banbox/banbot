@@ -191,7 +191,7 @@ func (w *VenueBalances) logLedger(msg string, fields ...any) {
 	for i := 0; i+1 < len(fields); i += 2 {
 		zf = append(zf, zap.Any(fmt.Sprint(fields[i]), fields[i+1]))
 	}
-	w.RuntimeCore.Log().Warn(msg, append(zf, zap.String("acc", w.Account))...)
+	w.RuntimeCore.Log().Warn(msg, append(zf, zap.String("account", w.Account))...)
 }
 
 func (w *VenueBalances) EnvReal() bool {
@@ -467,7 +467,7 @@ func (w *VenueBalances) Equity() (float64, bool) {
 func (w *VenueBalances) warnUnpriced(currency string) {
 	if _, loaded := w.skipWarned.LoadOrStore(currency, struct{}{}); !loaded && w.RuntimeCore != nil {
 		w.RuntimeCore.Log().Warn("wallet currency has no conversion rate to the base currency and is not valued (add the pair's data or fx_rates)",
-			zap.String("acc", w.Account), zap.String("currency", currency), zap.String("base", w.base))
+			zap.String("account", w.Account), zap.String("currency", currency), zap.String("base", w.base))
 	}
 }
 
@@ -876,6 +876,6 @@ func (w *VenueBalances) RefreshIfStaleWith(exchange banexg.BanExchange, maxAgeMS
 	if _, err := w.syncBalancesLocked(exchange); err != nil {
 		return err
 	}
-	log.Info("refreshed stale wallet balances", zap.String("acc", w.Account))
+	log.Info("refreshed stale wallet balances", zap.String("account", w.Account))
 	return nil
 }

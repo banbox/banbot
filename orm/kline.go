@@ -409,7 +409,7 @@ func getUnFinish(sess *Queries, sid int32, timeFrame string, startMS, endMS int6
 		stopMS = nowMS
 	}
 	if err2 := sess.SetUnfinish(sid, timeFrame, stopMS, bar); err2 != nil {
-		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err2.Short()))
+		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("error", err2.Short()))
 	}
 	return bar, stopMS, nil
 }
@@ -1420,7 +1420,7 @@ func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *er
 
 	var totalFixed int
 	for tf, sids := range tfGroups {
-		log.Info("fixing sranges zeros", zap.String("timeframe", tf), zap.Int("count", len(sids)))
+		log.Info("fixing sranges zeros", zap.String("tf", tf), zap.Int("count", len(sids)))
 		ranges, err := q.CalcKLineRanges(tf, sids)
 		if err != nil {
 			return err

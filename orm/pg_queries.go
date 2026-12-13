@@ -76,7 +76,7 @@ ORDER BY time`, projection, tblName, sid, buildPgTimeFilter(startMs, endMs))
 		}
 		log.Debug("timescale query ohlcv",
 			zap.Int32("sid", sid),
-			zap.String("timeframe", timeframe),
+			zap.String("tf", timeframe),
 			zap.String("table", tblName),
 			zap.String("sub_tf", subTF),
 			zap.Int("agg_rate", rate),

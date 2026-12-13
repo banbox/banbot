@@ -175,9 +175,6 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 	if startMS >= endMS {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -397,9 +394,6 @@ func isFiniteOHLC(open, high, low, closeVal float64) bool {
 func (s *PriceKlineDataSource) SubscribeLive(ctx context.Context, subs []*orm.Subscription, sink DataSink) error {
 	if len(subs) == 0 || sink == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {

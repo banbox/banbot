@@ -183,7 +183,7 @@ func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExc
 	res, err := SyncFinReports(ctx, q, exchange, ins, opts)
 	if err != nil {
 		seen.Forget(ins.ID)
-		log.Warn("sync fundamentals fail", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID), zap.String("err", err.Short()))
+		log.Warn("sync fundamentals fail", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID), zap.String("error", err.Short()))
 	}
 	if res != nil && res.Written > 0 {
 		log.Info("fundamentals extended", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID),

@@ -122,9 +122,6 @@ func (s *RefSeriesSource) SubscribeLive(ctx context.Context, subs []*orm.Subscri
 	if len(subs) == 0 || sink == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	lastEnd := make(map[int32]int64, len(subs))
 	nowMS := s.nowMS()

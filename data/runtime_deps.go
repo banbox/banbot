@@ -431,12 +431,10 @@ func (d *RuntimeDeps) Context() context.Context {
 	if d != nil && d.SubscriptionContext != nil {
 		return d.SubscriptionContext
 	}
-	if d != nil && d.Core != nil {
-		if ctx := d.Core.Context(); ctx != nil {
-			return ctx
-		}
+	if d == nil {
+		return context.Background()
 	}
-	return context.Background()
+	return d.Env.Context()
 }
 
 func (d *RuntimeDeps) DataDirPath() string {
