@@ -21,7 +21,7 @@ func TestKlineReadContextCancelsBlockedSQLAndPreservesOwners(t *testing.T) {
 	original := catalog.On(ormStorage.NewWithStorage(db, storage)).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1704067380000, Backtest: true, NoDownload: true})
 	original = original.WithExchange(&orm.MarketLoadArgsExchange{InfoX: &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}})
 	query := original.WithReadContext(ctx)
-	if query.Store != storage || query.Symbols != symbols || query.Options != original.Options || original.DB != db {
+	if query.Store != storage || query.SymbolSrc != symbols || query.Options != original.Options || original.DB != db {
 		t.Fatal("reader wrapper changed runtime identity or original query")
 	}
 	done := make(chan error, 1)

@@ -15,7 +15,7 @@ func TestDownloadMarketTypeWithoutBoundMarket(t *testing.T) {
 	if got := On(none).downloadMarketType(ins); got != "" {
 		t.Fatalf("nil query: %q", got)
 	}
-	if got := On((&storage.Queries{Symbols: catalog.NewCatalogForVenue("binance")})).downloadMarketType(ins); got != "" {
+	if got := On((&storage.Queries{SymbolSrc: catalog.NewCatalogForVenue("binance")})).downloadMarketType(ins); got != "" {
 		t.Fatalf("catalog without markets: %q", got)
 	}
 }

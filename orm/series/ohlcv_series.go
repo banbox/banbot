@@ -530,7 +530,7 @@ func (q Store) getSeriesFieldsRawMode(exs *orm.Instrument, timeFrame string, fie
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	var line *orm.FactorLine
 	// Combined is populated from banexg.Market.Combined at the symbol boundary.
-	if exs.Combined || (q.Queries != nil && q.Symbols != nil) {
+	if exs.Combined || (q.Queries != nil && q.SymbolSrc != nil) {
 		var err *errs.Error
 		if line, err = adjust.On(q.Queries).GetFactorLine(context.Background(), exs.ID); err != nil {
 			return nil, nil, err

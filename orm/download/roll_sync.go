@@ -80,7 +80,7 @@ func (q Store) rollCheck(cont *orm.Instrument) *errs.Error {
 	if !cont.Combined || cont.Kind != orm.KindFuture || cont.Product == "" {
 		return errs.NewMsg(core.ErrBadConfig, "roll table: %s is not a continuous futures instrument (combined, future, with a product)", cont.Symbol)
 	}
-	if q.Queries == nil || q.Symbols == nil {
+	if q.Queries == nil || q.SymbolSrc == nil {
 		return errs.NewMsg(core.ErrBadConfig, "roll table: a catalog is required to list the contracts")
 	}
 	return nil
@@ -409,8 +409,8 @@ func (q Store) MappedContract(ctx context.Context, cont *orm.Instrument, atMS in
 	if p.Ins != nil {
 		return p.Ins, true
 	}
-	if q.Queries != nil && q.Symbols != nil {
-		if ins := q.Symbols.BySID(p.SubID); ins != nil {
+	if q.Queries != nil && q.SymbolSrc != nil {
+		if ins := q.SymbolSrc.BySID(p.SubID); ins != nil {
 			return ins, true
 		}
 	}
@@ -424,7 +424,7 @@ func (q Store) MappedContract(ctx context.Context, cont *orm.Instrument, atMS in
 // venue's main contract is followed by the live sync (data/live_roll_sync.go). Best effort and throttled like
 // syncAdjustmentsAfterDownload: a failure is logged and retried by a later download.
 func syncRollsAfterDownload(ctx context.Context, sess *storage.Queries, ins *orm.Instrument, nowMS int64) {
-	if ins == nil || ins.Kind != orm.KindFuture || sess == nil || sess.Symbols == nil {
+	if ins == nil || ins.Kind != orm.KindFuture || sess == nil || sess.SymbolSrc == nil {
 		return
 	}
 	if sess.KlineRuntimeOptions().Live {

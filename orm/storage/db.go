@@ -27,11 +27,11 @@ func NewWithStorage(db DBTX, storage *Storage) *Queries {
 }
 
 type Queries struct {
-	DB       DBTX
-	Store    *Storage
-	Symbols  orm.SymbolSource
-	Options  *KlineRuntimeOptions
-	Exchange banexg.BanExchange
+	DB        DBTX
+	Store     *Storage
+	SymbolSrc orm.SymbolSource
+	Options   *KlineRuntimeOptions
+	Exchange  banexg.BanExchange
 }
 
 // Storage is the owner of this handle.
@@ -40,10 +40,10 @@ func (q *Queries) Storage() *Storage { return q.Store }
 func (q *Queries) ProcessLockRoot() string { return q.Store.ProcessLockRoot() }
 
 func (q *Queries) SymbolByID(id int32) *orm.Instrument {
-	if q == nil || q.Symbols == nil {
+	if q == nil || q.SymbolSrc == nil {
 		return nil
 	}
-	return q.Symbols.BySID(id)
+	return q.SymbolSrc.BySID(id)
 }
 
 type DbBeginner interface {
@@ -64,11 +64,11 @@ func (q *Queries) Begin(ctx context.Context) (pgx.Tx, *Queries, error) {
 
 func (q *Queries) WithTx(tx pgx.Tx) *Queries {
 	return &Queries{
-		DB:       tx,
-		Store:    q.Store,
-		Symbols:  q.Symbols,
-		Options:  q.Options,
-		Exchange: q.Exchange,
+		DB:        tx,
+		Store:     q.Store,
+		SymbolSrc: q.SymbolSrc,
+		Options:   q.Options,
+		Exchange:  q.Exchange,
 	}
 }
 

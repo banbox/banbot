@@ -108,32 +108,36 @@ opt: factorRegistryMu  # sync.RWMutex,mutated
 opt: pairPickerRegistry  # map,mutated
 opt: pairPickerRegistryMu  # sync.RWMutex,mutated
 
+orm/archive: archiveMarketKinds  # map
+
+orm/catalog: defaultRuleProfileAssets  # map
+orm/catalog: embeddedRuleResolver  # sync.OnceValues
+
+orm/fin: finCoverageTFs  # map
+orm/fin: finReserved  # map
+orm/fin: finStdFields  # map
+orm/fin: finViewNames  # map
+
 orm/ormo: InOutStatusMap  # map
 
-orm: aggMap  # map,mutated
+orm/storage: CompactTables  # map
+orm/storage: RefSchemaSteps  # mutated
+orm/storage: VersionedMetaTables  # map
+orm/storage: pgMigrationHooks  # map
+orm/storage: questMigrationHooks  # map
+
+orm: AggMap  # map
 orm: aggRules  # map,mutated
 orm: aggRulesMu  # sync.RWMutex,mutated
-orm: archiveMarketKinds  # map
 orm: barAggCodes  # map
 orm: barFamilyCrypto  # mutated
 orm: barFamilyMap  # map,mutated
 orm: barFieldUnion  # map,mutated
-orm: compactTables  # map
-orm: defaultRuleProfileAssets  # map
-orm: embeddedRuleResolver  # sync.OnceValues
 orm: fieldAdjRules  # map,mutated
 orm: fieldAdjRulesMu  # sync.RWMutex,mutated
 orm: fieldAggRules  # map,mutated
 orm: fieldAggRulesMu  # sync.RWMutex,mutated
-orm: finCoverageTFs  # map
-orm: finReserved  # map
-orm: finStdFields  # map
-orm: finViewNames  # map
-orm: pgMigrationHooks  # map
-orm: questMigrationHooks  # map
-orm: refSchemaSteps  # mutated
 orm: sessionAggFrom  # map
-orm: versionedMetaTables  # map,mutated
 
 packaging/mcp: liveSkills  # map
 packaging/mcp: skillDescriptions  # map

@@ -109,10 +109,10 @@ type BarFamily struct {
 	Parts map[string]BarPartition
 
 	byName map[string]*BarField
-	Names  []string
-	Extra  []*BarField // the columns after the OHLCV core, in declaration order
-	Limits []*BarField // the columns fed by the daily price limits (Feed limit.*)
-	Settle []*BarField // the columns fed by the daily settlements (Feed settle.*)
+	Names  []string    `json:"-"`
+	Extra  []*BarField `json:"-"` // the columns after the OHLCV core, in declaration order
+	Limits []*BarField `json:"-"` // the columns fed by the daily price limits (Feed limit.*)
+	Settle []*BarField `json:"-"` // the columns fed by the daily settlements (Feed settle.*)
 	quote  string      // the column fed by Kline.Quote, "" when the family has none
 }
 

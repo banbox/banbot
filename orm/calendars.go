@@ -147,7 +147,7 @@ func (c *Calendars) Ref(ins *Instrument) *CalRef {
 	if ins == nil || Is24x7ID(ins.CalendarID) || c == nil {
 		return nil
 	}
-	if ref := ins.Cal; ref != nil && ref.owner == c && ref.id == ins.CalendarID {
+	if ref := ins.cal; ref != nil && ref.owner == c && ref.id == ins.CalendarID {
 		return ref
 	}
 	return c.refOf(ins.CalendarID)
@@ -413,10 +413,10 @@ func (c *Calendars) EnsureLive(ctx context.Context, need CalendarNeed, nowMS int
 // bind those with Catalog.Calendars().Bind). Catalogs attach the handle when they publish an instrument, so
 // this is a pointer load.
 func (s *Instrument) Calendar() *calendar.Calendar {
-	if s == nil || s.Cal == nil {
+	if s == nil || s.cal == nil {
 		return calendar.FullDay
 	}
-	return s.Cal.Cal()
+	return s.cal.Cal()
 }
 
 // CalendarRef returns the handle Calendar reads through (nil = always open).
@@ -424,17 +424,20 @@ func (s *Instrument) CalendarRef() *CalRef {
 	if s == nil {
 		return nil
 	}
-	return s.Cal
+	return s.cal
 }
 
 // Bind attaches the calendar handle of this service to an instrument that no catalog published.
 func (c *Calendars) Bind(ins *Instrument) *Instrument {
 	if c != nil && ins != nil {
 		if Is24x7ID(ins.CalendarID) {
-			ins.Cal = nil
+			ins.cal = nil
 		} else {
-			ins.Cal = c.refOf(ins.CalendarID)
+			ins.cal = c.refOf(ins.CalendarID)
 		}
 	}
 	return ins
 }
+
+// CalHandle is the calendar handle the owning catalog attached to the instrument, nil before it was published.
+func (s *Instrument) CalHandle() *CalRef { return s.cal }

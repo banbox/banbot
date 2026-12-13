@@ -77,7 +77,7 @@ type Instrument struct {
 
 	// cal is the runtime handle of the trading calendar named by CalendarID, attached by the catalog that
 	// publishes the instrument (see Calendar). It is not a persisted fact.
-	Cal *CalRef
+	cal *CalRef
 }
 
 // InsRules are the facts of rule.Spec without a column of their own (the `rules` JSON column). Zero = unknown.
@@ -174,7 +174,7 @@ func (s *Instrument) SameFacts(o *Instrument) bool {
 	}
 	a, b := *s, *o
 	a.ID, a.Ver, b.ID, b.Ver = 0, 0, 0, 0
-	a.Cal, b.Cal = nil, nil
+	a.cal, b.cal = nil, nil
 	a.Normalize()
 	b.Normalize()
 	return reflect.DeepEqual(&a, &b)

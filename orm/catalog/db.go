@@ -11,7 +11,7 @@ func (q Store) CatalogState() *Catalog {
 	if q.Queries == nil {
 		return nil
 	}
-	c, _ := q.Symbols.(*Catalog)
+	c, _ := q.SymbolSrc.(*Catalog)
 	return c
 }
 
@@ -31,9 +31,9 @@ func (q Store) requireSymbolState() (*Catalog, error) {
 // constituent SIDs from the supplied runtime catalog.
 func (q Store) WithSeriesCatalog(symbols *Catalog) *ormStorage.Queries {
 	copy := *q.Queries
-	copy.Symbols = nil
+	copy.SymbolSrc = nil
 	if symbols != nil {
-		copy.Symbols = symbols
+		copy.SymbolSrc = symbols
 	}
 	return &copy
 }

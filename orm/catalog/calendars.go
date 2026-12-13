@@ -58,7 +58,7 @@ func (q Store) CalendarOf(ins *orm.Instrument) *calendar.Calendar {
 	if ins == nil || orm.Is24x7ID(ins.CalendarID) {
 		return calendar.FullDay
 	}
-	if ins.Cal != nil || q.CatalogState() == nil {
+	if ins.CalHandle() != nil || q.CatalogState() == nil {
 		return ins.Calendar()
 	}
 	return q.CatalogState().Calendar(ins)

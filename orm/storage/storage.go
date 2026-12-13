@@ -53,6 +53,9 @@ type Storage struct {
 // Attached returns the state of type T that belongs to storage s, created as the zero value on first use. The
 // domains keep their caches and lock tables here, so a Storage knows none of their types.
 func Attached[T any](s *Storage) *T {
+	if s == nil {
+		return new(T) // a nil storage has no state to share
+	}
 	key := reflect.TypeFor[T]()
 	if v, ok := s.attached.Load(key); ok {
 		return v.(*T)
