@@ -136,9 +136,6 @@ var uiTools = []uiTool{
 // Display routes. The page maps a route name to its own URL; the backend
 // only decides which names a session may use and what an ID may look like.
 var (
-	uiResearchRoutes = map[string]string{"backtest_item": "id", "backtest": "", "backtest_new": "", "tasks": "", "strategy": "",
-		"data": "", "optimize": "", "factor": "", "deploy": "", "script": "", "setting": ""}
-	uiLiveRoutes  = map[string]string{"order": "optional", "approvals": "optional", "script": "", "setting": ""}
 	uiRouteIDText = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	uiNumericID   = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 	uiFormNames   = []string{"backtest_new", "optimize", "factor", "deploy"}
@@ -146,6 +143,27 @@ var (
 	uiFieldName   = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
 	uiFocusIDText = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,128}$`)
 )
+
+// uiRouteRule returns how a display route takes its ID ("id": required numeric, "optional": optional text, "":
+// none) and whether the route exists on the research (live=false) or live page.
+func uiRouteRule(live bool, route string) (string, bool) {
+	if live {
+		switch route {
+		case "order", "approvals":
+			return "optional", true
+		case "script", "setting":
+			return "", true
+		}
+		return "", false
+	}
+	switch route {
+	case "backtest_item":
+		return "id", true
+	case "backtest", "backtest_new", "tasks", "strategy", "data", "optimize", "factor", "deploy", "script", "setting":
+		return "", true
+	}
+	return "", false
+}
 
 const (
 	maxUIFields     = 32
@@ -166,11 +184,7 @@ func validateUIDisplayOp(op string, obj map[string]json.RawMessage, live bool) b
 		if !ok {
 			return false
 		}
-		routes := uiResearchRoutes
-		if live {
-			routes = uiLiveRoutes
-		}
-		rule, known := routes[route]
+		rule, known := uiRouteRule(live, route)
 		if !known {
 			return false
 		}
@@ -228,9 +242,9 @@ func readonlyLiveOp(op string) bool {
 }
 
 func findUITool(name string) *uiTool {
-	for i := range uiTools {
-		if uiTools[i].Tool == name {
-			return &uiTools[i]
+	for _, t := range uiTools {
+		if t.Tool == name {
+			return &t
 		}
 	}
 	return nil

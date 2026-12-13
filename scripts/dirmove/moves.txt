@@ -1,0 +1,35 @@
+# Directory move list for scripts/dirmove (see doc/arch_review/directory_plan.md).
+# <old> <new> [pkg=<newname>] | rm <path> | forget <path>      # whole subtrees move with their root
+
+# 1. generic libraries -> pkg/ (import only core, btime and each other)
+colls                      pkg/colls
+fsx                        pkg/fsx
+textx                      pkg/textx
+sysx                       pkg/sysx
+cliui                      pkg/cliui
+banio                      pkg/banio
+sched                      pkg/sched
+stats                      pkg/stats                 # includes stats/corr
+quant/risk                 pkg/stats/risk            # quant/ held only this package
+forget quant
+
+# 2. market model leaves (pure, stdlib only) -> market/
+calendar                   market/calendar           # includes calendar/ohlcv
+rule                       market/rule               # includes rule/profile
+pricing                    market/pricing
+
+# 3. domain packages that belong to a subtree
+control                    biz/control
+tools/dataio               biz/dataio
+audit                      biz/audit
+preflight                  entry/preflight
+derive                     orm/derive
+
+# 4. renamed packages (path leaf follows the package name)
+rpc                        notify/channel   pkg=channel
+runtimeplan                runtime/plan     pkg=plan
+tools                      cli/tool/offline pkg=offline
+
+# Not moved (see doc/arch_review/directory_plan.md): _testcom is already moved to internal/testenv/klinefx (keyed literals);
+# series stays at the root (see directory_plan.md §2.3); tmp/go.mod is the scratch-module boundary that
+# scripts/module_isolation_test.go guards. The "rm <path>" directive exists for later cleanups.

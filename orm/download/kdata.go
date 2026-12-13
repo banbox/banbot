@@ -1284,7 +1284,7 @@ func RepairKlineRangesWithQueries(ctx context.Context, sess *storage.Queries, ex
 // must be rebuilt against that table rather than a table of the unstored timeframe.
 // Explicit configured aggregates retain their own physical table.
 func repairKlineStorageTimeframe(timeFrame string) (string, *errs.Error) {
-	if _, configuredAggregate := orm.AggMap[timeFrame]; configuredAggregate {
+	if orm.IsAggTimeframe(timeFrame) {
 		return timeFrame, nil
 	}
 	return series.GetDownTF(timeFrame)

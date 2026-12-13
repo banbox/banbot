@@ -187,6 +187,8 @@ func localNames(fn *ast.FuncDecl) map[string]bool {
 func scanGlobals(t *testing.T) map[string]string {
 	t.Helper()
 	res := map[string]string{}
+	var files []fileRec
+	cands := map[string]int{} // literal-initialised read-only-candidate map tables
 	fset := token.NewFileSet()
 	for _, p := range listPkgDirs(t) {
 		pkg, ok := rel(p.ImportPath)
@@ -199,9 +201,21 @@ func scanGlobals(t *testing.T) map[string]string {
 		if pkg == "" {
 			pkg = "."
 		}
-		declared := map[string]string{} // name -> type kind
+		declared := map[string]string{}       // name -> type kind
+		onceVals := map[string]*ast.FuncLit{} // sync.OnceValue(s) memoised constants -> their builder
 		mutated := map[string]bool{}
 		var funcs []*ast.FuncDecl
+		var pkgFiles []*ast.File
+		for _, name := range p.GoFiles {
+			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatalf("parse %s: %v", name, err)
+			}
+			if !isGenerated(f) {
+				pkgFiles = append(pkgFiles, f)
+			}
+		}
+		named := flatNamedTypes(pkgFiles)
 		for _, name := range p.GoFiles {
 			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
@@ -210,6 +224,7 @@ func scanGlobals(t *testing.T) map[string]string {
 			if isGenerated(f) {
 				continue
 			}
+			files = append(files, fileRec{pkg: pkg, f: f})
 			for _, d := range f.Decls {
 				switch x := d.(type) {
 				case *ast.GenDecl:
@@ -232,6 +247,16 @@ func scanGlobals(t *testing.T) map[string]string {
 								kind = typeKind(vs.Values[i])
 							}
 							declared[id.Name] = kind
+							if i < len(vs.Values) {
+								if fl := onceValueBuilder(vs.Values[i]); fl != nil {
+									onceVals[id.Name] = fl
+								}
+							}
+							if kind == "map" && i < len(vs.Values) {
+								if vk := literalMapValueKind(vs.Type, vs.Values[i], named); vk != valNone {
+									cands[pkg+": "+id.Name] = vk
+								}
+							}
 						}
 					}
 				case *ast.FuncDecl:
@@ -279,6 +304,11 @@ func scanGlobals(t *testing.T) map[string]string {
 				return true
 			})
 		}
+		for name, fl := range onceVals {
+			if !writesPackageVar(fl, declared) {
+				delete(declared, name) // a pure lazily built constant, not process state
+			}
+		}
 		for name, kind := range declared {
 			var tags []string
 			if kind != "" {
@@ -290,6 +320,12 @@ func scanGlobals(t *testing.T) map[string]string {
 			if len(tags) > 0 {
 				res[pkg+": "+name] = strings.Join(tags, ",")
 			}
+		}
+	}
+	// Drop provably read-only literal tables: they are constants, not state.
+	for k := range immutableMaps(files, cands) {
+		if res[k] == "map" {
+			delete(res, k)
 		}
 	}
 	return res
@@ -434,4 +470,57 @@ func isRegistryNew(e ast.Expr) bool {
 	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "registry"
+}
+
+// onceValueBuilder returns the builder literal of `sync.OnceValue(s)/OnceFunc(func() ...)`; a builder that is
+// a named function (not a literal) is returned as an empty literal, nil for anything else.
+func onceValueBuilder(e ast.Expr) *ast.FuncLit {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return nil
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "OnceValue" && sel.Sel.Name != "OnceValues" && sel.Sel.Name != "OnceFunc") {
+		return nil
+	}
+	if pk, ok := sel.X.(*ast.Ident); !ok || pk.Name != "sync" {
+		return nil
+	}
+	if fl, ok := call.Args[0].(*ast.FuncLit); ok {
+		return fl
+	}
+	return &ast.FuncLit{Body: &ast.BlockStmt{}}
+}
+
+// writesPackageVar reports whether the closure assigns, increments, takes the address of or mutates a
+// package-level variable (shadowing is ignored, which only makes the check stricter).
+func writesPackageVar(fl *ast.FuncLit, declared map[string]string) bool {
+	found := false
+	hit := func(e ast.Expr) {
+		if _, ok := declared[rootIdent(e)]; ok {
+			found = true
+		}
+	}
+	ast.Inspect(fl.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if x.Tok != token.DEFINE {
+				for _, l := range x.Lhs {
+					hit(l)
+				}
+			}
+		case *ast.IncDecStmt:
+			hit(x.X)
+		case *ast.UnaryExpr:
+			if x.Op == token.AND {
+				hit(x.X)
+			}
+		case *ast.CallExpr:
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && mutatingMethods[sel.Sel.Name] {
+				hit(sel.X)
+			}
+		}
+		return true
+	})
+	return found
 }

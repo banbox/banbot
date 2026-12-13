@@ -17,7 +17,7 @@ import (
 )
 
 func TestQuestCompactSelectionFiltersTombstonesAfterLatest(t *testing.T) {
-	spec := CompactTables["ins_kline_q"].spec()
+	spec := CompactMeta("ins_kline_q").spec()
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},

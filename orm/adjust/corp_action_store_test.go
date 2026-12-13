@@ -209,10 +209,11 @@ func TestSaveCorpActionsQuestWaitsForAppliedWalAndRejectsSuspended(t *testing.T)
 }
 
 func TestAdjustmentTablesAreRegisteredForBothBackends(t *testing.T) {
-	if _, compacted := storage.CompactTables[storage.CorpActionTableQ]; compacted || !storage.IsVersionedTable(storage.CorpActionTableQ) {
+	if compacted := storage.CompactMeta(storage.CorpActionTableQ) != nil; compacted || !storage.IsVersionedTable(storage.CorpActionTableQ) {
 		t.Fatalf("%s must be a versioned table that is never compacted", storage.CorpActionTableQ)
 	}
-	meta, ok := storage.CompactTables[adjust.AdjFactorTableQ]
+	meta := storage.CompactMeta(adjust.AdjFactorTableQ)
+	ok := meta != nil
 	if !ok || !strings.Contains(meta.SelectCols, "share") {
 		t.Fatalf("%s compaction must carry the share column: %+v", adjust.AdjFactorTableQ, meta)
 	}

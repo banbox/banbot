@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	httppprof "net/http/pprof"
 	"os"
 	"os/exec"
 	"runtime"
@@ -25,11 +26,11 @@ import (
 	"go.uber.org/zap"
 )
 
+// isDocker and systemLanguage probe the host once: both are facts of the environment that cannot change
+// while the process runs.
 var (
-	dockerStatus = 0
-	dockerOnce   sync.Once
-	langCache    = ""
-	langCacheMu  sync.Mutex
+	isDocker       = sync.OnceValue(func() bool { return detectDocker() == 1 })
+	systemLanguage = sync.OnceValue(func() string { return normalizeLanguageCode(detectLangCode()) })
 )
 
 func Check(err error) {
@@ -38,12 +39,7 @@ func Check(err error) {
 	}
 }
 
-func IsDocker() bool {
-	dockerOnce.Do(func() {
-		dockerStatus = detectDocker()
-	})
-	return dockerStatus == 1
-}
+func IsDocker() bool { return isDocker() }
 
 func detectDocker() int {
 	if _, err := os.Stat("/.dockerenv"); err == nil {
@@ -82,13 +78,7 @@ Possible return values (ISO 639-1 with optional ISO 3166-1 country code):
 ...
 */
 func GetSystemLanguage() string {
-	langCacheMu.Lock()
-	defer langCacheMu.Unlock()
-	if langCache != "" {
-		return langCache
-	}
-	langCache = normalizeLanguageCode(detectLangCode())
-	return langCache
+	return systemLanguage()
 }
 
 func detectLangCode() string {
@@ -183,7 +173,18 @@ func normalizeLanguageCode(code string) string {
 	}
 }
 
-var fgprofRouteOnce sync.Once
+// ProfileHandler serves the pprof endpoints and the fgprof wall-clock profile on a private mux, so the profile
+// servers do not depend on (or write to) http.DefaultServeMux.
+func ProfileHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", httppprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", httppprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", httppprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", httppprof.Trace)
+	mux.Handle("/debug/fgprof", fgprof.Handler())
+	return mux
+}
 
 // StartCpuProfileScoped starts CPU profiling and returns an idempotent cleanup
 // callback; the caller registers it with its Runtime's shutdown hooks.
@@ -203,10 +204,7 @@ func StartCpuProfileScoped(path string, port int) (func(), *errs.Error) {
 		_ = os.Remove(path)
 		return nil, errs.New(errs.CodeRunTime, err_)
 	}
-	fgprofRouteOnce.Do(func() {
-		http.DefaultServeMux.Handle("/debug/fgprof", fgprof.Handler())
-	})
-	server := &http.Server{Addr: fmt.Sprintf(":%d", port)}
+	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: ProfileHandler()}
 	go func() {
 		log.Info("cpu profile http started", zap.Int("port", port))
 		serveErr := server.ListenAndServe()
