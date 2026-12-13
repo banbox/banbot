@@ -8,11 +8,11 @@ Each `(run_policy, timeframe, symbol)` maps to one `*strat.StratJob`, and every 
 // 1) Register: registered name = group:strategy; YAML run_policy[].name must match exactly
 func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": MaFn}) } // or strat.RegisterStrategy("demo:ma", MaFn)
 // 2) Factory: called once per run_policy, returns *strat.TradeStrat; use pol.Def/DefInt for hyperparameters and pol.Require/Requiref for cross-parameter constraints
-// 3) Entry: package main blank-imports the strategy package, then entry.RunCmd()
+// 3) Entry: package main blank-imports the strategy package, then cli.RunCmd()
 ```
 
 Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data` inline YAML; `--no-default` ignores the default config files):
-- `backtest`: `--timerange 20240101-20250101`, `--timestart/--timeend`, `--pairs BTC/USDT,ETH/USDT`, `--timeframes`, `--separate` (run each policy separately), `--bt-strict`, `--stake-amount` (overrides stake_amount), `--prg <prefix>`.
+- `backtest`: `--timerange 20240101-20250101`, `--timestart/--timeend`, `--pairs BTC/USDT,ETH/USDT`, `--separate` (run each policy separately), `--bt-strict`, `--stake-amount` (overrides stake_amount), `--prg <prefix>`.
 - `trade`: live / paper trading (`env: dry_run`).
 - `kline down|load|agg|verify|export|purge|adj-calc`, `series down|list`, `data export|import`, `init`, `optimize`/`bt-opt` (§8), `hub`.
 
@@ -21,12 +21,12 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 - Timestamps are **int64 milliseconds**. `TimeStart` = start of the current bar; `TimeStop`/`EndMS` = end of the current bar (= start of the next bar).
 - Timeframes via `ta.ParseTimeFrame`: `<positive integer><unit>`, units `s m h d w M(month, uppercase) q y`; `m` != `M`. E.g. `1m 5m 1h 4h 1d 1w 1M`.
 - `BarEnv.TFMSecs` is the timeframe in milliseconds; `s.Env.BarCount(ms)`: number of bars from ms to the end of the current bar (float64).
-- **UTC Virtual Trading Session Primitives (`github.com/banbox/banbot/btime`)**:
-  - Anchor constants (minutes from `00:00 UTC`): `UTC0Minutes=0`, `AsiaOpenMinutes=0`, `AsiaCloseMinutes=480`(`08:00`), `LondonOpenMinutes=420`(`07:00`), `LondonCashOpenMinutes=480`(`08:00`), `LondonCloseMinutes=960`(`16:00`), `NYKillzoneOpenMinutes=720`(`12:00`), `NewYorkOpenMinutes=810`(`13:30`), `USCashCloseMinutes=1200`(`20:00`), `NewYorkCloseMinutes=1260`(`21:00`), `CMEOpenMinutes=1380`(`23:00`), `CMECloseMinutes=1320`(`22:00`).
-  - Predefined windows are a data table: `calendar.NamedSession(name) (calendar.UTCSessionWindow{Name, StartMin, EndMin}, ok)` (methods `.Contains(ms)`/`.DurationMinutes()`; `calendar.SessionNames()` lists them): `UTC0`, `Asia`(`00:00–08:00`), `London`(`07:00–16:00`), `NewYork`(`13:30–21:00`), `USCash`(`13:30–20:00`), `CME`(`23:00–22:00` cross-midnight), `KillzoneAsia`(`00:00–04:00`), `KillzoneLondon`(`07:00–10:00`), `KillzoneNewYork`(`12:00–15:00`), `KillzoneLondonExit`(`15:00–17:00`).
+- **UTC Virtual Trading Session Primitives (`github.com/banbox/banbot/calendar`)**:
+  - Anchors are minutes from `00:00 UTC` passed as plain ints (no named constants), e.g. `0`, `8*60`, `13*60+30`.
+  - Predefined windows are a data table: `calendar.NamedSession(name) (calendar.UTCSessionWindow{Name, StartMin, EndMin}, ok)` (methods `.Contains(ms)`/`.DurationMinutes()`): `UTC0`, `Asia`(`00:00–08:00`), `London`(`07:00–16:00`), `NewYork`(`13:30–21:00`), `USCash`(`13:30–20:00`), `CME`(`23:00–22:00` cross-midnight), `KillzoneAsia`(`00:00–04:00`), `KillzoneLondon`(`07:00–10:00`), `KillzoneNewYork`(`12:00–15:00`), `KillzoneLondonExit`(`15:00–17:00`).
   - Entry-session / trading-window filters: `calendar.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) bool` (true when the bar overlaps the window; always true once the bar is not shorter than the gap between windows, so coarse timeframes never get zero trades from a session filter); weekday filters: `calendar.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday, ...) bool` (true when the bar covers any of the UTC weekdays, so 1d/3d bars do not depend on the day they open on).
   - Functions: `calendar.InUTCWindow(ms, startMin, endMin) bool` (a single timestamp; half-open `[startMin, endMin)`, wraps across midnight when `startMin > endMin`); `calendar.SessionDayIndex(ms, anchorMinutesUTC) int64` (Euclidean floor division for any anchor trading day); `calendar.SessionStartMS(ms, anchorMinutesUTC) int64`; `calendar.MinutesIntoSession(ms, anchorMinutesUTC) int` (`[0, 1439]`); `calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, closeMinutesUTC) bool` (timeframe-adaptive EOD flatten check across `<1d` bars, supporting negative buffers like `-15`=`23:45 UTC`; returns `false` for `>=1d`).
-- **UTC Calendar, Seasonality, Turn-of-Month, Expiry & Cross-Timeframe DCA Primitives (`github.com/banbox/banbot/btime`)**:
+- **UTC Calendar, Seasonality, Turn-of-Month, Expiry & Cross-Timeframe DCA Primitives (`github.com/banbox/banbot/calendar`)**:
   - Calendar decomposition & month boundaries (zero-allocation, leap-year aware): `calendar.UTCCalendarParts(ms) (year int, month time.Month, day int, weekday time.Weekday, hour, minute int)`, `calendar.IsLeapYearUTC(year) bool`, `calendar.DaysInMonthUTC(year, month) int`, `calendar.DaysFromMonthStartUTC(ms) int` (`0` on the 1st), `calendar.DaysBeforeMonthEndUTC(ms) int` (`0` on the last day of the month, e.g. Feb 28/29 or Mar 31), `calendar.IsTurnOfMonthUTC(ms, lastNDays, firstMDays) bool` (Turn-of-Month window covering the last `lastNDays` or first `firstMDays` calendar days).
   - Weekdays, week-of-month & monthly settlement/expiry: `calendar.DayOfWeekUTC(ms) int` (`0=Sunday..6=Saturday`), `calendar.ISODayOfWeekUTC(ms) int` (ISO `1=Monday..7=Sunday`), `calendar.WeekOfMonthUTC(ms) int` (`1..5` via `(day-1)/7+1`), `calendar.NthWeekdayOfMonthUTC(year, month, weekday, n) int` & `calendar.IsNthWeekdayOfMonthUTC(ms, weekday, n) bool` (e.g. `n=3, time.Friday` for US equity/CME monthly OPEX; returns `0`/`false` if absent), `calendar.LastWeekdayOfMonthUTC(year, month, weekday) int` & `calendar.IsMonthlyExpiryDayUTC(ms, weekday) bool` (e.g. `calendar.IsMonthlyExpiryDayUTC(ms, time.Friday)` for crypto monthly/quarterly options & futures settlement on the last Friday).
   - Seasonal month windows & timeframe-agnostic periodic triggers: `calendar.InMonthRangeUTC(ms, startMonth, endMonth) bool` (`1..12` inclusive; wraps across year-end when `startMonth > endMonth`, e.g. `InMonthRangeUTC(ms, 11, 4)` for the Nov–Apr Halloween / "Sell in May" window); `calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, period) bool` (`period` supports `"day"`/`"week"`[UTC Monday]/`"month"`/`"quarter"`/`"year"`; track the previous `e.TimeStart` unconditionally in `s.More`, safely returns `false` when `prevBarMS <= 0` or out-of-order, and guarantees exactly one trigger per period across `5m/15m/1h/4h/1d/3d` without missing coarse bars that skip `day == 1` or `hour == 0`).
@@ -49,7 +49,7 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 - `Ticker`: `Symbol TimeStamp Bid/Ask/BidVolume/AskVolume High/Low/Open/Close/Last BaseVolume/QuoteVolume MarkPrice/IndexPrice`; `Trade`: `ID Symbol Side Type Amount Price Cost Order Timestamp Maker Fee`
 - `OrderBook`: `Symbol TimeStamp Asks/Bids *OdBookSide` (`Price []float64`, `Size []float64`; bids descending, asks ascending)
 - `Order`: `ID ClientOrderID Status Symbol Type Side Price Average Amount Filled Remaining Cost Fee Timestamp …`; `Position`: `Symbol Side(long/short) Contracts EntryPrice MarkPrice Notional Leverage UnrealizedPnl LiquidationPrice MarginMode …`
-- `Market`: `Symbol Base Quote Settle Type Spot Swap Future Linear Inverse Active Taker Maker ContractSize Precision *Precision Limits *MarketLimits`; `Precision`: `Amount Price Base Quote` and `Mode*` (DecimalPlace/SignifDigits/TickSize); `Balances`: `Free Used Total map[string]float64`, `Assets map[string]*Asset`
+- `Market`: `Symbol Base Quote Settle Type Spot Swap Future Linear Inverse Active Taker Maker ContractSize Precision *Precision Limits *MarketLimits`; `Precision`: `Amount Price Base Quote` and `ModeAmount/ModePrice/ModeBase/ModeQuote` (values `banexg.PrecModeDecimalPlace/PrecModeSignifDigits/PrecModeTickSize`); `Balances`: `Free Used Total map[string]float64`, `Assets map[string]*Asset`
 
 Constants: side `OdSideBuy="buy" OdSideSell="sell"`; order types `OdTypeMarket OdTypeLimit OdTypeStopMarket OdTypeStopLimit OdTypeTakeProfitMarket OdTypeTakeProfitLimit OdTypeTrailingStopMarket` (the post-only type is banbot's `core.OdTypeLimitMaker="limit_maker"`); statuses `OdStatusOpen/PartFilled/Filled/Canceled/Canceling/Rejected/Expired` (strings); position side `PosSideLong/Short/Both`; margin `MarginCross/MarginIsolated`; position mode `PosModeHedge/PosModeOneWay`; TimeInForce `GTC IOC FOK GTX GTD PO`.
 
@@ -77,7 +77,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `max_open_orders`, `max_simul_open`: global max open orders; max simultaneous new orders within the same bar
 - `order_bar_max`(500): max number of bars simulated backward in backtest when searching for "orders still open before start"
 - `bt_net_cost`(15 seconds): backtest order latency (simulated slippage)
-- `bt_strict`, `bt_no_kline_download`, `bt_legacy_intrabar`, `bt_legacy_order_metrics`, `bt_legacy_wallet_price`: backtest strict / legacy-behavior switches
+- `bt_strict`, `bt_no_kline_download`, `bt_legacy_intrabar`, `bt_legacy_order_metrics`: backtest strict / legacy-behavior switches
 - `close_on_stuck`(20 minutes): in live trading, close all positions if no bar arrives within the timeout
 - `fatal_stop`, `fatal_stop_hours`(8): global loss circuit breaker
 - `accounts.<acc>`: `stake_rate stake_pct leverage max_stake_amt max_pair max_open_orders no_trade`; order venue `venue` (optional when all markets share one broker venue); credentials `prod`/`test: {api_key, api_secret}`
@@ -94,7 +94,9 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `min_tf_score`: overrides `TradeStrat.MinTfScore`; `0` keeps every pair of a fixed universe regardless of its K-line quality score
 - `stake_rate`: order multiplier (>0 overrides `TradeStrat.StakeRate`)
 - `stop_loss`: strategy default stop-loss ratio: `0.05` or `"5%"` (overrides `TradeStrat.StopLoss`); integer form (e.g. `5`) errors, 0 is ignored, negative errors
-- `side`: `any/long/short`
+- `dirt`: `any/long/short` (direction restriction)
+- `universe`: overrides the instrument universe of the policy markets
+- `roll`: position policy at a contract roll, `auto` (default) / `manual` / `close_only`
 - `params`: scalar hyperparameters `{name: float}`, read via `pol.Def/DefInt`
 - `pair_params`: `{pair: {name: value}}` per-symbol hyperparameters; when present, the factory is **called again** for that symbol, so closure variables are independent per symbol
 - `strat_perf`: automatic strategy-symbol performance down-weighting: `enable min_od_num max_od_num min_job_num mid_weight bad_weight`
@@ -302,7 +304,7 @@ All standard recursive and sliding-window indicators are O(1)/O(W) incremental s
 - `CDLMARUBOZU(o, h, l, c)`, `CDL3WHITESOLDIERS(o, h, l, c)`, `CDL3BLACKCROWS(o, h, l, c)`, `CDLPIERCING(o, h, l, c)`, `CDLDARKCLOUDCOVER(o, h, l, c)`, `CDLEVENINGSTAR(o, h, l, c)`: marubozu / three white soldiers / three black crows / piercing / dark cloud cover / evening star
 - `CDLDOJI(o, h, l, c)`, `CDLDRAGONFLYDOJI(o, h, l, c)`, `CDLGRAVESTONEDOJI(o, h, l, c)`, `CDLHAMMER(o, h, l, c)`, `CDLHANGINGMAN(o, h, l, c)`, `CDLMORNINGSTAR(o, h, l, c)`, `CDLSHOOTINGSTAR(o, h, l, c)`: doji / dragonfly / gravestone / hammer / hanging man / morning star / shooting star
 
-The Chan-theory graph structures in `chanlun.go` (CGraph/CPoint/CPen/CSeg/CCentre/CTrend) are not numeric indicators and are not expanded here.
+The Chan-theory graph structures in banta's `chanlun.go` (CGraph/CPoint/CPen/CSeg/CCentre/CTrend) are not numeric indicators and are not expanded here.
 
 ## 3. Strategy Structure and Callbacks
 ### 3.1 TradeStrat (Spec + Handlers)
@@ -324,7 +326,7 @@ One strategy is shared by the jobs of all its symbols. All callbacks of one job 
 - `Version` (int): written to the order's `StgVer`
 - `WarmupNum` (int): number of warmup bars; during warmup `IsWarmUp()` is true, and order/exit enqueues are ignored
 - `OdBarMax` (int): max bars simulated backward in backtest when searching for unfinished positions; priority `run_policy.order_bar_max` > this field > global `order_bar_max`(500)
-- `MinTfScore` (float64): timeframe quality threshold, 0 means 0.75 (the comment saying 0.8 is outdated)
+- `MinTfScore` (float64): timeframe quality threshold, 0 means 0.75
 - `DrawDownExit` (bool): default false; true enables "profit drawdown exit" for fully-entered orders (§4.2)
 - `HedgeOff` (bool): disable contract hedge (two-way) positions (one-way mode)
 - `StakeRate` (float64): order multiplier (multiplied onto stake); overridden by `run_policy.stake_rate>0`
@@ -338,6 +340,7 @@ One strategy is shared by the jobs of all its symbols. All callbacks of one job 
 - `RunTimeFrames` ([]Timeframe): allowed timeframes (if empty use `run_policy.run_timeframes`, then `TimeFrames`, then root config)
 - `RefineTF` (`strat.Refine`): strategy-level default sub-bar matching timeframe, built with `strat.RefineTo("5m")` (fixed timeframe), `strat.RefineSplit(12)` (equal parts of the run timeframe) or `strat.RefineRange(3, 6)` (range of parts); takes effect when YAML `run_policy[].refine_tf` is unset, which overrides it when set
 - `Outputs` ([]string): strategy output text
+- `SignalMaxDelaySecs` (int32): max follow delay in seconds of the pushed signals; 0 uses `signal_push.max_delay_secs`
 
 #### Handlers
 - `OnStartUp` (`func(*StratJob)`): called once when each job is created; initialize `s.More` here
@@ -349,7 +352,7 @@ One strategy is shared by the jobs of all its symbols. All callbacks of one job 
 - `GetDrawDownExitRate` (`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`): drawdown ratio r; `>0` is used, `0` means not set, `<0`/callback unset uses the default table
 - `OnOrderChange` (`func(*StratJob,*ormo.InOutOrder,chgType int)`): §3.7
 - `OnEvent` (`func(*StratJob, *Event)`): trading-day/session/corporate-action/contract-roll/suspension/rejection events, §3.7
-- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (setting it enables main-timeframe batch mode, which holds each job's own entries/exits until the callback ran; ordered in deterministic backtests by neutral `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
+- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (setting it enables main-timeframe batch mode, which holds each job's own entries/exits until the callback ran; ordered in deterministic backtests by neutral `engine.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
 - `OnBatchInfos` (`func(tf string, jobs map[int32]*JobEnv)`): all auxiliary jobs at the same timestamp (setting it enables auxiliary batch processing); keyed by sid, `JobEnv{Job, Env, Sid, Symbol, Data}`
 - `PickTimeFrame` (`func(symbol string, tfScores []*core.TfScore) string`): choose a timeframe for a symbol (default: the first with Score≥MinTfScore)
 - `OnPostApi` (`func(*core.ApiClient, map[string]interface{}, jobs) error`): PostAPI callback
@@ -430,7 +433,7 @@ func RouteData(h DataHandlers) FnOnData // at most one handler is called per eve
 
 `DataFields` (embedded in DataEvent):
 - Fields: `DoneMS, TimeMS int64`, `Source string`, `Sid int32`, `Symbol string`, `TimeFrame string`, `Closed, IsWarmUp bool`.
-- Methods: `BarEnv() *ta.BarEnv` (complete synchronized `*ta.BarEnv` for K-line/OHLCV streams; `nil` before the first bar or for non-OHLCV streams), `Series(name) *ta.Series` (numeric history series; on K-line streams `Series("close")` is the exact `BarEnv().Close` pointer and `Series("close").Env.High` is always non-nil; nil if absent), `SetMaxCache(limit int)`/`MaxCache() int` (default cache limit `max(1500, NumTaCache, WarmupNum+100)`, so long-period indicators like `SMA(1000)` never get truncated to NaN), `Float64(name)` (latest value; missing/unconvertible gives 0, use `RawValue`/`Has` to distinguish missing), `Int64(name)`, `String(name)`, `Raw(name) any`, `RawValue(name) (any, bool)` (distinguishes missing from explicit nil), `Has(name) bool`.
+- Methods: `BarEnv() *ta.BarEnv` (complete synchronized `*ta.BarEnv` for K-line/OHLCV streams; `nil` before the first bar or for non-OHLCV streams), `Series(name) *ta.Series` (numeric history series; on K-line streams `Series("close")` is the exact `BarEnv().Close` pointer and `Series("close").Env.High` is always non-nil; nil if absent), `SetMaxCache(limit int)`/`MaxCache() int` (default cache limit `max(1500, NumTaCache, WarmupNum+100)`, so long-period indicators like `SMA(1000)` never get truncated to NaN), `Float64(name)` (latest value; missing/unconvertible gives 0, use `RawValue`/`Has` to distinguish missing), `Int64(name)`, `String(name)`, `Raw(name) any`, `RawValue(name) (any, bool)` (distinguishes missing from explicit nil), `Has(name) bool`, `RawValues() map[string]any` (shallow copy of the latest field map; explicit NULLs and arbitrary types are kept).
 - Float fields all become Series by default; when `DataSub.SeriesFields` is non-empty only the listed fields (plus standard OHLCV fields on K-line streams) become Series; custom extension columns and raw/NULL semantics remain readable.
 
 `DataSub` (i.e. `orm.Subscription`):
@@ -528,7 +531,7 @@ Order events (chgType of `OnOrderChange`, `strat.OdChg*`): `OdChgNew`(0) new ord
 
 **Orders that end without a fill**: `Enter` returning `nil` means the order was created; if it then ends unfilled, `OnOrderChange` receives `OdChgExitFill` (`od.Enter.Filled == 0`, `od.ExitTag` is the reason), and a ledger refusal is still delivered as `EvtOrderRejected` too, so both arrive. Reason tags: ledger refusal at fill (`insufficient_funds` gives `force_exit`, others such as `below_lot`, `below_min_notional`, `limit_up`, `suspended` give `fatal_err`; `od.Reject()` holds the code), limit-entry timeout `ent_expire`, OCO loser `oco_cancel`, and the `Exit` `Tag` when the strategy cancels its own unfilled entry. The live Hub path behaves the same (entries dropped, refused by the owner or expired fire only `OdChgExitFill`); the shared-account path fires `OdChgOrderChanged` for a real order that was canceled or rejected. A strategy that tracks a pending flag must therefore clear it on both `OdChgEnterFill` and `OdChgExitFill`.
 
-Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected`; `Event{Kind, TimeMS, Day, Corp *orm.AdjEvent, Reject *Rejection}`. For a rejection read `evt.Reject` (`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`); `Reason`: rule codes `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`, account codes `fx_unavailable value_unavailable insufficient_funds rounds_to_zero` (constants `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`).
+Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected/EvtRollClose`; `Event{Kind, TimeMS, Day, Warmup, Corp *orm.AdjEvent, Reject *Rejection, Roll *RollClose}`. For a rejection read `evt.Reject` (`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`); `Reason`: rule codes `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`, account codes `fx_unavailable value_unavailable insufficient_funds rounds_to_zero` (constants `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`). `EvtRollClose` reports that the close of the old leg of a contract roll was deferred, forced or abandoned; read `evt.Roll` (`RollClose{Stage, Reason, Try, Bars, OrderID, From, To, Tag, Short, Qty}`, `Stage` is `strat.RollStageDeferred/RollStageForced/RollStageFailed`).
 
 ### 3.8 Common Patterns
 - Open only once per bar: `s.Orders().Count(strat.Both)==0` (it does not include requests queued earlier in the same callback; track those yourself if needed).
@@ -537,7 +540,8 @@ Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.
 ### 3.9 Cross-Symbol Target-Weight Rebalancing & Inverse-Volatility Sizing (`OnBatchJobs`)
 Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `Handlers{OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
 
-- **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**:
+- The functions below live in the `github.com/banbox/banbot/strat/engine` package (`engine.`).
+- **`engine.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts engine.BatchRebalanceOpts) engine.BatchRebalanceResult`**:
   - `targetWeights`: `sid (job.Ins.ID) -> signed target notional fraction of Wallet().Equity()` (e.g. `0.4` = 40% long notional, `-0.3` = 30% short notional, `0` or omitted = flat).
   - `BatchRebalanceOpts`:
     - `Tag string`: entry/exit signal tag (default `"rebalance"`).
@@ -547,17 +551,18 @@ Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-
     - `MinCost float64`: entries / top-ups smaller than this amount (account base currency) are skipped and counted in `SkippedDustCount`; `0` filters nothing and leaves dust to the rule set (`below_lot`/`below_min_notional` rejections).
   - **Two-pass execution order**:
     1. Pass 1 scans all `jobs`: closes flat targets (`0`), closes opposite-direction positions on reversals before queueing the full new-side target, and partially closes overweight same-direction positions (`|target| < |cur| - DriftThreshold`) with `Rate((|cur| - |target|) / |cur|)` so margin is released first.
-    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by cost `Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `strat.BarPriority(barMS, symbol, seed)` then symbol) before calling `Enter`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
+    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by cost `Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `engine.BarPriority(barMS, symbol, seed)` then symbol) before calling `Enter`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
   - Returns `BatchRebalanceResult` (`Equity`, `RawGrossExposure`, `EffectiveGrossExposure`, `ScaleFactor`, `ClosedCount`, `ReducedCount`, `ReversedCount`, `OpenedCount`, `ScaledInCount`, `SkippedDriftCount`, `SkippedDustCount`, `ErrorCount`, and chronological `Actions []BatchRebalanceAction`).
-- **`strat.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**:
-  - Given directional/strength `signals` keyed by sid `job.Ins.ID` (the returned weights use the same keys) (e.g. `+1`/`-1`/`0` or continuous scores), `atrPeriod` (`<=0` defaults to `14`), and `targetGross` (e.g. `0.8`), unconditionally evaluates `ta.NATR(e.High, e.Low, e.Close, atrPeriod)` across every job in `jobs` (preserving incremental RMA cache alignment even when `signal == 0`), weights active legs by `signal / NATR`, and normalizes so `Σ|w| == targetGross`.
-- **`strat.BarPriority(barMS int64, symbol string, seed uint64) uint64`**: neutral, reproducible 64-bit per-bar symbol hash priority (lower runs first).
+- **`engine.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**:
+  - Given directional/strength `signals` keyed by sid `job.Ins.ID` (the returned weights use the same keys) (e.g. `+1`/`-1`/`0` or continuous scores), `atrPeriod` (`<=0` defaults to `14`), and `targetGross` (e.g. `0.8`).
+  - Unconditionally evaluates `ta.NATR(e.High, e.Low, e.Close, atrPeriod)` across every job in `jobs` (preserving incremental RMA cache alignment even when `signal == 0`), weights active legs by `signal / NATR`, and normalizes so `Σ|w| == targetGross`.
+- **`engine.BarPriority(barMS int64, symbol string, seed uint64) uint64`**: neutral, reproducible 64-bit per-bar symbol hash priority (lower runs first).
 
 ### 3.10 Coarse-Timeframe K-Line Grid & Two-Sided Limit Strategies (`RefineTF` + Causal `OnOrderChange` Replenishment)
 Designed for K-line grid, range-reversion, and multi-rung limit ladder strategies on coarse timeframes (`1h`/`4h`/`1d`) that maintain simultaneous buy/sell limit orders and replenish counter-orders immediately upon intrabar fills:
 - **Sub-bar matching declaration**: Set `RefineTF: strat.RefineTo("5m")` (or `strat.RefineTo("1m")` / divisor `strat.RefineSplit(12)`; YAML `run_policy[].refine_tf` overrides when set) on `TradeStrat`, keep `EachMaxLong: 0, EachMaxShort: 0` (or set to the grid rung cap), and ensure `max_open_orders` / `max_simul_open` accommodate all resting rungs.
 - **Chronological sub-bar progression & `OnOrderChange` replenishment**: Resting `Limit`, `Stop-Limit`, and TP/SL orders submitted in `OnData(Main)` advance sub-bar by sub-bar (`5m`/`1m`) in backtests; multiple rungs triggered within the same sub-bar fill in chronological intrabar timestamp order and fire `OnOrderChange(s, od, strat.OdChgEnterFill)` / `OdChgExitFill`.
-- **Synchronized order snapshots & strict causality**: `s.GetOrders`, `s.GetOrderNum`, and `s.Position` are refreshed before `OnOrderChange` runs; counter-orders queued via `s.OpenOrder` or `s.CloseOrders` (e.g. `OrderID: od.ID, Limit: tpPrice`) inside `OnOrderChange` are drained immediately and matched strictly after `fillTime + bt_net_cost` on the remaining sub-bar path and subsequent sub-bars (zero lookahead into pre-fill highs/lows).
+- **Synchronized order snapshots & strict causality**: `s.Orders().List/Count` and `s.Position` are refreshed before `OnOrderChange` runs; counter-orders queued via `s.Enter` or `s.Exit` (e.g. `strat.OrderID(od.ID), strat.Limit(tpPrice)`) inside `OnOrderChange` are drained immediately and matched strictly after `fillTime + bt_net_cost` on the remaining sub-bar path and subsequent sub-bars (zero lookahead into pre-fill highs/lows).
 - **Bilateral symmetric approximate funding**: On linear perpetual contracts without a loaded `funding_rate` series, `bt_funding_apr` settles symmetrically (under a positive baseline rate, longs pay `+cost` and shorts receive `-cost`, yielding zero net funding drift on equal-notional 1:1 long+short hedges).
 
 ```go
@@ -591,10 +596,10 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 
 **Exchange-side conditional orders**:
 - Backtest, `dry_run`: triggered by local simulation, no exchange access.
-- Live (`prod`) and live simulation (`dry_run`): protections are handled by the execution path; `execution.protection_mode: software` (default) lets the engine monitor prices, `native_preferred` prefers exchange conditional orders when the adapter supports them (the effective mode is in the order's `Info["execution_protection"]`); trailing stops (`CallbackPct`/`ActivationPrice`) are currently monitored by the engine. The old `LiveOrderMgr` per-order `CreateOrder` conditional placement and local fallback were removed.
+- Live (`prod`) and live simulation (`dry_run`): protections are handled by the execution path; `execution.protection_mode: software` (default) lets the engine monitor prices, `native_preferred` prefers exchange conditional orders when the adapter supports them; trailing stops (`CallbackPct`/`ActivationPrice`) are currently monitored by the engine.
 - banexg adaptation: Binance (spot/margin STOP_LOSS(_LIMIT)/TAKE_PROFIT(_LIMIT); futures STOP_MARKET/STOP/TAKE_PROFIT_MARKET/TAKE_PROFIT/TRAILING_STOP_MARKET), OKX (algo), Bybit (conditional) are all implemented; unsupported categories/types error on order placement.
-- Failure and retry: handled by execution pending commands and recovery (see `06_execution.md`); the old stack's "re-place only on sync/restart" behaviour no longer exists. `SetAll*`/`od.SetStopLoss` changes are sent as edit commands.
-- `Spec.LocalStopLoss/LocalTakeProfit=true` only affects backtest local-monitoring semantics; on the execution path placement is decided by `execution.protection_mode` (see the live trading guide).
+- Failure and retry: handled by execution pending commands and recovery. `Orders().SetStopLoss/SetTakeProfit`/`od.SetStopLoss` changes are sent as edit commands.
+- `Spec.LocalStopLoss/LocalTakeProfit=true` marks orders for local monitoring: no exchange conditional order is pre-placed and prices are monitored locally (same in backtest and live); otherwise placement is decided by `execution.protection_mode` (see the live trading guide).
 - Drawdown exit (`DrawDownExit=true`): the framework tracks the max floating-profit ratio maxChg; r comes from `GetDrawDownExitRate` (`>0` used, `0` not set, `<0`/unset uses the default table): maxChg >10% → r=0.15, >4% → 0.17, >2.5% → 0.25, >1.5% → 0.37, >0.7% → 0.5, otherwise disabled. Drawdown price = entry price×(1+maxChg×(1−r)×direction); if the current close has crossed it, close at market with tag `draw_down`, otherwise **override the order's stop-loss trigger with this price** (this replaces the stop-loss you set, and is synced to the exchange in live). Checked only when `OnCheckExit` returns nil.
 
 ### 4.3 Long/Short Restrictions
@@ -602,25 +607,25 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 
 ## 5. Built-in Derivatives Sources (`funding_rate` / `open_interest` / `premium_kline` / `index_kline` / `mark_kline`) and Custom Time-Series Data
 
-- **Built-in `funding_rate` source**: `orm.SeriesSourceFundingRate` (`"funding_rate"`, default timeframe `"8h"`, table `funding_rate_8h`, float field `"rate"` for per-settlement rate such as `0.0001` = +0.01%) is registered by default with zero-lookahead `EndMS = settlement timestamp`. Supports `./bot series list` and `./bot series down -tables funding_rate ...`. Subscribe in `OnDataSubs` via `&strat.DataSub{Source: orm.SeriesSourceFundingRate, TimeFrame: "8h", WarmupNum: 10}` and read `d.Float64("rate")` / `d.Series("rate")` in `Custom`. Linear perpetual backtests automatically settle bilateral order funding across `(RealEnterMS, ExitMS]` when `funding_rate` data exists (long pays +rate / receives -rate; short receives +rate / pays -rate), falling back to `bt_funding_apr` when absent.
+- **Built-in `funding_rate` source**: `orm.SeriesSourceFundingRate` (`"funding_rate"`, default timeframe `"8h"`, table `funding_rate_8h`, float field `"rate"` for per-settlement rate such as `0.0001` = +0.01%) is registered by default with zero-lookahead `EndMS = settlement timestamp`. Supports `./bot series list` and `./bot series down --tables funding_rate ...`. Subscribe in `OnDataSubs` via `&strat.DataSub{Source: orm.SeriesSourceFundingRate, TimeFrame: "8h", WarmupNum: 10}` and read `d.Float64("rate")` / `d.Series("rate")` in `Custom`. Linear perpetual backtests automatically settle bilateral order funding across `(RealEnterMS, ExitMS]` when `funding_rate` data exists (long pays +rate / receives -rate; short receives +rate / pays -rate), falling back to `bt_funding_apr` when absent.
 - **Built-in `open_interest` source**: `orm.SeriesSourceOpenInterest` (`"open_interest"`, default timeframe `"5m"`, supporting `"5m" "15m" "30m" "1h" "2h" "4h" "6h" "12h" "1d"`, table `open_interest_<tf>`) provides 6 float fields: `"oi"` (open interest quantity/contracts), `"oi_value"` (notional value), `"top_ls_pos_ratio"` (top trader position L/S ratio), `"top_ls_acc_ratio"` (top trader account L/S ratio), `"global_ls_ratio"` (global account L/S ratio), and `"taker_ls_vol_ratio"` (taker buy/sell volume ratio). All fields use `"last"` closing-snapshot resampling, persist missing metrics as explicit `NULL` (`d.RawValue(col)` returns `(nil, true)`, `d.Series(col)` appends `NaN`), and expose `[T-tfMS, T)` with `EndMS = T` (zero lookahead). Subscribe via `&strat.DataSub{Source: orm.SeriesSourceOpenInterest, TimeFrame: "1h", WarmupNum: 20}`.
 - **Built-in `premium_kline` / `index_kline` / `mark_kline` OHLC sources**: `orm.SeriesSourcePremiumKline` (`"premium_kline"`, perpetual-vs-index premium/basis rate OHLC, preserving negative basis values such as `-0.0015`), `orm.SeriesSourceIndexKline` (`"index_kline"`, spot index price OHLC), and `orm.SeriesSourceMarkKline` (`"mark_kline"`, contract mark price OHLC) are registered by default (default timeframe `"1m"`, supporting `"1m" "3m" "5m" "15m" "30m" "1h" "2h" "4h" "6h" "8h" "12h" "1d" "3d" "1w" "1M"`, table `<source>_<tf>`) with float fields `"open"`, `"high"`, `"low"`, `"close"` (no volume column; finer stored timeframes resample cleanly via `open=first, high=max, low=min, close=last` with zero-lookahead `[TimeMS, TimeMS+tfMS)`). Subscribe via `&strat.DataSub{Source: orm.SeriesSourcePremiumKline, TimeFrame: "1h", WarmupNum: 20}` and read `d.Float64("close")` / `d.Series("close")` in `Custom`.
 
 ### 5.1 Writing Custom Tables (data source/importer/application layer; do not write to the DB in strategy callbacks)
 ```go
 info := orm.NewSeriesInfo("chain_flow", "1h", []orm.SeriesField{{Name: "netflow", Type: "float"}})
-store := orm.NewSeriesStore(orm.NewSeriesRepo(storage)) // storage: *orm.Storage of the current Runtime; ins: *orm.Instrument
+store := series.NewSeriesStore(series.NewSeriesRepo(storage)) // series=orm/series; storage: *storage.Storage (orm/storage) of the current Runtime; ins: *orm.Instrument
 _ = store.Ensure(ctx, info)
 _ = store.Write(ctx, info, ins, &orm.DataRecord{TimeMS: startMS, EndMS: endMS, Values: map[string]any{"netflow": val}})
 rows, _ := store.Read(ctx, info, ins, startMS, endMS, 0) // []*orm.DataSeries
 v, err := rows[0].FloatValue("netflow")
 ```
 - `SeriesField.Type`: `float int string bool json`. `SeriesStore`: `Ensure/Write/WriteBatch/WriteSeries/Read/Delete/Missing/FillMissing(ctx,info,ins,start,end,fetch)/Coverage`.
-- Bar extension columns (per `(sid,time)`): `orm.NewKLineSeriesInfo` + `orm.NewKLineSeriesStoreWithStorage` (only updates existing bar rows).
+- Bar extension columns (per `(sid,time)`): `series.NewKLineSeriesInfo` + `series.NewKLineSeriesStoreWithStorage` (only updates existing bar rows).
 - QuestDB WAL tables are asynchronously visible after write: reading immediately after writing may not show the new rows; wait for visibility.
 
 ### 5.2 Data Source Registration (automatic backfill and push in backtest/live)
-- `source.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`: `FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`; `SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink source.DataSink) error` (may be nil).
+- Package `github.com/banbox/banbot/data/source`: `source.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`: `FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`; `SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink source.DataSink) error` (may be nil).
 - `source.RegisterDataSourceFactory(name, func() source.DataSource)`: `DataSource{Info(); FetchHistory(); SubscribeLive()}`.
 - Sources without history fetching are unusable in backtest.
 
@@ -664,7 +669,7 @@ OnData: strat.RouteData(strat.DataHandlers{
         side := strat.Long
         if z > 0 { side = strat.Short }
         s.Enter(side, strat.Tag("spread"))
-        _, _, _ = biz.ProcessJobOrders(s)
+        _, _, _ = orders.ProcessJobOrders(s)
     },
 }),
 ```
@@ -839,8 +844,8 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 			signals[j.Ins.ID] = st.signal // keyed by sid; e.g. +1/-1/0 trend breakout, or +1 on lagging beta alts after BTC breakout
 		}
 	}
-	weights := strat.InverseVolWeights(jobs, signals, 14, 1.0) // 1/NATR(14) normalized to 1.0x gross exposure
-	strat.RebalanceBatchWeights(jobs, weights, strat.BatchRebalanceOpts{
+	weights := engine.InverseVolWeights(jobs, signals, 14, 1.0) // 1/NATR(14) normalized to 1.0x gross exposure
+	engine.RebalanceBatchWeights(jobs, weights, engine.BatchRebalanceOpts{
 		Tag:              "rp_cta",
 		DriftThreshold:   0.03,
 		MaxGrossExposure: 1.2,
@@ -856,7 +861,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 | `s.Symbol` (`*orm.ExSymbol`), `s.Symbol.Symbol` | `s.Ins` (`*orm.Instrument`), `s.Ins.Symbol`; the sid is `s.Ins.ID` |
 | `ExSymbol.Exchange/ExgReal/Market` | `Instrument.Scope`, `Asset/Kind/Inverse/Quote/Settle`; in a strategy use `s.Facts().Rules()` instead of testing the market |
 | `DataSub.ExSymbol` | `DataSub.Ins`; `s.Feeds().Ref` takes `label@symbol` |
-| `orm.GetExSymbol*`, `orm.GetSymbolByID`, `SymbolState` | `orm.Catalog` (`BySID/Lookup/Resolve`); inside a strategy prefer `s.RefKlineSub` |
+| `orm.GetExSymbol*`, `orm.GetSymbolByID`, `SymbolState` | `Catalog` of `orm/catalog` (`BySID/Lookup/Resolve`); inside a strategy prefer `s.Feeds().Ref` |
 | `core.MinStakeAmount`, config `low_cost_action` | removed; the minimum order comes from `s.Facts().Rules().Lot/MinQty/MinNotional` |
 | `Enter` returns an error for a too-small amount or a forbidden short | returns nil; `OnEvent` receives `EvtOrderRejected` (`below_lot`/`below_min_qty`/`below_min_notional`/`no_short`…) |
 | `RebalanceBatchWeights`/`InverseVolWeights` take `map[string]float64` keyed by symbol | `map[int32]float64` keyed by `job.Ins.ID`; dust threshold `BatchRebalanceOpts.MinCost` |
@@ -886,8 +891,8 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 ## 11. Script strategies (`js:<name>`, JavaScript, no recompilation)
 - Use `name: js:<script>` in `run_policy`; the script must be `slot:'strategy'` with exactly one of `onData(ctx)` / `onBar(ctx)` (both present is a BadConfig), optional `onOrder(ctx)`; `onCheckExit`/`onInfoBar`/`migrate` are enabled only when the engine recognises them. `meta.timeframes/warmup/subs` map statically to `TimeFrames/WarmupNum/OnDataSubs` (no JS runs during Inspect).
 - `ctx` fields: `bar` (DataEvent field map, custom columns and NULL preserved; OHLCV map for onBar), `symbol/tf/role/event/position/orders/params/state/asof/backtest/warmup`. Trade only through `ctx.enter({side,tag,stopLossPct,takeProfitPct,leverage,costRate,legalCost,riskRate,amount,limit,stop,orderType,stopBars})` / `ctx.exit({side,tag,rate,limit,enterTag,force})`; they become queued requests (`SubmitEnter/SubmitExit`) with all risk controls intact; `CommandID=js/<name>/<hash12>/<symbol:tf:barMS:role>/<seq>` is replay-idempotent. A script can only trade its own symbol; warmup bars place no orders and send no notices.
-- Indicators `ctx.ta`: `sma/ema/rma/wma/rsi/highest/lowest/atr(period[,field])`, `macd(fast,slow,signal[,field])`->`{macd,signal,hist}`, `boll(period,std[,field])`->`{upper,mid,lower}`, `cross(a,b)` (`['sma',5]`/`'close'`/number) -> 1/-1/0, `get(field,back)`. Indicator state lives in the job's `ta.BarEnv`, so **call them unconditionally on every bar**. Extend from Go with `strat.RegisterScriptTA(name, fn)`.
+- Indicators `ctx.ta`: `sma/ema/rma/wma/rsi/highest/lowest/atr(period[,field])`, `macd(fast,slow,signal[,field])`->`{macd,signal,hist}`, `boll(period,std[,field])`->`{upper,mid,lower}`, `cross(a,b)` (`['sma',5]`/`'close'`/number) -> 1/-1/0, `get(field,back)`. Indicator state lives in the job's `ta.BarEnv`, so **call them unconditionally on every bar**. Extend from Go with `stratjs.RegisterTA(name, fn)` (`script/stratjs`).
 - Params: a number in `meta.params` is a default; `{default,min,max,int,dist}` is declared as a hyper-parameter through `RunPolicyConfig.Def/DefInt` and can be overridden by `params:` and the optimizer. Backtests are deterministic: `Backtest=true`, `ctx.asof` = bar end time, `Math.random` seeded from script/symbol/timeframe/time.
 - State: `ctx.state` is kept in memory per job (not checkpointed; rebuilt by warmup after restart); a changed `meta.stateVersion` calls `migrate(ctx)` (`ctx.fromVersion/toVersion`), or clears the state when absent.
 - Hot update: callbacks are fixed closures that read the Registry's current version on every call, so logic and params switch live without touching open orders; changes to `timeframes/warmup/subs/callback set` are rejected (log `hot update ... rejected`, the old version keeps running) and need a restart or policy reload. The cache key includes `More.script_hash`, so new jobs use the new version; `run_policy[].id` never changes with the version.
-- Safety: a failed call queues no intents; live reports `ReportFailure` (auto rollback after N consecutive failures), while **a script error in a backtest aborts the run** (the error names script, pair, timeframe and cause; nothing is reported to the registry or rolled back, so results stay reproducible); a failing `onCheckExit` falls back to the default stop; real-money live accounts reject script trades unless `strat.SetScriptTradeAuthorizer` supplies an authorization rule.
+- Safety: a failed call queues no intents; live reports `ReportFailure` (auto rollback after N consecutive failures), while **a script error in a backtest aborts the run** (the error names script, pair, timeframe and cause; nothing is reported to the registry or rolled back, so results stay reproducible); a failing `onCheckExit` falls back to the default stop; real-money live accounts reject script trades unless `stratjs.SetTradeAuthorizer` supplies an authorization rule.
