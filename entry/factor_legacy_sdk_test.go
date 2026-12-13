@@ -36,7 +36,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	}}
 	p := runtime.NewProcess()
 	defer p.Close()
-	// Live composition: HubOrderMgr over an in-process Hub port onto the account.
+	// Live composition: TSOrderMgr over an in-process Hub port onto the account.
 	options := account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
 	borrow, err := p.BorrowAccount(key, options)
 	if err != nil {

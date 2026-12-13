@@ -141,7 +141,7 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 	if hubHeld(t, f) != 5 {
 		t.Fatal("rung 1 did not execute offline", hubHeld(t, f))
 	}
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 	}
 	// A second restart must not advance again.
 	restarted.CleanUp()
-	again, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	again, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

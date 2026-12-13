@@ -66,7 +66,7 @@ func TestMCPApprovalOutcome(t *testing.T) {
 func TestMCPApprovalHubEvidence(t *testing.T) {
 	const id = "approval/exit/42"
 	exit := &HubFrozenCommand{Exit: &exacct.TimeSeriesExitCommand{Strategy: "binding", ID: id, OrderID: 42}}
-	manager := &HubOrderMgr{
+	manager := &TSOrderMgr{
 		Config:  biz.HubOrderBridgeConfig{Bridge: biz.SharedOrderBridgeConfig{Strategies: map[string]biz.SharedStrategyBinding{"name": {ID: "binding"}}}},
 		Journal: HubOrderJournal{Commands: map[string]*HubFrozenCommand{"binding/exit/" + id: exit}},
 	}

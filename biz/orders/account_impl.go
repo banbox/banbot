@@ -6,9 +6,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func (m *HubOrderMgr) SubmitsByIdentity() {}
-
-func (m *SharedOrderMgr) SubmitsByIdentity() {}
+func (m *TSOrderMgr) SubmitsByIdentity() {}
 
 // FreezeApprovedExit implements approvedCloser: the ordinary full exit does not read ExitReq.Amount, so the
 // approved amount is frozen on the exit order.
@@ -22,9 +20,7 @@ func (o *SimBroker) PostApprovedExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *er
 	return o.postOrderExit(od)
 }
 
-func (m *HubOrderMgr) AccountKind() account.AccountKind { return account.AccountHub }
-
-func (m *SharedOrderMgr) AccountKind() account.AccountKind { return account.AccountShared }
+func (m *TSOrderMgr) AccountKind() account.AccountKind { return account.AccountHub }
 
 func (o *SimBroker) AccountKind() account.AccountKind { return account.AccountSim }
 
@@ -32,9 +28,8 @@ var (
 	_ account.BarObserver       = (*SimBroker)(nil)
 	_ account.OrderObservable   = (*SimBroker)(nil)
 	_ account.PositionCloser    = (*SimBroker)(nil)
-	_ account.OrderStamper      = (*HubOrderMgr)(nil)
-	_ account.ApprovalEvidencer = (*HubOrderMgr)(nil)
+	_ account.OrderStamper      = (*TSOrderMgr)(nil)
+	_ account.ApprovalEvidencer = (*TSOrderMgr)(nil)
 	_ account.ApprovedCloser    = (*SimBroker)(nil)
-	_ account.IdentityExiter    = (*HubOrderMgr)(nil)
-	_ account.IdentityExiter    = (*SharedOrderMgr)(nil)
+	_ account.IdentityExiter    = (*TSOrderMgr)(nil)
 )

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -95,7 +94,7 @@ func (h *Hub) AcceptPolicyBatch(ctx context.Context, key ledger.AccountKey, requ
 				if err != nil {
 					return err
 				}
-				now := time.Now().UnixMilli()
+				now := h.nowMS()
 				if request.DecisionMS < 0 || request.DecisionMS > now || request.ExpiresMS <= now || request.ExpiresMS <= request.DecisionMS {
 					return errors.New("execution: hub policy outside decision window")
 				}
@@ -122,7 +121,7 @@ func (h *Hub) AcceptPolicyBatch(ctx context.Context, key ledger.AccountKey, requ
 				return err
 			}
 			record := store.StrategyCheckpoint{Strategy: strategy, Name: name, Payload: body}
-			receipt, err = service.AcceptPolicyWithRecords(ownerCtx, revision.Request, time.Now().UnixMilli(), append([]store.StrategyCheckpoint{record}, revision.WriterRecords...))
+			receipt, err = service.AcceptPolicyWithRecords(ownerCtx, revision.Request, h.nowMS(), append([]store.StrategyCheckpoint{record}, revision.WriterRecords...))
 			return err
 		})
 	})
@@ -149,7 +148,7 @@ func (h *Hub) ResumePolicy(ctx context.Context, key ledger.AccountKey, request H
 	var found bool
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
 		var err error
-		receipt, found, err = account.ResumePolicyContext(ctx, request.Strategy, request.ID, request.ProposalHash, time.Now().UnixMilli())
+		receipt, found, err = account.ResumePolicyContext(ctx, request.Strategy, request.ID, request.ProposalHash, h.nowMS())
 		return err
 	})
 	return receipt, found, err

@@ -22,8 +22,8 @@ type HubOrderBridgeConfig struct {
 	StatePath     string
 	// LocalAccount marks a bridge whose Client is an in-process hub.LocalHubPort
 	// serving the SAME account this runtime already borrows as SharedExecution
-	// (biz.HubOrderMgr on an embedded account, hub.EmbeddedHub). It is the only case in which a
-	// Hub bridge may coexist with SharedExecution; no SharedOrderMgr is built.
+	// (biz.TSOrderMgr on an embedded account, hub.EmbeddedHub). It is the only case in which a
+	// Hub bridge may coexist with SharedExecution; the replay TSOrderMgr is not built.
 	// Nobody else observes public feeds then, so this manager forwards closed
 	// bars to the account itself (UpdateByDataSeries).
 	LocalAccount bool
@@ -31,14 +31,21 @@ type HubOrderBridgeConfig struct {
 	// order on it is answered with: an instrument of a market another broker (or no broker) trades
 	// (errs.CodeNotSupport), or one the account ledger cannot carry (*ledger.UnsupportedError).
 	Refused map[string]error
+	// Replay marks the bridge of a backtest (mixed factor + time-series replay): Client is an in-process port on
+	// the account the runtime borrows (LocalAccount semantics) driven by the simulated clock, and the manager
+	// commits in memory, sends inline and runs no goroutine (biz/orders ts_committer.go). StatePath is unused.
+	Replay bool
 	// SyncSend makes a strategy call wait for the owner's answer instead of handing the frozen command to the
 	// asynchronous sender (hub_order_send.go). It exists for deterministic harnesses; a live runtime never sets it.
 	SyncSend bool
 }
 
 func (c *HubOrderBridgeConfig) Validate() error {
-	if c == nil || HubPortNil(c.Client) || c.WriterID == "" || !filepath.IsAbs(c.StatePath) {
+	if c == nil || HubPortNil(c.Client) || c.WriterID == "" || (!c.Replay && !filepath.IsAbs(c.StatePath)) {
 		return errors.New("biz: incomplete Hub order bridge")
+	}
+	if c.Replay && !c.LocalAccount {
+		return errors.New("biz: replay Hub bridge requires a local account")
 	}
 	if c.LocalAccount {
 		if _, ok := c.Client.(exacct.InProcessPort); !ok {

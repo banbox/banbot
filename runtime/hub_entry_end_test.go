@@ -161,7 +161,7 @@ func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 	}
 	// A restart replays nothing.
 	f.manager.CleanUp()
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestHubEntryEndDeliveryIsDurableUntilJobsBound(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +320,10 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 	if err != nil || od != nil {
 		t.Fatal(od, err)
 	}
+	// An entry no longer waits for another goroutine's delivery: when the poll loop owns it, the callback follows.
+	for deadline := time.Now().Add(3 * time.Second); len(ends.exitFills(0)) == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	got := ends.exitFills(0)
 	if len(got) != 1 || got[0].Status != ormo.InOutStatusDelete || got[0].Tag != core.ExitTagForceExit || got[0].Code != ledger.RejectRiskLimit {
 		t.Fatalf("owner refusal must report one Delete ExitFill: %+v", got)
@@ -329,7 +333,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 		t.Fatal(od, err)
 	}
 	f.manager.CleanUp()
-	restarted, rerr := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, rerr := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
@@ -382,7 +386,7 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 	deps := f.rt.BizDeps()
 	var mu sync.Mutex
 	var reentered int
-	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +442,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 	f := newHubMinimumFixture(t, 10)
 	f.manager.CleanUp()
 	deps := f.rt.BizDeps()
-	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

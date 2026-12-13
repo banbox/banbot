@@ -173,7 +173,7 @@ func saveMixedOrders(task *runtimepkg.Runtime, account, path string) error {
 		return nil
 	}
 	if shared := task.SharedExecution(); shared != nil && shared.Service().Store().HasMemoryHistory() {
-		if manager, ok := biz.GetOdMgr(task.Trading, account).(*ords.SharedOrderMgr); ok {
+		if manager, ok := biz.GetOdMgr(task.Trading, account).(*ords.TSOrderMgr); ok {
 			if err := manager.VisitOrderViews(task.Context(), add); err != nil {
 				return err
 			}

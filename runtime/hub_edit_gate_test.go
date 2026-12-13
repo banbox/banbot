@@ -47,7 +47,7 @@ func hubWatchEvents(f *hubTSFixture) *hubEventLog {
 // hubEditable returns the registry view of an order bound like a strategy's copy.
 func hubEditable(t *testing.T, f *hubTSFixture, id int64) *ormo.InOutOrder {
 	t.Helper()
-	// The runtime wires the listener in initHubOrderMgr; the fixture builds the manager directly.
+	// The runtime wires the listener in initTSOrderMgr; the fixture builds the manager directly.
 	f.rt.Orders.SetSoftwareEditListener(f.manager.EditOrder)
 	od := hubTSOrder(t, f, id)
 	od.BindState(f.rt.Orders)
@@ -169,7 +169,7 @@ func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{OrderType: "limit"})
 	f.manager.CleanUp()
-	manager, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	manager, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestHubAdmissionConfigChangeIsAdopted(t *testing.T) {
 	}
 	deps := r.f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 3, Policies: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 3}}})
-	restarted, err := orders.NewHubOrderMgr(deps, r.f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

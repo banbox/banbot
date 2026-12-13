@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/banbox/banbot/biz"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -15,7 +16,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 	for _, mode := range []ledger.OrderMode{ledger.LocalFirst, ledger.ExchangeFirst} {
 		t.Run(string(mode), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
-			f.bridge.OrderPolicy.Mode = mode
+			f.tune(func(b *biz.SharedOrderBridgeConfig) { b.OrderPolicy.Mode = mode })
 			od := f.entry(t, &strat.EnterReq{Tag: "unfilled-cancel", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 			if _, err := f.manager.ExitOrder(od, &strat.ExitReq{Tag: "cancel", UnFillOnly: true}); err != nil {
 				t.Fatal("completely unfilled entry cancellation failed", err)
@@ -39,6 +40,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 			if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 				t.Fatal(err)
 			}
+			od = f.view(t, od)
 			if f.steps(t) != 0 || f.adapter.Metrics().Fills != 0 || od.Enter.Filled != 0 {
 				t.Fatal("canceled entry resurrected when its original limit became marketable")
 			}
@@ -57,6 +59,7 @@ func TestSharedPartialUnfilledCancellationPreservesRemainingEntry(t *testing.T) 
 	if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 		t.Fatal(err)
 	}
+	od = f.view(t, od)
 	if f.steps(t) != 5 || od.Enter.Filled != 0.5 || f.adapter.Metrics().Fills != 1 {
 		t.Fatalf("partial cancellation changed remaining entry: steps=%d filled=%v venue=%+v", f.steps(t), od.Enter.Filled, f.adapter.Metrics())
 	}

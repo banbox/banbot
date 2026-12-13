@@ -12,7 +12,7 @@ func TestRetryHubRetriesTransientFailures(t *testing.T) {
 	old := HubRetryBase
 	HubRetryBase = time.Millisecond
 	defer func() { HubRetryBase = old }()
-	m := &HubOrderMgr{Ctx: context.Background()}
+	m := &TSOrderMgr{Ctx: context.Background()}
 	calls := 0
 	err := m.retryHub("test", false, func() error {
 		calls++
@@ -40,7 +40,7 @@ func TestRetryHubStopsWhenManagerStops(t *testing.T) {
 	HubRetryBase = time.Millisecond
 	defer func() { HubRetryBase = old }()
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &HubOrderMgr{Ctx: ctx}
+	m := &TSOrderMgr{Ctx: ctx}
 	calls := 0
 	err := m.retryHub("test", false, func() error {
 		if calls++; calls == 3 {

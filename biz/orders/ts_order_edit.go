@@ -42,7 +42,7 @@ func (e *errHubEditSkipped) Unwrap() error { return e.err }
 
 func hubEditSkip(err error) error { return &errHubEditSkipped{err} }
 
-func (m *HubOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
+func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	if od == nil {
 		return
 	}
@@ -52,7 +52,7 @@ func (m *HubOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	m.Mu.Unlock()
 	var skipped *errHubEditSkipped
 	switch {
-	case errors.Is(err, errSharedEntryRejected):
+	case errors.Is(err, errTSEntryRejected):
 		return
 	case errors.As(err, &skipped):
 		m.Deps.Logger().Warn("hub order edit not applied", zap.Int64("order_id", od.ID), zap.String("action", action), zap.Error(skipped.err))
@@ -69,7 +69,7 @@ func (m *HubOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	}
 }
 
-func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
+func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	_, b, err := m.strategy(od.Strategy)
 	if err != nil {
 		return hubEditSkip(err)
@@ -103,7 +103,7 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		// The ladder owns the lot's take-profit; a single-level edit would
 		// silently replace the remaining rungs.
 		m.Deps.Logger().Warn("take-profit edit rejected: the lot has a take-profit ladder", zap.Int64("order_id", od.ID))
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	command := exacct.PendingCommand{Strategy: b.ID, Lot: ledger.VirtualLotID(lotID), ExpectedRevision: p.CommandRevision}
 	var payload TimeSeriesEntryPayload

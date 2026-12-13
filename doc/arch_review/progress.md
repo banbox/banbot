@@ -246,14 +246,14 @@
 
 - 累计性能：串行交替 A/B 8 轮，基线 `18c8f67` → bridge，17 个基准 43 个子项无一回退超过 2%（最大 TS 32 列热路径 +2.0%、`SeriesToKLines` +1.1%）；回测 −3.6%～−7%，因子截面/混合热路径 −10%～−19%，500 资产动量 −36%～−38%，成交落库约 −12%。完整表见 [architecture.md](../architecture.md) 第 4 节。
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
-- 评审条目：113 条中 107 条已完成；余 6 条为待用户决定（DATA-11、BIZ-1）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
+- 评审条目：113 条中 108 条已完成；余 5 条为待用户决定（DATA-11）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
 
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
 | W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 已合并 | banexg `bridge` 合并 `refactor/w11-capabilities`（`Venue` 核心 + `AccountDownloadCapability`/`ArchiveURLCapability`/`MarketHistoryProvider`/`MarketSetter`，`AllMarkets`/`CurrencyByCode`）；banbot 删除 `VenueExchange`（34 个转发方法）与 `BotExchange`，约 50 处改为 `exgvenue.Require[T]`；新守卫 `TestBanexgConcreteTypesAreNeverAsserted`；`RuleSource`/`calendar_id` 映射留在 banbot（输出类型属 banbot，banexg 已以 `Market` 字段提供中立事实）；全量 156 包通过 |
-| W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 进行中 | |
+| W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 已合并 | refactor/w11-tsorder；`SharedOrderMgr` 删除，`TSOrderMgr` + `tsCommitter`（journal/replay）+ `ReplayHub`；能力 `Relay`/`LeverageChange`；规则合一，实盘行为变更清单见 05 §10a |
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 已完成（FAC-9 保留现状） | refactor/w11-faccore；FAC-11：`store/hash.go` 单一 `appendCanonical` 编码器，`RecordHasher` 与反射路径共用写入原语/标量/键序缓存，摘要逐位不变，`ContentHash(record)` allocs 3→2；FAC-9：全量重放 Step 实测 Batch +87%/allocs ×24（超 ≤2% 门槛），保留 tav 向量化覆盖，新增 `BenchmarkBatchOperators`，证据写入 factor.md |
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |

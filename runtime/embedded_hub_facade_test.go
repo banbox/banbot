@@ -24,7 +24,7 @@ import (
 
 // embeddedHubFixture is an embedded production robot with the Hub order manager: ONE
 // SharedAccount owned by the process, borrowed by the runtime (SharedExecution)
-// and served to a HubOrderMgr through an in-process Hub port. No SharedOrderMgr
+// and served to a TSOrderMgr through an in-process Hub port. No SharedOrderMgr
 // exists for the account.
 type embeddedHubFixture struct {
 	process *Process
@@ -33,7 +33,7 @@ type embeddedHubFixture struct {
 	hub     *hub.EmbeddedHub
 	bridge  *biz.HubOrderBridgeConfig
 	rt      *Runtime
-	manager *ords.HubOrderMgr
+	manager *ords.TSOrderMgr
 	// The Hub goroutine reads the quote while a test moves the price.
 	priceMu sync.Mutex
 	price   dnum.Dec
@@ -102,9 +102,9 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 		t.Fatal(err)
 	}
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
-	manager, ok := biz.GetOdMgr(f.rt.Trading, "default").(*ords.HubOrderMgr)
+	manager, ok := biz.GetOdMgr(f.rt.Trading, "default").(*ords.TSOrderMgr)
 	if !ok {
-		t.Fatalf("local-account bridge must install HubOrderMgr, got %T", biz.GetOdMgr(f.rt.Trading, "default"))
+		t.Fatalf("local-account bridge must install TSOrderMgr, got %T", biz.GetOdMgr(f.rt.Trading, "default"))
 	}
 	f.manager = manager
 	t.Cleanup(func() { manager.CleanUp() })
@@ -148,7 +148,7 @@ func TestEmbeddedHubFacadeEntryExitRestartAndMetrics(t *testing.T) {
 	if err := f.manager.CleanUp(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, e := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -245,7 +245,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 	// Without the explicit flag the old exclusivity stands.
 	plain := *f.bridge
 	plain.LocalAccount = false
-	if m, err := ords.NewHubOrderMgr(deps, &plain, nil); err == nil {
+	if m, err := ords.NewTSOrderMgr(deps, &plain, nil); err == nil {
 		m.CleanUp()
 		t.Fatal("Hub bridge without LocalAccount accepted SharedExecution")
 	}
@@ -258,7 +258,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 	// Another account's runtime cannot reuse the flag.
 	other := *f.bridge
 	other.Account.Account = "other"
-	if m, err := ords.NewHubOrderMgr(deps, &other, nil); err == nil {
+	if m, err := ords.NewTSOrderMgr(deps, &other, nil); err == nil {
 		m.CleanUp()
 		t.Fatal("LocalAccount accepted a bridge for a different account")
 	}

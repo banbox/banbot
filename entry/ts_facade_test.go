@@ -61,7 +61,7 @@ func TestBindTimeSeriesJobsConvertsPanicToError(t *testing.T) {
 }
 
 // take_over_strat is supported by the Hub order manager: the owner adopts
-// external trades and HubOrderMgr renders the adopted lots
+// external trades and TSOrderMgr renders the adopted lots
 // (biz/hub_order_takeover.go), so there is no takeover refusal.
 func TestTSFacadeHubAcceptsTakeover(t *testing.T) {
 	src, err := os.ReadFile("engine_ts_embedded.go")
