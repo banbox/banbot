@@ -67,7 +67,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 },
 ```
 
-正负权重分别为多空名义敞口/权益。先减或平再增仓，可用 `InverseVolWeights` 生成波动率权重。组合候选从生效配置取得，先核对实际注册的交易 job。顶层 `pairs` 生效时，策略级 `pol.Pairs` 可为空。用缺一腿、两腿到齐和零信号短跑，区分同步门控错误与无交易条件。调仓与多腿成交无原子保证。显式处理缺腿、部分成交、敞口超限、限价撤单和失败补偿。动态品种看 `TradeStrat.UpdatePairs`，纯回测优先用可复现的 PIT universe。
+正负权重分别为多空名义敞口/权益。先减或平再增仓，可用 `InverseVolWeights` 生成波动率权重。组合候选从生效配置取得，先核对实际注册的交易 job。顶层 `pairs` 生效时，策略级 `pol.Pairs` 可为空。用缺一腿、两腿到齐和零信号短跑，区分同步门控错误与无交易条件。调仓与多腿成交无原子保证。显式处理缺腿、部分成交、敞口超限、限价撤单和失败补偿。动态品种看 `engine.UpdatePairs`（`strat/engine`），纯回测优先用可复现的 PIT universe。
 
 跨截面排名/因子图用 `factor/runner.RegisterDefinition`、`RegisterPortfolioBuilder` 或 `RegisterFactor`。配对与篮子查 `factor/strategies/statarb` 的 `RegisterPairs`、`RegisterRollingPairs`、`RegisterBasketsParams`（首参 `runner.Default()`）和 `banstrats/examples/statarb/`。用 PIT 数据、滚动估计、同步报价与合适的 `weights` / `events` 执行账本。详情见 Banbot `doc/project/07_factor_engine.md` 与 `08_entry_opt_web_rpc.md`。先根据原逻辑选执行路径，再确认相应原始报告能支持审计和 UPI 计算。
 

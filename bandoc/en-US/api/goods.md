@@ -25,12 +25,12 @@ Reading a `Selection{AsOfMS, Entries, Skipped}`: `Instruments() []*orm.Instrumen
 `top_by` (`amount` / `quote` / `volume`) ranks by the average turnover or volume over `back_period`, `max` keeps the first N, `min_value` is in the account base currency (units for `volume`); `filters` run in order after the producer and the ranking.
 
 ```go
-goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+goods.MustRegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
     return &topGainers{}, nil
 })
 ```
 
-In `RegisterProducer(name string, factory ProducerFactory)`, `ProducerFactory` is `func(args map[string]any) (Producer, *errs.Error)`; `GetProducerFactory(name)` looks a factory up by name.
+In `RegisterProducer(name string, factory ProducerFactory) error`, `ProducerFactory` is `func(args map[string]any) (Producer, *errs.Error)`; an empty name, nil factory or duplicate name returns an error, `MustRegisterProducer` panics on error (for `init`), `UnregisterProducer(name)` removes one and `GetProducerFactory(name)` looks a factory up by name.
 
 ## Important Structures
 
@@ -183,13 +183,13 @@ func (f *KeepBTC) Apply(_ *goods.FilterContext, pairs []string, timeMS int64) ([
 }
 
 func init() {
-    goods.RegisterFilter("KeepBTC", func(base goods.BaseFilter) goods.Filter {
+    goods.MustRegisterFilter("KeepBTC", func(base goods.BaseFilter) goods.Filter {
         return &KeepBTC{BaseFilter: base}
     })
 }
 ```
 
-`RegisterFilter(name, factory)` replaces an existing registration of the same name; `GetFilterFactory(name string) (FilterFactory, bool)` looks up a registered factory by name. `CreateFilter(cfg, allowEmpty)` returns `(Filter, *errs.Error)` and decodes configuration into the instance. `GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]Filter, *errs.Error)` uses the given configuration. withInvalid includes disabled filters; it does not tolerate unknown names.
+`RegisterFilter(name, factory) error` returns an error for an empty name, nil factory or duplicate name, `MustRegisterFilter` panics on error (for `init`) and `UnregisterFilter(name)` removes one; `GetFilterFactory(name string) (FilterFactory, bool)` looks up a registered factory by name. `CreateFilter(cfg, allowEmpty)` returns `(Filter, *errs.Error)` and decodes configuration into the instance. `GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]Filter, *errs.Error)` uses the given configuration. withInvalid includes disabled filters; it does not tolerate unknown names.
 
 Filters all use `Apply`; producers all use `Produce`.
 

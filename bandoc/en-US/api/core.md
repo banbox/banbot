@@ -6,7 +6,7 @@ The core package provides system core data structures, constants, and error defi
 
 Task-scoped mutable core state is represented by `core.State` and is owned by `runtime.Runtime` when a task is created. It contains the run mode and environment, symbol and market state, order books, job performance, and that task's own cancellation signal. Components receive this state through Runtime-injected concrete state or dependency projections. The task's markets are `State.Markets() []MarketRef` (in label order, set once when the task is created); pairs, no-entry windows, order books and job performance exist only as `*State` methods, not as package variables.
 
-The package level keeps process-wide items only: `Ctx`, `SysLang`, the version constants, and `Sleep`, which reads `Ctx`. They apply to the whole process and provide no isolation between tasks. The run mode and environment (`core.Mode`, `core.EnvKind`, read through `State.Mode()`, `IsLive()`, `IsBacktest()`, `IsReal()`) and `NetDisabled()`, `ConcurNum()`, `NumTaCache()`, `ParallelOnBar()` have no package-level variable: they live on `core.State` only and are fixed at construction by the options of `core.NewState(parent, opts...)` (`WithMode`, `WithEnv`, `WithNetDisable`, ...), read without a lock.
+The package level keeps process-wide items only: `Ctx`, `SysLang`, `Version`/`UIVersion`. They apply to the whole process and provide no isolation between tasks. The run mode and environment (`core.Mode`, `core.EnvKind`, read through `State.Mode()`, `IsLive()`, `IsBacktest()`, `IsReal()`) and `NetDisabled()`, `ConcurNum()`, `NumTaCache()`, `ParallelOnBar()` have no package-level variable: they live on `core.State` only and are fixed at construction by the options of `core.NewState(parent, opts...)` (`WithMode`, `WithEnv`, `WithNetDisable`, `WithConcurNum`, `WithNumTaCache`, `WithParallelOnBar`, `WithLogger`, `WithMarkets`, `WithStartAt`), read without a lock.
 
 ## Core Structures
 
@@ -67,8 +67,8 @@ The identity of one configured market of a task, plain data (for logs, reports a
 
 ## Core Function Methods
 
-### Sleep
-Sleep function with interrupt check.
+### State.Sleep
+`(s *State) Sleep(d time.Duration) bool` sleeps with an interrupt check; `NewStateWith(opts...)` creates a state when no parent context is needed. `Fail(err)` records the first fatal background error and cancels the context; `Fault() error` reads it.
 
 Parameters:
 - `d time.Duration` - Sleep duration

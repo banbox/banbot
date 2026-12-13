@@ -117,7 +117,8 @@ fmt.Println(nextMS - startMS) // 60000
 返回：
 - `time.Time` - 时间对象
 
-
+### Setup
+`Setup()` 把进程本地时区（`time.Local`）设为 UTC，由程序入口在启动时调用一次；`HostLocation()` 仍返回启动前的宿主时区。
 
 ## UTC 日历与会话工具
 

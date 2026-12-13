@@ -47,15 +47,15 @@ exchange := mk.DataExchange()
 - `Supports[T any](exchange) bool`
 - `Underlying(exchange any) any`：返回包装背后的适配器
 - `NotSupported(exchange, what) *errs.Error` / `IsNotSupported(err) bool`
-- `VenueID(exchange) string`：会话背后的场所 id；`InitLeverageBrackets` 安装适配器的默认杠杆档位。市场与币种目录直接来自 `Venue.AllMarkets()` 与 `Venue.CurrencyByCode(code)`；最近价用 `banexg.LastPrices(venue, symbols, params)`（适配器的 `LastPriceFetcher`，没有则回退 tickers）
+- `VenueID(exchange) string`：会话背后的场所 id；`InitLeverageBrackets` 安装适配器的默认杠杆档位。市场与币种目录直接来自 `Venue.AllMarkets()` 与 `Venue.CurrencyByCode(code)`；最近价用 `FetchLastPrices(exchange, symbols, params) ([]*banexg.LastPrice, *errs.Error)`（适配器的 `LastPriceFetcher`，没有则回退 tickers；经包装解析能力，对未包装的会话等价于 `banexg.LastPrices`）
 
 不要绕过策略订单管理器直接下单，否则策略状态和真实账户可能不一致。
 
-**精度、符号与订单标识**：价格与数量精度使用会话自身的 `PrecPrice` / `PrecAmount`，只做舍入，不保证余额、最小下单额或成交。`OrderFee(exchange, symbol, orderType, side, filled, price)` 通过统一接口计算已成交订单的手续费。`ResolveRuntimePriceSymbol(exchange, pair)` 返回 `([4]string, *errs.Error)`（base/quote/settle/identifier），优先使用适配器的 `PriceSymbolCapability`，没有时使用通用分隔符解析。`BuildClientOrderID(exchange, exchangeName, namespace, orderID, clientID, randomize)` 优先使用适配器的 `ClientOrderCapability`，不可用时使用通用的 `namespace_orderID_clientID` 布局。
+**精度、符号与订单标识**：价格与数量精度使用会话自身的 `PrecPrice` / `PrecAmount`，只做舍入，不保证余额、最小下单额或成交。`OrderFee(exchange, symbol, orderType, side, filled, price)` 通过统一接口计算已成交订单的手续费。`ResolveRuntimePriceSymbol(exchange, pair)` 返回 `([4]string, *errs.Error)`（base/quote/settle/identifier），优先使用适配器的 `PriceSymbolCapability`，没有时使用通用分隔符解析。`BuildClientOrderID(exchange, exchangeName, namespace, orderID, clientID, randomize)` 优先使用适配器的 `ClientOrderCapability`，不可用时使用通用的 `namespace_orderID_clientID` 布局。能力本身可由 `GetPriceSymbolCapability(exchange)`、`GetClientOrderCapability(exchange)`、`GetAccountDownloadCapability(exchange)`、`GetArchiveURLCapability(exchange)` 取得；`NewPriceSymbolParserWithError(exgName, exchange)` 返回带错误的符号解析函数，`ValidatePriceSymbolParser(parser, pairs...)` 校验它。
 
-**账户导出与归档**：`StartAccountDownload` / `GetAccountDownload` 与 `BuildArchiveURLForExchange(exchange, market, dataType, rawSymbol, date)` 在适配器没有对应能力时返回不支持错误。`FetchAccountAccess(exchange, params)` 报告凭据的权限。`banexg.AccountDownloadCapability`、`banexg.ArchiveURLCapability` 与 `banexg.MarketHistoryProvider`（`FetchMarketHistory`，返回按 `FromMS` 升序的 `banexg.MarketVersion`）是 banexg 定义的适配器可选能力。`PutOrderRes` 只用于解码已有的实盘 dump 文件。
+**账户导出与归档**：`StartAccountDownload` / `GetAccountDownload` 与 `BuildArchiveURLForExchange(exchange, market, dataType, rawSymbol, date)` 在适配器没有对应能力时返回不支持错误。`FetchAccountAccess(exchange, params)` 报告凭据的权限。`banexg.AccountDownloadCapability`、`banexg.ArchiveURLCapability` 与 `banexg.MarketHistoryProvider`（`FetchMarketHistory`，返回按 `FromMS` 升序的 `banexg.MarketVersion`）是 banexg 定义的适配器可选能力。
 
-**归档与衍生品数据**：适配器可选实现下列能力，包级函数以 `ctx, exchange` 为首参数（`FetchOHLCVArchive` 由调用方直接断言 `banexg.OHLCVArchiveFetcher`）。第二个返回值 `bool` 表示适配器是否支持：`false` 且错误为 nil 表示不支持，调用方应回退到普通 REST 拉取。
+**归档与衍生品数据**：适配器可选实现下列能力，包级函数以 `ctx, exchange` 为首参数（`FetchOHLCVArchive` 没有包级函数，由调用方直接断言 `banexg.OHLCVArchiveFetcher` 后调用）。第二个返回值 `bool` 表示适配器是否支持：`false` 且错误为 nil 表示不支持，调用方应回退到普通 REST 拉取。
 
 - `FetchOHLCVArchive(ctx, symbol, timeframe, startMS, endMS) ([]*banexg.Kline, bool, *errs.Error)`
 - `FetchPriceOHLCVArchive(ctx, exchange, priceType, symbol, timeframe, startMS, endMS)`：`priceType` 为 `mark`/`index`/`premiumIndex`

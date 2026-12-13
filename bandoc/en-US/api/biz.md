@@ -86,7 +86,7 @@ At a continuous-futures roll the position handling (`rolls.RollPositions`, calle
 Every entry below takes the owning task's `RuntimeDeps` or `*TradingState` explicitly; a missing dependency yields an error or an empty value, and no process-level state is consulted. Command-line assembly (configuration, storage, exchange, Runtime) is done by `entry`.
 
 ### InitOdSubs
-`InitOdSubs(deps *RuntimeDeps)` initializes order subscriptions.
+`trader.InitOdSubs(deps *biz.RuntimeDeps)` initializes order subscriptions.
 
 Implementation Details:
 - Collect strategies that need to monitor order changes
@@ -95,7 +95,7 @@ Implementation Details:
 - Used for real-time order status monitoring
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
+`trader.AddBatchJob(deps *biz.RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
 
 Parameters:
 - `deps`: *RuntimeDeps - Dependencies of the owning task
@@ -107,7 +107,7 @@ Parameters:
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
+`trader.TryFireBatches(deps *biz.RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 Try to trigger batch jobs.
 
 Parameters:
@@ -130,7 +130,7 @@ Returns:
 Close the order managers owned by one task state: `CleanUpOdMgr(state *TradingState) *errs.Error`.
 
 ### InitSimOrderMgr
-`InitSimOrderMgr(deps *RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
+`orders.InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func())` initializes the local order manager.
 
 Parameters:
 - `callBack`: func(od *ormo.InOutOrder, isEnter bool) - Order callback function

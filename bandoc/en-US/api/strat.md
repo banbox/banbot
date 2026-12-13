@@ -34,6 +34,8 @@ Public fields:
 - `OnData`: the single data entry `func(s *StratJob, ev *DataEvent)`, with `DataEvent{*DataFields, Role, Symbol, Env, Trades, Depth, Row, View}`; `Role` is `DataRoleMain` (primary timeframe), `DataRoleInfo` (auxiliary K-line), `DataRoleCustom` (custom series), `DataRoleDerived` (derived expression series), `DataRoleTrades`, `DataRoleDepth` or `DataRoleLive` (live K-line, may be unclosed); the event is reused by the job and valid only during the callback
 - `OnBar`: sugar for the main-timeframe K-line; when set, main events go to it and everything else still reaches `OnData`
 
+`DataEvent` methods: `IsKline()`, `IsMain()`, `IsPush()`, `LiveBar() *banexg.Kline`. The embedded `DataFields` provides the fields `DoneMS/TimeMS/Source/Sid/Symbol/TimeFrame/Closed/IsWarmUp` and `Float64/Int64/String/Raw/RawValue/RawValues/Has/Series(name)`, `BarEnv()`.
+
 Assign `OnData` directly when there are no auxiliary or custom subscriptions. Use `RouteData(DataHandlers{...})` to handle events per role when filtering is required. `OnData` and `OnBar` may be set together. `TradeStrat` embeds `Spec` (declarative, serializable configuration) and `Handlers` (callbacks); write literals as `TradeStrat{Spec: strat.Spec{...}, Handlers: strat.Handlers{...}}`. All callbacks of one `StratJob` run serially on one goroutine; different jobs may run in parallel.
 
 ### StratJob
@@ -61,6 +63,7 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `kit.PrevDayOHLC(s *StratJob, anchorMinutesUTC int) (PrevOHLC, bool)`, `kit.PrevNDaysStats(s *StratJob, anchorMinutesUTC, nDays int) (PrevNDaysSummary, bool)` (`nDays` is 1-366)
 - `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
 - `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`, `kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
+- `strat.Bars(s) *BarHistory`, `strat.Local(s, key, mk func() any) any`: per-job bar record and state for SDK extension packages such as `strat/kit`; strategy code rarely needs them.
 - Engine-side methods (`ProcessRuntimeOrders`, `ExecutionSnapshot`, `PendingEntryCount`, `SetData`, `InitBar`, `BeginOrderProcessing`, `OrderCounts`, `SubmitEnter/SubmitExit`, ...) are not on `StratJob`; biz and runtime call them through `engine.Of(job)` (`github.com/banbox/banbot/strat/engine`, whose `Eng()` returns the per-bar kernel; the kernel is gated by an internal token and not reachable from other modules), and strategies must not use them. The exported methods of `StratJob` are exactly `Data, Enter, Exit, Facts, Feeds, IsBacktest, IsLive, IsRealLive, IsWarmUp, NowMS, Orders, Position, Wallet`.
 
 Intraday methods take anchors as UTC minutes of the day; state is kept per job and has no lookahead: range values such as `High/Low` are 0 before `Ready`/`Completed`, and `Applicable=false` means the timeframe does not fit (1d or coarser, not aligned to the range, or coarser than the range without `AllowSingleBarFallback`).
@@ -79,22 +82,24 @@ None of these has a market branch: the same strategy code runs unchanged on cryp
 | `Lot, QtyStep, MinQty, MinNotional, Tick float64` | board lot, quantity step, minimum quantity, minimum notional, price tick |
 | `Multiplier float64`, `Inverse bool`, `Fractional bool` | value of one unit, inverse (coin-margined), quantities below one lot allowed |
 | `AdjustableLeverage bool`, `MaxLeverage float64` | leverage is the caller's choice; maximum leverage (0 unknown) |
+| `Margined bool` | positions are margined (contracts); false for fully paid instruments, which ignore `margin_mode` |
 | `PriceLimit bool`, `LimitUpPct, LimitDownPct float64` | daily price lock and the regular band |
 
 `Exposure` (`job.Facts().Exposure()`, read from the account ledger, not from the strategy's own order list; `ok=false` for a real account without a ledger): `Long` and `Short` are `PositionSide{Qty, Sellable, Today, Yesterday, AvgCost, Unrealized, UnrealizedBase}` (`Sellable` excludes the T+N lock and quantity reserved by working orders; `Unrealized` is in the settlement currency, `UnrealizedBase` in the base currency), plus `Currency` (settlement), `Base` (base currency), `Mark`, `BaseKnown` and the method `Net()`.
 
-Calendar: `Cal()` is the instrument's own trading calendar (`calendar.FullDay` for around-the-clock markets); `TradingDay()` is the trading day (YYYYMMDD in the calendar's zone) of the current bar; `IsOpen()` tells whether the market is open; `MinutesSinceOpen()` is the number of minutes from the day's open to the end of the current bar; `MinutesToClose()` from the end of the current bar to the last close of the day (the early close on a half day), 0 on the closing bar; both return `ok=false` around the clock and outside trading days.
+Calendar: `Cal()` is the instrument's own trading calendar (`calendar.FullDay` for around-the-clock markets); `TradingDay()` is the trading day (YYYYMMDD in the calendar's zone) of the current bar; `IsOpen()` tells whether the market is open; `kit.MinutesSinceOpen(job) (float64, bool)` is the number of minutes from the day's open to the end of the current bar; `kit.MinutesToClose(job) (float64, bool)` from the end of the current bar to the last close of the day (the early close on a half day), 0 on the closing bar; both return `ok=false` around the clock and outside trading days.
 
 `Event` (the argument of `TradeStrat.OnEvent(s, evt)`; same order and content in back-test and live, never delivered for warm-up bars):
 
 | Field | Meaning |
 | --- | --- |
-| `Kind EventKind` | `EvtSessionOpen` (the trading day opens), `EvtSessionClose` (it closed), `EvtDayRoll` (a new trading day), `EvtCorpAction` (split/dividend: price levels were rescaled, history is replayed next), `EvtContractRoll` (a continuous contract rolled), `EvtSuspend` / `EvtResume`, `EvtOrderRejected` (an entry or exit was refused) |
+| `Kind EventKind` | `EvtSessionOpen` (the trading day opens), `EvtSessionClose` (it closed), `EvtDayRoll` (a new trading day), `EvtCorpAction` (split/dividend: price levels were rescaled, history is replayed next), `EvtContractRoll` (a continuous contract rolled), `EvtSuspend` / `EvtResume`, `EvtOrderRejected` (an entry or exit was refused), `EvtRollClose` (the close of the old leg of a roll was deferred, forced or abandoned) |
 | `TimeMS int64`, `Day int32` | boundary instant; trading day of session and day events |
 | `Corp *orm.AdjEvent` | the adjustment event of `EvtCorpAction` / `EvtContractRoll` |
+| `Roll *RollClose` | `EvtRollClose`: `Stage` (`RollStageDeferred/Forced/Failed`), `Reason`, `Try`, `Bars`, `OrderID`, `From`, `To`, `Tag`, `Short`, `Qty` |
 | `Reject *Rejection` | `EvtOrderRejected`: `Reason` (below), `Enter`, `Short`, `Tag`, `OrderID`, `Cost` (base currency), `Qty`, `Price`, `Msg` |
 
-Delivery order per main bar: queued rejections, `EvtDayRoll`, `EvtSessionOpen`, `EvtSuspend/EvtResume`, `OnData/OnBar`, `EvtSessionClose`; `EvtCorpAction/EvtContractRoll` arrive before the bar that crosses the ex-date or roll. `Rejection.Reason` values: the rule-set codes `below_lot`, `below_min_qty`, `below_min_notional`, `no_short`, `not_sellable`, `exceeds_sellable`, `suspended`, `close_only`, `limit_up`, `limit_down`, `bad_input`, and the framework codes `fx_unavailable` (the base currency cannot be converted to the settlement currency), `value_unavailable` (the account cannot be valued), `insufficient_funds`, `rounds_to_zero` (the amount rounds to zero quantity). Each reason is counted in `State.RejectCounts()` and shown in the back-test report; `Enter` returns an error only for malformed requests, business refusals always arrive as `EvtOrderRejected`.
+Delivery order per main bar: queued rejections, `EvtDayRoll`, `EvtSessionOpen`, `EvtSuspend/EvtResume`, `OnData/OnBar`, `EvtSessionClose`; `EvtCorpAction/EvtContractRoll` arrive before the bar that crosses the ex-date or roll; `EvtRollClose` arrives at the job's next delivery point. `Rejection.Reason` values: the rule-set codes `below_lot`, `below_min_qty`, `below_min_notional`, `no_short`, `not_sellable`, `exceeds_sellable`, `suspended`, `close_only`, `limit_up`, `limit_down`, `bad_input`, and the framework codes `fx_unavailable` (the base currency cannot be converted to the settlement currency), `value_unavailable` (the account cannot be valued), `insufficient_funds`, `rounds_to_zero` (the amount rounds to zero quantity). Each reason is counted in `State.RejectCounts()` and shown in the back-test report; `Enter` returns an error only for malformed requests, business refusals always arrive as `EvtOrderRejected`.
 
 Built-in examples: `examples:ma_cross` (MA cross, generic API only) and `examples:quality_stock` (fundamentals + session times + T+1 sellable quantity); source in `strat/examples`, configuration in example 5 of `doc/config.yml`.
 

@@ -117,7 +117,8 @@ Parameters:
 Returns:
 - `time.Time` - Time object
 
-
+### Setup
+`Setup()` makes UTC the process-local timezone (`time.Local`); the entry point calls it once at startup. `HostLocation()` still reports the host timezone from before startup.
 
 ## UTC Calendar and Session Helpers
 
