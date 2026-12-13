@@ -203,8 +203,9 @@
 | W8-CAL | calendar 对外统一为预绑定周期的 `Grid`（`Calendar.Bind(tf)`，ms/secs 双口径合一，`Full()` 算术快路径），全仓调用方迁移；rule 的 yaml 解码移到 `rule/profile`，核心 rule 纯标准库 | DATA-12, DATA-13 | 已合并 | refactor/w8-cal 3716d857, 771dd7d2；`Calendar.Bind(tf) Grid`（ms 单口径、预解析索引、24x7 算术快路径），回测基线约 −6%；banexg 相关 OHLCV 工具移 `calendar/ohlcv`；rule 解析→校验→展开→冻结，YAML/profile 移 `rule/profile`；`TestPurePackagesImportStdlibOnly`；遗留会话日历 `Bucket` 微基准 +3～9%（0.1～0.3ns，非 feeder 路径） |
 | W8-WIRE | 实盘 ingress 改按 sid 哈希的固定 worker mailbox；spider↔bot 线协议改带类型标记的二进制帧 + 整数 topic + 一次协商字段表（Values 模型不变） | DATA-3 | 进行中 | |
 | W8-FACTORPKG | factor/runner 拆 input/account/strategies(statarb)；顶层 factor 拆 core/panel/inputs/portfolio/store；赛道字典迁数据层 | FAC-4(续), FAC-10 | 进行中 | |
-| W8-SCRIPT | JS 策略热路径：预编译 goja Callable、复用 Runtime、每 bar 不建 map；JS vs 原生 DualMA 基准与倍数门禁；script 引擎整理 | FND-11(续) | 进行中 | |
+| W8-SCRIPT | JS 策略热路径：预编译 goja Callable、复用 Runtime、每 bar 不建 map；JS vs 原生 DualMA 基准与倍数门禁；script 引擎整理 | FND-11(续) | 已合并 | refactor/w8-script bd37c0d4..；JS DualMA 9.2→2.3µs/bar、分配 180→41，JS/原生比约 15×→4×；`TestJSDualMAOverheadBound`（比值≤6×、分配≤65，交替成对取最小比值抗负载）；`ctx.ta` 参数错误改为可捕获 TypeError |
 | W8-BOUNDARY | biz↔execution 边界收敛为能力接口（biz 不再直接依赖 hub/venue/store 具体类型）、`strat.AccountMetrics` 转换集中到 execution `AccountSnapshot`、排查 `TestMixedLiveBuildsRealJobsOnSharedAccount` 偶发失败 | EXE-6, BIZ-9(续) | 进行中 | |
+| W8-EXG | exg 拆 venue（能力获取）/market（Markets/MarketCtx）/calendarsync/rulemap（banbot 侧，不改 banexg）；`VenueExchange` 兼容层瘦身 | DATA-11(banbot 侧) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
 
 
