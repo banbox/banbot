@@ -234,6 +234,8 @@
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
 
+> 全量快照验证：bridge 9c6a57e8（含 W9-ORMKIT、W10-FACCFG/LIFECYCLE/ORDERSTATE 等）冻结 worktree 真库全量 153 包全部通过，无 FAIL。
+
 ## 运维记录
 
 - 2026-12-12：并行 agent 构建使 `/Volumes/Ti600/Caches/go-build` 增至 134G，卷写满（剩 32M）。清理 3 小时内未使用的缓存条目并移除已合并 worktree 后恢复到 112G 可用。后续并行波次需监控磁盘，必要时用 `-p` 限制并发。
