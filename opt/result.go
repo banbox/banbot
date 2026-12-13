@@ -32,6 +32,8 @@ import (
 )
 
 type BTResult struct {
+	// SchemaVersion is the detail.json schema version (DetailSchemaVersion); 0 = a file written before versioning.
+	SchemaVersion         int                    `json:"schema_version"`
 	MaxOpenOrders         int                    `json:"maxOpenOrders"`
 	MinReal               float64                `json:"minReal"`
 	MaxReal               float64                `json:"maxReal"`         // Maximum Assets 最大资产
@@ -66,6 +68,10 @@ type BTResult struct {
 	EnterGrps             []*report.RowItem      `json:"enterGrps"`
 	ExitGrps              []*report.RowItem      `json:"exitGrps"`
 	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
+	MarketGrps            []*report.RowItem      `json:"marketGrps,omitempty"` // contribution per market label
+	AssetGrps             []*report.RowItem      `json:"assetGrps,omitempty"`  // contribution per asset class
+	SettleGrps            []*report.RowItem      `json:"settleGrps,omitempty"` // contribution per settlement currency
+	PolicyGrps            []*report.RowItem      `json:"policyGrps,omitempty"` // contribution per policy (strategy)
 	DrawDowns             []*core.TimeValueRange `json:"drawDowns"`
 	TmpDrawDown           *core.TimeValueRange   `json:"-"`
 	TotProfit             float64                `json:"totProfit"`
@@ -347,6 +353,9 @@ func (r *BTResult) collect() *errs.Error {
 		if err := r.groupByExits(orders); err != nil {
 			return err
 		}
+		if err := r.groupByDims(orders); err != nil {
+			return err
+		}
 		labels, dsList := calcGroupEndProfitsWithDeps(orders, func(o *ormo.InOutOrder) string {
 			return fmt.Sprintf("%v:%v", o.Strategy, o.EnterTag)
 		}, ShowNum, r.reportRuntimeDeps())
@@ -382,7 +391,7 @@ func (r *BTResult) Score() float64 {
 DelBigObjects 删除大对象引用，避免内存泄露
 */
 func (r *BTResult) DelBigObjects() {
-	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps}
+	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps, r.MarketGrps, r.AssetGrps, r.SettleGrps, r.PolicyGrps}
 	for _, gp := range grpList {
 		for _, p := range gp {
 			p.Orders = nil
