@@ -1,14 +1,17 @@
 package research
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestSlippageBounds(t *testing.T) {
 	low, high := slippageBounds(100, 110, 10, true)
-	if low != 100 || high != 110*1.001 {
+	if low != 100 || math.Abs(high-110.11) > 1e-9 {
 		t.Fatalf("adverse high: %v %v", low, high)
 	}
 	low, high = slippageBounds(100, 110, 10, false)
-	if low != 100*0.999 || high != 110 {
+	if math.Abs(low-99.9) > 1e-9 || high != 110 {
 		t.Fatalf("adverse low: %v %v", low, high)
 	}
 }
