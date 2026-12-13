@@ -43,19 +43,19 @@ If you need to download from the end to the beginning, you should make startMS>e
 */
 // FetchApiOHLCVWithOptions is the explicit-runtime counterpart to
 // FetchApiOHLCV. It does not inspect process-wide mode or network flags.
-func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string,
+func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, timeFrame string,
 	startMS, endMS int64, out chan []*banexg.Kline, options storage.KlineRuntimeOptions,
 ) *errs.Error {
 	return fetchApiOHLCVWithOptions(ctx, exchange, pair, timeFrame, startMS, endMS, out, true, options)
 }
 
-func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, startMS, endMS int64,
+func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions,
 ) *errs.Error {
 	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil)
 }
 
-func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExchange, pair, marketType, timeFrame string, startMS, endMS int64,
+func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar,
 ) *errs.Error {
 	// cal is the instrument's calendar (nil: around the clock). On a session calendar the bars sent to out are
@@ -97,7 +97,7 @@ type klineFetchPlan struct {
 
 // planKlineFetch derives the request grid of a download of [startMS, endMS) at runtime clock nowMS; ok=false when
 // the window holds no closed bar. A reversed window is swapped. Pure (the exchange is only asked for its market type).
-func planKlineFetch(exchange banexg.BanExchange, marketType, timeFrame string, startMS, endMS int64, useArchive bool, nowMS int64,
+func planKlineFetch(exchange banexg.Venue, marketType, timeFrame string, startMS, endMS int64, useArchive bool, nowMS int64,
 	cal *calendar.Calendar) (plan klineFetchPlan, ok bool) {
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	if startMS < 1000000000000 {
@@ -138,7 +138,7 @@ func planKlineFetch(exchange banexg.BanExchange, marketType, timeFrame string, s
 
 // fetchArchiveBars serves the start of the window from the venue's bulk archive when it has one. It returns the
 // request start after the archive part; ok=false when the consumer stopped (ctx done) or the fetch failed.
-func fetchArchiveBars(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, plan klineFetchPlan, out chan []*banexg.Kline,
+func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, plan klineFetchPlan, out chan []*banexg.Kline,
 ) (curSince int64, ok bool, err *errs.Error) {
 	curSince = plan.curSince
 	archive, isArchive := exchange.(banexg.OHLCVArchiveFetcher)
@@ -161,9 +161,13 @@ func fetchArchiveBars(ctx context.Context, exchange banexg.BanExchange, pair, ti
 }
 
 // fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out.
-func fetchBarBatches(ctx context.Context, exchange banexg.BanExchange, pair, marketType, timeFrame string, plan klineFetchPlan,
+func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, plan klineFetchPlan,
 	out chan []*banexg.Kline, cal *calendar.Calendar) *errs.Error {
 	curSince, endMS, tfMSecs, batchSize := plan.curSince, plan.endMS, plan.tfMSecs, plan.batchSize
+	fetcher, fetchErr := exgvenue.Require[banexg.OHLCVFetcher](exchange)
+	if fetchErr != nil {
+		return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, 0, fetchErr)
+	}
 	for curSince < endMS {
 		if err := ctx.Err(); err != nil {
 			return errs.New(errs.CodeRunTime, err)
@@ -179,7 +183,7 @@ func fetchBarBatches(ctx context.Context, exchange banexg.BanExchange, pair, mar
 		if plan.crossMarket {
 			params[banexg.ParamMarket] = marketType
 		}
-		data, err := exchange.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
+		data, err := fetcher.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
 		if err != nil {
 			return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
 		}
@@ -319,14 +323,14 @@ DownOHLCV2DB
 Download K-line to database with the runtime options bound to q. This method should be called in a transaction, otherwise there will be errors in querying and updating related data.
 下载K线到数据库，使用q绑定的运行时选项；应在事务中调用此方法，否则查询更新相关数据会有错误
 */
-func (q Store) DownOHLCV2DB(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, startMS, endMS int64,
+func (q Store) DownOHLCV2DB(exchange banexg.Venue, exs *orm.Instrument, timeFrame string, startMS, endMS int64,
 	pBar *cliui.PrgBar) (int, *errs.Error) {
 	return q.DownOHLCV2DBForRequestedTF(exchange, exs, timeFrame, timeFrame, startMS, endMS, pBar)
 }
 
 // DownOHLCV2DBForRequestedTF downloads storageTimeFrame for requestedTimeFrame with the runtime options bound to
 // q. A derived 4h+ series is stored as 1h/1d, but must still use the Binance API.
-func (q Store) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *orm.Instrument,
+func (q Store) DownOHLCV2DBForRequestedTF(exchange banexg.Venue, exs *orm.Instrument,
 	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *cliui.PrgBar,
 ) (int, *errs.Error) {
 	options, err := q.RequireKlineRuntimeOptions()
@@ -339,7 +343,7 @@ func (q Store) DownOHLCV2DBForRequestedTF(exchange banexg.BanExchange, exs *orm.
 
 // DownOHLCV2DBForRequestedTFWithOptions is the runtime-owned download entry.
 // All mode, clock, storage, and retry policy comes from options.
-func (q Store) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExchange, exs *orm.Instrument,
+func (q Store) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.Venue, exs *orm.Instrument,
 	storageTimeFrame, requestedTimeFrame string, startMS, endMS int64, pBar *cliui.PrgBar,
 	options storage.KlineRuntimeOptions,
 ) (int, *errs.Error) {
@@ -356,7 +360,7 @@ func (q Store) DownOHLCV2DBForRequestedTFWithOptions(exchange banexg.BanExchange
 		startMS, endMS, 2, pBar, options)
 }
 
-func (q Store) downOHLCV2DBWithOptions(exchange banexg.BanExchange, exs *orm.Instrument, storageTimeFrame, requestedTimeFrame string,
+func (q Store) downOHLCV2DBWithOptions(exchange banexg.Venue, exs *orm.Instrument, storageTimeFrame, requestedTimeFrame string,
 	startMS, endMS int64, retry int, pBar *cliui.PrgBar, options storage.KlineRuntimeOptions,
 ) (int, *errs.Error) {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
@@ -387,7 +391,7 @@ stepCB is used to update the progress. The total value is fixed at 1000 to preve
 此函数会用于多线程下载，一个数据库会话只能用于一个线程，所以不能传入Queries
 stepCB 用于更新进度，总值固定1000，避免内部下载区间大于传入区间
 */
-func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, startMS, endMS int64,
+func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, timeFrame string, startMS, endMS int64,
 	retry int, pBar *cliui.PrgBar, useArchive bool, options storage.KlineRuntimeOptions) (int, *errs.Error) {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return 0, err
@@ -571,7 +575,7 @@ type downloadRun struct {
 	writeCtx   context.Context
 	sess       *storage.Queries
 	be         series.SeriesBackend
-	exchange   banexg.BanExchange
+	exchange   banexg.Venue
 	exs        *orm.Instrument
 	timeFrame  string
 	startMS    int64
@@ -582,7 +586,7 @@ type downloadRun struct {
 
 // openDownloadRun acquires the session a download runs on and binds the caller's catalog, exchange and runtime
 // options to it. releaseConn (nil: nothing to release) is returned as soon as a session was acquired, also with err.
-func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string,
+func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, timeFrame string,
 	startMS, endMS int64, useArchive bool, options storage.KlineRuntimeOptions, pBar *cliui.PrgBar,
 ) (*downloadRun, func(), *errs.Error) {
 	var symbols *catalog.Catalog
@@ -876,7 +880,11 @@ func (r *downloadRun) fetchUnfinishedBar(cal *calendar.Calendar, curMS int64) {
 	curAlignMS := cal.Bind(tfMSecs).Align(curMS)
 	// Only a market that is trading has a forming bar.
 	if r.endMS > curAlignMS && cal.IsOpenAt(curMS) {
-		data, fetchErr := r.exchange.FetchOHLCV(exs.Symbol, timeFrame, curAlignMS, 1, nil)
+		fetcher, fetchErr := exgvenue.Require[banexg.OHLCVFetcher](r.exchange)
+		var data []*banexg.Kline
+		if fetchErr == nil {
+			data, fetchErr = fetcher.FetchOHLCV(exs.Symbol, timeFrame, curAlignMS, 1, nil)
+		}
 		if fetchErr != nil {
 			log.Warn("fetch unfinish bar fail", zap.Error(fetchErr))
 		}
@@ -958,7 +966,7 @@ func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker,
 // retryBarEnrichGapsOnDownload fills the pending enrichment gaps of every stored timeframe of the instrument
 // (RetryBarEnrichGaps). Best effort: a failure is logged once and reported as warned=true, so that the download
 // does not warn again. An instrument without gaps costs one read per enrichment kind the venue can serve.
-func retryBarEnrichGapsOnDownload(ctx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument) (warned bool) {
+func retryBarEnrichGapsOnDownload(ctx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument) (warned bool) {
 	fam := exs.BarFamily()
 	if !fam.NeedsEnrich() || exchange == nil || exs.ID <= 0 {
 		return false
@@ -1204,7 +1212,7 @@ Batch simultaneous download of K-line
 // BulkDownOHLCVWithOptions downloads each symbol using the supplied runtime
 // policy and storage owner. It is safe for concurrent runtimes because every
 // worker derives its query handle from options.Storage.
-func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*orm.Instrument, timeFrame string,
+func BulkDownOHLCVWithOptions(exchange banexg.Venue, exsList map[int32]*orm.Instrument, timeFrame string,
 	startMS, endMS int64, limit int, prg cliui.PrgCB, options storage.KlineRuntimeOptions) *errs.Error {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return err
@@ -1276,7 +1284,7 @@ func RepairKlineRangesWithQueries(ctx context.Context, sess *storage.Queries, ex
 // must be rebuilt against that table rather than a table of the unstored timeframe.
 // Explicit configured aggregates retain their own physical table.
 func repairKlineStorageTimeframe(timeFrame string) (string, *errs.Error) {
-	if _, configuredAggregate := orm.AggMap[timeFrame]; configuredAggregate {
+	if orm.IsAggTimeframe(timeFrame) {
 		return timeFrame, nil
 	}
 	return series.GetDownTF(timeFrame)
@@ -1302,7 +1310,7 @@ For combination varieties, return the unweighted candlestick and the weighting f
 // FastBulkOHLCVWithSymbolStateAndOptions is the explicit-runtime counterpart
 // to FastBulkOHLCVWithSymbolState. It keeps symbol resolution, listing-date
 // updates, download policy, and query retries on the supplied state.
-func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange banexg.BanExchange, symbols []string, timeFrame string,
+func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange banexg.Venue, symbols []string, timeFrame string,
 	startMS, endMS int64, limit int, handler func(string, string, []*banexg.Kline, []*orm.AdjInfo), options storage.KlineRuntimeOptions) *errs.Error {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return err
@@ -1342,7 +1350,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange ban
 
 // ensureListDatesForBulk makes sure the listing dates of the instruments of a bulk request are known, on one
 // connection of the runtime's storage.
-func ensureListDatesForBulk(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, options storage.KlineRuntimeOptions) *errs.Error {
+func ensureListDatesForBulk(state *catalog.Catalog, exchange banexg.Venue, exsMap map[int32]*orm.Instrument, options storage.KlineRuntimeOptions) *errs.Error {
 	ctx := downloadContext(options)
 	sess, conn, connErr := connFor(ctx, options, state)
 	if connErr != nil {
@@ -1387,7 +1395,7 @@ type fastBulkResult struct {
 
 // fastBulkQueryWithRetry reads the planned instruments and hands the results to handler, retrying a transient
 // database connection failure (the handler only runs after a read succeeded as a whole).
-func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, read fastBulkReads,
+func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.Venue, exsMap map[int32]*orm.Instrument, read fastBulkReads,
 	timeFrame string, queryStartMS, queryEndMS int64, handler func(string, string, []*banexg.Kline, []*orm.AdjInfo),
 	options storage.KlineRuntimeOptions) *errs.Error {
 	const maxFastBulkQueryRetries = 3
@@ -1415,7 +1423,7 @@ func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.BanExchange,
 }
 
 // fastBulkQueryOnce reads all planned instruments on one connection and appends them to results.
-func fastBulkQueryOnce(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, read fastBulkReads,
+func fastBulkQueryOnce(state *catalog.Catalog, exchange banexg.Venue, exsMap map[int32]*orm.Instrument, read fastBulkReads,
 	timeFrame string, queryStartMS, queryEndMS int64, options storage.KlineRuntimeOptions, results []fastBulkResult,
 ) ([]fastBulkResult, *errs.Error) {
 	sess, conn, connErr := connFor(downloadContext(options), options, state)
@@ -1456,7 +1464,7 @@ func deliverFastBulkOHLCV(handler func(string, string, []*banexg.Kline, []*orm.A
 
 // MapExSymbolsWithSymbolState resolves symbols through the given catalog; a
 // nil state resolves nothing.
-func MapExSymbolsWithSymbolState(state *catalog.Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*orm.Instrument, *errs.Error) {
+func MapExSymbolsWithSymbolState(state *catalog.Catalog, exchange banexg.Venue, symbols []string) (map[int32]*orm.Instrument, *errs.Error) {
 	var exsMap = make(map[int32]*orm.Instrument)
 	var fails = make(map[string]*errs.Error)
 	for _, pair := range symbols {
@@ -1552,7 +1560,7 @@ const adjSyncEveryMS = int64(6 * 3600 * 1000)
 // adjustment factors (capability, never a venue name). Best effort: bars are stored raw and are complete
 // without it, a failure is logged and retried by a later download. Instruments of other venues cost one
 // capability check.
-func syncAdjustmentsAfterDownload(ctx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, nowMS int64) {
+func syncAdjustmentsAfterDownload(ctx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, nowMS int64) {
 	// New contract bars extend the roll tables of the product's continuous instruments (roll_sync.go).
 	syncRollsAfterDownload(ctx, sess, exs, nowMS)
 	if exs == nil || exs.ID <= 0 || exs.Combined {

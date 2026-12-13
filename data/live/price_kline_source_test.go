@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/data/source"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -20,7 +19,7 @@ import (
 )
 
 type mockPriceKlineExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	netDisable   bool
 	nowMS        int64
 	archiveCalls int
@@ -39,13 +38,13 @@ func newMockPriceKlineExchange(symbol string, nowMS int64) *mockPriceKlineExchan
 		Contract: true,
 	}
 	return &mockPriceKlineExchange{
-		BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{
+		Venue: &banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
 			},
 			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
-		}),
+		},
 		nowMS:       nowMS,
 		archiveData: make(map[string][]*banexg.Kline),
 		restData:    make(map[string][]*banexg.Kline),

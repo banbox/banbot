@@ -5,15 +5,14 @@ import (
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-func toolVenue(id, marketType string) banexg.BanExchange {
-	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+func toolVenue(id, marketType string) banexg.Venue {
+	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
 }
 
 func TestRuntimeToolQueriesNeedsAMarketLabelWithSeveralMarkets(t *testing.T) {

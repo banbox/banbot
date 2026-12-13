@@ -21,7 +21,7 @@ import (
 )
 
 type deterministicFillExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 func (e *deterministicFillExchange) CalculateFee(string, string, string, float64, float64, bool,
@@ -307,7 +307,7 @@ func deterministicSeedPositions(t testing.TB, mgr *orderspkg.SimBroker, orders .
 
 // deterministicLocalMgr binds a local manager to the given runtime pieces and
 // to a snapshot of the run mode and configuration the test set so far.
-func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *marketstate.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *orderspkg.SimBroker {
+func deterministicLocalMgr(t testing.TB, exchange banexg.Venue, prices *marketstate.PriceState, clock *btime.ClockState, orders *ormo.OrderState) *orderspkg.SimBroker {
 	t.Helper()
 	deps := processDepsForTest(t)
 	deps.Markets, deps.Clock, deps.Orders = marketsTyped(exchange, banexg.MarketLinear), clock, orders

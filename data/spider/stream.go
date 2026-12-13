@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/core"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -111,7 +112,13 @@ func (m *Miner) recoverable() []recoverer {
 func (m *Miner) tradeStream() *stream[*banexg.Trade] {
 	return &stream[*banexg.Trade]{
 		m: m, name: "watchTrades", subject: "trades", label: "Trade", subs: m.Trades,
-		watch: func(pairs []string) (<-chan *banexg.Trade, *errs.Error) { return m.exchange.WatchTrades(pairs, nil) },
+		watch: func(pairs []string) (<-chan *banexg.Trade, *errs.Error) {
+			watcher, err := exgvenue.Require[banexg.TradeWatcher](m.exchange)
+			if err != nil {
+				return nil, err
+			}
+			return watcher.WatchTrades(pairs, nil)
+		},
 		publish: func(batch []*banexg.Trade) {
 			pairTrades := make(map[string][]*banexg.Trade)
 			for _, t := range batch {
@@ -132,7 +139,11 @@ func (m *Miner) bookStream() *stream[*banexg.OrderBook] {
 	return &stream[*banexg.OrderBook]{
 		m: m, name: "watchOdBooks", subject: "odBooks", label: "OrderBook", subs: m.Depths,
 		watch: func(pairs []string) (<-chan *banexg.OrderBook, *errs.Error) {
-			return m.exchange.WatchOrderBooks(pairs, 0, nil)
+			watcher, err := exgvenue.Require[banexg.OrderBookWatcher](m.exchange)
+			if err != nil {
+				return nil, err
+			}
+			return watcher.WatchOrderBooks(pairs, 0, nil)
 		},
 		publish: func(batch []*banexg.OrderBook) {
 			pairBook := make(map[string]*banexg.OrderBook)
@@ -157,7 +168,11 @@ func (m *Miner) priceStream() *stream[map[string]float64] {
 		m: m, name: "watchPrices", subject: "prices", label: "Price", subs: m.Prices,
 		enabled: func() bool { return m.exchange.IsContract(m.Market) },
 		watch: func([]string) (<-chan map[string]float64, *errs.Error) {
-			return m.exchange.WatchMarkPrices(nil, map[string]interface{}{banexg.ParamUpdateSpeed: 1000})
+			watcher, err := exgvenue.Require[banexg.MarkPriceWatcher](m.exchange)
+			if err != nil {
+				return nil, err
+			}
+			return watcher.WatchMarkPrices(nil, map[string]interface{}{banexg.ParamUpdateSpeed: 1000})
 		},
 		publish: func(batch []map[string]float64) {
 			for _, item := range batch {
@@ -202,7 +217,11 @@ func (m *Miner) klineStream() *stream[*banexg.PairTFKline] {
 			for _, p := range pairs {
 				jobs = append(jobs, [2]string{p, timeFrame})
 			}
-			return m.exchange.WatchOHLCVs(jobs, nil)
+			watcher, err := exgvenue.Require[banexg.OHLCVWatcher](m.exchange)
+			if err != nil {
+				return nil, err
+			}
+			return watcher.WatchOHLCVs(jobs, nil)
 		},
 		reset: gaps.restart,
 		publish: func(klines []*banexg.PairTFKline) {

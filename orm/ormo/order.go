@@ -68,7 +68,7 @@ func (i *InOutOrder) runtimePrice(side string, expMS int64) float64 {
 
 // runtimeExchange returns the venue whose rules, fees and order ids serve this order: the venue of the order's
 // instrument (OrderState.BindVenues), else the one venue the state was bound to.
-func (i *InOutOrder) runtimeExchange() banexg.BanExchange {
+func (i *InOutOrder) runtimeExchange() banexg.Venue {
 	if state := i.orderState(); state != nil {
 		if state.runtimeVenues != nil {
 			if exchange := state.runtimeVenues(int32(i.Sid)); exchange != nil {

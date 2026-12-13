@@ -7,7 +7,7 @@ import (
 )
 
 type clientOrderExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	id string
 }
 
@@ -37,7 +37,7 @@ func TestBuildClientOrderIDUsesAdapterCapability(t *testing.T) {
 		t.Fatalf("capability client ID = %q, want adapter-owned-id", got)
 	}
 
-	wrapped := &BotExchange{BanExchange: exchange}
+	wrapped := &wrapperStub{Venue: exchange}
 	if got := BuildClientOrderID(wrapped, "ignored", "bot", 42, "entry", false); got != "adapter-owned-id" {
 		t.Fatalf("wrapped capability client ID = %q, want adapter-owned-id", got)
 	}

@@ -225,7 +225,7 @@ func IsFinSource(source string) bool {
 // SaveFinReports and read by the fundamentals readers (ReadFinSeries, LoadFinTimelines, FinAsOf), not by the
 // generic SeriesStore, whose key is (sid, ts): here several rows of an instrument can share a publication time.
 func FinSeriesInfo(statement string) *orm.SeriesInfo {
-	std := finStdFields[statement]
+	std := FinStdFields(statement)
 	if std == nil {
 		return nil
 	}

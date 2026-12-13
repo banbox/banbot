@@ -337,11 +337,11 @@ Returns:
 ## Exchange Related
 
 ### LoadMarkets
-`catalog.LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad)` loads the exchange markets: from the configured market snapshot when the venue has one, else from the exchange; contract venues that return nothing are reloaded for the symbols the catalog already knows. `state` may be nil (no catalog involved). `MarketLoad{Config, DataDir, Core}` is built by `catalog.MarketLoadOf(snapshot, runtimeCore)`.
+`catalog.LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load MarketLoad)` loads the exchange markets: from the configured market snapshot when the venue has one, else from the exchange; contract venues that return nothing are reloaded for the symbols the catalog already knows. `state` may be nil (no catalog involved). `MarketLoad{Config, DataDir, Core}` is built by `catalog.MarketLoadOf(snapshot, runtimeCore)`.
 
 Parameters:
 - `state *Catalog` - Instrument catalog, may be nil
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `reload bool` - Whether to force reload
 - `load MarketLoad` - Configuration snapshot, data directory and core state
 
@@ -372,7 +372,7 @@ The instrument catalog exists only on a task's `*Catalog` (`Runtime.Symbols`; `d
 `(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` returns the instrument a venue trades or quotes under that symbol: the venue's alias first, then the instrument scoped to the venue; nil when absent.
 
 ### Catalog.ResolveExchange
-`(s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*Instrument, *errs.Error)` resolves a symbol using `exchange.Info().ID` as the venue.
+`(s *Catalog) ResolveExchange(exchange banexg.Venue, symbol string) (*Instrument, *errs.Error)` resolves a symbol using `exchange.Info().ID` as the venue.
 
 ### Catalog.ByAlias
 `(s *Catalog) ByAlias(source, rawID string) *Instrument` finds an instrument by a source's own code; `ByAliasAt(source, rawID string, atMS int64)` returns the instrument the code pointed to at a given time (codes are renamed and reused). `Aliases(sid int32) []*SymbolAlias` returns the aliases of one instrument (all of them when `sid` is 0).
@@ -408,7 +408,7 @@ target := items[0] // target.ID is the sid
 ```
 
 ### Catalog.SyncVenue
-`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts SyncOptions) (*SyncReport, *errs.Error)` updates the instrument master incrementally from a venue's market table: a market the master does not know becomes a new instrument; a known instrument gets a new version only when a persisted fact changed; an instrument the venue stopped listing is marked delisted, and a stale delist time is cleared once it is tradable again; every instrument gets the venue's alias.
+`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.Venue, opts SyncOptions) (*SyncReport, *errs.Error)` updates the instrument master incrementally from a venue's market table: a market the master does not know becomes a new instrument; a known instrument gets a new version only when a persisted fact changed; an instrument the venue stopped listing is marked delisted, and a stale delist time is cleared once it is tradable again; every instrument gets the venue's alias.
 
 `SyncOptions` fields:
 - `Markets banexg.MarketMap` - Markets to sync; nil means every market the venue has loaded
@@ -430,11 +430,11 @@ target := items[0] // target.ID is the sid
 (`catalog.On(q)`) `ListInstruments(ctx, scope string) ([]*Instrument, error)` returns the current version of every instrument of a scope (empty means all). `ListInstrumentsAt(ctx, scope string, atMS int64)` and `GetInstrumentAt(ctx, sid int32, atMS int64)` return the version in effect at a time: the last version written at or before it; an instrument whose first version is later is returned in that first version; an instrument already deleted at that time is left out. `ListInstrumentVersions(ctx, sid int32)` returns every version of one instrument.
 
 ### EnsureCurSymbolsWithRuntimeConfig
-`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` ensures the given symbols of the current exchange are registered in that catalog, using the task configuration.
+`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.Venue, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` ensures the given symbols of the current exchange are registered in that catalog, using the task configuration.
 
 Parameters:
 - `state *Catalog` - Instrument catalog of the owning task
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `symbols []string` - List of trading pair names
 - `cfg *config.Config`, `dataDir string`, `runtimeCore *core.State` - Task configuration, data directory and core state
 
@@ -452,7 +452,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### InitListDatesWithExchange
-`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.BanExchange) *errs.Error` initializes listing date information for the pairs in that catalog.
+`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.Venue) *errs.Error` initializes listing date information for the pairs in that catalog.
 
 ### EnsureListDates
 `download.EnsureListDates` ensures listing date information for trading pairs is loaded.
@@ -460,7 +460,7 @@ Returns:
 Parameters:
 - `ctx context.Context` - Context object
 - `q *catalog.CatalogQueries` - Query object bound to a catalog
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `exsMap map[int32]*Instrument` - Trading pair mapping
 - `exsList []*Instrument` - Trading pair list
 
@@ -479,11 +479,11 @@ Returns:
 - `*errs.Error` - Error information
 
 ### MapExSymbolsWithSymbolState
-`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` maps a list of trading pair names to trading pair information; a nil `state` resolves nothing.
+`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.Venue, symbols []string) (map[int32]*Instrument, *errs.Error)` maps a list of trading pair names to trading pair information; a nil `state` resolves nothing.
 
 Parameters:
 - `state *Catalog` - Catalog of the owning task
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `symbols []string` - List of trading pair names
 
 Returns:
@@ -516,7 +516,7 @@ Returns:
 `download.BulkDownOHLCVWithOptions` downloads candlestick data in bulk; the download policy and storage come from `options`.
 
 Parameters:
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `exsList map[int32]*Instrument` - Trading pair list
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
@@ -533,7 +533,7 @@ Returns:
 
 Parameters:
 - `ctx context.Context` - Context object
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `pair string` - Trading pair name
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
@@ -562,7 +562,7 @@ Returns:
 
 Parameters:
 - `state *Catalog` - Instrument catalog of the owning task
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `symbols []string` - List of trading pair names
 - `timeFrame string` - Time frame
 - `startMS int64` - Start time (milliseconds)
@@ -601,11 +601,11 @@ Returns:
 - `*errs.Error` - Error information
 
 ### CalcAdjFactorsWithExchange
-`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
+`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.Venue, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
 
 Parameters:
 - `opts` - Options (`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`)
-- `exchange banexg.BanExchange` - Exchange interface
+- `exchange banexg.Venue` - Exchange interface
 - `calculators ...AdjFactorCalculator` - Optional adjustment factor calculators
 
 Returns:

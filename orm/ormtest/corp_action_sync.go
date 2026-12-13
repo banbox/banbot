@@ -14,7 +14,7 @@ type AdjVenueCalls struct {
 
 // adjActionVenue is a venue that publishes corporate actions only.
 type AdjActionVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	*AdjVenueCalls
 	Actions []*banexg.CorpAction
 	Err     *errs.Error
@@ -59,7 +59,7 @@ func (v *AdjFactorVenue) FetchAdjFactors(_ string, since, until int64, _ map[str
 }
 
 // adjBareVenue has neither capability.
-type AdjBareVenue struct{ banexg.BanExchange }
+type AdjBareVenue struct{ banexg.Venue }
 
 func (v *AdjBareVenue) Info() *banexg.ExgInfo { return &banexg.ExgInfo{ID: "barevenue"} }
 

@@ -16,7 +16,7 @@ import (
 )
 
 type accessExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	access *banexg.AccountAccess
 }
 
@@ -30,6 +30,10 @@ func (e accessExchange) FetchAccountAccess(map[string]interface{}) (*banexg.Acco
 
 // A linear market is margin-aware: the check reads the margin mode from the account's positions.
 func (e accessExchange) FetchAccountPositions([]string, map[string]interface{}) ([]*banexg.Position, *errs.Error) {
+	return nil, nil
+}
+
+func (e accessExchange) FetchPositions([]string, map[string]interface{}) ([]*banexg.Position, *errs.Error) {
 	return nil, nil
 }
 
@@ -73,21 +77,24 @@ func TestVerifyLiveAccountsSkipsNonRealEnv(t *testing.T) {
 	}
 }
 
-// positionlessExchange is a broker without a position capability.
+// positionlessExchange is a broker without a position capability: it implements no PositionFetcher.
 type positionlessExchange struct {
-	accessExchange
-	posCalls int
+	banexg.Venue
+	access *banexg.AccountAccess
 }
 
-func (e *positionlessExchange) FetchAccountPositions([]string, map[string]interface{}) ([]*banexg.Position, *errs.Error) {
-	e.posCalls++
-	return nil, exgvenue.NotSupported(e, "PositionFetcher")
+func (e *positionlessExchange) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {
+	return &banexg.Balances{}, nil
+}
+
+func (e *positionlessExchange) FetchAccountAccess(map[string]interface{}) (*banexg.AccountAccess, *errs.Error) {
+	return e.access, nil
 }
 
 // A venue that cannot report positions degrades the account check: the margin mode stays unknown and the account
 // is not failed for the missing capability.
 func TestVerifyLiveAccountsDegradesWithoutPositionCapability(t *testing.T) {
-	exchange := &positionlessExchange{accessExchange: accessExchange{access: &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}}}
+	exchange := &positionlessExchange{access: &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}}
 	markets := &exgmarket.Markets{}
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	deps := verifyDeps(nil, &config.AccountConfig{})
@@ -95,8 +102,8 @@ func TestVerifyLiveAccountsDegradesWithoutPositionCapability(t *testing.T) {
 	if err := VerifyLiveAccounts(deps); err != nil {
 		t.Fatalf("a venue without positions must not fail the account: %v", err)
 	}
-	if exchange.posCalls != 1 {
-		t.Fatalf("positions asked %d times, want 1 (margin-aware market)", exchange.posCalls)
+	if exgvenue.Supports[banexg.PositionFetcher](exchange) {
+		t.Fatal("test premise: the broker has no position capability")
 	}
 	if mode := fetchMarginModeFromPositions(exchange, "acc", nil); mode != "" {
 		t.Fatalf("margin mode = %q, want unknown", mode)

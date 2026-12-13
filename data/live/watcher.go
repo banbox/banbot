@@ -423,7 +423,7 @@ func (w *SeriesWatcher) WatchJobs(exgName, marketType, jobType string, jobs ...W
 		}
 	}
 	for _, group := range groups {
-		var exchange banexg.BanExchange
+		var exchange banexg.Venue
 		if len(group.resolved) > 0 {
 			exchange = w.Deps.For(group.resolved[0]).Venue()
 		} else {

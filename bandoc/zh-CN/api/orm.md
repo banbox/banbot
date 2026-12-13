@@ -337,11 +337,11 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 ## 交易所相关
 
 ### LoadMarkets
-`catalog.LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad)` 加载交易所市场数据：场所配置了市场快照时读取快照，否则从交易所加载；合约场所返回空时按目录已知品种重新加载。`state` 可为 nil（不涉及品种目录）。`MarketLoad{Config, DataDir, Core}` 由 `catalog.MarketLoadOf(snapshot, runtimeCore)` 构建。
+`catalog.LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load MarketLoad)` 加载交易所市场数据：场所配置了市场快照时读取快照，否则从交易所加载；合约场所返回空时按目录已知品种重新加载。`state` 可为 nil（不涉及品种目录）。`MarketLoad{Config, DataDir, Core}` 由 `catalog.MarketLoadOf(snapshot, runtimeCore)` 构建。
 
 参数：
 - `state *Catalog` - 品种目录，可为 nil
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `reload bool` - 是否强制重新加载
 - `load MarketLoad` - 配置快照、数据目录与核心状态
 
@@ -372,7 +372,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 `(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` 返回某场所以该符号交易或报价的品种：先查该场所的别名，再查 scope 为该场所的品种；不存在返回 nil。
 
 ### Catalog.ResolveExchange
-`(s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*Instrument, *errs.Error)` 以 `exchange.Info().ID` 为场所解析符号。
+`(s *Catalog) ResolveExchange(exchange banexg.Venue, symbol string) (*Instrument, *errs.Error)` 以 `exchange.Info().ID` 为场所解析符号。
 
 ### Catalog.ByAlias
 `(s *Catalog) ByAlias(source, rawID string) *Instrument` 按来源自己的代码查找品种；`ByAliasAt(source, rawID string, atMS int64)` 返回该代码在指定时刻指向的品种（代码会改名或复用）。`Aliases(sid int32) []*SymbolAlias` 返回某个品种（`sid` 为 0 时为全部）的别名。
@@ -408,7 +408,7 @@ target := items[0] // target.ID 即 sid
 ```
 
 ### Catalog.SyncVenue
-`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts SyncOptions) (*SyncReport, *errs.Error)` 按场所的市场表增量更新证券主表：主表未知的市场新增为品种；已知品种只在落库事实变化时写入新版本；场所不再列出的品种标记退市，重新可交易时清除过期的退市时间；并为每个品种写入该场所的别名。
+`(s *Catalog) SyncVenue(ctx context.Context, venue banexg.Venue, opts SyncOptions) (*SyncReport, *errs.Error)` 按场所的市场表增量更新证券主表：主表未知的市场新增为品种；已知品种只在落库事实变化时写入新版本；场所不再列出的品种标记退市，重新可交易时清除过期的退市时间；并为每个品种写入该场所的别名。
 
 `SyncOptions` 字段：
 - `Markets banexg.MarketMap` - 要同步的市场，nil 为该场所已加载的全部市场
@@ -430,11 +430,11 @@ target := items[0] // target.ID 即 sid
 （`catalog.On(q)`）`ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
 
 ### EnsureCurSymbolsWithRuntimeConfig
-`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchange, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` 按任务配置确保当前交易所的指定交易对已登记到该品种目录。
+`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.Venue, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` 按任务配置确保当前交易所的指定交易对已登记到该品种目录。
 
 参数：
 - `state *Catalog` - 所属任务的品种目录
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `symbols []string` - 交易对名称列表
 - `cfg *config.Config`、`dataDir string`、`runtimeCore *core.State` - 任务配置、数据目录与核心状态
 
@@ -452,7 +452,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### InitListDatesWithExchange
-`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.BanExchange) *errs.Error` 初始化该品种目录中交易对的上市日期信息。
+`download.InitListDatesWithExchange(ctx context.Context, state *Catalog, exchange banexg.Venue) *errs.Error` 初始化该品种目录中交易对的上市日期信息。
 
 ### EnsureListDates
 `download.EnsureListDates` 确保交易对的上市日期信息已加载。
@@ -460,7 +460,7 @@ target := items[0] // target.ID 即 sid
 参数：
 - `ctx context.Context` - 上下文对象
 - `q *catalog.CatalogQueries` - 绑定了品种目录的查询对象
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `exsMap map[int32]*Instrument` - 交易对映射
 - `exsList []*Instrument` - 交易对列表
 
@@ -479,11 +479,11 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### MapExSymbolsWithSymbolState
-`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.BanExchange, symbols []string) (map[int32]*Instrument, *errs.Error)` 将交易对名称列表映射为交易对信息映射；`state` 为 nil 时不解析任何品种。
+`download.MapExSymbolsWithSymbolState(state *Catalog, exchange banexg.Venue, symbols []string) (map[int32]*Instrument, *errs.Error)` 将交易对名称列表映射为交易对信息映射；`state` 为 nil 时不解析任何品种。
 
 参数：
 - `state *Catalog` - 所属任务的品种目录
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `symbols []string` - 交易对名称列表
 
 返回：
@@ -516,7 +516,7 @@ target := items[0] // target.ID 即 sid
 `download.BulkDownOHLCVWithOptions` 批量下载K线数据，下载策略与存储由 `options` 提供。
 
 参数：
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `exsList map[int32]*Instrument` - 交易对列表
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
@@ -533,7 +533,7 @@ target := items[0] // target.ID 即 sid
 
 参数：
 - `ctx context.Context` - 上下文对象
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `pair string` - 交易对名称
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
@@ -562,7 +562,7 @@ target := items[0] // target.ID 即 sid
 
 参数：
 - `state *Catalog` - 所属任务的品种目录
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `symbols []string` - 交易对名称列表
 - `timeFrame string` - 时间周期
 - `startMS int64` - 开始时间(毫秒)
@@ -601,11 +601,11 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### CalcAdjFactorsWithExchange
-`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
+`series.CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.Venue, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
 
 参数：
 - `opts` - 选项（`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`）
-- `exchange banexg.BanExchange` - 交易所接口
+- `exchange banexg.Venue` - 交易所接口
 - `calculators ...AdjFactorCalculator` - 可选复权因子计算器
 
 返回：

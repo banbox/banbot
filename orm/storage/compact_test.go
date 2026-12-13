@@ -69,9 +69,9 @@ func TestCompactTempTableNameIsUniqueAndNotLegacyNewName(t *testing.T) {
 }
 
 func TestCompactIntervalsSeparateHotAndColdTables(t *testing.T) {
-	hot := CompactTables["sranges_q"]
-	cold := CompactTables["adj_factors_q"]
-	if _, ok := CompactTables[InstrumentTableQ]; ok || slices.Contains(CompactTableOrder, InstrumentTableQ) {
+	hot := CompactMeta("sranges_q")
+	cold := CompactMeta("adj_factors_q")
+	if ok := CompactMeta(InstrumentTableQ) != nil; ok || slices.Contains(CompactTableOrder, InstrumentTableQ) {
 		t.Fatal("the instrument master keeps every version as history and must never be compacted")
 	}
 	if hot.CheckInterval >= cold.CheckInterval {
@@ -95,7 +95,7 @@ func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
 	}}
 	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{ormtest.MetricsRow(1010, 0, 7, 7, false)}}
 	claim := compactCheckClaim{checkAt: now.Add(time.Minute)}
-	checked, _, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", CompactTables["sranges_q"], claim)
+	checked, _, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", CompactMeta("sranges_q"), claim)
 	if err != nil {
 		t.Fatalf("maintain compact table: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
 func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
 	storage := newTestStorage(t, true)
 	now := time.Now()
-	meta := CompactTables["sranges_q"]
+	meta := CompactMeta("sranges_q")
 	storage.cpt.tables = map[string]*tableCompactState{"sranges_q": {
 		lastScannedRows: 1000,
 		hasScannedRows:  true,
@@ -408,7 +408,7 @@ func TestExecCompactAbortsWhenSourceChanges(t *testing.T) {
 		ormtest.MetricsRow(1000, 0, 11, 11, false),
 		ormtest.CountRow(5),
 	}, QueryFn: ormtest.CompactRewriteQuery}
-	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", CompactTables["ins_kline_q"], 1000, 5, 10)
+	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", CompactMeta("ins_kline_q"), 1000, 5, 10)
 	if err == nil || !strings.Contains(err.Error(), "source table changed") {
 		t.Fatalf("expected source-change error, got %v", err)
 	}
@@ -430,7 +430,7 @@ func TestExecCompactRestoresSourceWhenActivationFails(t *testing.T) {
 		},
 		ExecErrAt: map[int]error{2: errors.New("activate failed")},
 	}
-	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", CompactTables["ins_kline_q"], 1000, 5, 10)
+	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", CompactMeta("ins_kline_q"), 1000, 5, 10)
 	if err == nil || !strings.Contains(err.Error(), "source restored") {
 		t.Fatalf("expected restored-source error, got %v", err)
 	}
@@ -449,7 +449,7 @@ func TestExecCompactRestoresSourceWhenActivationFails(t *testing.T) {
 }
 
 func TestBuildQuestCompactRewriteSQLPreservesDynamicColumnsAndNullMarker(t *testing.T) {
-	spec := CompactTables["ins_kline_q"].spec()
+	spec := CompactMeta("ins_kline_q").spec()
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
 		{Name: "timeframe", Type: "SYMBOL", UpsertKey: true},
@@ -532,7 +532,7 @@ func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testi
 			return ormtest.ScriptedRow{Err: errors.New("unexpected QueryRow")}
 		},
 	}
-	spec := CompactTables["ins_kline_q"].spec()
+	spec := CompactMeta("ins_kline_q").spec()
 	snapshot, err := qdbx.CaptureCompactSnapshot(context.Background(), db, "ins_kline_q", &spec)
 	if err != nil {
 		t.Fatal(err)

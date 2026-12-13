@@ -138,10 +138,9 @@ func probeMarket(ctx context.Context, draft *Draft, label string) (string, strin
 	if !hasTickers || !client.HasApi(banexg.ApiFetchTickers, market) {
 		return "market.type", "unsupported"
 	}
-	if transport := client.GetExg().HttpClient; transport != nil {
-		transport.Timeout = 5 * time.Second
-	}
-	params := map[string]any{banexg.ParamContext: ctx, banexg.ParamNoCache: true}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelProbe()
+	params := map[string]any{banexg.ParamContext: probeCtx, banexg.ParamNoCache: true}
 	if market != "" {
 		params[banexg.ParamMarket] = market
 	}

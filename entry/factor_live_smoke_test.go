@@ -17,6 +17,7 @@ import (
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -93,7 +94,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}
-	unit, err := venue.InstrumentFromBanexgMarket(symbol, market, exchange.GetExg().CurrenciesByCode[market.Settle], banexgRules("test", market))
+	unit, err := venue.InstrumentFromBanexgMarket(symbol, market, exchange.CurrencyByCode(market.Settle), banexgRules("test", market))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	t.Logf("production factor intents/restart verified; entry notional below 10 USDT, quantity steps=%d", steps)
 }
 
-func cleanupFactorSmoke(ctx context.Context, account *accountpkg.SharedAccountBorrow, adapter *venue.BanexgAdapter, exchange banexg.BanExchange, symbol string, unit ledgerpkg.Instrument) error {
+func cleanupFactorSmoke(ctx context.Context, account *accountpkg.SharedAccountBorrow, adapter *venue.BanexgAdapter, exchange banexg.Venue, symbol string, unit ledgerpkg.Instrument) error {
 	// Cancel only persisted identities belonging to this test ledger.
 	_ = account.RecoverPersisted(ctx)
 	local, err := account.Snapshot(ctx)
@@ -309,7 +310,11 @@ func cleanupFactorSmoke(ctx context.Context, account *accountpkg.SharedAccountBo
 			side = banexg.OdSideBuy
 			steps = -steps
 		}
-		_, sdkErr := exchange.CreateOrder(symbol, banexg.OdTypeMarket, side, dnum.NewFromInt(steps).Mul(unit.QuantityStep).InexactFloat64(), 0, map[string]any{banexg.ParamAccount: account.AccountKey().Account, banexg.ParamContext: ctx, banexg.ParamRetry: 0, banexg.ParamReduceOnly: true, banexg.ParamClientOrderId: fmt.Sprintf("smoke-clean-%d", time.Now().UnixMilli())})
+		trader, sdkErr := exgvenue.Require[banexg.OrderTrader](exchange)
+		if sdkErr != nil {
+			return sdkErr
+		}
+		_, sdkErr = trader.CreateOrder(symbol, banexg.OdTypeMarket, side, dnum.NewFromInt(steps).Mul(unit.QuantityStep).InexactFloat64(), 0, map[string]any{banexg.ParamAccount: account.AccountKey().Account, banexg.ParamContext: ctx, banexg.ParamRetry: 0, banexg.ParamReduceOnly: true, banexg.ParamClientOrderId: fmt.Sprintf("smoke-clean-%d", time.Now().UnixMilli())})
 		if sdkErr != nil {
 			return sdkErr
 		}

@@ -16,7 +16,7 @@ import (
 // syncTestExchange is a venue whose whole market table is `all`; like banexg, its current markets are the
 // active ones of its market type.
 type syncTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	marketType string
 	all        banexg.MarketMap
 }
@@ -80,7 +80,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 		t.Fatalf("sync calls = %d, want 1", len(got))
 	}
 	list := got[0].markets.List()
-	if len(list) != 1 || list[0].DataExchange() != banexg.BanExchange(exchange) || list[0].Type != banexg.MarketLinear {
+	if len(list) != 1 || list[0].DataExchange() != banexg.Venue(exchange) || list[0].Type != banexg.MarketLinear {
 		t.Fatalf("synced markets = %v, want the one linear market of the miner's venue session", got[0].markets.Labels())
 	}
 	if m := list[0]; len(m.Assets)+len(m.Kinds)+len(m.Quotes)+len(m.Settles) != 0 {

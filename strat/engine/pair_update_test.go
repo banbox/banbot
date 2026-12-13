@@ -165,7 +165,7 @@ func testPairUpdateHooks() PairUpdateHooks {
 }
 
 type pairUpdateTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 func TestUpdatePairs_AddCreatesJobs(t *testing.T) {

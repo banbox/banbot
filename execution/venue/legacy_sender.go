@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -82,7 +83,7 @@ func (s *LegacySender) Close() error {
 // Call is gated too because dynamically named APIs may change account state.
 // Read methods retain the supplied exchange's existing implementation.
 type LegacyExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	ctx            context.Context
 	defaultAccount string
 	senders        map[string]*LegacySender
@@ -101,7 +102,7 @@ func (e *LegacyExchange) Stop() {
 
 func (e *LegacyExchange) Join() { e.work.Wait() }
 
-func NewLegacyExchange(ctx context.Context, exchange banexg.BanExchange, defaultAccount string, senders map[string]*LegacySender) (*LegacyExchange, error) {
+func NewLegacyExchange(ctx context.Context, exchange banexg.Venue, defaultAccount string, senders map[string]*LegacySender) (*LegacyExchange, error) {
 	// defaultAccount "" = no default: every write on this venue must name its account (a venue session of a
 	// runtime whose default account trades elsewhere)
 	if ctx == nil || exchange == nil || len(senders) == 0 || defaultAccount != "" && senders[defaultAccount] == nil {
@@ -114,13 +115,13 @@ func NewLegacyExchange(ctx context.Context, exchange banexg.BanExchange, default
 		}
 		owned[account] = sender
 	}
-	return &LegacyExchange{BanExchange: exchange, ctx: ctx, defaultAccount: defaultAccount, senders: owned}, nil
+	return &LegacyExchange{Venue: exchange, ctx: ctx, defaultAccount: defaultAccount, senders: owned}, nil
 }
 
-func (e *LegacyExchange) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
+func (e *LegacyExchange) UnderlyingVenue() banexg.Venue { return e.Venue }
 
 func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) ([]*banexg.Kline, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.OHLCVArchiveFetcher)
+	fetcher, ok := e.Venue.(banexg.OHLCVArchiveFetcher)
 	if !ok {
 		return nil, false, nil
 	}
@@ -128,14 +129,14 @@ func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timefram
 }
 
 func (e *LegacyExchange) FetchFundingRateArchive(ctx context.Context, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, bool, *errs.Error) {
-	fetcher, ok := e.BanExchange.(banexg.FundingRateArchiveFetcher)
+	fetcher, ok := e.Venue.(banexg.FundingRateArchiveFetcher)
 	if !ok {
 		return nil, false, nil
 	}
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
 }
 
-func IsLegacyExchange(exchange banexg.BanExchange) bool {
+func IsLegacyExchange(exchange banexg.Venue) bool {
 	_, ok := exchange.(*LegacyExchange)
 	return ok
 }
@@ -158,12 +159,12 @@ func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any)
 		}
 	}
 	if account == "" {
-		return errs.NewMsg(errs.CodeParamInvalid, "execution: an account is required: the runtime's default account does not trade on venue %s", legacyVenueID(e.BanExchange))
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: an account is required: the runtime's default account does not trade on venue %s", legacyVenueID(e.Venue))
 	}
 	sender := e.senders[account]
 	if sender == nil {
 		// the account is bound to another broker (accounts.<name>.venue): it has no sender on this venue
-		return errs.NewMsg(errs.CodeParamInvalid, "execution: account %s has no owned sender on venue %s", account, legacyVenueID(e.BanExchange))
+		return errs.NewMsg(errs.CodeParamInvalid, "execution: account %s has no owned sender on venue %s", account, legacyVenueID(e.Venue))
 	}
 	args := make(map[string]any, len(params)+1)
 	for key, value := range params {
@@ -187,7 +188,11 @@ func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price fl
 		// sent once: a request whose outcome is unknown (banexg.CodeExecutionUnknown) is reconciled by its client
 		// order id, never resent, whatever retry count the caller or the venue options ask for
 		args[banexg.ParamRetry] = 0
-		result, err = e.BanExchange.CreateOrder(symbol, kind, side, amount, price, args)
+		trader, err := exgvenue.Require[banexg.OrderTrader](e.Venue)
+		if err != nil {
+			return err
+		}
+		result, err = trader.CreateOrder(symbol, kind, side, amount, price, args)
 		if err != nil {
 			return err
 		}
@@ -200,7 +205,11 @@ func (e *LegacyExchange) CancelOrder(id, symbol string, params map[string]any) (
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
-		result, err = e.BanExchange.CancelOrder(id, symbol, args)
+		trader, err := exgvenue.Require[banexg.OrderTrader](e.Venue)
+		if err != nil {
+			return err
+		}
+		result, err = trader.CancelOrder(id, symbol, args)
 		if err != nil {
 			return err
 		}
@@ -216,7 +225,11 @@ func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float6
 		// sent once: a request whose outcome is unknown (banexg.CodeExecutionUnknown) is reconciled by its client
 		// order id, never resent, whatever retry count the caller or the venue options ask for
 		args[banexg.ParamRetry] = 0
-		result, err = e.BanExchange.EditOrder(symbol, id, side, amount, price, args)
+		editor, err := exgvenue.Require[banexg.OrderEditor](e.Venue)
+		if err != nil {
+			return err
+		}
+		result, err = editor.EditOrder(symbol, id, side, amount, price, args)
 		if err != nil {
 			return err
 		}
@@ -229,7 +242,11 @@ func (e *LegacyExchange) SetLeverage(leverage float64, symbol string, params map
 	var result map[string]any
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
-		result, err = e.BanExchange.SetLeverage(leverage, symbol, args)
+		setter, err := exgvenue.Require[banexg.LeverageSetter](e.Venue)
+		if err != nil {
+			return err
+		}
+		result, err = setter.SetLeverage(leverage, symbol, args)
 		if err != nil {
 			return err
 		}
@@ -242,7 +259,7 @@ func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.Htt
 	var result *banexg.HttpRes
 	err := e.invoke(params, func(args map[string]any) error {
 		var err *errs.Error
-		result, err = e.BanExchange.Call(method, args)
+		result, err = e.Venue.Call(method, args)
 		if err != nil {
 			return err
 		}
@@ -251,7 +268,7 @@ func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.Htt
 	return result, err
 }
 
-func legacyVenueID(exchange banexg.BanExchange) (id string) {
+func legacyVenueID(exchange banexg.Venue) (id string) {
 	defer func() { _ = recover() }()
 	if info := exchange.Info(); info != nil {
 		id = info.ID

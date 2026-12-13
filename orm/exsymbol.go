@@ -4,26 +4,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/stats"
 )
 
+// aggRules are the resampling aggregation rules by name (RegisterAggRule); fieldAggRules the default rule name of
+// a series field (RegisterFieldAggRule). Both are extension registries filled at assembly time.
 var (
-	aggRulesMu sync.RWMutex
-	aggRules   = map[string]AggRuleFunc{
-		"min":   aggMin,
-		"max":   aggMax,
-		"last":  aggLast,
-		"first": aggFirst,
-		"sum":   aggSum,
-		"avg":   aggAvg,
-		"mid":   aggMid,
-	}
-	fieldAggRulesMu sync.RWMutex
-	fieldAggRules   = map[string]string{}
+	aggRules      = registry.New[string, AggRuleFunc]("aggregation rule")
+	fieldAggRules = registry.New[string, string]("field aggregation rule")
 )
+
+func init() {
+	for name, fn := range map[string]AggRuleFunc{
+		"min": aggMin, "max": aggMax, "last": aggLast, "first": aggFirst, "sum": aggSum, "avg": aggAvg, "mid": aggMid,
+	} {
+		aggRules.Set(name, fn)
+	}
+}
 
 type AggRuleFunc func(rows []*DataRecord, field SeriesField) (any, error)
 
@@ -38,17 +38,12 @@ func RegisterFieldAggRule(field, rule string) bool {
 	if _, ok := GetAggRuleFunc(rule); !ok {
 		return false
 	}
-	fieldAggRulesMu.Lock()
-	fieldAggRules[field] = rule
-	fieldAggRulesMu.Unlock()
+	fieldAggRules.Set(field, rule)
 	return true
 }
 
 func GetFieldAggRule(field string) (string, bool) {
-	fieldAggRulesMu.RLock()
-	rule, ok := fieldAggRules[strings.TrimSpace(field)]
-	fieldAggRulesMu.RUnlock()
-	return rule, ok
+	return fieldAggRules.Lookup(strings.TrimSpace(field))
 }
 
 func (s *Instrument) GetValidStart(startMS int64) int64 {
@@ -122,10 +117,7 @@ func (s *Instrument) SetAggRules(rules map[string]string) error {
 
 func normalizeAggRule(rule string) string {
 	rule = strings.ToLower(strings.TrimSpace(rule))
-	aggRulesMu.RLock()
-	_, ok := aggRules[rule]
-	aggRulesMu.RUnlock()
-	if ok {
+	if _, ok := aggRules.Lookup(rule); ok {
 		return rule
 	}
 	return "last"
@@ -136,9 +128,7 @@ func RegisterAggRule(name string, fn AggRuleFunc) bool {
 	if name == "" || fn == nil {
 		return false
 	}
-	aggRulesMu.Lock()
-	aggRules[name] = fn
-	aggRulesMu.Unlock()
+	aggRules.Set(name, fn)
 	return true
 }
 
@@ -148,10 +138,7 @@ func GetAggRuleFunc(name string) (AggRuleFunc, bool) {
 	if name != raw {
 		return nil, false
 	}
-	aggRulesMu.RLock()
-	fn, ok := aggRules[name]
-	aggRulesMu.RUnlock()
-	return fn, ok
+	return aggRules.Lookup(name)
 }
 
 func aggFirst(rows []*DataRecord, field SeriesField) (any, error) {

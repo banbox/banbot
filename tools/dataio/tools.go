@@ -281,7 +281,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 }
 
 func aggBigSeriesWithSymbolState(symbols *ormCatalog.Catalog, sess *ormStorage.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
-	exchange banexg.BanExchange,
+	exchange banexg.Venue,
 ) *errs.Error {
 	if len(rows) == 0 {
 		return nil
@@ -1112,7 +1112,7 @@ type ExgOrderSet struct {
 	Market   string
 	Data     map[string]*PairOrders
 	path     string
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 	logger   *zap.Logger
 	location *time.Location
 }
@@ -1121,7 +1121,7 @@ type ExgOrderSet struct {
 func (s *ExgOrderSet) Path() string { return s.path }
 
 // Exchange is the runtime-bound trading venue the orders come from.
-func (s *ExgOrderSet) Exchange() banexg.BanExchange { return s.exchange }
+func (s *ExgOrderSet) Exchange() banexg.Venue { return s.exchange }
 
 // NewExgOrderSet opens the persisted order cache owned by one
 // runtime. The orders are those of the account's trading venue (an account
@@ -1273,8 +1273,12 @@ func (s *ExgOrderSet) Download(startMS, endMS int64, pairs []string, force bool)
 			if isAlgo {
 				params[banexg.ParamAlgoOrder] = true
 			}
+			fetcher, capErr := exgvenue.Require[banexg.OrderFetcher](s.exchange)
+			if capErr != nil {
+				return capErr
+			}
 			for offsetMS < end {
-				newOrders, err := s.exchange.FetchOrders(pair, offsetMS, limit, params)
+				newOrders, err := fetcher.FetchOrders(pair, offsetMS, limit, params)
 				if err != nil {
 					return err
 				}
@@ -1407,7 +1411,14 @@ type KlineConsistencyDeps struct {
 	Location *time.Location
 }
 
-var registerConsistencyGobTypes sync.Once
+// registerConsistencyGobTypes registers the dump's concrete types with encoding/gob (whose registry is
+// process-global) once.
+var registerConsistencyGobTypes = sync.OnceFunc(func() {
+	gob.Register(banexg.Kline{})
+	gob.Register([]*orm.DumpRow{})
+	gob.Register(banexg.MyTrade{})
+	gob.Register(exgvenue.PutOrderRes{})
+})
 
 // TestKLineConsistency compares a dump against local stored
 // bars. It never downloads missing data: the dump check must not mutate the
@@ -1434,12 +1445,7 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 	}
 	defer file.Close()
 
-	registerConsistencyGobTypes.Do(func() {
-		gob.Register(banexg.Kline{})
-		gob.Register([]*orm.DumpRow{})
-		gob.Register(banexg.MyTrade{})
-		gob.Register(exgvenue.PutOrderRes{})
-	})
+	registerConsistencyGobTypes()
 	dec := gob.NewDecoder(file)
 	gpKlines := make(map[string][]*banexg.Kline) // map[pair_tf]klines
 	endMS := int64(0)

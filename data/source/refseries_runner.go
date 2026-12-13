@@ -133,7 +133,7 @@ func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog
 	report := &RefSyncReport{NowMS: opts.NowMS}
 	run := &refSyncRun{ctx: ctx, storage: storage, catalog: catalog, opts: opts, report: report,
 		store: ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(storage))}
-	var venues []banexg.BanExchange
+	var venues []banexg.Venue
 	for _, venue := range markets.DataVenues() {
 		if exchange := venue.Exchange(); exchange != nil {
 			venues = append(venues, exchange)
@@ -169,7 +169,7 @@ type refSyncRun struct {
 func (r *refSyncRun) add(item *RefSyncItem) { r.report.Items = append(r.report.Items, item) }
 
 // memberships syncs the configured groups from one venue. Only a failure to reach the database is returned.
-func (r *refSyncRun) memberships(exchange banexg.BanExchange) *errs.Error {
+func (r *refSyncRun) memberships(exchange banexg.Venue) *errs.Error {
 	fetcher, ok := exgvenue.Capability[banexg.ConstituentFetcher](exchange)
 	if !ok || (len(r.opts.Groups) == 0 && len(r.opts.GroupKinds) == 0) {
 		return nil
@@ -245,7 +245,7 @@ func (r *refSyncRun) series(kind, name, source string, sync func() (int, *errs.E
 	r.add(item)
 }
 
-func (r *refSyncRun) curves(exchange banexg.BanExchange) {
+func (r *refSyncRun) curves(exchange banexg.Venue) {
 	source := exgvenue.VenueID(exchange)
 	if !exgvenue.Supports[banexg.YieldCurveFetcher](exchange) {
 		return
@@ -265,7 +265,7 @@ func (r *refSyncRun) curves(exchange banexg.BanExchange) {
 	}
 }
 
-func (r *refSyncRun) fxPairs(venues []banexg.BanExchange) {
+func (r *refSyncRun) fxPairs(venues []banexg.Venue) {
 	for _, pair := range r.opts.FXPairs {
 		if r.ctx.Err() != nil {
 			return

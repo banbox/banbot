@@ -12,7 +12,7 @@ import (
 )
 
 type walletSyncExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	mu    sync.Mutex
 	calls int
 	free  float64
@@ -31,7 +31,7 @@ func (e *walletSyncExchangeStub) FetchBalance(map[string]interface{}) (*banexg.B
 	}}, nil
 }
 
-func newSyncTestWallet(exchange banexg.BanExchange) *account.VenueBalances {
+func newSyncTestWallet(exchange banexg.Venue) *account.VenueBalances {
 	return &account.VenueBalances{
 		Items:          make(map[string]*account.ItemWallet),
 		Account:        "acc",

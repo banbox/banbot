@@ -71,6 +71,6 @@ func NewLocalHubPort(h *Hub) *LocalHubPort { return hub.NewLocalHubPort(h) }
 
 func ListenHubUnix(path string, h *Hub) (*HubServer, error) { return hub.ListenHubUnix(path, h) }
 
-func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (*BanexgAdapter, error) {
+func NewBanexgAdapter(ctx context.Context, exchange banexg.Venue, config BanexgAdapterConfig) (*BanexgAdapter, error) {
 	return venue.NewBanexgAdapter(ctx, exchange, config)
 }

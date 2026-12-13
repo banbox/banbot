@@ -3,9 +3,9 @@ package venue
 import (
 	"fmt"
 	"math/rand"
-	"sync"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"
@@ -23,7 +23,7 @@ type ClientOrderIDCapability = ClientOrderCapability
 // the adapter-owned capability when it is available and healthy (looked up by
 // exchange name when no instance is bound), otherwise the generic
 // "namespace_orderID_clientID" layout.
-func BuildClientOrderID(exchange banexg.BanExchange, exchangeName, namespace string, orderID int64, clientID string, randomize bool) string {
+func BuildClientOrderID(exchange banexg.Venue, exchangeName, namespace string, orderID int64, clientID string, randomize bool) string {
 	capability := GetClientOrderCapability(exchange)
 	if capability == nil && exchange == nil {
 		capability = clientOrderCapabilityByName(exchangeName)
@@ -37,17 +37,15 @@ func BuildClientOrderID(exchange banexg.BanExchange, exchangeName, namespace str
 }
 
 // buildLegacyClientOrderID is the layout used for adapters without ClientOrderCapability.
-func buildLegacyClientOrderID(_ banexg.BanExchange, _, namespace string, orderID int64, clientID string, randomize bool) string {
+func buildLegacyClientOrderID(_ banexg.Venue, _, namespace string, orderID int64, clientID string, randomize bool) string {
 	if randomize {
 		return fmt.Sprintf("%s_%d_%d_%s", namespace, orderID, rand.Intn(1000), clientID)
 	}
 	return fmt.Sprintf("%s_%d_%s", namespace, orderID, clientID)
 }
 
-var (
-	nameClientOrderLock sync.Mutex
-	nameClientOrderCaps = map[string]ClientOrderCapability{}
-)
+// nameClientOrderCaps caches the capability by exchange name; the names are the process-global banexg registry's.
+var nameClientOrderCaps = registry.New[string, ClientOrderCapability]("client order capability by name")
 
 // clientOrderCapabilityByName answers for callers that only know the exchange name (no bound instance): the
 // adapter is created once per name, offline, and kept for its formatter. Unknown names and adapters without
@@ -56,23 +54,19 @@ func clientOrderCapabilityByName(name string) ClientOrderCapability {
 	if name == "" {
 		return nil
 	}
-	nameClientOrderLock.Lock()
-	defer nameClientOrderLock.Unlock()
-	if capability, ok := nameClientOrderCaps[name]; ok {
-		return capability
-	}
-	var capability ClientOrderCapability
-	// Metadata only, no network: an explicit "no" proxy skips system detection.
-	if venue, err := bex.New(name, map[string]interface{}{banexg.OptProxy: "no"}); err == nil && venue != nil {
-		capability = banexg.GetClientOrderCapability(venue)
-	}
-	nameClientOrderCaps[name] = capability
+	capability, _ := nameClientOrderCaps.GetOrCreate(name, func() ClientOrderCapability {
+		// Metadata only, no network: an explicit "no" proxy skips system detection.
+		if venue, err := bex.New(name, map[string]interface{}{banexg.OptProxy: "no"}); err == nil && venue != nil {
+			return banexg.GetClientOrderCapability(venue)
+		}
+		return nil
+	})
 	return capability
 }
 
 // GetClientOrderCapability unwraps BotExchange and reports the optional
 // adapter-owned client-order formatter, if present.
-func GetClientOrderCapability(exchange banexg.BanExchange) ClientOrderCapability {
+func GetClientOrderCapability(exchange banexg.Venue) ClientOrderCapability {
 	capability, _ := getExchangeCapability[ClientOrderCapability](exchange)
 	return capability
 }

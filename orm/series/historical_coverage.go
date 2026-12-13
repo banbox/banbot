@@ -226,7 +226,7 @@ func historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage *conf
 
 func readHistoricalCoverageSeriesWithOptions(coverage *config.HistoricalCoverageConfig, exs *orm.Instrument, timeframe string,
 	startMS, endMS int64, limit int, withUnFinish bool, read historicalSeriesFieldsReader,
-	options coverageQueryOptions, exchange ...banexg.BanExchange,
+	options coverageQueryOptions, exchange ...banexg.Venue,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	symbol := exs.Symbol
 	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, timeframe, startMS, endMS, options)
@@ -301,7 +301,7 @@ func readHistoricalCoverageIntervals(_ *config.HistoricalCoverageConfig, exs *or
 
 func extendLegacyListingCoverageWithOptions(coverage *config.HistoricalCoverageConfig, exs *orm.Instrument, timeframe string,
 	requestedStartMS int64, intervals []historicalCoverageInterval, options coverageQueryOptions,
-	exchange ...banexg.BanExchange,
+	exchange ...banexg.Venue,
 ) []historicalCoverageInterval {
 	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, timeframe, requestedStartMS, intervals, options, exchange...)
 	if !ok {
@@ -314,7 +314,7 @@ func extendLegacyListingCoverageWithOptions(coverage *config.HistoricalCoverageC
 
 func legacyListingPrefixProofWithOptions(coverage *config.HistoricalCoverageConfig, exs *orm.Instrument, timeframe string,
 	requestedStartMS int64, intervals []historicalCoverageInterval, options coverageQueryOptions,
-	exchange ...banexg.BanExchange,
+	exchange ...banexg.Venue,
 ) (historicalListingPrefix, bool) {
 	if !options.strict || coverage == nil || exs == nil || exs.ListMs <= 0 || len(intervals) == 0 {
 		return historicalListingPrefix{}, false
@@ -427,7 +427,7 @@ func historicalListingPrefixStartsBeforeWithOptions(coverage *config.HistoricalC
 }
 
 func prependHistoricalListingPrefix(exs *orm.Instrument, prefix historicalListingPrefix,
-	minuteRows, storageRows []*orm.DataSeries, exchange ...banexg.BanExchange,
+	minuteRows, storageRows []*orm.DataSeries, exchange ...banexg.Venue,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if prefix.minuteStartMS >= prefix.storageStartMS {
 		return storageRows, nil

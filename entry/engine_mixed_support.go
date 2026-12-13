@@ -18,7 +18,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
@@ -95,18 +94,18 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.Spec, configs []run
 			return nil, loadErr
 		}
 	}
-	if bracketErr := initLeverageBrackets(markets, snapshot, core.RunModeBackTest, true, nil, map[banexg.BanExchange]bool{}); bracketErr != nil {
+	if bracketErr := initLeverageBrackets(markets, snapshot, core.RunModeBackTest, true, nil, map[banexg.Venue]bool{}); bracketErr != nil {
 		return nil, bracketErr
 	}
 	return replayMixedEngines(ctx, spec, snapshot, markets, configs, guests, writer)
 }
 
-func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string) (ledger.Instrument, error) {
+func mixedReplayInstrument(exchange banexg.Venue, symbol, currency string) (ledger.Instrument, error) {
 	market, err := exchange.GetMarket(symbol)
 	if err != nil {
 		return ledger.Instrument{}, err
 	}
-	settlement := exgvenue.CurrencyByCode(exchange, market.Settle)
+	settlement := exchange.CurrencyByCode(market.Settle)
 	unit, unitErr := venue.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
 	unit = unit.Plain() // this replay path still uses the flat fee model
 	if unitErr != nil {

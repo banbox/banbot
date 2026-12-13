@@ -192,7 +192,7 @@ func (d *FilterContext) symbolVols(symbols []string, topBy, tf string, num int, 
 	return symbolVols, nil
 }
 
-func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVol, cfg *config.Config, showLog bool) ([]string, map[string]float64) {
+func filterByMinCostWithRuntime(exchange banexg.Venue, symbols []*SymbolVol, cfg *config.Config, showLog bool) ([]string, map[string]float64) {
 	res := make([]string, 0, len(symbols))
 	skip := make(map[string]float64)
 	if cfg == nil {
@@ -264,7 +264,7 @@ func stakeAmount(cfg *config.Config, name string, account *config.AccountConfig)
 // volumeMarketSymbols lists the candidates of the volume producer: the venue's current tradable markets that the
 // scoped market accepts and that are quoted in one of its quote currencies (the market's `quote`, else the
 // configuration's quote currencies).
-func volumeMarketSymbols(deps *FilterContext, exchange banexg.BanExchange, cfg *config.Config) []string {
+func volumeMarketSymbols(deps *FilterContext, exchange banexg.Venue, cfg *config.Config) []string {
 	markets := exchange.GetCurMarkets()
 	pairs := make([]string, 0, len(markets))
 	var quotes []string

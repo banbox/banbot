@@ -14,7 +14,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func getExchange(name string, market string, t *testing.T) banexg.BanExchange {
+func getExchange(name string, market string, t *testing.T) banexg.Venue {
 	exchange, err := storagetest.NewTestExchange(name, market)
 	if err != nil {
 		t.Error(err)

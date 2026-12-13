@@ -138,7 +138,7 @@ func (s *PriceKlineDataSource) AllowHistoryDownload() bool {
 }
 
 // resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
-func (s *PriceKlineDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
+func (s *PriceKlineDataSource) resolveExchange(ins *orm.Instrument) banexg.Venue {
 	if env := s.runtimeEnv(); env != nil {
 		return env.DataVenue(ins)
 	}
@@ -175,7 +175,7 @@ func (s *PriceKlineDataSource) FetchHistoryPage(ctx context.Context, sub *orm.Su
 type historyFetch struct {
 	s                      *PriceKlineDataSource
 	sub                    *orm.Subscription
-	exchange               banexg.BanExchange
+	exchange               banexg.Venue
 	symbol, tf             string
 	tfMS                   int64
 	cal                    *calendar.Calendar
@@ -242,7 +242,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 
 // historyMarketSupported is false for markets that have no such price kline history (spot and
 // non-derivative markets, premium index of futures/options, non-mark price of options).
-func (s *PriceKlineDataSource) historyMarketSupported(exchange banexg.BanExchange, symbol string) bool {
+func (s *PriceKlineDataSource) historyMarketSupported(exchange banexg.Venue, symbol string) bool {
 	m, mErr := exchange.GetMarket(symbol)
 	if mErr != nil || m == nil {
 		return true
@@ -346,6 +346,10 @@ func (f *historyFetch) fetchArchives(ctx context.Context, curSince, archStop int
 
 // fetchREST pages OHLCV from curSince up to the closed end (or until the limit is reached).
 func (f *historyFetch) fetchREST(ctx context.Context, curSince int64) (unsupported bool, err error) {
+	fetcher, capErr := exgvenue.Require[banexg.OHLCVFetcher](f.exchange)
+	if capErr != nil {
+		return true, nil
+	}
 	for curSince < f.closedEndMS && (f.limit <= 0 || len(f.records) < f.limit) {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -355,7 +359,7 @@ func (f *historyFetch) fetchREST(ctx context.Context, curSince int64) (unsupport
 			break
 		}
 		windowEnd := min(f.closedEndMS, curSince+int64(reqBatch)*f.tfMS) - 1
-		bars, fetchErr := f.exchange.FetchOHLCV(f.symbol, f.tf, curSince, reqBatch, map[string]interface{}{
+		bars, fetchErr := fetcher.FetchOHLCV(f.symbol, f.tf, curSince, reqBatch, map[string]interface{}{
 			"price":           f.s.priceType,
 			banexg.ParamUntil: windowEnd,
 		})
@@ -391,20 +395,14 @@ func restBatchSize(closedEndMS, curSince, tfMS int64, limit, have int) int {
 	return reqBatch
 }
 
-func hasPriceArchiveCapability(exchange banexg.BanExchange) bool {
+func hasPriceArchiveCapability(exchange banexg.Venue) bool {
 	if exchange == nil {
 		return false
 	}
-	if _, ok := exchange.(banexg.PriceOHLCVArchiveFetcher); ok {
-		return true
-	}
-	if wrapper, ok := exchange.(interface{ UnderlyingExchange() banexg.BanExchange }); ok {
-		return hasPriceArchiveCapability(wrapper.UnderlyingExchange())
-	}
-	return false
+	return exgvenue.Supports[banexg.PriceOHLCVArchiveFetcher](exchange)
 }
 
-func priceKlineArchiveCutoverMS(exchange banexg.BanExchange) int64 {
+func priceKlineArchiveCutoverMS(exchange banexg.Venue) int64 {
 	var nowMS int64
 	if exchange != nil {
 		nowMS = exchange.MilliSeconds()

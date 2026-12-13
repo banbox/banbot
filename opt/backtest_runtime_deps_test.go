@@ -89,18 +89,15 @@ func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) trd.Trader {
 }
 
 type backtestRuntimeExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	info *banexg.ExgInfo
 }
 
-type panicBacktestRuntimeExchange struct{ banexg.BanExchange }
+type panicBacktestRuntimeExchange struct{ banexg.Venue }
 
 func (*panicBacktestRuntimeExchange) Info() *banexg.ExgInfo {
 	panic("metadata unavailable")
 }
-
-// GetExg: the stub owns no market table, the catalog resolves names from its cached instruments.
-func (e *backtestRuntimeExchangeStub) GetExg() *banexg.Exchange { return nil }
 
 func (e *backtestRuntimeExchangeStub) Info() *banexg.ExgInfo {
 	return e.info
@@ -197,3 +194,8 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal("removed pair retained its runtime ban state")
 	}
 }
+
+// AllMarkets: this stub is not backed by a banexg base exchange, so it has no market table.
+func (e *backtestRuntimeExchangeStub) AllMarkets() banexg.MarketMap { return nil }
+
+func (e *backtestRuntimeExchangeStub) CurrencyByCode(string) *banexg.Currency { return nil }

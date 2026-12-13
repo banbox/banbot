@@ -302,7 +302,7 @@ func (s *State) OpenOrdersSnapshot(account string) ([]*ormo.InOutOrder, bool) {
 // exchangeOf returns the venue whose market table and instrument rules serve an instrument: the venue of its
 // market (the broker when the market has one, else the data venue). An instrument no market lists is served
 // by the runtime's only market; with several markets it has no venue (nil).
-func (s *State) exchangeOf(exs *orm.Instrument) banexg.BanExchange {
+func (s *State) exchangeOf(exs *orm.Instrument) banexg.Venue {
 	if s == nil {
 		return nil
 	}

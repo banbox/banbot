@@ -5,7 +5,7 @@
 ## 定位与职责
 
 - **exg/**：banbot 与 banexg 之间的薄适配层，按职责拆成四个子包（根目录 `exg/` 无 Go 代码）：
-  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；`BotExchange` 包装与 `VenueExchange` 兼容适配器；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（`PrecCost`；价格、数量与手续费精度由调用方直接用 `exchange.PrecPrice`/`PrecAmount`/`PrecFee`）；
+  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`，没有全能接口与转发包装；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（`PrecCost`；价格、数量与手续费精度由调用方直接用 `exchange.PrecPrice`/`PrecAmount`/`PrecFee`）；
   - `exg/market`（装配）：为每个 Runtime 按配置 `markets` 创建 `MarketCtx` 与场所会话（`NewMarkets`，无进程级默认交易所与实例缓存），把 `venues.<id>` 参数、市场类型、账户凭证翻译为 banexg options，账户到场所的映射与规则补丁；
   - `exg/calendarsync`：banexg 日历到 `calendar.Calendar` 的转换（`calendar_id` 推导）、持久化接口与同步/装载；
   - `exg/rulemap`：`banexg.Market` 到 `rule.Spec` 的映射。
@@ -16,18 +16,16 @@
 
 ### exg/venue/
 
-能力访问层（包名 `venue`，只依赖 banexg 与 `core`）：按能力接口取 banexg 场所的行为，以及包装 `banexg.Venue` 的兼容适配器。
+能力访问层（包名 `venue`，只依赖 banexg 与 `core`）：按能力接口取 banexg 场所的行为（穿透实现 `UnderlyingVenue()` 的包装）。
 
 | 文件 | 作用 |
 |------|------|
-| `capability.go` | `BotExchange` 包装类型、`getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`PutOrderRes`（仅为旧 dump 的 gob 解码保留）、`FetchOHLCVArchive`、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetricsArchive`、`FetchDerivativesMetrics`、`FetchLastPrices` 转发；banexg 不再放在统一接口里的能力的兜底：`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`GetMarketStore`/`AllMarkets`/`CurrencyByCode`（经 `GetExg()` 读适配器的全市场与币种目录） |
-| `exchange.go` | `VenueExchange`/`AsBanExchange`：把任意 `banexg.Venue` 适配成 banbot 仍在传递的 `banexg.BanExchange` 方法集；每个方法转发到场所真正实现的能力接口，缺失时返回“not supported by venue”类型错误（`CodeNotSupport`，含 `FetchAccountPositions` 与 `CalcMaintMargin`；`GetLeverage` 没有错误返回值，返回 0）。包装层带有某个方法不代表场所具备该能力。`HasApi` 由被包装场所回答，保持真实 |
-| `market_history.go` | 可选能力 `MarketHistoryProvider`：`FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`MarketVersion{FromMS, Market}`）。banexg 与交易所接口目前只给出当前市场表，没有适配器实现它；经 `venue.Capability[venue.MarketHistoryProvider]` 取得，`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 |
+| `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`PutOrderRes`（仅为旧 dump 的 gob 解码保留）、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetricsArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出，最近价用 `banexg.LastPrices`（适配器的 `LastPriceFetcher`，没有则回退 tickers） |
 | `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolvePriceSymbol`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`） |
 | `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`orders.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
 | `biz.go` | `precNum`（cost/price/amount/fee 四种精度换算）与导出的 `PrecCost` |
-| `account_download.go` | 账户导出（`StartAccountDownload` / `GetAccountDownload`）与归档 URL（`BuildArchiveURLForExchange`）的能力接口 |
+| `account_download.go` | 账户导出（`StartAccountDownload` / `GetAccountDownload`）与归档 URL（`BuildArchiveURLForExchange`）的包级入口，能力接口 `banexg.AccountDownloadCapability`/`banexg.ArchiveURLCapability` 由 banexg 定义；适配器未实现时返回 `CodeNotSupport` |
 
 ### exg/market/
 
@@ -94,7 +92,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 ### exg
 
-- **`BotExchange`**（`exg/venue/capability.go`）：嵌入 `banexg.BanExchange`，只做 SDK 能力转发；`UnderlyingExchange()` 用于解包。`NewMarkets` 用 `bex.New` 得到 `banexg.Venue` 后经 `AsBanExchange` 放入：完整的加密衍生品交易所原样使用，其余场所（如只有品种目录的 `china`）由 `VenueExchange` 补齐方法集。
+- **会话（`exg/market/market.go`）**：`NewMarkets` 用 `bex.New` 得到 `banexg.Venue` 后原样放入 `*Venue`，不再包装；缺失的能力在调用点经 `Capability`/`Require` 暴露为 `CodeNotSupport`。
 - **`PutOrderRes`**（`exg/venue/capability.go`）：下单回调参数（Symbol/OrderType/Side/Amount/Price/Params/Order/Err）。
 - **可选能力接口**（adapter 实现即生效，未实现则走降级）：
 
@@ -108,10 +106,12 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `DerivativesMetricsArchiveFetcher` | banexg/intf.go | 按归档读取永续合约 5m `metrics` 历史持仓量与多空比并按 `last` 重采样 | `aster`、`binance`（binance/vision.go，日度 `metrics` zip） |
 | `DerivativesMetricsFetcher` | banexg/intf.go | 读取合约持仓量与多空比历史快照（归档 + 近端 REST 衔接） | `aster`、`binance`（Vision 日度 `metrics` + `fapiData`/`dapiData` 近 30 天 REST）、`bybit`（V5 `open-interest` + `account-ratio`） |
 | `ContractChainFetcher` | banexg/asset_futures.go | `FetchContracts`（某品种当前上市合约，按到期升序）与 `FetchMainContract`（主力合约）；`goods` 的 `future` producer 与 `data` 的实盘换月同步（`orm.SyncRollTableFromVenue`）经 `venue.Require` 使用 | `databento`、`tqsdk`、`tradovate` |
-| `AccountDownloadCapability` | exg/venue/account_download.go | 异步账户导出 | **未见任何实现** |
-| `ArchiveURLCapability` | exg/venue/account_download.go | 构造归档下载 URL | **未见任何实现** |
+| `AccountDownloadCapability` | banexg/intf.go | 异步账户导出 | **未见任何实现** |
+| `ArchiveURLCapability` | banexg/intf.go | 构造归档下载 URL | **未见任何实现** |
+| `MarketHistoryProvider` | banexg/intf.go | `FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`banexg.MarketVersion{FromMS, Market}`）；`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 | **未见任何实现**（交易所接口只给当前市场表） |
+| `MarketSetter` | banexg/intf.go | `SetMarkets(markets)` 替换场所已加载的市场表并重建索引；回测历史市场快照（`catalog.mergeHistoricalMarketSnapshot`）经它安装 | 所有基于 `*banexg.Exchange` 的适配器 |
 
-- **`PutOrderRes`** 类型与其 gob 注册（`orm/dump.go`、`tools/dataio/tools.go`）仅为旧 dump 的 gob 解码保留；`BotExchange` 不包装 `CreateOrder`。
+- **`PutOrderRes`** 类型与其 gob 注册（`orm/dump.go`、`tools/dataio/tools.go`）仅为旧 dump 的 gob 解码保留；
 
 ### goods
 
@@ -154,7 +154,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 一个 Runtime 持有一组市场，没有“当前交易所”。`entry/runtime_entry.go` 用 `market.NewMarkets(cfg, MarketOptions{Env, RealAccounts, NetDisable, TradeOnly, New})`（`TradeOnly`：Hub 账户宿主只打开 broker 会话，不要求 K 线数据场所，没有 broker 的市场报 `CodeNotSupport`） 按规范化后的配置（`config.NormalizeMarkets`）创建，结果经 `runtime.Options.Markets` 传入并出现在各 `RuntimeDeps.Markets`；会话不缓存、不登记到任何包级变量，由创建它的入口用 `Markets.Close()` 关闭。
 
-- **`Venue{ID, Key, Type}`**：一个适配器会话，`Exchange()` 返回 banbot 传递的 `banexg.BanExchange` 方法集。同一（场所 id、环境、参数含市场类型与合约类型）只创建一次（`venueKey` 指纹），由用到它的市场共享：一个市场从它读行情、另一个市场在它上面下单时持有同一个 `*Venue`。
+- **`Venue{ID, Key, Type}`**：一个适配器会话，`Exchange()` 返回 `banexg.Venue` 核心接口（身份、市场/币种目录、精度与手续费、录制回放、关闭）。同一（场所 id、环境、参数含市场类型与合约类型）只创建一次（`venueKey` 指纹），由用到它的市场共享：一个市场从它读行情、另一个市场在它上面下单时持有同一个 `*Venue`。
 - **`MarketCtx`**：`Label`、`Profile`、`Type`、`Assets/Kinds/Quotes/Settles`（品种过滤；`Quotes` 同时是简写品种名展开的计价币优先顺序）、`Data *Venue`、`Trade *Venue`（nil = 无 broker）、`Accounts`（交易该市场的账户名，已排序）。方法：`DataExchange()`、`DataVenueID()`、`TradeVenueID()`、`CanTrade()`、`TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、`PaperExchange()`（模拟成交使用其品种规则的场所：有 broker 取 broker，否则行情场所）、`Params(p)`（附带市场类型的请求参数副本）、`Accepts(asset, kind, quote, settle)`（只按品种身份字段过滤；`Kinds` 为空时由 `Type` 给出可列出的契约形态：spot/margin→spot，linear/inverse→perp+future，option→option，无 `Type` 不限）、`TradedBy(account)`、`AddCalendar/Calendars()`。
 - **`Markets`**：按标签字典序的市场集合。`List()`、`Len()`、`Get(label)`、`Labels()`、`Select(labels...)`（未知标签报错）、`Venues()`/`DataVenues()`/`TradeVenues()`、`OnVenue(id)`、`TradeMarkets(id)`（以该场所为 broker 的市场）、`AccountMarkets(account)`（该账户交易的市场）、`AccountExchange(account)`（账户所交易市场的 broker；交易多个场所或没有场所时返回 `CodeNotSupport` 类型错误）、`Rebind(old, new)`（把某会话替换为包装后的会话，返回不拥有会话的副本）、`Refs()`（`[]core.MarketRef`）、`Close()`。`Pick(op, label, selector)`（给标签取该市场，未知标签 `CodeParamInvalid`；不给标签时取唯一市场，多市场报 `CodeNotSupport` 并列出标签与选择方式 `selector`，如 `--market <label>`）是需要一个市场的工具的入口；`First()` 与 `Sole(op)`（多市场时报错）只供“针对某一个场所”的工具与接口使用；手头有品种的代码一律用品种自己的市场（`catalog.Catalog.MarketOf`）。
 - 代码中直接组装：`market.MarketsOf(exchange...)`（每个已有会话一个市场，标签 `<场所 id>_<市场类型>`，行情与下单同一会话，绑定纸面账户 `default`，关闭集合不关闭会话；供单场所工具与使用假适配器的测试）与 `(&market.Markets{}).AddMarket(ctx, data, trade)`。
@@ -204,7 +204,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 - 24x7 的市场直接得到 `calendar.FullDay`，不访问存储。
 - 只补已存覆盖缺的两端；已存来源为 `template` 而场所有 provider 时，对"已存 ∪ 请求"整段重取以升级；时区或模板与已存不同时同样整段替换。场所没给时段而已存记录有模板时，沿用已存模板。
-- 场所实现 `banexg.CalendarProvider`（经 `BotExchange`/`VenueExchange` 解包判断）时先问 provider：请求恰为所需日期的闭区间（首日本地零点至末日最后一毫秒），先用 `CalendarRef.Exchange`、再用 symbol。带时段的全所回答不用于有自己作息的品种（id 带 hash），此时改用 symbol。
+- 场所实现 `banexg.CalendarProvider`（经 `Capability` 穿透包装判断）时先问 provider：请求恰为所需日期的闭区间（首日本地零点至末日最后一毫秒），先用 `CalendarRef.Exchange`、再用 symbol。带时段的全所回答不用于有自己作息的品种（id 带 hash），此时改用 symbol。
 - 违反约定的回答整体丢弃并记录原因（`calendar: provider answer is unusable`），改用下一个来源（symbol，最后是时段模板）。
 - 只有日期没有时段的回答与市场的时段模板组合：模板交易的星期里未被列出的日期作为假日传给 `calendar.ExpandTemplates`，夜盘因此不会跨假日。品种有夜盘时再向 provider 取所需区间之前 10 天的日期，用来判定首个交易日是否带夜盘（这 10 天没有交易日即视为休市）；取不到时按"前一个工作日是交易日"展开。时段模板的展开只有 `calendar.ExpandTemplates` 一个实现；`banexg.ExpandSessions` 与它不等价（不列出起始于非交易日的带星期掩码的夜盘，如周日傍晚开盘；且需要调用方指明节前夜盘是否开市），因此不使用。
 - 知识范围：provider 实现 `banexg.CalendarSpanProvider` 时，先取其范围，只请求"所需区间 ∩ 范围"，范围内的回答完全采信（长休市视为真实），范围外不请求；范围读取失败时不使用该 provider 的回答。未声明范围的 provider 仍按启发式防护：两端连续超过 `MaxClosedDays`（默认 16）天没有交易日的部分视为"provider 没有数据"而不是"休市"，中间出现这样的空洞则整个回答作废。
@@ -337,7 +337,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 外部依赖
 
-- **banexg**：`bex.New`（返回 `banexg.Venue`）、`banexg.BanExchange`、能力接口断言、`Market`（`Sessions`/`TimeZone`/`Limits`/`Precision`/`ContractSize`）、`MapMarket`、`PriceOnePip`、`GetCurMarkets`、`FetchOrderBook`、`FetchTickers`。
+- **banexg**：`bex.New`（返回 `banexg.Venue`）、能力接口断言（`OHLCVFetcher`、`OrderTrader`、`FundingFetcher` ...，没有全能接口）、`AllMarkets`/`CurrencyByCode`、`Market`（`Sessions`/`TimeZone`/`Limits`/`Precision`/`ContractSize`）、`MapMarket`、`PriceOnePip`、`GetCurMarkets`、`FetchOrderBook`、`FetchTickers`。
 - **bntp**：`bntp.LangCode`（NTP 语言，config.NTPLangCode）。
 - **orm**：`catalog.Catalog`、`orm.Instrument`、`download.EnsureCurSymbols*`、`download.FastBulkOHLCVWithSymbolState*`、`download.ApplyAdj`、`series.Store.GetSeries`；参考数据：`refdata.LoadMembershipIndex`/`MembershipIndex`、`fin.LoadFinTimelines`/`FinTimeline`/`ParseFinFieldRef`/`GetFinFingerprint`。
 - **core**：`State`（SetPairs / SetPairBanUntil / BannedPairs / PairEnabled）、`SplitSymbol`、`AdjFront`、`AmtDust`、`(*State).GetOdBook` / `SetOdBook`（Runtime 的订单簿缓存，供 `fireWsSeries` 判断价格来源）、`State.Markets`（`[]MarketRef`，该 Runtime 的市场身份）。
@@ -346,7 +346,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ## 与其他模块的交互边界
 
-- **banexg（上游）**：banbot 只能通过 `banexg.BanExchange` 接口和上表可选能力接口访问交易所。`exg` 用 `bex.New` 创建场所；`config/markets.go` 只用 `bex.Find`/`bex.Supports` 查询注册表做配置校验，`config/credentials.go` 用 `bex.Describe` 读取场所要求的凭据字段（离线，每个场所一次）。
+- **banexg（上游）**：banbot 只能通过 `banexg.Venue` 核心接口和能力接口访问交易所；`internal/archtest` 的 `TestBanexgConcreteTypesAreNeverAsserted` 禁止导入具体交易所包、断言 `*banexg.Exchange` 或带 `GetExg` 的接口字面量。`exg` 用 `bex.New` 创建场所；`config/markets.go` 只用 `bex.Find`/`bex.Supports` 查询注册表做配置校验，`config/credentials.go` 用 `bex.Describe` 读取场所要求的凭据字段（离线，每个场所一次）。
 - **config**：exg 只读规范化后的 `config.Config`（`Markets`、`Venues`、`Accounts`、`Env`）；goods 从 `FilterContext.Config` 读取 `PairFilters`、`PairMgr`、`RunPolicy`、`QuoteCurrencies()` 等。
 - **orm**：goods 通过 `Catalog` / `Instrument` 读取品种与上市日期，经 `EnsureCurSymbolsWithRuntimeConfig` 等登记品种；`exg` 的日历转换（`CalendarRefOf` 等）与 `RuleSpec` 由 `orm.NewInstrument` 调用，日历装载由 `orm.Calendars` 驱动。
 - **core**：goods 写入 `core.State` 的 pairs 与 ban 状态；`marketstate/price_state.go` 经证券目录把 ticker 符号映射到品种。
@@ -384,7 +384,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 注意事项与易踩坑
 
-- `exg` 没有包级交易所实例：需要交易所的函数都以 `banexg.BanExchange` 为参数，传入 nil 时返回错误或中性值。
+- `exg` 没有包级交易所实例：需要交易所的函数都以 `banexg.Venue` 为参数，传入 nil 时返回错误或中性值。
 - `precNum` 对合约市场的 amount 会按 `ContractSize` 换算；新增交易所时要确认 banexg 返回的 `ContractSize` 语义。
 - 过滤器对象每次刷新都会重新构造（`GetPairFiltersWithConfig`），不跨刷新保留状态；跨刷新复用的参考数据放在 `FilterContext.Refs`。各入口组装 `goods.FilterContext` 时目前没有设置 `Refs`，因此每次刷新都会重新读取分组与基本面。
 - `MembershipFilter` 作为 producer 时，场所市场表中已不存在的成分（已退市）不会产出：刷新流程随后用场所市场表登记全部候选。
@@ -402,7 +402,6 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - 日历：`calendar_id` 相同即视为同一日历，前提是"同一交易所、同一套成 bar 时段的品种节假日相同"；时段未知且无上市交易所的品种各占一个日历。未声明 `CalendarSpanProvider` 的 provider 只在请求区间两端做"长空洞"防护，区间内部若把未知节假日的日期按普通工作日返回则无法识别，对这类场所 `source=provider` 不等于节假日一定正确。只返回日期的回答在取不到区间之前的交易日时，首个交易日的夜盘按"前一个工作日是交易日"推定。
 - `RuleSpec`：只映射 banexg 当前值，历史上的手数、费率、保证金由 `instrument` 版本表达；最小数量、最小金额、乘数等普通数值的零仍表示未知。保证金与费用的币种只是原样带出，`rule` 按结算币计算，不做折算；场所费用组件的币种与 profile 其余组件不一致时 `Resolve` 报错。
 - banexg 未实现归档 URL 与账户导出，`BuildArchiveURLForExchange` 恒返回 `CodeNotSupport`，除非预设 `WsSymbol.ArchiveURL`。
-- banexg 的 `china` 适配器只实现品种目录、杠杆档位与符号解析，不是完整 `BanExchange`；行情/下单/查询经 `VenueExchange` 返回 `CodeNotSupport`，实盘不可用；`doc/cn_markets` 描述的 CTP、主力连续合约（888/88）与拼接复权在仓库中没有实现。
+- banexg 的 `china` 适配器只实现品种目录、杠杆档位与符号解析，没有行情/下单/查询能力（`Require[...]` 返回 `CodeNotSupport`），实盘不可用；`doc/cn_markets` 描述的 CTP、主力连续合约（888/88）与拼接复权在仓库中没有实现。
 - 最小下单额按 `Limits.Amount.Min * Price` 与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
-- `VenueExchange` 是 `banexg.BanExchange` 全接口的适配器：`BanExchange` 由 banexg 定义，约 30 个方法只能逐一实现（转发到场所真正拥有的能力接口，缺失返回 `CodeNotSupport`），banbot 内大量签名仍以 `banexg.BanExchange` 传递场所，因此这些转发方法无法在 banbot 侧删除。新代码一律经 `venue.Capability[T]`/`Require[T]` 取小接口，不经 `BanExchange` 全接口。
-- banexg 侧应原生提供、使 `VenueExchange`/`BotExchange` 与本地接口可删除的能力（需 banexg 侧改动）：(1) 弃用 `BanExchange` 全接口，让 `bex.New`/`Markets` 以 `banexg.Venue` + 能力接口为准；(2) `AccountDownloadCapability`（`StartAccountDownload`/`GetAccountDownload`）与 `ArchiveURLCapability`（归档 URL 构造），目前仅在 `exg/venue` 本地定义且无适配器实现；(3) `MarketHistoryProvider`（历史市场表）；(4) 由 `Venue` 暴露的市场目录读取（`GetMarketStore`/`AllMarkets`/`CurrencyByCode` 目前经 `GetExg()` 取内部存储）；(5) `LastPriceFetcher` 的 tickers 回退（`BotExchange.FetchLastPrices`，banexg 已有 `banexg.LastPrices`，应由 `Capability` 层直接给出）；(6) 对应 `RuleSource`（场所直接给出 `rule.Spec` 事实，替代 `rulemap.RuleSpec` 的字段映射）与 `CalendarSource`（现 `CalendarProvider`/`CalendarSpanProvider` 已覆盖，`CalendarRefOf` 的 `calendar_id` 规则仍在 banbot）。
+- `RuleSource`（场所直接给出 `rule.Spec`）与 `calendar_id` 推导（`CalendarRefOf`）不迁入 banexg：`rule.Spec`、`calendar.Template` 是 banbot 类型，banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）提供，`rulemap.RuleSpec`、`CalendarRefOf` 是唯一的映射层；若在 banexg 另造一套中性结构，只会在两侧各多一层字段映射。

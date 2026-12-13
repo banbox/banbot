@@ -23,7 +23,7 @@ import (
 )
 
 type explicitExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	info           *banexg.ExgInfo
 	base           *banexg.Exchange
 	contract       bool
@@ -264,4 +264,10 @@ func TestInitializeExplicitExchangeRejectsInvalidSnapshotHash(t *testing.T) {
 	if exchange.loadCalls != 0 || exchange.initCalls != 0 || exchange.bracketLoads != 0 {
 		t.Fatal("invalid snapshot fell back to exchange initialization")
 	}
+}
+
+func (e *explicitExchangeStub) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *explicitExchangeStub) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

@@ -64,7 +64,7 @@ type FactorLegacyLiveBinding struct {
 	capital       map[ledger.StrategyID]dnum.Dec
 }
 
-type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error)
+type FactorLiveBindingFactory func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error)
 
 var factorLiveBindings = registry.New[string, FactorLiveBindingFactory]("entry.factor-live-binding")
 
@@ -128,7 +128,7 @@ func closeFactorLiveBindings(bindings []FactorLiveBinding) (result error) {
 
 // Preparation owns partial sessions until every account is ready. No account
 // starts trading while another factory is still capable of failing.
-func prepareFactorLiveBindings(ctx context.Context, factory FactorLiveBindingFactory, exchange banexg.BanExchange, snapshot *config.Spec, accounts []string, configs map[string]runner.Config) (bindings []FactorLiveBinding, resultErr error) {
+func prepareFactorLiveBindings(ctx context.Context, factory FactorLiveBindingFactory, exchange banexg.Venue, snapshot *config.Spec, accounts []string, configs map[string]runner.Config) (bindings []FactorLiveBinding, resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, closeFactorLiveBindings(bindings))

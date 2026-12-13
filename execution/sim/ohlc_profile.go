@@ -471,7 +471,7 @@ func (p OHLCProfile) MatchProtection(bar *orm.SeriesOHLCV, short bool, sl, tp *O
 
 // Entry helpers preserve SDK precision for spot/inverse/significant-digit
 // markets without imposing the quote profile's linear-perpetual lattice.
-func OHLCEntryPrice(exchange banexg.BanExchange, symbol string, price float64) (*banexg.Market, float64, *errs.Error) {
+func OHLCEntryPrice(exchange banexg.Venue, symbol string, price float64) (*banexg.Market, float64, *errs.Error) {
 	market, err := exchange.GetMarket(symbol)
 	if err != nil {
 		return nil, 0, err
@@ -480,7 +480,7 @@ func OHLCEntryPrice(exchange banexg.BanExchange, symbol string, price float64) (
 	return market, price, err
 }
 
-func OHLCEntryAmount(exchange banexg.BanExchange, market *banexg.Market, quoteCost, price float64) (raw, rounded float64, err *errs.Error) {
+func OHLCEntryAmount(exchange banexg.Venue, market *banexg.Market, quoteCost, price float64) (raw, rounded float64, err *errs.Error) {
 	raw = quoteCost / price
 	rounded, err = exchange.PrecAmount(market, raw)
 	return

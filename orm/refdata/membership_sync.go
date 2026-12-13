@@ -138,7 +138,7 @@ func (q Store) SetMembershipSync(ctx context.Context, state *MembershipSyncState
 // that are not in it are reported in Unknown and not stored, so sync the venue's instruments (delisted ones
 // included) first. nowMS is the time to sync through. A venue without the capability returns
 // errs.CodeNotSupport.
-func SyncMembership(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, catalog *ormCatalog.Catalog, group string, nowMS int64) (*MembershipSyncResult, *errs.Error) {
+func SyncMembership(ctx context.Context, q *storage.Queries, exchange banexg.Venue, catalog *ormCatalog.Catalog, group string, nowMS int64) (*MembershipSyncResult, *errs.Error) {
 	fetcher, err := exgvenue.Require[banexg.ConstituentFetcher](exchange)
 	if err != nil {
 		return nil, err

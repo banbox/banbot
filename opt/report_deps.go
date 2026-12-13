@@ -248,7 +248,7 @@ func (d *ReportDeps) marketOf(ins *orm.Instrument) *exgmarket.MarketCtx {
 }
 
 // dataExchange returns the data venue of an instrument's market, nil when no market serves it.
-func (d *ReportDeps) dataExchange(ins *orm.Instrument) banexg.BanExchange {
+func (d *ReportDeps) dataExchange(ins *orm.Instrument) banexg.Venue {
 	if market := d.marketOf(ins); market != nil {
 		return market.DataExchange()
 	}

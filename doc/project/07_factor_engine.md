@@ -38,9 +38,9 @@
 
 | 文件 | 作用 |
 |---|---|
-| `hash.go` | `ContentHash`（按位哈希，`-0` 与 `+0` 不同；`map[string]any` 标量行走无 fmt 的快速编码，输出字节与反射路径一致；类型头映射固定，哈希字节稳定）、`CloneValues`（标量行直接拷贝 map，其余走反射深拷贝） |
+| `hash.go` | `ContentHash`（按位哈希，`-0` 与 `+0` 不同；唯一编码器 `appendCanonical`（`append*` 原语写入 `[]byte`，无 fmt），`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher` 的专用追加器，其余走反射，三者共用同一套写入原语；类型头映射固定，哈希字节稳定）、`CloneValues`（标量行直接拷贝 map，其余走反射深拷贝） |
 | `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）与 `OpenVersionStore`（校验 hash） |
-| `record_hash.go` | `RecordHasher`：`VersionRecord` 不经反射直接写出 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它；`canonical` 遇到 `VersionRecord` 时也走它，所以快照 ID 的整体哈希不再逐行反射）。键序按键集缓存。Values 中的非标量（嵌套 map/slice、`int32` 等）只对该值走反射编码，记录外壳与其余标量仍在快路径。`VersionRecord`/`orm.DataSeries` 字段布局与预期不符，或记录带 `Ins`/`Adj`/私有聚合缓存时才整条退回反射路径——结果不变且仍是唯一正确口径，故没有做成“拒绝”（持久化记录与扩展字段必须可哈希）；`TestRecordHasherMatchesLegacy` 对照反射实现并断言快路径仍启用 |
+| `record_hash.go` | `RecordHasher`：`VersionRecord` 按布局缓存直接追加 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它；`appendCanonical` 遇到 `VersionRecord`/`map[string]any` 时调用 `appendRecord`/`appendValues`，同一份键序缓存与标量编码，不存在第二套实现）。键序按键集缓存。Values 中的非标量（嵌套 map/slice、`int32` 等）只对该值走反射编码，记录外壳与其余标量仍在快路径。`VersionRecord`/`orm.DataSeries` 字段布局与预期不符，或记录带 `Ins`/`Adj`/私有聚合缓存时才整条退回反射路径——结果不变且仍是唯一正确口径，故没有做成“拒绝”（持久化记录与扩展字段必须可哈希）；`TestRecordHasherMatchesLegacy` 对照反射实现并断言快路径仍启用 |
 | `version_store.go`（接管/浅复制） | `CloneVersionRecord` 深复制；`AdoptVersionRecord` 校验身份并去掉运行时对象，标量 Values 按引用接管（调用方独占该 map），否则深复制，返回是否全标量；`CloneScalarRecord` 对已接管的全标量记录用 `maps.Clone` 复制 |
 
 ### factor/core（fcore，计算内核）

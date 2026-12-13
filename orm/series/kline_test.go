@@ -44,7 +44,7 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 		Context: context.Background(),
 		Queries: storagetest.TestQueries(t, db, false),
 		Symbols: []*orm.Instrument{{ID: 1, Scope: "first", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
-		ExchangeFactory: func(context.Context, string, string) (banexg.BanExchange, *errs.Error) {
+		ExchangeFactory: func(context.Context, string, string) (banexg.Venue, *errs.Error) {
 			factoryCalled = true
 			return &ormtest.KlineSyncFactoryExchange{}, nil
 		},
@@ -68,7 +68,7 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 			{ID: 2, Scope: "second", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 			{ID: 3, Scope: "first", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
 		},
-		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
+		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.Venue, *errs.Error) {
 			calls = append(calls, exchange+":"+market)
 			return &ormtest.KlineSyncFactoryExchange{}, nil
 		},

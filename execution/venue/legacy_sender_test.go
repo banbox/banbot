@@ -18,7 +18,7 @@ import (
 )
 
 type legacyWriteExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls    []string
 	accounts []string
 }

@@ -71,7 +71,7 @@ func newFilledTestOrder() *InOutOrder {
 }
 
 type clientIDExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	id string
 }
 
@@ -97,7 +97,7 @@ func (s *clientIDExchangeStub) BuildClientOrderID(namespace string, orderID int6
 }
 
 func TestClientIDDelegatesFormatToExchangeBoundary(t *testing.T) {
-	newOrder := func(coreState *core.State, exchange banexg.BanExchange) *InOutOrder {
+	newOrder := func(coreState *core.State, exchange banexg.Venue) *InOutOrder {
 		state := NewOrderState()
 		state.BindCore(coreState)
 		state.BindRuntime(nil, nil, exchange, &config.Config{Name: "bot"})

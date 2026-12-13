@@ -75,7 +75,7 @@ func (s *State) ObserveRequest(job *strat.StratJob, entry *strat.EnterReq, exit 
 }
 
 // Exchange implements Host.
-func (s *State) Exchange(ins *orm.Instrument) banexg.BanExchange { return s.exchangeOf(ins) }
+func (s *State) Exchange(ins *orm.Instrument) banexg.Venue { return s.exchangeOf(ins) }
 
 // TmpEnv implements Host.
 func (s *State) TmpEnv(key strat.EnvKey, fresh func() *ta.BarEnv) *ta.BarEnv {

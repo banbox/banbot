@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -29,7 +28,6 @@ type RecordHasher struct {
 	// Another map with the same length whose every cached key is present has
 	// exactly the same key set, so the sorted order is reused without iterating.
 	keys []hashedKey
-	sub  bytes.Buffer // scratch for reflectively encoded nested values
 }
 
 type hashedKey struct {
@@ -40,7 +38,7 @@ type hashedKey struct {
 // recordLayout caches the constant byte runs between the variable parts of the
 // canonical encoding of VersionRecord (derived by reflection once, so a future
 // struct change makes the fast path switch itself off instead of diverging).
-var recordLayout = buildRecordLayout()
+var recordLayout = func() *recordLayoutBytes { l := buildRecordLayout(); return &l }()
 
 type recordLayoutBytes struct {
 	ok bool
@@ -114,62 +112,14 @@ func buildRecordLayout() recordLayoutBytes {
 	return l
 }
 
-func appendLenString(b []byte, s string) []byte {
-	b = strconv.AppendInt(b, int64(len(s)), 10)
-	b = append(b, ':')
-	b = append(b, s...)
-	return append(b, ';')
-}
-
-func appendBool(b []byte, v bool) []byte {
-	if v {
-		return append(b, "true;"...)
-	}
-	return append(b, "false;"...)
-}
-
-// appendScalarAny appends exactly what canonicalScalar writes for an
-// interface-typed map element; false means the value needs the reflective path.
-func appendScalarAny(b []byte, v any) ([]byte, bool) {
-	switch x := v.(type) {
-	case nil:
-		b = append(b, typeAnyHeader...)
-		return append(b, "nil;"...), true
-	case float64:
-		b = append(b, typeAnyHeader...)
-		b = append(b, typeFloat64Header...)
-		b = strconv.AppendUint(b, math.Float64bits(x), 16)
-		return append(b, ';'), true
-	case int64:
-		b = append(b, typeAnyHeader...)
-		b = append(b, typeInt64Header...)
-		b = strconv.AppendInt(b, x, 10)
-		return append(b, ';'), true
-	case int:
-		b = append(b, typeAnyHeader...)
-		b = append(b, typeIntHeader...)
-		b = strconv.AppendInt(b, int64(x), 10)
-		return append(b, ';'), true
-	case string:
-		b = append(b, typeAnyHeader...)
-		b = append(b, typeStringHeader...)
-		return appendLenString(b, x), true
-	case bool:
-		b = append(b, typeAnyHeader...)
-		b = append(b, typeBoolHeader...)
-		return appendBool(b, x), true
-	}
-	return b, false
-}
-
-// fastEncode appends the canonical encoding of r, or reports false when r is
+// appendRecord appends the canonical encoding of r to b, or reports false (b unchanged in length) when r is
 // outside the fast contract.
-func (h *RecordHasher) fastEncode(r *VersionRecord) bool {
-	l := &recordLayout
+func (h *RecordHasher) appendRecord(b []byte, r *VersionRecord) ([]byte, bool) {
+	l := recordLayout
 	if !l.ok || r.Series.Ins != nil || r.Series.Adj != nil || !r.Series.HasNoAggRows() {
-		return false
+		return b, false
 	}
-	b := h.buf[:0]
+	base := b
 	b = append(b, l.head...)
 	b = appendLenString(b, r.Series.Source)
 	b = append(b, l.sid...)
@@ -192,9 +142,10 @@ func (h *RecordHasher) fastEncode(r *VersionRecord) bool {
 	if values == nil {
 		b = append(b, l.nilValues...)
 	} else {
-		var ok bool
-		if b, ok = h.appendValues(b, values); !ok {
-			return false
+		var active map[visit]bool
+		var err error
+		if b, err = h.appendValues(b, values, &active); err != nil {
+			return base, false
 		}
 	}
 	b = append(b, l.tail...)
@@ -210,45 +161,31 @@ func (h *RecordHasher) fastEncode(r *VersionRecord) bool {
 	b = strconv.AppendInt(b, r.IngestedAt, 10)
 	b = append(b, ';')
 	b = append(b, l.sourceVer...)
-	b = appendLenString(b, r.SourceVersion)
-	h.buf = b
-	return true
+	return appendLenString(b, r.SourceVersion), true
 }
 
-func (h *RecordHasher) appendValues(b []byte, values map[string]any) ([]byte, bool) {
+// appendValues appends the canonical encoding of a map[string]any (after its type header): entries in sorted
+// encoded-key order, scalars without reflection. A nested or exotic value only encodes that one value
+// reflectively, so the envelope and the remaining scalars stay on the fast path.
+func (h *RecordHasher) appendValues(b []byte, values map[string]any, active *map[visit]bool) ([]byte, error) {
 	if !h.sameKeys(values) {
-		if !h.rebuildKeys(values) {
-			return b, false
-		}
+		h.rebuildKeys(values)
 	}
 	for _, k := range h.keys {
 		// the key length prefix of the map entry, then the encoded key, then the value
-		b = strconv.AppendInt(b, int64(len(k.encoded)), 10)
-		b = append(b, ':')
+		b = appendInt(b, int64(len(k.encoded)), ':')
 		b = append(b, k.encoded...)
 		var ok bool
 		if b, ok = appendScalarAny(b, values[k.name]); ok {
 			continue
 		}
-		// A nested or exotic value only encodes this one value reflectively; the record envelope and the
-		// remaining scalar fields stay on the fast path.
+		holder := values[k.name]
 		var err error
-		if b, err = h.appendReflective(b, values[k.name]); err != nil {
-			return b, false
+		if b, err = appendCanonical(b, reflect.ValueOf(&holder).Elem(), active); err != nil {
+			return b, err
 		}
 	}
-	return b, true
-}
-
-// appendReflective appends the canonical encoding of an interface-typed map element through the reflective encoder.
-func (h *RecordHasher) appendReflective(b []byte, v any) ([]byte, error) {
-	h.sub.Reset()
-	var active map[visit]bool
-	holder := v
-	if err := canonical(&h.sub, reflect.ValueOf(&holder).Elem(), &active); err != nil {
-		return b, err
-	}
-	return append(b, h.sub.Bytes()...), nil
+	return b, nil
 }
 
 func (h *RecordHasher) sameKeys(values map[string]any) bool {
@@ -263,38 +200,30 @@ func (h *RecordHasher) sameKeys(values map[string]any) bool {
 	return true
 }
 
-func (h *RecordHasher) rebuildKeys(values map[string]any) bool {
-	keys := make([]hashedKey, 0, len(values))
+// rebuildKeys re-derives the sorted key encodings, reusing the previous key buffers.
+func (h *RecordHasher) rebuildKeys(values map[string]any) {
+	keys := slices.Grow(h.keys[:0], len(values))[:0]
+	i := 0
 	for name := range values {
-		enc := append([]byte(typeStringHeader), strconv.Itoa(len(name))...)
-		enc = append(enc, ':')
-		enc = append(enc, name...)
-		enc = append(enc, ';')
-		keys = append(keys, hashedKey{name: name, encoded: enc})
-	}
-	slices.SortFunc(keys, func(a, b hashedKey) int { return compareBytes(a.encoded, b.encoded) })
-	h.keys = keys
-	return true
-}
-
-func compareBytes(a, b []byte) int {
-	n := min(len(a), len(b))
-	for i := 0; i < n; i++ {
-		if a[i] != b[i] {
-			if a[i] < b[i] {
-				return -1
-			}
-			return 1
+		var enc []byte
+		if i < cap(keys) {
+			enc = keys[:cap(keys)][i].encoded[:0]
 		}
+		enc = append(enc, typeStringHeader...)
+		enc = appendLenString(enc, name)
+		keys = append(keys, hashedKey{name: name, encoded: enc})
+		i++
 	}
-	return len(a) - len(b)
+	slices.SortFunc(keys, func(a, b hashedKey) int { return bytes.Compare(a.encoded, b.encoded) })
+	h.keys = keys
 }
 
 // Digest returns hex(sha256(canonical(record))), identical to ContentHash(record).
 func (h *RecordHasher) Digest(r *VersionRecord) ([sha256.Size * 2]byte, error) {
 	var out [sha256.Size * 2]byte
-	if h.fastEncode(r) {
-		sum := sha256.Sum256(h.buf)
+	if b, ok := h.appendRecord(h.buf[:0], r); ok {
+		h.buf = b
+		sum := sha256.Sum256(b)
 		hex.Encode(out[:], sum[:])
 		return out, nil
 	}
@@ -307,25 +236,3 @@ func (h *RecordHasher) Digest(r *VersionRecord) ([sha256.Size * 2]byte, error) {
 }
 
 var recordHasherPool = sync.Pool{New: func() any { return &RecordHasher{} }}
-
-// canonicalRecord appends the canonical encoding of r when it is inside the fast contract.
-func canonicalRecord(buffer *bytes.Buffer, r *VersionRecord) bool {
-	h := recordHasherPool.Get().(*RecordHasher)
-	defer recordHasherPool.Put(h)
-	if !h.fastEncode(r) {
-		return false
-	}
-	buffer.Write(h.buf)
-	return true
-}
-
-// contentHashRecord is ContentHash for a VersionRecord value.
-func contentHashRecord(r VersionRecord) (string, bool) {
-	h := recordHasherPool.Get().(*RecordHasher)
-	defer recordHasherPool.Put(h)
-	if !h.fastEncode(&r) {
-		return "", false
-	}
-	sum := sha256.Sum256(h.buf)
-	return hex.EncodeToString(sum[:]), true
-}

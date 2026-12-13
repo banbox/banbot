@@ -157,7 +157,7 @@ pBar is used for progress update, the total is 1000, and the amount is updated e
 下载指定区间的数据
 pBar 用于进度更新，总和为1000，每次更新此次的量
 */
-func (f *TfSeriesLoader) DownIfNeed(sess *ormStorage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
+func (f *TfSeriesLoader) DownIfNeed(sess *ormStorage.Queries, exchange banexg.Venue, pBar *cliui.PrgBar) *errs.Error {
 	if f.Timeframe == "" || f.DelistMs > 0 {
 		return nil
 	}

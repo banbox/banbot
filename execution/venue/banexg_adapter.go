@@ -27,7 +27,7 @@ import (
 // v0.2.64; the gate stays version-independent). Plain SDK
 // sessions fail startup until the composition supplies this verified binding.
 type BanexgExecutionTransport interface {
-	Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (BanexgExecutionProof, error)
+	Verify(context.Context, banexg.Venue, ledger.AccountKey) (BanexgExecutionProof, error)
 	Invoke(context.Context, func() error) error // joins the real call before returning, including cancellation
 }
 
@@ -74,7 +74,7 @@ type BanexgAdapterConfig struct {
 }
 
 type BanexgAdapter struct {
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 	config   BanexgAdapterConfig
 	proof    BanexgExecutionProof
 	byID     map[string]BanexgInstrument
@@ -92,7 +92,7 @@ func missingBanexgBinding(value any) bool {
 // NewBanexgAdapter performs read-only capability verification. It never creates
 // or cancels an order and never derives safety guarantees from venue names or
 // HasApi alone. All actual calls remain synchronous inside the owner gate.
-func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (*BanexgAdapter, error) {
+func NewBanexgAdapter(ctx context.Context, exchange banexg.Venue, config BanexgAdapterConfig) (*BanexgAdapter, error) {
 	proof, err := verifyBanexgSession(ctx, exchange, config)
 	if err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 
 // verifyBanexgSession checks the configuration, runs the transport proof and requires every API and
 // capability a real venue adapter depends on.
-func verifyBanexgSession(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (BanexgExecutionProof, error) {
+func verifyBanexgSession(ctx context.Context, exchange banexg.Venue, config BanexgAdapterConfig) (BanexgExecutionProof, error) {
 	for _, entry := range config.Instruments {
 		if entry.Instrument.RuleBound() && entry.Instrument.Rules == nil {
 			return BanexgExecutionProof{}, fmt.Errorf("%w: %s", ledger.ErrRulesUnbound, entry.Instrument.ID)
@@ -254,7 +254,11 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 			continue
 		}
 		err := a.invoke(ctx, func() error {
-			if _, e := a.exchange.SetLeverage(float64(entry.Leverage), entry.Symbol, a.params(ctx)); e != nil {
+			setter, e := exgvenue.Require[banexg.LeverageSetter](a.exchange)
+			if e != nil {
+				return e
+			}
+			if _, e = setter.SetLeverage(float64(entry.Leverage), entry.Symbol, a.params(ctx)); e != nil {
 				return e
 			}
 			return nil
@@ -406,7 +410,11 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent ledger.OrderIntent, c
 	var raw *banexg.Order
 	err = a.invoke(ctx, func() error {
 		var sdkErr error
-		order, e := a.exchange.CreateOrder(entry.Symbol, typeName, string(intent.Side), amount, price, params)
+		trader, e := exgvenue.Require[banexg.OrderTrader](a.exchange)
+		if e != nil {
+			return e
+		}
+		order, e := trader.CreateOrder(entry.Symbol, typeName, string(intent.Side), amount, price, params)
 		raw = order
 		if e != nil {
 			sdkErr = e
@@ -534,7 +542,11 @@ func (a *BanexgAdapter) Cancel(ctx context.Context, exchangeID string) (bool, er
 	}
 	var raw *banexg.Order
 	err = a.invoke(ctx, func() error {
-		result, e := a.exchange.CancelOrder(exchangeID, entry.Symbol, a.params(ctx))
+		trader, e := exgvenue.Require[banexg.OrderTrader](a.exchange)
+		if e != nil {
+			return e
+		}
+		result, e := trader.CancelOrder(exchangeID, entry.Symbol, a.params(ctx))
 		raw = result
 		if e != nil {
 			return e
@@ -570,7 +582,11 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	params[banexg.ParamClientOrderId] = clientID
 	var raw *banexg.Order
 	err = a.invoke(ctx, func() error {
-		result, e := a.exchange.FetchOrder(entry.Symbol, exchangeID, params)
+		fetcher, e := exgvenue.Require[banexg.OrderFetcher](a.exchange)
+		if e != nil {
+			return e
+		}
+		result, e := fetcher.FetchOrder(entry.Symbol, exchangeID, params)
 		raw = result
 		if e != nil {
 			return e
@@ -664,7 +680,8 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 // The account owner queries authoritative cumulative snapshots before accounting.
 // Unknown/manual identities are explicit unassigned events requiring a freeze.
 func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
-	if !a.exchange.HasApi(banexg.ApiWatchMyTrades, "") {
+	tradeWatcher, hasTrades := exgvenue.Capability[banexg.MyTradeWatcher](a.exchange)
+	if !hasTrades || !a.exchange.HasApi(banexg.ApiWatchMyTrades, "") {
 		return nil, errors.New("execution: banexg private reports unsupported")
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
@@ -672,7 +689,7 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 	var balances chan *banexg.Balances
 	var positions chan []*banexg.Position
 	err := a.invoke(streamCtx, func() error {
-		stream, e := a.exchange.WatchMyTrades(a.params(streamCtx))
+		stream, e := tradeWatcher.WatchMyTrades(a.params(streamCtx))
 		input = stream
 		if e != nil {
 			return e
@@ -680,8 +697,8 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 		if input == nil {
 			return errors.New("execution: nil banexg private report stream")
 		}
-		if a.exchange.HasApi(banexg.ApiWatchBalance, "") {
-			balances, e = a.exchange.WatchBalance(a.params(streamCtx))
+		if watcher, ok := exgvenue.Capability[banexg.BalanceWatcher](a.exchange); ok && a.exchange.HasApi(banexg.ApiWatchBalance, "") {
+			balances, e = watcher.WatchBalance(a.params(streamCtx))
 			if e != nil {
 				return e
 			}
@@ -689,8 +706,8 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 				return errors.New("execution: nil banexg private balance stream")
 			}
 		}
-		if a.exchange.HasApi(banexg.ApiWatchPositions, "") {
-			positions, e = a.exchange.WatchPositions(a.params(streamCtx))
+		if watcher, ok := exgvenue.Capability[banexg.PositionWatcher](a.exchange); ok && a.exchange.HasApi(banexg.ApiWatchPositions, "") {
+			positions, e = watcher.WatchPositions(a.params(streamCtx))
 			if e != nil {
 				return e
 			}
@@ -781,21 +798,33 @@ func (a *BanexgAdapter) fetchAccount(ctx context.Context) (*banexg.Balances, []*
 	var orders []*banexg.Order
 	err := a.invoke(ctx, func() error {
 		var e error
+		balanceFetcher, be := exgvenue.Require[banexg.BalanceFetcher](a.exchange)
+		if be != nil {
+			return be
+		}
+		positionFetcher, pe := exgvenue.Require[banexg.PositionFetcher](a.exchange)
+		if pe != nil {
+			return pe
+		}
+		orderFetcher, oe := exgvenue.Require[banexg.OrderFetcher](a.exchange)
+		if oe != nil {
+			return oe
+		}
 		balanceParams := a.params(ctx)
 		balanceParams[banexg.ParamSettledCash] = true
-		b, be := a.exchange.FetchBalance(balanceParams)
+		b, be := balanceFetcher.FetchBalance(balanceParams)
 		balances = b
 		if be != nil {
 			return be
 		}
-		p, pe := a.exchange.FetchPositions(nil, a.params(ctx))
+		p, pe := positionFetcher.FetchPositions(nil, a.params(ctx))
 		positions = p
 		if pe != nil {
 			return pe
 		}
 		params := a.params(ctx)
 		params[banexg.ParamFullSnapshot] = true
-		o, oe := a.exchange.FetchOpenOrders("", 0, 0, params)
+		o, oe := orderFetcher.FetchOpenOrders("", 0, 0, params)
 		orders = o
 		if oe != nil {
 			e = oe
@@ -995,7 +1024,11 @@ func (a *BanexgAdapter) Observe(ctx context.Context, instrumentID string) (ledge
 	}
 	var book *banexg.OrderBook
 	err := a.invoke(ctx, func() error {
-		result, e := a.exchange.FetchOrderBook(entry.Symbol, 1, a.params(ctx))
+		fetcher, e := exgvenue.Require[banexg.OrderBookFetcher](a.exchange)
+		if e != nil {
+			return e
+		}
+		result, e := fetcher.FetchOrderBook(entry.Symbol, 1, a.params(ctx))
 		book = result
 		if e != nil {
 			return e

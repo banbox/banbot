@@ -156,10 +156,8 @@ func TestAdjustExtensionColumnsFollowRegisteredRule(t *testing.T) {
 	RegisterFieldAdjRule("my_vwap", AdjScalePrice)
 	RegisterFieldAdjRule("my_shares", AdjScaleVolume)
 	t.Cleanup(func() {
-		fieldAdjRulesMu.Lock()
-		delete(fieldAdjRules, "my_vwap")
-		delete(fieldAdjRules, "my_shares")
-		fieldAdjRulesMu.Unlock()
+		fieldAdjRules.Unregister("my_vwap")
+		fieldAdjRules.Unregister("my_shares")
 	})
 	if RegisterFieldAdjRule("", AdjScalePrice) || RegisterFieldAdjRule("x", 9) {
 		t.Fatalf("invalid rules must be rejected")

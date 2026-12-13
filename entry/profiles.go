@@ -2,7 +2,6 @@ package entry
 
 import (
 	"net/http"
-	_ "net/http/pprof"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,7 +17,7 @@ import (
 func startProfilesFor(cpuProfile, memProfile bool) (func(), *errs.Error) {
 	var cleanups []func()
 	if memProfile && !cpuProfile {
-		server := &http.Server{Addr: ":6060"}
+		server := &http.Server{Addr: ":6060", Handler: sysx.ProfileHandler()}
 		go func() {
 			log.Info("memory profile server listening", zap.String("address", ":6060"))
 			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

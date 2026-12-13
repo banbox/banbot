@@ -17,7 +17,7 @@ import (
 )
 
 type factorBindingExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	market *banexg.Market
 	base   *banexg.Exchange
 }
@@ -87,4 +87,10 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	if _, err := factory(context.Background(), exchange, snapshot, c); err == nil {
 		t.Fatal("test environment admitted")
 	}
+}
+
+func (e *factorBindingExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *factorBindingExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

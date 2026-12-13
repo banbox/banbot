@@ -26,7 +26,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 		symbol = "LOCAL/USDT"
 		tf     = "1m"
 	)
-	sid := int32(time.Now().UnixNano()%1_000_000 + 4_000_000)
+	sid := testutil.UniqueSID(4_000_000)
 	// A minute-aligned bar label: the query window is aligned to the bar grid, so an off-grid label is never read.
 	startMS := int64(1_700_000_040_000)
 	exs := &orm.Instrument{ID: sid, Scope: "local", Kind: orm.KindSpot, Symbol: symbol, ListMs: 1}

@@ -68,9 +68,7 @@ func TestCheckCredentialsCachesTheDescriptor(t *testing.T) {
 		calls++
 		return old(venue)
 	}
-	venueCredsLock.Lock()
-	delete(venueCredsCache, "okx")
-	venueCredsLock.Unlock()
+	venueCredsCache.Unregister("okx")
 	t.Cleanup(func() { describeVenueCreds = old })
 	for i := 0; i < 3; i++ {
 		if err := CheckCredentials("okx", &ApiSecretConfig{APIKey: "k", APISecret: "s", Password: "p"}); err != nil {

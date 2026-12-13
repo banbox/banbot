@@ -13,12 +13,13 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 type legacyRuntimeExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls int
 }
 
@@ -36,7 +37,7 @@ func legacyRuntimeOptions(t *testing.T, raw *legacyRuntimeExchange) Options {
 	dir := t.TempDir()
 	return Options{Config: &config.Config{Env: core.RunEnvProd, Markets: config.SingleMarket("legacytest_linear", "legacytest", banexg.MarketLinear), Accounts: map[string]*config.AccountConfig{"trade": {}}, BaseCurrency: "USDT"}, Mode: core.RunModeLive, Markets: exgmarket.MarketsOf(raw), LegacyExecution: &LegacyExecutionOptions{VenueSessionIdentity: "legacytest:prod", SenderLeaseDir: filepath.Join(dir, "leases")}}
 }
-func legacyTradeVenue(t *testing.T, rt *Runtime) banexg.BanExchange {
+func legacyTradeVenue(t *testing.T, rt *Runtime) banexg.Venue {
 	t.Helper()
 	venue, err := rt.Markets.First().TradeExchange()
 	if err != nil {
@@ -70,7 +71,7 @@ func TestLegacyRuntimeSharesPhysicalSenderAndRetainsSibling(t *testing.T) {
 	one.Join()
 	// each runtime trades through its own fenced view of the shared session; the caller's markets stay raw
 	oneVenue, twoVenue := legacyTradeVenue(t, one), legacyTradeVenue(t, two)
-	if oneVenue == twoVenue || oneVenue == banexg.BanExchange(raw) || opts.Markets.First().Trade.Exchange() != banexg.BanExchange(raw) {
+	if oneVenue == twoVenue || oneVenue == banexg.Venue(raw) || opts.Markets.First().Trade.Exchange() != banexg.Venue(raw) {
 		t.Fatal("legacy runtimes do not hold their own sender fence over the shared session")
 	}
 	if refs := two.Core.MarketRefs(); len(refs) != 1 || refs[0].TradeVenue != "legacytest" || refs[0].Label != "legacytest_linear" {
@@ -79,10 +80,13 @@ func TestLegacyRuntimeSharesPhysicalSenderAndRetainsSibling(t *testing.T) {
 	if two.Symbols.Markets() != two.Markets || two.BizDeps().Markets != two.Markets {
 		t.Fatal("catalog or deps do not use the fenced markets")
 	}
-	if _, err := twoVenue.CreateOrder("BTC", "market", "buy", 1, 0, nil); err != nil {
+	if _, err := exgvenue.Require[banexg.OrderTrader](twoVenue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := twoVenue.(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, nil); err != nil {
 		t.Fatal("borrower close stopped sibling", err)
 	}
-	if _, err := oneVenue.CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
+	if _, err := oneVenue.(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
 		t.Fatal("closed facade mutated venue")
 	}
 	key := ledger.AccountKey{VenueSessionIdentity: opts.LegacyExecution.VenueSessionIdentity, Account: "trade", SettlementDomain: "USD"}
@@ -141,4 +145,8 @@ func TestLegacyBindingFailedConstructionReleasesOnlyUnestablishedServices(t *tes
 	if len(p.legacySenders) != 1 {
 		t.Fatal("failed sibling dropped committed process service")
 	}
+}
+
+func (e *legacyRuntimeExchange) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Order, *errs.Error) {
+	return &banexg.Order{ID: id, Symbol: symbol}, nil
 }

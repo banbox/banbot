@@ -416,7 +416,7 @@ func fvUSMSRaw(tz, at string) int64 {
 }
 
 // addMarket binds the market of the US account: data and trading on the broker, stocks, options and bonds.
-func (p *fvUSProfile) addMarket(markets *exgmarket.Markets, data banexg.BanExchange, broker *fvVenue) {
+func (p *fvUSProfile) addMarket(markets *exgmarket.Markets, data banexg.Venue, broker *fvVenue) {
 	// a market names one rule profile: stocks and options follow us_stock, bonds their own
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "usstock", Profile: "us_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock},
 		Kinds: []string{"spot", "option"}, Accounts: []string{fvUSAccount}}, data, broker)

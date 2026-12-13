@@ -21,16 +21,16 @@ import (
 
 // settleCurrency is the venue's metadata of the currency a market settles in: its settlement currency, the quote
 // currency for a market that is paid in full.
-func settleCurrency(exchange banexg.BanExchange, market *banexg.Market) *banexg.Currency {
+func settleCurrency(exchange banexg.Venue, market *banexg.Market) *banexg.Currency {
 	code := market.Settle
 	if code == "" {
 		code = market.Quote
 	}
-	return exchange.GetExg().CurrenciesByCode[code]
+	return exchange.CurrencyByCode(code)
 }
 
 // The production binding consumes SDK capabilities, never venue-name branches.
-func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Spec, c runner.Config) (FactorLiveBinding, error) {
+func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.Venue, snapshot *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || exchange == nil {
 		return binding, errors.New("factor: live exchange configuration required")
@@ -113,14 +113,8 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 	return binding, ctx.Err()
 }
 
-func factorFundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCapability, bool) {
-	if capability, ok := exchange.(banexg.FundingCashCapability); ok {
-		return capability, true
-	}
-	if wrapped, ok := exchange.(interface{ UnderlyingExchange() banexg.BanExchange }); ok {
-		return factorFundingCapability(wrapped.UnderlyingExchange())
-	}
-	return nil, false
+func factorFundingCapability(exchange banexg.Venue) (banexg.FundingCashCapability, bool) {
+	return exgvenue.Capability[banexg.FundingCashCapability](exchange)
 }
 
 // factorFundingPollInterval spaces live funding polls. Venues settle funding

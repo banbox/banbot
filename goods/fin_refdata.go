@@ -1,15 +1,12 @@
 package goods
 
 import (
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"weak"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/refdata"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -98,12 +95,11 @@ func finKey(statement, period string) string {
 	return statement + "|" + period
 }
 
-// catalogRefs holds the cache of every runtime whose dependency set names no Refs, keyed by the runtime's
-// instrument catalog (one per runtime). The key is weak and the entry is dropped when the catalog is collected.
-var catalogRefs sync.Map // weak.Pointer[ormCatalog.Catalog] -> *RefData
+// catalogRefsKey keys the RefData a runtime's instrument catalog holds when its dependency set names no Refs.
+type catalogRefsKey struct{}
 
-// refData returns the runtime's cache: FilterContext.Refs when set, else the one bound to the runtime's catalog,
-// else one that lives for this call.
+// refData returns the runtime's cache: FilterContext.Refs when set, else the one attached to the runtime's
+// catalog (released with it), else one that lives for this call.
 func (d *FilterContext) refData() *RefData {
 	if d.Refs != nil {
 		return d.Refs
@@ -111,15 +107,7 @@ func (d *FilterContext) refData() *RefData {
 	if d.Symbols == nil {
 		return NewRefData()
 	}
-	key := weak.Make(d.Symbols)
-	if refs, ok := catalogRefs.Load(key); ok {
-		return refs.(*RefData)
-	}
-	refs, loaded := catalogRefs.LoadOrStore(key, NewRefData())
-	if !loaded {
-		runtime.AddCleanup(d.Symbols, func(k weak.Pointer[ormCatalog.Catalog]) { catalogRefs.Delete(k) }, key)
-	}
-	return refs.(*RefData)
+	return d.Symbols.Attachment(catalogRefsKey{}, func() any { return NewRefData() }).(*RefData)
 }
 
 func (d *FilterContext) backTest() bool {

@@ -32,7 +32,7 @@ func (BeginDelegatingDB) Begin(context.Context) (pgx.Tx, error) {
 }
 
 type MarketLoadArgsExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX           *banexg.ExgInfo
 	Contract        bool
 	Markets         banexg.MarketMap
@@ -59,7 +59,7 @@ func (e *MarketLoadArgsExchange) LoadMarketsForSymbols(_ bool, symbols []string)
 }
 
 type MarketLoadNoSymbolCapabilityExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX    *banexg.ExgInfo
 	Contract bool
 	markets  banexg.MarketMap

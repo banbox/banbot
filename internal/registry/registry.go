@@ -46,6 +46,21 @@ func (r *Registry[K, V]) Register(key K, val V) error {
 	return nil
 }
 
+// Set adds or replaces a value (extension registries where re-registering a name overrides it). It fails on a
+// frozen registry. A replaced key keeps its original registration position.
+func (r *Registry[K, V]) Set(key K, val V) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frozen.Load() != nil {
+		return fmt.Errorf("registry %s: set %v: %w", r.name, key, ErrFrozen)
+	}
+	if _, ok := r.items[key]; !ok {
+		r.order = append(r.order, key)
+	}
+	r.items[key] = val
+	return nil
+}
+
 // MustRegister is Register that panics on error (for init-time registration).
 func (r *Registry[K, V]) MustRegister(key K, val V) {
 	if err := r.Register(key, val); err != nil {

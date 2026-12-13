@@ -2,7 +2,6 @@ package dev
 
 import (
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -18,11 +17,11 @@ data:
   namespace: research-input
 `
 
-func fakeVenue(id, marketType string) banexg.BanExchange {
-	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+func fakeVenue(id, marketType string) banexg.Venue {
+	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
 }
 
-func bindTestMarkets(s *DevServer, exchanges ...banexg.BanExchange) *exgmarket.Markets {
+func bindTestMarkets(s *DevServer, exchanges ...banexg.Venue) *exgmarket.Markets {
 	markets := exgmarket.MarketsOf(exchanges...)
 	s.Data.Markets = markets
 	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""

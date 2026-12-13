@@ -14,7 +14,7 @@ import (
 
 // AutoFetchSeries runs the same read/download policy on an explicit query
 // owner. Callers must keep q valid for the duration of the operation.
-func (q Store) AutoFetchSeries(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string,
+func (q Store) AutoFetchSeries(exchange banexg.Venue, exs *orm.Instrument, timeFrame string,
 	startMS, endMS int64, limit int, withUnFinish bool, pBar *cliui.PrgBar,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	options, optionsErr := q.RequireExplicitKlineRuntime()
@@ -29,7 +29,7 @@ func (q Store) AutoFetchSeries(exchange banexg.BanExchange, exs *orm.Instrument,
 // AutoFetchSeries. Download gating and implicit range alignment use options;
 // reads remain on this query owner and therefore retain the DataSeries.Values
 // contract.
-func (q Store) AutoFetchSeriesWithOptions(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string,
+func (q Store) AutoFetchSeriesWithOptions(exchange banexg.Venue, exs *orm.Instrument, timeFrame string,
 	startMS, endMS int64, limit int, withUnFinish bool, pBar *cliui.PrgBar, options storage.KlineRuntimeOptions,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	if q.Queries == nil || q.DB == nil {

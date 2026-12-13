@@ -288,7 +288,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, p Process, spec *conf
 			if market.Spot && settleCode == "" {
 				settleCode = market.Quote
 			}
-			currency := exgvenue.CurrencyByCode(venue, settleCode)
+			currency := venue.CurrencyByCode(settleCode)
 			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exgvenue.VenueID(venue), market))
 			unit = unit.Plain() // this replay path still uses the flat fee model
 			if unitErr != nil {

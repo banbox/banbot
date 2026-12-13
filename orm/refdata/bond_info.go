@@ -136,7 +136,7 @@ func intValue(v any) int64 {
 }
 
 // FetchBondInfoRecord downloads the terms of the venue's bond symbol (banexg.BondInfoFetcher) as the row of ins.
-func FetchBondInfoRecord(exchange banexg.BanExchange, symbol string, ins *orm.Instrument) (*orm.DataRecord, *errs.Error) {
+func FetchBondInfoRecord(exchange banexg.Venue, symbol string, ins *orm.Instrument) (*orm.DataRecord, *errs.Error) {
 	if ins == nil || ins.ID <= 0 || symbol == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "bond info: a registered bond instrument and a venue symbol are required")
 	}
@@ -156,7 +156,7 @@ func FetchBondInfoRecord(exchange banexg.BanExchange, symbol string, ins *orm.In
 }
 
 // SyncBondInfo stores the terms of bond ins from the venue and returns the facts written.
-func SyncBondInfo(ctx context.Context, store *series.SeriesStore, exchange banexg.BanExchange, symbol string, ins *orm.Instrument) (BondFacts, *errs.Error) {
+func SyncBondInfo(ctx context.Context, store *series.SeriesStore, exchange banexg.Venue, symbol string, ins *orm.Instrument) (BondFacts, *errs.Error) {
 	if store == nil {
 		return BondFacts{}, errs.NewMsg(core.ErrBadConfig, "sync bond info: a series store is required")
 	}

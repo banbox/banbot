@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
@@ -13,7 +12,7 @@ import (
 )
 
 type unavailableIdentityExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	info  *banexg.ExgInfo
 	panic bool
 }
@@ -74,7 +73,7 @@ func TestExplicitRuntimeIdentityRejectsAdapterMismatch(t *testing.T) {
 
 		ExchangeName: "runtime",
 		MarketType:   banexg.MarketSpot,
-		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}),
+		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}},
 	}
 	name, market := deps.Identity()
 	if name != "" || market != "" {
@@ -101,7 +100,7 @@ func TestExplicitRuntimeIdentityRejectsPartialIdentity(t *testing.T) {
 }
 
 func TestExplicitRuntimeIdentityRejectsUnavailableAdapterMetadata(t *testing.T) {
-	for name, exchange := range map[string]banexg.BanExchange{
+	for name, exchange := range map[string]banexg.Venue{
 		"nil":   &unavailableIdentityExchange{},
 		"empty": &unavailableIdentityExchange{info: &banexg.ExgInfo{}},
 		"panic": &unavailableIdentityExchange{panic: true},

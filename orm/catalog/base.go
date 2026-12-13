@@ -30,7 +30,7 @@ func MarketLoadOf(snapshot *config.Spec, runtimeCore *core.State) MarketLoad {
 // LoadMarkets loads the markets of exchange: from the configured market snapshot when the venue has one, else
 // from the exchange. Contract venues that return no markets are reloaded for the symbols the catalog already
 // knows. state may be nil when no catalog is involved.
-func LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load MarketLoad) (banexg.MarketMap, *errs.Error) {
+func LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load MarketLoad) (banexg.MarketMap, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
@@ -71,7 +71,7 @@ func LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load 
 	return loader.LoadMarketsForSymbols(true, symbols)
 }
 
-func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMarketLoader {
+func symbolScopedMarketLoader(exchange banexg.Venue) banexg.SymbolScopedMarketLoader {
 	if exchange == nil {
 		return nil
 	}
@@ -79,14 +79,22 @@ func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMa
 	return loader
 }
 
-func initializeLeverageBrackets(exchange banexg.BanExchange, account string, marketSnapshot bool) {
+func initializeLeverageBrackets(exchange banexg.Venue, account string, marketSnapshot bool) {
 	if marketSnapshot {
 		if err := exgvenue.InitLeverageBrackets(exchange); err != nil {
 			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 		}
 		return
 	}
-	err := exchange.LoadLeverageBrackets(false, map[string]interface{}{
+	brackets, ok := exgvenue.Capability[banexg.LeverageBrackets](exchange)
+	if !ok {
+		// a venue without leverage tiers has nothing to load; its defaults (if any) are installed below
+		if err := exgvenue.InitLeverageBrackets(exchange); err != nil {
+			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
+		}
+		return
+	}
+	err := brackets.LoadLeverageBrackets(false, map[string]interface{}{
 		banexg.ParamAccount: account,
 	})
 	if err == nil {

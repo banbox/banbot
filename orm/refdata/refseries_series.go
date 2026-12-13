@@ -176,7 +176,7 @@ func YieldCurveOf(row *orm.DataSeries) (map[string]float64, error) {
 
 // FetchYieldCurveRecords downloads the curve of ins (a YieldCurveInstrument) with startMS <= time < endMS from a
 // venue with banexg.YieldCurveFetcher.
-func FetchYieldCurveRecords(exchange banexg.BanExchange, ins *orm.Instrument, startMS, endMS int64) ([]*orm.DataRecord, *errs.Error) {
+func FetchYieldCurveRecords(exchange banexg.Venue, ins *orm.Instrument, startMS, endMS int64) ([]*orm.DataRecord, *errs.Error) {
 	if ins == nil || ins.ID <= 0 || ins.Base == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "yield curve: a registered curve instrument is required")
 	}
@@ -195,17 +195,21 @@ func FetchYieldCurveRecords(exchange banexg.BanExchange, ins *orm.Instrument, st
 // FetchFXRateRecords downloads the daily closes of symbol (the venue's instrument that prices the pair of ins)
 // with startMS <= bar time and bar end <= endMS, as fx_rate rows of ins (an FXInstrument). Unfinished bars are
 // left out.
-func FetchFXRateRecords(exchange banexg.BanExchange, symbol string, ins *orm.Instrument, startMS, endMS int64) ([]*orm.DataRecord, *errs.Error) {
+func FetchFXRateRecords(exchange banexg.Venue, symbol string, ins *orm.Instrument, startMS, endMS int64) ([]*orm.DataRecord, *errs.Error) {
 	if ins == nil || ins.ID <= 0 || symbol == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "fx rate: a registered pair instrument and a venue symbol are required")
 	}
 	if exchange == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "fx rate: a venue is required")
 	}
+	fetcher, err := exgvenue.Require[banexg.OHLCVFetcher](exchange)
+	if err != nil {
+		return nil, err
+	}
 	var out []*orm.DataRecord
 	since := max(startMS, 1)
 	for since < endMS {
-		bars, err := exchange.FetchOHLCV(symbol, refSeriesTimeFrame, since, 1000, map[string]interface{}{banexg.ParamUntil: endMS})
+		bars, err := fetcher.FetchOHLCV(symbol, refSeriesTimeFrame, since, 1000, map[string]interface{}{banexg.ParamUntil: endMS})
 		if err != nil {
 			return nil, err
 		}
@@ -232,7 +236,7 @@ func FetchFXRateRecords(exchange banexg.BanExchange, symbol string, ins *orm.Ins
 // FetchSwapRateRecords downloads the current overnight financing rates of instruments from a venue with
 // banexg.SwapRateFetcher: one row per instrument for the UTC day of nowMS. The capability publishes current
 // rates only, so history accumulates from the syncs; several syncs on one day keep the last.
-func FetchSwapRateRecords(exchange banexg.BanExchange, instruments []*orm.Instrument, nowMS int64) (map[int32]*orm.DataRecord, *errs.Error) {
+func FetchSwapRateRecords(exchange banexg.Venue, instruments []*orm.Instrument, nowMS int64) (map[int32]*orm.DataRecord, *errs.Error) {
 	fetcher, err := exgvenue.Require[banexg.SwapRateFetcher](exchange)
 	if err != nil {
 		return nil, err
@@ -352,7 +356,7 @@ func recordsInRange(rows []*orm.DataRecord, startMS, endMS int64) []*orm.DataRec
 }
 
 // SyncYieldCurve extends the stored curve of ins (a YieldCurveInstrument) from its venue up to endMS.
-func SyncYieldCurve(ctx context.Context, store *series.SeriesStore, exchange banexg.BanExchange, ins *orm.Instrument, startMS, endMS int64) (int, *errs.Error) {
+func SyncYieldCurve(ctx context.Context, store *series.SeriesStore, exchange banexg.Venue, ins *orm.Instrument, startMS, endMS int64) (int, *errs.Error) {
 	return SyncRefSeries(ctx, store, NewYieldCurveSeriesInfo(), ins, startMS, endMS, func(since, until int64) ([]*orm.DataRecord, *errs.Error) {
 		return FetchYieldCurveRecords(exchange, ins, since, until)
 	})
@@ -360,7 +364,7 @@ func SyncYieldCurve(ctx context.Context, store *series.SeriesStore, exchange ban
 
 // SyncFXRates extends the stored rates of ins (an FXInstrument) from the daily closes of the venue's instrument
 // symbol up to endMS.
-func SyncFXRates(ctx context.Context, store *series.SeriesStore, exchange banexg.BanExchange, symbol string, ins *orm.Instrument, startMS, endMS int64) (int, *errs.Error) {
+func SyncFXRates(ctx context.Context, store *series.SeriesStore, exchange banexg.Venue, symbol string, ins *orm.Instrument, startMS, endMS int64) (int, *errs.Error) {
 	return SyncRefSeries(ctx, store, NewFXRateSeriesInfo(), ins, startMS, endMS, func(since, until int64) ([]*orm.DataRecord, *errs.Error) {
 		return FetchFXRateRecords(exchange, symbol, ins, since, until)
 	})
@@ -368,7 +372,7 @@ func SyncFXRates(ctx context.Context, store *series.SeriesStore, exchange banexg
 
 // SyncSwapRates stores the current overnight financing rates of instruments and returns how many rows were
 // written.
-func SyncSwapRates(ctx context.Context, store *series.SeriesStore, exchange banexg.BanExchange, instruments []*orm.Instrument, nowMS int64) (int, *errs.Error) {
+func SyncSwapRates(ctx context.Context, store *series.SeriesStore, exchange banexg.Venue, instruments []*orm.Instrument, nowMS int64) (int, *errs.Error) {
 	if store == nil {
 		return 0, errs.NewMsg(core.ErrBadConfig, "sync swap rates: a series store is required")
 	}
