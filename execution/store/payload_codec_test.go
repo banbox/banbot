@@ -141,3 +141,53 @@ func TestCodecRejectsTruncatedAndTrailingBytes(t *testing.T) {
 		t.Fatal("wrong tag accepted")
 	}
 }
+
+func TestOrderStateCodecRoundTripsEveryStoredField(t *testing.T) {
+	var state OrderStateEvent
+	populate(reflect.ValueOf(&state).Elem(), "state", 0)
+	body := encodeOrderState(state)
+	got, err := decodeOrderState(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := json.Marshal(state)
+	have, _ := json.Marshal(got)
+	if string(want) != string(have) {
+		t.Fatalf("a stored OrderState field is lost by the compact codec:\nwant %s\nhave %s", want, have)
+	}
+	out, err := EventJSON("OrderState", []byte(body))
+	if err != nil || string(out) != string(want) {
+		t.Fatalf("EventJSON %s %v", out, err)
+	}
+	// absent and empty collections keep their JSON rendering (null versus [] / {})
+	for _, e := range []OrderStateEvent{{}, {Allocations: []ledger.FillAllocation{}, AllocationFilled: map[string]int64{}}, {AllocationFilled: map[string]int64{"b": 2, "a": 1, "c": 3}}} {
+		again, err := EventJSON("OrderState", []byte(encodeOrderState(e)))
+		want, _ := json.Marshal(e)
+		if err != nil || string(again) != string(want) {
+			t.Fatalf("rendering changed:\nwant %s\nhave %s %v", want, again, err)
+		}
+	}
+	// the bytes are canonical: map order never changes them, so the event identity is stable
+	a := encodeOrderState(OrderStateEvent{AllocationFilled: map[string]int64{"b": 2, "a": 1, "c": 3}})
+	for i := 0; i < 20; i++ {
+		if encodeOrderState(OrderStateEvent{AllocationFilled: map[string]int64{"c": 3, "a": 1, "b": 2}}) != a {
+			t.Fatal("encoding depends on map order")
+		}
+	}
+	legacy, _ := ledger.Payload(state)
+	if !sameEventPayload("OrderState", legacy, body) || !sameEventPayload("OrderState", body, legacy) {
+		t.Fatal("legacy JSON event differs from its compact re-encoding")
+	}
+	state.FilledSteps++
+	if sameEventPayload("OrderState", legacy, encodeOrderState(state)) || sameEventPayload("OrderState", body, encodeOrderState(state)) {
+		t.Fatal("different states compared equal")
+	}
+	for n := 2; n < len(body); n += 5 {
+		if _, err := decodeOrderState(body[:n]); err == nil {
+			t.Fatalf("truncated at %d accepted", n)
+		}
+	}
+	if _, err := decodeOrderState(body + "x"); err == nil {
+		t.Fatal("trailing byte accepted")
+	}
+}

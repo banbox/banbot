@@ -79,7 +79,7 @@ WHERE e.account=?1 AND e.checkpoint>0 AND (
   (e.kind='StrategyAccepted' AND json_extract(e.payload,'$.Strategy')=?2 AND json_extract(e.payload,'$.Lot')=?3)
   OR (e.kind IN ('OrderAttempt','OrderState') AND EXISTS (
     SELECT 1 FROM exec_allocation a
-    WHERE a.account=e.account AND a.order_id=json_extract(e.payload,'$.OrderID')
+    WHERE a.account=e.account AND a.order_id=CASE e.kind WHEN 'OrderState' THEN e.order_id ELSE json_extract(e.payload,'$.OrderID') END
       AND a.strategy=?2 AND a.lot=?3))
   OR (e.kind IN ('ExchangeFill','InternalFill') AND EXISTS (
     SELECT 1 FROM exec_ledger l
@@ -207,7 +207,11 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 			event.OrderID, event.Time = fact.OrderID, lifecycleTime(fact.AtMS)
 		case "OrderState":
 			var fact store.OrderStateEvent
-			if err := json.Unmarshal(body, &fact); err != nil {
+			document, err := store.EventJSON(kind, body)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(document, &fact); err != nil {
 				return err
 			}
 			for _, allocation := range fact.Allocations {

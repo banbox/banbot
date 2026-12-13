@@ -89,7 +89,12 @@ func (s *Store) Commit(ctx context.Context, fn func(*StoreTxn) error) error {
 	}
 	if s.Memory == nil {
 		return s.Transaction(ctx, func(tx *sql.Tx) error {
-			return fn(&StoreTxn{ctx: ctx, Repo: newSQLRepo(ctx, tx, s.stmts, s.AccountID)})
+			repo := newSQLRepo(ctx, tx, s.stmts, s.AccountID)
+			repo.buffered = true
+			if err := fn(&StoreTxn{ctx: ctx, Repo: repo}); err != nil {
+				return err
+			}
+			return repo.flush() // the deferred writes belong to the transaction that COMMIT makes durable
 		})
 	}
 	s.mu.Lock()
