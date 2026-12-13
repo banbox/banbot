@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -21,7 +21,7 @@ import (
 
 // newImportRulesCommand is `banbot instrument import-rules`: it writes dated rule versions (tick, lot, minimum
 // quantity and notional, fees, leverage, ...) of instruments into the instrument master from a YAML or CSV file
-// (see orm.ParseRuleVersions) or from a venue that implements exgvenue.MarketHistoryProvider, so that a backtest applies
+// (see ormCatalog.ParseRuleVersions) or from a venue that implements exgvenue.MarketHistoryProvider, so that a backtest applies
 // the rules in force at each bar's time.
 func newImportRulesCommand() *cobra.Command {
 	args := &config.CmdArgs{}
@@ -65,8 +65,8 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 	if ctx == nil {
 		ctx = session.ctx
 	}
-	var specs []orm.RuleVersionSpec
-	catalog := orm.NewCatalogWithStorage(session.storage, nil, venue)
+	var specs []ormCatalog.RuleVersionSpec
+	catalog := ormCatalog.NewCatalogWithStorage(session.storage, nil, venue)
 	if file != "" {
 		data, readErr := os.ReadFile(file)
 		if readErr != nil {
@@ -75,7 +75,7 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 		if format == "" {
 			format = strings.TrimPrefix(filepath.Ext(file), ".")
 		}
-		parsed, parseErr := orm.ParseRuleVersions(data, format, venue)
+		parsed, parseErr := ormCatalog.ParseRuleVersions(data, format, venue)
 		if parseErr != nil {
 			return errs.New(core.ErrBadConfig, parseErr)
 		}
@@ -104,7 +104,7 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 		return err
 	}
 	defer conn.Release()
-	report, importErr := orm.NewCatalogQueries(q.WithSeriesCatalog(catalog), catalog).ImportRuleVersions(ctx, specs, dryRun)
+	report, importErr := ormCatalog.NewCatalogQueries(ormCatalog.On(q).WithSeriesCatalog(catalog), catalog).ImportRuleVersions(ctx, specs, dryRun)
 	if report != nil {
 		_, _ = fmt.Fprintf(out, "rows=%d instruments=%d written=%d replaced=%d unchanged=%d unknown=%d rejected=%d dry_run=%v\n",
 			report.Rows, report.Instruments, report.Written, report.Replaced, report.Unchanged, len(report.Unknown), len(report.Rejected), dryRun)
@@ -125,7 +125,7 @@ func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, ven
 }
 
 // marketHistorySpecs asks the adapter of venue for its dated market info.
-func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64) ([]orm.RuleVersionSpec, *errs.Error) {
+func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64) ([]ormCatalog.RuleVersionSpec, *errs.Error) {
 	var exchange banexg.BanExchange
 	for _, market := range markets.List() {
 		if market.DataVenueID() == venue {
@@ -148,7 +148,7 @@ func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64)
 	if err != nil {
 		return nil, err
 	}
-	specs, convErr := orm.RuleVersionSpecsFromMarkets(venue, exchange.Info(), history)
+	specs, convErr := ormCatalog.RuleVersionSpecsFromMarkets(venue, exchange.Info(), history)
 	if convErr != nil {
 		return nil, errs.New(core.ErrBadConfig, convErr)
 	}

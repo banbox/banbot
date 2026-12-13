@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 )
 
@@ -13,7 +14,7 @@ import (
 // message of a stream that is not the spider's source bars passes through untouched.
 func TestLiveIngressRestartsAssemblyWithTheRegistration(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := catalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US", AggRules: `{"rate":"avg"}`}}); err != nil {
 		t.Fatal(err)
 	}

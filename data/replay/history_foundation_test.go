@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -39,7 +40,7 @@ func (f *subscriptionKlineStub) SetSeek(since int64) {
 	f.Caches = make([]*orm.DataSeries, f.BatchRows)
 }
 
-func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
+func (f *subscriptionKlineStub) DownIfNeed(*storage.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
 	return nil
 }
 

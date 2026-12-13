@@ -17,19 +17,16 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type fundingRecoverySession struct {
 	*fakeBanexgSession
 	fetch func(context.Context, string, string, int64, int64) ([]banexg.FundingCash, *errs.Error)
 	calls int
 }
 
-
 func (e *fundingRecoverySession) FetchFundingCash(ctx context.Context, account, currency string, since, until int64) ([]banexg.FundingCash, *errs.Error) {
 	e.calls++
 	return e.fetch(ctx, account, currency, since, until)
 }
-
 
 func openFundingRecoveryAccount(t *testing.T, path string, exchange *fundingRecoverySession) (*account.SharedAccountBorrow, *BanexgAdapter, func()) {
 	t.Helper()
@@ -62,7 +59,6 @@ func openFundingRecoveryAccount(t *testing.T, path string, exchange *fundingReco
 	return borrow, adapter, closeAccount
 }
 
-
 func fundingRecoveryFixture(t *testing.T) (*account.SharedAccountBorrow, *BanexgAdapter, *fundingRecoverySession, string, int64, func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ledger.db")
@@ -74,7 +70,6 @@ func fundingRecoveryFixture(t *testing.T) (*account.SharedAccountBorrow, *Banexg
 	}
 	return borrow, adapter, exchange, path, floor, closeAccount
 }
-
 
 func fundingRecoveryEvents(t *testing.T, borrow *account.SharedAccountBorrow) (ledger.AccountSnapshot, int, int64) {
 	t.Helper()
@@ -116,7 +111,6 @@ func fundingRecoveryEvents(t *testing.T, borrow *account.SharedAccountBorrow) (l
 	return snapshot, count, watermark
 }
 
-
 func TestBanexgRecoverCashFetchFailureRetainsDurableWatermark(t *testing.T) {
 	borrow, adapter, exchange, _, floor, _ := fundingRecoveryFixture(t)
 	if err := borrow.CashEvent(ledger.CashEvent{ID: "funding-watermark/previous", Kind: ledger.Reconciliation, Postings: []ledger.CashPosting{{Amount: dnum.Zero}}, AtMS: floor + 1}); err != nil {
@@ -137,7 +131,6 @@ func TestBanexgRecoverCashFetchFailureRetainsDurableWatermark(t *testing.T) {
 		t.Fatalf("failed fetch advanced durable state: before=%+v after=%+v watermark=%d/%d", before, after, watermark, afterWatermark)
 	}
 }
-
 
 func TestBanexgRecoverCashRestartAndRepeatedSettlementAreIdempotent(t *testing.T) {
 	borrow, adapter, exchange, path, floor, closeAccount := fundingRecoveryFixture(t)
@@ -174,7 +167,6 @@ func TestBanexgRecoverCashRestartAndRepeatedSettlementAreIdempotent(t *testing.T
 	}
 }
 
-
 func TestBanexgRecoverCashCanceledContextDoesNotRequestOrCommit(t *testing.T) {
 	borrow, adapter, exchange, _, _, _ := fundingRecoveryFixture(t)
 	exchange.fetch = func(context.Context, string, string, int64, int64) ([]banexg.FundingCash, *errs.Error) {
@@ -192,7 +184,6 @@ func TestBanexgRecoverCashCanceledContextDoesNotRequestOrCommit(t *testing.T) {
 		t.Fatal("canceled recovery mutated durable state")
 	}
 }
-
 
 func TestBanexgRecoverCashPartialCommitReplaysBeforeWatermark(t *testing.T) {
 	borrow, adapter, exchange, _, floor, _ := fundingRecoveryFixture(t)
@@ -220,7 +211,6 @@ func TestBanexgRecoverCashPartialCommitReplaysBeforeWatermark(t *testing.T) {
 		t.Fatal("partial replay duplicated settlement or did not commit complete watermark")
 	}
 }
-
 
 func TestBanexgRecoverCashDistinctFundingTypesAtSameTime(t *testing.T) {
 	borrow, adapter, exchange, _, floor, _ := fundingRecoveryFixture(t)

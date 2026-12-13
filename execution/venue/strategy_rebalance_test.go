@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func strategyService(t testing.TB, memory bool) (*account.SharedAccountBorrow, *PaperAdapter) {
 	t.Helper()
 	registry := &account.AccountRegistry{}
@@ -53,14 +52,12 @@ func strategyService(t testing.TB, memory bool) (*account.SharedAccountBorrow, *
 	return borrow, adapter
 }
 
-
 func strategyRequest(strategy ledger.StrategyID, id string, at int64, mode account.TargetUpdateMode, targets ...ledger.ExecutableTarget) account.StrategyRebalance {
 	for n := range targets {
 		targets[n].Strategy = strategy
 	}
 	return account.StrategyRebalance{Strategy: strategy, PlanID: id, DecisionMS: at, ExpiresMS: 1000, Mode: mode, Requests: []ledger.InstrumentRebalance{{Instrument: ledgerInstrument(), Targets: targets, Quote: ledger.VisibleQuote{Bid: intentPrice("100"), Ask: intentPrice("100"), AtMS: at, ReceivedMS: at, ValidUntilMS: 1000, Bar: at}}}}
 }
-
 
 func TestStrategyTargetUpdatesAreOwnedAndIdempotent(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -128,7 +125,6 @@ func TestStrategyTargetUpdatesAreOwnedAndIdempotent(t *testing.T) {
 		})
 	}
 }
-
 
 func TestStrategyUpdateKeepsOriginalPendingConditions(t *testing.T) {
 	for _, memory := range []bool{false, true} {

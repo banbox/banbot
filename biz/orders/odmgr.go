@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
@@ -327,7 +328,7 @@ func (o *SimBroker) SymbolFundingPoints(sid int32) ([]fundingRatePoint, bool) {
 	if !loaded {
 		var stored []fundingRatePoint
 		if repo == nil && o.WalletDeps.Storage != nil {
-			repo = orm.NewSeriesRepo(o.WalletDeps.Storage)
+			repo = ormSeries.NewSeriesRepo(o.WalletDeps.Storage)
 		}
 		if repo != nil {
 			if exs := o.Symbols.BySID(sid); exs != nil && exs.ID > 0 {

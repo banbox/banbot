@@ -1,9 +1,10 @@
 package runtime
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
-	"testing"
 )
 
 func TestSharedLegacyEntryAndExplicitExitUseQuoteCompletionClock(t *testing.T) {

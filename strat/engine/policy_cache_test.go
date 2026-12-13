@@ -12,6 +12,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -87,7 +88,7 @@ func TestNewCacheIsConcurrentSafe(t *testing.T) {
 func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 	// pair filters run on the runtime's core state, catalog and markets
 	venue := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "venue", MarketType: banexg.MarketSpot}})
-	markets, symbols := exgmarket.MarketsOf(venue), orm.NewCatalogForVenue("venue")
+	markets, symbols := exgmarket.MarketsOf(venue), ormCatalog.NewCatalogForVenue("venue")
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "venue", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "venue", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},

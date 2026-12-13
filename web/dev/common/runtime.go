@@ -11,8 +11,10 @@ import (
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banexg/errs"
@@ -51,14 +53,14 @@ func (s *Core) Logger() *zap.Logger {
 	return s.Data.Core.Log()
 }
 
-func (s *Core) Symbols() *orm.Catalog {
+func (s *Core) Symbols() *catalog.Catalog {
 	if s != nil && s.Data != nil {
 		return s.Data.Symbols
 	}
 	return nil
 }
 
-func DataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func DataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	return symbols.Connect(ctx, deps)
 }
 

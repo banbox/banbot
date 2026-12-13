@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // LedgerEnv is the account layer's market ports for the ledger: FX rates that value other currencies in the
 // base currency, trading calendars for the settlement date of bond trades, and the underlying marks short
 // option admission and cash-settled exercise read. The Store holds no market data of its own: NewSharedAccount
@@ -21,14 +20,11 @@ type LedgerEnv struct {
 	marks map[string]MarkSource
 }
 
-
 // MarkSource is a quote provider of an account instrument.
 type MarkSource func(ctx context.Context, id string, nowMS int64) (VisibleQuote, error)
 
-
 // NewLedgerEnv returns an empty environment.
 func NewLedgerEnv() *LedgerEnv { return &LedgerEnv{} }
-
 
 // SetFX injects the rates that value other currencies in the account's base currency (the settlement domain).
 // Without them an account holding another currency has no base-currency value.
@@ -37,7 +33,6 @@ func (e *LedgerEnv) SetFX(fx FXRates) {
 	e.fx = fx
 	e.mu.Unlock()
 }
-
 
 // FX returns the injected rates (nil when none were).
 func (e *LedgerEnv) FX() FXRates {
@@ -49,11 +44,9 @@ func (e *LedgerEnv) FX() FXRates {
 	return e.fx
 }
 
-
 // SetCalendars gives the ledger the trading calendars it settles bond trades by: the accrued interest of a
 // bond trade is counted to its settlement date (N trading days after the trade).
 func (e *LedgerEnv) SetCalendars(src CalendarSource) { e.cals.Set(src) }
-
 
 // Calendars returns the calendar lookup of the environment.
 func (e *LedgerEnv) Calendars() *Calendars {
@@ -62,7 +55,6 @@ func (e *LedgerEnv) Calendars() *Calendars {
 	}
 	return &e.cals
 }
-
 
 // BindMark registers the quote provider of an account instrument; the first registration wins.
 func (e *LedgerEnv) BindMark(id string, quote MarkSource) {
@@ -76,14 +68,12 @@ func (e *LedgerEnv) BindMark(id string, quote MarkSource) {
 	e.mu.Unlock()
 }
 
-
 // UnbindMark removes the provider of an instrument (the underlying becomes unavailable).
 func (e *LedgerEnv) UnbindMark(id string) {
 	e.mu.Lock()
 	delete(e.marks, id)
 	e.mu.Unlock()
 }
-
 
 // Mark is the midpoint of the instrument's current quote; ok is false when there is no provider, the quote is
 // unavailable or it is crossed.

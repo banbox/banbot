@@ -3,6 +3,7 @@ package data
 import (
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -16,7 +17,7 @@ func (f *SeriesFeeder) AdoptLine(line *orm.FactorLine) {
 	a.Line = line
 }
 
-func (f *SeriesFeeder) BindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.Catalog, callback FnDataSeries) {
+func (f *SeriesFeeder) BindSubscriptionIngress(deps *RuntimeDeps, symbols *catalog.Catalog, callback FnDataSeries) {
 	// keep the feeder on the data venue of its instrument's market
 	deps = deps.For(f.Instrument)
 	f.Deps, f.Symbols, f.CallBack = deps, symbols, callback

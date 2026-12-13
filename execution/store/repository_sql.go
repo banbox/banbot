@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // stmtCache holds the fixed statements of the SQLite repository prepared on the database handle. The pool has
 // a single connection that a transaction owns, so a statement first used inside a transaction runs on a
 // transaction-scoped prepare and is only noted; fill prepares the noted ones between transactions, and later
@@ -22,7 +21,6 @@ type stmtCache struct {
 	m       map[string]*sql.Stmt
 	missing map[string]struct{}
 }
-
 
 func (c *stmtCache) lookup(query string) (*sql.Stmt, bool) {
 	c.mu.Lock()
@@ -36,7 +34,6 @@ func (c *stmtCache) lookup(query string) (*sql.Stmt, bool) {
 	}
 	return st, ok
 }
-
 
 // fill prepares the statements noted by lookup; it must run while no transaction holds the connection.
 func (c *stmtCache) fill(ctx context.Context) {
@@ -53,7 +50,6 @@ func (c *stmtCache) fill(ctx context.Context) {
 	}
 }
 
-
 func (c *stmtCache) close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -65,7 +61,6 @@ func (c *stmtCache) close() error {
 	return err
 }
 
-
 // sqlRepo implements repository over one SQLite transaction (or the read-only connection pool).
 type sqlRepo struct {
 	ctx     context.Context
@@ -76,11 +71,9 @@ type sqlRepo struct {
 	bound   map[string]*sql.Stmt
 }
 
-
 func newSQLRepo(ctx context.Context, tx *sql.Tx, cache *stmtCache, account string) *sqlRepo {
 	return &sqlRepo{ctx: ctx, bg: context.WithoutCancel(ctx), account: account, tx: tx, cache: cache}
 }
-
 
 func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
 	if err := r.ctx.Err(); err != nil {
@@ -117,7 +110,6 @@ func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
 	return b, nil
 }
 
-
 func (r *sqlRepo) exec(query string, args ...any) error {
 	st, err := r.stmt(query)
 	if err != nil {
@@ -131,7 +123,6 @@ func (r *sqlRepo) exec(query string, args ...any) error {
 	return r.ctx.Err()
 }
 
-
 func (r *sqlRepo) row(query string, args []any, dest ...any) error {
 	st, err := r.stmt(query)
 	if err != nil {
@@ -142,7 +133,6 @@ func (r *sqlRepo) row(query string, args []any, dest ...any) error {
 	}
 	return r.ctx.Err()
 }
-
 
 // each runs a query and calls scan for every row; scan reads the row through its own typed Scan call.
 func (r *sqlRepo) each(query string, args []any, scan func(*sql.Rows) error) error {
@@ -166,7 +156,6 @@ func (r *sqlRepo) each(query string, args []any, scan func(*sql.Rows) error) err
 	return errors.Join(rows.Err(), r.ctx.Err())
 }
 
-
 func (r *sqlRepo) strings(query string, args ...any) ([]string, error) {
 	var out []string
 	err := r.each(query, args, func(rows *sql.Rows) error {
@@ -180,20 +169,17 @@ func (r *sqlRepo) strings(query string, args ...any) ([]string, error) {
 	return out, err
 }
 
-
 func (r *sqlRepo) text(query string, args ...any) (string, error) {
 	var s string
 	err := r.row(query, args, &s)
 	return s, err
 }
 
-
 func (r *sqlRepo) count(query string, args ...any) (int64, error) {
 	var n int64
 	err := r.row(query, args, &n)
 	return n, err
 }
-
 
 func (r *sqlRepo) dec(query string, args ...any) (dnum.Dec, error) {
 	var s string
@@ -202,7 +188,6 @@ func (r *sqlRepo) dec(query string, args ...any) (dnum.Dec, error) {
 	}
 	return dnum.NewFromString(s)
 }
-
 
 func (r *sqlRepo) decs(texts ...string) ([]dnum.Dec, error) {
 	out := make([]dnum.Dec, len(texts))
@@ -216,16 +201,13 @@ func (r *sqlRepo) decs(texts ...string) ([]dnum.Dec, error) {
 	return out, nil
 }
 
-
 // Statements whose index use is pinned by TestSQLiteActiveAndTailQueriesUseHistoryIndexes.
 const (
 	SqlActiveLots      = "SELECT payload FROM exec_lot WHERE account=? AND quantity<>0 ORDER BY strategy,id"
 	SqlCommittedEvents = "SELECT id,kind,checkpoint,payload FROM exec_event WHERE account=? AND checkpoint>? ORDER BY checkpoint LIMIT ?"
 )
 
-
 func parseGeneration(s string) (uint64, error) { return strconv.ParseUint(s, 10, 64) }
-
 
 // ---- account
 
@@ -299,7 +281,6 @@ func (r *sqlRepo) SetAccountGenesis(cash, unassigned, reclassification dnum.Dec)
 	return r.exec("UPDATE exec_account SET cash=?,unassigned=?,pnl_reclassification=? WHERE account=?", cash.String(), unassigned.String(), reclassification.String(), r.account)
 }
 
-
 // ---- strategies
 
 func (r *sqlRepo) StrategyCash(strategy ledger.StrategyID) (dnum.Dec, error) {
@@ -351,7 +332,6 @@ func (r *sqlRepo) StrategyTotals(strategy ledger.StrategyID) (dnum.Dec, dnum.Dec
 func (r *sqlRepo) SetStrategyTotals(strategy ledger.StrategyID, fees, funding dnum.Dec) error {
 	return r.exec("UPDATE exec_strategy SET fees=?,funding=? WHERE account=? AND strategy=?", fees.String(), funding.String(), r.account, string(strategy))
 }
-
 
 // ---- orders
 
@@ -436,7 +416,6 @@ func (r *sqlRepo) RecoveryOrderIDs(after string, limit int) ([]string, error) {
 	return r.strings("SELECT id FROM exec_order WHERE account=? AND id>? AND (attempt>0 OR exchange_id<>'') ORDER BY id LIMIT ?", r.account, after, limit)
 }
 
-
 // ---- allocations
 
 func (r *sqlRepo) AllocationFilled(orderID, id string) (int64, error) {
@@ -474,7 +453,6 @@ func (r *sqlRepo) IntentConsumed(intentID string) (int64, error) {
 func (r *sqlRepo) AllocatedSteps(intentID string) (int64, error) {
 	return r.count("SELECT COALESCE(sum(steps),0) FROM exec_allocation WHERE account=? AND intent_id=?", r.account, intentID)
 }
-
 
 // ---- lots and positions
 
@@ -540,7 +518,6 @@ func (r *sqlRepo) CountExternalPositions() (int64, error) {
 	return r.count("SELECT count(*) FROM exec_external_position WHERE account=? AND quantity<>0", r.account)
 }
 
-
 // ---- events
 
 func (r *sqlRepo) Event(id string) (string, string, error) {
@@ -601,7 +578,6 @@ func (r *sqlRepo) EventPostings(eventID string) ([]PostingRow, error) {
 	return out, err
 }
 
-
 // ---- checkpoints
 
 func (r *sqlRepo) StrategyCheckpoint(strategy ledger.StrategyID, name string) (string, error) {
@@ -632,7 +608,6 @@ func (r *sqlRepo) Projection(name string) (int64, error) {
 func (r *sqlRepo) PutProjection(name string, checkpoint int64) error {
 	return r.exec("INSERT INTO exec_checkpoint(account,kind,strategy,name,checkpoint) VALUES(?,'projection','',?,?) ON CONFLICT(account,kind,strategy,name) DO UPDATE SET checkpoint=excluded.checkpoint", r.account, name, checkpoint)
 }
-
 
 // ---- plans
 
@@ -679,7 +654,6 @@ func (r *sqlRepo) SetIntentRuntime(id, runtime string) error {
 func (r *sqlRepo) InsertPlanMembership(planID, intentID string) error {
 	return r.exec("INSERT INTO exec_plan_intent(account,plan_id,intent_id) VALUES(?,?,?)", r.account, planID, intentID)
 }
-
 
 // ---- migrations
 

@@ -22,6 +22,8 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
@@ -110,7 +112,7 @@ func (e *runtimeKlineDownloadExchange) FetchOHLCV(symbol, timeframe string, sinc
 
 // Trust startup, a narrowly matched 5m SELECT and required download metadata
 // exercise the real pool, ORM and HTTP route without external services.
-func runtimeKlineStorage(t *testing.T, price int) *orm.Storage {
+func runtimeKlineStorage(t *testing.T, price int) *storage.Storage {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -246,12 +248,12 @@ func runtimeKlineStorage(t *testing.T, price int) *orm.Storage {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return orm.NewStorage(pool, true, t.TempDir())
+	return storage.NewStorage(pool, true, t.TempDir())
 }
 
 func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 	t.Helper()
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "SNDK/USDT:USDT", Base: "SNDK", Quote: "USDT", Settle: "USDT"},

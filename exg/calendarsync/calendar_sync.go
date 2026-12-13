@@ -64,9 +64,6 @@ func (s *CalendarSyncer) Sync(ctx context.Context, venue banexg.Venue, markets [
 	if venue == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "calendar sync needs a venue")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if _, ok := dateEpochDay(from); !ok {
 		return nil, errs.NewMsg(core.ErrBadConfig, "invalid calendar range %d-%d", from, to)
 	}
@@ -314,7 +311,7 @@ func (s *CalendarSyncer) providerDays(ctx context.Context, provider calendarSour
 		if provider.span != nil {
 			declared, err := provider.span.FetchCalendarSpan(arg, nil)
 			if err != nil {
-				log.Warn("calendar: provider span is not available", zap.String("calendar", ref.ID), zap.String("market", arg), zap.String("err", err.Short()))
+				log.Warn("calendar: provider span is not available", zap.String("calendar", ref.ID), zap.String("market", arg), zap.String("error", err.Short()))
 				continue
 			}
 			if span = declared; span != nil {
@@ -488,9 +485,6 @@ func (l *CalendarLoader) Registry() *calendar.Registry {
 func (l *CalendarLoader) Ensure(ctx context.Context, venue banexg.Venue, markets []*banexg.Market, startMS, endMS int64) (map[string]string, *errs.Error) {
 	if venue == nil || endMS <= startMS {
 		return nil, errs.NewMsg(core.ErrBadConfig, "calendar loader needs a venue and a time range")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	refs, bySymbol, err := calendarRefs(venue.Info(), markets)
 	if err != nil {

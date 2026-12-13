@@ -7,13 +7,12 @@ import (
 	"strings"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banexg"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 func fundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCapability, bool) {
 	if capability, ok := exchange.(banexg.FundingCashCapability); ok {
@@ -24,7 +23,6 @@ func fundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCapabilit
 	}
 	return nil, false
 }
-
 
 // RecoverCash commits funding before balance reconciliation. A watermark is
 // advanced only after every settlement in a complete bounded window commits.

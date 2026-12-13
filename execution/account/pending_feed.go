@@ -10,14 +10,12 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type PendingFeedObservation struct {
 	Feed   ledger.PendingFeedID
 	EndMS  int64
 	Closed bool
 	WarmUp bool
 }
-
 
 // LegacyPendingFeedBinding carries a deadline expressed in the legacy feed
 // counter, not an already execution-owned PendingOrder deadline.
@@ -26,7 +24,6 @@ type LegacyPendingFeedBinding struct {
 	Lot      ledger.VirtualLotID
 	Expiry   ledger.PendingFeedExpiry
 }
-
 
 // ObservePendingFeed persists a feed fact independently of quote availability,
 // account readiness and any subsequent cancellation or rebalance failure.
@@ -97,13 +94,11 @@ func (b *SharedAccountBorrow) ObservePendingFeed(callerCtx context.Context, obse
 	return accepted && err == nil, err
 }
 
-
 // BindPendingFeedExpiry runs under WithState, alongside acceptance of the entry.
 // Feed clocks and quote bar clocks must never be mixed for the same request.
 func (s *SharedAccount) BindPendingFeedExpiry(ctx context.Context, order *ledger.PendingOrder, feed ledger.PendingFeedID, bars int64) error {
 	return s.BindPendingFeedExpiryAt(ctx, order, feed, bars, 0)
 }
-
 
 // BindPendingFeedExpiryAt binds new commands to the owner's acceptance clock,
 // not to delayed consumption of a public fact generated before acceptance.
@@ -122,7 +117,6 @@ func (s *SharedAccount) BindPendingFeedExpiryAt(ctx context.Context, order *ledg
 	order.Entry.Conditions.StopBars = 0
 	return nil
 }
-
 
 func (s *SharedAccount) ExpirePendingFeeds(ctx context.Context, definitions []ledger.PendingDefinition) error {
 	feeds, err := s.AccountStore.LoadPendingFeeds(ctx)
@@ -143,7 +137,6 @@ func (s *SharedAccount) ExpirePendingFeeds(ctx context.Context, definitions []le
 	}
 	return nil
 }
-
 
 // SeedPendingBookWithFeeds upgrades legacy metadata without trading or replacing
 // authoritative execution state. Feed counters and amended deadlines commit in

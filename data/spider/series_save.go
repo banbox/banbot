@@ -4,10 +4,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/orm/download"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -29,7 +33,7 @@ func newPeriodSta(tf string) *periodSta {
 }
 
 // CoarseStoredTimeframe is the stored timeframe that is downloaded on top of 1m for an instrument: 1h around
-// the clock, 1d on a session calendar, where the intraday timeframes are aggregated from 1m (orm.GetDownTFFor).
+// the clock, 1d on a session calendar, where the intraday timeframes are aggregated from 1m (ormSeries.GetDownTFFor).
 func CoarseStoredTimeframe(cal *calendar.Calendar) (string, int64) {
 	if cal.Full() {
 		return "1h", 3600000
@@ -40,7 +44,7 @@ func CoarseStoredTimeframe(cal *calendar.Calendar) (string, int64) {
 // 返回指定周期对齐时间戳，此周期已入库的最新bar时间戳
 // Both are bar labels on the instrument's calendar (cal): the label of the first bar of tf that is not complete
 // at curMS, and the label the stored bars reach.
-func (p *periodSta) alignAndLast(sess *orm.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
+func (p *periodSta) alignAndLast(sess *storage.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
 	msecs := p.msecs
 	if tfMS := int64(utils2.TFToSecs(tf) * 1000); tfMS > 0 {
 		msecs = tfMS
@@ -49,7 +53,7 @@ func (p *periodSta) alignAndLast(sess *orm.Queries, sid int32, tf string, curMS 
 	// 上一个小时对齐时间戳
 	lastMS, _ := p.stamps[sid]
 	if lastMS == 0 {
-		_, kinfoEnd := sess.GetKlineRange(sid, tf)
+		_, kinfoEnd := ormSeries.On(sess).GetKlineRange(sid, tf)
 		if kinfoEnd > 0 {
 			lastMS = cal.Bind(msecs).Prev(kinfoEnd)
 		}
@@ -163,7 +167,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
-			_, err = sess.Insert(deps.Context(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
+			_, err = ormSeries.On(sess).Insert(deps.Context(), ormSeries.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
 				storedEnd := endMS
@@ -205,7 +209,7 @@ func resolveSaveSeriesSymbolWithDeps(deps *data.RuntimeDeps, sid int32) *orm.Ins
 	return deps.Symbols.BySID(sid)
 }
 
-func EnsureSeriesTo(deps *data.RuntimeDeps, sess *orm.Queries, sid int32, tf string,
+func EnsureSeriesTo(deps *data.RuntimeDeps, sess *storage.Queries, sid int32, tf string,
 	oldEndMS, toEndMS int64) (int64, *orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return oldEndMS, nil, errs.NewMsg(core.ErrBadConfig, "series repair requires explicit runtime dependencies")
@@ -222,7 +226,7 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *orm.Queries, sid int32, tf str
 		return oldEndMS, nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d not found", sid)
 	}
 	if oldEndMS == 0 {
-		_, oldEndMS = sess.GetKlineRange(sid, tf)
+		_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
 	}
 
 	var err *errs.Error
@@ -246,14 +250,14 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *orm.Queries, sid int32, tf str
 			return newEndMS, last, errs.New(errs.CodeCancel, err)
 		}
 		tryCount += 1
-		saveNum, err = sess.DownOHLCV2DB(exchange, exs, tf, oldEndMS, toEndMS, nil)
+		saveNum, err = download.On(sess).DownOHLCV2DB(exchange, exs, tf, oldEndMS, toEndMS, nil)
 		if err != nil {
-			_, oldEndMS = sess.GetKlineRange(sid, tf)
+			_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
-		saveRows, err := sess.Read(deps.Context(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
+		saveRows, err := ormSeries.On(sess).Read(deps.Context(), ormSeries.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
-			_, oldEndMS = sess.GetKlineRange(sid, tf)
+			_, oldEndMS = ormSeries.On(sess).GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
 		var lastMS = int64(0)

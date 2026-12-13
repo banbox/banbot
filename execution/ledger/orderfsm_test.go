@@ -5,14 +5,12 @@ import (
 	"testing"
 )
 
-
 // wantStep is one expected cell of the transition table: the next state, or "" for an illegal pair.
 type wantStep struct {
 	next RealOrderState
 	noop bool
 	bump bool
 }
-
 
 // TestOrderStepTable asserts every state x event pair against the documented rules (orderfsm.go) for a
 // partially filled, a completely filled and a rejected-submit fact set.

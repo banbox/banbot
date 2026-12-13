@@ -10,23 +10,19 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type coreConditionalAdapter struct {
 	*fakeExecutionAdapter
 	proof ledger.ConditionalCapabilities
 }
 
-
 func (a *coreConditionalAdapter) NativeConditionalCapabilities() ledger.ConditionalCapabilities {
 	return a.proof
 }
-
 
 func coreConditionalProof() ledger.ConditionalCapabilities {
 	return ledger.ConditionalCapabilities{EvidenceID: "verified-native-test", ContextBound: true, StableClientID: true, QueryClientID: true, CompleteSnapshots: true, CompleteCumulativeReports: true, ReduceOnly: true, Limit: true,
 		Kinds: map[ledger.ProtectionKind]bool{ledger.StopLossProtection: true, ledger.TakeProfitProtection: true}, References: []ledger.TriggerReference{ledger.MidpointTrigger}}
 }
-
 
 func coreConditionalFixture(t *testing.T) (*store.Store, *account.OwnerExecutor, *coreConditionalAdapter, ledger.PendingDefinition, ledger.ConditionalReservation) {
 	t.Helper()
@@ -60,7 +56,6 @@ func coreConditionalFixture(t *testing.T) (*store.Store, *account.OwnerExecutor,
 	return store, executor, adapter, definition, reservation
 }
 
-
 func prepareCoreConditional(t *testing.T, executor *account.OwnerExecutor, reservation ledger.ConditionalReservation) account.PreparedRebalance {
 	t.Helper()
 	request := domainRequest("conditional-plan", 2, 12, "100", 10, 0)
@@ -74,7 +69,6 @@ func prepareCoreConditional(t *testing.T, executor *account.OwnerExecutor, reser
 	}
 	return prepared
 }
-
 
 func TestConditionalCoreDormantExposureAndImmutablePlan(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -125,7 +119,6 @@ func TestConditionalCoreDormantExposureAndImmutablePlan(t *testing.T) {
 	}
 }
 
-
 func TestConditionalCoreRefusesOrdinaryOrChangedOrders(t *testing.T) {
 	store, executor, _, _, reservation := coreConditionalFixture(t)
 	prepared := prepareCoreConditional(t, executor, reservation)
@@ -148,7 +141,6 @@ func TestConditionalCoreRefusesOrdinaryOrChangedOrders(t *testing.T) {
 		}
 	}
 }
-
 
 func TestConditionalCoreSendRechecksProofAndSource(t *testing.T) {
 	for _, mode := range []string{"proof", "changed-source", "local-policy", "new-contributor"} {
@@ -181,7 +173,6 @@ func TestConditionalCoreSendRechecksProofAndSource(t *testing.T) {
 	}
 }
 
-
 func TestConditionalCoreCannotCrossLocally(t *testing.T) {
 	store, _, _, _, reservation := coreConditionalFixture(t)
 	buy := reservation.Intent
@@ -196,7 +187,6 @@ func TestConditionalCoreCannotCrossLocally(t *testing.T) {
 	}
 }
 
-
 func TestConditionalCoreTrailingNeedsRecoverableState(t *testing.T) {
 	condition := ledger.ConditionalOrder{Kind: ledger.TrailingProtection, TrailingPercent: intentPrice("1"), TrailingAnchor: intentPrice("100"), Reference: ledger.MidpointTrigger, SourceHash: "source"}
 	proof := coreConditionalProof()
@@ -205,7 +195,6 @@ func TestConditionalCoreTrailingNeedsRecoverableState(t *testing.T) {
 		t.Fatal("anchor seeding was mistaken for recoverable trailing state", err)
 	}
 }
-
 
 func TestConditionalCoreRequiresTickAlignedTrigger(t *testing.T) {
 	_, executor, _, _, reservation := coreConditionalFixture(t)
@@ -216,7 +205,6 @@ func TestConditionalCoreRequiresTickAlignedTrigger(t *testing.T) {
 		t.Fatal("off-tick native trigger admitted", err)
 	}
 }
-
 
 func TestConditionalCoreRequiresFrozenOwnerTarget(t *testing.T) {
 	store, _, _, _, reservation := coreConditionalFixture(t)
@@ -233,7 +221,6 @@ func TestConditionalCoreRequiresFrozenOwnerTarget(t *testing.T) {
 		t.Fatal("native reservation without explicit unchanged owner target admitted", err)
 	}
 }
-
 
 func TestConditionalSourceQuantityIsImmutableIdentity(t *testing.T) {
 	_, _, _, definition, _ := coreConditionalFixture(t)

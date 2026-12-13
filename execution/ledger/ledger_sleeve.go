@@ -7,7 +7,6 @@ import (
 	"slices"
 )
 
-
 // Ledger is the quantity-based accounting of one strategy sleeve: cash, signed quantities per instrument,
 // marks, fees, slippage, funding and turnover. Marks drift between decisions; only Trade changes quantities.
 // Sleeve (float64, the fast path of factor replay) and BookLedger (dnum, backed by Book) implement it with the
@@ -26,13 +25,11 @@ type Ledger interface {
 	State() LedgerState
 }
 
-
 // LedgerState is a Ledger snapshot.
 type LedgerState struct {
 	Cash, NAV, Fees, Slippage, Funding, Turnover float64
 	Quantities                                   map[int32]float64
 }
-
 
 // SleeveObserver sees every price-change point of a Sleeve. It must not read or change the ledger.
 type SleeveObserver interface {
@@ -44,12 +41,10 @@ type SleeveObserver interface {
 	PIT(sid int32, cost float64)
 }
 
-
 type sleevePITExit struct {
 	qty, price, penalty float64
 	atMS                int64
 }
-
 
 // Sleeve is the float64 Ledger: cash, quantities and costs in plain float64, funding with the net-long APR
 // approximation and PIT exits. It is the unit factor replay runs on.
@@ -69,7 +64,6 @@ type Sleeve struct {
 	liquidated    bool
 }
 
-
 // NewSleeve creates a sleeve holding nav in cash.
 func NewSleeve(nav float64) (*Sleeve, error) {
 	if nav <= 0 || !isFinite(nav) {
@@ -78,13 +72,10 @@ func NewSleeve(nav float64) (*Sleeve, error) {
 	return &Sleeve{cash: nav, spots: map[int32]bool{}, quantities: map[int32]float64{}, marks: map[int32]Quote{}, fund: newFundingAccrual(), fundingIDs: map[string]bool{}}, nil
 }
 
-
 var _ Ledger = (*Sleeve)(nil)
-
 
 // SetObserver installs (or, with nil, removes) the observer.
 func (s *Sleeve) SetObserver(o SleeveObserver) { s.obs = o }
-
 
 // SetSpotSIDs marks SIDs whose valuation contract is unleveraged spot.
 func (s *Sleeve) SetSpotSIDs(sids ...int32) {
@@ -95,26 +86,20 @@ func (s *Sleeve) SetSpotSIDs(sids ...int32) {
 	}
 }
 
-
 // IsSpot reports whether sid is registered as unleveraged spot.
 func (s *Sleeve) IsSpot(sid int32) bool { return s != nil && s.spots[sid] }
-
 
 // Quantity is the held signed quantity of sid.
 func (s *Sleeve) Quantity(sid int32) float64 { return s.quantities[sid] }
 
-
 // Positions is the live quantity table (read only; zero-quantity entries may exist).
 func (s *Sleeve) Positions() map[int32]float64 { return s.quantities }
-
 
 // MarkOf returns the latest mark of sid.
 func (s *Sleeve) MarkOf(sid int32) (Quote, bool) { q, ok := s.marks[sid]; return q, ok }
 
-
 // Marks is the live mark table (read only).
 func (s *Sleeve) Marks() map[int32]Quote { return s.marks }
-
 
 // HasMark reports whether a valuation quote has been recorded for sid.
 func (s *Sleeve) HasMark(sid int32) bool {
@@ -125,19 +110,15 @@ func (s *Sleeve) HasMark(sid int32) bool {
 	return ok
 }
 
-
 // Cash is the settled cash.
 func (s *Sleeve) Cash() float64 { return s.cash }
-
 
 // Liquidated reports whether Liquidate was called.
 func (s *Sleeve) Liquidated() bool { return s.liquidated }
 
-
 // PITExitLosses returns the cumulative adverse cost booked by PIT exits: gap = hindsight-avoiding adjustment of
 // recovered gaps, delist = penalty of exits whose data never resumed (so far).
 func (s *Sleeve) PITExitLosses() (gap, delist float64) { return s.gapLoss, s.delistLoss }
-
 
 // NeverSeen reports whether sid was never marked, held or PIT-exited.
 func (s *Sleeve) NeverSeen(sid int32) bool {
@@ -151,7 +132,6 @@ func (s *Sleeve) NeverSeen(sid int32) bool {
 	return !ok
 }
 
-
 // SetPITDelistPenaltyBps sets the extra adverse penalty (bp of notional) charged when a position is closed
 // because its instrument dropped out of the PIT universe.
 func (s *Sleeve) SetPITDelistPenaltyBps(bps float64) {
@@ -160,11 +140,9 @@ func (s *Sleeve) SetPITDelistPenaltyBps(bps float64) {
 	}
 }
 
-
 // SetFundingApr enables the funding approximation: percent per year charged on the NET LONG notional of the
 // whole sleeve, max(0, long notional - short notional), for the time between marks.
 func (s *Sleeve) SetFundingApr(apr float64) { s.fund.SetApr(apr) }
-
 
 // Valuation is the NAV with quotes overriding the marks; fallback is returned when any held instrument has no
 // valid price or the NAV is not positive.
@@ -189,7 +167,6 @@ func (s *Sleeve) Valuation(quotes map[int32]Quote, fallback float64) float64 {
 	return nav
 }
 
-
 func (s *Sleeve) revalue(sid int32, to float64) {
 	if s.obs == nil {
 		return
@@ -199,10 +176,8 @@ func (s *Sleeve) revalue(sid int32, to float64) {
 	}
 }
 
-
 // Revalue books the move of the held quantity of sid from its previous mark to price with the observer.
 func (s *Sleeve) Revalue(sid int32, price float64) { s.revalue(sid, price) }
-
 
 // Mark records a quote. The funding of the interval since the previous mark is accrued first.
 func (s *Sleeve) Mark(sid int32, q Quote, now int64) error {
@@ -230,7 +205,6 @@ func (s *Sleeve) Mark(sid int32, q Quote, now int64) error {
 	return nil
 }
 
-
 // State settles pending funding and returns the snapshot. Quantities is a copy.
 func (s *Sleeve) State() LedgerState {
 	s.SettleFunding()
@@ -241,7 +215,6 @@ func (s *Sleeve) State() LedgerState {
 	return LedgerState{s.cash, nav, s.fees, s.slippage, s.funding, s.turnover, maps.Clone(s.quantities)}
 }
 
-
 func sortedSIDs(values map[int32]float64) []int32 {
 	keys := make([]int32, 0, len(values))
 	for sid := range values {
@@ -250,7 +223,6 @@ func sortedSIDs(values map[int32]float64) []int32 {
 	slices.Sort(keys)
 	return keys
 }
-
 
 // Trade moves sid to quantity qty at quote q. The caller validated qty and q.
 func (s *Sleeve) Trade(sid int32, qty float64, q Quote, fee, slip float64) error {
@@ -279,14 +251,12 @@ func (s *Sleeve) Trade(sid int32, qty float64, q Quote, fee, slip float64) error
 	return nil
 }
 
-
 // Funding is an explicit realized settlement, never an inferred venue schedule. It reports whether cash moved
 // (spot settlements are recorded for deduplication only).
 func (s *Sleeve) Funding(f FundingObservation, now int64) error {
 	_, err := s.ApplyFunding(f, now)
 	return err
 }
-
 
 // ApplyFunding is Funding that also reports whether cash moved.
 func (s *Sleeve) ApplyFunding(f FundingObservation, now int64) (bool, error) {
@@ -312,11 +282,9 @@ func (s *Sleeve) ApplyFunding(f FundingObservation, now int64) (bool, error) {
 	return true, nil
 }
 
-
 // EndChunk drops deduplication IDs only after the caller advances past all settlements in an immutable,
 // non-overlapping chunk.
 func (s *Sleeve) EndChunk() { clear(s.fundingIDs) }
-
 
 // Liquidate closes every position at its last mark and writes the account off: NAV is 0 from here on. It
 // returns the NAV before the write-off. Fees and slippage of the forced close are not charged.
@@ -330,7 +298,6 @@ func (s *Sleeve) Liquidate() float64 {
 	s.liquidated = true
 	return before
 }
-
 
 // CloseTerminal cashes the held quantity of sid at the per-unit settlement value and forgets the instrument's
 // quantity and mark.
@@ -347,7 +314,6 @@ func (s *Sleeve) CloseTerminal(sid int32, value float64) error {
 	delete(s.marks, sid)
 	return nil
 }
-
 
 // ExitAtLastMark force-closes the positions of instruments that dropped out of the point-in-time universe: each
 // is sold (long) or bought back (short) at its last valid mark with the usual slippage and fee. Returns the SIDs
@@ -394,7 +360,6 @@ func (s *Sleeve) ExitAtLastMark(sorted []int32, fee, slip float64) []int32 {
 	return closed
 }
 
-
 // resolveRecovered handles an instrument whose data resumes after a PIT exit (data_gap): the delist penalty is
 // refunded, and the position is charged the adverse move across the hole as if it had been closed at the worse
 // of the last mark before and the first mark after it.
@@ -420,14 +385,12 @@ func (s *Sleeve) resolveRecovered(sid int32, ex sleevePITExit, next float64) {
 	}
 }
 
-
 func (s *Sleeve) bookFunding(delta float64) {
 	if delta != 0 {
 		s.cash -= delta
 		s.funding += delta
 	}
 }
-
 
 // SettleFunding completes the pending billing step: held instruments without a mark in the step take part in
 // the net with their last valid price when the sleeve holds a short. Called before anything reads or changes the
@@ -440,7 +403,6 @@ func (s *Sleeve) SettleFunding() {
 		s.bookFunding(delta)
 	}
 }
-
 
 // AdjustCash changes the settled cash by delta without any cost or trace: a seam for restoring a sleeve and for
 // test fixtures that seed positions directly through Positions and Marks.

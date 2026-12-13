@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -63,7 +64,7 @@ func ReadSourceHistory(ctx context.Context, source DataSource, sub *orm.Subscrip
 		if len(rows) == 0 {
 			return nil
 		}
-		if err := orm.CheckDataRecordPage(ctx, rows, sub.Ins.ID, cursor, end, pageRows); err != nil {
+		if err := series.CheckDataRecordPage(ctx, rows, sub.Ins.ID, cursor, end, pageRows); err != nil {
 			return fmt.Errorf("source %s: %w", sub.Source, err)
 		}
 		previous := rows[len(rows)-1].TimeMS
@@ -75,14 +76,14 @@ func ReadSourceHistory(ctx context.Context, source DataSource, sub *orm.Subscrip
 	return ctx.Err()
 }
 
-func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, store *orm.SeriesStore, source DataSource, info *orm.SeriesInfo, sub *orm.Subscription, start, end int64) (result *errs.Error) {
+func ensurePagedSeriesRange(catalog *DataSourceCatalog, ctx context.Context, store *series.SeriesStore, source DataSource, info *orm.SeriesInfo, sub *orm.Subscription, start, end int64) (result *errs.Error) {
 	if ctx == nil {
 		return errs.NewMsg(core.ErrBadConfig, "history context is required")
 	}
 	if info == nil && source != nil {
 		info = source.Info()
 	}
-	if err := orm.ValidateSeriesInfo(info); err != nil {
+	if err := series.ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	if ctrl, ok := source.(HistoryDownloadController); ok && !ctrl.AllowHistoryDownload() {

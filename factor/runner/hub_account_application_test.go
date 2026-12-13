@@ -129,14 +129,14 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if err := client.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	sink, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-one"}, c)
+	sink, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-one"}, c, wallClockMS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sink.Account != nil || sink.Paper != nil || sink.Application == nil {
 		t.Fatal("remote sink retained a process-owned sender")
 	}
-	if err := sink.RegisterExecution(); err != nil {
+	if err := sink.RegisterExecution(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	makeProposal := func(sink *faccount.AccountSink, seq uint64, mode fportfolio.PortfolioMode, allocations map[int32]fportfolio.Allocation) (fportfolio.PortfolioProposal, map[int32]backtest.Quote, int64) {
@@ -185,7 +185,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	}
 	otherConfig := c
 	otherConfig.StrategyID = "other"
-	other, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: "other", WriterID: "robot-two"}, otherConfig)
+	other, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: "other", WriterID: "robot-two"}, otherConfig, wallClockMS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	}
 	// A fresh robot session restores checkpoint and full/patch membership; it
 	// never obtains the in-process owner or quote callback.
-	restored, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-restarted", ExpectedEpoch: 1}, c)
+	restored, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-restarted", ExpectedEpoch: 1}, c, wallClockMS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if err := restored.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills {
 		t.Fatal("accepted plain target was resized or rejected on retry", err, fills, venue.Metrics())
 	}
-	plainRestarted, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "weights-restarted", ExpectedEpoch: 2}, c)
+	plainRestarted, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "weights-restarted", ExpectedEpoch: 2}, c, wallClockMS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,3 +279,5 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		t.Fatal("historical weight ACK restored stale scope", err)
 	}
 }
+
+func wallClockMS() int64 { return time.Now().UnixMilli() }

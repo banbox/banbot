@@ -4,7 +4,6 @@ import (
 	"context"
 )
 
-
 // recoveryOrdersAfter includes terminal and cold orders with a durable send or
 // imported venue identity. Never-sent local orders have no venue history.
 func (s *Store) RecoveryOrdersAfter(ctx context.Context, after string) ([]string, error) {

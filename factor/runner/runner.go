@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
+
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
@@ -18,7 +20,6 @@ import (
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banexg/utils"
-	"sort"
 )
 
 type Mode string

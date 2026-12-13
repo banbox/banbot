@@ -20,7 +20,8 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/gofiber/fiber/v2"
@@ -39,7 +40,7 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 	t.Cleanup(state.Stop)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exgmarket.MarketsOf(&mixedReplayExchange{})},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &storage.Storage{}, Symbols: &catalog.Catalog{}, Markets: exgmarket.MarketsOf(&mixedReplayExchange{})},
 
 			Catalog: &datasource.DataSourceCatalog{},
 		},

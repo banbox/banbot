@@ -17,17 +17,14 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 const OrderLifecycleTimeout = time.Second
 
 const OrderLifecycleLimit = 512
-
 
 var (
 	ErrOrderLifecycleUnavailable = errors.New("execution: order lifecycle unavailable")
 	ErrOrderLifecycleLimit       = errors.New("execution: order lifecycle exceeds fact limit")
 )
-
 
 type OrderLifecycleEvent struct {
 	Stage    string    `json:"stage"`
@@ -39,13 +36,11 @@ type OrderLifecycleEvent struct {
 	Prices   []float64 `json:"prices,omitempty"`
 }
 
-
 type OrderLifecycle struct {
 	Events      []OrderLifecycleEvent `json:"events"`
 	EntryFillMS int64                 `json:"entry_fill_ms,omitempty"`
 	ExitFillMS  int64                 `json:"exit_fill_ms,omitempty"`
 }
-
 
 type OrderLifecycleKey struct {
 	Strategy ledger.StrategyID
@@ -56,7 +51,6 @@ type OrderLifecycleKey struct {
 	Short                           bool
 }
 
-
 // LifecycleReadPath is immutable and can be read without borrowing the owner.
 // Memory-backed accounts have no SQLite ledger.
 func (b *SharedAccountBorrow) LifecycleReadPath() string {
@@ -65,7 +59,6 @@ func (b *SharedAccountBorrow) LifecycleReadPath() string {
 	}
 	return filepath.Clean(b.service.Opts.StorePath)
 }
-
 
 // The ledger has no lot index for command and order facts. Use the existing
 // account/checkpoint index, probing allocations and postings by identity.
@@ -94,7 +87,6 @@ WHERE e.account=?1 AND e.checkpoint>0 AND (
       AND l.strategy=?2 AND l.lot=?3 AND l.quantity<>0))
 )
 ORDER BY e.checkpoint LIMIT ?4`
-
 
 // ReadOrderLifecycle uses a request-scoped SQLite connection and one snapshot
 // for identity checks and facts. It never opens an execution Store.
@@ -167,7 +159,6 @@ WHERE c.account=? AND a.key_json=? AND c.kind='strategy' AND c.strategy=? AND c.
 	}
 	return result, nil
 }
-
 
 func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instrument ledger.Instrument) error {
 	orderSide := make(map[string]string)
@@ -304,14 +295,12 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 	return rows.Err()
 }
 
-
 func lifecycleSide(short, sell bool) string {
 	if short == sell {
 		return "enter"
 	}
 	return "exit"
 }
-
 
 func lifecycleTime(ms int64) *int64 {
 	if ms <= 0 {
@@ -320,7 +309,6 @@ func lifecycleTime(ms int64) *int64 {
 	return &ms
 }
 
-
 func lifecycleNumber(value dnum.Dec) float64 {
 	number := value.InexactFloat64()
 	if number <= 0 || math.IsInf(number, 0) || math.IsNaN(number) {
@@ -328,7 +316,6 @@ func lifecycleNumber(value dnum.Dec) float64 {
 	}
 	return number
 }
-
 
 func lifecyclePrice(value dnum.Dec) []float64 {
 	if price := lifecycleNumber(value); price > 0 {

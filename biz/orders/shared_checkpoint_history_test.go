@@ -1,6 +1,7 @@
 package orders_test
 
-import (	exacct "github.com/banbox/banbot/execution/account"
+import (
+	exacct "github.com/banbox/banbot/execution/account"
 
 	"context"
 	"encoding/json"

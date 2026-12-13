@@ -10,10 +10,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/banbox/banbot/execution/ledger"
 	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 // HubPendingFeed identifies an accepted clock whose public subscription must
 // outlive its robot. Instrument resolves through the request-owned registration.
@@ -22,7 +21,6 @@ type HubPendingFeed struct {
 	Instrument string
 	Feed       ledger.PendingFeedID
 }
-
 
 func (h *Hub) feedAccounts() []ledger.AccountKey {
 	h.mu.Lock()
@@ -39,7 +37,6 @@ func (h *Hub) feedAccounts() []ledger.AccountKey {
 	}
 	return keys
 }
-
 
 // PendingFeeds returns only clocks referenced by live accepted orders. It does
 // not make arbitrary public observations create account-owned feed histories.
@@ -86,7 +83,6 @@ func (h *Hub) PendingFeeds(ctx context.Context) ([]HubPendingFeed, error) {
 	return feeds, errors.Join(failures...)
 }
 
-
 // ObservePublicFeed persists one public fact for every interested account,
 // then advances expiry without requiring a robot callback. Per-account failures
 // are joined only after the other owners have had a chance to advance.
@@ -122,7 +118,6 @@ func (h *Hub) ObservePublicFeed(ctx context.Context, observation accountpkg.Pend
 	return errors.Join(failures...)
 }
 
-
 // AuthorizePublicFeed is called only by host composition after the public
 // symbol authority verifies account/instrument/SID identity, never over RPC.
 func (h *Hub) AuthorizePublicFeed(binding HubPendingFeed) error {
@@ -141,19 +136,16 @@ func (h *Hub) AuthorizePublicFeed(binding HubPendingFeed) error {
 	return nil
 }
 
-
 // PendingFeedAdmissionValidator belongs to host composition. In-process custom
 // clocks retain their existing application contract; remote clocks must prove
 // that their host can observe and retain the requested public feed.
 type PendingFeedAdmissionValidator func(context.Context, HubPendingFeed) error
-
 
 func (h *Hub) SetPendingFeedAdmission(validator PendingFeedAdmissionValidator) {
 	h.mu.Lock()
 	h.feedAdmission = validator
 	h.mu.Unlock()
 }
-
 
 func (h *Hub) applyPendingWithFeedAdmission(caller context.Context, account *accountpkg.SharedAccountBorrow, command accountpkg.PendingCommand) (int64, error) {
 	body, err := json.Marshal(command)

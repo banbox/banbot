@@ -2,9 +2,10 @@ package runner
 
 import (
 	"errors"
+	"strings"
+
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/internal/registry"
-	"strings"
 )
 
 type PortfolioPolicyFactory = fportfolio.PortfolioPolicyFactory

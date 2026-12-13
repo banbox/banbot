@@ -380,7 +380,7 @@ run_policy:
 
 `code_live.yml` 可沿用上面的 Go 选择或表达式配置，但须移除 `archive`，使用实时行情源，并提供或由已验证绑定补齐 Universe、SID 映射、schema 和 source version。多策略共用账户时明确 `capital_weight` 和账户/策略风险限制；预算来自对账后的账户状态。实盘使用 `equal`/`fixed`，当前驱动拒绝 `history-ic`。
 
-在自己维护行情与账户生命周期的 Go 应用中，可以调用 `runner.NewLive(c, sink, clock, output)`，启动时通过 `Warmup` 提交完整历史、用 `ValidateWarmup` 确认预热到目标网格，再用 `Observe` 提交带版本/可见时间的实时记录、`Flush` 推进决策、`Stop` 释放资源。历史驱动对应 `runner.Run(ctx,c,sink,output)`。这些是装配 API：仍须提供有效 Config、必要的预算/执行 sink 和输入，不是将 Plan 传进去就可以自动获得账户或行情。
+在自己维护行情与账户生命周期的 Go 应用中，可以调用 `runner.NewLive(ctx, c, sink, clock, output)`（`ctx` 是引擎生命周期的父 ctx），启动时通过 `Warmup` 提交完整历史、用 `ValidateWarmup` 确认预热到目标网格，再用 `Observe` 提交带版本/可见时间的实时记录、`Flush` 推进决策、`Stop` 释放资源。历史驱动对应 `runner.Run(ctx,c,sink,output)`。这些是装配 API：仍须提供有效 Config、必要的预算/执行 sink 和输入，不是将 Plan 传进去就可以自动获得账户或行情。
 
 ## 8. 多源与显式采样
 
@@ -450,7 +450,7 @@ combine: {method: fixed, weights: {value: 1, momentum: 1}}
 
 限制：这些引用只能在决策周期上使用，不能放进 `mtf.asof`；绑定别名不能叫 `fin` 或基本面表名；公式至少要引用一个数据流字段（例如 `kline.close`），否则没有可驱动决策网格的输入。
 
-提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `orm.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
+提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `refdata.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
 
 ## 9. 检查数值、有效性和因子效果
 

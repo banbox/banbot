@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // Reuse the existing behavioral contracts against both stores, including
 // cancellation races, late fees, contributor limits and trailing checkpoints.
 func TestStoreBackendParity(t *testing.T) {
@@ -47,7 +46,6 @@ func TestStoreBackendParity(t *testing.T) {
 		})
 	}
 }
-
 
 func TestMemoryStoreNoDatabaseLeaseAndAtomicRollback(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
@@ -123,7 +121,6 @@ func TestMemoryStoreNoDatabaseLeaseAndAtomicRollback(t *testing.T) {
 		t.Fatal("foreign scoped transaction accepted")
 	}
 }
-
 
 func TestMemoryStoreSnapshotAndEventParity(t *testing.T) {
 	var expectedSnapshot, expectedEvents string

@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // hubCloner compiles a deep copy of T once per type. LocalHubPort copies every request and response with it so
 // a caller never aliases Hub state (and the Hub never keeps a pointer into a caller's command), which is what
 // the socket's serialization used to guarantee. The copy follows the JSON view of the wire types, so it
@@ -29,18 +28,14 @@ func HubCloner[T any]() func(T) T {
 	}
 }
 
-
 type cloneFn func(dst, src reflect.Value)
-
 
 type cloneNode struct {
 	fn    cloneFn
 	plain bool // a plain assignment is an exact copy
 }
 
-
 type cloneBuilder struct{ memo map[reflect.Type]*cloneNode }
-
 
 var (
 	timeType       = reflect.TypeFor[time.Time]()
@@ -50,9 +45,7 @@ var (
 	textMarshaler  = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-
 func assignClone(dst, src reflect.Value) { dst.Set(src) }
-
 
 func (b *cloneBuilder) build(t reflect.Type) *cloneNode {
 	if n := b.memo[t]; n != nil {
@@ -82,7 +75,6 @@ func (b *cloneBuilder) build(t reflect.Type) *cloneNode {
 	}
 	return n
 }
-
 
 func (b *cloneBuilder) buildKind(t reflect.Type, n *cloneNode) {
 	switch t.Kind() {
@@ -166,13 +158,11 @@ func (b *cloneBuilder) buildKind(t reflect.Type, n *cloneNode) {
 	}
 }
 
-
 type cloneField struct {
 	index     int
 	omitEmpty bool
 	node      *cloneNode
 }
-
 
 func (b *cloneBuilder) buildStruct(t reflect.Type, n *cloneNode) {
 	var fields []cloneField
@@ -202,7 +192,6 @@ func (b *cloneBuilder) buildStruct(t reflect.Type, n *cloneNode) {
 		}
 	}
 }
-
 
 func cloneEmpty(v reflect.Value) bool {
 	switch v.Kind() {

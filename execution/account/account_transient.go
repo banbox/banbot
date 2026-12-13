@@ -11,24 +11,20 @@ import (
 	"go.uber.org/zap"
 )
 
-
 // ErrAccountQuoteNotVisible: the account market stream has no fresh depth for
 // an instrument yet (just after registration) or it went stale. Pending
 // execution cannot evaluate that instrument this tick; it is retried, never a
 // reason to freeze the account.
 var ErrAccountQuoteNotVisible = errors.New("execution: account depth not yet visible or stale")
 
-
 // fundingRecoveryInterval bounds how long the funding watermark may lag while
 // no reconciliation mismatch asks for a fetch. Venues settle funding every one
 // to eight hours; the income endpoint is heavily rate limited.
 const fundingRecoveryInterval = 5 * time.Minute
 
-
 // fundingRetryBackoff delays the next scheduled funding fetch after a
 // transient failure (an on-demand fetch after a cash mismatch is not delayed).
 const fundingRetryBackoff = 30 * time.Second
-
 
 // ExecutionTiming is the cadence of the private report worker of one SharedAccount (SharedExecutionOptions.Timing).
 // A zero field takes its default; tests inject short values instead of rewriting package state.
@@ -44,7 +40,6 @@ type ExecutionTiming struct {
 	ReconcileRacePause time.Duration
 }
 
-
 func (t ExecutionTiming) WithDefaults() ExecutionTiming {
 	if t.ReportTick <= 0 {
 		t.ReportTick = 5 * time.Second
@@ -58,15 +53,12 @@ func (t ExecutionTiming) WithDefaults() ExecutionTiming {
 	return t
 }
 
-
 // rateLimitDefaultPause is used when a rate-limit error carries no Retry-After.
 const RateLimitDefaultPause = 30 * time.Second
-
 
 // transientOutageAlarm is how long a transient read failure may persist before
 // it is logged as an error (it keeps the account unready meanwhile).
 const transientOutageAlarm = time.Minute
-
 
 // transientAccountReadError reports venue read failures expected to clear by
 // themselves: network failures, timeouts, rate limits, temporary bans, venue
@@ -92,11 +84,9 @@ func TransientAccountReadError(err error) bool {
 	return false
 }
 
-
 // TransientVenueReadError is transientAccountReadError for callers outside the
 // account owner (for example live data sources polling venue endpoints).
 func TransientVenueReadError(err error) bool { return TransientAccountReadError(err) }
-
 
 // transientOutage tracks one continuous run of transient read failures of the
 // report worker for logging. It is used by the worker goroutine only.
@@ -108,7 +98,6 @@ type TransientOutage struct {
 	// Retry-After window can escalate a 429 into an IP ban.
 	PauseUntilMS int64 `json:"-"`
 }
-
 
 // rateLimitPause is the back-off a rate-limit error asks for: the venue's
 // Retry-After when banexg carries it, else rateLimitDefaultPause.
@@ -123,7 +112,6 @@ func RateLimitPause(err error) time.Duration {
 	return RateLimitDefaultPause
 }
 
-
 // noteRateLimit extends the polling pause when err is a venue rate limit.
 func (o *TransientOutage) NoteRateLimit(stage string, err error) {
 	now := time.Now().UnixMilli()
@@ -133,10 +121,8 @@ func (o *TransientOutage) NoteRateLimit(stage string, err error) {
 	}
 }
 
-
 // paused reports whether periodic venue polling must wait for a rate limit.
 func (o *TransientOutage) Paused() bool { return time.Now().UnixMilli() < o.PauseUntilMS }
-
 
 // transient classifies err and logs the start of an outage (warn) and its
 // persistence beyond transientOutageAlarm (error, once).
@@ -156,7 +142,6 @@ func (o *TransientOutage) transient(stage string, err error) bool {
 	}
 	return true
 }
-
 
 func (o *TransientOutage) recovered() {
 	if o.sinceMS != 0 {

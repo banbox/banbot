@@ -12,7 +12,6 @@ import (
 	"go.uber.org/zap"
 )
 
-
 // The private report loop is three cooperating objects:
 //
 //   - freezePolicy decides what a failed step costs: a stop caused by the worker's own shutdown is ignored,
@@ -27,7 +26,6 @@ type freezePolicy struct {
 	borrow  *SharedAccountBorrow
 	journal *lifecycle.Journal
 }
-
 
 func (p *freezePolicy) fail(id string, cause error, now int64) {
 	// A step interrupted by this worker's own shutdown says nothing about
@@ -48,7 +46,6 @@ func (p *freezePolicy) fail(id string, cause error, now int64) {
 	p.journal.Record("error", "failed")
 }
 
-
 type reconciler struct {
 	ctx             context.Context
 	service         *SharedAccount
@@ -59,7 +56,6 @@ type reconciler struct {
 	lastFundingMS   int64
 	lastReconcileMS int64
 }
-
 
 // recoverCash fetches funding settlements. It is not run on every tick:
 // a reconciliation cash mismatch fetches on demand (settleAndReconcile),
@@ -78,7 +74,6 @@ func (r *reconciler) recoverCash() error {
 	r.lastFundingMS = time.Now().UnixMilli()
 	return nil
 }
-
 
 // settleAndReconcile returns (skipped, err). skipped means a transient
 // venue read failed: the account stays unready until a later attempt
@@ -115,7 +110,6 @@ func (r *reconciler) settleAndReconcile(id string) (bool, error) {
 	}
 	return false, err
 }
-
 
 // reconcile reports whether the worker keeps running (false: a failure froze the account).
 func (r *reconciler) reconcile(reason string) bool {
@@ -170,7 +164,6 @@ func (r *reconciler) reconcile(reason string) bool {
 	return true
 }
 
-
 // advanceOnly is the cheap periodic step of a reconciled account: pending execution on visible quotes.
 // handled is false when the account is not reconciled and a full reconciliation is due; stop is true when a
 // failure froze the account.
@@ -192,7 +185,6 @@ func (r *reconciler) advanceOnly() (handled, stop bool) {
 	return false, false
 }
 
-
 // afterOrderReport reconciles after a recovered order and advances pending execution.
 func (r *reconciler) afterOrderReport(orderID string, now int64) {
 	// A transient read failure leaves the account unready; the next periodic tick reconciles again.
@@ -213,7 +205,6 @@ func (r *reconciler) afterOrderReport(orderID string, now int64) {
 	}
 }
 
-
 type reportWorker struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -227,7 +218,6 @@ type reportWorker struct {
 	recon   *reconciler
 }
 
-
 func newReportWorker(ctx context.Context, cancel context.CancelFunc, service *SharedAccount, borrow *SharedAccountBorrow, stream <-chan BanexgStreamReport, journal *lifecycle.Journal) *reportWorker {
 	timing := service.Opts.Timing.WithDefaults()
 	outage := &TransientOutage{journal: journal}
@@ -236,13 +226,11 @@ func newReportWorker(ctx context.Context, cancel context.CancelFunc, service *Sh
 		recon: &reconciler{ctx: ctx, service: service, borrow: borrow, freeze: freeze, outage: outage, timing: timing}}
 }
 
-
 // stop ends the worker after a freeze: cancel the stream and join its translation work.
 func (w *reportWorker) stop() {
 	w.cancel()
 	w.service.joinReportSource(w.stream)
 }
-
 
 func (w *reportWorker) run() {
 	ticker := time.NewTicker(w.tick)
@@ -272,7 +260,6 @@ func (w *reportWorker) run() {
 	}
 }
 
-
 // onTick returns false when the worker must end.
 func (w *reportWorker) onTick() bool {
 	if w.outage.Paused() {
@@ -298,7 +285,6 @@ func (w *reportWorker) onTick() bool {
 	}
 	return true
 }
-
 
 // onReport handles one private report and returns false when the worker must end.
 func (w *reportWorker) onReport(report BanexgStreamReport) bool {

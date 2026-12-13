@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type PendingProtectionRequest struct {
 	Order      *ledger.PendingOrder
 	Instrument ledger.Instrument
@@ -20,20 +19,17 @@ type PendingProtectionRequest struct {
 	Policy     ledger.OrderPolicy
 }
 
-
 type PendingProtectionTrigger struct {
 	Strategy ledger.StrategyID
 	Lot      ledger.VirtualLotID
 	Kind     ledger.ProtectionKind
 }
 
-
 type PendingEntryRequest struct {
 	Order      *ledger.PendingOrder
 	Instrument ledger.Instrument
 	Policy     ledger.OrderPolicy
 }
-
 
 func pendingLot(snapshot ledger.AccountSnapshot, order *ledger.PendingOrder, instrument string) ledger.VirtualLot {
 	for _, lot := range snapshot.Lots {
@@ -44,7 +40,6 @@ func pendingLot(snapshot ledger.AccountSnapshot, order *ledger.PendingOrder, ins
 	return ledger.VirtualLot{}
 }
 
-
 func PendingQuote(quotes map[string]ledger.VisibleQuote, instrument string, now int64) (ledger.VisibleQuote, dnum.Dec, error) {
 	q, ok := quotes[instrument]
 	if !ok || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > now || q.ValidUntilMS <= now {
@@ -52,7 +47,6 @@ func PendingQuote(quotes map[string]ledger.VisibleQuote, instrument string, now 
 	}
 	return q, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), nil
 }
-
 
 func pendingEntryOrder(order ledger.StoredOrder, pending *ledger.PendingOrder, instrument string) bool {
 	if order.Intent.Instrument.ID != instrument || order.State == ledger.OrderFilled || order.State == ledger.OrderCanceled || order.State == ledger.OrderRejected {
@@ -65,7 +59,6 @@ func pendingEntryOrder(order ledger.StoredOrder, pending *ledger.PendingOrder, i
 	}
 	return false
 }
-
 
 func (s *SharedAccount) CancelPendingOrder(ctx context.Context, id string, now int64) error {
 	if err := s.executorFor(ctx).Cancel(id, now); err != nil {
@@ -80,7 +73,6 @@ func (s *SharedAccount) CancelPendingOrder(ctx context.Context, id string, now i
 	}
 	return nil
 }
-
 
 func (s *SharedAccount) cancelPendingReservations(ctx context.Context, snapshot ledger.AccountSnapshot, pending *ledger.PendingOrder, instrument string, kind ledger.IntentKind, now int64, limitsOnly bool) error {
 	orders := append([]ledger.StoredOrder(nil), snapshot.Orders...)
@@ -101,7 +93,6 @@ func (s *SharedAccount) cancelPendingReservations(ctx context.Context, snapshot 
 	return nil
 }
 
-
 // cancelPendingEntries settles the final venue highwater before callers change
 // virtual targets. A failed cancellation leaves the pending state retryable.
 func (s *SharedAccount) cancelPendingEntries(ctx context.Context, snapshot ledger.AccountSnapshot, pending *ledger.PendingOrder, instrument string, now int64, limitsOnly bool) error {
@@ -116,7 +107,6 @@ func (s *SharedAccount) cancelPendingEntries(ctx context.Context, snapshot ledge
 	}
 	return nil
 }
-
 
 // AdvancePendingProtections runs inside WithState. The caller persists the
 // pending checkpoints and translates trigger metadata into presentation tags.
@@ -173,7 +163,6 @@ func (s *SharedAccount) AdvancePendingProtections(ctx context.Context, requests 
 	}
 	return triggered, nil
 }
-
 
 // AdvancePendingEntries accounts for every pending entry/exit and the carried
 // factor targets, not just the orders being evaluated at this quote. Callers
@@ -309,7 +298,6 @@ func (s *SharedAccount) AdvancePendingEntries(ctx context.Context, requests []Pe
 	return nil
 }
 
-
 func (b *SharedAccountBorrow) AdvancePendingProtections(ctx context.Context, requests []PendingProtectionRequest, quotes map[string]ledger.VisibleQuote, now int64) ([]PendingProtectionTrigger, error) {
 	var triggered []PendingProtectionTrigger
 	err := b.Use(func(s *SharedAccount) error {
@@ -321,7 +309,6 @@ func (b *SharedAccountBorrow) AdvancePendingProtections(ctx context.Context, req
 	})
 	return triggered, err
 }
-
 
 func (b *SharedAccountBorrow) AdvancePendingEntries(ctx context.Context, requests []PendingEntryRequest, quotes map[string]ledger.VisibleQuote, now int64) error {
 	return b.Use(func(s *SharedAccount) error {

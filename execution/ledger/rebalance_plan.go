@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // prepareRebalance is validate -> plan -> commit (rebalance.go). Everything in this file is the pure part:
 // validateRebalance checks the request's shape, planRebalance turns the request, the account snapshot and a few
 // injected facts into the immutable Plan plus per-instrument work, and planCrossing / planLegOrders /
@@ -31,15 +30,13 @@ type RebalanceFacts struct {
 	PreviousInstruments []Instrument
 }
 
-
 // pendingRebalance is the planned work of one instrument.
 type PendingRebalance struct {
-	Request      InstrumentRebalance `json:"-"`
-	Coordination Coordination `json:"-"`
+	Request      InstrumentRebalance  `json:"-"`
+	Coordination Coordination         `json:"-"`
 	Observation  ExecutionObservation `json:"-"`
-	Intents      []EligibleIntent `json:"-"`
+	Intents      []EligibleIntent     `json:"-"`
 }
-
 
 // rebalancePlan is the outcome of planRebalance.
 type RebalancePlan struct {
@@ -49,7 +46,6 @@ type RebalancePlan struct {
 	// FrozenRisk is the request's risk context with the planning marks; every real order of the plan carries it.
 	FrozenRisk PortfolioRisk
 }
-
 
 // rebalanceRequestHash is the identity hash a plan is stored with.
 func RebalanceRequestHash(request CombinedRebalance) (string, error) {
@@ -61,7 +57,6 @@ func RebalanceRequestHash(request CombinedRebalance) (string, error) {
 	return hex.EncodeToString(hash[:]), nil
 }
 
-
 // validateRebalance checks the identity and validity window of a request.
 func ValidateRebalance(request CombinedRebalance) error {
 	if !CanonicalID(request.PlanID) || request.Sequence < 0 || request.DecisionMS < 0 || request.ExpiresMS <= request.DecisionMS || len(request.Requests) == 0 {
@@ -70,14 +65,12 @@ func ValidateRebalance(request CombinedRebalance) error {
 	return nil
 }
 
-
 type contributorKey struct {
 	strategy StrategyID
 	lot      VirtualLotID
 	side     OrderSide
 	kind     IntentKind
 }
-
 
 // planInstrument validates one instrument's request and builds its coordination, constraints and intents.
 func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts RebalanceFacts, plan *Plan) (PendingRebalance, error) {
@@ -175,7 +168,6 @@ func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts Reba
 	return p, nil
 }
 
-
 // carryDescriptors appends the instrument descriptors that carried targets need.
 func carryDescriptors(request CombinedRebalance, facts RebalanceFacts, seen map[string]bool, plan *Plan) error {
 	descriptors := make(map[string]Instrument)
@@ -205,7 +197,6 @@ func carryDescriptors(request CombinedRebalance, facts RebalanceFacts, seen map[
 	}
 	return nil
 }
-
 
 // checkCombinedBudget refuses a combined target that exceeds the account or a strategy budget. It returns the
 // marks the plan was valued at.
@@ -311,7 +302,6 @@ func checkCombinedBudget(request CombinedRebalance, snapshot AccountSnapshot, pe
 	return marks, nil
 }
 
-
 // planRebalance is the pure planning stage: it validates every instrument, the carried targets and the combined
 // budgets and returns the immutable plan with the per-instrument work. requestHash is rebalanceRequestHash.
 func PlanRebalance(request CombinedRebalance, requestHash string, facts RebalanceFacts) (RebalancePlan, error) {
@@ -361,13 +351,11 @@ func PlanRebalance(request CombinedRebalance, requestHash string, facts Rebalanc
 	return out, nil
 }
 
-
 // crossing is the internal netting of one instrument's opposing intents.
 type crossing struct {
 	Matches   []InternalMatch
 	Remaining map[VirtualIntentID]int64 // steps left for real orders
 }
-
 
 // planCrossing nets opposing eligible deltas of an instrument at the frozen midpoint, in stable id order.
 func PlanCrossing(p PendingRebalance, planID string, decisionMS int64) (crossing, error) {
@@ -408,7 +396,6 @@ func PlanCrossing(p PendingRebalance, planID string, decisionMS int64) (crossing
 	}
 	return out, nil
 }
-
 
 // planLegOrders builds the real orders of the coordinated legs and allocates the residual intents to them. offsets
 // are the open/close flags of the legs (nil when the market has none). remaining is consumed.
@@ -462,7 +449,6 @@ func PlanLegOrders(p PendingRebalance, remaining map[VirtualIntentID]int64, legs
 	}
 	return orders, nil
 }
-
 
 // planConditionalOrders builds the reduce-only native conditional orders of an instrument's reservations.
 func PlanConditionalOrders(p PendingRebalance, planID string, risk *PortfolioRisk) []OrderIntent {

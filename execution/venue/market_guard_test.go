@@ -9,12 +9,11 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	storepkg "github.com/banbox/banbot/execution/store"
 )
-
 
 func paperOrderIntent(id string, inst ledger.Instrument, side ledger.OrderSide, steps int64, price, limit string, at int64) ledger.OrderIntent {
 	o := ledger.OrderIntent{ID: id, PlanID: "p", Instrument: inst, Side: side, Steps: steps, SubmitAtMS: at,
@@ -24,7 +23,6 @@ func paperOrderIntent(id string, inst ledger.Instrument, side ledger.OrderSide, 
 	}
 	return o
 }
-
 
 // The simulated venue obeys the price band, the instrument status and the session, all from supplied data.
 func TestPaperMatcherGuards(t *testing.T) {
@@ -105,7 +103,6 @@ func TestPaperMatcherGuards(t *testing.T) {
 	}
 }
 
-
 // BarLimits reads the band from the series row; a missing calendar leaves the session unknown.
 func TestBarLimitsAndSessionState(t *testing.T) {
 	if up, down := ledger.BarLimits(map[string]any{"limit_up": int64(12), "limit_down": "x"}); up != 12 || down != 0 {
@@ -115,7 +112,6 @@ func TestBarLimitsAndSessionState(t *testing.T) {
 		t.Fatal("no calendar leaves the session unknown")
 	}
 }
-
 
 // Live: a venue order of a market with open/close flags carries banexg.ParamOffset from the ledger's split,
 // and a venue position report keeps each side with today's quantity.

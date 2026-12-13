@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // A coordinated plan reserves its complete account budget against bounded
 // frozen marks. Every first send rechecks that reservation against current
 // settled equity and strategy NAV, so fees/transfers cannot silently reuse an

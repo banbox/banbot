@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // HubRecoveryStatus is deliberately credential-free. A known account is not
 // protected merely because its ledger exists: authentication must be restored.
 type HubRecoveryStatus struct {
@@ -22,7 +21,6 @@ type HubRecoveryStatus struct {
 	State   string
 }
 
-
 const (
 	HubWaitingAuthentication = "waiting_authentication"
 	HubAccountInitializing   = "initializing"
@@ -30,12 +28,10 @@ const (
 	HubAccountStopped        = "stopped"
 )
 
-
 type hubRecoveryRegistry struct {
 	path    string
 	records map[ledger.AccountKey]HubRecoveryStatus
 }
-
 
 // NewHubWithRecovery remembers recovery obligations, not secrets. On restart
 // each account is explicitly waiting for a robot (or a credential provider) to
@@ -89,7 +85,6 @@ func NewHubWithRecovery(factory HubAccountFactory, path string) (*Hub, error) {
 	return h, nil
 }
 
-
 // rememberAccountLocked runs before account initialization while h.mu is held.
 func (h *Hub) rememberAccountLocked(request HubAccountRegistration) error {
 	r := h.recovery
@@ -135,7 +130,6 @@ func (h *Hub) rememberAccountLocked(request HubAccountRegistration) error {
 	return syncHubRecoveryDirectory(r.path)
 }
 
-
 func syncHubRecoveryDirectory(path string) error {
 	directory, err := os.Open(filepath.Dir(path))
 	if err != nil {
@@ -143,7 +137,6 @@ func syncHubRecoveryDirectory(path string) error {
 	}
 	return errors.Join(directory.Sync(), directory.Close())
 }
-
 
 func (h *Hub) RecoveryStatuses(ctx context.Context) ([]HubRecoveryStatus, error) {
 	if err := ctx.Err(); err != nil {

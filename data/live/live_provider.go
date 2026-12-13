@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -38,7 +39,7 @@ type LiveProvider struct {
 	data.FeederSet
 	Deps    *data.RuntimeDeps
 	catalog *source.DataSourceCatalog
-	Symbols *orm.Catalog
+	Symbols *ormCatalog.Catalog
 	*SeriesWatcher
 	OnDataSeries          func(msg *spider.SeriesMsg, rows []*orm.DataSeries) *errs.Error
 	handlerLock           sync.Mutex

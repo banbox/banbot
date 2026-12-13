@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/data/fundamentals"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -20,14 +22,14 @@ type HistProvider struct {
 	data.FeederSet
 	Deps                      *data.RuntimeDeps
 	catalog                   *source.DataSourceCatalog
-	Symbols                   *orm.Catalog
+	Symbols                   *ormCatalog.Catalog
 	getEnd                    data.FnGetInt64
 	maxTfSecs                 int
 	pBar                      *cliui.StagedPrg
 	allowDownload             bool
 	series                    map[string]*HistSeriesFeeder
 	seriesCB                  data.FnDataSeries
-	seriesRepo                orm.SeriesRepo
+	seriesRepo                ormSeries.SeriesRepo
 	seriesBatchRows           int
 	seriesPageBytes           int64
 	seriesPrefetchBudget      int
@@ -83,7 +85,7 @@ func NewHistProvider(deps *data.RuntimeDeps, callBack data.FnDataSeries, envEnd 
 	symbols, catalog := deps.Symbols, deps.Catalog
 	fundamentals.InstallFundamentals(deps)
 	wsSubs := deps.WsJobs(symbols)
-	seriesRepo := orm.NewSeriesRepo(deps.Store())
+	seriesRepo := ormSeries.NewSeriesRepo(deps.Store())
 	var p *HistProvider
 	p = &HistProvider{
 		FeederSet: data.FeederSet{

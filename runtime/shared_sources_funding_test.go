@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 )
@@ -57,7 +58,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "funded", Amount: 1})
 	f.rt.Clock.SetTimeMS(104)
-	f.rt.Symbols = orm.NewCatalogForVenue("fixture")
+	f.rt.Symbols = catalog.NewCatalogForVenue("fixture")
 	for _, symbol := range []*orm.Instrument{{ID: 1, Symbol: "BTC", Scope: "fixture", Kind: orm.KindPerp}, {ID: 2, Symbol: "factor-only", Scope: "fixture", Kind: orm.KindPerp}} {
 		if err := f.rt.Symbols.CacheChecked(symbol); err != nil {
 			t.Fatal(err)
@@ -85,14 +86,14 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	factorUnit := unit
 	factorUnit.ID = "factor-only"
 	sink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer engine.Stop()
 	secondCfg := c
 	secondCfg.StrategyID = "second-cs"
-	secondEngine, err := runner.NewLive(secondCfg, sink, f.rt.Clock.TimeMS, nil)
+	secondEngine, err := runner.NewLive(context.Background(), secondCfg, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 	}
 	application := hubOwnedFundingApplication{AccountApplication: f.rt.SharedExecution()}
 	sink := &faccount.AccountSink{Application: application, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: c.Execution.Instruments, AuthoritativeFunding: true}
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	explicit, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	explicit, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

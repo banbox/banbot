@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 
@@ -190,27 +191,27 @@ func TestMACrossAShareLotsAndT1(t *testing.T) {
 	})
 }
 
-// finFake serves the valuation statement from rows held in memory, like orm.Queries.LoadFinTimelines.
+// finFake serves the valuation statement from rows held in memory, like storage.Queries.LoadFinTimelines.
 type finFake struct {
-	rows map[int32][]*orm.FinRow
+	rows map[int32][]*ormFin.FinRow
 }
 
 func (f *finFake) valuation(sid int32, at time.Time, roe, pe float64) {
 	if f.rows == nil {
-		f.rows = map[int32][]*orm.FinRow{}
+		f.rows = map[int32][]*ormFin.FinRow{}
 	}
 	ms := at.UnixMilli()
-	f.rows[sid] = append(f.rows[sid], &orm.FinRow{Sid: sid, PubMS: ms, PeriodEnd: ms, Period: orm.FinPeriodDaily, Currency: "CNY",
+	f.rows[sid] = append(f.rows[sid], &ormFin.FinRow{Sid: sid, PubMS: ms, PeriodEnd: ms, Period: ormFin.FinPeriodDaily, Currency: "CNY",
 		Items: map[string]float64{"roe": roe, "pe_ttm": pe}})
 }
 
-func (f *finFake) load(_ context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
-	out := map[int32]*orm.FinTimeline{}
-	if opts.Statement != orm.FinValuation {
+func (f *finFake) load(_ context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, *errs.Error) {
+	out := map[int32]*ormFin.FinTimeline{}
+	if opts.Statement != ormFin.FinValuation {
 		return out, nil
 	}
 	for _, sid := range opts.Sids {
-		var rows []*orm.FinRow
+		var rows []*ormFin.FinRow
 		for _, row := range f.rows[sid] {
 			if opts.ToMS == 0 || row.PubMS <= opts.ToMS {
 				rows = append(rows, row)
@@ -219,7 +220,7 @@ func (f *finFake) load(_ context.Context, opts orm.FinLoadOptions) (map[int32]*o
 		if len(rows) == 0 {
 			continue
 		}
-		tl, err := orm.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
+		tl, err := ormFin.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
 		if err != nil {
 			return nil, errs.New(errs.CodeRunTime, err)
 		}

@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // The events of options and bonds on the account store. The Book does the account-level accounting (one
 // model for back-tests, the paper venue and the store); these functions attribute its result to the strategy
 // lots that hold the instrument.
@@ -79,7 +78,6 @@ func (s *Store) attributeCoupon(tx *StoreTxn, ev ledger.BookEvent, inst ledger.I
 	return s.payShares(tx, ev, currency, holders, shares, res.Cash[currency], false)
 }
 
-
 // resetActualAccrued restates the account's actual bond position after a coupon: its carried interest is
 // repaid (and, for a coupon paid at once, its income recorded). The Book holds the authoritative figures.
 func (s *Store) resetActualAccrued(tx *StoreTxn, inst ledger.Instrument, kind ledger.EventKind, pending bool, res ledger.EventResult, ev ledger.BookEvent) error {
@@ -93,7 +91,6 @@ func (s *Store) resetActualAccrued(tx *StoreTxn, inst ledger.Instrument, kind le
 	actual.Accrued = dnum.Zero
 	return s.writeRestatedActual(tx, actual)
 }
-
 
 // payCoupon pays a declared coupon to the holders of its record date and adds each lot's net interest income.
 func (s *Store) payCoupon(tx *StoreTxn, ev ledger.BookEvent, res ledger.EventResult) error {
@@ -148,7 +145,6 @@ func (s *Store) payCoupon(tx *StoreTxn, ev ledger.BookEvent, res ledger.EventRes
 	return k.write(receivablePrefix+ev.Ref, record)
 }
 
-
 // ---- redemption and expiry close ----
 
 // closeLots books the end of a position that is cashed out at a price: a bond's redemption (Price per 100 of
@@ -192,13 +188,13 @@ func (s *Store) closeLots(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Instrum
 	return s.restateActual(tx, ev, inst, after, res, "RealAccount"+string(ev.Kind))
 }
 
-
 // ---- exercise and assignment ----
 
 // delivery lot of a strategy: the underlying position an exercise or assignment gives it. One lot per
 // (option, strategy), so a restart or a second option on the same underlying never mixes deliveries.
-func deliveryLotID(option string) ledger.VirtualLotID { return ledger.VirtualLotID("delivery:" + option) }
-
+func deliveryLotID(option string) ledger.VirtualLotID {
+	return ledger.VirtualLotID("delivery:" + option)
+}
 
 // exerciseLots books the exercise of a long option (early, American) or the exercise / assignment at expiry of
 // a physically delivered one on the lots. The option leg of each lot closes at its intrinsic value (profit
@@ -343,14 +339,12 @@ func (s *Store) exerciseLots(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Inst
 	return s.restateActual(tx, ev, under, afterUnder, ledger.EventResult{}, "RealAccountDelivery")
 }
 
-
 func signedSteps(side ledger.OrderSide, steps int64) int64 {
 	if side == ledger.Sell {
 		return -steps
 	}
 	return steps
 }
-
 
 // ---- closed positions ----
 
@@ -364,7 +358,6 @@ func (s *Store) bookClosed(tx *StoreTxn, inst ledger.Instrument) (bool, error) {
 	return p != nil && p.Closed, err
 }
 
-
 func (s *Store) rejectBookClosed(tx *StoreTxn, inst ledger.Instrument) error {
 	closed, err := s.bookClosed(tx, inst)
 	if err != nil {
@@ -375,7 +368,6 @@ func (s *Store) rejectBookClosed(tx *StoreTxn, inst ledger.Instrument) error {
 	}
 	return nil
 }
-
 
 // ---- short option admission ----
 

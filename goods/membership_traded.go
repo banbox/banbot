@@ -3,9 +3,12 @@ package goods
 import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -120,8 +123,8 @@ func (f *TradedFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) 
 		last := arr[len(arr)-1]
 		bars[pair] = lastBar{timeMS: last.Time, volume: last.Volume, calID: calOf[pair]}
 	}
-	options := orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, tMS), deps.Storage)
-	if err = orm.FastBulkOHLCVWithSymbolStateAndOptions(deps.Symbols, deps.Exchange, pairs, timeframe, 0, tMS, 1,
+	options := storage.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, tMS), deps.Storage)
+	if err = download.FastBulkOHLCVWithSymbolStateAndOptions(deps.Symbols, deps.Exchange, pairs, timeframe, 0, tMS, 1,
 		handle, options); err != nil {
 		return nil, err
 	}

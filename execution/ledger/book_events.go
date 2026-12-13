@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // EventResult reports what a BookEvent did.
 type EventResult struct {
 	Applied bool
@@ -21,7 +20,6 @@ type EventResult struct {
 	Steps int64
 }
 
-
 func (r *EventResult) AddCash(currency string, amount dnum.Dec) {
 	if amount.IsZero() {
 		return
@@ -31,7 +29,6 @@ func (r *EventResult) AddCash(currency string, amount dnum.Dec) {
 	}
 	r.Cash[currency] = r.Cash[currency].Add(amount)
 }
-
 
 func eventPrint(ev *BookEvent) (uint64, error) {
 	cp := *ev // a copy escapes into the encoder, so that ev itself stays on the caller's stack
@@ -43,7 +40,6 @@ func eventPrint(ev *BookEvent) (uint64, error) {
 	h.Write(body)
 	return h.Sum64(), nil
 }
-
 
 // Apply books one ledger event. It is atomic and idempotent by ev.ID.
 //
@@ -93,7 +89,6 @@ func (b *Book) Apply(ev BookEvent) (EventResult, error) {
 	return res, err
 }
 
-
 func (b *Book) ApplyInto(ev *BookEvent, res *EventResult) error {
 	switch ev.Kind {
 	case EventDeposit, EventWithdraw:
@@ -141,11 +136,9 @@ func (b *Book) ApplyInto(ev *BookEvent, res *EventResult) error {
 	return fmt.Errorf("execution: unknown ledger event kind %q", ev.Kind)
 }
 
-
 func notApplicable(bi *BookInst, what string) error {
 	return fmt.Errorf("%w: %s has no %s", ErrNotApplicable, bi.ID, what)
 }
-
 
 func (b *Book) applyTransfer(ev *BookEvent, res *EventResult) error {
 	if !ev.Amount.IsPositive() {
@@ -167,7 +160,6 @@ func (b *Book) applyTransfer(ev *BookEvent, res *EventResult) error {
 	b.Emit(BookEntry{Currency: ev.Currency, Cash: amount})
 	return nil
 }
-
 
 func (b *Book) applyConvert(ev *BookEvent, res *EventResult) error {
 	if !ev.Amount.IsPositive() || !ev.Rate.IsPositive() || ev.Currency == ev.ToCurrency {
@@ -193,7 +185,6 @@ func (b *Book) applyConvert(ev *BookEvent, res *EventResult) error {
 	b.Emit(BookEntry{Currency: ev.ToCurrency, Cash: got, Price: ev.Rate})
 	return nil
 }
-
 
 func (b *Book) applyRoll(ev *BookEvent, res *EventResult) error {
 	if ev.TradingDay <= 0 {
@@ -280,7 +271,6 @@ func (b *Book) applyRoll(ev *BookEvent, res *EventResult) error {
 	return nil
 }
 
-
 // settleCash credits an event's cash to settled cash of the currency and records the result.
 func (b *Book) settleCash(res *EventResult, currency string, amount dnum.Dec) error {
 	if _, _, err := b.Credit(currency, amount, 0, ""); err != nil {
@@ -289,7 +279,6 @@ func (b *Book) settleCash(res *EventResult, currency string, amount dnum.Dec) er
 	res.AddCash(currency, amount)
 	return nil
 }
-
 
 func (b *Book) applyMark(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !bi.settle.DailyMark || bi.IsCashSettled() {
@@ -319,7 +308,6 @@ func (b *Book) applyMark(ev *BookEvent, bi *BookInst, p *Position, res *EventRes
 	return b.settleCash(res, bi.SettlementCurrency, total)
 }
 
-
 func (b *Book) applyFunding(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !bi.HasPerpetualFunding() {
 		return notApplicable(bi, "funding")
@@ -339,11 +327,9 @@ func (b *Book) applyFunding(ev *BookEvent, bi *BookInst, p *Position, res *Event
 	return b.settleCash(res, bi.SettlementCurrency, amount)
 }
 
-
 func (b *Book) units(bi *BookInst, steps int64) dnum.Dec {
 	return dnum.NewFromInt(steps).Mul(bi.QuantityStep)
 }
-
 
 func (b *Book) eventCurrency(ev *BookEvent, bi *BookInst) string {
 	if ev.Currency != "" {
@@ -351,7 +337,6 @@ func (b *Book) eventCurrency(ev *BookEvent, bi *BookInst) string {
 	}
 	return bi.SettlementCurrency
 }
-
 
 func (b *Book) applySwap(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !bi.settle.Swap {
@@ -368,7 +353,6 @@ func (b *Book) applySwap(ev *BookEvent, bi *BookInst, p *Position, res *EventRes
 	b.Emit(BookEntry{Instrument: bi.ID, Currency: currency, Cash: amount})
 	return b.settleCash(res, currency, amount)
 }
-
 
 func (b *Book) applyDividend(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if bi.Rules != nil && !bi.settle.Dividend {
@@ -404,7 +388,6 @@ func (b *Book) applyDividend(ev *BookEvent, bi *BookInst, p *Position, res *Even
 	return nil
 }
 
-
 func (b *Book) applyDividendPay(ev *BookEvent, res *EventResult) error {
 	r, err := b.receivable(ev.Ref, false)
 	if err != nil {
@@ -435,7 +418,6 @@ func (b *Book) applyDividendPay(ev *BookEvent, res *EventResult) error {
 	b.Emit(BookEntry{Instrument: r.Instrument, Currency: r.Currency, Cash: amount, Receivable: amount.Neg()})
 	return nil
 }
-
 
 func (b *Book) applySplit(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !ev.Ratio.IsPositive() || ev.Price.IsNegative() {
@@ -498,7 +480,6 @@ func (b *Book) applySplit(ev *BookEvent, bi *BookInst, p *Position, res *EventRe
 	return nil
 }
 
-
 func (b *Book) applyRights(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !bi.IsSpot() {
 		return notApplicable(bi, "rights issues")
@@ -526,7 +507,6 @@ func (b *Book) applyRights(ev *BookEvent, bi *BookInst, p *Position, res *EventR
 		Currency: bi.SettlementCurrency, Cash: paid.Neg()})
 	return b.settleCash(res, bi.SettlementCurrency, paid.Neg())
 }
-
 
 func (b *Book) applyTerminal(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if ev.Price.IsNegative() {
@@ -603,7 +583,6 @@ func (b *Book) applyTerminal(ev *BookEvent, bi *BookInst, p *Position, res *Even
 	return nil
 }
 
-
 func (b *Book) applyCoupon(ev *BookEvent, bi *BookInst, p *Position, res *EventResult) error {
 	if !bi.settle.Accrued {
 		return notApplicable(bi, "coupon payments")
@@ -638,7 +617,6 @@ func (b *Book) applyCoupon(ev *BookEvent, bi *BookInst, p *Position, res *EventR
 	b.Emit(BookEntry{Instrument: bi.ID, Currency: currency, Price: ev.PerUnit, Cash: amount})
 	return b.settleCash(res, currency, amount)
 }
-
 
 func (b *Book) applyVenuePosition(ev *BookEvent, bi *BookInst, p *Position) error {
 	for _, side := range [2]PosSide{Long, Short} {

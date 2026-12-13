@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -17,7 +18,7 @@ func fillLacksTest(a *pipeline.BarAssembler, deps *RuntimeDeps, exs *orm.Instrum
 }
 
 func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{{
 		ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {

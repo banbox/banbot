@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // SenderIdentity is physical account ownership, independent of settlement
 // partitions. Ledger account IDs continue to include SettlementDomain.
 func SenderIdentity(key ledger.AccountKey) string {
@@ -19,7 +18,6 @@ func SenderIdentity(key ledger.AccountKey) string {
 	hash := sha256.Sum256(body)
 	return hex.EncodeToString(hash[:])
 }
-
 
 func AcquireSenderLeases(key ledger.AccountKey, domains []string, dir string) (func() error, error) {
 	physical, err := AcquireStoreLease(SenderIdentity(key), dir)
@@ -58,7 +56,6 @@ func AcquireSenderLeases(key ledger.AccountKey, domains []string, dir string) (f
 	}
 	return release, nil
 }
-
 
 // A kernel-held account lease has no TTL or stealing path. Store.Close joins
 // gated operations before releasing it; process exit releases its OS handle.

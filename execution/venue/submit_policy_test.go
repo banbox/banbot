@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func policyOwner(t *testing.T, cfg account.SubmitGuardConfig) (*store.Store, *account.OwnerExecutor, *fakeBanexgSession, ledger.OrderIntent) {
 	t.Helper()
 	s, h, exchange, _, config := banexgFixture(t)
@@ -29,11 +28,9 @@ func policyOwner(t *testing.T, cfg account.SubmitGuardConfig) (*store.Store, *ac
 	return s, owner, exchange, intent
 }
 
-
 func fastGuard() account.SubmitGuardConfig {
 	return account.SubmitGuardConfig{ThrottleBase: time.Millisecond, ThrottleCap: 4 * time.Millisecond, ThrottleTotal: 200 * time.Millisecond, ThrottleAttempts: 4}
 }
-
 
 // A rate limit answered by the venue is repeated with a bounded backoff under the same client order id, and the
 // order then goes through.
@@ -60,7 +57,6 @@ func TestSubmitThrottledIsRetriedWithinTheBound(t *testing.T) {
 	}
 }
 
-
 // Past the attempts the order ends refused with the typed throttle code (nothing was created), never Unknown.
 func TestSubmitThrottledExhaustionEndsRefused(t *testing.T) {
 	s, owner, exchange, intent := policyOwner(t, fastGuard())
@@ -77,7 +73,6 @@ func TestSubmitThrottledExhaustionEndsRefused(t *testing.T) {
 		t.Fatalf("calls=%d state=%s code=%s", calls, got.State, s.OrderRefusalCode(context.Background(), got))
 	}
 }
-
 
 // The total backoff time is a bound of its own.
 func TestSubmitThrottledTotalTimeBound(t *testing.T) {
@@ -96,7 +91,6 @@ func TestSubmitThrottledTotalTimeBound(t *testing.T) {
 	}
 }
 
-
 // An unknown outcome is never resent by the policy; the order stays Unknown.
 func TestSubmitUnknownOutcomeIsNeverResent(t *testing.T) {
 	s, owner, exchange, intent := policyOwner(t, fastGuard())
@@ -112,7 +106,6 @@ func TestSubmitUnknownOutcomeIsNeverResent(t *testing.T) {
 		t.Fatalf("calls=%d state=%s", calls, got.State)
 	}
 }
-
 
 // Every business refusal maps to its typed code and none is retried.
 func TestSubmitRefusalCodesAreTypedAndFinal(t *testing.T) {
@@ -139,7 +132,6 @@ func TestSubmitRefusalCodesAreTypedAndFinal(t *testing.T) {
 		})
 	}
 }
-
 
 // The order-rate guard trips on the order that exceeds the window and stays halted until reset.
 func TestSubmitGuardTripsAndStaysHalted(t *testing.T) {
@@ -169,7 +161,6 @@ func TestSubmitGuardTripsAndStaysHalted(t *testing.T) {
 	}
 }
 
-
 // A halted account sends nothing: the order stays Prepared and the adapter is not called.
 func TestSubmitGuardHaltedSendsNothing(t *testing.T) {
 	s, owner, exchange, intent := policyOwner(t, account.SubmitGuardConfig{MaxOrders: 1})
@@ -186,7 +177,6 @@ func TestSubmitGuardHaltedSendsNothing(t *testing.T) {
 		t.Fatal(got.State)
 	}
 }
-
 
 func TestSubmitPolicyTableCoversEveryClass(t *testing.T) {
 	seen := map[account.SubmitClass]bool{}

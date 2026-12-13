@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -22,7 +23,7 @@ const (
 	// publish the day's reports and valuation snapshots after the close.
 	FinSyncDelayMS = 30 * 60000
 	// finScheduledIntervalMS is the minimum interval of a scheduled sync. It is shorter than the default of
-	// orm.SyncFundamentalsDue so that the sync after today's close is not skipped because the runtime was
+	// fin.SyncFundamentalsDue so that the sync after today's close is not skipped because the runtime was
 	// started (and synced) this morning.
 	finScheduledIntervalMS = 4 * 3600000
 	finSchedulerTick       = time.Minute
@@ -59,7 +60,7 @@ func NewFinScheduler(deps *data.RuntimeDeps) *FinScheduler {
 		s.Refresh = deps.Strategies.RefreshFundamentals
 	}
 	s.Ensure = func(ctx context.Context, instruments []*orm.Instrument, statements []string, nowMS int64) {
-		ensureFundamentals(ctx, deps, instruments, orm.FinSyncOptions{Statements: statements, NowMS: nowMS,
+		ensureFundamentals(ctx, deps, instruments, fin.FinSyncOptions{Statements: statements, NowMS: nowMS,
 			MinIntervalMS: finScheduledIntervalMS})
 	}
 	return s

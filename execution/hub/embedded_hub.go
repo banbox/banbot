@@ -7,11 +7,10 @@ import (
 	"sync"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 // EmbeddedHub exposes an ALREADY BUILT, host-owned SharedAccount through an
 // in-process Hub, so an embedded production robot can run the same Hub-facing
@@ -36,7 +35,6 @@ type EmbeddedHub struct {
 	once   sync.Once
 }
 
-
 // NewEmbeddedHub registers account as a production Hub account. tick must be
 // positive; the tick does nothing until the account is reconciled.
 func NewEmbeddedHub(parent context.Context, account *accountpkg.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
@@ -60,14 +58,11 @@ func NewEmbeddedHub(parent context.Context, account *accountpkg.SharedAccount, t
 	return e, nil
 }
 
-
 // Port is the robot-side command surface of the embedded account.
 func (e *EmbeddedHub) Port() *LocalHubPort { return e.port }
 
-
 // TickError is the last pending-execution tick failure, nil after a success.
 func (e *EmbeddedHub) TickError() error { e.mu.Lock(); defer e.mu.Unlock(); return e.err }
-
 
 func (e *EmbeddedHub) run(ctx context.Context, account *accountpkg.SharedAccount, tick time.Duration) {
 	defer close(e.done)
@@ -103,7 +98,6 @@ func (e *EmbeddedHub) run(ctx context.Context, account *accountpkg.SharedAccount
 		}
 	}
 }
-
 
 // Close stops the tick and the Hub. It is idempotent and never closes the account.
 func (e *EmbeddedHub) Close() error {

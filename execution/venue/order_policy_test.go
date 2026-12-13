@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestSubmissionPolicyDoesNotChangeMatching(t *testing.T) {
 	for _, tc := range []struct {
 		mode      ledger.OrderMode
@@ -40,7 +39,6 @@ func TestSubmissionPolicyDoesNotChangeMatching(t *testing.T) {
 		}
 	}
 }
-
 
 func TestSubmissionPolicyCannotBypassTriggerOrExpiry(t *testing.T) {
 	i := testIntent(ledger.Buy)

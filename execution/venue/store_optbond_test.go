@@ -17,7 +17,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // A store account carrying bonds and options: the same events as the in-memory Book (the oracle), attributed to
 // the strategy lots, persisted so that a restart at any point applies each exactly once.
 
@@ -34,7 +33,6 @@ type obWorld struct {
 	ny     *time.Location
 	seq    int64
 }
-
 
 func newOBWorld(t *testing.T, memory bool, insts ...ledger.Instrument) *obWorld {
 	t.Helper()
@@ -53,7 +51,6 @@ func newOBWorld(t *testing.T, memory bool, insts ...ledger.Instrument) *obWorld 
 	t.Cleanup(func() { w.close() })
 	return w
 }
-
 
 func (w *obWorld) Open() {
 	var err error
@@ -78,7 +75,6 @@ func (w *obWorld) Open() {
 	}
 }
 
-
 func (w *obWorld) close() {
 	if w.s != nil {
 		w.reg.Close()
@@ -86,7 +82,6 @@ func (w *obWorld) close() {
 		w.s = nil
 	}
 }
-
 
 // restart reopens the SQLite store (a memory store has no second life).
 func (w *obWorld) restart() {
@@ -96,7 +91,6 @@ func (w *obWorld) restart() {
 	w.close()
 	w.Open()
 }
-
 
 func (w *obWorld) fund() {
 	w.t.Helper()
@@ -111,7 +105,6 @@ func (w *obWorld) fund() {
 	}
 }
 
-
 func (w *obWorld) ms(at string) int64 {
 	w.t.Helper()
 	v, err := time.ParseInLocation("2006-01-02 15:04", at, w.ny)
@@ -120,7 +113,6 @@ func (w *obWorld) ms(at string) int64 {
 	}
 	return v.UnixMilli()
 }
-
 
 // order prepares one order of the instrument split over strategies (steps per strategy, entry or exit).
 func (w *obWorld) order(inst ledger.Instrument, side ledger.OrderSide, kind ledger.IntentKind, at string, price string, parts map[string]int64) (ledger.OrderIntent, int64, error) {
@@ -150,7 +142,6 @@ func (w *obWorld) order(inst ledger.Instrument, side ledger.OrderSide, kind ledg
 	return order, atMS, w.s.PrepareOrder(ctx, order, atMS)
 }
 
-
 // trade fills one order completely at price with the fee.
 func (w *obWorld) Trade(inst ledger.Instrument, side ledger.OrderSide, kind ledger.IntentKind, at string, price, fee string, parts map[string]int64) {
 	w.t.Helper()
@@ -166,7 +157,6 @@ func (w *obWorld) Trade(inst ledger.Instrument, side ledger.OrderSide, kind ledg
 	}
 }
 
-
 func (w *obWorld) event(ev ledger.BookEvent, wantApplied bool) {
 	w.t.Helper()
 	applied, err := w.s.ApplyBookEvent(context.Background(), ev)
@@ -178,14 +168,12 @@ func (w *obWorld) event(ev ledger.BookEvent, wantApplied bool) {
 	}
 }
 
-
 type obState struct {
 	account, unassigned dnum.Dec
 	strategy            map[ledger.StrategyID]dnum.Dec
 	lots                map[string]string // "strategy/lot" -> steps accrued income
 	book                dnum.Dec
 }
-
 
 func (w *obWorld) state() obState {
 	w.t.Helper()
@@ -209,7 +197,6 @@ func (w *obWorld) state() obState {
 	return st
 }
 
-
 func (w *obWorld) sameAs(want obState) {
 	w.t.Helper()
 	got := w.state()
@@ -220,7 +207,6 @@ func (w *obWorld) sameAs(want obState) {
 		w.t.Fatalf("the Book cash %s differs from the account cash %s", got.book, got.account)
 	}
 }
-
 
 func obNote(t *testing.T, ny *time.Location, patch *rule.Patch) ledger.Instrument {
 	at := func(s string) int64 {
@@ -236,7 +222,6 @@ func obNote(t *testing.T, ny *time.Location, patch *rule.Patch) ledger.Instrumen
 		Tick: 0.001, QtyStep: 1, QtyUnit: "face", Accrued: rule.Yes, Override: patch}, 2, func(is *ledger.InstrumentSpec) { is.Bond, is.Calendar = terms, "XNYS" })
 }
 
-
 // stages runs a sequence of steps; after each one the store is restarted (SQLite) and compared with its state
 // before, and every event applied so far is replayed: each must be absorbed (applied=false) without a change.
 type obStage struct {
@@ -244,7 +229,6 @@ type obStage struct {
 	run   func()
 	check func(st obState)
 }
-
 
 func (w *obWorld) stages(done *[]ledger.BookEvent, steps []obStage) {
 	for _, step := range steps {
@@ -264,14 +248,12 @@ func (w *obWorld) stages(done *[]ledger.BookEvent, steps []obStage) {
 	}
 }
 
-
 func decEq(t *testing.T, what string, got dnum.Dec, want string) {
 	t.Helper()
 	if !got.Equal(bd(want)) {
 		t.Fatalf("%s = %s, want %s", what, got, want)
 	}
 }
-
 
 // The note of the back-test scenario (biz TestScenarioBondCarryCouponAndRedemption) on the store: bought for
 // USD 100,000 face at 99.50 by two strategies (60/40), accrued 197.80 to the T+1 settlement date, the coupon
@@ -349,12 +331,10 @@ func TestStoreBondLifecycleMatchesBookAndSurvivesRestart(t *testing.T) {
 	})
 }
 
-
 func obUnderlying(t *testing.T) ledger.Instrument {
 	return bookInstrument(t, "AAPL", "us_stock", rule.Spec{Symbol: "AAPL", Scope: "XNAS", Asset: "stock", Kind: rule.KindSpot, Quote: "USD", Settle: "USD",
 		Tick: 0.01, QtyStep: 1}, 2, func(is *ledger.InstrumentSpec) { is.Calendar = "XNYS" })
 }
-
 
 func obOption(t *testing.T, w *obWorld, profile, right string, delivery string, patch *rule.Patch) ledger.Instrument {
 	expiry := w.ms("2024-06-14 16:00")
@@ -363,7 +343,6 @@ func obOption(t *testing.T, w *obWorld, profile, right string, delivery string, 
 		Multiplier: 100, Tick: 0.01, QtyStep: 1, Delivery: delivery, Exercise: ledger.ExerciseEuropean, ShortSell: rule.Yes, Override: patch}, 2,
 		func(is *ledger.InstrumentSpec) { is.Option, is.Calendar, is.ExpiryMS = opt, "XNYS", expiry })
 }
-
 
 func obWorldWithOption(t *testing.T, memory bool, delivery string, patch *rule.Patch) (*obWorld, ledger.Instrument, ledger.Instrument) {
 	// the option needs the world's clock for its expiry: build a throwaway world to read it
@@ -374,7 +353,6 @@ func obWorldWithOption(t *testing.T, memory bool, delivery string, patch *rule.P
 	w := newOBWorld(t, memory, under, option)
 	return w, under, option
 }
-
 
 func obOracle(t *testing.T, insts ...ledger.Instrument) *ledger.Book {
 	b, err := ledger.NewBook(ledger.BookOptions{Base: "USD"})
@@ -392,11 +370,9 @@ func obOracle(t *testing.T, insts ...ledger.Instrument) *ledger.Book {
 	return b
 }
 
-
 func obFee(total string) *ledger.FeeBreakdown {
 	return &ledger.FeeBreakdown{Currency: "USD", Total: bd(total), Commission: bd(total)}
 }
-
 
 // A short option is admitted only with a margin: the venue's amount or the rule set's model, the underlying's
 // price to apply it to, and the cash to cover it. Refusals are typed OrderRejections.
@@ -441,7 +417,6 @@ func TestStoreShortOptionAdmission(t *testing.T) {
 		}
 	})
 }
-
 
 // Long and short lots of one call, closed or exercised at expiry: every lot realises its own basis, the account
 // cash equals the in-memory Book's, and a restart at any point applies each event once.
@@ -533,7 +508,6 @@ func TestStoreOptionEventsMatchBookAndSurviveRestart(t *testing.T) {
 	}
 }
 
-
 // A venue that expired the option or redeemed the note while the engine was down: the venue's snapshot is the
 // fact. ExplainVenueSettlement books the terminal event with the amount the cash proves, the account then
 // reconciles, and the scheduled event arriving afterwards is dropped (ErrEventReused), never double counted.
@@ -577,7 +551,6 @@ func TestStoreExplainsVenueSideSettlement(t *testing.T) {
 		}
 	})
 }
-
 
 // A coupon and the redemption the venue paid while the engine was down are explained from its cash when the
 // coupon date is after the last rolled day, they equal the Book's events, a restart keeps them, and a scheduled

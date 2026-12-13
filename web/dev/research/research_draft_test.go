@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/banbox/banexg"
 
@@ -173,7 +174,7 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 
 func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
-	s.Data.Symbols = orm.NewCatalogForVenue("binance")
+	s.Data.Symbols = catalog.NewCatalogForVenue("binance")
 	const pair = "ETH/USDT:USDT"
 	if err := s.Data.Symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "binance", Kind: orm.KindPerp, Symbol: pair}}); err != nil {
 		t.Fatal(err)

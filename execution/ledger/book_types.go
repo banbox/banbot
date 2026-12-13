@@ -8,16 +8,13 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // PosSide is a position direction. Its numeric value is the sign of the position.
 type PosSide int8
-
 
 const (
 	Long  PosSide = 1
 	Short PosSide = -1
 )
-
 
 func (s PosSide) String() string {
 	if s == Short {
@@ -26,13 +23,11 @@ func (s PosSide) String() string {
 	return "long"
 }
 
-
 // LockTranche is a quantity that cannot be sold until Days more trading-day rolls have passed (T+N).
 type LockTranche struct {
 	Steps int64
 	Days  int
 }
-
 
 // SidePosition is one direction of a position. Quantities are instrument steps.
 //
@@ -50,9 +45,7 @@ type SidePosition struct {
 	Accrued dnum.Dec
 }
 
-
 func (p SidePosition) Total() int64 { return p.Today + p.Yesterday }
-
 
 // Locked is the quantity under a T+N sell lock.
 func (p SidePosition) Locked() int64 {
@@ -63,12 +56,10 @@ func (p SidePosition) Locked() int64 {
 	return n
 }
 
-
 // Sellable is the quantity a new reduce order may close now.
 func (p SidePosition) Sellable() int64 {
 	return max(0, p.Total()-p.Locked()-p.Frozen)
 }
-
 
 func (p *SidePosition) Clone() SidePosition {
 	c := *p
@@ -77,7 +68,6 @@ func (p *SidePosition) Clone() SidePosition {
 	}
 	return c
 }
-
 
 // Position is the account's holding of one instrument. A one-way (net) instrument has at most one non-empty
 // side; a two-sided one may hold both.
@@ -102,7 +92,6 @@ type Position struct {
 	Closed bool `json:",omitempty"`
 }
 
-
 // Side returns the long or short half.
 func (p *Position) Side(side PosSide) *SidePosition {
 	if side == Short {
@@ -111,10 +100,8 @@ func (p *Position) Side(side PosSide) *SidePosition {
 	return &p.Long
 }
 
-
 // Net is the signed quantity in steps.
 func (p Position) Net() int64 { return p.Long.Total() - p.Short.Total() }
-
 
 func (p *Position) Clone() Position {
 	c := *p
@@ -122,14 +109,12 @@ func (p *Position) Clone() Position {
 	return c
 }
 
-
 // CashTranche is an amount that becomes settled cash after Days more rolls of Calendar.
 type CashTranche struct {
 	Amount   dnum.Dec
 	Days     int
 	Calendar string `json:",omitempty"`
 }
-
 
 // CashAccount is the cash of one currency.
 //
@@ -147,7 +132,6 @@ type CashAccount struct {
 	Receivable dnum.Dec
 }
 
-
 // UnsettledTotal sums the unsettled tranches.
 func (c CashAccount) UnsettledTotal() dnum.Dec {
 	sum := dnum.Zero
@@ -157,10 +141,8 @@ func (c CashAccount) UnsettledTotal() dnum.Dec {
 	return sum
 }
 
-
 // Total is settled plus unsettled cash (receivables are not cash yet).
 func (c CashAccount) Total() dnum.Dec { return c.Available.Add(c.UnsettledTotal()) }
-
 
 // BuyingPower is what a new purchase may spend: settled cash, plus unsettled proceeds when reuse is allowed,
 // less reservations.
@@ -172,12 +154,10 @@ func (c CashAccount) BuyingPower(reuse bool) dnum.Dec {
 	return v
 }
 
-
 // Withdrawable is settled cash that is neither reserved nor already spent against unsettled proceeds.
 func (c CashAccount) Withdrawable() dnum.Dec {
 	return dnum.Max(dnum.Zero, c.Available.Sub(c.Frozen))
 }
-
 
 func (c *CashAccount) Clone() CashAccount {
 	d := *c
@@ -186,7 +166,6 @@ func (c *CashAccount) Clone() CashAccount {
 	}
 	return d
 }
-
 
 // FeeBreakdown is the itemised fee of a fill or order, all in Currency.
 type FeeBreakdown struct {
@@ -198,7 +177,6 @@ type FeeBreakdown struct {
 	Exchange   dnum.Dec
 	Other      dnum.Dec // regulatory, clearing and unclassified components
 }
-
 
 func (f *FeeBreakdown) add(typ string, amount dnum.Dec) {
 	switch typ {
@@ -216,7 +194,6 @@ func (f *FeeBreakdown) add(typ string, amount dnum.Dec) {
 	f.Total = f.Total.Add(amount)
 }
 
-
 func (f *FeeBreakdown) merge(o FeeBreakdown) {
 	if f.Currency == "" {
 		f.Currency = o.Currency
@@ -224,7 +201,6 @@ func (f *FeeBreakdown) merge(o FeeBreakdown) {
 	f.Total, f.Commission, f.Tax = f.Total.Add(o.Total), f.Commission.Add(o.Commission), f.Tax.Add(o.Tax)
 	f.Transfer, f.Exchange, f.Other = f.Transfer.Add(o.Transfer), f.Exchange.Add(o.Exchange), f.Other.Add(o.Other)
 }
-
 
 // BookOrder is the ledger's state of one working order: the reservations it holds and the running fee state
 // that makes per-order minimums and caps apply once across its partial fills.
@@ -243,7 +219,6 @@ type BookOrder struct {
 	Closed      bool         `json:",omitempty"`
 }
 
-
 // Receivable is cash declared for the account and not yet paid.
 type Receivable struct {
 	ID         string // the declaring event
@@ -257,7 +232,6 @@ type Receivable struct {
 	// restarted settlement host schedules the payment from it (SettleHost.SetSource).
 	PayAtMS int64 `json:",omitempty"`
 }
-
 
 // BookEntry is one line of the ledger journal. Every applied event writes at least one.
 type BookEntry struct {
@@ -285,10 +259,8 @@ type BookEntry struct {
 	Note    string    `json:",omitempty"`
 }
 
-
 // EventKind names a ledger event other than a trade.
 type EventKind string
-
 
 const (
 	EventDeposit       EventKind = "Deposit"       // Currency, Amount
@@ -312,7 +284,6 @@ const (
 	EventVenuePosition EventKind = "VenuePosition" // Instrument, Long / Short as reported by the venue
 )
 
-
 // VenueSide is one direction of a venue position report, in steps.
 type VenueSide struct {
 	Total int64
@@ -320,7 +291,6 @@ type VenueSide struct {
 	// TodayKnown says the venue distinguishes today's quantity; otherwise only Total is authoritative.
 	TodayKnown bool `json:",omitempty"`
 }
-
 
 // BookEvent is a ledger event other than a trade. ID is its idempotency key: applying the same event twice
 // changes nothing, reusing an ID with different content is an error.
@@ -354,7 +324,6 @@ type BookEvent struct {
 	Short *VenueSide `json:",omitempty"`
 }
 
-
 // Trade is one fill.
 type Trade struct {
 	ID         string // idempotency key
@@ -382,7 +351,6 @@ type Trade struct {
 	Venue bool
 }
 
-
 // TradeLeg is the part of a fill that changed one position bucket set.
 type TradeLeg struct {
 	Side      PosSide
@@ -393,7 +361,6 @@ type TradeLeg struct {
 	Realized  dnum.Dec
 	Fee       FeeBreakdown
 }
-
 
 // TradeResult reports what a fill did.
 type TradeResult struct {
@@ -411,7 +378,6 @@ type TradeResult struct {
 	FeeAlt  dnum.Dec
 }
 
-
 // Errors of the ledger.
 var (
 	ErrUnknownInstrument = errors.New("execution: instrument is not registered in the ledger")
@@ -428,7 +394,6 @@ var (
 	ErrNoReceivable = errors.New("execution: nothing receivable")
 )
 
-
 // OrderRejection is a typed order-entry rejection. Code is stable snake_case: a rule.Reason code
 // (below_lot, no_short, not_sellable, limit_up, ...) or one of the ledger's own Reject* codes.
 type OrderRejection struct {
@@ -436,7 +401,6 @@ type OrderRejection struct {
 	Code       string
 	Rule       rule.Reason // the rule reason, OK for ledger codes
 }
-
 
 const (
 	RejectInsufficientFunds = "insufficient_funds"
@@ -451,11 +415,9 @@ const (
 	RejectUnderlyingUnavailable = "underlying_unavailable"
 )
 
-
 func (e *OrderRejection) Error() string {
 	return "execution: order rejected: " + e.Code + " (" + e.Instrument + ")"
 }
-
 
 // Is matches another rejection with the same code, so errors.Is(err, &OrderRejection{Code: "no_short"}) works.
 func (e *OrderRejection) Is(target error) bool {
@@ -463,11 +425,9 @@ func (e *OrderRejection) Is(target error) bool {
 	return ok && t.Code == e.Code
 }
 
-
 func rejectRule(instrument string, why rule.Reason) *OrderRejection {
 	return &OrderRejection{Instrument: instrument, Code: why.String(), Rule: why}
 }
-
 
 // BookSnapshot is the complete stored state of a Book.
 type BookSnapshot struct {
@@ -479,7 +439,6 @@ type BookSnapshot struct {
 	Days        map[string]int32 // last rolled trading day per calendar
 	Events      map[string]uint64
 }
-
 
 func SortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))

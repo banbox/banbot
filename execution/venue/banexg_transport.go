@@ -9,16 +9,13 @@ import (
 	"github.com/banbox/banexg"
 )
 
-
 // banexgTransport binds the SDK's capability proof and context-aware calls to
 // the execution adapter.  It deliberately performs calls synchronously: a
 // goroutine cannot safely interrupt an SDK call while preserving its owner
 // lease.
 type banexgTransport struct{}
 
-
 func NewBanexgTransport() BanexgExecutionTransport { return banexgTransport{} }
-
 
 func (banexgTransport) Verify(ctx context.Context, exchange banexg.BanExchange, account ledger.AccountKey) (BanexgExecutionProof, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -51,7 +48,6 @@ func (banexgTransport) Verify(ctx context.Context, exchange banexg.BanExchange, 
 		CompleteAccountSnapshot:   proof.CompleteAccountSnapshot, SettledCash: proof.SettledCash,
 		NetLinearPositions: proof.NetLinearPositions, PostOnly: proof.PostOnly}, nil
 }
-
 
 func (banexgTransport) Invoke(ctx context.Context, call func() error) error {
 	if call == nil {

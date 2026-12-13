@@ -1,9 +1,10 @@
 package backtest
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/execution/dnum"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"testing"
 )
 
 func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {

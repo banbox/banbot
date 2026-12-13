@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // storeTxn is the commit boundary of execution records: the typed repository of one transaction plus the
 // Book posting session of the event in progress. SQLite and memory own their commit mechanics (Store.commit).
 type StoreTxn struct {
@@ -19,7 +18,6 @@ type StoreTxn struct {
 	// fill touches the same order several times (fill, state event, booking). The cache dies with the transaction.
 	defs map[string]ledger.OrderIntent
 }
-
 
 // ReadRecord runs a read-only callback on a consistent view of the account records. A durable store serves it
 // from the read pool: one WAL snapshot transaction on a read-only connection, concurrent with the writer and
@@ -50,7 +48,6 @@ func (s *Store) ReadRecord(ctx context.Context, fn func(*StoreTxn) error) error 
 	return ctx.Err()
 }
 
-
 // readSnapshot is the durable read view: a read-only deferred transaction on the read pool sees the last
 // committed state as of its first statement, however long the writer's transaction stays open.
 func (s *Store) readSnapshot(ctx context.Context, fn func(*StoreTxn) error) error {
@@ -64,7 +61,6 @@ func (s *Store) readSnapshot(ctx context.Context, fn func(*StoreTxn) error) erro
 	s.readStmts.fill(ctx) // statements first met inside a transaction are prepared once its connection is free
 	return err
 }
-
 
 func (s *Store) readLocked(ctx context.Context, fn func(*StoreTxn) error) error {
 	if err := ctx.Err(); err != nil {
@@ -80,7 +76,6 @@ func (s *Store) readLocked(ctx context.Context, fn func(*StoreTxn) error) error 
 	}
 	return ctx.Err()
 }
-
 
 func (s *Store) Commit(ctx context.Context, fn func(*StoreTxn) error) error {
 	if scope, ok := ctx.Value(StoreTxContextKey{}).(ScopedStoreTx); ok {
@@ -129,7 +124,6 @@ func (s *Store) Commit(ctx context.Context, fn func(*StoreTxn) error) error {
 	s.Memory.evictHistory()
 	return nil
 }
-
 
 // canceledRead reports caller cancellation as such. database/sql closes the
 // rows of a transaction as soon as the transaction context is cancelled, so a

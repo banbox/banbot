@@ -145,7 +145,7 @@ if err != nil {
 target := items[0] // target.ID 即 sid；之后 store.Write(ctx, info, target, row)
 ```
 
-`catalog` 是所属任务的 `*orm.Catalog`：任务内为 `Runtime.Symbols`，实现了 `data.RuntimeDepsBinder` 的数据源从 `deps.Symbols` 取得；只使用进程默认连接池的独立工具可用 `orm.NewCatalog()`。
+`catalog` 是所属任务的 `*catalog.Catalog`：任务内为 `Runtime.Symbols`，实现了 `data.RuntimeDepsBinder` 的数据源从 `deps.Symbols` 取得；只使用进程默认连接池的独立工具可用 `catalog.NewCatalog()`。
 
 ## 在策略中订阅和消费
 
@@ -198,15 +198,15 @@ func init() {
 
 ## K 线扩展字段
 
-若数据严格与 K 线时间戳对齐，可使用 `orm.NewKLineSeriesInfo(...)` 和 `orm.NewKLineSeriesStore(...)` 写入扩展列，并通过同一订阅入口读取。
+若数据严格与 K 线时间戳对齐，可使用 `series.NewKLineSeriesInfo(...)` 和 `orm.NewKLineSeriesStore(...)` 写入扩展列，并通过同一订阅入口读取。
 
 先下载或写入目标 K 线；扩展写入只 UPDATE 已有 `(sid,time)` 行，缺少目标行会报错，不会新建 K 线。使用 `NewKLineSeriesInfo`，不要用独立序列的 `NewSeriesInfo("kline", ...)` 绑定物理 K 线表：
 
 ```go
-info := orm.NewKLineSeriesInfo("oi_ext", "1h", []orm.SeriesField{
+info := series.NewKLineSeriesInfo("oi_ext", "1h", []orm.SeriesField{
     {Name: "oi_ext", Type: "float"},
 })
-store := orm.NewKLineSeriesStoreWithStorage(info, storage)
+store := series.NewKLineSeriesStoreWithStorage(info, storage)
 if err := store.Write(ctx, target, []*orm.DataRecord{{
     TimeMS: barStartMS,
     Values: map[string]any{"oi_ext": 12345.0},

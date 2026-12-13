@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Valuation models. Which one an instrument uses is derived from its rule set by NewInstrument; the
 // literals remain valid for descriptors built without one (tests, research instruments).
 const (
@@ -26,7 +25,6 @@ const (
 	ValuationSpot       = "spot"
 	ValuationCashOption = "cash_european_option"
 )
-
 
 // Instrument fixes the ledger units and the valuation model of one instrument.
 //
@@ -68,7 +66,6 @@ type Instrument struct {
 	baseRate dnum.Dec
 }
 
-
 // inBase converts an amount in the settlement currency with the descriptor's valuation context.
 func (i Instrument) InBase(amount dnum.Dec) dnum.Dec {
 	if i.baseRate.IsZero() {
@@ -77,12 +74,10 @@ func (i Instrument) InBase(amount dnum.Dec) dnum.Dec {
 	return amount.Mul(i.baseRate)
 }
 
-
 // BaseNotional is Notional valued in the account's base currency (see AccountSnapshot.Valued).
 func (i Instrument) BaseNotional(steps int64, price dnum.Dec) dnum.Dec {
 	return i.InBase(i.Notional(steps, price))
 }
-
 
 // Validate checks the descriptor for the account store. A cash option may declare the research stress bound its
 // collateral is computed from (EuropeanOption.UnderlyingStressMax); a venue-derived option declares none and is
@@ -95,10 +90,8 @@ func (i Instrument) Validate() error {
 	return nil
 }
 
-
 // validateBook is Validate for the ledger Book.
 func (i Instrument) validateBook() error { return i.ValidateStress(false) }
-
 
 func (i Instrument) ValidateStress(needStress bool) error {
 	if !CanonicalID(i.ID) || !CanonicalID(i.Version) || !CanonicalID(i.SettlementCurrency) || !i.QuantityStep.IsPositive() || !i.ContractSize.IsPositive() || !i.PriceTick.IsPositive() || i.MoneyScale < 0 || i.MoneyScale > 18 || i.MinSteps < 0 || i.MinNotional.IsNegative() || i.ExpiryMS < 0 {
@@ -137,9 +130,7 @@ func (i Instrument) ValidateStress(needStress bool) error {
 	return nil
 }
 
-
 func CanonicalID(s string) bool { return s != "" && strings.TrimSpace(s) == s }
-
 
 // Notional is the value of steps quantity steps at price in the settlement currency: quantity × contract
 // size × price, or quantity × contract size / price for an inverse contract (rounded half-up to the money
@@ -154,7 +145,6 @@ func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
 	}
 	return units.Mul(price)
 }
-
 
 type Plan struct {
 	ID                     string
@@ -173,7 +163,6 @@ type Plan struct {
 	RiskValidUntilMS       int64
 }
 
-
 type FillAllocation struct {
 	ID       string
 	IntentID VirtualIntentID
@@ -183,7 +172,6 @@ type FillAllocation struct {
 	Kind     IntentKind
 	Steps    int64
 }
-
 
 type OrderIntent struct {
 	SubmitAtMS  int64 `json:"-"` // owner-assigned actual submission time, not frozen source quote time
@@ -205,7 +193,6 @@ type OrderIntent struct {
 	Conditional    *ConditionalOrder `json:",omitempty"`
 }
 
-
 type ExecutionObservation struct {
 	Price        dnum.Dec
 	Bid          dnum.Dec // optional for market orders, required for passive simulation
@@ -215,9 +202,7 @@ type ExecutionObservation struct {
 	Bar          int64
 }
 
-
 type RealOrderState string
-
 
 const (
 	OrderPrepared      RealOrderState = "Prepared"
@@ -231,7 +216,6 @@ const (
 	OrderRejected      RealOrderState = "Rejected"
 )
 
-
 type StoredOrder struct {
 	Intent           OrderIntent
 	ClientID         string
@@ -244,7 +228,6 @@ type StoredOrder struct {
 	Generation       uint64
 	AllocationFilled map[string]int64
 }
-
 
 type FillReport struct {
 	EventID               string // stable trade ID or documented cumulative-report identity
@@ -266,7 +249,6 @@ type FillReport struct {
 	Accrued dnum.Dec `json:",omitzero"`
 }
 
-
 type VirtualLot struct {
 	Strategy    StrategyID
 	ID          VirtualLotID
@@ -286,19 +268,16 @@ type VirtualLot struct {
 	Sides *PositionSides `json:",omitempty"`
 }
 
-
 // PositionSides is both directions of a two-sided actual position, in steps and open notional.
 type PositionSides struct {
 	LongSteps, ShortSteps int64
 	LongBasis, ShortBasis dnum.Dec
 }
 
-
 // open reports a holding on either side.
 func (l VirtualLot) Open() bool {
 	return l.SignedSteps != 0 || l.Sides != nil && (l.Sides.LongSteps != 0 || l.Sides.ShortSteps != 0)
 }
-
 
 func (l VirtualLot) Unrealized(mark dnum.Dec) dnum.Dec {
 	if l.Sides != nil {
@@ -313,7 +292,6 @@ func (l VirtualLot) Unrealized(mark dnum.Dec) dnum.Dec {
 	return value.Sub(l.CostBasis)
 }
 
-
 // EquityValue is the contribution added to settled cash. Cash-settled assets
 // (spot inventory and option premiums) have already moved cash by trade cost,
 // so their contribution is signed market value rather than unrealized PnL.
@@ -324,9 +302,7 @@ func (l VirtualLot) EquityValue(mark dnum.Dec) dnum.Dec {
 	return l.Instrument.InBase(l.Unrealized(mark))
 }
 
-
 type CashEventKind string
-
 
 const (
 	CapitalTransfer    CashEventKind = "CapitalTransfer"
@@ -337,12 +313,10 @@ const (
 	Reconciliation     CashEventKind = "Reconciliation"
 )
 
-
 type CashPosting struct {
 	Strategy StrategyID // empty means the explicit unassigned account balance
 	Amount   dnum.Dec   // positive credits account cash; negative debits it
 }
-
 
 // CashEvent postings must exactly total AccountDelta. CapitalTransfer moves
 // between strategies/unassigned and requires AccountDelta=0. External events
@@ -358,7 +332,6 @@ type CashEvent struct {
 	AtMS         int64
 }
 
-
 type LedgerEntry struct {
 	ID            int64
 	EventID       string
@@ -372,7 +345,6 @@ type LedgerEntry struct {
 	AtMS          int64
 }
 
-
 type AccountSnapshot struct {
 	// Base is the account's base currency (the settlement domain); "" in a snapshot built by hand, which is
 	// then valued without conversion.
@@ -383,9 +355,9 @@ type AccountSnapshot struct {
 	Receivables []StrategyReceivable `json:",omitempty"`
 	// MissingRates lists the "FROM/TO" pairs the snapshot needs and the injected FXRates did not answer.
 	// While it is not empty the account's base-currency value is unavailable (Equity fails).
-	MissingRates []string `json:",omitempty"`
+	MissingRates []string            `json:",omitempty"`
 	Rates        map[string]dnum.Dec `json:"-"`
-	Fx           FXRates `json:"-"`
+	Fx           FXRates             `json:"-"`
 
 	AccountSettledCash    dnum.Dec
 	UnassignedCash        dnum.Dec
@@ -398,7 +370,6 @@ type AccountSnapshot struct {
 	Orders                []StoredOrder
 	Checkpoint            int64
 }
-
 
 // Equity is the account value in the base currency: settled cash of every currency and unpaid receivables
 // at the snapshot's FX rates, plus the marked actual positions. A missing rate or mark is an error
@@ -426,7 +397,6 @@ func (s AccountSnapshot) Equity(marks map[string]dnum.Dec) (dnum.Dec, error) {
 	}
 	return value, nil
 }
-
 
 func AbsSteps(n int64) int64 {
 	if n < 0 {

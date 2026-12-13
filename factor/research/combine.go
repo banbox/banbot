@@ -2,13 +2,14 @@ package research
 
 import (
 	"errors"
-	fcore "github.com/banbox/banbot/factor/core"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
 	"sort"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/stats"
 )
 
 type ComboMethod string

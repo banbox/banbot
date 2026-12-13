@@ -202,7 +202,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 					b.Fatal(err)
 				}
 				sink := &faccount.AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
-				if err := sink.RegisterExecution(); err != nil {
+				if err := sink.RegisterExecution(context.Background()); err != nil {
 					b.Fatal(err)
 				}
 				fan.sinks = append(fan.sinks, sink)

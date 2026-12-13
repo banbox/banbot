@@ -14,15 +14,12 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type TargetUpdateMode string
-
 
 const (
 	StrategyTargetsFull  TargetUpdateMode = "full"
 	StrategyTargetsPatch TargetUpdateMode = "patch"
 )
-
 
 // StrategyRebalance contains only one strategy's targets. Full clears omitted
 // lots of that strategy; Patch changes the supplied lots. The account owner
@@ -42,17 +39,14 @@ type StrategyRebalance struct {
 	Requests              []ledger.InstrumentRebalance
 }
 
-
 type strategyRevision struct {
 	Hash  string
 	Empty bool
 }
 
-
 func (b *SharedAccountBorrow) PrepareStrategy(request StrategyRebalance) (PreparedRebalance, error) {
 	return b.PrepareStrategyContext(context.Background(), request)
 }
-
 
 func (b *SharedAccountBorrow) PrepareStrategyContext(callerCtx context.Context, request StrategyRebalance) (PreparedRebalance, error) {
 	var result PreparedRebalance
@@ -66,11 +60,9 @@ func (b *SharedAccountBorrow) PrepareStrategyContext(callerCtx context.Context, 
 	return result, err
 }
 
-
 func (b *SharedAccountBorrow) RebalanceStrategy(request StrategyRebalance, nowMS int64) error {
 	return b.RebalanceStrategyContext(context.Background(), request, nowMS)
 }
-
 
 func (b *SharedAccountBorrow) RebalanceStrategyContext(callerCtx context.Context, request StrategyRebalance, nowMS int64) error {
 	return b.Use(func(s *SharedAccount) error {
@@ -84,11 +76,9 @@ func (b *SharedAccountBorrow) RebalanceStrategyContext(callerCtx context.Context
 	})
 }
 
-
 func (s *SharedAccount) prepareStrategy(request StrategyRebalance, ctx context.Context) (PreparedRebalance, error) {
 	return s.PrepareStrategiesWithCheckpoint([]StrategyRebalance{request}, ctx, nil)
 }
-
 
 // PrepareStrategiesWithCheckpoint accepts only caller-owned strategy revisions.
 // The owner merges other strategies and commits all definitions and acceptance
@@ -100,7 +90,6 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoint(updates []StrategyRebala
 	}
 	return s.PrepareStrategiesWithCheckpoints(updates, ctx, checkpoints)
 }
-
 
 // PrepareStrategiesWithCheckpoints freezes every strategy checkpoint in one
 // account transaction. Checkpoint contents participate in retry identity.
@@ -356,7 +345,6 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 	return s.prepareRebalanceWithCheckpoints(combined, ctx, checkpoints)
 }
 
-
 func (s *SharedAccount) restorePreparedRebalance(ctx context.Context, planID string) (PreparedRebalance, error) {
 	var result PreparedRebalance
 	var err error
@@ -374,7 +362,6 @@ func (s *SharedAccount) restorePreparedRebalance(ctx context.Context, planID str
 	})
 	return result, err
 }
-
 
 // Retire inherited zero declarations only after all corresponding execution
 // state settles. Newly supplied targets and immutable old plans stay intact.
@@ -450,7 +437,6 @@ func (s *SharedAccount) RetainedPlanTargets(ctx context.Context, plan ledger.Pla
 	}
 	return s.NativeFillTargets(ctx, plan, targets)
 }
-
 
 // Revocation can settle native fills after the caller constructed its pending
 // checkpoint. Preserve those economic changes without changing retry identity.

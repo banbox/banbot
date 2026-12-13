@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/web/workspace/fail"
 	"io"
 	"io/fs"
 	"math"
@@ -19,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/banbox/banbot/web/workspace/fail"
 
 	"github.com/banbox/banbot/audit"
 	"github.com/banbox/banbot/execution/ledger"

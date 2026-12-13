@@ -12,10 +12,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 const migrationSchema = `CREATE TABLE IF NOT EXISTS exec_migration(account TEXT NOT NULL,id TEXT NOT NULL,source_hash TEXT NOT NULL,source_version TEXT NOT NULL,schema_version INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id));
 CREATE TABLE IF NOT EXISTS exec_legacy_source(account TEXT NOT NULL,migration_id TEXT NOT NULL,strategy TEXT NOT NULL,lot TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,strategy,lot),FOREIGN KEY(account,migration_id) REFERENCES exec_migration(account,id));`
-
 
 // Projection cursors and strategy snapshots share physical storage, while
 // their typed APIs keep highwater/monotonicity and JSON snapshot rules separate.
@@ -24,7 +22,6 @@ account TEXT NOT NULL,kind TEXT NOT NULL,strategy TEXT NOT NULL,name TEXT NOT NU
 checkpoint INTEGER,payload TEXT,PRIMARY KEY(account,kind,strategy,name),
 CHECK((kind='projection' AND strategy='' AND checkpoint IS NOT NULL AND checkpoint>=0 AND payload IS NULL)
 OR (kind='strategy' AND strategy<>'' AND checkpoint IS NULL AND payload IS NOT NULL AND json_valid(payload))));`
-
 
 func tableExists(transaction any, name string) (bool, error) {
 	switch scope := transaction.(type) {
@@ -38,7 +35,6 @@ func tableExists(transaction any, name string) (bool, error) {
 		return false, errors.New("execution: invalid schema transaction")
 	}
 }
-
 
 // migrateExecutionSchema verifies redundant v1 mirrors before removing them.
 // The enclosing SQLite transaction keeps every original row on any failure.
@@ -112,7 +108,6 @@ func migrateExecutionSchema(tx *sql.Tx) error {
 	return err
 }
 
-
 func verifyLegacyFillMirrors(tx *sql.Tx) error {
 	present, err := tableExists(tx, "exec_fill")
 	if err != nil || !present {
@@ -181,7 +176,6 @@ func verifyLegacyFillMirrors(tx *sql.Tx) error {
 	return rows.Err()
 }
 
-
 // Copy and shadow-verify both typed namespaces before dropping either source.
 // A constraint failure or conflicting destination preserves every old row and
 // schema version through the caller's transaction rollback.
@@ -220,7 +214,6 @@ func migrateCheckpoints(tx *sql.Tx) error {
 	}
 	return nil
 }
-
 
 // migrateOrderAttempts shadow-verifies every retained legacy attempt as a
 // typed event before removing the table. Its original kind, generation,

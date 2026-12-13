@@ -9,9 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 const LegacyMigrationSchemaVersion = 1
-
 
 type LegacySourceMapping struct {
 	Strategy   ledger.StrategyID
@@ -23,13 +21,11 @@ type LegacySourceMapping struct {
 	RawJSON    json.RawMessage
 }
 
-
 type LegacyCheckpoint struct {
 	Strategy ledger.StrategyID
 	Name     string
 	Payload  json.RawMessage
 }
-
 
 // LegacyVenueOrder is normalized by the authoritative adapter against the same
 // immutable instrument catalog as the import. Instrument is its stable ID;
@@ -48,7 +44,6 @@ type LegacyVenueOrder struct {
 	Fee         dnum.Dec // authoritative cumulative settlement-currency fee
 }
 
-
 type LegacyVenueSnapshot struct {
 	Complete    bool // authoritative cash, positions and the full open-order inventory
 	AccountCash dnum.Dec
@@ -56,7 +51,6 @@ type LegacyVenueSnapshot struct {
 	OpenOrders  []LegacyVenueOrder
 	AtMS        int64
 }
-
 
 type LegacyMigration struct {
 	Preflight         func() error `json:"-"` // caller verifies stop/join, account claim and snapshot capability
@@ -78,7 +72,6 @@ type LegacyMigration struct {
 	VenueSnapshot     LegacyVenueSnapshot
 }
 
-
 type MigrationCheckpoint struct {
 	ID            string
 	SourceHash    string
@@ -86,7 +79,6 @@ type MigrationCheckpoint struct {
 	SchemaVersion int
 	State         string // pending survives every import failure; ready is committed with all books
 }
-
 
 func (s *Store) Migration(ctx context.Context, id string) (MigrationCheckpoint, error) {
 	var result MigrationCheckpoint
@@ -104,7 +96,6 @@ func (s *Store) Migration(ctx context.Context, id string) (MigrationCheckpoint, 
 	})
 	return result, err
 }
-
 
 func (s *Store) LegacySource(ctx context.Context, strategy ledger.StrategyID, lot ledger.VirtualLotID) (LegacySourceMapping, error) {
 	var mapping LegacySourceMapping

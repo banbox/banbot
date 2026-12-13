@@ -1,0 +1,31 @@
+package catalog
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm"
+)
+
+func TestFetchOhlcvs(t *testing.T) {
+	testutil.RequireIntegration(t)
+	err := InitApp()
+	if err != nil {
+		panic(err)
+	}
+	exchange := orm.TestExchange
+	pair := "BTC/USDT:USDT"
+	curMS := btime.UTCStamp()
+	limit := 127
+	start := curMS - int64(limit)*60000
+	arr, err := exchange.FetchOHLCV(pair, "1m", start, limit, nil)
+	if err != nil {
+		orm.SkipIfExchangeUnreachable(t, err)
+		t.Fatal(err)
+	}
+	for _, k := range arr {
+		fmt.Printf("{%v,%f,%f,%f,%f,%f},\n", k.Time, k.Open, k.High, k.Low, k.Close, k.Volume)
+	}
+}

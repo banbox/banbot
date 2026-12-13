@@ -11,12 +11,10 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type TimeSeriesLotKey struct {
 	Strategy ledger.StrategyID
 	Lot      ledger.VirtualLotID
 }
-
 
 // Lots includes already projected terminal lots which no longer occur in the
 // active snapshot. The owner also discovers keys from pending orders and events.
@@ -29,12 +27,10 @@ type TimeSeriesProjectionRequest struct {
 	Takeovers []ledger.StrategyID `json:",omitempty"`
 }
 
-
 type TimeSeriesProjectionRecord struct {
 	TimeSeriesLotKey
 	Metadata store.TimeSeriesMetadata
 }
-
 
 // TimeSeriesProjectionPage is captured under account admission. Events are a
 // bounded prefix after Cursor; Snapshot may be newer than that prefix. Consumers
@@ -51,14 +47,12 @@ type TimeSeriesProjectionPage struct {
 	Takeovers []store.AutoTakeoverRecord `json:",omitempty"`
 }
 
-
 // TimeSeriesProjectionPort is the robot-facing seam. Implementations never
 // expose a Store or accept transaction closures from a robot.
 type TimeSeriesProjectionPort interface {
 	TimeSeriesProjection(context.Context, TimeSeriesProjectionRequest) (TimeSeriesProjectionPage, error)
 	AdvanceProjection(context.Context, string, int64) error
 }
-
 
 func (b *SharedAccountBorrow) TimeSeriesProjection(ctx context.Context, request TimeSeriesProjectionRequest) (TimeSeriesProjectionPage, error) {
 	var page TimeSeriesProjectionPage
@@ -156,6 +150,5 @@ func (b *SharedAccountBorrow) TimeSeriesProjection(ctx context.Context, request 
 	})
 	return page, err
 }
-
 
 var _ TimeSeriesProjectionPort = (*SharedAccountBorrow)(nil)

@@ -8,6 +8,8 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -37,7 +39,7 @@ func ProjectSeriesInfo(info *orm.SeriesInfo, fields []string) (*orm.SeriesInfo, 
 // ReadSubscriptionPage retains arbitrary series repository projections.
 // Kline pages require ReadRuntimePage so their exchange,
 // adjustment and symbol ownership are explicit.
-func (c *DataSourceCatalog) ReadSubscriptionPage(ctx context.Context, repo orm.SeriesRepo, storage *orm.Storage, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
+func (c *DataSourceCatalog) ReadSubscriptionPage(ctx context.Context, repo ormSeries.SeriesRepo, storage *ormStorage.Storage, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 	if ctx == nil || c == nil || limit <= 0 {
 		return nil, fmt.Errorf("storage page requires context, catalog and positive limit")
 	}
@@ -64,14 +66,14 @@ func (c *DataSourceCatalog) ReadSubscriptionPage(ctx context.Context, repo orm.S
 	if err != nil {
 		return nil, err
 	}
-	rows, readErr := ReadSeriesStoreOrResample(ctx, orm.NewSeriesStore(repo), source, info, sub.Ins, start, end, limit)
+	rows, readErr := ReadSeriesStoreOrResample(ctx, ormSeries.NewSeriesStore(repo), source, info, sub.Ins, start, end, limit)
 	if readErr != nil {
 		return nil, readErr
 	}
 	return rows, nil
 }
 
-func ReadSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, source DataSource, info *orm.SeriesInfo, target *orm.Instrument, startMS, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error) {
+func ReadSeriesStoreOrResample(ctx context.Context, store *ormSeries.SeriesStore, source DataSource, info *orm.SeriesInfo, target *orm.Instrument, startMS, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error) {
 	rows, err := store.Read(ctx, info, target, startMS, endMS, limit)
 	if err != nil || len(rows) > 0 || source == nil {
 		return rows, err
@@ -190,7 +192,7 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 
 // ReadRuntimePage also retains the runtime's historical
 // coverage, adjustment/symbol scope and exchange adapter on kline reads.
-func (c *DataSourceCatalog) ReadRuntimePage(ctx context.Context, repo orm.SeriesRepo, env Env, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
+func (c *DataSourceCatalog) ReadRuntimePage(ctx context.Context, repo ormSeries.SeriesRepo, env Env, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 	if env == nil {
 		return nil, fmt.Errorf("runtime page dependencies are required")
 	}
@@ -217,7 +219,7 @@ func (c *DataSourceCatalog) ReadRuntimePage(ctx context.Context, repo orm.Series
 		return nil, readErr
 	}
 	defer conn.Release()
-	rows, readErr := sess.Read(ctx, orm.ReadRequest{Ins: sub.Ins, TimeFrame: sub.TimeFrame, Fields: orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
+	rows, readErr := ormSeries.On(sess).Read(ctx, ormSeries.ReadRequest{Ins: sub.Ins, TimeFrame: sub.TimeFrame, Fields: orm.MergeSeriesFields(sub.Fields, sub.SeriesFields), StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
 	if readErr != nil {
 		return nil, readErr
 	}

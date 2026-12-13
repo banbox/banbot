@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -101,7 +101,7 @@ func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
 }
 
 // FinTimeline returns the loaded timeline of a statement view of an instrument, nil when it is not loaded.
-func (s *State) FinTimeline(source string, sid int32) *orm.FinTimeline {
+func (s *State) FinTimeline(source string, sid int32) *fin.FinTimeline {
 	if s == nil {
 		return nil
 	}

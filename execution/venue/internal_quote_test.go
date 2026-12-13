@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestInternalQuoteVisibilityTickAndBothIntentConditions(t *testing.T) {
 	for _, scenario := range []string{"midpoint", "expired", "received-late", "timestamp-after-receipt", "tick-outside", "buy-limit", "sell-limit", "buy-stop", "sell-stop"} {
 		t.Run(scenario, func(t *testing.T) {

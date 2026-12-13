@@ -485,7 +485,7 @@ func (rp *sharedReplay) wireExecution() error {
 		configs[i].Execution.Instruments = units
 		sink := rp.sinks[i].(*faccount.AccountSink)
 		sink.Instruments = units
-		if err := sink.RegisterExecution(); err != nil {
+		if err := sink.RegisterExecution(rp.ctx); err != nil {
 			return err
 		}
 		for _, symbol := range rp.tsSymbols {
@@ -502,7 +502,7 @@ func (rp *sharedReplay) wireExecution() error {
 			return err
 		}
 		owner.paperSink.Instruments = units
-		if err := owner.paperSink.RegisterExecution(); err != nil {
+		if err := owner.paperSink.RegisterExecution(rp.ctx); err != nil {
 			return err
 		}
 		cat := storageCatalog

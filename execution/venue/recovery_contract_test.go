@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestTerminalFeeAndCanceledLateFillReconciliation(t *testing.T) {
 	for _, terminal := range []string{"filled", "canceled"} {
 		t.Run(terminal, func(t *testing.T) {
@@ -96,7 +95,6 @@ func TestTerminalFeeAndCanceledLateFillReconciliation(t *testing.T) {
 	}
 }
 
-
 func TestSupersededUnsentReservationReleased(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	order := planOrder(t, s, "old", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -132,7 +130,6 @@ func TestSupersededUnsentReservationReleased(t *testing.T) {
 	}
 }
 
-
 func TestIncompleteQueryRetainsUnknown(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	order := planOrder(t, s, "order", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -155,7 +152,6 @@ func TestIncompleteQueryRetainsUnknown(t *testing.T) {
 		t.Fatal(stored)
 	}
 }
-
 
 func TestProjectionReplayAndBoundedActiveSnapshot(t *testing.T) {
 	s, _, h, path := testStore(t)
@@ -241,7 +237,6 @@ func TestProjectionReplayAndBoundedActiveSnapshot(t *testing.T) {
 	}
 }
 
-
 func TestPendingIntentSurvivesCombinedPlansAndTrailingCheckpoint(t *testing.T) {
 	s, _, _, _ := testStore(t)
 	intent := testIntent(ledger.Sell)
@@ -286,7 +281,6 @@ func TestPendingIntentSurvivesCombinedPlansAndTrailingCheckpoint(t *testing.T) {
 	}
 }
 
-
 func TestExplicitHostLeaseAcrossDifferentPathsAndTMP(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
 	leaseDir := filepath.Join(t.TempDir(), "shared-leases")
@@ -321,7 +315,6 @@ func TestExecutionLeaseChild(t *testing.T) {
 		t.Fatal("child admitted while host sender lease held")
 	}
 }
-
 
 func TestExternalIsolationRequiresFullReconciliation(t *testing.T) {
 	s, _, h, _ := testStore(t)

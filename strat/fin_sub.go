@@ -4,12 +4,14 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // FinSub declares a point-in-time view of a fundamentals statement in OnDataSubs.
 //
-// statement is orm.FinIncome, FinBalance, FinCashflow or FinValuation. period selects the view: "" is the
-// default (the latest published fiscal report; the daily snapshot for valuation), orm.FinPeriodTTM,
+// statement is fin.FinIncome, FinBalance, FinCashflow or FinValuation. period selects the view: "" is the
+// default (the latest published fiscal report; the daily snapshot for valuation), fin.FinPeriodTTM,
 // FinPeriodAnnual and FinPeriodQuarter the others. fields are the figures the strategy reads: standard
 // dictionary names or any field the source publishes; none = the statement's standard fields.
 //
@@ -20,12 +22,12 @@ import (
 //
 // An unknown statement or a view the statement does not have is a declaration error and panics.
 func FinSub(statement, period string, fields ...string) *DataSub {
-	source := orm.FinSource(statement, period)
-	if _, _, ok := orm.ParseFinSource(source); !ok || source == "" {
+	source := fin.FinSource(statement, period)
+	if _, _, ok := fin.ParseFinSource(source); !ok || source == "" {
 		panic(fmt.Sprintf("FinSub: statement %q has no view %q (statements %v, views of a statement %v or %q)",
-			statement, period, orm.FinStatements(), orm.FinPeriods(statement), orm.FinPeriodReport))
+			statement, period, fin.FinStatements(), fin.FinPeriods(statement), fin.FinPeriodReport))
 	}
-	return &DataSub{Source: source, TimeFrame: orm.FinTimeFrame, Frequency: orm.FrequencyEvent, Fields: fields}
+	return &DataSub{Source: source, TimeFrame: fin.FinTimeFrame, Frequency: orm.FrequencyEvent, Fields: fields}
 }
 
 // RefFinSub is FinSub for another instrument of the job's venue ("" or "_cur_" = the job's own): symbol is
@@ -40,7 +42,7 @@ func (s *StratJob) RefFinSub(symbol, statement, period string, fields ...string)
 
 // IsFinSub reports whether a subscription is a point-in-time fundamentals view.
 func IsFinSub(sub *DataSub) bool {
-	return sub != nil && orm.IsFinSource(sub.Source)
+	return sub != nil && fin.IsFinSource(sub.Source)
 }
 
 // CollectFinSubs returns the fundamentals views a job declared in OnDataSubs, each bound to its instrument (the
@@ -63,11 +65,11 @@ func CollectFinSubs(job *StratJob) []*DataSub {
 
 // bindFinSub returns the bound form of a fundamentals view declaration, nil for any other subscription and for
 // a view without an instrument.
-func bindFinSub(symbols *orm.Catalog, job *StratJob, sub *DataSub) *DataSub {
+func bindFinSub(symbols *catalog.Catalog, job *StratJob, sub *DataSub) *DataSub {
 	if !IsFinSub(sub) {
 		return nil
 	}
-	statement, period, _ := orm.ParseFinSource(sub.Source)
+	statement, period, _ := fin.ParseFinSource(sub.Source)
 	ins := sub.Ins
 	if ins == nil {
 		ins = job.Ins
@@ -79,9 +81,9 @@ func bindFinSub(symbols *orm.Catalog, job *StratJob, sub *DataSub) *DataSub {
 		return nil
 	}
 	return &DataSub{
-		Source:    orm.FinSource(statement, period),
+		Source:    fin.FinSource(statement, period),
 		Ins:       ins,
-		TimeFrame: orm.FinTimeFrame,
+		TimeFrame: fin.FinTimeFrame,
 		Frequency: orm.FrequencyEvent,
 		Fields:    orm.MergeSeriesFields(sub.Fields),
 	}

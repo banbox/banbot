@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 )
 
@@ -30,7 +31,7 @@ func TestSpiderToWatcherOverSocketKeepsValueTypes(t *testing.T) {
 	defer func() { server.Stop(); server.Join() }()
 
 	ins := &orm.Instrument{ID: 31, Scope: "alpha", Kind: orm.KindSpot, Symbol: "AAA/USDT"}
-	symbols := orm.NewCatalogForVenue("alpha")
+	symbols := catalog.NewCatalogForVenue("alpha")
 	if err := symbols.SetInstruments([]*orm.Instrument{ins}); err != nil {
 		t.Fatal(err)
 	}

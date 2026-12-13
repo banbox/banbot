@@ -54,16 +54,8 @@ func EventUniqueness(barCount int, spans []EventSpan) ([]float64, error) {
 
 // SequentialBootstrap samples event indices with replacement using marginal
 // average uniqueness (snippet 4.5); a local seeded RNG makes runs reproducible.
-func SequentialBootstrap(barCount int, spans []EventSpan, draws int, seed int64) ([]int, error) {
-	return SequentialBootstrapContext(context.Background(), barCount, spans, draws, seed)
-}
-
-// SequentialBootstrapContext permits bounded cancellation inside the costly
-// candidate/path scans; the ordinary wrapper retains its seeded output.
-func SequentialBootstrapContext(ctx context.Context, barCount int, spans []EventSpan, draws int, seed int64) ([]int, error) {
-	if ctx == nil {
-		return nil, errors.New("stat: nil bootstrap context")
-	}
+// ctx bounds cancellation inside the costly candidate/path scans.
+func SequentialBootstrap(ctx context.Context, barCount int, spans []EventSpan, draws int, seed int64) ([]int, error) {
 	if err := ValidateSpans(barCount, spans); err != nil {
 		return nil, err
 	}

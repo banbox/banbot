@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 // A create whose outcome is unknown (network / timeout: banexg.CodeExecutionUnknown) is sent exactly once. The
 // order stays unknown and is reconciled by its client order id: found at the venue, or not found. Neither path
 // creates a second order.
@@ -77,13 +76,11 @@ func TestBanexgExecutionUnknownIsReconciledByClientIDNotResent(t *testing.T) {
 	}
 }
 
-
 type unknownWriteExchange struct {
 	banexg.BanExchange
 	creates, edits int
 	retries        []any
 }
-
 
 func (e *unknownWriteExchange) CreateOrder(_, _, _ string, _, _ float64, p map[string]any) (*banexg.Order, *errs.Error) {
 	e.creates++
@@ -96,7 +93,6 @@ func (e *unknownWriteExchange) EditOrder(_, _, _ string, _, _ float64, p map[str
 	e.retries = append(e.retries, p[banexg.ParamRetry])
 	return nil, errs.NewMsg(errs.CodeExecutionUnknown, "timeout")
 }
-
 
 // The legacy sender sends a create / edit once whatever retry count the caller asks for, and returns the typed
 // unknown outcome unchanged so the caller reconciles by client order id.
@@ -132,7 +128,6 @@ func TestLegacyExchangeNeverResendsATradingRequest(t *testing.T) {
 		t.Fatalf("an account of another broker wrote here: %v", sdkErr)
 	}
 }
-
 
 // An order-entry rejection by the instrument's rules or the ledger crosses the Hub RPC as its stable code and is
 // rebuilt as a typed error on the robot side; inside the owner it isolates the refused entry instead of freezing

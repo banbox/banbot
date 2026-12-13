@@ -340,7 +340,7 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 	sink := &bookPolicySink{book: book}
 	now := hour
 	liveOut := newFA06Capture()
-	live, err := NewLive(liveCfg, sink, func() int64 { return now }, liveOut)
+	live, err := NewLive(context.Background(), liveCfg, sink, func() int64 { return now }, liveOut)
 	if err != nil {
 		t.Fatal(err)
 	}

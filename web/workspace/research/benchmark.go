@@ -8,6 +8,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
+
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banbot/web/workspace/fail"
 )
@@ -78,7 +80,7 @@ func Benchmark(parent context.Context, deps *data.RuntimeDeps, dataDir string, i
 	}
 	defer dbConn.Release()
 	query := sess.WithKlineRuntimeOptions(scoped.KlineOptions()).WithReadContext(ctx)
-	rows, readErr := query.Read(parent, orm.ReadRequest{Ins: symbol, TimeFrame: "1d", Fields: []string{"close"}, StartMS: start, EndMS: end, Limit: maxDays, WithUnfinished: false})
+	rows, readErr := series.On(query).Read(parent, series.ReadRequest{Ins: symbol, TimeFrame: "1d", Fields: []string{"close"}, StartMS: start, EndMS: end, Limit: maxDays, WithUnfinished: false})
 	if readErr != nil {
 		return nil, readErr
 	}

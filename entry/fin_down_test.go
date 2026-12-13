@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 func TestFinDownCommandIsRegistered(t *testing.T) {
@@ -34,7 +34,7 @@ func TestFinDownOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(opts.Statements, []string{orm.FinIncome, orm.FinValuation}) || !opts.Force || opts.NowMS != 77 ||
+	if !slices.Equal(opts.Statements, []string{fin.FinIncome, fin.FinValuation}) || !opts.Force || opts.NowMS != 77 ||
 		opts.SinceMS != time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli() {
 		t.Fatalf("options: %+v", opts)
 	}

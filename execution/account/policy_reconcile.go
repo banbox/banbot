@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // CancelPolicyEntriesContext settles obsolete increasing orders before the
 // policy freezes an absolute-quantity exit anchor. A shared real order is
 // canceled at the owner, then untouched strategy targets are rebuilt together
@@ -23,7 +22,6 @@ func (b *SharedAccountBorrow) CancelPolicyEntriesContext(callerCtx context.Conte
 		return s.CancelPolicyEntries(ctx, strategy, instruments, now)
 	})
 }
-
 
 func (s *SharedAccount) CancelPolicyEntries(ctx context.Context, strategy ledger.StrategyID, instruments []string, now int64) error {
 	selected := map[string]bool{}

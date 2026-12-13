@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestAccountPolicyCannotBeOverwrittenByStrategyCheckpoint(t *testing.T) {
 	s, _, _, _ := testStore(t)
 	p := store.AccountPolicy{Version: "v1", Currency: s.Account().SettlementDomain, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"a": dnum.NewFromInt(1000)}}

@@ -74,7 +74,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `GetOrderNum(dirt float64) int`、`GetOrders(dirt float64) []*ormo.InOutOrder`、`Position(dirt float64, enterTag string) float64`、`PositionAvgPrice(dirt float64, enterTag string) float64`、`GetAvgCostPrice(odList ...*ormo.InOutOrder) float64`
 - `SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error`、`SetAllTakeProfit(...)`：`args`为nil取消；`dirt`为0（双向）且同时持有多空订单时panic
 - `Rules() Rules`、`Cal() *calendar.Calendar`、`TradingDay() (int32, bool)`、`IsOpen() bool`、`MinutesSinceOpen() (float64, bool)`、`MinutesToClose() (float64, bool)`、`Exposure() (Exposure, bool)`：品种规则、交易日历与持仓事实，见下文[通用事实](#facts)
-- `Option() (OptionFacts, bool)`、`OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error)`、`Bond() (*BondView, bool, error)`、`YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`：期权/债券的合约事实与分析（`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`、`BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`，底层为 `pricing` 包的纯函数），见[期权与债券策略](../guide/strat_custom.md)
+- `Option() (OptionFacts, bool)`、`OptionChain(q catalog.OptionChainQuery) ([]catalog.OptionContract, error)`、`Bond() (*BondView, bool, error)`、`YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`：期权/债券的合约事实与分析（`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`、`BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`，底层为 `pricing` 包的纯函数），见[期权与债券策略](../guide/strat_custom.md)
 - `Fin(sub *DataSub) *FinView`、`RefFinSub(symbol, statement, period string, fields ...string) *DataSub`：时点基本面视图，包级`FinSub(statement, period string, fields ...string) *DataSub`声明（见[自定义数据](../guide/custom_data.md)）
 - `AccountEquity() float64`：账户权益（余额+浮动盈亏，账户基础货币），预热或账户读数未就绪时回退为初始资金/默认开单金额，不会为0或NaN
 - `AvailableBalance() float64`：可用余额/保证金，不可用时为0
@@ -353,7 +353,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 ## 系统管理相关方法
 
 ### LoadStratJobs
-`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
+`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *catalog.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
 
 参数：
 - `pairs []*orm.Instrument` - 品种列表

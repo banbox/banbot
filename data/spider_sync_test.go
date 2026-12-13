@@ -5,6 +5,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -59,7 +60,7 @@ func newSyncTestExchange() *syncTestExchange {
 // judge (delist / relist) only instruments that market table is authoritative for.
 func TestLiveSyncOptionsScopeTheVenueSync(t *testing.T) {
 	exchange := newSyncTestExchange()
-	opts, ok := orm.LiveSyncOptions(exchange, &core.State{}, exchange.all)
+	opts, ok := catalog.LiveSyncOptions(exchange, &core.State{}, exchange.all)
 	if !ok {
 		t.Fatal("live table: no sync")
 	}
@@ -91,7 +92,7 @@ func TestLiveSyncOptionsScopeTheVenueSync(t *testing.T) {
 // A market table that is not the venue's live, complete table must never delist anything: no write at all.
 func TestLiveSyncOptionsSkipNonAuthoritativeTables(t *testing.T) {
 	live := func(exchange banexg.BanExchange, state *core.State, all banexg.MarketMap) bool {
-		_, ok := orm.LiveSyncOptions(exchange, state, all)
+		_, ok := catalog.LiveSyncOptions(exchange, state, all)
 		return ok
 	}
 	exchange := newSyncTestExchange()

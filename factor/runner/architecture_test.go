@@ -5,6 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
 	faccount "github.com/banbox/banbot/factor/account"
@@ -14,13 +22,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"os"
-	"path/filepath"
-	"reflect"
-	"runtime"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 func TestRegisteredDefinitionBypassesPreset(t *testing.T) {
@@ -183,7 +184,7 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 				out = &blockingDecisionOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}, entered: entered, release: release}
 			}
 			const grid int64 = 3600000
-			live, err := NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, out)
+			live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return grid + 1 }, out)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +266,7 @@ func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
 	lives := make([]*Live, 10)
 	for i := range lives {
 		c.StrategyID = fmt.Sprint("live", i)
-		lives[i], err = NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
+		lives[i], err = NewLive(context.Background(), c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +315,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 	const grid int64 = 3600000
 	var clock atomic.Int64
 	clock.Store(grid + 1)
-	live, err := NewLive(c, &LiveSink{}, clock.Load, nil)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, clock.Load, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

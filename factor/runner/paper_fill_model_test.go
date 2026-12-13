@@ -2,10 +2,11 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor/backtest"
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/factor/backtest"
 )
 
 func TestNativePaperFillModelNeverFabricatesMissingSpread(t *testing.T) {

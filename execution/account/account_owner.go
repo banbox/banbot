@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 var (
 	ErrOwnerStopped = errors.New("execution: account owner stopped")
 	ErrReleased     = errors.New("execution: account handle released")
@@ -17,12 +16,10 @@ var (
 	nextGeneration  atomic.Uint64
 )
 
-
 type OwnerToken struct {
 	Key        ledger.AccountKey
 	Generation uint64
 }
-
 
 // AccountRegistry is owned by a Process. Its zero value is ready for use.
 // It deliberately has no reopen/takeover API: in-process generation checks
@@ -32,7 +29,6 @@ type AccountRegistry struct {
 	owners  map[ledger.AccountKey]*accountOwner
 	stopped bool
 }
-
 
 type accountOwner struct {
 	token   OwnerToken
@@ -44,13 +40,11 @@ type accountOwner struct {
 	work    sync.WaitGroup
 }
 
-
 // AccountHandle borrows an owner. Release never stops the shared owner.
 type AccountHandle struct {
 	owner    *accountOwner
 	released atomic.Bool
 }
-
 
 func (r *AccountRegistry) Acquire(key ledger.AccountKey) (*AccountHandle, error) {
 	if err := key.Validate(); err != nil {
@@ -73,7 +67,6 @@ func (r *AccountRegistry) Acquire(key ledger.AccountKey) (*AccountHandle, error)
 	return &AccountHandle{owner: owner}, nil
 }
 
-
 func (h *AccountHandle) Token() OwnerToken {
 	if h == nil || h.owner == nil {
 		return OwnerToken{}
@@ -81,13 +74,11 @@ func (h *AccountHandle) Token() OwnerToken {
 	return h.owner.token
 }
 
-
 func (h *AccountHandle) Release() {
 	if h != nil {
 		h.released.Store(true)
 	}
 }
-
 
 // DoLocal serializes local owner work and joins its callback at shutdown.
 // This is NOT a network-write API. Submit/cancel/native triggers require the
@@ -128,7 +119,6 @@ func (h *AccountHandle) DoLocal(token OwnerToken, call func(context.Context) err
 	return call(owner.ctx)
 }
 
-
 // Stop closes admission and cancels accepted callbacks without waiting.
 func (r *AccountRegistry) Stop() {
 	r.mu.Lock()
@@ -141,7 +131,6 @@ func (r *AccountRegistry) Stop() {
 		owner.mu.Unlock()
 	}
 }
-
 
 // Join waits for accepted work, including work queued behind a slow callback.
 // Stop must precede Join; Close is the ordinary owner-side shutdown boundary.
@@ -156,7 +145,6 @@ func (r *AccountRegistry) Join() {
 		owner.work.Wait()
 	}
 }
-
 
 func (r *AccountRegistry) Close() {
 	r.Stop()

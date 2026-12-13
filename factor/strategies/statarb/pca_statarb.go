@@ -3,12 +3,13 @@ package fstatarb
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"

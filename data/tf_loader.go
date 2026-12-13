@@ -6,9 +6,15 @@ import (
 	"strconv"
 	"time"
 
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -21,7 +27,7 @@ type TfSeriesLoader struct {
 	BatchBytes         int64
 	SubscriptionFields map[string][]string
 	*orm.Instrument
-	Symbols                   *orm.Catalog
+	Symbols                   *catalog.Catalog
 	Deps                      *RuntimeDeps
 	Timeframe                 string
 	TFMSecs                   int64
@@ -45,7 +51,7 @@ func (f *TfSeriesLoader) questDB() bool {
 	return f != nil && f.Deps.IsQuestDB()
 }
 
-func NewTfSeriesLoader(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, tf string) *TfSeriesLoader {
+func NewTfSeriesLoader(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Instrument, tf string) *TfSeriesLoader {
 	tfMSecs := int64(0)
 	if tf != "" {
 		tfMSecs = int64(utils2.TFToSecs(tf) * 1000)
@@ -151,11 +157,11 @@ pBar is used for progress update, the total is 1000, and the amount is updated e
 下载指定区间的数据
 pBar 用于进度更新，总和为1000，每次更新此次的量
 */
-func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
+func (f *TfSeriesLoader) DownIfNeed(sess *ormStorage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
 	if f.Timeframe == "" || f.DelistMs > 0 {
 		return nil
 	}
-	downTf, err := orm.GetDownTFFor(f.Instrument, f.Timeframe)
+	downTf, err := ormSeries.GetDownTFFor(f.Instrument, f.Timeframe)
 	if err != nil {
 		if pBar != nil {
 			pBar.Add(core.StepTotal)
@@ -173,7 +179,7 @@ func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchan
 		}
 		defer conn.Release()
 	}
-	_, err = sess.DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
+	_, err = download.On(sess).DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
 		f.Deps.TimeMS(), f.EndMS, pBar, f.Deps.KlineOptions())
 	return err
 }
@@ -216,7 +222,7 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 	for retry := 0; retry < maxSeriesLoadRetries; retry++ {
 		rows = nil
 		err = nil
-		var sess *orm.Queries
+		var sess *ormStorage.Queries
 		var conn *pgxpool.Conn
 		var connErr *errs.Error
 		sess, conn, connErr = f.Deps.Conn()
@@ -225,15 +231,15 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 		} else {
 			sess = sess.WithReadContext(f.context())
 			if f.Symbols != nil {
-				sess = sess.WithSeriesCatalog(f.Symbols)
+				sess = ormCatalog.On(sess).WithSeriesCatalog(f.Symbols)
 			}
 			sess = sess.WithKlineRuntimeOptions(f.Deps.KlineOptions())
 			if f.AllowPhysicalRead {
-				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
+				_, rows, err = ormSeries.On(sess).GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
 					f.PhysicalConsumerTimeframe,
 					f.OffsetMS, endMS, batchSize, withUnFinish)
 			} else {
-				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
+				_, rows, err = ormSeries.On(sess).GetSeriesFields(f.Instrument, f.Timeframe, fields,
 					f.OffsetMS, endMS, batchSize, withUnFinish)
 			}
 			conn.Release()

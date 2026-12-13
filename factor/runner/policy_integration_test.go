@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"strings"
 	"testing"
+
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestLifecycleReplayAllBuiltinModes(t *testing.T) {

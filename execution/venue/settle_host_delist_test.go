@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // A delisting time set on the host cashes the open holding out at the last observed close when the clock passes
 // it, exactly once; before the time nothing happens.
 func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
@@ -62,7 +61,6 @@ func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
 	}
 	wantDec(t, "cash-out proceeds at the last close", f.b.Cash("CNY").Available.Sub(cash), "12000")
 }
-
 
 // The terms of a bond or an option on the descriptor reach the emitter, which schedules the coupons and the
 // expiry from them.

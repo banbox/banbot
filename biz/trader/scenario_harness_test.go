@@ -27,6 +27,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule/profile"
@@ -224,7 +225,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 
 	clock := btime.NewClockState(true, nil)
 
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), scnVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), scnVenue)
 	for id, cal := range setup.Calendars {
 		symbols.Calendars().Set(id, cal)
 	}
@@ -524,5 +525,5 @@ func scnProfile(setup scnSetup) string {
 			return "cn_stock"
 		}
 	}
-	return "" // crypto, forex, bond: the asset class names its profile (orm.DefaultRuleProfile)
+	return "" // crypto, forex, bond: the asset class names its profile (ormCatalog.DefaultRuleProfile)
 }

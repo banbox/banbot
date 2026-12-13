@@ -13,6 +13,7 @@ import (
 	fcore "github.com/banbox/banbot/factor/core"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // FinHour is one hour in milliseconds; FinBase is the first grid origin of the fundamentals fixtures.
@@ -69,13 +70,13 @@ func FinDate(y, m, d int) int64 {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
-func FinRow(pub, end int64, items map[string]float64) *orm.FinRow {
-	return &orm.FinRow{PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY", Items: items}
+func FinRow(pub, end int64, items map[string]float64) *fin.FinRow {
+	return &fin.FinRow{PubMS: pub, PeriodEnd: end, Period: fin.FinPeriodQuarter, Currency: "CNY", Items: items}
 }
 
-func MustTimeline(t testing.TB, sid int32, statement, period string, fields []string, rows []*orm.FinRow) *orm.FinTimeline {
+func MustTimeline(t testing.TB, sid int32, statement, period string, fields []string, rows []*fin.FinRow) *fin.FinTimeline {
 	t.Helper()
-	tl, err := orm.BuildFinTimeline(sid, statement, period, fields, rows)
+	tl, err := fin.BuildFinTimeline(sid, statement, period, fields, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +114,8 @@ func SessionFrames(t testing.TB, plan *fcore.Plan, inputs fcore.SideInputs, snap
 }
 
 // BruteFinAsOf answers a leaf from raw rows using only those published at or before tMS.
-func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64) fcore.Numeric {
-	latest := make(map[int64]*orm.FinRow) // period end -> latest visible version
+func BruteFinAsOf(rows []*fin.FinRow, field string, view fin.FinView, tMS int64) fcore.Numeric {
+	latest := make(map[int64]*fin.FinRow) // period end -> latest visible version
 	for _, row := range rows {
 		if row.PubMS > tMS {
 			continue
@@ -131,7 +132,7 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		ends = append(ends, end)
 	}
 	sort.Slice(ends, func(i, j int) bool { return ends[i] < ends[j] })
-	cell := func(row *orm.FinRow) fcore.Numeric {
+	cell := func(row *fin.FinRow) fcore.Numeric {
 		if row == nil {
 			return fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}
 		}
@@ -142,11 +143,11 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		return fcore.Numeric{Value: value, Validity: fcore.Valid}
 	}
 	current := latest[ends[len(ends)-1]]
-	var base *orm.FinRow
+	var base *fin.FinRow
 	switch view {
-	case orm.FinViewCur:
+	case fin.FinViewCur:
 		return cell(current)
-	case orm.FinViewPrev, orm.FinViewGrowth:
+	case fin.FinViewPrev, fin.FinViewGrowth:
 		if len(ends) > 1 {
 			base = latest[ends[len(ends)-2]]
 		}
@@ -158,7 +159,7 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 			}
 		}
 	}
-	if view == orm.FinViewPrev || view == orm.FinViewYoY {
+	if view == fin.FinViewPrev || view == fin.FinViewYoY {
 		return cell(base)
 	}
 	now := cell(current)
@@ -175,8 +176,8 @@ func BruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 	return fcore.Numeric{Value: (now.Value - then.Value) / math.Abs(then.Value), Validity: fcore.Valid}
 }
 
-func RandomFinRows(rng *rand.Rand, from, to int64, quarters int) []*orm.FinRow {
-	var rows []*orm.FinRow
+func RandomFinRows(rng *rand.Rand, from, to int64, quarters int) []*fin.FinRow {
+	var rows []*fin.FinRow
 	used := map[int64]bool{}
 	pubIn := func(lo, hi int64) int64 {
 		for {

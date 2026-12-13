@@ -7,7 +7,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -54,26 +54,26 @@ func newSyncTestExchange() *syncTestExchange {
 }
 
 // The spider refreshes the instrument master through the instrument sync path shared with live bots, back-tests
-// and tools (orm.Catalog.SyncMarkets) for the one market its venue session serves: the whole market type of the
+// and tools (ormCatalog.Catalog.SyncMarkets) for the one market its venue session serves: the whole market type of the
 // venue, unfiltered.
 func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	exchange := newSyncTestExchange()
 	state := &core.State{}
 	type call struct {
 		markets *exgmarket.Markets
-		opts    orm.MarketSyncOptions
+		opts    ormCatalog.MarketSyncOptions
 	}
 	var got []call
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		Deps: &data.RuntimeDeps{
-			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: state},
+			Env: &rtenv.Env{Symbols: ormCatalog.NewCatalogForVenue("venue"), Core: state},
 		},
-		syncMarkets: func(ctx context.Context, markets *exgmarket.Markets, opts orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(ctx context.Context, markets *exgmarket.Markets, opts ormCatalog.MarketSyncOptions) ([]*ormCatalog.MarketSyncReport, *errs.Error) {
 			if ctx == nil {
 				t.Fatal("sync called without a context")
 			}
 			got = append(got, call{markets, opts})
-			return []*orm.MarketSyncReport{{Persisted: true}}, nil
+			return []*ormCatalog.MarketSyncReport{{Persisted: true}}, nil
 		}}
 	miner.syncInstruments()
 	if len(got) != 1 {
@@ -92,9 +92,9 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	// a failing sync is logged, the miner keeps working
 	failing := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		Deps: &data.RuntimeDeps{
-			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: &core.State{}},
+			Env: &rtenv.Env{Symbols: ormCatalog.NewCatalogForVenue("venue"), Core: &core.State{}},
 		},
-		syncMarkets: func(context.Context, *exgmarket.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(context.Context, *exgmarket.Markets, ormCatalog.MarketSyncOptions) ([]*ormCatalog.MarketSyncReport, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbExecFail, "storage down")
 		}}
 	failing.syncInstruments()
@@ -106,7 +106,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 // type in memory (the venue's alias included) and leaves the other market types of the venue alone.
 func TestMinerSyncInstrumentsRegistersTheMarketTypeOfTheVenue(t *testing.T) {
 	exchange := newSyncTestExchange()
-	symbols := orm.NewCatalogForVenue("venue")
+	symbols := ormCatalog.NewCatalogForVenue("venue")
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		Deps: &data.RuntimeDeps{
 			Env: &rtenv.Env{Symbols: symbols, Core: &core.State{}},

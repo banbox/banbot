@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func cashOption(right string) ledger.Instrument {
 	i := ledgerInstrument()
 	i.ID = "OPT"
@@ -21,7 +20,6 @@ func cashOption(right string) ledger.Instrument {
 	i.Option = &ledger.EuropeanOption{UnderlyingID: "BTC", Right: right, Strike: intentPrice("100"), ExpiryMS: 1000, UnderlyingStressMax: intentPrice("200")}
 	return i
 }
-
 
 func optionConservation(t *testing.T, s *store.Store, marks map[string]dnum.Dec) ledger.AccountSnapshot {
 	t.Helper()
@@ -48,7 +46,6 @@ func optionConservation(t *testing.T, s *store.Store, marks map[string]dnum.Dec)
 	return snapshot
 }
 
-
 func optionOrder(t *testing.T, s *store.Store, h *account.AccountHandle, i ledger.Instrument, seq int64, side ledger.OrderSide, n int64, price string) ledger.OrderIntent {
 	t.Helper()
 	id := fmt.Sprintf("option-%d", seq)
@@ -67,7 +64,6 @@ func optionOrder(t *testing.T, s *store.Store, h *account.AccountHandle, i ledge
 	}
 	return o
 }
-
 
 func TestOptionPremiumPartialReversalAndPaperParity(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -108,7 +104,6 @@ func TestOptionPremiumPartialReversalAndPaperParity(t *testing.T) {
 		})
 	}
 }
-
 
 func TestOptionInternalCrossExpiryAndDedup(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -184,7 +179,6 @@ func TestOptionInternalCrossExpiryAndDedup(t *testing.T) {
 	}
 }
 
-
 func TestOptionExpiryZeroPayoffAndExternalShort(t *testing.T) {
 	for _, right := range []string{"call", "put"} {
 		for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
@@ -216,7 +210,6 @@ func TestOptionExpiryZeroPayoffAndExternalShort(t *testing.T) {
 		}
 	}
 }
-
 
 func TestOptionExpiryVisibilityOrderGuardsAndStress(t *testing.T) {
 	s, _, h, _ := testStore(t)
@@ -257,7 +250,6 @@ func TestOptionExpiryVisibilityOrderGuardsAndStress(t *testing.T) {
 		t.Fatal("outside stress scenario accepted")
 	}
 }
-
 
 func TestOptionSharedExpiryRetiresTargetsAndPreservesPaperCash(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -322,7 +314,6 @@ func TestOptionSharedExpiryRetiresTargetsAndPreservesPaperCash(t *testing.T) {
 	}
 }
 
-
 func TestOptionRejectsBackdatedFillAfterSettlementAndLiveAdapter(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	fundStrategies(t, s)
@@ -363,7 +354,6 @@ func TestOptionRejectsBackdatedFillAfterSettlementAndLiveAdapter(t *testing.T) {
 		t.Fatal("option descriptor absent")
 	}
 }
-
 
 func TestOptionContractUnitsFeesAndShortPutExpiry(t *testing.T) {
 	s, _, h, _ := testStore(t)

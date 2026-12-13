@@ -1,16 +1,18 @@
 package live
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/web/live/portfolio"
-	"testing"
 )
 
 // A position's catalog facts come from its symbol; a symbol the catalog does not know is left out.
 func TestInstrumentFactsByPosition(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Symbols = orm.NewCatalogForVenue("facts-test")
+	deps.Symbols = ormCatalog.NewCatalogForVenue("facts-test")
 	deps.Symbols.Cache(&orm.Instrument{ID: 7, Scope: deps.Symbols.Venue(), Kind: orm.KindSpot, Asset: "crypto",
 		Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"})
 	h := newAPIHandlers(deps)

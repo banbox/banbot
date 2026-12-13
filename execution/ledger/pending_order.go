@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // PendingOrder is the checkpointed execution state of one economic lot. The
 // strategy facade may add request/projection metadata but does not own trigger
 // algorithms. Field names retain compatibility with existing checkpoints.
@@ -45,7 +44,6 @@ type PendingOrder struct {
 	OCOGroup string `json:",omitempty"`
 	OCOSeq   int64  `json:",omitempty"`
 }
-
 
 // AdvanceProtection selects at most one reduction. Selection is deterministic
 // (SL, TP, trailing); the caller must cancel/reconcile the outstanding entry
@@ -123,7 +121,6 @@ func (o *PendingOrder) AdvanceProtection(account AccountKey, instrument Instrume
 	return "", 0, nil
 }
 
-
 func (o *PendingOrder) CommitProtection(kind ProtectionKind, steps, observedHeld, finalSigned int64) error {
 	trigger, exists := o.Protections[string(kind)]
 	if !exists || steps <= 0 || observedHeld <= 0 {
@@ -155,7 +152,6 @@ func (o *PendingOrder) CommitProtection(kind ProtectionKind, steps, observedHeld
 	o.LastProtection = kind
 	return nil
 }
-
 
 func (o *PendingOrder) AdvanceEntry(price dnum.Dec, now, bar, filled int64, policy OrderPolicy, exclusive bool) error {
 	if o.Canceled || o.Entry.State == Filled {

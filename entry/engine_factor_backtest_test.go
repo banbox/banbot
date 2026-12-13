@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -109,7 +109,7 @@ func TestUnifiedBacktestArtifactFailurePreservesPrimaryAndCleanup(t *testing.T) 
 
 // run.json carries skipped_pairs only when the pair refresh left a member out; otherwise the file is byte-identical to before.
 func TestRunJSONSkippedPairsOnlyWhenSkipped(t *testing.T) {
-	read := func(skipped []orm.SkippedPair) string {
+	read := func(skipped []download.SkippedPair) string {
 		dir := t.TempDir()
 		file, ferr := os.Create(filepath.Join(dir, "events.jsonl"))
 		if ferr != nil {
@@ -127,7 +127,7 @@ func TestRunJSONSkippedPairsOnlyWhenSkipped(t *testing.T) {
 	if plain := read(nil); strings.Contains(plain, "skipped_pairs") || plain != "{\"Version\":1,\"Status\":\"complete\",\"Results\":null}\n" {
 		t.Fatalf("no skip must not change the file: %q", plain)
 	}
-	if got := read([]orm.SkippedPair{{Symbol: "MATIC/USDT:USDT", Reason: "data_ends_before_window"}}); !strings.Contains(got, `"skipped_pairs":[{"symbol":"MATIC/USDT:USDT","reason":"data_ends_before_window"}]`) {
+	if got := read([]download.SkippedPair{{Symbol: "MATIC/USDT:USDT", Reason: "data_ends_before_window"}}); !strings.Contains(got, `"skipped_pairs":[{"symbol":"MATIC/USDT:USDT","reason":"data_ends_before_window"}]`) {
 		t.Fatalf("%q", got)
 	}
 }
@@ -135,7 +135,7 @@ func TestRunJSONSkippedPairsOnlyWhenSkipped(t *testing.T) {
 // BtFeatureLevel 11: pairs a statarb run skipped join skipped_pairs (leg_unavailable + pair) and all_pairs_unavailable marks a run
 // without any usable pair; a run without such pairs writes neither key.
 func TestRunJSONPairsUnavailable(t *testing.T) {
-	read := func(results []runner.Result, skipped []orm.SkippedPair) string {
+	read := func(results []runner.Result, skipped []download.SkippedPair) string {
 		dir := t.TempDir()
 		file, ferr := os.Create(filepath.Join(dir, "events.jsonl"))
 		if ferr != nil {
@@ -150,7 +150,7 @@ func TestRunJSONPairsUnavailable(t *testing.T) {
 		}
 		return string(b)
 	}
-	pool := []orm.SkippedPair{{Symbol: "MATIC/USDT:USDT", Reason: "data_ends_before_window"}}
+	pool := []download.SkippedPair{{Symbol: "MATIC/USDT:USDT", Reason: "data_ends_before_window"}}
 	ok := runner.Result{Pairs: []runner.PairResult{{Y: "AVAX/USDT:USDT", X: "GALA/USDT:USDT"}}}
 	if got := read([]runner.Result{ok}, pool); strings.Contains(got, "leg_unavailable") || strings.Contains(got, "all_pairs_unavailable") {
 		t.Fatalf("a run without skipped pairs must not change: %q", got)

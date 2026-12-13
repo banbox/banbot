@@ -2,10 +2,14 @@ package data
 
 import (
 	"context"
+	"strings"
+
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"strings"
 
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -76,7 +80,7 @@ func SeriesSchema(ctx context.Context, deps *bdata.RuntimeDeps, sel Selector, si
 		return nil, openErr
 	}
 	defer conn.Release()
-	schema, err := q.ReadBarProjectionSchema(ctx, target, info.TimeFrame, sel.Fields)
+	schema, err := series.On(q).ReadBarProjectionSchema(ctx, target, info.TimeFrame, sel.Fields)
 	if err != nil {
 		return nil, fail.Failed("schema", "fields", fail.Bounded(err.Error()))
 	}
@@ -162,7 +166,7 @@ func paginate(result *base.SeriesResult, after int64, limit int) (next int64) {
 
 // Conn opens a storage session of deps with the symbol catalog and data venue attached; release the
 // connection when done.
-func Conn(ctx context.Context, deps *bdata.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func Conn(ctx context.Context, deps *bdata.RuntimeDeps) (*storage.Queries, *pgxpool.Conn, *errs.Error) {
 	if deps == nil || deps.Storage == nil {
 		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server storage is required")
 	}
@@ -170,5 +174,5 @@ func Conn(ctx context.Context, deps *bdata.RuntimeDeps) (*orm.Queries, *pgxpool.
 	if err != nil {
 		return nil, nil, err
 	}
-	return sess.WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return catalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
 }

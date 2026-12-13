@@ -7,11 +7,9 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 func protectionTemplate(side OrderSide) EligibleIntent {
 	return EligibleIntent{ID: "protection", Account: AccountKey{VenueSessionIdentity: "test", Account: "a", SettlementDomain: "USDT"}, Strategy: "s", Lot: "l", Instrument: "BTC", Kind: ExitIntent, Side: side}
 }
-
 
 func TestPositionProtectionLegacyScenarios(t *testing.T) {
 	for _, tt := range []struct {
@@ -53,7 +51,6 @@ func TestPositionProtectionLegacyScenarios(t *testing.T) {
 	}
 }
 
-
 func TestPositionProtectionTrailingActivationAndRestart(t *testing.T) {
 	for _, side := range []OrderSide{Buy, Sell} {
 		t.Run(string(side), func(t *testing.T) {
@@ -85,7 +82,6 @@ func TestPositionProtectionTrailingActivationAndRestart(t *testing.T) {
 	}
 }
 
-
 func TestPositionProtectionRejectsInvalidPolicyAndSkipsUnset(t *testing.T) {
 	for _, spec := range []PositionProtection{
 		{Kind: StopLossProtection, Level: dnum.NewFromInt(95), Rate: dnum.NewFromInt(2)},
@@ -103,7 +99,6 @@ func TestPositionProtectionRejectsInvalidPolicyAndSkipsUnset(t *testing.T) {
 		}
 	}
 }
-
 
 func TestPositionProtectionTakeProfitLimitLatchAndTerminalState(t *testing.T) {
 	spec := PositionProtection{Kind: TakeProfitProtection, Level: dnum.NewFromInt(110), Limit: dnum.NewFromInt(111)}
@@ -126,7 +121,6 @@ func TestPositionProtectionTakeProfitLimitLatchAndTerminalState(t *testing.T) {
 		t.Fatal("canceled protection reactivated", steps, err)
 	}
 }
-
 
 func TestPositionProtectionUsesAbsoluteLevelAndFloorsPartialQuantity(t *testing.T) {
 	spec := PositionProtection{Kind: StopLossProtection, Level: dnum.NewFromInt(90), Distance: dnum.NewFromInt(5), Rate: dnum.RequireFromString("0.1")}

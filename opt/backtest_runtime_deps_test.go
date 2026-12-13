@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 )
@@ -64,7 +65,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalogForVenue(venue)
+		deps.Symbols = ormCatalog.NewCatalogForVenue(venue)
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -122,7 +123,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
-	symbols := orm.NewCatalogForVenue("runtime-exchange")
+	symbols := ormCatalog.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exgmarket.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, ModeTrial, nil, nil, nil)
@@ -173,7 +174,7 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := ormCatalog.NewCatalogForVenue("test")
 	symbols.BindMarkets(exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
 	newIns := func(id int32, symbol, base string) *orm.Instrument {
 		ins := &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}

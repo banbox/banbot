@@ -13,17 +13,14 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type setupFailureAdapter struct {
 	*fakeExecutionAdapter
 	reports func(context.Context) (<-chan account.BanexgStreamReport, error)
 }
 
-
 func (a *setupFailureAdapter) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	return a.reports(ctx)
 }
-
 
 func reportSetupService(t *testing.T, reports func(context.Context) (<-chan account.BanexgStreamReport, error)) *account.SharedAccountBorrow {
 	t.Helper()
@@ -41,7 +38,6 @@ func reportSetupService(t *testing.T, reports func(context.Context) (<-chan acco
 	t.Cleanup(func() { borrow.Release(); registry.Close(); service.Close() })
 	return borrow
 }
-
 
 func TestPrivateReportRegistrationFailureJoinsAcceptedSource(t *testing.T) {
 	for _, queued := range []bool{false, true} {
@@ -93,14 +89,12 @@ func TestPrivateReportRegistrationFailureJoinsAcceptedSource(t *testing.T) {
 	}
 }
 
-
 func TestPrivateReportNilRegistrationClosesAdmission(t *testing.T) {
 	borrow := reportSetupService(t, func(context.Context) (<-chan account.BanexgStreamReport, error) { return nil, nil })
 	if err := borrow.StartReports(); err == nil || borrow.Service().Ready {
 		t.Fatal("nil registered stream retained account admission", err)
 	}
 }
-
 
 func TestPrivateReportCompletedWorkerCannotMasqueradeAsRegistered(t *testing.T) {
 	borrow := reportSetupService(t, func(context.Context) (<-chan account.BanexgStreamReport, error) {

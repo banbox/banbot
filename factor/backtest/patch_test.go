@@ -1,8 +1,9 @@
 package backtest
 
 import (
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"testing"
+
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestPatchKeepsDriftedQuantityAndFullHistory(t *testing.T) {

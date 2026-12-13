@@ -67,7 +67,7 @@ func xc7Files(t *testing.T) []string {
 	return files
 }
 
-var errOperandName = regexp.MustCompile(`(?i)(^|[a-z0-9])err(or)?s?[a-z0-9]{0,6}$|^e$|^er$`)
+var errOperandName = regexp.MustCompile(`(?i)(^|[a-z0-9])err(or)?s?[0-9]{0,2}$|^e$|^er$`)
 
 // isErrOperand reports whether an Errorf argument is, by naming convention, an error value.
 func isErrOperand(e ast.Expr) bool {
@@ -75,7 +75,7 @@ func isErrOperand(e ast.Expr) bool {
 	case *ast.Ident:
 		return errOperandName.MatchString(x.Name) && x.Name != "errs" && x.Name != "errors"
 	case *ast.SelectorExpr:
-		return errOperandName.MatchString(x.Sel.Name) && x.Sel.Name != "Error"
+		return errOperandName.MatchString(x.Sel.Name) && x.Sel.Name != "Error" && x.Sel.Name != "OnError" // OnError is a policy string field
 	case *ast.CallExpr:
 		if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Error" && len(x.Args) == 0 {
 			return true

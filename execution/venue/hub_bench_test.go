@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 )
 
-
 // Hub call cost per path: the in-process port (direct call on deep copies) and the Unix socket.
 func benchHubCalls(b *testing.B, pick func(h *portHub) hub.HubPort) {
 	h := newPortHub(b, nil)
@@ -40,9 +39,10 @@ func benchHubCalls(b *testing.B, pick func(h *portHub) hub.HubPort) {
 	})
 }
 
-
 func BenchmarkHubLocalPort(b *testing.B) {
 	benchHubCalls(b, func(h *portHub) hub.HubPort { return h.local })
 }
 
-func BenchmarkHubSocket(b *testing.B) { benchHubCalls(b, func(h *portHub) hub.HubPort { return h.socket }) }
+func BenchmarkHubSocket(b *testing.B) {
+	benchHubCalls(b, func(h *portHub) hub.HubPort { return h.socket })
+}

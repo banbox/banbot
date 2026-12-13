@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type OwnerExecutor struct {
 	Context context.Context // operation/borrower cancellation; owner admission still fences every call
 	Handle  *AccountHandle
@@ -23,7 +22,6 @@ type OwnerExecutor struct {
 	// applies neither.
 	Guard *SubmitGuard
 }
-
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {
 	if e == nil || e.Handle == nil || e.Store == nil || e.Adapter == nil || e.Store.Key != e.Token.Key {
@@ -56,7 +54,6 @@ func (e *OwnerExecutor) local(call func(context.Context) error) error {
 		return call(ctx)
 	})
 }
-
 
 // Send claims Prepared in a committed transaction before touching the adapter.
 // Sending/Unknown/CancelPending are never resubmitted by this method.
@@ -199,7 +196,6 @@ func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 	})
 }
 
-
 func (e *OwnerExecutor) MarkUncertain(id string, ev ledger.OrderEvent, cause error) error {
 	// Recording unresolved sends survives owner context cancellation. No network
 	// call occurs here; shutdown joins this local final persistence.
@@ -210,7 +206,6 @@ func (e *OwnerExecutor) MarkUncertain(id string, ev ledger.OrderEvent, cause err
 		return e.Store.RecordAttemptResult(tx, id, -1, cause.Error())
 	})
 }
-
 
 // submitWithPolicy sends the order to the adapter under the submit policy (submit_policy.go): a throttled answer is
 // repeated with bounded exponential backoff and jitter (the venue created nothing, the client order id is the
@@ -242,7 +237,6 @@ func (e *OwnerExecutor) submitWithPolicy(ctx context.Context, order ledger.Store
 		}
 	}
 }
-
 
 func (e *OwnerExecutor) acknowledge(id string, receipt ledger.SubmitReceipt) error {
 	previous, err := e.Store.Order(context.Background(), id)
@@ -299,7 +293,6 @@ func (e *OwnerExecutor) acknowledge(id string, receipt ledger.SubmitReceipt) err
 	}
 	return nil
 }
-
 
 // Recover first persists Sending as Unknown, then queries the stable client ID.
 // Unsupported/inconclusive queries retain uncertainty. Authoritative absence
@@ -386,7 +379,6 @@ func (e *OwnerExecutor) Recover(id string) error {
 		return nil
 	})
 }
-
 
 // ApplyTrade handles a streamed incremental trade after recovery has switched
 // an order to cumulative snapshots. Such trades only wake an authoritative
@@ -495,7 +487,6 @@ func (e *OwnerExecutor) ApplyTrades(reports []ledger.FillReport) error {
 	return flush()
 }
 
-
 func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 	return e.local(func(ctx context.Context) error {
 		var order ledger.StoredOrder
@@ -578,7 +569,6 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 		})
 	})
 }
-
 
 func (e *OwnerExecutor) ApplyFill(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error { _, err := e.Store.ApplyFill(ctx, report); return err })

@@ -14,8 +14,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -143,7 +145,7 @@ type rebalanceTestHarness struct {
 	coreState *core.State
 	clock     *btime.ClockState
 	prices    *marketstate.PriceState
-	symbols   *orm.Catalog
+	symbols   *catalog.Catalog
 	state     *State
 	strategy  *strat.TradeStrat
 	metrics   *strat.AccountMetrics
@@ -188,7 +190,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 			Symbol: sp.symbol,
 		}
 	}
-	symState := orm.NewCatalog()
+	symState := catalog.NewCatalog()
 	if setErr := symState.SetInstruments(exSymbols); setErr != nil {
 		t.Fatal(setErr)
 	}

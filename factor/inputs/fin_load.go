@@ -9,19 +9,19 @@ import (
 	"sync/atomic"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // FinLoader reads timelines from storage. It is the only database access of the fundamentals paths: the
-// production implementation wraps (*orm.Queries).LoadFinTimelines.
+// production implementation wraps (*ormStorage.Queries).LoadFinTimelines.
 type FinLoader interface {
-	LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error)
+	LoadFin(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error)
 }
 
 // FinLoaderFunc adapts a function to FinLoader.
-type FinLoaderFunc func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error)
+type FinLoaderFunc func(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error)
 
-func (f FinLoaderFunc) LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {
+func (f FinLoaderFunc) LoadFin(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error) {
 	return f(ctx, opts)
 }
 
@@ -35,9 +35,9 @@ func LoadFinSet(ctx context.Context, loader FinLoader, specs []fcore.FinInputSpe
 		return nil, errors.New("factor: fundamentals loader required")
 	}
 	sids = fcore.SortedSIDs(sids)
-	views := make(map[string]map[int32]*orm.FinTimeline, len(specs))
+	views := make(map[string]map[int32]*fin.FinTimeline, len(specs))
 	for _, spec := range specs {
-		timelines, err := loader.LoadFin(ctx, orm.FinLoadOptions{Statement: spec.Statement, Period: spec.Period, Sids: sids,
+		timelines, err := loader.LoadFin(ctx, fin.FinLoadOptions{Statement: spec.Statement, Period: spec.Period, Sids: sids,
 			Fields: slices.Clone(spec.Fields), FromMS: window.FromMS, ToMS: window.ToMS, LookbackMS: spec.MaxAge})
 		if err != nil {
 			return nil, fmt.Errorf("factor: load %s: %w", spec.Source, err)

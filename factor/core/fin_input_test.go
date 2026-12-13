@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 const finTestHour = int64(3_600_000)
@@ -19,13 +19,13 @@ func finDate(y, m, d int) int64 {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
-func finRow(pub, end int64, items map[string]float64) *orm.FinRow {
-	return &orm.FinRow{PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY", Items: items}
+func finRow(pub, end int64, items map[string]float64) *fin.FinRow {
+	return &fin.FinRow{PubMS: pub, PeriodEnd: end, Period: fin.FinPeriodQuarter, Currency: "CNY", Items: items}
 }
 
-func mustTimeline(t testing.TB, sid int32, statement, period string, fields []string, rows []*orm.FinRow) *orm.FinTimeline {
+func mustTimeline(t testing.TB, sid int32, statement, period string, fields []string, rows []*fin.FinRow) *fin.FinTimeline {
 	t.Helper()
-	tl, err := orm.BuildFinTimeline(sid, statement, period, fields, rows)
+	tl, err := fin.BuildFinTimeline(sid, statement, period, fields, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,17 +88,17 @@ func requireSameFrames(t *testing.T, want, got []Frame, where string) {
 func TestFinLeafPointInTimeAlignment(t *testing.T) {
 	at := func(hours float64) int64 { return finTestBase + int64(hours*float64(finTestHour)) }
 	q1y22, q1y23, q2y23 := finDate(2022, 3, 31), finDate(2023, 3, 31), finDate(2023, 6, 30)
-	rows := []*orm.FinRow{
+	rows := []*fin.FinRow{
 		finRow(at(1.5), q1y22, map[string]float64{"net_income": 8, "revenue": 80}),
 		finRow(at(2.5), q1y23, map[string]float64{"net_income": 10}),             // published between grid 2 and 3; revenue not stated
 		finRow(at(4), q2y23, map[string]float64{"net_income": 12, "revenue": 0}), // published exactly at grid 4
 		finRow(at(5.5), q1y23, map[string]float64{"net_income": 11}),             // restatement of an old period
 	}
 	fields := []string{"net_income", "revenue"}
-	set := NewFinSet(map[string]map[int32]*orm.FinTimeline{
-		orm.FinSource(orm.FinIncome, ""): {1: mustTimeline(t, 1, orm.FinIncome, "", fields, rows)},
+	set := NewFinSet(map[string]map[int32]*fin.FinTimeline{
+		fin.FinSource(fin.FinIncome, ""): {1: mustTimeline(t, 1, fin.FinIncome, "", fields, rows)},
 	})
-	leaf := func(field string, maxAge int64) *Node { return Fin(orm.FinIncome, "", field, "1h", maxAge) }
+	leaf := func(field string, maxAge int64) *Node { return Fin(fin.FinIncome, "", field, "1h", maxAge) }
 	plan, err := New().
 		Add("price", Field("prices", "close", "1h")).
 		Add("net", leaf("net_income", 0)).
@@ -122,7 +122,7 @@ func TestFinLeafPointInTimeAlignment(t *testing.T) {
 		t.Fatalf("fundamentals inputs: %+v", inputs)
 	}
 	for _, in := range plan.Inputs() {
-		if orm.IsFinSource(in.Source) {
+		if fin.IsFinSource(in.Source) {
 			t.Fatalf("fundamentals must not be a snapshot stream: %+v", in)
 		}
 	}
@@ -161,8 +161,8 @@ func TestFinLeafPointInTimeAlignment(t *testing.T) {
 		}
 	}
 	// Zero base: growth over revenue 0 is a domain error, not a missing period.
-	zero := []*orm.FinRow{finRow(at(0.5), q1y23, map[string]float64{"revenue": 0}), finRow(at(1.5), q2y23, map[string]float64{"revenue": 5})}
-	zeroSet := NewFinSet(map[string]map[int32]*orm.FinTimeline{"fin_income": {1: mustTimeline(t, 1, orm.FinIncome, "", fields, zero)}})
+	zero := []*fin.FinRow{finRow(at(0.5), q1y23, map[string]float64{"revenue": 0}), finRow(at(1.5), q2y23, map[string]float64{"revenue": 5})}
+	zeroSet := NewFinSet(map[string]map[int32]*fin.FinTimeline{"fin_income": {1: mustTimeline(t, 1, fin.FinIncome, "", fields, zero)}})
 	zeroPlan, _ := New().Add("price", Field("prices", "close", "1h")).Add("g", leaf("revenue@growth", 0)).Compile()
 	zeroFrames := sessionFrames(t, zeroPlan, SideInputs{Fin: zeroSet}, snapshots[:3])
 	if got := zeroFrames[2].Values["g"][1]; got.Validity != NonFinite {
@@ -217,19 +217,19 @@ func TestFinLeafIdentityAndValidation(t *testing.T) {
 		}
 		return plan.Hash()
 	}
-	base := hash(Fin(orm.FinIncome, "", "net_income", "1d", 0))
-	if base != hash(Fin(orm.FinIncome, orm.FinPeriodReport, "net_income@cur", "1d", 0)) {
+	base := hash(Fin(fin.FinIncome, "", "net_income", "1d", 0))
+	if base != hash(Fin(fin.FinIncome, fin.FinPeriodReport, "net_income@cur", "1d", 0)) {
 		t.Fatal("default view and explicit current view must be one node")
 	}
 	if base != hash(FinSourceField("fin_income", "net_income", "1d", 0)) {
 		t.Fatal("source form must equal statement form")
 	}
 	distinct := map[string]*Node{
-		"statement": Fin(orm.FinCashflow, "", "net_income", "1d", 0),
-		"view":      Fin(orm.FinIncome, orm.FinPeriodTTM, "net_income", "1d", 0),
-		"field":     Fin(orm.FinIncome, "", "revenue", "1d", 0),
-		"derived":   Fin(orm.FinIncome, "", "net_income@yoy", "1d", 0),
-		"staleness": Fin(orm.FinIncome, "", "net_income", "1d", 86_400_000),
+		"statement": Fin(fin.FinCashflow, "", "net_income", "1d", 0),
+		"view":      Fin(fin.FinIncome, fin.FinPeriodTTM, "net_income", "1d", 0),
+		"field":     Fin(fin.FinIncome, "", "revenue", "1d", 0),
+		"derived":   Fin(fin.FinIncome, "", "net_income@yoy", "1d", 0),
+		"staleness": Fin(fin.FinIncome, "", "net_income", "1d", 86_400_000),
 	}
 	seen := map[string]string{base: "base"}
 	for name, n := range distinct {
@@ -241,19 +241,19 @@ func TestFinLeafIdentityAndValidation(t *testing.T) {
 	}
 	invalid := map[string]*Node{
 		"unknown statement": Fin("fin_nothing", "", "x", "1d", 0),
-		"view of statement": Fin(orm.FinBalance, orm.FinPeriodTTM, "total_assets", "1d", 0),
-		"valuation report":  Fin(orm.FinValuation, orm.FinPeriodReport, "pe_ttm", "1d", 0),
-		"bad view":          Fin(orm.FinIncome, "", "net_income@median", "1d", 0),
-		"derived metadata":  Fin(orm.FinIncome, "", FinFieldPubMS+"@yoy", "1d", 0),
-		"negative age":      Fin(orm.FinIncome, "", "net_income", "1d", -1),
-		"sub timeframe":     AsOfNode(Fin(orm.FinIncome, "", "net_income", "1d", 0), "1h", 0),
+		"view of statement": Fin(fin.FinBalance, fin.FinPeriodTTM, "total_assets", "1d", 0),
+		"valuation report":  Fin(fin.FinValuation, fin.FinPeriodReport, "pe_ttm", "1d", 0),
+		"bad view":          Fin(fin.FinIncome, "", "net_income@median", "1d", 0),
+		"derived metadata":  Fin(fin.FinIncome, "", FinFieldPubMS+"@yoy", "1d", 0),
+		"negative age":      Fin(fin.FinIncome, "", "net_income", "1d", -1),
+		"sub timeframe":     AsOfNode(Fin(fin.FinIncome, "", "net_income", "1d", 0), "1h", 0),
 	}
 	for name, n := range invalid {
 		if _, err := New().Add("x", n).Compile(); err == nil {
 			t.Fatalf("%s: expected a compile error", name)
 		}
 	}
-	plan, err := New().Add("price", Field("prices", "close", "1h")).Add("x", Fin(orm.FinIncome, "", "net_income", "1h", 0)).Compile()
+	plan, err := New().Add("price", Field("prices", "close", "1h")).Add("x", Fin(fin.FinIncome, "", "net_income", "1h", 0)).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,8 +268,8 @@ func TestFinLeafIdentityAndValidation(t *testing.T) {
 }
 
 // bruteFinAsOf answers a leaf from raw rows using only those published at or before tMS.
-func bruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64) Numeric {
-	latest := make(map[int64]*orm.FinRow) // period end -> latest visible version
+func bruteFinAsOf(rows []*fin.FinRow, field string, view fin.FinView, tMS int64) Numeric {
+	latest := make(map[int64]*fin.FinRow) // period end -> latest visible version
 	for _, row := range rows {
 		if row.PubMS > tMS {
 			continue
@@ -286,7 +286,7 @@ func bruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		ends = append(ends, end)
 	}
 	sort.Slice(ends, func(i, j int) bool { return ends[i] < ends[j] })
-	cell := func(row *orm.FinRow) Numeric {
+	cell := func(row *fin.FinRow) Numeric {
 		if row == nil {
 			return Numeric{math.NaN(), Missing}
 		}
@@ -297,11 +297,11 @@ func bruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 		return Numeric{value, Valid}
 	}
 	current := latest[ends[len(ends)-1]]
-	var base *orm.FinRow
+	var base *fin.FinRow
 	switch view {
-	case orm.FinViewCur:
+	case fin.FinViewCur:
 		return cell(current)
-	case orm.FinViewPrev, orm.FinViewGrowth:
+	case fin.FinViewPrev, fin.FinViewGrowth:
 		if len(ends) > 1 {
 			base = latest[ends[len(ends)-2]]
 		}
@@ -313,7 +313,7 @@ func bruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 			}
 		}
 	}
-	if view == orm.FinViewPrev || view == orm.FinViewYoY {
+	if view == fin.FinViewPrev || view == fin.FinViewYoY {
 		return cell(base)
 	}
 	now := cell(current)
@@ -330,8 +330,8 @@ func bruteFinAsOf(rows []*orm.FinRow, field string, view orm.FinView, tMS int64)
 	return Numeric{(now.Value - then.Value) / math.Abs(then.Value), Valid}
 }
 
-func randomFinRows(rng *rand.Rand, from, to int64, quarters int) []*orm.FinRow {
-	var rows []*orm.FinRow
+func randomFinRows(rng *rand.Rand, from, to int64, quarters int) []*fin.FinRow {
+	var rows []*fin.FinRow
 	used := map[int64]bool{}
 	pubIn := func(lo, hi int64) int64 {
 		for {
@@ -361,25 +361,25 @@ func TestFinLeafNoLookAheadProperty(t *testing.T) {
 	sids := []int32{1, 2, 3, 4, 5}
 	snapshots := finSnapshots(t, sids, grids)
 	first, last := snapshots[0].spec.GridTime, snapshots[grids-1].spec.GridTime
-	views := []orm.FinView{orm.FinViewCur, orm.FinViewPrev, orm.FinViewYoY, orm.FinViewGrowth, orm.FinViewYoYGrowth}
+	views := []fin.FinView{fin.FinViewCur, fin.FinViewPrev, fin.FinViewYoY, fin.FinViewGrowth, fin.FinViewYoYGrowth}
 	b := New().Add("price", Field("prices", "close", "1h"))
 	for _, view := range views {
-		b.Add(fmt.Sprintf("v%d", view), Fin(orm.FinIncome, orm.FinPeriodQuarter, FinRefText("net_income", view), "1h", 0))
+		b.Add(fmt.Sprintf("v%d", view), Fin(fin.FinIncome, fin.FinPeriodQuarter, FinRefText("net_income", view), "1h", 0))
 	}
 	plan, err := b.Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := func(rows map[int32][]*orm.FinRow) *FinSet {
-		timelines := map[int32]*orm.FinTimeline{}
+	build := func(rows map[int32][]*fin.FinRow) *FinSet {
+		timelines := map[int32]*fin.FinTimeline{}
 		for sid, list := range rows {
-			timelines[sid] = mustTimeline(t, sid, orm.FinIncome, orm.FinPeriodQuarter, []string{"net_income"}, list)
+			timelines[sid] = mustTimeline(t, sid, fin.FinIncome, fin.FinPeriodQuarter, []string{"net_income"}, list)
 		}
-		return NewFinSet(map[string]map[int32]*orm.FinTimeline{orm.FinSource(orm.FinIncome, orm.FinPeriodQuarter): timelines})
+		return NewFinSet(map[string]map[int32]*fin.FinTimeline{fin.FinSource(fin.FinIncome, fin.FinPeriodQuarter): timelines})
 	}
 	for seed := int64(1); seed <= 40; seed++ {
 		rng := rand.New(rand.NewSource(seed))
-		rows := map[int32][]*orm.FinRow{}
+		rows := map[int32][]*fin.FinRow{}
 		for _, sid := range sids[:4] { // the fifth instrument never reports
 			rows[sid] = randomFinRows(rng, first-10*finTestHour, last+finTestHour, 3+rng.Intn(8))
 		}
@@ -406,10 +406,10 @@ func TestFinLeafNoLookAheadProperty(t *testing.T) {
 		// before the cut.
 		cutIndex := 10 + rng.Intn(grids-20)
 		cut := snapshots[cutIndex].spec.GridTime
-		perturbed := map[int32][]*orm.FinRow{}
+		perturbed := map[int32][]*fin.FinRow{}
 		for _, sid := range sids {
 			extra := randomFinRows(rng, cut+1, last+finTestHour, 2+rng.Intn(10))
-			perturbed[sid] = append(append([]*orm.FinRow{}, rows[sid]...), extra...)
+			perturbed[sid] = append(append([]*fin.FinRow{}, rows[sid]...), extra...)
 		}
 		again := sessionFrames(t, plan, SideInputs{Fin: build(perturbed)}, snapshots)
 		requireSameFrames(t, frames[:cutIndex+1], again[:cutIndex+1], fmt.Sprintf("seed %d perturbation after grid %d", seed, cutIndex))
@@ -437,16 +437,16 @@ func TestFinLeafReadDoesNotAllocate(t *testing.T) {
 func finBenchState(tb testing.TB, days int) (*finNodeMeta, *finAssetState, []int64) {
 	rng := rand.New(rand.NewSource(7))
 	start := finDate(2015, 1, 1)
-	var rows []*orm.FinRow
+	var rows []*fin.FinRow
 	for q := 0; q < days/90+8; q++ {
 		end := time.Date(2013, time.Month(3*(q+1)+1), 0, 0, 0, 0, 0, time.UTC).UnixMilli()
 		rows = append(rows, finRow(end+int64(20+rng.Intn(40))*86_400_000, end, map[string]float64{"net_income": rng.Float64() * 100}))
 	}
-	plan, err := New().Add("x", Fin(orm.FinIncome, "", "net_income@yoy_growth", "1d", 0)).Compile()
+	plan, err := New().Add("x", Fin(fin.FinIncome, "", "net_income@yoy_growth", "1d", 0)).Compile()
 	if err != nil {
 		tb.Fatal(err)
 	}
-	set := NewFinSet(map[string]map[int32]*orm.FinTimeline{"fin_income": {1: mustTimeline(tb, 1, orm.FinIncome, "", []string{"net_income"}, rows)}})
+	set := NewFinSet(map[string]map[int32]*fin.FinTimeline{"fin_income": {1: mustTimeline(tb, 1, fin.FinIncome, "", []string{"net_income"}, rows)}})
 	grids := make([]int64, days)
 	for i := range grids {
 		grids[i] = start + int64(i+1)*86_400_000

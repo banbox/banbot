@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -95,7 +96,7 @@ func (p *PriceState) IsParityCurrency(code string) bool {
 
 // RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds) and checks that ins has a valid
 // price. A ticker symbol is mapped to its instrument through the exchange's venue in the catalog.
-func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchange, symbols *orm.Catalog, ins *orm.Instrument) *errs.Error {
+func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchange, symbols *catalog.Catalog, ins *orm.Instrument) *errs.Error {
 	if p == nil || exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "runtime prices and exchange are required")
 	}

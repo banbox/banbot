@@ -3,6 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
@@ -11,9 +15,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type bookPolicySink struct {
@@ -61,7 +62,7 @@ func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 	book, _ := backtest.NewBook(10000)
 	sink := &bookPolicySink{book: book}
 	now := hour
-	live, err := NewLive(c, sink, func() int64 { return now }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return now }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 	book, _ := backtest.NewBook(c.InitialNAV)
 	sink := &bookPolicySink{book: book}
 	now := hour
-	live, err := NewLive(c, sink, func() int64 { return now }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return now }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestNewLiveOwnsLifecycleConfiguration(t *testing.T) {
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{Method: "equal"}
 	book, _ := backtest.NewBook(c.InitialNAV)
-	live, err := NewLive(c, &bookPolicySink{book: book}, func() int64 { return 3600000 }, nil)
+	live, err := NewLive(context.Background(), c, &bookPolicySink{book: book}, func() int64 { return 3600000 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

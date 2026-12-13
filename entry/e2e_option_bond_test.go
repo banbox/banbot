@@ -1,5 +1,20 @@
 package entry
 
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+)
+
 // Scenario (f): a listed equity option and a cash bond end to end on both databases (profiles us_stock and bond).
 //
 // Options (rule/profile/profiles/us_stock.yml, class `option`): contract multiplier 100 (ContractSize), premium quoted per
@@ -28,19 +43,6 @@ package entry
 //	cash: 200,000 - 99,500.00 - 197.80 - 5.00 (commission max(1.99, 5.00)) = 100,297.20
 //	maturity: the last coupon 2,000.00 and the redemption at par 100,000.00 -> 202,297.20
 //	profit (price 500.00 + coupon 2,000.00 - accrued 197.80 - fee 5.00) = 2,297.20.
-
-import (
-	"fmt"
-	"math"
-	"strings"
-	"testing"
-	"time"
-
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
-)
 
 func nyKey(ms int64) string {
 	loc, _ := time.LoadLocation("America/New_York")
@@ -227,16 +229,16 @@ func TestE2ETreasuryBond(t *testing.T) {
 		env.SeedCalendar(venue, bm, 20240101, 20241231, []int32{20240329, 20240527, 20240619, 20240704}, nil)
 		bond := env.Seed(venue)[bm.Symbol]
 		// the terms through the production bond_info writer
-		facts, ferr := orm.BondFactsOfInfo(info)
+		facts, ferr := refdata.BondFactsOfInfo(info)
 		if ferr != nil {
 			t.Fatal(ferr)
 		}
-		store := orm.NewSeriesStore(orm.NewSeriesRepo(env.Storage))
-		sinfo := orm.NewBondInfoSeriesInfo()
+		store := series.NewSeriesStore(series.NewSeriesRepo(env.Storage))
+		sinfo := refdata.NewBondInfoSeriesInfo()
 		if err := store.Ensure(env.Ctx, sinfo); err != nil {
 			t.Fatalf("ensure bond_info: %v", err)
 		}
-		if err := store.WriteBatch(env.Ctx, sinfo, bond, []*orm.DataRecord{orm.BondInfoRecord(bond.ID, facts)}); err != nil {
+		if err := store.WriteBatch(env.Ctx, sinfo, bond, []*orm.DataRecord{refdata.BondInfoRecord(bond.ID, facts)}); err != nil {
 			t.Fatalf("write bond_info: %v", err)
 		}
 		from, to := nyMS(t, "2024-02-29 00:00"), nyMS(t, "2024-08-17 00:00")

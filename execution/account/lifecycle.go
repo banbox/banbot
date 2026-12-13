@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
-
 func (b *SharedAccountBorrow) RecoverStartupOrders(ctx context.Context, journal *lifecycle.Journal) error {
 	journal.Record("recovery", "started")
 	err := b.RecoverPersisted(ctx)
@@ -16,7 +15,6 @@ func (b *SharedAccountBorrow) RecoverStartupOrders(ctx context.Context, journal 
 	}
 	return err
 }
-
 
 // ReconcileStartup snapshots the results of the existing order and position
 // checks. Open orders are allowed by reconciliation and remain nonterminal.
@@ -34,7 +32,6 @@ func (b *SharedAccountBorrow) ReconcileStartup(id string, nowMS int64, journal *
 	recordLifecycleResult(journal, "positions", err)
 	return err
 }
-
 
 func recordLifecycleResult(journal *lifecycle.Journal, kind string, err error) {
 	result := "ok"

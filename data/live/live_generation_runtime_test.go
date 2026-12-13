@@ -156,7 +156,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				return rows, nil
 			}
 			oldSink := &generationRuntimeSink{}
-			old, err := runner.NewLive(c, oldSink, rt.Clock.TimeMS, nil)
+			old, err := runner.NewLive(context.Background(), c, oldSink, rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			next, err := runner.NewLive(nextCfg, &generationRuntimeSink{}, rt.Clock.TimeMS, nil)
+			next, err := runner.NewLive(context.Background(), nextCfg, &generationRuntimeSink{}, rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -291,7 +291,7 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 		t.Fatal(err)
 	}
 	h, p := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())
-	engine, err := runner.NewLive(c, &generationRuntimeSink{}, rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, &generationRuntimeSink{}, rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

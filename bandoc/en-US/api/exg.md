@@ -55,7 +55,7 @@ Account export (`StartAccountDownload` / `GetAccountDownload`) and archive URLs 
 Bar alignment comes from the instrument's trading calendar: `Align` / `BarEnd` / `Next` of `orm.Instrument.Calendar().Bind(tfMS)`. exg obtains calendars from venues and stores them:
 
 - `CalendarRefOf(info *banexg.ExgInfo, market *banexg.Market) (CalendarRef, error)`: which calendar a market uses (`ID`, `TZ`, `Sessions`, `Exchange`, `ExchangeWide` and more); a market that is always open uses `calendar.FullDayID`. `CalendarID(info, market)` returns only the id
-- `CalendarStore`: the calendar persistence interface (`GetCalendarCoverage`, `ListCalendarCoverage`, `GetCalendarDays`, `SaveCalendar`); `orm.CalendarStore` is the database implementation
+- `CalendarStore`: the calendar persistence interface (`GetCalendarCoverage`, `ListCalendarCoverage`, `GetCalendarDays`, `SaveCalendar`); `calendarstore.CalendarStore` is the database implementation
 - `CalendarCoverage{ID, TZ, From, To, Source, Template, UpdatedMS}`: the inclusive date range (YYYYMMDD) a stored calendar is complete for; `Source` is `CalendarSourceProvider` (dated days with holidays from the venue's `banexg.CalendarProvider`) or `CalendarSourceTemplate` (session templates expanded over weekdays, holidays unknown)
 - `CalendarSyncer{Store, MaxClosedDays}`: `Sync(ctx, venue, markets, from, to)` obtains only the dates the stored coverage lacks and returns `*calendar.Calendar` values by calendar id
 - `NewCalendarLoader(store, registry) *CalendarLoader`: one per runtime; `Ensure(ctx, venue, markets, startMS, endMS)` makes the registry hold calendars covering `[startMS, endMS)` and returns the calendar id of each symbol; coverage is extended in whole years

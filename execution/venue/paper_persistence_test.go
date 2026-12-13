@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func durablePaper(t *testing.T, store *store.Store) *PaperAdapter {
 	t.Helper()
 	p, err := NewDurablePaperAdapter(intentPrice("1000"), intentPrice("0.001"), intentPrice("0.001"), PaperBidAsk)
@@ -26,11 +25,9 @@ func durablePaper(t *testing.T, store *store.Store) *PaperAdapter {
 	return p
 }
 
-
 func durablePaperOrder(id string) ledger.OrderIntent {
 	return ledger.OrderIntent{ID: id, Instrument: ledgerInstrument(), Side: ledger.Buy, Steps: 10, SubmitAtMS: 11, Observation: ledger.ExecutionObservation{Price: intentPrice("100"), Bid: intentPrice("99"), Ask: intentPrice("100"), AtMS: 10, ValidUntilMS: 1000}, Allocations: []ledger.FillAllocation{{Strategy: "a", Steps: 10}}}
 }
-
 
 func assertPaperReplay(t *testing.T, old, restored *PaperAdapter) {
 	t.Helper()
@@ -54,7 +51,6 @@ func assertPaperReplay(t *testing.T, old, restored *PaperAdapter) {
 		t.Fatal("durable venue replay lost receipts, financial state, or resting orders")
 	}
 }
-
 
 func TestDurablePaperRestartsReceiptsLimitsCashAndCosts(t *testing.T) {
 	ctx := context.Background()
@@ -110,14 +106,12 @@ func TestDurablePaperRestartsReceiptsLimitsCashAndCosts(t *testing.T) {
 	}
 }
 
-
 func rejectPaperJournal(t *testing.T, s *store.Store) {
 	t.Helper()
 	if _, err := s.Db.Exec(`CREATE TRIGGER reject_paper_journal BEFORE INSERT ON exec_checkpoint WHEN NEW.strategy='execution-paper-venue' AND NEW.name LIKE 'operation:%' BEGIN SELECT RAISE(ABORT,'venue journal failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 }
-
 
 func TestDurablePaperJournalFailureRollsBackSubmitAndQuote(t *testing.T) {
 	ctx := context.Background()
@@ -157,7 +151,6 @@ func TestDurablePaperJournalFailureRollsBackSubmitAndQuote(t *testing.T) {
 	}
 	assertPaperReplay(t, p, durablePaper(t, s))
 }
-
 
 func TestDurablePaperRecoverVenueCommitBeforeLocalACK(t *testing.T) {
 	ctx := context.Background()
@@ -210,7 +203,6 @@ func TestDurablePaperRecoverVenueCommitBeforeLocalACK(t *testing.T) {
 	}
 }
 
-
 func TestDurablePaperRefusesMissingCorruptOrMismatchedJournal(t *testing.T) {
 	for _, mode := range []string{"missing-operation", "corrupt-operation", "configuration", "old-ledger"} {
 		t.Run(mode, func(t *testing.T) {
@@ -252,7 +244,6 @@ func TestDurablePaperRefusesMissingCorruptOrMismatchedJournal(t *testing.T) {
 	}
 }
 
-
 func durablePaperService(t *testing.T, root string) (*account.SharedAccountBorrow, *PaperAdapter, func()) {
 	t.Helper()
 	var registry account.AccountRegistry
@@ -271,7 +262,6 @@ func durablePaperService(t *testing.T, root string) (*account.SharedAccountBorro
 	borrow := service.Borrow()
 	return borrow, p, func() { borrow.Release(); registry.Close(); service.Close() }
 }
-
 
 func TestDurablePaperFundingAtomicRollbackAndRestart(t *testing.T) {
 	ctx := context.Background()
@@ -340,7 +330,6 @@ func TestDurablePaperFundingAtomicRollbackAndRestart(t *testing.T) {
 		t.Fatal("restart repeated funding", applied, err)
 	}
 }
-
 
 func TestDurablePaperSettlementsAtomicRollbackAndRestart(t *testing.T) {
 	for _, kind := range []string{"option", "terminal"} {
@@ -416,7 +405,6 @@ func TestDurablePaperSettlementsAtomicRollbackAndRestart(t *testing.T) {
 	}
 }
 
-
 func TestDurablePaperUnavailableCommitProofFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, path := testStore(t)
@@ -450,18 +438,15 @@ func TestDurablePaperUnavailableCommitProofFailsClosed(t *testing.T) {
 	}
 }
 
-
 func paperHead(p *PaperAdapter) int64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.journal.head.Sequence
 }
 
-
 func paperTestQuote(bid, ask string, at int64) ledger.VisibleQuote {
 	return ledger.VisibleQuote{Bid: intentPrice(bid), Ask: intentPrice(ask), AtMS: at, ReceivedMS: at, ValidUntilMS: 1000}
 }
-
 
 func assertPaperQuotesEqual(t *testing.T, a, b *PaperAdapter) {
 	t.Helper()
@@ -477,7 +462,6 @@ func assertPaperQuotesEqual(t *testing.T, a, b *PaperAdapter) {
 		t.Fatal("replayed paper state differs")
 	}
 }
-
 
 func TestDurablePaperNonFillingQuotesAreDeferredAndFlushedBeforeNextOperation(t *testing.T) {
 	ctx := context.Background()
@@ -531,7 +515,6 @@ func TestDurablePaperNonFillingQuotesAreDeferredAndFlushedBeforeNextOperation(t 
 	}
 }
 
-
 func TestDurablePaperFillingQuoteFlushesOtherInstrumentsFirst(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _ := testStore(t)
@@ -562,7 +545,6 @@ func TestDurablePaperFillingQuoteFlushesOtherInstrumentsFirst(t *testing.T) {
 		t.Fatal("replay lost fill or flushed quote")
 	}
 }
-
 
 func TestDurablePaperReplaysLegacyPerQuoteJournal(t *testing.T) {
 	ctx := context.Background()
@@ -595,7 +577,6 @@ func TestDurablePaperReplaysLegacyPerQuoteJournal(t *testing.T) {
 	assertPaperReplay(t, p, restored)
 	assertPaperQuotesEqual(t, p, restored)
 }
-
 
 func TestDurablePaperFailedFlushKeepsQuotesDeferred(t *testing.T) {
 	ctx := context.Background()

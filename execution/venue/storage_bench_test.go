@@ -10,7 +10,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 // The seed retains terminal orders, closed lots and committed audit events.
 // Timed operations exercise public account APIs with a fixed active set.
 func benchmarkStore(b *testing.B, backend string, history int) (*storepkg.Store, string, int64) {
@@ -73,7 +72,6 @@ func benchmarkStore(b *testing.B, backend string, history int) (*storepkg.Store,
 	}
 	return store, order.ID, snapshot.Checkpoint
 }
-
 
 func BenchmarkExecutionStoreRetainedHistory(b *testing.B) {
 	for _, backend := range []string{"SQLite", "MemoryStore"} {

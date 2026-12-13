@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // RefreshWorkingOrders repairs missed stream updates without repeatedly
 // querying settled history. Startup still verifies the complete durable history.
 // Expired resting orders are canceled and their final cumulative fills recovered.
