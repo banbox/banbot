@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
 
 // freshReader opens a brand-new read-only connection: it sees only what a crash-surviving WAL commit made
@@ -157,5 +158,77 @@ func TestReadsDoNotWaitForTheWriter(t *testing.T) {
 	after, err := s.Snapshot(ctx)
 	if err != nil || after.Checkpoint <= before.Checkpoint {
 		t.Fatal("committed write invisible to the next read", after.Checkpoint, before.Checkpoint, err)
+	}
+}
+
+// TestGroupCommitCrashMidGroupRecovers: a failure while writing the third fill of a group leaves nothing of the
+// group behind (also across a restart), and the same group applies in full once the fault is gone.
+func TestGroupCommitCrashMidGroupRecovers(t *testing.T) {
+	s, _, h, path := testStore(t)
+	ctx := context.Background()
+	order := planOrder(t, s, "order", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
+	if err := executorFor(s, h, &fakeExecutionAdapter{}).Send(order.ID, 11); err != nil {
+		t.Fatal(err)
+	}
+	group := groupFills(order.ID, 4, 0)
+	if _, err := s.Db.Exec(`CREATE TRIGGER crash_mid_group BEFORE INSERT ON exec_event WHEN NEW.id='` + group[2].EventID + `' BEGIN SELECT RAISE(ABORT,'crash'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyFills(ctx, group); err == nil {
+		t.Fatal("group survived the injected failure")
+	}
+	key := s.Key
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := store.OpenStore(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if stored, err := reopened.Order(ctx, order.ID); err != nil || stored.FilledSteps != 0 {
+		t.Fatal("partial group visible after restart", stored.FilledSteps, err)
+	}
+	var n int
+	if err := reopened.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='ExchangeFill'").Scan(&n); err != nil || n != 0 {
+		t.Fatal("fill events of a failed group persisted", n, err)
+	}
+	if _, err := reopened.Db.Exec("DROP TRIGGER crash_mid_group"); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := reopened.ApplyFills(ctx, group)
+	if err != nil || len(applied) != 4 || !applied[0] || !applied[3] {
+		t.Fatal(applied, err)
+	}
+	if stored, _ := reopened.Order(ctx, order.ID); stored.FilledSteps != 4 {
+		t.Fatal(stored.FilledSteps)
+	}
+}
+
+// TestReadAfterCloseFailsCleanly: reads racing or following Close return an error, never touch a closed pool.
+func TestReadAfterCloseFailsCleanly(t *testing.T) {
+	s, _, _, _ := testStore(t)
+	ctx := context.Background()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_, _ = s.Snapshot(ctx)
+			}
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	<-done
+	if _, err := s.Snapshot(ctx); err == nil {
+		t.Fatal("snapshot after close succeeded")
 	}
 }
