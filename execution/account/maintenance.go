@@ -66,7 +66,7 @@ func MaintenanceValue(snapshot ledger.AccountSnapshot, marks map[string]dnum.Dec
 // not closed: a paper account does not force-close lots behind the strategies' backs. It reports whether the
 // state changed and must be stored.
 func observeMaintenance(state *store.LossStopState, snapshot ledger.AccountSnapshot, marks map[string]dnum.Dec, equity dnum.Dec, bound func(string) (ledger.Instrument, bool), now int64) bool {
-	due, err := ledger.LiquidationDue(MaintenanceValue(snapshot, marks, equity, bound))
+	due, err := MaintenanceValue(snapshot, marks, equity, bound).LiquidationDue()
 	if err != nil || !due {
 		return false
 	}
