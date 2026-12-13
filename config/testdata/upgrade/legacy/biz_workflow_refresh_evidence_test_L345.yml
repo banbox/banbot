@@ -1,0 +1,19 @@
+# 来源: biz/workflow_refresh_evidence_test.go:345 (Go 测试里的 YAML 字面量)
+exchange:
+  name: binance
+market_type: linear
+stake_currency: [USDT]
+leverage: 10
+pairs: [OLD/USDT:USDT]
+pairlists:
+  - name: VolumePairList
+time_start: "20220101"
+time_end: "20230101"
+bt_legacy_intrabar: true
+run_policy:
+  - name: demo
+    run_timeframes: [1h]
+    params: {period: 10}
+  - name: second
+    run_timeframes: [4h]
+    params: {fast: 3}

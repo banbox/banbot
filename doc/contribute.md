@@ -1,10 +1,15 @@
-# 各个go包的依赖关系及公开方法
-[文档](https://www.banbot.site/en-US/api/)
+# 贡献指南
+
+包依赖层级、各包职责与公开方法：层级见 [architecture.md](architecture.md)（由 `go test ./internal/archtest/` 守护），目录职责见 [project/README.md](project/README.md) §3，公开 API 见[文档站](https://www.banbot.site/en-US/api/)。
 
 # 代码规范
 * 可使用AI辅助开发并贡献代码，但提pr前必须逐行审查代码，删除不必要、未使用、不规范的文档或代码。
 * 不接受AI生成的大段文档，此代码库中文档应保持精炼；可将示例配置维护到doc/config.yml，将其他文档维护到bandoc（也可发邮件到anyongjin163@163.com）
-* 注意多语言支持，短文本应使用`GetLangMsg`，较长内容应使用`ReadLangFile`；
+* 注意多语言支持：用户文档放 `bandoc` 的 zh-CN 与 en-US 两份，二者结构必须一致；
+* 提交前运行 `go test ./internal/archtest/`：层级与禁止边、包级可变状态、`context.Background()`/`time.Now()`、圈复杂度、克隆族与 gofmt 的守卫都在其中，白名单只许减少（见 [architecture.md](architecture.md) §3）；
+* 后台 goroutine 必须经 `internal/goroutine` 的 `Go`/`Detached`/`Capture` 启动（`TestGoroutineLauncher`），不要写裸 `go`；
+* 改热路径（逐 bar、逐成交）须用 `-benchmem` 做串行交替 A/B，回退不超过 5%，allocs 不得增加；
+* 改动代码同时更新 `doc/project/` 对应章节（规则见其 README §8）；
 * 要合并的提交应保持干净，可使用`git cherry-pick`和`git reset --soft`从最新主分支代码挑选必要的提交，不要包含"Merge xxx"
 * 对于锁的复杂引用应使用deadlock，简单的确定的使用不应使用deadlock，（高频调用deadlock会内存泄漏）
 
@@ -59,7 +64,10 @@ beta 标签在 GitHub 上创建 prerelease；发布说明应列出配置兼容�
 后端接口默认访问`http://localhost:8000`。
 
 ### 如何编写新的运行时组件？
-通过 `config.LoadSpec` 加载统一配置，由 `entry` 装配任务级 `runtime.Runtime`，向组件传递明确的依赖。任务状态、时钟、存储和退出回调归该 Runtime 所有，避免新组件读取兼容包级变量。任意时序字段统一通过 `orm.DataSeries.Values` 传递。详见 [运行时上下文](runtime_context.md)和[时序数据](series_usage.md)。
+通过 `config.LoadSpec` 加载统一配置，由 `entry` 装配任务级 `runtime.Runtime`，向组件传递明确的依赖。任务状态、时钟、存储和退出回调归该 Runtime 所有，避免新组件读取兼容包级变量。任意时序字段统一通过 `orm.DataSeries.Values` 传递。详见 [project/01_foundation.md](project/01_foundation.md)和[时序数据](series_usage.md)。
+
+### 如何做因子实盘小额验收？
+`entry/factor_live_smoke_test.go` 的 `TestFactorLiveProductionSmoke` 是显式启用的生产环境验收（不使用测试网，单笔入场不超过 10 USDT）。先设 `BANBOT_LIVE_SMOKE_CONFIG`（生产凭据 YAML）、`BANBOT_LIVE_SMOKE_ACCOUNT` 与 `BANBOT_LIVE_SMOKE_READ_ONLY=1` 运行只读检查：`go test ./entry -run '^TestFactorLiveProductionSmoke$' -count=1 -v`；确认账户无仓位无挂单后去掉只读变量再运行。可选 `BANBOT_LIVE_SMOKE_SYMBOL`（默认 `DOGE/USDT:USDT`）与 `BANBOT_LIVE_SMOKE_LEDGER`（持久化账本绝对路径，默认在配置目录的 `factor-live-smoke/ledger.db`，清理失败时不要删除）。
 
 ### json
 It is not recommended to replace `encoding/json` with [sonic](https://github.com/bytedance/sonic/issues/574). The binary file will increase by 15M (on Windows)

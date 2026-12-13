@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "changed": false,
+  "valid": false,
+  "applied": [],
+  "removed": [],
+  "review": [
+    {
+      "key": "markets",
+      "reason": "still invalid after the upgrade (markets_required): `markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}`"
+    }
+  ]
+}

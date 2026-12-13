@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "exchange-name-to-venue",
+      "from": "exchange.name",
+      "to": "markets.\u003clabel\u003e.venue: binance"
+    },
+    {
+      "rule": "market-type-to-type",
+      "from": "market_type",
+      "to": "markets.\u003clabel\u003e.type: linear"
+    },
+    {
+      "rule": "stake-currency-to-base-quote",
+      "from": "stake_currency",
+      "to": "base_currency: USDT; markets.\u003clabel\u003e.quote: USDT"
+    },
+    {
+      "rule": "contract-type-to-kind",
+      "from": "contract_type",
+      "to": "markets.\u003clabel\u003e.kind: perp (contract markets defaulted to swap)"
+    }
+  ],
+  "removed": [],
+  "review": []
+}

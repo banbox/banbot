@@ -1,0 +1,14 @@
+# 来源: workflow/nodes/refresh_test.go:139 (Go 测试里的 YAML 字面量)
+exchange: {name: binance}
+market_type: linear
+contract_type: swap
+leverage: 10
+stake_amount: 100
+wallet_amounts: {USDT: 3000}
+pairs: [BTC]
+time_start: "20220201"
+time_end: "20230101"
+run_policy:
+  - name: demo
+    run_timeframes: [8h]
+    params: {}

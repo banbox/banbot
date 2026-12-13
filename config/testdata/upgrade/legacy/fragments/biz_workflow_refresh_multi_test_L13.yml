@@ -1,0 +1,14 @@
+# 来源: biz/workflow_refresh_multi_test.go:13 (Go 测试里的 YAML 字面量)
+exchange: {name: binance}
+market_type: linear
+time_start: "20220201"
+time_end: "20230101"
+run_policy:
+  - name: arb
+    run_timeframes: [15m, 1h]
+    pairs: [BTC/USDT:USDT, ETH/USDT:USDT]
+    params: {z: 2}
+  - name: factor
+    run_timeframes: [1d]
+    pairs: [SOL/USDT:USDT, XRP/USDT:USDT, ADA/USDT:USDT]
+    params: {k: 3}

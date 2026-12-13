@@ -6,6 +6,8 @@
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
+| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
+| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
@@ -51,6 +53,45 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
+
+## `bot tool config-upgrade --json`
+
+把旧配置 YAML（v0.9.x 及更早的形状）改写为当前形状。输入是文件路径，或用 `-` 读 stdin；输入文件不会被修改；`--out 文件` 把 YAML 写到文件（不能是输入文件）。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "changed":true, "valid":true,
+  "applied":[{"rule":"exchange-name-to-venue","from":"exchange.name","to":"markets.<label>.venue: binance"}],
+  "removed":[{"key":"low_cost_action","reason":"the minimum order size comes from the instrument rule set"}],
+  "review":[{"key":"stake_currency","reason":"stake_currency has 2 currencies: only the first (USDT) became base_currency ..."}],
+  "yaml":"markets:\n  crypto: ..."}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `changed` | 配置已是当前形状时为 `false`（此时 `yaml` 等于输入）；命令幂等 |
+| `valid` | 升级后的 YAML 通过与 `tool validate-config` 相同的严格加载及市场/策略规则时为 `true`（时间范围等仅回测规则不计入） |
+| `applied[]` | `rule`（稳定 id）、`from`（旧键路径）、`to`（新路径，非敏感标量带新值） |
+| `removed[]` | 当前 schema 无对应物而被删除的键：`key`、`reason`；schema 不再声明的键以通用原因删除 |
+| `review[]` | 升级器无法机械决定的事项（`key`、`reason`）；`valid` 为 false 时还列出剩余的校验问题（`key` 为字段） |
+| `yaml` | 升级后的文档。其中的取值（含凭据）与输入一致；报告字段本身不含任何取值 |
+
+`valid` 为 false 时退出码为 `2`（结果仍会输出）。规则 id：`env-backtest-to-dry-run`、`exchange-name-to-venue`、`exchange-items-to-venues`、`market-type-to-type`、`contract-type-to-kind`、`extra-markets-to-markets`、`stake-currency-to-base-quote`、`account-credentials-to-venue`、`pair-params-colon-shorthand`；列表会增长。
+
+## `bot tool migrate-strategy --json`
+
+把目录下策略 Go 源码从 v0.9.6 策略 API 改写为当前 API（见[策略 API 迁移](./strat_api_migration.md)）；`--dry-run` 只报告。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "dry_run":true, "changed_files":1, "applied":8, "skipped":1,
+  "files":[{"path":"demo.go","changed":true,
+    "applied":[{"rule":"enter-req-to-options","line":43}],
+    "skipped":[{"rule":"manual","line":29,"reason":"OnWsTrades: merge into OnData (ev.Role) by hand"}],
+    "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
+```
+
+`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
 
 ## `bot tool db-migrate --json`
 

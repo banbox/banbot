@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "exchange-name-to-venue",
+      "from": "exchange.name",
+      "to": "markets.\u003clabel\u003e.venue: binance"
+    },
+    {
+      "rule": "market-type-to-type",
+      "from": "market_type",
+      "to": "markets.\u003clabel\u003e.type: linear"
+    },
+    {
+      "rule": "contract-type-to-kind",
+      "from": "contract_type",
+      "to": "markets.\u003clabel\u003e.kind: perp"
+    },
+    {
+      "rule": "stake-currency-to-base-quote",
+      "from": "stake_currency",
+      "to": "base_currency: USDT; markets.\u003clabel\u003e.quote: USDT"
+    },
+    {
+      "rule": "extra-markets-to-markets",
+      "from": "extra_markets",
+      "to": "markets.crypto_spot"
+    }
+  ],
+  "removed": [],
+  "review": [
+    {
+      "key": "markets",
+      "reason": "extra_markets became markets.crypto_\u003ctype\u003e entries (extra contract types reuse contract_type); review the market of `pairs` (`label@symbol`) and run_policy[].markets"
+    }
+  ]
+}
