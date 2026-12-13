@@ -398,9 +398,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	}
 	startMS, endMS = validKlineDownloadRange(exs, startMS, endMS)
 	if startMS >= endMS || exs.Combined || options.NetDisable {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
+		skipProgress(pBar)
 		return 0, nil
 	}
 	run, releaseConn, err := openDownloadRun(taskCtx, sess, exchange, exs, timeFrame, startMS, endMS, useArchive, options, pBar)
@@ -421,9 +419,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 		return 0, err
 	}
 	if len(missing) == 0 {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
+		skipProgress(pBar)
 		return 0, nil
 	}
 	if err := taskCtx.Err(); err != nil {
@@ -431,17 +427,10 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	}
 
 	plan := planDownloadJobs(missing, utils2.TFToSecs(timeFrame))
-	insTs, addErr := series.On(run.sess).AddInsKline(run.writeCtx, series.AddInsKlineParams{
-		Sid:       exs.ID,
-		Timeframe: timeFrame,
-		StartMs:   plan.startMS,
-		StopMs:    plan.stopMS,
-	})
+	insTs, addErr := run.claimInsertJob(plan)
 	if addErr != nil {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
-		return 0, storage.NewDbErr(core.ErrDbExecFail, addErr)
+		skipProgress(pBar)
+		return 0, addErr
 	}
 	if insTs.IsZero() {
 		// Another process owns the insert job of this range: wait for it, then retry or report.
@@ -450,9 +439,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 			return 0, waitErr
 		}
 		if outcome == peerCovered {
-			if pBar != nil {
-				pBar.Add(core.StepTotal)
-			}
+			skipProgress(pBar)
 			return 0, nil
 		}
 		return downOHLCV2DBRangeWithOptions(run.sess, run.exchange, exs, timeFrame, startMS, endMS, retry+1, pBar, useArchive, options)
@@ -460,16 +447,51 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	marker := &insMarker{}
 	defer run.closeInsertJob(marker, insTs)
 
-	if pBar == nil && plan.totalNum > 10000 {
-		pBar = cliui.NewPrgBar(core.StepTotal, exs.Symbol)
-		defer pBar.Close()
+	bar, closeBar := openProgress(pBar, plan.totalNum, exs.Symbol)
+	defer closeBar()
+	return run.fetchAndPublish(plan, bar, enrichWarned, marker)
+}
+
+// openProgress returns the progress job of a download of total bars and the func that closes it. Without a
+// caller bar, only a big download (over 10000 bars) shows one of its own.
+func openProgress(pBar *cliui.PrgBar, total int, symbol string) (*cliui.PrgBarJob, func()) {
+	var closers []func()
+	if pBar == nil && total > 10000 {
+		pBar = cliui.NewPrgBar(core.StepTotal, symbol)
+		closers = append(closers, pBar.Close)
 	}
 	var bar *cliui.PrgBarJob
 	if pBar != nil {
-		bar = pBar.NewJob(plan.totalNum)
-		defer bar.Done()
+		bar = pBar.NewJob(total)
+		closers = append([]func(){bar.Done}, closers...)
 	}
-	return run.fetchAndPublish(plan, bar, enrichWarned, marker)
+	return bar, func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+}
+
+// skipProgress completes the progress of a download that has nothing (more) to do.
+func skipProgress(pBar *cliui.PrgBar) {
+	if pBar != nil {
+		pBar.Add(core.StepTotal)
+	}
+}
+
+// claimInsertJob registers the insert job of plan (AddInsKline). A zero timestamp means another process owns
+// the job of this range.
+func (r *downloadRun) claimInsertJob(plan downloadPlan) (time.Time, *errs.Error) {
+	insTs, err := series.On(r.sess).AddInsKline(r.writeCtx, series.AddInsKlineParams{
+		Sid:       r.exs.ID,
+		Timeframe: r.timeFrame,
+		StartMs:   plan.startMS,
+		StopMs:    plan.stopMS,
+	})
+	if err != nil {
+		return time.Time{}, storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return insTs, nil
 }
 
 // missingRanges are the parts of the requested range the stored coverage does not hold.

@@ -115,47 +115,81 @@ func (m orderPersistMark) restore(i *InOutOrder) {
 // hasExitRow reports whether the exit leg is a real leg that has a row of its own.
 func (i *InOutOrder) hasExitRow() bool { return i.Exit != nil && i.Exit.Symbol != "" }
 
-// writeOrderRows inserts a new order with its legs, or updates the legs the dirty flags name, inside the
-// caller's transaction. mark holds the flags as they were before the write.
-func (i *InOutOrder) writeOrderRows(ctx context.Context, sess *Queries, mark orderPersistMark) *errs.Error {
+// orderLeg names the rows of an order: the order itself (IOrder) and its entry and exit legs.
+type orderLeg uint8
+
+const (
+	legMain orderLeg = iota + 1
+	legEnter
+	legExit
+)
+
+// orderRowOp is one row write of saveToDb: add or update of a leg. linkInout: the leg's InoutID is set to the
+// order's database id first (the order was added by the preceding op).
+type orderRowOp struct {
+	leg       orderLeg
+	add       bool
+	linkInout bool
+}
+
+// planOrderRows lists, in write order, the row writes a save needs. A new order (ID 0) adds the order, then its
+// legs linked to it (the exit only when it is a real leg); a stored order updates the legs the marked dirty flags
+// name, and adds an exit leg that has no row yet. Pure: it reads the order but writes nothing.
+func (i *InOutOrder) planOrderRows(mark orderPersistMark) []orderRowOp {
 	if i.ID == 0 {
-		if err := i.IOrder.saveAdd(ctx, sess); err != nil {
-			return err
-		}
-		i.Enter.InoutID = i.ID
-		if err := i.Enter.saveAdd(ctx, sess); err != nil {
-			return err
-		}
+		ops := []orderRowOp{{leg: legMain, add: true}, {leg: legEnter, add: true, linkInout: true}}
 		if i.hasExitRow() {
-			i.Exit.InoutID = i.ID
-			if err := i.Exit.saveAdd(ctx, sess); err != nil {
-				return err
-			}
+			ops = append(ops, orderRowOp{leg: legExit, add: true, linkInout: true})
 		}
-		return nil
+		return ops
 	}
+	var ops []orderRowOp
 	if mark.dirtyMain {
-		if err := i.IOrder.saveUpdate(ctx, sess); err != nil {
-			return err
-		}
+		ops = append(ops, orderRowOp{leg: legMain})
 	}
 	if mark.dirtyEnter {
-		if err := i.Enter.saveUpdate(ctx, sess); err != nil {
-			return err
-		}
+		ops = append(ops, orderRowOp{leg: legEnter})
 	}
 	if mark.dirtyExit && i.hasExitRow() {
-		var err *errs.Error
-		if i.Exit.ID == 0 {
-			err = i.Exit.saveAdd(ctx, sess)
-		} else {
-			err = i.Exit.saveUpdate(ctx, sess)
-		}
-		if err != nil {
+		ops = append(ops, orderRowOp{leg: legExit, add: i.Exit.ID == 0})
+	}
+	return ops
+}
+
+// writeOrderRows executes planOrderRows inside the caller's transaction. mark holds the flags as they were
+// before the write.
+func (i *InOutOrder) writeOrderRows(ctx context.Context, sess *Queries, mark orderPersistMark) *errs.Error {
+	for _, op := range i.planOrderRows(mark) {
+		if err := i.writeOrderRow(ctx, sess, op); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (i *InOutOrder) writeOrderRow(ctx context.Context, sess *Queries, op orderRowOp) *errs.Error {
+	switch op.leg {
+	case legMain:
+		if op.add {
+			return i.IOrder.saveAdd(ctx, sess)
+		}
+		return i.IOrder.saveUpdate(ctx, sess)
+	case legEnter:
+		if op.linkInout {
+			i.Enter.InoutID = i.ID
+		}
+		if op.add {
+			return i.Enter.saveAdd(ctx, sess)
+		}
+		return i.Enter.saveUpdate(ctx, sess)
+	}
+	if op.linkInout {
+		i.Exit.InoutID = i.ID
+	}
+	if op.add {
+		return i.Exit.saveAdd(ctx, sess)
+	}
+	return i.Exit.saveUpdate(ctx, sess)
 }
 
 func (i *InOutOrder) saveToDb() *errs.Error {
