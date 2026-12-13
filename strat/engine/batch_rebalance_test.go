@@ -207,8 +207,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 
 	stgy := stratWith(&strat.TradeStrat{
 		Spec: strat.Spec{
-			Name:       "test:batch_rebalance",
-			BatchInOut: true,
+			Name: "test:batch_rebalance",
 		},
 	}, cfg, nil, coreState, clock)
 

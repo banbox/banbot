@@ -234,11 +234,8 @@ func TestCollectDataSubsBridgesLegacyPairInfos(t *testing.T) {
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
-				},
 				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", WarmupNum: 5}}
+					return []*strat.DataSub{s.Feeds().Ref("_cur_", "5m", 20), {Source: "kline", Ins: s.Ins, TimeFrame: "1h", WarmupNum: 5}}
 				},
 			},
 		},

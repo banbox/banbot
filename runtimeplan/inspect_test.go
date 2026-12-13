@@ -235,16 +235,6 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 					startupCalls++
 					job.TPMaxs[readSID(job)] = 1
 				},
-				OnPairInfos: func(job *strat.StratJob) []*strat.PairSub {
-					sid := readSID(job)
-					if job.TPMaxs[sid] != 1 {
-						t.Fatalf("OnPairInfos ran before OnStartUp")
-					}
-					if sid == 1 {
-						return []*strat.PairSub{{Pair: "ETH/USDT:USDT", TimeFrame: "15m", WarmupNum: 20}}
-					}
-					return []*strat.PairSub{{Pair: "BTC/USDT:USDT", TimeFrame: "30m", WarmupNum: 21}}
-				},
 				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
 					sid := readSID(job)
 					if job.TPMaxs[sid] != 1 {
@@ -254,7 +244,11 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 					if sid == 2 {
 						tf = "4h"
 					}
-					return []*series.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
+					ref := job.Feeds().Ref("BTC/USDT:USDT", "30m", 21)
+					if sid == 1 {
+						ref = job.Feeds().Ref("ETH/USDT:USDT", "15m", 20)
+					}
+					return []*series.DataSub{ref, {Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
 				},
 			},
 		}

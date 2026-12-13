@@ -100,10 +100,17 @@ func requests(t *testing.T, stg *strat.TradeStrat, tf string) (*strat.StratJob, 
 // ws_flow: trades and the order book arrive in OnData as DataRoleTrades/DataRoleDepth, the bar decides.
 func TestWsFlowAccumulatesPushesAndDecidesOnTheBar(t *testing.T) {
 	stg := WsFlow(&config.RunPolicyConfig{})
-	if len(stg.WsSubs) != 2 || stg.WsSubs[0].Kind != strat.WsTrade || stg.WsSubs[1].Kind != strat.WsDepth {
-		t.Fatalf("subscriptions %+v", stg.WsSubs)
-	}
 	job, seen := requests(t, stg, "1h")
+	subs := strat.CollectWsSubs(job)
+	if len(subs) != 2 {
+		t.Fatalf("subscriptions %+v", subs)
+	}
+	if k0, _ := strat.WsSubKind(subs[0]); k0 != strat.WsTrade {
+		t.Fatalf("first subscription %q", k0)
+	}
+	if k1, _ := strat.WsSubKind(subs[1]); k1 != strat.WsDepth || subs[1].Ins != job.Ins {
+		t.Fatalf("second subscription %q", k1)
+	}
 	engine.Of(job).OnWsTrades("BTC/USDT", []*banexg.Trade{{Side: "buy", Amount: 8}, {Side: "sell", Amount: 2}})
 	book := banexg.NewQuoteBook("BTC/USDT", 100, 1, 101, 1, 1)
 	engine.Of(job).OnWsDepth(book)

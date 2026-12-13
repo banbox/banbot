@@ -424,7 +424,7 @@ func (u *pairUpdate) publishAdditions(additions []pairAddition) *errs.Error {
 		items[req.Strat.Name] = req.Strat
 		u.curMap[pair.ID] = tf
 		enableAdmissionPair(u.admissionState, pair.ID)
-		if len(req.Strat.WsSubs) > 0 {
+		if req.Strat.OnDataSubs != nil && req.Strat.OnData != nil {
 			envKey := strat.Key(pair, tf)
 			for acc := range colls.MapKeys(ss.accJobs, u.strictBT) {
 				if stgMap, ok := ss.accJobs[acc][envKey]; ok {

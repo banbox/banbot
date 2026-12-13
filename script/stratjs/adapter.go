@@ -511,12 +511,14 @@ func newScriptStratFactory(state *engine.State, sname string) strat.FuncMakeStra
 				OnShutDown: h.onShutDown,
 			},
 		}
-		if len(v.Meta.Subs) > 0 {
-			subs := make([]*strat.PairSub, 0, len(v.Meta.Subs))
-			for _, s := range v.Meta.Subs {
-				subs = append(subs, &strat.PairSub{Pair: s.Pair, TimeFrame: s.TimeFrame, WarmupNum: s.Warmup})
+		if subs := v.Meta.Subs; len(subs) > 0 {
+			ts.OnDataSubs = func(job *strat.StratJob) []*strat.DataSub {
+				out := make([]*strat.DataSub, 0, len(subs))
+				for _, s := range subs {
+					out = append(out, job.Feeds().Ref(s.Pair, s.TimeFrame, s.Warmup))
+				}
+				return out
 			}
-			ts.OnPairInfos = func(*strat.StratJob) []*strat.PairSub { return subs }
 		}
 		if hasData {
 			ts.OnData = h.onData

@@ -19,7 +19,7 @@ type flowState struct {
 // accumulated under a mutex (they run on the feed goroutines, not the job's); the decision is taken once per closed bar in OnBar, which keeps the strategy deterministic in
 // backtest (where trades come from stored data) and live.
 //
-// Spec.WsSubs declares the subscriptions: an empty pair list is the job's own instrument.
+// OnDataSubs declares the subscriptions with Feeds().Ws: an empty pair is the job's own instrument.
 //
 // Params: min_imbalance (buy share of the volume needed to enter, default 0.6).
 func WsFlow(pol *config.RunPolicyConfig) *strat.TradeStrat {
@@ -35,9 +35,11 @@ func WsFlow(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
 		Spec: strat.Spec{
 			WarmupNum: 1, EachMaxLong: 1, EachMaxShort: -1,
-			WsSubs: []strat.WsSub{{Kind: strat.WsTrade}, {Kind: strat.WsDepth}},
 		},
 		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{s.Feeds().Ws(strat.WsTrade, ""), s.Feeds().Ws(strat.WsDepth, "")}
+			},
 			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				st := stateOf(s)
 				st.mu.Lock()

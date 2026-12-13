@@ -404,7 +404,7 @@ func (run *loadJobsRun) registerLiveJobs(envKey strat.EnvKey, resJobs map[string
 			run.stgPairTfs[j.Strat.Name] = subMap
 		}
 		subMap[pair] = tf
-		if len(j.Strat.WsSubs) > 0 {
+		if j.Strat.OnDataSubs != nil && j.Strat.OnData != nil {
 			if err := regWsJobLocked(run.ss, j); err != nil {
 				return false, err
 			}
@@ -479,17 +479,6 @@ func (strategyState *State) ExitJobs() {
 			job.Strat.OnShutDown(job)
 		}
 		unRegWsJob(strategyState, job)
-	}
-	strategyState.cacheMu.Lock()
-	strats := make([]*strat.TradeStrat, 0, len(strategyState.cacheStrats))
-	for _, stg := range strategyState.cacheStrats {
-		strats = append(strats, stg)
-	}
-	strategyState.cacheMu.Unlock()
-	for _, stg := range strats {
-		if stg.OnStratExit != nil {
-			stg.OnStratExit()
-		}
 	}
 }
 
@@ -841,7 +830,7 @@ func (p *jobPass) prepareAccountJob(account string, allowOpen bool) *errs.Error 
 		Of(job).Eng().RaiseDataHubCache()
 	}
 	var subs []*strat.DataSub
-	if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
+	if stgy.OnDataSubs != nil {
 		limits := Of(job).ExecutionSnapshot()
 		if allowOpen {
 			Of(job).SetOpenLimits(p.maxLong, p.maxShort)
@@ -896,7 +885,7 @@ func (p *jobPass) publish() {
 		}
 		// Load subscription information for other targets
 		// 加载订阅其他标的信息
-		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
+		if stgy.OnDataSubs != nil {
 			p.registerInfoSubs(item)
 		}
 	}
@@ -920,7 +909,7 @@ func (p *jobPass) registerInfoSubs(item preparedJob) {
 	}
 	hasSideInputHandler := stgy.OnData != nil ||
 		stgy.BatchInfo && stgy.OnBatchInfos != nil ||
-		(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
+		(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.OnBatchJobs != nil))
 	if hasInfoSubs && !hasSideInputHandler {
 		panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `BatchInfo` + `OnBatchInfos`", stgy.Name))
 	}
@@ -1182,54 +1171,27 @@ func regWsJobLocked(strategyState *State, j *strat.StratJob) *errs.Error {
 	if j.Strat.OnData == nil {
 		return nil
 	}
-	for _, sub := range j.Strat.WsSubs {
-		msgType := sub.Kind
+	for _, sub := range strat.CollectWsSubs(j) {
+		msgType, _ := strat.WsSubKind(sub)
 		if _, ok := core.WsSubMap[msgType]; !ok {
-			return errs.NewMsg(errs.CodeRunTime, "WsSubs.%s for %s is invalid", msgType, j.Strat.Name)
+			return errs.NewMsg(errs.CodeRunTime, "Ws(%s) for %s is invalid", msgType, j.Strat.Name)
+		}
+		if sub.Ins == nil || sub.Ins.ID == 0 {
+			return errs.NewMsg(errs.CodeRunTime, "Ws(%s) of %s names an unknown instrument", msgType, j.Strat.Name)
 		}
 		pairMap, ok := strategyState.wsSubJobs[msgType]
 		if !ok {
 			pairMap = make(map[int32]map[*strat.StratJob]bool)
 			strategyState.wsSubJobs[msgType] = pairMap
 		}
-		sids, err := strategyState.wsSubSids(j, sub.Pairs)
-		if err != nil {
-			return err
+		jobMap, ok := pairMap[sub.Ins.ID]
+		if !ok {
+			jobMap = make(map[*strat.StratJob]bool)
+			pairMap[sub.Ins.ID] = jobMap
 		}
-		for _, sid := range sids {
-			jobMap, ok := pairMap[sid]
-			if !ok {
-				jobMap = make(map[*strat.StratJob]bool)
-				pairMap[sid] = jobMap
-			}
-			jobMap[j] = true
-		}
+		jobMap[j] = true
 	}
 	return nil
-}
-
-// wsSubSids resolves the pair names of one WsSubs entry for a job: no names, `_cur_` or empty is the job's
-// own instrument; any other name is read in the job's market first (see State.refInstrument).
-func (s *State) wsSubSids(j *strat.StratJob, subPairs []string) ([]int32, *errs.Error) {
-	var sids []int32
-	if len(subPairs) == 0 {
-		subPairs = []string{"_cur_"}
-	}
-	for _, name := range subPairs {
-		name = strings.TrimSpace(name)
-		if name == "_cur_" || name == "" {
-			if j.Ins != nil {
-				sids = append(sids, j.Ins.ID)
-			}
-			continue
-		}
-		ins, err := s.refInstrument(j.Ins, name, "")
-		if err != nil {
-			return nil, err
-		}
-		sids = append(sids, ins.ID)
-	}
-	return sids, nil
 }
 
 func unRegWsJob(strategyState *State, j *strat.StratJob) {
@@ -1252,28 +1214,19 @@ func unRegWsJobLocked(strategyState *State, j *strat.StratJob) map[string][]int3
 	}
 	strategyState.ensureMaps()
 	unwatches := make(map[string][]int32)
-	for _, sub := range j.Strat.WsSubs {
-		msgType := sub.Kind
-		pairMap, ok := strategyState.wsSubJobs[msgType]
-		if !ok {
-			continue
-		}
-		sids, err := strategyState.wsSubSids(j, sub.Pairs)
-		if err != nil {
-			continue
-		}
-		var removes []int32
-		for _, sid := range sids {
-			if jobMap, ok := pairMap[sid]; ok {
-				delete(jobMap, j)
-				if len(jobMap) == 0 {
-					removes = append(removes, sid)
-				}
+	for msgType, pairMap := range strategyState.wsSubJobs {
+		for sid, jobMap := range pairMap {
+			if !jobMap[j] {
+				continue
+			}
+			delete(jobMap, j)
+			if len(jobMap) == 0 {
+				unwatches[msgType] = append(unwatches[msgType], sid)
 			}
 		}
-		if len(removes) > 0 {
-			unwatches[msgType] = removes
-		}
+	}
+	for _, sids := range unwatches {
+		slices.Sort(sids)
 	}
 	return unwatches
 }

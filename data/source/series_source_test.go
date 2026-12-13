@@ -576,11 +576,8 @@ func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {
 		{
 			Strat: &strat.TradeStrat{
 				Handlers: strat.Handlers{
-					OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-						return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
-					},
 					OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-						return []*series.DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+						return []*series.DataSub{s.Feeds().Ref("_cur_", "5m", 20), {Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
 					},
 				},
 			},

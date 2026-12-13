@@ -545,28 +545,6 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 			return
 		}
 	}
-	if strategy.OnPairInfos != nil {
-		items, panicText := callPairInfos(strategy, job)
-		if effect := inspectionOrderEffect(planJob, "OnPairInfos"); effect != "" {
-			plan.Unsupported = append(plan.Unsupported, unsupported("startup_order_effect", policyID, symbol.Symbol, tf, effect))
-			return
-		} else if panicText != "" {
-			plan.Unsupported = append(plan.Unsupported, unsupported("callback_panic", policyID, symbol.Symbol, tf, "OnPairInfos: "+panicText))
-		} else {
-			for _, sub := range items {
-				if sub == nil {
-					continue
-				}
-				targetSymbol := symbol.Symbol
-				if sub.Pair != "" && sub.Pair != "_cur_" {
-					targetSymbol = sub.Pair
-				}
-				target := universe.byKey[symbolKey(symbol.Scope, universe.label(symbol), targetSymbol)]
-				collectSubscription(plan, universe, policyID, job, target, orm.SeriesSourceKline, sub.TimeFrame, sub.WarmupNum,
-					orm.DefaultKlineFields(), nil, "pair_info", targetSymbol)
-			}
-		}
-	}
 	if strategy.OnDataSubs != nil {
 		items, panicText := callDataSubs(strategy, job)
 		if effect := inspectionOrderEffect(planJob, "OnDataSubs"); effect != "" {
@@ -578,6 +556,9 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 			for _, sub := range items {
 				if sub == nil {
 					continue
+				}
+				if _, push := strat.WsSubKind(sub); push {
+					continue // a push stream has no stored data to plan
 				}
 				if sub.Source == orm.SeriesSourceDerived {
 					if strategy.OnData == nil {
@@ -722,15 +703,6 @@ func callJobCallback(callback func(*strat.StratJob), job *strat.StratJob) (panic
 	}()
 	callback(job)
 	return ""
-}
-
-func callPairInfos(strategy *strat.TradeStrat, job *strat.StratJob) (result []*strat.PairSub, panicText string) {
-	defer func() {
-		if value := recover(); value != nil {
-			panicText = fmt.Sprint(value)
-		}
-	}()
-	return strategy.OnPairInfos(job), ""
 }
 
 func callDataSubs(strategy *strat.TradeStrat, job *strat.StratJob) (result []*series.DataSub, panicText string) {

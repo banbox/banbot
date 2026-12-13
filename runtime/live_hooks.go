@@ -32,7 +32,7 @@ const seriesObserverQueueSize = 256
 type liveHooks struct {
 	mu              sync.Mutex
 	closed          bool
-	batch           bool // some bound strategy uses BatchInOut / BatchInfo callbacks
+	batch           bool // some bound strategy has OnBatchJobs / OnBatchInfos
 	derivedClock    bool
 	derivedDispatch sync.Mutex
 	timers          map[*time.Timer]struct{}
@@ -97,7 +97,7 @@ func (r *Runtime) bindLiveHooks(jobs []*strat.StratJob) {
 		if job == nil || job.Strat == nil {
 			continue
 		}
-		if job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil || job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
+		if job.Strat.OnBatchJobs != nil || job.Strat.OnBatchInfos != nil {
 			h.batch = true
 		}
 	}

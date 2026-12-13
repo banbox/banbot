@@ -29,14 +29,12 @@ func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
 		Ins: legacyMain,
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(*strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{
-						{Pair: "_cur_", TimeFrame: "5m"},
-						{Pair: "ETH/USDT", TimeFrame: "1h"},
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{
+						s.Feeds().Ref("_cur_", "5m", 0),
+						s.Feeds().Ref("ETH/USDT", "1h", 0),
+						{Source: "macro", Ins: legacySide, TimeFrame: "1d"},
 					}
-				},
-				OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: "macro", Ins: legacySide, TimeFrame: "1d"}}
 				},
 			},
 		},
@@ -65,11 +63,9 @@ func TestCollectDataSubsExplicitStateSkipsMismatchedSymbols(t *testing.T) {
 		Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(*strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "5m"}}
-				},
-				OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
 					return []*strat.DataSub{
+						s.Feeds().Ref("_cur_", "5m", 0),
 						{Source: "kline", Ins: &orm.Instrument{ID: 99, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
 						{Source: "kline", Ins: &orm.Instrument{ID: 1, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"},
 					}
@@ -88,11 +84,8 @@ func TestCollectDataSubsNilStateKeepsLegacySymbols(t *testing.T) {
 		Ins: legacy,
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(*strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1d"}}
-				},
-				OnDataSubs: func(*strat.StratJob) []*strat.DataSub {
-					return []*strat.DataSub{{Source: "macro", Ins: legacy, TimeFrame: "1d"}}
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{s.Feeds().Ref("_cur_", "1d", 0), {Source: "macro", Ins: legacy, TimeFrame: "1d"}}
 				},
 			},
 		},
@@ -223,10 +216,12 @@ func TestRegisterWsJobPublishesRuntimeRegistry(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
-			Spec: strat.Spec{
-				WsSubs: []strat.WsSub{{Kind: strat.WsTrade}},
+			Handlers: strat.Handlers{
+				OnData: func(*strat.StratJob, *strat.DataEvent) {},
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{s.Feeds().Ws(strat.WsTrade, "")}
+				},
 			},
-			Handlers: strat.Handlers{OnData: func(*strat.StratJob, *strat.DataEvent) {}},
 		},
 	}
 	if err := RegisterWsJob(state, job); err != nil {

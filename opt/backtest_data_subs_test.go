@@ -278,11 +278,9 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 				Name: "mixed",
 			},
 			Handlers: strat.Handlers{
-				OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
-				},
 				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
 					return []*series.DataSub{
+						s.Feeds().Ref("_cur_", "1h", 10),
 						{Source: orm.SeriesSourceKline, Ins: s.Ins, TimeFrame: "4h", WarmupNum: 2},
 						{Source: "macro", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 3},
 					}

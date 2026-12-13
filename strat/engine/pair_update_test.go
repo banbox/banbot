@@ -717,8 +717,8 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 			BatchInfo: true,
 		},
 		Handlers: strat.Handlers{
-			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-				return []*strat.PairSub{{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 10}}
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{s.Feeds().Ref("_cur_", "1h", 10)}
 			},
 			OnBatchInfos: func(string, map[int32]*strat.JobEnv) {},
 		},

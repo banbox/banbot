@@ -8,7 +8,7 @@ import (
 )
 
 // RankPick is the batch (cross-symbol) pattern: every symbol's job computes a score in OnBar, then OnBatchJobs
-// sees all jobs of the bar together and enters only the top-ranked ones. BatchInOut holds each job's own entries
+// sees all jobs of the bar together and enters only the top-ranked ones. OnBatchJobs holds each job's own entries
 // and exits until the batch callback ran, so ranking uses a complete cross-section.
 //
 // Params: lookback (bars of momentum, default 3), top (symbols held, 1).
@@ -20,7 +20,7 @@ func RankPick(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		score float64
 	}
 	return &strat.TradeStrat{
-		Spec: strat.Spec{WarmupNum: lookback + 1, BatchInOut: true, EachMaxLong: 1, EachMaxShort: -1},
+		Spec: strat.Spec{WarmupNum: lookback + 1, EachMaxLong: 1, EachMaxShort: -1},
 		Handlers: strat.Handlers{
 			OnBar: func(s *strat.StratJob) {
 				c := s.Env.Close

@@ -326,12 +326,12 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	exits := 0
 	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			Spec: strat.Spec{
-				WsSubs: []strat.WsSub{{Kind: strat.WsTrade, Pairs: []string{"_cur_"}}},
-			},
 			Handlers: strat.Handlers{
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{s.Feeds().Ws(strat.WsTrade, "_cur_")}
+				},
 				OnData: func(*strat.StratJob, *strat.DataEvent) {},
-				OnStratExit: func() {
+				OnShutDown: func(*strat.StratJob) {
 					exits++
 				},
 			},
@@ -355,11 +355,6 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	if first.NewStrategy(policy) != firstStgy {
 		t.Fatal("state-local strategy cache missed an equivalent policy")
 	}
-	firstStgy.WsSubs[0].Pairs[0] = "FIRST"
-	if secondStgy.WsSubs[0].Pairs[0] != "_cur_" {
-		t.Fatal("explicit strategy websocket subscriptions are shared")
-	}
-	firstStgy.WsSubs[0].Pairs[0] = "_cur_"
 
 	var firstUnwatch, secondUnwatch, legacyUnwatch int
 	first.WsSubUnWatch = func(map[string][]int32) { firstUnwatch++ }
@@ -392,7 +387,7 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 		t.Fatal("first cleanup did not preserve independent registry shape")
 	}
 	if exits != 1 {
-		t.Fatalf("first cleanup invoked %d strategy exit callbacks, want 1", exits)
+		t.Fatalf("first cleanup invoked %d shutdown callbacks, want 1", exits)
 	}
 
 	second.ExitJobs()

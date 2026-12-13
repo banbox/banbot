@@ -20,8 +20,9 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 	const jobsNum, bars = 16, 300
 	state := NewState()
 	shared := &strat.TradeStrat{
-		Spec: strat.Spec{Name: "parallel", WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}},
+		Spec: strat.Spec{Name: "parallel"},
 		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{s.Feeds().Ws(strat.WsTrade, "")} },
 			OnBar: func(s *strat.StratJob) {
 				n, _ := s.More.(int)
 				s.More = n + 1

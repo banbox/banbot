@@ -52,7 +52,6 @@ type Spec struct {
 	WarmupNum       int         `json:"warmup_num,omitempty"`
 	OdBarMax        int         `json:"od_bar_max,omitempty"`   // default: 500. Estimated maximum bar hold number for orders (used to find unfinished positions for backtesting) 预计订单持仓最大bar数量（用于查找回测未完成持仓）
 	MinTfScore      float64     `json:"min_tf_score,omitempty"` // Minimum time cycle quality, default 0.75 最小时间周期质量，默认0.75
-	WsSubs          []WsSub     `json:"ws_subs,omitempty"`      // websocket pushes the job subscribes to, delivered to OnData as DataRoleTrades/Depth/Live
 	DrawDownExit    bool        `json:"draw_down_exit,omitempty"`
 	HedgeOff        bool        `json:"hedge_off,omitempty"`    // turn off future hedge mode 关闭合约双向持仓
 	BatchInOut      bool        `json:"batch_in_out,omitempty"` // Whether to batch execute entry/exit after the main OnData/OnBar 是否在主周期OnData/OnBar后批量执行入场/出场
@@ -75,10 +74,11 @@ type Spec struct {
 // Handlers are the callbacks of a strategy. All are optional. Every callback of one job runs on one goroutine at a
 // time (see StratJob); different jobs may run concurrently under ParallelOnBar.
 type Handlers struct {
-	OnPairInfos func(s *StratJob) []*PairSub
-	OnDataSubs  func(s *StratJob) []*DataSub
-	OnSymbols   func(items []string) []string // return modified pairs
-	OnStartUp   func(s *StratJob)
+	// OnDataSubs declares every stream the job reads beyond its own main K-line: other timeframes and instruments
+	// (JobFeeds.Ref), custom series, derived streams (Derive), fundamentals (RefFin) and websocket pushes (Ws).
+	OnDataSubs func(s *StratJob) []*DataSub
+	OnSymbols  func(items []string) []string // return modified pairs
+	OnStartUp  func(s *StratJob)
 	// OnBar is sugar for the closed main-timeframe K-line: when set, main events go to it instead of OnData.
 	OnBar func(s *StratJob)
 	// OnData receives every other data event, or every event when OnBar is not set: side-input K-lines, custom and
@@ -92,8 +92,7 @@ type Handlers struct {
 	GetDrawDownExitRate CalcDDExitRate                                      // Calculate the ratio of tracking profit taking, drawdown, and exit 计算跟踪止盈回撤退出的比率
 	PickTimeFrame       PickTimeFrameFunc                                   // Choose a suitable trading cycle for the specified currency 为指定币选择适合的交易周期
 	OnPostApi           FnOnPostApi                                         // callback for post api PostAPI时的策略回调
-	OnShutDown          func(s *StratJob)                                   // Callback when the robot stops 机器人停止时回调
-	OnStratExit         func()
+	OnShutDown          func(s *StratJob)                                   // Runs once per job when it stops (pair rotated out or the runtime closes); the counterpart of OnStartUp 每个job停止时回调一次（品种换出或运行时关闭），与OnStartUp对应
 }
 
 const (
@@ -122,16 +121,6 @@ type BatchMap struct {
 	Map     map[string]*JobEnv
 	TFMSecs int64
 	ExecMS  int64 // The timestamp for executing batch tasks is delayed by a few seconds upon receiving a new target; Delay exceeded and BatchMS did not receive, start execution 执行批量任务的时间戳，每收到新的标的，推迟几秒；超过DelayBatchMS未收到，开始执行
-}
-
-// PairSub subscribes a job to the K-lines of another instrument. Pair is a symbol, or `label@symbol`; Market
-// optionally names the market label. Without a label the symbol is read in the market of the job's own
-// instrument first, then in the runtime's other markets (ambiguity there is an error that asks for the label).
-type PairSub struct {
-	Pair      string
-	Market    string
-	TimeFrame string
-	WarmupNum int
 }
 
 // DataSub is the data subscription type strategies declare (re-exported from series.DataSub).
