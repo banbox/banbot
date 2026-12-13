@@ -137,8 +137,7 @@ runtime: signalPushMu  # sync.Mutex,mutated
 runtime: signalPushSink  # map,mutated
 
 script/stratjs: odChgNames  # map
-script/stratjs: scriptTAFuncs  # map,mutated
-script/stratjs: scriptTAMu  # sync.RWMutex,mutated
+script/stratjs: scriptTA  # mutated
 
 script: capByName  # map
 script: resultProtocolKeys  # map

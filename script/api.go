@@ -13,6 +13,8 @@ package script
 import (
 	"context"
 	"time"
+
+	"github.com/dop251/goja"
 )
 
 // Capability is a permission bound into ctx by the Go host.
@@ -53,6 +55,8 @@ type SlotSpec struct {
 	// NormalizeOutput validates and normalizes the raw JS return value
 	// (exported to Go) into the slot's output type.
 	NormalizeOutput func(raw any) (any, error)
+
+	allowMask capMask // Allowed as a bit set, filled when the spec is registered
 }
 
 // Sub declares an auxiliary subscription (declarative, never imperative).
@@ -213,11 +217,12 @@ type KVStore interface {
 type CallInput struct {
 	Slot      Slot
 	Entry     string         // empty: SlotSpec.Entry; strategy slot may use onBar/onData/onOrder
-	Input     map[string]any // slot input exposed as ctx.* fields (maps stay maps; no typed OHLCV fast path)
+	Input     map[string]any // slot input exposed as ctx.* fields (maps stay maps; no typed OHLCV fast path). Values may be Lazy or *Module
 	State     map[string]any // per-owner state exposed as ctx.state (mutated in place, host persists)
 	Params    map[string]any // overrides meta.params
 	AsOfMS    int64          // logical clock for Date.now / data PIT
 	Seed      int64          // deterministic Math.random
+	SeedFunc  func() int64   // when set, evaluated at the first Math.random of the call instead of Seed (hot-path hosts avoid hashing per call)
 	Timeout   time.Duration  // 0: slot default
 	Providers Providers
 	// Granted is the capability set the host actually grants; the effective
@@ -225,6 +230,30 @@ type CallInput struct {
 	// is not bound at all (calling it throws "capability not granted").
 	Granted  []Capability
 	Backtest bool // disables net, makes clock/random deterministic
+}
+
+// Lazy is an Input value materialized on the first script access in a call
+// (cached for the rest of the call), so a host can keep one Input map across
+// calls and compute expensive or rarely read fields only on demand.
+type Lazy func() any
+
+// ModuleSpec is a set of native methods shared by every call and runtime
+// instance. The script sees one object per runtime whose methods receive the
+// per-call Host of the Module that referenced the spec.
+type ModuleSpec struct {
+	Methods map[string]ModuleFunc
+}
+
+// ModuleFunc is one native method of a ModuleSpec. Report script errors by
+// panicking with rt.NewTypeError(...) (catchable by the script).
+type ModuleFunc func(host any, call goja.FunctionCall, rt *goja.Runtime) goja.Value
+
+// Module is an Input value exposing a ModuleSpec to the script; Host is the
+// receiver handed to its methods during this call (for example an indicator
+// environment). Spec must stay immutable once used.
+type Module struct {
+	Spec *ModuleSpec
+	Host any
 }
 
 // Result is the outcome of one call. Effects (Notices/Intents/UI) are returned
