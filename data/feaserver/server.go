@@ -1,4 +1,4 @@
-package biz
+package feaserver
 
 import (
 	"context"
@@ -48,6 +48,34 @@ func (s *DataServer) SnapshotFeaGenerators() map[string]FnFeaStream {
 	return result
 }
 
+// Default listen address and gRPC message limit of a Server built without Options.
+const (
+	DefaultAddress     = ":6789"
+	DefaultMaxMsgBytes = 100 * 1024 * 1024
+)
+
+// Options tunes the gRPC listener. Zero fields take the defaults above.
+type Options struct {
+	// Address is the TCP listen address ("host:port").
+	Address string
+	// MaxMsgBytes caps one received and one sent gRPC message.
+	MaxMsgBytes int
+}
+
+func (o Options) address() string {
+	if o.Address == "" {
+		return DefaultAddress
+	}
+	return o.Address
+}
+
+func (o Options) maxMsgBytes() int {
+	if o.MaxMsgBytes <= 0 {
+		return DefaultMaxMsgBytes
+	}
+	return o.MaxMsgBytes
+}
+
 // DataServerRuntimeFactory constructs an isolated runtime for one requested
 // exchange identity. cleanup is called after the RPC stream ends.
 type DataServerRuntimeFactory func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error)
@@ -57,6 +85,7 @@ type DataServerRuntimeFactory func(context.Context, string, string) (*data.Runti
 type DataServer struct {
 	*UnimplementedFeaFeederServer
 	runtimeFor   DataServerRuntimeFactory
+	opts         Options
 	logger       *zap.Logger
 	server       *grpc.Server
 	listener     net.Listener
@@ -72,19 +101,19 @@ type DataServer struct {
 	generators   map[string]FnFeaStream
 }
 
-func NewDataServer(runtimeFor DataServerRuntimeFactory, logger *zap.Logger) (*DataServer, *errs.Error) {
+func NewDataServer(runtimeFor DataServerRuntimeFactory, logger *zap.Logger, opts Options) (*DataServer, *errs.Error) {
 	if runtimeFor == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "data server runtime factory is required")
 	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &DataServer{runtimeFor: runtimeFor, logger: logger, done: make(chan struct{}), shutdown: make(chan struct{})}, nil
+	return &DataServer{runtimeFor: runtimeFor, opts: opts, logger: logger, done: make(chan struct{}), shutdown: make(chan struct{})}, nil
 }
 
-// Serve listens until the supplied context is cancelled or Stop is called.
+// Serve listens on Options.Address until the supplied context is cancelled or Stop is called.
 // It is safe to call Stop before Serve starts.
-func (s *DataServer) Serve(ctx context.Context, address string) *errs.Error {
+func (s *DataServer) Serve(ctx context.Context) *errs.Error {
 	if s == nil || s.runtimeFor == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "data server runtime factory is required")
 	}
@@ -100,14 +129,11 @@ func (s *DataServer) Serve(ctx context.Context, address string) *errs.Error {
 	s.started = true
 	s.lifecycle.Unlock()
 	defer s.finishServe()
-	if address == "" {
-		address = ":6789"
-	}
-	lis, err := net.Listen("tcp", address)
+	lis, err := net.Listen("tcp", s.opts.address())
 	if err != nil {
 		return errs.New(errs.CodeNetFail, err)
 	}
-	maxMsgSize := 100 * 1024 * 1024
+	maxMsgSize := s.opts.maxMsgBytes()
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(maxMsgSize), grpc.MaxSendMsgSize(maxMsgSize), grpc.WaitForHandlers(true))
 	RegisterFeaFeederServer(server, s)
 	s.lifecycle.Lock()

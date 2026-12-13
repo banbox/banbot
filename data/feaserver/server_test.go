@@ -1,4 +1,4 @@
-package biz
+package feaserver
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 		return &data.RuntimeDeps{
 			Env:      &rtenv.Env{Symbols: state},
 			Exchange: exchange}, func() { cleaned++ }, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 		return &data.RuntimeDeps{
 			Env:      &rtenv.Env{Symbols: orm.NewCatalog()},
 			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 func TestFeatureGeneratorSnapshotCannotMutateRegistry(t *testing.T) {
 	const task = "data-server-registry-snapshot-test"
 	gen := func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil }
-	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) { return nil, nil, nil }, zap.NewNop())
+	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) { return nil, nil, nil }, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 
 			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
 		}, func() { cleaned = true }, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +134,13 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 		return &data.RuntimeDeps{
 			Env:      &rtenv.Env{Symbols: state},
 			Exchange: exchange}, func() { cleaned <- struct{}{} }, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.RegisterFeaGenerator("data-server-serve-test", func([]*orm.Instrument, *SubReq, FeaFeeder_SubFeaturesServer) error { return nil })
 	serveDone := make(chan *errs.Error, 1)
-	go func() { serveDone <- server.Serve(context.Background(), "127.0.0.1:0") }()
+	go func() { serveDone <- server.Serve(context.Background()) }()
 	deadline := time.Now().Add(time.Second)
 	for server.Address() == "" && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -190,7 +190,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 		return &data.RuntimeDeps{
 			Env:      &rtenv.Env{Symbols: state},
 			Exchange: exchange}, func() {}, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 		return nil
 	})
 	serveDone := make(chan *errs.Error, 1)
-	go func() { serveDone <- server.Serve(context.Background(), "127.0.0.1:0") }()
+	go func() { serveDone <- server.Serve(context.Background()) }()
 	deadline := time.Now().Add(time.Second)
 	for server.Address() == "" && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -244,7 +244,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 	if serveErr := <-serveDone; serveErr != nil {
 		t.Fatal(serveErr)
 	}
-	if serveErr := server.Serve(context.Background(), "127.0.0.1:0"); serveErr == nil {
+	if serveErr := server.Serve(context.Background()); serveErr == nil {
 		t.Fatal("second Serve unexpectedly succeeded")
 	}
 }
@@ -252,13 +252,13 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 func TestDataServerStopBeforeServeDoesNotBind(t *testing.T) {
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return nil, nil, nil
-	}, zap.NewNop())
+	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.Stop()
 	server.Join()
-	if serveErr := server.Serve(context.Background(), "127.0.0.1:0"); serveErr != nil {
+	if serveErr := server.Serve(context.Background()); serveErr != nil {
 		t.Fatal(serveErr)
 	}
 	if address := server.Address(); address != "" {
@@ -313,5 +313,16 @@ func TestDataServer(t *testing.T) {
 		barDate := btime.ToDateStr(int64(barSecs*1000), core.DefaultDateFmt)
 		log.Info("receive", zap.Int("keys", len(data.Mats)), zap.String("date", barDate),
 			zap.Int32s("bar_shape", barShape), zap.Strings("codes", data.Codes))
+	}
+}
+
+func TestOptionsDefaults(t *testing.T) {
+	var o Options
+	if o.address() != DefaultAddress || o.maxMsgBytes() != DefaultMaxMsgBytes {
+		t.Fatalf("zero options must take the defaults, got %q %d", o.address(), o.maxMsgBytes())
+	}
+	o = Options{Address: "127.0.0.1:1", MaxMsgBytes: 1 << 20}
+	if o.address() != "127.0.0.1:1" || o.maxMsgBytes() != 1<<20 {
+		t.Fatalf("explicit options must win, got %q %d", o.address(), o.maxMsgBytes())
 	}
 }

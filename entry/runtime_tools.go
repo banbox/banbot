@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/data/feaserver"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -24,15 +25,15 @@ func runExplicitDataServer(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 
-	runtimeFor := biz.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
+	runtimeFor := feaserver.DataServerRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
-	server, err := biz.NewDataServer(runtimeFor, rt.Core.Log())
+	server, err := feaserver.NewDataServer(runtimeFor, rt.Core.Log(), feaserver.Options{Address: args.Listen, MaxMsgBytes: args.MaxMsgMB << 20})
 	if err != nil {
 		return err
 	}
 	defer func() { server.Stop(); server.Join() }()
-	return server.Serve(rt.Context(), ":6789")
+	return server.Serve(rt.Context())
 }
 
 func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {

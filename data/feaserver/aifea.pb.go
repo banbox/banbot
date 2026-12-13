@@ -4,7 +4,7 @@
 // 	protoc        v5.27.2
 // source: aifea.proto
 
-package biz
+package feaserver
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
