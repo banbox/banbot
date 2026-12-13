@@ -19,7 +19,7 @@ import (
 )
 
 // FactorLiveSubscription owns dedicated runners and their source generations.
-// Fixed legacy sessions retain their state while the single canonical physical
+// Fixed TS sessions retain their state while the single canonical physical
 // ingress and independently warmed factor sessions swap at one boundary.
 type FactorLiveSubscription struct {
 	runtime    *Runtime
@@ -33,7 +33,7 @@ type FactorLiveSubscription struct {
 	current    atomic.Pointer[factorLiveGeneration]
 	stopOnce   sync.Once
 	retiredErr error // guarded by updates
-	legacy     *legacyLiveIngress
+	ts         *tsLiveIngress
 }
 
 type factorLiveGeneration struct {
@@ -95,14 +95,14 @@ func (g *factorLiveGeneration) WarmupSeries(sub *orm.Subscription, rows []*orm.D
 	if err := g.sink.WarmupSeries(sub, rows); err != nil {
 		return err
 	}
-	if g.owner.current.Load() == g && g.owner.legacy != nil {
-		return g.owner.legacy.warmup(g, sub, rows)
+	if g.owner.current.Load() == g && g.owner.ts != nil {
+		return g.owner.ts.warmup(g, sub, rows)
 	}
 	return nil
 }
 func (g *factorLiveGeneration) WarmupReady(anchorMS int64) error {
-	if g.owner.current.Load() == g && g.owner.legacy != nil {
-		if trader := g.owner.runtime.factorLegacyTrader; trader != nil {
+	if g.owner.current.Load() == g && g.owner.ts != nil {
+		if trader := g.owner.runtime.factorTSTrader; trader != nil {
 			if err := trader.FlushDerived(anchorMS, false); err != nil {
 				return err
 			}
@@ -141,7 +141,7 @@ func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm
 	}
 	if err == nil {
 		reads := 1
-		if g.owner.legacy != nil && g.owner.legacy.streams[sub.Key()] && consumer.engine.HasSID(series.Sid) && consumer.streams[sub.Source+"/"+sub.TimeFrame] {
+		if g.owner.ts != nil && g.owner.ts.streams[sub.Key()] && consumer.engine.HasSID(series.Sid) && consumer.streams[sub.Source+"/"+sub.TimeFrame] {
 			reads++
 		}
 		err = consumer.mappings.stage(series, record, received, reads)
@@ -257,10 +257,10 @@ func (s *FactorLiveSubscription) monitor(g *factorLiveGeneration) {
 
 func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) *factorLiveGeneration {
 	ctx, cancel := context.WithCancel(s.ctx)
-	g := &factorLiveGeneration{owner: s, plan: plan, ctx: ctx, cancel: cancel, sink: &factorsLiveSourceSink{runtime: s.runtime, skipLegacy: true}}
-	g.sink.legacyEmit = func(sub *orm.Subscription, rows []*orm.DataSeries, received int64) error {
-		if s.legacy != nil {
-			return s.legacy.emit(g, sub, rows, received)
+	g := &factorLiveGeneration{owner: s, plan: plan, ctx: ctx, cancel: cancel, sink: &factorsLiveSourceSink{runtime: s.runtime, skipTS: true}}
+	g.sink.tsEmit = func(sub *orm.Subscription, rows []*orm.DataSeries, received int64) error {
+		if s.ts != nil {
+			return s.ts.emit(g, sub, rows, received)
 		}
 		return nil
 	}
@@ -327,7 +327,7 @@ func (r *Runtime) InstallFactorsLive(provider *datalive.LiveProvider, engines []
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	s := &FactorLiveSubscription{runtime: r, provider: provider, ctx: ctx, cancel: cancel, errors: make(chan error, 2)}
-	s.legacy = newLegacyLiveIngress(r, plan.Options().PrefetchRows, plan.Options().PageRows)
+	s.ts = newTSLiveIngress(r, plan.Options().PrefetchRows, plan.Options().PageRows)
 	g := s.generation(plan, engines, cfgs, mappers)
 	g.provider = provider
 	s.current.Store(g)
@@ -475,7 +475,7 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 		return false, err
 	}
 	previous := s.current.Load()
-	if err := s.validateLegacy(); err != nil {
+	if err := s.validateTS(); err != nil {
 		return false, err
 	}
 	if s.runtime.SharedExecution() == nil {
@@ -506,9 +506,9 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 			err = errors.Join(err, next.join())
 		}
 	}()
-	if s.legacy != nil {
-		s.legacy.pin()
-		defer s.legacy.unpin()
+	if s.ts != nil {
+		s.ts.pin()
+		defer s.ts.unpin()
 	}
 	stopCaller := context.AfterFunc(ctx, next.cancel)
 	defer stopCaller()
@@ -516,7 +516,7 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 		return false, errors.New("runtime: dynamic subscriptions require serialized shared account ownership")
 	}
 	// Every replacement producer must provide synchronous readiness and an
-	// owned Stop/Join; a legacy asynchronous startup cannot prove a safe swap.
+	// owned Stop/Join; a TS asynchronous startup cannot prove a safe swap.
 	options := plan.Options()
 	options.RequireManagedLive = true
 	plan, err = s.runtime.Catalog.CompileSubscriptionPlan(next.ctx, subscriptionPlanRequests(plan), options)
@@ -548,11 +548,11 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 		if err := next.plan.Validate(); err != nil {
 			return err
 		}
-		if err := s.validateLegacy(); err != nil {
+		if err := s.validateTS(); err != nil {
 			return err
 		}
-		if s.legacy != nil {
-			if err := s.legacy.overlapReady(); err != nil {
+		if s.ts != nil {
+			if err := s.ts.overlapReady(); err != nil {
 				return err
 			}
 		}

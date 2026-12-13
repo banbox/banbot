@@ -494,7 +494,7 @@ func legacyMarketOptions(t *testing.T) func(*config.Config, *Options) {
 		cfg.Env = core.RunEnvProd
 		cfg.Accounts = map[string]*config.AccountConfig{"trade": {}}
 		opts.Mode = core.RunModeLive
-		opts.LegacyExecution = &LegacyExecutionOptions{VenueSessionIdentity: "fx:prod", SenderLeaseDir: filepath.Join(t.TempDir(), "leases")}
+		opts.FencedExecution = &FencedExecutionOptions{VenueSessionIdentity: "fx:prod", SenderLeaseDir: filepath.Join(t.TempDir(), "leases")}
 	}
 }
 
@@ -511,7 +511,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 		opts := Options{Config: cfg}
 		legacyMarketOptions(t)(cfg, &opts)
 		cfg.Accounts = map[string]*config.AccountConfig{"trade": {Venue: "fxc"}, "stock": {Venue: "fxbrk"}}
-		opts.LegacyExecution.VenueSessionIdentity = identity
+		opts.FencedExecution.VenueSessionIdentity = identity
 		markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory.New, Env: core.RunEnvProd, RealAccounts: true})
 		if mErr != nil {
 			t.Fatal(mErr)
@@ -541,7 +541,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 	}
 	defer func() { rt.Close(); rt.Join() }()
 	process.sharedAccountMu.Lock()
-	senders := len(process.legacySenders)
+	senders := len(process.fencedSenders)
 	process.sharedAccountMu.Unlock()
 	if senders != 2 {
 		t.Fatalf("legacy senders = %d, want one per account on its own broker", senders)
@@ -549,7 +549,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 	for label, account := range map[string]string{"crypto": "trade", "us_stock": "stock"} {
 		market := rt.Markets.Get(label)
 		fenced, tradeErr := market.TradeExchange()
-		if tradeErr != nil || !venue.IsLegacyExchange(fenced) {
+		if tradeErr != nil || !venue.IsFencedExchange(fenced) {
 			t.Fatalf("market %s trades through an unfenced session: %v", label, tradeErr)
 		}
 		// the other account has no sender on this venue: the write is refused before it reaches the venue
@@ -597,7 +597,7 @@ func assertNoLegacyResidue(t *testing.T, process *Process, venues ...*fakeVenue)
 	tracked := len(process.runtimes)
 	process.runtimeMu.Unlock()
 	process.sharedAccountMu.Lock()
-	senders := len(process.legacySenders)
+	senders := len(process.fencedSenders)
 	process.sharedAccountMu.Unlock()
 	if tracked != 0 || senders != 0 {
 		t.Fatalf("refused legacy runtime left state behind: runtimes=%d senders=%d", tracked, senders)

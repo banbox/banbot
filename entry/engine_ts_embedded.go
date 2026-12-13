@@ -224,7 +224,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 	launcher := s.liveLauncher(TopologyEmbedded)
 	handle, err := launcher.Open(ctx, LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: asm.options, Symbols: binding.Symbols, Journal: journal, Startup: startup,
 		Prepare:  func(rt *runtimepkg.Runtime) error { return asm.bringUp(ctx, rt, c, &binding, journal) },
-		BindJobs: legacyJobsBinder(&binding)})
+		BindJobs: tsJobsBinder(&binding)})
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ type timeSeriesExecutionPlan struct {
 // resource apart from the funding evidence request.
 func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (timeSeriesExecutionPlan, error) {
 	var plan timeSeriesExecutionPlan
-	if binding.Legacy == nil || binding.Legacy.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
+	if binding.TS == nil || binding.TS.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
 		return plan, errors.New("time-series execution: complete verified account binding required")
 	}
 	if evidence, err := binding.VerifyFunding(ctx, c.Manifest.Costs.FundingPolicy); err != nil || evidence == "" {
@@ -270,7 +270,7 @@ func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snap
 			plan.units = append(plan.units, venuepkg.BanexgInstrument{Symbol: c.Snapshot.SIDMap[sid], Instrument: unit})
 		}
 	}
-	for symbol, instrument := range binding.Legacy.Bridge.Instruments {
+	for symbol, instrument := range binding.TS.Bridge.Instruments {
 		found := false
 		for _, unit := range plan.units {
 			found = found || unit.Symbol == symbol && sameFactorInstrument(unit.Instrument, instrument)
@@ -304,7 +304,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	asm.bridge = *binding.Legacy.Bridge
+	asm.bridge = *binding.TS.Bridge
 	// One shared reuse window for the bridge and the account's pending
 	// execution: time-series consumers need a valid quote, not a fresh REST
 	// book per read (see exacct.EmbeddedQuoteReuse).
@@ -360,22 +360,22 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	return asm, nil
 }
 
-// timeSeriesStrategies lists the strategy IDs the account's bridge and legacy jobs bind.
-func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, legacy *FactorLegacyLiveBinding, scope string) (map[ledger.StrategyID]bool, error) {
+// timeSeriesStrategies lists the strategy IDs the account's bridge and TS jobs bind.
+func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, ts *FactorTSLiveBinding, scope string) (map[ledger.StrategyID]bool, error) {
 	strategies := map[ledger.StrategyID]bool{}
-	if legacy.automatic {
+	if ts.automatic {
 		for _, configured := range bridge.Strategies {
 			strategies[configured.ID] = true
 		}
 		return strategies, nil
 	}
-	for _, job := range legacy.Jobs {
+	for _, job := range ts.Jobs {
 		if job == nil || job.Strat == nil {
-			return nil, fmt.Errorf("%s: incomplete legacy job", scope)
+			return nil, fmt.Errorf("%s: incomplete TS job", scope)
 		}
 		configured, ok := bridge.Strategies[job.Strat.Name]
 		if !ok {
-			return nil, fmt.Errorf("%s: legacy job strategy is undeclared", scope)
+			return nil, fmt.Errorf("%s: TS job strategy is undeclared", scope)
 		}
 		strategies[configured.ID] = true
 	}
@@ -395,8 +395,8 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 	}, rt.Clock.TimeMS); err != nil {
 		return err
 	}
-	// The legacy jobs are bound after the bring-up (Launcher stage bind); automatic bindings declare theirs up front.
-	strategies, err := timeSeriesStrategies(&a.bridge, binding.Legacy, "time-series execution")
+	// The TS jobs are bound after the bring-up (Launcher stage bind); automatic bindings declare theirs up front.
+	strategies, err := timeSeriesStrategies(&a.bridge, binding.TS, "time-series execution")
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 		return err
 	}
 	if binding.BootstrapCapital {
-		if err := account.BootstrapCapital(ctx, binding.Legacy.capital, rt.Clock.TimeMS()); err != nil {
+		if err := account.BootstrapCapital(ctx, binding.TS.capital, rt.Clock.TimeMS()); err != nil {
 			return err
 		}
 	}
@@ -445,7 +445,7 @@ func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account
 }
 
 // bindTimeSeriesJobs runs the job binding. The Hub order manager is built there
-// and its constructor panics when the one-time legacy checkpoint import refuses
+// and its constructor panics when the one-time TS checkpoint import refuses
 // an unmappable order; that must fail this account's startup with the cause, not
 // crash the process.
 func bindTimeSeriesJobs(bind func() error) (err error) {

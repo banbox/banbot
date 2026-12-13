@@ -102,7 +102,7 @@ func (sh *scriptShared) readProviders(asOfMS int64) script.Providers {
 func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 	deps := trader.RuntimeDependencies()
 	if deps == nil || deps.Config == nil || deps.Config.DataDir() == "" {
-		return nil // not runtime-bound (legacy path): scripts stay disabled
+		return nil // not runtime-bound (no runtime binding): scripts stay disabled
 	}
 	sh, err := r.installScriptHost(deps.Config.DataDir())
 	if err != nil || sh == nil {

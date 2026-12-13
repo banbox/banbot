@@ -15,12 +15,12 @@ import (
 
 // Strategy performance (strat_perf) on execution-backed runtimes.
 //
-// The legacy OrderMgr.finishOrder recomputes a job's score with
+// The in-process order manager recomputes a job's score with
 // strat.CalcJobScores after every finished order, reading the job's
 // last max_od_num closed orders from OrderState.HistoricalOrders(). The
 // execution-backed managers never populate that history, so closed orders are
 // kept here: a bounded per-job ring fed from the manager order callback. The
-// scoring itself is the unchanged legacy function, run against a private
+// scoring itself is the unchanged function, run against a private
 // OrderState holding exactly the ring.
 //
 // Everything is inert unless strat_perf is enabled for the closed order's job:
@@ -31,7 +31,7 @@ import (
 const (
 	perfQueueSize = 256
 	// perfDefaultRing bounds a job's history when max_od_num is not positive
-	// (legacy: unlimited).
+	// (unlimited in the in-process order manager).
 	perfDefaultRing = 1000
 	perfPrivateTask = int64(1)
 )
@@ -162,7 +162,7 @@ func perfOrderKey(od *ormo.InOutOrder) string {
 }
 
 // perfWithRate mirrors the archive rule: projections carry realized profit but
-// not its rate (legacy finishOrder sets it through UpdateProfits).
+// not its rate (the in-process order manager sets it through UpdateProfits).
 func perfWithRate(od *ormo.InOutOrder) {
 	if od.ProfitRate == 0 {
 		// Entry price as in InOutOrder.UpdateProfits; the Shared projection
@@ -211,7 +211,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 	perfWithRate(od)
 	job.add(key, od, limit)
 
-	// Private history holding exactly the ring: the legacy function filters by
+	// Private history holding exactly the ring: the scoring function filters by
 	// task/strategy/timeframe/pair and takes the newest max_od_num by ID.
 	state := ormo.NewOrderState()
 	state.SetTask(deps.DefaultAccount, &ormo.BotTask{ID: perfPrivateTask})
@@ -224,7 +224,7 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 		return
 	}
 	t.calcs.Add(1)
-	// Same persistence as the process-global legacy path: strat_perfs.yml is
+	// Same persistence as the process-global in-process path: strat_perfs.yml is
 	// what bindLiveHooks loads at the next start.
 	if deps.Core.IsLive() && deps.Config != nil && deps.Config.DataDir() != "" {
 		deps.Core.DumpPerfs(deps.Config.DataDir())

@@ -64,16 +64,16 @@ func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {
 		}
 		jobs = append(jobs, job)
 	}
-	if err := f.rt.BindFactorLegacyJobs(jobs, subs); err != nil {
+	if err := f.rt.BindFactorTSJobs(jobs, subs); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rt.feedFactorLegacy(&orm.DataSeries{Source: source, Sid: 1, TimeFrame: "1h", TimeMS: 100, EndMS: 101, Closed: true, Values: map[string]any{"custom": int64(7)}}); err != nil {
+	if err := f.rt.feedFactorTS(&orm.DataSeries{Source: source, Sid: 1, TimeFrame: "1h", TimeMS: 100, EndMS: 101, Closed: true, Values: map[string]any{"custom": int64(7)}}); err != nil {
 		t.Fatal(err)
 	}
 	if calls["1m"] != 1 || calls["5m"] != 1 {
 		t.Fatal("shared reference lost or duplicated own-job callbacks", calls)
 	}
-	if err := f.rt.feedFactorLegacy(&orm.DataSeries{Source: source, Sid: 1, TimeFrame: "1m", TimeMS: 101, EndMS: 102, Closed: true, Values: map[string]any{"custom": int64(7)}}); err != nil {
+	if err := f.rt.feedFactorTS(&orm.DataSeries{Source: source, Sid: 1, TimeFrame: "1m", TimeMS: 101, EndMS: 102, Closed: true, Values: map[string]any{"custom": int64(7)}}); err != nil {
 		t.Fatal(err)
 	}
 	if calls["1m"] != 2 || calls["5m"] != 1 {

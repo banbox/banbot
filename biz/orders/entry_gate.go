@@ -202,7 +202,7 @@ func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 		num, _ := stratOdNum[req.StratName]
 		simulNum, _ := o.simulOpenSt[req.StratName]
 		// Runtime-owned strategy registries do not necessarily populate the
-		// legacy global PairStrats map. Missing metadata must not turn an
+		// global PairStrats map. Missing metadata must not turn an
 		// otherwise valid request into a nil-pointer panic; common account and
 		// strategy-name limits above still apply.
 		var pol *config.RunPolicyConfig

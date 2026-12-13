@@ -106,7 +106,7 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	if slices.Contains(spec.Engines(), config.EngineFactor) {
 		return sched.ErrNotInProcess
 	}
-	if err := validateLegacyHistory(spec); err != nil {
+	if err := validateNoColdHistory(spec); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
 	snapshot, snapErr := spec.ForRuntime()

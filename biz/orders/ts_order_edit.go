@@ -146,7 +146,7 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	default:
 		return hubEditSkip(fmt.Errorf("biz: unsupported Hub edit %s", action))
 	}
-	if err = validateLegacyNumbers(&payload.Request); err != nil {
+	if err = validateRequestNumbers(&payload.Request); err != nil {
 		return hubEditSkip(err)
 	}
 	if command.Action == exacct.PendingSetProtections {

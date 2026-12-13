@@ -60,7 +60,7 @@ func (r *Runtime) BindFactorLive(engine *runner.Live, record func(*orm.DataSerie
 }
 
 // BindFactorsLive delivers one provider observation to independent strategy
-// consumers. Legacy jobs receive it once, while each factor keeps its own
+// consumers. TS jobs receive it once, while each factor keeps its own
 // clock grid, budget, portfolio and callbacks.
 func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error), intervals []int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
 	if len(engines) == 0 || len(engines) != len(intervals) || record == nil {
@@ -107,7 +107,7 @@ func (r *Runtime) factorsLiveConsumer(engines []*runner.Live, record func(*orm.D
 		if series == nil {
 			return
 		}
-		if err := r.feedFactorLegacy(series); err != nil {
+		if err := r.feedFactorTS(series); err != nil {
 			fail(err)
 			return
 		}

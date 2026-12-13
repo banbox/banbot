@@ -261,7 +261,7 @@ func TestMixedSharedAccountRejectsUnmigratedTSChoicesBeforeBinding(t *testing.T)
 				AccountConfig: runner.AccountConfig{
 					AccountID: "default",
 				},
-			}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
+			}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), TS: &FactorTSLiveBinding{}})
 			if prepareErr == nil || !strings.Contains(prepareErr.Error(), change.reason) {
 				t.Fatalf("unsafe mixed TS configuration reached binding: %v", prepareErr)
 			}
@@ -304,7 +304,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	binding := FactorLiveBinding{
 		Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: symbol}, BootstrapCapital: true,
 		VerifyFunding: func(context.Context, string) (string, error) { return "verified-required-stream", nil },
-		Legacy: &FactorLegacyLiveBinding{
+		TS: &FactorTSLiveBinding{
 			Bridge: bridge, capital: map[ledger.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
 			Jobs: []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{
 				Spec: strat.Spec{
@@ -331,7 +331,7 @@ func TestTimeSeriesExecutionAccountInjectsQuoteAndCreatesLedgerParents(t *testin
 	if !slices.Equal(stages, launchOpenStages) || verified != 1 {
 		t.Fatalf("embedded launch stages = %v verified = %d, want %v and one account check", stages, verified, launchOpenStages)
 	}
-	if binding.Legacy.Bridge.QuoteContext != nil || binding.Legacy.Bridge.Quote != nil {
+	if binding.TS.Bridge.QuoteContext != nil || binding.TS.Bridge.Quote != nil {
 		t.Fatal("startup mutated caller bridge instead of injecting SDK quote into a copy")
 	}
 	for _, path := range []string{c.Execution.StorePath, c.Execution.SenderLeaseDir} {
@@ -388,10 +388,10 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	defer service.Close()
 	borrow := service.Borrow()
 	defer borrow.Release()
-	if err := borrow.RegisterRiskPolicy("hub-v1", binding.Legacy.Bridge.Risk); err != nil {
+	if err := borrow.RegisterRiskPolicy("hub-v1", binding.TS.Bridge.Risk); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.BootstrapCapital(ctx, binding.Legacy.capital, time.Now().UnixMilli()); err != nil {
+	if err := borrow.BootstrapCapital(ctx, binding.TS.capital, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	unit := c.Execution.Instruments[1]
@@ -501,8 +501,8 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 				strategy = "removed"
 			case "declared-without-job":
 				strategy = "unused"
-				binding.Legacy.Bridge.Strategies["unused"] = biz.SharedStrategyBinding{ID: strategy, MaxNotional: dnum.NewFromInt(100)}
-				binding.Legacy.Bridge.Risk.StrategyGrossLimits[strategy] = dnum.NewFromInt(100)
+				binding.TS.Bridge.Strategies["unused"] = biz.SharedStrategyBinding{ID: strategy, MaxNotional: dnum.NewFromInt(100)}
+				binding.TS.Bridge.Risk.StrategyGrossLimits[strategy] = dnum.NewFromInt(100)
 			case "changed-instrument":
 				unit.Version = "old-version"
 				reason = "restored account instrument mapping missing or changed"

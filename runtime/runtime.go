@@ -83,7 +83,7 @@ type Process struct {
 	hasAccountOwners    bool
 	sharedAccountMu     sync.Mutex
 	sharedAccounts      map[ledger.AccountKey]*account.SharedAccount
-	legacySenders       map[string]*legacySenderBinding
+	fencedSenders       map[string]*fencedSenderBinding
 
 	symbolAllocatorMu sync.Mutex
 	symbolAllocators  map[string]*ormCatalog.SIDAllocator
@@ -260,7 +260,7 @@ func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConf
 	}
 	names := make([]string, 0, len(accounts))
 	for name, account := range accounts {
-		// no_trade accounts never carry orders (legacy: they go to BakAccounts and a blank default account is used)
+		// no_trade accounts never carry orders (they never take a default account)
 		if account != nil && !account.NoTrade {
 			names = append(names, name)
 		}
@@ -600,16 +600,16 @@ func (p *Process) Stop() {
 type Options struct {
 	HubOrderBridge  *biz.HubOrderBridgeConfig
 	HubMarketData   bool // public inputs for remote Hub execution; no local account owner
-	LegacyExecution *LegacyExecutionOptions
+	FencedExecution *FencedExecutionOptions
 	// AccountOwnerKey opts into the P0 local owner foundation. Until the P4
 	// trading bridge exists, only Other mode without an exchange is admitted.
 	AccountOwnerKey *ledger.AccountKey
 	// SharedExecution installs one process-owned ledger/executor/adapter for
-	// AccountOwnerKey. The legacy trading paths remain fenced until their bridge
+	// AccountOwnerKey. The in-process trading paths remain fenced until their bridge
 	// has completed its capability and migration checks.
 	SharedExecution *account.SharedExecutionOptions
 	// SharedMarketData explicitly permits an exchange for realtime market-data
-	// ingestion in Other mode. It does not install legacy trading managers.
+	// ingestion in Other mode. It does not install in-process trading managers.
 	SharedMarketData  bool
 	SharedOrderBridge *biz.SharedOrderBridgeConfig
 	Logger            *zap.Logger
@@ -658,7 +658,7 @@ type Options struct {
 }
 
 // Runtime is the typed composition root for the first migration slice. The
-// remaining domain managers will be added here as they leave their legacy
+// remaining domain managers will be added here as they leave their former
 // facades; no domain package imports runtime.
 type Runtime struct {
 	// FactorState is installed only for a task using the cross-sectional engine.
@@ -692,10 +692,10 @@ type Runtime struct {
 	schedulerClaim    *schedulerClaim
 	schedulerBorrowed bool
 	// exec is the execution composition (local, shared account or Hub); set once at construction.
-	exec               Exec
-	factorLegacyTrader *trader.Trader
-	factorLegacySubs   []*series.DataSub
-	factorDashboard    atomic.Pointer[FactorLiveSubscription]
+	exec            Exec
+	factorTSTrader  *trader.Trader
+	factorTSSubs    []*series.DataSub
+	factorDashboard atomic.Pointer[FactorLiveSubscription]
 	// symbolsShared: the catalog is owned beyond this runtime (a Fork source or derived runtime, a cached
 	// catalog); closing the runtime must not reset it. symbolsSynced: the instrument sync already ran for it.
 	symbolsShared atomic.Bool
@@ -833,7 +833,7 @@ func (r *Runtime) DataDeps() *data.RuntimeDeps {
 }
 
 // AccountOwner returns this runtime's borrowed local service, or nil for the
-// default legacy composition. It does not enable shared order managers.
+// default composition. It does not enable shared order managers.
 func (r *Runtime) AccountOwner() *account.AccountHandle {
 	if r == nil {
 		return nil
@@ -887,8 +887,8 @@ func (r *Runtime) Done() <-chan struct{} {
 	return r.Core.Done()
 }
 
-// Scheduler returns the scheduler owned by this Runtime. Legacy callers keep
-// using com.Cron; typed runners must schedule work on this instance.
+// Scheduler returns the scheduler owned by this Runtime. Callers of com.Cron keep
+// using it; typed runners must schedule work on this instance.
 func (r *Runtime) Scheduler() sched.Scheduler {
 	if r == nil {
 		return nil

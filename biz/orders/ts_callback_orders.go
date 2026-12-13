@@ -9,8 +9,8 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-// refreshJobForCallback gives a job the same order view the legacy
-// subscription installs before OnOrderChange (job.UpdateOrders): the open-order
+// refreshJobForCallback gives a job the same order view the
+// in-process subscription installs before OnOrderChange (job.UpdateOrders): the open-order
 // registry plus the event's own order view. Hub publishes the registry only at
 // the end of a projection page, so without this a callback that queues
 // CloseOrders for the order that just filled would see an empty list and the

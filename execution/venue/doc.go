@@ -2,7 +2,7 @@
 //
 // BanexgAdapter adapts a banexg exchange (capability proofs, submit/cancel/query, snapshots, private report
 // streams, funding and cash recovery, limit-price helpers), StartBanexgMarketStream drives account quotes
-// from order-book streams, LegacySender gates the legacy SDK writes, PaperAdapter is the deterministic
+// from order-book streams, FencedSender gates the SDK writes of the in-process path, PaperAdapter is the deterministic
 // simulated venue (optionally journaled in the account's own SQLite transaction domain), CrossVenuePaper is the
 // standalone cross-venue spot simulator, and SettleHost applies corporate actions and settlement events to a
 // simulated account.

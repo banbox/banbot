@@ -48,16 +48,16 @@ func (c IntentBridgeContext) validate() error {
 	return nil
 }
 
-// validateLegacyNumbers rejects non-finite or negative numeric fields before
+// validateRequestNumbers rejects non-finite or negative numeric fields before
 // dnum.NewFromFloat, whose input must be finite. Original requests remain
 // untouched; conversion is an adapter boundary, not a strategy callback.
-func validateLegacyNumbers(req any) error {
+func validateRequestNumbers(req any) error {
 	v := reflect.ValueOf(req).Elem()
 	for n := 0; n < v.NumField(); n++ {
 		if v.Field(n).Kind() == reflect.Float64 {
 			x := v.Field(n).Float()
 			if math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
-				return errors.New("biz: invalid legacy numeric field")
+				return errors.New("biz: invalid numeric field")
 			}
 		}
 	}
@@ -83,7 +83,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	if err := validateLegacyNumbers(req); err != nil {
+	if err := validateRequestNumbers(req); err != nil {
 		return nil, err
 	}
 	if req.StratName != "" && req.StratName != c.StrategyName {
@@ -103,7 +103,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 		var sumRate float64
 		for i := range req.TakeProfits {
 			tp := &req.TakeProfits[i]
-			if err := validateLegacyNumbers(tp); err != nil {
+			if err := validateRequestNumbers(tp); err != nil {
 				return nil, err
 			}
 			if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
@@ -167,7 +167,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	return result, nil
 }
 
-type LegacyIntentLot struct {
+type IntentLot struct {
 	Selection ledger.LotSelection
 	OrderID   int64
 	EnterTag  string
@@ -185,14 +185,14 @@ type ExitIntentBridge struct {
 // filter that lot; it never guesses a strategy from symbol. Amount overrides
 // ExitRate per ExitReq's documented contract. Absolute amount reduces filled
 // quantity first and then cancels pending entry; rates shrink each separately.
-func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLot) (*ExitIntentBridge, error) {
+func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot IntentLot) (*ExitIntentBridge, error) {
 	if req == nil {
 		return nil, errors.New("biz: nil exit request")
 	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
-	if err := validateLegacyNumbers(req); err != nil {
+	if err := validateRequestNumbers(req); err != nil {
 		return nil, err
 	}
 	if req.StratName != "" && req.StratName != c.StrategyName {

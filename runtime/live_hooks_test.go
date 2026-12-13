@@ -52,7 +52,7 @@ func newLiveHooksFixture(t *testing.T, setup func(*strat.TradeStrat), mods ...fu
 	}
 	setup(stg)
 	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "1m", Strat: stg, Env: &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "1m", TFMSecs: 60000}}
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
+	if err := rt.BindFactorTSJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	return &liveHooksFixture{f: f, symbol: symbol, sub: sub, job: job}
@@ -65,7 +65,7 @@ func (x *liveHooksFixture) bar(timeMS int64, warm bool) *orm.DataSeries {
 
 func (x *liveHooksFixture) feed(t *testing.T, s *orm.DataSeries) {
 	t.Helper()
-	if err := x.f.rt.feedFactorLegacy(s); err != nil {
+	if err := x.f.rt.feedFactorTS(s); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -90,7 +90,7 @@ func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
-	if err := r.BindFactorLegacyJobs([]*strat.StratJob{x.job}, []*series.DataSub{x.sub}); err != nil {
+	if err := r.BindFactorTSJobs([]*strat.StratJob{x.job}, []*series.DataSub{x.sub}); err != nil {
 		t.Fatal(err)
 	}
 	ethWarm := x.bar(60_000, true)

@@ -160,7 +160,7 @@ func runExplicitTradeSpecContext(ctx context.Context, opts RunOptions, spec *con
 		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
 		// history check first so a cold-history declaration is still reported before the refusal.
 		if spec != nil && spec.View() != nil && spec.View().Env == "" {
-			if err := validateLegacyHistory(spec); err != nil {
+			if err := validateNoColdHistory(spec); err != nil {
 				return errs.New(core.ErrBadConfig, err)
 			}
 		}

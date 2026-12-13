@@ -471,9 +471,9 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	if catalogErr != nil {
 		return nil, errs.New(core.ErrRunTime, catalogErr)
 	}
-	var legacy *runtime.LegacyExecutionOptions
+	var fenced *runtime.FencedExecutionOptions
 	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
-		// The legacy order sender fences every trading venue session of the markets (runtime.bindLegacyVenues).
+		// The fenced order sender fences every trading venue session of the markets (runtime.bindFencedVenues).
 		leaseDir := filepath.Join(snapshot.DataDir(), "execution", "leases")
 		if s.runSpec != nil {
 			if path, ok := s.runSpec.View().Execution["sender_lease_dir"].(string); ok && path != "" {
@@ -490,7 +490,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 			return nil, errs.New(core.ErrBadConfig, pathErr)
 		}
 		if len(markets.TradeVenues()) > 0 {
-			legacy = &runtime.LegacyExecutionOptions{SenderLeaseDir: leaseDir}
+			fenced = &runtime.FencedExecutionOptions{SenderLeaseDir: leaseDir}
 		}
 	}
 	options := runtime.Options{
@@ -507,7 +507,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		Markets:         markets,
 		Storage:         s.storage,
 		Catalog:         catalog,
-		LegacyExecution: legacy,
+		FencedExecution: fenced,
 	}
 	for _, fn := range adjust {
 		fn(&options)
@@ -554,7 +554,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, opts RunOptions, spec *
 func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Spec) *errs.Error {
 	sessionProcess := opts.Process
 	if sessionProcess.Log.File == "" && opts.Out != "" {
-		// like the legacy backtest: keep the run log next to the results; bansite validates and archives <out>/out.log
+		// like a plain backtest: keep the run log next to the results; bansite validates and archives <out>/out.log
 		sessionProcess.Log.File = filepath.Join(opts.Out, "out.log")
 	}
 	sessionProcess.Log.Buffered = true
@@ -698,7 +698,7 @@ func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup runti
 
 func unsupportedLiveEnvMessage(env string) string { return config.UnsupportedLiveEnvMessage(env) }
 
-// rejectUnsupportedLiveEnv refuses, at startup, the live environments only the removed legacy order stack
+// rejectUnsupportedLiveEnv refuses, at startup, the live environments only the removed order stack
 // served: anything but prod and dry_run (testnet). Market types are not refused here: every instrument is
 // accepted or refused on its own when its account registers it (accountUnits).
 func rejectUnsupportedLiveEnv(spec *config.Spec) *errs.Error {

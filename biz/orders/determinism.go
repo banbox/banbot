@@ -67,7 +67,7 @@ func ExecutionStratJobs(jobs map[string]*strat.StratJob, deps *biz.RuntimeDeps) 
 	}
 }
 
-// executionInfoJobs iterates the side-input jobs of one subscription. Backtests visit them in the legacy
+// executionInfoJobs iterates the side-input jobs of one subscription. Backtests visit them in
 // "strategy_symbol" order, then sid (a symbol listed by two markets is two jobs).
 func ExecutionInfoJobs(jobs map[strat.JobKey]*strat.StratJob, deps *biz.RuntimeDeps) iter.Seq[*strat.StratJob] {
 	return func(yield func(*strat.StratJob) bool) {

@@ -81,7 +81,7 @@ func (r *Runtime) liveHooks() *liveHooks {
 
 // ---------------------------------------------------------------- binding
 
-// bindLiveHooks runs at the end of BindFactorLegacyJobs: it loads persisted
+// bindLiveHooks runs at the end of BindFactorTSJobs: it loads persisted
 // strategy performance, records whether batch callbacks need firing and
 // registers the strategy shutdown hooks once per runtime.
 func (r *Runtime) bindLiveHooks(jobs []*strat.StratJob) {
@@ -134,7 +134,7 @@ func (r *Runtime) runStrategyShutdown() {
 // arm the delay timer that collects every symbol of the same bar.
 func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {
 	h := lookupLiveHooks(r)
-	if h == nil || r.factorLegacyTrader == nil {
+	if h == nil || r.factorTSTrader == nil {
 		return
 	}
 	h.mu.Lock()
@@ -147,7 +147,7 @@ func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {
 	if err != nil {
 		return
 	}
-	state := r.factorLegacyTrader.BatchState()
+	state := r.factorTSTrader.BatchState()
 	if state == nil {
 		return
 	}
@@ -196,10 +196,10 @@ func (r *Runtime) delayExecBatch(h *liveHooks, delay time.Duration) {
 }
 
 func (r *Runtime) runDelayedBatch(h *liveHooks) {
-	if r.factorLegacyTrader == nil {
+	if r.factorTSTrader == nil {
 		return
 	}
-	state := r.factorLegacyTrader.BatchState()
+	state := r.factorTSTrader.BatchState()
 	if state == nil {
 		return
 	}
@@ -253,9 +253,9 @@ func (r *Runtime) flushLiveDerived(h *liveHooks) {
 	}()
 	h.derivedDispatch.Lock()
 	defer h.derivedDispatch.Unlock()
-	state := r.factorLegacyTrader.BatchState()
+	state := r.factorTSTrader.BatchState()
 	before := state.PendingCount()
-	if err := r.factorLegacyTrader.FlushDerived(r.Clock.TimeMS(), true); err != nil {
+	if err := r.factorTSTrader.FlushDerived(r.Clock.TimeMS(), true); err != nil {
 		r.Core.Log().Error("flush derived series", zap.Error(err))
 		r.Stop()
 		return

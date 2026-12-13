@@ -48,7 +48,7 @@ func InspectBacktestRunSpec(spec *config.Spec) (*dev.BacktestInspection, error) 
 		if err != nil {
 			return nil, err
 		}
-	} else if err := validateLegacyHistory(spec); err != nil {
+	} else if err := validateNoColdHistory(spec); err != nil {
 		return nil, err
 	}
 	if err := validateBacktestStrategyNames(spec); err != nil {
@@ -70,7 +70,7 @@ func InspectBacktestRunSpec(spec *config.Spec) (*dev.BacktestInspection, error) 
 			}
 			position++
 		} else {
-			// Legacy More fields named id/account stay custom parameters.
+			// More fields named id/account stay custom parameters.
 			frames := policy.RunTimeframes
 			if len(frames) == 0 {
 				frames = u.RunTimeframes

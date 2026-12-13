@@ -67,7 +67,7 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *datasource.DataSourceCatalo
 }
 
 // fetchHourKlinesFromWithRuntime is fetchHourKlinesWithRuntime with an explicit
-// source of the hour-only symbol set. The legacy path reads the runtime symbol
+// source of the hour-only symbol set. The in-process path reads the runtime symbol
 // state; the execution-backed path isolates the provider's symbol state, so its
 // entries pass the set derived from their own subscriptions.
 func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *datalive.LiveProvider, deps *biz.RuntimeDeps,
@@ -355,7 +355,7 @@ type ExecutionRobotCronOptions struct {
 // delay monitor, receive summary, strategy output dump and the live equity
 // curve recorder (when the runtime has an order state). Pair rotation,
 // fatal-loss check, trigger-order verification, balance/position polling,
-// wallet snapshots and the live-vs-backtest comparison depend on the legacy
+// wallet snapshots and the live-vs-backtest comparison depend on the in-process
 // wallet/order manager or on private exchange endpoints and are never
 // registered here.
 //

@@ -25,7 +25,7 @@ func applyHedgeOff(job *strat.StratJob, od *ormo.InOutOrder, evt int) {
 }
 
 // flushCallbackOrders submits requests a strategy queued inside OnOrderChange
-// and finalises pair rotation, as the legacy subscription does. It must run
+// and finalises pair rotation, as the in-process subscription does. It must run
 // outside the manager mutex. A recursive call while the job's drain loop is
 // active returns immediately (BeginOrderProcessing) and the owner drains.
 func flushCallbackOrders(deps *biz.RuntimeDeps, job *strat.StratJob, process func(*strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error)) {

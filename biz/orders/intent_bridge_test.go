@@ -102,7 +102,7 @@ func TestIntentBridgeEntrySizingAndBudget(t *testing.T) {
 
 func TestIntentBridgeExitOwnershipFiltersAndQuantity(t *testing.T) {
 	c := bridgeContext()
-	lot := LegacyIntentLot{Selection: ledger.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: 4, PendingEntrySteps: 6}, OrderID: 42, EnterTag: "entry"}
+	lot := IntentLot{Selection: ledger.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: 4, PendingEntrySteps: 6}, OrderID: 42, EnterTag: "entry"}
 	for _, tc := range []struct {
 		req            strat.ExitReq
 		reduce, cancel int64

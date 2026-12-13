@@ -103,15 +103,15 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if prepareErr != nil {
 		t.Fatal(prepareErr)
 	}
-	if !capital["mixed-live-ts"].Equal(dnum.NewFromInt(500)) || binding.Legacy == nil {
+	if !capital["mixed-live-ts"].Equal(dnum.NewFromInt(500)) || binding.TS == nil {
 		t.Fatal("TS allocation missing", capital)
 	}
 	custom := binding
-	custom.Legacy = &FactorLegacyLiveBinding{Bridge: binding.Legacy.Bridge}
+	custom.TS = &FactorTSLiveBinding{Bridge: binding.TS.Bridge}
 	if _, err := session.prepareMixedLiveBinding(snapshot, c, &custom); err == nil {
 		t.Fatal("custom live binding silently omitted configured TS jobs")
 	}
-	binding.Legacy.Bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+	binding.TS.Bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
 		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}
 	p := runtimepkg.NewProcess()
@@ -138,7 +138,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	hubBridge, hubErr := tsHubLocalBridge(snapshot, key, *binding.Legacy.Bridge, embedded.Port())
+	hubBridge, hubErr := tsHubLocalBridge(snapshot, key, *binding.TS.Bridge, embedded.Port())
 	if hubErr != nil {
 		t.Fatal(hubErr)
 	}
@@ -164,7 +164,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if loadErr := loadMixedLiveJobs(rt, &binding); loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if len(binding.Legacy.Jobs) != 1 || len(rt.FactorLegacySubscriptions()) == 0 {
+	if len(binding.TS.Jobs) != 1 || len(rt.FactorTSSubscriptions()) == 0 {
 		t.Fatal("real TS jobs not bound")
 	}
 	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.TSOrderMgr)
@@ -490,7 +490,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 			t.Fatal("live resource did not join")
 		}
 	}
-	if binding.Legacy != nil || len(binding.AccountInstruments) != 0 {
+	if binding.TS != nil || len(binding.AccountInstruments) != 0 {
 		t.Fatal("mutated caller binding")
 	}
 }

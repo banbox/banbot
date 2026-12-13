@@ -179,10 +179,10 @@ func collectHubUnits(request *HubAccountConfig, configs []runner.Config, key led
 		}
 		request.Markets[resolved.Symbol.Symbol] = HubInstrumentMarket{Profile: resolved.Market.Profile, DataVenue: resolved.Market.DataVenueID(), DataType: marketTypeOf(resolved.Market), Override: marketRuleOverride(resolved.Market, resolved.Symbol).String()}
 	}
-	if binding.Legacy != nil {
-		for id, capital := range binding.Legacy.capital {
+	if binding.TS != nil {
+		for id, capital := range binding.TS.capital {
 			request.Capital[id] = capital
-			request.Risk.StrategyGrossLimits[id] = binding.Legacy.Bridge.Risk.StrategyGrossLimits[id]
+			request.Risk.StrategyGrossLimits[id] = binding.TS.Bridge.Risk.StrategyGrossLimits[id]
 		}
 	}
 	return units, nil
@@ -223,7 +223,7 @@ func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, config
 	if cfg.Env == core.RunEnvProd {
 		request.Credential = cfg.Accounts[key.Account]
 		var err error
-		var bridge = binding.Legacy
+		var bridge = binding.TS
 		if bridge != nil {
 			request.Takeover, err = executionTakeoverOwner(cfg, bridge.Bridge)
 		} else {

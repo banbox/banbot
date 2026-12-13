@@ -59,7 +59,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	launcher := s.liveLauncher(TopologyEmbedded)
 	handle, err := launcher.Open(ctx, LiveRobot{Account: c.AccountID, Snapshot: snapshot, Options: asm.options, Symbols: binding.Symbols, Journal: journal, Startup: startup,
 		Prepare:  func(rt *runtimepkg.Runtime) error { return asm.bringUp(ctx, rt, plan, &binding, journal) },
-		BindJobs: legacyJobsBinder(&binding)})
+		BindJobs: tsJobsBinder(&binding)})
 	if err != nil {
 		return err
 	}
@@ -94,13 +94,13 @@ func (s *explicitEntrySession) checkFactorLiveBinding(snapshot *config.Spec, con
 
 // factorLivePlan is the validated account facts of an embedded factor robot.
 type factorLivePlan struct {
-	c          runner.Config
-	configs    []runner.Config
-	venue      *accountVenue
-	policy     string
-	tsCapital  map[ledger.StrategyID]dnum.Dec
-	autoLegacy bool
-	units      []venue.BanexgInstrument
+	c         runner.Config
+	configs   []runner.Config
+	venue     *accountVenue
+	policy    string
+	tsCapital map[ledger.StrategyID]dnum.Dec
+	autoTS    bool
+	units     []venue.BanexgInstrument
 }
 
 // planFactorLive prepares the strategy configs, the mixed time-series binding, the funding evidence and the
@@ -121,7 +121,7 @@ func (s *explicitEntrySession) planFactorLive(ctx context.Context, snapshot *con
 	if plan.tsCapital, err = s.prepareMixedLiveBinding(snapshot, c, binding); err != nil {
 		return nil, err
 	}
-	plan.autoLegacy = binding.Legacy != nil && binding.Legacy.automatic
+	plan.autoTS = binding.TS != nil && binding.TS.automatic
 	if (plan.policy != "explicit-zero" && plan.policy != "required-stream") || binding.VerifyFunding == nil {
 		return nil, errors.New("factor: live funding policy requires verified session evidence")
 	}
@@ -219,8 +219,8 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
 	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg)}
-	if binding.Legacy != nil {
-		if asm.bridge, err = asm.legacyBridge(binding, plan); err != nil {
+	if binding.TS != nil {
+		if asm.bridge, err = asm.tsBridge(binding, plan); err != nil {
 			return nil, err
 		}
 	}
@@ -254,12 +254,12 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	return asm, nil
 }
 
-// legacyBridge is the strategy bridge of the time-series part of a mixed account.
-func (a *factorLiveAssembly) legacyBridge(binding *FactorLiveBinding, plan *factorLivePlan) (*biz.SharedOrderBridgeConfig, error) {
-	if binding.Legacy.Bridge == nil || !plan.autoLegacy && len(binding.Legacy.Jobs) == 0 {
-		return nil, errors.New("factor: legacy bridge and configured jobs required")
+// tsBridge is the strategy bridge of the time-series part of a mixed account.
+func (a *factorLiveAssembly) tsBridge(binding *FactorLiveBinding, plan *factorLivePlan) (*biz.SharedOrderBridgeConfig, error) {
+	if binding.TS.Bridge == nil || !plan.autoTS && len(binding.TS.Jobs) == 0 {
+		return nil, errors.New("factor: TS bridge and configured jobs required")
 	}
-	bridge := *binding.Legacy.Bridge
+	bridge := *binding.TS.Bridge
 	for _, instrument := range bridge.Instruments {
 		found := false
 		for _, unit := range plan.units {
@@ -269,7 +269,7 @@ func (a *factorLiveAssembly) legacyBridge(binding *FactorLiveBinding, plan *fact
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("factor: legacy instrument %s requires explicit account SDK mapping", instrument.ID)
+			return nil, fmt.Errorf("factor: TS instrument %s requires explicit account SDK mapping", instrument.ID)
 		}
 	}
 	// The runtime registers this function as the account's quote source (the
@@ -333,14 +333,14 @@ func (p *factorLivePlan) strategies(bridge *biz.SharedOrderBridgeConfig, binding
 	for _, cfg := range p.configs {
 		strategies[ledger.StrategyID(cfg.StrategyID)] = true
 	}
-	if binding.Legacy == nil {
+	if binding.TS == nil {
 		return strategies, nil
 	}
-	legacy, err := timeSeriesStrategies(bridge, binding.Legacy, "factor")
+	ts, err := timeSeriesStrategies(bridge, binding.TS, "factor")
 	if err != nil {
 		return nil, err
 	}
-	for id := range legacy {
+	for id := range ts {
 		strategies[id] = true
 	}
 	return strategies, nil
@@ -449,7 +449,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	if asm.cfg.APIServer != nil && asm.cfg.APIServer.Enable {
 		sourceOwner.ExposeDashboard()
 	}
-	launcher.StartCrons(handle, provider, legacySubscriptions(binding))
+	launcher.StartCrons(handle, provider, tsSubscriptions(binding))
 	streamErrors := sourceOwner.Errors()
 	var result error
 	// Only a time-series order manager can stop the runtime by itself.

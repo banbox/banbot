@@ -19,7 +19,7 @@ import (
 // package: it holds the handle of the dashboard API server (started by the
 // entry through a WebAPIStarter), the runtime scheduler handle and the shutdown
 // phases. It places no orders and drives no data provider; the
-// legacy live order stack that used to run here (LiveOrderMgr, Init/Run) was
+// live order stack that used to run here (LiveOrderMgr, Init/Run) was
 // removed, see doc/project/05_biz_orders_live.md.
 type LiveShell struct {
 	trd.Trader

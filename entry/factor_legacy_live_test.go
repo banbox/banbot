@@ -340,7 +340,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				callbackErr = errors.New("NULL field changed")
 			}
 		}
-		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []venue.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []venue.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, TS: &FactorTSLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 			return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 		}}
 		for sid, sym := range current.Snapshot.SIDMap {
@@ -352,7 +352,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		case "mismatched mapping":
 			binding.AccountInstruments[0].Instrument.QuantityStep = dnum.RequireFromString("0.2")
 		case "missing TS":
-			binding.Legacy = nil
+			binding.TS = nil
 		case "mismatched TS":
 			liveJob.Strat.Name = "undeclared"
 		}

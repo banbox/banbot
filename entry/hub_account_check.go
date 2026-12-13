@@ -14,14 +14,14 @@ import (
 	"go.uber.org/zap"
 )
 
-// verifyHubProductionAccount runs the legacy startup account checks for a
+// verifyHubProductionAccount runs the startup account checks for a
 // production Hub account before any adapter, ledger or order path exists.
 //
 // Hard errors: missing trade permission (when the venue reports it), failing
 // balance/access calls, and a hedge (dual-side) position mode, because the
 // execution model holds one net position per instrument. Withdraw permission
 // and missing IP restriction are only logged as warnings. An exchange that
-// cannot report account access is treated as the legacy path treats it: the
+// cannot report account access is treated as the in-process path treats it: the
 // unknown capability does not block registration (the adapter still rejects
 // hedged venue positions). Settled cash versus declared strategy capital is
 // enforced by BootstrapCapital on first registration, so it is not repeated.

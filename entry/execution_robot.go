@@ -52,7 +52,7 @@ func hourOnlySymbolsFromSubs(subs []*series.DataSub) func() map[int32]*orm.Instr
 
 // startExecutionRobotCrons starts the maintenance jobs of one execution-backed
 // runtime. They are auxiliary: a failure is logged and never stops trading.
-// subs are the runtime's legacy kline subscriptions (may be empty).
+// subs are the runtime's time-series kline subscriptions (may be empty).
 func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *runtimepkg.LiveShell, provider *datalive.LiveProvider, subs []*series.DataSub) {
 	// The delay monitor must see the rows this runtime really feeds: the
 	// provider's own market state is isolated from the trader's. One observer
@@ -101,9 +101,9 @@ func mergedHourOnlySymbols(rt *runtimepkg.Runtime, subs []*series.DataSub) func(
 }
 
 // ignoredExecutionConfigKeys lists configuration keys that are set but have no
-// effect on the execution-backed path: they belong to the legacy wallet and
+// effect on the execution-backed path: they belong to the former wallet and
 // pair machinery. Zero values mean "default" and are never reported; pairlists
-// is only reported when it would have selected pairs on the legacy path, i.e.
+// is only reported when it would have selected pairs on the former path, i.e.
 // when no static pairs are configured or pairmgr.force_filters is set.
 func ignoredExecutionConfigKeys(cfg *config.Config) []string {
 	if cfg == nil {
@@ -155,21 +155,21 @@ func ignoredExecutionConfigKeys(cfg *config.Config) []string {
 // startup: existing configs commonly carry these keys.
 func warnIgnoredExecutionConfig(cfg *config.Config) {
 	for _, key := range ignoredExecutionConfigKeys(cfg) {
-		log.Warn("config key is ignored by the execution-backed live path (legacy wallet/pair machinery only)", zap.String("key", key))
+		log.Warn("config key is ignored by the execution-backed live path (former wallet/pair machinery only)", zap.String("key", key))
 	}
 }
 
-// legacySubscriptions returns the legacy kline subscriptions of a binding.
-func legacySubscriptions(binding *FactorLiveBinding) []*series.DataSub {
-	if binding == nil || binding.Legacy == nil {
+// tsSubscriptions returns the time-series kline subscriptions of a binding.
+func tsSubscriptions(binding *FactorLiveBinding) []*series.DataSub {
+	if binding == nil || binding.TS == nil {
 		return nil
 	}
-	return binding.Legacy.Subscriptions
+	return binding.TS.Subscriptions
 }
 
 // rejectExecutionDump refuses --out on the execution-backed live path. The
 // kline/API dump (rt.Dump, exchange websocket dump) is consumed only by the
-// legacy LiveShell series handler and LiveOrderMgr, which this path does
+// removed LiveShell series handler and LiveOrderMgr, which this path does
 // not run; accepting the flag would silently write an empty file.
 func rejectExecutionDump(opts RunOptions) error {
 	if opts.Out != "" {

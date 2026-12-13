@@ -31,7 +31,7 @@ type SharedOrderBridgeConfig struct {
 
 func (c *SharedOrderBridgeConfig) Validate() error {
 	if c == nil || c.Version == "" || len(c.Instruments) == 0 || len(c.Strategies) == 0 || c.Quote == nil && c.QuoteContext == nil || c.IntentTTLMS <= 0 {
-		return errors.New("biz: incomplete shared legacy bridge declaration")
+		return errors.New("biz: incomplete shared bridge declaration")
 	}
 	if err := c.OrderPolicy.Validate(); err != nil {
 		return err
@@ -43,7 +43,7 @@ func (c *SharedOrderBridgeConfig) Validate() error {
 		}
 		seen[b.ID] = true
 		if cap, ok := c.Risk.StrategyGrossLimits[b.ID]; !ok || !cap.IsPositive() {
-			return errors.New("biz: shared legacy strategy risk policy missing")
+			return errors.New("biz: shared strategy risk policy missing")
 		}
 	}
 	seenInstruments := map[string]bool{}
