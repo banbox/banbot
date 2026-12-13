@@ -112,7 +112,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | Boundary |
 | --- | --- |
-| `GetDataDir()` / `GetDataDirSafe()` | Legacy global directory access; the former panics when absent (asking for `BanDataDir` or `-datadir`), the latter may return an empty string |
+| `GetDataDir()` / `GetDataDirSafe()` | The data directory named by the `BanDataDir` environment variable (no cache, no package state); the former panics when absent (asking for `BanDataDir` or `-datadir`), the latter may return an empty string |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | Explicit data directory precedes `BanDataDir`; strategy directory comes from `BanStratDir` |
 | `ParsePath(path)` | Legacy data-directory prefix resolution; new fields use `Spec.ResolvePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | Export the configuration as YAML / return a copy with credentials, venue options and other sensitive values masked |

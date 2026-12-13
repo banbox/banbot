@@ -216,7 +216,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 ## 系统控制方法
 
 ### KillSwitch
-进程级的 Agent 写操作总闸。`TripKillSwitch(reason, by string) KillSwitchState` 停止 Agent 驱动的真实账户写入（重复调用保留首次的原因与时间），`ResetKillSwitch(by string) KillSwitchState` 恢复，`KillSwitch() KillSwitchState` 与 `KillSwitchTripped() bool` 读取，`OnKillSwitch(fn func(KillSwitchState))` 订阅变化（回调同步执行，不得阻塞）。`KillSwitchState{On, Reason, By, AtMS}`。
+Agent 写操作总闸，是一个实例（`NewKillSwitch() *KillSwitch`），由进程根对象（`entry.Root`）创建并经 `rtenv.Env.Kill` 交给它名下的全部 Runtime：同一进程根下任一账户触发都停止全部 Agent 写入，独立的进程根（测试、嵌入宿主）互不影响。`(*KillSwitch).Trip(reason, by) KillSwitchState` 停止 Agent 驱动的真实账户写入（重复调用保留首次的原因与时间），`Reset(by)` 恢复，`State()` 与 `Tripped()` 读取，`Subscribe(fn func(KillSwitchState))` 订阅变化（回调同步执行，不得阻塞，无退订）。nil 开关永远不会触发。`KillSwitchState{On, Reason, By, AtMS}`。
 
 ## 相关职责
 

@@ -124,7 +124,7 @@ goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, 
 - `Timeframe string` - 每个有成交品种每个时段都有一根 bar 的周期，默认 `1d`
 
 ### ScriptFilter
-对候选品种运行过滤槽脚本；宿主由入口层经 `SetScriptFilterHost` 注入。
+对候选品种运行过滤槽脚本；宿主属于各 Runtime 的品种目录：入口层经 `runtime.Process.SetScriptFilterHost` 交给 Process，Runtime 创建时由 `goods.AttachScriptFilterHost(catalog, host)` 挂到其 `Catalog`，随目录释放；没有宿主的目录上候选品种原样通过。
 - `Script string` - 脚本名
 - `Params map[string]any` - 脚本参数
 - `TopN int` - 取前 N 个

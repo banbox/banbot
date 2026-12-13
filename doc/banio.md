@@ -97,9 +97,10 @@ NewClientIOWithState(state *core.State, addr, aesKey string, contexts ...context
 
 ## ServerIO
 
+客户端与服务端都由创建者持有，包内没有进程级连接，也没有进程级的网络锁；客户端的“connect fail”提示按客户端实例每 10 秒限一条（`ClientIO.dialTipMS`）。
+
 ```go
 NewServerIO(addr, aesKey string) *ServerIO
-NewBanServer(addr, aesKey string) *ServerIO
 ```
 
 第二个参数是 AES key，不是名称。`RunForever(intvSecs,timeoutSecs)` 开始服务；`ListenAddr` 返回实际地址。`AddConnection/RemoveConnection/ConnectionsSnapshot` 管理连接快照，`WrapConn` 包装 socket，`InitConn` 设置 Action 回调。`SetVal/GetVal` 管理可过期键值；`Broadcast` 发送订阅消息。停止服务调用 Stop，再由 owner Join 等待退出。

@@ -259,5 +259,5 @@
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
 | W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |
 | W11-EXPR | 评估并收敛两套表达式编译器（`derive` 标量派生程序与 `factor/expr` 因子 DAG）：统一解析/类型检查/AST 与算子语义，保留各自执行器；不达性能门槛则保留并给出证据 | 目录/FAC | 进行中 | |
-| W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 进行中 | |
+| W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 已完成待合并 | refactor/w11-procroot；`cli.App` 创建 `entry.Root`（熔断开关、`runtime.ProcessSet`、`script.SharedSet`、脚本宿主接线、展示所有权），经 cobra 上下文与 `entry.Process.Root` 向下传递，无隐藏默认 Process；`core.KillSwitch` 实例经 `rtenv.Env.Kill` 到 `control`/`approval`/`safeguard`；过滤宿主挂 `Catalog.Attachment`，`scriptmcp` 实时环境用 `biz.SlotOf`；删除 banio 进程级连接（无生产安装方）、`config.DataDir/stratDir`/`LoadOptions.Init`、`config.RuleCatalog` 端口（`rule` 上移 L0）、包级 cli 注册表；`strat.outputStateInitMu` 改 CAS 发布；白名单 29→6（4 个包，仅身份计数器与性能池/类型记忆）；新增双 Root 并存测试（`entry/root_test.go`）、`core`/`script`/`goods`/`strat` 隔离测试；XC-5 关闭 |
 

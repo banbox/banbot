@@ -77,7 +77,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `producers_option.go` | `option_chain` producer：标的的时点期权链（到期区间、行权价、moneyness 窗口、call/put；标的价取刷新时点前最后一根已收盘 K 线），见 `04_strategy_runtime.md` §6c |
 | `membership_filter.go` | `MembershipFilter`：按指数成分/行业/标记分组过滤，也可作 producer |
 | `membership_traded.go` | `TradedFilter`：上一交易时段是否成交 |
-| `script_filter.go` | 固定名过滤器 `ScriptFilter`：把候选品种交给 filter 槽脚本，宿主经 `SetScriptFilterHost` 注入 |
+| `script_filter.go` | 固定名过滤器 `ScriptFilter`：把候选品种交给 filter 槽脚本，宿主属于各 Runtime 的品种目录：`runtime.Process.SetScriptFilterHost` 交给 Process，Runtime 创建时 `AttachScriptFilterHost(catalog, host)` 挂到其 `Catalog`（`Attachment`），无宿主时候选品种原样通过 |
 | `biz_test.go` | 刷新与过滤流程测试 |
 
 ### doc/cn_markets/

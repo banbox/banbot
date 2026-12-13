@@ -124,7 +124,7 @@ Keeps the instruments that traded in the last completed session before the refre
 - `Timeframe string` - A timeframe in which every traded instrument has a bar per session, default `1d`
 
 ### ScriptFilter
-Runs a filter-slot script over the candidate instruments; the host is injected by the entry layer through `SetScriptFilterHost`.
+Runs a filter-slot script over the candidate instruments; the host belongs to each Runtime's instrument catalog: the entry layer gives it to the Process with `runtime.Process.SetScriptFilterHost`, each Runtime attaches it to its `Catalog` with `goods.AttachScriptFilterHost(catalog, host)` at construction, and it is released with the catalog; a catalog without a host passes the candidates through.
 - `Script string` - Script name
 - `Params map[string]any` - Script parameters
 - `TopN int` - Keep the first N

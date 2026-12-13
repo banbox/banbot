@@ -17,8 +17,9 @@ import (
 )
 
 func main() {
-    cli.AddGroup("custom", "custom tools")
-    cli.AddCommandFactory("custom", func() *cobra.Command {
+    app := cli.NewApp()
+    app.AddGroup("custom", "custom tools")
+    app.AddCommandFactory("custom", func() *cobra.Command {
         var greeting string
         cmd := &cobra.Command{
             Use:   "hello",
@@ -32,7 +33,7 @@ func main() {
         cmd.Flags().StringVar(&greeting, "greeting", "hello", "greeting text")
         return cmd
     })
-    cli.RunCmd()
+    app.RunCmd()
 }
 ```
 
@@ -42,7 +43,7 @@ go build -o bot
 ./bot custom hello --help
 ```
 
-An empty parent registers at the root; register new groups with `cli.AddGroup` first. `AddCommand(parent, *cobra.Command)` suits applications building one tree. For repeated or concurrent `cli.NewRootCommand()` calls, use `AddCommandFactory` and return a fresh command with fresh flag variables each time. One Cobra command cannot attach to two trees.
+Registration lives on a `cli.App`; there is no process-wide registry. `cli.NewApp()` creates an independent command line (with its own process root) to register on. An empty parent registers at the root; register new groups with `app.AddGroup` first. `app.AddCommand(parent, *cobra.Command)` suits applications building one tree. For repeated or concurrent `app.NewRootCommand()` calls, use `app.AddCommandFactory` and return a fresh command with fresh flag variables each time. One Cobra command cannot attach to two trees.
 
 Custom commands do not automatically inherit built-in configuration flags. Declare needed `--config` / `--datadir` flags and call `config.LoadSpec`; do not treat unparsed arguments as effective configuration or mutate configuration globals for a local flag. Propagate cancellation with `cmd.Context()` and return errors to the entry point.
 

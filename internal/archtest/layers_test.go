@@ -22,6 +22,9 @@ const modPath = "github.com/banbox/banbot"
 // Longest-prefix match applies, so "web/live" falls back to the "web" entry
 // unless listed explicitly.
 //
+// rule and rule/profile are layer-0 pure packages (stdlib and the YAML parser only): config validates the
+// markets section through them directly, so they must not sit above config.
+//
 //	L0 foundation  L1 market facts  L2 data base  L3 data/execution
 //	L4 factor      L5 trading biz   L6 runtime    L7 cli/entry/web
 //	L8 lab (research toolbox, never imported by production packages)
