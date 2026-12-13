@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -1011,53 +1010,10 @@ func seriesRangeArgs(d SeriesDialect, sid int32, startMS, endMS int64, limit int
 
 func scanSeriesRecord(rows orm.RowScanner, fields []orm.SeriesField) (*orm.DataRecord, error) {
 	rec := &orm.DataRecord{Values: make(map[string]any, len(fields))}
-	targets := make([]any, 0, 3+len(fields))
-	targets = append(targets, &rec.Sid, &rec.TimeMS, &rec.EndMS)
-	fieldTargets := make([]any, len(fields))
-	for i, field := range fields {
-		switch field.Type {
-		case "float":
-			var val sql.NullFloat64
-			fieldTargets[i] = &val
-		case "int":
-			var val sql.NullInt64
-			fieldTargets[i] = &val
-		case "string", "json":
-			var val sql.NullString
-			fieldTargets[i] = &val
-		case "bool":
-			var val sql.NullBool
-			fieldTargets[i] = &val
-		default:
-			return nil, fmt.Errorf("unsupported series field type %q", field.Type)
-		}
-		targets = append(targets, fieldTargets[i])
-	}
-	if err := rows.Scan(targets...); err != nil {
+	if err := scanRecordFields(rows, rec, []any{&rec.Sid, &rec.TimeMS, &rec.EndMS}, fields); err != nil {
 		return nil, err
 	}
 	rec.Closed = true
-	for i, field := range fields {
-		rec.Values[field.Name] = nil
-		switch field.Type {
-		case "float":
-			if val := fieldTargets[i].(*sql.NullFloat64); val.Valid {
-				rec.Values[field.Name] = val.Float64
-			}
-		case "int":
-			if val := fieldTargets[i].(*sql.NullInt64); val.Valid {
-				rec.Values[field.Name] = val.Int64
-			}
-		case "string", "json":
-			if val := fieldTargets[i].(*sql.NullString); val.Valid {
-				rec.Values[field.Name] = val.String
-			}
-		case "bool":
-			if val := fieldTargets[i].(*sql.NullBool); val.Valid {
-				rec.Values[field.Name] = val.Bool
-			}
-		}
-	}
 	return rec, nil
 }
 

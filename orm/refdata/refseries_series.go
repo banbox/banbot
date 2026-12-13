@@ -373,10 +373,17 @@ func SyncSwapRates(ctx context.Context, store *series.SeriesStore, exchange bane
 		return 0, errs.NewMsg(core.ErrBadConfig, "sync swap rates: a series store is required")
 	}
 	rows, err := FetchSwapRateRecords(exchange, instruments, nowMS)
-	if err != nil || len(rows) == 0 {
-		return 0, err
+	return writeFetchedRecords(ctx, store, NewSwapRateSeriesInfo(), instruments, rows, err)
+}
+
+// writeFetchedRecords stores the one record per instrument a venue fetch returned (rows by sid; fetchErr is the
+// fetch's own error) into the series of info, creating the series first, and returns how many instruments were
+// written. A fetch error or an empty result writes nothing.
+func writeFetchedRecords(ctx context.Context, store *series.SeriesStore, info *orm.SeriesInfo, instruments []*orm.Instrument,
+	rows map[int32]*orm.DataRecord, fetchErr *errs.Error) (int, *errs.Error) {
+	if fetchErr != nil || len(rows) == 0 {
+		return 0, fetchErr
 	}
-	info := NewSwapRateSeriesInfo()
 	if err := store.Ensure(ctx, info); err != nil {
 		return 0, err
 	}

@@ -14,10 +14,7 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 )
 
-type historicalCoverageInterval struct {
-	StartMS int64
-	StopMS  int64
-}
+type historicalCoverageInterval = config.HistoricalCoverageRange
 
 type historicalListingPrefix struct {
 	bucketStartMS  int64
@@ -50,25 +47,7 @@ func HistoricalCoverageForQueryWithOptions(symbol string, options storage.KlineR
 	if !options.StrictHistoricalReplay() || options.HistoricalCoverage == nil {
 		return nil
 	}
-	coverage := options.HistoricalCoverage
-	result := &config.HistoricalCoverageConfig{
-		BaselineEndMS:         coverage.BaselineEndMS,
-		HistoricalResultEndMS: coverage.HistoricalResultEndMS,
-	}
-	if timeframes := coverage.Bars[symbol]; len(timeframes) > 0 {
-		result.Bars = map[string]map[string][]config.HistoricalCoverageRange{symbol: timeframes}
-	}
-	if coverage.PhysicalBars != nil {
-		result.PhysicalBars = map[string]map[string][]config.HistoricalCoverageRange{
-			symbol: coverage.PhysicalBars[symbol],
-		}
-	}
-	if coverage.ListingPrefixes != nil {
-		result.ListingPrefixes = map[string]map[string][]config.HistoricalCoverageRange{
-			symbol: coverage.ListingPrefixes[symbol],
-		}
-	}
-	return result
+	return options.HistoricalCoverage.ForSymbol(symbol)
 }
 
 // validateHistoricalCoverageFields accepts only the columns of the instrument's bar family (the default family
@@ -121,23 +100,7 @@ func historicalCoverageIntervalsWithOptions(coverage *config.HistoricalCoverageC
 			intervals = append(intervals, historicalCoverageInterval{StartMS: start, StopMS: endMS})
 		}
 	}
-	slices.SortFunc(intervals, func(left, right historicalCoverageInterval) int {
-		if left.StartMS < right.StartMS {
-			return -1
-		}
-		if left.StartMS > right.StartMS {
-			return 1
-		}
-		return 0
-	})
-	merged := intervals[:0]
-	for _, item := range intervals {
-		if len(merged) == 0 || item.StartMS > merged[len(merged)-1].StopMS {
-			merged = append(merged, item)
-			continue
-		}
-		merged[len(merged)-1].StopMS = max(merged[len(merged)-1].StopMS, item.StopMS)
-	}
+	merged := config.MergeCoverageRanges(intervals)
 	return merged
 }
 
@@ -240,23 +203,7 @@ func historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage *conf
 	consumerStepMS := int64(consumerSecs * 1000)
 	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, storageTF, timeframe, 0, endMS, options)
 	intervals = append(intervals, historicalListingPrefixIntervalsWithOptions(coverage, symbol, storageTF, 0, endMS, options)...)
-	slices.SortFunc(intervals, func(left, right historicalCoverageInterval) int {
-		if left.StartMS < right.StartMS {
-			return -1
-		}
-		if left.StartMS > right.StartMS {
-			return 1
-		}
-		return 0
-	})
-	merged := intervals[:0]
-	for _, item := range intervals {
-		if len(merged) == 0 || item.StartMS > merged[len(merged)-1].StopMS {
-			merged = append(merged, item)
-			continue
-		}
-		merged[len(merged)-1].StopMS = max(merged[len(merged)-1].StopMS, item.StopMS)
-	}
+	merged := config.MergeCoverageRanges(intervals)
 	intervals = merged
 	matches := intervals[:0]
 	for _, item := range intervals {

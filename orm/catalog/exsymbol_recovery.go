@@ -476,6 +476,15 @@ func removeSharedSIDReservations(rs storage.RecoverySync, allocator *SIDAllocato
 	if path == "" {
 		return nil
 	}
+	return rewriteMarkerWithoutRows(rs, path, marker, rows, "shared SID reservation marker", sidReservationTempPrefix)
+}
+
+// rewriteMarkerWithoutRows removes the verified rows from the marker at path: every requested row must be
+// present with identical metadata (a conflict or an absent set is an error, nothing is touched), rows the request
+// does not name stay, and the file is deleted only when nothing remains. what names the marker in errors,
+// tempPrefix the temp files of the rewrite.
+func rewriteMarkerWithoutRows(rs storage.RecoverySync, path string, marker exSymbolRecoveryMarker, rows []ExSymbolRecoveryRow,
+	what, tempPrefix string) error {
 	requested := make(map[string]ExSymbolRecoveryRow, len(rows))
 	for _, row := range rows {
 		requested[orm.InstrumentKey(row.Scope, row.Symbol)] = row
@@ -490,20 +499,20 @@ func removeSharedSIDReservations(rs storage.RecoverySync, allocator *SIDAllocato
 			continue
 		}
 		if !sameExSymbolRecoveryRow(current, want) {
-			return fmt.Errorf("shared SID reservation marker %s has conflicting metadata for %s", path, key)
+			return fmt.Errorf("%s %s has conflicting metadata for %s", what, path, key)
 		}
 		removed++
 	}
 	if removed == 0 {
-		return fmt.Errorf("shared SID reservation marker %s does not contain requested rows", path)
+		return fmt.Errorf("%s %s does not contain requested rows", what, path)
 	}
 	if len(remaining) == 0 {
 		return removePendingExSymbolMarker(rs, path)
 	}
 	marker.Rows = remaining
 	marker.CreatedAt = time.Now().UTC()
-	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
-		fmt.Sprintf("%s%d-", sidReservationTempPrefix, os.Getpid()))
+	_, err := persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
+		fmt.Sprintf("%s%d-", tempPrefix, os.Getpid()))
 	return err
 }
 
@@ -1086,35 +1095,7 @@ func removePendingExSymbolMarkerRows(rs storage.RecoverySync, path string, rows 
 		}
 		return err
 	}
-	requested := make(map[string]ExSymbolRecoveryRow, len(rows))
-	for _, row := range rows {
-		requested[orm.InstrumentKey(row.Scope, row.Symbol)] = row
-	}
-	remaining := make([]ExSymbolRecoveryRow, 0, len(marker.Rows))
-	removed := 0
-	for _, current := range marker.Rows {
-		key := orm.InstrumentKey(current.Scope, current.Symbol)
-		want, ok := requested[key]
-		if !ok {
-			remaining = append(remaining, current)
-			continue
-		}
-		if !sameExSymbolRecoveryRow(current, want) {
-			return fmt.Errorf("exsymbol recovery marker %s has conflicting metadata for %s", path, key)
-		}
-		removed++
-	}
-	if removed == 0 {
-		return fmt.Errorf("exsymbol recovery marker %s does not contain requested rows", path)
-	}
-	if len(remaining) == 0 {
-		return removePendingExSymbolMarker(rs, path)
-	}
-	marker.Rows = remaining
-	marker.CreatedAt = time.Now().UTC()
-	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
-		fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
-	return err
+	return rewriteMarkerWithoutRows(rs, path, marker, rows, "exsymbol recovery marker", exSymbolRecoveryMarkerPrefix)
 }
 
 func syncExistingExSymbolRecoveryFile(rs storage.RecoverySync, path string) error {

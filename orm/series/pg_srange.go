@@ -154,66 +154,14 @@ func (q Store) UpdateSRangesPg(ctx context.Context, sid int32, table, timeframe 
 	}
 
 	spans := make([]srangeSpan, 0, len(rows))
-	points := make([]int64, 0, len(rows)*2+2)
-	points = append(points, startMs, stopMs)
 	for _, r := range rows {
 		if r.StopMs <= r.StartMs {
 			continue
 		}
 		spans = append(spans, srangeSpan{StartMs: r.StartMs, StopMs: r.StopMs, HasData: r.HasData})
-		points = append(points, r.StartMs, r.StopMs)
 	}
-
-	sort.Slice(points, func(i, j int) bool { return points[i] < points[j] })
-	uniq := storage.DeduplicateInt64(points)
-
-	type seg struct {
-		StartMs int64
-		StopMs  int64
-		HasData bool
-	}
-	segs := make([]seg, 0, len(uniq))
-	// Build per-hasData sorted arrays for O(log N) coverage lookup instead of O(N) per interval.
-	// spans are sorted by StartMs (ORDER BY start_ms from listSRangesPg).
-	var trueStarts, trueStops, falseStarts, falseStops []int64
-	for _, s := range spans {
-		if s.HasData {
-			trueStarts = append(trueStarts, s.StartMs)
-			trueStops = append(trueStops, s.StopMs)
-		} else {
-			falseStarts = append(falseStarts, s.StartMs)
-			falseStops = append(falseStops, s.StopMs)
-		}
-	}
-	for i := 0; i+1 < len(uniq); i++ {
-		a, b := uniq[i], uniq[i+1]
-		if b <= a {
-			continue
-		}
-		var state *bool
-		if a < stopMs && b > startMs {
-			state = &hasData
-		} else if coveredAt(a, trueStarts, trueStops) {
-			t := true
-			state = &t
-		} else if coveredAt(a, falseStarts, falseStops) {
-			f := false
-			state = &f
-		}
-		if state == nil {
-			continue
-		}
-		if len(segs) > 0 && segs[len(segs)-1].HasData == *state && segs[len(segs)-1].StopMs == a {
-			segs[len(segs)-1].StopMs = b
-			continue
-		}
-		segs = append(segs, seg{StartMs: a, StopMs: b, HasData: *state})
-	}
-
-	wantSegs := make([]srangeSpan, len(segs))
-	for i, s := range segs {
-		wantSegs[i] = srangeSpan{StartMs: s.StartMs, StopMs: s.StopMs, HasData: s.HasData}
-	}
+	// the same pure plan as the QuestDB path (planSRangesUpdate); only the rows' storage differs
+	wantSegs := planSRangesUpdate(startMs, stopMs, hasData, spans)
 	if err := q.mergeSpansIntoPg(ctx, sid, table, timeframe, startMs, stopMs, wantSegs); err != nil {
 		return err
 	}

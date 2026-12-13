@@ -299,22 +299,24 @@ FROM kline_un
 WHERE sid = $1 AND timeframe = $2 AND start_ms >= $3`,
 		sid, timeFrame, barStartMS,
 	)
+	return scanUnfinishBar(row)
+}
+
+// scanUnfinishBar reads an unfinished-bar row (start, OHLCV, quote, buy volume, trade count, stop, expiry) of
+// kline_un / kline_un_q into the bar, its stop time and its expiry.
+func scanUnfinishBar(row orm.RowScanner) (*banexg.Kline, int64, *int64, error) {
 	var (
-		startMs                    int64
-		open, high, low            float64
-		closeP, vol, quote, buyVol float64
-		tradeNum                   int64
-		stopMs                     int64
-		expireMsVal                int64
+		startMs, tradeNum, stopMs, expireMs         int64
+		open, high, low, closeP, vol, quote, buyVol float64
 	)
-	if err := row.Scan(&startMs, &open, &high, &low, &closeP, &vol, &quote, &buyVol, &tradeNum, &stopMs, &expireMsVal); err != nil {
+	if err := row.Scan(&startMs, &open, &high, &low, &closeP, &vol, &quote, &buyVol, &tradeNum, &stopMs, &expireMs); err != nil {
 		return nil, 0, nil, err
 	}
 	bar := &banexg.Kline{
 		Time: startMs, Open: open, High: high, Low: low, Close: closeP,
 		Volume: vol, Quote: quote, BuyVolume: buyVol, TradeNum: tradeNum,
 	}
-	return bar, stopMs, &expireMsVal, nil
+	return bar, stopMs, &expireMs, nil
 }
 
 func (q Store) setUnfinishPg(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {

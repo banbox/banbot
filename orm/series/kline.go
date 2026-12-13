@@ -418,29 +418,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false
   AND cast(coalesce(bar_ts, ts) as long)/1000 >= $3`,
 		sid, timeFrame, barStartMS,
 	)
-	var (
-		startMs                    int64
-		open, high, low            float64
-		closeP, vol, quote, buyVol float64
-		tradeNum                   int64
-		stopMs                     int64
-		expireMsVal                int64
-	)
-	if err := row.Scan(&startMs, &open, &high, &low, &closeP, &vol, &quote, &buyVol, &tradeNum, &stopMs, &expireMsVal); err != nil {
-		return nil, 0, nil, err
-	}
-	bar := &banexg.Kline{
-		Time:      startMs,
-		Open:      open,
-		High:      high,
-		Low:       low,
-		Close:     closeP,
-		Volume:    vol,
-		Quote:     quote,
-		BuyVolume: buyVol,
-		TradeNum:  tradeNum,
-	}
-	return bar, stopMs, &expireMsVal, nil
+	return scanUnfinishBar(row)
 }
 
 func unfinishChain(timeFrame string) []string {

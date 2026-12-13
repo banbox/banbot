@@ -54,27 +54,56 @@ func normalizeHistoricalCoverageRanges(bars map[string]map[string][]HistoricalCo
 					return fmt.Errorf("historical_coverage has an invalid range for %s %s", symbol, timeframe)
 				}
 			}
-			slices.SortFunc(ranges, func(a, b HistoricalCoverageRange) int {
-				if a.StartMS < b.StartMS {
-					return -1
-				}
-				if a.StartMS > b.StartMS {
-					return 1
-				}
-				return 0
-			})
-			merged := ranges[:0]
-			for _, item := range ranges {
-				if len(merged) == 0 || item.StartMS > merged[len(merged)-1].StopMS {
-					merged = append(merged, item)
-					continue
-				}
-				merged[len(merged)-1].StopMS = max(merged[len(merged)-1].StopMS, item.StopMS)
-			}
+			merged := MergeCoverageRanges(ranges)
 			timeframes[timeframe] = merged
 		}
 	}
 	return nil
+}
+
+// MergeCoverageRanges sorts ranges by start and merges those that overlap or touch, in place (the result shares
+// ranges' storage).
+func MergeCoverageRanges(ranges []HistoricalCoverageRange) []HistoricalCoverageRange {
+	slices.SortFunc(ranges, func(a, b HistoricalCoverageRange) int {
+		if a.StartMS < b.StartMS {
+			return -1
+		}
+		if a.StartMS > b.StartMS {
+			return 1
+		}
+		return 0
+	})
+	merged := ranges[:0]
+	for _, item := range ranges {
+		if len(merged) == 0 || item.StartMS > merged[len(merged)-1].StopMS {
+			merged = append(merged, item)
+			continue
+		}
+		merged[len(merged)-1].StopMS = max(merged[len(merged)-1].StopMS, item.StopMS)
+	}
+	return merged
+}
+
+// ForSymbol projects the coverage onto one symbol: the baseline and result bounds plus that symbol's logical,
+// physical and listing-prefix ranges (a nil receiver yields nil).
+func (c *HistoricalCoverageConfig) ForSymbol(symbol string) *HistoricalCoverageConfig {
+	if c == nil {
+		return nil
+	}
+	result := &HistoricalCoverageConfig{
+		BaselineEndMS:         c.BaselineEndMS,
+		HistoricalResultEndMS: c.HistoricalResultEndMS,
+	}
+	if timeframes := c.Bars[symbol]; len(timeframes) > 0 {
+		result.Bars = map[string]map[string][]HistoricalCoverageRange{symbol: timeframes}
+	}
+	if c.PhysicalBars != nil {
+		result.PhysicalBars = map[string]map[string][]HistoricalCoverageRange{symbol: c.PhysicalBars[symbol]}
+	}
+	if c.ListingPrefixes != nil {
+		result.ListingPrefixes = map[string]map[string][]HistoricalCoverageRange{symbol: c.ListingPrefixes[symbol]}
+	}
+	return result
 }
 
 func (c *HistoricalCoverageConfig) Clone() *HistoricalCoverageConfig {

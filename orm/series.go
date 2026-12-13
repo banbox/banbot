@@ -636,56 +636,19 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *Instrument, rows []*DataRecord
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	fields := NormalizedSeriesBinding(info.Binding).Fields
-	var out []*DataRecord
-	var bucket []*DataRecord
-	var bucketTime, bucketEnd int64
-	flush := func() error {
-		if len(bucket) == 0 {
-			return nil
-		}
-		values := make(map[string]any, len(fields))
-		for _, field := range fields {
-			fn, ok := GetAggRuleFunc(seriesAggRule(info, exs, field.Name))
-			if !ok {
-				fn, _ = GetAggRuleFunc("last")
-			}
-			val, err := fn(bucket, field)
-			if err != nil {
-				return err
-			}
-			values[field.Name] = val
-		}
-		out = append(out, &DataRecord{
-			Sid:    bucket[0].Sid,
-			TimeMS: bucketTime,
-			EndMS:  bucketEnd,
-			Closed: bucket[len(bucket)-1].Closed,
-			Values: values,
-		})
-		bucket = nil
-		return nil
-	}
-	toGrid := cal.Bind(toTFMS)
+	b := newSeriesBucketer(info, exs, toTFMS, shiftMS, cal, false)
 	for _, row := range rows {
 		if row == nil {
 			continue
 		}
-		timeAlign, timeEnd := toGrid.Slot(shiftMS, row.TimeMS)
-		if len(bucket) > 0 && timeAlign != bucketTime {
-			if err := flush(); err != nil {
-				return nil, err
-			}
+		if err := b.add(row, nil, row.TimeMS); err != nil {
+			return nil, err
 		}
-		if len(bucket) == 0 {
-			bucketTime, bucketEnd = timeAlign, timeEnd
-		}
-		bucket = append(bucket, row)
 	}
-	if err := flush(); err != nil {
+	if err := b.flush(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return b.records, nil
 }
 
 // ResampleDataSeries aggregates rows of timeframe fromTFMS into bars of toTFMS. Bars are the buckets of cal
@@ -782,41 +745,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}
-	fields := NormalizedSeriesBinding(info.Binding).Fields
-	var records []*DataRecord
-	var sources [][]*DataSeries
-	var bucket []*DataRecord
-	var bucketSources []*DataSeries
-	var bucketTime, bucketEnd int64
-	flush := func() error {
-		if len(bucket) == 0 {
-			return nil
-		}
-		values := make(map[string]any, len(fields))
-		for _, field := range fields {
-			fn, ok := GetAggRuleFunc(seriesAggRule(info, exs, field.Name))
-			if !ok {
-				fn, _ = GetAggRuleFunc("last")
-			}
-			value, err := fn(bucket, field)
-			if err != nil {
-				return err
-			}
-			values[field.Name] = value
-		}
-		records = append(records, &DataRecord{
-			Sid:    bucket[0].Sid,
-			TimeMS: bucketTime,
-			EndMS:  bucketEnd,
-			Closed: bucket[len(bucket)-1].Closed,
-			Values: values,
-		})
-		sources = append(sources, append([]*DataSeries(nil), bucketSources...))
-		bucket = nil
-		bucketSources = nil
-		return nil
-	}
-	toGrid := cal.Bind(toTFMS)
+	b := newSeriesBucketer(info, exs, toTFMS, shiftMS, cal, true)
 	for _, row := range rows {
 		if row == nil {
 			return nil, nil, fmt.Errorf("series event is nil")
@@ -825,22 +754,85 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 		if record == nil {
 			continue
 		}
-		timeAlign, timeEnd := toGrid.Slot(shiftMS, row.TimeMS)
-		if len(bucket) > 0 && timeAlign != bucketTime {
-			if err := flush(); err != nil {
-				return nil, nil, err
-			}
+		if err := b.add(record, row, row.TimeMS); err != nil {
+			return nil, nil, err
 		}
-		if len(bucket) == 0 {
-			bucketTime, bucketEnd = timeAlign, timeEnd
-		}
-		bucket = append(bucket, record)
-		bucketSources = append(bucketSources, row)
 	}
-	if err := flush(); err != nil {
+	if err := b.flush(); err != nil {
 		return nil, nil, err
 	}
-	return records, sources, nil
+	return b.records, b.sources, nil
+}
+
+// seriesBucketer aggregates time-ordered records into the buckets of a calendar grid with the series' per-field
+// aggregation rules. With keepSources it also retains, per output bucket, the DataSeries rows the bucket came from.
+type seriesBucketer struct {
+	info                  *SeriesInfo
+	exs                   *Instrument
+	fields                []SeriesField
+	grid                  calendar.Grid
+	shiftMS               int64
+	keepSources           bool
+	records               []*DataRecord
+	sources               [][]*DataSeries
+	bucket                []*DataRecord
+	bucketSources         []*DataSeries
+	bucketTime, bucketEnd int64
+}
+
+func newSeriesBucketer(info *SeriesInfo, exs *Instrument, toTFMS, shiftMS int64, cal *calendar.Calendar, keepSources bool) *seriesBucketer {
+	return &seriesBucketer{info: info, exs: exs, fields: NormalizedSeriesBinding(info.Binding).Fields,
+		grid: cal.Bind(toTFMS), shiftMS: shiftMS, keepSources: keepSources}
+}
+
+// add puts record (with its source row, when sources are kept) into the bucket of timeMS, closing the open
+// bucket first when timeMS starts a new one.
+func (b *seriesBucketer) add(record *DataRecord, src *DataSeries, timeMS int64) error {
+	timeAlign, timeEnd := b.grid.Slot(b.shiftMS, timeMS)
+	if len(b.bucket) > 0 && timeAlign != b.bucketTime {
+		if err := b.flush(); err != nil {
+			return err
+		}
+	}
+	if len(b.bucket) == 0 {
+		b.bucketTime, b.bucketEnd = timeAlign, timeEnd
+	}
+	b.bucket = append(b.bucket, record)
+	if b.keepSources {
+		b.bucketSources = append(b.bucketSources, src)
+	}
+	return nil
+}
+
+// flush aggregates the open bucket into one record.
+func (b *seriesBucketer) flush() error {
+	if len(b.bucket) == 0 {
+		return nil
+	}
+	values := make(map[string]any, len(b.fields))
+	for _, field := range b.fields {
+		fn, ok := GetAggRuleFunc(seriesAggRule(b.info, b.exs, field.Name))
+		if !ok {
+			fn, _ = GetAggRuleFunc("last")
+		}
+		val, err := fn(b.bucket, field)
+		if err != nil {
+			return err
+		}
+		values[field.Name] = val
+	}
+	b.records = append(b.records, &DataRecord{
+		Sid:    b.bucket[0].Sid,
+		TimeMS: b.bucketTime,
+		EndMS:  b.bucketEnd,
+		Closed: b.bucket[len(b.bucket)-1].Closed,
+		Values: values,
+	})
+	if b.keepSources {
+		b.sources = append(b.sources, append([]*DataSeries(nil), b.bucketSources...))
+	}
+	b.bucket, b.bucketSources = nil, nil
+	return nil
 }
 
 func inferSeriesFields(groups ...[]*DataSeries) []SeriesField {

@@ -454,11 +454,19 @@ func buildKLineSeriesUpdateSQL(binding orm.SeriesBinding) string {
 
 func scanKLineSeriesRecord(rows orm.RowScanner, fields []orm.SeriesField) (*orm.DataRecord, error) {
 	rec := &orm.DataRecord{Values: make(map[string]any, len(fields))}
-	targets := make([]any, 0, 2+len(fields))
-	targets = append(targets, &rec.Sid, &rec.TimeMS)
+	if err := scanRecordFields(rows, rec, []any{&rec.Sid, &rec.TimeMS}, fields); err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// scanRecordFields scans one row of lead columns (the record's key columns) followed by the series fields into
+// rec.Values: each field is read through a nullable type of its declared kind and a NULL stays a nil value.
+func scanRecordFields(rows orm.RowScanner, rec *orm.DataRecord, lead []any, fields []orm.SeriesField) error {
+	targets := make([]any, 0, len(lead)+len(fields))
+	targets = append(targets, lead...)
 	fieldTargets := make([]any, len(fields))
 	for i, field := range fields {
-		rec.Values[field.Name] = nil
 		switch field.Type {
 		case "float":
 			var val sql.NullFloat64
@@ -473,14 +481,15 @@ func scanKLineSeriesRecord(rows orm.RowScanner, fields []orm.SeriesField) (*orm.
 			var val sql.NullBool
 			fieldTargets[i] = &val
 		default:
-			return nil, fmt.Errorf("unsupported series field type %q", field.Type)
+			return fmt.Errorf("unsupported series field type %q", field.Type)
 		}
 		targets = append(targets, fieldTargets[i])
 	}
 	if err := rows.Scan(targets...); err != nil {
-		return nil, err
+		return err
 	}
 	for i, field := range fields {
+		rec.Values[field.Name] = nil
 		switch field.Type {
 		case "float":
 			if val := fieldTargets[i].(*sql.NullFloat64); val.Valid {
@@ -500,7 +509,7 @@ func scanKLineSeriesRecord(rows orm.RowScanner, fields []orm.SeriesField) (*orm.
 			}
 		}
 	}
-	return rec, nil
+	return nil
 }
 
 // waitForQuestKLineSeriesVisible waits for an extension write on the bar table of the row's instrument (resolved

@@ -1344,29 +1344,8 @@ func (a *SIDAllocator) reserveSIDBatchState(items []sidReservation, confirmed bo
 	reservations := cloneSIDReservations(a.reservations)
 	pendingReservations := cloneSIDReservations(a.pendingReservations)
 	reservationKeys := cloneSIDReservationKeys(a.reservationKeys)
-	for key, id := range reservations {
-		if id <= 0 {
-			continue
-		}
-		if owner := reservationKeys[id]; owner != "" && owner != key {
-			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, key)
-		}
-		reservationKeys[id] = key
-	}
-	for key, id := range pendingReservations {
-		if id <= 0 {
-			continue
-		}
-		if owner := reservationKeys[id]; owner != "" && owner != key {
-			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, key)
-		}
-		reservationKeys[id] = key
-		if confirmedID := reservations[key]; confirmedID != 0 {
-			if confirmedID != id {
-				return fmt.Errorf("logical symbol %s is confirmed as sid %d and pending as sid %d", key, confirmedID, id)
-			}
-			delete(pendingReservations, key)
-		}
+	if err := reconcileSIDMaps(reservations, pendingReservations, reservationKeys); err != nil {
+		return err
 	}
 	pendingKeys := make(map[string]int32, len(items))
 	pendingIDs := make(map[int32]string, len(items))
@@ -1406,6 +1385,37 @@ func (a *SIDAllocator) reserveSIDBatchState(items []sidReservation, confirmed bo
 	a.reservationKeys = reservationKeys
 	for _, item := range items {
 		a.observeSID(item.id)
+	}
+	return nil
+}
+
+// reconcileSIDMaps rebuilds the sid -> key index from the confirmed and pending reservations, rejecting a sid
+// reserved for two keys or a key confirmed and pending as different sids, and drops pending entries a confirmed
+// reservation already covers.
+func reconcileSIDMaps(reservations, pendingReservations map[string]int32, reservationKeys map[int32]string) error {
+	for key, id := range reservations {
+		if id <= 0 {
+			continue
+		}
+		if owner := reservationKeys[id]; owner != "" && owner != key {
+			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, key)
+		}
+		reservationKeys[id] = key
+	}
+	for key, id := range pendingReservations {
+		if id <= 0 {
+			continue
+		}
+		if owner := reservationKeys[id]; owner != "" && owner != key {
+			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, key)
+		}
+		reservationKeys[id] = key
+		if confirmedID := reservations[key]; confirmedID != 0 {
+			if confirmedID != id {
+				return fmt.Errorf("logical symbol %s is confirmed as sid %d and pending as sid %d", key, confirmedID, id)
+			}
+			delete(pendingReservations, key)
+		}
 	}
 	return nil
 }
@@ -1475,29 +1485,8 @@ func reserveCachedSIDOnMaps(reservations, pendingReservations map[string]int32, 
 	if key == "" || canonicalID <= 0 || physicalID <= 0 {
 		return nil
 	}
-	for reservedKey, id := range reservations {
-		if id <= 0 {
-			continue
-		}
-		if owner := reservationKeys[id]; owner != "" && owner != reservedKey {
-			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, reservedKey)
-		}
-		reservationKeys[id] = reservedKey
-	}
-	for pendingKey, id := range pendingReservations {
-		if id <= 0 {
-			continue
-		}
-		if owner := reservationKeys[id]; owner != "" && owner != pendingKey {
-			return fmt.Errorf("sid %d is reserved for both logical symbols %s and %s", id, owner, pendingKey)
-		}
-		reservationKeys[id] = pendingKey
-		if confirmedID := reservations[pendingKey]; confirmedID != 0 {
-			if confirmedID != id {
-				return fmt.Errorf("logical symbol %s is confirmed as sid %d and pending as sid %d", pendingKey, confirmedID, id)
-			}
-			delete(pendingReservations, pendingKey)
-		}
+	if err := reconcileSIDMaps(reservations, pendingReservations, reservationKeys); err != nil {
+		return err
 	}
 	currentID := reservations[key]
 	if currentID == 0 {

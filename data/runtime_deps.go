@@ -473,25 +473,7 @@ func (d *RuntimeDeps) Coverage(symbol string) *config.HistoricalCoverageConfig {
 	if cfg == nil || cfg.HistoricalCoverage == nil {
 		return nil
 	}
-	coverage := cfg.HistoricalCoverage
-	result := &config.HistoricalCoverageConfig{
-		BaselineEndMS:         coverage.BaselineEndMS,
-		HistoricalResultEndMS: coverage.HistoricalResultEndMS,
-	}
-	if timeframes := coverage.Bars[symbol]; len(timeframes) > 0 {
-		result.Bars = map[string]map[string][]config.HistoricalCoverageRange{symbol: timeframes}
-	}
-	if coverage.PhysicalBars != nil {
-		result.PhysicalBars = map[string]map[string][]config.HistoricalCoverageRange{
-			symbol: coverage.PhysicalBars[symbol],
-		}
-	}
-	if coverage.ListingPrefixes != nil {
-		result.ListingPrefixes = map[string]map[string][]config.HistoricalCoverageRange{
-			symbol: coverage.ListingPrefixes[symbol],
-		}
-	}
-	return result
+	return cfg.HistoricalCoverage.ForSymbol(symbol)
 }
 
 func (d *RuntimeDeps) PriceState() *marketstate.PriceState {

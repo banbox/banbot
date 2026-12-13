@@ -109,23 +109,5 @@ func SyncOptGreeks(ctx context.Context, store *series.SeriesStore, exchange bane
 		return 0, errs.NewMsg(core.ErrBadConfig, "sync option greeks: a series store is required")
 	}
 	rows, err := FetchOptGreeksRecords(exchange, options)
-	if err != nil || len(rows) == 0 {
-		return 0, err
-	}
-	info := NewOptGreeksSeriesInfo()
-	if err := store.Ensure(ctx, info); err != nil {
-		return 0, err
-	}
-	written := 0
-	for _, ins := range options {
-		if ins == nil || rows[ins.ID] == nil {
-			continue
-		}
-		if err := store.WriteBatch(ctx, info, ins, []*orm.DataRecord{rows[ins.ID]}); err != nil {
-			return written, err
-		}
-		delete(rows, ins.ID)
-		written++
-	}
-	return written, nil
+	return writeFetchedRecords(ctx, store, NewOptGreeksSeriesInfo(), options, rows, err)
 }

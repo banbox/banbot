@@ -59,7 +59,7 @@ opt/backtest_lifecycle.go 1  # wall-clock: timeouts, deadlines, audit/log stamps
 orm/adjust/adj_factor_store.go 1  # wall-clock: valid-until stamp of a purge; storage versions are physical write times, not strategy time
 orm/calendarstore/calendar_store.go 1  # wall-clock: UpdatedMS audit stamp of a stored calendar coverage row
 orm/catalog/backend_catalog_pg.go 3  # wall-clock: instrument version = physical write time in UTC microseconds (kept monotonic with cur.Ver+1), identical across run modes
-orm/catalog/exsymbol_recovery.go 6  # wall-clock: CreatedAt stamps of on-disk recovery markers and the replay fallback timestamp of old markers
+orm/catalog/exsymbol_recovery.go 5  # wall-clock: CreatedAt stamps of on-disk recovery markers and the replay fallback timestamp of old markers
 orm/catalog/pg_queries.go 2  # wall-clock: instrument row version = physical write time in UTC microseconds
 orm/download/roll_sync.go 1  # fallback only when the options carry no runtime clock: the roll table needs some end bound
 orm/ormo/state.go 2  # OrderState.TimeMS: an unbound state (no runtime clock; library/test use) falls back to wall time, a bound one uses its ClockState

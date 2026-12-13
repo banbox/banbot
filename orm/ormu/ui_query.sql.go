@@ -4,6 +4,7 @@ package ormu
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -36,28 +37,8 @@ type AddTaskParams struct {
 	Note        string  `json:"note"`
 }
 
-func (q *Queries) AddTask(ctx context.Context, arg AddTaskParams) (*Task, error) {
-	row := q.db.QueryRowContext(ctx, addTask,
-		arg.Mode,
-		arg.Args,
-		arg.Config,
-		arg.Path,
-		arg.Strats,
-		arg.Periods,
-		arg.Pairs,
-		arg.CreateAt,
-		arg.StartAt,
-		arg.StopAt,
-		arg.Status,
-		arg.Progress,
-		arg.OrderNum,
-		arg.ProfitRate,
-		arg.WinRate,
-		arg.MaxDrawdown,
-		arg.Sharpe,
-		arg.Info,
-		arg.Note,
-	)
+// scanTask reads the task columns (in table order) of one row.
+func scanTask(row *sql.Row) (*Task, error) {
 	var i Task
 	err := row.Scan(
 		&i.ID,
@@ -82,6 +63,31 @@ func (q *Queries) AddTask(ctx context.Context, arg AddTaskParams) (*Task, error)
 		&i.Note,
 	)
 	return &i, err
+}
+
+func (q *Queries) AddTask(ctx context.Context, arg AddTaskParams) (*Task, error) {
+	row := q.db.QueryRowContext(ctx, addTask,
+		arg.Mode,
+		arg.Args,
+		arg.Config,
+		arg.Path,
+		arg.Strats,
+		arg.Periods,
+		arg.Pairs,
+		arg.CreateAt,
+		arg.StartAt,
+		arg.StopAt,
+		arg.Status,
+		arg.Progress,
+		arg.OrderNum,
+		arg.ProfitRate,
+		arg.WinRate,
+		arg.MaxDrawdown,
+		arg.Sharpe,
+		arg.Info,
+		arg.Note,
+	)
+	return scanTask(row)
 }
 
 const delTasks = `-- name: DelTasks :exec
@@ -110,30 +116,7 @@ where id = ?
 
 func (q *Queries) GetTask(ctx context.Context, id int64) (*Task, error) {
 	row := q.db.QueryRowContext(ctx, getTask, id)
-	var i Task
-	err := row.Scan(
-		&i.ID,
-		&i.Mode,
-		&i.Args,
-		&i.Config,
-		&i.Path,
-		&i.Strats,
-		&i.Periods,
-		&i.Pairs,
-		&i.CreateAt,
-		&i.StartAt,
-		&i.StopAt,
-		&i.Status,
-		&i.Progress,
-		&i.OrderNum,
-		&i.ProfitRate,
-		&i.WinRate,
-		&i.MaxDrawdown,
-		&i.Sharpe,
-		&i.Info,
-		&i.Note,
-	)
-	return &i, err
+	return scanTask(row)
 }
 
 const getTaskOptions = `-- name: GetTaskOptions :many
