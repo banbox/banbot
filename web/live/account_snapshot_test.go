@@ -12,9 +12,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -113,7 +112,7 @@ func testExecutionAccountSnapshot(t *testing.T, hubMode bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := testkit.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,17 +133,17 @@ func testExecutionAccountSnapshot(t *testing.T, hubMode bool) {
 		t.Fatal(err)
 	}
 	if hubMode {
-		hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
-			return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+		hub, err := testkit.NewHub(func(context.Context, testkit.HubAccountRegistration) (testkit.HubAccountBinding, error) {
+			return testkit.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = hub.Close() })
-		if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
+		if err := hub.Register(ctx, testkit.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
-		deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: hubpkg.NewLocalHubPort(hub)}
+		deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: testkit.NewLocalHubPort(hub)}
 	} else {
 		deps.SharedExecution = borrow
 	}

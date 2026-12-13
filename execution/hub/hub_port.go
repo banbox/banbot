@@ -57,6 +57,10 @@ var (
 	_ account.HubPort = (*Hub)(nil)
 	_ account.HubPort = (*HubClient)(nil)
 	_ account.HubPort = (*LocalHubPort)(nil)
+	_ account.StrategyHub = (*HubClient)(nil)
+	_ account.StrategyHub = (*LocalHubPort)(nil)
+	_ account.RecoveryReporter = (*Hub)(nil)
+	_ account.RecoveryReporter = (*HubClient)(nil)
 )
 
 // LocalHubPort serves a Hub hosted in this process without a transport: a call runs the command's Hub handler

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/orders"
@@ -24,7 +24,7 @@ func reviewMgr(t *testing.T) *orders.HubOrderMgr {
 	t.Cleanup(cancel)
 	m := &orders.HubOrderMgr{Ctx: ctx, Deps: &biz.RuntimeDeps{Env: &rtenv.Env{}}, Journal: orders.HubOrderJournal{Lots: map[string]*orders.HubProjectedLot{}, Plans: map[string]*orders.HubLotPlan{}}}
 	m.Config.StatePath = filepath.Join(t.TempDir(), "robot.json")
-	m.Config.Client = hub.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
+	m.Config.Client = testkit.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
 	m.Config.Bridge.Instruments = map[string]ledger.Instrument{"BTC": {QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}}
 	return m
 }

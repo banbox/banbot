@@ -4,17 +4,18 @@ import (
 	"context"
 	"testing"
 
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/dnum"
-	storepkg "github.com/banbox/banbot/execution/store"
 )
 
 func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 	ctx := context.Background()
 	account := ledger.AccountKey{VenueSessionIdentity: "takeover-book", Account: "default", SettlementDomain: "USD"}
-	store, err := storepkg.NewMemoryStore(account)
+	store, err := testkit.NewMemoryStore(account)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +23,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	definition := ledger.PendingDefinition{Instrument: instrument, Order: ledger.PendingOrder{Strategy: "ts", Lot: "external/fresh", Desired: 3,
 		Entry: ledger.EligibleIntent{ID: "adopted-entry", Account: account, Strategy: "ts", Lot: "external/fresh", Instrument: "BTC", Side: ledger.Buy, Kind: ledger.EntryIntent, QuantitySteps: 3, FilledSteps: 3, State: ledger.Filled}}}
-	checkpoint, err := storepkg.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
+	checkpoint, err := exacct.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 		t.Fatal("projected account lot duplicated or lost facade state", definitions, err)
 	}
 	definition.Order.Desired = 0
-	checkpoint, err = storepkg.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
+	checkpoint, err = exacct.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
 	if err != nil {
 		t.Fatal(err)
 	}

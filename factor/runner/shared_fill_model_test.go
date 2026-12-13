@@ -10,15 +10,14 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
 	faccount "github.com/banbox/banbot/factor/account"
 )
 
 func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
-	for _, models := range [][2]venue.PaperFillModel{
-		{venue.PaperMidpoint, venue.PaperBidAsk},
-		{venue.PaperBidAsk, venue.PaperMidEntryMarketExit},
-		{venue.PaperMidpoint, "unknown"},
+	for _, models := range [][2]account.PaperFillModel{
+		{account.PaperMidpoint, account.PaperBidAsk},
+		{account.PaperBidAsk, account.PaperMidEntryMarketExit},
+		{account.PaperMidpoint, "unknown"},
 		{"unknown", "unknown"},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
@@ -33,7 +32,7 @@ func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
 			// A separate valid account must not initialize before preflight fails.
 			valid := c
 			valid.AccountID += "-valid"
-			valid.Execution.PaperFillModel = venue.PaperMidpoint
+			valid.Execution.PaperFillModel = account.PaperMidpoint
 			calls := 0
 			factory := func(ledger.AccountKey, account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 				calls++
@@ -54,11 +53,11 @@ func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
 }
 
 func TestSharedPaperFillModelCompatibleStrategiesShareAdapter(t *testing.T) {
-	for _, models := range [][2]venue.PaperFillModel{
-		{venue.PaperBidAsk, venue.PaperBidAsk},
-		{venue.PaperMidEntryMarketExit, venue.PaperMidEntryMarketExit},
-		{"", venue.PaperMidpoint},
-		{venue.PaperMidpoint, ""},
+	for _, models := range [][2]account.PaperFillModel{
+		{account.PaperBidAsk, account.PaperBidAsk},
+		{account.PaperMidEntryMarketExit, account.PaperMidEntryMarketExit},
+		{"", account.PaperMidpoint},
+		{account.PaperMidpoint, ""},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
 			c := paperConfig(t, ArchiveConfig(t, false))

@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"github.com/banbox/banbot/execution/account"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -8,7 +9,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/rtenv"
 )
 
@@ -59,20 +59,20 @@ func TestTimeSeriesLossStopFromFatalStopConfig(t *testing.T) {
 func TestApplyLossStopPauseSetsEntrySwitchWithoutShortening(t *testing.T) {
 	deps := lossStopDeps(t, false, &config.Config{})
 	now := deps.Clock.TimeMS()
-	if err := applyLossStopPause(deps, store.LossStopStatus{PausedUntilMS: now - 1}); err != nil {
+	if err := applyLossStopPause(deps, account.LossStopStatus{PausedUntilMS: now - 1}); err != nil {
 		t.Fatal(err)
 	}
 	if until, _ := deps.Core.NoEnterUntilFor("default"); until != 0 {
 		t.Fatalf("an expired pause must not set the switch: %d", until)
 	}
-	if err := applyLossStopPause(deps, store.LossStopStatus{PausedUntilMS: now + 1000}); err != nil {
+	if err := applyLossStopPause(deps, account.LossStopStatus{PausedUntilMS: now + 1000}); err != nil {
 		t.Fatal(err)
 	}
 	if until, _ := deps.Core.NoEnterUntilFor("default"); until != now+1000 {
 		t.Fatalf("pause not mirrored: %d", until)
 	}
 	deps.Core.SetNoEnterUntil("default", now+5000)
-	if err := applyLossStopPause(deps, store.LossStopStatus{PausedUntilMS: now + 2000}); err != nil {
+	if err := applyLossStopPause(deps, account.LossStopStatus{PausedUntilMS: now + 2000}); err != nil {
 		t.Fatal(err)
 	}
 	if until, _ := deps.Core.NoEnterUntilFor("default"); until != now+5000 {
