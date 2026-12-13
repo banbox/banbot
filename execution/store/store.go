@@ -23,8 +23,13 @@ import (
 // Store is the account-scoped execution record facade for durable SQLite or
 // process-local memory. AccountHandle serializes mutations and network attempts.
 type Store struct {
-	Db           *sql.DB `json:"-"`
+	Db           *sql.DB `json:"-"` // the single serialized write connection
 	stmts        *stmtCache
+	readDb       *sql.DB    // read pool: read-only WAL snapshot connections (nil for memory stores)
+	readStmts    *stmtCache // statements of the read pool
+	life         sync.RWMutex // held shared by every read-pool use; Close takes it exclusively
+	readClosed   atomic.Bool
+	commits      atomic.Uint64 // durable write transactions committed (one WAL fsync each)
 	Memory       *memoryState `json:"-"`
 	Key          ledger.AccountKey `json:"-"`
 	AccountID    string `json:"-"`
@@ -144,18 +149,37 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 		release()
 		return nil, err
 	}
+	// Reads leave the write connection: the read pool is read-only WAL snapshots opened once the schema exists.
+	readOptions := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(10000)"}}
+	readDb, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath, RawQuery: readOptions.Encode()}).String())
+	if err != nil {
+		db.Close()
+		release()
+		return nil, err
+	}
+	readDb.SetMaxOpenConns(readPoolSize)
+	readDb.SetMaxIdleConns(readPoolSize)
+	s.readDb, s.readStmts = readDb, &stmtCache{db: readDb}
 	return s, nil
 }
 
 
+// readPoolSize bounds the concurrent read snapshots of one account store.
+const readPoolSize = 4
+
+
 func (s *Store) Account() ledger.AccountKey { return s.Key }
+
+
+// DurableCommits counts the write transactions this durable store has committed; each is one WAL sync.
+func (s *Store) DurableCommits() uint64 { return s.commits.Load() }
 
 
 // LatestPlanSequence is account wide; a strategy's own sequence must not be
 // reused as the sequence of a combined account plan. Empty stores return -1.
 func (s *Store) LatestPlanSequence(ctx context.Context) (int64, error) {
 	var sequence int64
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		var err error
 		sequence, err = tx.Repo.PlanSequence()
 		return err
@@ -172,8 +196,14 @@ func (s *Store) Close() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.closed = true
+		s.readClosed.Store(true)
+		s.life.Lock() // joins the readers that started before the close
+		if s.readDb != nil {
+			s.closeErr = errors.Join(s.readStmts.close(), s.readDb.Close())
+		}
+		s.life.Unlock()
 		if s.Db != nil {
-			s.closeErr = errors.Join(s.stmts.close(), s.Db.Close())
+			s.closeErr = errors.Join(s.closeErr, s.stmts.close(), s.Db.Close())
 		}
 		if s.Memory != nil && s.Memory.History != nil {
 			s.closeErr = errors.Join(s.closeErr, s.Memory.History.Db.Close())
@@ -240,6 +270,7 @@ func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := tx.Commit(); err != nil {
 		return canceledRead(ctx, err)
 	}
+	s.commits.Add(1)
 	return nil // committed: a cancellation arriving afterwards does not undo it
 }
 
@@ -488,7 +519,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 
 func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	var plan ledger.Plan
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		body, err := tx.Repo.Plan(id)
 		if err != nil {
 			return err

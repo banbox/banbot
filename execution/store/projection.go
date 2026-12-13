@@ -40,7 +40,7 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 		return nil, errors.New("execution: invalid projection range")
 	}
 	var events []CommittedEvent
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		rows, err := tx.Repo.CommittedEvents(checkpoint, limit)
 		if err != nil {
 			return err
@@ -68,7 +68,7 @@ func (s *Store) ProjectionCursor(ctx context.Context, name string) (int64, error
 		return 0, errors.New("execution: invalid projection identity")
 	}
 	var cursor int64
-	err := s.Commit(ctx, func(tx *StoreTxn) (err error) {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) (err error) {
 		cursor, err = tx.Repo.Projection(name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

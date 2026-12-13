@@ -762,6 +762,12 @@ func (b *SharedAccountBorrow) Recover(id string) error {
 	return b.Use(func(s *SharedAccount) error { s.Ready = false; return s.executorFor(b.Ctx).Recover(id) })
 }
 
+// ApplyTrades applies the trades of one owner step as a group commit (OwnerExecutor.ApplyTrades).
+func (b *SharedAccountBorrow) ApplyTrades(reports []ledger.FillReport) error {
+	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrades(reports) })
+}
+
+
 func (b *SharedAccountBorrow) ApplyTrade(report ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrade(report) })
 }

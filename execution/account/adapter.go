@@ -290,11 +290,9 @@ func (e *OwnerExecutor) acknowledge(id string, receipt ledger.SubmitReceipt) err
 			if fill.OrderID != id {
 				return errors.New("execution: acknowledgement contains foreign order fill")
 			}
-			if _, err := e.Store.ApplyFill(ctx, fill); err != nil {
-				return err
-			}
 		}
-		return nil
+		_, err := e.Store.ApplyFills(ctx, receipt.Fills)
+		return err
 	})
 	if err != nil {
 		return fail(err)
@@ -398,7 +396,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 func (e *OwnerExecutor) ApplyTrade(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error {
 		var mode string
-		if err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
+		if err := e.Store.ReadRecord(ctx, func(tx *store.StoreTxn) error {
 			var err error
 			mode, err = tx.Repo.OrderReportMode(report.OrderID)
 			return err
@@ -423,17 +421,78 @@ func (e *OwnerExecutor) ApplyTrade(report ledger.FillReport) error {
 		if len(result.Receipt.Fills) == 0 {
 			return errors.New("execution: cumulative query lacks quantity/cost/fee snapshot")
 		}
+		fills := make([]ledger.FillReport, 0, len(result.Receipt.Fills))
 		for _, fill := range result.Receipt.Fills {
 			if !fill.Cumulative || fill.OrderID != report.OrderID || !fill.Cost.IsPositive() {
 				return errors.New("execution: invalid cumulative normalization receipt")
 			}
 			fill.AuthoritativeSnapshot = true
-			if _, err := e.Store.ApplyFill(ctx, fill); err != nil {
-				return err
+			fills = append(fills, fill)
+		}
+		_, err = e.Store.ApplyFills(ctx, fills)
+		return err
+	})
+}
+
+
+// ApplyTrades handles the streamed trades the owner received in one step: consecutive trades that need no
+// venue query commit as ONE group transaction (Store.ApplyFills); a trade that requires cumulative
+// normalization first flushes the group and then takes the ApplyTrade path. Nothing is sent from here, so a
+// group never spans a send. The order of the reports is the order of application.
+func (e *OwnerExecutor) ApplyTrades(reports []ledger.FillReport) error {
+	switch len(reports) {
+	case 0:
+		return nil
+	case 1:
+		return e.ApplyTrade(reports[0])
+	}
+	var group []ledger.FillReport
+	flush := func() error {
+		if len(group) == 0 {
+			return nil
+		}
+		batch := group
+		group = nil
+		return e.local(func(ctx context.Context) error {
+			_, err := e.Store.ApplyFills(ctx, batch)
+			return err
+		})
+	}
+	// mode tracks the report mode each order will have once the pending group applies.
+	mode := make(map[string]string)
+	for _, report := range reports {
+		known, ok := mode[report.OrderID]
+		if !ok {
+			err := e.local(func(ctx context.Context) error {
+				return e.Store.ReadRecord(ctx, func(tx *store.StoreTxn) error {
+					var err error
+					known, err = tx.Repo.OrderReportMode(report.OrderID)
+					return err
+				})
+			})
+			if err != nil {
+				return errors.Join(err, flush())
 			}
 		}
-		return nil
-	})
+		if known == "cumulative" && !report.Cumulative {
+			if err := flush(); err != nil {
+				return err
+			}
+			if err := e.ApplyTrade(report); err != nil {
+				return err
+			}
+			delete(mode, report.OrderID)
+			continue
+		}
+		if report.Cumulative {
+			known = "cumulative"
+		} else if known == "" {
+			known = "incremental"
+		}
+		mode[report.OrderID] = known
+		group = append(group, report)
+	}
+	return flush()
 }
 
 

@@ -16,7 +16,7 @@ func (s *Store) StrategyCheckpointsAfter(ctx context.Context, strategy ledger.St
 		return nil, errors.New("execution: strategy, prefix and positive checkpoint page limit required")
 	}
 	var result []StrategyCheckpoint
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		rows, err := tx.Repo.StrategyCheckpointPage(strategy, prefix, afterName, limit)
 		if err != nil {
 			return err

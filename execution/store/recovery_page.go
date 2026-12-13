@@ -9,7 +9,7 @@ import (
 // imported venue identity. Never-sent local orders have no venue history.
 func (s *Store) RecoveryOrdersAfter(ctx context.Context, after string) ([]string, error) {
 	var ids []string
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		var err error
 		ids, err = tx.Repo.RecoveryOrderIDs(after, 64)
 		return err

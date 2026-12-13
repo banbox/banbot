@@ -151,7 +151,7 @@ func (s *Store) SaveAcceptedCheckpoint(ctx context.Context, checkpoint StrategyC
 
 func (s *Store) StrategyTotals(ctx context.Context, strategy ledger.StrategyID) (StrategyTotals, error) {
 	var totals StrategyTotals
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		var err error
 		totals.Fees, totals.Funding, err = tx.Repo.StrategyTotals(strategy)
 		return err
@@ -162,7 +162,7 @@ func (s *Store) StrategyTotals(ctx context.Context, strategy ledger.StrategyID) 
 
 func (s *Store) LatestPlan(ctx context.Context) (ledger.Plan, error) {
 	var plan ledger.Plan
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		body, err := tx.Repo.LatestPlan()
 		if err != nil {
 			return err
@@ -175,7 +175,7 @@ func (s *Store) LatestPlan(ctx context.Context) (ledger.Plan, error) {
 
 func (s *Store) Intent(ctx context.Context, id ledger.VirtualIntentID) (ledger.EligibleIntent, error) {
 	var intent ledger.EligibleIntent
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		body, err := tx.Repo.IntentRuntime(string(id))
 		if err != nil {
 			return err
@@ -249,7 +249,7 @@ func (s *Store) EvaluateIntent(ctx context.Context, id ledger.VirtualIntentID, o
 
 func (s *Store) Lot(ctx context.Context, strategy ledger.StrategyID, id ledger.VirtualLotID) (ledger.VirtualLot, error) {
 	var lot ledger.VirtualLot
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		body, err := tx.Repo.Lot(strategy, id)
 		if err != nil {
 			return err
@@ -265,7 +265,7 @@ func (s *Store) StrategyCheckpoint(ctx context.Context, strategy ledger.Strategy
 		return nil, errors.New("execution: invalid strategy checkpoint identity")
 	}
 	var body string
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		var err error
 		body, err = tx.Repo.StrategyCheckpoint(strategy, name)
 		return err

@@ -16,14 +16,19 @@ type StoreTxn struct {
 }
 
 
-// readRecord retains the serialized, allocation-consistent view used by Order
-// without adding a SQLite transaction to this previously direct read path.
+// ReadRecord runs a read-only callback on a consistent view of the account records. A durable store serves it
+// from the read pool: one WAL snapshot transaction on a read-only connection, concurrent with the writer and
+// with other readers, never blocked behind the Store mutex. A memory store reads under its mutex.
+// Inside Atomically it joins the enclosing transaction and therefore sees its uncommitted writes.
 func (s *Store) ReadRecord(ctx context.Context, fn func(*StoreTxn) error) error {
 	if scope, ok := ctx.Value(StoreTxContextKey{}).(ScopedStoreTx); ok {
 		if scope.Store != s {
 			return errors.New("execution: transaction belongs to another account store")
 		}
 		return fn(scope.Tx)
+	}
+	if s.Memory == nil {
+		return s.readSnapshot(ctx, fn)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -33,13 +38,39 @@ func (s *Store) ReadRecord(ctx context.Context, fn func(*StoreTxn) error) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var repo repository
-	if s.Memory != nil {
-		repo = &memRepo{memory: s.Memory, ctx: ctx, account: s.AccountID}
-	} else {
-		repo = newSQLRepo(ctx, nil, s.stmts, s.AccountID)
-	}
+	repo := &memRepo{memory: s.Memory, ctx: ctx, account: s.AccountID}
 	if err := fn(&StoreTxn{ctx: ctx, Repo: repo}); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+
+// readSnapshot is the durable read view: a read-only deferred transaction on the read pool sees the last
+// committed state as of its first statement, however long the writer's transaction stays open.
+func (s *Store) readSnapshot(ctx context.Context, fn func(*StoreTxn) error) error {
+	s.life.RLock()
+	if s.readClosed.Load() || s.readDb == nil {
+		s.life.RUnlock()
+		return errors.New("execution: store closed")
+	}
+	defer s.life.RUnlock()
+	err := s.readLocked(ctx, fn)
+	s.readStmts.fill(ctx) // statements first met inside a transaction are prepared once its connection is free
+	return err
+}
+
+
+func (s *Store) readLocked(ctx context.Context, fn func(*StoreTxn) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx, err := s.readDb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return canceledRead(ctx, err)
+	}
+	defer tx.Rollback()
+	if err := fn(&StoreTxn{ctx: ctx, Repo: newSQLRepo(ctx, tx, s.readStmts, s.AccountID)}); err != nil {
 		return err
 	}
 	return ctx.Err()
