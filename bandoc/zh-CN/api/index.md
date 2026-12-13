@@ -12,7 +12,7 @@
 | [factor](factor.md) | 因子图、表达式、组合、研究与运行器 |
 | [biz](biz.md) | 订单管理器、钱包和交易事件处理 |
 | [goods](goods.md) | 品种筛选过滤器与刷新 |
-| [exg](exg.md) | 市场与场所会话（Markets/MarketCtx/Venue）、banexg 统一接口 |
+| [exg](exg.md) | exg/market（Markets/MarketCtx/Venue）、exg/venue（banexg 能力访问）、exg/calendarsync、exg/rulemap |
 | [btime](btime.md) | 模拟/实盘时钟与时间转换 |
 | [config](config.md) | YAML、Spec、配置快照与路径解析 |
 | [runtime](runtime.md) | Process/Runtime 生命周期与依赖注入 |
@@ -23,7 +23,7 @@
 | [rpc](rpc.md) | 任务通知会话、渠道与消息模板 |
 | [web](web.md) | 开发服务、实时监控与认证 |
 | [entry](entry.md) | 命令扩展、引擎分派和资源装配 |
-| [utils](utils.md) | 原 `utils` 拆出的工具包：文件、集合、文本、系统、指标、周期与 BanIO |
+| [utils](utils.md) | 原 `utils` 拆出的工具包：fsx、stats、textx、colls、sysx、cliui、banio、sched、notify、calendar |
 
 ## 嵌入与兼容接口
 
