@@ -1,7 +1,7 @@
 # Performance gate
 
 Run from this checkout. Both input paths may point to any banbot worktrees
-with compatible Go APIs. Use Go 1.27.3 (the baseline toolchain), Git and
+with compatible Go APIs. Use the Go toolchain required by `go.mod`, Git and
 Python 3.10+ on macOS or Linux. Populate the Go module cache for both revisions
 before going offline. The driver uses `GOWORK=off`, `GOTOOLCHAIN=local`,
 `GOPROXY=off`, `-mod=readonly` and `-pgo=off`. It reads the fixture sources
@@ -17,7 +17,7 @@ The driver compiles Go test binaries with overlays and leaves both worktrees
 untouched. Network traffic during measurement is limited to the dashboard
 benchmark's IPv4 loopback connection. All orders use offline simulation.
 
-For the six-feature integration, pass `--core-features` with the real
+For the six-feature integration, pass `--core-features` with the pinned
 `d3fda2b` worktree as baseline and the integrated worktree as candidate.
 This mode requires every candidate feature probe to build. It retains the
 default workloads and 5% gate and adds a matched configured momentum-vol

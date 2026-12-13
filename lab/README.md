@@ -2,7 +2,7 @@
 
 `lab/afml` and `lab/chan` supply Go research primitives that no production package imports (`internal/archtest` enforces it). Choose an estimator by its input,
 sampling assumptions and output contract; a book prefix is provenance, not a
-second execution engine. The [statistical arbitrage guide](../doc/statarb_guide.md)
+second execution engine. The [statistical arbitrage guide](../bandoc/en-US/guide/statarb.md)
 connects these functions to training, factor runners and execution.
 
 | Task | Entry points | Implementation / contract |
