@@ -40,6 +40,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - multi_market.md: 多市场配置：markets/venues/accounts、行情场所与下单场所、基准货币与汇率、按配置切换市场。
 - calendar_sessions.md: 交易日历与时段：时段类型、日历来源、按日历分桶与策略侧的时段查询。
 - trading_rules.md: 交易规则：各市场 profile 的手数、T+N、涨跌停、做空、费用，分层解析与覆盖方式。
+- paper_matrix.md: 模拟盘（dry_run、受管模拟盘）与回测的能力矩阵：A 股/港股/期货/加密的订单类型、做空、T+N、手数、涨跌停、时段、费用、保证金、资金费、换月与公司行为，及两种模式的已知差异。
 - adjustment.md: 复权：none/pre/post、重新锚定与预热重放、原始价执行。
 - corp_actions.md: 公司行动：分红、拆股等的存储、账本处理与策略事件。
 - fundamentals.md: 时点（PIT）基本面：财报与估值表、FinSub 读取与同步。
@@ -52,7 +53,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘与 AI 协作的完整路径，每步给出入口页面。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
-- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`version`、JSON 行进度、致命错误行与退出码表。
+- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool factor-analysis` 单因子分析、`version`、JSON 行进度、致命错误行与退出码表。
 - dashboard_api.md: 实盘 Dashboard 的登录、余额、账户快照与统计接口载荷：`schema_version` 版本规则、各接口字段表、golden 测试位置。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。
 - configuration.md: 详细介绍了 `banbot` 的 `yaml` 配置文件结构和所有可用选项。

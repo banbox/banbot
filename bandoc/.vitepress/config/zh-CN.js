@@ -44,6 +44,7 @@ export default defineConfig({
                         { text: '多市场配置', link: '/zh-CN/guide/multi_market' },
                         { text: '交易日历与时段', link: '/zh-CN/guide/calendar_sessions' },
                         { text: '交易规则', link: '/zh-CN/guide/trading_rules' },
+                        { text: '模拟盘能力矩阵', link: '/zh-CN/guide/paper_matrix' },
                         { text: '复权', link: '/zh-CN/guide/adjustment' },
                         { text: '公司行动', link: '/zh-CN/guide/corp_actions' },
                         { text: '基本面（PIT）', link: '/zh-CN/guide/fundamentals' },

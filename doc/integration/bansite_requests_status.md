@@ -17,12 +17,12 @@
 | 9 | P0/P1 | 已有（W14-REPORT） | 注册表即进程级默认 `runner.Default()`（模板在策略包 `init` 里传它；测试隔离才用 `runner.NewDefaultRegistry()` + `Config.Registry`）。稳定 import 集合（`strat`、`strat/kit`、`config.RunPolicyConfig`、`cli.RunCmd`、`factor/core`、`factor/runner`、`factor/stat`、`factor/strategies/statarb`、`banta`）见 bandoc 自定义策略页，`TestSDKImportSetSurface` 守卫导出名 |
 | 10 | P0 | 将做（W14-DBSAFE） | Storage 只读打开；迁移计划/dry-run（列出 RENAME/DROP/DELETE 与影响行数，计划与执行共用同一步骤表）；破坏性步骤需显式 `--migrate`；回滚说明与脚本（含 `adj_factors` 重建） |
 | 11 | P0 | 将做（W14-COMPAT） | 旧 `orders.gob`/`detail.json`/`engine_report.json` 与旧配置快照读取兼容，夹具测试与覆盖清单 |
-| 12 | P1 | 后续（W15） | 站点所用 Dashboard/统计接口载荷版本化与文档化 |
+| 12 | P1 | 已有（W15-DASH） | `/api/login` 与 `/api/bot/{bot_info,balance,account_snapshot,stg_jobs,today_num,statistics,task_pairs,group_sta,performance}` 响应改为类型化结构体，顶层 `schema_version`（当前均为 1，常量在 `web/live/common/schema.go`）、不套信封、字段名不变（`balance` 由 `map` 改为 `BalancePayload`，账本账户的 `rate` 为空时省略而非 `null`）；golden：`web/live/portfolio/testdata/golden/*.json`、`web/live/access/testdata/golden/login.json`。站点实际只调用 `/api/login` 与 `/api/bot/today_num`。文档：bandoc「Dashboard 与统计 API 载荷」、doc/project/08 |
 | 13 | P2 | 将做（W14-CATALOG） | `tool sid export/verify`；`sid_registry_url` 使用指南 |
 | 14 | P0 | 将做（W14-COMPAT） | 旧引擎等价开关归入一个兼容组（含 `bt_legacy_*`、`bt_bar_order_seed`、`bt_fresh_equity` 等）+ 各 `BtFeatureLevel` 差异清单 + 金样测试 |
 | 15 | P1 | 后续（W15，文档答复） | 混合回放跨场所限制、`env: test` 测试网、受管模拟盘单一 linear 市场限制的现状与路线图 |
 | 16 | P2 | 后续（W15） | `venues.<id>` 密钥 `${VAR}` 展开的正式承诺与文档；用户 YAML 只含 `markets/run_policy`、`venues/accounts` 放 worker 本地 `config.local.yml` 的支持与文档 |
 | 17 | P1 | 评估中（W14-CATALOG） | 品种中英文显示名：可在本波干净实现（两种数据库 schema + 迁移 + 数据源填充 + 读模型暴露）则实现，否则在 `doc/project/02` 给出设计 |
-| 18 | P1 | 后续（W15） | 单因子分析（IC/RankIC、分层收益、换手）结构化输出现状核查与补齐 |
+| 18 | P1 | 已有（W15-DASH） | 核查结果：运行时已逐决策算出 IC/RankIC/五分位收益/最高分位换手（`research.Evaluate`，写入 `events.jsonl` 的 `evaluation` 事件，原为无版本的 Go 字段名），`run.json` 只有汇总 `Summary`，无稳定输出。补齐：`bot tool factor-analysis RUN_DIR --json`（`research.Analysis`，`schema_version` 1，逐策略/因子列/标签的 IC、RankIC、IR、五分位均值、逐决策序列与最高分位换手；复用同一 `Accumulator`，不另起引擎；`evaluation` 事件新增 `StrategyID`）；golden `cli/tool/testdata/factor_analysis.golden.json`。文档：bandoc「CLI JSON 契约」、doc/project/07、08 |
 | 19 | P0 | 已有（W13-SDK）+ 校验（W14-UPGRADE） | W13-SDK 已把 `strat_api_migration.md` 按 `| Old | New |` 两列格式从 v0.9.6 串联到当前，需人工判断的行以 `manual:` 开头并写原因；W14-UPGRADE 加测试保证每条机械行都有迁移器规则 |
-| 20 | P1 | 后续（W15，文档答复） | A 股/港股/期货纸面交易能力矩阵 |
+| 20 | P1 | 已有（W15-DASH，文档答复） | 能力矩阵（订单类型、做空、T+N、手数、涨跌停、时段、费用、保证金、资金费/换月、公司行为；纸面与回测逐格核对）：bandoc「模拟盘能力矩阵」、doc/project/06「纸面交易与回测能力矩阵」（含文件:行号）。结论：受管模拟盘只支持唯一的 `type: linear` 市场（实际为加密永续，及显式声明 `type: linear` 的期货）；A 股、港股只能经 `dry_run` 账户且依赖场所下单能力（端到端未核实）；纸面成交不执行时段/涨跌停/停牌守卫，永续资金费恒为 0 |
