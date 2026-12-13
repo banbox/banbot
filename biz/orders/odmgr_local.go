@@ -444,7 +444,9 @@ func (o *SimBroker) planBarActions(actions []barActionItem, orders []*ormo.InOut
 		exOrder := getPendingSub(od)
 		if exOrder == nil {
 			if od.ExitTag == "" && evt != nil {
-				actions = o.planProtectionAction(actions, od, origIdx, bar, matchTf)
+				if pFill, hit := o.peekProtectionMatch(od, bar, matchTf); hit {
+					actions = append(actions, protectionAction(od, origIdx, bar, matchTf, pFill))
+				}
 			}
 			continue
 		}
@@ -466,21 +468,17 @@ func (o *SimBroker) planBarActions(actions []barActionItem, orders []*ormo.InOut
 	return actions
 }
 
-// The plan* helpers append to the plan themselves: returning the 120-byte item per order would cost a copy on
+// planOCOAction and planPendingAction append to the plan themselves: returning the 120-byte item per order would cost a copy on
 // the (common) no-fill path of every order and bar.
-func (o *SimBroker) planProtectionAction(actions []barActionItem, od *ormo.InOutOrder, origIdx int, bar *orm.SeriesOHLCV, matchTf string) []barActionItem {
-	pFill, hit := o.peekProtectionMatch(od, bar, matchTf)
-	if !hit {
-		return actions
-	}
+func protectionAction(od *ormo.InOutOrder, origIdx int, bar *orm.SeriesOHLCV, matchTf string, pFill sim.OHLCProtectionFill) barActionItem {
 	sortMS := pFill.TimeMS
 	if !pFill.Ready {
 		sortMS = bar.Time
 	}
-	return append(actions, barActionItem{
+	return barActionItem{
 		kind: actTrigger, origIdx: origIdx, od: od, matchTf: matchTf,
 		fillMS: sortMS, fillBarRate: pFill.Rate,
-	})
+	}
 }
 
 func (o *SimBroker) planOCOAction(actions []barActionItem, od *ormo.InOutOrder, origIdx int, exOrder *ormo.ExOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, matchTf string) []barActionItem {
