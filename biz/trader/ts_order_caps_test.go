@@ -163,16 +163,12 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*order
 		},
 	}
 	job := &strat.StratJob{
-		Strat:         stgy,
-		Env:           env,
-		DataHub:       strat.NewDataHub(),
-		Ins:           exs,
-		TimeFrame:     "1m",
-		Account:       "default",
-		CloseLong:     true,
-		CloseShort:    true,
-		ExgStopLoss:   true,
-		ExgTakeProfit: true,
+		Strat:     stgy,
+		Env:       env,
+		DataHub:   strat.NewDataHub(),
+		Ins:       exs,
+		TimeFrame: "1m",
+		Account:   "default",
 	}
 	engine.Of(job).BindRuntimeState(deps.Strategies, coreState, clock)
 	engine.Of(job).BindRuntimeMarket(deps.Market.Prices, clock)
@@ -205,7 +201,7 @@ func TestStopLimitEntryLongAndShortScenarios(t *testing.T) {
 
 	t.Run("long triggered and filled", func(t *testing.T) {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "long_sl_fill", Stop: 105, Limit: 106, Amount: 1}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "long_sl_fill", Stop: 105, Limit: 106, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -227,7 +223,7 @@ func TestStopLimitEntryLongAndShortScenarios(t *testing.T) {
 
 	t.Run("long triggered but limit not reached then fills on later pullback", func(t *testing.T) {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "long_sl_pullback", Stop: 105, Limit: 102, Amount: 1}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "long_sl_pullback", Stop: 105, Limit: 102, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -249,10 +245,10 @@ func TestStopLimitEntryLongAndShortScenarios(t *testing.T) {
 
 	t.Run("short triggered+filled and triggered+unfilled", func(t *testing.T) {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "short_sl_fill", Short: true, Stop: 95, Limit: 94, Amount: 1}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "short_sl_fill", Short: true, Stop: 95, Limit: 94, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "short_sl_unfilled", Short: true, Stop: 95, Limit: 98, Amount: 1}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "short_sl_unfilled", Short: true, Stop: 95, Limit: 98, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -287,7 +283,7 @@ func TestMultiTPLadderAndMoveSLToBreakeven(t *testing.T) {
 				{Rate: 0.05, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
 			},
 		}
-		if err := job.Orders().Open(req); err != nil {
+		if err := job.SubmitEnter(req); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -343,7 +339,7 @@ func TestMultiTPLadderAndMoveSLToBreakeven(t *testing.T) {
 				{Val: 12, ExitRate: 0.5, Tag: "tp2"},
 			},
 		}
-		if err := job.Orders().Open(req); err != nil {
+		if err := job.SubmitEnter(req); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err := mgr.ProcessOrders(job)
@@ -390,10 +386,10 @@ func TestOCOGroupBreakoutStraddleSameBarChronology(t *testing.T) {
 	t.Run("rising bar breaches Sell Stop at Low first and cancels Buy Stop sibling", func(t *testing.T) {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
 		// Submit Buy Stop FIRST (lower ID), Sell Stop SECOND (higher ID).
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "brk_buy", Stop: 105, Amount: 1, OCOGroup: "straddle"}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "brk_buy", Stop: 105, Amount: 1, OCOGroup: "straddle"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "brk_sell", Short: true, Stop: 95, Amount: 1, OCOGroup: "straddle"}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "brk_sell", Short: true, Stop: 95, Amount: 1, OCOGroup: "straddle"}); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -416,10 +412,10 @@ func TestOCOGroupBreakoutStraddleSameBarChronology(t *testing.T) {
 	t.Run("falling bar breaches Buy Stop at High first and cancels Sell Stop sibling", func(t *testing.T) {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
 		// Submit Sell Stop FIRST (lower ID), Buy Stop SECOND (higher ID).
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "brk_sell", Short: true, Stop: 95, Amount: 1, OCOGroup: "straddle"}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "brk_sell", Short: true, Stop: 95, Amount: 1, OCOGroup: "straddle"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "brk_buy", Stop: 105, Amount: 1, OCOGroup: "straddle"}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "brk_buy", Stop: 105, Amount: 1, OCOGroup: "straddle"}); err != nil {
 			t.Fatal(err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -447,7 +443,7 @@ func TestCallbackPctBacktest(t *testing.T) {
 	// 1) Backtest at 0.05% and 25% trailing callback.
 	for _, pct := range []float64{0.05, 25.0} {
 		mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "trail_bt", Amount: 1, CallbackPct: pct}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "trail_bt", Amount: 1, CallbackPct: pct}); err != nil {
 			t.Fatalf("pct=%v OpenOrder err=%v", pct, err)
 		}
 		ents, _, err := mgr.ProcessOrders(job)
@@ -471,19 +467,19 @@ func TestCallbackPctBacktest(t *testing.T) {
 	}
 }
 
-func TestLongShortTPPriceAndExgStopLossFalseLocalEnforcement(t *testing.T) {
+func TestSpecTakeProfitAndLocalStopLossEnforcement(t *testing.T) {
 	const symbol = "ETH/USDT:USDT"
 	const baseMS = int64(1_700_000_040_000)
 
-	// 1) Backtest: ExgStopLoss=false STILL triggers local stop-loss, while StopLoss==0 does NOT trigger.
+	// 1) Backtest: Spec.LocalStopLoss STILL triggers local stop-loss, while StopLoss==0 does NOT trigger.
 	mgr, exs, job := setupTSCapsBacktest(t, symbol, 100)
-	job.ExgStopLoss = false
-	job.LongTPPrice = 120
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "local_sl_bt", Amount: 1, StopLoss: 95}); err != nil {
+	job.Strat.LocalStopLoss = true
+	job.Strat.TakeProfit = 0.2 // 20% of the entry price (100)
+	if err := job.SubmitEnter(&strat.EnterReq{Tag: "local_sl_bt", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
 	}
-	job.LongTPPrice = 0
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "no_sl_bt", Amount: 1}); err != nil {
+	job.Strat.TakeProfit = 0
+	if err := job.SubmitEnter(&strat.EnterReq{Tag: "no_sl_bt", Amount: 1}); err != nil {
 		t.Fatal(err)
 	}
 	ents, _, err := mgr.ProcessOrders(job)
@@ -492,13 +488,13 @@ func TestLongShortTPPriceAndExgStopLossFalseLocalEnforcement(t *testing.T) {
 	}
 	withSL, withoutSL := ents[0], ents[1]
 	if tp := withSL.GetTakeProfit(); tp == nil || math.Abs(tp.Price-120) > 1e-9 {
-		t.Fatalf("LongTPPrice not applied to order: %+v", tp)
+		t.Fatalf("Spec.TakeProfit not applied to order: %+v", tp)
 	}
 	feedTSCapsBar(t, mgr, exs, baseMS+60_000, 100, 100, 100, 100)
 	// Dip to 94 breaches withSL's StopLoss=95, while withoutSL stays open!
 	feedTSCapsBar(t, mgr, exs, baseMS+120_000, 100, 101, 94, 96)
 	if withSL.Status != ormo.InOutStatusFullExit || (withSL.ExitTag != core.ExitTagStopLoss && withSL.ExitTag != core.ExitTagSLTake) || withSL.Profit >= 0 {
-		t.Fatalf("ExgStopLoss=false order should locally stop out in backtest, got status=%d tag=%q profit=%v", withSL.Status, withSL.ExitTag, withSL.Profit)
+		t.Fatalf("LocalStopLoss order should locally stop out in backtest, got status=%d tag=%q profit=%v", withSL.Status, withSL.ExitTag, withSL.Profit)
 	}
 	if withoutSL.Status != ormo.InOutStatusFullEnter {
 		t.Fatalf("StopLoss==0 order should remain open, got status=%d tag=%q", withoutSL.Status, withoutSL.ExitTag)

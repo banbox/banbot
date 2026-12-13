@@ -112,8 +112,7 @@ func newScriptJob(t testing.TB, ts *strat.TradeStrat, sym string) *strat.StratJo
 		t.Fatal(err)
 	}
 	env.MaxCache = 512
-	return &strat.StratJob{Ins: symbol, Env: env, TimeFrame: "1h", DataHub: strat.NewDataHub(512), Strat: ts,
-		TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
+	return &strat.StratJob{Ins: symbol, Env: env, TimeFrame: "1h", DataHub: strat.NewDataHub(512), Strat: ts}
 }
 
 const hourMS int64 = 3600000
@@ -329,7 +328,7 @@ function onData(ctx){ ctx.enter({side:'long', tag:'half'}); throw new Error('boo
 	if got := strings.Join(rec.snapshot(), ","); got != "enter/long/good" {
 		t.Fatalf("failing script must not queue half-done intents: %s", got)
 	}
-	if len(job.Entrys) != 0 {
+	if len(engine.Of(job).ExecutionSnapshot().Entrys) != 0 {
 		t.Fatal("no strat.EnterReq may be queued")
 	}
 	if v := env.reg.Version("fl"); v != 1 {
@@ -456,11 +455,22 @@ func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 	job := newScriptJob(t, ts, "BTC/USDT")
 	feedBar(t, job, 1)
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7}}
-	if r := ts.OnCheckExit(job, od); r == nil || r.Tag != "tp" || r.ExitRate != 0.5 || r.OrderID != 7 {
+	exitReq := func() *strat.ExitReq {
+		opts := ts.OnCheckExit(job, od)
+		if opts == nil {
+			return nil
+		}
+		r, err := strat.ResolveExit(opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := exitReq(); r == nil || r.Tag != "tp" || r.ExitRate != 0.5 {
 		t.Fatalf("object output: %+v", r)
 	}
 	mode = "tag"
-	if r := ts.OnCheckExit(job, od); r == nil || r.Tag != "my_tag" {
+	if r := exitReq(); r == nil || r.Tag != "my_tag" {
 		t.Fatalf("string output: %+v", r)
 	}
 	mode = "none"
@@ -542,7 +552,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
 		t.Fatalf("rejections must not surface as script failures: %v", err)
 	}
-	if len(job.Entrys) != 0 {
+	if len(engine.Of(job).ExecutionSnapshot().Entrys) != 0 {
 		t.Fatal("real-money live trade must be rejected without authorizer")
 	}
 	// foreign symbol is rejected too
@@ -678,8 +688,8 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	}
 	// denial: nothing queued, no error surfaced
 	denyErr = errors.New("denied")
-	if err := sink.Submit(context.Background(), "fake", "hh", script.Intent{Action: "enter"}); err != nil || len(job.Entrys) != 0 {
-		t.Fatalf("err=%v entries=%d", err, len(job.Entrys))
+	if err := sink.Submit(context.Background(), "fake", "hh", script.Intent{Action: "enter"}); err != nil || len(engine.Of(job).ExecutionSnapshot().Entrys) != 0 {
+		t.Fatalf("err=%v entries=%d", err, len(engine.Of(job).ExecutionSnapshot().Entrys))
 	}
 	if released != 1 {
 		t.Fatal("a denial reserved nothing")

@@ -136,7 +136,9 @@ func (r *adjRun) add(ins *orm.Instrument, raw []*orm.DataSeries, line *orm.Facto
 			Name: "s",
 		},
 	}, Ins: ins, TimeFrame: "1m", Account: "acc",
-		LongSLPrice: 90, LongTPPrice: 120, DataHub: strat.NewDataHub()}
+		DataHub: strat.NewDataHub()}
+	engine.Of(job).Eng().SetOrderExtreme(1, 90)
+	engine.Of(job).Eng().SetOrderExtreme(2, 120)
 	r.jobs[ins.ID] = job
 	r.state.SetJobMap("acc", strat.Key(ins, "1m"), map[string]*strat.StratJob{"s": job})
 	for _, tf := range []string{"1m", "5m"} {
@@ -188,7 +190,7 @@ func (r *adjRun) onBar(ins *orm.Instrument, job *strat.StratJob, evt *orm.DataSe
 	r.recs[ins.ID] = append(r.recs[ins.ID], rec)
 	if evt.IsWarmUp {
 		if _, seen := r.slAtReplay[ins.ID]; r.started && !seen {
-			r.slAtReplay[ins.ID] = job.LongSLPrice
+			r.slAtReplay[ins.ID] = engine.Of(job).Eng().OrderExtreme(1)
 		}
 		return
 	}
@@ -290,8 +292,8 @@ func TestExDateReplaysWarmUpAndRescalesLevelsInBacktest(t *testing.T) {
 		Info:  map[string]interface{}{ormo.OdInfoStopLoss: &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 92}}}}
 	other := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 3, Sid: 8, Symbol: "BBB", InitPrice: 98, Status: ormo.InOutStatusInit},
 		Enter: &ormo.ExOrder{Price: 98, Amount: 10, Status: ormo.OdStatusInit}}
-	run.jobs[7].LongOrders = []*ormo.InOutOrder{pending, held}
-	run.jobs[8].LongOrders = []*ormo.InOutOrder{other}
+	engine.Of(run.jobs[7]).SetProjectedOrders([]*ormo.InOutOrder{pending, held}, nil)
+	engine.Of(run.jobs[8]).SetProjectedOrders([]*ormo.InOutOrder{other}, nil)
 
 	run.warm(adjWarmIdx)
 	clockAtEx := int64(0)
@@ -336,8 +338,8 @@ func TestExDateReplaysWarmUpAndRescalesLevelsInBacktest(t *testing.T) {
 	if run.slAtReplay[7] != 45 {
 		t.Fatalf("stop-loss when the replay started: %v", run.slAtReplay[7])
 	}
-	if run.jobs[7].LongSLPrice != 45 || run.jobs[7].LongTPPrice != 60 {
-		t.Fatalf("job levels: %v %v", run.jobs[7].LongSLPrice, run.jobs[7].LongTPPrice)
+	if engine.Of(run.jobs[7]).Eng().OrderExtreme(1) != 45 || engine.Of(run.jobs[7]).Eng().OrderExtreme(2) != 60 {
+		t.Fatalf("job levels: %v %v", engine.Of(run.jobs[7]).Eng().OrderExtreme(1), engine.Of(run.jobs[7]).Eng().OrderExtreme(2))
 	}
 	if pending.InitPrice != 49 || pending.Enter.Price != 49 || pending.Enter.Amount != 10 {
 		t.Fatalf("pending entry: %+v %+v", pending.IOrder, pending.Enter)
@@ -358,8 +360,8 @@ func TestExDateReplaysWarmUpAndRescalesLevelsInBacktest(t *testing.T) {
 	adjSameRecs(t, "after the ex-date", run.liveFrom(7, adjLateIdx), freshRunAfter(t, false, rawA, adjSplitLine(), core.AdjFront))
 
 	// the other instrument: no replay, no rescale, the same bars as a run without the adjusted instrument
-	if run.replayed(8) != 0 || run.jobs[8].LongSLPrice != 90 || other.Enter.Price != 98 {
-		t.Fatalf("another instrument was touched: replayed=%d sl=%v od=%v", run.replayed(8), run.jobs[8].LongSLPrice, other.Enter.Price)
+	if run.replayed(8) != 0 || engine.Of(run.jobs[8]).Eng().OrderExtreme(1) != 90 || other.Enter.Price != 98 {
+		t.Fatalf("another instrument was touched: replayed=%d sl=%v od=%v", run.replayed(8), engine.Of(run.jobs[8]).Eng().OrderExtreme(1), other.Enter.Price)
 	}
 	alone := newAdjRun(t, false)
 	alone.add(adjInsB, rawB, nil, core.AdjFront)
@@ -414,8 +416,8 @@ func TestExDateReplayInLiveMode(t *testing.T) {
 			if len(run.events) != 1 || !run.events[0].Replayed || run.events[0].LevelRatio != 0.5 {
 				t.Fatalf("events: %+v", run.events)
 			}
-			if run.replayed(7) != 40 || run.jobs[7].LongSLPrice != 45 {
-				t.Fatalf("replayed=%d sl=%v", run.replayed(7), run.jobs[7].LongSLPrice)
+			if run.replayed(7) != 40 || engine.Of(run.jobs[7]).Eng().OrderExtreme(1) != 45 {
+				t.Fatalf("replayed=%d sl=%v", run.replayed(7), engine.Of(run.jobs[7]).Eng().OrderExtreme(1))
 			}
 			if len(run.orders[7]) != adjEndIdx-adjWarmIdx {
 				t.Fatalf("traded bars: %d", len(run.orders[7]))
@@ -453,8 +455,8 @@ func TestContinuousContractRollUsesTheSamePath(t *testing.T) {
 	if len(run.envEnds) != 0 {
 		t.Fatalf("a roll must not end the environment: %d OnEnvEnd calls", len(run.envEnds))
 	}
-	if math.Abs(run.jobs[7].LongSLPrice-90*1.02) > 1e-9 {
-		t.Fatalf("levels follow the roll: %v", run.jobs[7].LongSLPrice)
+	if math.Abs(engine.Of(run.jobs[7]).Eng().OrderExtreme(1)-90*1.02) > 1e-9 {
+		t.Fatalf("levels follow the roll: %v", engine.Of(run.jobs[7]).Eng().OrderExtreme(1))
 	}
 	if run.replayed(7) != 40 || len(run.orders[7]) != adjEndIdx-adjWarmIdx {
 		t.Fatalf("replayed=%d traded=%d", run.replayed(7), len(run.orders[7]))
@@ -482,8 +484,8 @@ func TestExDateWithPostAndNoneModes(t *testing.T) {
 				run.events[0].Mode != c.name || run.events[0].PriceRatio != 0.5 {
 				t.Fatalf("event: %+v", run.events)
 			}
-			if run.replayed(7) != 0 || run.jobs[7].LongSLPrice != c.sl {
-				t.Fatalf("replayed=%d sl=%v", run.replayed(7), run.jobs[7].LongSLPrice)
+			if run.replayed(7) != 0 || engine.Of(run.jobs[7]).Eng().OrderExtreme(1) != c.sl {
+				t.Fatalf("replayed=%d sl=%v", run.replayed(7), engine.Of(run.jobs[7]).Eng().OrderExtreme(1))
 			}
 			for _, rec := range run.liveFrom(7, adjWarmIdx) {
 				want := 1.0

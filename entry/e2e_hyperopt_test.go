@@ -60,11 +60,11 @@ func hoRegisterStrategy() {
 						up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
 						down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
 						if up {
-							_ = s.Orders().Close(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
-							_ = s.Orders().Open(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = s.SubmitExit(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
+							_ = s.SubmitEnter(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						} else if down {
-							_ = s.Orders().Close(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
-							_ = s.Orders().Open(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = s.SubmitExit(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
+							_ = s.SubmitEnter(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						}
 					},
 				},

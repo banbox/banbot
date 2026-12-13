@@ -33,14 +33,14 @@ func TestBacktestRejectedEntryNotifiesOnOrderChange(t *testing.T) {
 			},
 			Handlers: strat.Handlers{
 				OnBar: func(s *strat.StratJob) {
-					if s.Ins.Symbol != blSymbols[0] || s.Env.BarNum%10 != 0 || pending || s.IsWarmUp {
+					if s.Ins.Symbol != blSymbols[0] || s.Env.BarNum%10 != 0 || pending || s.IsWarmUp() {
 						return
 					}
 					cost := 20.0
 					if opens == 0 {
 						cost = 1e7 // far beyond the wallet: refused at fill with insufficient_funds
 					}
-					err := s.Orders().Open(&strat.EnterReq{Tag: "dca", LegalCost: cost})
+					err := s.SubmitEnter(&strat.EnterReq{Tag: "dca", LegalCost: cost})
 					if err == nil {
 						pending = true
 						opens++
@@ -103,7 +103,7 @@ func runEndStrategy(t *testing.T, name string, onBar func(s *strat.StratJob, n *
 			},
 			Handlers: strat.Handlers{
 				OnBar: func(s *strat.StratJob) {
-					if s.Ins.Symbol == blSymbols[0] && !s.IsWarmUp {
+					if s.Ins.Symbol == blSymbols[0] && !s.IsWarmUp() {
 						onBar(s, &opened)
 					}
 				},
@@ -135,7 +135,7 @@ func TestBacktestExpiredEntryNotifiesOnOrderChange(t *testing.T) {
 	events := runEndStrategy(t, "bl:end_expire", func(s *strat.StratJob, n *int) {
 		if *n < 3 && s.Env.BarNum%10 == 0 {
 			*n++
-			_ = s.Orders().Open(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, StopBars: 2, LegalCost: 20})
+			_ = s.SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, StopBars: 2, LegalCost: 20})
 		}
 	})
 	if got := countEnd(events, core.ExitTagEntExp); got != 3 {
@@ -148,10 +148,10 @@ func TestBacktestCancelledEntryNotifiesOnOrderChange(t *testing.T) {
 	events := runEndStrategy(t, "bl:end_cancel", func(s *strat.StratJob, n *int) {
 		if *n == 0 {
 			*n++
-			_ = s.Orders().Open(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, LegalCost: 20})
+			_ = s.SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, LegalCost: 20})
 		} else if *n == 1 && s.Env.BarNum%10 == 0 && len(s.Orders().List(0)) > 0 {
 			*n++
-			_ = s.Orders().Close(&strat.ExitReq{Tag: "my_cancel", Dirt: core.OdDirtBoth})
+			_ = s.SubmitExit(&strat.ExitReq{Tag: "my_cancel", Dirt: core.OdDirtBoth})
 		}
 	})
 	if got := countEnd(events, "my_cancel"); got != 1 {

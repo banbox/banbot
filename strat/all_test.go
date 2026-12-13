@@ -27,7 +27,6 @@ func TestStratJob_DrawDownExit(t *testing.T) {
 				},
 			},
 		},
-		TPMaxs: make(map[int64]float64),
 	}
 	var od *ormo.InOutOrder
 	klinefx.RunFakeEnv(env, func(i int, bar ta.Kline) {

@@ -70,9 +70,9 @@ func WsFlow(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				st.buy, st.sell = 0, 0
 				st.mu.Unlock()
 				switch {
-				case buyShare >= minImbalance && len(s.LongOrders) == 0:
+				case buyShare >= minImbalance && s.Orders().Count(strat.Long) == 0:
 					_ = s.Enter(strat.Long, strat.Tag("buy_flow"))
-				case buyShare > 0 && buyShare < 1-minImbalance && len(s.LongOrders) > 0:
+				case buyShare > 0 && buyShare < 1-minImbalance && s.Orders().Count(strat.Long) > 0:
 					_ = s.Exit(strat.Tag("sell_flow"))
 				}
 			},

@@ -69,7 +69,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 			Handlers: strat.Handlers{
 				OnBar: func(job *strat.StratJob) {
 					callbacks++
-					if err := job.Orders().Open(&strat.EnterReq{Tag: "mixed-live", Amount: 1}); err != nil {
+					if err := job.SubmitEnter(&strat.EnterReq{Tag: "mixed-live", Amount: 1}); err != nil {
 						t.Error(err)
 					}
 				},
@@ -387,7 +387,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 						t.Error("custom type/NULL changed")
 					}
 					if callbacks.Add(1) == 1 {
-						if err := job.Orders().Open(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
+						if err := job.SubmitEnter(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
 							t.Error(err)
 						}
 						if _, _, err := ords.ProcessJobOrders(job); err != nil {

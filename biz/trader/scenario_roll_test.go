@@ -84,7 +84,7 @@ func TestScenarioContinuousAutoRollAtNightSession(t *testing.T) {
 		if m := job.Facts().Mapped(); m == nil || m.Symbol != "ag2404" {
 			t.Fatalf("mapped contract before the roll: %v", m)
 		}
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2, StopLoss: 4900}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2, StopLoss: 4900}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -158,7 +158,7 @@ func rollSetup(t *testing.T, policy string) (*scnEnv, *scnFeed, []*orm.Instrumen
 	env, feed, inss := scnContinuous(t, policy)
 	bar := func(at string, c float64) scnBar { return scnBar{At: at, C: c} }
 	feed.feedWith(bar("2024-03-05 09:00", 5000), func(e *scnEnv) {
-		if err := rollJob(e).Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
+		if err := rollJob(e).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -205,7 +205,7 @@ func TestScenarioContinuousCloseOnlyAndManualPolicies(t *testing.T) {
 		t.Fatalf("mapped after roll: %v", m)
 	}
 	feed.feedWith(scnBar{At: "2024-03-06 22:00", C: 5100}, func(e *scnEnv) {
-		if err := rollJob(e).Orders().Close(&strat.ExitReq{Tag: "mine"}); err != nil {
+		if err := rollJob(e).SubmitExit(&strat.ExitReq{Tag: "mine"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
@@ -245,7 +245,7 @@ func TestScenarioExpiryGuardClosesBeforeExpiry(t *testing.T) {
 	env, feed, _ := scnContinuousOn(t, "", 1)
 	bar := func(at string, c float64) scnBar { return scnBar{At: at, C: c} }
 	feed.feedWith(bar("2024-04-10 09:00", 5000), func(e *scnEnv) {
-		if err := rollJob(e).Orders().Open(&strat.EnterReq{Tag: "hold", Amount: 1}); err != nil {
+		if err := rollJob(e).SubmitEnter(&strat.EnterReq{Tag: "hold", Amount: 1}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -302,8 +302,8 @@ func TestRollPositionsAskTheManagerForBothLegs(t *testing.T) {
 	if fake.process != 0 {
 		t.Fatalf("the new leg was placed before the new contract had a price")
 	}
-	if !engine.Of(job).TakeRollEntries() || len(job.Entrys) != 1 || job.Entrys[0].Amount != 2 || job.Entrys[0].Tag != "long" || !job.Entrys[0].Rolled {
-		t.Fatalf("held entry: %+v", job.Entrys)
+	if !engine.Of(job).TakeRollEntries() || len(engine.Of(job).ExecutionSnapshot().Entrys) != 1 || engine.Of(job).ExecutionSnapshot().Entrys[0].Amount != 2 || engine.Of(job).ExecutionSnapshot().Entrys[0].Tag != "long" || !engine.Of(job).ExecutionSnapshot().Entrys[0].Rolled {
+		t.Fatalf("held entry: %+v", engine.Of(job).ExecutionSnapshot().Entrys)
 	}
 	// a warm-up event moves nothing
 	fake = &fakeRollMgr{}

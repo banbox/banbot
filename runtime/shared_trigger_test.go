@@ -86,7 +86,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 		Spec: strat.Spec{
 			Name: "legacy",
 		},
-	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default"}
 	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)
@@ -113,7 +113,7 @@ func (f *sharedTriggerFixture) baseQuote(_ string, now int64) (ledger.VisibleQuo
 
 func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.InOutOrder {
 	t.Helper()
-	if err := f.job.Orders().Open(req); err != nil {
+	if err := f.job.SubmitEnter(req); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := f.manager.ProcessOrders(f.job)
@@ -210,8 +210,8 @@ func TestSharedLegacyProtectionAndCallbackMatrix(t *testing.T) {
 	t.Run("existing oncheckexit path", func(t *testing.T) {
 		f := newSharedTriggerFixture(t)
 		f.entry(t, &strat.EnterReq{Tag: "custom", Amount: 1})
-		f.job.Strat.OnCheckExit = func(*strat.StratJob, *ormo.InOutOrder) *strat.ExitReq {
-			return &strat.ExitReq{Tag: "check", ExitRate: 0.5, FilledOnly: true}
+		f.job.Strat.OnCheckExit = func(*strat.StratJob, *ormo.InOutOrder) []strat.Opt {
+			return []strat.Opt{strat.Tag("check"), strat.Rate(0.5), strat.FilledOnly()}
 		}
 		if err := strat.CheckCustomExits(f.job); err != nil {
 			t.Fatal(err)

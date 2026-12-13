@@ -472,7 +472,7 @@ func TestSharedCallbackActionsReceiveStableEventCommands(t *testing.T) {
 			return
 		}
 		event = od.Info["shared_event_id"].(string)
-		if err := job.Orders().Close(&strat.ExitReq{Tag: "callback-exit", ExitRate: .5}); err != nil {
+		if err := job.SubmitExit(&strat.ExitReq{Tag: "callback-exit", ExitRate: .5}); err != nil {
 			t.Error(err)
 		}
 		_, requests := engine.Of(job).DrainOrderRequests()

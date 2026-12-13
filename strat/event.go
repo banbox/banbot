@@ -260,7 +260,7 @@ func (s *StratJob) deliverAdjEvent(adj *orm.AdjEvent) {
 
 // rejectEntry refuses an entry request of the job during OpenOrder: counted and queued as EvtOrderRejected.
 func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64, msg string) {
-	if s.isWarmUp() {
+	if s.IsWarmUp() {
 		return // a warm-up places no orders: nothing is refused, nothing is delivered
 	}
 	if h := s.host(); h != nil {

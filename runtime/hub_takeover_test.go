@@ -104,7 +104,7 @@ func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Ru
 		Spec: strat.Spec{
 			Name: strategy,
 		},
-	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true}
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default"}
 	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{job}); err != nil {

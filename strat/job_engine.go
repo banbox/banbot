@@ -31,7 +31,7 @@ func Local(s *StratJob, key any, mk func() any) any { return s.local(key, mk) }
 func Bars(s *StratJob) *BarHistory { return s.barHistory() }
 
 // IsWarmUp reports whether the job is in its warm-up state (read under the execution lock).
-func (e JobEngine) IsWarmUp() bool { return e.job.isWarmUp() }
+func (e JobEngine) IsWarmUp() bool { return e.job.IsWarmUp() }
 
 // Job returns the underlying job.
 func (e JobEngine) Job() *StratJob { return e.job }
@@ -44,8 +44,8 @@ func (e JobEngine) DrainOrderRequests() ([]*EnterReq, []*ExitReq) {
 	}
 	state := s.executionState()
 	state.Mu.Lock()
-	enters, exits := s.Entrys, s.Exits
-	s.Entrys, s.Exits = nil, nil
+	enters, exits := s.entrys, s.exits
+	s.entrys, s.exits = nil, nil
 	state.Mu.Unlock()
 	return enters, exits
 }
@@ -101,15 +101,15 @@ func (e JobEngine) ExecutionSnapshot() ExecutionSnapshot {
 	state := s.executionState()
 	state.Mu.Lock()
 	snapshot := ExecutionSnapshot{
-		IsWarmUp:           s.IsWarmUp,
-		MaxOpenLong:        s.MaxOpenLong,
-		MaxOpenShort:       s.MaxOpenShort,
-		LongOrders:         append([]*ormo.InOutOrder(nil), s.LongOrders...),
-		ShortOrders:        append([]*ormo.InOutOrder(nil), s.ShortOrders...),
-		EnteredNum:         s.EnteredNum,
-		OrderNum:           s.OrderNum,
-		Entrys:             append([]*EnterReq(nil), s.Entrys...),
-		Exits:              append([]*ExitReq(nil), s.Exits...),
+		IsWarmUp:           s.warmUp,
+		MaxOpenLong:        s.maxOpenLong,
+		MaxOpenShort:       s.maxOpenShort,
+		LongOrders:         append([]*ormo.InOutOrder(nil), s.longOrders...),
+		ShortOrders:        append([]*ormo.InOutOrder(nil), s.shortOrders...),
+		EnteredNum:         s.enteredNum,
+		OrderNum:           s.orderNum,
+		Entrys:             append([]*EnterReq(nil), s.entrys...),
+		Exits:              append([]*ExitReq(nil), s.exits...),
 		PairRemovalPending: state.PairRemovalPending,
 	}
 	state.Mu.Unlock()

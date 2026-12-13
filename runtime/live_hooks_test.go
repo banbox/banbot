@@ -132,14 +132,14 @@ func TestExecutionPathFiresBatchJobsOncePerBarAfterDelayAndNotInWarmup(t *testin
 				t.Error("batch must collect the bound job once", len(jobs))
 				return
 			}
-			if jobs[0].IsWarmUp {
+			if jobs[0].IsWarmUp() {
 				warmCalls.Add(1)
 				// Opening during warmup must stay without effect.
-				_ = jobs[0].Orders().Open(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
+				_ = jobs[0].SubmitEnter(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
 				return
 			}
 			liveCalls.Add(1)
-			if err := jobs[0].Orders().Open(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
+			if err := jobs[0].SubmitEnter(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
 				t.Error(err)
 			}
 		}

@@ -16,16 +16,10 @@ func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 
 	linear := jobWith(&strat.StratJob{
 
-		Ins:          &orm.Instrument{Scope: "runtime-a", Kind: orm.KindPerp},
-		MaxOpenShort: 0,
-		CloseLong:    true,
-		CloseShort:   true,
+		Ins: &orm.Instrument{Scope: "runtime-a", Kind: orm.KindPerp},
 	}, strat.Runtime{Core: spotCore})
 	spot := &strat.StratJob{
-		Ins:          &orm.Instrument{Scope: "runtime-b", Kind: orm.KindSpot},
-		MaxOpenShort: 0,
-		CloseLong:    true,
-		CloseShort:   true,
+		Ins: &orm.Instrument{Scope: "runtime-b", Kind: orm.KindSpot},
 	}
 
 	if !linear.Orders().CanOpen(true) {
@@ -39,12 +33,12 @@ func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 // Whether a job may sell short follows its own instrument, not the market name of its env or of the runtime core.
 func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
 	perp := jobWith(&strat.StratJob{Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindPerp},
-		Env: &ta.BarEnv{MarketType: banexg.MarketSpot}, CloseLong: true, CloseShort: true}, strat.Runtime{Core: &core.State{}})
+		Env: &ta.BarEnv{MarketType: banexg.MarketSpot}}, strat.Runtime{Core: &core.State{}})
 	if !perp.Orders().CanOpen(true) {
 		t.Fatal("a perp instrument was treated as spot because of its env market")
 	}
 	spot := jobWith(&strat.StratJob{Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindSpot},
-		Env: &ta.BarEnv{MarketType: banexg.MarketLinear}, CloseLong: true, CloseShort: true}, strat.Runtime{Core: &core.State{}})
+		Env: &ta.BarEnv{MarketType: banexg.MarketLinear}}, strat.Runtime{Core: &core.State{}})
 	if spot.Orders().CanOpen(true) {
 		t.Fatal("a spot instrument was allowed to short because of its env market")
 	}
@@ -57,7 +51,7 @@ func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
 
 func TestStratJobCloseOrdersNilReq(t *testing.T) {
 	job := &strat.StratJob{}
-	if err := job.Orders().Close(nil); err == nil {
+	if err := job.SubmitExit(nil); err == nil {
 		t.Fatal("closeOrders(nil) must return an error")
 	}
 }

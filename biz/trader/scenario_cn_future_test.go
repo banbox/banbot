@@ -64,7 +64,7 @@ func TestScenarioCNFutureCloseTodayYesterdayAndDailyMark(t *testing.T) {
 			tag  string
 			lots float64
 		}{{"A", 1}, {"B", 2}} {
-			if err := s.Orders().Open(&strat.EnterReq{Tag: od.tag, Amount: od.lots}); err != nil {
+			if err := s.SubmitEnter(&strat.EnterReq{Tag: od.tag, Amount: od.lots}); err != nil {
 				t.Fatalf("open %s: %v", od.tag, err.Short())
 			}
 		}
@@ -91,7 +91,7 @@ func TestScenarioCNFutureCloseTodayYesterdayAndDailyMark(t *testing.T) {
 	// the strategy closes A the same day: the request of the 13:00 bar fills on the 14:00 bar at 5020 as
 	// close-today, 6 per lot. The day's settlement price is 5010.
 	env.feedWith(scnBar{At: "2024-03-04 13:00", C: 5000}, func(s *strat.StratJob) {
-		if err := s.Orders().Close(&strat.ExitReq{Tag: "today", EnterTag: "A"}); err != nil {
+		if err := s.SubmitExit(&strat.ExitReq{Tag: "today", EnterTag: "A"}); err != nil {
 			t.Fatalf("close A: %v", err.Short())
 		}
 	})
@@ -118,7 +118,7 @@ func TestScenarioCNFutureCloseTodayYesterdayAndDailyMark(t *testing.T) {
 	// day to market at the settlement price 5010 (not the close 5020): B gains (5010 - 5000) x 10 x 2 = 200.00
 	// in cash and its cost basis becomes 5010; then the day rolls and today's position becomes yesterday's.
 	env.feedWith(scnBar{At: "2024-03-04 21:00", C: 5030}, func(s *strat.StratJob) {
-		if err := s.Orders().Close(&strat.ExitReq{Tag: "yesterday", EnterTag: "B"}); err != nil {
+		if err := s.SubmitExit(&strat.ExitReq{Tag: "yesterday", EnterTag: "B"}); err != nil {
 			t.Fatalf("close B: %v", err.Short())
 		}
 	})
@@ -139,7 +139,7 @@ func TestScenarioCNFutureCloseTodayYesterdayAndDailyMark(t *testing.T) {
 
 	// B closes at 5030 on the 22:00 bar as close-yesterday: 3 per lot
 	env.feedWith(scnBar{At: "2024-03-04 22:00", C: 5030}, func(s *strat.StratJob) {
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "C", Amount: 1}); err != nil {
+		if err := s.SubmitEnter(&strat.EnterReq{Tag: "C", Amount: 1}); err != nil {
 			t.Fatalf("open C: %v", err.Short())
 		}
 	})

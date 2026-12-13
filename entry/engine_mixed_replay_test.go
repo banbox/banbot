@@ -176,7 +176,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 								t.Fatal("TS pair policy was ignored")
 							}
 							if job.Env.BarNum == 2 {
-								if err := job.Orders().Open(&strat.EnterReq{Tag: "outside", Amount: 1}); err != nil {
+								if err := job.SubmitEnter(&strat.EnterReq{Tag: "outside", Amount: 1}); err != nil {
 									t.Error(err)
 								}
 							}
@@ -333,7 +333,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 				OnBar: func(job *strat.StratJob) {
 					callbacks++
 					if job.Ins.ID == 1 && job.Env.BarNum == 2 {
-						if err := job.Orders().Open(&strat.EnterReq{Tag: "fixture", Amount: 1}); err != nil {
+						if err := job.SubmitEnter(&strat.EnterReq{Tag: "fixture", Amount: 1}); err != nil {
 							t.Error(err)
 						}
 					}

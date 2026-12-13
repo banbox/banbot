@@ -840,7 +840,7 @@ func (h *scriptStrat) onOrderChange(job *strat.StratJob, od *ormo.InOutOrder, ch
 // failure returns nil so the order falls back to the default stop-loss/exit rules.
 // Output: falsy -> keep; true -> exit; string -> exit with tag; object
 // {exit?, tag?, rate?, force?, limit?} -> exit.
-func (h *scriptStrat) onCheckExit(job *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+func (h *scriptStrat) onCheckExit(job *strat.StratJob, od *ormo.InOutOrder) []strat.Opt {
 	in := h.baseInput(job, job.Env, job.TimeFrame)
 	in["order"] = scriptOrderMap(od)
 	var asOf int64
@@ -851,7 +851,7 @@ func (h *scriptStrat) onCheckExit(job *strat.StratJob, od *ormo.InOutOrder) *str
 	if !h.invoke(job, "onCheckExit", in, evKey{sym: jobSymbol(job), tf: job.TimeFrame, ms: asOf, kind: "checkexit", id: odID(od)}, asOf, func(r *script.Result) { out = r.Output }) {
 		return nil
 	}
-	return exitReqFromOutput(out, od)
+	return exitOptsFromOutput(out)
 }
 
 func odID(od *ormo.InOutOrder) int64 {
@@ -861,8 +861,8 @@ func odID(od *ormo.InOutOrder) int64 {
 	return od.ID
 }
 
-func exitReqFromOutput(out any, od *ormo.InOutOrder) *strat.ExitReq {
-	req := &strat.ExitReq{Tag: "script_exit", OrderID: odID(od)}
+func exitOptsFromOutput(out any) []strat.Opt {
+	opts := []strat.Opt{strat.Tag("script_exit")}
 	switch x := out.(type) {
 	case nil:
 		return nil
@@ -874,25 +874,27 @@ func exitReqFromOutput(out any, od *ormo.InOutOrder) *strat.ExitReq {
 		if x == "" {
 			return nil
 		}
-		req.Tag = x
+		opts[0] = strat.Tag(x)
 	case map[string]any:
 		if b, ok := x["exit"].(bool); ok && !b {
 			return nil
 		}
 		if s, _ := x["tag"].(string); s != "" {
-			req.Tag = s
+			opts[0] = strat.Tag(s)
 		}
 		if f, ok := scriptFloat(x["rate"]); ok {
-			req.ExitRate = f
+			opts = append(opts, strat.Rate(f))
 		}
 		if f, ok := scriptFloat(x["limit"]); ok {
-			req.Limit = f
+			opts = append(opts, strat.Limit(f))
 		}
-		req.Force, _ = x["force"].(bool)
+		if force, _ := x["force"].(bool); force {
+			opts = append(opts, strat.Force())
+		}
 	default:
 		return nil
 	}
-	return req
+	return opts
 }
 
 // invoke runs one script entry for job. It reports whether the call succeeded.
@@ -1050,7 +1052,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.Orders().Open(req); err != nil {
+		if err := job.SubmitEnter(req); err != nil {
 			return failed(err.Short())
 		}
 	case "exit":
@@ -1059,7 +1061,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.Orders().Close(req); err != nil {
+		if err := job.SubmitExit(req); err != nil {
 			return failed(err.Short())
 		}
 	default:

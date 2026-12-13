@@ -81,8 +81,7 @@ func requests(t *testing.T, stg *strat.TradeStrat, tf string) (*strat.StratJob, 
 			tags = append(tags, "exit:"+exit.Tag)
 		}
 	})
-	job := &strat.StratJob{Strat: stg, Env: env, Ins: ins, TimeFrame: tf, Account: "default", DataHub: strat.NewDataHub(),
-		TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: stg, Env: env, Ins: ins, TimeFrame: tf, Account: "default", DataHub: strat.NewDataHub()}
 	engine.Of(job).BindRuntimeState(state, coreState, nil)
 	return job, func() []string {
 		out := append([]string(nil), tags...)

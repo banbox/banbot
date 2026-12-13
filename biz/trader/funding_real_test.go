@@ -146,7 +146,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 							}}
 						},
 						OnData: func(j *strat.StratJob, evt *strat.DataEvent) {
-							if !j.IsWarmUp {
+							if !j.IsWarmUp() {
 								if _, ok := evt.RawValue("rate"); ok {
 									fundingSubObservedMu.Lock()
 									fundingSubObservedRates = append(fundingSubObservedRates, evt.Float64("rate"))

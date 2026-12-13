@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -51,7 +52,7 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	feed := env.attachFeeder(0, line, core.AdjFront, actions, history, nil)
 	var warmCloses []float64
 	env.script = func(job *strat.StratJob) {
-		if job.IsWarmUp {
+		if job.IsWarmUp() {
 			warmCloses = append(warmCloses, job.Env.Close.Get(0))
 		}
 	}
@@ -69,8 +70,8 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	// day 1: buy 600 shares with a stop-loss of 9.00; the order fills at the next bar open (10.00)
 	feed.feedWith(at("2024-03-04 10:00"), func(e *scnEnv) {
 		job := e.deps.Strategies.CollectJobs()[0]
-		job.LongSLPrice = 9
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 6_000, StopLoss: 9}); err != nil {
+		engine.Of(job).Eng().SetOrderExtreme(1, 9)
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "buy", LegalCost: 6_000, StopLoss: 9}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -93,7 +94,7 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	eqBefore := env.Equity() // 03-07 14:00 close 11.00
 	scnCents(t, "equity before the dividend", eqBefore, cash0+600*11)
 	job := env.deps.Strategies.CollectJobs()[0]
-	scnNear(t, "job stop before", job.LongSLPrice, 9, 1e-9)
+	scnNear(t, "job stop before", engine.Of(job).Eng().OrderExtreme(1), 9, 1e-9)
 	scnNear(t, "order stop before", od.GetStopLoss().Price, 9, 1e-9)
 	events0 := len(env.events)
 
@@ -103,7 +104,7 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 		t.Fatal("the warm-up window was not replayed after the ex-date")
 	}
 	ratio := 10.5 / 11.0
-	scnNear(t, "job stop after the dividend", job.LongSLPrice, 9*ratio, 1e-9)
+	scnNear(t, "job stop after the dividend", engine.Of(job).Eng().OrderExtreme(1), 9*ratio, 1e-9)
 	scnNear(t, "order stop after the dividend", od.GetStopLoss().Price, 9*ratio, 1e-9)
 	avail, _, recv := env.cash("CNY")
 	scnCents(t, "receivable on the ex-date", recv, 300)
@@ -144,7 +145,7 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	scnExact(t, "order amount after the split", od.Enter.Filled, 1200)
 	scnExact(t, "order average after the split", od.Enter.Average, 5)
 	scnCents(t, "position cost unchanged by the split", env.Ledger().Book().Position("1").Long.Cost.InexactFloat64(), costBefore)
-	scnNear(t, "job stop after the split", job.LongSLPrice, 9*ratio*0.5, 1e-9)
+	scnNear(t, "job stop after the split", engine.Of(job).Eng().OrderExtreme(1), 9*ratio*0.5, 1e-9)
 	scnNear(t, "order stop after the split", od.GetStopLoss().Price, 9*ratio*0.5, 1e-9)
 	scnCents(t, "equity across the split ex-date", env.Equity(), eqSplit)
 	// the replay rebuilt the window in the new price space: the bar before the ex-date closes at 5.25

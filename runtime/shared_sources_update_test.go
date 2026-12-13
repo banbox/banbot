@@ -900,7 +900,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 				if event.Raw("custom") != int64(9007199254740993) || event.Raw("null") != nil {
 					t.Error("legacy raw type/NULL changed")
 				}
-				if job.IsWarmUp {
+				if job.IsWarmUp() {
 					warm++
 				} else {
 					live++

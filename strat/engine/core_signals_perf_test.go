@@ -15,15 +15,13 @@ func BenchmarkCoreSignalsLiveRequests(b *testing.B) {
 	Of(job).BindRuntimeState(state, core.NewStateWith(core.WithMode(core.ModeLive)), nil)
 	entry := &strat.EnterReq{Tag: "benchmark"}
 	exit := &strat.ExitReq{Tag: "benchmark"}
-	job.Entrys = make([]*strat.EnterReq, 0, 1)
-	job.Exits = make([]*strat.ExitReq, 0, 1)
+	Of(job).SetRequests(make([]*strat.EnterReq, 0, 1), make([]*strat.ExitReq, 0, 1))
 	for b.Loop() {
 		if !Of(job).Eng().EnqueueEntry(entry) || !Of(job).Eng().EnqueueExit(exit) {
 			b.Fatal("request rejected")
 		}
 		entries, exits := Of(job).DrainOrderRequests()
-		job.Entrys = entries[:0]
-		job.Exits = exits[:0]
-		job.OrderNum = 0
+		Of(job).SetRequests(entries[:0], exits[:0])
+		Of(job).SetOrderCounts(0, 0)
 	}
 }

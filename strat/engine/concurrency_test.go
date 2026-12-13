@@ -51,7 +51,7 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 		}
 		env.MaxCache = 512
 		jobs[i] = &strat.StratJob{Ins: ins, Env: env, TimeFrame: "1h", Strat: shared, DataHub: strat.NewDataHub(512),
-			TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true, Account: "default"}
+			Account: "default"}
 		Of(jobs[i]).BindRuntimeState(state, nil, nil)
 	}
 	const hour int64 = 3600000

@@ -79,7 +79,7 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					_ = s.Exit(opts...)
 					return
 				}
-				if !good || closing || st.triedToday || len(s.LongOrders) > 0 {
+				if !good || closing || st.triedToday || s.Orders().Count(strat.Long) > 0 {
 					return
 				}
 				if since, ok := kit.MinutesSinceOpen(s); ok && since < skipOpen {

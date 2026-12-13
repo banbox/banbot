@@ -117,10 +117,10 @@ func TestE2EEquityOptions(t *testing.T) {
 			do      func(s *strat.StratJob)
 		}
 		steps := []step{
-			{c100.Symbol, "2024-06-12 11:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "long_itm", Amount: 2}) }},
-			{c115.Symbol, "2024-06-12 11:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "long_otm", Amount: 1}) }},
+			{c100.Symbol, "2024-06-12 11:30", func(s *strat.StratJob) { _ = s.SubmitEnter(&strat.EnterReq{Tag: "long_itm", Amount: 2}) }},
+			{c115.Symbol, "2024-06-12 11:30", func(s *strat.StratJob) { _ = s.SubmitEnter(&strat.EnterReq{Tag: "long_otm", Amount: 1}) }},
 			{c105.Symbol, "2024-06-12 11:30", func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "short_itm", Short: true, Amount: 1})
+				_ = s.SubmitEnter(&strat.EnterReq{Tag: "short_itm", Short: true, Amount: 1})
 			}},
 		}
 		cfg := fmt.Sprintf(`
@@ -145,7 +145,7 @@ run_policy:
 				},
 				Handlers: strat.Handlers{
 					OnBar: func(s *strat.StratJob) {
-						if s.IsWarmUp {
+						if s.IsWarmUp() {
 							return
 						}
 						for _, st := range steps {
@@ -277,8 +277,8 @@ run_policy:
 				},
 				Handlers: strat.Handlers{
 					OnBar: func(s *strat.StratJob) {
-						if !s.IsWarmUp && nyKey(s.Env.TimeStop) == "2024-03-01 10:30" {
-							_ = s.Orders().Open(&strat.EnterReq{Tag: "carry", Amount: 100_000})
+						if !s.IsWarmUp() && nyKey(s.Env.TimeStop) == "2024-03-01 10:30" {
+							_ = s.SubmitEnter(&strat.EnterReq{Tag: "carry", Amount: 100_000})
 						}
 					},
 				},

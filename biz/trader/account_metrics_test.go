@@ -177,7 +177,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 							if barIdx == 0 {
 								// Open BTC long with RiskRate=0.02 (2% of 10000 = $200 risk), SL distance = 10% (100 on 1000) => LegalCost = 2000, TakeProfit = 2000 (+100%, +$2000 profit).
 								req := &strat.EnterReq{Tag: "btc_long", RiskRate: 0.02, StopLossVal: 100, TakeProfit: 2000}
-								if oErr := s.Orders().Open(req); oErr != nil {
+								if oErr := s.SubmitEnter(req); oErr != nil {
 									t.Errorf("BTC OpenOrder bar 0 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -187,7 +187,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 							if barIdx == 0 {
 								// Also open a small ETH long on bar 0 so multi-symbol open PnL coexists with BTC!
 								req := &strat.EnterReq{Tag: "eth_hold", LegalCost: 1000, StopLossVal: 20}
-								if oErr := s.Orders().Open(req); oErr != nil {
+								if oErr := s.SubmitEnter(req); oErr != nil {
 									t.Errorf("ETH OpenOrder bar 0 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -195,7 +195,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 								// At bar 3, BTC just hit TakeProfit (+2000 realized into wallet) in the SAME timestep!
 								// ETH sizes a new order with RiskRate=0.02, SL distance=10% => LegalCost must reflect compounded equity without double-counting BTC's old cached UnrealizedPOL!
 								req := &strat.EnterReq{Tag: "eth_compound", RiskRate: 0.02, StopLossVal: 10}
-								if oErr := s.Orders().Open(req); oErr != nil {
+								if oErr := s.SubmitEnter(req); oErr != nil {
 									t.Errorf("ETH OpenOrder bar 3 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -248,14 +248,10 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	stgy := deps.Strategies.NewStrategy(cfg.Policies[0])
 	jobA := &strat.StratJob{
 		Strat: stgy, Env: envA, DataHub: strat.NewDataHub(), Ins: exsA,
-		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
-		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
-	}
+		TimeFrame: tf, Account: "default"}
 	jobB := &strat.StratJob{
 		Strat: stgy, Env: envB, DataHub: strat.NewDataHub(), Ins: exsB,
-		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
-		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
-	}
+		TimeFrame: tf, Account: "default"}
 	engine.Of(jobA).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	engine.Of(jobB).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	deps.Strategies.SetJobMap("default", strat.Key(exsA, tf), map[string]*strat.StratJob{stgy.Name: jobA})

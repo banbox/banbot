@@ -44,9 +44,9 @@ func RankPick(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				})
 				for i, r := range rank {
 					switch {
-					case i < top && r.score > 0 && len(r.job.LongOrders) == 0:
+					case i < top && r.score > 0 && r.job.Orders().Count(strat.Long) == 0:
 						_ = r.job.Enter(strat.Long, strat.Tag("top_momentum"))
-					case i >= top && len(r.job.LongOrders) > 0:
+					case i >= top && r.job.Orders().Count(strat.Long) > 0:
 						_ = r.job.Exit(strat.Tag("dropped_out"))
 					}
 				}

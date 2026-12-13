@@ -530,11 +530,10 @@ func seedJobWithOrder(coreState *core.State, state *State, pair, tf, stratName s
 		Ins:       exs,
 		TimeFrame: tf,
 		Account:   config.DefAcc,
-		TPMaxs:    map[int64]float64{},
 	}
 	if entered {
-		job.EnteredNum = 1
-		job.LongOrders = []*ormo.InOutOrder{{}}
+		Of(job).SetProjectedOrders([]*ormo.InOutOrder{{}}, nil)
+		Of(job).SetOrderCounts(1, 1)
 	}
 	state.accJobs[config.DefAcc][strat.Key(exs, tf)] = map[string]*strat.StratJob{stratName: job}
 	items, ok := state.pairStrats[exs.ID]
@@ -568,8 +567,7 @@ func TestUpdatePairs_RemoveClose(t *testing.T) {
 	if exitCalls == 0 {
 		t.Fatalf("expected ExitOrders called")
 	}
-	job.EnteredNum = 0
-	job.LongOrders = nil
+	Of(job).SetProjectedOrders(nil, nil)
 	FinalizePairRotation(state)
 	if state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] != nil {
 		t.Fatalf("terminal pair-removal job was not finalized")
@@ -595,12 +593,11 @@ func TestFinalizePairRotationKeepsPendingOrderRoutable(t *testing.T) {
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
-		TPMaxs:    map[int64]float64{},
-		ShortOrders: []*ormo.InOutOrder{{
-			IOrder: &ormo.IOrder{ID: 1, Status: ormo.InOutStatusInit},
-			Enter:  &ormo.ExOrder{Status: ormo.OdStatusInit},
-		}},
 	}
+	Of(job).SetProjectedOrders(nil, []*ormo.InOutOrder{{
+		IOrder: &ormo.IOrder{ID: 1, Status: ormo.InOutStatusInit},
+		Enter:  &ormo.ExOrder{Status: ormo.OdStatusInit},
+	}})
 	Of(job).SetPairRemovalPending(true)
 	state.accJobs[config.DefAcc] = map[strat.EnvKey]map[string]*strat.StratJob{ek("BTC/USDT", "1s"): {stg.Name: job}}
 	state.pairStrats[pairID("BTC/USDT")] = map[string]*strat.TradeStrat{stg.Name: stg}
@@ -610,8 +607,8 @@ func TestFinalizePairRotationKeepsPendingOrderRoutable(t *testing.T) {
 		t.Fatal("pending pair-removal job was removed before its order reached terminal state")
 	}
 
-	job.ShortOrders[0].Status = ormo.InOutStatusFullExit
-	job.ShortOrders[0].Enter.Status = ormo.OdStatusClosed
+	Of(job).ExecutionSnapshot().ShortOrders[0].Status = ormo.InOutStatusFullExit
+	Of(job).ExecutionSnapshot().ShortOrders[0].Enter.Status = ormo.OdStatusClosed
 	FinalizePairRotation(state)
 	if state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] != nil {
 		t.Fatal("terminal pair-removal job was not finalized")
@@ -633,7 +630,7 @@ func TestUpdatePairs_RemoveHold(t *testing.T) {
 		t.Fatalf("expected removal")
 	}
 	job := state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")]["stg"]
-	if job == nil || job.MaxOpenLong != -1 || job.MaxOpenShort != -1 {
+	if job == nil || Of(job).ExecutionSnapshot().MaxOpenLong != -1 || Of(job).ExecutionSnapshot().MaxOpenShort != -1 {
 		t.Fatalf("job should be kept but disabled")
 	}
 	if exitCalls != 0 {
@@ -681,7 +678,6 @@ func TestUpdatePairs_RebuildsWarmsFromCurrentDataSubs(t *testing.T) {
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
-		TPMaxs:    map[int64]float64{},
 	}
 	state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")] = map[string]*strat.StratJob{"stg": job}
 	state.pairStrats[pairID("BTC/USDT")] = map[string]*strat.TradeStrat{"stg": job.Strat}
@@ -836,7 +832,6 @@ func TestFinalizePairRotationUsesBoundCoreAndDoesNotTouchOtherCore(t *testing.T)
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
-		TPMaxs:    map[int64]float64{},
 	}
 	Of(job).SetPairRemovalPending(true)
 	strategyState.accJobs[config.DefAcc] = map[strat.EnvKey]map[string]*strat.StratJob{
@@ -878,7 +873,6 @@ func TestFinalizePairRotationWithoutCoreTouchesNoCoreState(t *testing.T) {
 		Ins:       &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1s",
 		Account:   config.DefAcc,
-		TPMaxs:    map[int64]float64{},
 	}
 	Of(job).SetPairRemovalPending(true)
 	strategyState.accJobs[config.DefAcc] = map[strat.EnvKey]map[string]*strat.StratJob{
@@ -903,11 +897,11 @@ func TestUpdatePairs_CloseOnRemoveMissingHookHasNoSideEffects(t *testing.T) {
 	seedJobWithOrder(coreState, state, "BTC/USDT", "1s", "stg", true)
 	stg := state.pairStrats[pairID("BTC/USDT")]["stg"]
 	job := state.accJobs[config.DefAcc][ek("BTC/USDT", "1s")]["stg"]
-	before := job.MaxOpenLong
+	before := Of(job).ExecutionSnapshot().MaxOpenLong
 	if _, err := UpdatePairs(stg, PairUpdateReq{StrategyState: state, Core: coreState, Remove: []string{"BTC/USDT"}, CloseOnRemove: true}); err == nil {
 		t.Fatal("expected error without ExitOrders hook")
 	}
-	if Of(job).PairRemovalPending() || job.MaxOpenLong != before {
-		t.Fatalf("failed update left side effects: pending=%v maxLong=%d->%d", Of(job).PairRemovalPending(), before, job.MaxOpenLong)
+	if Of(job).PairRemovalPending() || Of(job).ExecutionSnapshot().MaxOpenLong != before {
+		t.Fatalf("failed update left side effects: pending=%v maxLong=%d->%d", Of(job).PairRemovalPending(), before, Of(job).ExecutionSnapshot().MaxOpenLong)
 	}
 }

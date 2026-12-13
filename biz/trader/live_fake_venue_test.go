@@ -92,7 +92,7 @@ func fvBarErr(rt *fvRuntime, symbol, at string, price float64, do func(*strat.St
 	rt.w.setPrice(symbol, price)
 	env := rt.env
 	env.script = func(job *strat.StratJob) {
-		if do != nil && !job.IsWarmUp && job.Ins.Symbol == symbol {
+		if do != nil && !job.IsWarmUp() && job.Ins.Symbol == symbol {
 			do(job)
 		}
 	}
@@ -110,7 +110,7 @@ func fvBarErr(rt *fvRuntime, symbol, at string, price float64, do func(*strat.St
 
 func fvOpenLong(t *testing.T, tag string, amount float64) func(*strat.StratJob) {
 	return func(job *strat.StratJob) {
-		if err := job.Orders().Open(&strat.EnterReq{Tag: tag, Amount: amount}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: tag, Amount: amount}); err != nil {
 			t.Fatalf("open %s: %v", tag, err.Short())
 		}
 	}
@@ -278,7 +278,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		fvBar(rt, "BTC/USDT:USDT", "2030-03-06 08:00", 100, nil)
 		done := fvAsync(func() {
 			feedErr = fvBarErr(rt, "BTC/USDT:USDT", "2030-03-06 09:00", 100, func(job *strat.StratJob) {
-				if err := job.Orders().Open(&strat.EnterReq{Tag: "btc", Amount: 1}); err != nil {
+				if err := job.SubmitEnter(&strat.EnterReq{Tag: "btc", Amount: 1}); err != nil {
 					t.Errorf("open: %v", err.Short())
 				}
 			})
@@ -461,7 +461,7 @@ func fvStartRoll(t *testing.T, w *fvWorld, rt *fvRuntime, open bool) *fvRoll {
 	}
 	if open {
 		r.bar("2030-03-06 09:00", 5000, func(job *strat.StratJob) {
-			if err := job.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
+			if err := job.SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
 				t.Fatalf("open: %v", err.Short())
 			}
 		})

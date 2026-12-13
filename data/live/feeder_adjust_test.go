@@ -135,7 +135,9 @@ func (r *adjRun) add(ins *orm.Instrument, raw []*orm.DataSeries, line *orm.Facto
 			Name: "s",
 		},
 	}, Ins: ins, TimeFrame: "1m", Account: "acc",
-		LongSLPrice: 90, LongTPPrice: 120, DataHub: strat.NewDataHub()}
+		DataHub: strat.NewDataHub()}
+	engine.Of(job).Eng().SetOrderExtreme(1, 90)
+	engine.Of(job).Eng().SetOrderExtreme(2, 120)
 	r.jobs[ins.ID] = job
 	r.state.SetJobMap("acc", strat.Key(ins, "1m"), map[string]*strat.StratJob{"s": job})
 	for _, tf := range []string{"1m", "5m"} {
@@ -187,7 +189,7 @@ func (r *adjRun) onBar(ins *orm.Instrument, job *strat.StratJob, evt *orm.DataSe
 	r.recs[ins.ID] = append(r.recs[ins.ID], rec)
 	if evt.IsWarmUp {
 		if _, seen := r.slAtReplay[ins.ID]; r.started && !seen {
-			r.slAtReplay[ins.ID] = job.LongSLPrice
+			r.slAtReplay[ins.ID] = engine.Of(job).Eng().OrderExtreme(1)
 		}
 		return
 	}

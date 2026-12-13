@@ -314,7 +314,7 @@ func sharedPerfClose(t *testing.T, f *sharedTriggerFixture, bar int64, exitPrice
 	f.entry(t, &strat.EnterReq{Tag: "e", Amount: 1})
 	f.observe(t, exitPrice, bar+1)
 	if partialFirst {
-		if err := f.job.Orders().Close(&strat.ExitReq{Tag: "half", ExitRate: 0.5}); err != nil {
+		if err := f.job.SubmitExit(&strat.ExitReq{Tag: "half", ExitRate: 0.5}); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := f.manager.ProcessOrders(f.job); err != nil {
@@ -322,7 +322,7 @@ func sharedPerfClose(t *testing.T, f *sharedTriggerFixture, bar int64, exitPrice
 		}
 		f.observe(t, exitPrice, bar+2)
 	}
-	if err := f.job.Orders().Close(&strat.ExitReq{Tag: "all"}); err != nil {
+	if err := f.job.SubmitExit(&strat.ExitReq{Tag: "all"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.manager.ProcessOrders(f.job); err != nil {

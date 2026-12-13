@@ -73,8 +73,8 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 		Ins:       &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		TimeFrame: "1m",
 		Account:   config.DefAcc,
-		IsWarmUp:  true,
 	}
+	engine.Of(job).SetWarmUp(true)
 	bar := &orm.InfoKline{
 		PairTFKline: &banexg.PairTFKline{
 			Kline:     banexg.Kline{Time: 1_700_000_000_000},

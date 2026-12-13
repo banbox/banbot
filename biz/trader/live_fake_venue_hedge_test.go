@@ -39,7 +39,7 @@ func fvHedgedRoundTrip(t *testing.T, closeDay, wantOffset string) {
 	// two lots opened today, closed the same day: today's quantity is closed
 	// with close_today
 	r.bar("2030-03-06 09:00", 5000, func(job *strat.StratJob) {
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
+		if err := job.SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -60,7 +60,7 @@ func fvHedgedRoundTrip(t *testing.T, closeDay, wantOffset string) {
 		// by order id: the minimum holding time of a bulk exit is measured against the wall clock, the fake
 		// venue's clock runs ahead of it
 		for _, od := range fvOpenOrders(rt, fvAccFut) {
-			if err := job.Orders().Close(&strat.ExitReq{Tag: "all", OrderID: od.ID}); err != nil {
+			if err := job.SubmitExit(&strat.ExitReq{Tag: "all", OrderID: od.ID}); err != nil {
 				t.Fatalf("close: %v", err.Short())
 			}
 		}

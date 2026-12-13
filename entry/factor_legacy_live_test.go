@@ -238,18 +238,18 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		Spec: strat.Spec{
 			Name: "legacy",
 		},
-	}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+	}, Ins: symbol, TimeFrame: "1m", Account: "default"}
 	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
+	if err := job.SubmitEnter(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _, orderErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)
 	if orderErr != nil || len(entries) != 1 || entries[0].Enter.Filled != 1 {
 		t.Fatalf("seed real TS entry: %v %v", entries, orderErr)
 	}
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "pending-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2}); err != nil {
+	if err := job.SubmitEnter(&strat.EnterReq{Tag: "pending-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2}); err != nil {
 		t.Fatal(err)
 	}
 	pending, _, pendingErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)
@@ -326,9 +326,9 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			Spec: strat.Spec{
 				Name: "legacy",
 			},
-		}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
+		}, Ins: symbol, TimeFrame: "1m", Account: "default"}
 		liveJob.Strat.OnData = func(s *strat.StratJob, event *strat.DataEvent) {
-			if s.IsWarmUp {
+			if s.IsWarmUp() {
 				warmupCallbacks++
 				if event.Raw("nullable") != nil || event.Raw("integer") != int64(symbol.ID) {
 					callbackErr = errors.New("warmup changed custom field type/NULL")

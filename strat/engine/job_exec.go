@@ -96,39 +96,11 @@ func (e Job) WithOrderEvent(eventID string, callback func()) {
 // ExecutionSnapshot returns a coherent copy of the job's mutable execution state.
 func (e Job) ExecutionSnapshot() strat.ExecutionSnapshot { return e.Eng().ExecutionSnapshot() }
 
-func (e Job) SetWarmUp(value bool) {
-	s := e.StratJob
-	if s == nil {
-		return
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	s.IsWarmUp = value
-	state.Mu.Unlock()
-}
+func (e Job) SetWarmUp(value bool) { e.Eng().SetWarmUp(value) }
 
-func (e Job) PendingEntryCount() int {
-	s := e.StratJob
-	if s == nil {
-		return 0
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	num := len(s.Entrys)
-	state.Mu.Unlock()
-	return num
-}
+func (e Job) PendingEntryCount() int { return e.Eng().PendingEntryCount() }
 
-func (e Job) SetOpenLimits(long, short int) {
-	s := e.StratJob
-	if s == nil {
-		return
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	s.MaxOpenLong, s.MaxOpenShort = long, short
-	state.Mu.Unlock()
-}
+func (e Job) SetOpenLimits(long, short int) { e.Eng().SetOpenLimits(long, short) }
 
 func (e Job) SetPairRemovalPending(value bool) {
 	s := e.StratJob
@@ -153,48 +125,14 @@ func (e Job) PairRemovalPending() bool {
 	return pending
 }
 
-func (e Job) SetOrderCounts(orderNum, enteredNum int) {
-	s := e.StratJob
-	if s == nil {
-		return
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	s.OrderNum, s.EnteredNum = orderNum, enteredNum
-	state.Mu.Unlock()
-}
+func (e Job) SetOrderCounts(orderNum, enteredNum int) { e.Eng().SetOrderCounts(orderNum, enteredNum) }
 
-// SetProjectedOrders publishes shared-ledger compatibility membership under
-// the same lock used by callback snapshots and request admission.
+// SetProjectedOrders publishes shared-ledger compatibility membership under the job lock.
 func (e Job) SetProjectedOrders(long, short []*ormo.InOutOrder) {
-	s := e.StratJob
-	if s == nil {
-		return
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	defer state.Mu.Unlock()
-	s.LongOrders = append([]*ormo.InOutOrder(nil), long...)
-	s.ShortOrders = append([]*ormo.InOutOrder(nil), short...)
-	s.OrderNum = len(long) + len(short)
-	s.EnteredNum = 0
-	for _, od := range append(append([]*ormo.InOutOrder(nil), long...), short...) {
-		if od.Enter != nil && od.Enter.Filled > 0 {
-			s.EnteredNum++
-		}
-	}
+	e.Eng().SetProjectedOrders(long, short)
 }
 
-func (e Job) AddOrderCount(delta int) {
-	s := e.StratJob
-	if s == nil || delta == 0 {
-		return
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	s.OrderNum += delta
-	state.Mu.Unlock()
-}
+func (e Job) AddOrderCount(delta int) { e.Eng().AddOrderCount(delta) }
 
 // DrainOrderRequests atomically takes pending requests. Processing and
 // callbacks happen after the lock is released, so a callback can safely queue
@@ -203,18 +141,7 @@ func (e Job) DrainOrderRequests() ([]*strat.EnterReq, []*strat.ExitReq) {
 	return e.Eng().DrainOrderRequests()
 }
 
-func (e Job) DropEntryRequests() []*strat.EnterReq {
-	s := e.StratJob
-	if s == nil {
-		return nil
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	enters := s.Entrys
-	s.Entrys = nil
-	state.Mu.Unlock()
-	return enters
-}
+func (e Job) DropEntryRequests() []*strat.EnterReq { return e.Eng().DropEntryRequests() }
 
 // BeginOrderProcessing starts the job-owned order drain, serializing concurrent order-event and bar-triggered
 // processing for one job. A recursive ProcessOrders call from OnOrderChange returns immediately; the owning loop
@@ -248,24 +175,8 @@ func (e Job) EndOrderProcessing() {
 	state.Mu.Unlock()
 }
 
-// FinishOrderProcessing atomically releases the active drain only when no request is waiting. A producer can
-// enqueue while the processor is deciding whether its queue is empty; checking and clearing the flag under the
-// same mutex closes that hand-off race. It returns false when the caller must run another drain iteration.
-func (e Job) FinishOrderProcessing() bool {
-	s := e.StratJob
-	if s == nil {
-		return true
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	if len(s.Entrys) > 0 || len(s.Exits) > 0 {
-		state.Mu.Unlock()
-		return false
-	}
-	state.Processing = false
-	state.Mu.Unlock()
-	return true
-}
+// FinishOrderProcessing releases the active drain only when no request is waiting; false means run another drain iteration.
+func (e Job) FinishOrderProcessing() bool { return e.Eng().FinishOrderProcessing() }
 
 // HoldRollEntry holds a roll entry until the new contract has a price (see StratJob.RollEntry).
 func (e Job) HoldRollEntry(req *strat.EnterReq) { e.Eng().HoldRollEntry(req) }
@@ -345,27 +256,18 @@ func (e Job) JobKey() strat.JobKey {
 }
 
 // LastBarEndMS returns the bar end recorded by InitBar for off-callback readers.
-func (e Job) LastBarEndMS() int64 {
-	s := e.StratJob
-	if s == nil {
-		return 0
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	last := s.LastBarMS
-	state.Mu.Unlock()
-	return last
-}
+func (e Job) LastBarEndMS() int64 { return e.Eng().LastBarEndMS() }
+
+// CheckMS returns the time of the last signal processing.
+func (e Job) CheckMS() int64 { return e.Eng().CheckMS() }
 
 // OrderCounts returns the number of unfinished and of entered orders.
-func (e Job) OrderCounts() (orderNum, enteredNum int) {
-	s := e.StratJob
-	if s == nil {
-		return 0, 0
-	}
-	state := Of(s).Eng().Exec()
-	state.Mu.Lock()
-	orderNum, enteredNum = s.OrderNum, s.EnteredNum
-	state.Mu.Unlock()
-	return orderNum, enteredNum
+func (e Job) OrderCounts() (orderNum, enteredNum int) { return e.Eng().OrderCounts() }
+
+// SetRequests replaces the queued entry and exit requests.
+func (e Job) SetRequests(entries []*strat.EnterReq, exits []*strat.ExitReq) {
+	e.Eng().SetRequests(entries, exits)
 }
+
+// SetLastBarEndMS records the end time of the previous bar.
+func (e Job) SetLastBarEndMS(ms int64) { e.Eng().SetLastBarEndMS(ms) }

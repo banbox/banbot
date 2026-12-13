@@ -233,18 +233,14 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 		}
 		prices.SetBarPriceAt(barStopMS, exSymbols[i], sp.price)
 		job := jobWith(&strat.StratJob{
-			Strat:         stgy,
-			Env:           env,
-			DataHub:       strat.NewDataHub(),
-			Ins:           exSymbols[i],
-			TimeFrame:     "1h",
-			Account:       "default",
-			CloseLong:     true,
-			CloseShort:    true,
-			ExgStopLoss:   true,
-			ExgTakeProfit: true,
-			LastBarMS:     barStopMS,
+			Strat:     stgy,
+			Env:       env,
+			DataHub:   strat.NewDataHub(),
+			Ins:       exSymbols[i],
+			TimeFrame: "1h",
+			Account:   "default",
 		}, strat.Runtime{Symbols: symState})
+		Of(job).SetLastBarEndMS(barStopMS)
 		Of(job).BindRuntimeState(stratState, coreState, clock)
 		Of(job).BindRuntimeMarket(prices, clock)
 		jobsBySym[sp.symbol] = job
@@ -303,7 +299,7 @@ func (h *rebalanceTestHarness) setPrice(symbol string, newPrice float64) {
 	job := h.jobsBySym[symbol]
 	nextOpenMS := job.Env.TimeStop
 	_ = job.Env.OnBar(nextOpenMS, newPrice, newPrice*1.01, newPrice*0.99, newPrice, 10_000, newPrice*10_000, 5_000, 500)
-	job.LastBarMS = job.Env.TimeStop
+	Of(job).SetLastBarEndMS(job.Env.TimeStop)
 	h.clock.SetTimeMS(job.Env.TimeStop)
 	h.prices.SetBarPriceAt(job.Env.TimeStop, job.Ins, newPrice)
 }
@@ -417,12 +413,12 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		r1.Actions[2].Symbol != "SOL/USDT:USDT" || math.Abs(r1.Actions[2].LegalCost-1500) > 1e-9 {
 		t.Fatalf("Step 1 action sequence mismatch: %+v", r1.Actions)
 	}
-	if len(h.jobsBySym["XRP/USDT:USDT"].Entrys) != 0 {
+	if len(Of(h.jobsBySym["XRP/USDT:USDT"]).ExecutionSnapshot().Entrys) != 0 {
 		t.Fatal("expected dust XRP order (< MinCost) to be skipped")
 	}
 
 	// Verify protective StopLoss / TakeProfit / CallbackPct / Leverage on queued EnterReq!
-	btcEntry := h.jobsBySym["BTC/USDT:USDT"].Entrys[0]
+	btcEntry := Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Entrys[0]
 	if btcEntry.Tag != DefaultBatchRebalanceTag ||
 		math.Abs(btcEntry.StopLoss-47_500) > 1e-6 ||
 		math.Abs(btcEntry.TakeProfit-55_000) > 1e-6 ||
@@ -430,7 +426,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		btcEntry.Leverage != 3 {
 		t.Fatalf("BTC protective EnterReq mismatch: %+v", btcEntry)
 	}
-	ethEntry := h.jobsBySym["ETH/USDT:USDT"].Entrys[0]
+	ethEntry := Of(h.jobsBySym["ETH/USDT:USDT"]).ExecutionSnapshot().Entrys[0]
 	if !ethEntry.Short ||
 		math.Abs(ethEntry.StopLoss-2_625) > 1e-6 ||
 		math.Abs(ethEntry.TakeProfit-2_250) > 1e-6 {
@@ -472,11 +468,11 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 			t.Fatalf("action[%d] = %+v, expected Pass 1 close/reduce before any open", i, r3.Actions[i])
 		}
 	}
-	btcReduce := h.jobsBySym["BTC/USDT:USDT"].Exits[0]
+	btcReduce := Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Exits[0]
 	if btcReduce.Dirt != core.OdDirtLong || math.Abs(btcReduce.ExitRate-0.5) > 1e-9 || btcReduce.Tag != "cta_reb" {
 		t.Fatalf("BTC partial reduce ExitReq = %+v, want Dirt=Long ExitRate=0.5", btcReduce)
 	}
-	ethClose := h.jobsBySym["ETH/USDT:USDT"].Exits[0]
+	ethClose := Of(h.jobsBySym["ETH/USDT:USDT"]).ExecutionSnapshot().Exits[0]
 	if ethClose.Dirt != core.OdDirtShort || ethClose.ExitRate != 1 {
 		t.Fatalf("ETH reversal close ExitReq = %+v, want Dirt=Short ExitRate=1", ethClose)
 	}
@@ -540,13 +536,13 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 	if r1.OpenedCount != 3 {
 		t.Fatalf("expected all 3 scaled legs (including 1%% SOL leg from flat) to open, got %+v", r1)
 	}
-	if math.Abs(h.jobsBySym["BTC/USDT:USDT"].Entrys[0].LegalCost-4000) > 1e-6 ||
-		math.Abs(h.jobsBySym["ETH/USDT:USDT"].Entrys[0].LegalCost-3000) > 1e-6 ||
-		math.Abs(h.jobsBySym["SOL/USDT:USDT"].Entrys[0].LegalCost-100) > 1e-6 {
+	if math.Abs(Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost-4000) > 1e-6 ||
+		math.Abs(Of(h.jobsBySym["ETH/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost-3000) > 1e-6 ||
+		math.Abs(Of(h.jobsBySym["SOL/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost-100) > 1e-6 {
 		t.Fatalf("scaled LegalCosts mismatch: BTC=%v ETH=%v SOL=%v",
-			h.jobsBySym["BTC/USDT:USDT"].Entrys[0].LegalCost,
-			h.jobsBySym["ETH/USDT:USDT"].Entrys[0].LegalCost,
-			h.jobsBySym["SOL/USDT:USDT"].Entrys[0].LegalCost)
+			Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost,
+			Of(h.jobsBySym["ETH/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost,
+			Of(h.jobsBySym["SOL/USDT:USDT"]).ExecutionSnapshot().Entrys[0].LegalCost)
 	}
 	h.applySimFills(t)
 
@@ -558,10 +554,10 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 	r2 := h.rebalance([]*strat.StratJob{h.jobsBySym["BTC/USDT:USDT"]}, map[string]float64{
 		"BTC/USDT:USDT": 0.40,
 	}, BatchRebalanceOpts{})
-	if r2.ReducedCount != 1 || len(h.jobsBySym["BTC/USDT:USDT"].Exits) != 1 {
+	if r2.ReducedCount != 1 || len(Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Exits) != 1 {
 		t.Fatalf("expected mark-to-market overweight BTC to be reduced, got %+v", r2)
 	}
-	gotExitRate := h.jobsBySym["BTC/USDT:USDT"].Exits[0].ExitRate
+	gotExitRate := Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Exits[0].ExitRate
 	if math.Abs(gotExitRate-0.30) > 1e-6 {
 		t.Fatalf("mark-to-market BTC ExitRate = %.8f, want 0.30", gotExitRate)
 	}
@@ -605,7 +601,7 @@ func TestInverseVolWeightsRiskParityAndCacheAlignment(t *testing.T) {
 			if bErr := job.Env.OnBar(openMS, sp.price, sp.price+half, sp.price-half, sp.price, 10_000, sp.price*10_000, 5_000, 500); bErr != nil {
 				t.Fatal(bErr)
 			}
-			job.LastBarMS = job.Env.TimeStop
+			Of(job).SetLastBarEndMS(job.Env.TimeStop)
 			h.clock.SetTimeMS(job.Env.TimeStop)
 			h.prices.SetBarPriceAt(job.Env.TimeStop, job.Ins, sp.price)
 		}

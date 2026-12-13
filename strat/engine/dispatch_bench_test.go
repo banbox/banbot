@@ -37,8 +37,7 @@ func dispatchBenchState(b testing.TB, sids int, withEvents bool) (*State, []*str
 		if withEvents {
 			stg.OnEvent = func(*strat.StratJob, *strat.Event) {}
 		}
-		job := jobWith(&strat.StratJob{Ins: ins, Env: env, TimeFrame: "1h", Strat: stg, Account: "default",
-			TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}, strat.Runtime{Host: state})
+		job := jobWith(&strat.StratJob{Ins: ins, Env: env, TimeFrame: "1h", Strat: stg, Account: "default"}, strat.Runtime{Host: state})
 		byEnv[strat.EnvKey{Sid: sid, TF: "1h"}] = map[string]*strat.StratJob{"bench": job}
 		jobs = append(jobs, job)
 		const hour int64 = 3600000

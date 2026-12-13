@@ -805,16 +805,11 @@ func (p *jobPass) prepareAccountJob(account string, allowOpen bool) *errs.Error 
 			return nil
 		}
 		job = &strat.StratJob{
-			Strat:         stgy,
-			Env:           p.env,
-			Ins:           p.exs,
-			TimeFrame:     p.tf,
-			Account:       account,
-			TPMaxs:        make(map[int64]float64),
-			CloseLong:     true,
-			CloseShort:    true,
-			ExgStopLoss:   true,
-			ExgTakeProfit: true,
+			Strat:     stgy,
+			Env:       p.env,
+			Ins:       p.exs,
+			TimeFrame: p.tf,
+			Account:   account,
 		}
 		Of(job).Eng().SetRuntime(p.rt)
 		Of(job).Eng().InitDataHub()

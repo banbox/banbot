@@ -55,19 +55,19 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				if f != f || sl != sl { // NaN: not enough bars yet
 					return
 				}
-				if f < sl && len(s.LongOrders) > 0 {
+				if f < sl && s.Orders().Count(strat.Long) > 0 {
 					_ = s.Exit(strat.OnSide(strat.Long), strat.Tag("ma_down"))
 				}
-				if f > sl && len(s.ShortOrders) > 0 {
+				if f > sl && s.Orders().Count(strat.Short) > 0 {
 					_ = s.Exit(strat.OnSide(strat.Short), strat.Tag("ma_up"))
 				}
 				switch ta.Cross(fastMA, slowMA) {
 				case 1:
-					if len(s.LongOrders) == 0 {
+					if s.Orders().Count(strat.Long) == 0 {
 						_ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake))
 					}
 				case -1:
-					if s.Facts().Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+					if s.Facts().Rules().ShortAllowed && s.Orders().Count(strat.Short) == 0 {
 						_ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
 					}
 				}

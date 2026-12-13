@@ -46,19 +46,20 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 		Spec: strat.Spec{
 			Name: "s",
 		},
-	}, Ins: insA, TimeFrame: "1m", Account: "acc",
-		LongSLPrice: 90, ShortSLPrice: 110, LongTPPrice: 120, ShortTPPrice: 80, TPMaxs: map[int64]float64{1: 104},
-		LongOrders: []*ormo.InOutOrder{held},
-		Entrys: []*strat.EnterReq{{Limit: 99, Stop: 101, StopLoss: 95, StopLossVal: 4, StopLossLimit: 94, TakeProfit: 110,
-			TakeProfitVal: 11, TakeProfitLimit: 111, ActivationPrice: 105, Amount: 3, LegalCost: 300, StopLossRate: 0.5,
-			TakeProfits: []strat.TakeProfitTarget{{Price: 108, Val: 9, Limit: 107, Rate: 0.02, ExitRate: 0.5}}}},
-		Exits: []*strat.ExitReq{{Limit: 130, Amount: 2}}}
+	}, Ins: insA, TimeFrame: "1m", Account: "acc"}
+	Of(jobA).Eng().SetOrderExtreme(1, 104)
+	Of(jobA).SetProjectedOrders([]*ormo.InOutOrder{held}, nil)
+	Of(jobA).SetRequests([]*strat.EnterReq{{Limit: 99, Stop: 101, StopLoss: 95, StopLossVal: 4, StopLossLimit: 94, TakeProfit: 110,
+		TakeProfitVal: 11, TakeProfitLimit: 111, ActivationPrice: 105, Amount: 3, LegalCost: 300, StopLossRate: 0.5,
+		TakeProfits: []strat.TakeProfitTarget{{Price: 108, Val: 9, Limit: 107, Rate: 0.02, ExitRate: 0.5}}}},
+		[]*strat.ExitReq{{Limit: 130, Amount: 2}})
 	jobB := &strat.StratJob{Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "s",
 		},
-	}, Ins: insB, TimeFrame: "1m", Account: "acc",
-		LongSLPrice: 90, LongTPPrice: 120, ShortOrders: []*ormo.InOutOrder{other}}
+	}, Ins: insB, TimeFrame: "1m", Account: "acc"}
+	Of(jobB).Eng().SetOrderExtreme(2, 90)
+	Of(jobB).SetProjectedOrders(nil, []*ormo.InOutOrder{other})
 	// jobB also watches AAA on another timeframe (an informative subscription)
 	for _, ms := range []int64{0, 60_000} {
 		jobA.DataHub = hubWith(jobA.DataHub, adjTestBar(insA, "1m", ms, 100))
@@ -71,8 +72,8 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 	var seen []*orm.AdjEvent
 	state.AddAdjEventSub(func(evt *orm.AdjEvent) {
 		// observers run after the rescale
-		if jobA.LongSLPrice != 45 {
-			t.Errorf("observer ran before the rescale: %v", jobA.LongSLPrice)
+		if got := Of(jobA).Eng().OrderExtreme(1); got != 52 {
+			t.Errorf("observer ran before the rescale: %v", got)
 		}
 		seen = append(seen, evt)
 	})
@@ -83,23 +84,23 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 	if len(seen) != 1 || seen[0] != evt {
 		t.Fatalf("observer calls: %v", seen)
 	}
-	if jobA.LongSLPrice != 45 || jobA.ShortSLPrice != 55 || jobA.LongTPPrice != 60 || jobA.ShortTPPrice != 40 || jobA.TPMaxs[1] != 52 {
-		t.Fatalf("job levels: %+v %v", jobA, jobA.TPMaxs)
+	if got := Of(jobA).Eng().OrderExtreme(1); got != 52 {
+		t.Fatalf("tracked best price: %v", got)
 	}
-	req := jobA.Entrys[0]
+	req := Of(jobA).ExecutionSnapshot().Entrys[0]
 	if req.Limit != 49.5 || req.Stop != 50.5 || req.StopLoss != 47.5 || req.StopLossVal != 2 || req.StopLossLimit != 47 ||
 		req.TakeProfit != 55 || req.TakeProfitVal != 5.5 || req.TakeProfitLimit != 55.5 || req.ActivationPrice != 52.5 {
 		t.Fatalf("entry request prices: %+v", req)
 	}
 	// quantities, costs and rates are not price levels
-	if req.Amount != 3 || req.LegalCost != 300 || req.StopLossRate != 0.5 || jobA.Exits[0].Amount != 2 {
-		t.Fatalf("quantities changed: %+v %+v", req, jobA.Exits[0])
+	if req.Amount != 3 || req.LegalCost != 300 || req.StopLossRate != 0.5 || Of(jobA).ExecutionSnapshot().Exits[0].Amount != 2 {
+		t.Fatalf("quantities changed: %+v %+v", req, Of(jobA).ExecutionSnapshot().Exits[0])
 	}
 	if tp := req.TakeProfits[0]; tp.Price != 54 || tp.Val != 4.5 || tp.Limit != 53.5 || tp.Rate != 0.02 || tp.ExitRate != 0.5 {
 		t.Fatalf("ladder: %+v", tp)
 	}
-	if jobA.Exits[0].Limit != 65 {
-		t.Fatalf("exit request: %+v", jobA.Exits[0])
+	if Of(jobA).ExecutionSnapshot().Exits[0].Limit != 65 {
+		t.Fatalf("exit request: %+v", Of(jobA).ExecutionSnapshot().Exits[0])
 	}
 	// the order shared by the job and the open-order registry is rescaled exactly once
 	if held.GetStopLoss().Price != 45 || held.Enter.Average != 100 || held.Enter.Filled != 10 || held.InitPrice != 100 {
@@ -109,8 +110,8 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 		t.Fatalf("open order outside jobs: %+v %+v", orphan.IOrder, orphan.Enter)
 	}
 	// other instruments keep their levels
-	if jobB.LongSLPrice != 90 || jobB.LongTPPrice != 120 || other.Stop != 120 || other.Enter.Price != 118 {
-		t.Fatalf("unrelated instrument changed: %+v %+v", jobB, other.IOrder)
+	if Of(jobB).Eng().OrderExtreme(2) != 90 || other.Stop != 120 || other.Enter.Price != 118 {
+		t.Fatalf("unrelated instrument changed: %v %+v", Of(jobB).Eng().OrderExtreme(2), other.IOrder)
 	}
 	// DataHub views of the instrument are cleared in every job, views of other instruments are kept
 	for name, hub := range map[string]*strat.DataHub{"jobA": jobA.DataHub, "jobB": jobB.DataHub} {
@@ -130,11 +131,10 @@ func TestApplyAdjEventRescalesOnlyTheAffectedInstrument(t *testing.T) {
 	}
 
 	// post mode: the price space does not move, so nothing is rescaled and views are kept
-	jobA.LongSLPrice = 45
 	state.ApplyAdjEvent(&orm.AdjEvent{Sid: 7, Ins: insA, TimeMS: 180_000, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 1,
 		Mode: orm.AdjModePost})
-	if jobA.LongSLPrice != 45 || len(seen) != 2 {
-		t.Fatalf("post mode must only notify: %v %d", jobA.LongSLPrice, len(seen))
+	if got := Of(jobA).Eng().OrderExtreme(1); got != 52 || len(seen) != 2 {
+		t.Fatalf("post mode must only notify: %v %d", got, len(seen))
 	}
 	if view := jobA.DataHub.Get("1m", orm.SeriesSourceKline, 7); view.DoneMS == 0 {
 		t.Fatalf("views must be kept without a replay")

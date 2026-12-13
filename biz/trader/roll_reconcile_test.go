@@ -52,11 +52,11 @@ func TestReconcileRollsAfterRestart(t *testing.T) {
 	// the entry the manager recorded for the same leg is the one the roll holds
 	mgr.pending = []*strat.EnterReq{strat.RollEntryRequest(job.Strat.Name, od.ID, od.EnterTag, od.Short, 2, 0, 0, 0, 1)}
 	rolls.ReconcileRolls(st, mgrOf, inss[0].ID, zap.NewNop())
-	if !engine.Of(job).TakeRollEntries() || len(job.Entrys) != 1 {
-		t.Fatalf("held entries: %+v", job.Entrys)
+	if !engine.Of(job).TakeRollEntries() || len(engine.Of(job).ExecutionSnapshot().Entrys) != 1 {
+		t.Fatalf("held entries: %+v", engine.Of(job).ExecutionSnapshot().Entrys)
 	}
-	if job.Entrys[0].CommandID != strat.RollEntryCommandID(od.ID) {
-		t.Fatalf("the entry carries the identity of the old leg: %q", job.Entrys[0].CommandID)
+	if engine.Of(job).ExecutionSnapshot().Entrys[0].CommandID != strat.RollEntryCommandID(od.ID) {
+		t.Fatalf("the entry carries the identity of the old leg: %q", engine.Of(job).ExecutionSnapshot().Entrys[0].CommandID)
 	}
 }
 

@@ -69,8 +69,8 @@ type recMgr struct {
 }
 
 func (m *recMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	m.entries = append(m.entries, job.Entrys...)
-	job.Entrys = nil
+	m.entries = append(m.entries, engine.Of(job).ExecutionSnapshot().Entrys...)
+	engine.Of(job).DropEntryRequests()
 	return nil, nil, nil
 }
 

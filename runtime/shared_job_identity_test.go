@@ -22,7 +22,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacks(t *testing.T) {
 				Spec: strat.Spec{
 					Name: "legacy",
 				},
-			}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
+			}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
 			engine.Of(j).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 			engine.Of(j).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 			j.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
@@ -45,7 +45,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacks(t *testing.T) {
 	}
 	enter := func(j *strat.StratJob, req *strat.EnterReq) *ormo.InOutOrder {
 		t.Helper()
-		if err := j.Orders().Open(req); err != nil {
+		if err := j.SubmitEnter(req); err != nil {
 			t.Fatal(err)
 		}
 		rows, _, err := manager.ProcessOrders(j)
