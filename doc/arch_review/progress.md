@@ -247,3 +247,14 @@
 - 累计性能：串行交替 A/B 8 轮，基线 `18c8f67` → bridge，17 个基准 43 个子项无一回退超过 2%（最大 TS 32 列热路径 +2.0%、`SeriesToKLines` +1.1%）；回测 −3.6%～−7%，因子截面/混合热路径 −10%～−19%，500 资产动量 −36%～−38%，成交落库约 −12%。完整表见 [architecture.md](../architecture.md) 第 4 节。
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
 - 评审条目：113 条中 107 条已完成；余 6 条为待用户决定（DATA-11、BIZ-1）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
+
+## 第 11 波（用户批准 banexg 改造与订单管理器合并）
+
+| 任务 | 内容 | 对应条目 | 状态 | 备注 |
+|---|---|---|---|---|
+| W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 进行中 | |
+| W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 进行中 | |
+| W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 进行中 | |
+| W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 进行中 | |
+| W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 进行中 | |
+
