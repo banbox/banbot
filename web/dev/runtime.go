@@ -47,11 +47,8 @@ type DevDeps struct {
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
-	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir() == "" {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
-	}
-	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Markets.Len() == 0) {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "complete dev runtime dependencies are required")
+	if err := devapi.CheckRuntime(deps.Data, deps.SetupOnly); err != nil {
+		return nil, err
 	}
 	return newDevServer(deps), nil
 }

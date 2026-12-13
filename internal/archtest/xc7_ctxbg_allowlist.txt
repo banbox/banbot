@@ -91,7 +91,6 @@ script/stratjs/adapter.go 1  # JS call without a bound runtime ctx
 tools/dataio/tools.go 3  # offline data tools CLI (composition root)
 web/base/api_kline.go 1  # handler fallback for a deps without a bound State
 web/dev/common/core.go 1  # web server lifecycle root
-web/dev/mcp_runtime.go 1  # bounded shutdown after the serving ctx is canceled
 web/live/access/auth.go 1  # request-less auth probe
 web/live/common/ledger.go 1  # dashboard fallback when no runtime State is bound
 web/live/dashboard/events_ws.go 2  # websocket session lifecycle root
@@ -99,6 +98,7 @@ web/live/gwlink/agent_api.go 1  # agent server lifecycle root
 web/live/main.go 1  # gateway link lifecycle root
 web/mcp/gateway/gateway.go 1  # bounded shutdown after the serving ctx is canceled
 web/workspace/deploy/deploy_process_output.go 1  # bounded external-process wait
+web/workspace/devapi/listen.go 1  # bounded shutdown after the serving ctx is canceled
 web/workspace/pkg/service.go 1  # service lifecycle root
 web/workspace/scriptrun/runner.go 2  # script run lifecycle root and bounded final save
 web/workspace/task/sched/backtest.go 1  # scheduler worker lifecycle root

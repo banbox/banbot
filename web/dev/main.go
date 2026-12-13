@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/gofiber/fiber/v2"
@@ -37,20 +36,15 @@ func NewCommand(factories ...ServerFactory) *cobra.Command {
 	if len(factories) > 1 {
 		panic("at most one dev server factory may be supplied")
 	}
-	if len(factories) == 1 {
-		return NewCommandWithFactory(factories[0])
-	}
-	return NewCommandWithFactory(nil)
+	return NewCommandWithFactory(append(factories, nil)[0])
 }
 
 // NewCommandWithFactory constructs the developer Web command over the runtime the factory supplies.
 func NewCommandWithFactory(factory ServerFactory) *cobra.Command {
-	return devapi.WebCommand(func(ag *CmdArgs) error {
-		if factory == nil {
-			return fmt.Errorf("typed dev server factory is required")
-		}
-		return runWebWithFactory(ag, factory)
-	})
+	if factory == nil {
+		return devapi.WebCommand(func(*CmdArgs) error { return fmt.Errorf("typed dev server factory is required") })
+	}
+	return devapi.WebCommand(func(ag *CmdArgs) error { return runWebWithFactory(ag, factory) })
 }
 
 func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
@@ -79,13 +73,13 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	}()
 	server.AgentWrite = ag.MCPWrite
 	server.WebBasic = ag.Password != ""
-	if !server.SetupOnly && ag.FactorResearch {
-		server.research.EnableFactorResearch()
-	}
-	if !server.SetupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host) {
-		server.deploy.EnableManaged()
-	}
 	if !server.SetupOnly {
+		if ag.FactorResearch {
+			server.research.EnableFactorResearch()
+		}
+		if ag.Password != "" && base.IsLoopbackHost(ag.Host) {
+			server.deploy.EnableManaged()
+		}
 		if err := server.RecoverTaskExecutions(); err != nil {
 			return err
 		}
@@ -94,14 +88,9 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 		server.Sched.Start()
 	}
-
 	app := base.NewGuardedApp(ag.Password)
 	if !server.SetupOnly {
-		base.RegApiKline(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
-		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir(), op.FiberOptions{})
-		hub := base.NewWsHub(server.Data)
-		defer func() { hub.Close(); hub.Join() }()
-		base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
+		defer devapi.MountMarket(app, server.Data, server.DataDir())()
 	}
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
@@ -121,15 +110,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 	}
 	if openURL := base.OpenURL(ag.OpenBrowser, ag.Host, ag.Port, sysx.IsDocker(), base.HasDesktopSession(), sysx.GetSystemLanguage()); openURL != "" {
-		// Only after the listener is up: a failed bind must not leave a dead tab behind.
-		app.Hooks().OnListen(func(fiber.ListenData) error {
-			go func() {
-				if err := openBrowser(openURL); err != nil {
-					server.Logger().Warn("open browser fail", zap.String("url", openURL), zap.Error(err))
-				}
-			}()
-			return nil
-		})
+		devapi.OpenOnListen(app, openURL, openBrowser, server.Logger())
 	}
 	return base.ListenWithContext(server.Ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }

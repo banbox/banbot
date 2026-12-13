@@ -11,7 +11,12 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banexg/errs"
+	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 )
 
@@ -72,4 +77,38 @@ func CloneSetupArgs(a *config.CmdArgs) *config.CmdArgs {
 	c.TimeFrames = slices.Clone(c.TimeFrames)
 	c.Tables = slices.Clone(c.Tables)
 	return &c
+}
+
+// MountMarket serves the kline, CSV and series WebSocket routes of a data runtime; the returned function
+// closes the WebSocket hub.
+func MountMarket(app *fiber.App, deps *data.RuntimeDeps, dataDir string) func() {
+	base.RegApiKline(app.Group("/api/kline"), *deps, op.FiberOptions{})
+	base.RegApiCsvAt(app.Group("/api/kline"), dataDir, op.FiberOptions{})
+	hub := base.NewWsHub(deps)
+	base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)
+	return func() { hub.Close(); hub.Join() }
+}
+
+// OpenOnListen opens url with open once the listener is up: a failed bind must not leave a dead tab behind.
+func OpenOnListen(app *fiber.App, url string, open func(string) error, log *zap.Logger) {
+	app.Hooks().OnListen(func(fiber.ListenData) error {
+		go func() {
+			if err := open(url); err != nil {
+				log.Warn("open browser fail", zap.String("url", url), zap.Error(err))
+			}
+		}()
+		return nil
+	})
+}
+
+// CheckRuntime verifies the data runtime a dev server needs: configuration and data directory, plus the full
+// dependency set unless the server runs setup-only.
+func CheckRuntime(deps *data.RuntimeDeps, setupOnly bool) *errs.Error {
+	if deps == nil || deps.Config == nil || deps.Config.DataDir() == "" {
+		return errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
+	}
+	if !setupOnly && (deps.Storage == nil || deps.Symbols == nil || deps.Core == nil || deps.Clock == nil || deps.Catalog == nil || deps.Markets.Len() == 0) {
+		return errs.NewMsg(errs.CodeParamRequired, "complete dev runtime dependencies are required")
+	}
+	return nil
 }
