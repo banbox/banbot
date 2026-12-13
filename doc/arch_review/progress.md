@@ -127,4 +127,13 @@
 | W4-ORM | 剩余 store 迁 Backend/VersionedTable（adj/fin/instrument/kline/srange）、srangesCache/insKlineLocks/SQLite 池入 Storage、SQLite 基础设施独立 | ORM-2(续), ORM-13(续), ORM-9(续), ORM-11 | 已合并 | refactor/w4-orm f336a9b1；orm 内引擎分支只在 backend 实现中（`TestEngineBranchesLiveInBackends`）；`orm/sqlitex`，ormo/ormu 不再依赖 orm；真库 srange 随机不变量 6/6 通过 |
 | W4-WEB | 剩余 MCP 工具与路由迁 Operation、web/dev 业务迁 workspace（调度/任务表/报告/打包/引导）、`normalizeLegacyFlags` 删除 | WEB-1/3(续), ENT-11(续) | 已合并 | refactor/w4-web …805f710d；web/dev 非测试代码 7634 行（≤8k）；业务迁入 `web/workspace/*` 15 个子包；`normalizeLegacyFlags` 删除；仅余 6 处直接 `mcp.Register` |
 
-第 5 波：配置 2 层化（FND-8）、策略 SDK 与引擎拆分（FND-2、FND-10、FND-11）、TSOrderMgr 统一（BIZ-1）、引擎注册（ENT-4）。第 6 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
+## 第 5 波（文件不相交并发）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W5-SDK | 策略 SDK 与引擎拆分：`strat` 只留小 `Ctx`（约 25 方法）、单一数据入口 `OnData`、类型化 Spec/Handlers、选项式下单；`strat/engine`、`strat/kit`；JS 适配器迁 `script/strat`；示例策略补齐 | FND-2, FND-10, FND-11 | 待启动 | |
+| W5-TSORDER | 时序订单门面统一 `TSOrderMgr = Projection + Submitter`，Shared/Hub 两套投影与 TP 阶梯合并，检查点统一为 Hub journal | BIZ-1, BIZ-10 | 待启动 | |
+| W5-ENGINE | `Engine` 接口 + `RegisterEngine`，mixed 作为 Composite；research 默认进程内后端；opt 拆 `opt/metrics`、`opt/report` | ENT-4, ENT-10(续), ENT-7(续) | 待启动 | |
+| W5-FLEDGER | `factor/backtest.Book` 并入 execution `Ledger` 接口（float64 快速实现 + 共用资金费/爆仓规则），指标统一到 `stats` | FAC-7 | 待启动 | |
+
+第 6 波：配置 2 层化（FND-8，单独进行，全仓消费方改动）。第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
