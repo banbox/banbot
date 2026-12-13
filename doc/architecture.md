@@ -1,6 +1,6 @@
 # banbot 当前架构与重构结果
 
-> 性质：v1.0.0-beta.2 之后的架构重构（第 1–9 波）的结果记录。前半部分描述**现在成立**的包布局、依赖方向和设计原则，以及守住它们的测试；后半部分记录七条主线各自做到了什么、哪些有意没做、性能结果、对用户的破坏性变更和待决事项。
+> 性质：v1.0.0-beta.2 之后的架构重构（第 1–10 波）的结果记录。前半部分描述**现在成立**的包布局、依赖方向和设计原则，以及守住它们的测试；后半部分记录七条主线各自做到了什么、哪些有意没做、性能结果、对用户的破坏性变更和待决事项。
 > 模块级的实现说明见 [project/README.md](project/README.md)（只描述当前实现）；评审条目的逐条状态见 [arch_review/](arch_review/)；每一波做了什么见 [arch_review/progress.md](arch_review/progress.md)。重构开始前的原始目标态方案保留在 git 历史中（`doc/architecture_refactor_plan.md`，提交 `7cf55a87` 及之前）。
 > 不变的硬约束：`orm.DataSeries.Values map[string]any` 是统一运行时模型（不引入 typed OHLCV 快速路径）；QuestDB 与 TimescaleDB 同等支持，QuestDB WAL 按“写后读异步”处理；banbot 内不写交易所专属逻辑；单账户单写者、先落库后发送；`calendar`/`rule`/`pricing` 保持纯标准库。
 
@@ -22,7 +22,7 @@
 | L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing`、`rule` |
 | L0 | `orm/sqlitex`、`banio`、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`sched`、`stats`、`sysx`、`textx`、`tools` |
 
-跨层之外，同层内另有这些被禁止的边：`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
+跨层之外，同层内另有这些被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
 ### 子树内部的方向
 
@@ -31,7 +31,7 @@
 | 子树 | 方向（只能由后者 import 前者） | 守卫 |
 |---|---|---|
 | `orm` | `orm < storage < calendarstore < catalog < roll < adjust < series < download < refdata < fin < archive < schemas`；`qdbx`、`sqlitex`、`ormo`、`ormu` 在栈外 | `TestOrmPackageDirection` |
-| `execution` | `dnum < ledger < store < account < {hub, venue}`，`sim` 并列且可 import 全部；`hub` 与 `venue` 互不 import；live 包不依赖 `orm` 与 `sim` | `TestExecutionLayering`、`TestExecutionDoesNotDependOnORM` |
+| `execution` | `dnum < ledger < store < account < {hub, venue}`，`sim`、`testkit` 并列且可 import 全部；`hub` 与 `venue` 互不 import；live 包不依赖 `orm` 与 `sim` | `TestExecutionLayering`、`TestExecutionDoesNotDependOnORM` |
 | `data` | `source`、`pipeline` 为叶子；`data`（根）→ source、pipeline；`fundamentals`、`spider`、`feaserver` → 根；`replay` → 根、source、fundamentals、pipeline；`live` → 再加 spider；`replay` 与 `live` 互不 import | `TestDataSubpackageDependencies` |
 | `factor` | `store < core < {inputs, portfolio, input}`；`panel` → core、inputs；`backtest` → core、store、portfolio；`account` → portfolio、research、backtest；`runner` → 以上全部；`strategies/statarb` → runner；`stat` 无依赖；`lab` 与生产隔离 | `TestFactorLayering`、`TestLabIsolated` |
 | `exg` | `venue < market`；`calendarsync`、`rulemap` 是叶子 | `TestExgLayering` |
@@ -47,13 +47,13 @@ runtime/, rtenv/       Process→Runtime 所有权；不可变 rtenv.Env；runti
 strat/                 策略 SDK（Spec+Handlers、OnData、选项式 Enter/Exit）；strat/engine 状态与派发；strat/kit 会话算法
 biz/{dashboard,account,rolls,orders,trader}, control/   订单门面、账户抽象、换月、远程命令与审批
 factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}, quant/risk, lab/
-execution/{dnum,ledger,store,account,hub,venue,sim}
+execution/{dnum,ledger,store,account,hub,venue,sim,testkit}
 data/{source,pipeline,replay,live,spider,fundamentals,sector,feaserver}, goods/, series/（契约层）
 orm/（模型）+ storage/qdbx/sqlitex/…（见上表）, derive/
 exg/{venue,market,calendarsync,rulemap}, calendar/, rule/, pricing/
 opt/{search,metrics,report,tools,repro}, notify/, rpc/, script/, live/, preflight/
 web/{op,opgen,dev/*,live/*,workspace/*,approval,mcp/*,wshub,connect,…}
-internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
+internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testenv,testutil}
 ```
 
 `project/README.md` §3 逐包列出每个目录的职责与文档归属，是目录级的权威索引。
@@ -65,19 +65,19 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 原则 | 现状 | 守卫 |
 |---|---|---|
 | 依赖只向下，反向通过端口 | `series` 契约层、`notify`、`strat.Host`、`execution/account` 能力接口、窄 `source.Env` 取代了原先的反向边与全局钩子；`allowedViolations` 为空 | `TestLayerRules` 及上表各子树测试 |
-| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 123 项，分布在 39 个包） |
+| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 121 项，分布在 41 个包） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
-| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 3 处、logfacade 1 处、ctxbg 259 处、timenow 278 处，后两者含逐处写明原因的墙钟/生命周期根） |
+| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 125 处、timenow 266 处，后两者含逐处写明原因的墙钟/生命周期根） |
 | 存储双后端对等、方言集中 | 引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性/表替换的唯一实现，`Replace` 只接受 `VerifiedPlan` | `TestEngineBranchesLiveInBackends`、`qdbx` 的超时/删前验证回归测试 |
 | 纯包保持纯 | 日历、规则、定价只依赖标准库 | `TestPurePackagesImportStdlibOnly` |
 | 执行层与回测/ORM 隔离 | live 执行包不依赖 `orm` 和 `sim`；业务层经能力接口使用执行层 | `TestExecutionDoesNotDependOnORM`、`TestBizDoesNotImportExecutionInternals` |
 | 适配层不长成业务 | `web/dev`、`web/live` 拆为领域子包，业务在 `web/workspace/*`（不依赖 Fiber）；每个 web 适配包非测试代码 ≤3000 行 | `TestWebAdapterPackagesStaySmall` |
 | 研究代码不进生产 | `lab/*` 不被生产包 import；生产统计内核在 `factor/stat` | `TestLabIsolated` |
-| 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`orderfsm` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
+| 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`execution/ledger/orderfsm_test.go` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
 | 性能是验收项 | 热路径改动用串行交替 A/B 对比，回退 ≤5%；JS 策略开销有倍数门禁 | `TestJSDualMAOverheadBound` 等；基准见 §4 |
 
-**尚无自动守卫的项**：单函数复杂度/长度门禁（W8-LONGFN 进行中，落地后补入此表）；包大小软门禁仅对 web 适配包生效。
+**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
 
 ---
 
@@ -91,9 +91,9 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 |---|---|
 | 数据管线 | 已完成。`data/pipeline.BarAssembler` 回测与实盘共用；`FeederSet + Driver` 取代泛型 Provider；订阅安装为状态机。1m→最细周期的组装仍在实盘 ingress（同一 BarAssembler 类型） |
 | 回测撮合 | **有意不统一**。回测专用撮合（`execution/sim`，bar 路径模型、float64、无持久化）与 dry_run 的 Paper 撮合保持分离（[match_decision.md](arch_review/match_decision.md)：回测改走 Paper 内存版约 +27%，落盘版约 16 倍，且语义无法表达）。已做的是零开销搬迁：撮合进 `execution/sim`、`LocalOrderMgr`→`SimBroker` 去实盘分支、execution 不再依赖 orm |
-| 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `tpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
-| 账本 | 已完成（方案调整）。`execution.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
-| 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离/组提交（EXE-11）由 W8-STORE 进行中 |
+| 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `TpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
+| 账本 | 已完成（方案调整）。`ledger.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
+| 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离（WAL 只读连接池）、同 owner 步内多笔 fill 组提交与订单/成交 payload 紧凑二进制已由 W8-STORE、W10-ORDERSTATE 合并（EXE-11） |
 | 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
 | 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
@@ -104,8 +104,8 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 |---|---|
 | `Env` + 窄 Deps | 已完成（W3-ENV）。`core.State` 拆分，`Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除 |
 | 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
-| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 123 项且只许减少；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
-| 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；orm/biz 树余下的白名单项由 W9-ORMKIT 与后续清理 |
+| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 121 项且只许减少；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
+| 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；余下的 ctxbg/timenow 白名单项随后续清理逐步下降 |
 | `CmdArgs` | 已完成（W10-CLI）。删除；`config` 只留 `LoadOptions`（加载器覆盖项）与 `LogOptions`，每个命令在 `cli/<group>` 有自己的 `Options`（`Bind/Validate`） |
 | 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
 
@@ -114,13 +114,13 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 拆分 | 状态 |
 |---|---|
 | `series` 契约包与全部反向边 | 已完成（W2-SERIES、W4-EDGES） |
-| `orm` | 已完成拆包（W7-ORMPKG）；约 4.4k 行 `*_kit.go` 测试夹具仍在生产包内，W9-ORMKIT 进行中；`*DBError` 错误码类型未引入 |
+| `orm` | 已完成拆包（W7-ORMPKG）；测试夹具已移入 `ormtest`/`storagetest`/`catalogtest`/`adjusttest`/`seriestest`（`TestTestSupportOnlyImportedByTests` 守卫）；`*DBError` 错误码类型未引入 |
 | `execution` | 已完成（W7-EXE、W2-SIM、W2-HUB）；根包无文件 |
-| `strat` → SDK/engine/kit | **部分完成**。`State`/注册表/派发/轮换迁入 `strat/engine`，JS 适配器迁 `script/stratjs`；StratJob 导出方法 142→45，目标 25–30 由 W9-SDKFACET 进行中 |
+| `strat` → SDK/engine/kit | 已完成。`State`/注册表/派发/轮换迁入 `strat/engine`，JS 适配器迁 `script/stratjs`；StratJob 直接方法 12 个，加值类型 facet `Orders()/Feeds()/Facts()/Wallet()`（W9-SDKFACET），引擎内核经 `internal/strathooks` 令牌门控，作者可见调用合计 43（原目标 25–30 未达到） |
 | `factor` | 已完成（W2-FACTOR、W8-FACTORPKG）。包目录名不带前缀，`RoundBarrier` 留在 core（它提交 `Session` fork） |
 | `data` | 已完成（W7-DATAPKG）。根包保留 `RuntimeDeps` 与 feeder 核心（与 `DBSeriesFeeder`/`BarWindowCache` 白盒耦合）；`tools` 移出库包 |
 | `biz` + `control` | 已完成（W7-BIZPKG）；`live` 包保留外壳/cron/`scriptsignal`，未并入 runtime |
-| `web/dev` → 适配层 + `web/workspace` | **部分完成**。业务进入 `web/workspace/*` 15 个子包，各适配包 ≤3k 行；`web/dev` 合计仍约 8k 行（目标 ≤5k） |
+| `web/dev` → 适配层 + `web/workspace` | **部分完成**。业务进入 `web/workspace/*` 16 个子包，各适配包 ≤3k 行；`web/dev` 合计仍约 8k 行（目标 ≤5k） |
 | `entry` → `cli/<group>` | 已完成（W10-CLI）。命令、flag、JSON 查询与 MCP 客户端工具在 `cli/*`；`entry` 只留组合根与类型化入口，`cli` 在 `entry` 之上 |
 | `utils` 解散 | 已完成（W4-EDGES） |
 | `exg` 拆 4 包 | **部分完成**（W8-EXG）。banbot 侧已拆；`VenueExchange` 兼容层由 `banexg.BanExchange` 全接口强制，须 banexg 联动，见 §6 |
@@ -132,7 +132,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 
 ### E. 存储层方言化与正确性
 
-已完成：`Backend` 方言接口（引擎分支只在 backend 内）、`VersionedTable`（corp_action、membership、calendar、fin、adj、instrument 别名、rule_history 共用）、`orm/qdbx`、QuestDB ILP 批写（本机 QuestDB 验证 NULL/缺失/自定义列）、`ledger.Apply` 纯函数 + 单次提交、`orderfsm` 全状态×事件表与穷举测试、被拒后迟到成交的人工重开命令。**未做**：EXE-11（W8-STORE 进行中）、`*DBError` 错误码类型。
+已完成：`Backend` 方言接口（引擎分支只在 backend 内）、`VersionedTable`（corp_action、membership、calendar、fin、adj、instrument 别名、rule_history 共用）、`orm/qdbx`、QuestDB ILP 批写（本机 QuestDB 验证 NULL/缺失/自定义列）、`ledger.Apply` 纯函数 + 单次提交、`orderfsm` 全状态×事件表与穷举测试、被拒后迟到成交的人工重开命令。**未做**：`*DBError` 错误码类型。
 
 ### F. 热路径专项
 
@@ -142,10 +142,10 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 
 | 项 | 结果 |
 |---|---|
-| Web Operation | 已完成。`Operation` 生成 Fiber 路由、MCP 工具、OpenAPI 3.1 与 `api.gen.ts`（`web/opgen`）；`CallFiber` 删除；统一 `APIError`、游标分页、认证→同源→权限适配；仍有 3 处直接 `mcp.Register` |
-| 策略 SDK | **部分完成**。`OnData` 单一入口、`Spec`/`Handlers`、选项式 `Enter/Exit`（值类型，冲突即报错）、`strat/kit`、7 个示例策略即测试、迁移指南 `bandoc/zh-CN/guide/strat_api_migration.md`；作者面方法数 25–30 的目标待 W9-SDKFACET |
+| Web Operation | 已完成。`Operation` 生成 Fiber 路由、MCP 工具、OpenAPI 3.1 与 `api.gen.ts`（`web/opgen`）；`CallFiber` 删除；统一 `APIError`、游标分页、认证→同源→权限适配；`web/mcp/gateway` 仍有 3 处直接 `mcp.RegisterExposed` |
+| 策略 SDK | **部分完成**。`OnData` 单一入口、`Spec`/`Handlers`、选项式 `Enter/Exit`（值类型，冲突即报错）、`strat/kit`、7 个示例策略即测试、迁移指南 `bandoc/zh-CN/guide/strat_api_migration.md`；StratJob 直接方法 12 个加 facet，作者可见调用合计 43 |
 | 配置 2 层化 | 已完成（见 B） |
-| CLI 每命令 Options | 未做（见 B） |
+| CLI 每命令 Options | 已完成（见 B） |
 | 日历 API | 已完成。`Calendar.Bind(tf) Grid`，ms 单口径，24x7 算术快路径 |
 
 ---
@@ -208,9 +208,8 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
    - `LastPriceFetcher` 的 tickers 回退；
    - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
 2. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
-3. **进程级状态的最后一批**：`globals_allowlist.txt` 余下 123 项中，只读查表 49 项，其余是进程级单例（见 runtime_context.md 第 9 节）；`orm`（聚合/复权规则）、`strat`、`entry`、`biz/trader` 子树内的项待各自包拆分完成后处理。
-4. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
-5. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
+3. **进程级状态的最后一批**：`globals_allowlist.txt` 余下 121 项中，只读查表 49 项，其余是进程级单例（见 runtime_context.md 第 9 节）；`orm`（聚合/复权规则）、`strat`、`entry`、`biz/trader` 子树内的项待各自包拆分完成后处理。
+4. **进行中的任务**：以 [progress.md](arch_review/progress.md) 的状态列为准；完成后更新它与对应模块的状态表。
 
 ---
 

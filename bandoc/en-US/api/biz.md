@@ -22,12 +22,8 @@ Order managers, wallets and traders are constructed only from `RuntimeDeps`; the
 
 ## Main Structures
 
-### OrderMgr
-Base order manager class that provides basic order management functionality.
-
-Main fields:
-- `Account`: Account name
-- `BarMS`: Current candlestick timestamp (milliseconds)
+### SimBroker
+The local order manager in `biz/orders` used by backtests and by simulated accounts without a trading venue; created by `InitSimOrderMgr`, its book is the `AccountLedger`.
 
 ### IOrderMgr
 Order manager interface that defines basic order management methods.
@@ -35,8 +31,6 @@ Order manager interface that defines basic order management methods.
 Main methods:
 - `ProcessOrders`: Process order requests
 - `EnterOrder`: Process entry orders
-- `EditOrder`: Submit an order modification (e.g. stop-loss/take-profit or trailing-stop change); turned into a pending command by execution managers, a no-op in the local backtest manager
-- `RelayOrders`: Copy existing orders into new orders under this manager (relay/takeover)
 - `ExitOpenOrders`: Process exit orders
 - `ExitOrder`: Process single order exit
 - `UpdateByDataSeries`: Update order status based on candlestick
@@ -44,13 +38,15 @@ Main methods:
 - `OnEnvEnd`: Handle environment end
 - `CleanUp`: Clean up resources
 
+`SimBroker` additionally implements `RelayOrders(orders)` (interface `SimOrderMgr`), which copies existing orders into new orders under this manager; `SharedOrderMgr` and `HubOrderMgr` additionally have `EditOrder(od, action)`, which submits an order modification (stop-loss/take-profit or trailing-stop change) as a pending command.
+
 ### AccountLedger
-The cash, position and fee book of a simulated account (back-test, dry_run without a trading venue): an in-memory `execution.Book` driven by the instruments' rule sets, the single source of truth of that account. Order admission and sizing, fills, account valuation and liquidation all go through it; `InOutOrder` quantities, fees and currencies are taken from the results the ledger returns. It is not safe for concurrent use; the simulated order manager serialises access. Obtain it with `VenueBalances.Ledger()`, which returns nil for a real account.
+The cash, position and fee book of a simulated account (back-test, dry_run without a trading venue): an in-memory `execution/ledger.Book` driven by the instruments' rule sets, the single source of truth of that account. Order admission and sizing, fills, account valuation and liquidation all go through it; `InOutOrder` quantities, fees and currencies are taken from the results the ledger returns. It is not safe for concurrent use; the simulated order manager serialises access. Obtain it with `VenueBalances.Ledger()`, which returns nil for a real account.
 
 Common read methods:
 - `Base() string`: The account base currency (config `base_currency`)
-- `Book() *execution.Book`: The underlying book
-- `Value() (execution.AccountValue, error)`: Valuation in the base currency; `Available` is false when a mark or a conversion rate is missing, and `MissingRates`/`MissingMarks` list what is missing
+- `Book() *ledger.Book`: The underlying book
+- `Value() (ledger.AccountValue, error)`: Valuation in the base currency; `Available` is false when a mark or a conversion rate is missing, and `MissingRates`/`MissingMarks` list what is missing
 - `Balances() map[string]LedgerBalance`: Cash per currency, `LedgerBalance{Free, Margin, Unsettled, Unrealized, Withdrawn}`
 - `Exposure(sid int32) Exposure`: Position of an instrument, `Exposure{Long, Short, LongSellable, ShortSellable, LongToday, ShortToday, LongYesterday, ShortYesterday}`; sellable quantity excludes T+N locks and quantity reserved by working orders
 - `FreeFunds() (float64, bool)`, `OpenPositions() []string`, `Rate(from, to string) (float64, bool)`
@@ -76,13 +72,13 @@ Main fields:
 - `Account`: Account name
 - `IsWatch`: Whether balance changes are being monitored
 
-Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLegal`, `LegalValue(kind LegalValueKind, symbols []string, withUPol bool)`) return amounts in the base currency, converted by the account's rates: the fixed rates of config `fx_rates` first, else the price of an instrument quoting the pair. A currency without a rate is not valued and is listed by `Unpriced() []string`; it is never assumed to be worth 1 or 0. `Base()` returns the base currency, `RateToBase(currency) (float64, bool)` the base-currency value of one unit, and `Value() (execution.AccountValue, error)` the full valuation of a simulated account.
+Methods with `Legal` in their name (`TotalLegal`, `AvaLegal`, `UnrealizedPOLLegal`, `LegalValue(kind LegalValueKind, symbols []string, withUPol bool)`) return amounts in the base currency, converted by the account's rates: the fixed rates of config `fx_rates` first, else the price of an instrument quoting the pair. A currency without a rate is not valued and is listed by `Unpriced() []string`; it is never assumed to be worth 1 or 0. `Base()` returns the base currency, `RateToBase(currency) (float64, bool)` the base-currency value of one unit, and `Value() (ledger.AccountValue, error)` the full valuation of a simulated account.
 
 ### Trader
 
-`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling; `FeedSeries` is a compatibility alias. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
+`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` constructs a trader. `FeedDataSeries(evt *orm.DataSeries) *errs.Error` drives strategy, indicators and order handling. Preserve extension fields and NULL/types in DataSeries.Values rather than reducing events to fixed OHLCV.
 
-At a continuous-futures roll the position handling (`rolls.RollPositions`, called by the observers of `LocalOrderMgr`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
+At a continuous-futures roll the position handling (`rolls.RollPositions`, called by the observers of `SimBroker`, `SharedOrderMgr` and `HubOrderMgr`; back-tests and embedded or Hub-hosted live / dry-run use the same function) follows `run_policy[].roll` (`auto` / `manual` / `close_only`): `auto` and `close_only` close old-contract orders with exit tag `roll` (`core.ExitTagRoll`), `auto` then reopens the same direction and quantity on the new contract, and `manual` only delivers the event; `Trader` hands the raw bar of the contract in effect to the order managers for matching and closes open dated futures with tag `expiry_guard` (`core.ExitTagExpiryGuard`) when at most `guard_days` trading days remain before expiry. See [continuous futures](../guide/strat_custom.md#continuous).
 
 
 ## Public Methods
@@ -149,7 +145,7 @@ Parameters:
 
 ## Factor-engine integration
 
-Trader.FeedDataSeries drives time-series jobs. Shared-account bridges project execution state rather than implementing another account. Factor strategies submit targets to the same account through `factor/runner.AccountSink`.
+Trader.FeedDataSeries drives time-series jobs. Shared-account bridges project execution state rather than implementing another account. Factor strategies submit targets to the same account through `factor/account.AccountSink`.
 
 [Factor API](factor.md) / [Guide](../guide/factor.md)
 
@@ -165,8 +161,6 @@ EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrde
 ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
 ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error)
 UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error
-EditOrder(od *ormo.InOutOrder, action string)
-RelayOrders(orders []*ormo.InOutOrder) *errs.Error
 ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error
 OnEnvEnd(evt *orm.DataSeries) *errs.Error
 CleanUp() *errs.Error
@@ -176,6 +170,6 @@ Embedded applications use `GetOdMgr(rt.Trading, account)`, `GetAllOdMgr(rt.Tradi
 
 Runtime.Accounts/AccountsMu provides mutable execution configuration shared by manager, wallet and job; the Config snapshot is read-only.
 
-Live and dry_run order managers always come from the execution module (`HubOrderMgr`, `SharedOrderMgr`); the support status of each live capability is listed in the support matrix of [Live trading](../guide/live_trading.md). Back-tests and simulated accounts without a trading venue are accounted by `LocalOrderMgr` and `AccountLedger`. Simulation/backtest balances do not certify real available funds. Shared execution retains `Unknown` or other unresolved states, blocks ordinary position changes and rejects blind retries with new commands. Recover with the original command ID and identical content, then verify exchange evidence. See [Shared accounts and Hub](../guide/execution.md).
+Live and dry_run order managers always come from the execution module (`HubOrderMgr`, `SharedOrderMgr`); the support status of each live capability is listed in the support matrix of [Live trading](../guide/live_trading.md). Back-tests and simulated accounts without a trading venue are accounted by `SimBroker` and `AccountLedger`. Simulation/backtest balances do not certify real available funds. Shared execution retains `Unknown` or other unresolved states, blocks ordinary position changes and rejects blind retries with new commands. Recover with the original command ID and identical content, then verify exchange evidence. See [Shared accounts and Hub](../guide/execution.md).
 
 See [Runtime API](runtime.md) and the [strategy guide](../guide/strat_custom.md).

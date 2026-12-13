@@ -16,8 +16,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `WsSubs []WsSub` - websocket 推送订阅：`WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}`，`Pairs` 为空表示当前品种；推送进入 `OnData`（`DataRoleLive/Trades/Depth`）
 - `DrawDownExit bool` - 是否启用回撤退出
 - `HedgeOff bool` -关闭合约双向持仓
-- `BatchInOut bool` - 是否在主周期 `OnData(RoleMain)`/`OnBar` 后批量执行入场/出场
-- `BatchInfo bool` - 是否在辅助周期 `OnData(RoleInfo)` 后执行批量处理
+- `BatchInOut bool` - 是否在主周期 `OnData(DataRoleMain)`/`OnBar` 后批量执行入场/出场
+- `BatchInfo bool` - 是否在辅助周期 `OnData(DataRoleInfo)` 后执行批量处理
 - `StakeRate float64` - 相对基础金额开单倍率
 - `StopLoss float64` - 此策略打开所有订单的默认止损比率（不带杠杆）
 - `StopEnterBars int` - 限价入场单超时K线数
@@ -239,7 +239,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 策略实例、任务、订单订阅和评分都属于任务的 `*engine.State`（`github.com/banbox/banbot/strat/engine`，`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`engine.NewState()` 在创建时对已注册工厂取快照。`engine.NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
 
 ### State.NewStrategy
-`(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。`CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。
+`(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。包级函数 `engine.CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。
 
 参数：
 - `pol *config.RunPolicyConfig` - 策略运行配置
@@ -301,8 +301,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `acc string` - 账户名称
 - `cb FnOdChange` - 订单变更回调函数
 
-### FireOdChange
-`FireOdChange(state *State, acc string, od *ormo.InOutOrder, evt int)` 触发订单变更事件。
+### State.FireOdChange
+`(state *State) FireOdChange(acc string, od *ormo.InOutOrder, evt int)` 触发订单变更事件。
 
 参数：
 - `state *State` - 所属任务的策略状态
@@ -312,8 +312,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 性能计算相关方法
 
-### CalcJobScores
-`CalcJobScores(strategyState *State, coreState *core.State, orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` 计算策略任务得分；三个状态任一为 nil 时返回错误。
+### State.CalcJobScores
+`(strategyState *State) CalcJobScores(orderState *ormo.OrderState, account string, sid int32, tf, stgy string) *errs.Error` 计算策略任务得分；三个状态任一为 nil 时返回错误。
 
 参数：
 - `account string` - 账户名称
@@ -324,7 +324,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 返回：
 - `*errs.Error` - 错误信息
 
-### CalcJobPerfs
+### CalcJobPerfs（`strat/perf` 包）
 计算策略任务性能。
 
 参数：
@@ -343,20 +343,20 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 系统管理相关方法
 
-### LoadStratJobs
-`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *catalog.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
+### State.LoadJobs
+`(strategyState *State) LoadJobs(pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderState *ormo.OrderState) (strat.Warms, map[string][]*ormo.InOutOrder, *errs.Error)` 把策略任务加载到所属任务的策略状态；策略状态及其订单状态必须提供。
 
 参数：
 - `pairs []*orm.Instrument` - 品种列表
-- `tfScores map[int32]map[string]float64` - 按 sid 的时间周期得分映射，可由 `CalcPairTfScores(state, symbols, exchange, pairs)` 得到
+- `tfScores map[int32]map[string]float64` - 按 sid 的时间周期得分映射，可由 `state.CalcPairTfScores(pairs)` 得到
 
 返回：
 - `Warms` - 即 `map[int32]map[string]int`：每个 sid 各周期所需的预热K线数
 - `map[string][]*ormo.InOutOrder` - 按账户的订单映射
 - `*errs.Error` - 错误信息
 
-### ExitStratJobs
-`ExitStratJobs(strategyState *State)` 退出该状态下的所有策略任务。
+### State.ExitJobs
+`(strategyState *State) ExitJobs()` 退出该状态下的所有策略任务。
 
 ## 因子引擎集成
 
@@ -394,7 +394,7 @@ OnStratExit   func()
 
 `job.Data(sub)` 返回订阅视图，`DataHub.Get(tf, source, sid)` 返回相同身份的数据；未到达时应检查 nil。`RawValue(name) (any, bool)` 区分缺失与显式 NULL，`Series(name)` 提供数值指标窗口。不要把自定义字段统一转成 float64。
 
-`job.Enter(side, opts...)`、`Exit(opts...)`（选项式下单，选项为值类型：`Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`，尺寸选项至多一个，冲突返回参数错误）、`job.Orders().Open(req)`、`CloseOrders(req)`（结构体形式）、`SetAllStopLoss(dirt, trigger)`、`SetAllTakeProfit(dirt, trigger)` 均返回 `*errs.Error`。`ProcessRuntimeOrders()` 返回 `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)`，只处理当前 job 的请求；bound=false 表示未绑定显式 Runtime。不要直接追加 Entrys/Exits。跨事件读取执行状态可用 `ExecutionSnapshot()`，其中订单指针仍是借用。
+`job.Enter(side, opts...)`、`Exit(opts...)`（选项式下单，选项为值类型：`Tag/Amount/Cost/Notional/Risk/Leverage/Limit/Stop/OCO/StopLoss/StopLossDist/TakeProfit/TakeProfitDist/Trail/OnSide/EnterTag/Rate/...`，尺寸选项至多一个，冲突返回参数错误）、`job.Orders().Open(req)`、`job.Orders().Close(req)`、`SetStopLoss(dirt, trigger)`、`SetTakeProfit(dirt, trigger)`（结构体形式）均返回 `*errs.Error`。`engine.Of(job).ProcessRuntimeOrders()` 返回 `(entered, exited []*ormo.InOutOrder, err *errs.Error, bound bool)`，只处理当前 job 的请求；bound=false 表示未绑定显式 Runtime。不要直接追加 Entrys/Exits。跨事件读取执行状态可用 `ExecutionSnapshot()`，其中订单指针仍是借用。
 
 `OnBatchJobs` 中的开平仓请求在回调后由框架自动提交（预热期除外）；`OnBatchInfos` 中的开平仓请求不会自动提交，只记录WARN。
 

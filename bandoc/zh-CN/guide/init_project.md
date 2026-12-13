@@ -64,12 +64,12 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 package main
 
 import (
-	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/cli"
 	_ "mystrats/ma"
 )
 
 func main() {
-	entry.RunCmd()
+	cli.RunCmd()
 }
 ```
 ::: tip 风格提示

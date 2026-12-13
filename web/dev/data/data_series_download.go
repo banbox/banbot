@@ -72,7 +72,7 @@ func (s *Handlers) submitSeriesDownload(ctx context.Context, args wdata.Download
 	}
 	defer release()
 	if task == nil {
-		task, err = wdata.StartCatalogDownload(ctx, s, plan.Deps, args, plan.Sub, base.MarketLabel(plan.Deps.Symbols, plan.Sub.Ins), tx,
+		task, err = wdata.StartCatalogDownload(ctx, s, plan.Deps, s.series, args, plan.Sub, base.MarketLabel(plan.Deps.Symbols, plan.Sub.Ins), tx,
 			func(id int64) error { return submission.Finish(ctx, tx, id) })
 		if err != nil {
 			return nil, err

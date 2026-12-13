@@ -107,7 +107,7 @@ bot research --datadir /path/to/data --config factor.yml
 | `tool cmp-orders` | 拉取账户的交易所订单并与回测订单对比，需 `--bot-name`、`--account`、`--bt-path`，另有 `--amt-rate`（默认 0.1）、`--skip-unhit`（默认开启） |
 | `tool data-audit refresh-review` / `funding` | 只读数据审计：对比类型化归档并生成待审核刷新（`--baseline --candidate --stage`）/ 对比账户资金费快照与已提交事件（`--venue --ledger`）；均不写数据库 |
 | `tool calc-perfs` / `corr` / `merge-assets` | 收益指标、相关矩阵、资产曲线合并 |
-| `data-server` | 启动 gRPC 数据服务 |
+| `tool data-server` | 启动 gRPC 数据服务 |
 | `tool bt-factor` | 对既有 `orders.gob` 做滚动标的筛选，非原生 factor runner |
 | `live down-order` / `close-order` | 下载账户订单 / 按账户、标的或策略平仓 |
 

@@ -246,9 +246,13 @@ func runTools(ctx context.Context, h ToolHost, deps *bdata.RuntimeDeps, args *To
 }
 
 // StartCatalogDownload runs the download of one catalog series range as a tracked maintenance task. tx holds the
-// idempotency lookup of the caller; finish commits it with the new task ID.
-func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDeps, args DownloadArgs, sub *orm.Subscription,
+// idempotency lookup of the caller; finish commits it with the new task ID. repo is the series repository the range
+// is written to; nil uses the runtime storage.
+func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDeps, repo ormSeries.SeriesRepo, args DownloadArgs, sub *orm.Subscription,
 	marketLabel string, tx *sql.Tx, finish func(int64) error) (*ormu.Task, error) {
+	if repo == nil {
+		repo = ormSeries.NewSeriesRepo(deps.Storage)
+	}
 	switch h.ClaimMaintenance() {
 	case fiber.StatusConflict:
 		return nil, fiber.NewError(fiber.StatusConflict, DownloadBusy)
@@ -280,7 +284,7 @@ func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDe
 		defer lease.Close()
 		defer cancel()
 		run.Stage(tasks.MaintenanceDownloading)
-		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, ormSeries.NewSeriesRepo(deps.Storage),
+		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, repo,
 			[]*orm.Subscription{sub}, args.StartMS, args.EndMS)
 		if runCtx.Err() == context.DeadlineExceeded {
 			runErr = errs.NewMsg(errs.CodeTimeout, "series download timed out")

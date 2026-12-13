@@ -112,7 +112,6 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | 边界 |
 | --- | --- |
-| `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | 返回旧时序 `Config`；不支持统一 factor/mixed 分派 |
 | `GetDataDir()` / `GetDataDirSafe()` | 旧全局数据目录访问；前者无目录时 panic（提示需 `BanDataDir` 或 `-datadir`），后者允许返回空字符串 |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式值优先于 `BanDataDir`，后者读取 `BanStratDir` |
 | `ParsePath(path)` | 旧数据目录前缀路径解析；新字段使用 `Spec.ResolvePath` |
@@ -120,4 +119,4 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `ParseTimeRange(raw)` | 返回起止毫秒时间戳和 error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | 数据导出配置 / 把已保存的策略性能加载到指定任务状态 |
 
-编辑器写回使用 `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`：`expected` 是读取时原始字节，并发修改会拒绝写入；内部校验后原子替换，保留权限。加载不自动触发写回。场所参数从只读的 `Snapshot.View()` 用 `VenueOptions(venue, market)` 读取。更多生命周期约定见 [Runtime API](./runtime.md)。
+编辑器写回使用 `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`：`expected` 是读取时原始字节，并发修改会拒绝写入；内部校验后原子替换，保留权限。加载不自动触发写回。场所参数从只读的 `Spec.View()` 用 `VenueOptions(venue, market)` 读取。更多生命周期约定见 [Runtime API](./runtime.md)。

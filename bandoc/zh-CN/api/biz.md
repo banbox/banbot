@@ -22,12 +22,8 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 ## 主要结构体
 
-### OrderMgr
-订单管理器基类,提供订单管理的基础功能。
-
-主要字段:
-- `Account`: 账户名称
-- `BarMS`: 当前K线时间戳(毫秒)
+### SimBroker
+`biz/orders` 中回测与无下单场所的模拟账户使用的本地订单管理器，由 `InitSimOrderMgr` 创建，账本为 `AccountLedger`。
 
 ### IOrderMgr
 订单管理器接口,定义了订单管理的基本方法。
@@ -35,8 +31,6 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 主要方法:
 - `ProcessOrders`: 处理订单请求
 - `EnterOrder`: 处理入场订单
-- `EditOrder`: 提交订单修改（如止损止盈、追踪止损变更）；execution 管理器转为待发命令，回测本地管理器中无操作
-- `RelayOrders`: 把已有订单复制为当前管理器下的新订单（接力/接管）
 - `ExitOpenOrders`: 处理退出订单
 - `ExitOrder`: 处理单个订单的退出
 - `UpdateByDataSeries`: 根据K线更新订单状态
@@ -44,13 +38,15 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 - `OnEnvEnd`: 环境结束时的处理
 - `CleanUp`: 清理资源
 
+`SimBroker` 另实现 `RelayOrders(orders)`（接口 `SimOrderMgr`），把已有订单复制为当前管理器下的新订单；`SharedOrderMgr` 与 `HubOrderMgr` 另有 `EditOrder(od, action)`，提交订单修改（止损止盈、追踪止损变更），转为待发命令。
+
 ### AccountLedger
-模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `VenueBalances.Ledger()` 取得，真实账户返回 nil。
+模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution/ledger.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `VenueBalances.Ledger()` 取得，真实账户返回 nil。
 
 常用只读方法:
 - `Base() string`: 账户基准货币（配置 `base_currency`）
-- `Book() *execution.Book`: 底层账本
-- `Value() (execution.AccountValue, error)`: 以基准货币估值；`Available` 为 false 表示缺少标记价或汇率，`MissingRates`/`MissingMarks` 列出缺失项
+- `Book() *ledger.Book`: 底层账本
+- `Value() (ledger.AccountValue, error)`: 以基准货币估值；`Available` 为 false 表示缺少标记价或汇率，`MissingRates`/`MissingMarks` 列出缺失项
 - `Balances() map[string]LedgerBalance`: 各币种现金，`LedgerBalance{Free, Margin, Unsettled, Unrealized, Withdrawn}`
 - `Exposure(sid int32) Exposure`: 品种持仓，`Exposure{Long, Short, LongSellable, ShortSellable, LongToday, ShortToday, LongYesterday, ShortYesterday}`；可卖数量已扣除 T+N 锁定与挂单占用
 - `FreeFunds() (float64, bool)`、`OpenPositions() []string`、`Rate(from, to string) (float64, bool)`
@@ -76,13 +72,13 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 - `Account`: 账户名称
 - `IsWatch`: 是否正在监听余额变化
 
-名称带 `Legal` 的方法（`TotalLegal`、`AvaLegal`、`UnrealizedPOLLegal`、`LegalValue(kind LegalValueKind, symbols []string, withUPol bool)`）返回基准货币金额，按账户汇率换算：先用配置 `fx_rates` 的固定汇率，否则用报价该货币对的品种价格。没有汇率的币种不计入估值，由 `Unpriced() []string` 列出，不会被当作 1 或 0。`Base()` 返回基准货币，`RateToBase(currency) (float64, bool)` 返回单位币种的基准货币价值，`Value() (execution.AccountValue, error)` 返回模拟账户的完整估值。
+名称带 `Legal` 的方法（`TotalLegal`、`AvaLegal`、`UnrealizedPOLLegal`、`LegalValue(kind LegalValueKind, symbols []string, withUPol bool)`）返回基准货币金额，按账户汇率换算：先用配置 `fx_rates` 的固定汇率，否则用报价该货币对的品种价格。没有汇率的币种不计入估值，由 `Unpriced() []string` 列出，不会被当作 1 或 0。`Base()` 返回基准货币，`RateToBase(currency) (float64, bool)` 返回单位币种的基准货币价值，`Value() (ledger.AccountValue, error)` 返回模拟账户的完整估值。
 
 ### Trader
 
-`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，`FeedSeries` 是兼容别名。DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
+`trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
-连续合约换月时的持仓处理（`rolls.RollPositions`，由 `LocalOrderMgr`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
+连续合约换月时的持仓处理（`rolls.RollPositions`，由 `SimBroker`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
 
 
 ## 公开方法
@@ -149,7 +145,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 ## 因子引擎集成
 
-Trader.FeedDataSeries 驱动时序 jobs；共享账户桥接是 execution 投影，不是第二套账户。因子策略经 `factor/runner.AccountSink` 向同一账户投递目标。
+Trader.FeedDataSeries 驱动时序 jobs；共享账户桥接是 execution 投影，不是第二套账户。因子策略经 `factor/account.AccountSink` 向同一账户投递目标。
 
 [因子 API](factor.md) / [指南](../guide/factor.md)
 
@@ -165,8 +161,6 @@ EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrde
 ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error)
 ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error)
 UpdateByDataSeries(allOpens []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error
-EditOrder(od *ormo.InOutOrder, action string)
-RelayOrders(orders []*ormo.InOutOrder) *errs.Error
 ExitAndFill(orders []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error
 OnEnvEnd(evt *orm.DataSeries) *errs.Error
 CleanUp() *errs.Error
@@ -176,6 +170,6 @@ CleanUp() *errs.Error
 
 Runtime.Accounts/AccountsMu 是 manager、wallet、job 共用的可变执行配置，Config 快照只读。
 
-实盘与 dry_run 的订单管理器一律由 execution 模块提供（`HubOrderMgr`、`SharedOrderMgr`）；各项实盘能力的支持情况见[实盘交易](../guide/live_trading.md)的支持矩阵。回测与没有下单场所的模拟账户由 `LocalOrderMgr` 和 `AccountLedger` 记账。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
+实盘与 dry_run 的订单管理器一律由 execution 模块提供（`HubOrderMgr`、`SharedOrderMgr`）；各项实盘能力的支持情况见[实盘交易](../guide/live_trading.md)的支持矩阵。回测与没有下单场所的模拟账户由 `SimBroker` 和 `AccountLedger` 记账。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
 
 见 [Runtime API](runtime.md) 与[策略指南](../guide/strat_custom.md)。

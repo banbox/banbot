@@ -131,7 +131,7 @@ Historical data is automatically filled and written to the database by banbot. A
 
 Bind the definition and target once with `store.Bind(info, target)`, then call `Write/Read/Missing/FillMissing/Coverage`. Binding performs no I/O and does not clone schema, target, or Values; do not mutate definitions concurrently after setup. `strat.NewDataSub(info)` derives a subscription template for an independent series, and `job.Data(sub)` reads its current job-local DataHub view without a database query or waiting. Omitting Ins uses the job's symbol.
 
-When automatic backfill and live subscriptions are not needed, use `Write`, `WriteBatch`, `Read`, `Missing`, and `Delete` on `orm.DefaultSeriesStore()` for manual access. Abstract indicators must also be bound to an instrument (`*orm.Instrument`): register a custom or abstract symbol that no exchange lists explicitly through the instrument catalog, which returns the instrument with its `sid`. Instrument identity is `(Scope, Symbol)`; custom symbols use the scope `orm.ScopeCustom`, and registering the same identity again returns the same `sid`.
+When automatic backfill and live subscriptions are not needed, get a `*series.SeriesStore` with `series.SeriesStoreOf(symbols)` (`symbols` is a storage-bound `*catalog.Catalog`) and use its `Write`, `WriteBatch`, `Read`, `Missing`, and `Delete` for manual access. Abstract indicators must also be bound to an instrument (`*orm.Instrument`): register a custom or abstract symbol that no exchange lists explicitly through the instrument catalog, which returns the instrument with its `sid`. Instrument identity is `(Scope, Symbol)`; custom symbols use the scope `orm.ScopeCustom`, and registering the same identity again returns the same `sid`.
 
 ```go
 items, err := catalog.Register(ctx, &orm.Instrument{
@@ -145,7 +145,7 @@ if err != nil {
 target := items[0] // target.ID is the sid; then store.Write(ctx, info, target, row)
 ```
 
-`catalog` is the owning task's `*catalog.Catalog`: `Runtime.Symbols` inside a task, or `deps.Symbols` for a data source that implements `data.RuntimeDepsBinder`; a standalone tool that only uses the process default connection pool can use `catalog.NewCatalog()`.
+`catalog` is the owning task's `*catalog.Catalog`: `Runtime.Symbols` inside a task, and a data source can implement `source.EnvBinder` to receive the runtime environment (e.g. `env.Store()`) through `BindEnv(env)`; a standalone tool creates a storage-bound catalog with `catalog.NewCatalogWithStorage(storage, nil, venue)`.
 
 ## Subscribing and Consuming Data in a Strategy
 
@@ -198,7 +198,7 @@ Use `job.DataHub.Get(timeframe, source, sid)` to obtain the corresponding `DataF
 
 ## K-Line Extension Fields
 
-When data is strictly aligned with K-line timestamps, use `series.NewKLineSeriesInfo(...)` and `orm.NewKLineSeriesStore(...)` to write extension columns and read them through the same subscription entry point.
+When data is strictly aligned with K-line timestamps, use `series.NewKLineSeriesInfo(...)` and `series.NewKLineSeriesStoreWithStorage(info, storage)` to write extension columns and read them through the same subscription entry point.
 
 Download or write the target K-lines first. Extension writes only UPDATE existing `(sid,time)` rows and fail when a target row is missing; they never create K-lines. Use `NewKLineSeriesInfo` rather than binding a physical K-line table with the independent-series `NewSeriesInfo("kline", ...)`:
 

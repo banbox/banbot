@@ -136,7 +136,7 @@ universe:
 | `right` | `call` or `put` |
 | `tf` | Bar timeframe the underlying price is read from, `1d` by default |
 
-`underlying` is resolved inside the market the universe belongs to, so `option_chain` only fits a market that lists both the underlying and its options (the market must not filter the underlying out with `kind: option`); otherwise name the contracts with `pairs`, or query the chain in the strategy with `s.OptionChain`. A moneyness window without a bar of the underlying fails with `option_chain: no 1d bar of X before ... to place the moneyness window`. See [Universe](./universe.md) for the rest of the universe syntax.
+`underlying` is resolved inside the market the universe belongs to, so `option_chain` only fits a market that lists both the underlying and its options (the market must not filter the underlying out with `kind: option`); otherwise name the contracts with `pairs`, or query the chain in the strategy with `s.Facts().OptionChain`. A moneyness window without a bar of the underlying fails with `option_chain: no 1d bar of X before ... to place the moneyness window`. See [Universe](./universe.md) for the rest of the universe syntax.
 
 ### Strategy API
 

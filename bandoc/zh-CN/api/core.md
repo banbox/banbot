@@ -4,9 +4,9 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 ## 运行态
 
-任务级可变核心状态由 `core.State` 表示，并由 `runtime.Runtime` 在创建任务时持有。它包含运行模式和环境、交易对与市场状态、订单簿、任务性能以及该任务自己的取消信号。组件通过 Runtime 注入的具体状态或依赖投影访问这些数据；任务的市场取 `State.Markets []MarketRef`（按标签排序，创建任务时设定一次），交易对、禁入时间、订单簿和任务性能只有 `*State` 方法，没有包级变量。
+任务级可变核心状态由 `core.State` 表示，并由 `runtime.Runtime` 在创建任务时持有。它包含运行模式和环境、交易对与市场状态、订单簿、任务性能以及该任务自己的取消信号。组件通过 Runtime 注入的具体状态或依赖投影访问这些数据；任务的市场取 `State.Markets() []MarketRef`（按标签排序，创建任务时设定一次），交易对、禁入时间、订单簿和任务性能只有 `*State` 方法，没有包级变量。
 
-包级只保留进程级内容：`Ctx`/`StopAll`、`Cache`、`ExitCalls`、`SysLang` 与版本常量，以及操作它们的 `Setup`、`Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式与环境（`core.Mode`、`core.EnvKind`，经 `State.Mode()`、`IsLive()`、`IsBacktest()`、`IsReal()` 读取）以及 `NetDisabled()`、`ConcurNum()`、`NumTaCache()`、`ParallelOnBar()` 没有包级变量，只在 `core.State` 上，构造时由 `core.NewState(parent, opts...)` 的 Option（`WithMode`、`WithEnv`、`WithNetDisable` 等）固定，读取不加锁。
+包级只保留进程级内容：`Ctx`、`SysLang` 与版本常量，以及读取 `Ctx` 的 `Sleep`。它们对整个进程生效，不提供任务间隔离；运行模式与环境（`core.Mode`、`core.EnvKind`，经 `State.Mode()`、`IsLive()`、`IsBacktest()`、`IsReal()` 读取）以及 `NetDisabled()`、`ConcurNum()`、`NumTaCache()`、`ParallelOnBar()` 没有包级变量，只在 `core.State` 上，构造时由 `core.NewState(parent, opts...)` 的 Option（`WithMode`、`WithEnv`、`WithNetDisable` 等）固定，读取不加锁。
 
 ## 核心结构体
 
@@ -54,7 +54,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 - `TradeVenue string` - 交易场所 id，空表示仅研究/回测
 - `Type string` - 场所内的市场类型，空表示场所默认
 
-`State.Markets []MarketRef` 按标签排序、创建任务时设定一次；`MarketRefs()`、`MarketLabels() []string`、`MarketRef(label string) (MarketRef, bool)` 读取。
+`State.Markets() []MarketRef` 按标签排序、创建任务时设定一次；`MarketRefs()`、`MarketLabels() []string`、`MarketRef(label string) (MarketRef, bool)` 读取。
 
 ### 品种准入与禁入
 - `Pairs []int32`、`SetPairs(pairs, additionalAllowed []int32)`、`PairEnabled(sid int32) bool`、`AdmissionPairs() []int32`、`SetAdmissionPair(sid int32, enabled bool)`：任务当前的品种集合与下单准入
@@ -63,15 +63,9 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 - `SetStrategyTimeFrame(strategy string, sid int32, timeframe string)`、`StrategyTimeFrame(strategy string, sid int32) (string, bool)`：策略在某品种上选定的周期
 - `AddTfPairHits(timeFrame string, sid int32, count int)`、`DrainTfPairHits() map[string]map[int32]int`：按周期与 sid 统计收到的K线数
 - `GetOdBook(sid int32) (*banexg.OrderBook, bool)`、`SetOdBook(sid int32, book *banexg.OrderBook)`：订单簿缓存
-- `OnExit(call func())`：注册该任务的退出回调，`Stop()` 之后注册会立即执行
+- `OnExit(call func())`：注册该任务的退出回调，`Stop()` 之后注册会立即执行；`OnExitCtx(call shutdown.Hook)` 注册带关停 ctx 并返回 error 的回调。回调按注册的逆序执行，单个失败不跳过其余
 
 ## 核心功能方法
-
-### Setup
-初始化系统核心组件。
-
-返回：
-- `*errs.Error` - 初始化过程中的错误信息，如果成功则返回nil
 
 ### Sleep
 带有中断检查的休眠函数。
@@ -81,18 +75,6 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 
 返回：
 - `bool` - 是否被中断(true表示正常休眠完成，false表示被中断)
-
-## 缓存相关方法
-
-### GetCacheVal
-从缓存中获取指定键的值，支持泛型。
-
-参数：
-- `key interface{}` - 缓存键名
-- `defVal T` - 默认值
-
-返回：
-- `T` - 缓存值或默认值
 
 ## 性能统计方法
 
@@ -236,13 +218,8 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 ### KillSwitch
 进程级的 Agent 写操作总闸。`TripKillSwitch(reason, by string) KillSwitchState` 停止 Agent 驱动的真实账户写入（重复调用保留首次的原因与时间），`ResetKillSwitch(by string) KillSwitchState` 恢复，`KillSwitch() KillSwitchState` 与 `KillSwitchTripped() bool` 读取，`OnKillSwitch(fn func(KillSwitchState))` 订阅变化（回调同步执行，不得阻塞）。`KillSwitchState{On, Reason, By, AtMS}`。
 
-### AddExitCall / RunExitCalls
-`AddExitCall(method func())` 注册进程级退出回调（nil 被忽略）；`RunExitCalls()` 执行已注册的退出回调。
-
-
-
 ## 相关职责
 
-价格读写属于 com：使用 Runtime.Market.Prices 的 PriceState 方法（GetPriceSafeExpAt/SetPriceAt/SetPricesAt，明确 nowMS，按 sid 或 `*orm.Instrument` 寻址），爬虫K线推送进度使用 Runtime.Market.PairCopied。策略分组打印使用 strat.PrintStratGroups。CountDigit(text string) int 在 core，统计字符串中的 Unicode 数字字符。
+价格读写属于 marketstate：使用 Runtime.Market.Prices 的 PriceState 方法（GetPriceSafeExpAt/SetPriceAt/SetPricesAt，明确 nowMS，按 sid 或 `*orm.Instrument` 寻址），爬虫K线推送进度使用 Runtime.Market.PairCopied。策略分组打印使用 Runtime.Strategies（`strat/engine` 的 State）的 `PrintStratGroups()`。CountDigit(text string) int 在 core，统计字符串中的 Unicode 数字字符。
 
-State 管理 admission/performance/cancel（见 [State 的市场与品种状态](#state)）；Runtime 注入具体 state。见[marketstate](marketstate.md)、[runtime](runtime.md)。嵌入式宿主可用 `NewState(parent context.Context) (*State, *errs.Error)` 创建独立状态，`State` 提供 `Context()`、`Done()`、`Sleep(d)`、`Stop()`、`Close()`。
+State 管理 admission/performance/cancel（见 [State 的市场与品种状态](#state)）；Runtime 注入具体 state。见[marketstate](marketstate.md)、[runtime](runtime.md)。嵌入式宿主可用 `NewState(parent context.Context, opts ...Option) (*State, *errs.Error)` 创建独立状态，`State` 提供 `Context()`、`Done()`、`Sleep(d)`、`Stop()`、`Close()`。

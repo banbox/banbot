@@ -136,7 +136,7 @@ universe:
 | `right` | `call` 或 `put` |
 | `tf` | 读取标的价格的 K 线周期，默认 `1d` |
 
-`underlying` 在该品种池所属的市场内解析，所以 `option_chain` 只适用于同时列出标的与其期权的市场（市场不能用 `kind: option` 把标的过滤掉）；其它情况下用 `pairs` 指定合约，或在策略中用 `s.OptionChain` 查询。用了行权价比例窗口却没有标的 K 线时报 `option_chain: no 1d bar of X before ... to place the moneyness window`。品种池的其它写法见[品种池](./universe.md)。
+`underlying` 在该品种池所属的市场内解析，所以 `option_chain` 只适用于同时列出标的与其期权的市场（市场不能用 `kind: option` 把标的过滤掉）；其它情况下用 `pairs` 指定合约，或在策略中用 `s.Facts().OptionChain` 查询。用了行权价比例窗口却没有标的 K 线时报 `option_chain: no 1d bar of X before ... to place the moneyness window`。品种池的其它写法见[品种池](./universe.md)。
 
 ### 策略接口
 
