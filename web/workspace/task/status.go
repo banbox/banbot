@@ -167,3 +167,17 @@ func StampStatus(view map[string]any, task *ormu.Task, updated sql.NullInt64) {
 	}
 	view["retry_suggestion"] = Retry(task.Mode, stage)
 }
+
+// ReadStatus prepares the status log and loads the task; with wait and progress it then waits for the
+// task to reach a terminal stage as WaitStatus does.
+func ReadStatus(ctx context.Context, db *sql.DB, id int64, wait time.Duration,
+	progress func(ctx context.Context, value float64, stage string) error) (*ormu.Task, sql.NullInt64, error) {
+	if err := EnsureStatusLog(ctx, db); err != nil {
+		return nil, sql.NullInt64{}, err
+	}
+	task, updated, err := LoadStatus(ctx, db, id)
+	if err != nil || wait <= 0 || progress == nil {
+		return task, updated, err
+	}
+	return WaitStatus(ctx, db, task, updated, wait, progress)
+}

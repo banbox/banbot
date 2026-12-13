@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"gopkg.in/yaml.v3"
 )
 
@@ -123,4 +124,20 @@ func GridYAML(raw []byte, values map[string]float64) ([]byte, error) {
 		params[name] = value
 	}
 	return yaml.Marshal(fields)
+}
+
+// GridDimensions turns the wire form of a grid (nullable numbers) into numbers; a null is a 400.
+func GridDimensions(grid map[string][]*float64) (map[string][]float64, error) {
+	out := make(map[string][]float64, len(grid))
+	for name, values := range grid {
+		numbers := make([]float64, len(values))
+		for i, value := range values {
+			if value == nil {
+				return nil, &fail.Error{Kind: fail.KindInvalid, Field: "grid", Status: 400, Reason: fmt.Sprintf("grid parameter %q requires numeric values", name)}
+			}
+			numbers[i] = *value
+		}
+		out[name] = numbers
+	}
+	return out, nil
 }

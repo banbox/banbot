@@ -47,11 +47,14 @@ type Service struct {
 // NewService builds a report reader.
 func NewService(deps Deps) *Service { return &Service{Deps: deps} }
 
+// errTaskNotFound reads "backtest task not found" and matches ErrNotFound.
+var errTaskNotFound = fmt.Errorf("%w", notFound("backtest task not found"))
+
 // BacktestTask loads a task and requires it to be a backtest.
 func (s *Service) BacktestTask(ctx context.Context, id int64) (*ormu.Task, error) {
 	task, err := s.Task(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && task.Mode != "backtest" {
-		return nil, fmt.Errorf("backtest task not found: %w", ErrNotFound)
+		return nil, errTaskNotFound
 	}
 	return task, err
 }
